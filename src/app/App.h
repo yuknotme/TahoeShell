@@ -12,6 +12,7 @@
 #include "platform/BrightnessService.h"
 #include "platform/ConnectivityService.h"
 #include "platform/MediaService.h"
+#include "platform/DeviceLists.h"
 #include "platform/SearchService.h"
 #include "ui/ControlCenter.h"
 #include "ui/Dock.h"
@@ -89,6 +90,7 @@ private:
     StackPopup stack_;
     Spotlight spotlight_;
     SearchService search_;
+    DeviceLists devices_;
     SettingsWindow settings_;
     std::vector<MonitorInfo> monitors_;
     std::vector<std::unique_ptr<Backdrop>> backdrops_;  // по одному захвату на монитор

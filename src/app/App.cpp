@@ -219,7 +219,8 @@ bool App::init() {
     spotlight_.init(popupEnv);
     spotlight_.setServices(&search_, &icons_);
     spotlight_.onAction = [this](const std::string& a) { runSpotlightAction(a); };
-    cc_.setServices({&audio_, &brightness_, &net_, &media_});
+    devices_.start(wnd_);
+    cc_.setServices({&audio_, &brightness_, &net_, &media_, &devices_});
     cc_.onHidden = [this] { setCcActive(hud_.isOpen()); };
     cc_.onEditControls = [this] { showSettings(); };
     settings_.init(popupEnv);
@@ -323,6 +324,7 @@ void App::shutdown() {
     hud_.destroy();
     spotlight_.destroy();
     search_.stop();
+    devices_.stop();
     stack_.destroy();
     settings_.destroy();
     InputHooks::get().stop();
@@ -523,7 +525,8 @@ void App::toggleControlCenter(MenuBar* bar) {
     menus_.closeAll(false);
     hud_.hide(false);
     RECT icon = bar->statusScreenRect(MenuBar::Status::ControlCenter);
-    POINT anchor{icon.right, bar->screenBottom() + (LONG)std::round(cfg_.theme().controlCenter.offsetY * bar->scale())};
+    // Центр панели — под значком (как в Tahoe), у края экрана панель сдвигается внутрь
+    POINT anchor{(icon.left + icon.right) / 2, bar->screenBottom() + (LONG)std::round(cfg_.theme().controlCenter.offsetY * bar->scale())};
     cc_.ignoreClickRect = icon; // клик по самому значку переключает, а не «закрывает и сразу открывает»
     cc_.open(anchor, bar->monitor(), bar->backdrop());
     setCcActive(true);
@@ -535,7 +538,7 @@ void App::showVolumeHud() {
     for (auto& b : bars_)
         if (b->monitor().primary) bar = b.get();
     RECT icon = bar->statusScreenRect(MenuBar::Status::ControlCenter);
-    POINT anchor{icon.right + (LONG)std::round(40 * bar->scale()), bar->screenBottom() + (LONG)std::round(cfg_.theme().controlCenter.offsetY * bar->scale())};
+    POINT anchor{(icon.left + icon.right) / 2, bar->screenBottom() + (LONG)std::round(cfg_.theme().controlCenter.offsetY * bar->scale())};
     hud_.showVolume(anchor, bar->monitor(), bar->backdrop(), audio_.volume(), audio_.muted(), audio_.deviceName());
     setCcActive(true);
 }
@@ -598,8 +601,13 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         cc_.mediaChanged();
         return 0;
     case WM_APP_RADIO:
+        cc_.devicesChanged(); // Wi-Fi/Bluetooth включили — плитки и открытая панель обновляются
+        return 0;
     case WM_APP_BRIGHTNESS:
         cc_.invalidate();
+        return 0;
+    case WM_APP_DEVICES:
+        cc_.devicesChanged();
         return 0;
     case WM_APP_HOOK_MOUSE: {
         InputHooks::get().acknowledge();

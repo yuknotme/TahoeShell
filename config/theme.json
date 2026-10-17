@@ -127,36 +127,53 @@
     "shortcutStyle": "mac"
   },
 
-  // [M] Замеры по reference/apple-guide-26/cc-full.png (руководство Apple macOS 26, 1.85 px/pt:
-  // масштаб сверен по кеглю строки меню 13 pt и её высоте 37 pt). Все размеры — pt.
+  // [M] Пункт управления. Раскладка — по reference/apple-guide-26/cc-full.png, абсолютный размер — по снимку
+  // настоящего Tahoe от пользователя (reference/user/cc-tahoe.png): масштаб 0.91 px/pt по ширине часов
+  // 13 pt в строке меню; ячейка 53 px = 58 pt, промежуток 10 px ≈ 11 pt. Прежний масштаб руководства (1.85)
+  // был завышен — всё было на 15 % крупнее (×0.866). Сверено: начало подписи 51.4 pt, база заголовка 25.7,
+  // заголовок слайдера 15.3/20.2, полоса слайдера 37.7 — совпало с пересчётом руководства. Все размеры — pt.
   "controlCenter": {
-    "cell": 67,                   // [M] круглая кнопка 124 px
-    "gap": 13.5,                  // [M] 25 px
+    "cell": 58,                   // [M] круглая кнопка 53 px
+    "gap": 11.3,                  // [M] 10 px
     "columns": 4,
-    "offsetY": 6.8,               // [M] строка меню → первый элемент
+    "offsetY": 6,                 // [≈] строка меню → первый ряд (без «плашки» приватности)
+    "screenMargin": 10,           // [M] панель — по центру под значком, но не ближе 10 pt к краю экрана
     "moduleRadius": 0.44,         // [M] Now Playing 2×2: радиус / ячейка; плитки 2×1 — капсулы
     "sliderRadius": 0.39,         // [M] слайдеры 4×1
-    "iconCircle": 37.5,           // [M] белый круг в плитке (Wi-Fi, Bluetooth, Фокус)
-    "tileSymbol": 18.3,           // [M] символ в круге плитки (wifi: чернила 39 px), полужирный
-    "glyph": 22,                  // [M] символ в круглой кнопке (rectangle.on.rectangle 52 px)
-    "tileTextX": 60,              // [M]
-    "titleBaseline": 29.5,        // [M]
-    "subtitleBaseline": 46.2,     // [M]
-    "titleSize": 13,              // [M] полужирный (сверено по «массе чернил»)
-    "subtitleSize": 11,           // [M] полужирный
-    "sliderTitleX": 18.4,         // [M]
-    "sliderTitleBaseline": 23.2,  // [M]
-    "trackY": 44,                 // [M] центр полосы
-    "trackStart": 34,             // [M]
-    "trackEndInset": 35.7,        // [M]
-    "sliderIconX": 20.5,          // [M] центр малого значка
-    "sliderIconRightX": 23.8,     // [M] центр большого значка от правого края
-    "sliderIconSmall": 9.5,       // [M] sun.min.fill
-    "sliderIconBig": 11,          // [M] sun.max.fill
-    "speakerSmall": 11.5,         // [M] speaker.fill
-    "speakerBig": 11.5,           // [M] speaker.wave.3.fill
-    "nowPlaying": { "art": 42, "pad": 15, "titleBaseline": 90, "controlsY": 119.5, "skipDX": 39, "play": 22, "skip": 17 }, // [M]
-    "trackHeight": 4,             // [M] 7 px
+    "iconCircle": 31.5,           // [M] белый круг в плитке: 30.6 (снимок) / 32.5 (руководство)
+    "tileSymbol": 15.8,           // [M] символ в круге плитки, полужирный
+    "glyph": 19,                  // [M] символ в круглой кнопке
+    "tileTextX": 52,              // [M] 51.4
+    "titleBaseline": 25.6,        // [M]
+    "subtitleBaseline": 40.5,     // [M]
+    "titleSize": 11.5,            // [M] полужирный: высота заглавных 7.5 px; заголовок ≈ ячейка / 5.1 в обоих эталонах
+    "subtitleSize": 10,           // [M]
+    "sliderTitleX": 15.6,         // [M]
+    "sliderTitleBaseline": 20.1,  // [M]
+    "trackY": 37.9,               // [M] центр полосы
+    "trackStart": 29.4,           // [M]
+    "trackEndInset": 30.9,        // [M]
+    "sliderIconX": 17.8,          // [M] центр малого значка
+    "sliderIconRightX": 20.6,     // [M] центр большого значка от правого края
+    "sliderIconSmall": 8.2,       // [M] sun.min.fill
+    "sliderIconBig": 9.5,         // [M] sun.max.fill
+    "speakerSmall": 10,           // [M] speaker.fill
+    "speakerBig": 10,             // [M] speaker.wave.3.fill
+    "nowPlaying": { "art": 36.4, "pad": 13.5, "titleBaseline": 77.5, "controlsY": 103.5, "skipDX": 33.8, "play": 19, "skip": 14.7 }, // [M]
+    "editHeight": 21, "editPadH": 13, "editGap": 21.5, "editTextSize": 11, // [M] «Edit Controls» 100×21 pt, 22 pt под «Звуком»
+    // [M] «Звук»: справа — кнопка выхода звука (airplayaudio в круге), полоса короче, чем у «Дисплея»
+    "soundTrackEndInset": 64, "soundIconRightX": 53.7, "outputButtonX": 24.3, "outputButtonSize": 19,
+    // [≈] Подробная панель (клик по подписи плитки, заголовку слайдера, кнопке выхода): как список
+    // в меню macOS — строки 32 pt, круг значка 24 pt, синий — подключено/выбрано
+    "detail": {
+      "padX": 14, "padTop": 6, "padBottom": 8,
+      "headerHeight": 40, "headerTitleSize": 13, "headerBaseline": 25, "switchWidth": 32, "switchHeight": 18,
+      "sectionHeight": 24, "sectionTitleSize": 11, "sectionBaseline": 17,
+      "itemHeight": 32, "itemCircle": 24, "itemSymbol": 11.5, "itemTextSize": 13, "itemTextX": 46, "itemBaseline": 20.5,
+      "footerHeight": 28, "footerBaseline": 18.5, "separatorHeight": 11, "sliderHeight": 34,
+      "highlightInset": 6, "highlightRadius": 8, "maxItems": 8
+    },
+    "trackHeight": 3.5,           // [M] 3–4 px
     // [M] индикатор громкости — по reference/tahoe-2025/ms-volume-brightness.png (4.45 px/pt, по кеглю строки меню)
     "hudWidth": 254,
     "hudHeight": 54.6,

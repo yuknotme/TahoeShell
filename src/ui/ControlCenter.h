@@ -2,13 +2,16 @@
 #include "platform/AudioService.h"
 #include "platform/BrightnessService.h"
 #include "platform/ConnectivityService.h"
+#include "platform/DeviceLists.h"
 #include "platform/MediaService.h"
 #include "ui/GlassPopup.h"
 
 namespace tahoe {
 
 // Пункт управления Tahoe: сетка 4 колонки, каждый модуль — отдельное стекло прямо над обоями.
-// Состав повторяет Tahoe; где у Mac нет аналога на Windows — ближайшее полезное действие Windows.
+// Клик по значку плитки — включить/выключить; по подписи (или заголовку слайдера, кнопке выхода звука) —
+// подробная панель, которая «вырастает» из модуля: сети Wi-Fi, устройства Bluetooth, выход звука,
+// настройки дисплея, «Фокус». Где у Windows нет аналога — ближайшее полезное действие Windows.
 class ControlCenter : public GlassPopup {
 public:
     struct Services {
@@ -16,36 +19,57 @@ public:
         BrightnessService* brightness = nullptr;
         ConnectivityService* net = nullptr;
         MediaService* media = nullptr;
+        DeviceLists* devices = nullptr;
     };
     std::function<void()> onEditControls;
 
     void setServices(const Services& s) { svc_ = s; }
-    // anchorRightTop — правый верх (под значком Пункта управления), экранные координаты
-    void open(POINT anchorRightTop, const MonitorInfo& monitor, Backdrop* backdrop);
+    // anchorCenterTop — середина верхнего края (под значком Пункта управления), экранные координаты
+    void open(POINT anchorCenterTop, const MonitorInfo& monitor, Backdrop* backdrop);
     void mediaChanged();       // обложка/трек
+    void devicesChanged();     // пришли списки сетей/устройств
     SIZE sizePt() const;
+    // Самопроверка
+    enum class Id { WiFi, NowPlaying, Bluetooth, Appearance, Overview, Project, Calculator, Screenshot, Focus, Display, Sound, Edit, None };
+    void testOpenDetail(Id id);
+    bool detailOpen() const { return detail_ != Id::None; }
 
 protected:
     void drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, float appear) override;
     void drawContent(ID2D1DeviceContext* d2d, float appear) override;
     std::vector<RECT> hitRects() override;
     void onMouse(UINT msg, POINT local) override;
+    bool tickContent(double dt) override;
 
 private:
-    enum class Id { WiFi, NowPlaying, Bluetooth, Appearance, Overview, Project, Calculator, Screenshot, Focus, Display, Sound, Edit };
     enum class Kind { Tile, Circle, Square, Slider, Button };
     struct Module {
         Id id;
         Kind kind;
-        RectF rect; // px, координаты содержимого (без анимации)
+        RectF rect;         // px, координаты содержимого (без анимации)
+        Spring press{0};    // нажатие: модуль чуть «вдавливается»
+        Spring on{0};       // включённость: белый круг/цвет значка появляются плавно
     };
+    // Строка подробной панели
+    struct Row {
+        enum class Type { Header, Section, Item, Separator, Footer, Slider } type;
+        std::wstring title;
+        std::string symbol;
+        bool on = false;           // выбрано/включено (синий круг, галочка, переключатель)
+        bool toggle = false;       // у заголовка — переключатель справа
+        bool accessoryLock = false;
+        std::function<void()> action;
+        float y = 0, h = 0;        // pt от верха панели
+    };
+
     void buildLayout();
     RectF animated(const RectF& r, float appear) const;
     float radiusOf(const Module& m) const;
     int moduleAt(POINT p) const;
-    void activate(Id id, POINT p);
+    void activate(Module& m, POINT p);
     void setSlider(Id id, POINT p);
     bool isOn(Id id) const;
+    void syncOn(bool snap);
     void symbol(ID2D1DeviceContext* d2d, const char* name, float cx, float cy, float sizePx, D2D1_COLOR_F c,
                 DWRITE_FONT_WEIGHT w = DWRITE_FONT_WEIGHT_SEMI_BOLD);
     void bluetoothRune(ID2D1DeviceContext* d2d, float cx, float cy, float sizePx, D2D1_COLOR_F c);
@@ -53,16 +77,35 @@ private:
     void textAt(ID2D1DeviceContext* d2d, const std::wstring& s, float sizePt, DWRITE_FONT_WEIGHT w, float x, float baseline,
                 float maxW, D2D1_COLOR_F c, float animScale);
     void decodeArtwork();
+    void drawModules(ID2D1DeviceContext* d2d, float a, float gridAlpha);
+    void drawSliderTrack(ID2D1DeviceContext* d2d, float x0, float x1, float y, float th, float v, bool enabled, float a);
+
+    // Подробные панели
+    void openDetail(Id id);
+    void closeDetail();
+    void buildRows();
+    RectF detailRect() const;       // конечная форма подробной панели, px
+    RectF detailShape(float t) const; // текущая форма (из модуля в панель)
+    void drawDetail(ID2D1DeviceContext* d2d, float a, float t);
+    void detailMouse(UINT msg, POINT p);
+    float detailHeightPt() const;
 
     Services svc_;
     std::vector<Module> modules_;
     float width_ = 0, height_ = 0;
     bool lightText_ = true;      // белый текст (над тёмным фоном)
     int pressed_ = -1;
-    Id dragSlider_ = Id::Edit;
+    Id dragSlider_ = Id::None;
     bool dragging_ = false;
     ComPtr<ID2D1Bitmap> artwork_;
     uint64_t artworkSerial_ = 0;
+
+    Id detail_ = Id::None, detailShown_ = Id::None; // открытая панель / та, что сейчас рисуется (в т.ч. при закрытии)
+    RectF detailFrom_;
+    Spring detailT_{0};
+    std::vector<Row> rows_;
+    int rowPressed_ = -1;
+    bool detailSliderDrag_ = false;
 };
 
 } // namespace tahoe

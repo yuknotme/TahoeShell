@@ -280,6 +280,30 @@ bool Config::load(const std::wstring& dir) {
         readF(cc["subtitleSize"], c.subtitleSize);
         readF(cc["trackHeight"], c.trackHeight);
         readF(cc["sliderRadius"], c.sliderRadius);
+        readF(cc["screenMargin"], c.screenMargin);
+        readF(cc["editHeight"], c.editHeight);
+        readF(cc["editPadH"], c.editPadH);
+        readF(cc["editGap"], c.editGap);
+        readF(cc["editTextSize"], c.editTextSize);
+        readF(cc["soundTrackEndInset"], c.soundTrackEndInset);
+        readF(cc["soundIconRightX"], c.soundIconRightX);
+        readF(cc["outputButtonX"], c.outputButtonX);
+        readF(cc["outputButtonSize"], c.outputButtonSize);
+        {
+            const Json& dj = cc["detail"];
+            auto& d = c.detail;
+            for (auto [key, ptr] : std::initializer_list<std::pair<const char*, float*>>{
+                     {"padX", &d.padX}, {"padTop", &d.padTop}, {"padBottom", &d.padBottom}, {"headerHeight", &d.headerHeight},
+                     {"headerTitleSize", &d.headerTitleSize}, {"headerBaseline", &d.headerBaseline}, {"switchWidth", &d.switchWidth},
+                     {"switchHeight", &d.switchHeight}, {"sectionHeight", &d.sectionHeight}, {"sectionTitleSize", &d.sectionTitleSize},
+                     {"sectionBaseline", &d.sectionBaseline}, {"itemHeight", &d.itemHeight}, {"itemCircle", &d.itemCircle},
+                     {"itemSymbol", &d.itemSymbol}, {"itemTextSize", &d.itemTextSize}, {"itemTextX", &d.itemTextX},
+                     {"itemBaseline", &d.itemBaseline}, {"footerHeight", &d.footerHeight}, {"footerBaseline", &d.footerBaseline},
+                     {"separatorHeight", &d.separatorHeight}, {"sliderHeight", &d.sliderHeight},
+                     {"highlightInset", &d.highlightInset}, {"highlightRadius", &d.highlightRadius}})
+                readF(dj[key], *ptr);
+            readI(dj["maxItems"], d.maxItems);
+        }
         readF(cc["tileSymbol"], c.tileSymbol);
         readF(cc["tileTextX"], c.tileTextX);
         readF(cc["titleBaseline"], c.titleBaseline);
@@ -443,6 +467,11 @@ bool Config::load(const std::wstring& dir) {
         readSpring(m.at("controlCenter.close"), mo.controlCenter.close);
         readD(m.at("controlCenter.appearScale"), mo.controlCenter.appearScale);
         mo.controlCenter.appearScale = std::clamp(mo.controlCenter.appearScale, 0.5, 1.0);
+        readSpring(m.at("controlCenter.detailOpen"), mo.controlCenter.detailOpen);
+        readSpring(m.at("controlCenter.detailClose"), mo.controlCenter.detailClose);
+        readSpring(m.at("controlCenter.press"), mo.controlCenter.press);
+        readSpring(m.at("controlCenter.toggle"), mo.controlCenter.toggle);
+        readD(m.at("controlCenter.pressScale"), mo.controlCenter.pressScale);
         readSpring(m.at("spotlight.show"), mo.spotlight.show);
         readSpring(m.at("spotlight.hide"), mo.spotlight.hide);
         readSpring(m.at("spotlight.expand"), mo.spotlight.expand);

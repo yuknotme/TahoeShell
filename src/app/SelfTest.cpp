@@ -191,6 +191,18 @@ void App::startSelfTest() {
         if (!bars_.empty()) bars_.front()->requestSnapshot(dir + L"cc-bar.png", nullptr);
         requestFrame();
     }});
+    // Подробные панели (только смотрим — ничего не переключаем)
+    for (auto [id, name] : {std::pair{ControlCenter::Id::WiFi, L"wifi"}, std::pair{ControlCenter::Id::Sound, L"sound"},
+                            std::pair{ControlCenter::Id::Display, L"display"}, std::pair{ControlCenter::Id::Bluetooth, L"bluetooth"}}) {
+        S.push_back({150, [=]() mutable { cc_.testOpenDetail(id); }});
+        S.push_back({1500, [=]() mutable {
+            check(cc_.detailOpen(), "Control Center detail opens: " + narrow(name));
+            cc_.requestSnapshot(dir + L"cc-detail-" + name + L".png", nullptr);
+            requestFrame();
+        }});
+        S.push_back({200, [=]() mutable { cc_.testOpenDetail(ControlCenter::Id::None); }});
+        S.push_back({600, [=]() mutable { check(!cc_.detailOpen(), "detail closes back to grid: " + narrow(name)); }});
+    }
     S.push_back({400, [=]() mutable {
         if (!bars_.empty()) toggleControlCenter(bars_.front().get());
     }});

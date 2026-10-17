@@ -14,8 +14,10 @@ void VolumeHud::showVolume(POINT anchor, const MonitorInfo& monitor, Backdrop* b
         const auto& c = env_.cfg->theme().controlCenter;
         const float s = env_.cfg->scaleFor(monitor.scale, monitor.rect);
         int w = (int)std::ceil(c.hudWidth * s), h = (int)std::ceil(c.hudHeight * s);
-        int right = std::min<int>(anchor.x, monitor.work.right - (int)std::round(8 * s));
-        RECT content{right - w, anchor.y, right, anchor.y + h};
+        // Как Пункт управления: по центру под значком, у края экрана — сдвиг внутрь
+        const int margin = (int)std::round(c.screenMargin * s);
+        int left = std::clamp<int>(anchor.x - w / 2, monitor.rect.left + margin, monitor.rect.right - margin - w);
+        RECT content{left, anchor.y, left + w, anchor.y + h};
         show(content, monitor, backdrop);
         float lum = backdropLuminance();
         lightText_ = lum < 0 || lum < 0.62f;

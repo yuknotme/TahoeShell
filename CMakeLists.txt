@@ -23,7 +23,7 @@ target_compile_options(TahoeShell PRIVATE /W4 /permissive- /utf-8 /Zc:__cplusplu
 target_link_libraries(TahoeShell PRIVATE
     d3d11 dxgi d2d1 dwrite dcomp d3dcompiler dwmapi windowsapp dxguid
     shcore shlwapi comctl32 uxtheme version propsys windowscodecs powrprof dxva2 wlanapi ole32
-    mfplat mfreadwrite mfuuid)
+    mfplat mfreadwrite mfuuid bthprops)
 
 # Шейдер вшивается в exe как ресурс (res/app.rc) — пересобирать при изменении.
 set_property(SOURCE res/app.rc APPEND PROPERTY OBJECT_DEPENDS

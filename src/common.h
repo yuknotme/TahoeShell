@@ -52,6 +52,7 @@ enum : UINT {
     WM_APP_HOOK_MOUSE,      // событие мыши из потока хуков (platform/InputHooks.h)
     WM_APP_HOOK_KEY,        // нажатие клавиши из потока хуков
     WM_APP_SEARCH,          // готовы файлы для Spotlight (wParam = поколение запроса)
+    WM_APP_DEVICES,         // готов список сетей/устройств для Пункта управления (wParam = DeviceLists::Kind)
 };
 
 struct RectF {

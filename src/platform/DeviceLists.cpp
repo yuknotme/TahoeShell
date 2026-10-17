@@ -1,0 +1,267 @@
+#include "platform/DeviceLists.h"
+#include "core/Log.h"
+
+#include <mmreg.h>
+#include <bluetoothapis.h>
+#include <functiondiscoverykeys_devpkey.h>
+#include <mmdeviceapi.h>
+#include <wlanapi.h>
+
+namespace tahoe {
+
+namespace {
+
+// Смена устройства вывода по умолчанию: публичного API нет, этим интерфейсом пользуется панель звука Windows
+// (и все известные переключатели устройств) с Windows 7.
+MIDL_INTERFACE("f8679f50-850a-41cf-9c72-430f290290c8")
+IPolicyConfig : public IUnknown {
+public:
+    virtual HRESULT STDMETHODCALLTYPE GetMixFormat(PCWSTR, WAVEFORMATEX**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetDeviceFormat(PCWSTR, INT, WAVEFORMATEX**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE ResetDeviceFormat(PCWSTR) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetDeviceFormat(PCWSTR, WAVEFORMATEX*, WAVEFORMATEX*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetProcessingPeriod(PCWSTR, INT, PINT64, PINT64) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetProcessingPeriod(PCWSTR, PINT64) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetShareMode(PCWSTR, void*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetShareMode(PCWSTR, void*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetPropertyValue(PCWSTR, const PROPERTYKEY&, PROPVARIANT*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetPropertyValue(PCWSTR, const PROPERTYKEY&, PROPVARIANT*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetDefaultEndpoint(PCWSTR id, ERole role) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetEndpointVisibility(PCWSTR, INT) = 0;
+};
+const CLSID kPolicyConfigClient = {0x870af99c, 0x171d, 0x4f9e, {0xaf, 0x0d, 0xe6, 0x3d, 0xf4, 0x0c, 0x2b, 0xc9}};
+
+std::string symbolForClass(ULONG cod) {
+    const ULONG major = (cod >> 8) & 0x1F, minor = (cod >> 2) & 0x3F;
+    switch (major) {
+    case 0x01: return "laptopcomputer";
+    case 0x02: return "iphone";
+    case 0x04: return minor == 0x06 || minor == 0x01 ? "headphones" : "hifispeaker";
+    case 0x05: return (minor & 0x10) ? "keyboard" : (minor & 0x20) ? "computermouse" : "gamecontroller";
+    default: return "dot.radiowaves.left.and.right";
+    }
+}
+
+} // namespace
+
+void DeviceLists::start(HWND notify) {
+    notify_ = notify;
+    thread_ = std::thread([this] { worker(); });
+}
+
+void DeviceLists::stop() {
+    {
+        std::lock_guard lock(mutex_);
+        quit_ = true;
+    }
+    cv_.notify_all();
+    if (thread_.joinable()) thread_.join();
+}
+
+void DeviceLists::request(Kind kind) {
+    {
+        std::lock_guard lock(mutex_);
+        want_ |= 1 << kind;
+    }
+    cv_.notify_all();
+}
+
+void DeviceLists::connectWifi(const WifiNetwork& n) {
+    {
+        std::lock_guard lock(mutex_);
+        jobs_.push_back({1, n.profile});
+        wifiIface_ = n.iface;
+    }
+    cv_.notify_all();
+}
+
+void DeviceLists::setDefaultOutput(const std::wstring& id) {
+    {
+        std::lock_guard lock(mutex_);
+        jobs_.push_back({2, id});
+        for (auto& o : outputs_) o.isDefault = o.id == id; // сразу отметить выбранное
+    }
+    cv_.notify_all();
+}
+
+std::vector<WifiNetwork> DeviceLists::wifi() const {
+    std::lock_guard lock(mutex_);
+    return wifi_;
+}
+std::vector<BluetoothDevice> DeviceLists::bluetooth() const {
+    std::lock_guard lock(mutex_);
+    return bt_;
+}
+std::vector<AudioOutput> DeviceLists::outputs() const {
+    std::lock_guard lock(mutex_);
+    return outputs_;
+}
+
+void DeviceLists::worker() {
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    for (;;) {
+        int want = 0;
+        std::vector<std::pair<int, std::wstring>> jobs;
+        GUID iface{};
+        {
+            std::unique_lock lock(mutex_);
+            cv_.wait(lock, [&] { return quit_ || want_ || !jobs_.empty(); });
+            if (quit_) break;
+            want = want_;
+            want_ = 0;
+            jobs.swap(jobs_);
+            iface = wifiIface_;
+        }
+        for (auto& [kind, arg] : jobs) {
+            if (kind == 1) {
+                // Подключение по сохранённому профилю (как клик по известной сети в macOS)
+                HANDLE h = nullptr;
+                DWORD ver = 0;
+                if (WlanOpenHandle(2, nullptr, &ver, &h) == ERROR_SUCCESS) {
+                    WLAN_CONNECTION_PARAMETERS p{};
+                    p.wlanConnectionMode = wlan_connection_mode_profile;
+                    p.strProfile = arg.c_str();
+                    p.dot11BssType = dot11_BSS_type_any;
+                    DWORD r = WlanConnect(h, &iface, &p, nullptr);
+                    TLOG("devices: wifi connect '%s' -> %lu", narrow(arg).c_str(), r);
+                    WlanCloseHandle(h, nullptr);
+                }
+                want |= 1 << WiFi;
+            } else if (kind == 2) {
+                ComPtr<IPolicyConfig> policy;
+                if (SUCCEEDED(CoCreateInstance(kPolicyConfigClient, nullptr, CLSCTX_ALL, __uuidof(IPolicyConfig), (void**)&policy))) {
+                    for (ERole role : {eConsole, eMultimedia, eCommunications}) policy->SetDefaultEndpoint(arg.c_str(), role);
+                }
+                want |= 1 << Audio;
+            }
+        }
+        if (want & (1 << WiFi)) {
+            readWifi(true);
+            PostMessageW(notify_, WM_APP_DEVICES, WiFi, 0);
+        }
+        if (want & (1 << Bluetooth)) {
+            readBluetooth();
+            PostMessageW(notify_, WM_APP_DEVICES, Bluetooth, 0);
+        }
+        if (want & (1 << Audio)) {
+            readOutputs();
+            PostMessageW(notify_, WM_APP_DEVICES, Audio, 0);
+        }
+    }
+    CoUninitialize();
+}
+
+void DeviceLists::readWifi(bool scan) {
+    std::vector<WifiNetwork> out;
+    HANDLE h = nullptr;
+    DWORD ver = 0;
+    if (WlanOpenHandle(2, nullptr, &ver, &h) != ERROR_SUCCESS) return;
+    PWLAN_INTERFACE_INFO_LIST ifs = nullptr;
+    if (WlanEnumInterfaces(h, nullptr, &ifs) == ERROR_SUCCESS && ifs) {
+        for (DWORD i = 0; i < ifs->dwNumberOfItems; ++i) {
+            const GUID g = ifs->InterfaceInfo[i].InterfaceGuid;
+            // Сканирование эфира — не чаще раза в 8 с (драйвер всё равно отдаёт кэш)
+            if (scan && GetTickCount64() - lastScan_ > 8000) {
+                WlanScan(h, &g, nullptr, nullptr, nullptr);
+                lastScan_ = GetTickCount64();
+            }
+            PWLAN_AVAILABLE_NETWORK_LIST nets = nullptr;
+            if (WlanGetAvailableNetworkList(h, &g, 0, nullptr, &nets) == ERROR_SUCCESS && nets) {
+                for (DWORD k = 0; k < nets->dwNumberOfItems; ++k) {
+                    const auto& n = nets->Network[k];
+                    if (n.dot11Ssid.uSSIDLength == 0) continue; // скрытые сети
+                    WifiNetwork w;
+                    w.ssid = widen(std::string((const char*)n.dot11Ssid.ucSSID, n.dot11Ssid.uSSIDLength));
+                    w.profile = n.strProfileName;
+                    w.signal = (int)n.wlanSignalQuality;
+                    w.secured = n.bSecurityEnabled != FALSE;
+                    w.connected = (n.dwFlags & WLAN_AVAILABLE_NETWORK_CONNECTED) != 0;
+                    w.iface = g;
+                    // Одна строка на сеть: подключённая или с профилем важнее, затем сильнее сигнал
+                    auto it = std::find_if(out.begin(), out.end(), [&](const WifiNetwork& x) { return x.ssid == w.ssid; });
+                    if (it == out.end()) out.push_back(w);
+                    else if (w.connected || (it->profile.empty() && !w.profile.empty()) || w.signal > it->signal) *it = w;
+                }
+                WlanFreeMemory(nets);
+            }
+        }
+        WlanFreeMemory(ifs);
+    }
+    WlanCloseHandle(h, nullptr);
+    std::sort(out.begin(), out.end(), [](const WifiNetwork& a, const WifiNetwork& b) {
+        if (a.connected != b.connected) return a.connected;
+        if (a.profile.empty() != b.profile.empty()) return !a.profile.empty();
+        return a.signal > b.signal;
+    });
+    std::lock_guard lock(mutex_);
+    wifi_ = std::move(out);
+}
+
+void DeviceLists::readBluetooth() {
+    std::vector<BluetoothDevice> out;
+    BLUETOOTH_DEVICE_SEARCH_PARAMS p{sizeof(p)};
+    p.fReturnAuthenticated = TRUE;
+    p.fReturnRemembered = TRUE;
+    p.fReturnConnected = TRUE;
+    p.fIssueInquiry = FALSE; // только сопряжённые — без долгого поиска в эфире
+    BLUETOOTH_DEVICE_INFO info{sizeof(info)};
+    HBLUETOOTH_DEVICE_FIND f = BluetoothFindFirstDevice(&p, &info);
+    if (f) {
+        do {
+            BluetoothDevice d;
+            d.name = info.szName;
+            d.connected = info.fConnected != FALSE;
+            d.symbol = symbolForClass(info.ulClassofDevice);
+            if (!d.name.empty() && std::none_of(out.begin(), out.end(), [&](const BluetoothDevice& x) { return x.name == d.name; }))
+                out.push_back(d);
+            info = BLUETOOTH_DEVICE_INFO{sizeof(info)};
+        } while (BluetoothFindNextDevice(f, &info));
+        BluetoothFindDeviceClose(f);
+    }
+    std::stable_sort(out.begin(), out.end(), [](const BluetoothDevice& a, const BluetoothDevice& b) { return a.connected && !b.connected; });
+    std::lock_guard lock(mutex_);
+    bt_ = std::move(out);
+}
+
+void DeviceLists::readOutputs() {
+    std::vector<AudioOutput> out;
+    ComPtr<IMMDeviceEnumerator> en;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&en)))) return;
+    std::wstring defId;
+    ComPtr<IMMDevice> def;
+    if (SUCCEEDED(en->GetDefaultAudioEndpoint(eRender, eMultimedia, &def))) {
+        LPWSTR id = nullptr;
+        if (SUCCEEDED(def->GetId(&id))) {
+            defId = id;
+            CoTaskMemFree(id);
+        }
+    }
+    ComPtr<IMMDeviceCollection> col;
+    if (SUCCEEDED(en->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &col))) {
+        UINT n = 0;
+        col->GetCount(&n);
+        for (UINT i = 0; i < n; ++i) {
+            ComPtr<IMMDevice> d;
+            if (FAILED(col->Item(i, &d))) continue;
+            AudioOutput o;
+            LPWSTR id = nullptr;
+            if (SUCCEEDED(d->GetId(&id))) {
+                o.id = id;
+                CoTaskMemFree(id);
+            }
+            ComPtr<IPropertyStore> props;
+            if (SUCCEEDED(d->OpenPropertyStore(STGM_READ, &props))) {
+                PROPVARIANT v;
+                PropVariantInit(&v);
+                if (SUCCEEDED(props->GetValue(PKEY_Device_FriendlyName, &v)) && v.vt == VT_LPWSTR) o.name = v.pwszVal;
+                PropVariantClear(&v);
+            }
+            o.isDefault = o.id == defId;
+            out.push_back(o);
+        }
+    }
+    std::lock_guard lock(mutex_);
+    outputs_ = std::move(out);
+}
+
+} // namespace tahoe

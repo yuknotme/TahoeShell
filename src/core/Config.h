@@ -172,26 +172,38 @@ struct DockTheme {
 
 // Пункт управления и индикатор громкости [M] по apple-press/control-center.jpg и tahoe-2025/ms-volume-brightness.png
 struct ControlCenterTheme {
-    float cell = 67;          // размер ячейки сетки (круглая кнопка)
-    float gap = 13.5f;
+    float cell = 58;          // размер ячейки сетки (круглая кнопка)
+    float gap = 11.3f;
     int columns = 4;
-    float offsetY = 6.8f;     // от строки меню до первого ряда
+    float offsetY = 6;        // от строки меню до первого ряда
+    float screenMargin = 10;  // панель по центру под значком, но не ближе к краю экрана
     float moduleRadius = 0.44f; // радиус квадратного модуля (Now Playing) в долях ячейки
     float sliderRadius = 0.39f; // радиус модуля-слайдера в долях ячейки
-    float iconCircle = 37.5f; // круг со значком в широких плитках
-    float glyph = 22;         // символ в круглой кнопке
-    float tileSymbol = 18.3f; // символ в круге плитки
-    float tileTextX = 60;     // начало подписей плитки от её левого края
-    float titleBaseline = 29.5f, subtitleBaseline = 46.2f; // базовые линии подписей плитки от её верха
-    float titleSize = 13;
-    float subtitleSize = 11;
-    float sliderTitleX = 18.4f, sliderTitleBaseline = 23.2f;
-    float trackY = 44;        // центр полосы слайдера от верха модуля
-    float trackStart = 34, trackEndInset = 35.7f;
-    float sliderIconX = 20.5f, sliderIconRightX = 23.8f; // центры значков от левого/правого края
-    float sliderIconSmall = 9.5f, sliderIconBig = 11.0f, speakerSmall = 11.5f, speakerBig = 11.5f;
-    float npArt = 42, npPad = 15, npTitleBaseline = 90, npControlsY = 119.5f, npSkipDX = 39, npPlay = 22, npSkip = 17;
-    float trackHeight = 4;    // полоса слайдера
+    float iconCircle = 31.5f; // круг со значком в широких плитках
+    float glyph = 19;         // символ в круглой кнопке
+    float tileSymbol = 15.8f; // символ в круге плитки
+    float tileTextX = 52;     // начало подписей плитки от её левого края
+    float titleBaseline = 25.6f, subtitleBaseline = 40.5f; // базовые линии подписей плитки от её верха
+    float titleSize = 11.5f;
+    float subtitleSize = 10;
+    float sliderTitleX = 15.6f, sliderTitleBaseline = 20.1f;
+    float trackY = 37.9f;     // центр полосы слайдера от верха модуля
+    float trackStart = 29.4f, trackEndInset = 30.9f;
+    float sliderIconX = 17.8f, sliderIconRightX = 20.6f; // центры значков от левого/правого края
+    float sliderIconSmall = 8.2f, sliderIconBig = 9.5f, speakerSmall = 10, speakerBig = 10;
+    float npArt = 36.4f, npPad = 13.5f, npTitleBaseline = 77.5f, npControlsY = 103.5f, npSkipDX = 33.8f, npPlay = 19, npSkip = 14.7f;
+    float editHeight = 21, editPadH = 13, editGap = 21.5f, editTextSize = 11; // кнопка «Изменить пункты…»
+    float soundTrackEndInset = 64, soundIconRightX = 53.7f, outputButtonX = 24.3f, outputButtonSize = 19; // «Звук» с кнопкой выхода
+    struct Detail { // подробная панель (сети Wi-Fi, выход звука …)
+        float padX = 14, padTop = 6, padBottom = 8;
+        float headerHeight = 40, headerTitleSize = 13, headerBaseline = 25, switchWidth = 32, switchHeight = 18;
+        float sectionHeight = 24, sectionTitleSize = 11, sectionBaseline = 17;
+        float itemHeight = 32, itemCircle = 24, itemSymbol = 11.5f, itemTextSize = 13, itemTextX = 46, itemBaseline = 20.5f;
+        float footerHeight = 28, footerBaseline = 18.5f, separatorHeight = 11, sliderHeight = 34;
+        float highlightInset = 6, highlightRadius = 8;
+        int maxItems = 8;
+    } detail;
+    float trackHeight = 3.5f; // полоса слайдера
     float hudWidth = 254, hudHeight = 54.6f, hudTrack = 3;
     float hudTitleX = 14, hudTitleBaseline = 20.2f, hudTrackY = 35.3f, hudTrackStart = 26.6f, hudTrackEndInset = 33;
     float hudIconX = 16.7f, hudIconRightX = 21, hudIcon = 10.5f, hudDotsDY = 4.5f;
@@ -274,6 +286,9 @@ struct Motion {
     struct {
         SpringParams open{0.10, 1.0}, close{0.14, 1.0};
         double appearScale = 0.97;
+        SpringParams detailOpen{0.32, 0.86}, detailClose{0.26, 1.0};
+        SpringParams press{0.12, 1.0}, toggle{0.22, 1.0};
+        double pressScale = 0.95;
     } controlCenter;
     struct {
         SpringParams show{0.10, 1.0}, hide{0.12, 1.0}, expand{0.27, 0.70}, collapse{0.36, 1.0};
