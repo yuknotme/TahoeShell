@@ -1,0 +1,27 @@
+{
+ "out": "../../build/compare/dock-glass-ours.png",
+ "scale": 1.0,
+ "image": "../../reference/apple-guide-26/dock-clean.png",
+ "crop": [
+  0,
+  50,
+  1144,
+  76
+ ],
+ "glass": {
+  "style": "dock.light",
+  "shaders": "../../shaders",
+  "shapes": [
+   {
+    "rect": [
+     4.5,
+     8.5,
+     1134.5,
+     60.5
+    ],
+    "radius": 15.5
+   }
+  ]
+ },
+ "items": []
+}

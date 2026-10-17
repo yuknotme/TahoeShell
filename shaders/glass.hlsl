@@ -22,6 +22,8 @@ cbuffer Glass : register(b0)
     float4 light;           // dir.x, dir.y, specular, rimWidth
     float4 extra;           // rim, shadowRadius, shadowOpacity, shadowOffsetY
     float4 outline;         // rgb, alpha (тонкий контур снаружи формы, 1 px)
+    float4 rim2;            // rimSaturation, rimBase, rimPower, innerLine
+    float4 adapt;           // adaptTarget, adaptAmount, outlineWidth, rimLod
     float4 lut[16];         // d(x)/maxDisplacement для x = 0..1, 64 значения
 };
 
@@ -92,8 +94,9 @@ float4 PSMain(VSOut input) : SV_Target
     float sh = saturate(1.0 - ds / shadowRadius);
     float shadowA = extra.z * sh * sh * opacity;
 
-    // --- контур: 1 px сразу за краем ---
-    float outlineA = outline.a * saturate(1.0 - abs(d - 0.5)) * opacity;
+    // --- контур сразу за краем (у Tahoe — едва заметная тёмная «тень касания» 1–2 px) ---
+    float ow = max(adapt.z, 1.0);
+    float outlineA = outline.a * saturate(1.0 - abs(d - ow * 0.5) / (ow * 0.5 + 0.5)) * opacity;
 
     float coverage = saturate(0.5 - d);
     if (coverage <= 0.0)
@@ -135,27 +138,46 @@ float4 PSMain(VSOut input) : SV_Target
     }
 
     // --- тон ---
-    float luma = dot(c, float3(0.2126, 0.7152, 0.0722));
+    const float3 W = float3(0.2126, 0.7152, 0.0722);
+    float luma = dot(c, W);
     c = lerp(luma.xxx, c, tone.y);
+    // Адаптивность Regular-стекла [M]: яркость фона «сжимается» к среднему уровню —
+    // над светлым стекло темнее фона, над тёмным светлее (оттенок и насыщенность сохраняются)
+    if (adapt.y > 0.0)
+    {
+        float l0 = max(dot(c, W), 1e-3);
+        float l1 = lerp(l0, adapt.x, adapt.y);
+        c = c * (l1 / l0);
+    }
     c += tone.z;
     c = lerp(c, tint.rgb, tint.a);
     c += tone.w * pow(1.0 - x, 3.0);
 
-    // --- кромка и блик ---
+    // --- кромка [M, apple-guide-26/cc-full.png] ---
+    // Тонкая светящаяся линия цвета фона: фон у самого края, насыщеннее и ярче. Ярче всего там,
+    // где край смотрит на свет или прямо от него (вверху слева и внизу справа), почти не видна
+    // на перпендикулярной диагонали. Сразу внутри — тончайшая тёмная линия.
     float rimW = max(light.w, 0.001);
-    float band = saturate(1.0 - inside / rimW);       // ровная полоса rimW px от края
-    float rim = extra.x * band;
+    float band = saturate(rimW + 0.5 - inside);         // полоса rimW px со сглаженной внутренней границей
+    float inner = saturate(1.0 - abs(inside - rimW - 0.75) / 0.75) * (1.0 - band);
     float2 L = normalize(light.xy);
-    float facing = dot(n, L);
-    float glint = exp(-pow(inside / (rimW * 2.5), 2.0));
-    float spec = light.z * glint * (pow(saturate(facing), 3.0) + 0.6 * pow(saturate(-facing), 3.0));
-    c += rim + spec;
+    float facing = abs(dot(n, L));
+    float s = rim2.y + (1.0 - rim2.y) * pow(facing, max(rim2.z, 0.01));
+    float3 edge = c;
+    if (backdrop.z > 0.5)
+        edge = bgTex.SampleLevel(bgSampler, (p + backdrop.xy + n * 1.0) / viewport.zw, adapt.w).rgb; // фон сразу за краем
+    float edgeLuma = dot(edge, W);
+    edge = lerp(edgeLuma.xxx, edge, rim2.x);            // насыщеннее фона
+    float3 rimC = edge + light.z * s;                   // и ярче — больше там, где край «ловит» свет
+    float rimMix = saturate(extra.x * band * s);
+    c = lerp(c, rimC, rimMix);
+    c *= 1.0 - rim2.w * inner;
     c = saturate(c);
 
     if (debugMode == 1) c = float3(coverage, x, band);
     else if (debugMode == 2) c = float3(n * 0.5 + 0.5, 0);
     else if (debugMode == 3) c = float3(abs(disp) / max(lens.y * shape.w, 0.001), lensK);
-    else if (debugMode == 4) c = (rim + spec).xxx;
+    else if (debugMode == 4) c = (rimMix * s).xxx;
 
     float a = coverage * opacity;
     float4 glass = float4(c * a, a);

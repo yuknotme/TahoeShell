@@ -24,6 +24,9 @@ public:
     bool tracking() const { return tracking_; }
     MenuBar* bar() const { return bar_; }
     int barIndex() const { return barIndex_; }
+    // События из потока хуков (App пересылает WM_APP_HOOK_MOUSE / WM_APP_HOOK_KEY)
+    void onHookMouse(WPARAM msg, POINT pt);
+    void onHookKey(DWORD vk);
 
     bool tick(double dt);
     bool needsRender() const;
@@ -32,8 +35,6 @@ public:
     void requestSnapshot(std::wstring path, std::function<void()> done, int level = 0);
 
 private:
-    static LRESULT CALLBACK mouseHook(int code, WPARAM wp, LPARAM lp);
-    static LRESULT CALLBACK keyHook(int code, WPARAM wp, LPARAM lp);
     bool onMouse(WPARAM msg, POINT pt);
     bool onKey(DWORD vk);
     void startTracking();
@@ -52,7 +53,6 @@ private:
     MenuBar* bar_ = nullptr;
     int barIndex_ = -1;
     bool tracking_ = false;
-    HHOOK mouseHook_ = nullptr, keyHook_ = nullptr;
     POINT downPt_{};
     double openedAt_ = 0, now_ = 0;
     bool mouseDownInside_ = false;

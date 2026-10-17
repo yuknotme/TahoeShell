@@ -52,6 +52,8 @@ public:
     HWND inputWindow() const { return hit_; }
     RECT ignoreClickRect{};
     std::function<void()> onHidden;
+    // Нажатие кнопки мыши где угодно на экране (из потока хуков): закрывает окна, по которым промахнулись
+    static void onGlobalMouse(WPARAM msg, POINT pt);
 
 protected:
     // Всё ниже — в координатах содержимого, в пикселях (pt(…) переводит из pt)
@@ -78,7 +80,7 @@ protected:
 private:
     static LRESULT CALLBACK visualProc(HWND, UINT, WPARAM, LPARAM);
     static LRESULT CALLBACK hitProc(HWND, UINT, WPARAM, LPARAM);
-    static LRESULT CALLBACK mouseHook(int code, WPARAM wp, LPARAM lp);
+    static void updateWatch(); // нужны ли хуку нажатия кнопок
     void ensureWindows();
 
     HWND visual_ = nullptr, hit_ = nullptr;
@@ -89,7 +91,6 @@ private:
     RECT window_{}, content_{};
     bool open_ = false;
     bool dirty_ = false;
-    HHOOK hook_ = nullptr;
     std::vector<RECT> lastRects_;
     std::wstring snapshotPath_;
     std::function<void()> snapshotDone_;

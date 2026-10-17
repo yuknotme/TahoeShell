@@ -1,5 +1,6 @@
 #include "ui/GlassPopup.h"
 #include "core/Log.h"
+#include "platform/InputHooks.h"
 #include "render/Snapshot.h"
 
 namespace tahoe {
@@ -56,17 +57,20 @@ LRESULT CALLBACK GlassPopup::hitProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
-LRESULT CALLBACK GlassPopup::mouseHook(int code, WPARAM wp, LPARAM lp) {
-    if (code == HC_ACTION && (wp == WM_LBUTTONDOWN || wp == WM_RBUTTONDOWN)) {
-        POINT pt = reinterpret_cast<MSLLHOOKSTRUCT*>(lp)->pt;
-        auto open = g_openPopups;
-        for (GlassPopup* p : open) {
-            if (!p->open_ || !p->dismissOnOutsideClick) continue;
-            if (PtInRect(&p->content_, pt) || PtInRect(&p->ignoreClickRect, pt)) continue;
-            p->hide(true); // клик мимо закрывает и проходит дальше
-        }
+void GlassPopup::onGlobalMouse(WPARAM msg, POINT pt) {
+    if (msg != WM_LBUTTONDOWN && msg != WM_RBUTTONDOWN) return;
+    auto open = g_openPopups;
+    for (GlassPopup* p : open) {
+        if (!p->open_ || !p->dismissOnOutsideClick) continue;
+        if (PtInRect(&p->content_, pt) || PtInRect(&p->ignoreClickRect, pt)) continue;
+        p->hide(true); // клик мимо закрывает и проходит дальше
     }
-    return CallNextHookEx(nullptr, code, wp, lp);
+}
+
+void GlassPopup::updateWatch() {
+    bool any = false;
+    for (GlassPopup* p : g_openPopups) any |= p->open_ && p->dismissOnOutsideClick;
+    InputHooks::get().setPopupWatch(any);
 }
 
 void GlassPopup::init(const Env& env) {
@@ -156,7 +160,7 @@ void GlassPopup::show(const RECT& content, const MonitorInfo& monitor, Backdrop*
         open_ = true;
         appear_.setTarget(1.0, env_.cfg->motion().controlCenter.open);
         g_openPopups.push_back(this);
-        if (!hook_ && dismissOnOutsideClick) hook_ = SetWindowsHookExW(WH_MOUSE_LL, mouseHook, GetModuleHandleW(nullptr), 0);
+        updateWatch();
     }
     ShowWindow(visual_, SW_SHOWNOACTIVATE);
     if (windowMode) {
@@ -184,8 +188,7 @@ void GlassPopup::hide(bool animated) {
     if (!open_) return;
     open_ = false;
     g_openPopups.erase(std::remove(g_openPopups.begin(), g_openPopups.end(), this), g_openPopups.end());
-    if (hook_) UnhookWindowsHookEx(hook_);
-    hook_ = nullptr;
+    updateWatch();
     if (hit_) ShowWindow(hit_, SW_HIDE);
     if (GetCapture() == hit_) ReleaseCapture();
     if (animated) appear_.setTarget(0.0, env_.cfg->motion().controlCenter.close);

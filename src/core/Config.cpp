@@ -70,11 +70,25 @@ void readGlass(const Json& j, GlassStyle& g) {
     readF(j["rimWidth"], g.rimWidth);
     readF(j["innerGlow"], g.innerGlow);
     readColor(j["outline"], g.outline);
+    readF(j["outlineWidth"], g.outlineWidth);
+    readF(j["rimSaturation"], g.rimSaturation);
+    readF(j["rimBase"], g.rimBase);
+    readF(j["rimPower"], g.rimPower);
+    readF(j["innerLine"], g.innerLine);
+    readF(j["rimLod"], g.rimLod);
+    readF(j["adaptTarget"], g.adaptTarget);
+    readF(j["adaptAmount"], g.adaptAmount);
     g.ior = std::max(1.01f, g.ior);
     readF(j["shadowRadius"], g.shadowRadius);
     readF(j["shadowOpacity"], g.shadowOpacity);
     readF(j["shadowOffsetY"], g.shadowOffsetY);
 }
+
+} // namespace
+
+void applyGlassJson(const Json& j, GlassStyle& g) { readGlass(j, g); }
+
+namespace {
 
 void readPalette(const Json& j, Palette& p) {
     if (!j.isObject()) return;
@@ -389,6 +403,7 @@ bool Config::load(const std::wstring& dir) {
         readD(d.at("autohide.hideDelay"), md.autohideHideDelay);
         readSpring(d.at("autohide.slide"), md.autohideSlide);
         readD(d.at("poof.duration"), md.poofDuration);
+        if (d["hoverCheckMs"].isNumber()) md.hoverCheckMs = (UINT)std::clamp(d["hoverCheckMs"].num(), 30.0, 1000.0);
         readSpring(m.at("menu.open"), mo.menu.open);
         readSpring(m.at("menu.close"), mo.menu.close);
         readD(m.at("menu.blink"), mo.menu.blink);

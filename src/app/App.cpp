@@ -4,6 +4,7 @@
 #include "core/Paths.h"
 #include "design/Design.h"
 #include "platform/Autostart.h"
+#include "platform/InputHooks.h"
 #include "platform/Monitors.h"
 
 namespace tahoe {
@@ -178,6 +179,7 @@ bool App::init() {
     wnd_ = CreateWindowExW(WS_EX_TOOLWINDOW, kAppClass, L"TahoeShell", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, inst, nullptr);
     if (!wnd_) return false;
     taskbarCreatedMsg_ = RegisterWindowMessageW(L"TaskbarCreated");
+    InputHooks::get().start(wnd_);
 
     if (!dev_.create()) {
         MessageBoxW(nullptr, L"Не удалось инициализировать Direct3D 11.", L"TahoeShell", MB_ICONERROR);
@@ -301,6 +303,7 @@ void App::shutdown() {
     hud_.destroy();
     stack_.destroy();
     settings_.destroy();
+    InputHooks::get().stop();
     media_.stop();
     net_.stop();
     brightness_.stop();
@@ -554,6 +557,18 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP_RADIO:
     case WM_APP_BRIGHTNESS:
         cc_.invalidate();
+        return 0;
+    case WM_APP_HOOK_MOUSE: {
+        InputHooks::get().acknowledge();
+        if (wp == WM_MOUSEMOVE) InputHooks::get().moveConsumed();
+        POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        menus_.onHookMouse(wp, pt);
+        GlassPopup::onGlobalMouse(wp, pt);
+        return 0;
+    }
+    case WM_APP_HOOK_KEY:
+        InputHooks::get().acknowledge();
+        menus_.onHookKey((DWORD)wp);
         return 0;
     case WM_APP_ICON_READY:
         icons_.deliver([this](uint64_t id, IconImage img) {

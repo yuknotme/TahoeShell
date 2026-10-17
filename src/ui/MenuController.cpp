@@ -1,5 +1,6 @@
 #include "ui/MenuController.h"
 #include "core/Log.h"
+#include "platform/InputHooks.h"
 #include "ui/MenuBar.h"
 
 namespace tahoe {
@@ -31,49 +32,28 @@ MenuPanel& MenuController::panel(int level) {
 
 // ───────────────────────────── хуки ─────────────────────────────
 
+// Хуки живут в отдельном потоке (platform/InputHooks.h): они глотают нажатия, пока меню открыто,
+// и присылают события сюда — в onHookMouse / onHookKey.
 void MenuController::startTracking() {
     if (tracking_) return;
     tracking_ = true;
-    HINSTANCE inst = GetModuleHandleW(nullptr);
-    mouseHook_ = SetWindowsHookExW(WH_MOUSE_LL, mouseHook, inst, 0);
-    keyHook_ = SetWindowsHookExW(WH_KEYBOARD_LL, keyHook, inst, 0);
+    InputHooks::get().setMenuTracking(true);
 }
 
 void MenuController::stopTracking() {
     if (!tracking_) return;
     tracking_ = false;
-    if (mouseHook_) UnhookWindowsHookEx(mouseHook_);
-    if (keyHook_) UnhookWindowsHookEx(keyHook_);
-    mouseHook_ = keyHook_ = nullptr;
+    InputHooks::get().setMenuTracking(false);
 }
 
-LRESULT CALLBACK MenuController::mouseHook(int code, WPARAM wp, LPARAM lp) {
-    if (code == HC_ACTION && g_menu && g_menu->tracking_) {
-        auto* m = reinterpret_cast<MSLLHOOKSTRUCT*>(lp);
-        if (!(m->flags & LLMHF_INJECTED) && g_menu->onMouse(wp, m->pt)) return 1;
-    }
-    return CallNextHookEx(nullptr, code, wp, lp);
+void MenuController::onHookMouse(WPARAM msg, POINT pt) {
+    if (tracking_) onMouse(msg, pt);
 }
 
-LRESULT CALLBACK MenuController::keyHook(int code, WPARAM wp, LPARAM lp) {
-    if (code == HC_ACTION && g_menu && g_menu->tracking_) {
-        auto* k = reinterpret_cast<KBDLLHOOKSTRUCT*>(lp);
-        if (!(k->flags & LLKHF_INJECTED)) {
-            bool down = wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN;
-            switch (k->vkCode) {
-            case VK_SHIFT: case VK_LSHIFT: case VK_RSHIFT: case VK_CONTROL: case VK_LCONTROL: case VK_RCONTROL:
-            case VK_MENU: case VK_LMENU: case VK_RMENU:
-                break;
-            case VK_LWIN: case VK_RWIN:
-                if (down) g_menu->closeAll(false);
-                break;
-            default:
-                if (down) g_menu->onKey(k->vkCode);
-                return 1; // пока меню открыто, клавиши принадлежат меню
-            }
-        }
-    }
-    return CallNextHookEx(nullptr, code, wp, lp);
+void MenuController::onHookKey(DWORD vk) {
+    if (!tracking_) return;
+    if (vk == VK_LWIN || vk == VK_RWIN) closeAll(false);
+    else onKey(vk);
 }
 
 // ───────────────────────────── открытие ─────────────────────────────

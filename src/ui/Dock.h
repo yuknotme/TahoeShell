@@ -114,6 +114,7 @@ private:
     static LRESULT CALLBACK hitProc(HWND, UINT, WPARAM, LPARAM);
     static LRESULT CALLBACK visualProc(HWND, UINT, WPARAM, LPARAM);
     LRESULT onHitMessage(UINT msg, WPARAM wp, LPARAM lp);
+    void checkHover(); // курсор действительно над Dock? Иначе — снять увеличение
 
     void createWindows();
     void positionWindows();

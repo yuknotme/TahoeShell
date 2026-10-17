@@ -21,7 +21,17 @@ struct GlassStyle {
     float rim = 0.22f;            // ровная светлая кромка
     float rimWidth = 1.0f;        // pt
     float innerGlow = 0.0f;
-    Color outline{0, 0, 0, 0};    // тонкий контур 1 px снаружи (у меню в светлой теме — тёмный)
+    Color outline{0, 0, 0, 0};    // тонкий контур снаружи (у меню в светлой теме — тёмный)
+    float outlineWidth = 1.0f;    // pt
+    // Кромка Tahoe [M]: линия цвета фона (насыщеннее и ярче), сила зависит от угла к свету
+    float rimSaturation = 1.8f;   // насыщенность фона в кромке
+    float rimBase = 0.15f;        // сила кромки на «тёмной» диагонали (доля от максимума)
+    float rimPower = 1.5f;        // как быстро сила растёт к направлению света
+    float innerLine = 0.03f;      // тонкая тёмная линия сразу внутри кромки
+    float rimLod = 0.5f;          // размытие фона, из которого берётся цвет кромки (mip)
+    // Адаптивность: яркость под стеклом сжимается к adaptTarget на долю adaptAmount
+    float adaptTarget = 0.40f;
+    float adaptAmount = 0.0f;
     float shadowRadius = 12.0f;
     float shadowOpacity = 0.10f;
     float shadowOffsetY = 3.0f;
@@ -228,6 +238,7 @@ struct Motion {
         double autohideShowDelay = 0.5, autohideHideDelay = 0.35;
         SpringParams autohideSlide{0.45, 1.0};
         double poofDuration = 0.35;
+        UINT hoverCheckMs = 120; // как часто увеличенный Dock сверяет положение курсора
     } dock;
     struct {
         SpringParams open{0.10, 1.0}, close{0.20, 1.0};
@@ -276,6 +287,8 @@ private:
 };
 
 std::string readFileUtf8(const std::wstring& path, bool* ok = nullptr);
+// Поля стекла из JSON поверх имеющихся (как в theme.json → glass)
+void applyGlassJson(const Json& j, GlassStyle& g);
 bool writeFileUtf8(const std::wstring& path, const std::string& data);
 
 } // namespace tahoe

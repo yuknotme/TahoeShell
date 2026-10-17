@@ -20,6 +20,8 @@ struct alignas(16) GlassCB {
     float light[4];
     float extra[4];
     float outline[4];
+    float rim2[4];
+    float adapt[4];
     float lut[64];
 };
 static_assert(sizeof(GlassCB) % 16 == 0);
@@ -186,6 +188,14 @@ void GlassRenderer::draw(ID3D11RenderTargetView* rtv, UINT surfaceW, UINT surfac
     cb.outline[1] = style.outline.g;
     cb.outline[2] = style.outline.b;
     cb.outline[3] = style.outline.a;
+    cb.rim2[0] = style.rimSaturation;
+    cb.rim2[1] = style.rimBase;
+    cb.rim2[2] = style.rimPower;
+    cb.rim2[3] = style.innerLine;
+    cb.adapt[0] = style.adaptTarget;
+    cb.adapt[1] = style.adaptAmount;
+    cb.adapt[2] = style.outlineWidth * scale;
+    cb.adapt[3] = style.rimLod;
 
     D3D11_MAPPED_SUBRESOURCE m{};
     if (FAILED(ctx->Map(cb_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;

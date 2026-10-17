@@ -39,6 +39,7 @@
     },
     "dot": { "response": 0.25, "damping": 1.00 },
     "poof": { "duration": 0.35 },                   // облачко при удалении иконки из Dock [≈]
+    "hoverCheckMs": 120,                            // страховка: увеличенный Dock сверяет курсор (WM_MOUSELEAVE теряется)
     "autohide": {
       "enabled": false,
       "showDelay": 0.5,

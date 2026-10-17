@@ -49,6 +49,8 @@ enum : UINT {
     WM_APP_MEDIA,           // сменилось то, что играет (SMTC)
     WM_APP_RADIO,           // Wi-Fi / Bluetooth включили или выключили
     WM_APP_BRIGHTNESS,      // прочитана яркость монитора
+    WM_APP_HOOK_MOUSE,      // событие мыши из потока хуков (platform/InputHooks.h)
+    WM_APP_HOOK_KEY,        // нажатие клавиши из потока хуков
 };
 
 struct RectF {

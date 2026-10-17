@@ -15,6 +15,7 @@ namespace {
 constexpr wchar_t kVisualClass[] = L"TahoeShell.DockVisual";
 constexpr wchar_t kHitClass[] = L"TahoeShell.DockHit";
 constexpr wchar_t kRecycleBin[] = L"::{645FF040-5081-101B-9F08-00AA002F954E}";
+constexpr UINT_PTR kTimerHoverCheck = 7;
 
 
 // Иконка «во всю плитку» (квадрат/скруглённый квадрат) → обрезаем сквирклом; иначе — на подложку.
@@ -951,10 +952,16 @@ LRESULT Dock::onHitMessage(UINT msg, WPARAM wp, LPARAM lp) {
         if (!hovering_) {
             hovering_ = true;
             magnify_.setTarget(1.0, mo.magnifyEnter);
+            // WM_MOUSELEAVE иногда теряется (уход во время нажатия, смена формы окна под курсором) —
+            // пока Dock увеличен, сверяем положение курсора сами
+            if (!testMode_) SetTimer(hit_, kTimerHoverCheck, env_.cfg->motion().dock.hoverCheckMs, nullptr);
         }
         markDirty();
         return 0;
     }
+    case WM_TIMER:
+        if (wp == kTimerHoverCheck) checkHover();
+        return 0;
     case WM_MOUSELEAVE:
         tracking_ = false;
         edgeHover_ = false;
@@ -989,6 +996,7 @@ LRESULT Dock::onHitMessage(UINT msg, WPARAM wp, LPARAM lp) {
             items_[pressed]->press.setTarget(0.0, mo.press);
             if (idx == pressed) clickItem(idx);
         }
+        checkHover(); // отпустили за пределами Dock — WM_MOUSELEAVE уже не придёт
         markDirty();
         return 0;
     }
@@ -1001,8 +1009,10 @@ LRESULT Dock::onHitMessage(UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (pressIndex_ >= 0 && pressIndex_ < (int)items_.size()) items_[pressIndex_]->press.setTarget(0.0, mo.press);
         pressIndex_ = -1;
+        checkHover();
         markDirty();
-        return 0;    case WM_RBUTTONUP: {
+        return 0;
+    case WM_RBUTTONUP: {
         int idx = itemAt((float)GET_X_LPARAM(lp), (float)GET_Y_LPARAM(lp));
         if (idx >= 0) {
             POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
@@ -1013,6 +1023,31 @@ LRESULT Dock::onHitMessage(UINT msg, WPARAM wp, LPARAM lp) {
     }
     }
     return DefWindowProcW(hit_, msg, wp, lp);
+}
+
+void Dock::checkHover() {
+    if (testMode_ || !hit_) return;
+    if (!hovering_) {
+        KillTimer(hit_, kTimerHoverCheck);
+        return;
+    }
+    if (GetCapture() == hit_ || dragItem_) return;             // жест ещё идёт
+    if (env_.menus && env_.menus->tracking() && !env_.menus->bar()) return; // открыто меню иконки
+    POINT p;
+    GetCursorPos(&p);
+    ScreenToClient(hit_, &p);
+    bool inside = false;
+    for (auto& r : lastHitRects_)
+        if (PtInRect(&r, p)) {
+            inside = true;
+            break;
+        }
+    if (inside) return;
+    KillTimer(hit_, kTimerHoverCheck);
+    hovering_ = false;
+    tracking_ = false;
+    magnify_.setTarget(0.0, env_.cfg->motion().dock.magnifyExit);
+    markDirty();
 }
 
 // ───────────────────────────── файлы из Проводника ─────────────────────────────

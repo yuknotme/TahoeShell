@@ -20,6 +20,8 @@
 #include "core/Paths.h"
 #include "design/Design.h"
 #include "render/Device.h"
+#include "render/GlassRenderer.h"
+#include "render/Snapshot.h"
 
 namespace tahoe {
 
@@ -91,7 +93,83 @@ bool savePng(Device& dev, ID2D1Bitmap1* target, UINT w, UINT h, const std::wstri
     return ok;
 }
 
+const GlassStyle* glassStyleOf(const Config& cfg, const std::string& name) {
+    const Theme& t = cfg.theme();
+    if (name == "dock.light") return &t.glassLight;
+    if (name == "dock.dark") return &t.glassDark;
+    if (name == "control.light") return &t.controlGlassLight;
+    if (name == "control.dark") return &t.controlGlassDark;
+    if (name == "menu.light") return &t.menuGlassLight;
+    if (name == "menu.dark") return &t.menuGlassDark;
+    return nullptr;
+}
+
+ComPtr<ID3D11Texture2D> makeTexture(Device& dev, UINT w, UINT h, UINT mips, bool genMips) {
+    D3D11_TEXTURE2D_DESC d{};
+    d.Width = w;
+    d.Height = h;
+    d.MipLevels = mips;
+    d.ArraySize = 1;
+    d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    d.SampleDesc.Count = 1;
+    d.Usage = D3D11_USAGE_DEFAULT;
+    d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    d.MiscFlags = genMips ? D3D11_RESOURCE_MISC_GENERATE_MIPS : 0;
+    ComPtr<ID3D11Texture2D> tex;
+    dev.d3d->CreateTexture2D(&d, nullptr, &tex);
+    return tex;
+}
+
+ComPtr<ID2D1Bitmap1> d2dTargetFor(Device& dev, ID3D11Texture2D* tex) {
+    ComPtr<IDXGISurface> surf;
+    ComPtr<ID2D1Bitmap1> bmp;
+    if (FAILED(tex->QueryInterface(IID_PPV_ARGS(&surf)))) return bmp;
+    D2D1_BITMAP_PROPERTIES1 p = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+                                                        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+    dev.d2d->CreateBitmapFromDxgiSurface(surf.Get(), &p, &bmp);
+    return bmp;
+}
+
 } // namespace
+
+// Стекло поверх фона (эталонные обои без модулей) — та же отрисовка, что в приложении.
+// job.glass: { "style": "control.light", "shaders": "../../shaders",
+//              "shapes": [ {"rect": [x, y, w, h], "radius": r} ] }   — pt, как и остальное
+static bool renderGlassLayer(Device& dev, const Config& cfg, const Json& job, const std::wstring& jobDir, float s,
+                             ID3D11Texture2D* bg0, ID3D11Texture2D* out, UINT W, UINT H) {
+    const Json& g = job["glass"];
+    const GlassStyle* base = glassStyleOf(cfg, g["style"].str("control.light"));
+    if (!base) return false;
+    GlassStyle tuned = *base; // подбор параметров: поля glass.override поверх стиля из theme.json
+    applyGlassJson(g["override"], tuned);
+    const GlassStyle* style = &tuned;
+    std::wstring shaders = g["shaders"].isString() ? jobDir + widen(g["shaders"].str()) : L"";
+    GlassRenderer glass;
+    if (!glass.init(dev, shaders)) return false;
+    // Фон с полной цепочкой mip — шейдер размывает выборкой из уровней
+    UINT mips = 1;
+    while ((std::max(W, H) >> mips) > 0) ++mips;
+    auto bgMips = makeTexture(dev, W, H, mips, true);
+    dev.ctx->CopySubresourceRegion(bgMips.Get(), 0, 0, 0, 0, bg0, 0, nullptr);
+    ComPtr<ID3D11ShaderResourceView> srv;
+    dev.d3d->CreateShaderResourceView(bgMips.Get(), nullptr, &srv);
+    dev.ctx->GenerateMips(srv.Get());
+    ComPtr<ID3D11RenderTargetView> rtv;
+    dev.d3d->CreateRenderTargetView(out, nullptr, &rtv);
+    const float clear[4] = {0, 0, 0, 0};
+    dev.ctx->ClearRenderTargetView(rtv.Get(), clear);
+    BackdropView view{srv.Get(), W, H, 0, 0};
+    for (auto& sh : g["shapes"].items()) {
+        const Json& r = sh["rect"];
+        if (r.size() != 4) continue;
+        GlassShape shape;
+        shape.rect = RectF{(float)r[0].num() * s, (float)r[1].num() * s, (float)r[2].num() * s, (float)r[3].num() * s};
+        shape.radius = (float)sh["radius"].num(0) * s;
+        shape.cornerExponent = (float)sh["exponent"].num(2.0);
+        glass.draw(rtv.Get(), W, H, view, *style, shape, s, GlassDebug::Off);
+    }
+    return true;
+}
 
 int runSpecimen(const std::wstring& configDir, const std::wstring& jobPath) {
     logInit(appDataDir() + L"\\specimen-log.txt");
@@ -120,10 +198,21 @@ int runSpecimen(const std::wstring& configDir, const std::wstring& jobPath) {
     }
     auto* d2d = dev.d2d.Get();
 
-    D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET,
-                                                            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+    const std::wstring jobDir = jobPath.substr(0, jobPath.find_last_of(L"\\/") + 1);
+    const bool glassMode = job["glass"].isObject();
+    ComPtr<ID3D11Texture2D> bg0, outTex; // режим стекла: фон и слой стекла+текста — текстуры D3D
     ComPtr<ID2D1Bitmap1> target;
-    if (FAILED(d2d->CreateBitmap(D2D1::SizeU(W, H), nullptr, 0, &props, &target))) return 4;
+    if (glassMode) {
+        bg0 = makeTexture(dev, W, H, 1, false);
+        outTex = makeTexture(dev, W, H, 1, false);
+        if (!bg0 || !outTex) return 4;
+        target = d2dTargetFor(dev, bg0.Get());
+    } else {
+        D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET,
+                                                                D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+        d2d->CreateBitmap(D2D1::SizeU(W, H), nullptr, 0, &props, &target);
+    }
+    if (!target) return 4;
     ComPtr<ID2D1SolidColorBrush> brush;
     d2d->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 1), &brush);
 
@@ -142,6 +231,15 @@ int runSpecimen(const std::wstring& configDir, const std::wstring& jobPath) {
             d2d->DrawBitmap(bmp.Get(), D2D1::RectF(0, 0, src.right - src.left, src.bottom - src.top), 1.0f,
                             D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, &src);
         }
+    }
+    if (glassMode) {
+        // Фон готов — стекло поверх него, затем текст и символы на слой стекла
+        if (FAILED(d2d->EndDraw())) return 5;
+        d2d->SetTarget(nullptr);
+        if (!renderGlassLayer(dev, cfg, job, jobDir, s, bg0.Get(), outTex.Get(), W, H)) return 6;
+        target = d2dTargetFor(dev, outTex.Get());
+        d2d->SetTarget(target.Get());
+        d2d->BeginDraw();
     }
     const bool dark = job["dark"].boolean(false);
     const D2D1_COLOR_F defColor = dark ? D2D1::ColorF(1, 1, 1, 0.85f) : D2D1::ColorF(0, 0, 0, 0.85f);
@@ -187,7 +285,7 @@ int runSpecimen(const std::wstring& configDir, const std::wstring& jobPath) {
     d2d->SetTarget(nullptr);
     std::wstring out = widen(job["out"].str("specimen.png"));
     if (out.size() > 1 && out[1] != L':') out = jobPath.substr(0, jobPath.find_last_of(L"\\/") + 1) + out;
-    bool saved = SUCCEEDED(hr) && savePng(dev, target.Get(), W, H, out);
+    bool saved = SUCCEEDED(hr) && (glassMode ? saveCompositePng(dev, outTex.Get(), bg0.Get(), out) : savePng(dev, target.Get(), W, H, out));
     return saved ? 0 : 5;
 }
 
