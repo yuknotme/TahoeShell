@@ -1,0 +1,93 @@
+#pragma once
+#include "core/Config.h"
+#include "core/Spring.h"
+#include "platform/Monitors.h"
+#include "render/Backdrop.h"
+#include "render/GlassRenderer.h"
+#include "render/Surface.h"
+
+#include <map>
+
+namespace tahoe {
+
+// Основа всплывающих стеклянных окон (Пункт управления, индикатор громкости, стопки, настройки).
+// Два окна, как у Dock: визуальное (прозрачно для мыши, рисует стекло и тень) и окно ввода,
+// форма которого — интерактивные фигуры. Клик мимо закрывает (глобальный хук мыши — только пока открыто).
+class GlassPopup {
+public:
+    struct Env {
+        Device* dev = nullptr;
+        Config* cfg = nullptr;
+        GlassRenderer* glass = nullptr;
+        std::function<void()> requestFrame;
+    };
+    virtual ~GlassPopup() = default;
+
+    void init(const Env& env);
+    void destroy();
+
+    // content — экранный прямоугольник содержимого (без поля под тень)
+    void show(const RECT& content, const MonitorInfo& monitor, Backdrop* backdrop);
+    void hide(bool animated = true);
+    bool isOpen() const { return open_; }
+    bool visible() const { return open_ || appear_.value() > 0.002; }
+    const RECT& contentRect() const { return content_; }
+    float scale() const { return scale_; }
+
+    bool tick(double dt);
+    bool needsRender() const { return dirty_; }
+    void render();
+    void invalidate();
+    void requestSnapshot(std::wstring path, std::function<void()> done);
+    void forgetBackdrops() { hide(false); regions_.clear(); backdrop_ = nullptr; }
+    // Самопроверка: событие мыши в координатах содержимого (pt)
+    void testMouse(UINT msg, float xPt, float yPt);
+
+    // Закрывать по клику мимо (окно-исключение — например, значок в строке меню, который сам переключает)
+    bool dismissOnOutsideClick = true;
+    RECT ignoreClickRect{};
+    std::function<void()> onHidden;
+
+protected:
+    // Всё ниже — в координатах содержимого, в пикселях (pt(…) переводит из pt)
+    virtual void drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, float appear) = 0;
+    virtual void drawContent(ID2D1DeviceContext* d2d, float appear) = 0;
+    virtual std::vector<RECT> hitRects() = 0;
+    virtual void onMouse(UINT msg, POINT local) {}
+    virtual bool tickContent(double dt) { return false; }
+
+    // Стеклянная фигура в координатах содержимого
+    void glassShape(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, const GlassStyle& style, RectF r,
+                    float radius, float opacity, float lensScale = 1.0f);
+    float pt(float v) const { return v * scale_; }
+    float margin() const { return margin_; }
+    void updateHitRegion();
+    void markDirty() { invalidate(); }
+    float backdropLuminance() const; // средняя яркость фона под окном, < 0 — неизвестно
+
+    Env env_;
+    MonitorInfo monitor_;
+    ComPtr<ID2D1SolidColorBrush> brush_;
+    Spring appear_{0};
+
+private:
+    static LRESULT CALLBACK visualProc(HWND, UINT, WPARAM, LPARAM);
+    static LRESULT CALLBACK hitProc(HWND, UINT, WPARAM, LPARAM);
+    static LRESULT CALLBACK mouseHook(int code, WPARAM wp, LPARAM lp);
+    void ensureWindows();
+
+    HWND visual_ = nullptr, hit_ = nullptr;
+    Surface surface_;
+    Backdrop* backdrop_ = nullptr;
+    std::map<Backdrop*, int> regions_;
+    float scale_ = 1, margin_ = 0;
+    RECT window_{}, content_{};
+    bool open_ = false;
+    bool dirty_ = false;
+    HHOOK hook_ = nullptr;
+    std::vector<RECT> lastRects_;
+    std::wstring snapshotPath_;
+    std::function<void()> snapshotDone_;
+};
+
+} // namespace tahoe

@@ -28,6 +28,8 @@ public:
     ID3D11ShaderResourceView* regionSrv(int region) const;
     ID3D11Texture2D* regionTexture(int region) const;
     SIZE regionSize(int region) const;
+    // Средняя яркость области 0..1 (по самому мелкому mip; ждёт GPU — вызывать редко), < 0 — нет данных
+    float regionLuminance(int region) const;
 
     // Из UI-потока по WM_APP_BACKDROP (и при смене областей). Возвращает маску изменившихся областей
     // и вызывает их onChanged.

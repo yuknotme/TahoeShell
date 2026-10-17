@@ -23,11 +23,18 @@ public:
         GlassRenderer* glass = nullptr;
         MenuController* menus = nullptr;
         TrayHost* tray = nullptr;       // значки других приложений (может быть nullptr)
+        std::function<void(MenuBar*)> onControlCenter;  // клик по значку Пункта управления
         HWND appWindow = nullptr;
         std::function<void()> requestFrame;
     };
 
+    enum class Status { Tray, Spotlight, ControlCenter, Clock };
+
     bool create(const Env& env, const MonitorInfo& monitor, Backdrop* backdrop);
+    // Экранный прямоугольник значка справа (для привязки Пункта управления и индикатора громкости)
+    RECT statusScreenRect(Status kind) const;
+    // Активный значок: светлая капсула, значок тёмный (открыт Пункт управления / индикатор)
+    void setStatusActive(Status kind, bool active);
     void destroy();
     void applyConfig();
     void setTitles(std::vector<MenuTitle> titles);
@@ -56,7 +63,6 @@ private:
         float x = 0, w = 0;               // поле заголовка (с отступами), пиксели окна
         ComPtr<IDWriteTextLayout> layout;
     };
-    enum class Status { Tray, Spotlight, ControlCenter, Clock };
     struct StatusSlot {
         Status kind;
         int trayIndex = -1;
@@ -91,6 +97,7 @@ private:
     std::vector<StatusSlot> status_;
     std::wstring clockText_;
     int openIndex_ = -1;
+    bool ccActive_ = false;
     bool fullscreenHidden_ = false;
     bool layoutDirty_ = true;
     bool dirty_ = true;

@@ -76,6 +76,23 @@
     "shortcutStyle": "mac"
   },
 
+  "controlCenter": {
+    "cell": 57,                   // [M] круглая кнопка
+    "gap": 11,                    // [M]
+    "columns": 4,
+    "offsetY": 6,                 // [M]
+    "moduleRadius": 0.36,         // [M] радиус больших модулей / ячейка
+    "iconCircle": 32,             // [M]
+    "glyph": 20,
+    "titleSize": 13,
+    "subtitleSize": 11,
+    "trackHeight": 6,             // [M]
+    "hudWidth": 263,              // [M] индикатор громкости
+    "hudHeight": 56,
+    "hudTrack": 3,
+    "hudHold": 1.5                // [≈]
+  },
+
   "glass": {
     // Dock: почти прозрачный, фон высветлен ~15% белого, ровная кромка 1 pt [M]
     "light": {
@@ -123,6 +140,37 @@
       "tintBoost": 0.45,
       "bezel": 6.0,
       "refraction": 1.0
+    },
+    // Пункт управления: каждый модуль — отдельное стекло над обоями, заметная линза и кромка [M]
+    "control": {
+      "light": {
+        "tint": [1.0, 1.0, 1.0, 0.16],
+        "saturation": 1.5,
+        "blur": 10.0,
+        "bezel": 14,
+        "thickness": 14,
+        "refraction": 1.0,
+        "specular": 0.40,
+        "rim": 0.26,
+        "rimWidth": 1.2,
+        "shadowRadius": 18,
+        "shadowOpacity": 0.14,
+        "shadowOffsetY": 4
+      },
+      "dark": {
+        "tint": [0.10, 0.10, 0.12, 0.30],
+        "saturation": 1.5,
+        "blur": 10.0,
+        "bezel": 14,
+        "thickness": 14,
+        "refraction": 1.0,
+        "specular": 0.32,
+        "rim": 0.18,
+        "rimWidth": 1.2,
+        "shadowRadius": 18,
+        "shadowOpacity": 0.25,
+        "shadowOffsetY": 4
+      }
     },
     // Меню: «толстое» матовое стекло (крупный элемент → сильнее рассеивание) [A]; светлая панель
     // почти белая, с тонким тёмным контуром [M]

@@ -62,6 +62,7 @@ public:
         WindowTracker* tracker = nullptr;
         Backdrop* backdrop = nullptr;   // захват монитора Dock (общий)
         MenuController* menus = nullptr; // стеклянные меню (контекстное меню иконки)
+        std::function<void(const std::wstring& folder, const std::wstring& title, POINT anchor)> openStack;
         HWND appWindow = nullptr;
         std::function<void()> requestFrame;
     };
@@ -75,7 +76,7 @@ public:
     void onWindowsChanged();
     void onFlash(HWND hwnd);
     void onForeground(HWND hwnd);
-    void onIconReady(uint64_t id, IconImage image);
+    bool onIconReady(uint64_t id, IconImage& image); // true — иконка Dock
     // Имя приложения так, как его показывает Dock (для Menu Bar); пусто — если в Dock его нет
     std::wstring appNameFor(const AppIdentity& app);
 

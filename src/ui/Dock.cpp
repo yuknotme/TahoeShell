@@ -315,6 +315,8 @@ void Dock::requestIcon(DockItem& item) {
     if (item.kind == PinnedEntry::Kind::Separator) return;
     if (item.kind == PinnedEntry::Kind::Trash) {
         source = kRecycleBin;
+    } else if (item.kind == PinnedEntry::Kind::Stack) {
+        source = item.entry.launch; // значок папки (у «Загрузок» — свой)
     } else if (!item.entry.icon.empty()) {
         source = item.entry.icon;
     } else if (item.entry.launch.rfind(L"aumid:", 0) == 0) {
@@ -329,14 +331,15 @@ void Dock::requestIcon(DockItem& item) {
     item.iconRequest = env_.icons->request(source, 256);
 }
 
-void Dock::onIconReady(uint64_t id, IconImage image) {
+bool Dock::onIconReady(uint64_t id, IconImage& image) {
     for (auto& it : items_) {
         if (it->iconRequest != id) continue;
         it->image = std::move(image);
         buildTile(*it);
         markDirty();
-        return;
+        return true;
     }
+    return false;
 }
 
 void Dock::rebuildAllTiles() {
@@ -363,7 +366,7 @@ void Dock::buildTile(DockItem& item) {
                           &icon);
 
     IconStyle style = t.iconStyle;
-    if (img.fromPack || item.kind == PinnedEntry::Kind::Trash) style = IconStyle::Original;
+    if (img.fromPack || item.kind == PinnedEntry::Kind::Trash || item.kind == PinnedEntry::Kind::Stack) style = IconStyle::Original;
     bool mask = false;
     if (style == IconStyle::Auto) {
         mask = img.valid() && isFullBleed(img);
@@ -910,7 +913,8 @@ LRESULT Dock::onHitMessage(UINT msg, WPARAM wp, LPARAM lp) {
             POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
             if (!dragItem_ && pressIndex_ < (int)items_.size()) {
                 const float dx = (float)(p.x - pressPt_.x), dy = (float)(p.y - pressPt_.y);
-                if (std::hypot(dx, dy) > pt(5) && items_[pressIndex_]->kind == PinnedEntry::Kind::App) startDrag(pressIndex_, p);
+                auto k = items_[pressIndex_]->kind;
+                if (std::hypot(dx, dy) > pt(5) && (k == PinnedEntry::Kind::App || k == PinnedEntry::Kind::Stack)) startDrag(pressIndex_, p);
             }
             if (dragItem_) {
                 updateDrag(p);
@@ -1126,10 +1130,23 @@ DWORD Dock::externalDragOver(POINTL screen, const std::vector<std::wstring>& fil
     }
     for (auto& it : items_) it->press.setTarget(it.get() == target ? 0.6 : 0.0, env_.cfg->motion().dock.press);
     markDirty();
-    DWORD effect = target ? (target->kind == PinnedEntry::Kind::Trash ? DROPEFFECT_MOVE : DROPEFFECT_COPY) : DROPEFFECT_LINK;
+    DWORD effect = target ? (target->kind == PinnedEntry::Kind::Trash || target->kind == PinnedEntry::Kind::Stack ? DROPEFFECT_MOVE : DROPEFFECT_COPY)
+                          : DROPEFFECT_LINK;
     if (!drop) return effect;
 
-    if (target && target->kind == PinnedEntry::Kind::Trash) {
+    if (target && target->kind == PinnedEntry::Kind::Stack) {
+        // Файлы на стопку — переносим в эту папку (как на Mac)
+        std::wstring list;
+        for (auto& f : files) list += f + L'\0';
+        list += L'\0';
+        std::wstring dest = target->entry.launch + L'\0';
+        SHFILEOPSTRUCTW op{};
+        op.wFunc = FO_MOVE;
+        op.pFrom = list.c_str();
+        op.pTo = dest.c_str();
+        op.fFlags = FOF_ALLOWUNDO;
+        SHFileOperationW(&op);
+    } else if (target && target->kind == PinnedEntry::Kind::Trash) {
         // В Корзину Windows (можно восстановить) — как перетаскивание в Корзину на Mac
         std::wstring list;
         for (auto& f : files) list += f + L'\0';
@@ -1194,6 +1211,7 @@ void Dock::externalDragLeave() {
 
 bool Dock::removable(const DockItem& it) const {
     // Как в macOS: Finder и Корзину из Dock не убрать
+    if (it.kind == PinnedEntry::Kind::Stack) return true;
     if (it.kind != PinnedEntry::Kind::App) return false;
     std::wstring exe = it.entry.exe;
     return !(exe.size() >= 12 && exe.compare(exe.size() - 12, 12, L"explorer.exe") == 0);
@@ -1228,7 +1246,7 @@ void Dock::updateDrag(POINT p) {
     magnify_.setTarget(inside ? 1.0 : 0.0, inside ? env_.cfg->motion().dock.magnifyEnter : env_.cfg->motion().dock.magnifyExit);
     hoverX_ = (float)p.x;
     hoverY_ = platter_.cy();
-    if (inside) {
+    if (inside && it->kind == PinnedEntry::Kind::App) {
         // Новое место среди приложений (до разделителя): по центрам «в покое» соседей
         auto self = std::find_if(items_.begin(), items_.end(), [it](auto& u) { return u.get() == it; });
         std::unique_ptr<DockItem> moving = std::move(*self);
@@ -1284,6 +1302,13 @@ void Dock::clickItem(int index) {
     auto& it = *items_[index];
     if (it.kind == PinnedEntry::Kind::Trash) {
         openShellPath(L"shell:RecycleBinFolder");
+        return;
+    }
+    if (it.kind == PinnedEntry::Kind::Stack) {
+        POINT anchor{(LONG)std::round(it.visibleRect.cx()), (LONG)std::round(std::min(it.visibleRect.y, platter_.y))};
+        ClientToScreen(hit_, &anchor);
+        if (env_.openStack) env_.openStack(it.entry.launch, it.name(), anchor);
+        else openShellPath(it.entry.launch);
         return;
     }
     if (it.kind != PinnedEntry::Kind::App) return;

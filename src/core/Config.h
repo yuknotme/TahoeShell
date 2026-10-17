@@ -117,6 +117,22 @@ struct DockTheme {
     bool reserveSpace = true;
 };
 
+// Пункт управления и индикатор громкости [M] по apple-press/control-center.jpg и tahoe-2025/ms-volume-brightness.png
+struct ControlCenterTheme {
+    float cell = 57;          // размер ячейки сетки (круглая кнопка)
+    float gap = 11;
+    int columns = 4;
+    float offsetY = 6;        // от строки меню до первого ряда
+    float moduleRadius = 0.36f; // радиус больших модулей в долях ячейки
+    float iconCircle = 32;    // круг со значком в широких плитках
+    float glyph = 20;         // значок в круглой кнопке
+    float titleSize = 13;
+    float subtitleSize = 11;
+    float trackHeight = 6;    // полоса слайдера
+    float hudWidth = 263, hudHeight = 56, hudTrack = 3;
+    float hudHold = 1.5f;     // сколько индикатор висит после изменения, с
+};
+
 struct TooltipGlass {
     float blur = 12;
     float tintBoost = 0.35f;
@@ -133,6 +149,8 @@ struct Theme {
     MenuTheme menu;
     GlassStyle glassDark, glassLight;
     GlassStyle menuGlassDark, menuGlassLight;
+    GlassStyle controlGlassDark, controlGlassLight;
+    ControlCenterTheme controlCenter;
     TooltipGlass tooltipGlass;
     Palette dark, light;
     bool fpsOverlay = false;
@@ -164,6 +182,9 @@ struct Motion {
         double submenuDelay = 0.08;
         SpringParams barTextColor{0.35, 1.0};
     } menu;
+    struct {
+        SpringParams open{0.32, 0.82}, close{0.18, 1.0};
+    } controlCenter;
 };
 
 class Config {
@@ -191,6 +212,7 @@ public:
     const GlassStyle& glass() const { return isDark() ? theme_.glassDark : theme_.glassLight; }
     const Palette& palette() const { return isDark() ? theme_.dark : theme_.light; }
     const GlassStyle& menuGlass() const { return isDark() ? theme_.menuGlassDark : theme_.menuGlassLight; }
+    const GlassStyle& controlGlass() const { return isDark() ? theme_.controlGlassDark : theme_.controlGlassLight; }
 
 private:
     std::wstring dir_;

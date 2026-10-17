@@ -45,6 +45,10 @@ enum : UINT {
     WM_APP_WINEVENT,        // событие окна (обработано в WindowTracker)
     WM_APP_ICON_READY,      // фоновая загрузка иконки завершена
     WM_APP_APPBAR,          // уведомления AppBar
+    WM_APP_AUDIO,           // громкость изменилась (wParam = 1, если это мы сами)
+    WM_APP_MEDIA,           // сменилось то, что играет (SMTC)
+    WM_APP_RADIO,           // Wi-Fi / Bluetooth включили или выключили
+    WM_APP_BRIGHTNESS,      // прочитана яркость монитора
 };
 
 struct RectF {

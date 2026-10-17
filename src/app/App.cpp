@@ -85,6 +85,7 @@ void App::createDisplays() {
     env.glass = &glass_;
     env.menus = &menus_;
     env.tray = &trayHost_;
+    env.onControlCenter = [this](MenuBar* b) { toggleControlCenter(b); };
     env.appWindow = wnd_;
     env.requestFrame = [this] { requestFrame(); };
     for (size_t i = 0; i < monitors_.size(); ++i) {
@@ -98,6 +99,9 @@ void App::createDisplays() {
 
 void App::destroyDisplays() {
     menus_.forgetBackdrops();
+    cc_.forgetBackdrops();
+    hud_.forgetBackdrops();
+    stack_.forgetBackdrops();
     for (auto& b : bars_) b->destroy();
     bars_.clear();
 }
@@ -197,6 +201,20 @@ bool App::init() {
     provider_.load(opts_.configDir, &cfg_, &tracker_);
     MenuPanel::Env menuEnv{&dev_, &cfg_, &glass_, [this] { requestFrame(); }};
     menus_.init(menuEnv);
+    // Системные службы для Пункта управления и индикатора громкости
+    audio_.start(wnd_);
+    brightness_.start(wnd_);
+    net_.start(wnd_);
+    media_.start(wnd_);
+    GlassPopup::Env popupEnv{&dev_, &cfg_, &glass_, [this] { requestFrame(); }};
+    cc_.init(popupEnv);
+    cc_.setServices({&audio_, &brightness_, &net_, &media_});
+    cc_.onHidden = [this] { setCcActive(hud_.isOpen()); };
+    cc_.onEditControls = [this] { showAppMenu(); };
+    stack_.init(popupEnv);
+    stack_.setIconLoader(&icons_);
+    hud_.init(popupEnv);
+    hud_.onHidden = [this] { setCcActive(cc_.isOpen()); };
     createDisplays();
     // Значки трея других приложений — в строку меню
     trayHost_.onChanged = [this] {
@@ -215,6 +233,14 @@ bool App::init() {
     env.icons = &icons_;
     env.tracker = &tracker_;
     env.menus = &menus_;
+    env.openStack = [this](const std::wstring& folder, const std::wstring& title, POINT anchor) {
+        if (stack_.isOpen()) {
+            stack_.hide();
+            return;
+        }
+        menus_.closeAll(false);
+        stack_.open(folder, title, anchor, dockMonitor_, backdropFor(dockMonitor_.handle));
+    };
     env.appWindow = wnd_;
     env.requestFrame = [this] { requestFrame(); };
     dockMonitor_ = primaryMonitor();
@@ -257,6 +283,13 @@ void App::shutdown() {
     explorerShowHook_ = nullptr;
     g_taskbar = nullptr;
     menus_.destroy();
+    cc_.destroy();
+    hud_.destroy();
+    stack_.destroy();
+    media_.stop();
+    net_.stop();
+    brightness_.stop();
+    audio_.stop();
     trayHost_.stop();
     destroyDisplays();
     dock_.destroy();
@@ -292,10 +325,16 @@ void App::frame() {
     bool anim = dock_.tick(dt);
     for (auto& b : bars_) anim |= b->tick(dt);
     anim |= menus_.tick(dt);
+    anim |= cc_.tick(dt);
+    anim |= hud_.tick(dt);
+    anim |= stack_.tick(dt);
 
     dock_.render(cfg_.theme().fpsOverlay ? fpsText_ : std::wstring{});
     for (auto& b : bars_) b->render();
     menus_.render();
+    cc_.render();
+    hud_.render();
+    stack_.render();
 
     LARGE_INTEGER end;
     QueryPerformanceCounter(&end);
@@ -314,7 +353,7 @@ void App::frame() {
             statTime_ = statWork_ = statWorkMax_ = 0;
         }
     }
-    bool pending = dock_.needsRender() || menus_.needsRender();
+    bool pending = dock_.needsRender() || menus_.needsRender() || cc_.needsRender() || hud_.needsRender() || stack_.needsRender();
     for (auto& b : bars_) pending |= b->needsRender();
     // FPS-оверлей держит часы запущенными — иначе в простое кадров нет вовсе
     if (!anim && !pending && !cfg_.theme().fpsOverlay) clock_.setRunning(false);
@@ -399,6 +438,35 @@ void App::showAppMenu() {
     menus_.openAt(std::move(items), anchor, bar->monitor(), bar->backdrop());
 }
 
+void App::setCcActive(bool active) {
+    for (auto& b : bars_) b->setStatusActive(MenuBar::Status::ControlCenter, active);
+}
+
+void App::toggleControlCenter(MenuBar* bar) {
+    if (cc_.isOpen()) {
+        cc_.hide();
+        return;
+    }
+    menus_.closeAll(false);
+    hud_.hide(false);
+    RECT icon = bar->statusScreenRect(MenuBar::Status::ControlCenter);
+    POINT anchor{icon.right, bar->screenBottom() + (LONG)std::round(cfg_.theme().controlCenter.offsetY * bar->scale())};
+    cc_.ignoreClickRect = icon; // клик по самому значку переключает, а не «закрывает и сразу открывает»
+    cc_.open(anchor, bar->monitor(), bar->backdrop());
+    setCcActive(true);
+}
+
+void App::showVolumeHud() {
+    if (bars_.empty()) return;
+    MenuBar* bar = bars_.front().get();
+    for (auto& b : bars_)
+        if (b->monitor().primary) bar = b.get();
+    RECT icon = bar->statusScreenRect(MenuBar::Status::ControlCenter);
+    POINT anchor{icon.right + (LONG)std::round(40 * bar->scale()), bar->screenBottom() + (LONG)std::round(cfg_.theme().controlCenter.offsetY * bar->scale())};
+    hud_.showVolume(anchor, bar->monitor(), bar->backdrop(), audio_.volume(), audio_.muted(), audio_.deviceName());
+    setCcActive(true);
+}
+
 void App::onTrayCommand(UINT cmd) {
     switch (cmd) {
     case Tray::kReload: reloadConfig(); break;
@@ -448,8 +516,22 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         if (wp < backdrops_.size()) backdrops_[wp]->update();
         maybeLogStats(cfg_.theme().statsLog);
         return 0;
+    case WM_APP_AUDIO:
+        if (wp == 2) audio_.attachDefault();
+        else if (wp == 0 && !cc_.isOpen()) showVolumeHud(); // громкость меняли клавишами или другой программой
+        cc_.invalidate();
+        return 0;
+    case WM_APP_MEDIA:
+        cc_.mediaChanged();
+        return 0;
+    case WM_APP_RADIO:
+    case WM_APP_BRIGHTNESS:
+        cc_.invalidate();
+        return 0;
     case WM_APP_ICON_READY:
-        icons_.deliver([this](uint64_t id, IconImage img) { dock_.onIconReady(id, std::move(img)); });
+        icons_.deliver([this](uint64_t id, IconImage img) {
+            if (!dock_.onIconReady(id, img)) stack_.onIconReady(id, img);
+        });
         return 0;
     case WM_HOTKEY:
         if (wp == kHotkeyQuit) PostMessageW(wnd_, WM_CLOSE, 0, 0);

@@ -237,6 +237,30 @@ ID3D11Texture2D* Backdrop::regionTexture(int region) const {
     return r.hasContent ? r.tex.Get() : nullptr;
 }
 
+float Backdrop::regionLuminance(int region) const {
+    auto& r = impl_->regions[region];
+    if (!r.hasContent || !r.tex) return -1;
+    D3D11_TEXTURE2D_DESC d{};
+    r.tex->GetDesc(&d);
+    D3D11_TEXTURE2D_DESC sd{};
+    sd.Width = sd.Height = 1;
+    sd.MipLevels = sd.ArraySize = 1;
+    sd.Format = d.Format;
+    sd.SampleDesc.Count = 1;
+    sd.Usage = D3D11_USAGE_STAGING;
+    sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> staging;
+    auto* dev = impl_->dev;
+    if (FAILED(dev->d3d->CreateTexture2D(&sd, nullptr, &staging))) return -1;
+    dev->ctx->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, r.tex.Get(), d.MipLevels - 1, nullptr);
+    D3D11_MAPPED_SUBRESOURCE m{};
+    if (FAILED(dev->ctx->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m))) return -1;
+    const uint8_t* px = static_cast<const uint8_t*>(m.pData);
+    float l = (0.0722f * px[0] + 0.7152f * px[1] + 0.2126f * px[2]) / 255.0f;
+    dev->ctx->Unmap(staging.Get(), 0);
+    return l;
+}
+
 void Backdrop::setRegionWatch(int region, const RECT& watch) {
     impl_->regions[region].watch = watch;
 }

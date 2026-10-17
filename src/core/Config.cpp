@@ -167,6 +167,27 @@ bool Config::load(const std::wstring& dir) {
         th.menuGlassLight = th.glassLight;
         readGlass(t.at("glass.menu.dark"), th.menuGlassDark);
         readGlass(t.at("glass.menu.light"), th.menuGlassLight);
+        th.controlGlassDark = th.glassDark;
+        th.controlGlassLight = th.glassLight;
+        readGlass(t.at("glass.control.dark"), th.controlGlassDark);
+        readGlass(t.at("glass.control.light"), th.controlGlassLight);
+        const Json& cc = t["controlCenter"];
+        auto& c = th.controlCenter;
+        readF(cc["cell"], c.cell);
+        readF(cc["gap"], c.gap);
+        readI(cc["columns"], c.columns);
+        readF(cc["offsetY"], c.offsetY);
+        readF(cc["moduleRadius"], c.moduleRadius);
+        readF(cc["iconCircle"], c.iconCircle);
+        readF(cc["glyph"], c.glyph);
+        readF(cc["titleSize"], c.titleSize);
+        readF(cc["subtitleSize"], c.subtitleSize);
+        readF(cc["trackHeight"], c.trackHeight);
+        readF(cc["hudWidth"], c.hudWidth);
+        readF(cc["hudHeight"], c.hudHeight);
+        readF(cc["hudTrack"], c.hudTrack);
+        readF(cc["hudHold"], c.hudHold);
+        c.columns = std::clamp(c.columns, 2, 8);
 
         const Json& mb = t["menuBar"];
         auto& b = th.menuBar;
@@ -264,6 +285,8 @@ bool Config::load(const std::wstring& dir) {
         readD(m.at("menu.blink"), mo.menu.blink);
         readD(m.at("menu.submenuDelay"), mo.menu.submenuDelay);
         readSpring(m.at("menuBar.textColor"), mo.menu.barTextColor);
+        readSpring(m.at("controlCenter.open"), mo.controlCenter.open);
+        readSpring(m.at("controlCenter.close"), mo.controlCenter.close);
         md.launchPeriod = std::max(0.1, md.launchPeriod);
         md.attentionPeriod = std::max(0.1, md.attentionPeriod);
         motion_ = mo;

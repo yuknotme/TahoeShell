@@ -181,6 +181,50 @@ void App::startSelfTest() {
     }});
     S.push_back({900, [=]() mutable { check(dock_.testInfo().hide < 0.05f, "dock returns when autohide is off"); }});
 
+    // 4г. Пункт управления и индикатор громкости (громкость/яркость/тему не трогаем)
+    S.push_back({200, [=]() mutable {
+        if (!bars_.empty()) toggleControlCenter(bars_.front().get());
+    }});
+    S.push_back({800, [=]() mutable {
+        check(cc_.isOpen(), "Control Center opens from menu bar icon");
+        cc_.requestSnapshot(dir + L"cc.png", nullptr);
+        if (!bars_.empty()) bars_.front()->requestSnapshot(dir + L"cc-bar.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({400, [=]() mutable {
+        if (!bars_.empty()) toggleControlCenter(bars_.front().get());
+    }});
+    S.push_back({500, [=]() mutable {
+        check(!cc_.isOpen(), "Control Center closes on second click");
+        showVolumeHud();
+    }});
+    S.push_back({500, [=]() mutable {
+        check(hud_.isOpen(), "volume HUD shows");
+        hud_.requestSnapshot(dir + L"hud.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({2000, [=]() mutable { check(!hud_.isOpen(), "volume HUD hides by itself"); }});
+
+    // 4д. Стопка «Загрузки»
+    S.push_back({100, [=]() mutable {
+        auto t = dock_.testInfo();
+        int idx = -1;
+        for (size_t k = 0; k < t.names.size(); ++k)
+            if (t.names[k] == L"Загрузки") idx = (int)k;
+        check(idx >= 0, "Downloads stack is in the Dock");
+        if (idx >= 0) {
+            dock_.testMouse(WM_LBUTTONDOWN, (t.icons[idx].cx() - t.platter.x) / t.platter.w);
+            dock_.testMouse(WM_LBUTTONUP, (t.icons[idx].cx() - t.platter.x) / t.platter.w);
+        }
+    }});
+    S.push_back({1200, [=]() mutable {
+        check(stack_.isOpen(), "clicking the stack opens the grid");
+        note("stack items: " + std::to_string(stack_.itemCount()));
+        stack_.requestSnapshot(dir + L"stack.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({400, [=]() mutable { stack_.hide(); }});
+
     // 5. Каждое меню строки меню
     int titles = bars_.empty() ? 0 : bars_.front()->titleCount();
     for (int i = 0; i < titles; ++i) {

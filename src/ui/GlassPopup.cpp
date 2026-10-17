@@ -1,0 +1,262 @@
+#include "ui/GlassPopup.h"
+#include "core/Log.h"
+#include "render/Snapshot.h"
+
+namespace tahoe {
+
+namespace {
+constexpr wchar_t kVisualClass[] = L"TahoeShell.PopupVisual";
+constexpr wchar_t kHitClass[] = L"TahoeShell.PopupInput";
+std::vector<GlassPopup*> g_openPopups;
+}
+
+LRESULT CALLBACK GlassPopup::visualProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_NCHITTEST) return HTTRANSPARENT;
+    if (msg == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+LRESULT CALLBACK GlassPopup::hitProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_NCCREATE) {
+        auto cs = reinterpret_cast<CREATESTRUCTW*>(lp);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
+    }
+    auto self = reinterpret_cast<GlassPopup*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (!self || self->hit_ != hwnd) return DefWindowProcW(hwnd, msg, wp, lp);
+    switch (msg) {
+    case WM_MOUSEACTIVATE:
+        return MA_NOACTIVATE;
+    case WM_LBUTTONDOWN:
+        SetCapture(hwnd);
+        [[fallthrough]];
+    case WM_MOUSEMOVE:
+    case WM_LBUTTONUP:
+    case WM_RBUTTONUP:
+    case WM_MOUSEWHEEL: {
+        POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        if (msg == WM_MOUSEWHEEL) ScreenToClient(hwnd, &p);
+        p.x -= (LONG)self->margin_;
+        p.y -= (LONG)self->margin_;
+        if (msg == WM_MOUSEWHEEL) {
+            // колесо: wParam передаём через y-координату не трогаем — onMouse получает дельту в x
+            self->onMouse(WM_MOUSEWHEEL, POINT{GET_WHEEL_DELTA_WPARAM(wp), 0});
+        } else {
+            self->onMouse(msg, p);
+        }
+        if (msg == WM_LBUTTONUP && GetCapture() == hwnd) ReleaseCapture();
+        return 0;
+    }
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+LRESULT CALLBACK GlassPopup::mouseHook(int code, WPARAM wp, LPARAM lp) {
+    if (code == HC_ACTION && (wp == WM_LBUTTONDOWN || wp == WM_RBUTTONDOWN)) {
+        POINT pt = reinterpret_cast<MSLLHOOKSTRUCT*>(lp)->pt;
+        auto open = g_openPopups;
+        for (GlassPopup* p : open) {
+            if (!p->open_ || !p->dismissOnOutsideClick) continue;
+            if (PtInRect(&p->content_, pt) || PtInRect(&p->ignoreClickRect, pt)) continue;
+            p->hide(true); // клик мимо закрывает и проходит дальше
+        }
+    }
+    return CallNextHookEx(nullptr, code, wp, lp);
+}
+
+void GlassPopup::init(const Env& env) {
+    env_ = env;
+    appear_.setEpsilon(0.002);
+    env_.dev->d2d->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), &brush_);
+}
+
+void GlassPopup::ensureWindows() {
+    if (visual_) return;
+    static bool registered = false;
+    HINSTANCE inst = GetModuleHandleW(nullptr);
+    if (!registered) {
+        WNDCLASSEXW wc{sizeof(wc)};
+        wc.lpfnWndProc = visualProc;
+        wc.hInstance = inst;
+        wc.lpszClassName = kVisualClass;
+        RegisterClassExW(&wc);
+        wc.lpfnWndProc = hitProc;
+        wc.lpszClassName = kHitClass;
+        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        RegisterClassExW(&wc);
+        registered = true;
+    }
+    const DWORD common = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP;
+    visual_ = CreateWindowExW(common | WS_EX_LAYERED | WS_EX_TRANSPARENT, kVisualClass, L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, inst, this);
+    SetLayeredWindowAttributes(visual_, 0, 255, LWA_ALPHA);
+    hit_ = CreateWindowExW(common, kHitClass, L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, inst, this);
+    for (HWND w : {visual_, hit_}) {
+        SetWindowDisplayAffinity(w, WDA_EXCLUDEFROMCAPTURE);
+        BOOL noTransitions = TRUE;
+        DwmSetWindowAttribute(w, DWMWA_TRANSITIONS_FORCEDISABLED, &noTransitions, sizeof(noTransitions));
+    }
+}
+
+void GlassPopup::destroy() {
+    hide(false);
+    if (backdrop_ && regions_.count(backdrop_)) backdrop_->setRegionRect(regions_[backdrop_], RECT{});
+    surface_.destroy();
+    for (HWND w : {visual_, hit_})
+        if (w) DestroyWindow(w);
+    visual_ = hit_ = nullptr;
+    regions_.clear();
+}
+
+void GlassPopup::invalidate() {
+    dirty_ = true;
+    if (env_.requestFrame) env_.requestFrame();
+}
+
+void GlassPopup::show(const RECT& content, const MonitorInfo& monitor, Backdrop* backdrop) {
+    ensureWindows();
+    monitor_ = monitor;
+    scale_ = monitor.scale * env_.cfg->theme().uiScale;
+    const GlassStyle& gs = env_.cfg->controlGlass();
+    margin_ = std::ceil((gs.shadowRadius * 2 + std::abs(gs.shadowOffsetY) + 6) * scale_);
+    content_ = content;
+    int m = (int)margin_;
+    window_ = RECT{content.left - m, content.top - m, content.right + m, content.bottom + m};
+    int w = window_.right - window_.left, h = window_.bottom - window_.top;
+    for (HWND hw : {visual_, hit_}) SetWindowPos(hw, HWND_TOPMOST, window_.left, window_.top, w, h, SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    if (!surface_.hwnd()) surface_.create(*env_.dev, visual_, w, h);
+    else surface_.resize(w, h);
+
+    if (backdrop_ && backdrop_ != backdrop && regions_.count(backdrop_)) backdrop_->setRegionRect(regions_[backdrop_], RECT{});
+    backdrop_ = backdrop;
+    if (backdrop_) {
+        if (!regions_.count(backdrop_)) regions_[backdrop_] = backdrop_->addRegion([this] { invalidate(); });
+        RECT rel = window_;
+        OffsetRect(&rel, -monitor.rect.left, -monitor.rect.top);
+        backdrop_->setRegionRect(regions_[backdrop_], rel);
+        backdrop_->update();
+    }
+    lastRects_.clear();
+    updateHitRegion();
+    if (!open_) {
+        open_ = true;
+        appear_.setTarget(1.0, env_.cfg->motion().controlCenter.open);
+        g_openPopups.push_back(this);
+        if (!hook_ && dismissOnOutsideClick) hook_ = SetWindowsHookExW(WH_MOUSE_LL, mouseHook, GetModuleHandleW(nullptr), 0);
+    }
+    ShowWindow(visual_, SW_SHOWNOACTIVATE);
+    ShowWindow(hit_, SW_SHOWNOACTIVATE);
+    invalidate();
+}
+
+void GlassPopup::hide(bool animated) {
+    if (!open_) return;
+    open_ = false;
+    g_openPopups.erase(std::remove(g_openPopups.begin(), g_openPopups.end(), this), g_openPopups.end());
+    if (hook_) UnhookWindowsHookEx(hook_);
+    hook_ = nullptr;
+    if (hit_) ShowWindow(hit_, SW_HIDE);
+    if (GetCapture() == hit_) ReleaseCapture();
+    if (animated) appear_.setTarget(0.0, env_.cfg->motion().controlCenter.close);
+    else appear_.snap(0);
+    invalidate();
+    if (onHidden) onHidden();
+}
+
+void GlassPopup::updateHitRegion() {
+    if (!hit_) return;
+    std::vector<RECT> rects = hitRects();
+    for (auto& r : rects) OffsetRect(&r, (int)margin_, (int)margin_);
+    if (rects.size() == lastRects_.size() &&
+        std::equal(rects.begin(), rects.end(), lastRects_.begin(), [](const RECT& a, const RECT& b) { return EqualRect(&a, &b); }))
+        return;
+    lastRects_ = rects;
+    HRGN rgn = CreateRectRgn(0, 0, 0, 0);
+    for (auto& r : rects) {
+        HRGN one = CreateRectRgnIndirect(&r);
+        CombineRgn(rgn, rgn, one, RGN_OR);
+        DeleteObject(one);
+    }
+    SetWindowRgn(hit_, rgn, FALSE);
+}
+
+void GlassPopup::glassShape(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, const GlassStyle& style, RectF r,
+                            float radius, float opacity, float lensScale) {
+    GlassShape s;
+    s.rect = RectF{r.x + margin_, r.y + margin_, r.w, r.h};
+    s.radius = radius;
+    s.cornerExponent = 2.0f;
+    s.opacity = opacity;
+    // Появление стекла — нарастанием линзы, а не только прозрачностью [A]
+    s.refractionOverride = style.refraction * lensScale;
+    env_.glass->draw(rtv, w, h, bg, style, s, scale_, GlassDebug::Off);
+}
+
+bool GlassPopup::tick(double dt) {
+    bool anim = appear_.step(dt);
+    anim |= tickContent(dt);
+    if (!open_ && appear_.resting() && appear_.value() <= 0.002 && visual_ && IsWindowVisible(visual_)) {
+        ShowWindow(visual_, SW_HIDE);
+        if (backdrop_ && regions_.count(backdrop_)) backdrop_->setRegionRect(regions_[backdrop_], RECT{});
+    }
+    if (anim) dirty_ = true;
+    return anim;
+}
+
+void GlassPopup::render() {
+    if (!dirty_) return;
+    if (!visual_ || !surface_.hwnd() || !IsWindowVisible(visual_)) {
+        dirty_ = false;
+        return;
+    }
+    if (!surface_.ready()) return;
+    dirty_ = false;
+    auto* d2d = env_.dev->d2d.Get();
+    const UINT W = surface_.width(), H = surface_.height();
+    const float a = (float)clamp01(appear_.value());
+    ID3D11RenderTargetView* rtv = surface_.beginFrame();
+    BackdropView bg;
+    if (backdrop_ && regions_.count(backdrop_)) {
+        int r = regions_[backdrop_];
+        SIZE s = backdrop_->regionSize(r);
+        bg = BackdropView{backdrop_->regionSrv(r), (UINT)s.cx, (UINT)s.cy, 0, 0};
+    }
+    drawGlass(rtv, W, H, bg, a);
+    d2d->SetTarget(surface_.d2dTarget());
+    d2d->BeginDraw();
+    d2d->SetTransform(D2D1::Matrix3x2F::Translation(margin_, margin_));
+    drawContent(d2d, a);
+    d2d->EndDraw();
+    d2d->SetTransform(D2D1::Matrix3x2F::Identity());
+    d2d->SetTarget(nullptr);
+    if (!snapshotPath_.empty()) {
+        ComPtr<ID3D11Resource> res;
+        rtv->GetResource(&res);
+        ComPtr<ID3D11Texture2D> tex;
+        res.As(&tex);
+        ID3D11Texture2D* bgTex = backdrop_ && regions_.count(backdrop_) ? backdrop_->regionTexture(regions_[backdrop_]) : nullptr;
+        saveCompositePng(*env_.dev, tex.Get(), bgTex, snapshotPath_);
+        snapshotPath_.clear();
+        if (snapshotDone_) {
+            auto done = std::move(snapshotDone_);
+            snapshotDone_ = nullptr;
+            done();
+        }
+    }
+    surface_.present();
+}
+
+float GlassPopup::backdropLuminance() const {
+    auto it = regions_.find(backdrop_);
+    return backdrop_ && it != regions_.end() ? backdrop_->regionLuminance(it->second) : -1.0f;
+}
+
+void GlassPopup::requestSnapshot(std::wstring path, std::function<void()> done) {
+    snapshotPath_ = std::move(path);
+    snapshotDone_ = std::move(done);
+    invalidate();
+}
+
+void GlassPopup::testMouse(UINT msg, float xPt, float yPt) {
+    onMouse(msg, POINT{(LONG)std::round(pt(xPt)), (LONG)std::round(pt(yPt))});
+}
+
+} // namespace tahoe

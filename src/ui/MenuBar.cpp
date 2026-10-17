@@ -197,6 +197,21 @@ void MenuBar::scheduleClock() {
     SetTimer(hwnd_, kTimerClock, ms, nullptr);
 }
 
+RECT MenuBar::statusScreenRect(Status kind) const {
+    for (auto& s : status_)
+        if (s.kind == kind)
+            return RECT{monitor_.rect.left + (LONG)s.x, monitor_.rect.top, monitor_.rect.left + (LONG)(s.x + s.w),
+                        monitor_.rect.top + (LONG)height_};
+    return RECT{monitor_.rect.right - 60, monitor_.rect.top, monitor_.rect.right, monitor_.rect.top + (LONG)height_};
+}
+
+void MenuBar::setStatusActive(Status kind, bool active) {
+    if (kind == Status::ControlCenter && ccActive_ != active) {
+        ccActive_ = active;
+        markDirty();
+    }
+}
+
 void MenuBar::trayChanged() {
     // Убираем картинки значков, которых больше нет или которые поменялись
     if (env_.tray) {
@@ -236,7 +251,10 @@ void MenuBar::onStatusClick(const StatusSlot& slot, bool right) {
     switch (slot.kind) {
     case Status::Tray: break;
     case Status::Spotlight: sendKeys(parseKeys(L"Win+S")); break;
-    case Status::ControlCenter: sendKeys(parseKeys(L"Win+A")); break;
+    case Status::ControlCenter:
+        if (env_.onControlCenter) env_.onControlCenter(this);
+        else sendKeys(parseKeys(L"Win+A"));
+        break;
     case Status::Clock: sendKeys(parseKeys(L"Win+N")); break;
     }
 }
@@ -439,7 +457,7 @@ void MenuBar::render() {
     }
     for (auto& s : status_) {
         if (s.layout) d2d->DrawTextLayout(D2D1::Point2F(s.x + pt(mb.statusSpacing), 0), s.layout.Get(), brush_.Get());
-        else drawStatusIcon(d2d, s, brush_.Get());
+        else if (!(s.kind == Status::ControlCenter && ccActive_)) drawStatusIcon(d2d, s, brush_.Get());
     }
     if (HRESULT hrEnd = d2d->EndDraw(); FAILED(hrEnd)) TLOG("menubar: EndDraw #1 failed 0x%08x", (unsigned)hrEnd);
 
@@ -463,6 +481,19 @@ void MenuBar::render() {
         brush_->SetColor(toD2D(hl));
         d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(s.x, top, s.x + s.w, top + hh), pt(mb.highlightRadius), pt(mb.highlightRadius)),
                                   brush_.Get());
+    }
+    if (ccActive_) {
+        // [M] активный значок Пункта управления: светлая капсула, значок тёмный
+        for (auto& s : status_) {
+            if (s.kind != Status::ControlCenter) continue;
+            float hh = std::min((float)H, pt(mb.highlightHeight));
+            float top = ((float)H - hh) * 0.5f;
+            float l = s.x + pt(mb.statusSpacing) * 0.3f, r = s.x + s.w - pt(mb.statusSpacing) * 0.3f;
+            brush_->SetColor(D2D1::ColorF(1, 1, 1, 0.78f));
+            d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(l, top, r, top + hh), hh / 2, hh / 2), brush_.Get());
+            brush_->SetColor(D2D1::ColorF(0, 0, 0, 0.88f));
+            drawStatusIcon(d2d, s, brush_.Get());
+        }
     }
     float shadowA = mb.textShadow * (1 - tone);
     if (shadow_ && shadowA > 0.01f && !mb.glassBackground) {

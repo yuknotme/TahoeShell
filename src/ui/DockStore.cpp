@@ -143,6 +143,7 @@ std::vector<PinnedEntry> DockStore::load() {
             std::string kind = j["kind"].str("app");
             e.kind = kind == "separator" ? PinnedEntry::Kind::Separator
                    : kind == "trash" ? PinnedEntry::Kind::Trash
+                   : kind == "stack" ? PinnedEntry::Kind::Stack
                    : PinnedEntry::Kind::App;
             e.name = widen(j["name"].str(""));
             e.launch = widen(j["launch"].str(""));
@@ -152,14 +153,38 @@ std::vector<PinnedEntry> DockStore::load() {
             e.icon = widen(j["icon"].str(""));
             out.push_back(std::move(e));
         }
-        if (!out.empty()) return out;
+        if (!out.empty()) {
+            ensureDownloadsStack(out);
+            return out;
+        }
     }
     out = importMyDockFinder();
     if (out.empty()) out = defaults();
     out.push_back(PinnedEntry{PinnedEntry::Kind::Separator});
     out.push_back(PinnedEntry{PinnedEntry::Kind::Trash, L"Корзина"});
+    ensureDownloadsStack(out);
     save(out);
     return out;
+}
+
+void DockStore::ensureDownloadsStack(std::vector<PinnedEntry>& entries) {
+    // Один раз (как в новом macOS): «Загрузки» справа от разделителя, перед Корзиной.
+    // Если пользователь потом уберёт стопку — больше не добавляем.
+    std::wstring flag = appDataDir() + L"\\downloads-stack-added";
+    if (fileExists(flag)) return;
+    for (auto& e : entries)
+        if (e.kind == PinnedEntry::Kind::Stack) return;
+    PWSTR path = nullptr;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_Downloads, 0, nullptr, &path))) return;
+    PinnedEntry s;
+    s.kind = PinnedEntry::Kind::Stack;
+    s.name = L"Загрузки";
+    s.launch = path;
+    CoTaskMemFree(path);
+    auto trash = std::find_if(entries.begin(), entries.end(), [](auto& e) { return e.kind == PinnedEntry::Kind::Trash; });
+    entries.insert(trash, s);
+    save(entries);
+    writeFileUtf8(flag, "1");
 }
 
 void DockStore::save(const std::vector<PinnedEntry>& entries) {
@@ -167,8 +192,12 @@ void DockStore::save(const std::vector<PinnedEntry>& entries) {
     Json items = Json::array();
     for (auto& e : entries) {
         Json j = Json::object();
-        j.set("kind", e.kind == PinnedEntry::Kind::Separator ? "separator" : e.kind == PinnedEntry::Kind::Trash ? "trash" : "app");
-        if (e.kind == PinnedEntry::Kind::App || e.kind == PinnedEntry::Kind::Trash) j.set("name", narrow(e.name));
+        j.set("kind", e.kind == PinnedEntry::Kind::Separator ? "separator"
+                      : e.kind == PinnedEntry::Kind::Trash   ? "trash"
+                      : e.kind == PinnedEntry::Kind::Stack   ? "stack"
+                                                             : "app");
+        if (e.kind != PinnedEntry::Kind::Separator) j.set("name", narrow(e.name));
+        if (e.kind == PinnedEntry::Kind::Stack) j.set("launch", narrow(e.launch));
         if (e.kind == PinnedEntry::Kind::App) {
             j.set("launch", narrow(e.launch));
             if (!e.args.empty()) j.set("args", narrow(e.args));

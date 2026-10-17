@@ -75,6 +75,18 @@ std::wstring sanitize(std::wstring s) {
 } // namespace
 
 IconImage IconLoader::loadNow(const std::wstring& source, int size, const std::wstring& packDir) {
+    if (source.rfind(L"thumb:", 0) == 0) {
+        IconImage img;
+        ComPtr<IShellItemImageFactory> f;
+        if (SUCCEEDED(SHCreateItemFromParsingName(source.substr(6).c_str(), nullptr, IID_PPV_ARGS(&f)))) {
+            HBITMAP hbm = nullptr;
+            if (SUCCEEDED(f->GetImage(SIZE{size, size}, SIIGBF_RESIZETOFIT | SIIGBF_BIGGERSIZEOK, &hbm)) && hbm) {
+                img = fromHBitmap(hbm);
+                DeleteObject(hbm);
+            }
+        }
+        return img;
+    }
     const bool isAumid = source.rfind(L"aumid:", 0) == 0;
     // Готовая картинка (например, иконки из MyDockFinder) — рисуется как есть
     std::wstring lower = toLower(source);
