@@ -284,7 +284,8 @@ bool App::init() {
     RegisterHotKey(wnd_, kHotkeyQuit, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, 'Q');
     // Spotlight — Alt+Пробел (Cmd+Пробел на Mac); сочетание — theme.json → spotlight.hotkey
     // Если сочетание занято другой программой (Raycast, PowerToys Run), не отбираем его — берём запасное
-    for (const std::wstring& combo : {cfg_.theme().spotlightHotkey, std::wstring(L"Ctrl+Alt+Space")}) {
+    for (const std::wstring& combo : {cfg_.theme().spotlightHotkey, std::wstring(L"Ctrl+Alt+Space"), std::wstring(L"Alt+Shift+Space"),
+                                      std::wstring(L"Ctrl+Shift+Space")}) {
         KeyCombo k = parseKeys(combo);
         UINT mods = (k.ctrl ? MOD_CONTROL : 0) | (k.alt ? MOD_ALT : 0) | (k.shift ? MOD_SHIFT : 0) | (k.win ? MOD_WIN : 0) | MOD_NOREPEAT;
         if (k.valid() && RegisterHotKey(wnd_, kHotkeySpotlight, mods, k.vk)) {
