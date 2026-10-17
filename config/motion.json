@@ -38,6 +38,7 @@
       "move": { "response": 0.12, "damping": 1.00 }
     },
     "dot": { "response": 0.25, "damping": 1.00 },
+    "poof": { "duration": 0.35 },                   // облачко при удалении иконки из Dock [≈]
     "autohide": {
       "enabled": false,
       "showDelay": 0.5,

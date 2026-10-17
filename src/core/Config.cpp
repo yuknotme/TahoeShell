@@ -1,5 +1,6 @@
 #include "core/Config.h"
 #include "core/Log.h"
+#include "core/Paths.h"
 
 namespace tahoe {
 
@@ -113,6 +114,14 @@ bool Config::load(const std::wstring& dir) {
     Json t, m;
     bool okT = parseFile(dir + L"\\theme.json", t);
     bool okM = parseFile(dir + L"\\motion.json", m);
+    // Личные настройки пользователя поверх стандартных (%LOCALAPPDATA%\TahoeShell\user.json)
+    user_ = Json::object();
+    if (fileExists(userPath())) {
+        Json u;
+        if (parseFile(userPath(), u) && u.isObject()) user_ = u;
+    }
+    if (okT) t.merge(user_["theme"]);
+    if (okM) m.merge(user_["motion"]);
 
     if (okT) {
         Theme th;
@@ -249,6 +258,7 @@ bool Config::load(const std::wstring& dir) {
         readD(d.at("autohide.showDelay"), md.autohideShowDelay);
         readD(d.at("autohide.hideDelay"), md.autohideHideDelay);
         readSpring(d.at("autohide.slide"), md.autohideSlide);
+        readD(d.at("poof.duration"), md.poofDuration);
         readSpring(m.at("menu.open"), mo.menu.open);
         readSpring(m.at("menu.close"), mo.menu.close);
         readD(m.at("menu.blink"), mo.menu.blink);
@@ -262,6 +272,15 @@ bool Config::load(const std::wstring& dir) {
     TLOG("config: loaded theme=%d motion=%d dark=%d", okT, okM, dark_);
     return okT && okM;
 }
+
+std::wstring Config::userPath() { return appDataDir() + L"\\user.json"; }
+
+void Config::setUser(const std::string& path, Json value) {
+    user_.setPath(path, std::move(value));
+    writeFileUtf8(userPath(), user_.dump(2));
+}
+
+const Json& Config::user(const std::string& path) const { return user_.at(path); }
 
 void Config::refreshAppearance() {
     if (theme_.appearance == "dark") { dark_ = true; return; }

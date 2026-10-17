@@ -213,6 +213,44 @@ const Json& Json::at(const std::string& path) const {
     return *cur;
 }
 
+void Json::setPath(const std::string& path, Json v) {
+    size_t dot = path.find('.');
+    if (dot == std::string::npos) {
+        set(path, std::move(v));
+        return;
+    }
+    std::string head = path.substr(0, dot);
+    if (type_ != Type::Object) *this = object();
+    for (auto& [k, val] : obj_) {
+        if (k == head) {
+            if (!val.isObject()) val = object();
+            val.setPath(path.substr(dot + 1), std::move(v));
+            return;
+        }
+    }
+    Json child = object();
+    child.setPath(path.substr(dot + 1), std::move(v));
+    obj_.emplace_back(head, std::move(child));
+}
+
+void Json::merge(const Json& over) {
+    if (!over.isObject() || type_ != Type::Object) {
+        if (!over.isNull()) *this = over;
+        return;
+    }
+    for (auto& [k, ov] : over.obj_) {
+        bool found = false;
+        for (auto& [bk, bv] : obj_) {
+            if (bk != k) continue;
+            found = true;
+            if (bv.isObject() && ov.isObject()) bv.merge(ov);
+            else bv = ov;
+            break;
+        }
+        if (!found) obj_.emplace_back(k, ov);
+    }
+}
+
 std::string Json::dump(int indent) const {
     std::string out;
     dumpTo(out, indent, 0);

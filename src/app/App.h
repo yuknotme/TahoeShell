@@ -40,6 +40,9 @@ private:
     void reloadConfig();
     void checkMonitors();
     void onTrayCommand(UINT cmd);
+    void showAppMenu();                 // меню значка TahoeShell (стеклянное)
+    void setUserFlag(const std::string& path, bool value);
+    std::wstring autostartCommand() const;
     void watchFiles();
     void createDisplays();
     void destroyDisplays();

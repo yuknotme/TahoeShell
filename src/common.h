@@ -12,6 +12,7 @@
 #include <dcomp.h>
 #include <wincodec.h>
 #include <dwmapi.h>
+#include <ole2.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>

@@ -156,6 +156,7 @@ struct Motion {
         bool autohide = false;
         double autohideShowDelay = 0.5, autohideHideDelay = 0.35;
         SpringParams autohideSlide{0.45, 1.0};
+        double poofDuration = 0.35;
     } dock;
     struct {
         SpringParams open{0.10, 1.0}, close{0.20, 1.0};
@@ -180,7 +181,13 @@ public:
 
     // Переключатели отладки из меню трея (живут до следующей перезагрузки конфига)
     void setFpsOverlay(bool on) { theme_.fpsOverlay = on; }
+
+    // Личные настройки (user.json): путь вида "theme.dock.magnification". После записи нужен load().
+    void setUser(const std::string& path, Json value);
+    const Json& user(const std::string& path) const;
+    static std::wstring userPath();
     void setGlassDebug(GlassDebug mode) { theme_.glassDebug = mode; }
+    void setAutohideForTest(bool on) { motion_.dock.autohide = on; }
     const GlassStyle& glass() const { return isDark() ? theme_.glassDark : theme_.glassLight; }
     const Palette& palette() const { return isDark() ? theme_.dark : theme_.light; }
     const GlassStyle& menuGlass() const { return isDark() ? theme_.menuGlassDark : theme_.menuGlassLight; }
@@ -190,6 +197,7 @@ private:
     Theme theme_;
     Motion motion_;
     bool dark_ = true;
+    Json user_;
 };
 
 std::string readFileUtf8(const std::wstring& path, bool* ok = nullptr);

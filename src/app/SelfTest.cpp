@@ -99,6 +99,88 @@ void App::startSelfTest() {
     }});
     S.push_back({100, [=]() mutable { menus_.testKey(VK_ESCAPE); }});
     S.push_back({400, [=]() mutable { check(menus_.depth() == 0, "Esc closes dock menu"); }});
+    // 4б. Перетаскивание: иконка на новое место, Finder не выбрасывается, выброшенная — исчезает
+    auto fracOf = [this](int i) {
+        auto t = dock_.testInfo();
+        if (i < 0 || i >= (int)t.icons.size() || t.platter.w <= 0) return 0.5f;
+        return (t.icons[i].cx() - t.platter.x) / t.platter.w;
+    };
+    auto names = std::make_shared<std::vector<std::wstring>>();
+    S.push_back({200, [=]() mutable {
+        *names = dock_.testInfo().names;
+        dock_.testMouse(WM_LBUTTONDOWN, fracOf(2));
+    }});
+    S.push_back({60, [=]() mutable { dock_.testMouse(WM_MOUSEMOVE, fracOf(2) + 0.03f); }});
+    S.push_back({60, [=]() mutable { dock_.testMouse(WM_MOUSEMOVE, fracOf(2) + 0.12f); }});
+    S.push_back({200, [=]() mutable {
+        auto t = info("dragging");
+        check(t.dragging == (*names)[2], "drag starts after small move");
+        shoot(L"dragging", "d");
+        dock_.testMouse(WM_MOUSEMOVE, 0.32f);
+    }});
+    S.push_back({300, [=]() mutable { dock_.testMouse(WM_LBUTTONUP, 0.32f); }});
+    S.push_back({500, [=]() mutable {
+        auto t = info("after reorder");
+        std::wstring moved = (*names)[2];
+        int pos = -1;
+        for (size_t k = 0; k < t.names.size(); ++k)
+            if (t.names[k] == moved) pos = (int)k;
+        check(pos >= 0 && pos != 2, "dragged icon lands at a new place");
+        check(t.dragging.empty(), "drag ends on mouse up");
+        shoot(L"after-reorder", "d");
+        *names = t.names;
+        dock_.testMouse(WM_LBUTTONDOWN, fracOf(0)); // Finder
+    }});
+    S.push_back({60, [=]() mutable { dock_.testMouse(WM_MOUSEMOVE, fracOf(0), 40); }});
+    S.push_back({60, [=]() mutable { dock_.testMouse(WM_MOUSEMOVE, fracOf(0), 160); }});
+    S.push_back({250, [=]() mutable { dock_.testMouse(WM_LBUTTONUP, fracOf(0), 160); }});
+    S.push_back({500, [=]() mutable {
+        auto t = info("finder dragged out");
+        check(!t.names.empty() && t.names[0] == (*names)[0], "Finder cannot be removed from Dock");
+        *names = t.names;
+        dock_.testMouse(WM_LBUTTONDOWN, fracOf(4));
+    }});
+    S.push_back({60, [=]() mutable { dock_.testMouse(WM_MOUSEMOVE, fracOf(4), 40); }});
+    S.push_back({60, [=]() mutable { dock_.testMouse(WM_MOUSEMOVE, fracOf(4), 160); }});
+    S.push_back({250, [=]() mutable {
+        shoot(L"drag-out", "d");
+        dock_.testMouse(WM_LBUTTONUP, fracOf(4), 160);
+    }});
+    S.push_back({700, [=]() mutable {
+        auto t = info("after drag out");
+        std::wstring gone = (*names)[4];
+        int pos = -1;
+        for (size_t k = 0; k < t.names.size(); ++k)
+            if (t.names[k] == gone) pos = (int)k;
+        check(pos != 4, "icon dragged out leaves its place (removed or moved to running apps)");
+        note("dragged out: " + narrow(gone) + (pos < 0 ? " -> removed" : " -> stays as running app"));
+    }});
+    // 4в. Автоскрытие
+    S.push_back({100, [=]() mutable {
+        cfg_.setAutohideForTest(true);
+        dock_.applyConfig();
+        dock_.testMouse(WM_MOUSELEAVE, 0);
+    }});
+    S.push_back({1400, [=]() mutable {
+        auto t = info("autohide on");
+        check(t.hide > 0.95f, "dock hides when cursor is away");
+        shoot(L"autohide-hidden", "d");
+        dock_.testEdge(true);
+    }});
+    S.push_back({1300, [=]() mutable {
+        auto t = info("edge touched");
+        check(t.hide < 0.05f, "dock appears after holding cursor at the edge");
+        shoot(L"autohide-shown", "d");
+        dock_.testEdge(false);
+        dock_.testMouse(WM_MOUSELEAVE, 0);
+    }});
+    S.push_back({1400, [=]() mutable {
+        check(dock_.testInfo().hide > 0.95f, "dock hides again after leaving");
+        cfg_.setAutohideForTest(false);
+        dock_.applyConfig();
+    }});
+    S.push_back({900, [=]() mutable { check(dock_.testInfo().hide < 0.05f, "dock returns when autohide is off"); }});
+
     // 5. Каждое меню строки меню
     int titles = bars_.empty() ? 0 : bars_.front()->titleCount();
     for (int i = 0; i < titles; ++i) {

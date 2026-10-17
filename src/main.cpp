@@ -120,14 +120,15 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     if (GetLastError() == ERROR_ALREADY_EXISTS) return 0;
     SetUnhandledExceptionFilter(crashFilter);
     logInit(appDataDir() + L"\\log.txt");
-    if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) return 3;
+    // OLE (а не только COM) — для перетаскивания файлов из Проводника на Dock
+    if (FAILED(OleInitialize(nullptr))) return 3;
     AppOptions opts{args.configDir, args.shaderDir, args.snapshot, args.hover, args.openMenu, args.exitAfter, args.selfTest};
     int code = 0;
     {
         App app;
         code = app.run(opts);
     }
-    CoUninitialize();
+    OleUninitialize();
     CloseHandle(mutex);
     return code;
 }

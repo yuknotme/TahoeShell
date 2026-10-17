@@ -2,6 +2,7 @@
 #include "core/Log.h"
 #include "core/Stats.h"
 #include "core/Paths.h"
+#include "platform/Autostart.h"
 #include "platform/Monitors.h"
 
 namespace tahoe {
@@ -335,6 +336,69 @@ void App::reloadConfig() {
     updateAppMenus(GetForegroundWindow());
 }
 
+std::wstring App::autostartCommand() const {
+    wchar_t exe[MAX_PATH * 2];
+    GetModuleFileNameW(nullptr, exe, (DWORD)std::size(exe));
+    std::wstring cmd = L"\"" + std::wstring(exe) + L"\" --config \"" + opts_.configDir + L"\"";
+    if (!opts_.shaderDir.empty()) cmd += L" --shaders \"" + opts_.shaderDir + L"\"";
+    return cmd;
+}
+
+void App::setUserFlag(const std::string& path, bool value) {
+    cfg_.setUser(path, Json(value));
+    reloadConfig();
+}
+
+void App::showAppMenu() {
+    auto check = [](std::wstring title, bool on, std::function<void()> action) {
+        MenuItem m;
+        m.title = std::move(title);
+        m.checked = on;
+        m.action = std::move(action);
+        return m;
+    };
+    auto item = [](std::wstring title, std::function<void()> action) {
+        MenuItem m;
+        m.title = std::move(title);
+        m.action = std::move(action);
+        return m;
+    };
+    const bool autohide = cfg_.motion().dock.autohide;
+    const bool magnify = cfg_.theme().dock.magnification;
+    std::vector<MenuItem> items;
+    items.push_back(check(L"Запускать при входе в систему", autostartEnabled(),
+                          [this] { setAutostart(!autostartEnabled(), autostartCommand()); }));
+    items.push_back(MenuItem::sep());
+    items.push_back(check(L"Автоматически показывать и скрывать Dock", autohide,
+                          [this, autohide] { setUserFlag("motion.dock.autohide.enabled", !autohide); }));
+    items.push_back(check(L"Увеличение", magnify, [this, magnify] { setUserFlag("theme.dock.magnification", !magnify); }));
+    items.push_back(MenuItem::sep());
+    items.push_back(item(L"Открыть папку настроек…", [this] {
+        ShellExecuteW(nullptr, L"open", opts_.configDir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    }));
+    MenuItem debug;
+    debug.title = L"Отладка";
+    debug.children.push_back(check(L"Показывать FPS", cfg_.theme().fpsOverlay, [this] { onTrayCommand(Tray::kFps); }));
+    debug.children.push_back(item(L"Сохранить снимок", [this] { onTrayCommand(Tray::kSnapshot); }));
+    debug.children.push_back(item(L"Перечитать настройки", [this] { reloadConfig(); }));
+    debug.children.push_back(MenuItem::sep());
+    const wchar_t* modes[] = {L"Стекло: обычное", L"Стекло: маска", L"Стекло: нормали", L"Стекло: смещение", L"Стекло: блик"};
+    for (int i = 0; i < 5; ++i)
+        debug.children.push_back(check(modes[i], (int)cfg_.theme().glassDebug == i, [this, i] { onTrayCommand(Tray::kGlassOff + i); }));
+    items.push_back(std::move(debug));
+    items.push_back(MenuItem::sep());
+    items.push_back(item(L"Выйти из TahoeShell", [this] { PostMessageW(wnd_, WM_CLOSE, 0, 0); }));
+
+    // Под значком в строке меню: левый край меню — у курсора, верх — под строкой
+    MenuBar* bar = bars_.front().get();
+    POINT cur;
+    GetCursorPos(&cur);
+    for (auto& b : bars_)
+        if (PtInRect(&b->monitor().rect, cur)) bar = b.get();
+    POINT anchor{cur.x - (LONG)std::round(12 * bar->scale()), bar->screenBottom() + (LONG)std::round(cfg_.theme().menu.gap * bar->scale())};
+    menus_.openAt(std::move(items), anchor, bar->monitor(), bar->backdrop());
+}
+
 void App::onTrayCommand(UINT cmd) {
     switch (cmd) {
     case Tray::kReload: reloadConfig(); break;
@@ -375,8 +439,10 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
     }
     switch (msg) {
     case WM_APP_TRAY:
-        if (LOWORD(lp) == WM_CONTEXTMENU || LOWORD(lp) == WM_RBUTTONUP || LOWORD(lp) == NIN_SELECT || LOWORD(lp) == WM_LBUTTONUP)
-            onTrayCommand(tray_.showMenu(cfg_.theme().fpsOverlay, (int)cfg_.theme().glassDebug));
+        if (LOWORD(lp) == WM_CONTEXTMENU || LOWORD(lp) == NIN_SELECT) {
+            if (!bars_.empty()) showAppMenu();
+            else onTrayCommand(tray_.showMenu(cfg_.theme().fpsOverlay, (int)cfg_.theme().glassDebug));
+        }
         return 0;
     case WM_APP_BACKDROP:
         if (wp < backdrops_.size()) backdrops_[wp]->update();

@@ -9,6 +9,7 @@
 #include "render/GlassRenderer.h"
 #include "render/Surface.h"
 #include "ui/DockStore.h"
+#include "ui/DragGhost.h"
 #include "ui/MenuModel.h"
 
 namespace tahoe {
@@ -31,6 +32,9 @@ struct DockItem {
     Spring slot{0};                    // доля ширины слота 0..1 (появление/исчезновение)
     Spring dot{0};                     // индикатор запущенного
     Spring press{0};                   // затемнение при нажатии
+    Spring restX{0};                   // центр слота в «покое» (без увеличения), px — соседи разъезжаются плавно
+    bool placed = false;
+    bool dragging = false;             // иконку сейчас тащат
     bool removing = false;
 
     enum class Bounce { None, Launch, Attention } bounce = Bounce::None;
@@ -88,14 +92,16 @@ public:
     struct TestInfo {
         int hoverIndex = -1;
         std::wstring hoverName, tooltip;
-        float tooltipOpacity = 0, magnify = 0;
+        float tooltipOpacity = 0, magnify = 0, hide = 0;
+        std::wstring dragging;
         RectF platter;
         std::vector<std::wstring> names;
         std::vector<RectF> icons;
     };
     TestInfo testInfo();
     // fractionX — доля ширины плашки; msg — WM_MOUSEMOVE / WM_MOUSELEAVE / WM_RBUTTONUP / WM_LBUTTONDOWN …
-    void testMouse(UINT msg, float fractionX);
+    void testMouse(UINT msg, float fractionX, float dyPt = 0); // dyPt — выше центра плашки на столько pt
+    void testEdge(bool touching);                               // курсор у нижней кромки (автоскрытие)
     void setTestMode(bool on) { testMode_ = on; }
     void render(const std::wstring& fpsText);
 
@@ -122,6 +128,16 @@ private:
     float windowHeightPt() const;
 
     void clickItem(int index);
+    class DropTarget;
+    DWORD externalDragOver(POINTL screen, const std::vector<std::wstring>& files, bool drop);
+    void externalDragLeave();
+    void registerDrop();
+    void revokeDrop();
+    bool removable(const DockItem& it) const;
+    bool dragInside(POINT p) const;
+    void startDrag(int index, POINT p);
+    void updateDrag(POINT p);
+    void endDrag(POINT p);
     void showContextMenu(int index, POINT screen);
     void togglePin(int index);
     DockItem* findItemForApp(const AppIdentity& app);
@@ -149,9 +165,19 @@ private:
     float hoverX_ = 0, hoverY_ = 0;
     int hoverIndex_ = -1;
     int pressIndex_ = -1;
+    POINT pressPt_{};
+    DockItem* dragItem_ = nullptr;   // перетаскиваемая иконка
+    POINT dragGrab_{};               // где за иконку «схватились»
+    DragGhost ghost_;
+    DropTarget* dropTarget_ = nullptr;
     bool tracking_ = false;
     bool fullscreenHidden_ = false;
     Spring magnify_{0};
+    // Автоскрытие: 0 — Dock виден, 1 — спрятан за нижним краем
+    Spring hide_{0};
+    bool edgeHover_ = false;         // курсор у нижней кромки, пока Dock спрятан
+    double edgeTime_ = 0, leaveTime_ = 0;
+    bool autohide() const;
 
     // Подпись
     Spring tipOpacity_{0};

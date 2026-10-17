@@ -83,6 +83,7 @@ void Dock::createWindows() {
     DwmSetWindowAttribute(hit_, DWMWA_TRANSITIONS_FORCEDISABLED, &noTransitions, sizeof(noTransitions));
     env_.tracker->excludeWindow(visual_);
     env_.tracker->excludeWindow(hit_);
+    registerDrop();
 }
 
 float Dock::windowHeightPt() const {
@@ -110,7 +111,7 @@ void Dock::positionWindows() {
     lastHitRects_.clear();
 
     const auto& t = env_.cfg->theme().dock;
-    if (t.reserveSpace) {
+    if (t.reserveSpace && !env_.cfg->motion().dock.autohide) {
         int thickness = (int)std::ceil((t.bottomMargin + t.platterHeight()) * scale_);
         appBar_.reserve(ABE_BOTTOM, monitor_.rect, thickness);
     } else {
@@ -126,6 +127,7 @@ bool Dock::create(const Env& env, const MonitorInfo& monitor) {
     backdrop_ = env.backdrop;
     if (backdrop_) backdropRegion_ = backdrop_->addRegion([this] { markDirty(); });
     env_.dev->d2d->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), &brush_);
+    ghost_.init(*env.dev, *env.cfg, env.requestFrame);
     appBar_.onFullscreen([this](bool fs) { setFullscreenHidden(fs); });
     loadPinned();
     applyConfig();
@@ -135,6 +137,7 @@ bool Dock::create(const Env& env, const MonitorInfo& monitor) {
         it->slot.snap(it->removing ? 0 : 1);
         it->dot.snap(it->running() ? 1 : 0);
     }
+    if (autohide()) hide_.snap(1.0); // со скрытием — стартуем спрятанным
     // Форма окна ввода — до показа: иначе окно ловит мышь по всей нижней полосе экрана
     layout();
     updateHitRegion();
@@ -146,6 +149,8 @@ bool Dock::create(const Env& env, const MonitorInfo& monitor) {
 
 void Dock::destroy() {
     appBar_.remove();
+    ghost_.destroy();
+    revokeDrop();
     if (backdrop_ && backdropRegion_ >= 0) backdrop_->setRegionRect(backdropRegion_, RECT{});
     surface_.destroy();
     for (HWND w : {visual_, hit_})
@@ -212,6 +217,7 @@ void Dock::loadPinned() {
 }
 
 void Dock::savePinned() {
+    if (testMode_) return; // самопроверка не трогает список пользователя
     std::vector<PinnedEntry> entries;
     for (auto& it : items_) {
         if (!it->pinned) continue;
@@ -492,13 +498,42 @@ void Dock::markDirty() {
 }
 
 
+bool Dock::autohide() const { return env_.cfg->motion().dock.autohide; }
+
 bool Dock::tick(double dt) {
     const auto& m = env_.cfg->motion().dock;
     bool anim = magnify_.step(dt);
+    if (autohide()) {
+        const bool menuOpen = env_.menus && env_.menus->tracking() && !env_.menus->bar();
+        const bool shownTarget = hide_.target() < 0.5;
+        if (!shownTarget) {
+            // Спрятан: показываем, если курсор задержался у кромки
+            if (edgeHover_) {
+                edgeTime_ += dt;
+                anim = true;
+                if (edgeTime_ >= m.autohideShowDelay) hide_.setTarget(0.0, m.autohideSlide);
+            }
+        } else if (!hovering_ && !edgeHover_ && !menuOpen && !dragItem_ && pressIndex_ < 0) {
+            // Показан, но курсор ушёл: прячем после паузы
+            leaveTime_ += dt;
+            anim = true;
+            if (leaveTime_ >= m.autohideHideDelay) {
+                hide_.setTarget(1.0, m.autohideSlide);
+                edgeHover_ = false;
+                edgeTime_ = 0;
+            }
+        } else {
+            leaveTime_ = 0;
+        }
+    } else if (hide_.target() != 0.0) {
+        hide_.setTarget(0.0, m.autohideSlide);
+    }
+    if (hide_.step(dt)) anim = true;
     for (auto& it : items_) {
         anim |= it->slot.step(dt);
         anim |= it->dot.step(dt);
         anim |= it->press.step(dt);
+        anim |= it->restX.step(dt);
         if (it->bounce != DockItem::Bounce::None) {
             it->bounceTime += dt;
             if (it->bounce == DockItem::Bounce::Launch && it->bounceTime > m.launchTimeout) requestBounceStop(*it);
@@ -523,6 +558,7 @@ bool Dock::tick(double dt) {
     }
     anim |= tipOpacity_.step(dt);
     if (anim) dirty_ = true;
+    anim |= ghost_.tick(dt);
     return anim;
 }
 
@@ -552,15 +588,30 @@ void Dock::layout() {
     };
     auto X = [&](float u) { return u + k * G(u - uc); };
 
-    const float platterBottom = H - pt(t.bottomMargin);
     const float platterH = pt(t.platterHeight());
+    // Автоскрытие сдвигает весь Dock вниз за край экрана
+    const float hideShift = (float)hide_.value() * (platterH + pt(t.bottomMargin) + pt(env_.cfg->glass().shadowRadius) + 2);
+    const float platterBottom = H - pt(t.bottomMargin) + hideShift;
     const float iconBase = platterBottom - pt(t.paddingVRatio * t.iconSize); // низ видимой иконки
 
     float u = restLeft;
+    float minEdge = 1e9f, maxEdge = -1e9f;
+    const SpringParams& move = env_.cfg->motion().dock.slot;
     for (size_t i = 0; i < items_.size(); ++i) {
         auto& it = *items_[i];
-        float a = X(u), b = X(u + widths[i]);
+        float target = u + widths[i] * 0.5f;
         u += widths[i];
+        if (!it.placed) {
+            it.restX.setEpsilon(0.05);
+            it.restX.snap(target);
+            it.placed = true;
+        } else {
+            it.restX.setTarget(target, move);
+        }
+        float c = (float)it.restX.value();
+        minEdge = std::min(minEdge, c - widths[i] * 0.5f);
+        maxEdge = std::max(maxEdge, c + widths[i] * 0.5f);
+        float a = X(c - widths[i] * 0.5f), b = X(c + widths[i] * 0.5f);
         it.slotLeft = a;
         it.slotRight = b;
         float visible = (b - a) / (1 + t.gapRatio);
@@ -572,8 +623,9 @@ void Dock::layout() {
         it.iconRect = RectF{cx - tile * 0.5f, it.visibleRect.cy() - tile * 0.5f, tile, tile};
     }
     const float extra = pt((t.paddingHRatio - t.gapRatio * 0.5f) * t.iconSize);
-    const float left = X(restLeft) - extra;
-    const float right = X(restLeft + total) + extra;
+    if (items_.empty()) minEdge = maxEdge = W * 0.5f;
+    const float left = X(minEdge) - extra;
+    const float right = X(maxEdge) + extra;
     platter_ = RectF{left, platterBottom - platterH, right - left, platterH};
     // Иконка под курсором
     hoverIndex_ = -1;
@@ -593,8 +645,17 @@ int Dock::itemAt(float x, float y) const {
 
 void Dock::updateHitRegion() {
     std::vector<RECT> rects;
+    if (autohide() && hide_.target() > 0.5 && hide_.value() > 0.95) {
+        LONG H = (LONG)surface_.height();
+        RECT strip{(LONG)std::floor(platter_.x), H - 2, (LONG)std::ceil(platter_.right()), H};
+        if (lastHitRects_.size() == 1 && EqualRect(&lastHitRects_[0], &strip)) return;
+        lastHitRects_ = {strip};
+        SetWindowRgn(hit_, CreateRectRgnIndirect(&strip), FALSE);
+        return;
+    }
+    // Плашка вместе с зазором до нижнего края экрана: курсор, упёртый в край под Dock, — над Dock
     rects.push_back(RECT{(LONG)std::floor(platter_.x), (LONG)std::floor(platter_.y), (LONG)std::ceil(platter_.right()),
-                         (LONG)std::ceil(platter_.bottom())});
+                         std::max((LONG)std::ceil(platter_.bottom()), (LONG)surface_.height())});
     for (auto& it : items_) {
         if (it->kind == PinnedEntry::Kind::Separator) continue;
         const RectF& r = it->visibleRect;
@@ -617,6 +678,7 @@ void Dock::updateHitRegion() {
 }
 
 void Dock::render(const std::wstring& fpsText) {
+    ghost_.render();
     if (!dirty_ || fullscreenHidden_ || !surface_.hwnd()) return;
     if (!surface_.ready()) return; // очередь занята — попробуем на следующем тике
     dirty_ = false;
@@ -673,7 +735,7 @@ void Dock::render(const std::wstring& fpsText) {
     }
     // Иконки
     for (auto& it : items_) {
-        if (it->kind == PinnedEntry::Kind::Separator || !it->tile) continue;
+        if (it->kind == PinnedEntry::Kind::Separator || !it->tile || it->dragging) continue;
         const RectF& r = it->iconRect;
         if (r.w < 0.5f) continue;
         d2d->DrawBitmap(it->tile.Get(), toD2D(r), 1.0f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, nullptr);
@@ -688,7 +750,7 @@ void Dock::render(const std::wstring& fpsText) {
     // Индикаторы запущенных приложений
     for (auto& it : items_) {
         float a = (float)it->dot.value();
-        if (a < 0.002f) continue;
+        if (a < 0.002f || it->dragging) continue;
         Color c = pal.dot;
         c.a *= a;
         brush_->SetColor(toD2D(c));
@@ -705,7 +767,7 @@ void Dock::render(const std::wstring& fpsText) {
     d2d->EndDraw();
 
     // Подпись над иконкой
-    const bool showTip = hovering_ && hoverIndex_ >= 0 && pressIndex_ < 0;
+    const bool showTip = hovering_ && hoverIndex_ >= 0 && pressIndex_ < 0 && !dragItem_;
     if (showTip) {
         tipIndex_ = hoverIndex_;
         const std::wstring& name = items_[tipIndex_]->name();
@@ -764,6 +826,16 @@ void Dock::render(const std::wstring& fpsText) {
     surface_.present();
 }
 
+void Dock::testEdge(bool touching) {
+    if (touching) {
+        edgeHover_ = true;
+        edgeTime_ = 0;
+    } else {
+        edgeHover_ = false;
+    }
+    markDirty();
+}
+
 Dock::TestInfo Dock::testInfo() {
     layout();
     TestInfo t;
@@ -772,6 +844,8 @@ Dock::TestInfo Dock::testInfo() {
     t.tooltip = tipText_;
     t.tooltipOpacity = (float)tipOpacity_.value();
     t.magnify = (float)magnify_.value();
+    t.hide = (float)hide_.value();
+    if (dragItem_) t.dragging = dragItem_->name();
     t.platter = platter_;
     for (auto& it : items_) {
         t.names.push_back(it->kind == PinnedEntry::Kind::Separator ? L"|" : it->name());
@@ -780,11 +854,12 @@ Dock::TestInfo Dock::testInfo() {
     return t;
 }
 
-void Dock::testMouse(UINT msg, float fractionX) {
+void Dock::testMouse(UINT msg, float fractionX, float dyPt) {
     layout();
     int x = (int)std::round(platter_.x + platter_.w * fractionX);
-    int y = (int)std::round(platter_.cy());
-    onHitMessage(msg, 0, MAKELPARAM(x, y));
+    int y = (int)std::round(platter_.cy() - pt(dyPt));
+    WPARAM keys = (msg == WM_MOUSEMOVE && pressIndex_ >= 0) ? MK_LBUTTON : 0;
+    onHitMessage(msg, keys, MAKELPARAM(x, y));
 }
 
 void Dock::requestSnapshot(std::wstring path, std::function<void()> done) {
@@ -831,6 +906,26 @@ LRESULT Dock::onHitMessage(UINT msg, WPARAM wp, LPARAM lp) {
             TrackMouseEvent(&tme);
             tracking_ = true;
         }
+        if (pressIndex_ >= 0 || dragItem_) {
+            POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+            if (!dragItem_ && pressIndex_ < (int)items_.size()) {
+                const float dx = (float)(p.x - pressPt_.x), dy = (float)(p.y - pressPt_.y);
+                if (std::hypot(dx, dy) > pt(5) && items_[pressIndex_]->kind == PinnedEntry::Kind::App) startDrag(pressIndex_, p);
+            }
+            if (dragItem_) {
+                updateDrag(p);
+                return 0;
+            }
+        }
+        if (autohide() && hide_.target() > 0.5) {
+            if (!edgeHover_) {
+                edgeHover_ = true;
+                edgeTime_ = 0;
+                markDirty();
+            }
+            return 0;
+        }
+        leaveTime_ = 0;
         hoverX_ = (float)GET_X_LPARAM(lp);
         hoverY_ = (float)GET_Y_LPARAM(lp);
         // Курсор должен быть над самим Dock (плашка или поднятая иконка), а не просто в окне
@@ -857,6 +952,8 @@ LRESULT Dock::onHitMessage(UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_MOUSELEAVE:
         tracking_ = false;
+        edgeHover_ = false;
+        edgeTime_ = 0;
         if (GetCapture() == hit_) return 0;
         hovering_ = false;
         magnify_.setTarget(0.0, mo.magnifyExit);
@@ -866,16 +963,23 @@ LRESULT Dock::onHitMessage(UINT msg, WPARAM wp, LPARAM lp) {
         layout();
         int idx = itemAt((float)GET_X_LPARAM(lp), (float)GET_Y_LPARAM(lp));
         pressIndex_ = idx;
+        pressPt_ = POINT{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         if (idx >= 0) items_[idx]->press.setTarget(1.0, mo.press);
-        SetCapture(hit_);
+        if (!testMode_) SetCapture(hit_); // в самопроверке настоящая мышь не должна вмешиваться
         markDirty();
         return 0;
     }
     case WM_LBUTTONUP: {
+        POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         int pressed = pressIndex_;
         pressIndex_ = -1;
+        if (dragItem_) {
+            endDrag(p);
+            if (GetCapture() == hit_) ReleaseCapture();
+            return 0;
+        }
         if (GetCapture() == hit_) ReleaseCapture();
-        int idx = itemAt((float)GET_X_LPARAM(lp), (float)GET_Y_LPARAM(lp));
+        int idx = itemAt((float)p.x, (float)p.y);
         if (pressed >= 0 && pressed < (int)items_.size()) {
             items_[pressed]->press.setTarget(0.0, mo.press);
             if (idx == pressed) clickItem(idx);
@@ -884,11 +988,16 @@ LRESULT Dock::onHitMessage(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_CAPTURECHANGED:
+        if (dragItem_) {
+            POINT p;
+            GetCursorPos(&p);
+            ScreenToClient(hit_, &p);
+            endDrag(p);
+        }
         if (pressIndex_ >= 0 && pressIndex_ < (int)items_.size()) items_[pressIndex_]->press.setTarget(0.0, mo.press);
         pressIndex_ = -1;
         markDirty();
-        return 0;
-    case WM_RBUTTONUP: {
+        return 0;    case WM_RBUTTONUP: {
         int idx = itemAt((float)GET_X_LPARAM(lp), (float)GET_Y_LPARAM(lp));
         if (idx >= 0) {
             POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
@@ -899,6 +1008,276 @@ LRESULT Dock::onHitMessage(UINT msg, WPARAM wp, LPARAM lp) {
     }
     }
     return DefWindowProcW(hit_, msg, wp, lp);
+}
+
+// ───────────────────────────── файлы из Проводника ─────────────────────────────
+
+// IDropTarget окна ввода: файл на иконку — открыть этим приложением, на Корзину — в Корзину,
+// между иконками — закрепить в Dock.
+class Dock::DropTarget : public IDropTarget {
+public:
+    explicit DropTarget(Dock* dock) : dock_(dock) {}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override {
+        if (riid == IID_IUnknown || riid == IID_IDropTarget) {
+            *out = static_cast<IDropTarget*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *out = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs_; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG r = --refs_;
+        if (!r) delete this;
+        return r;
+    }
+    HRESULT STDMETHODCALLTYPE DragEnter(IDataObject* data, DWORD, POINTL pt, DWORD* effect) override {
+        files_ = readFiles(data);
+        *effect = files_.empty() ? DROPEFFECT_NONE : dock_->externalDragOver(pt, files_, false);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE DragOver(DWORD, POINTL pt, DWORD* effect) override {
+        *effect = files_.empty() ? DROPEFFECT_NONE : dock_->externalDragOver(pt, files_, false);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE DragLeave() override {
+        dock_->externalDragLeave();
+        files_.clear();
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE Drop(IDataObject* data, DWORD, POINTL pt, DWORD* effect) override {
+        files_ = readFiles(data);
+        *effect = files_.empty() ? DROPEFFECT_NONE : dock_->externalDragOver(pt, files_, true);
+        dock_->externalDragLeave();
+        files_.clear();
+        return S_OK;
+    }
+
+private:
+    static std::vector<std::wstring> readFiles(IDataObject* data) {
+        std::vector<std::wstring> out;
+        FORMATETC fmt{CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+        STGMEDIUM med{};
+        if (FAILED(data->GetData(&fmt, &med))) return out;
+        if (auto drop = static_cast<HDROP>(GlobalLock(med.hGlobal))) {
+            UINT n = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+            for (UINT i = 0; i < n; ++i) {
+                wchar_t path[MAX_PATH * 2];
+                if (DragQueryFileW(drop, i, path, (UINT)std::size(path))) out.push_back(path);
+            }
+            GlobalUnlock(med.hGlobal);
+        }
+        ReleaseStgMedium(&med);
+        return out;
+    }
+    Dock* dock_;
+    std::atomic<ULONG> refs_{1};
+    std::vector<std::wstring> files_;
+};
+
+void Dock::registerDrop() {
+    dropTarget_ = new DropTarget(this);
+    if (FAILED(RegisterDragDrop(hit_, dropTarget_))) TLOG("dock: RegisterDragDrop failed");
+}
+
+void Dock::revokeDrop() {
+    if (hit_) RevokeDragDrop(hit_);
+    if (dropTarget_) dropTarget_->Release();
+    dropTarget_ = nullptr;
+}
+
+namespace {
+
+std::wstring resolveShortcut(const std::wstring& lnk) {
+    ComPtr<IShellLinkW> link;
+    if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link)))) return {};
+    ComPtr<IPersistFile> file;
+    if (FAILED(link.As(&file)) || FAILED(file->Load(lnk.c_str(), STGM_READ))) return {};
+    wchar_t target[MAX_PATH * 2] = {};
+    if (FAILED(link->GetPath(target, (int)std::size(target), nullptr, SLGP_RAWPATH))) return {};
+    return target;
+}
+
+std::wstring extOf(const std::wstring& path) {
+    size_t dot = path.find_last_of(L'.');
+    size_t slash = path.find_last_of(L"\\/");
+    if (dot == std::wstring::npos || (slash != std::wstring::npos && dot < slash)) return {};
+    return toLower(path.substr(dot));
+}
+
+} // namespace
+
+DWORD Dock::externalDragOver(POINTL screen, const std::vector<std::wstring>& files, bool drop) {
+    POINT p{screen.x, screen.y};
+    ScreenToClient(hit_, &p);
+    layout();
+    hovering_ = true;
+    hoverX_ = (float)p.x;
+    hoverY_ = (float)p.y;
+    magnify_.setTarget(1.0, env_.cfg->motion().dock.magnifyEnter);
+    int idx = itemAt((float)p.x, (float)p.y);
+    // Над самой иконкой (не у края слота) — действие с этим приложением
+    DockItem* target = nullptr;
+    if (idx >= 0) {
+        auto& it = *items_[idx];
+        float inner = it.visibleRect.w * 0.30f;
+        if (p.x > it.visibleRect.x + inner && p.x < it.visibleRect.right() - inner) target = &it;
+    }
+    for (auto& it : items_) it->press.setTarget(it.get() == target ? 0.6 : 0.0, env_.cfg->motion().dock.press);
+    markDirty();
+    DWORD effect = target ? (target->kind == PinnedEntry::Kind::Trash ? DROPEFFECT_MOVE : DROPEFFECT_COPY) : DROPEFFECT_LINK;
+    if (!drop) return effect;
+
+    if (target && target->kind == PinnedEntry::Kind::Trash) {
+        // В Корзину Windows (можно восстановить) — как перетаскивание в Корзину на Mac
+        std::wstring list;
+        for (auto& f : files) list += f + L'\0';
+        list += L'\0';
+        SHFILEOPSTRUCTW op{};
+        op.wFunc = FO_DELETE;
+        op.pFrom = list.c_str();
+        op.fFlags = FOF_ALLOWUNDO;
+        SHFileOperationW(&op);
+    } else if (target && target->kind == PinnedEntry::Kind::App) {
+        // Открыть файлы этим приложением
+        std::wstring args;
+        for (auto& f : files) args += L"\"" + f + L"\" ";
+        std::wstring exe = target->entry.exe;
+        if (!exe.empty() && fileExists(exe)) launchApp(exe, args);
+        else for (auto& f : files) openShellPath(f);
+    } else {
+        // Закрепить: программы, ярлыки, папки — место между иконками
+        int sep = separatorIndex();
+        int end = sep >= 0 ? sep : (int)items_.size();
+        int k = 0;
+        for (int j = 0; j < end; ++j)
+            if (items_[j]->restX.value() < p.x) k = j + 1;
+        for (auto& f : files) {
+            auto item = std::make_unique<DockItem>();
+            item->kind = PinnedEntry::Kind::App;
+            item->pinned = true;
+            std::wstring ext = extOf(f);
+            std::wstring linkTarget = ext == L".lnk" ? resolveShortcut(f) : f;
+            item->entry.launch = f;
+            item->entry.exe = (extOf(linkTarget) == L".exe") ? toLower(linkTarget) : L"";
+            item->entry.name = ext == L".exe" ? displayNameForExe(f) : L"";
+            if (item->entry.name.empty()) {
+                size_t slash = f.find_last_of(L"\\/");
+                std::wstring name = slash == std::wstring::npos ? f : f.substr(slash + 1);
+                if (!ext.empty() && name.size() > ext.size()) name.resize(name.size() - ext.size());
+                item->entry.name = name;
+            }
+            item->slot.setEpsilon(0.001);
+            item->dot.setEpsilon(0.002);
+            item->press.setEpsilon(0.002);
+            item->slot.snap(0);
+            item->slot.setTarget(1, env_.cfg->motion().dock.slot);
+            requestIcon(*item);
+            items_.insert(items_.begin() + std::min(k, (int)items_.size()), std::move(item));
+            ++k;
+        }
+        savePinned();
+        onWindowsChanged(); // вдруг такое приложение уже запущено
+    }
+    return effect;
+}
+
+void Dock::externalDragLeave() {
+    for (auto& it : items_) it->press.setTarget(0.0, env_.cfg->motion().dock.press);
+    hovering_ = false;
+    magnify_.setTarget(0.0, env_.cfg->motion().dock.magnifyExit);
+    markDirty();
+}
+
+// ───────────────────────────── перетаскивание ─────────────────────────────
+
+bool Dock::removable(const DockItem& it) const {
+    // Как в macOS: Finder и Корзину из Dock не убрать
+    if (it.kind != PinnedEntry::Kind::App) return false;
+    std::wstring exe = it.entry.exe;
+    return !(exe.size() >= 12 && exe.compare(exe.size() - 12, 12, L"explorer.exe") == 0);
+}
+
+bool Dock::dragInside(POINT p) const {
+    const float slot = pt(env_.cfg->theme().dock.slot());
+    return p.x >= platter_.x - slot && p.x <= platter_.right() + slot && p.y >= platter_.y - platter_.h * 0.9f;
+}
+
+void Dock::startDrag(int index, POINT p) {
+    DockItem* it = items_[index].get();
+    dragItem_ = it;
+    it->dragging = true;
+    it->press.setTarget(0.0, env_.cfg->motion().dock.press);
+    dragGrab_ = POINT{(LONG)std::round(p.x - it->iconRect.cx()), (LONG)std::round(p.y - it->iconRect.cy())};
+    POINT c{p.x - dragGrab_.x, p.y - dragGrab_.y};
+    ClientToScreen(hit_, &c);
+    ghost_.begin(it->tile, it->iconRect.w, c, scale_);
+    markDirty();
+}
+
+void Dock::updateDrag(POINT p) {
+    DockItem* it = dragItem_;
+    POINT c{p.x - dragGrab_.x, p.y - dragGrab_.y};
+    ClientToScreen(hit_, &c);
+    ghost_.move(c);
+    const bool inside = dragInside(p) || !removable(*it);
+    ghost_.setRemoveLabel(!inside);
+    it->slot.setTarget(inside ? 1.0 : 0.0, env_.cfg->motion().dock.slot);
+    hovering_ = inside;
+    magnify_.setTarget(inside ? 1.0 : 0.0, inside ? env_.cfg->motion().dock.magnifyEnter : env_.cfg->motion().dock.magnifyExit);
+    hoverX_ = (float)p.x;
+    hoverY_ = platter_.cy();
+    if (inside) {
+        // Новое место среди приложений (до разделителя): по центрам «в покое» соседей
+        auto self = std::find_if(items_.begin(), items_.end(), [it](auto& u) { return u.get() == it; });
+        std::unique_ptr<DockItem> moving = std::move(*self);
+        items_.erase(self);
+        int sep = separatorIndex();
+        int end = sep >= 0 ? sep : (int)items_.size();
+        int k = 0;
+        for (int j = 0; j < end; ++j)
+            if (items_[j]->restX.value() < p.x) k = j + 1;
+        items_.insert(items_.begin() + k, std::move(moving));
+    }
+    markDirty();
+}
+
+void Dock::endDrag(POINT p) {
+    DockItem* it = dragItem_;
+    dragItem_ = nullptr;
+    if (!it) return;
+    it->dragging = false;
+    const bool inside = dragInside(p) || !removable(*it);
+    POINT screen = p;
+    ClientToScreen(hit_, &screen);
+    if (inside) {
+        // Брошенное в Dock приложение закрепляется (как в macOS)
+        it->pinned = true;
+        it->removing = false;
+        it->slot.setTarget(1.0, env_.cfg->motion().dock.slot);
+        ghost_.end();
+    } else {
+        ghost_.poof(screen);
+        it->pinned = false;
+        if (it->running()) {
+            // Запущенное приложение остаётся в Dock до закрытия — в конце списка приложений
+            it->runKey = identifyWindow(it->windows.front()).key();
+            auto self = std::find_if(items_.begin(), items_.end(), [it](auto& u) { return u.get() == it; });
+            std::unique_ptr<DockItem> moving = std::move(*self);
+            items_.erase(self);
+            int sep = separatorIndex();
+            items_.insert(sep >= 0 ? items_.begin() + sep : items_.end(), std::move(moving));
+            it->slot.setTarget(1.0, env_.cfg->motion().dock.slot);
+        } else {
+            it->removing = true;
+            it->slot.setTarget(0.0, env_.cfg->motion().dock.slot);
+        }
+    }
+    hovering_ = false;
+    magnify_.setTarget(0.0, env_.cfg->motion().dock.magnifyExit);
+    savePinned();
+    markDirty();
 }
 
 void Dock::clickItem(int index) {

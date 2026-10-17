@@ -48,6 +48,10 @@ public:
 
     // Путь вида "dock.magnify.enter"
     const Json& at(const std::string& path) const;
+    // Записать значение по пути, создавая промежуточные объекты
+    void setPath(const std::string& path, Json v);
+    // Глубокое слияние: поля over заменяют/дополняют наши (объекты сливаются рекурсивно)
+    void merge(const Json& over);
 
 private:
     void dumpTo(std::string& out, int indent, int level) const;
