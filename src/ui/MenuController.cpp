@@ -84,11 +84,11 @@ void MenuController::truncate(int level) {
     if (pendingLevel_ >= level) pendingLevel_ = pendingIndex_ = -1;
 }
 
-void MenuController::openRoot(std::vector<MenuItem> items, POINT anchor, const MonitorInfo& monitor, Backdrop* backdrop) {
+void MenuController::openRoot(std::vector<MenuItem> items, POINT anchor, const MonitorInfo& monitor, Backdrop* backdrop, bool above) {
     truncate(0);
     monitor_ = monitor;
     backdrop_ = backdrop;
-    panel(0).open(std::move(items), anchor, -1, monitor, backdrop);
+    panel(0).open(std::move(items), anchor, -1, monitor, backdrop, above);
     depth_ = 1;
     openedAt_ = now_;
     startTracking();
@@ -108,11 +108,11 @@ void MenuController::openFromBar(MenuBar* bar, int titleIndex) {
     openRoot(bar->buildMenu(titleIndex), anchor, bar->monitor(), bar->backdrop());
 }
 
-void MenuController::openAt(std::vector<MenuItem> items, POINT anchor, const MonitorInfo& monitor, Backdrop* backdrop) {
+void MenuController::openAt(std::vector<MenuItem> items, POINT anchor, const MonitorInfo& monitor, Backdrop* backdrop, bool above) {
     if (bar_) bar_->setOpenIndex(-1);
     bar_ = nullptr;
     barIndex_ = -1;
-    openRoot(std::move(items), anchor, monitor, backdrop);
+    openRoot(std::move(items), anchor, monitor, backdrop, above);
 }
 
 void MenuController::openSubmenu(int level, int index) {
@@ -310,8 +310,8 @@ void MenuController::forgetBackdrops() {
     for (auto& p : panels_) p->forgetBackdrops();
 }
 
-void MenuController::requestSnapshot(std::wstring path, std::function<void()> done) {
-    if (depth_ > 0) panel(0).requestSnapshot(std::move(path), std::move(done));
+void MenuController::requestSnapshot(std::wstring path, std::function<void()> done, int level) {
+    if (depth_ > level) panel(level).requestSnapshot(std::move(path), std::move(done));
     else if (done) done();
 }
 

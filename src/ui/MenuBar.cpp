@@ -428,6 +428,7 @@ void MenuBar::render() {
     // 1) Содержимое во внеэкранный слой — от него строится тень
     d2d->SetTarget(content_.Get());
     d2d->BeginDraw();
+    d2d->SetTransform(D2D1::Matrix3x2F::Identity()); // контекст D2D общий: другие поверхности могли оставить свой сдвиг
     d2d->Clear(D2D1::ColorF(0, 0, 0, 0));
     brush_->SetColor(toD2D(text));
     for (size_t i = 0; i < slots_.size(); ++i) {
@@ -440,16 +441,25 @@ void MenuBar::render() {
         if (s.layout) d2d->DrawTextLayout(D2D1::Point2F(s.x + pt(mb.statusSpacing), 0), s.layout.Get(), brush_.Get());
         else drawStatusIcon(d2d, s, brush_.Get());
     }
-    d2d->EndDraw();
+    if (HRESULT hrEnd = d2d->EndDraw(); FAILED(hrEnd)) TLOG("menubar: EndDraw #1 failed 0x%08x", (unsigned)hrEnd);
 
-    // 2) На экран: подсветка открытого меню, тень, содержимое
+    // 2) На экран: лёгкое затемнение сверху (Tahoe), подсветка открытого меню, тень, содержимое
     d2d->SetTarget(surface_.d2dTarget());
     d2d->BeginDraw();
+    d2d->SetTransform(D2D1::Matrix3x2F::Identity());
+    if (!mb.glassBackground && mb.topGradient > 0.001f) {
+        D2D1_GRADIENT_STOP gs[2] = {{0, D2D1::ColorF(0, 0, 0, mb.topGradient)}, {1, D2D1::ColorF(0, 0, 0, 0)}};
+        ComPtr<ID2D1GradientStopCollection> stops;
+        d2d->CreateGradientStopCollection(gs, 2, &stops);
+        ComPtr<ID2D1LinearGradientBrush> grad;
+        d2d->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, 0), D2D1::Point2F(0, (float)H)), stops.Get(), &grad);
+        if (grad) d2d->FillRectangle(D2D1::RectF(0, 0, (float)W, (float)H), grad.Get());
+    }
     if (openIndex_ >= 0 && openIndex_ < (int)slots_.size() && slots_[openIndex_].layout) {
         const auto& s = slots_[openIndex_];
         float hh = std::min((float)H, pt(mb.highlightHeight));
         float top = ((float)H - hh) * 0.5f;
-        Color hl = tone < 0.5f ? Color{1, 1, 1, 0.24f} : Color{0, 0, 0, 0.11f};
+        Color hl = tone < 0.5f ? Color{1, 1, 1, mb.highlightOnDark} : Color{0, 0, 0, mb.highlightOnLight};
         brush_->SetColor(toD2D(hl));
         d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(s.x, top, s.x + s.w, top + hh), pt(mb.highlightRadius), pt(mb.highlightRadius)),
                                   brush_.Get());
@@ -462,7 +472,7 @@ void MenuBar::render() {
         d2d->DrawImage(shadow_.Get(), D2D1::Point2F(0, pt(0.5f)));
     }
     d2d->DrawBitmap(content_.Get());
-    d2d->EndDraw();
+    if (HRESULT hrEnd = d2d->EndDraw(); FAILED(hrEnd)) TLOG("menubar: EndDraw #2 failed 0x%08x", (unsigned)hrEnd);
     d2d->SetTarget(nullptr);
 
     if (!snapshotPath_.empty()) {

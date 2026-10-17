@@ -112,10 +112,11 @@ std::wstring formatShortcut(const KeyCombo& k, bool macStyle) {
     if (macStyle) {
         // Порядок как в macOS: ⌃ ⌥ ⇧ ⌘
         std::wstring s;
-        if (k.win) s += L"⌃";
-        if (k.alt) s += L"⌥";
-        if (k.shift) s += L"⇧";
-        if (k.ctrl) s += L"⌘";
+        const wchar_t* gap = L"\u2009";
+        if (k.win) s += std::wstring(L"⌃") + gap;
+        if (k.alt) s += std::wstring(L"⌥") + gap;
+        if (k.shift) s += std::wstring(L"⇧") + gap;
+        if (k.ctrl) s += std::wstring(L"⌘") + gap;
         return s + k.keyName;
     }
     std::wstring s;

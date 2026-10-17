@@ -12,7 +12,7 @@ struct GlassShape {
     float opacity = 1;
     float blurOverride = -1;       // pt; < 0 — из стиля
     float bezelOverride = -1;
-    float refractionOverride = -1;
+    float refractionOverride = -1;   // множитель линзы; < 0 — из стиля
     float tintBoost = 0;           // добавка к плотности тинта
 };
 

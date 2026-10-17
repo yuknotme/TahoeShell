@@ -23,6 +23,7 @@ struct AppOptions {
     float hover = -1;      // имитировать курсор над Dock: доля ширины плашки 0..1
     int openMenu = -1;     // открыть меню строки меню с этим номером перед снимком
     bool exitAfter = false;
+    std::wstring selfTestDir; // самопроверка: сценарии без настоящей мыши, снимки и журнал в эту папку
 };
 
 class App {
@@ -44,6 +45,8 @@ private:
     void destroyDisplays();
     void updateAppMenus(HWND foreground);
     Backdrop* backdropFor(HMONITOR monitor);
+    void startSelfTest();
+    void runSelfTestStep();
 
     AppOptions opts_;
     HWND wnd_ = nullptr;
@@ -76,6 +79,11 @@ private:
     double statTime_ = 0, statWork_ = 0, statWorkMax_ = 0;
     std::wstring fpsText_;
     bool quitting_ = false;
+    struct TestStep { int delayMs; std::function<void()> fn; };
+    std::vector<TestStep> testSteps_;
+    size_t testIndex_ = 0;
+    std::string testLog_;
+    int testPass_ = 0, testFail_ = 0;
 };
 
 } // namespace tahoe

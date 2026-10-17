@@ -11,6 +11,7 @@ constexpr wchar_t kAppClass[] = L"TahoeShell.App";
 constexpr UINT_PTR kTimerReload = 1;
 constexpr UINT_PTR kTimerSnapshot = 2;
 constexpr UINT_PTR kTimerSnapshotShoot = 3;
+constexpr UINT_PTR kTimerSelfTest = 4;
 constexpr int kHotkeyQuit = 1;
 App* g_app = nullptr;
 Taskbar* g_taskbar = nullptr;
@@ -212,6 +213,7 @@ bool App::init() {
     env.glass = &glass_;
     env.icons = &icons_;
     env.tracker = &tracker_;
+    env.menus = &menus_;
     env.appWindow = wnd_;
     env.requestFrame = [this] { requestFrame(); };
     dockMonitor_ = primaryMonitor();
@@ -232,6 +234,7 @@ bool App::init() {
     RegisterHotKey(wnd_, kHotkeyQuit, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, 'Q');
     watchFiles();
     if (!opts_.snapshotPath.empty()) SetTimer(wnd_, kTimerSnapshot, 3000, nullptr);
+    if (!opts_.selfTestDir.empty()) startSelfTest();
     TLOG("app: started on %s, %d Hz, scale %.2f, %zu monitors", narrow(dockMonitor_.device).c_str(), dockMonitor_.refreshHz,
          dockMonitor_.scale, monitors_.size());
     return true;
@@ -394,6 +397,9 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             if (opts_.hover >= 0) dock_.simulateHover(opts_.hover);
             if (opts_.openMenu >= 0 && !bars_.empty()) menus_.openFromBar(bars_.front().get(), opts_.openMenu);
             SetTimer(wnd_, kTimerSnapshotShoot, 600, nullptr); // даём анимациям доиграть
+        } else if (wp == kTimerSelfTest) {
+            KillTimer(wnd_, kTimerSelfTest);
+            runSelfTestStep();
         } else if (wp == kTimerSnapshotShoot) {
             KillTimer(wnd_, kTimerSnapshotShoot);
             // Снимки: Dock, строка меню, открытое меню; выходим, когда готовы все

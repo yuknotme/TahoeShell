@@ -133,6 +133,10 @@ std::vector<MenuItem> MenuProvider::buildItems(const Json& items, const AppConte
         MenuItem m;
         m.title = substitute(widen(j["title"].str("")), ctx);
         m.enabled = j["enabled"].boolean(true);
+        if (j["icon"].isString()) {
+            unsigned cp = (unsigned)strtoul(j["icon"].str().c_str(), nullptr, 16);
+            if (cp) m.icon = std::wstring(1, (wchar_t)cp);
+        }
         std::wstring keys = widen(j["keys"].str(""));
         std::wstring shown = widen(j["shortcut"].str(""));
         m.shortcut = shortcutText(shown.empty() ? keys : shown);

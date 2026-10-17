@@ -15,7 +15,11 @@ public:
 
     void openFromBar(MenuBar* bar, int titleIndex);
     // Открыть произвольное меню у точки (контекстные меню Dock и т.п.)
-    void openAt(std::vector<MenuItem> items, POINT anchor, const MonitorInfo& monitor, Backdrop* backdrop);
+    void openAt(std::vector<MenuItem> items, POINT anchor, const MonitorInfo& monitor, Backdrop* backdrop, bool above = false);
+    // Самопроверка: клавиша как от пользователя; глубина открытых панелей
+    void testKey(DWORD vk) { if (depth_ > 0) onKey(vk); }
+    int depth() const { return depth_; }
+    MenuPanel* panelAt(int level) { return level < depth_ ? panels_[level].get() : nullptr; }
     void closeAll(bool animated);
     bool tracking() const { return tracking_; }
     MenuBar* bar() const { return bar_; }
@@ -25,7 +29,7 @@ public:
     bool needsRender() const;
     void render();
     void forgetBackdrops();
-    void requestSnapshot(std::wstring path, std::function<void()> done);
+    void requestSnapshot(std::wstring path, std::function<void()> done, int level = 0);
 
 private:
     static LRESULT CALLBACK mouseHook(int code, WPARAM wp, LPARAM lp);
@@ -34,7 +38,7 @@ private:
     bool onKey(DWORD vk);
     void startTracking();
     void stopTracking();
-    void openRoot(std::vector<MenuItem> items, POINT anchor, const MonitorInfo& monitor, Backdrop* backdrop);
+    void openRoot(std::vector<MenuItem> items, POINT anchor, const MonitorInfo& monitor, Backdrop* backdrop, bool above = false);
     void openSubmenu(int level, int index);
     void truncate(int level); // закрыть панели глубже level
     void activate(int level, int index);

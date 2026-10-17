@@ -27,7 +27,9 @@ public:
 
     // anchor — левый верхний угол панели (экранные пиксели). Если справа не помещается —
     // панель ставится правым краем к flipRightX (для подменю — левый край родительского пункта).
-    void open(std::vector<MenuItem> items, POINT anchor, int flipRightX, const MonitorInfo& monitor, Backdrop* backdrop);
+    // above = true: anchor — середина нижнего края панели (меню над иконкой Dock)
+    void open(std::vector<MenuItem> items, POINT anchor, int flipRightX, const MonitorInfo& monitor, Backdrop* backdrop,
+              bool above = false);
     void close(bool animated);
     bool isOpen() const { return open_; }
     bool visible() const { return open_ || opacity_.value() > 0.002; }
@@ -77,7 +79,9 @@ private:
     std::vector<MenuItem> items_;
     std::vector<Row> rows_;
     float width_ = 0, height_ = 0;
-    ComPtr<IDWriteTextFormat> format_, symbolFormat_;
+    ComPtr<IDWriteTextFormat> format_, symbolFormat_, iconFormat_;
+    bool hasIcons_ = false;          // есть ли в меню значки (тогда текст правее, по колонке значков)
+    float textX_ = 0;
     ComPtr<ID2D1SolidColorBrush> brush_;
     int highlight_ = -1;
     bool open_ = false;

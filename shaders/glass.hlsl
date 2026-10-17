@@ -1,20 +1,28 @@
-// Liquid Glass — один параметризуемый шейдер для всех стеклянных поверхностей TahoeShell.
-// Форма — SDF прямоугольника с «непрерывными» (суперэллиптическими) углами.
-// Слои: (1) линза у края — смещение выборки фона по нормали, (2) лёгкое размытие,
-// (3) хроматическая аберрация на кромке, (4) насыщенность/тинт, (5) спекулярный блик по кромке,
-// (6) мягкая внешняя тень. Все величины — в физических пикселях (C++ переводит pt → px).
+// Liquid Glass — один шейдер для всех стеклянных поверхностей TahoeShell.
+// Модель (docs/tahoe-reference.md):
+//   * форма — SDF прямоугольника со скруглёнными углами (2 = дуга, как у Dock Tahoe);
+//   * кромка шириной bezel — выпуклый сквиркл h(x) = T·(1 − (1 − x)^4)^(1/4);
+//   * вертикальный луч преломляется по закону Снелла (n = 1.5); смещение выборки фона
+//     d(x) = h(x)·tan(θ1 − θ2) направлено ВНУТРЬ формы (выпуклая линза увеличивает край).
+//     Таблицу d(x) считает C++ (64 значения) — шейдер только интерполирует;
+//   * размытие (mip + тент), насыщенность, тинт;
+//   * ровная светлая кромка (rim) + направленный блик + тонкий контур (outline) снаружи;
+//   * мягкая тень из того же SDF.
+// Все величины — в физических пикселях.
 
 cbuffer Glass : register(b0)
 {
     float4 rect;            // x, y, w, h формы
     float4 viewport;        // w, h поверхности; w, h текстуры фона
     float4 backdrop;        // смещение поверхности в текстуре фона (x, y); hasBackdrop; debugMode
-    float4 shape;           // radius, cornerExponent, opacity, scale
-    float4 lens;            // bezel, refraction, refractionPower, chroma
+    float4 shape;           // radius, cornerExponent, opacity, refractionScale
+    float4 lens;            // bezel, maxDisplacement, chroma, lensVisibility
     float4 tone;            // blurLod, saturation, brightness, innerGlow
     float4 tint;            // rgb, amount
-    float4 light;           // dir.x, dir.y, specular, specularWidth
-    float4 extra;           // edgeHighlight, shadowRadius, shadowOpacity, shadowOffsetY
+    float4 light;           // dir.x, dir.y, specular, rimWidth
+    float4 extra;           // rim, shadowRadius, shadowOpacity, shadowOffsetY
+    float4 outline;         // rgb, alpha (тонкий контур снаружи формы, 1 px)
+    float4 lut[16];         // d(x)/maxDisplacement для x = 0..1, 64 значения
 };
 
 Texture2D bgTex : register(t0);
@@ -27,7 +35,6 @@ struct VSOut
 
 VSOut VSMain(uint id : SV_VertexID)
 {
-    // Квад формы, расширенный на радиус тени
     float pad = extra.y * 2.0 + abs(extra.w) + 2.0;
     float2 corner = float2(id & 1, id >> 1);
     float2 p = rect.xy - pad + corner * (rect.zw + pad * 2.0);
@@ -43,13 +50,22 @@ float sdShape(float2 p)
     float n = shape.y;
     float2 q = abs(p - (rect.xy + halfSize)) - halfSize + r;
     float2 qp = max(q, 0.0);
-    float len = pow(pow(qp.x, n) + pow(qp.y, n), 1.0 / n);
+    float len = (n == 2.0) ? length(qp) : pow(pow(qp.x, n) + pow(qp.y, n), 1.0 / n);
     return len + min(max(q.x, q.y), 0.0) - r;
+}
+
+float lutAt(float x)
+{
+    float f = saturate(x) * 63.0;
+    int i = (int)floor(f);
+    int j = min(i + 1, 63);
+    float a = lut[i >> 2][i & 3];
+    float b = lut[j >> 2][j & 3];
+    return lerp(a, b, f - i);
 }
 
 float3 sampleBlurred(float2 uv, float lod)
 {
-    // 3×3 тент вокруг точки на уровне mip — убирает «кубики» трилинейной фильтрации
     float2 texel = exp2(lod) * 0.75 / viewport.zw;
     float3 c = bgTex.SampleLevel(bgSampler, uv, lod).rgb * 4.0;
     c += bgTex.SampleLevel(bgSampler, uv + float2(texel.x, 0), lod).rgb * 2.0;
@@ -70,46 +86,52 @@ float4 PSMain(VSOut input) : SV_Target
     float opacity = shape.z;
     int debugMode = (int)backdrop.w;
 
-    // --- тень (снаружи формы) ---
+    // --- тень ---
     float shadowRadius = max(extra.y, 0.001);
     float ds = sdShape(p - float2(0, extra.w));
     float sh = saturate(1.0 - ds / shadowRadius);
     float shadowA = extra.z * sh * sh * opacity;
 
+    // --- контур: 1 px сразу за краем ---
+    float outlineA = outline.a * saturate(1.0 - abs(d - 0.5)) * opacity;
+
     float coverage = saturate(0.5 - d);
     if (coverage <= 0.0)
-        return float4(0, 0, 0, shadowA);
+    {
+        float4 o = float4(outline.rgb * outlineA, outlineA);
+        return o + float4(0, 0, 0, shadowA) * (1.0 - outlineA);
+    }
 
-    // --- нормаль к краю (наружу) из градиента SDF ---
+    // --- нормаль (наружу) ---
     float e = 0.75;
     float2 grad = float2(sdShape(p + float2(e, 0)) - sdShape(p - float2(e, 0)),
                          sdShape(p + float2(0, e)) - sdShape(p - float2(0, e)));
     float2 n = grad / max(length(grad), 1e-5);
 
-    // --- линза у края ---
+    // --- линза: смещение внутрь по таблице Снелла ---
     float inside = max(-d, 0.0);
     float bezel = max(lens.x, 0.001);
     float x = saturate(inside / bezel);
-    float lensK = pow(1.0 - x, lens.z);          // 1 у кромки → 0 к центру
-    float2 disp = n * lens.y * lensK;            // выборка фона снаружи формы: свет «огибает» край
+    float dispPx = lutAt(x) * lens.y * shape.w;
+    float2 disp = -n * dispPx;                  // внутрь
+    float lensK = lens.y > 0.0 ? dispPx / max(lens.y * shape.w, 1e-4) : 0.0;
 
     float2 uv = (p + backdrop.xy + disp) / viewport.zw;
-    float lod = tone.x + lensK * 0.75;           // кромка чуть матовее
+    float lod = tone.x;
 
     float3 c;
     if (backdrop.z > 0.5)
     {
         c = sampleBlurred(uv, lod);
-        // Хроматическая аберрация: R и B смещены по-разному
-        float2 ca = disp * lens.w / viewport.zw;
+        float2 ca = disp * lens.z / viewport.zw;
         float r = bgTex.SampleLevel(bgSampler, uv + ca, lod).r;
         float b = bgTex.SampleLevel(bgSampler, uv - ca, lod).b;
-        c.r = lerp(c.r, r, lensK);
-        c.b = lerp(c.b, b, lensK);
+        c.r = lerp(c.r, r, saturate(lensK * 2.0));
+        c.b = lerp(c.b, b, saturate(lensK * 2.0));
     }
     else
     {
-        c = tint.rgb; // фон ещё не захвачен
+        c = tint.rgb;
     }
 
     // --- тон ---
@@ -117,24 +139,26 @@ float4 PSMain(VSOut input) : SV_Target
     c = lerp(luma.xxx, c, tone.y);
     c += tone.z;
     c = lerp(c, tint.rgb, tint.a);
-    c += tone.w * pow(1.0 - x, 3.0);             // внутреннее свечение у края
+    c += tone.w * pow(1.0 - x, 3.0);
 
-    // --- блик по кромке ---
+    // --- кромка и блик ---
+    float rimW = max(light.w, 0.001);
+    float band = saturate(1.0 - inside / rimW);       // ровная полоса rimW px от края
+    float rim = extra.x * band;
     float2 L = normalize(light.xy);
-    float band = inside / max(light.w, 0.001);
-    float rim = exp(-band * band);
     float facing = dot(n, L);
-    float spec = light.z * rim * (pow(saturate(facing), 2.0) + 0.45 * pow(saturate(-facing), 2.0));
-    float edge = extra.x * rim;
-    c += spec + edge;
+    float glint = exp(-pow(inside / (rimW * 2.5), 2.0));
+    float spec = light.z * glint * (pow(saturate(facing), 3.0) + 0.6 * pow(saturate(-facing), 3.0));
+    c += rim + spec;
     c = saturate(c);
 
-    if (debugMode == 1) c = float3(coverage, x, lensK);
+    if (debugMode == 1) c = float3(coverage, x, band);
     else if (debugMode == 2) c = float3(n * 0.5 + 0.5, 0);
-    else if (debugMode == 3) c = float3(abs(disp) / max(lens.y, 0.001), lensK);
-    else if (debugMode == 4) c = (spec + edge).xxx;
+    else if (debugMode == 3) c = float3(abs(disp) / max(lens.y * shape.w, 0.001), lensK);
+    else if (debugMode == 4) c = (rim + spec).xxx;
 
     float a = coverage * opacity;
     float4 glass = float4(c * a, a);
-    return glass + float4(0, 0, 0, shadowA) * (1.0 - a);
+    float4 ring = float4(outline.rgb * outlineA, outlineA) * (1.0 - a);
+    return glass + ring + float4(0, 0, 0, shadowA) * (1.0 - a) * (1.0 - outlineA);
 }

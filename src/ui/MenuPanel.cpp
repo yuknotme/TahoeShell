@@ -61,6 +61,11 @@ void MenuPanel::layoutRows() {
     auto* dw = env_.dev->dwrite.Get();
     format_ = makeTextFormat(dw, env_.cfg->theme().fontFamilies, pt(mt.fontSize));
     symbolFormat_ = makeTextFormat(dw, env_.cfg->theme().fontFamilies, pt(mt.fontSize));
+    iconFormat_ = makeTextFormat(dw, {L"Segoe Fluent Icons", L"Segoe MDL2 Assets"}, pt(mt.iconSize));
+    if (iconFormat_) iconFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+    hasIcons_ = false;
+    for (auto& it : items_) hasIcons_ |= !it.icon.empty();
+    textX_ = pt(hasIcons_ ? mt.textInsetIcons : mt.textInset);
     rows_.assign(items_.size(), Row{});
     float y = pt(mt.paddingV);
     float maxTitle = 0, maxShortcut = 0;
@@ -85,12 +90,13 @@ void MenuPanel::layoutRows() {
     }
     height_ = y + pt(mt.paddingV);
     float right = maxShortcut > 0 ? pt(mt.shortcutGap) + maxShortcut : (anySub ? pt(mt.shortcutGap) : 0);
-    width_ = std::max(pt(mt.minWidth), std::ceil(pt(mt.textInset) + maxTitle + right + pt(mt.rightInset)));
+    width_ = std::max(pt(mt.minWidth), std::ceil(textX_ + maxTitle + right + pt(mt.rightInset)));
     width_ = std::ceil(width_);
     height_ = std::ceil(height_);
 }
 
-void MenuPanel::open(std::vector<MenuItem> items, POINT anchor, int flipRightX, const MonitorInfo& monitor, Backdrop* backdrop) {
+void MenuPanel::open(std::vector<MenuItem> items, POINT anchor, int flipRightX, const MonitorInfo& monitor, Backdrop* backdrop,
+                     bool above) {
     ensureWindow();
     items_ = std::move(items);
     monitor_ = monitor;
@@ -103,10 +109,15 @@ void MenuPanel::open(std::vector<MenuItem> items, POINT anchor, int flipRightX, 
     margin_ = std::ceil((gs.shadowRadius * 2 + std::abs(gs.shadowOffsetY)) * scale_);
     int w = (int)width_, h = (int)height_;
     int x = anchor.x, y = anchor.y;
+    if (above) {
+        x = anchor.x - w / 2;
+        y = anchor.y - h;
+    }
     const RECT& work = monitor.work;
     if (x + w > work.right) x = flipRightX >= 0 ? flipRightX - w : work.right - w;
     x = std::max<int>(x, work.left);
-    if (y + h > work.bottom) y = std::max<int>(work.top, work.bottom - h);
+    if (y + h > work.bottom && !above) y = std::max<int>(work.top, work.bottom - h);
+    y = std::max<int>(y, monitor.rect.top);
     content_ = RECT{x, y, x + w, y + h};
     int m = (int)margin_;
     window_ = RECT{x - m, y - m, x + w + m, y + h + m};
@@ -264,9 +275,16 @@ void MenuPanel::render() {
         Color secondary = !it.enabled ? pal.menuDisabled : hl ? pal.accentText : pal.menuSecondary;
         if (it.checked) {
             static const wchar_t check[] = L"✓";
-            d2d->DrawTextW(check, 1, symbolFormat_.Get(), D2D1::RectF(pt(8), r.y, pt(mt.textInset), r.y + r.h), color(text));
+            // Со значками галочка встаёт на место значка, без них — в свою колонку
+            float cx = hasIcons_ && it.icon.empty() ? pt(mt.iconCenter) - pt(5) : pt(8);
+            d2d->DrawTextW(check, 1, symbolFormat_.Get(), D2D1::RectF(cx, r.y, cx + pt(16), r.y + r.h), color(text));
         }
-        if (r.title) d2d->DrawTextLayout(D2D1::Point2F(pt(mt.textInset), r.y), r.title.Get(), color(text));
+        if (!it.icon.empty() && iconFormat_) {
+            float c = pt(mt.iconCenter), half = pt(mt.iconSize);
+            d2d->DrawTextW(it.icon.c_str(), (UINT32)it.icon.size(), iconFormat_.Get(), D2D1::RectF(c - half, r.y, c + half, r.y + r.h),
+                           color(text));
+        }
+        if (r.title) d2d->DrawTextLayout(D2D1::Point2F(textX_, r.y), r.title.Get(), color(text));
         if (it.hasSubmenu()) {
             // Шеврон подменю — две линии
             float cx = width_ - pt(mt.rightInset) - pt(2), cy = r.y + r.h * 0.5f, s = pt(3.5f);
@@ -281,6 +299,7 @@ void MenuPanel::render() {
         }
     }
     d2d->EndDraw();
+    d2d->SetTransform(D2D1::Matrix3x2F::Identity());
     d2d->SetTarget(nullptr);
     if (!snapshotPath_.empty()) {
         ComPtr<ID3D11Resource> res;

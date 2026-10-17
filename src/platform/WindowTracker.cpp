@@ -122,6 +122,21 @@ void WindowTracker::rescan() {
         auto it = identityCache_.find(h);
         w.app = it != identityCache_.end() ? it->second : identifyWindow(h);
         if (w.app.empty()) continue;
+        // Служебные окна оболочки Windows — не приложения
+        {
+            static const wchar_t* kShellHosts[] = {L"textinputhost.exe", L"shellexperiencehost.exe", L"startmenuexperiencehost.exe",
+                                                   L"searchhost.exe", L"lockapp.exe", L"searchapp.exe"};
+            size_t slash = w.app.exePath.find_last_of(L'\\');
+            std::wstring file = slash == std::wstring::npos ? w.app.exePath : w.app.exePath.substr(slash + 1);
+            bool host = false;
+            for (auto s : kShellHosts)
+                if (file == s) host = true;
+            if (host) continue;
+        }
+        // Рамка UWP, чьё приложение не удалось определить, — не показываем «Application Frame Host»
+        if (w.app.aumid.empty() && w.app.exePath.size() >= 23 &&
+            w.app.exePath.compare(w.app.exePath.size() - 23, 23, L"applicationframehost.exe") == 0)
+            continue;
         w.minimized = IsIconic(h) != FALSE;
         cache[h] = w.app;
         next.push_back(std::move(w));

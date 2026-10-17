@@ -9,8 +9,11 @@
 #include "render/GlassRenderer.h"
 #include "render/Surface.h"
 #include "ui/DockStore.h"
+#include "ui/MenuModel.h"
 
 namespace tahoe {
+
+class MenuController;
 
 struct DockItem {
     PinnedEntry::Kind kind = PinnedEntry::Kind::App;
@@ -35,7 +38,8 @@ struct DockItem {
     double bounceEnd = -1;             // момент приземления после запроса остановки (< 0 — не запрошено)
 
     // Раскладка текущего кадра (пиксели поверхности)
-    RectF iconRect;
+    RectF iconRect;                    // картинка иконки (с полями сетки)
+    RectF visibleRect;                 // видимый сквиркл — для попадания, подписи, точки
     float slotLeft = 0, slotRight = 0;
     bool hovered = false;
 
@@ -53,6 +57,7 @@ public:
         IconLoader* icons = nullptr;
         WindowTracker* tracker = nullptr;
         Backdrop* backdrop = nullptr;   // захват монитора Dock (общий)
+        MenuController* menus = nullptr; // стеклянные меню (контекстное меню иконки)
         HWND appWindow = nullptr;
         std::function<void()> requestFrame;
     };
@@ -78,6 +83,20 @@ public:
     // Отладка: снимок «как видит пользователь» и имитация курсора над Dock (доля ширины экрана)
     void requestSnapshot(std::wstring path, std::function<void()> done);
     void simulateHover(float fraction);
+
+    // Самопроверка: события как от мыши, но без настоящего курсора
+    struct TestInfo {
+        int hoverIndex = -1;
+        std::wstring hoverName, tooltip;
+        float tooltipOpacity = 0, magnify = 0;
+        RectF platter;
+        std::vector<std::wstring> names;
+        std::vector<RectF> icons;
+    };
+    TestInfo testInfo();
+    // fractionX — доля ширины плашки; msg — WM_MOUSEMOVE / WM_MOUSELEAVE / WM_RBUTTONUP / WM_LBUTTONDOWN …
+    void testMouse(UINT msg, float fractionX);
+    void setTestMode(bool on) { testMode_ = on; }
     void render(const std::wstring& fpsText);
 
     HWND visualWindow() const { return visual_; }
@@ -146,6 +165,7 @@ private:
     bool dirty_ = true;
     std::wstring snapshotPath_;
     std::function<void()> snapshotDone_;
+    bool testMode_ = false;
 };
 
 } // namespace tahoe

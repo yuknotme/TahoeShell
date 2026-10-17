@@ -5,23 +5,26 @@
 
 namespace tahoe {
 
+// Параметры стекла (docs/tahoe-reference.md → «Liquid Glass — как устроено»)
 struct GlassStyle {
-    Color tint{0.08f, 0.08f, 0.09f, 0.22f};
-    float saturation = 1.6f;
-    float brightness = -0.02f;
-    float blur = 3.0f;
-    float bezel = 16.0f;
-    float refraction = 22.0f;
-    float refractionPower = 2.6f;
-    float chroma = 0.08f;
-    float specular = 0.55f;
-    float specularWidth = 1.4f;
-    float lightAngle = -50.0f;
-    float innerGlow = 0.10f;
-    float edgeHighlight = 0.18f;
-    float shadowRadius = 20.0f;
-    float shadowOpacity = 0.32f;
-    float shadowOffsetY = 6.0f;
+    Color tint{1, 1, 1, 0.15f};
+    float saturation = 1.15f;
+    float brightness = 0.0f;
+    float blur = 1.5f;            // pt
+    float bezel = 12.0f;          // ширина выпуклой кромки, pt
+    float thickness = 12.0f;      // толщина стекла, pt (чем толще — тем сильнее линза)
+    float ior = 1.5f;             // показатель преломления
+    float refraction = 1.0f;      // множитель к физическому смещению (1 — как по Снеллу)
+    float chroma = 0.04f;         // хроматическая аберрация (доля смещения)
+    float specular = 0.25f;       // направленный блик
+    float lightAngle = -60.0f;    // градусы, 0 = справа, -90 = сверху
+    float rim = 0.22f;            // ровная светлая кромка
+    float rimWidth = 1.0f;        // pt
+    float innerGlow = 0.0f;
+    Color outline{0, 0, 0, 0};    // тонкий контур 1 px снаружи (у меню в светлой теме — тёмный)
+    float shadowRadius = 12.0f;
+    float shadowOpacity = 0.10f;
+    float shadowOffsetY = 3.0f;
 };
 
 struct Palette {
@@ -50,7 +53,11 @@ struct MenuBarTheme {
     float highlightHeight = 22;
     float highlightRadius = 6;
     bool glassBackground = false;
-    float textShadow = 0.3f;
+    float highlightOnLight = 0.07f;
+    float highlightOnDark = 0.14f;
+    float topGradient = 0.22f;
+    float topGradientHeight = 1.6f;
+    float textShadow = 0.18f;
     float darkTextAbove = 0.62f;
     float lightTextBelow = 0.5f;
     std::wstring dateFormat = L"ddd d MMM";
@@ -64,7 +71,10 @@ struct MenuTheme {
     float highlightInset = 5;
     float highlightRadius = 6;
     float textInset = 22;
-    float rightInset = 14;
+    float textInsetIcons = 37;
+    float iconCenter = 23;
+    float iconSize = 13;
+    float rightInset = 15;
     float shortcutGap = 32;
     float separatorHeight = 11;
     float separatorInset = 10;
@@ -77,23 +87,28 @@ struct MenuTheme {
 enum class IconStyle { Auto, Plate, Original };
 enum class GlassDebug { Off = 0, Mask, Normals, Displacement, Specular };
 
+// Геометрия Dock в пропорциях от видимого размера иконки — так в Tahoe (замер [M])
 struct DockTheme {
-    float tileSize = 48;
-    float iconFraction = 0.82f;
+    float iconSize = 40;           // видимый сквиркл, pt
+    float iconFraction = 0.82f;    // доля картинки иконки, занятая сквирклом
     bool magnification = true;
-    float magnifiedSize = 96;
+    float magnifiedSize = 80;
     float influenceTiles = 3.0f;
-    float paddingH = 6;
-    float paddingV = 5;
-    float cornerRadius = 22;
+    float gapRatio = 0.32f;
+    float paddingVRatio = 0.32f;
+    float paddingHRatio = 0.24f;
+    float cornerRadiusRatio = 0.40f;
     float bottomMargin = 4;
     float dotSize = 4;
-    float dotOffset = 3;
+    float dotOffset = 6;
     float separatorWidth = 1;
-    float separatorHeightFraction = 0.62f;
-    float separatorSlot = 0.32f;
-    float cornerExponent = 2.8f;
-    float plateContent = 0.70f;
+    float separatorHeightFraction = 0.75f;
+    float separatorSlot = 0.45f;
+    float plateContent = 0.71f;
+
+    float slot() const { return iconSize * (1 + gapRatio); }               // шаг иконок
+    float platterHeight() const { return iconSize * (1 + 2 * paddingVRatio); }
+    float magnifiedSlot() const { return magnifiedSize * (1 + gapRatio); }
     float tooltipGap = 10;
     float tooltipFontSize = 13;
     float tooltipPaddingH = 10;

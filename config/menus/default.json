@@ -1,72 +1,72 @@
 // Меню по умолчанию — для приложений без собственного меню (браузеры, Electron, UWP…).
 // Пункты нажимают стандартные сочетания клавиш Windows в активном окне.
-// "@app" — имя приложения, "@windows" — список окон приложения.
+// "@app" — имя приложения, "@windows" — список окон приложения. icon — символ Segoe Fluent Icons.
 {
   "menus": [
     {
       "title": "@app",
       "items": [
-        { "title": "О программе «@app»", "action": "about-app" },
+        { "title": "О программе «@app»", "action": "about-app", "icon": "E946" },
         "-",
-        { "title": "Настройки…", "keys": "Ctrl+," },
+        { "title": "Настройки…", "keys": "Ctrl+,", "icon": "E713" },
         "-",
-        { "title": "Скрыть «@app»", "action": "hide-app", "shortcut": "Ctrl+H" },
-        { "title": "Скрыть остальные", "action": "hide-others", "shortcut": "Ctrl+Alt+H" },
-        { "title": "Показать все", "action": "show-all" },
+        { "title": "Скрыть «@app»", "action": "hide-app", "shortcut": "Ctrl+H", "icon": "E7B3" },
+        { "title": "Скрыть остальные", "action": "hide-others", "shortcut": "Ctrl+Alt+H", "icon": "E8A4" },
+        { "title": "Показать все", "action": "show-all", "icon": "E8A9" },
         "-",
-        { "title": "Завершить «@app»", "action": "quit-app", "shortcut": "Ctrl+Q" }
+        { "title": "Завершить «@app»", "action": "quit-app", "shortcut": "Ctrl+Q", "icon": "E711" }
       ]
     },
     {
       "title": "Файл",
       "items": [
-        { "title": "Новое окно", "keys": "Ctrl+N" },
-        { "title": "Новая вкладка", "keys": "Ctrl+T" },
-        { "title": "Открыть…", "keys": "Ctrl+O" },
+        { "title": "Новое окно", "keys": "Ctrl+N", "icon": "E8A7" },
+        { "title": "Новая вкладка", "keys": "Ctrl+T", "icon": "E710" },
+        { "title": "Открыть…", "keys": "Ctrl+O", "icon": "E8E5" },
         "-",
-        { "title": "Закрыть вкладку", "keys": "Ctrl+W" },
-        { "title": "Закрыть окно", "action": "close-window", "shortcut": "Ctrl+Shift+W" },
-        { "title": "Сохранить", "keys": "Ctrl+S" },
-        { "title": "Сохранить как…", "keys": "Ctrl+Shift+S" },
+        { "title": "Закрыть вкладку", "keys": "Ctrl+W", "icon": "E711" },
+        { "title": "Закрыть окно", "action": "close-window", "shortcut": "Ctrl+Shift+W", "icon": "E8BB" },
+        { "title": "Сохранить", "keys": "Ctrl+S", "icon": "E74E" },
+        { "title": "Сохранить как…", "keys": "Ctrl+Shift+S", "icon": "E792" },
         "-",
-        { "title": "Напечатать…", "keys": "Ctrl+P" }
+        { "title": "Напечатать…", "keys": "Ctrl+P", "icon": "E749" }
       ]
     },
     {
       "title": "Правка",
       "items": [
-        { "title": "Отменить", "keys": "Ctrl+Z" },
-        { "title": "Повторить", "keys": "Ctrl+Y", "shortcut": "Ctrl+Shift+Z" },
+        { "title": "Отменить", "keys": "Ctrl+Z", "icon": "E7A7" },
+        { "title": "Повторить", "keys": "Ctrl+Y", "shortcut": "Ctrl+Shift+Z", "icon": "E7A6" },
         "-",
-        { "title": "Вырезать", "keys": "Ctrl+X" },
-        { "title": "Скопировать", "keys": "Ctrl+C" },
-        { "title": "Вставить", "keys": "Ctrl+V" },
-        { "title": "Выбрать все", "keys": "Ctrl+A" },
+        { "title": "Вырезать", "keys": "Ctrl+X", "icon": "E8C6" },
+        { "title": "Скопировать", "keys": "Ctrl+C", "icon": "E8C8" },
+        { "title": "Вставить", "keys": "Ctrl+V", "icon": "E77F" },
+        { "title": "Выбрать все", "keys": "Ctrl+A", "icon": "E8B3" },
         "-",
-        { "title": "Найти…", "keys": "Ctrl+F" }
+        { "title": "Найти…", "keys": "Ctrl+F", "icon": "E721" }
       ]
     },
     {
       "title": "Вид",
       "items": [
-        { "title": "Увеличить", "keys": "Ctrl+=" },
-        { "title": "Уменьшить", "keys": "Ctrl+-" },
-        { "title": "Фактический размер", "keys": "Ctrl+0" },
+        { "title": "Увеличить", "keys": "Ctrl+=", "icon": "E8A3" },
+        { "title": "Уменьшить", "keys": "Ctrl+-", "icon": "E71F" },
+        { "title": "Фактический размер", "keys": "Ctrl+0", "icon": "E71E" },
         "-",
-        { "title": "Обновить", "keys": "F5", "shortcut": "Ctrl+R" },
-        { "title": "Войти в полноэкранный режим", "keys": "F11", "shortcut": "Win+Ctrl+F" }
+        { "title": "Обновить", "keys": "F5", "shortcut": "Ctrl+R", "icon": "E72C" },
+        { "title": "Войти в полноэкранный режим", "keys": "F11", "shortcut": "Win+Ctrl+F", "icon": "E740" }
       ]
     },
     {
       "title": "Окно",
       "items": [
-        { "title": "Свернуть", "action": "minimize", "shortcut": "Ctrl+M" },
-        { "title": "Увеличить", "action": "zoom" },
+        { "title": "Свернуть", "action": "minimize", "shortcut": "Ctrl+M", "icon": "E921" },
+        { "title": "Увеличить", "action": "zoom", "icon": "E922" },
         "-",
-        { "title": "Переместить к левой части экрана", "keys": "Win+Left" },
-        { "title": "Переместить к правой части экрана", "keys": "Win+Right" },
+        { "title": "Переместить к левой части экрана", "keys": "Win+Left", "icon": "E90C" },
+        { "title": "Переместить к правой части экрана", "keys": "Win+Right", "icon": "E90D" },
         "-",
-        { "title": "Все окна — на передний план", "action": "bring-all-front" },
+        { "title": "Все окна — на передний план", "action": "bring-all-front", "icon": "E7C4" },
         "-",
         "@windows"
       ]
@@ -74,7 +74,7 @@
     {
       "title": "Справка",
       "items": [
-        { "title": "Справка «@app»", "keys": "F1" }
+        { "title": "Справка «@app»", "keys": "F1", "icon": "E897" }
       ]
     }
   ]

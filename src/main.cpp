@@ -24,6 +24,7 @@ struct Args {
     float hover = -1;
     int openMenu = -1;
     bool exitAfter = false;
+    std::wstring selfTest;
 };
 
 Args parseArgs() {
@@ -40,6 +41,7 @@ Args parseArgs() {
         else if (s == L"--hover" && i + 1 < argc) a.hover = (float)_wtof(argv[++i]);
         else if (s == L"--open-menu" && i + 1 < argc) a.openMenu = _wtoi(argv[++i]);
         else if (s == L"--exit-after") a.exitAfter = true;
+        else if (s == L"--self-test" && i + 1 < argc) a.selfTest = argv[++i];
     }
     LocalFree(argv);
     if (a.configDir.empty()) a.configDir = exeDir() + L"\\config";
@@ -119,7 +121,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     SetUnhandledExceptionFilter(crashFilter);
     logInit(appDataDir() + L"\\log.txt");
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) return 3;
-    AppOptions opts{args.configDir, args.shaderDir, args.snapshot, args.hover, args.openMenu, args.exitAfter};
+    AppOptions opts{args.configDir, args.shaderDir, args.snapshot, args.hover, args.openMenu, args.exitAfter, args.selfTest};
     int code = 0;
     {
         App app;

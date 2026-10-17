@@ -71,7 +71,20 @@ AppIdentity identifyWindow(HWND hwnd) {
     wchar_t cls[64] = {};
     GetClassNameW(hwnd, cls, (int)std::size(cls));
     if (wcscmp(cls, L"ApplicationFrameWindow") == 0) {
-        if (DWORD child = uwpChildPid(hwnd, id.pid)) {
+        DWORD child = uwpChildPid(hwnd, id.pid);
+        if (!child) {
+            // Свёрнутое/приостановленное UWP-приложение: его CoreWindow отсоединяется от рамки и живёт
+            // отдельным окном верхнего уровня с тем же заголовком
+            wchar_t title[256] = {};
+            GetWindowTextW(hwnd, title, (int)std::size(title));
+            HWND core = nullptr;
+            while ((core = FindWindowExW(nullptr, core, L"Windows.UI.Core.CoreWindow", title[0] ? title : nullptr)) != nullptr) {
+                DWORD pid = 0;
+                GetWindowThreadProcessId(core, &pid);
+                if (pid && pid != id.pid) { child = pid; break; }
+            }
+        }
+        if (child) {
             id.pid = child;
             if (id.aumid.empty()) id.aumid = aumidForPid(child);
         }

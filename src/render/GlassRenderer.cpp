@@ -19,6 +19,8 @@ struct alignas(16) GlassCB {
     float tint[4];
     float light[4];
     float extra[4];
+    float outline[4];
+    float lut[64];
 };
 static_assert(sizeof(GlassCB) % 16 == 0);
 
@@ -30,6 +32,27 @@ std::string loadResourceText(int id) {
     DWORD size = SizeofResource(mod, res);
     const char* data = static_cast<const char*>(LockResource(h));
     return data ? std::string(data, size) : std::string{};
+}
+
+// Смещение выборки фона по закону Снелла для выпуклого сквиркла (kube.io, n = 1.5).
+// x = 0 — край формы, x = 1 — конец кромки. Возвращает максимум (px), out — нормированная таблица.
+float snellTable(float thicknessPx, float bezelPx, float ior, float out[64]) {
+    float raw[64];
+    float maxD = 0;
+    for (int i = 0; i < 64; ++i) {
+        double x = std::max(1e-3, i / 63.0);
+        double u = 1.0 - std::pow(1.0 - x, 4.0);
+        double f = std::pow(u, 0.25);                                 // высота / T
+        double fp = std::pow(std::max(u, 1e-9), -0.75) * std::pow(1.0 - x, 3.0); // df/dx
+        double slope = (thicknessPx / std::max(1.0f, bezelPx)) * fp;
+        double t1 = std::atan(slope);
+        double t2 = std::asin(std::sin(t1) / ior);
+        double d = thicknessPx * f * std::tan(t1 - t2);
+        raw[i] = (float)d;
+        maxD = std::max(maxD, raw[i]);
+    }
+    for (int i = 0; i < 64; ++i) out[i] = maxD > 0 ? raw[i] / maxD : 0.0f;
+    return maxD;
 }
 
 } // namespace
@@ -117,7 +140,7 @@ void GlassRenderer::draw(ID3D11RenderTargetView* rtv, UINT surfaceW, UINT surfac
     GlassCB cb{};
     const float blurPt = s.blurOverride >= 0 ? s.blurOverride : style.blur;
     const float bezelPt = s.bezelOverride >= 0 ? s.bezelOverride : style.bezel;
-    const float refrPt = s.refractionOverride >= 0 ? s.refractionOverride : style.refraction;
+    const float refrScale = s.refractionOverride >= 0 ? s.refractionOverride : style.refraction;
     const float blurPx = blurPt * scale;
     const float lod = blurPx > 1.0f ? std::log2(blurPx) : 0.0f;
     const float angle = style.lightAngle * (float)kPi / 180.0f;
@@ -135,11 +158,14 @@ void GlassRenderer::draw(ID3D11RenderTargetView* rtv, UINT surfaceW, UINT surfac
     cb.shape[0] = s.radius;
     cb.shape[1] = s.cornerExponent;
     cb.shape[2] = s.opacity;
-    cb.shape[3] = scale;
-    cb.lens[0] = bezelPt * scale;
-    cb.lens[1] = refrPt * scale;
-    cb.lens[2] = style.refractionPower;
-    cb.lens[3] = style.chroma;
+    cb.shape[3] = refrScale;
+    // Толщина ограничена размером фигуры: тонкая капсула не может быть толще своей половины
+    const float bezelPx = std::min(bezelPt * scale, std::min(s.rect.w, s.rect.h) * 0.5f);
+    const float thickPx = std::min(style.thickness * scale, std::min(s.rect.w, s.rect.h) * 0.5f);
+    cb.lens[0] = bezelPx;
+    cb.lens[1] = snellTable(thickPx, bezelPx, style.ior, cb.lut);
+    cb.lens[2] = style.chroma;
+    cb.lens[3] = 0;
     cb.tone[0] = lod;
     cb.tone[1] = style.saturation;
     cb.tone[2] = style.brightness;
@@ -151,11 +177,15 @@ void GlassRenderer::draw(ID3D11RenderTargetView* rtv, UINT surfaceW, UINT surfac
     cb.light[0] = std::cos(angle);
     cb.light[1] = std::sin(angle);
     cb.light[2] = style.specular;
-    cb.light[3] = style.specularWidth * scale;
-    cb.extra[0] = style.edgeHighlight;
+    cb.light[3] = style.rimWidth * scale;
+    cb.extra[0] = style.rim;
     cb.extra[1] = style.shadowRadius * scale;
     cb.extra[2] = style.shadowOpacity;
     cb.extra[3] = style.shadowOffsetY * scale;
+    cb.outline[0] = style.outline.r;
+    cb.outline[1] = style.outline.g;
+    cb.outline[2] = style.outline.b;
+    cb.outline[3] = style.outline.a;
 
     D3D11_MAPPED_SUBRESOURCE m{};
     if (FAILED(ctx->Map(cb_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;

@@ -1,142 +1,160 @@
-// Размеры (в пунктах, 1 pt = 1 px при масштабе 100%), цвета и параметры стекла.
-// Файл перечитывается на лету при сохранении.
+// Размеры (pt; 1 pt = 1 px при масштабе 100%), цвета и стекло.
+// Источники чисел — docs/tahoe-reference.md. [M] — замер по скриншоту Tahoe, [R] — разработчики/обзоры,
+// [≈] — оценка, ждёт эталона. Файл перечитывается на лету при сохранении.
 {
   "appearance": "auto",          // auto | light | dark (auto = как в Windows)
-  "uiScale": 1.0,                // дополнительный масштаб поверх DPI Windows
+  "uiScale": 1.0,
   "font": {
     "family": ["SF Pro", "SF Pro Text", "Segoe UI Variable Text", "Segoe UI"]
   },
 
   "dock": {
-    "tileSize": 48,               // размер плитки (иконка + её «воздух»)
-    "iconFraction": 0.82,         // доля плитки, которую занимает сквиркл иконки (сетка Apple 824/1024)
+    "iconSize": 40,               // видимый размер иконки (сквиркл), pt
+    "iconFraction": 0.82,         // какую долю картинки иконки занимает сквиркл (сетка Apple 824/1024)
     "magnification": true,
-    "magnifiedSize": 96,
-    "influenceTiles": 3.0,        // радиус влияния магнификации в плитках
-    "paddingH": 6,                // отступ плашки по бокам от плиток
-    "paddingV": 5,                // отступ плашки сверху/снизу от плиток
-    "cornerRadius": 22,
-    "bottomMargin": 4,            // зазор между Dock и краем экрана
-    "dotSize": 4,
-    "dotOffset": 3.0,             // от нижнего края плашки до центра точки
+    "magnifiedSize": 80,          // видимый размер увеличенной иконки
+    "influenceTiles": 3.0,        // радиус влияния магнификации, в слотах
+    "gapRatio": 0.32,             // [M] промежуток между иконками / iconSize
+    "paddingVRatio": 0.32,        // [M] поле сверху и снизу / iconSize
+    "paddingHRatio": 0.24,        // [M] поле по бокам / iconSize
+    "cornerRadiusRatio": 0.40,    // [M] радиус угла плашки / iconSize (обычная дуга)
+    "bottomMargin": 4,            // [≈] зазор до края экрана
+    "dotSize": 4,                 // [M]
+    "dotOffset": 6,               // [M] от низа плашки до центра точки
     "separatorWidth": 1,
-    "separatorHeightFraction": 0.62,
-    "separatorSlot": 0.32,        // ширина места под разделитель, в долях плитки
-    "cornerExponent": 2.8,        // форма угла плашки: 2 — дуга, больше — «непрерывный» угол Apple
-    "tooltipGap": 10,
+    "separatorHeightFraction": 0.75,
+    "separatorSlot": 0.45,        // ширина места под разделитель / iconSize
+    "tooltipGap": 8,
     "tooltipFontSize": 13,
     "tooltipPaddingH": 10,
     "tooltipPaddingV": 4,
-    "plateContent": 0.70,         // размер иконки Windows внутри серой подложки, в долях подложки
-    "iconStyle": "auto",         // auto | plate | original (auto: квадратные иконки → маска, остальные → подложка)
-    "reserveSpace": true          // развёрнутые окна не заходят под Dock
+    "plateContent": 0.71,         // [M] иконка Windows внутри серой подложки
+    "iconStyle": "auto",          // auto | plate | original
+    "reserveSpace": true
   },
 
   "menuBar": {
-    "height": 24,                 // как у Mac без «чёлки»
+    "height": 30,                 // [R] Tahoe: 30 pt (было 24)
     "fontSize": 13,
-    "logoGlyph": "",       // логотип берётся из установленного у вас шрифта SF Pro
+    "logoGlyph": "",       // логотип из вашего шрифта SF Pro
     "logoFontSize": 16,
-    "leftInset": 10,
-    "itemPaddingH": 9,            // поля заголовка меню слева/справа (подсветка шире текста на эти поля)
-    "rightInset": 10,
-    "statusSpacing": 6,           // промежуток между значками справа (плюс их собственные поля)
-    "highlightHeight": 22,
-    "highlightRadius": 6,
-    "background": "transparent",  // transparent (как в Tahoe по умолчанию) | glass
-    "textShadow": 0.30,           // тень под светлым текстом для читаемости
-    "darkTextAbove": 0.62,        // фон ярче этого → чёрный текст
-    "lightTextBelow": 0.50,       // фон темнее этого → белый текст (между — без изменений)
-    "dateFormat": "ddd d MMM",    // формат Windows: Пт 16 окт.
+    "leftInset": 9.5,             // [M] логотип начинается в 20.5 pt от края = 9.5 + поле 11
+    "itemPaddingH": 11,           // [M] поля заголовка (промежуток между заголовками 22 pt)
+    "rightInset": 9,
+    "statusSpacing": 7,
+    "highlightHeight": 22,        // [M]
+    "highlightRadius": 11,        // [M] капсула
+    "highlightOnLight": 0.07,     // [M] сила подсветки открытого заголовка (чёрный текст)
+    "highlightOnDark": 0.14,      // [≈] (белый текст)
+    "background": "transparent",  // transparent (Tahoe по умолчанию) | glass
+    "topGradient": 0.22,          // [R] лёгкое затемнение сверху для читаемости
+    "topGradientHeight": 1.6,     // высота затемнения, в высотах строки
+    "textShadow": 0.18,
+    "darkTextAbove": 0.62,
+    "lightTextBelow": 0.50,
+    "dateFormat": "ddd d MMM",
     "allMonitors": true
   },
 
   "menu": {
-    "itemHeight": 22,
+    "itemHeight": 24,             // [M] 23.5
     "fontSize": 13,
-    "paddingV": 5,                // поля сверху и снизу панели
-    "highlightInset": 5,          // отступ подсветки пункта от краёв панели
-    "highlightRadius": 6,
-    "textInset": 22,              // начало текста (слева место под галочку)
-    "rightInset": 14,
-    "shortcutGap": 32,            // минимальный промежуток между текстом и сочетанием клавиш
-    "separatorHeight": 11,
-    "separatorInset": 10,
+    "paddingV": 5,                // [M]
+    "highlightInset": 5,
+    "highlightRadius": 8,         // [≈]
+    "textInset": 22,              // меню без значков
+    "textInsetIcons": 37,         // [M] меню со значками
+    "iconCenter": 23,             // [M] центр колонки значков
+    "iconSize": 13,
+    "rightInset": 15,             // [M]
+    "shortcutGap": 32,
+    "separatorHeight": 10,        // [M]
+    "separatorInset": 13,         // [M]
     "minWidth": 200,
-    "cornerRadius": 12,
-    "gap": 3,                     // зазор между строкой меню и панелью
-    "shortcutStyle": "mac"        // mac: Ctrl→⌘ Alt→⌥ Shift→⇧ | windows: Ctrl+C
+    "cornerRadius": 13,           // [M]
+    "gap": 2,                     // [M] строка меню → панель
+    "shortcutStyle": "mac"
   },
 
   "glass": {
-    "dark": {
-      "tint": [0.08, 0.08, 0.09, 0.22],
-      "saturation": 1.6,
-      "brightness": -0.02,
-      "blur": 3.0,                 // радиус размытия фона, pt
-      "bezel": 16.0,               // ширина «линзы» у края, pt
-      "refraction": 22.0,          // максимальное смещение фона у самого края, pt
-      "refractionPower": 2.6,      // крутизна профиля линзы
-      "chroma": 0.08,              // хроматическая аберрация (доля смещения)
-      "specular": 0.55,
-      "specularWidth": 1.4,        // ширина блика по кромке, pt
-      "lightAngle": -50,           // угол света, градусы (0 = справа, -90 = сверху)
-      "innerGlow": 0.10,
-      "edgeHighlight": 0.18,       // тонкая светлая кромка по всему контуру
-      "shadowRadius": 20,
-      "shadowOpacity": 0.32,
-      "shadowOffsetY": 6
-    },
+    // Dock: почти прозрачный, фон высветлен ~15% белого, ровная кромка 1 pt [M]
     "light": {
-      "tint": [1.0, 1.0, 1.0, 0.20],
-      "saturation": 1.5,
-      "brightness": 0.03,
-      "blur": 3.0,
-      "bezel": 16.0,
-      "refraction": 22.0,
-      "refractionPower": 2.6,
-      "chroma": 0.08,
-      "specular": 0.75,
-      "specularWidth": 1.4,
-      "lightAngle": -50,
-      "innerGlow": 0.12,
-      "edgeHighlight": 0.30,
-      "shadowRadius": 20,
-      "shadowOpacity": 0.20,
-      "shadowOffsetY": 6
+      "tint": [1.0, 1.0, 1.0, 0.15],
+      "saturation": 1.15,
+      "brightness": 0.0,
+      "blur": 1.5,
+      "bezel": 12,
+      "thickness": 12,
+      "ior": 1.5,
+      "refraction": 1.0,
+      "chroma": 0.04,
+      "specular": 0.20,
+      "lightAngle": -60,
+      "rim": 0.22,
+      "rimWidth": 1.0,
+      "innerGlow": 0.0,
+      "outline": [0, 0, 0, 0],
+      "shadowRadius": 12,
+      "shadowOpacity": 0.10,
+      "shadowOffsetY": 3
+    },
+    "dark": {                      // [≈] тёмного эталона Dock пока нет
+      "tint": [0.10, 0.10, 0.11, 0.18],
+      "saturation": 1.2,
+      "brightness": 0.0,
+      "blur": 1.5,
+      "bezel": 12,
+      "thickness": 12,
+      "ior": 1.5,
+      "refraction": 1.0,
+      "chroma": 0.04,
+      "specular": 0.18,
+      "lightAngle": -60,
+      "rim": 0.16,
+      "rimWidth": 1.0,
+      "innerGlow": 0.0,
+      "outline": [0, 0, 0, 0],
+      "shadowRadius": 14,
+      "shadowOpacity": 0.18,
+      "shadowOffsetY": 3
     },
     "tooltip": {
-      "blur": 12.0,
-      "tintBoost": 0.35,           // подпись плотнее Dock, чтобы текст читался
-      "bezel": 8.0,
-      "refraction": 8.0
+      "blur": 14.0,
+      "tintBoost": 0.45,
+      "bezel": 6.0,
+      "refraction": 1.0
     },
-    // Выпадающие меню: матовее и плотнее Dock, чтобы текст читался на любом фоне
+    // Меню: «толстое» матовое стекло (крупный элемент → сильнее рассеивание) [A]; светлая панель
+    // почти белая, с тонким тёмным контуром [M]
     "menu": {
-      "dark": {
-        "tint": [0.11, 0.11, 0.12, 0.62],
-        "saturation": 1.8,
-        "blur": 22.0,
-        "bezel": 10.0,
-        "refraction": 7.0,
-        "specular": 0.35,
-        "edgeHighlight": 0.14,
-        "innerGlow": 0.04,
-        "shadowRadius": 26,
-        "shadowOpacity": 0.38,
-        "shadowOffsetY": 8
-      },
       "light": {
-        "tint": [0.97, 0.97, 0.98, 0.62],
-        "saturation": 1.8,
+        "tint": [0.97, 0.97, 0.98, 0.68],
+        "saturation": 1.6,
         "blur": 22.0,
-        "bezel": 10.0,
-        "refraction": 7.0,
-        "specular": 0.55,
-        "edgeHighlight": 0.25,
-        "innerGlow": 0.05,
-        "shadowRadius": 26,
-        "shadowOpacity": 0.22,
+        "bezel": 8,
+        "thickness": 8,
+        "refraction": 1.0,
+        "specular": 0.25,
+        "rim": 0.12,
+        "rimWidth": 1.0,
+        "outline": [0, 0, 0, 0.10],
+        "shadowRadius": 22,
+        "shadowOpacity": 0.16,
+        "shadowOffsetY": 6
+      },
+      "dark": {
+        "tint": [0.12, 0.12, 0.13, 0.70],
+        "saturation": 1.6,
+        "blur": 22.0,
+        "bezel": 8,
+        "thickness": 8,
+        "refraction": 1.0,
+        "specular": 0.20,
+        "rim": 0.08,
+        "rimWidth": 1.0,
+        "outline": [1, 1, 1, 0.10],
+        "shadowRadius": 24,
+        "shadowOpacity": 0.35,
         "shadowOffsetY": 8
       }
     }
@@ -144,26 +162,26 @@
 
   "colors": {
     "dark": {
-      "dot": [1.0, 1.0, 1.0, 0.62],
-      "separator": [1.0, 1.0, 1.0, 0.22],
+      "dot": [1.0, 1.0, 1.0, 0.80],
+      "separator": [1.0, 1.0, 1.0, 0.20],
       "tooltipText": [1.0, 1.0, 1.0, 0.92],
-      "plateTop": [0.27, 0.27, 0.29, 1.0],
-      "plateBottom": [0.17, 0.17, 0.19, 1.0],
+      "plateTop": [0.33, 0.33, 0.34, 1.0],
+      "plateBottom": [0.27, 0.27, 0.28, 1.0],
       "menuText": [1.0, 1.0, 1.0, 0.88],
-      "menuSecondary": [1.0, 1.0, 1.0, 0.50],
-      "menuDisabled": [1.0, 1.0, 1.0, 0.28],
+      "menuSecondary": [1.0, 1.0, 1.0, 0.45],
+      "menuDisabled": [1.0, 1.0, 1.0, 0.25],
       "menuSeparator": [1.0, 1.0, 1.0, 0.12],
       "accent": [0.04, 0.52, 1.0, 1.0],
       "accentText": [1.0, 1.0, 1.0, 1.0]
     },
     "light": {
-      "dot": [0.0, 0.0, 0.0, 0.55],
+      "dot": [0.0, 0.0, 0.0, 0.88],                // [M] почти чёрные
       "separator": [0.0, 0.0, 0.0, 0.16],
       "tooltipText": [0.0, 0.0, 0.0, 0.85],
-      "plateTop": [1.0, 1.0, 1.0, 1.0],
-      "plateBottom": [0.90, 0.90, 0.92, 1.0],
+      "plateTop": [0.553, 0.553, 0.553, 1.0],      // [M] #8D8D8D
+      "plateBottom": [0.506, 0.506, 0.506, 1.0],   // [M] #818181
       "menuText": [0.0, 0.0, 0.0, 0.85],
-      "menuSecondary": [0.0, 0.0, 0.0, 0.45],
+      "menuSecondary": [0.0, 0.0, 0.0, 0.40],
       "menuDisabled": [0.0, 0.0, 0.0, 0.25],
       "menuSeparator": [0.0, 0.0, 0.0, 0.10],
       "accent": [0.0, 0.48, 1.0, 1.0],
@@ -173,7 +191,7 @@
 
   "debug": {
     "fpsOverlay": false,
-    "statsLog": false,             // раз в 5 с писать в log.txt, сколько было кадров/захватов (поиск нагрузки)
+    "statsLog": false,
     "glassView": "off"             // off | mask | normals | displacement | specular
   }
 }
