@@ -225,6 +225,20 @@ void App::startSelfTest() {
     }});
     S.push_back({400, [=]() mutable { stack_.hide(); }});
 
+    // 4е. Окно настроек: каждый раздел
+    S.push_back({150, [=]() mutable { showSettings(); }});
+    for (int pane = 0; pane < 5; ++pane) {
+        S.push_back({450, [=]() mutable {
+            check(settings_.isOpen(), "settings window is open (pane " + std::to_string(pane) + ")");
+            settings_.testSelectPane(pane);
+        }});
+        S.push_back({250, [=]() mutable {
+            settings_.requestSnapshot(dir + L"settings-" + std::to_wstring(pane) + L".png", nullptr);
+            requestFrame();
+        }});
+    }
+    S.push_back({300, [=]() mutable { settings_.hide(false); }});
+
     // 5. Каждое меню строки меню
     int titles = bars_.empty() ? 0 : bars_.front()->titleCount();
     for (int i = 0; i < titles; ++i) {

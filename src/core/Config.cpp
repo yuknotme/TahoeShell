@@ -89,6 +89,10 @@ void readPalette(const Json& j, Palette& p) {
     readColor(j["menuSeparator"], p.menuSeparator);
     readColor(j["accent"], p.accent);
     readColor(j["accentText"], p.accentText);
+    readColor(j["windowBackground"], p.windowBackground);
+    readColor(j["sidebar"], p.sidebar);
+    readColor(j["group"], p.group);
+    readColor(j["control"], p.control);
 }
 
 bool parseFile(const std::wstring& path, Json& out) {
@@ -149,6 +153,7 @@ bool Config::load(const std::wstring& dir) {
         readF(d["separatorHeightFraction"], dt.separatorHeightFraction);
         readF(d["separatorSlot"], dt.separatorSlot);
         readF(d["plateContent"], dt.plateContent);
+        readB(d["showDots"], dt.showDots);
         readF(d["tooltipGap"], dt.tooltipGap);
         readF(d["tooltipFontSize"], dt.tooltipFontSize);
         readF(d["tooltipPaddingH"], dt.tooltipPaddingH);

@@ -45,6 +45,11 @@ public:
 
     // Закрывать по клику мимо (окно-исключение — например, значок в строке меню, который сам переключает)
     bool dismissOnOutsideClick = true;
+    // Обычное окно (настройки): не поверх всех, активируется, видно в Dock; задать до первого show()
+    bool windowMode = false;
+    std::wstring windowTitle = L"TahoeShell";
+    void moveBy(int dx, int dy);
+    HWND inputWindow() const { return hit_; }
     RECT ignoreClickRect{};
     std::function<void()> onHidden;
 

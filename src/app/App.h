@@ -14,6 +14,7 @@
 #include "platform/MediaService.h"
 #include "ui/ControlCenter.h"
 #include "ui/Dock.h"
+#include "ui/SettingsWindow.h"
 #include "ui/StackPopup.h"
 #include "ui/VolumeHud.h"
 #include "ui/MenuBar.h"
@@ -45,7 +46,8 @@ private:
     void frame();
     void requestFrame();
     void reloadConfig();
-    void checkMonitors();
+    void checkMonitors(bool force = false);
+    void showSettings();
     void onTrayCommand(UINT cmd);
     void showAppMenu();
     void toggleControlCenter(MenuBar* bar);
@@ -81,6 +83,7 @@ private:
     ControlCenter cc_;
     VolumeHud hud_;
     StackPopup stack_;
+    SettingsWindow settings_;
     std::vector<MonitorInfo> monitors_;
     std::vector<std::unique_ptr<Backdrop>> backdrops_;  // по одному захвату на монитор
     std::vector<std::unique_ptr<MenuBar>> bars_;

@@ -753,7 +753,7 @@ void Dock::render(const std::wstring& fpsText) {
     // Индикаторы запущенных приложений
     for (auto& it : items_) {
         float a = (float)it->dot.value();
-        if (a < 0.002f || it->dragging) continue;
+        if (a < 0.002f || it->dragging || !t.showDots) continue;
         Color c = pal.dot;
         c.a *= a;
         brush_->SetColor(toD2D(c));

@@ -106,9 +106,9 @@ void App::destroyDisplays() {
     bars_.clear();
 }
 
-void App::checkMonitors() {
+void App::checkMonitors(bool force) {
     auto now = enumerateMonitors();
-    if (sameMonitors(now, monitors_)) return;
+    if (!force && sameMonitors(now, monitors_)) return;
     TLOG("app: monitors changed");
     destroyDisplays();
     auto old = std::move(backdrops_);
@@ -210,7 +210,19 @@ bool App::init() {
     cc_.init(popupEnv);
     cc_.setServices({&audio_, &brightness_, &net_, &media_});
     cc_.onHidden = [this] { setCcActive(hud_.isOpen()); };
-    cc_.onEditControls = [this] { showAppMenu(); };
+    cc_.onEditControls = [this] { showSettings(); };
+    settings_.init(popupEnv);
+    settings_.onChange = [this](const std::string& path, Json value) {
+        bool allBefore = cfg_.theme().menuBar.allMonitors;
+        cfg_.setUser(path, std::move(value));
+        reloadConfig();
+        if (cfg_.theme().menuBar.allMonitors != allBefore) checkMonitors(true); // пересоздать строки меню
+        settings_.invalidate();
+    };
+    settings_.autostartGet = [] { return autostartEnabled(); };
+    settings_.autostartSet = [this](bool on) { setAutostart(on, autostartCommand()); };
+    settings_.onQuit = [this] { PostMessageW(wnd_, WM_CLOSE, 0, 0); };
+    settings_.onOpenConfigFolder = [this] { ShellExecuteW(nullptr, L"open", opts_.configDir.c_str(), nullptr, nullptr, SW_SHOWNORMAL); };
     stack_.init(popupEnv);
     stack_.setIconLoader(&icons_);
     hud_.init(popupEnv);
@@ -286,6 +298,7 @@ void App::shutdown() {
     cc_.destroy();
     hud_.destroy();
     stack_.destroy();
+    settings_.destroy();
     media_.stop();
     net_.stop();
     brightness_.stop();
@@ -328,6 +341,7 @@ void App::frame() {
     anim |= cc_.tick(dt);
     anim |= hud_.tick(dt);
     anim |= stack_.tick(dt);
+    anim |= settings_.tick(dt);
 
     dock_.render(cfg_.theme().fpsOverlay ? fpsText_ : std::wstring{});
     for (auto& b : bars_) b->render();
@@ -335,6 +349,7 @@ void App::frame() {
     cc_.render();
     hud_.render();
     stack_.render();
+    settings_.render();
 
     LARGE_INTEGER end;
     QueryPerformanceCounter(&end);
@@ -353,7 +368,7 @@ void App::frame() {
             statTime_ = statWork_ = statWorkMax_ = 0;
         }
     }
-    bool pending = dock_.needsRender() || menus_.needsRender() || cc_.needsRender() || hud_.needsRender() || stack_.needsRender();
+    bool pending = dock_.needsRender() || menus_.needsRender() || cc_.needsRender() || hud_.needsRender() || stack_.needsRender() || settings_.needsRender();
     for (auto& b : bars_) pending |= b->needsRender();
     // FPS-оверлей держит часы запущенными — иначе в простое кадров нет вовсе
     if (!anim && !pending && !cfg_.theme().fpsOverlay) clock_.setRunning(false);
@@ -405,6 +420,8 @@ void App::showAppMenu() {
     const bool autohide = cfg_.motion().dock.autohide;
     const bool magnify = cfg_.theme().dock.magnification;
     std::vector<MenuItem> items;
+    items.push_back(item(L"Настройки TahoeShell…", [this] { showSettings(); }));
+    items.push_back(MenuItem::sep());
     items.push_back(check(L"Запускать при входе в систему", autostartEnabled(),
                           [this] { setAutostart(!autostartEnabled(), autostartCommand()); }));
     items.push_back(MenuItem::sep());
@@ -436,6 +453,13 @@ void App::showAppMenu() {
         if (PtInRect(&b->monitor().rect, cur)) bar = b.get();
     POINT anchor{cur.x - (LONG)std::round(12 * bar->scale()), bar->screenBottom() + (LONG)std::round(cfg_.theme().menu.gap * bar->scale())};
     menus_.openAt(std::move(items), anchor, bar->monitor(), bar->backdrop());
+}
+
+void App::showSettings() {
+    cc_.hide(false);
+    menus_.closeAll(false);
+    settings_.openCentered(dockMonitor_);
+    if (HWND h = settings_.inputWindow()) tracker_.excludeWindow(h);
 }
 
 void App::setCcActive(bool active) {

@@ -39,6 +39,10 @@ struct Palette {
     Color menuSeparator{1, 1, 1, 0.12f};
     Color accent{0.04f, 0.52f, 1.0f, 1};
     Color accentText{1, 1, 1, 1};
+    Color windowBackground{0.12f, 0.12f, 0.13f, 1};
+    Color sidebar{0.17f, 0.17f, 0.18f, 1};
+    Color group{0.17f, 0.17f, 0.18f, 1};
+    Color control{0.32f, 0.32f, 0.34f, 1};
 };
 
 struct MenuBarTheme {
@@ -105,6 +109,7 @@ struct DockTheme {
     float separatorHeightFraction = 0.75f;
     float separatorSlot = 0.45f;
     float plateContent = 0.71f;
+    bool showDots = true;
 
     float slot() const { return iconSize * (1 + gapRatio); }               // шаг иконок
     float platterHeight() const { return iconSize * (1 + 2 * paddingVRatio); }

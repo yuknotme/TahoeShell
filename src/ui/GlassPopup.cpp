@@ -25,7 +25,13 @@ LRESULT CALLBACK GlassPopup::hitProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
     if (!self || self->hit_ != hwnd) return DefWindowProcW(hwnd, msg, wp, lp);
     switch (msg) {
     case WM_MOUSEACTIVATE:
-        return MA_NOACTIVATE;
+        return self->windowMode ? MA_ACTIVATE : MA_NOACTIVATE;
+    case WM_CLOSE:
+        self->hide(false);
+        return 0;
+    case WM_KEYDOWN:
+        self->onMouse(WM_KEYDOWN, POINT{(LONG)wp, 0});
+        return 0;
     case WM_LBUTTONDOWN:
         SetCapture(hwnd);
         [[fallthrough]];
@@ -85,10 +91,18 @@ void GlassPopup::ensureWindows() {
         RegisterClassExW(&wc);
         registered = true;
     }
-    const DWORD common = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP;
-    visual_ = CreateWindowExW(common | WS_EX_LAYERED | WS_EX_TRANSPARENT, kVisualClass, L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, inst, this);
+    if (windowMode) {
+        // Окно ввода — обычное окно приложения; визуальное принадлежит ему и ездит вместе с ним
+        hit_ = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_APPWINDOW, kHitClass, windowTitle.c_str(), WS_POPUP | WS_MINIMIZEBOX, 0, 0, 1, 1,
+                               nullptr, nullptr, inst, this);
+        visual_ = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                                  kVisualClass, L"", WS_POPUP, 0, 0, 1, 1, hit_, nullptr, inst, this);
+    } else {
+        const DWORD common = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP;
+        visual_ = CreateWindowExW(common | WS_EX_LAYERED | WS_EX_TRANSPARENT, kVisualClass, L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, inst, this);
+        hit_ = CreateWindowExW(common, kHitClass, L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, inst, this);
+    }
     SetLayeredWindowAttributes(visual_, 0, 255, LWA_ALPHA);
-    hit_ = CreateWindowExW(common, kHitClass, L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, inst, this);
     for (HWND w : {visual_, hit_}) {
         SetWindowDisplayAffinity(w, WDA_EXCLUDEFROMCAPTURE);
         BOOL noTransitions = TRUE;
@@ -121,7 +135,9 @@ void GlassPopup::show(const RECT& content, const MonitorInfo& monitor, Backdrop*
     int m = (int)margin_;
     window_ = RECT{content.left - m, content.top - m, content.right + m, content.bottom + m};
     int w = window_.right - window_.left, h = window_.bottom - window_.top;
-    for (HWND hw : {visual_, hit_}) SetWindowPos(hw, HWND_TOPMOST, window_.left, window_.top, w, h, SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    for (HWND hw : {visual_, hit_})
+        SetWindowPos(hw, windowMode ? nullptr : HWND_TOPMOST, window_.left, window_.top, w, h,
+                     SWP_NOACTIVATE | SWP_NOOWNERZORDER | (windowMode ? SWP_NOZORDER : 0));
     if (!surface_.hwnd()) surface_.create(*env_.dev, visual_, w, h);
     else surface_.resize(w, h);
 
@@ -143,8 +159,25 @@ void GlassPopup::show(const RECT& content, const MonitorInfo& monitor, Backdrop*
         if (!hook_ && dismissOnOutsideClick) hook_ = SetWindowsHookExW(WH_MOUSE_LL, mouseHook, GetModuleHandleW(nullptr), 0);
     }
     ShowWindow(visual_, SW_SHOWNOACTIVATE);
-    ShowWindow(hit_, SW_SHOWNOACTIVATE);
+    if (windowMode) {
+        ShowWindow(hit_, SW_SHOW);
+        SetForegroundWindow(hit_);
+    } else {
+        ShowWindow(hit_, SW_SHOWNOACTIVATE);
+    }
     invalidate();
+}
+
+void GlassPopup::moveBy(int dx, int dy) {
+    OffsetRect(&window_, dx, dy);
+    OffsetRect(&content_, dx, dy);
+    for (HWND hw : {visual_, hit_}) SetWindowPos(hw, nullptr, window_.left, window_.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    if (backdrop_ && regions_.count(backdrop_)) {
+        RECT rel = window_;
+        OffsetRect(&rel, -monitor_.rect.left, -monitor_.rect.top);
+        backdrop_->setRegionRect(regions_[backdrop_], rel);
+        backdrop_->update();
+    }
 }
 
 void GlassPopup::hide(bool animated) {
