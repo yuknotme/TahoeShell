@@ -6,7 +6,7 @@ namespace tahoe {
 struct MenuItem {
     std::wstring title;
     std::wstring shortcut;   // уже в виде для показа (⇧⌘N или Ctrl+Shift+N)
-    std::wstring icon;       // значок слева (символ шрифта Segoe Fluent Icons — аналог SF Symbols)
+    std::string icon;        // значок слева — имя SF Symbol ("gearshape", "doc.on.doc")
     bool separator = false;
     bool enabled = true;
     bool checked = false;

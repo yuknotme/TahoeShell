@@ -1,5 +1,6 @@
 #pragma once
 #include "core/Json.h"
+#include "design/Design.h"
 #include "ui/GlassPopup.h"
 
 namespace tahoe {
@@ -43,7 +44,7 @@ private:
     };
     struct Pane {
         std::wstring title;
-        const wchar_t* glyph;
+        const char* glyph;  // имя SF Symbol
         Color tint;
         std::vector<Row> rows;
     };
@@ -62,7 +63,7 @@ private:
     float dragValue_ = 0;
     bool movingWindow_ = false;
     POINT moveStart_{};
-    ComPtr<IDWriteTextFormat> text_, title_, small_, glyph_, center_;
+    Font text_, title_, small_, center_;
 };
 
 } // namespace tahoe

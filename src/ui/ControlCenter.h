@@ -32,7 +32,7 @@ protected:
     void onMouse(UINT msg, POINT local) override;
 
 private:
-    enum class Id { WiFi, NowPlaying, Bluetooth, Project, Focus, Screenshot, Overview, Display, Sound, Dark, Calculator, Timer, Settings, Edit };
+    enum class Id { WiFi, NowPlaying, Bluetooth, Appearance, Overview, Project, Calculator, Screenshot, Focus, Display, Sound, Edit };
     enum class Kind { Tile, Circle, Square, Slider, Button };
     struct Module {
         Id id;
@@ -46,9 +46,12 @@ private:
     void activate(Id id, POINT p);
     void setSlider(Id id, POINT p);
     bool isOn(Id id) const;
-    void ensureFormats();
-    void drawGlyph(ID2D1DeviceContext* d2d, const wchar_t* glyph, RectF r, float sizePt, D2D1_COLOR_F c);
-    void drawText(ID2D1DeviceContext* d2d, const std::wstring& s, IDWriteTextFormat* f, RectF r, D2D1_COLOR_F c);
+    void symbol(ID2D1DeviceContext* d2d, const char* name, float cx, float cy, float sizePx, D2D1_COLOR_F c,
+                DWRITE_FONT_WEIGHT w = DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    void bluetoothRune(ID2D1DeviceContext* d2d, float cx, float cy, float sizePx, D2D1_COLOR_F c);
+    // Строка по базовой линии (px), обрезка многоточием по ширине
+    void textAt(ID2D1DeviceContext* d2d, const std::wstring& s, float sizePt, DWRITE_FONT_WEIGHT w, float x, float baseline,
+                float maxW, D2D1_COLOR_F c, float animScale);
     void decodeArtwork();
 
     Services svc_;
@@ -58,8 +61,6 @@ private:
     int pressed_ = -1;
     Id dragSlider_ = Id::Edit;
     bool dragging_ = false;
-    ComPtr<IDWriteTextFormat> title_, subtitle_, glyph_, glyphSmall_, button_;
-    float formatScale_ = 0;
     ComPtr<ID2D1Bitmap> artwork_;
     uint64_t artworkSerial_ = 0;
 };

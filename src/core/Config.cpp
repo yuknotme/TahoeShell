@@ -93,6 +93,72 @@ void readPalette(const Json& j, Palette& p) {
     readColor(j["sidebar"], p.sidebar);
     readColor(j["group"], p.group);
     readColor(j["control"], p.control);
+    const Json& l = j["labels"];
+    readColor(l["label"], p.label);
+    readColor(l["secondary"], p.secondaryLabel);
+    readColor(l["tertiary"], p.tertiaryLabel);
+    readColor(l["quaternary"], p.quaternaryLabel);
+    const Json& s = j["system"];
+    readColor(s["blue"], p.blue);
+    readColor(s["red"], p.red);
+    readColor(s["orange"], p.orange);
+    readColor(s["yellow"], p.yellow);
+    readColor(s["green"], p.green);
+    readColor(s["mint"], p.mint);
+    readColor(s["teal"], p.teal);
+    readColor(s["cyan"], p.cyan);
+    readColor(s["indigo"], p.indigo);
+    readColor(s["purple"], p.purple);
+    readColor(s["pink"], p.pink);
+    readColor(s["brown"], p.brown);
+    readColor(s["gray"], p.gray);
+}
+
+void readFamilies(const Json& j, std::vector<std::wstring>& out) {
+    if (!j.isArray()) return;
+    out.clear();
+    for (auto& f : j.items()) out.push_back(widen(f.str()));
+}
+
+int weightOf(const Json& j, int def) {
+    if (j.isNumber()) return (int)j.num();
+    static const std::pair<const char*, int> names[] = {{"ultralight", 100}, {"thin", 200}, {"light", 300}, {"regular", 400},
+                                                       {"medium", 500},     {"semibold", 600}, {"bold", 700}, {"heavy", 800},
+                                                       {"black", 900}};
+    for (auto& [n, w] : names)
+        if (j.str() == n) return w;
+    return def;
+}
+
+void readTypography(const Json& j, TypographyTheme& ty) {
+    readFamilies(j["textFamily"], ty.textFamilies);
+    readFamilies(j["displayFamily"], ty.displayFamilies);
+    readFamilies(j["symbolFamily"], ty.symbolFamilies);
+    readB(j["variable"], ty.variable);
+    readFamilies(j["variableFamily"], ty.variableFamilies);
+    if (j["opticalSize"].size() == 2) {
+        ty.opticalSizeMin = (float)j["opticalSize"][0].num(ty.opticalSizeMin);
+        ty.opticalSizeMax = (float)j["opticalSize"][1].num(ty.opticalSizeMax);
+    }
+    readF(j["displayFrom"], ty.displayFrom);
+    readB(j["tracking"], ty.tracking);
+    readF(j["gamma"], ty.gamma);
+    readF(j["enhancedContrast"], ty.enhancedContrast);
+    readB(j["gridFit"], ty.gridFit);
+    if (j["trackingTable"].isArray()) {
+        ty.trackingTable.clear();
+        for (auto& row : j["trackingTable"].items())
+            if (row.size() >= 2) ty.trackingTable.push_back({(float)row[0].num(), (float)row[1].num()});
+    }
+    static const char* styleNames[11] = {"largeTitle", "title1", "title2", "title3", "headline", "body",
+                                         "callout",    "subheadline", "footnote", "caption1", "caption2"};
+    for (int i = 0; i < 11; ++i) {
+        const Json& s = j.at(std::string("styles.") + styleNames[i]);
+        if (!s.isArray() || s.size() < 2) continue;
+        ty.styles[i].size = (float)s[0].num(ty.styles[i].size);
+        ty.styles[i].lineHeight = (float)s[1].num(ty.styles[i].lineHeight);
+        if (s.size() >= 3) ty.styles[i].weight = weightOf(s[2], ty.styles[i].weight);
+    }
 }
 
 bool parseFile(const std::wstring& path, Json& out) {
@@ -135,6 +201,7 @@ bool Config::load(const std::wstring& dir) {
             th.fontFamilies.clear();
             for (auto& f : t.at("font.family").items()) th.fontFamilies.push_back(widen(f.str()));
         }
+        readTypography(t["typography"], th.typography);
         const Json& d = t["dock"];
         auto& dt = th.dock;
         readF(d["iconSize"], dt.iconSize);
@@ -188,10 +255,44 @@ bool Config::load(const std::wstring& dir) {
         readF(cc["titleSize"], c.titleSize);
         readF(cc["subtitleSize"], c.subtitleSize);
         readF(cc["trackHeight"], c.trackHeight);
+        readF(cc["sliderRadius"], c.sliderRadius);
+        readF(cc["tileSymbol"], c.tileSymbol);
+        readF(cc["tileTextX"], c.tileTextX);
+        readF(cc["titleBaseline"], c.titleBaseline);
+        readF(cc["subtitleBaseline"], c.subtitleBaseline);
+        readF(cc["sliderTitleX"], c.sliderTitleX);
+        readF(cc["sliderTitleBaseline"], c.sliderTitleBaseline);
+        readF(cc["trackY"], c.trackY);
+        readF(cc["trackStart"], c.trackStart);
+        readF(cc["trackEndInset"], c.trackEndInset);
+        readF(cc["sliderIconX"], c.sliderIconX);
+        readF(cc["sliderIconRightX"], c.sliderIconRightX);
+        readF(cc["sliderIconSmall"], c.sliderIconSmall);
+        readF(cc["sliderIconBig"], c.sliderIconBig);
+        readF(cc["speakerSmall"], c.speakerSmall);
+        readF(cc["speakerBig"], c.speakerBig);
+        const Json& np = cc["nowPlaying"];
+        readF(np["art"], c.npArt);
+        readF(np["pad"], c.npPad);
+        readF(np["titleBaseline"], c.npTitleBaseline);
+        readF(np["controlsY"], c.npControlsY);
+        readF(np["skipDX"], c.npSkipDX);
+        readF(np["play"], c.npPlay);
+        readF(np["skip"], c.npSkip);
         readF(cc["hudWidth"], c.hudWidth);
         readF(cc["hudHeight"], c.hudHeight);
         readF(cc["hudTrack"], c.hudTrack);
         readF(cc["hudHold"], c.hudHold);
+        const Json& hud = cc["hud"];
+        readF(hud["titleX"], c.hudTitleX);
+        readF(hud["titleBaseline"], c.hudTitleBaseline);
+        readF(hud["trackY"], c.hudTrackY);
+        readF(hud["trackStart"], c.hudTrackStart);
+        readF(hud["trackEndInset"], c.hudTrackEndInset);
+        readF(hud["iconX"], c.hudIconX);
+        readF(hud["iconRightX"], c.hudIconRightX);
+        readF(hud["icon"], c.hudIcon);
+        readF(hud["dotsDY"], c.hudDotsDY);
         c.columns = std::clamp(c.columns, 2, 8);
 
         const Json& mb = t["menuBar"];
@@ -204,6 +305,8 @@ bool Config::load(const std::wstring& dir) {
         readF(mb["itemPaddingH"], b.itemPaddingH);
         readF(mb["rightInset"], b.rightInset);
         readF(mb["statusSpacing"], b.statusSpacing);
+        readF(mb["spotlightSymbol"], b.spotlightSymbol);
+        readF(mb["controlCenterSymbol"], b.controlCenterSymbol);
         readF(mb["highlightHeight"], b.highlightHeight);
         readF(mb["highlightRadius"], b.highlightRadius);
         b.glassBackground = mb["background"].str("transparent") == "glass";
@@ -229,6 +332,7 @@ bool Config::load(const std::wstring& dir) {
         readF(mn["textInsetIcons"], me.textInsetIcons);
         readF(mn["iconCenter"], me.iconCenter);
         readF(mn["iconSize"], me.iconSize);
+        readF(mn["checkCenter"], me.checkCenter);
         readF(mn["rightInset"], me.rightInset);
         readF(mn["shortcutGap"], me.shortcutGap);
         readF(mn["separatorHeight"], me.separatorHeight);

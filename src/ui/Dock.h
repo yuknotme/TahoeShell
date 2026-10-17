@@ -1,4 +1,5 @@
 #pragma once
+#include "design/Design.h"
 #include "core/Config.h"
 #include "core/Spring.h"
 #include "platform/AppBar.h"
@@ -158,7 +159,8 @@ private:
     AppBar appBar_;
     DockStore store_;
     std::vector<std::unique_ptr<DockItem>> items_;
-    ComPtr<IDWriteTextFormat> tooltipFormat_, fpsFormat_;
+    ComPtr<IDWriteTextFormat> fpsFormat_;
+    Font tipFont_;
     ComPtr<ID2D1SolidColorBrush> brush_;
 
     // Взаимодействие

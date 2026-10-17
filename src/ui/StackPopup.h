@@ -1,4 +1,5 @@
 #pragma once
+#include "design/Design.h"
 #include "platform/IconLoader.h"
 #include "ui/GlassPopup.h"
 
@@ -37,7 +38,8 @@ private:
     float scroll_ = 0;
     int pressed_ = -1, hover_ = -1;
     bool lightText_ = true;
-    ComPtr<IDWriteTextFormat> label_, header_, button_;
+    ComPtr<IDWriteTextFormat> label_;
+    Font header_, button_;
 };
 
 } // namespace tahoe

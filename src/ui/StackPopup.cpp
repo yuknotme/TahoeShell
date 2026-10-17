@@ -56,9 +56,10 @@ void StackPopup::open(const std::wstring& folder, const std::wstring& title, POI
     float lum = backdropLuminance();
     lightText_ = lum < 0 || lum < 0.62f;
     auto* dw = env_.dev->dwrite.Get();
-    label_ = makeTextFormat(dw, env_.cfg->theme().fontFamilies, pt(11));
-    header_ = makeTextFormat(dw, env_.cfg->theme().fontFamilies, pt(13), DWRITE_FONT_WEIGHT_SEMI_BOLD);
-    button_ = makeTextFormat(dw, env_.cfg->theme().fontFamilies, pt(12), DWRITE_FONT_WEIGHT_MEDIUM);
+    // Подписи файлов — в две строки с переносом: свой формат (общие форматы дизайн-системы однострочные)
+    label_ = makeTextFormat(dw, env_.cfg->theme().typography.textFamilies, pt(11));
+    header_ = design().font(13.0f, scale, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    button_ = design().font(12.0f, scale, DWRITE_FONT_WEIGHT_MEDIUM, TextAlign::Center);
     if (label_) {
         label_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
         label_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
@@ -68,7 +69,6 @@ void StackPopup::open(const std::wstring& folder, const std::wstring& title, POI
         DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
         label_->SetTrimming(&trim, ellipsis.Get());
     }
-    if (button_) button_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
     updateHitRegion();
     invalidate();
 }
@@ -107,8 +107,7 @@ void StackPopup::drawContent(ID2D1DeviceContext* d2d, float a) {
     D2D1_COLOR_F text = toD2D(tc);
     // Заголовок: имя папки и кнопка «Открыть в Проводнике»
     brush_->SetColor(text);
-    if (header_)
-        d2d->DrawTextW(title_.c_str(), (UINT32)title_.size(), header_.Get(), D2D1::RectF(pt(kPad), 0, width_ / 2, gridTop_), brush_.Get());
+    design().drawText(d2d, header_, title_, D2D1::RectF(pt(kPad), 0, width_ / 2, gridTop_), brush_.Get());
     RectF ob = openButton();
     Color fill = pal.menuText;
     fill.a = 0.10f * a;
@@ -116,14 +115,14 @@ void StackPopup::drawContent(ID2D1DeviceContext* d2d, float a) {
     d2d->FillRoundedRectangle(D2D1::RoundedRect(toD2D(ob), ob.h / 2, ob.h / 2), brush_.Get());
     brush_->SetColor(text);
     const wchar_t open[] = L"Открыть в Проводнике";
-    if (button_) d2d->DrawTextW(open, (UINT32)wcslen(open), button_.Get(), toD2D(ob), brush_.Get());
+    design().drawText(d2d, button_, open, toD2D(ob), brush_.Get());
 
     if (items_.empty()) {
         const wchar_t empty[] = L"Нет объектов";
         Color sc = pal.menuSecondary;
         sc.a *= a;
         brush_->SetColor(toD2D(sc));
-        if (button_) d2d->DrawTextW(empty, (UINT32)wcslen(empty), button_.Get(), D2D1::RectF(0, gridTop_, width_, height_), brush_.Get());
+        design().drawText(d2d, button_, empty, D2D1::RectF(0, gridTop_, width_, height_), brush_.Get());
         return;
     }
     // Сетка (с прокруткой и обрезкой по области сетки)

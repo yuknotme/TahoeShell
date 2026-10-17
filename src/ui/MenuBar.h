@@ -1,6 +1,7 @@
 #pragma once
 #include "core/Config.h"
 #include "core/Spring.h"
+#include "design/Design.h"
 #include "platform/AppBar.h"
 #include "platform/Monitors.h"
 #include "platform/TrayHost.h"
@@ -108,7 +109,8 @@ private:
     ComPtr<ID3D11Texture2D> lumaStaging_;
     UINT lumaWidth_ = 0;
 
-    ComPtr<IDWriteTextFormat> regular_, bold_, logo_;
+    Font regular_, bold_;
+    float capY_ = 0; // середина заглавных букв строки, px от верха
     ComPtr<ID2D1SolidColorBrush> brush_;
     ComPtr<ID2D1Bitmap1> content_;
     ComPtr<ID2D1Effect> shadow_;

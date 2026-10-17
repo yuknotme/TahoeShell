@@ -2,6 +2,7 @@
 #include "core/Log.h"
 #include "core/Stats.h"
 #include "core/Paths.h"
+#include "design/Design.h"
 #include "platform/Autostart.h"
 #include "platform/Monitors.h"
 
@@ -182,6 +183,7 @@ bool App::init() {
         MessageBoxW(nullptr, L"Не удалось инициализировать Direct3D 11.", L"TahoeShell", MB_ICONERROR);
         return false;
     }
+    design().init(&dev_, &cfg_);
     if (!glass_.init(dev_, opts_.shaderDir)) TLOG("app: glass shader failed");
     shaderTime_ = fileWriteTime(glass_.shaderPath());
 
@@ -377,6 +379,7 @@ void App::frame() {
 
 void App::reloadConfig() {
     cfg_.load(opts_.configDir);
+    design().reload();
     FILETIME t = fileWriteTime(glass_.shaderPath());
     if (CompareFileTime(&t, &shaderTime_) != 0) {
         shaderTime_ = t;

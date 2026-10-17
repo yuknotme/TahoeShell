@@ -1,5 +1,6 @@
 #include "ui/ControlCenter.h"
 #include "core/Log.h"
+#include "design/Design.h"
 #include "platform/Launcher.h"
 #include "render/Draw2D.h"
 #include "ui/MenuActions.h"
@@ -7,13 +8,6 @@
 namespace tahoe {
 
 namespace {
-
-// Значки Segoe Fluent Icons (ближайшие к SF Symbols в Пункте управления Tahoe)
-constexpr wchar_t kWifi[] = L"", kEthernet[] = L"", kBluetooth[] = L"", kProject[] = L"",
-                  kMoon[] = L"", kScreenshot[] = L"", kOverview[] = L"", kSunSmall[] = L"",
-                  kSunBig[] = L"", kSpeaker[] = L"", kSpeakerLoud[] = L"", kContrast[] = L"",
-                  kCalculator[] = L"", kTimer[] = L"", kSettings[] = L"", kPrev[] = L"",
-                  kPlay[] = L"", kPause[] = L"", kNext[] = L"";
 
 bool systemDark() {
     DWORD v = 1, size = sizeof(v);
@@ -35,6 +29,8 @@ void setSystemDark(bool dark) {
     SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, reinterpret_cast<LPARAM>(L"ImmersiveColorSet"), SMTO_ABORTIFHUNG, 200, nullptr);
 }
 
+D2D1_COLOR_F withAlpha(Color c, float a) { return D2D1::ColorF(c.r, c.g, c.b, c.a * a); }
+
 } // namespace
 
 SIZE ControlCenter::sizePt() const {
@@ -50,20 +46,21 @@ void ControlCenter::buildLayout() {
     auto cell = [&](int col, int row, int w, int h) {
         return RectF{col * (C + G), row * (C + G), w * C + (w - 1) * G, h * C + (h - 1) * G};
     };
+    // Раскладка Пункта управления Tahoe по умолчанию (руководство Apple, macOS 26):
+    // Wi-Fi | Now Playing 2×2 / Bluetooth / AirDrop, Stage Manager, Повтор экрана /
+    // 2 круглые кнопки, Фокус / Дисплей / Звук. Где у Windows нет аналога — ближайшее полезное.
     modules_.clear();
     modules_.push_back({Id::WiFi, Kind::Tile, cell(0, 0, 2, 1)});
     modules_.push_back({Id::NowPlaying, Kind::Square, cell(2, 0, 2, 2)});
-    modules_.push_back({Id::Bluetooth, Kind::Circle, cell(0, 1, 1, 1)});
-    modules_.push_back({Id::Project, Kind::Circle, cell(1, 1, 1, 1)});
-    modules_.push_back({Id::Focus, Kind::Tile, cell(0, 2, 2, 1)});
-    modules_.push_back({Id::Screenshot, Kind::Circle, cell(2, 2, 1, 1)});
-    modules_.push_back({Id::Overview, Kind::Circle, cell(3, 2, 1, 1)});
-    modules_.push_back({Id::Display, Kind::Slider, cell(0, 3, 4, 1)});
-    modules_.push_back({Id::Sound, Kind::Slider, cell(0, 4, 4, 1)});
-    modules_.push_back({Id::Dark, Kind::Circle, cell(0, 5, 1, 1)});
-    modules_.push_back({Id::Calculator, Kind::Circle, cell(1, 5, 1, 1)});
-    modules_.push_back({Id::Timer, Kind::Circle, cell(2, 5, 1, 1)});
-    modules_.push_back({Id::Settings, Kind::Circle, cell(3, 5, 1, 1)});
+    modules_.push_back({Id::Bluetooth, Kind::Tile, cell(0, 1, 2, 1)});
+    modules_.push_back({Id::Appearance, Kind::Tile, cell(0, 2, 2, 1)});
+    modules_.push_back({Id::Overview, Kind::Circle, cell(2, 2, 1, 1)});
+    modules_.push_back({Id::Project, Kind::Circle, cell(3, 2, 1, 1)});
+    modules_.push_back({Id::Calculator, Kind::Circle, cell(0, 3, 1, 1)});
+    modules_.push_back({Id::Screenshot, Kind::Circle, cell(1, 3, 1, 1)});
+    modules_.push_back({Id::Focus, Kind::Tile, cell(2, 3, 2, 1)});
+    modules_.push_back({Id::Display, Kind::Slider, cell(0, 4, 4, 1)});
+    modules_.push_back({Id::Sound, Kind::Slider, cell(0, 5, 4, 1)});
     // «Изменить пункты…» — капсула по центру под сеткой
     float bw = pt(118), bh = pt(24);
     float total = 4 * C + 3 * G;
@@ -124,11 +121,13 @@ RectF ControlCenter::animated(const RectF& r, float a) const {
 }
 
 float ControlCenter::radiusOf(const Module& m) const {
+    const auto& c = env_.cfg->theme().controlCenter;
     switch (m.kind) {
     case Kind::Circle: return m.rect.w * 0.5f;
     case Kind::Tile:
-    case Kind::Button: return m.rect.h * 0.5f;
-    default: return pt(env_.cfg->theme().controlCenter.cell * env_.cfg->theme().controlCenter.moduleRadius);
+    case Kind::Button: return m.rect.h * 0.5f; // капсула
+    case Kind::Slider: return pt(c.cell * c.sliderRadius);
+    default: return pt(c.cell * c.moduleRadius);
     }
 }
 
@@ -139,38 +138,50 @@ void ControlCenter::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const
     for (auto& m : modules_) glassShape(rtv, w, h, bg, gs, animated(m.rect, a), radiusOf(m) * s, a, a);
 }
 
-void ControlCenter::ensureFormats() {
-    if (formatScale_ == scale() && title_) return;
-    formatScale_ = scale();
-    const auto& c = env_.cfg->theme().controlCenter;
-    auto* dw = env_.dev->dwrite.Get();
-    const auto& fam = env_.cfg->theme().fontFamilies;
-    title_ = makeTextFormat(dw, fam, pt(c.titleSize), DWRITE_FONT_WEIGHT_SEMI_BOLD);
-    subtitle_ = makeTextFormat(dw, fam, pt(c.subtitleSize));
-    button_ = makeTextFormat(dw, fam, pt(12), DWRITE_FONT_WEIGHT_MEDIUM);
-    glyph_ = makeTextFormat(dw, {L"Segoe Fluent Icons", L"Segoe MDL2 Assets"}, pt(c.glyph));
-    glyphSmall_ = makeTextFormat(dw, {L"Segoe Fluent Icons", L"Segoe MDL2 Assets"}, pt(14));
-    for (auto* f : {glyph_.Get(), glyphSmall_.Get(), button_.Get()})
-        if (f) f->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-    // Не влезает — многоточие, как в macOS
-    ComPtr<IDWriteInlineObject> ellipsis;
-    for (auto* f : {title_.Get(), subtitle_.Get()}) {
-        if (!f) continue;
-        if (!ellipsis) dw->CreateEllipsisTrimmingSign(f, &ellipsis);
-        DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
-        f->SetTrimming(&trim, ellipsis.Get());
-    }
+void ControlCenter::symbol(ID2D1DeviceContext* d2d, const char* name, float cx, float cy, float sizePx, D2D1_COLOR_F c,
+                           DWRITE_FONT_WEIGHT w) {
+    brush_->SetColor(c);
+    design().drawSymbol(d2d, name, D2D1::Point2F(cx, cy), sizePx, brush_.Get(), w);
 }
 
-void ControlCenter::drawGlyph(ID2D1DeviceContext* d2d, const wchar_t* g, RectF r, float sizePt, D2D1_COLOR_F c) {
+void ControlCenter::bluetoothRune(ID2D1DeviceContext* d2d, float cx, float cy, float sizePx, D2D1_COLOR_F c) {
+    // В SF Symbols нет публичного значка Bluetooth — руна Bluetooth линиями той же толщины, что у символов
+    const float h = sizePx * 0.92f, w = h * 0.5f, sw = sizePx * 0.105f;
+    const float t = cy - h / 2, b = cy + h / 2, l = cx - w / 2, r = cx + w / 2;
+    ComPtr<ID2D1PathGeometry> geo;
+    env_.dev->d2dFactory->CreatePathGeometry(&geo);
+    ComPtr<ID2D1GeometrySink> sink;
+    geo->Open(&sink);
+    sink->BeginFigure(D2D1::Point2F(l, t + h * 0.25f), D2D1_FIGURE_BEGIN_HOLLOW);
+    D2D1_POINT_2F pts[] = {{r, b - h * 0.25f}, {cx, b}, {cx, t}, {r, t + h * 0.25f}, {l, b - h * 0.25f}};
+    sink->AddLines(pts, (UINT32)std::size(pts));
+    sink->EndFigure(D2D1_FIGURE_END_OPEN);
+    sink->Close();
+    ComPtr<ID2D1StrokeStyle> style;
+    env_.dev->d2dFactory->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND,
+                                                                        D2D1_LINE_JOIN_ROUND),
+                                            nullptr, 0, &style);
     brush_->SetColor(c);
-    IDWriteTextFormat* f = sizePt > 16 ? glyph_.Get() : glyphSmall_.Get();
-    d2d->DrawTextW(g, (UINT32)wcslen(g), f, toD2D(r), brush_.Get());
+    d2d->DrawGeometry(geo.Get(), brush_.Get(), sw, style.Get());
 }
 
-void ControlCenter::drawText(ID2D1DeviceContext* d2d, const std::wstring& s, IDWriteTextFormat* f, RectF r, D2D1_COLOR_F c) {
+void ControlCenter::textAt(ID2D1DeviceContext* d2d, const std::wstring& s, float sizePt, DWRITE_FONT_WEIGHT w, float x, float baseline,
+                           float maxW, D2D1_COLOR_F c, float animScale) {
+    if (s.empty()) return;
+    Font f = design().font(sizePt, scale() * animScale, w);
+    auto lay = design().layout(f, s, std::max(1.0f, maxW), f.lineHeight * 2);
+    if (!lay) return;
+    ComPtr<IDWriteInlineObject> dots;
+    env_.dev->dwrite->CreateEllipsisTrimmingSign(f.format.Get(), &dots);
+    DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+    lay->SetTrimming(&trim, dots.Get());
+    DWRITE_LINE_METRICS lm{};
+    UINT32 lines = 0;
+    lay->GetLineMetrics(&lm, 1, &lines);
+    DWRITE_TEXT_METRICS tm{};
+    lay->GetMetrics(&tm);
     brush_->SetColor(c);
-    d2d->DrawTextW(s.c_str(), (UINT32)s.size(), f, toD2D(r), brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    d2d->DrawTextLayout(D2D1::Point2F(x, baseline - (tm.top + lm.baseline)), lay.Get(), brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
 
 bool ControlCenter::isOn(Id id) const {
@@ -181,28 +192,30 @@ bool ControlCenter::isOn(Id id) const {
         return s.hasWifi ? s.wifiOn : s.online; // нет Wi-Fi-модуля — плитка «Сеть» горит при наличии интернета
     }
     case Id::Bluetooth: return svc_.net && svc_.net->state().bluetoothOn;
-    case Id::Dark: return systemDark();
+    case Id::Appearance: return systemDark();
     default: return false;
     }
 }
 
 void ControlCenter::drawContent(ID2D1DeviceContext* d2d, float a) {
     if (modules_.empty()) buildLayout();
-    ensureFormats();
     if (artworkSerial_ == 0 && svc_.media) decodeArtwork();
     const auto& c = env_.cfg->theme().controlCenter;
     const Palette& pal = env_.cfg->palette();
-    D2D1_COLOR_F text = lightText_ ? D2D1::ColorF(1, 1, 1, 0.96f * a) : D2D1::ColorF(0, 0, 0, 0.86f * a);
-    D2D1_COLOR_F sub = lightText_ ? D2D1::ColorF(1, 1, 1, 0.62f * a) : D2D1::ColorF(0, 0, 0, 0.5f * a);
-    D2D1_COLOR_F accent = D2D1::ColorF(pal.accent.r, pal.accent.g, pal.accent.b, a);
+    const Palette& light = env_.cfg->theme().light; // символ в белом круге — цвета светлого оформления
+    const auto SEMI = DWRITE_FONT_WEIGHT_SEMI_BOLD;
+    D2D1_COLOR_F text = lightText_ ? D2D1::ColorF(1, 1, 1, a) : D2D1::ColorF(0, 0, 0, 0.85f * a);
+    D2D1_COLOR_F sub = lightText_ ? D2D1::ColorF(1, 1, 1, 0.9f * a) : D2D1::ColorF(0, 0, 0, 0.6f * a);
+    D2D1_COLOR_F dim = lightText_ ? D2D1::ColorF(1, 1, 1, 0.45f * a) : D2D1::ColorF(0, 0, 0, 0.3f * a);
     D2D1_COLOR_F white = D2D1::ColorF(1, 1, 1, a);
-    D2D1_COLOR_F offFill = lightText_ ? D2D1::ColorF(1, 1, 1, 0.16f * a) : D2D1::ColorF(0, 0, 0, 0.08f * a);
+    D2D1_COLOR_F offFill = lightText_ ? D2D1::ColorF(1, 1, 1, 0.18f * a) : D2D1::ColorF(0, 0, 0, 0.08f * a);
     ConnectivityState net = svc_.net ? svc_.net->state() : ConnectivityState{};
 
     for (size_t i = 0; i < modules_.size(); ++i) {
         const Module& m = modules_[i];
         RectF r = animated(m.rect, a);
         const float s = r.w / std::max(1.0f, m.rect.w); // масштаб анимации
+        auto P = [&](float v) { return pt(v) * s; };
         bool on = isOn(m.id);
         if ((int)i == pressed_) {
             brush_->SetColor(D2D1::ColorF(0, 0, 0, 0.12f * a));
@@ -211,37 +224,26 @@ void ControlCenter::drawContent(ID2D1DeviceContext* d2d, float a) {
         }
         switch (m.kind) {
         case Kind::Circle: {
-            const wchar_t* g = m.id == Id::Bluetooth ? kBluetooth
-                             : m.id == Id::Project ? kProject
-                             : m.id == Id::Screenshot ? kScreenshot
-                             : m.id == Id::Overview ? kOverview
-                             : m.id == Id::Dark ? kContrast
-                             : m.id == Id::Calculator ? kCalculator
-                             : m.id == Id::Timer ? kTimer
-                             : kSettings;
-            if (on) {
-                // Включённая кнопка — белый круг с синим значком (как в Tahoe)
-                brush_->SetColor(white);
-                d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(r.cx(), r.cy()), r.w * 0.5f, r.h * 0.5f), brush_.Get());
-            }
-            bool disabled = m.id == Id::Bluetooth && !net.hasBluetooth;
-            D2D1_COLOR_F gc = on ? accent : text;
-            if (disabled) gc.a *= 0.4f;
-            float gh = pt(c.glyph) * 1.3f * s;
-            drawGlyph(d2d, g, RectF{r.x, r.cy() - gh / 2, r.w, gh}, c.glyph, gc);
+            const char* g = m.id == Id::Overview ? "rectangle.3.group"
+                          : m.id == Id::Project ? "rectangle.on.rectangle"
+                          : m.id == Id::Calculator ? "plus.forwardslash.minus"
+                          : "camera.viewfinder";
+            symbol(d2d, g, r.cx(), r.cy(), P(c.glyph) * 1.0f, text, DWRITE_FONT_WEIGHT_REGULAR);
             break;
         }
         case Kind::Tile: {
-            float ic = pt(c.iconCircle) * s;
+            // Круг со значком: включено — белый круг и цветной символ, выключено — полупрозрачный круг
+            float ic = P(c.iconCircle);
             float pad = (r.h - ic) * 0.5f;
-            D2D1_POINT_2F cc = D2D1::Point2F(r.x + pad + ic / 2, r.cy());
+            float cx = r.x + pad + ic / 2, cy = r.cy();
             brush_->SetColor(on ? white : offFill);
-            d2d->FillEllipse(D2D1::Ellipse(cc, ic / 2, ic / 2), brush_.Get());
-            const wchar_t* g = m.id == Id::Focus ? kMoon : (net.hasWifi || !net.online ? kWifi : kEthernet);
-            float gh = pt(17) * 1.3f * s;
-            drawGlyph(d2d, g, RectF{cc.x - ic / 2, cc.y - gh / 2, ic, gh}, 14, on ? accent : text);
+            d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), ic / 2, ic / 2), brush_.Get());
+            D2D1_COLOR_F accent = withAlpha(m.id == Id::Focus ? light.indigo : light.blue, a);
+            D2D1_COLOR_F gc = on ? accent : text;
             std::wstring t1, t2;
-            if (m.id == Id::WiFi) {
+            switch (m.id) {
+            case Id::WiFi:
+                symbol(d2d, net.hasWifi || !net.online ? "wifi" : "network", cx, cy, P(c.tileSymbol), gc);
                 if (net.hasWifi) {
                     t1 = L"Wi-Fi";
                     t2 = !net.wifiOn ? L"Выкл." : !net.ssid.empty() ? net.ssid : L"Не подключено";
@@ -249,23 +251,37 @@ void ControlCenter::drawContent(ID2D1DeviceContext* d2d, float a) {
                     t1 = L"Сеть";
                     t2 = net.online ? L"Подключено" : L"Нет подключения";
                 }
-            } else {
+                break;
+            case Id::Bluetooth:
+                bluetoothRune(d2d, cx, cy, P(c.tileSymbol), net.hasBluetooth ? gc : dim);
+                t1 = L"Bluetooth";
+                t2 = !net.hasBluetooth ? L"Недоступно" : on ? L"Вкл." : L"Выкл.";
+                break;
+            case Id::Appearance:
+                symbol(d2d, "circle.lefthalf.filled", cx, cy, P(c.tileSymbol), on ? withAlpha(light.label, a) : text);
+                t1 = L"Тема";
+                t2 = on ? L"Тёмная" : L"Светлая";
+                break;
+            default:
+                symbol(d2d, "moon.fill", cx, cy, P(c.tileSymbol), gc);
                 t1 = L"Фокус";
-                t2 = L"Не беспокоить";
+                t2 = L"Уведомления";
+                break;
             }
-            float tx = r.x + pad + ic + pt(9) * s;
-            float tw = r.right() - tx - pt(8) * s;
-            drawText(d2d, t1, title_.Get(), RectF{tx, r.cy() - pt(17) * s, tw, pt(17) * s}, text);
-            drawText(d2d, t2, subtitle_.Get(), RectF{tx, r.cy() + pt(1) * s, tw, pt(15) * s}, sub);
+            float tx = r.x + P(c.tileTextX);
+            float tw = r.right() - tx - P(10);
+            textAt(d2d, t1, c.titleSize, SEMI, tx, r.y + P(c.titleBaseline), tw, text, s);
+            textAt(d2d, t2, c.subtitleSize, SEMI, tx, r.y + P(c.subtitleBaseline), tw, sub, s);
             break;
         }
         case Kind::Square: {
             MediaState md = svc_.media ? svc_.media->state() : MediaState{};
-            float pad = pt(14) * s, art = pt(40) * s;
+            float pad = P(c.npPad), art = P(c.npArt);
             RectF ar{r.x + pad, r.y + pad, art, art};
+            float artR = P(8);
             if (artwork_ && md.has) {
                 ComPtr<ID2D1RoundedRectangleGeometry> clip;
-                env_.dev->d2dFactory->CreateRoundedRectangleGeometry(D2D1::RoundedRect(toD2D(ar), pt(8) * s, pt(8) * s), &clip);
+                env_.dev->d2dFactory->CreateRoundedRectangleGeometry(D2D1::RoundedRect(toD2D(ar), artR, artR), &clip);
                 ComPtr<ID2D1Layer> layer;
                 d2d->CreateLayer(&layer);
                 d2d->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), clip.Get(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
@@ -275,21 +291,18 @@ void ControlCenter::drawContent(ID2D1DeviceContext* d2d, float a) {
                 d2d->PopLayer();
             } else {
                 brush_->SetColor(offFill);
-                d2d->FillRoundedRectangle(D2D1::RoundedRect(toD2D(ar), pt(8) * s, pt(8) * s), brush_.Get());
-                drawGlyph(d2d, L"", RectF{ar.x, ar.cy() - pt(10) * s, ar.w, pt(20) * s}, 14, sub);
+                d2d->FillRoundedRectangle(D2D1::RoundedRect(toD2D(ar), artR, artR), brush_.Get());
             }
-            float ty = ar.bottom() + pt(10) * s;
             float tw = r.w - pad * 2;
-            drawText(d2d, md.has && !md.title.empty() ? md.title : L"Не играет", title_.Get(), RectF{r.x + pad, ty, tw, pt(17) * s}, text);
-            if (md.has) drawText(d2d, md.artist, subtitle_.Get(), RectF{r.x + pad, ty + pt(17) * s, tw, pt(15) * s}, sub);
+            float base = r.y + P(c.npTitleBaseline);
+            textAt(d2d, md.has && !md.title.empty() ? md.title : L"Не играет", c.titleSize, SEMI, r.x + pad, base, tw, text, s);
+            if (md.has) textAt(d2d, md.artist, c.subtitleSize, SEMI, r.x + pad, base + P(15), tw, sub, s);
             // Кнопки: назад, играть/пауза, вперёд
-            float by = r.bottom() - pad - pt(22) * s;
-            float bw = r.w / 3;
-            const wchar_t* gl[3] = {kPrev, md.playing ? kPause : kPlay, kNext};
-            for (int k = 0; k < 3; ++k) {
-                D2D1_COLOR_F gc = md.has ? text : sub;
-                drawGlyph(d2d, gl[k], RectF{r.x + bw * k, by, bw, pt(24) * s}, k == 1 ? 22 : 14, gc);
-            }
+            float cy = r.y + P(c.npControlsY), cx = r.cx();
+            D2D1_COLOR_F gc = md.has ? text : dim;
+            symbol(d2d, "backward.fill", cx - P(c.npSkipDX), cy, P(c.npSkip), gc);
+            symbol(d2d, md.playing ? "pause.fill" : "play.fill", cx, cy, P(c.npPlay), md.has ? text : sub);
+            symbol(d2d, "forward.fill", cx + P(c.npSkipDX), cy, P(c.npSkip), gc);
             break;
         }
         case Kind::Slider: {
@@ -297,17 +310,21 @@ void ControlCenter::drawContent(ID2D1DeviceContext* d2d, float a) {
             float v = display ? (svc_.brightness ? svc_.brightness->brightness() : 0.5f)
                               : (svc_.audio ? (svc_.audio->muted() ? 0.0f : svc_.audio->volume()) : 0.5f);
             bool enabled = display ? (svc_.brightness && svc_.brightness->supported()) : (svc_.audio != nullptr);
-            float pad = pt(16) * s;
-            drawText(d2d, display ? L"Дисплей" : L"Звук", title_.Get(), RectF{r.x + pad, r.y + pt(10) * s, r.w - pad * 2, pt(18) * s},
-                     enabled ? text : sub);
-            float ty = r.y + r.h * 0.66f;
-            float icon = pt(18) * s;
-            float tx0 = r.x + pad + icon + pt(6) * s, tx1 = r.right() - pad - icon - pt(6) * s;
-            float th = pt(c.trackHeight) * s;
-            drawGlyph(d2d, display ? kSunSmall : kSpeaker, RectF{r.x + pad, ty - icon * 0.65f, icon, icon * 1.3f}, 12, enabled ? text : sub);
-            drawGlyph(d2d, display ? kSunBig : kSpeakerLoud, RectF{tx1 + pt(6) * s, ty - icon * 0.65f, icon, icon * 1.3f}, 14,
-                      enabled ? text : sub);
-            brush_->SetColor(lightText_ ? D2D1::ColorF(1, 1, 1, 0.22f * a) : D2D1::ColorF(0, 0, 0, 0.12f * a));
+            D2D1_COLOR_F tc = enabled ? text : dim;
+            textAt(d2d, display ? L"Дисплей" : L"Звук", c.titleSize, SEMI, r.x + P(c.sliderTitleX), r.y + P(c.sliderTitleBaseline),
+                   r.w - P(c.sliderTitleX) * 2, tc, s);
+            float ty = r.y + P(c.trackY);
+            float tx0 = r.x + P(c.trackStart), tx1 = r.right() - P(c.trackEndInset);
+            float th = P(c.trackHeight);
+            if (display) {
+                symbol(d2d, "sun.min.fill", r.x + P(c.sliderIconX), ty, P(c.sliderIconSmall), tc);
+                symbol(d2d, "sun.max.fill", r.right() - P(c.sliderIconRightX), ty, P(c.sliderIconBig), tc);
+            } else {
+                symbol(d2d, svc_.audio && svc_.audio->muted() ? "speaker.slash.fill" : "speaker.fill", r.x + P(c.sliderIconX), ty,
+                       P(c.speakerSmall), tc);
+                symbol(d2d, "speaker.wave.3.fill", r.right() - P(c.sliderIconRightX), ty, P(c.speakerBig), tc);
+            }
+            brush_->SetColor(lightText_ ? D2D1::ColorF(0, 0, 0, 0.12f * a) : D2D1::ColorF(0, 0, 0, 0.10f * a));
             d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(tx0, ty - th / 2, tx1, ty + th / 2), th / 2, th / 2), brush_.Get());
             if (enabled) {
                 brush_->SetColor(white);
@@ -317,11 +334,15 @@ void ControlCenter::drawContent(ID2D1DeviceContext* d2d, float a) {
             }
             break;
         }
-        case Kind::Button:
-            drawText(d2d, L"Изменить пункты…", button_.Get(), RectF{r.x, r.y + (r.h - pt(16) * s) / 2, r.w, pt(16) * s}, text);
+        case Kind::Button: {
+            Font f = design().font(12, scale() * s, DWRITE_FONT_WEIGHT_MEDIUM, TextAlign::Center);
+            brush_->SetColor(text);
+            design().drawText(d2d, f, L"Изменить пункты…", toD2D(r), brush_.Get());
             break;
         }
+        }
     }
+    (void)pal;
 }
 
 std::vector<RECT> ControlCenter::hitRects() {
@@ -339,10 +360,10 @@ int ControlCenter::moduleAt(POINT p) const {
 }
 
 void ControlCenter::setSlider(Id id, POINT p) {
+    const auto& c = env_.cfg->theme().controlCenter;
     for (auto& m : modules_) {
         if (m.id != id) continue;
-        float pad = pt(16), icon = pt(18);
-        float tx0 = m.rect.x + pad + icon + pt(6), tx1 = m.rect.right() - pad - icon - pt(6);
+        float tx0 = m.rect.x + pt(c.trackStart), tx1 = m.rect.right() - pt(c.trackEndInset);
         float v = std::clamp((p.x - tx0) / std::max(1.0f, tx1 - tx0), 0.0f, 1.0f);
         if (id == Id::Display && svc_.brightness && svc_.brightness->supported()) svc_.brightness->setBrightness(v);
         if (id == Id::Sound && svc_.audio) svc_.audio->setVolume(v);
@@ -385,6 +406,7 @@ void ControlCenter::onMouse(UINT msg, POINT p) {
 }
 
 void ControlCenter::activate(Id id, POINT p) {
+    const auto& c = env_.cfg->theme().controlCenter;
     ConnectivityState net = svc_.net ? svc_.net->state() : ConnectivityState{};
     switch (id) {
     case Id::WiFi:
@@ -417,30 +439,24 @@ void ControlCenter::activate(Id id, POINT p) {
         hide();
         sendKeys(parseKeys(L"Win+Tab"));
         break;
-    case Id::Dark:
+    case Id::Appearance:
         setSystemDark(!systemDark());
         break;
     case Id::Calculator:
         hide();
         launchApp(L"calc.exe");
         break;
-    case Id::Timer:
-        hide();
-        openShellPath(L"ms-clock:");
-        break;
-    case Id::Settings:
-        hide();
-        openShellPath(L"ms-settings:");
-        break;
     case Id::NowPlaying: {
         if (!svc_.media) break;
         for (auto& m : modules_) {
             if (m.id != Id::NowPlaying) continue;
-            if (p.y < m.rect.bottom() - pt(46)) break; // клик по обложке/названию — ничего
-            int k = (int)((p.x - m.rect.x) / (m.rect.w / 3));
-            if (k <= 0) svc_.media->previous();
-            else if (k == 1) svc_.media->playPause();
-            else svc_.media->next();
+            // Кнопки — полоса вокруг ряда управления; клик по обложке/названию — ничего
+            float cy = m.rect.y + pt(c.npControlsY);
+            if (std::abs(p.y - cy) > pt(c.npPlay)) break;
+            float dx = p.x - m.rect.cx();
+            if (dx < -pt(c.npSkipDX) * 0.5f) svc_.media->previous();
+            else if (dx > pt(c.npSkipDX) * 0.5f) svc_.media->next();
+            else svc_.media->playPause();
         }
         break;
     }

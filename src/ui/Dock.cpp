@@ -1,4 +1,5 @@
 #include "ui/Dock.h"
+#include "design/Design.h"
 #include "core/Log.h"
 #include "core/Stats.h"
 #include "core/Paths.h"
@@ -177,7 +178,7 @@ void Dock::setFullscreenHidden(bool hidden) {
 void Dock::applyConfig() {
     scale_ = monitor_.scale * env_.cfg->theme().uiScale;
     const auto& t = env_.cfg->theme();
-    tooltipFormat_ = makeTextFormat(env_.dev->dwrite.Get(), t.fontFamilies, pt(t.dock.tooltipFontSize));
+    tipFont_ = design().font(t.dock.tooltipFontSize, scale_);
     fpsFormat_ = makeTextFormat(env_.dev->dwrite.Get(), {L"Cascadia Mono", L"Consolas"}, pt(11));
     tipLayout_.Reset();
     tipText_.clear();
@@ -777,7 +778,7 @@ void Dock::render(const std::wstring& fpsText) {
         if (name != tipText_ || !tipLayout_) {
             tipText_ = name;
             tipLayout_.Reset();
-            env_.dev->dwrite->CreateTextLayout(tipText_.c_str(), (UINT32)tipText_.size(), tooltipFormat_.Get(), 2000, 200, &tipLayout_);
+            tipLayout_ = design().layout(tipFont_, tipText_, 2000, 200);
             // Текст от верхнего края блока (формат по умолчанию центрирует по высоте 200 px — отсюда был сдвиг на иконку)
             if (tipLayout_) tipLayout_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
         }
@@ -789,7 +790,7 @@ void Dock::render(const std::wstring& fpsText) {
         DWRITE_TEXT_METRICS tm{};
         tipLayout_->GetMetrics(&tm);
         const RectF& ir = items_[tipIndex_]->visibleRect;
-        float w = tm.width + pt(t.tooltipPaddingH) * 2;
+        float w = tm.width - tipFont_.tracking + pt(t.tooltipPaddingH) * 2;
         float h = tm.height + pt(t.tooltipPaddingV) * 2;
         float x = std::clamp(ir.cx() - w * 0.5f, 2.0f, (float)W - w - 2.0f);
         float y = std::min(ir.y, platter_.y) - pt(t.tooltipGap) - h;

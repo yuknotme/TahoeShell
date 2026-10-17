@@ -14,6 +14,10 @@
 
 using namespace tahoe;
 
+namespace tahoe {
+int runSpecimen(const std::wstring& configDir, const std::wstring& jobPath);
+}
+
 namespace {
 
 struct Args {
@@ -25,6 +29,7 @@ struct Args {
     int openMenu = -1;
     bool exitAfter = false;
     std::wstring selfTest;
+    std::wstring specimen;
 };
 
 Args parseArgs() {
@@ -42,6 +47,7 @@ Args parseArgs() {
         else if (s == L"--open-menu" && i + 1 < argc) a.openMenu = _wtoi(argv[++i]);
         else if (s == L"--exit-after") a.exitAfter = true;
         else if (s == L"--self-test" && i + 1 < argc) a.selfTest = argv[++i];
+        else if (s == L"--specimen" && i + 1 < argc) a.specimen = argv[++i];
     }
     LocalFree(argv);
     if (a.configDir.empty()) a.configDir = exeDir() + L"\\config";
@@ -113,6 +119,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     if (args.restoreTaskbar) {
         Taskbar::restoreFromDisk();
         return 0;
+    }
+    if (!args.specimen.empty()) {
+        // Образец дизайн-системы для сравнения с эталоном (src/app/Specimen.cpp)
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        int code = runSpecimen(args.configDir, args.specimen);
+        CoUninitialize();
+        return code;
     }
     if (!args.child) return runWatchdog(args);
 

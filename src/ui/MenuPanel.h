@@ -1,6 +1,7 @@
 #pragma once
 #include "core/Config.h"
 #include "core/Spring.h"
+#include "design/Design.h"
 #include "platform/Monitors.h"
 #include "render/Backdrop.h"
 #include "render/GlassRenderer.h"
@@ -79,9 +80,10 @@ private:
     std::vector<MenuItem> items_;
     std::vector<Row> rows_;
     float width_ = 0, height_ = 0;
-    ComPtr<IDWriteTextFormat> format_, symbolFormat_, iconFormat_;
+    Font font_;
     bool hasIcons_ = false;          // есть ли в меню значки (тогда текст правее, по колонке значков)
     float textX_ = 0;
+    float capY_ = 0;                 // середина заглавных относительно середины строки, px
     ComPtr<ID2D1SolidColorBrush> brush_;
     int highlight_ = -1;
     bool open_ = false;

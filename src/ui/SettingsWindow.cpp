@@ -1,4 +1,5 @@
 #include "ui/SettingsWindow.h"
+#include "design/Design.h"
 #include "render/Draw2D.h"
 
 namespace tahoe {
@@ -42,25 +43,25 @@ void SettingsWindow::buildPanes() {
         return r;
     };
 
-    panes_.push_back({L"Рабочий стол и Dock", L"", Color{0.15f, 0.15f, 0.17f, 1},
+    panes_.push_back({L"Рабочий стол и Dock", "menubar.dock.rectangle", Color{0.15f, 0.15f, 0.17f, 1},
                       {sl(L"Размер", "theme.dock.iconSize", 28, 80, true), sw(L"Увеличение", "theme.dock.magnification"),
                        sl(L"Увеличенный размер", "theme.dock.magnifiedSize", 40, 128),
                        sw(L"Автоматически показывать и скрывать Dock", "motion.dock.autohide.enabled", true),
                        sw(L"Показывать индикаторы открытых приложений", "theme.dock.showDots"),
                        sw(L"Развёрнутые окна не заходят под Dock", "theme.dock.reserveSpace"),
                        seg(L"Значки приложений", "theme.dock.iconStyle", {{"auto", L"Авто"}, {"plate", L"Подложка"}, {"original", L"Как есть"}}, true)}});
-    panes_.push_back({L"Строка меню", L"", Color{0.0f, 0.48f, 1.0f, 1},
+    panes_.push_back({L"Строка меню", "menubar.rectangle", Color{0.0f, 0.48f, 1.0f, 1},
                       {seg(L"Фон строки меню", "theme.menuBar.background", {{"transparent", L"Прозрачный"}, {"glass", L"Стекло"}}, true),
                        sw(L"Строка меню на всех мониторах", "theme.menuBar.allMonitors"),
                        seg(L"Сочетания клавиш в меню", "theme.menu.shortcutStyle", {{"mac", L"⌘ Mac"}, {"windows", L"Ctrl Windows"}}, true)}});
-    panes_.push_back({L"Оформление", L"", Color{0.35f, 0.35f, 0.38f, 1},
+    panes_.push_back({L"Оформление", "circle.lefthalf.filled", Color{0.35f, 0.35f, 0.38f, 1},
                       {seg(L"Оформление", "theme.appearance", {{"auto", L"Авто"}, {"light", L"Светлое"}, {"dark", L"Тёмное"}}, true),
-                       info(L"Шрифт", pickFontFamily(env_.dev->dwrite.Get(), env_.cfg->theme().fontFamilies), true)}});
-    panes_.push_back({L"Основные", L"", Color{0.55f, 0.55f, 0.58f, 1},
+                       info(L"Шрифт", pickFontFamily(env_.dev->dwrite.Get(), env_.cfg->theme().typography.textFamilies), true)}});
+    panes_.push_back({L"Основные", "gearshape", Color{0.55f, 0.55f, 0.58f, 1},
                       {sw(L"Запускать при входе в систему", "autostart", true),
                        btn(L"Открыть папку настроек…", [this] { if (onOpenConfigFolder) onOpenConfigFolder(); }, true),
                        btn(L"Выйти из TahoeShell и вернуть панель задач", [this] { if (onQuit) onQuit(); })}});
-    panes_.push_back({L"О TahoeShell", L"", Color{0.2f, 0.6f, 0.35f, 1},
+    panes_.push_back({L"О TahoeShell", "info.circle", Color{0.2f, 0.6f, 0.35f, 1},
                       {info(L"Версия", L"0.5", true), info(L"Внешний вид", L"macOS Tahoe 26"),
                        info(L"Замеры", L"docs/tahoe-reference.md"), info(L"Конфиг", env_.cfg->dir())}});
 }
@@ -134,17 +135,11 @@ std::string SettingsWindow::segmentValue(const Row& r) const {
 }
 
 void SettingsWindow::ensureFormats() {
-    if (text_) return;
-    auto* dw = env_.dev->dwrite.Get();
-    const auto& fam = env_.cfg->theme().fontFamilies;
-    text_ = makeTextFormat(dw, fam, pt(13));
-    title_ = makeTextFormat(dw, fam, pt(15), DWRITE_FONT_WEIGHT_BOLD);
-    small_ = makeTextFormat(dw, fam, pt(12));
-    center_ = makeTextFormat(dw, fam, pt(12), DWRITE_FONT_WEIGHT_MEDIUM);
-    glyph_ = makeTextFormat(dw, {L"Segoe Fluent Icons", L"Segoe MDL2 Assets"}, pt(11));
-    for (auto* f : {glyph_.Get(), center_.Get()})
-        if (f) f->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-    if (small_) small_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
+    // Стили текста HIG: Body 13, Title3 15 полужирный (заголовок раздела), Callout 12
+    text_ = design().font(TextStyle::Body, scale());
+    title_ = design().font(TextStyle::Title3, scale(), DWRITE_FONT_WEIGHT_BOLD);
+    small_ = design().font(TextStyle::Body, scale(), TextAlign::Trailing);
+    center_ = design().font(TextStyle::Callout, scale(), DWRITE_FONT_WEIGHT_MEDIUM, TextAlign::Center);
 }
 
 void SettingsWindow::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, float a) {
@@ -189,15 +184,15 @@ void SettingsWindow::drawContent(ID2D1DeviceContext* d2d, float a) {
         RectF ic{item.x + pt(8), item.cy() - pt(10), pt(20), pt(20)};
         d2d->FillRoundedRectangle(D2D1::RoundedRect(toD2D(ic), pt(5), pt(5)), col(panes_[i].tint));
         brush_->SetColor(D2D1::ColorF(1, 1, 1, a));
-        d2d->DrawTextW(panes_[i].glyph, 1, glyph_.Get(), toD2D(ic), brush_.Get());
-        d2d->DrawTextW(panes_[i].title.c_str(), (UINT32)panes_[i].title.size(), text_.Get(),
-                       D2D1::RectF(ic.right() + pt(9), item.y, item.right() - pt(4), item.bottom()), col(sel ? pal.accentText : pal.menuText));
+        design().drawSymbol(d2d, panes_[i].glyph, D2D1::Point2F(ic.cx(), ic.cy()), pt(11), brush_.Get(), DWRITE_FONT_WEIGHT_MEDIUM);
+        design().drawText(d2d, text_, panes_[i].title, D2D1::RectF(ic.right() + pt(9), item.y, item.right() - pt(4), item.bottom()),
+                          col(sel ? pal.accentText : pal.menuText));
         y += pt(32);
     }
     // Заголовок раздела
     const Pane& p = panes_[pane_];
     float cx = sidebar_.right() + pt(20);
-    d2d->DrawTextW(p.title.c_str(), (UINT32)p.title.size(), title_.Get(), D2D1::RectF(cx, pt(12), width_ - pt(20), pt(44)), col(pal.menuText));
+    design().drawText(d2d, title_, p.title, D2D1::RectF(cx, pt(12), width_ - pt(20), pt(44)), col(pal.menuText));
     // Группы строк
     for (size_t i = 0; i < p.rows.size(); ++i) {
         const Row& r = p.rows[i];
@@ -216,8 +211,7 @@ void SettingsWindow::drawContent(ID2D1DeviceContext* d2d, float a) {
         D2D1_COLOR_F labelColor = r.kind == RowKind::Button ? toD2D(pal.accent) : toD2D(pal.menuText);
         labelColor.a *= a;
         brush_->SetColor(labelColor);
-        d2d->DrawTextW(r.label.c_str(), (UINT32)r.label.size(), text_.Get(), D2D1::RectF(rr.left + pt(14), rr.top, r.control.x - pt(10), rr.bottom),
-                       brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        design().drawText(d2d, text_, r.label, D2D1::RectF(rr.left + pt(14), rr.top, r.control.x - pt(10), rr.bottom), brush_.Get());
         const RectF& c = r.control;
         switch (r.kind) {
         case RowKind::Switch: {
@@ -251,13 +245,12 @@ void SettingsWindow::drawContent(ID2D1DeviceContext* d2d, float a) {
                                               col(env_.cfg->isDark() ? Color{0.45f, 0.45f, 0.48f, 1} : Color{1, 1, 1, 1}));
                 }
                 const auto& lbl = r.options[k].second;
-                d2d->DrawTextW(lbl.c_str(), (UINT32)lbl.size(), center_.Get(), toD2D(s), col(pal.menuText));
+                design().drawText(d2d, center_, lbl, toD2D(s), col(pal.menuText));
             }
             break;
         }
         case RowKind::Info:
-            d2d->DrawTextW(r.info.c_str(), (UINT32)r.info.size(), small_.Get(), D2D1::RectF(rr.left + pt(180), rr.top, rr.right - pt(14), rr.bottom),
-                           col(pal.menuSecondary), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            design().drawText(d2d, small_, r.info, D2D1::RectF(rr.left + pt(180), rr.top, rr.right - pt(14), rr.bottom), col(pal.secondaryLabel));
             break;
         case RowKind::Button:
             break;

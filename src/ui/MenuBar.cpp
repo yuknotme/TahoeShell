@@ -124,11 +124,8 @@ void MenuBar::applyConfig() {
     const auto& t = env_.cfg->theme();
     scale_ = monitor_.scale * t.uiScale;
     height_ = std::round(pt(t.menuBar.height));
-    auto* dw = env_.dev->dwrite.Get();
-    regular_ = makeTextFormat(dw, t.fontFamilies, pt(t.menuBar.fontSize));
-    bold_ = makeTextFormat(dw, t.fontFamilies, pt(t.menuBar.fontSize), DWRITE_FONT_WEIGHT_BOLD);
-    std::wstring family = pickFontFamily(dw, t.fontFamilies);
-    logo_ = makeTextFormat(dw, {family}, pt(t.menuBar.logoFontSize));
+    regular_ = design().font(t.menuBar.fontSize, scale_);
+    bold_ = design().font(t.menuBar.fontSize, scale_, DWRITE_FONT_WEIGHT_BOLD);
     lumaStaging_.Reset();
     positionWindow();
     measureBackground();
@@ -152,12 +149,9 @@ void MenuBar::markDirty() {
 
 void MenuBar::setTitles(std::vector<MenuTitle> titles) {
     titles_ = std::move(titles);
-    // Логотип: символ Apple есть только в шрифтах Apple (у пользователя установлен SF Pro)
-    for (auto& t : titles_) {
-        if (!t.logo) continue;
-        std::wstring family = pickFontFamily(env_.dev->dwrite.Get(), env_.cfg->theme().fontFamilies);
-        if (t.title.size() == 1 && !fontHasChar(env_.dev->dwrite.Get(), family, t.title[0])) t.title = L"❖";
-    }
+    // Логотип — символ apple.logo из SF Pro; без шрифтов Apple — нейтральный значок
+    for (auto& t : titles_)
+        if (t.logo && !design().hasSymbols()) t.title = L"❖";
     if (openIndex_ >= (int)titles_.size()) openIndex_ = -1;
     layoutDirty_ = true;
     markDirty();
@@ -307,11 +301,10 @@ void MenuBar::measureBackground() {
 void MenuBar::layout() {
     layoutDirty_ = false;
     const auto& mb = env_.cfg->theme().menuBar;
-    auto* dw = env_.dev->dwrite.Get();
     const float W = (float)surface_.width(), H = height_;
     const float pad = pt(mb.itemPaddingH);
 
-    // Справа налево: часы, Пункт управления, Spotlight
+    // Справа налево: часы, Пункт управления, Spotlight. Ширина места = «чернила» значка + поля
     status_.clear();
     float right = W - pt(mb.rightInset);
     auto addStatus = [&](Status kind, float contentW, ComPtr<IDWriteTextLayout> layout) {
@@ -323,13 +316,11 @@ void MenuBar::layout() {
         right = s.x;
         status_.push_back(s);
     };
-    ComPtr<IDWriteTextLayout> clock;
-    dw->CreateTextLayout(clockText_.c_str(), (UINT32)clockText_.size(), regular_.Get(), 2000, H, &clock);
-    DWRITE_TEXT_METRICS m{};
-    clock->GetMetrics(&m);
-    addStatus(Status::Clock, m.width, clock);
-    addStatus(Status::ControlCenter, pt(16), nullptr);
-    addStatus(Status::Spotlight, pt(15), nullptr);
+    capY_ = design().capCenter(regular_, H);
+    auto clock = design().layout(regular_, clockText_, 2000, H);
+    addStatus(Status::Clock, design().measure(regular_, clockText_), clock);
+    addStatus(Status::ControlCenter, design().symbolSize("switch.2", pt(mb.controlCenterSymbol)).width, nullptr);
+    addStatus(Status::Spotlight, design().symbolSize("magnifyingglass", pt(mb.spotlightSymbol)).width, nullptr);
     if (env_.tray) {
         // Значки приложений: первый добавленный — правее, новые появляются слева (как в macOS)
         const auto& icons = env_.tray->icons();
@@ -344,11 +335,12 @@ void MenuBar::layout() {
     float x = pt(mb.leftInset);
     for (size_t i = 0; i < titles_.size(); ++i) {
         auto& t = titles_[i];
-        IDWriteTextFormat* f = t.logo ? logo_.Get() : t.bold ? bold_.Get() : regular_.Get();
-        ComPtr<IDWriteTextLayout> l;
-        dw->CreateTextLayout(t.title.c_str(), (UINT32)t.title.size(), f, 2000, H, &l);
-        l->GetMetrics(&m);
-        float w = m.width + pad * 2 + (t.logo ? pt(2) : 0);
+        const Font& f = t.bold ? bold_ : regular_;
+        auto l = design().layout(f, t.title, 2000, H);
+        if (!l) continue;
+        float content = t.logo && design().hasSymbols() ? design().symbolSize("apple.logo", pt(mb.logoFontSize)).width
+                                                       : design().measure(f, t.title);
+        float w = content + pad * 2;
         if (x + w > right - pt(16)) break;
         slots_[i].x = x;
         slots_[i].w = w;
@@ -381,15 +373,10 @@ bool MenuBar::tick(double dt) {
 }
 
 void MenuBar::drawStatusIcon(ID2D1DeviceContext* d2d, const StatusSlot& s, ID2D1Brush* brush) {
-    const float cx = s.x + s.w * 0.5f, cy = height_ * 0.5f;
+    const auto& mb = env_.cfg->theme().menuBar;
+    const float cx = s.x + s.w * 0.5f, cy = capY_; // символы — по середине заглавных букв текста, как в macOS
     if (s.kind == Status::Spotlight) {
-        // Лупа
-        float r = pt(5.2f);
-        D2D1_POINT_2F c = D2D1::Point2F(cx - pt(1.3f), cy - pt(1.3f));
-        d2d->DrawEllipse(D2D1::Ellipse(c, r, r), brush, pt(1.6f));
-        float k = r * 0.7071f;
-        d2d->DrawLine(D2D1::Point2F(c.x + k + pt(0.3f), c.y + k + pt(0.3f)), D2D1::Point2F(c.x + k + pt(4.3f), c.y + k + pt(4.3f)),
-                      brush, pt(1.9f));
+        design().drawSymbol(d2d, "magnifyingglass", D2D1::Point2F(cx, cy), pt(mb.spotlightSymbol), brush, DWRITE_FONT_WEIGHT_MEDIUM);
     } else if (s.kind == Status::Tray) {
         if (!env_.tray || s.trayIndex < 0 || s.trayIndex >= (int)env_.tray->icons().size()) return;
         if (ID2D1Bitmap* bmp = trayBitmap(env_.tray->icons()[s.trayIndex])) {
@@ -398,14 +385,7 @@ void MenuBar::drawStatusIcon(ID2D1DeviceContext* d2d, const StatusSlot& s, ID2D1
                             D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, nullptr);
         }
     } else if (s.kind == Status::ControlCenter) {
-        // Пункт управления: два «переключателя»
-        float w = pt(15), h = pt(6), gap = pt(2.4f), r = h * 0.5f;
-        float top = cy - h - gap * 0.5f, bottom = cy + gap * 0.5f;
-        float left = cx - w * 0.5f;
-        d2d->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(left, top, left + w, top + h), r, r), brush, pt(1.25f));
-        d2d->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(left, bottom, left + w, bottom + h), r, r), brush, pt(1.25f));
-        d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(left + r, top + r), r - pt(0.2f), r - pt(0.2f)), brush);
-        d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(left + w - r, bottom + r), r - pt(0.2f), r - pt(0.2f)), brush);
+        design().drawSymbol(d2d, "switch.2", D2D1::Point2F(cx, cy), pt(mb.controlCenterSymbol), brush, DWRITE_FONT_WEIGHT_MEDIUM);
     }
 }
 
@@ -451,9 +431,12 @@ void MenuBar::render() {
     brush_->SetColor(toD2D(text));
     for (size_t i = 0; i < slots_.size(); ++i) {
         if (!slots_[i].layout) continue;
-        float extra = titles_[i].logo ? pt(1) : 0;
-        d2d->DrawTextLayout(D2D1::Point2F(slots_[i].x + pt(mb.itemPaddingH) + extra, titles_[i].logo ? -pt(0.5f) : 0),
-                            slots_[i].layout.Get(), brush_.Get());
+        if (titles_[i].logo && design().hasSymbols()) {
+            design().drawSymbol(d2d, "apple.logo", D2D1::Point2F(slots_[i].x + slots_[i].w * 0.5f, capY_),
+                                pt(mb.logoFontSize), brush_.Get());
+            continue;
+        }
+        d2d->DrawTextLayout(D2D1::Point2F(slots_[i].x + pt(mb.itemPaddingH), 0), slots_[i].layout.Get(), brush_.Get());
     }
     for (auto& s : status_) {
         if (s.layout) d2d->DrawTextLayout(D2D1::Point2F(s.x + pt(mb.statusSpacing), 0), s.layout.Get(), brush_.Get());

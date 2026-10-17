@@ -43,6 +43,38 @@ struct Palette {
     Color sidebar{0.17f, 0.17f, 0.18f, 1};
     Color group{0.17f, 0.17f, 0.18f, 1};
     Color control{0.32f, 0.32f, 0.34f, 1};
+    // Системные цвета macOS 26 (NSColor.system*) и иерархия подписей (labelColor …)
+    Color label{0, 0, 0, 0.85f}, secondaryLabel{0, 0, 0, 0.5f}, tertiaryLabel{0, 0, 0, 0.25f}, quaternaryLabel{0, 0, 0, 0.1f};
+    Color blue{0, 0.533f, 1, 1}, red{1, 0.22f, 0.235f, 1}, orange{1, 0.553f, 0.157f, 1}, yellow{1, 0.8f, 0, 1};
+    Color green{0.204f, 0.78f, 0.349f, 1}, mint{0, 0.784f, 0.702f, 1}, teal{0, 0.765f, 0.816f, 1}, cyan{0, 0.753f, 0.91f, 1};
+    Color indigo{0.38f, 0.333f, 0.961f, 1}, purple{0.796f, 0.188f, 0.878f, 1}, pink{1, 0.176f, 0.333f, 1};
+    Color brown{0.675f, 0.498f, 0.369f, 1}, gray{0.557f, 0.557f, 0.576f, 1};
+};
+
+// Типографика Apple: стиль текста HIG (кегль/строка/толщина, pt)
+struct TextStyleSpec {
+    float size = 13, lineHeight = 16;
+    int weight = 400;
+};
+
+struct TypographyTheme {
+    std::vector<std::wstring> textFamilies{L"SF Pro Text", L"SF Pro", L"Segoe UI Variable Text", L"Segoe UI"};
+    std::vector<std::wstring> displayFamilies{L"SF Pro Display", L"SF Pro", L"Segoe UI Variable Display", L"Segoe UI"};
+    std::vector<std::wstring> symbolFamilies{L"SF Pro"};
+    // Переменный шрифт (как системный шрифт macOS 26): если есть — вместо Text/Display
+    bool variable = false;
+    std::vector<std::wstring> variableFamilies{L"SF Pro"};
+    float opticalSizeMin = 17, opticalSizeMax = 28; // ось opsz SF Pro
+    float displayFrom = 20;       // с этого кегля — SF Pro Display
+    bool tracking = true;         // трекинг Apple по таблице
+    std::vector<std::pair<float, float>> trackingTable; // (кегль pt, трекинг pt)
+    // Растеризация текста: CoreText — без хинтинга, смешивание без гамма-коррекции и усиления контраста
+    float gamma = 1.8f;
+    float enhancedContrast = 0.0f;
+    bool gridFit = false;
+    // LargeTitle … Caption2 (порядок как в enum TextStyle)
+    TextStyleSpec styles[11] = {{26, 32, 400}, {22, 26, 400}, {17, 22, 400}, {15, 20, 400}, {13, 16, 700}, {13, 16, 400},
+                                {12, 15, 400}, {11, 14, 400}, {10, 13, 400}, {10, 13, 400}, {10, 13, 500}};
 };
 
 struct MenuBarTheme {
@@ -53,7 +85,9 @@ struct MenuBarTheme {
     float leftInset = 10;
     float itemPaddingH = 9;
     float rightInset = 10;
-    float statusSpacing = 6;
+    float statusSpacing = 10.5f;
+    float spotlightSymbol = 12.6f;     // magnifyingglass, кегль
+    float controlCenterSymbol = 13.5f; // switch.2, кегль
     float highlightHeight = 22;
     float highlightRadius = 6;
     bool glassBackground = false;
@@ -69,7 +103,7 @@ struct MenuBarTheme {
 };
 
 struct MenuTheme {
-    float itemHeight = 22;
+    float itemHeight = 23.4f;
     float fontSize = 13;
     float paddingV = 5;
     float highlightInset = 5;
@@ -77,7 +111,8 @@ struct MenuTheme {
     float textInset = 22;
     float textInsetIcons = 37;
     float iconCenter = 23;
-    float iconSize = 13;
+    float iconSize = 10.4f;  // символ SF «малого» масштаба при тексте 13 pt
+    float checkCenter = 11;  // центр галочки в меню без значков
     float rightInset = 15;
     float shortcutGap = 32;
     float separatorHeight = 11;
@@ -98,16 +133,16 @@ struct DockTheme {
     bool magnification = true;
     float magnifiedSize = 80;
     float influenceTiles = 3.0f;
-    float gapRatio = 0.32f;
-    float paddingVRatio = 0.32f;
-    float paddingHRatio = 0.24f;
-    float cornerRadiusRatio = 0.40f;
+    float gapRatio = 0.33f;
+    float paddingVRatio = 0.37f;
+    float paddingHRatio = 0.38f;
+    float cornerRadiusRatio = 0.46f;
     float bottomMargin = 4;
     float dotSize = 4;
     float dotOffset = 6;
     float separatorWidth = 1;
-    float separatorHeightFraction = 0.75f;
-    float separatorSlot = 0.45f;
+    float separatorHeightFraction = 1.29f;
+    float separatorSlot = 0.58f;
     float plateContent = 0.71f;
     bool showDots = true;
 
@@ -124,17 +159,29 @@ struct DockTheme {
 
 // Пункт управления и индикатор громкости [M] по apple-press/control-center.jpg и tahoe-2025/ms-volume-brightness.png
 struct ControlCenterTheme {
-    float cell = 57;          // размер ячейки сетки (круглая кнопка)
-    float gap = 11;
+    float cell = 67;          // размер ячейки сетки (круглая кнопка)
+    float gap = 13.5f;
     int columns = 4;
-    float offsetY = 6;        // от строки меню до первого ряда
-    float moduleRadius = 0.36f; // радиус больших модулей в долях ячейки
-    float iconCircle = 32;    // круг со значком в широких плитках
-    float glyph = 20;         // значок в круглой кнопке
+    float offsetY = 6.8f;     // от строки меню до первого ряда
+    float moduleRadius = 0.44f; // радиус квадратного модуля (Now Playing) в долях ячейки
+    float sliderRadius = 0.39f; // радиус модуля-слайдера в долях ячейки
+    float iconCircle = 37.5f; // круг со значком в широких плитках
+    float glyph = 22;         // символ в круглой кнопке
+    float tileSymbol = 18.3f; // символ в круге плитки
+    float tileTextX = 60;     // начало подписей плитки от её левого края
+    float titleBaseline = 29.5f, subtitleBaseline = 46.2f; // базовые линии подписей плитки от её верха
     float titleSize = 13;
     float subtitleSize = 11;
-    float trackHeight = 6;    // полоса слайдера
-    float hudWidth = 263, hudHeight = 56, hudTrack = 3;
+    float sliderTitleX = 18.4f, sliderTitleBaseline = 23.2f;
+    float trackY = 44;        // центр полосы слайдера от верха модуля
+    float trackStart = 34, trackEndInset = 35.7f;
+    float sliderIconX = 20.5f, sliderIconRightX = 23.8f; // центры значков от левого/правого края
+    float sliderIconSmall = 9.5f, sliderIconBig = 11.0f, speakerSmall = 11.5f, speakerBig = 11.5f;
+    float npArt = 42, npPad = 15, npTitleBaseline = 90, npControlsY = 119.5f, npSkipDX = 39, npPlay = 22, npSkip = 17;
+    float trackHeight = 4;    // полоса слайдера
+    float hudWidth = 254, hudHeight = 54.6f, hudTrack = 3;
+    float hudTitleX = 14, hudTitleBaseline = 20.2f, hudTrackY = 35.3f, hudTrackStart = 26.6f, hudTrackEndInset = 33;
+    float hudIconX = 16.7f, hudIconRightX = 21, hudIcon = 10.5f, hudDotsDY = 4.5f;
     float hudHold = 1.5f;     // сколько индикатор висит после изменения, с
 };
 
@@ -149,6 +196,7 @@ struct Theme {
     std::string appearance = "auto";
     float uiScale = 1.0f;
     std::vector<std::wstring> fontFamilies{L"SF Pro", L"SF Pro Text", L"Segoe UI Variable Text", L"Segoe UI"};
+    TypographyTheme typography;
     DockTheme dock;
     MenuBarTheme menuBar;
     MenuTheme menu;

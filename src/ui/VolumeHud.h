@@ -23,7 +23,6 @@ private:
     std::wstring device_;
     double shownFor_ = 0;
     bool lightText_ = true;
-    ComPtr<IDWriteTextFormat> title_, glyph_;
 };
 
 } // namespace tahoe

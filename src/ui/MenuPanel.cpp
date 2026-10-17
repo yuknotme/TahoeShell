@@ -58,36 +58,35 @@ void MenuPanel::markDirty() {
 
 void MenuPanel::layoutRows() {
     const auto& mt = env_.cfg->theme().menu;
-    auto* dw = env_.dev->dwrite.Get();
-    format_ = makeTextFormat(dw, env_.cfg->theme().fontFamilies, pt(mt.fontSize));
-    symbolFormat_ = makeTextFormat(dw, env_.cfg->theme().fontFamilies, pt(mt.fontSize));
-    iconFormat_ = makeTextFormat(dw, {L"Segoe Fluent Icons", L"Segoe MDL2 Assets"}, pt(mt.iconSize));
-    if (iconFormat_) iconFormat_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+    font_ = design().font(mt.fontSize, scale_);
     hasIcons_ = false;
-    for (auto& it : items_) hasIcons_ |= !it.icon.empty();
+    for (auto& it : items_) hasIcons_ |= !it.icon.empty() && design().symbolCode(it.icon) != 0;
     textX_ = pt(hasIcons_ ? mt.textInsetIcons : mt.textInset);
     rows_.assign(items_.size(), Row{});
-    float y = pt(mt.paddingV);
+    // Высота строки дробная (23.4 pt) — копим точно, границы строк округляем до пикселя
+    float yExact = pt(mt.paddingV);
     float maxTitle = 0, maxShortcut = 0;
     bool anySub = false;
     for (size_t i = 0; i < items_.size(); ++i) {
         auto& it = items_[i];
         auto& r = rows_[i];
-        r.y = y;
-        r.h = it.separator ? pt(mt.separatorHeight) : pt(mt.itemHeight);
-        y += r.h;
+        float h = it.separator ? pt(mt.separatorHeight) : pt(mt.itemHeight);
+        r.y = std::round(yExact);
+        yExact += h;
+        r.h = std::round(yExact) - r.y;
         if (it.separator) continue;
-        dw->CreateTextLayout(it.title.c_str(), (UINT32)it.title.size(), format_.Get(), 4000, r.h, &r.title);
-        DWRITE_TEXT_METRICS m{};
-        r.title->GetMetrics(&m);
-        maxTitle = std::max(maxTitle, m.widthIncludingTrailingWhitespace);
+        r.title = design().layout(font_, it.title, 4000, r.h);
+        maxTitle = std::max(maxTitle, design().measure(font_, it.title));
         if (!it.shortcut.empty()) {
-            dw->CreateTextLayout(it.shortcut.c_str(), (UINT32)it.shortcut.size(), symbolFormat_.Get(), 4000, r.h, &r.shortcut);
-            r.shortcut->GetMetrics(&m);
-            maxShortcut = std::max(maxShortcut, m.widthIncludingTrailingWhitespace);
+            r.shortcut = design().layout(font_, it.shortcut, 4000, r.h);
+            maxShortcut = std::max(maxShortcut, design().measure(font_, it.shortcut));
         }
         anySub |= it.hasSubmenu();
     }
+    float y = std::round(yExact);
+    // Сдвиг середины заглавных от середины строки — по нему ставятся значки и шевроны
+    const float h0 = std::round(pt(mt.itemHeight));
+    capY_ = design().capCenter(font_, h0) - h0 * 0.5f;
     height_ = y + pt(mt.paddingV);
     float right = maxShortcut > 0 ? pt(mt.shortcutGap) + maxShortcut : (anySub ? pt(mt.shortcutGap) : 0);
     width_ = std::max(pt(mt.minWidth), std::ceil(textX_ + maxTitle + right + pt(mt.rightInset)));
@@ -273,29 +272,23 @@ void MenuPanel::render() {
         }
         Color text = !it.enabled ? pal.menuDisabled : hl ? pal.accentText : pal.menuText;
         Color secondary = !it.enabled ? pal.menuDisabled : hl ? pal.accentText : pal.menuSecondary;
+        const float cy = r.y + r.h * 0.5f + capY_;
         if (it.checked) {
-            static const wchar_t check[] = L"✓";
             // Со значками галочка встаёт на место значка, без них — в свою колонку
-            float cx = hasIcons_ && it.icon.empty() ? pt(mt.iconCenter) - pt(5) : pt(8);
-            d2d->DrawTextW(check, 1, symbolFormat_.Get(), D2D1::RectF(cx, r.y, cx + pt(16), r.y + r.h), color(text));
+            float cx = hasIcons_ && it.icon.empty() ? pt(mt.iconCenter) : pt(mt.checkCenter);
+            design().drawSymbol(d2d, "checkmark", D2D1::Point2F(cx, cy), pt(mt.iconSize), color(text), DWRITE_FONT_WEIGHT_MEDIUM);
         }
-        if (!it.icon.empty() && iconFormat_) {
-            float c = pt(mt.iconCenter), half = pt(mt.iconSize);
-            d2d->DrawTextW(it.icon.c_str(), (UINT32)it.icon.size(), iconFormat_.Get(), D2D1::RectF(c - half, r.y, c + half, r.y + r.h),
-                           color(text));
-        }
+        if (!it.icon.empty())
+            design().drawSymbol(d2d, it.icon, D2D1::Point2F(pt(mt.iconCenter), cy), pt(mt.iconSize), color(text));
         if (r.title) d2d->DrawTextLayout(D2D1::Point2F(textX_, r.y), r.title.Get(), color(text));
         if (it.hasSubmenu()) {
-            // Шеврон подменю — две линии
-            float cx = width_ - pt(mt.rightInset) - pt(2), cy = r.y + r.h * 0.5f, s = pt(3.5f);
-            ID2D1SolidColorBrush* b = color(secondary.a > 0 ? text : secondary);
-            d2d->DrawLine(D2D1::Point2F(cx - s * 0.6f, cy - s), D2D1::Point2F(cx + s * 0.4f, cy), b, pt(1.4f));
-            d2d->DrawLine(D2D1::Point2F(cx + s * 0.4f, cy), D2D1::Point2F(cx - s * 0.6f, cy + s), b, pt(1.4f));
+            // Шеврон подменю — символ chevron.right по правому краю колонки сочетаний
+            D2D1_SIZE_F cs = design().symbolSize("chevron.right", pt(mt.iconSize), DWRITE_FONT_WEIGHT_SEMI_BOLD);
+            design().drawSymbol(d2d, "chevron.right", D2D1::Point2F(width_ - pt(mt.rightInset) - cs.width * 0.5f, cy), pt(mt.iconSize),
+                                color(secondary.a > 0 ? text : secondary), DWRITE_FONT_WEIGHT_SEMI_BOLD);
         } else if (r.shortcut) {
-            DWRITE_TEXT_METRICS m{};
-            r.shortcut->GetMetrics(&m);
-            d2d->DrawTextLayout(D2D1::Point2F(width_ - pt(mt.rightInset) - m.widthIncludingTrailingWhitespace, r.y), r.shortcut.Get(),
-                                color(secondary));
+            float w = design().measure(font_, it.shortcut);
+            d2d->DrawTextLayout(D2D1::Point2F(width_ - pt(mt.rightInset) - w, r.y), r.shortcut.Get(), color(secondary));
         }
     }
     d2d->EndDraw();

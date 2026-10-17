@@ -8,22 +8,62 @@
     "family": ["SF Pro", "SF Pro Text", "Segoe UI Variable Text", "Segoe UI"]
   },
 
+  // Типографика Apple (src/design/Design.h). Источники: HIG «Typography» → macOS text styles,
+  // developer.apple.com/fonts → SF Pro tracking. Кегль/строка в pt.
+  "typography": {
+    "textFamily": ["SF Pro Text", "SF Pro", "Segoe UI Variable Text", "Segoe UI"],
+    "displayFamily": ["SF Pro Display", "SF Pro", "Segoe UI Variable Display", "Segoe UI"],
+    "symbolFamily": ["SF Pro"],     // SF Symbols лежат в SF Pro по кодам U+100000+
+    "displayFrom": 20,              // [A] Text-оптика до 19 pt, Display — с 20 pt
+    // Переменный SF Pro (opsz 17–28) рисуется заметно светлее эталона при той же ширине — пока статические Text/Display
+    "variable": false,
+    "variableFamily": ["SF Pro"],
+    "opticalSize": [17, 28],
+    "tracking": true,
+    // [M] Трекинг, pt: трек «tight» из таблицы trak шрифта SF Pro (единицы/2048 × кегль). Совпал по ширине
+    // строк эталона: меню 13 pt (4 строки, ±1 px при 1.745 px/pt), Пункт управления 13/11 pt (±1 px при 1.85 px/pt).
+    // Опубликованная Apple таблица (13 pt → −0.08) даёт строки на 2–3 % шире эталона.
+    "trackingTable": [[6, 0.16], [9, 0.04], [10, -0.02], [11, -0.09], [12, -0.16], [13, -0.25], [14, -0.34],
+                      [15, -0.44], [16, -0.53], [17, -0.66], [20, -0.74], [22, -0.62], [24, -0.40], [28, 0.0],
+                      [32, -0.03], [36, -0.12], [50, -0.34], [64, -0.66], [80, -1.09]],
+    // [M] Растеризация: без хинтинга; гамма 1.8 подобрана по «массе чернил» эталона — тёмный текст меню
+    // на светлом и белый текст Пункта управления на цветном фоне (обе стороны в пределах 3 %)
+    "gamma": 1.8,
+    "enhancedContrast": 0.0,
+    "gridFit": false,
+    "styles": {                     // [A] HIG, macOS
+      "largeTitle":  [26, 32, "regular"],
+      "title1":      [22, 26, "regular"],
+      "title2":      [17, 22, "regular"],
+      "title3":      [15, 20, "regular"],
+      "headline":    [13, 16, "bold"],
+      "body":        [13, 16, "regular"],
+      "callout":     [12, 15, "regular"],
+      "subheadline": [11, 14, "regular"],
+      "footnote":    [10, 13, "regular"],
+      "caption1":    [10, 13, "regular"],
+      "caption2":    [10, 13, "medium"]
+    }
+  },
+
   "dock": {
     "iconSize": 40,               // видимый размер иконки (сквиркл), pt
     "iconFraction": 0.82,         // какую долю картинки иконки занимает сквиркл (сетка Apple 824/1024)
     "magnification": true,
     "magnifiedSize": 80,          // видимый размер увеличенной иконки
     "influenceTiles": 3.0,        // радиус влияния магнификации, в слотах
-    "gapRatio": 0.32,             // [M] промежуток между иконками / iconSize
-    "paddingVRatio": 0.32,        // [M] поле сверху и снизу / iconSize
-    "paddingHRatio": 0.24,        // [M] поле по бокам / iconSize
-    "cornerRadiusRatio": 0.40,    // [M] радиус угла плашки / iconSize (обычная дуга)
+    // [M] Пропорции — по reference/apple-guide-26/dock-full.png (руководство Apple macOS 26, 21 иконка):
+    // сквиркл 34 px, шаг 45.8 px, плашка 59.5 px, поле сбоку 13 px, разделитель 2×44 px в зазоре 31 px
+    "gapRatio": 0.33,             // [M] промежуток между иконками / iconSize
+    "paddingVRatio": 0.37,        // [M] поле сверху и снизу / iconSize (плашка = 1.74 × иконка)
+    "paddingHRatio": 0.38,        // [M] поле по бокам / iconSize
+    "cornerRadiusRatio": 0.46,    // [M] радиус угла плашки / iconSize (обычная дуга, 15.5 px)
     "bottomMargin": 4,            // [≈] зазор до края экрана
     "dotSize": 4,                 // [M]
     "dotOffset": 6,               // [M] от низа плашки до центра точки
     "separatorWidth": 1,
-    "separatorHeightFraction": 0.75,
-    "separatorSlot": 0.45,        // ширина места под разделитель / iconSize
+    "separatorHeightFraction": 1.29, // [M] высота разделителя / iconSize (почти во всю плашку)
+    "separatorSlot": 0.58,        // [M] ширина места под разделитель / iconSize (зазор иконка–иконка 0.91)
     "tooltipGap": 8,
     "tooltipFontSize": 13,
     "tooltipPaddingH": 10,
@@ -38,11 +78,13 @@
     "height": 30,                 // [R] Tahoe: 30 pt (было 24)
     "fontSize": 13,
     "logoGlyph": "",       // логотип из вашего шрифта SF Pro
-    "logoFontSize": 16,
+    "logoFontSize": 16.5,         // [M] символ apple.logo (чернила 13 pt), кегль
+    "spotlightSymbol": 12.6,      // [M] magnifyingglass: чернила 12.2 pt (menubar-full.png, 1.23 px/pt)
+    "controlCenterSymbol": 13.5,  // [M] switch.2: чернила 13 pt
     "leftInset": 9.5,             // [M] логотип начинается в 20.5 pt от края = 9.5 + поле 11
     "itemPaddingH": 11,           // [M] поля заголовка (промежуток между заголовками 22 pt)
     "rightInset": 9,
-    "statusSpacing": 7,
+    "statusSpacing": 10.5,        // [M] поле значка состояния с каждой стороны (между «чернилами» 21 pt)
     "highlightHeight": 22,        // [M]
     "highlightRadius": 11,        // [M] капсула
     "highlightOnLight": 0.07,     // [M] сила подсветки открытого заголовка (чёрный текст)
@@ -58,7 +100,9 @@
   },
 
   "menu": {
-    "itemHeight": 24,             // [M] 23.5
+    // [M] Замеры по reference/macstories/preview-file-menu.png (1.745 px/pt): шаг строк 40.75 px,
+    // центр значков 23.2 pt, текст с 37.8 pt, значки — символы SF кеглем 10.4 (10 разных, разброс ±0.2)
+    "itemHeight": 23.4,           // [M]
     "fontSize": 13,
     "paddingV": 5,                // [M]
     "highlightInset": 5,
@@ -66,7 +110,8 @@
     "textInset": 22,              // меню без значков
     "textInsetIcons": 37,         // [M] меню со значками
     "iconCenter": 23,             // [M] центр колонки значков
-    "iconSize": 13,
+    "iconSize": 10.4,             // [M] кегль символа SF (малый масштаб при тексте 13 pt)
+    "checkCenter": 11,            // [≈] галочка в меню без значков
     "rightInset": 15,             // [M]
     "shortcutGap": 32,
     "separatorHeight": 10,        // [M]
@@ -77,19 +122,41 @@
     "shortcutStyle": "mac"
   },
 
+  // [M] Замеры по reference/apple-guide-26/cc-full.png (руководство Apple macOS 26, 1.85 px/pt:
+  // масштаб сверен по кеглю строки меню 13 pt и её высоте 37 pt). Все размеры — pt.
   "controlCenter": {
-    "cell": 57,                   // [M] круглая кнопка
-    "gap": 11,                    // [M]
+    "cell": 67,                   // [M] круглая кнопка 124 px
+    "gap": 13.5,                  // [M] 25 px
     "columns": 4,
-    "offsetY": 6,                 // [M]
-    "moduleRadius": 0.36,         // [M] радиус больших модулей / ячейка
-    "iconCircle": 32,             // [M]
-    "glyph": 20,
-    "titleSize": 13,
-    "subtitleSize": 11,
-    "trackHeight": 6,             // [M]
-    "hudWidth": 263,              // [M] индикатор громкости
-    "hudHeight": 56,
+    "offsetY": 6.8,               // [M] строка меню → первый элемент
+    "moduleRadius": 0.44,         // [M] Now Playing 2×2: радиус / ячейка; плитки 2×1 — капсулы
+    "sliderRadius": 0.39,         // [M] слайдеры 4×1
+    "iconCircle": 37.5,           // [M] белый круг в плитке (Wi-Fi, Bluetooth, Фокус)
+    "tileSymbol": 18.3,           // [M] символ в круге плитки (wifi: чернила 39 px), полужирный
+    "glyph": 22,                  // [M] символ в круглой кнопке (rectangle.on.rectangle 52 px)
+    "tileTextX": 60,              // [M]
+    "titleBaseline": 29.5,        // [M]
+    "subtitleBaseline": 46.2,     // [M]
+    "titleSize": 13,              // [M] полужирный (сверено по «массе чернил»)
+    "subtitleSize": 11,           // [M] полужирный
+    "sliderTitleX": 18.4,         // [M]
+    "sliderTitleBaseline": 23.2,  // [M]
+    "trackY": 44,                 // [M] центр полосы
+    "trackStart": 34,             // [M]
+    "trackEndInset": 35.7,        // [M]
+    "sliderIconX": 20.5,          // [M] центр малого значка
+    "sliderIconRightX": 23.8,     // [M] центр большого значка от правого края
+    "sliderIconSmall": 9.5,       // [M] sun.min.fill
+    "sliderIconBig": 11,          // [M] sun.max.fill
+    "speakerSmall": 11.5,         // [M] speaker.fill
+    "speakerBig": 11.5,           // [M] speaker.wave.3.fill
+    "nowPlaying": { "art": 42, "pad": 15, "titleBaseline": 90, "controlsY": 119.5, "skipDX": 39, "play": 22, "skip": 17 }, // [M]
+    "trackHeight": 4,             // [M] 7 px
+    // [M] индикатор громкости — по reference/tahoe-2025/ms-volume-brightness.png (4.45 px/pt, по кеглю строки меню)
+    "hudWidth": 254,
+    "hudHeight": 54.6,
+    "hud": { "titleX": 14, "titleBaseline": 20.2, "trackY": 35.3, "trackStart": 26.6, "trackEndInset": 33,
+             "iconX": 16.7, "iconRightX": 21, "icon": 10.5, "dotsDY": 4.5 },
     "hudTrack": 3,
     "hudHold": 1.5                // [≈]
   },
@@ -225,11 +292,20 @@
       "windowBackground": [0.118, 0.118, 0.125, 1.0],   // [≈] окна Tahoe (тёмное)
       "sidebar": [0.165, 0.165, 0.176, 1.0],
       "group": [0.165, 0.165, 0.176, 1.0],
-      "control": [0.32, 0.32, 0.34, 1.0]
+      "control": [0.32, 0.32, 0.34, 1.0],
+      "labels": { "label": [1, 1, 1, 0.85], "secondary": [1, 1, 1, 0.55], "tertiary": [1, 1, 1, 0.25], "quaternary": [1, 1, 1, 0.10] },
+      // [A] системные цвета macOS 26 (тёмное оформление), /255
+      "system": {
+        "blue": [0.0, 0.569, 1.0, 1], "red": [1.0, 0.259, 0.271, 1], "orange": [1.0, 0.573, 0.188, 1],
+        "yellow": [1.0, 0.839, 0.0, 1], "green": [0.188, 0.82, 0.345, 1], "mint": [0.0, 0.855, 0.765, 1],
+        "teal": [0.0, 0.824, 0.878, 1], "cyan": [0.235, 0.827, 0.996, 1], "indigo": [0.427, 0.486, 1.0, 1],
+        "purple": [0.859, 0.204, 0.949, 1], "pink": [1.0, 0.216, 0.373, 1], "brown": [0.718, 0.541, 0.4, 1],
+        "gray": [0.557, 0.557, 0.576, 1]
+      }
     },
     "light": {
       "dot": [0.0, 0.0, 0.0, 0.88],                // [M] почти чёрные
-      "separator": [0.0, 0.0, 0.0, 0.16],
+      "separator": [0.0, 0.0, 0.0, 0.28],          // [M] темнее плашки на ~35/255
       "tooltipText": [0.0, 0.0, 0.0, 0.85],
       "plateTop": [0.553, 0.553, 0.553, 1.0],      // [M] #8D8D8D
       "plateBottom": [0.506, 0.506, 0.506, 1.0],   // [M] #818181
@@ -242,7 +318,16 @@
       "windowBackground": [0.965, 0.965, 0.965, 1.0],   // [≈] окна Tahoe (светлое)
       "sidebar": [0.91, 0.91, 0.92, 1.0],
       "group": [1.0, 1.0, 1.0, 1.0],
-      "control": [0.82, 0.82, 0.84, 1.0]
+      "control": [0.82, 0.82, 0.84, 1.0],
+      "labels": { "label": [0, 0, 0, 0.85], "secondary": [0, 0, 0, 0.50], "tertiary": [0, 0, 0, 0.25], "quaternary": [0, 0, 0, 0.10] },
+      // [A] системные цвета macOS 26 (светлое оформление), /255
+      "system": {
+        "blue": [0.0, 0.533, 1.0, 1], "red": [1.0, 0.22, 0.235, 1], "orange": [1.0, 0.553, 0.157, 1],
+        "yellow": [1.0, 0.8, 0.0, 1], "green": [0.204, 0.78, 0.349, 1], "mint": [0.0, 0.784, 0.702, 1],
+        "teal": [0.0, 0.765, 0.816, 1], "cyan": [0.0, 0.753, 0.91, 1], "indigo": [0.38, 0.333, 0.961, 1],
+        "purple": [0.796, 0.188, 0.878, 1], "pink": [1.0, 0.176, 0.333, 1], "brown": [0.675, 0.498, 0.369, 1],
+        "gray": [0.557, 0.557, 0.576, 1]
+      }
     }
   },
 

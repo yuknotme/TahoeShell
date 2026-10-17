@@ -1,29 +1,29 @@
 // Меню-логотип (аналог меню Apple). Действия: keys — нажать сочетание, open — открыть ссылку/папку,
 // action — встроенное действие (src/ui/MenuActions.cpp), items — подменю, "-" — разделитель.
-// icon — код символа Segoe Fluent Icons (аналог SF Symbols в меню Tahoe).
+// icon — имя SF Symbol (config/sfsymbols.json), как в меню Tahoe.
 {
   "menus": [
     {
       "title": "@logo",
       "items": [
-        { "title": "Об этом компьютере", "open": "ms-settings:about", "icon": "E7F8" },
+        { "title": "Об этом компьютере", "open": "ms-settings:about", "icon": "desktopcomputer" },
         "-",
-        { "title": "Системные настройки…", "open": "ms-settings:", "shortcut": "Ctrl+,", "icon": "E713" },
-        { "title": "App Store…", "open": "ms-windows-store:", "icon": "E719" },
+        { "title": "Системные настройки…", "open": "ms-settings:", "shortcut": "Ctrl+,", "icon": "gearshape" },
+        { "title": "App Store…", "open": "ms-windows-store:", "icon": "bag" },
         "-",
-        { "title": "Недавние объекты", "icon": "E81C", "items": [
-          { "title": "Недавние файлы", "open": "shell:Recent", "icon": "E81C" },
-          { "title": "Загрузки", "open": "shell:Downloads", "icon": "E896" }
+        { "title": "Недавние объекты", "icon": "clock", "items": [
+          { "title": "Недавние файлы", "open": "shell:Recent", "icon": "clock" },
+          { "title": "Загрузки", "open": "shell:Downloads", "icon": "arrow.down.circle" }
         ] },
         "-",
-        { "title": "Завершить принудительно…", "action": "force-quit", "shortcut": "Ctrl+Alt+Esc", "icon": "E711" },
+        { "title": "Завершить принудительно…", "action": "force-quit", "shortcut": "Ctrl+Alt+Esc", "icon": "xmark" },
         "-",
-        { "title": "Режим сна", "action": "sleep", "icon": "E708" },
-        { "title": "Перезагрузить…", "action": "restart", "icon": "E777" },
-        { "title": "Выключить…", "action": "shutdown", "icon": "E7E8" },
+        { "title": "Режим сна", "action": "sleep", "icon": "moon" },
+        { "title": "Перезагрузить…", "action": "restart", "icon": "arrow.clockwise" },
+        { "title": "Выключить…", "action": "shutdown", "icon": "power" },
         "-",
-        { "title": "Заблокировать экран", "action": "lock", "shortcut": "Win+Ctrl+Q", "icon": "E72E" },
-        { "title": "Завершить сеанс «@user»…", "action": "logout", "shortcut": "Ctrl+Shift+Q", "icon": "E748" }
+        { "title": "Заблокировать экран", "action": "lock", "shortcut": "Win+Ctrl+Q", "icon": "lock" },
+        { "title": "Завершить сеанс «@user»…", "action": "logout", "shortcut": "Ctrl+Shift+Q", "icon": "rectangle.portrait.and.arrow.right" }
       ]
     }
   ]
