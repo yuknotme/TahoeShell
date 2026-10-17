@@ -56,10 +56,7 @@ bool App::init() {
 
     icons_.start(wnd_, appDataDir() + L"\\icons");
     tracker_.excludeWindow(wnd_);
-    tracker_.onChanged = [this] { dock_.onWindowsChanged(); };
-    tracker_.onFlash = [this](HWND h) { dock_.onFlash(h); };
-    tracker_.onForeground = [this](HWND h) { dock_.onForeground(h); };
-    tracker_.start(wnd_);
+    tracker_.start(wnd_); // обработчики подключаем после создания Dock
 
     taskbar_.hide();
     g_taskbar = &taskbar_;
@@ -81,6 +78,9 @@ bool App::init() {
     env.requestFrame = [this] { requestFrame(); };
     dockMonitor_ = primaryMonitor();
     dock_.create(env, dockMonitor_);
+    tracker_.onChanged = [this] { dock_.onWindowsChanged(); };
+    tracker_.onFlash = [this](HWND h) { dock_.onFlash(h); };
+    tracker_.onForeground = [this](HWND h) { dock_.onForeground(h); };
 
     tray_.create(wnd_);
     RegisterHotKey(wnd_, kHotkeyQuit, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, 'Q');
