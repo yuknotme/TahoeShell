@@ -12,7 +12,7 @@ void VolumeHud::showVolume(POINT anchor, const MonitorInfo& monitor, Backdrop* b
     shownFor_ = 0;
     if (!isOpen()) {
         const auto& c = env_.cfg->theme().controlCenter;
-        const float s = monitor.scale * env_.cfg->theme().uiScale;
+        const float s = env_.cfg->scaleFor(monitor.scale, monitor.rect);
         int w = (int)std::ceil(c.hudWidth * s), h = (int)std::ceil(c.hudHeight * s);
         int right = std::min<int>(anchor.x, monitor.work.right - (int)std::round(8 * s));
         RECT content{right - w, anchor.y, right, anchor.y + h};
@@ -33,7 +33,8 @@ bool VolumeHud::tickContent(double dt) {
 void VolumeHud::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, float a) {
     const RECT& c = contentRect();
     float W = (float)(c.right - c.left), H = (float)(c.bottom - c.top);
-    float s = 0.94f + 0.06f * a;
+    const float k = (float)env_.cfg->motion().controlCenter.appearScale;
+    float s = k + (1.0f - k) * a;
     RectF r{W * (1 - s) * 0.5f, 0, W * s, H * s};
     glassShape(rtv, w, h, bg, env_.cfg->controlGlass(), r, r.h * 0.5f, a, a);
 }

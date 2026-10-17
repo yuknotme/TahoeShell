@@ -124,7 +124,7 @@ void Dock::positionWindows() {
 bool Dock::create(const Env& env, const MonitorInfo& monitor) {
     env_ = env;
     monitor_ = monitor;
-    scale_ = monitor.scale * env.cfg->theme().uiScale;
+    scale_ = env.cfg->scaleFor(monitor.scale, monitor.rect);
     createWindows();
     backdrop_ = env.backdrop;
     if (backdrop_) backdropRegion_ = backdrop_->addRegion([this] { markDirty(); });
@@ -177,7 +177,7 @@ void Dock::setFullscreenHidden(bool hidden) {
 }
 
 void Dock::applyConfig() {
-    scale_ = monitor_.scale * env_.cfg->theme().uiScale;
+    scale_ = env_.cfg->scaleFor(monitor_.scale, monitor_.rect);
     const auto& t = env_.cfg->theme();
     tipFont_ = design().font(t.dock.tooltipFontSize, scale_);
     fpsFormat_ = makeTextFormat(env_.dev->dwrite.Get(), {L"Cascadia Mono", L"Consolas"}, pt(11));

@@ -51,6 +51,7 @@ enum : UINT {
     WM_APP_BRIGHTNESS,      // прочитана яркость монитора
     WM_APP_HOOK_MOUSE,      // событие мыши из потока хуков (platform/InputHooks.h)
     WM_APP_HOOK_KEY,        // нажатие клавиши из потока хуков
+    WM_APP_SEARCH,          // готовы файлы для Spotlight (wParam = поколение запроса)
 };
 
 struct RectF {

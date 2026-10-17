@@ -30,7 +30,7 @@ void StackPopup::open(const std::wstring& folder, const std::wstring& title, POI
     std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return CompareFileTime(&a.t, &b.t) > 0; });
     if (entries.size() > 60) entries.resize(60);
 
-    const float scale = monitor.scale * env_.cfg->theme().uiScale;
+    const float scale = env_.cfg->scaleFor(monitor.scale, monitor.rect);
     int rows = std::max(1, std::min((int)kMaxRows, (int)std::ceil(entries.size() / kCols)));
     float wPt = kCols * kCell + kPad * 2, hPt = kHeader + rows * kCell + kPad;
     int w = (int)std::ceil(wPt * scale), hh = (int)std::ceil(hPt * scale);
@@ -92,14 +92,16 @@ RectF StackPopup::openButton() const {
 }
 
 void StackPopup::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, float a) {
-    float s = 0.92f + 0.08f * a;
+    const float k = (float)env_.cfg->motion().controlCenter.appearScale;
+    float s = k + (1.0f - k) * a;
     // Растёт от иконки в Dock (низ по центру)
     RectF r{width_ * (1 - s) / 2, height_ * (1 - s), width_ * s, height_ * s};
     glassShape(rtv, w, h, bg, env_.cfg->menuGlass(), r, pt(kRadius) * s, a, a);
 }
 
 void StackPopup::drawContent(ID2D1DeviceContext* d2d, float a) {
-    float s = 0.92f + 0.08f * a;
+    const float k = (float)env_.cfg->motion().controlCenter.appearScale;
+    float s = k + (1.0f - k) * a;
     d2d->SetTransform(D2D1::Matrix3x2F::Scale(s, s, D2D1::Point2F(width_ / 2, height_)) * D2D1::Matrix3x2F::Translation(margin(), margin()));
     const Palette& pal = env_.cfg->palette();
     Color tc = pal.menuText;

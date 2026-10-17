@@ -16,6 +16,7 @@ using namespace tahoe;
 
 namespace tahoe {
 int runSpecimen(const std::wstring& configDir, const std::wstring& jobPath);
+int runVideoFrames(const std::vector<std::wstring>& args);
 }
 
 namespace {
@@ -30,6 +31,7 @@ struct Args {
     bool exitAfter = false;
     std::wstring selfTest;
     std::wstring specimen;
+    std::vector<std::wstring> videoFrames; // --video-frames и всё после него
 };
 
 Args parseArgs() {
@@ -48,6 +50,9 @@ Args parseArgs() {
         else if (s == L"--exit-after") a.exitAfter = true;
         else if (s == L"--self-test" && i + 1 < argc) a.selfTest = argv[++i];
         else if (s == L"--specimen" && i + 1 < argc) a.specimen = argv[++i];
+        else if (s == L"--video-frames") {
+            for (++i; i < argc; ++i) a.videoFrames.push_back(argv[i]);
+        }
     }
     LocalFree(argv);
     if (a.configDir.empty()) a.configDir = exeDir() + L"\\config";
@@ -119,6 +124,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     if (args.restoreTaskbar) {
         Taskbar::restoreFromDisk();
         return 0;
+    }
+    if (!args.videoFrames.empty()) {
+        // Кадры видео для покадрового разбора анимаций (src/app/VideoFrames.cpp)
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        int code = runVideoFrames(args.videoFrames);
+        CoUninitialize();
+        return code;
     }
     if (!args.specimen.empty()) {
         // Образец дизайн-системы для сравнения с эталоном (src/app/Specimen.cpp)

@@ -67,7 +67,7 @@ void SettingsWindow::buildPanes() {
 }
 
 void SettingsWindow::openCentered(const MonitorInfo& monitor) {
-    const float s = monitor.scale * env_.cfg->theme().uiScale;
+    const float s = env_.cfg->scaleFor(monitor.scale, monitor.rect);
     int w = (int)std::ceil(kW * s), h = (int)std::ceil(kH * s);
     int cx = (monitor.work.left + monitor.work.right) / 2, cy = (monitor.work.top + monitor.work.bottom) / 2;
     RECT content{cx - w / 2, cy - h / 2, cx - w / 2 + w, cy - h / 2 + h};

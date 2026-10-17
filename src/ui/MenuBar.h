@@ -25,6 +25,7 @@ public:
         MenuController* menus = nullptr;
         TrayHost* tray = nullptr;       // значки других приложений (может быть nullptr)
         std::function<void(MenuBar*)> onControlCenter;  // клик по значку Пункта управления
+        std::function<void()> onSpotlight;              // клик по лупе
         HWND appWindow = nullptr;
         std::function<void()> requestFrame;
     };
@@ -81,7 +82,8 @@ private:
     void measureBackground();
     void markDirty();
     void onStatusClick(const StatusSlot& slot, bool right);
-    ID2D1Bitmap* trayBitmap(const TrayIcon& icon);
+    enum class TrayStyle { Color = 0, MonoLight = 1, MonoDark = 2 }; // цветной или маска под белый/чёрный текст
+    ID2D1Bitmap* trayBitmap(const TrayIcon& icon, TrayStyle style);
     float pt(float v) const { return v * scale_; }
     void drawStatusIcon(ID2D1DeviceContext* d2d, const StatusSlot& s, ID2D1Brush* brush);
 

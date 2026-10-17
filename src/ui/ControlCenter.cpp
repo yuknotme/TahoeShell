@@ -72,7 +72,7 @@ void ControlCenter::buildLayout() {
 void ControlCenter::open(POINT anchorRightTop, const MonitorInfo& monitor, Backdrop* backdrop) {
     // Масштаб нужен до раскладки — show() ставит его, поэтому считаем размер в pt
     SIZE s = sizePt();
-    const float scale = monitor.scale * env_.cfg->theme().uiScale;
+    const float scale = env_.cfg->scaleFor(monitor.scale, monitor.rect);
     int w = (int)std::ceil(s.cx * scale), h = (int)std::ceil(s.cy * scale);
     int right = std::min<int>(anchorRightTop.x, monitor.work.right - (int)std::round(8 * scale));
     RECT content{right - w, anchorRightTop.y, right, anchorRightTop.y + h};
@@ -115,7 +115,8 @@ void ControlCenter::decodeArtwork() {
 
 RectF ControlCenter::animated(const RectF& r, float a) const {
     // Модули «вытекают» из значка в строке меню: масштаб от правого верхнего угла
-    float s = 0.88f + 0.12f * a;
+    const float k = (float)env_.cfg->motion().controlCenter.appearScale;
+    float s = k + (1.0f - k) * a;
     float ax = width_, ay = 0;
     return RectF{ax + (r.x - ax) * s, ay + (r.y - ay) * s, r.w * s, r.h * s};
 }
@@ -134,7 +135,8 @@ float ControlCenter::radiusOf(const Module& m) const {
 void ControlCenter::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, float a) {
     if (modules_.empty()) buildLayout();
     const GlassStyle& gs = env_.cfg->controlGlass();
-    const float s = 0.88f + 0.12f * a;
+    const float k = (float)env_.cfg->motion().controlCenter.appearScale;
+    float s = k + (1.0f - k) * a;
     for (auto& m : modules_) glassShape(rtv, w, h, bg, gs, animated(m.rect, a), radiusOf(m) * s, a, a);
 }
 

@@ -98,6 +98,9 @@ struct MenuBarTheme {
     float statusSpacing = 10.5f;
     float spotlightSymbol = 12.6f;     // magnifyingglass, кегль
     float controlCenterSymbol = 13.5f; // switch.2, кегль
+    bool trayMonochrome = true;        // значки приложений — одноцветные, как в macOS
+    float trayDetail = 0.55f;          // сколько рисунка значка сохраняется в маске (0 — сплошной силуэт)
+    float trayIconSize = 16;
     float highlightHeight = 22;
     float highlightRadius = 6;
     bool glassBackground = false;
@@ -195,6 +198,21 @@ struct ControlCenterTheme {
     float hudHold = 1.5f;     // сколько индикатор висит после изменения, с
 };
 
+// Spotlight [M] — запись экрана WWDC25 (MacBook Pro 14", 0.866 px/pt)
+struct SpotlightTheme {
+    float width = 640, barHeight = 55;
+    float top = 0.24f;              // верх капсулы — доля высоты экрана
+    float radius = 26;              // радиус раскрытой панели (капсула — по высоте)
+    float iconX = 30, iconSize = 22;
+    float textX = 59, fontSize = 26;
+    float rowHeight = 56, rowIcon = 32, rowIconX = 36, rowTextX = 64;
+    float titleSize = 15, subtitleSize = 12, detailSize = 12;
+    float titleBaseline = 24, subtitleBaseline = 42, singleBaseline = 33;
+    float listPad = 8, separatorInset = 18;
+    float selectionInset = 8, selectionRadius = 14, selectionAlpha = 0.09f;
+    int maxRows = 8;
+};
+
 struct TooltipGlass {
     float blur = 12;
     float tintBoost = 0.35f;
@@ -204,7 +222,12 @@ struct TooltipGlass {
 
 struct Theme {
     std::string appearance = "auto";
-    float uiScale = 1.0f;
+    float uiScale = 1.0f;          // множитель поверх автоподбора
+    // [M] Автомасштаб: интерфейс занимает ту же долю экрана, что на MacBook Pro 14" (короткая сторона 982 pt,
+    // кадр презентации WWDC25). На 1920×1080 при 100 % — ×1.10.
+    bool uiScaleAuto = true;
+    float uiScaleReference = 982;
+    float uiScaleMax = 1.5f;
     std::vector<std::wstring> fontFamilies{L"SF Pro", L"SF Pro Text", L"Segoe UI Variable Text", L"Segoe UI"};
     TypographyTheme typography;
     DockTheme dock;
@@ -214,6 +237,8 @@ struct Theme {
     GlassStyle menuGlassDark, menuGlassLight;
     GlassStyle controlGlassDark, controlGlassLight;
     ControlCenterTheme controlCenter;
+    SpotlightTheme spotlight;
+    std::wstring spotlightHotkey = L"Alt+Space";
     TooltipGlass tooltipGlass;
     Palette dark, light;
     bool fpsOverlay = false;
@@ -247,8 +272,13 @@ struct Motion {
         SpringParams barTextColor{0.35, 1.0};
     } menu;
     struct {
-        SpringParams open{0.32, 0.82}, close{0.18, 1.0};
+        SpringParams open{0.10, 1.0}, close{0.14, 1.0};
+        double appearScale = 0.97;
     } controlCenter;
+    struct {
+        SpringParams show{0.10, 1.0}, hide{0.12, 1.0}, expand{0.27, 0.70}, collapse{0.36, 1.0};
+        double expandWidth = 1.09;
+    } spotlight;
 };
 
 class Config {
@@ -273,6 +303,8 @@ public:
     static std::wstring userPath();
     void setGlassDebug(GlassDebug mode) { theme_.glassDebug = mode; }
     void setAutohideForTest(bool on) { motion_.dock.autohide = on; }
+    // Пиксели на pt для монитора: масштаб Windows × автоподбор под размер экрана × uiScale
+    float scaleFor(float dpiScale, const RECT& monitorRect) const;
     const GlassStyle& glass() const { return isDark() ? theme_.glassDark : theme_.glassLight; }
     const Palette& palette() const { return isDark() ? theme_.dark : theme_.light; }
     const GlassStyle& menuGlass() const { return isDark() ? theme_.menuGlassDark : theme_.menuGlassLight; }

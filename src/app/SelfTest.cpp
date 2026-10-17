@@ -238,6 +238,27 @@ void App::startSelfTest() {
         }});
     }
     S.push_back({300, [=]() mutable { settings_.hide(false); }});
+    // Spotlight: открытие, поиск приложений и калькулятор, Esc
+    S.push_back({150, [=]() mutable { toggleSpotlight(); }});
+    S.push_back({500, [=]() mutable {
+        check(spotlight_.isOpen(), "Spotlight opens");
+        spotlight_.requestSnapshot(dir + L"spotlight-empty.png", nullptr);
+    }});
+    S.push_back({300, [=]() mutable { spotlight_.testType(L"2+2*3"); }});
+    S.push_back({500, [=]() mutable {
+        check(spotlight_.resultCount() >= 1 && spotlight_.resultTitle(0) == L"= 8", "Spotlight calculator: 2+2*3 = 8");
+    }});
+    S.push_back({100, [=]() mutable {
+        for (int i = 0; i < 5; ++i) spotlight_.testType(L"\b");
+        spotlight_.testType(L"set");
+    }});
+    S.push_back({900, [=]() mutable {
+        note("spotlight 'set': " + std::to_string(spotlight_.resultCount()) + " results, first '" + narrow(spotlight_.resultTitle(0)) + "'");
+        check(spotlight_.resultCount() >= 1, "Spotlight finds something for 'set'");
+        spotlight_.requestSnapshot(dir + L"spotlight-results.png", nullptr);
+    }});
+    S.push_back({300, [=]() mutable { spotlight_.testType(L"\x1b\x1b"); }});
+    S.push_back({400, [=]() mutable { check(!spotlight_.isOpen(), "Esc clears and closes Spotlight"); }});
 
     // 5. Каждое меню строки меню
     int titles = bars_.empty() ? 0 : bars_.front()->titleCount();

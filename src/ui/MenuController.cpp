@@ -102,7 +102,7 @@ void MenuController::openSubmenu(int level, int index) {
     std::vector<MenuItem> children = !it.children.empty() ? it.children : (it.populate ? it.populate() : std::vector<MenuItem>{});
     truncate(level + 1);
     if (children.empty()) return;
-    const float s = monitor_.scale * env_.cfg->theme().uiScale;
+    const float s = env_.cfg->scaleFor(monitor_.scale, monitor_.rect);
     const auto& mt = env_.cfg->theme().menu;
     RECT r = parent.itemScreenRect(index);
     const RECT& c = parent.contentRect();

@@ -3,7 +3,9 @@
 // [≈] — оценка, ждёт эталона. Файл перечитывается на лету при сохранении.
 {
   "appearance": "auto",          // auto | light | dark (auto = как в Windows)
-  "uiScale": 1.0,
+  // "auto" — интерфейс занимает ту же долю экрана, что на MacBook Pro 14" [M, кадр WWDC25]; число — свой множитель
+  "uiScale": "auto",
+  "uiScaleAuto": { "reference": 982, "max": 1.5 },
   "font": {
     "family": ["SF Pro", "SF Pro Text", "Segoe UI Variable Text", "Segoe UI"]
   },
@@ -81,6 +83,9 @@
     "logoFontSize": 16.5,         // [M] символ apple.logo (чернила 13 pt), кегль
     "spotlightSymbol": 12.6,      // [M] magnifyingglass: чернила 12.2 pt (menubar-full.png, 1.23 px/pt)
     "controlCenterSymbol": 13.5,  // [M] switch.2: чернила 13 pt
+    "trayIcons": "monochrome",    // monochrome (как в macOS: одноцветные значки) | color
+    "trayDetail": 0.55,           // доля рисунка значка в одноцветной маске
+    "trayIconSize": 16,
     "leftInset": 9.5,             // [M] логотип начинается в 20.5 pt от края = 9.5 + поле 11
     "itemPaddingH": 11,           // [M] поля заголовка (промежуток между заголовками 22 pt)
     "rightInset": 9,
@@ -159,6 +164,25 @@
              "iconX": 16.7, "iconRightX": 21, "icon": 10.5, "dotsDY": 4.5 },
     "hudTrack": 3,
     "hudHold": 1.5                // [≈]
+  },
+
+  // [M] Spotlight — запись экрана WWDC25: MacBook Pro 14" целиком в кадре, 0.866 px/pt. Все размеры — pt.
+  "spotlight": {
+    "width": 640,                 // [M] капсула 553 px
+    "barHeight": 55,              // [M] 48 px; капсула — полностью скруглённая
+    "top": 0.24,                  // [M] верх капсулы — 24 % высоты экрана, по центру по горизонтали
+    "radius": 26,                 // [≈] радиус раскрытой панели
+    "iconX": 30, "iconSize": 22,  // [M] лупа
+    "textX": 59, "fontSize": 26,  // [M] «Spotlight Search»: 161 px текста = SF Pro Display 26–27 pt
+    "rowHeight": 56,              // [M] шаг строк 48.7 px
+    "rowIcon": 32, "rowIconX": 36, "rowTextX": 64,
+    "titleSize": 15, "subtitleSize": 12, "detailSize": 12, // [M] заглавные 11 и 9 px
+    "titleBaseline": 24, "subtitleBaseline": 42, "singleBaseline": 33,
+    "listPad": 8, "separatorInset": 18,
+    "selectionInset": 8, "selectionRadius": 14, // [M] выделение — серая плашка, не синяя
+    "selectionAlpha": 0.09,       // [M] темнее панели на ~21/255
+    "maxRows": 8,
+    "hotkey": "Alt+Space"         // как Cmd+Пробел на Mac (Win+S занят поиском Windows)
   },
 
   "glass": {

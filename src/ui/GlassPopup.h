@@ -47,6 +47,11 @@ public:
     bool dismissOnOutsideClick = true;
     // Обычное окно (настройки): не поверх всех, активируется, видно в Dock; задать до первого show()
     bool windowMode = false;
+    // Поверх всех, но с клавиатурным фокусом (Spotlight): закрывается при уходе фокуса; задать до первого show()
+    bool takesFocus = false;
+    // Пружины появления/исчезновения; nullptr — как у Пункта управления
+    const SpringParams* openSpring = nullptr;
+    const SpringParams* closeSpring = nullptr;
     std::wstring windowTitle = L"TahoeShell";
     void moveBy(int dx, int dy);
     HWND inputWindow() const { return hit_; }
@@ -61,6 +66,8 @@ protected:
     virtual void drawContent(ID2D1DeviceContext* d2d, float appear) = 0;
     virtual std::vector<RECT> hitRects() = 0;
     virtual void onMouse(UINT msg, POINT local) {}
+    // Клавиатура (WM_KEYDOWN / WM_SYSKEYDOWN / WM_CHAR); true — обработано
+    virtual bool onKeyMsg(UINT msg, WPARAM wp) { return false; }
     virtual bool tickContent(double dt) { return false; }
 
     // Стеклянная фигура в координатах содержимого

@@ -26,12 +26,20 @@ LRESULT CALLBACK GlassPopup::hitProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
     if (!self || self->hit_ != hwnd) return DefWindowProcW(hwnd, msg, wp, lp);
     switch (msg) {
     case WM_MOUSEACTIVATE:
-        return self->windowMode ? MA_ACTIVATE : MA_NOACTIVATE;
+        return self->windowMode || self->takesFocus ? MA_ACTIVATE : MA_NOACTIVATE;
     case WM_CLOSE:
         self->hide(false);
         return 0;
+    case WM_ACTIVATE:
+        // Окно с вводом (Spotlight) закрывается, когда фокус уходит в другую программу
+        if (self->takesFocus && LOWORD(wp) == WA_INACTIVE && self->open_) self->hide(true);
+        break;
     case WM_KEYDOWN:
-        self->onMouse(WM_KEYDOWN, POINT{(LONG)wp, 0});
+    case WM_SYSKEYDOWN:
+    case WM_CHAR:
+        if (self->onKeyMsg(msg, wp)) return 0;
+        if (msg == WM_KEYDOWN) self->onMouse(WM_KEYDOWN, POINT{(LONG)wp, 0});
+        if (msg == WM_SYSKEYDOWN) break;
         return 0;
     case WM_LBUTTONDOWN:
         SetCapture(hwnd);
@@ -104,7 +112,9 @@ void GlassPopup::ensureWindows() {
     } else {
         const DWORD common = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP;
         visual_ = CreateWindowExW(common | WS_EX_LAYERED | WS_EX_TRANSPARENT, kVisualClass, L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, inst, this);
-        hit_ = CreateWindowExW(common, kHitClass, L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, inst, this);
+        // Окно ввода с клавиатурой должно уметь становиться активным
+        const DWORD hitEx = takesFocus ? (common & ~WS_EX_NOACTIVATE) : common;
+        hit_ = CreateWindowExW(hitEx, kHitClass, windowTitle.c_str(), WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, inst, this);
     }
     SetLayeredWindowAttributes(visual_, 0, 255, LWA_ALPHA);
     for (HWND w : {visual_, hit_}) {
@@ -132,9 +142,11 @@ void GlassPopup::invalidate() {
 void GlassPopup::show(const RECT& content, const MonitorInfo& monitor, Backdrop* backdrop) {
     ensureWindows();
     monitor_ = monitor;
-    scale_ = monitor.scale * env_.cfg->theme().uiScale;
+    scale_ = env_.cfg->scaleFor(monitor.scale, monitor.rect);
+    // Поле под тень — по самой большой тени из стилей, которыми рисуют всплывающие окна
     const GlassStyle& gs = env_.cfg->controlGlass();
-    margin_ = std::ceil((gs.shadowRadius * 2 + std::abs(gs.shadowOffsetY) + 6) * scale_);
+    const GlassStyle& ms = env_.cfg->menuGlass();
+    margin_ = std::ceil((std::max(gs.shadowRadius * 2 + std::abs(gs.shadowOffsetY), ms.shadowRadius * 2 + std::abs(ms.shadowOffsetY)) + 6) * scale_);
     content_ = content;
     int m = (int)margin_;
     window_ = RECT{content.left - m, content.top - m, content.right + m, content.bottom + m};
@@ -158,14 +170,15 @@ void GlassPopup::show(const RECT& content, const MonitorInfo& monitor, Backdrop*
     updateHitRegion();
     if (!open_) {
         open_ = true;
-        appear_.setTarget(1.0, env_.cfg->motion().controlCenter.open);
+        appear_.setTarget(1.0, openSpring ? *openSpring : env_.cfg->motion().controlCenter.open);
         g_openPopups.push_back(this);
         updateWatch();
     }
     ShowWindow(visual_, SW_SHOWNOACTIVATE);
-    if (windowMode) {
+    if (windowMode || takesFocus) {
         ShowWindow(hit_, SW_SHOW);
         SetForegroundWindow(hit_);
+        SetFocus(hit_);
     } else {
         ShowWindow(hit_, SW_SHOWNOACTIVATE);
     }
@@ -191,7 +204,7 @@ void GlassPopup::hide(bool animated) {
     updateWatch();
     if (hit_) ShowWindow(hit_, SW_HIDE);
     if (GetCapture() == hit_) ReleaseCapture();
-    if (animated) appear_.setTarget(0.0, env_.cfg->motion().controlCenter.close);
+    if (animated) appear_.setTarget(0.0, closeSpring ? *closeSpring : env_.cfg->motion().controlCenter.close);
     else appear_.snap(0);
     invalidate();
     if (onHidden) onHidden();

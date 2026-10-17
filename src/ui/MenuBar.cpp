@@ -122,7 +122,7 @@ void MenuBar::positionWindow() {
 
 void MenuBar::applyConfig() {
     const auto& t = env_.cfg->theme();
-    scale_ = monitor_.scale * t.uiScale;
+    scale_ = env_.cfg->scaleFor(monitor_.scale, monitor_.rect);
     height_ = std::round(pt(t.menuBar.height));
     regular_ = design().font(t.menuBar.fontSize, scale_);
     bold_ = design().font(t.menuBar.fontSize, scale_, DWRITE_FONT_WEIGHT_BOLD);
@@ -210,27 +210,52 @@ void MenuBar::trayChanged() {
     // Убираем картинки значков, которых больше нет или которые поменялись
     if (env_.tray) {
         std::unordered_map<uint64_t, ComPtr<ID2D1Bitmap>> keep;
-        for (auto& i : env_.tray->icons()) {
-            auto it = trayBitmaps_.find(i.serial);
-            if (it != trayBitmaps_.end()) keep.emplace(i.serial, it->second);
-        }
+        for (auto& i : env_.tray->icons())
+            for (uint64_t v = 0; v < 3; ++v) {
+                auto it = trayBitmaps_.find(i.serial << 2 | v);
+                if (it != trayBitmaps_.end()) keep.emplace(it->first, it->second);
+            }
         trayBitmaps_.swap(keep);
     }
     layoutDirty_ = true;
     markDirty();
 }
 
-ID2D1Bitmap* MenuBar::trayBitmap(const TrayIcon& icon) {
-    auto it = trayBitmaps_.find(icon.serial);
+ID2D1Bitmap* MenuBar::trayBitmap(const TrayIcon& icon, TrayStyle style) {
+    const uint64_t key = icon.serial << 2 | (uint64_t)style;
+    auto it = trayBitmaps_.find(key);
     if (it != trayBitmaps_.end()) return it->second.Get();
     ComPtr<ID2D1Bitmap> bmp;
     auto* wic = env_.dev->wic.Get();
     ComPtr<IWICBitmap> wb;
     ComPtr<IWICFormatConverter> conv;
     if (icon.icon && wic && SUCCEEDED(wic->CreateBitmapFromHICON(icon.icon, &wb)) && SUCCEEDED(wic->CreateFormatConverter(&conv)) &&
-        SUCCEEDED(conv->Initialize(wb.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)))
-        env_.dev->d2d->CreateBitmapFromWicBitmap(conv.Get(), nullptr, &bmp);
-    trayBitmaps_[icon.serial] = bmp;
+        SUCCEEDED(conv->Initialize(wb.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom))) {
+        if (style == TrayStyle::Color) {
+            env_.dev->d2d->CreateBitmapFromWicBitmap(conv.Get(), nullptr, &bmp);
+        } else {
+            // Значки строки меню macOS — одноцветные «шаблоны»: рисуется только форма цветом текста.
+            // Цветной значок Windows превращаем в маску: непрозрачность × яркость (для белого текста
+            // светлые детали ярче, для чёрного — наоборот), чтобы рисунок внутри значка не пропадал.
+            UINT w = 0, h = 0;
+            conv->GetSize(&w, &h);
+            std::vector<uint8_t> px((size_t)w * h * 4);
+            conv->CopyPixels(nullptr, w * 4, (UINT)px.size(), px.data());
+            const float detail = env_.cfg->theme().menuBar.trayDetail;
+            for (size_t i = 0; i < px.size(); i += 4) {
+                float a = px[i + 3] / 255.0f;
+                float lum = a > 0 ? (0.0722f * px[i] + 0.7152f * px[i + 1] + 0.2126f * px[i + 2]) / (255.0f * a) : 0;
+                lum = std::clamp(lum, 0.0f, 1.0f);
+                float k = style == TrayStyle::MonoLight ? (1 - detail) + detail * lum : (1 - detail) + detail * (1 - lum);
+                uint8_t m = (uint8_t)std::lround(255.0f * a * k);
+                px[i] = px[i + 1] = px[i + 2] = px[i + 3] = m; // белый, премультиплицированный
+            }
+            env_.dev->d2d->CreateBitmap(D2D1::SizeU(w, h), px.data(), w * 4,
+                                        D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)),
+                                        &bmp);
+        }
+    }
+    trayBitmaps_[key] = bmp;
     return bmp.Get();
 }
 
@@ -244,7 +269,10 @@ void MenuBar::onStatusClick(const StatusSlot& slot, bool right) {
     // Пока своих Spotlight и Пункта управления нет — открываем ближайшие аналоги Windows
     switch (slot.kind) {
     case Status::Tray: break;
-    case Status::Spotlight: sendKeys(parseKeys(L"Win+S")); break;
+    case Status::Spotlight:
+        if (env_.onSpotlight) env_.onSpotlight();
+        else sendKeys(parseKeys(L"Win+S"));
+        break;
     case Status::ControlCenter:
         if (env_.onControlCenter) env_.onControlCenter(this);
         else sendKeys(parseKeys(L"Win+A"));
@@ -326,7 +354,7 @@ void MenuBar::layout() {
         const auto& icons = env_.tray->icons();
         for (size_t i = 0; i < icons.size(); ++i) {
             if (icons[i].hidden || !icons[i].icon) continue;
-            addStatus(Status::Tray, pt(16), nullptr);
+            addStatus(Status::Tray, pt(mb.trayIconSize), nullptr);
             status_.back().trayIndex = (int)i;
         }
     }
@@ -379,10 +407,19 @@ void MenuBar::drawStatusIcon(ID2D1DeviceContext* d2d, const StatusSlot& s, ID2D1
         design().drawSymbol(d2d, "magnifyingglass", D2D1::Point2F(cx, cy), pt(mb.spotlightSymbol), brush, DWRITE_FONT_WEIGHT_MEDIUM);
     } else if (s.kind == Status::Tray) {
         if (!env_.tray || s.trayIndex < 0 || s.trayIndex >= (int)env_.tray->icons().size()) return;
-        if (ID2D1Bitmap* bmp = trayBitmap(env_.tray->icons()[s.trayIndex])) {
-            float sz = pt(16);
-            d2d->DrawBitmap(bmp, D2D1::RectF(cx - sz * 0.5f, cy - sz * 0.5f, cx + sz * 0.5f, cy + sz * 0.5f), 1.0f,
-                            D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, nullptr);
+        const bool mono = mb.trayMonochrome;
+        const TrayStyle style = !mono ? TrayStyle::Color : textTone_.value() > 0.5 ? TrayStyle::MonoDark : TrayStyle::MonoLight;
+        if (ID2D1Bitmap* bmp = trayBitmap(env_.tray->icons()[s.trayIndex], style)) {
+            float sz = pt(mb.trayIconSize);
+            D2D1_RECT_F r = D2D1::RectF(cx - sz * 0.5f, cy - sz * 0.5f, cx + sz * 0.5f, cy + sz * 0.5f);
+            if (mono) {
+                // Форма значка цветом текста строки меню (кисть — та же, что у текста)
+                d2d->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+                d2d->FillOpacityMask(bmp, brush, r, nullptr);
+                d2d->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            } else {
+                d2d->DrawBitmap(bmp, r, 1.0f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, nullptr);
+            }
         }
     } else if (s.kind == Status::ControlCenter) {
         design().drawSymbol(d2d, "switch.2", D2D1::Point2F(cx, cy), pt(mb.controlCenterSymbol), brush, DWRITE_FONT_WEIGHT_MEDIUM);

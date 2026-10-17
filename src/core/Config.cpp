@@ -210,7 +210,17 @@ bool Config::load(const std::wstring& dir) {
     if (okT) {
         Theme th;
         th.appearance = t["appearance"].str("auto");
-        readF(t["uiScale"], th.uiScale);
+        // uiScale: число — множитель; "auto" — подбор под экран (по умолчанию). scale.reference/max — подбор
+        if (t["uiScale"].isString()) {
+            th.uiScaleAuto = t["uiScale"].str() == "auto";
+            th.uiScale = 1.0f;
+        } else {
+            readF(t["uiScale"], th.uiScale);
+            th.uiScaleAuto = false;
+        }
+        readF(t.at("uiScaleAuto.reference"), th.uiScaleReference);
+        readF(t.at("uiScaleAuto.max"), th.uiScaleMax);
+        th.uiScale = std::clamp(th.uiScale, 0.5f, 3.0f);
         if (t.at("font.family").isArray()) {
             th.fontFamilies.clear();
             for (auto& f : t.at("font.family").items()) th.fontFamilies.push_back(widen(f.str()));
@@ -309,6 +319,22 @@ bool Config::load(const std::wstring& dir) {
         readF(hud["dotsDY"], c.hudDotsDY);
         c.columns = std::clamp(c.columns, 2, 8);
 
+        const Json& sp = t["spotlight"];
+        auto& s = th.spotlight;
+        for (auto [key, ptr] : std::initializer_list<std::pair<const char*, float*>>{
+                 {"width", &s.width}, {"barHeight", &s.barHeight}, {"top", &s.top}, {"radius", &s.radius},
+                 {"iconX", &s.iconX}, {"iconSize", &s.iconSize}, {"textX", &s.textX}, {"fontSize", &s.fontSize},
+                 {"rowHeight", &s.rowHeight}, {"rowIcon", &s.rowIcon}, {"rowIconX", &s.rowIconX}, {"rowTextX", &s.rowTextX},
+                 {"titleSize", &s.titleSize}, {"subtitleSize", &s.subtitleSize}, {"detailSize", &s.detailSize},
+                 {"titleBaseline", &s.titleBaseline}, {"subtitleBaseline", &s.subtitleBaseline},
+                 {"singleBaseline", &s.singleBaseline}, {"listPad", &s.listPad}, {"separatorInset", &s.separatorInset},
+                 {"selectionInset", &s.selectionInset}, {"selectionRadius", &s.selectionRadius},
+                 {"selectionAlpha", &s.selectionAlpha}})
+            readF(sp[key], *ptr);
+        readI(sp["maxRows"], s.maxRows);
+        if (sp["hotkey"].isString()) th.spotlightHotkey = widen(sp["hotkey"].str());
+        s.maxRows = std::clamp(s.maxRows, 1, 20);
+
         const Json& mb = t["menuBar"];
         auto& b = th.menuBar;
         readF(mb["height"], b.height);
@@ -321,6 +347,10 @@ bool Config::load(const std::wstring& dir) {
         readF(mb["statusSpacing"], b.statusSpacing);
         readF(mb["spotlightSymbol"], b.spotlightSymbol);
         readF(mb["controlCenterSymbol"], b.controlCenterSymbol);
+        if (mb["trayIcons"].isString()) b.trayMonochrome = mb["trayIcons"].str() != "color";
+        readF(mb["trayDetail"], b.trayDetail);
+        readF(mb["trayIconSize"], b.trayIconSize);
+        b.trayDetail = std::clamp(b.trayDetail, 0.0f, 1.0f);
         readF(mb["highlightHeight"], b.highlightHeight);
         readF(mb["highlightRadius"], b.highlightRadius);
         b.glassBackground = mb["background"].str("transparent") == "glass";
@@ -411,6 +441,13 @@ bool Config::load(const std::wstring& dir) {
         readSpring(m.at("menuBar.textColor"), mo.menu.barTextColor);
         readSpring(m.at("controlCenter.open"), mo.controlCenter.open);
         readSpring(m.at("controlCenter.close"), mo.controlCenter.close);
+        readD(m.at("controlCenter.appearScale"), mo.controlCenter.appearScale);
+        mo.controlCenter.appearScale = std::clamp(mo.controlCenter.appearScale, 0.5, 1.0);
+        readSpring(m.at("spotlight.show"), mo.spotlight.show);
+        readSpring(m.at("spotlight.hide"), mo.spotlight.hide);
+        readSpring(m.at("spotlight.expand"), mo.spotlight.expand);
+        readSpring(m.at("spotlight.collapse"), mo.spotlight.collapse);
+        readD(m.at("spotlight.expandWidth"), mo.spotlight.expandWidth);
         md.launchPeriod = std::max(0.1, md.launchPeriod);
         md.attentionPeriod = std::max(0.1, md.attentionPeriod);
         motion_ = mo;
@@ -421,6 +458,15 @@ bool Config::load(const std::wstring& dir) {
 }
 
 std::wstring Config::userPath() { return appDataDir() + L"\\user.json"; }
+
+float Config::scaleFor(float dpiScale, const RECT& r) const {
+    float k = theme_.uiScale;
+    if (theme_.uiScaleAuto && dpiScale > 0) {
+        float shortPt = std::min(r.right - r.left, r.bottom - r.top) / dpiScale;
+        k *= std::clamp(shortPt / std::max(100.0f, theme_.uiScaleReference), 1.0f, std::max(1.0f, theme_.uiScaleMax));
+    }
+    return dpiScale * k;
+}
 
 void Config::setUser(const std::string& path, Json value) {
     user_.setPath(path, std::move(value));

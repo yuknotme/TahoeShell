@@ -12,9 +12,11 @@
 #include "platform/BrightnessService.h"
 #include "platform/ConnectivityService.h"
 #include "platform/MediaService.h"
+#include "platform/SearchService.h"
 #include "ui/ControlCenter.h"
 #include "ui/Dock.h"
 #include "ui/SettingsWindow.h"
+#include "ui/Spotlight.h"
 #include "ui/StackPopup.h"
 #include "ui/VolumeHud.h"
 #include "ui/MenuBar.h"
@@ -51,6 +53,8 @@ private:
     void onTrayCommand(UINT cmd);
     void showAppMenu();
     void toggleControlCenter(MenuBar* bar);
+    void toggleSpotlight();
+    void runSpotlightAction(const std::string& action);
     void showVolumeHud();
     void setCcActive(bool active);                 // меню значка TahoeShell (стеклянное)
     void setUserFlag(const std::string& path, bool value);
@@ -83,6 +87,8 @@ private:
     ControlCenter cc_;
     VolumeHud hud_;
     StackPopup stack_;
+    Spotlight spotlight_;
+    SearchService search_;
     SettingsWindow settings_;
     std::vector<MonitorInfo> monitors_;
     std::vector<std::unique_ptr<Backdrop>> backdrops_;  // по одному захвату на монитор

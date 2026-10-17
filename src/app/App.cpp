@@ -5,6 +5,7 @@
 #include "design/Design.h"
 #include "platform/Autostart.h"
 #include "platform/InputHooks.h"
+#include "ui/MenuActions.h"
 #include "platform/Monitors.h"
 
 namespace tahoe {
@@ -16,6 +17,7 @@ constexpr UINT_PTR kTimerSnapshot = 2;
 constexpr UINT_PTR kTimerSnapshotShoot = 3;
 constexpr UINT_PTR kTimerSelfTest = 4;
 constexpr int kHotkeyQuit = 1;
+constexpr int kHotkeySpotlight = 2;
 App* g_app = nullptr;
 Taskbar* g_taskbar = nullptr;
 
@@ -88,6 +90,7 @@ void App::createDisplays() {
     env.menus = &menus_;
     env.tray = &trayHost_;
     env.onControlCenter = [this](MenuBar* b) { toggleControlCenter(b); };
+    env.onSpotlight = [this] { toggleSpotlight(); };
     env.appWindow = wnd_;
     env.requestFrame = [this] { requestFrame(); };
     for (size_t i = 0; i < monitors_.size(); ++i) {
@@ -212,6 +215,10 @@ bool App::init() {
     media_.start(wnd_);
     GlassPopup::Env popupEnv{&dev_, &cfg_, &glass_, [this] { requestFrame(); }};
     cc_.init(popupEnv);
+    search_.start(wnd_);
+    spotlight_.init(popupEnv);
+    spotlight_.setServices(&search_, &icons_);
+    spotlight_.onAction = [this](const std::string& a) { runSpotlightAction(a); };
     cc_.setServices({&audio_, &brightness_, &net_, &media_});
     cc_.onHidden = [this] { setCcActive(hud_.isOpen()); };
     cc_.onEditControls = [this] { showSettings(); };
@@ -275,6 +282,17 @@ bool App::init() {
 
     tray_.create(wnd_);
     RegisterHotKey(wnd_, kHotkeyQuit, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, 'Q');
+    // Spotlight — Alt+Пробел (Cmd+Пробел на Mac); сочетание — theme.json → spotlight.hotkey
+    // Если сочетание занято другой программой (Raycast, PowerToys Run), не отбираем его — берём запасное
+    for (const std::wstring& combo : {cfg_.theme().spotlightHotkey, std::wstring(L"Ctrl+Alt+Space")}) {
+        KeyCombo k = parseKeys(combo);
+        UINT mods = (k.ctrl ? MOD_CONTROL : 0) | (k.alt ? MOD_ALT : 0) | (k.shift ? MOD_SHIFT : 0) | (k.win ? MOD_WIN : 0) | MOD_NOREPEAT;
+        if (k.valid() && RegisterHotKey(wnd_, kHotkeySpotlight, mods, k.vk)) {
+            TLOG("app: spotlight hotkey %s", narrow(combo).c_str());
+            break;
+        }
+        TLOG("app: spotlight hotkey %s busy", narrow(combo).c_str());
+    }
     watchFiles();
     if (!opts_.snapshotPath.empty()) SetTimer(wnd_, kTimerSnapshot, 3000, nullptr);
     if (!opts_.selfTestDir.empty()) startSelfTest();
@@ -295,12 +313,15 @@ void App::watchFiles() {
 
 void App::shutdown() {
     UnregisterHotKey(wnd_, kHotkeyQuit);
+    UnregisterHotKey(wnd_, kHotkeySpotlight);
     if (explorerShowHook_) UnhookWinEvent(explorerShowHook_);
     explorerShowHook_ = nullptr;
     g_taskbar = nullptr;
     menus_.destroy();
     cc_.destroy();
     hud_.destroy();
+    spotlight_.destroy();
+    search_.stop();
     stack_.destroy();
     settings_.destroy();
     InputHooks::get().stop();
@@ -345,6 +366,7 @@ void App::frame() {
     anim |= menus_.tick(dt);
     anim |= cc_.tick(dt);
     anim |= hud_.tick(dt);
+    anim |= spotlight_.tick(dt);
     anim |= stack_.tick(dt);
     anim |= settings_.tick(dt);
 
@@ -353,6 +375,7 @@ void App::frame() {
     menus_.render();
     cc_.render();
     hud_.render();
+    spotlight_.render();
     stack_.render();
     settings_.render();
 
@@ -373,7 +396,7 @@ void App::frame() {
             statTime_ = statWork_ = statWorkMax_ = 0;
         }
     }
-    bool pending = dock_.needsRender() || menus_.needsRender() || cc_.needsRender() || hud_.needsRender() || stack_.needsRender() || settings_.needsRender();
+    bool pending = dock_.needsRender() || menus_.needsRender() || cc_.needsRender() || hud_.needsRender() || spotlight_.needsRender() || stack_.needsRender() || settings_.needsRender();
     for (auto& b : bars_) pending |= b->needsRender();
     // FPS-оверлей держит часы запущенными — иначе в простое кадров нет вовсе
     if (!anim && !pending && !cfg_.theme().fpsOverlay) clock_.setRunning(false);
@@ -472,6 +495,25 @@ void App::setCcActive(bool active) {
     for (auto& b : bars_) b->setStatusActive(MenuBar::Status::ControlCenter, active);
 }
 
+void App::toggleSpotlight() {
+    // Spotlight — на мониторе под курсором (как в macOS — на активном экране)
+    POINT cur;
+    GetCursorPos(&cur);
+    HMONITOR hm = MonitorFromPoint(cur, MONITOR_DEFAULTTOPRIMARY);
+    MonitorInfo mi = dockMonitor_;
+    for (auto& m : enumerateMonitors())
+        if (m.handle == hm) mi = m;
+    menus_.closeAll(false);
+    cc_.hide(false);
+    spotlight_.toggle(mi, backdropFor(mi.handle));
+}
+
+void App::runSpotlightAction(const std::string& action) {
+    if (action == "tahoe-settings") showSettings();
+    else if (action == "screenshot") sendKeys(parseKeys(L"Win+Shift+S"));
+    else runBuiltinAction(action, GetForegroundWindow(), &tracker_);
+}
+
 void App::toggleControlCenter(MenuBar* bar) {
     if (cc_.isOpen()) {
         cc_.hide();
@@ -566,17 +608,21 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         GlassPopup::onGlobalMouse(wp, pt);
         return 0;
     }
+    case WM_APP_SEARCH:
+        spotlight_.filesReady((uint64_t)wp);
+        return 0;
     case WM_APP_HOOK_KEY:
         InputHooks::get().acknowledge();
         menus_.onHookKey((DWORD)wp);
         return 0;
     case WM_APP_ICON_READY:
         icons_.deliver([this](uint64_t id, IconImage img) {
-            if (!dock_.onIconReady(id, img)) stack_.onIconReady(id, img);
+            if (!dock_.onIconReady(id, img) && !stack_.onIconReady(id, img)) spotlight_.onIconReady(id, img);
         });
         return 0;
     case WM_HOTKEY:
         if (wp == kHotkeyQuit) PostMessageW(wnd_, WM_CLOSE, 0, 0);
+        if (wp == kHotkeySpotlight) toggleSpotlight();
         return 0;
     case WM_TIMER:
         if (wp == kTimerReload) {
