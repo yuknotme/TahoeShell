@@ -1,0 +1,490 @@
+#include "ui/MenuBar.h"
+#include "core/Log.h"
+#include "core/Stats.h"
+#include "render/Draw2D.h"
+#include "render/Snapshot.h"
+#include "ui/MenuActions.h"
+#include "ui/MenuController.h"
+
+namespace tahoe {
+
+namespace {
+constexpr wchar_t kBarClass[] = L"TahoeShell.MenuBar";
+constexpr UINT_PTR kTimerClock = 1;
+}
+
+// ───────────────────────────── окно ─────────────────────────────
+
+void MenuBar::createWindow() {
+    static bool registered = false;
+    HINSTANCE inst = GetModuleHandleW(nullptr);
+    if (!registered) {
+        WNDCLASSEXW wc{sizeof(wc)};
+        wc.lpfnWndProc = wndProc;
+        wc.hInstance = inst;
+        wc.lpszClassName = kBarClass;
+        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        RegisterClassExW(&wc);
+        registered = true;
+    }
+    hwnd_ = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kBarClass,
+                            L"TahoeShell Menu Bar", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, inst, this);
+    SetWindowDisplayAffinity(hwnd_, WDA_EXCLUDEFROMCAPTURE);
+    BOOL noTransitions = TRUE;
+    DwmSetWindowAttribute(hwnd_, DWMWA_TRANSITIONS_FORCEDISABLED, &noTransitions, sizeof(noTransitions));
+}
+
+LRESULT CALLBACK MenuBar::wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_NCCREATE) {
+        auto cs = reinterpret_cast<CREATESTRUCTW*>(lp);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
+    }
+    auto self = reinterpret_cast<MenuBar*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (self && self->hwnd_ == hwnd) return self->onMessage(msg, wp, lp);
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+LRESULT MenuBar::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+    case WM_MOUSEACTIVATE:
+        return MA_NOACTIVATE;
+    case WM_LBUTTONDOWN:
+    case WM_RBUTTONDOWN: {
+        POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        ClientToScreen(hwnd_, &p);
+        int idx = titleAt(p);
+        if (idx >= 0) {
+            env_.menus->openFromBar(this, idx);
+            return 0;
+        }
+        float x = (float)GET_X_LPARAM(lp);
+        for (auto& s : status_)
+            if (x >= s.x && x < s.x + s.w) onStatusClick(s, msg == WM_RBUTTONDOWN);
+        return 0;
+    }
+    case WM_TIMER:
+        if (wp == kTimerClock) {
+            updateClock();
+            scheduleClock();
+        }
+        return 0;
+    }
+    return DefWindowProcW(hwnd_, msg, wp, lp);
+}
+
+bool MenuBar::create(const Env& env, const MonitorInfo& monitor, Backdrop* backdrop) {
+    env_ = env;
+    monitor_ = monitor;
+    backdrop_ = backdrop;
+    textTone_.setEpsilon(0.002);
+    createWindow();
+    env_.dev->d2d->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), &brush_);
+    env_.dev->d2d->CreateEffect(CLSID_D2D1Shadow, &shadow_);
+    if (backdrop_) region_ = backdrop_->addRegion([this] {
+        // Прозрачной строке фон нужен только для выбора цвета текста — перерисовка, только если он сменился
+        measureBackground();
+        if (env_.cfg->theme().menuBar.glassBackground) markDirty();
+    });
+    appBar_.onFullscreen([this](bool fs) { setFullscreenHidden(fs); });
+    applyConfig();
+    updateClock();
+    scheduleClock();
+    ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+    return true;
+}
+
+void MenuBar::destroy() {
+    appBar_.remove();
+    if (backdrop_ && region_ >= 0) backdrop_->setRegionRect(region_, RECT{});
+    surface_.destroy();
+    content_.Reset();
+    if (hwnd_) DestroyWindow(hwnd_);
+    hwnd_ = nullptr;
+}
+
+void MenuBar::positionWindow() {
+    int monW = monitor_.rect.right - monitor_.rect.left;
+    int h = (int)height_;
+    SetWindowPos(hwnd_, HWND_TOPMOST, monitor_.rect.left, monitor_.rect.top, monW, h, SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    if (!surface_.hwnd()) surface_.create(*env_.dev, hwnd_, monW, h);
+    else surface_.resize(monW, h);
+    content_.Reset();
+    env_.dev->d2d->CreateBitmap(D2D1::SizeU(monW, h), nullptr, 0,
+                                D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET,
+                                                        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)),
+                                &content_);
+    if (backdrop_ && region_ >= 0) {
+        backdrop_->setRegionRect(region_, RECT{0, 0, monW, h});
+        backdrop_->update();
+    }
+    appBar_.reserve(ABE_TOP, monitor_.rect, h);
+}
+
+void MenuBar::applyConfig() {
+    const auto& t = env_.cfg->theme();
+    scale_ = monitor_.scale * t.uiScale;
+    height_ = std::round(pt(t.menuBar.height));
+    auto* dw = env_.dev->dwrite.Get();
+    regular_ = makeTextFormat(dw, t.fontFamilies, pt(t.menuBar.fontSize));
+    bold_ = makeTextFormat(dw, t.fontFamilies, pt(t.menuBar.fontSize), DWRITE_FONT_WEIGHT_BOLD);
+    std::wstring family = pickFontFamily(dw, t.fontFamilies);
+    logo_ = makeTextFormat(dw, {family}, pt(t.menuBar.logoFontSize));
+    lumaStaging_.Reset();
+    positionWindow();
+    measureBackground();
+    layoutDirty_ = true;
+    markDirty();
+}
+
+void MenuBar::setFullscreenHidden(bool hidden) {
+    if (hidden == fullscreenHidden_) return;
+    fullscreenHidden_ = hidden;
+    ShowWindow(hwnd_, hidden ? SW_HIDE : SW_SHOWNOACTIVATE);
+    if (!hidden) markDirty();
+}
+
+void MenuBar::markDirty() {
+    dirty_ = true;
+    if (env_.requestFrame) env_.requestFrame();
+}
+
+// ───────────────────────────── содержимое ─────────────────────────────
+
+void MenuBar::setTitles(std::vector<MenuTitle> titles) {
+    titles_ = std::move(titles);
+    // Логотип: символ Apple есть только в шрифтах Apple (у пользователя установлен SF Pro)
+    for (auto& t : titles_) {
+        if (!t.logo) continue;
+        std::wstring family = pickFontFamily(env_.dev->dwrite.Get(), env_.cfg->theme().fontFamilies);
+        if (t.title.size() == 1 && !fontHasChar(env_.dev->dwrite.Get(), family, t.title[0])) t.title = L"❖";
+    }
+    if (openIndex_ >= (int)titles_.size()) openIndex_ = -1;
+    layoutDirty_ = true;
+    markDirty();
+}
+
+std::vector<MenuItem> MenuBar::buildMenu(int index) {
+    if (index < 0 || index >= (int)titles_.size() || !titles_[index].build) return {};
+    return titles_[index].build();
+}
+
+void MenuBar::setOpenIndex(int index) {
+    if (index == openIndex_) return;
+    openIndex_ = index;
+    markDirty();
+}
+
+void MenuBar::updateClock() {
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    wchar_t date[64] = {}, time[32] = {};
+    GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, 0, &st, env_.cfg->theme().menuBar.dateFormat.c_str(), date, (int)std::size(date), nullptr);
+    GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, &st, nullptr, time, (int)std::size(time));
+    std::wstring text = std::wstring(date) + L"  " + time;
+    if (!text.empty()) text[0] = towupper(text[0]);
+    if (text != clockText_) {
+        clockText_ = text;
+        layoutDirty_ = true;
+        markDirty();
+    }
+}
+
+void MenuBar::scheduleClock() {
+    // Будим себя ровно к смене минуты, а не опросом
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    UINT ms = (60 - st.wSecond) * 1000 - st.wMilliseconds + 20;
+    SetTimer(hwnd_, kTimerClock, ms, nullptr);
+}
+
+void MenuBar::trayChanged() {
+    // Убираем картинки значков, которых больше нет или которые поменялись
+    if (env_.tray) {
+        std::unordered_map<uint64_t, ComPtr<ID2D1Bitmap>> keep;
+        for (auto& i : env_.tray->icons()) {
+            auto it = trayBitmaps_.find(i.serial);
+            if (it != trayBitmaps_.end()) keep.emplace(i.serial, it->second);
+        }
+        trayBitmaps_.swap(keep);
+    }
+    layoutDirty_ = true;
+    markDirty();
+}
+
+ID2D1Bitmap* MenuBar::trayBitmap(const TrayIcon& icon) {
+    auto it = trayBitmaps_.find(icon.serial);
+    if (it != trayBitmaps_.end()) return it->second.Get();
+    ComPtr<ID2D1Bitmap> bmp;
+    auto* wic = env_.dev->wic.Get();
+    ComPtr<IWICBitmap> wb;
+    ComPtr<IWICFormatConverter> conv;
+    if (icon.icon && wic && SUCCEEDED(wic->CreateBitmapFromHICON(icon.icon, &wb)) && SUCCEEDED(wic->CreateFormatConverter(&conv)) &&
+        SUCCEEDED(conv->Initialize(wb.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)))
+        env_.dev->d2d->CreateBitmapFromWicBitmap(conv.Get(), nullptr, &bmp);
+    trayBitmaps_[icon.serial] = bmp;
+    return bmp.Get();
+}
+
+void MenuBar::onStatusClick(const StatusSlot& slot, bool right) {
+    if (slot.kind == Status::Tray) {
+        if (!env_.tray || slot.trayIndex < 0 || slot.trayIndex >= (int)env_.tray->icons().size()) return;
+        POINT anchor{monitor_.rect.left + (LONG)(slot.x + slot.w * 0.5f), monitor_.rect.top + (LONG)height_};
+        env_.tray->click(env_.tray->icons()[slot.trayIndex], right, anchor);
+        return;
+    }
+    // Пока своих Spotlight и Пункта управления нет — открываем ближайшие аналоги Windows
+    switch (slot.kind) {
+    case Status::Tray: break;
+    case Status::Spotlight: sendKeys(parseKeys(L"Win+S")); break;
+    case Status::ControlCenter: sendKeys(parseKeys(L"Win+A")); break;
+    case Status::Clock: sendKeys(parseKeys(L"Win+N")); break;
+    }
+}
+
+void MenuBar::measureBackground() {
+    if (!backdrop_ || region_ < 0) return;
+    ID3D11Texture2D* tex = backdrop_->regionTexture(region_);
+    if (!tex) return;
+    D3D11_TEXTURE2D_DESC d{};
+    tex->GetDesc(&d);
+    // Уровень mip, где высота строки — 1 пиксель: средние цвета узких столбиков
+    UINT level = 0;
+    while ((d.Height >> level) > 1 && level + 1 < d.MipLevels) ++level;
+    UINT w = std::max(1u, d.Width >> level);
+    if (!lumaStaging_ || lumaWidth_ != w) {
+        D3D11_TEXTURE2D_DESC sd{};
+        sd.Width = w;
+        sd.Height = 1;
+        sd.MipLevels = 1;
+        sd.ArraySize = 1;
+        sd.Format = d.Format;
+        sd.SampleDesc.Count = 1;
+        sd.Usage = D3D11_USAGE_STAGING;
+        sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        lumaStaging_.Reset();
+        if (FAILED(env_.dev->d3d->CreateTexture2D(&sd, nullptr, &lumaStaging_))) return;
+        lumaWidth_ = w;
+    }
+    ++g_stats.lumaReads;
+    D3D11_BOX box{0, 0, 0, w, 1, 1};
+    env_.dev->ctx->CopySubresourceRegion(lumaStaging_.Get(), 0, 0, 0, 0, tex, level, &box);
+    D3D11_MAPPED_SUBRESOURCE m{};
+    if (FAILED(env_.dev->ctx->Map(lumaStaging_.Get(), 0, D3D11_MAP_READ, 0, &m))) return;
+    const uint8_t* px = static_cast<const uint8_t*>(m.pData);
+    double sum = 0;
+    for (UINT x = 0; x < w; ++x) sum += (0.0722 * px[x * 4] + 0.7152 * px[x * 4 + 1] + 0.2126 * px[x * 4 + 2]) / 255.0;
+    env_.dev->ctx->Unmap(lumaStaging_.Get(), 0);
+    double luma = sum / w;
+    const auto& mb = env_.cfg->theme().menuBar;
+    bool dark = darkText_;
+    if (luma > mb.darkTextAbove) dark = true;
+    else if (luma < mb.lightTextBelow) dark = false;
+    if (dark != darkText_ || textTone_.target() != (dark ? 1.0 : 0.0)) {
+        darkText_ = dark;
+        textTone_.setTarget(dark ? 1.0 : 0.0, env_.cfg->motion().menu.barTextColor);
+        markDirty();
+    }
+}
+
+void MenuBar::layout() {
+    layoutDirty_ = false;
+    const auto& mb = env_.cfg->theme().menuBar;
+    auto* dw = env_.dev->dwrite.Get();
+    const float W = (float)surface_.width(), H = height_;
+    const float pad = pt(mb.itemPaddingH);
+
+    // Справа налево: часы, Пункт управления, Spotlight
+    status_.clear();
+    float right = W - pt(mb.rightInset);
+    auto addStatus = [&](Status kind, float contentW, ComPtr<IDWriteTextLayout> layout) {
+        StatusSlot s;
+        s.kind = kind;
+        s.w = contentW + pt(mb.statusSpacing) * 2;
+        s.x = right - s.w;
+        s.layout = layout;
+        right = s.x;
+        status_.push_back(s);
+    };
+    ComPtr<IDWriteTextLayout> clock;
+    dw->CreateTextLayout(clockText_.c_str(), (UINT32)clockText_.size(), regular_.Get(), 2000, H, &clock);
+    DWRITE_TEXT_METRICS m{};
+    clock->GetMetrics(&m);
+    addStatus(Status::Clock, m.width, clock);
+    addStatus(Status::ControlCenter, pt(16), nullptr);
+    addStatus(Status::Spotlight, pt(15), nullptr);
+    if (env_.tray) {
+        // Значки приложений: первый добавленный — правее, новые появляются слева (как в macOS)
+        const auto& icons = env_.tray->icons();
+        for (size_t i = 0; i < icons.size(); ++i) {
+            if (icons[i].hidden || !icons[i].icon) continue;
+            addStatus(Status::Tray, pt(16), nullptr);
+            status_.back().trayIndex = (int)i;
+        }
+    }
+    // Слева направо: логотип, имя приложения, меню. Не помещающиеся заголовки скрываются.
+    slots_.assign(titles_.size(), Slot{});
+    float x = pt(mb.leftInset);
+    for (size_t i = 0; i < titles_.size(); ++i) {
+        auto& t = titles_[i];
+        IDWriteTextFormat* f = t.logo ? logo_.Get() : t.bold ? bold_.Get() : regular_.Get();
+        ComPtr<IDWriteTextLayout> l;
+        dw->CreateTextLayout(t.title.c_str(), (UINT32)t.title.size(), f, 2000, H, &l);
+        l->GetMetrics(&m);
+        float w = m.width + pad * 2 + (t.logo ? pt(2) : 0);
+        if (x + w > right - pt(16)) break;
+        slots_[i].x = x;
+        slots_[i].w = w;
+        slots_[i].layout = l;
+        x += w;
+    }
+}
+
+int MenuBar::titleAt(POINT screen) const {
+    if (screen.y < monitor_.rect.top || screen.y >= monitor_.rect.top + (LONG)height_) return -1;
+    float x = (float)(screen.x - monitor_.rect.left);
+    for (size_t i = 0; i < slots_.size(); ++i)
+        if (slots_[i].layout && x >= slots_[i].x && x < slots_[i].x + slots_[i].w) return (int)i;
+    return -1;
+}
+
+RECT MenuBar::titleScreenRect(int index) const {
+    if (index < 0 || index >= (int)slots_.size()) return RECT{};
+    const auto& s = slots_[index];
+    return RECT{monitor_.rect.left + (LONG)s.x, monitor_.rect.top, monitor_.rect.left + (LONG)(s.x + s.w),
+                monitor_.rect.top + (LONG)height_};
+}
+
+// ───────────────────────────── кадр ─────────────────────────────
+
+bool MenuBar::tick(double dt) {
+    bool anim = textTone_.step(dt);
+    if (anim) dirty_ = true;
+    return anim;
+}
+
+void MenuBar::drawStatusIcon(ID2D1DeviceContext* d2d, const StatusSlot& s, ID2D1Brush* brush) {
+    const float cx = s.x + s.w * 0.5f, cy = height_ * 0.5f;
+    if (s.kind == Status::Spotlight) {
+        // Лупа
+        float r = pt(5.2f);
+        D2D1_POINT_2F c = D2D1::Point2F(cx - pt(1.3f), cy - pt(1.3f));
+        d2d->DrawEllipse(D2D1::Ellipse(c, r, r), brush, pt(1.6f));
+        float k = r * 0.7071f;
+        d2d->DrawLine(D2D1::Point2F(c.x + k + pt(0.3f), c.y + k + pt(0.3f)), D2D1::Point2F(c.x + k + pt(4.3f), c.y + k + pt(4.3f)),
+                      brush, pt(1.9f));
+    } else if (s.kind == Status::Tray) {
+        if (!env_.tray || s.trayIndex < 0 || s.trayIndex >= (int)env_.tray->icons().size()) return;
+        if (ID2D1Bitmap* bmp = trayBitmap(env_.tray->icons()[s.trayIndex])) {
+            float sz = pt(16);
+            d2d->DrawBitmap(bmp, D2D1::RectF(cx - sz * 0.5f, cy - sz * 0.5f, cx + sz * 0.5f, cy + sz * 0.5f), 1.0f,
+                            D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, nullptr);
+        }
+    } else if (s.kind == Status::ControlCenter) {
+        // Пункт управления: два «переключателя»
+        float w = pt(15), h = pt(6), gap = pt(2.4f), r = h * 0.5f;
+        float top = cy - h - gap * 0.5f, bottom = cy + gap * 0.5f;
+        float left = cx - w * 0.5f;
+        d2d->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(left, top, left + w, top + h), r, r), brush, pt(1.25f));
+        d2d->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(left, bottom, left + w, bottom + h), r, r), brush, pt(1.25f));
+        d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(left + r, top + r), r - pt(0.2f), r - pt(0.2f)), brush);
+        d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(left + w - r, bottom + r), r - pt(0.2f), r - pt(0.2f)), brush);
+    }
+}
+
+void MenuBar::render() {
+    if (!dirty_ || fullscreenHidden_ || !surface_.hwnd() || !content_) return;
+    if (!surface_.ready()) return;
+    dirty_ = false;
+    ++g_stats.barRenders;
+    if (layoutDirty_) layout();
+    const auto& theme = env_.cfg->theme();
+    const auto& mb = theme.menuBar;
+    const Palette& pal = env_.cfg->palette();
+    auto* d2d = env_.dev->d2d.Get();
+    const UINT W = surface_.width(), H = surface_.height();
+
+    ID3D11RenderTargetView* rtv = surface_.beginFrame();
+    float tone = (float)clamp01(textTone_.value());
+    Color text{1 - tone, 1 - tone, 1 - tone, lerp(1.0f, 0.85f, tone)};
+    if (mb.glassBackground) {
+        BackdropView bg;
+        if (backdrop_ && region_ >= 0) {
+            SIZE s = backdrop_->regionSize(region_);
+            bg = BackdropView{backdrop_->regionSrv(region_), (UINT)s.cx, (UINT)s.cy, 0, 0};
+        }
+        GlassStyle style = env_.cfg->menuGlass();
+        style.shadowOpacity = 0;
+        GlassShape shape;
+        shape.rect = RectF{-2, -2, (float)W + 4, (float)H + 2};
+        shape.radius = 0.01f;
+        shape.cornerExponent = 2;
+        shape.bezelOverride = 0.01f;
+        shape.refractionOverride = 0;
+        env_.glass->draw(rtv, W, H, bg, style, shape, scale_, GlassDebug::Off);
+        text = pal.menuText;
+        tone = env_.cfg->isDark() ? 0.0f : 1.0f;
+    }
+
+    // 1) Содержимое во внеэкранный слой — от него строится тень
+    d2d->SetTarget(content_.Get());
+    d2d->BeginDraw();
+    d2d->Clear(D2D1::ColorF(0, 0, 0, 0));
+    brush_->SetColor(toD2D(text));
+    for (size_t i = 0; i < slots_.size(); ++i) {
+        if (!slots_[i].layout) continue;
+        float extra = titles_[i].logo ? pt(1) : 0;
+        d2d->DrawTextLayout(D2D1::Point2F(slots_[i].x + pt(mb.itemPaddingH) + extra, titles_[i].logo ? -pt(0.5f) : 0),
+                            slots_[i].layout.Get(), brush_.Get());
+    }
+    for (auto& s : status_) {
+        if (s.layout) d2d->DrawTextLayout(D2D1::Point2F(s.x + pt(mb.statusSpacing), 0), s.layout.Get(), brush_.Get());
+        else drawStatusIcon(d2d, s, brush_.Get());
+    }
+    d2d->EndDraw();
+
+    // 2) На экран: подсветка открытого меню, тень, содержимое
+    d2d->SetTarget(surface_.d2dTarget());
+    d2d->BeginDraw();
+    if (openIndex_ >= 0 && openIndex_ < (int)slots_.size() && slots_[openIndex_].layout) {
+        const auto& s = slots_[openIndex_];
+        float hh = std::min((float)H, pt(mb.highlightHeight));
+        float top = ((float)H - hh) * 0.5f;
+        Color hl = tone < 0.5f ? Color{1, 1, 1, 0.24f} : Color{0, 0, 0, 0.11f};
+        brush_->SetColor(toD2D(hl));
+        d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(s.x, top, s.x + s.w, top + hh), pt(mb.highlightRadius), pt(mb.highlightRadius)),
+                                  brush_.Get());
+    }
+    float shadowA = mb.textShadow * (1 - tone);
+    if (shadow_ && shadowA > 0.01f && !mb.glassBackground) {
+        shadow_->SetInput(0, content_.Get());
+        shadow_->SetValue(D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION, pt(1.2f));
+        shadow_->SetValue(D2D1_SHADOW_PROP_COLOR, D2D1::Vector4F(0, 0, 0, shadowA));
+        d2d->DrawImage(shadow_.Get(), D2D1::Point2F(0, pt(0.5f)));
+    }
+    d2d->DrawBitmap(content_.Get());
+    d2d->EndDraw();
+    d2d->SetTarget(nullptr);
+
+    if (!snapshotPath_.empty()) {
+        ComPtr<ID3D11Resource> res;
+        rtv->GetResource(&res);
+        ComPtr<ID3D11Texture2D> tex;
+        res.As(&tex);
+        saveCompositePng(*env_.dev, tex.Get(), backdrop_ ? backdrop_->regionTexture(region_) : nullptr, snapshotPath_);
+        snapshotPath_.clear();
+        if (snapshotDone_) {
+            auto done = std::move(snapshotDone_);
+            snapshotDone_ = nullptr;
+            done();
+        }
+    }
+    surface_.present();
+}
+
+void MenuBar::requestSnapshot(std::wstring path, std::function<void()> done) {
+    snapshotPath_ = std::move(path);
+    snapshotDone_ = std::move(done);
+    markDirty();
+}
+
+} // namespace tahoe

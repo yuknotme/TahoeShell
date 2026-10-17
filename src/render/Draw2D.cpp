@@ -33,6 +33,22 @@ std::wstring pickFontFamily(IDWriteFactory* dw, const std::vector<std::wstring>&
     return L"Segoe UI";
 }
 
+bool fontHasChar(IDWriteFactory* dw, const std::wstring& family, UINT32 ch) {
+    ComPtr<IDWriteFontCollection> fonts;
+    dw->GetSystemFontCollection(&fonts);
+    UINT32 index = 0;
+    BOOL exists = FALSE;
+    if (!fonts || FAILED(fonts->FindFamilyName(family.c_str(), &index, &exists)) || !exists) return false;
+    ComPtr<IDWriteFontFamily> fam;
+    ComPtr<IDWriteFont> font;
+    if (FAILED(fonts->GetFontFamily(index, &fam)) ||
+        FAILED(fam->GetFirstMatchingFont(DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, &font)))
+        return false;
+    BOOL has = FALSE;
+    font->HasCharacter(ch, &has);
+    return has != FALSE;
+}
+
 ComPtr<IDWriteTextFormat> makeTextFormat(IDWriteFactory* dw, const std::vector<std::wstring>& families, float sizePx,
                                          DWRITE_FONT_WEIGHT weight) {
     ComPtr<IDWriteTextFormat> fmt;

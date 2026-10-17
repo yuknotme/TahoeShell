@@ -32,6 +32,42 @@
     "reserveSpace": true          // развёрнутые окна не заходят под Dock
   },
 
+  "menuBar": {
+    "height": 24,                 // как у Mac без «чёлки»
+    "fontSize": 13,
+    "logoGlyph": "",       // логотип берётся из установленного у вас шрифта SF Pro
+    "logoFontSize": 16,
+    "leftInset": 10,
+    "itemPaddingH": 9,            // поля заголовка меню слева/справа (подсветка шире текста на эти поля)
+    "rightInset": 10,
+    "statusSpacing": 6,           // промежуток между значками справа (плюс их собственные поля)
+    "highlightHeight": 22,
+    "highlightRadius": 6,
+    "background": "transparent",  // transparent (как в Tahoe по умолчанию) | glass
+    "textShadow": 0.30,           // тень под светлым текстом для читаемости
+    "darkTextAbove": 0.62,        // фон ярче этого → чёрный текст
+    "lightTextBelow": 0.50,       // фон темнее этого → белый текст (между — без изменений)
+    "dateFormat": "ddd d MMM",    // формат Windows: Пт 16 окт.
+    "allMonitors": true
+  },
+
+  "menu": {
+    "itemHeight": 22,
+    "fontSize": 13,
+    "paddingV": 5,                // поля сверху и снизу панели
+    "highlightInset": 5,          // отступ подсветки пункта от краёв панели
+    "highlightRadius": 6,
+    "textInset": 22,              // начало текста (слева место под галочку)
+    "rightInset": 14,
+    "shortcutGap": 32,            // минимальный промежуток между текстом и сочетанием клавиш
+    "separatorHeight": 11,
+    "separatorInset": 10,
+    "minWidth": 200,
+    "cornerRadius": 12,
+    "gap": 3,                     // зазор между строкой меню и панелью
+    "shortcutStyle": "mac"        // mac: Ctrl→⌘ Alt→⌥ Shift→⇧ | windows: Ctrl+C
+  },
+
   "glass": {
     "dark": {
       "tint": [0.08, 0.08, 0.09, 0.22],
@@ -74,6 +110,35 @@
       "tintBoost": 0.35,           // подпись плотнее Dock, чтобы текст читался
       "bezel": 8.0,
       "refraction": 8.0
+    },
+    // Выпадающие меню: матовее и плотнее Dock, чтобы текст читался на любом фоне
+    "menu": {
+      "dark": {
+        "tint": [0.11, 0.11, 0.12, 0.62],
+        "saturation": 1.8,
+        "blur": 22.0,
+        "bezel": 10.0,
+        "refraction": 7.0,
+        "specular": 0.35,
+        "edgeHighlight": 0.14,
+        "innerGlow": 0.04,
+        "shadowRadius": 26,
+        "shadowOpacity": 0.38,
+        "shadowOffsetY": 8
+      },
+      "light": {
+        "tint": [0.97, 0.97, 0.98, 0.62],
+        "saturation": 1.8,
+        "blur": 22.0,
+        "bezel": 10.0,
+        "refraction": 7.0,
+        "specular": 0.55,
+        "edgeHighlight": 0.25,
+        "innerGlow": 0.05,
+        "shadowRadius": 26,
+        "shadowOpacity": 0.22,
+        "shadowOffsetY": 8
+      }
     }
   },
 
@@ -83,19 +148,32 @@
       "separator": [1.0, 1.0, 1.0, 0.22],
       "tooltipText": [1.0, 1.0, 1.0, 0.92],
       "plateTop": [0.27, 0.27, 0.29, 1.0],
-      "plateBottom": [0.17, 0.17, 0.19, 1.0]
+      "plateBottom": [0.17, 0.17, 0.19, 1.0],
+      "menuText": [1.0, 1.0, 1.0, 0.88],
+      "menuSecondary": [1.0, 1.0, 1.0, 0.50],
+      "menuDisabled": [1.0, 1.0, 1.0, 0.28],
+      "menuSeparator": [1.0, 1.0, 1.0, 0.12],
+      "accent": [0.04, 0.52, 1.0, 1.0],
+      "accentText": [1.0, 1.0, 1.0, 1.0]
     },
     "light": {
       "dot": [0.0, 0.0, 0.0, 0.55],
       "separator": [0.0, 0.0, 0.0, 0.16],
       "tooltipText": [0.0, 0.0, 0.0, 0.85],
       "plateTop": [1.0, 1.0, 1.0, 1.0],
-      "plateBottom": [0.90, 0.90, 0.92, 1.0]
+      "plateBottom": [0.90, 0.90, 0.92, 1.0],
+      "menuText": [0.0, 0.0, 0.0, 0.85],
+      "menuSecondary": [0.0, 0.0, 0.0, 0.45],
+      "menuDisabled": [0.0, 0.0, 0.0, 0.25],
+      "menuSeparator": [0.0, 0.0, 0.0, 0.10],
+      "accent": [0.0, 0.48, 1.0, 1.0],
+      "accentText": [1.0, 1.0, 1.0, 1.0]
     }
   },
 
   "debug": {
     "fpsOverlay": false,
+    "statsLog": false,             // раз в 5 с писать в log.txt, сколько было кадров/захватов (поиск нагрузки)
     "glassView": "off"             // off | mask | normals | displacement | specular
   }
 }

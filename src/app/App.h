@@ -3,11 +3,15 @@
 #include "core/Config.h"
 #include "platform/IconLoader.h"
 #include "platform/Taskbar.h"
+#include "platform/TrayHost.h"
 #include "platform/WindowTracker.h"
 #include "render/Device.h"
 #include "render/FrameClock.h"
 #include "render/GlassRenderer.h"
 #include "ui/Dock.h"
+#include "ui/MenuBar.h"
+#include "ui/MenuController.h"
+#include "ui/MenuProvider.h"
 
 namespace tahoe {
 
@@ -17,6 +21,7 @@ struct AppOptions {
     // Отладка: через 3 с после старта сохранить снимок Dock (и, если exitAfter, выйти)
     std::wstring snapshotPath;
     float hover = -1;      // имитировать курсор над Dock: доля ширины плашки 0..1
+    int openMenu = -1;     // открыть меню строки меню с этим номером перед снимком
     bool exitAfter = false;
 };
 
@@ -35,6 +40,10 @@ private:
     void checkMonitors();
     void onTrayCommand(UINT cmd);
     void watchFiles();
+    void createDisplays();
+    void destroyDisplays();
+    void updateAppMenus(HWND foreground);
+    Backdrop* backdropFor(HMONITOR monitor);
 
     AppOptions opts_;
     HWND wnd_ = nullptr;
@@ -46,6 +55,13 @@ private:
     Taskbar taskbar_;
     FrameClock clock_;
     Dock dock_;
+    MenuController menus_;
+    MenuProvider provider_;
+    TrayHost trayHost_;
+    std::vector<MonitorInfo> monitors_;
+    std::vector<std::unique_ptr<Backdrop>> backdrops_;  // по одному захвату на монитор
+    std::vector<std::unique_ptr<MenuBar>> bars_;
+    HWND menuWindow_ = nullptr;                          // для какого окна построены меню
     Tray tray_;
     HWINEVENTHOOK explorerShowHook_ = nullptr;
     UINT taskbarCreatedMsg_ = 0;

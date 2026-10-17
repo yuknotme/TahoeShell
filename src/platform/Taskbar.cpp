@@ -2,13 +2,14 @@
 #include "core/Config.h"
 #include "core/Log.h"
 #include "core/Paths.h"
+#include "platform/TrayHost.h"
 
 namespace tahoe {
 
 std::wstring Taskbar::statePath() { return appDataDir() + L"\\taskbar-state.txt"; }
 
 void Taskbar::forEachTaskbar(const std::function<void(HWND)>& fn) {
-    if (HWND primary = FindWindowW(L"Shell_TrayWnd", nullptr)) fn(primary);
+    if (HWND primary = TrayHost::explorerTray()) fn(primary); // не наше окно-«трей»
     HWND h = nullptr;
     while ((h = FindWindowExW(nullptr, h, L"Shell_SecondaryTrayWnd", nullptr)) != nullptr) fn(h);
 }
@@ -20,7 +21,7 @@ bool Taskbar::autoHideEnabled() {
 
 void Taskbar::setAutoHide(bool on) {
     APPBARDATA abd{sizeof(abd)};
-    abd.hWnd = FindWindowW(L"Shell_TrayWnd", nullptr);
+    abd.hWnd = TrayHost::explorerTray();
     abd.lParam = on ? ABS_AUTOHIDE : ABS_ALWAYSONTOP;
     SHAppBarMessage(ABM_SETSTATE, &abd);
 }
@@ -47,6 +48,9 @@ void Taskbar::enforceHidden() {
 }
 
 bool Taskbar::isTaskbarWindow(HWND hwnd) const {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid == GetCurrentProcessId()) return false;
     wchar_t cls[64];
     if (!GetClassNameW(hwnd, cls, (int)std::size(cls))) return false;
     return wcscmp(cls, L"Shell_TrayWnd") == 0 || wcscmp(cls, L"Shell_SecondaryTrayWnd") == 0;

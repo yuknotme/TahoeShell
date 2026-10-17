@@ -79,6 +79,12 @@ void readPalette(const Json& j, Palette& p) {
     readColor(j["tooltipText"], p.tooltipText);
     readColor(j["plateTop"], p.plateTop);
     readColor(j["plateBottom"], p.plateBottom);
+    readColor(j["menuText"], p.menuText);
+    readColor(j["menuSecondary"], p.menuSecondary);
+    readColor(j["menuDisabled"], p.menuDisabled);
+    readColor(j["menuSeparator"], p.menuSeparator);
+    readColor(j["accent"], p.accent);
+    readColor(j["accentText"], p.accentText);
 }
 
 bool parseFile(const std::wstring& path, Json& out) {
@@ -143,6 +149,48 @@ bool Config::load(const std::wstring& dir) {
 
         readGlass(t.at("glass.dark"), th.glassDark);
         readGlass(t.at("glass.light"), th.glassLight);
+        // Стекло меню — стекло Dock с переопределениями
+        th.menuGlassDark = th.glassDark;
+        th.menuGlassLight = th.glassLight;
+        readGlass(t.at("glass.menu.dark"), th.menuGlassDark);
+        readGlass(t.at("glass.menu.light"), th.menuGlassLight);
+
+        const Json& mb = t["menuBar"];
+        auto& b = th.menuBar;
+        readF(mb["height"], b.height);
+        readF(mb["fontSize"], b.fontSize);
+        if (mb["logoGlyph"].isString()) b.logoGlyph = widen(mb["logoGlyph"].str());
+        readF(mb["logoFontSize"], b.logoFontSize);
+        readF(mb["leftInset"], b.leftInset);
+        readF(mb["itemPaddingH"], b.itemPaddingH);
+        readF(mb["rightInset"], b.rightInset);
+        readF(mb["statusSpacing"], b.statusSpacing);
+        readF(mb["highlightHeight"], b.highlightHeight);
+        readF(mb["highlightRadius"], b.highlightRadius);
+        b.glassBackground = mb["background"].str("transparent") == "glass";
+        readF(mb["textShadow"], b.textShadow);
+        readF(mb["darkTextAbove"], b.darkTextAbove);
+        readF(mb["lightTextBelow"], b.lightTextBelow);
+        if (mb["dateFormat"].isString()) b.dateFormat = widen(mb["dateFormat"].str());
+        readB(mb["allMonitors"], b.allMonitors);
+        b.height = std::clamp(b.height, 16.0f, 64.0f);
+
+        const Json& mn = t["menu"];
+        auto& me = th.menu;
+        readF(mn["itemHeight"], me.itemHeight);
+        readF(mn["fontSize"], me.fontSize);
+        readF(mn["paddingV"], me.paddingV);
+        readF(mn["highlightInset"], me.highlightInset);
+        readF(mn["highlightRadius"], me.highlightRadius);
+        readF(mn["textInset"], me.textInset);
+        readF(mn["rightInset"], me.rightInset);
+        readF(mn["shortcutGap"], me.shortcutGap);
+        readF(mn["separatorHeight"], me.separatorHeight);
+        readF(mn["separatorInset"], me.separatorInset);
+        readF(mn["minWidth"], me.minWidth);
+        readF(mn["cornerRadius"], me.cornerRadius);
+        readF(mn["gap"], me.gap);
+        me.macShortcuts = mn["shortcutStyle"].str("mac") != "windows";
         const Json& tg = t.at("glass.tooltip");
         readF(tg["blur"], th.tooltipGlass.blur);
         readF(tg["tintBoost"], th.tooltipGlass.tintBoost);
@@ -152,6 +200,7 @@ bool Config::load(const std::wstring& dir) {
         readPalette(t.at("colors.light"), th.light);
 
         readB(t.at("debug.fpsOverlay"), th.fpsOverlay);
+        readB(t.at("debug.statsLog"), th.statsLog);
         std::string gv = t.at("debug.glassView").str("off");
         th.glassDebug = gv == "mask" ? GlassDebug::Mask
                       : gv == "normals" ? GlassDebug::Normals
@@ -189,6 +238,11 @@ bool Config::load(const std::wstring& dir) {
         readD(d.at("autohide.showDelay"), md.autohideShowDelay);
         readD(d.at("autohide.hideDelay"), md.autohideHideDelay);
         readSpring(d.at("autohide.slide"), md.autohideSlide);
+        readSpring(m.at("menu.open"), mo.menu.open);
+        readSpring(m.at("menu.close"), mo.menu.close);
+        readD(m.at("menu.blink"), mo.menu.blink);
+        readD(m.at("menu.submenuDelay"), mo.menu.submenuDelay);
+        readSpring(m.at("menuBar.textColor"), mo.menu.barTextColor);
         md.launchPeriod = std::max(0.1, md.launchPeriod);
         md.attentionPeriod = std::max(0.1, md.attentionPeriod);
         motion_ = mo;

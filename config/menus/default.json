@@ -1,0 +1,81 @@
+// Меню по умолчанию — для приложений без собственного меню (браузеры, Electron, UWP…).
+// Пункты нажимают стандартные сочетания клавиш Windows в активном окне.
+// "@app" — имя приложения, "@windows" — список окон приложения.
+{
+  "menus": [
+    {
+      "title": "@app",
+      "items": [
+        { "title": "О программе «@app»", "action": "about-app" },
+        "-",
+        { "title": "Настройки…", "keys": "Ctrl+," },
+        "-",
+        { "title": "Скрыть «@app»", "action": "hide-app", "shortcut": "Ctrl+H" },
+        { "title": "Скрыть остальные", "action": "hide-others", "shortcut": "Ctrl+Alt+H" },
+        { "title": "Показать все", "action": "show-all" },
+        "-",
+        { "title": "Завершить «@app»", "action": "quit-app", "shortcut": "Ctrl+Q" }
+      ]
+    },
+    {
+      "title": "Файл",
+      "items": [
+        { "title": "Новое окно", "keys": "Ctrl+N" },
+        { "title": "Новая вкладка", "keys": "Ctrl+T" },
+        { "title": "Открыть…", "keys": "Ctrl+O" },
+        "-",
+        { "title": "Закрыть вкладку", "keys": "Ctrl+W" },
+        { "title": "Закрыть окно", "action": "close-window", "shortcut": "Ctrl+Shift+W" },
+        { "title": "Сохранить", "keys": "Ctrl+S" },
+        { "title": "Сохранить как…", "keys": "Ctrl+Shift+S" },
+        "-",
+        { "title": "Напечатать…", "keys": "Ctrl+P" }
+      ]
+    },
+    {
+      "title": "Правка",
+      "items": [
+        { "title": "Отменить", "keys": "Ctrl+Z" },
+        { "title": "Повторить", "keys": "Ctrl+Y", "shortcut": "Ctrl+Shift+Z" },
+        "-",
+        { "title": "Вырезать", "keys": "Ctrl+X" },
+        { "title": "Скопировать", "keys": "Ctrl+C" },
+        { "title": "Вставить", "keys": "Ctrl+V" },
+        { "title": "Выбрать все", "keys": "Ctrl+A" },
+        "-",
+        { "title": "Найти…", "keys": "Ctrl+F" }
+      ]
+    },
+    {
+      "title": "Вид",
+      "items": [
+        { "title": "Увеличить", "keys": "Ctrl+=" },
+        { "title": "Уменьшить", "keys": "Ctrl+-" },
+        { "title": "Фактический размер", "keys": "Ctrl+0" },
+        "-",
+        { "title": "Обновить", "keys": "F5", "shortcut": "Ctrl+R" },
+        { "title": "Войти в полноэкранный режим", "keys": "F11", "shortcut": "Win+Ctrl+F" }
+      ]
+    },
+    {
+      "title": "Окно",
+      "items": [
+        { "title": "Свернуть", "action": "minimize", "shortcut": "Ctrl+M" },
+        { "title": "Увеличить", "action": "zoom" },
+        "-",
+        { "title": "Переместить к левой части экрана", "keys": "Win+Left" },
+        { "title": "Переместить к правой части экрана", "keys": "Win+Right" },
+        "-",
+        { "title": "Все окна — на передний план", "action": "bring-all-front" },
+        "-",
+        "@windows"
+      ]
+    },
+    {
+      "title": "Справка",
+      "items": [
+        { "title": "Справка «@app»", "keys": "F1" }
+      ]
+    }
+  ]
+}

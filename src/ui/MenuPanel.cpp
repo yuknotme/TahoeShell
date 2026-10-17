@@ -1,0 +1,302 @@
+#include "ui/MenuPanel.h"
+#include "core/Log.h"
+#include "core/Stats.h"
+#include "render/Draw2D.h"
+#include "render/Snapshot.h"
+
+namespace tahoe {
+
+namespace {
+constexpr wchar_t kPanelClass[] = L"TahoeShell.MenuPanel";
+}
+
+LRESULT CALLBACK MenuPanel::wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_NCHITTEST) return HTTRANSPARENT;
+    if (msg == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+void MenuPanel::init(const Env& env) {
+    env_ = env;
+    opacity_.setEpsilon(0.002);
+    env_.dev->d2d->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), &brush_);
+}
+
+void MenuPanel::ensureWindow() {
+    if (hwnd_) return;
+    static bool registered = false;
+    HINSTANCE inst = GetModuleHandleW(nullptr);
+    if (!registered) {
+        WNDCLASSEXW wc{sizeof(wc)};
+        wc.lpfnWndProc = wndProc;
+        wc.hInstance = inst;
+        wc.lpszClassName = kPanelClass;
+        RegisterClassExW(&wc);
+        registered = true;
+    }
+    hwnd_ = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW |
+                                WS_EX_NOACTIVATE,
+                            kPanelClass, L"TahoeShell Menu", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, inst, nullptr);
+    SetLayeredWindowAttributes(hwnd_, 0, 255, LWA_ALPHA);
+    SetWindowDisplayAffinity(hwnd_, WDA_EXCLUDEFROMCAPTURE);
+    BOOL noTransitions = TRUE;
+    DwmSetWindowAttribute(hwnd_, DWMWA_TRANSITIONS_FORCEDISABLED, &noTransitions, sizeof(noTransitions));
+}
+
+void MenuPanel::destroy() {
+    if (backdrop_ && regions_.count(backdrop_)) backdrop_->setRegionRect(regions_[backdrop_], RECT{});
+    surface_.destroy();
+    if (hwnd_) DestroyWindow(hwnd_);
+    hwnd_ = nullptr;
+    regions_.clear();
+}
+
+void MenuPanel::markDirty() {
+    dirty_ = true;
+    if (env_.requestFrame) env_.requestFrame();
+}
+
+void MenuPanel::layoutRows() {
+    const auto& mt = env_.cfg->theme().menu;
+    auto* dw = env_.dev->dwrite.Get();
+    format_ = makeTextFormat(dw, env_.cfg->theme().fontFamilies, pt(mt.fontSize));
+    symbolFormat_ = makeTextFormat(dw, env_.cfg->theme().fontFamilies, pt(mt.fontSize));
+    rows_.assign(items_.size(), Row{});
+    float y = pt(mt.paddingV);
+    float maxTitle = 0, maxShortcut = 0;
+    bool anySub = false;
+    for (size_t i = 0; i < items_.size(); ++i) {
+        auto& it = items_[i];
+        auto& r = rows_[i];
+        r.y = y;
+        r.h = it.separator ? pt(mt.separatorHeight) : pt(mt.itemHeight);
+        y += r.h;
+        if (it.separator) continue;
+        dw->CreateTextLayout(it.title.c_str(), (UINT32)it.title.size(), format_.Get(), 4000, r.h, &r.title);
+        DWRITE_TEXT_METRICS m{};
+        r.title->GetMetrics(&m);
+        maxTitle = std::max(maxTitle, m.widthIncludingTrailingWhitespace);
+        if (!it.shortcut.empty()) {
+            dw->CreateTextLayout(it.shortcut.c_str(), (UINT32)it.shortcut.size(), symbolFormat_.Get(), 4000, r.h, &r.shortcut);
+            r.shortcut->GetMetrics(&m);
+            maxShortcut = std::max(maxShortcut, m.widthIncludingTrailingWhitespace);
+        }
+        anySub |= it.hasSubmenu();
+    }
+    height_ = y + pt(mt.paddingV);
+    float right = maxShortcut > 0 ? pt(mt.shortcutGap) + maxShortcut : (anySub ? pt(mt.shortcutGap) : 0);
+    width_ = std::max(pt(mt.minWidth), std::ceil(pt(mt.textInset) + maxTitle + right + pt(mt.rightInset)));
+    width_ = std::ceil(width_);
+    height_ = std::ceil(height_);
+}
+
+void MenuPanel::open(std::vector<MenuItem> items, POINT anchor, int flipRightX, const MonitorInfo& monitor, Backdrop* backdrop) {
+    ensureWindow();
+    items_ = std::move(items);
+    monitor_ = monitor;
+    scale_ = monitor.scale * env_.cfg->theme().uiScale;
+    highlight_ = -1;
+    blinkDone_ = nullptr;
+    layoutRows();
+
+    const GlassStyle& gs = env_.cfg->menuGlass();
+    margin_ = std::ceil((gs.shadowRadius * 2 + std::abs(gs.shadowOffsetY)) * scale_);
+    int w = (int)width_, h = (int)height_;
+    int x = anchor.x, y = anchor.y;
+    const RECT& work = monitor.work;
+    if (x + w > work.right) x = flipRightX >= 0 ? flipRightX - w : work.right - w;
+    x = std::max<int>(x, work.left);
+    if (y + h > work.bottom) y = std::max<int>(work.top, work.bottom - h);
+    content_ = RECT{x, y, x + w, y + h};
+    int m = (int)margin_;
+    window_ = RECT{x - m, y - m, x + w + m, y + h + m};
+    SetWindowPos(hwnd_, HWND_TOPMOST, window_.left, window_.top, window_.right - window_.left, window_.bottom - window_.top,
+                 SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    if (!surface_.hwnd()) surface_.create(*env_.dev, hwnd_, window_.right - window_.left, window_.bottom - window_.top);
+    else surface_.resize(window_.right - window_.left, window_.bottom - window_.top);
+
+    // Область захвата фона под панелью
+    if (backdrop_ && backdrop_ != backdrop && regions_.count(backdrop_)) backdrop_->setRegionRect(regions_[backdrop_], RECT{});
+    backdrop_ = backdrop;
+    if (backdrop_) {
+        if (!regions_.count(backdrop_)) regions_[backdrop_] = backdrop_->addRegion([this] { markDirty(); });
+        RECT rel = window_;
+        OffsetRect(&rel, -monitor.rect.left, -monitor.rect.top);
+        backdrop_->setRegionRect(regions_[backdrop_], rel);
+        backdrop_->update();
+    }
+
+    open_ = true;
+    opacity_.snap(0);
+    opacity_.setTarget(1, env_.cfg->motion().menu.open);
+    ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+    markDirty();
+}
+
+void MenuPanel::close(bool animated) {
+    if (!open_ && !visible()) return;
+    open_ = false;
+    blinkDone_ = nullptr;
+    if (animated) {
+        opacity_.setTarget(0, env_.cfg->motion().menu.close);
+    } else {
+        opacity_.snap(0);
+    }
+    markDirty();
+}
+
+int MenuPanel::itemAt(POINT p) const {
+    if (!open_ || !contains(p)) return -1;
+    float y = (float)(p.y - content_.top);
+    for (size_t i = 0; i < rows_.size(); ++i)
+        if (y >= rows_[i].y && y < rows_[i].y + rows_[i].h) return items_[i].separator ? -1 : (int)i;
+    return -1;
+}
+
+RECT MenuPanel::itemScreenRect(int index) const {
+    if (index < 0 || index >= (int)rows_.size()) return content_;
+    return RECT{content_.left, content_.top + (LONG)rows_[index].y, content_.right,
+                content_.top + (LONG)(rows_[index].y + rows_[index].h)};
+}
+
+void MenuPanel::setHighlight(int index) {
+    if (index >= 0 && (index >= (int)items_.size() || items_[index].separator)) index = -1;
+    if (index == highlight_) return;
+    highlight_ = index;
+    markDirty();
+}
+
+int MenuPanel::moveHighlight(int direction) {
+    int n = (int)items_.size();
+    if (n == 0) return -1;
+    int i = highlight_;
+    for (int step = 0; step < n; ++step) {
+        i = i < 0 ? (direction > 0 ? 0 : n - 1) : (i + direction + n) % n;
+        if (items_[i].selectable()) {
+            setHighlight(i);
+            return i;
+        }
+    }
+    return highlight_;
+}
+
+void MenuPanel::blink(std::function<void()> done) {
+    blinkDone_ = std::move(done);
+    blinkTime_ = 0;
+    markDirty();
+}
+
+bool MenuPanel::tick(double dt) {
+    bool anim = opacity_.step(dt);
+    if (blinkDone_) {
+        blinkTime_ += dt;
+        anim = true;
+        if (blinkTime_ >= env_.cfg->motion().menu.blink * 2) {
+            auto done = std::move(blinkDone_);
+            blinkDone_ = nullptr;
+            done();
+        }
+    }
+    if (!open_ && opacity_.resting() && opacity_.value() <= 0.002 && hwnd_ && IsWindowVisible(hwnd_)) {
+        ShowWindow(hwnd_, SW_HIDE);
+        if (backdrop_ && regions_.count(backdrop_)) backdrop_->setRegionRect(regions_[backdrop_], RECT{});
+    }
+    if (anim) dirty_ = true;
+    return anim;
+}
+
+void MenuPanel::render() {
+    if (!dirty_ || !hwnd_ || !surface_.hwnd() || !IsWindowVisible(hwnd_)) {
+        dirty_ = false;
+        return;
+    }
+    if (!surface_.ready()) return;
+    dirty_ = false;
+    ++g_stats.panelRenders;
+    const auto& theme = env_.cfg->theme();
+    const auto& mt = theme.menu;
+    const Palette& pal = env_.cfg->palette();
+    const GlassStyle& gs = env_.cfg->menuGlass();
+    auto* d2d = env_.dev->d2d.Get();
+    const UINT W = surface_.width(), H = surface_.height();
+    const float a = (float)clamp01(opacity_.value());
+
+    ID3D11RenderTargetView* rtv = surface_.beginFrame();
+    BackdropView bg;
+    if (backdrop_ && regions_.count(backdrop_)) {
+        int r = regions_[backdrop_];
+        SIZE s = backdrop_->regionSize(r);
+        bg = BackdropView{backdrop_->regionSrv(r), (UINT)s.cx, (UINT)s.cy, 0, 0};
+    }
+    GlassShape shape;
+    shape.rect = RectF{margin_, margin_, width_, height_};
+    shape.radius = pt(mt.cornerRadius);
+    shape.cornerExponent = 2.6f;
+    shape.opacity = a;
+    env_.glass->draw(rtv, W, H, bg, gs, shape, scale_, GlassDebug::Off);
+
+    d2d->SetTarget(surface_.d2dTarget());
+    d2d->BeginDraw();
+    d2d->SetTransform(D2D1::Matrix3x2F::Translation(margin_, margin_));
+    auto color = [&](Color c) {
+        c.a *= a;
+        brush_->SetColor(toD2D(c));
+        return brush_.Get();
+    };
+    // Мигание: в первой половине подсветка выключена, во второй — включена
+    bool showHighlight = !blinkDone_ || blinkTime_ >= env_.cfg->motion().menu.blink;
+    for (size_t i = 0; i < items_.size(); ++i) {
+        const auto& it = items_[i];
+        const auto& r = rows_[i];
+        if (it.separator) {
+            float y = std::floor(r.y + r.h * 0.5f);
+            d2d->FillRectangle(D2D1::RectF(pt(mt.separatorInset), y, width_ - pt(mt.separatorInset), y + std::max(1.0f, scale_)),
+                               color(pal.menuSeparator));
+            continue;
+        }
+        bool hl = (int)i == highlight_ && it.enabled && showHighlight;
+        if (hl) {
+            float inset = pt(mt.highlightInset);
+            D2D1_ROUNDED_RECT rr{D2D1::RectF(inset, r.y, width_ - inset, r.y + r.h), pt(mt.highlightRadius), pt(mt.highlightRadius)};
+            d2d->FillRoundedRectangle(rr, color(pal.accent));
+        }
+        Color text = !it.enabled ? pal.menuDisabled : hl ? pal.accentText : pal.menuText;
+        Color secondary = !it.enabled ? pal.menuDisabled : hl ? pal.accentText : pal.menuSecondary;
+        if (it.checked) {
+            static const wchar_t check[] = L"✓";
+            d2d->DrawTextW(check, 1, symbolFormat_.Get(), D2D1::RectF(pt(8), r.y, pt(mt.textInset), r.y + r.h), color(text));
+        }
+        if (r.title) d2d->DrawTextLayout(D2D1::Point2F(pt(mt.textInset), r.y), r.title.Get(), color(text));
+        if (it.hasSubmenu()) {
+            // Шеврон подменю — две линии
+            float cx = width_ - pt(mt.rightInset) - pt(2), cy = r.y + r.h * 0.5f, s = pt(3.5f);
+            ID2D1SolidColorBrush* b = color(secondary.a > 0 ? text : secondary);
+            d2d->DrawLine(D2D1::Point2F(cx - s * 0.6f, cy - s), D2D1::Point2F(cx + s * 0.4f, cy), b, pt(1.4f));
+            d2d->DrawLine(D2D1::Point2F(cx + s * 0.4f, cy), D2D1::Point2F(cx - s * 0.6f, cy + s), b, pt(1.4f));
+        } else if (r.shortcut) {
+            DWRITE_TEXT_METRICS m{};
+            r.shortcut->GetMetrics(&m);
+            d2d->DrawTextLayout(D2D1::Point2F(width_ - pt(mt.rightInset) - m.widthIncludingTrailingWhitespace, r.y), r.shortcut.Get(),
+                                color(secondary));
+        }
+    }
+    d2d->EndDraw();
+    d2d->SetTarget(nullptr);
+    if (!snapshotPath_.empty()) {
+        ComPtr<ID3D11Resource> res;
+        rtv->GetResource(&res);
+        ComPtr<ID3D11Texture2D> tex;
+        res.As(&tex);
+        ID3D11Texture2D* bgTex = backdrop_ && regions_.count(backdrop_) ? backdrop_->regionTexture(regions_[backdrop_]) : nullptr;
+        saveCompositePng(*env_.dev, tex.Get(), bgTex, snapshotPath_);
+        snapshotPath_.clear();
+        if (snapshotDone_) {
+            auto done = std::move(snapshotDone_);
+            snapshotDone_ = nullptr;
+            done();
+        }
+    }
+    surface_.present();
+}
+
+} // namespace tahoe

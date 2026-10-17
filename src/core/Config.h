@@ -30,6 +30,48 @@ struct Palette {
     Color tooltipText{1, 1, 1, 0.92f};
     Color plateTop{0.27f, 0.27f, 0.29f, 1};
     Color plateBottom{0.17f, 0.17f, 0.19f, 1};
+    Color menuText{1, 1, 1, 0.88f};
+    Color menuSecondary{1, 1, 1, 0.5f};
+    Color menuDisabled{1, 1, 1, 0.28f};
+    Color menuSeparator{1, 1, 1, 0.12f};
+    Color accent{0.04f, 0.52f, 1.0f, 1};
+    Color accentText{1, 1, 1, 1};
+};
+
+struct MenuBarTheme {
+    float height = 24;
+    float fontSize = 13;
+    std::wstring logoGlyph = L"\xF8FF";
+    float logoFontSize = 16;
+    float leftInset = 10;
+    float itemPaddingH = 9;
+    float rightInset = 10;
+    float statusSpacing = 6;
+    float highlightHeight = 22;
+    float highlightRadius = 6;
+    bool glassBackground = false;
+    float textShadow = 0.3f;
+    float darkTextAbove = 0.62f;
+    float lightTextBelow = 0.5f;
+    std::wstring dateFormat = L"ddd d MMM";
+    bool allMonitors = true;
+};
+
+struct MenuTheme {
+    float itemHeight = 22;
+    float fontSize = 13;
+    float paddingV = 5;
+    float highlightInset = 5;
+    float highlightRadius = 6;
+    float textInset = 22;
+    float rightInset = 14;
+    float shortcutGap = 32;
+    float separatorHeight = 11;
+    float separatorInset = 10;
+    float minWidth = 200;
+    float cornerRadius = 12;
+    float gap = 3;
+    bool macShortcuts = true;
 };
 
 enum class IconStyle { Auto, Plate, Original };
@@ -72,10 +114,14 @@ struct Theme {
     float uiScale = 1.0f;
     std::vector<std::wstring> fontFamilies{L"SF Pro", L"SF Pro Text", L"Segoe UI Variable Text", L"Segoe UI"};
     DockTheme dock;
+    MenuBarTheme menuBar;
+    MenuTheme menu;
     GlassStyle glassDark, glassLight;
+    GlassStyle menuGlassDark, menuGlassLight;
     TooltipGlass tooltipGlass;
     Palette dark, light;
     bool fpsOverlay = false;
+    bool statsLog = false;
     GlassDebug glassDebug = GlassDebug::Off;
 };
 
@@ -96,6 +142,12 @@ struct Motion {
         double autohideShowDelay = 0.5, autohideHideDelay = 0.35;
         SpringParams autohideSlide{0.45, 1.0};
     } dock;
+    struct {
+        SpringParams open{0.10, 1.0}, close{0.20, 1.0};
+        double blink = 0.065;
+        double submenuDelay = 0.08;
+        SpringParams barTextColor{0.35, 1.0};
+    } menu;
 };
 
 class Config {
@@ -116,6 +168,7 @@ public:
     void setGlassDebug(GlassDebug mode) { theme_.glassDebug = mode; }
     const GlassStyle& glass() const { return isDark() ? theme_.glassDark : theme_.glassLight; }
     const Palette& palette() const { return isDark() ? theme_.dark : theme_.light; }
+    const GlassStyle& menuGlass() const { return isDark() ? theme_.menuGlassDark : theme_.menuGlassLight; }
 
 private:
     std::wstring dir_;

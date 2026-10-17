@@ -1,0 +1,63 @@
+#pragma once
+#include "ui/MenuPanel.h"
+
+namespace tahoe {
+
+class MenuBar;
+
+// Ведёт открытое меню: стек панелей (корень + подменю), переключение заголовков наведением,
+// клавиатура, закрытие по клику мимо. Пока меню открыто, ставятся низкоуровневые хуки мыши
+// и клавиатуры — наши окна не активируются, и активное приложение остаётся активным (как в macOS).
+class MenuController {
+public:
+    void init(const MenuPanel::Env& env);
+    void destroy();
+
+    void openFromBar(MenuBar* bar, int titleIndex);
+    // Открыть произвольное меню у точки (контекстные меню Dock и т.п.)
+    void openAt(std::vector<MenuItem> items, POINT anchor, const MonitorInfo& monitor, Backdrop* backdrop);
+    void closeAll(bool animated);
+    bool tracking() const { return tracking_; }
+    MenuBar* bar() const { return bar_; }
+    int barIndex() const { return barIndex_; }
+
+    bool tick(double dt);
+    bool needsRender() const;
+    void render();
+    void forgetBackdrops();
+    void requestSnapshot(std::wstring path, std::function<void()> done);
+
+private:
+    static LRESULT CALLBACK mouseHook(int code, WPARAM wp, LPARAM lp);
+    static LRESULT CALLBACK keyHook(int code, WPARAM wp, LPARAM lp);
+    bool onMouse(WPARAM msg, POINT pt);
+    bool onKey(DWORD vk);
+    void startTracking();
+    void stopTracking();
+    void openRoot(std::vector<MenuItem> items, POINT anchor, const MonitorInfo& monitor, Backdrop* backdrop);
+    void openSubmenu(int level, int index);
+    void truncate(int level); // закрыть панели глубже level
+    void activate(int level, int index);
+    MenuPanel& panel(int level);
+    int deepestAt(POINT pt) const;
+    int openedFromIndex(int level) const;
+
+    MenuPanel::Env env_;
+    std::vector<std::unique_ptr<MenuPanel>> panels_;
+    int depth_ = 0;                 // сколько панелей открыто
+    MenuBar* bar_ = nullptr;
+    int barIndex_ = -1;
+    bool tracking_ = false;
+    HHOOK mouseHook_ = nullptr, keyHook_ = nullptr;
+    POINT downPt_{};
+    double openedAt_ = 0, now_ = 0;
+    bool mouseDownInside_ = false;
+    // Отложенное открытие подменю при наведении
+    int pendingLevel_ = -1, pendingIndex_ = -1;
+    double pendingTime_ = 0;
+    MonitorInfo monitor_;
+    Backdrop* backdrop_ = nullptr;
+    std::vector<int> openedFrom_;    // какой пункт уровня l открыл подменю уровня l+1
+};
+
+} // namespace tahoe

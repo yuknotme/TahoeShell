@@ -17,6 +17,10 @@ C++/WinRT (из Windows SDK) для Windows.Graphics.Capture. Внешних з�
 ## Сборка и запуск
 - `.\build.ps1` — сборка Release в `build\`. `.\build.ps1 -Debug` — отладочная.
 - `.\run.ps1` — запуск (через watchdog). Выход — иконка в трее → «Выйти», или `Ctrl+Alt+Shift+Q`.
+- `.\stop.ps1` — штатно закрыть запущенный TahoeShell (нужно перед пересборкой: exe занят).
+- Проверка картинки без мыши: `TahoeShell.exe --child --config <папка> --shaders <папка> --snapshot out.png
+  [--hover 0.5] [--open-menu N] --exit-after` → out.png (Dock), out-menubar.png, out-menu.png.
+  Обычные скриншоты наши окна не видят (WDA_EXCLUDEFROMCAPTURE).
 - Перед запуском нужно закрыть MyDockFinder — он тоже прячет панель задач и конфликтует.
 
 ## Правила кода

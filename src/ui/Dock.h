@@ -52,6 +52,7 @@ public:
         GlassRenderer* glass = nullptr;
         IconLoader* icons = nullptr;
         WindowTracker* tracker = nullptr;
+        Backdrop* backdrop = nullptr;   // захват монитора Dock (общий)
         HWND appWindow = nullptr;
         std::function<void()> requestFrame;
     };
@@ -59,14 +60,15 @@ public:
     bool create(const Env& env, const MonitorInfo& monitor);
     void destroy();
     void applyConfig();
-    void setMonitor(const MonitorInfo& monitor);
+    void setMonitor(const MonitorInfo& monitor, Backdrop* backdrop);
     void setFullscreenHidden(bool hidden);
 
     void onWindowsChanged();
     void onFlash(HWND hwnd);
     void onForeground(HWND hwnd);
     void onIconReady(uint64_t id, IconImage image);
-    void onBackdropFrame();
+    // Имя приложения так, как его показывает Dock (для Menu Bar); пусто — если в Dock его нет
+    std::wstring appNameFor(const AppIdentity& app);
 
     // Кадр
     bool tick(double dt);          // true — анимация продолжается
@@ -78,7 +80,6 @@ public:
     void simulateHover(float fraction);
     void render(const std::wstring& fpsText);
 
-    Backdrop& backdrop() { return backdrop_; }
     HWND visualWindow() const { return visual_; }
     HWND hitWindow() const { return hit_; }
 
@@ -116,7 +117,7 @@ private:
     float scale_ = 1.0f;
     HWND visual_ = nullptr, hit_ = nullptr;
     Surface surface_;
-    Backdrop backdrop_;
+    Backdrop* backdrop_ = nullptr;
     int backdropRegion_ = -1;
     AppBar appBar_;
     DockStore store_;

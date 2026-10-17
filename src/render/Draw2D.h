@@ -12,4 +12,7 @@ ComPtr<IDWriteTextFormat> makeTextFormat(IDWriteFactory* dw, const std::vector<s
 
 std::wstring pickFontFamily(IDWriteFactory* dw, const std::vector<std::wstring>& families);
 
+// Есть ли символ в шрифте (например, логотип U+F8FF есть только в шрифтах Apple)
+bool fontHasChar(IDWriteFactory* dw, const std::wstring& family, UINT32 ch);
+
 } // namespace tahoe

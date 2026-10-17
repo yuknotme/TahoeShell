@@ -1,5 +1,6 @@
 #include "ui/Dock.h"
 #include "core/Log.h"
+#include "core/Stats.h"
 #include "core/Paths.h"
 #include "platform/Launcher.h"
 #include "render/Draw2D.h"
@@ -110,7 +111,10 @@ void Dock::positionWindows() {
         SetWindowPos(w, HWND_TOPMOST, x, y, monW, h, SWP_NOACTIVATE | SWP_NOOWNERZORDER);
     if (!surface_.hwnd()) surface_.create(*env_.dev, visual_, monW, h);
     else surface_.resize(monW, h);
-    if (backdropRegion_ >= 0) backdrop_.setRegionRect(backdropRegion_, RECT{0, monH - h, monW, monH});
+    if (backdrop_ && backdropRegion_ >= 0) {
+        backdrop_->setRegionRect(backdropRegion_, RECT{0, monH - h, monW, monH});
+        backdrop_->update(); // скопировать из уже захваченного кадра сразу
+    }
     lastHitRects_.clear();
 
     const auto& t = env_.cfg->theme().dock;
@@ -127,8 +131,8 @@ bool Dock::create(const Env& env, const MonitorInfo& monitor) {
     monitor_ = monitor;
     scale_ = monitor.scale * env.cfg->theme().uiScale;
     createWindows();
-    backdropRegion_ = backdrop_.addRegion();
-    backdrop_.start(*env.dev, monitor.handle, env.appWindow, 0);
+    backdrop_ = env.backdrop;
+    if (backdrop_) backdropRegion_ = backdrop_->addRegion([this] { markDirty(); });
     env_.dev->d2d->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), &brush_);
     appBar_.onFullscreen([this](bool fs) { setFullscreenHidden(fs); });
     loadPinned();
@@ -147,17 +151,19 @@ bool Dock::create(const Env& env, const MonitorInfo& monitor) {
 
 void Dock::destroy() {
     appBar_.remove();
-    backdrop_.stop();
+    if (backdrop_ && backdropRegion_ >= 0) backdrop_->setRegionRect(backdropRegion_, RECT{});
     surface_.destroy();
     for (HWND w : {visual_, hit_})
         if (w) DestroyWindow(w);
     visual_ = hit_ = nullptr;
 }
 
-void Dock::setMonitor(const MonitorInfo& monitor) {
+void Dock::setMonitor(const MonitorInfo& monitor, Backdrop* backdrop) {
     monitor_ = monitor;
-    backdrop_.stop();
-    backdrop_.start(*env_.dev, monitor.handle, env_.appWindow, 0);
+    if (backdrop != backdrop_) {
+        backdrop_ = backdrop;
+        backdropRegion_ = backdrop_ ? backdrop_->addRegion([this] { markDirty(); }) : -1;
+    }
     applyConfig();
 }
 
@@ -278,6 +284,11 @@ void Dock::onWindowsChanged() {
         if (it->running() && it->bounce == DockItem::Bounce::Launch) requestBounceStop(*it);
     }
     markDirty();
+}
+
+std::wstring Dock::appNameFor(const AppIdentity& app) {
+    DockItem* it = findItemForApp(app);
+    return it ? it->name() : std::wstring{};
 }
 
 void Dock::onFlash(HWND hwnd) {
@@ -485,9 +496,6 @@ void Dock::markDirty() {
     if (env_.requestFrame) env_.requestFrame();
 }
 
-void Dock::onBackdropFrame() {
-    if (backdrop_.update() != 0) markDirty();
-}
 
 bool Dock::tick(double dt) {
     const auto& m = env_.cfg->motion().dock;
@@ -612,8 +620,21 @@ void Dock::render(const std::wstring& fpsText) {
     if (!dirty_ || fullscreenHidden_ || !surface_.hwnd()) return;
     if (!surface_.ready()) return; // очередь занята — попробуем на следующем тике
     dirty_ = false;
+    ++g_stats.dockRenders;
     layout();
     updateHitRegion();
+
+    // Следим за изменениями фона только там, где стекло его действительно видит
+    if (backdrop_ && backdropRegion_ >= 0) {
+        const GlassStyle& gs = env_.cfg->glass();
+        float m = pt(gs.refraction + gs.blur * 3 + 8);
+        float top = platter_.y;
+        for (auto& it : items_) top = std::min(top, it->iconRect.y);
+        if (tipOpacity_.value() > 0.002 || hovering_) top -= pt(env_.cfg->theme().dock.tooltipGap + 40);
+        RECT watch{(LONG)std::floor(platter_.x - m), (LONG)std::floor(top - m), (LONG)std::ceil(platter_.right() + m),
+                   (LONG)std::ceil(platter_.bottom() + m)};
+        backdrop_->setRegionWatch(backdropRegion_, watch);
+    }
 
     const auto& theme = env_.cfg->theme();
     const auto& t = theme.dock;
@@ -623,8 +644,11 @@ void Dock::render(const std::wstring& fpsText) {
     auto* d2d = env_.dev->d2d.Get();
     const UINT W = surface_.width(), H = surface_.height();
 
-    SIZE bgSize = backdrop_.regionSize(backdropRegion_);
-    BackdropView bg{backdrop_.regionSrv(backdropRegion_), (UINT)bgSize.cx, (UINT)bgSize.cy, 0, 0};
+    BackdropView bg;
+    if (backdrop_ && backdropRegion_ >= 0) {
+        SIZE bgSize = backdrop_->regionSize(backdropRegion_);
+        bg = BackdropView{backdrop_->regionSrv(backdropRegion_), (UINT)bgSize.cx, (UINT)bgSize.cy, 0, 0};
+    }
 
     ID3D11RenderTargetView* rtv = surface_.beginFrame();
     GlassShape plat;
@@ -726,7 +750,7 @@ void Dock::render(const std::wstring& fpsText) {
         rtv->GetResource(&res);
         ComPtr<ID3D11Texture2D> tex;
         res.As(&tex);
-        saveCompositePng(*env_.dev, tex.Get(), backdrop_.regionTexture(backdropRegion_), snapshotPath_);
+        saveCompositePng(*env_.dev, tex.Get(), backdrop_ ? backdrop_->regionTexture(backdropRegion_) : nullptr, snapshotPath_);
         snapshotPath_.clear();
         if (snapshotDone_) {
             auto done = std::move(snapshotDone_);

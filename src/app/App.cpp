@@ -1,5 +1,6 @@
 #include "app/App.h"
 #include "core/Log.h"
+#include "core/Stats.h"
 #include "core/Paths.h"
 #include "platform/Monitors.h"
 
@@ -9,6 +10,7 @@ namespace {
 constexpr wchar_t kAppClass[] = L"TahoeShell.App";
 constexpr UINT_PTR kTimerReload = 1;
 constexpr UINT_PTR kTimerSnapshot = 2;
+constexpr UINT_PTR kTimerSnapshotShoot = 3;
 constexpr int kHotkeyQuit = 1;
 App* g_app = nullptr;
 Taskbar* g_taskbar = nullptr;
@@ -21,12 +23,135 @@ void CALLBACK explorerShowProc(HWINEVENTHOOK, DWORD, HWND hwnd, LONG idObject, L
 double seconds(LARGE_INTEGER a, LARGE_INTEGER b, LARGE_INTEGER freq) {
     return double(b.QuadPart - a.QuadPart) / double(freq.QuadPart);
 }
+
+bool isDesktopWindow(HWND hwnd) {
+    if (!hwnd) return true;
+    wchar_t cls[64] = {};
+    GetClassNameW(hwnd, cls, (int)std::size(cls));
+    return wcscmp(cls, L"Progman") == 0 || wcscmp(cls, L"WorkerW") == 0 || wcscmp(cls, L"Shell_TrayWnd") == 0 ||
+           wcscmp(cls, L"Shell_SecondaryTrayWnd") == 0;
+}
+
+// Раз в 5 с (только когда что-то происходит) пишем в лог, чем был занят процесс
+void maybeLogStats(bool enabled) {
+    if (!enabled) return;
+    static ULONGLONG last = GetTickCount64();
+    ULONGLONG now = GetTickCount64();
+    if (now - last < 5000) return;
+    double s = (now - last) / 1000.0;
+    last = now;
+    TLOG("stats/s: ticks %.0f dock %.0f bar %.0f menu %.0f | capture %.0f updates %.0f copies %.0f luma %.0f",
+         g_stats.ticks.exchange(0) / s, g_stats.dockRenders.exchange(0) / s, g_stats.barRenders.exchange(0) / s,
+         g_stats.panelRenders.exchange(0) / s, g_stats.captureFrames.exchange(0) / s, g_stats.backdropUpdates.exchange(0) / s,
+         g_stats.regionCopies.exchange(0) / s, g_stats.lumaReads.exchange(0) / s);
+}
+
+bool sameMonitors(const std::vector<MonitorInfo>& a, const std::vector<MonitorInfo>& b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i)
+        if (!EqualRect(&a[i].rect, &b[i].rect) || a[i].dpi != b[i].dpi || a[i].handle != b[i].handle ||
+            a[i].primary != b[i].primary)
+            return false;
+    return true;
+}
 } // namespace
 
 LRESULT CALLBACK App::wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (g_app && g_app->wnd_ == hwnd) return g_app->onMessage(msg, wp, lp);
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
+
+// ───────────────────────────── мониторы ─────────────────────────────
+
+Backdrop* App::backdropFor(HMONITOR monitor) {
+    for (size_t i = 0; i < monitors_.size(); ++i)
+        if (monitors_[i].handle == monitor && i < backdrops_.size()) return backdrops_[i].get();
+    return nullptr;
+}
+
+void App::createDisplays() {
+    monitors_ = enumerateMonitors();
+    for (size_t i = 0; i < monitors_.size(); ++i) {
+        auto b = std::make_unique<Backdrop>();
+        // Там, где нет Dock, фон нужен только для цвета текста строки меню — хватит 10 кадров в секунду
+        b->start(dev_, monitors_[i].handle, wnd_, (WPARAM)i, monitors_[i].primary ? 0 : 100);
+        backdrops_.push_back(std::move(b));
+    }
+    MenuBar::Env env;
+    env.dev = &dev_;
+    env.cfg = &cfg_;
+    env.glass = &glass_;
+    env.menus = &menus_;
+    env.tray = &trayHost_;
+    env.appWindow = wnd_;
+    env.requestFrame = [this] { requestFrame(); };
+    for (size_t i = 0; i < monitors_.size(); ++i) {
+        if (!monitors_[i].primary && !cfg_.theme().menuBar.allMonitors) continue;
+        auto bar = std::make_unique<MenuBar>();
+        bar->create(env, monitors_[i], backdrops_[i].get());
+        tracker_.excludeWindow(bar->window());
+        bars_.push_back(std::move(bar));
+    }
+}
+
+void App::destroyDisplays() {
+    menus_.forgetBackdrops();
+    for (auto& b : bars_) b->destroy();
+    bars_.clear();
+}
+
+void App::checkMonitors() {
+    auto now = enumerateMonitors();
+    if (sameMonitors(now, monitors_)) return;
+    TLOG("app: monitors changed");
+    destroyDisplays();
+    auto old = std::move(backdrops_);
+    backdrops_.clear();
+    createDisplays();
+    dockMonitor_ = primaryMonitor();
+    dock_.setMonitor(dockMonitor_, backdropFor(dockMonitor_.handle));
+    trayHost_.setTaskbarRect(RECT{dockMonitor_.rect.left, dockMonitor_.rect.top, dockMonitor_.rect.right,
+                                  dockMonitor_.rect.top + (LONG)std::round(cfg_.theme().menuBar.height * dockMonitor_.scale)});
+    old.clear(); // старые захваты — после того как Dock переключился на новые
+    menuWindow_ = nullptr;
+    updateAppMenus(GetForegroundWindow());
+}
+
+// ───────────────────────────── меню приложения ─────────────────────────────
+
+void App::updateAppMenus(HWND foreground) {
+    DWORD pid = 0;
+    if (foreground) GetWindowThreadProcessId(foreground, &pid);
+    if (foreground && pid == GetCurrentProcessId()) return; // наши окна не меняют «активное приложение»
+    HWND root = foreground ? GetAncestor(foreground, GA_ROOTOWNER) : nullptr;
+    if (!root) root = foreground;
+    const bool desktop = isDesktopWindow(root);
+    if (desktop) root = nullptr;
+    if (root == menuWindow_ && !bars_.empty() && bars_.front()->titleCount() > 0) return;
+    if (menus_.tracking()) menus_.closeAll(false);
+    menuWindow_ = root;
+
+    AppContext ctx;
+    ctx.hwnd = root;
+    if (desktop) {
+        // Рабочий стол — это Finder (как в macOS)
+        wchar_t win[MAX_PATH];
+        GetWindowsDirectoryW(win, MAX_PATH);
+        ctx.app.exePath = toLower(std::wstring(win) + L"\\explorer.exe");
+        ctx.app.aumid = L"Microsoft.Windows.Explorer";
+    } else {
+        ctx.app = identifyWindow(root);
+    }
+    ctx.name = dock_.appNameFor(ctx.app);
+    if (ctx.name.empty()) ctx.name = provider_.profileName(ctx.app);
+    if (ctx.name.empty() && !ctx.app.aumid.empty() && ctx.app.exePath.find(L"\\windowsapps\\") != std::wstring::npos)
+        ctx.name = displayNameForAumid(ctx.app.aumid);
+    if (ctx.name.empty()) ctx.name = displayNameForExe(ctx.app.exePath);
+    auto titles = provider_.build(ctx);
+    for (auto& b : bars_) b->setTitles(titles);
+}
+
+// ───────────────────────────── жизненный цикл ─────────────────────────────
 
 bool App::init() {
     QueryPerformanceFrequency(&freq_);
@@ -61,12 +186,25 @@ bool App::init() {
     taskbar_.hide();
     g_taskbar = &taskbar_;
     DWORD explorerPid = 0;
-    if (HWND tray = FindWindowW(L"Shell_TrayWnd", nullptr)) GetWindowThreadProcessId(tray, &explorerPid);
+    if (HWND tray = TrayHost::explorerTray()) GetWindowThreadProcessId(tray, &explorerPid);
     if (explorerPid)
         explorerShowHook_ = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, nullptr, explorerShowProc, explorerPid, 0,
                                             WINEVENT_OUTOFCONTEXT);
 
     clock_.start();
+    provider_.load(opts_.configDir, &cfg_, &tracker_);
+    MenuPanel::Env menuEnv{&dev_, &cfg_, &glass_, [this] { requestFrame(); }};
+    menus_.init(menuEnv);
+    createDisplays();
+    // Значки трея других приложений — в строку меню
+    trayHost_.onChanged = [this] {
+        for (auto& b : bars_) b->trayChanged();
+    };
+    {
+        MonitorInfo pm = primaryMonitor();
+        RECT bar{pm.rect.left, pm.rect.top, pm.rect.right, pm.rect.top + (LONG)std::round(cfg_.theme().menuBar.height * pm.scale)};
+        if (!trayHost_.start(bar)) TLOG("app: tray host failed");
+    }
 
     Dock::Env env;
     env.dev = &dev_;
@@ -77,23 +215,33 @@ bool App::init() {
     env.appWindow = wnd_;
     env.requestFrame = [this] { requestFrame(); };
     dockMonitor_ = primaryMonitor();
+    env.backdrop = backdropFor(dockMonitor_.handle);
     dock_.create(env, dockMonitor_);
-    tracker_.onChanged = [this] { dock_.onWindowsChanged(); };
+    tracker_.onChanged = [this] {
+        dock_.onWindowsChanged();
+        if (menuWindow_ && !IsWindow(menuWindow_)) updateAppMenus(GetForegroundWindow());
+    };
     tracker_.onFlash = [this](HWND h) { dock_.onFlash(h); };
-    tracker_.onForeground = [this](HWND h) { dock_.onForeground(h); };
+    tracker_.onForeground = [this](HWND h) {
+        dock_.onForeground(h);
+        updateAppMenus(h);
+    };
+    updateAppMenus(GetForegroundWindow());
 
     tray_.create(wnd_);
     RegisterHotKey(wnd_, kHotkeyQuit, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, 'Q');
     watchFiles();
     if (!opts_.snapshotPath.empty()) SetTimer(wnd_, kTimerSnapshot, 3000, nullptr);
-    TLOG("app: started on %s, %d Hz, scale %.2f", narrow(dockMonitor_.device).c_str(), dockMonitor_.refreshHz, dockMonitor_.scale);
+    TLOG("app: started on %s, %d Hz, scale %.2f, %zu monitors", narrow(dockMonitor_.device).c_str(), dockMonitor_.refreshHz,
+         dockMonitor_.scale, monitors_.size());
     return true;
 }
 
 void App::watchFiles() {
     if (configWatch_ != INVALID_HANDLE_VALUE) FindCloseChangeNotification(configWatch_);
     if (shaderWatch_ != INVALID_HANDLE_VALUE) FindCloseChangeNotification(shaderWatch_);
-    configWatch_ = FindFirstChangeNotificationW(opts_.configDir.c_str(), FALSE, FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME);
+    // С подпапками — профили меню лежат в config\menus
+    configWatch_ = FindFirstChangeNotificationW(opts_.configDir.c_str(), TRUE, FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME);
     shaderWatch_ = INVALID_HANDLE_VALUE;
     if (!opts_.shaderDir.empty())
         shaderWatch_ = FindFirstChangeNotificationW(opts_.shaderDir.c_str(), FALSE, FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME);
@@ -104,7 +252,11 @@ void App::shutdown() {
     if (explorerShowHook_) UnhookWinEvent(explorerShowHook_);
     explorerShowHook_ = nullptr;
     g_taskbar = nullptr;
+    menus_.destroy();
+    trayHost_.stop();
+    destroyDisplays();
     dock_.destroy();
+    backdrops_.clear();
     taskbar_.restore();
     tray_.destroy();
     tracker_.stop();
@@ -118,6 +270,8 @@ void App::shutdown() {
     TLOG("app: shutdown complete");
 }
 
+// ───────────────────────────── кадр ─────────────────────────────
+
 void App::requestFrame() {
     if (!clock_.running()) QueryPerformanceCounter(&lastTick_); // после простоя dt считаем с этого момента
     clock_.setRunning(true);
@@ -129,8 +283,15 @@ void App::frame() {
     double dt = std::clamp(seconds(lastTick_, now, freq_), 0.0, 0.05);
     lastTick_ = now;
 
+    ++g_stats.ticks;
+    maybeLogStats(cfg_.theme().statsLog);
     bool anim = dock_.tick(dt);
+    for (auto& b : bars_) anim |= b->tick(dt);
+    anim |= menus_.tick(dt);
+
     dock_.render(cfg_.theme().fpsOverlay ? fpsText_ : std::wstring{});
+    for (auto& b : bars_) b->render();
+    menus_.render();
 
     LARGE_INTEGER end;
     QueryPerformanceCounter(&end);
@@ -149,8 +310,10 @@ void App::frame() {
             statTime_ = statWork_ = statWorkMax_ = 0;
         }
     }
+    bool pending = dock_.needsRender() || menus_.needsRender();
+    for (auto& b : bars_) pending |= b->needsRender();
     // FPS-оверлей держит часы запущенными — иначе в простое кадров нет вовсе
-    if (!anim && !dock_.needsRender() && !cfg_.theme().fpsOverlay) clock_.setRunning(false);
+    if (!anim && !pending && !cfg_.theme().fpsOverlay) clock_.setRunning(false);
     if (cfg_.theme().fpsOverlay) dock_.invalidate(); // замер: рисуем каждый кадр композитора
 }
 
@@ -161,15 +324,12 @@ void App::reloadConfig() {
         shaderTime_ = t;
         glass_.reloadShader();
     }
+    menus_.closeAll(false);
+    provider_.load(opts_.configDir, &cfg_, &tracker_);
     dock_.applyConfig();
-}
-
-void App::checkMonitors() {
-    MonitorInfo m = primaryMonitor();
-    if (EqualRect(&m.rect, &dockMonitor_.rect) && m.dpi == dockMonitor_.dpi && m.handle == dockMonitor_.handle) return;
-    TLOG("app: monitor changed");
-    dockMonitor_ = m;
-    dock_.setMonitor(m);
+    for (auto& b : bars_) b->applyConfig();
+    menuWindow_ = nullptr;
+    updateAppMenus(GetForegroundWindow());
 }
 
 void App::onTrayCommand(UINT cmd) {
@@ -188,8 +348,10 @@ void App::onTrayCommand(UINT cmd) {
         SYSTEMTIME st;
         GetLocalTime(&st);
         wchar_t name[64];
-        swprintf_s(name, L"\\dock-%04d%02d%02d-%02d%02d%02d.png", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-        dock_.requestSnapshot(dir + name, [dir] { ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL); });
+        swprintf_s(name, L"\\%04d%02d%02d-%02d%02d%02d", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+        std::wstring base = dir + name;
+        dock_.requestSnapshot(base + L"-dock.png", [dir] { ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL); });
+        if (!bars_.empty()) bars_.front()->requestSnapshot(base + L"-menubar.png", nullptr);
         break;
     }
     default:
@@ -214,7 +376,8 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             onTrayCommand(tray_.showMenu(cfg_.theme().fpsOverlay, (int)cfg_.theme().glassDebug));
         return 0;
     case WM_APP_BACKDROP:
-        dock_.onBackdropFrame();
+        if (wp < backdrops_.size()) backdrops_[wp]->update();
+        maybeLogStats(cfg_.theme().statsLog);
         return 0;
     case WM_APP_ICON_READY:
         icons_.deliver([this](uint64_t id, IconImage img) { dock_.onIconReady(id, std::move(img)); });
@@ -229,15 +392,28 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         } else if (wp == kTimerSnapshot) {
             KillTimer(wnd_, kTimerSnapshot);
             if (opts_.hover >= 0) dock_.simulateHover(opts_.hover);
-            dock_.requestSnapshot(opts_.snapshotPath, [this] {
-                if (opts_.exitAfter) PostMessageW(wnd_, WM_CLOSE, 0, 0);
-            });
+            if (opts_.openMenu >= 0 && !bars_.empty()) menus_.openFromBar(bars_.front().get(), opts_.openMenu);
+            SetTimer(wnd_, kTimerSnapshotShoot, 600, nullptr); // даём анимациям доиграть
+        } else if (wp == kTimerSnapshotShoot) {
+            KillTimer(wnd_, kTimerSnapshotShoot);
+            // Снимки: Dock, строка меню, открытое меню; выходим, когда готовы все
+            auto remaining = std::make_shared<int>(3);
+            auto done = [this, remaining] {
+                if (--*remaining == 0 && opts_.exitAfter) PostMessageW(wnd_, WM_CLOSE, 0, 0);
+            };
+            std::wstring base = opts_.snapshotPath;
+            if (base.size() > 4 && toLower(base.substr(base.size() - 4)) == L".png") base.resize(base.size() - 4);
+            dock_.requestSnapshot(base + L".png", done);
+            if (!bars_.empty()) bars_.front()->requestSnapshot(base + L"-menubar.png", done);
+            else done();
+            menus_.requestSnapshot(base + L"-menu.png", done);
         }
         return 0;
     case WM_SETTINGCHANGE:
         if (lp && wcscmp(reinterpret_cast<const wchar_t*>(lp), L"ImmersiveColorSet") == 0) {
             cfg_.refreshAppearance();
             dock_.applyConfig();
+            for (auto& b : bars_) b->applyConfig();
         }
         checkMonitors();
         return 0;

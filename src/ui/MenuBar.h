@@ -1,0 +1,113 @@
+#pragma once
+#include "core/Config.h"
+#include "core/Spring.h"
+#include "platform/AppBar.h"
+#include "platform/Monitors.h"
+#include "platform/TrayHost.h"
+#include "render/Backdrop.h"
+#include "render/GlassRenderer.h"
+#include "render/Surface.h"
+#include "ui/MenuModel.h"
+
+namespace tahoe {
+
+class MenuController;
+
+// Строка меню одного монитора. Как в Tahoe: по умолчанию без фона, текст прямо поверх обоев,
+// цвет текста (белый/чёрный) подстраивается под яркость того, что под строкой.
+class MenuBar {
+public:
+    struct Env {
+        Device* dev = nullptr;
+        Config* cfg = nullptr;
+        GlassRenderer* glass = nullptr;
+        MenuController* menus = nullptr;
+        TrayHost* tray = nullptr;       // значки других приложений (может быть nullptr)
+        HWND appWindow = nullptr;
+        std::function<void()> requestFrame;
+    };
+
+    bool create(const Env& env, const MonitorInfo& monitor, Backdrop* backdrop);
+    void destroy();
+    void applyConfig();
+    void setTitles(std::vector<MenuTitle> titles);
+    void setFullscreenHidden(bool hidden);
+    void trayChanged();
+
+    // Для MenuController
+    int titleAt(POINT screen) const;
+    int titleCount() const { return (int)titles_.size(); }
+    RECT titleScreenRect(int index) const;
+    LONG screenBottom() const { return monitor_.rect.top + (LONG)height_; }
+    std::vector<MenuItem> buildMenu(int index);
+    void setOpenIndex(int index);
+    const MonitorInfo& monitor() const { return monitor_; }
+    Backdrop* backdrop() const { return backdrop_; }
+    float scale() const { return scale_; }
+    HWND window() const { return hwnd_; }
+
+    bool tick(double dt);
+    bool needsRender() const { return dirty_; }
+    void render();
+    void requestSnapshot(std::wstring path, std::function<void()> done);
+
+private:
+    struct Slot {
+        float x = 0, w = 0;               // поле заголовка (с отступами), пиксели окна
+        ComPtr<IDWriteTextLayout> layout;
+    };
+    enum class Status { Tray, Spotlight, ControlCenter, Clock };
+    struct StatusSlot {
+        Status kind;
+        int trayIndex = -1;
+        float x = 0, w = 0;
+        ComPtr<IDWriteTextLayout> layout;
+    };
+
+    static LRESULT CALLBACK wndProc(HWND, UINT, WPARAM, LPARAM);
+    LRESULT onMessage(UINT msg, WPARAM wp, LPARAM lp);
+    void createWindow();
+    void positionWindow();
+    void layout();
+    void updateClock();
+    void scheduleClock();
+    void measureBackground();
+    void markDirty();
+    void onStatusClick(const StatusSlot& slot, bool right);
+    ID2D1Bitmap* trayBitmap(const TrayIcon& icon);
+    float pt(float v) const { return v * scale_; }
+    void drawStatusIcon(ID2D1DeviceContext* d2d, const StatusSlot& s, ID2D1Brush* brush);
+
+    Env env_;
+    MonitorInfo monitor_;
+    Backdrop* backdrop_ = nullptr;
+    int region_ = -1;
+    float scale_ = 1, height_ = 24;
+    HWND hwnd_ = nullptr;
+    Surface surface_;
+    AppBar appBar_;
+    std::vector<MenuTitle> titles_;
+    std::vector<Slot> slots_;
+    std::vector<StatusSlot> status_;
+    std::wstring clockText_;
+    int openIndex_ = -1;
+    bool fullscreenHidden_ = false;
+    bool layoutDirty_ = true;
+    bool dirty_ = true;
+
+    // Цвет текста: 0 — белый, 1 — чёрный
+    Spring textTone_{0};
+    bool darkText_ = false;
+    ComPtr<ID3D11Texture2D> lumaStaging_;
+    UINT lumaWidth_ = 0;
+
+    ComPtr<IDWriteTextFormat> regular_, bold_, logo_;
+    ComPtr<ID2D1SolidColorBrush> brush_;
+    ComPtr<ID2D1Bitmap1> content_;
+    ComPtr<ID2D1Effect> shadow_;
+    std::unordered_map<uint64_t, ComPtr<ID2D1Bitmap>> trayBitmaps_; // по serial значка
+    std::wstring snapshotPath_;
+    std::function<void()> snapshotDone_;
+};
+
+} // namespace tahoe

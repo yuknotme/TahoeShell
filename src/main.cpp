@@ -22,6 +22,7 @@ struct Args {
     std::wstring configDir, shaderDir;
     std::wstring snapshot;
     float hover = -1;
+    int openMenu = -1;
     bool exitAfter = false;
 };
 
@@ -37,6 +38,7 @@ Args parseArgs() {
         else if (s == L"--shaders" && i + 1 < argc) a.shaderDir = argv[++i];
         else if (s == L"--snapshot" && i + 1 < argc) a.snapshot = argv[++i];
         else if (s == L"--hover" && i + 1 < argc) a.hover = (float)_wtof(argv[++i]);
+        else if (s == L"--open-menu" && i + 1 < argc) a.openMenu = _wtoi(argv[++i]);
         else if (s == L"--exit-after") a.exitAfter = true;
     }
     LocalFree(argv);
@@ -65,6 +67,7 @@ int runWatchdog(const Args& args) {
     if (!args.shaderDir.empty()) cmd += L" --shaders " + quote(args.shaderDir);
     if (!args.snapshot.empty()) cmd += L" --snapshot " + quote(args.snapshot);
     if (args.hover >= 0) cmd += L" --hover " + std::to_wstring(args.hover);
+    if (args.openMenu >= 0) cmd += L" --open-menu " + std::to_wstring(args.openMenu);
     if (args.exitAfter) cmd += L" --exit-after";
 
     std::vector<ULONGLONG> crashes;
@@ -116,7 +119,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     SetUnhandledExceptionFilter(crashFilter);
     logInit(appDataDir() + L"\\log.txt");
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) return 3;
-    AppOptions opts{args.configDir, args.shaderDir, args.snapshot, args.hover, args.exitAfter};
+    AppOptions opts{args.configDir, args.shaderDir, args.snapshot, args.hover, args.openMenu, args.exitAfter};
     int code = 0;
     {
         App app;

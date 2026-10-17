@@ -1,0 +1,29 @@
+// Меню-логотип (аналог меню Apple). Действия: keys — нажать сочетание, open — открыть ссылку/папку,
+// action — встроенное действие (см. src/ui/MenuActions.cpp), items — подменю, "-" — разделитель.
+{
+  "menus": [
+    {
+      "title": "@logo",
+      "items": [
+        { "title": "Об этом компьютере", "open": "ms-settings:about" },
+        "-",
+        { "title": "Системные настройки…", "open": "ms-settings:", "shortcut": "Ctrl+," },
+        { "title": "App Store…", "open": "ms-windows-store:" },
+        "-",
+        { "title": "Недавние объекты", "items": [
+          { "title": "Недавние файлы", "open": "shell:Recent" },
+          { "title": "Загрузки", "open": "shell:Downloads" }
+        ] },
+        "-",
+        { "title": "Завершить принудительно…", "action": "force-quit", "shortcut": "Ctrl+Alt+Esc" },
+        "-",
+        { "title": "Режим сна", "action": "sleep" },
+        { "title": "Перезагрузить…", "action": "restart" },
+        { "title": "Выключить…", "action": "shutdown" },
+        "-",
+        { "title": "Заблокировать экран", "action": "lock", "shortcut": "Win+Ctrl+Q" },
+        { "title": "Завершить сеанс «@user»…", "action": "logout", "shortcut": "Ctrl+Shift+Q" }
+      ]
+    }
+  ]
+}
