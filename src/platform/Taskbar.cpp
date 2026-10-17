@@ -1,0 +1,71 @@
+#include "platform/Taskbar.h"
+#include "core/Config.h"
+#include "core/Log.h"
+#include "core/Paths.h"
+
+namespace tahoe {
+
+std::wstring Taskbar::statePath() { return appDataDir() + L"\\taskbar-state.txt"; }
+
+void Taskbar::forEachTaskbar(const std::function<void(HWND)>& fn) {
+    if (HWND primary = FindWindowW(L"Shell_TrayWnd", nullptr)) fn(primary);
+    HWND h = nullptr;
+    while ((h = FindWindowExW(nullptr, h, L"Shell_SecondaryTrayWnd", nullptr)) != nullptr) fn(h);
+}
+
+bool Taskbar::autoHideEnabled() {
+    APPBARDATA abd{sizeof(abd)};
+    return (SHAppBarMessage(ABM_GETSTATE, &abd) & ABS_AUTOHIDE) != 0;
+}
+
+void Taskbar::setAutoHide(bool on) {
+    APPBARDATA abd{sizeof(abd)};
+    abd.hWnd = FindWindowW(L"Shell_TrayWnd", nullptr);
+    abd.lParam = on ? ABS_AUTOHIDE : ABS_ALWAYSONTOP;
+    SHAppBarMessage(ABM_SETSTATE, &abd);
+}
+
+void Taskbar::hide() {
+    if (hidden_) return;
+    // Если состояние уже на диске (прошлый запуск упал) — исходное значение берём оттуда.
+    if (!fileExists(statePath())) {
+        bool wasAutoHide = autoHideEnabled();
+        writeFileUtf8(statePath(), wasAutoHide ? "autohide=1\n" : "autohide=0\n");
+    }
+    // Автоскрытие освобождает рабочую область, которую панель держала снизу.
+    setAutoHide(true);
+    forEachTaskbar([](HWND h) { ShowWindow(h, SW_HIDE); });
+    hidden_ = true;
+    TLOG("taskbar: hidden");
+}
+
+void Taskbar::enforceHidden() {
+    if (!hidden_) return;
+    forEachTaskbar([](HWND h) {
+        if (IsWindowVisible(h)) ShowWindow(h, SW_HIDE);
+    });
+}
+
+bool Taskbar::isTaskbarWindow(HWND hwnd) const {
+    wchar_t cls[64];
+    if (!GetClassNameW(hwnd, cls, (int)std::size(cls))) return false;
+    return wcscmp(cls, L"Shell_TrayWnd") == 0 || wcscmp(cls, L"Shell_SecondaryTrayWnd") == 0;
+}
+
+void Taskbar::restore() {
+    if (!hidden_) return;
+    restoreFromDisk();
+    hidden_ = false;
+}
+
+void Taskbar::restoreFromDisk() {
+    bool ok = false;
+    std::string saved = readFileUtf8(statePath(), &ok);
+    bool wasAutoHide = ok && saved.find("autohide=1") != std::string::npos;
+    setAutoHide(wasAutoHide);
+    forEachTaskbar([](HWND h) { ShowWindow(h, SW_SHOWNA); });
+    DeleteFileW(statePath().c_str());
+    TLOG("taskbar: restored (autohide=%d)", wasAutoHide);
+}
+
+} // namespace tahoe

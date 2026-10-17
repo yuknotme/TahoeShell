@@ -1,0 +1,32 @@
+#pragma once
+#include "common.h"
+
+namespace tahoe {
+
+// Закреплённые элементы Dock. Хранятся в %LOCALAPPDATA%\TahoeShell\dock.json.
+// При первом запуске список берётся из MyDockFinder (ico.ini), если он установлен, иначе — Проводник.
+struct PinnedEntry {
+    enum class Kind { App, Separator, Trash };
+    Kind kind = Kind::App;
+    std::wstring name;
+    std::wstring launch;   // путь / url / "aumid:..."
+    std::wstring args;
+    std::wstring exe;      // для сопоставления с окнами (нижний регистр)
+    std::wstring aumid;    // для сопоставления с окнами (нижний регистр)
+    std::wstring icon;     // своя картинка (png), необязательно
+};
+
+class DockStore {
+public:
+    std::vector<PinnedEntry> load();
+    void save(const std::vector<PinnedEntry>& entries);
+
+    static std::vector<PinnedEntry> importMyDockFinder();
+    static std::vector<PinnedEntry> defaults();
+    static std::wstring findMyDockFinder();
+
+private:
+    static std::wstring path();
+};
+
+} // namespace tahoe

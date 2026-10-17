@@ -1,0 +1,4 @@
+#include "resource.h"
+
+// Ищется по include-путям (CMake передаёт shaders/ через target_include_directories)
+IDR_GLASS_HLSL RCDATA "glass.hlsl"

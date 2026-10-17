@@ -1,0 +1,926 @@
+#include "ui/Dock.h"
+#include "core/Log.h"
+#include "core/Paths.h"
+#include "platform/Launcher.h"
+#include "render/Draw2D.h"
+#include "render/Snapshot.h"
+
+namespace tahoe {
+
+namespace {
+
+constexpr wchar_t kVisualClass[] = L"TahoeShell.DockVisual";
+constexpr wchar_t kHitClass[] = L"TahoeShell.DockHit";
+constexpr wchar_t kRecycleBin[] = L"::{645FF040-5081-101B-9F08-00AA002F954E}";
+
+enum MenuId : UINT {
+    kMenuPin = 1,
+    kMenuReveal,
+    kMenuHide,
+    kMenuQuit,
+    kMenuOpen,
+    kMenuEmptyTrash,
+    kMenuWindowBase = 1000,
+};
+
+// Иконка «во всю плитку» (квадрат/скруглённый квадрат) → обрезаем сквирклом; иначе — на подложку.
+bool isFullBleed(const IconImage& img) {
+    int minX = img.width, minY = img.height, maxX = -1, maxY = -1;
+    for (int y = 0; y < img.height; ++y)
+        for (int x = 0; x < img.width; ++x)
+            if (img.pixels[((size_t)y * img.width + x) * 4 + 3] > 200) {
+                minX = std::min(minX, x); maxX = std::max(maxX, x);
+                minY = std::min(minY, y); maxY = std::max(maxY, y);
+            }
+    if (maxX < 0) return false;
+    int bw = maxX - minX + 1, bh = maxY - minY + 1;
+    if (bw < img.width * 0.8 || bh < img.height * 0.8) return false;
+    size_t filled = 0;
+    for (int y = minY; y <= maxY; ++y)
+        for (int x = minX; x <= maxX; ++x)
+            if (img.pixels[((size_t)y * img.width + x) * 4 + 3] > 200) ++filled;
+    return (double)filled / ((double)bw * bh) >= 0.86;
+}
+
+D2D1_RECT_F opaqueBounds(const IconImage& img) {
+    int minX = img.width, minY = img.height, maxX = -1, maxY = -1;
+    for (int y = 0; y < img.height; ++y)
+        for (int x = 0; x < img.width; ++x)
+            if (img.pixels[((size_t)y * img.width + x) * 4 + 3] > 24) {
+                minX = std::min(minX, x); maxX = std::max(maxX, x);
+                minY = std::min(minY, y); maxY = std::max(maxY, y);
+            }
+    if (maxX < 0) return D2D1::RectF(0, 0, (float)img.width, (float)img.height);
+    return D2D1::RectF((float)minX, (float)minY, (float)maxX + 1, (float)maxY + 1);
+}
+
+bool isPackagedExe(const std::wstring& exe) { return exe.find(L"\\windowsapps\\") != std::wstring::npos; }
+
+} // namespace
+
+// ───────────────────────────── окна ─────────────────────────────
+
+void Dock::createWindows() {
+    HINSTANCE inst = GetModuleHandleW(nullptr);
+    static bool registered = false;
+    if (!registered) {
+        WNDCLASSEXW wc{sizeof(wc)};
+        wc.lpfnWndProc = visualProc;
+        wc.hInstance = inst;
+        wc.lpszClassName = kVisualClass;
+        RegisterClassExW(&wc);
+        wc.lpfnWndProc = hitProc;
+        wc.lpszClassName = kHitClass;
+        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        RegisterClassExW(&wc);
+        registered = true;
+    }
+    const DWORD common = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP;
+    // Визуальное окно полностью прозрачно для мыши: клики проходят сквозь него.
+    visual_ = CreateWindowExW(common | WS_EX_LAYERED | WS_EX_TRANSPARENT, kVisualClass, L"TahoeShell Dock", WS_POPUP,
+                              0, 0, 1, 1, nullptr, nullptr, inst, this);
+    SetLayeredWindowAttributes(visual_, 0, 255, LWA_ALPHA);
+    // Окно ввода без содержимого (невидимо); форма — SetWindowRgn по фигуре Dock.
+    hit_ = CreateWindowExW(common, kHitClass, L"TahoeShell Dock Input", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, inst, this);
+    SetWindowDisplayAffinity(visual_, WDA_EXCLUDEFROMCAPTURE);
+    SetWindowDisplayAffinity(hit_, WDA_EXCLUDEFROMCAPTURE);
+    // Без анимаций DWM при показе/скрытии — анимируем сами
+    BOOL noTransitions = TRUE;
+    DwmSetWindowAttribute(visual_, DWMWA_TRANSITIONS_FORCEDISABLED, &noTransitions, sizeof(noTransitions));
+    DwmSetWindowAttribute(hit_, DWMWA_TRANSITIONS_FORCEDISABLED, &noTransitions, sizeof(noTransitions));
+    env_.tracker->excludeWindow(visual_);
+    env_.tracker->excludeWindow(hit_);
+}
+
+float Dock::windowHeightPt() const {
+    const auto& t = env_.cfg->theme().dock;
+    const auto& m = env_.cfg->motion().dock;
+    float iconMax = t.magnification ? t.magnifiedSize : t.tileSize;
+    float bounce = (float)std::max(m.launchHeightTiles, m.attentionHeightTiles) * t.tileSize;
+    float tip = t.tooltipFontSize * 1.4f + t.tooltipPaddingV * 2;
+    return t.bottomMargin + t.paddingV + iconMax + bounce + t.tooltipGap + tip + env_.cfg->glass().shadowRadius + 8;
+}
+
+void Dock::positionWindows() {
+    int monW = monitor_.rect.right - monitor_.rect.left;
+    int monH = monitor_.rect.bottom - monitor_.rect.top;
+    int h = std::min(monH, (int)std::ceil(windowHeightPt() * scale_));
+    int x = monitor_.rect.left, y = monitor_.rect.bottom - h;
+    for (HWND w : {visual_, hit_})
+        SetWindowPos(w, HWND_TOPMOST, x, y, monW, h, SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    if (!surface_.hwnd()) surface_.create(*env_.dev, visual_, monW, h);
+    else surface_.resize(monW, h);
+    if (backdropRegion_ >= 0) backdrop_.setRegionRect(backdropRegion_, RECT{0, monH - h, monW, monH});
+    lastHitRects_.clear();
+
+    const auto& t = env_.cfg->theme().dock;
+    if (t.reserveSpace) {
+        int thickness = (int)std::ceil((t.bottomMargin + t.tileSize + t.paddingV * 2) * scale_);
+        appBar_.reserve(ABE_BOTTOM, monitor_.rect, thickness);
+    } else {
+        appBar_.remove();
+    }
+}
+
+bool Dock::create(const Env& env, const MonitorInfo& monitor) {
+    env_ = env;
+    monitor_ = monitor;
+    scale_ = monitor.scale * env.cfg->theme().uiScale;
+    createWindows();
+    backdropRegion_ = backdrop_.addRegion();
+    backdrop_.start(*env.dev, monitor.handle, env.appWindow, 0);
+    env_.dev->d2d->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), &brush_);
+    appBar_.onFullscreen([this](bool fs) { setFullscreenHidden(fs); });
+    loadPinned();
+    applyConfig();
+    onWindowsChanged();
+    // При старте иконки «въезжают» сразу на место — без анимации появления
+    for (auto& it : items_) {
+        it->slot.snap(it->removing ? 0 : 1);
+        it->dot.snap(it->running() ? 1 : 0);
+    }
+    ShowWindow(visual_, SW_SHOWNOACTIVATE);
+    ShowWindow(hit_, SW_SHOWNOACTIVATE);
+    markDirty();
+    return true;
+}
+
+void Dock::destroy() {
+    appBar_.remove();
+    backdrop_.stop();
+    surface_.destroy();
+    for (HWND w : {visual_, hit_})
+        if (w) DestroyWindow(w);
+    visual_ = hit_ = nullptr;
+}
+
+void Dock::setMonitor(const MonitorInfo& monitor) {
+    monitor_ = monitor;
+    backdrop_.stop();
+    backdrop_.start(*env_.dev, monitor.handle, env_.appWindow, 0);
+    applyConfig();
+}
+
+void Dock::setFullscreenHidden(bool hidden) {
+    if (hidden == fullscreenHidden_) return;
+    fullscreenHidden_ = hidden;
+    for (HWND w : {visual_, hit_}) ShowWindow(w, hidden ? SW_HIDE : SW_SHOWNOACTIVATE);
+    if (!hidden) markDirty();
+}
+
+void Dock::applyConfig() {
+    scale_ = monitor_.scale * env_.cfg->theme().uiScale;
+    const auto& t = env_.cfg->theme();
+    tooltipFormat_ = makeTextFormat(env_.dev->dwrite.Get(), t.fontFamilies, pt(t.dock.tooltipFontSize));
+    fpsFormat_ = makeTextFormat(env_.dev->dwrite.Get(), {L"Cascadia Mono", L"Consolas"}, pt(11));
+    tipLayout_.Reset();
+    tipText_.clear();
+    const float eps = 0.02f;
+    magnify_.setEpsilon(0.001);
+    tipOpacity_.setEpsilon(0.002);
+    for (auto& it : items_) {
+        it->slot.setEpsilon(0.001);
+        it->dot.setEpsilon(0.002);
+        it->press.setEpsilon(0.002);
+    }
+    (void)eps;
+    positionWindows();
+    rebuildAllTiles();
+    markDirty();
+}
+
+// ───────────────────────────── модель ─────────────────────────────
+
+void Dock::loadPinned() {
+    items_.clear();
+    for (auto& e : store_.load()) {
+        auto item = std::make_unique<DockItem>();
+        item->kind = e.kind;
+        item->pinned = true;
+        item->entry = e;
+        items_.push_back(std::move(item));
+    }
+    // Гарантируем разделитель и Корзину в конце (как в macOS)
+    if (separatorIndex() < 0) {
+        auto sep = std::make_unique<DockItem>();
+        sep->kind = PinnedEntry::Kind::Separator;
+        sep->pinned = true;
+        items_.push_back(std::move(sep));
+    }
+    for (auto& it : items_) requestIcon(*it);
+}
+
+void Dock::savePinned() {
+    std::vector<PinnedEntry> entries;
+    for (auto& it : items_) {
+        if (!it->pinned) continue;
+        PinnedEntry e = it->entry;
+        e.kind = it->kind;
+        entries.push_back(std::move(e));
+    }
+    store_.save(entries);
+}
+
+int Dock::separatorIndex() const {
+    for (size_t i = 0; i < items_.size(); ++i)
+        if (items_[i]->kind == PinnedEntry::Kind::Separator) return (int)i;
+    return -1;
+}
+
+DockItem* Dock::findItemForApp(const AppIdentity& app) {
+    std::wstring aumid = toLower(app.aumid);
+    for (auto& it : items_) {
+        if (it->kind != PinnedEntry::Kind::App || (it->removing && it->pinned)) continue;
+        if (!it->pinned && it->runKey == app.key()) return it.get();
+        if (!it->entry.aumid.empty() && it->entry.aumid == aumid) return it.get();
+        if (!it->entry.exe.empty() && it->entry.exe == app.exePath) return it.get();
+    }
+    return nullptr;
+}
+
+void Dock::onWindowsChanged() {
+    for (auto& it : items_) it->windows.clear();
+    for (auto& w : env_.tracker->windows()) {
+        DockItem* it = findItemForApp(w.app);
+        if (!it) {
+            auto item = std::make_unique<DockItem>();
+            item->kind = PinnedEntry::Kind::App;
+            item->runKey = w.app.key();
+            item->entry.exe = w.app.exePath;
+            item->entry.aumid = toLower(w.app.aumid);
+            bool packaged = !w.app.aumid.empty() && (w.app.exePath.empty() || isPackagedExe(w.app.exePath));
+            item->entry.launch = packaged ? L"aumid:" + w.app.aumid : w.app.exePath;
+            item->entry.name = packaged ? displayNameForAumid(w.app.aumid) : L"";
+            if (item->entry.name.empty()) item->entry.name = displayNameForExe(w.app.exePath);
+            item->slot.setEpsilon(0.001);
+            item->dot.setEpsilon(0.002);
+            item->press.setEpsilon(0.002);
+            item->slot.snap(0);
+            item->slot.setTarget(1, env_.cfg->motion().dock.slot);
+            it = item.get();
+            requestIcon(*item);
+            int sep = separatorIndex();
+            items_.insert(sep >= 0 ? items_.begin() + sep : items_.end(), std::move(item));
+        }
+        it->windows.push_back(w.hwnd);
+    }
+    const auto& mo = env_.cfg->motion().dock;
+    for (auto& it : items_) {
+        if (it->kind != PinnedEntry::Kind::App) continue;
+        it->dot.setTarget(it->running() ? 1 : 0, mo.dot);
+        if (!it->pinned && !it->running() && !it->removing) {
+            it->removing = true;
+            it->slot.setTarget(0, mo.slot);
+        } else if (it->removing && it->running()) {
+            it->removing = false;
+            it->slot.setTarget(1, mo.slot);
+        }
+        if (it->running() && it->bounce == DockItem::Bounce::Launch) requestBounceStop(*it);
+    }
+    markDirty();
+}
+
+void Dock::onFlash(HWND hwnd) {
+    for (auto& it : items_) {
+        if (std::find(it->windows.begin(), it->windows.end(), hwnd) == it->windows.end()) continue;
+        if (std::find(it->windows.begin(), it->windows.end(), env_.tracker->foreground()) != it->windows.end()) return;
+        if (it->bounce == DockItem::Bounce::None) startBounce(*it, DockItem::Bounce::Attention);
+        return;
+    }
+}
+
+void Dock::onForeground(HWND hwnd) {
+    for (auto& it : items_)
+        if (it->bounce == DockItem::Bounce::Attention &&
+            std::find(it->windows.begin(), it->windows.end(), hwnd) != it->windows.end())
+            requestBounceStop(*it);
+}
+
+// ───────────────────────────── иконки ─────────────────────────────
+
+void Dock::requestIcon(DockItem& item) {
+    std::wstring source;
+    if (item.kind == PinnedEntry::Kind::Separator) return;
+    if (item.kind == PinnedEntry::Kind::Trash) {
+        source = kRecycleBin;
+    } else if (!item.entry.icon.empty()) {
+        source = item.entry.icon;
+    } else if (item.entry.launch.rfind(L"aumid:", 0) == 0) {
+        source = item.entry.launch;
+    } else if (!item.entry.exe.empty() && !isPackagedExe(item.entry.exe)) {
+        source = item.entry.exe;
+    } else if (!item.entry.aumid.empty()) {
+        source = L"aumid:" + item.entry.aumid;
+    } else {
+        source = item.entry.launch;
+    }
+    item.iconRequest = env_.icons->request(source, 256);
+}
+
+void Dock::onIconReady(uint64_t id, IconImage image) {
+    for (auto& it : items_) {
+        if (it->iconRequest != id) continue;
+        it->image = std::move(image);
+        buildTile(*it);
+        markDirty();
+        return;
+    }
+}
+
+void Dock::rebuildAllTiles() {
+    for (auto& it : items_)
+        if (it->image.valid()) buildTile(*it);
+}
+
+void Dock::buildTile(DockItem& item) {
+    const auto& t = env_.cfg->theme().dock;
+    auto* d2d = env_.dev->d2d.Get();
+    auto* factory = env_.dev->d2dFactory.Get();
+    const float N = std::ceil(pt(t.magnification ? t.magnifiedSize : t.tileSize));
+    const auto props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET,
+                                               D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+    ComPtr<ID2D1Bitmap1> tile, content;
+    if (FAILED(d2d->CreateBitmap(D2D1::SizeU((UINT32)N, (UINT32)N), nullptr, 0, props, &tile))) return;
+    if (FAILED(d2d->CreateBitmap(D2D1::SizeU((UINT32)N, (UINT32)N), nullptr, 0, props, &content))) return;
+
+    ComPtr<ID2D1Bitmap> icon;
+    const IconImage& img = item.image;
+    if (img.valid())
+        d2d->CreateBitmap(D2D1::SizeU(img.width, img.height), img.pixels.data(), img.width * 4,
+                          D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)),
+                          &icon);
+
+    IconStyle style = t.iconStyle;
+    if (img.fromPack || item.kind == PinnedEntry::Kind::Trash) style = IconStyle::Original;
+    bool mask = false;
+    if (style == IconStyle::Auto) {
+        mask = img.valid() && isFullBleed(img);
+        style = IconStyle::Plate;
+    }
+
+    const Palette& pal = env_.cfg->palette();
+    const float P = N * t.iconFraction;          // сквиркл иконки
+    const float off = (N - P) * 0.5f;
+    auto squircle = makeSquircle(factory, 1.0f);
+    ComPtr<ID2D1TransformedGeometry> shape;
+    factory->CreateTransformedGeometry(squircle.Get(),
+                                       D2D1::Matrix3x2F::Scale(P, P) * D2D1::Matrix3x2F::Translation(off, off), &shape);
+
+    d2d->SetTarget(content.Get());
+    d2d->BeginDraw();
+    d2d->Clear(D2D1::ColorF(0, 0, 0, 0));
+    d2d->SetTransform(D2D1::Matrix3x2F::Identity());
+    if (style == IconStyle::Original) {
+        if (icon) {
+            float w = (float)img.width, h = (float)img.height;
+            float k = N / std::max(w, h);
+            D2D1_RECT_F dst = D2D1::RectF((N - w * k) / 2, (N - h * k) / 2, (N + w * k) / 2, (N + h * k) / 2);
+            d2d->DrawBitmap(icon.Get(), dst, 1.0f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, nullptr);
+        }
+    } else {
+        // Подложка Tahoe: сквиркл с вертикальным градиентом
+        ComPtr<ID2D1GradientStopCollection> stops;
+        D2D1_GRADIENT_STOP gs[2] = {{0, toD2D(pal.plateTop)}, {1, toD2D(pal.plateBottom)}};
+        d2d->CreateGradientStopCollection(gs, 2, &stops);
+        ComPtr<ID2D1LinearGradientBrush> grad;
+        d2d->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, off), D2D1::Point2F(0, off + P)),
+                                       stops.Get(), &grad);
+        if (mask && icon) {
+            // Иконка-квадрат: обрезаем по сквирклу
+            ComPtr<ID2D1Layer> layer;
+            d2d->CreateLayer(&layer);
+            d2d->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), shape.Get()), layer.Get());
+            d2d->FillGeometry(shape.Get(), grad.Get());
+            d2d->DrawBitmap(icon.Get(), D2D1::RectF(off, off, off + P, off + P), 1.0f,
+                            D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, opaqueBounds(img));
+            d2d->PopLayer();
+        } else {
+            d2d->FillGeometry(shape.Get(), grad.Get());
+            if (icon) {
+                D2D1_RECT_F src = opaqueBounds(img);
+                float sw = src.right - src.left, sh = src.bottom - src.top;
+                float C = P * t.plateContent;
+                float k = C / std::max(sw, sh);
+                float cx = N * 0.5f, cy = N * 0.5f;
+                D2D1_RECT_F dst = D2D1::RectF(cx - sw * k / 2, cy - sh * k / 2, cx + sw * k / 2, cy + sh * k / 2);
+                d2d->DrawBitmap(icon.Get(), dst, 1.0f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, src);
+            }
+        }
+        // Кромка «стекла» иконки: светлая сверху, исчезает книзу
+        ComPtr<ID2D1GradientStopCollection> rimStops;
+        D2D1_GRADIENT_STOP rs[2] = {{0, D2D1::ColorF(1, 1, 1, 0.42f)}, {0.6f, D2D1::ColorF(1, 1, 1, 0.0f)}};
+        d2d->CreateGradientStopCollection(rs, 2, &rimStops);
+        ComPtr<ID2D1LinearGradientBrush> rim;
+        d2d->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, off), D2D1::Point2F(0, off + P)),
+                                       rimStops.Get(), &rim);
+        d2d->DrawGeometry(shape.Get(), rim.Get(), std::max(1.0f, N / 96.0f));
+    }
+    d2d->EndDraw();
+
+    // Мягкая тень под иконкой (у паков иконок тень уже нарисована)
+    d2d->SetTarget(tile.Get());
+    d2d->BeginDraw();
+    d2d->Clear(D2D1::ColorF(0, 0, 0, 0));
+    if (style != IconStyle::Original) {
+        ComPtr<ID2D1Effect> shadow;
+        if (SUCCEEDED(d2d->CreateEffect(CLSID_D2D1Shadow, &shadow))) {
+            shadow->SetInput(0, content.Get());
+            shadow->SetValue(D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION, N / 64.0f);
+            shadow->SetValue(D2D1_SHADOW_PROP_COLOR, D2D1::Vector4F(0, 0, 0, 0.30f));
+            d2d->DrawImage(shadow.Get(), D2D1::Point2F(0, N / 96.0f));
+        }
+    }
+    d2d->DrawBitmap(content.Get());
+    d2d->EndDraw();
+    d2d->SetTarget(nullptr);
+    item.tile = tile;
+}
+
+// ───────────────────────────── подпрыгивание ─────────────────────────────
+
+double Dock::bounceCycle(const DockItem& item) const {
+    const auto& m = env_.cfg->motion().dock;
+    return item.bounce == DockItem::Bounce::Launch ? m.launchPeriod : m.attentionPeriod + m.attentionPause;
+}
+
+void Dock::startBounce(DockItem& item, DockItem::Bounce kind) {
+    item.bounce = kind;
+    item.bounceTime = 0;
+    item.bounceEnd = -1;
+    markDirty();
+}
+
+void Dock::requestBounceStop(DockItem& item) {
+    if (item.bounce == DockItem::Bounce::None || item.bounceEnd >= 0) return;
+    // Иконка не обрывает прыжок в воздухе — дожидается приземления
+    double cycle = bounceCycle(item);
+    item.bounceEnd = std::ceil(item.bounceTime / cycle) * cycle;
+    if (item.bounceEnd <= item.bounceTime) item.bounceEnd = item.bounceTime;
+}
+
+double Dock::bounceOffset(const DockItem& item) const {
+    if (item.bounce == DockItem::Bounce::None) return 0;
+    if (item.bounceEnd >= 0 && item.bounceTime >= item.bounceEnd) return 0;
+    const auto& m = env_.cfg->motion().dock;
+    const double tile = pt(env_.cfg->theme().dock.tileSize);
+    double period, height, local;
+    if (item.bounce == DockItem::Bounce::Launch) {
+        period = m.launchPeriod;
+        height = m.launchHeightTiles * tile;
+        local = std::fmod(item.bounceTime, period);
+    } else {
+        period = m.attentionPeriod;
+        height = m.attentionHeightTiles * tile;
+        local = std::fmod(item.bounceTime, period + m.attentionPause);
+        if (local >= period) return 0;
+    }
+    double ph = local / period;
+    return 4.0 * height * ph * (1.0 - ph); // баллистика: вверх с замедлением, вниз с ускорением
+}
+
+// ───────────────────────────── кадр ─────────────────────────────
+
+void Dock::markDirty() {
+    dirty_ = true;
+    if (env_.requestFrame) env_.requestFrame();
+}
+
+void Dock::onBackdropFrame() {
+    if (backdrop_.update() != 0) markDirty();
+}
+
+bool Dock::tick(double dt) {
+    const auto& m = env_.cfg->motion().dock;
+    bool anim = magnify_.step(dt);
+    for (auto& it : items_) {
+        anim |= it->slot.step(dt);
+        anim |= it->dot.step(dt);
+        anim |= it->press.step(dt);
+        if (it->bounce != DockItem::Bounce::None) {
+            it->bounceTime += dt;
+            if (it->bounce == DockItem::Bounce::Launch && it->bounceTime > m.launchTimeout) requestBounceStop(*it);
+            if (it->bounce == DockItem::Bounce::Attention &&
+                it->bounceTime >= bounceCycle(*it) * m.attentionMaxBounces)
+                requestBounceStop(*it);
+            if (it->bounceEnd >= 0 && it->bounceTime >= it->bounceEnd) it->bounce = DockItem::Bounce::None;
+            anim = true;
+        }
+    }
+    // Удаляем исчезнувшие иконки, когда их слот схлопнулся
+    size_t before = items_.size();
+    items_.erase(std::remove_if(items_.begin(), items_.end(),
+                                [](const std::unique_ptr<DockItem>& it) {
+                                    return it->removing && it->slot.resting() && it->slot.value() <= 0.001;
+                                }),
+                 items_.end());
+    if (items_.size() != before) {
+        hoverIndex_ = -1;
+        tipIndex_ = -1;
+        pressIndex_ = -1;
+    }
+    anim |= tipOpacity_.step(dt);
+    if (anim) dirty_ = true;
+    return anim;
+}
+
+void Dock::layout() {
+    const auto& t = env_.cfg->theme().dock;
+    const float W = (float)surface_.width(), H = (float)surface_.height();
+    const float tile = pt(t.tileSize);
+
+    std::vector<float> widths(items_.size());
+    float total = 0;
+    for (size_t i = 0; i < items_.size(); ++i) {
+        float base = items_[i]->kind == PinnedEntry::Kind::Separator ? tile * t.separatorSlot : tile;
+        widths[i] = base * (float)std::max(0.0, items_[i]->slot.value());
+        total += widths[i];
+    }
+    const float restLeft = W * 0.5f - total * 0.5f;
+
+    // Магнификация: масштаб — cos² от расстояния до курсора; позиции — интеграл масштаба,
+    // поэтому точка под курсором неподвижна, а соседи раздвигаются в обе стороны.
+    const float M = t.magnification ? t.magnifiedSize / t.tileSize : 1.0f;
+    const float k = (M - 1.0f) * (float)std::max(0.0, magnify_.value());
+    const float R = std::max(1.0f, t.influenceTiles * tile);
+    const float uc = hoverX_;
+    auto G = [R](float x) {
+        if (std::abs(x) >= R) return std::copysign(R * 0.5f, x);
+        return x * 0.5f + R / (2.0f * (float)kPi) * std::sin((float)kPi * x / R);
+    };
+    auto X = [&](float u) { return u + k * G(u - uc); };
+
+    const float platterBottom = H - pt(t.bottomMargin);
+    const float platterH = tile + pt(t.paddingV) * 2;
+    const float iconBase = platterBottom - pt(t.paddingV);
+
+    float u = restLeft;
+    for (size_t i = 0; i < items_.size(); ++i) {
+        auto& it = *items_[i];
+        float a = X(u), b = X(u + widths[i]);
+        u += widths[i];
+        it.slotLeft = a;
+        it.slotRight = b;
+        float size = b - a;
+        float lift = (float)bounceOffset(it);
+        it.iconRect = RectF{a, iconBase - size - lift, size, size};
+    }
+    const float left = X(restLeft) - pt(t.paddingH);
+    const float right = X(restLeft + total) + pt(t.paddingH);
+    platter_ = RectF{left, platterBottom - platterH, right - left, platterH};
+
+    // Иконка под курсором
+    hoverIndex_ = -1;
+    if (hovering_) hoverIndex_ = itemAt(hoverX_, hoverY_);
+    for (size_t i = 0; i < items_.size(); ++i) items_[i]->hovered = (int)i == hoverIndex_;
+}
+
+int Dock::itemAt(float x, float y) const {
+    for (size_t i = 0; i < items_.size(); ++i) {
+        auto& it = *items_[i];
+        if (it.kind == PinnedEntry::Kind::Separator || it.removing) continue;
+        if (x >= it.slotLeft && x < it.slotRight && y >= std::min(it.iconRect.y, platter_.y) && y <= platter_.bottom())
+            return (int)i;
+    }
+    return -1;
+}
+
+void Dock::updateHitRegion() {
+    std::vector<RECT> rects;
+    rects.push_back(RECT{(LONG)std::floor(platter_.x), (LONG)std::floor(platter_.y), (LONG)std::ceil(platter_.right()),
+                         (LONG)std::ceil(platter_.bottom())});
+    for (auto& it : items_) {
+        if (it->kind == PinnedEntry::Kind::Separator) continue;
+        const RectF& r = it->iconRect;
+        if (r.y < platter_.y)
+            rects.push_back(RECT{(LONG)std::floor(r.x), (LONG)std::floor(r.y), (LONG)std::ceil(r.right()), (LONG)std::ceil(platter_.y) + 1});
+    }
+    if (rects.size() == lastHitRects_.size() &&
+        std::equal(rects.begin(), rects.end(), lastHitRects_.begin(), [](const RECT& a, const RECT& b) { return EqualRect(&a, &b); }))
+        return;
+    lastHitRects_ = rects;
+    const int rad = (int)std::round(pt(env_.cfg->theme().dock.cornerRadius) * 2);
+    HRGN rgn = CreateRoundRectRgn(rects[0].left, rects[0].top, rects[0].right + 1, rects[0].bottom + 1, rad, rad);
+    for (size_t i = 1; i < rects.size(); ++i) {
+        HRGN r = CreateRectRgnIndirect(&rects[i]);
+        CombineRgn(rgn, rgn, r, RGN_OR);
+        DeleteObject(r);
+    }
+    SetWindowRgn(hit_, rgn, FALSE); // система владеет rgn
+}
+
+void Dock::render(const std::wstring& fpsText) {
+    if (!dirty_ || fullscreenHidden_ || !surface_.hwnd()) return;
+    if (!surface_.ready()) return; // очередь занята — попробуем на следующем тике
+    dirty_ = false;
+    layout();
+    updateHitRegion();
+
+    const auto& theme = env_.cfg->theme();
+    const auto& t = theme.dock;
+    const auto& mo = env_.cfg->motion().dock;
+    const GlassStyle& style = env_.cfg->glass();
+    const Palette& pal = env_.cfg->palette();
+    auto* d2d = env_.dev->d2d.Get();
+    const UINT W = surface_.width(), H = surface_.height();
+
+    SIZE bgSize = backdrop_.regionSize(backdropRegion_);
+    BackdropView bg{backdrop_.regionSrv(backdropRegion_), (UINT)bgSize.cx, (UINT)bgSize.cy, 0, 0};
+
+    ID3D11RenderTargetView* rtv = surface_.beginFrame();
+    GlassShape plat;
+    plat.rect = platter_;
+    plat.radius = pt(t.cornerRadius);
+    plat.cornerExponent = t.cornerExponent;
+    env_.glass->draw(rtv, W, H, bg, style, plat, scale_, theme.glassDebug);
+
+    d2d->SetTarget(surface_.d2dTarget());
+    d2d->BeginDraw();
+    d2d->SetTransform(D2D1::Matrix3x2F::Identity());
+
+    // Разделитель
+    for (auto& it : items_) {
+        if (it->kind != PinnedEntry::Kind::Separator) continue;
+        float cx = (it->slotLeft + it->slotRight) * 0.5f;
+        float h = pt(t.tileSize) * t.separatorHeightFraction;
+        float cy = platter_.cy();
+        brush_->SetColor(toD2D(pal.separator));
+        d2d->FillRectangle(D2D1::RectF(cx - pt(t.separatorWidth) * 0.5f, cy - h * 0.5f, cx + pt(t.separatorWidth) * 0.5f, cy + h * 0.5f),
+                           brush_.Get());
+    }
+    // Иконки
+    for (auto& it : items_) {
+        if (it->kind == PinnedEntry::Kind::Separator || !it->tile) continue;
+        const RectF& r = it->iconRect;
+        if (r.w < 0.5f) continue;
+        d2d->DrawBitmap(it->tile.Get(), toD2D(r), 1.0f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, nullptr);
+        float darken = (float)(it->press.value() * mo.pressDarken);
+        if (darken > 0.002f) {
+            d2d->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+            brush_->SetColor(D2D1::ColorF(0, 0, 0, darken));
+            d2d->FillOpacityMask(it->tile.Get(), brush_.Get(), toD2D(r), nullptr);
+            d2d->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        }
+    }
+    // Индикаторы запущенных приложений
+    for (auto& it : items_) {
+        float a = (float)it->dot.value();
+        if (a < 0.002f) continue;
+        Color c = pal.dot;
+        c.a *= a;
+        brush_->SetColor(toD2D(c));
+        float cx = it->iconRect.cx();
+        float cy = platter_.bottom() - pt(t.dotOffset);
+        float rr = pt(t.dotSize) * 0.5f;
+        d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rr, rr), brush_.Get());
+    }
+    if (!fpsText.empty() && fpsFormat_) {
+        brush_->SetColor(D2D1::ColorF(1, 1, 1, 0.9f));
+        d2d->DrawTextW(fpsText.c_str(), (UINT32)fpsText.size(), fpsFormat_.Get(),
+                       D2D1::RectF(platter_.x, platter_.y - pt(18), platter_.x + pt(300), platter_.y - pt(4)), brush_.Get());
+    }
+    d2d->EndDraw();
+
+    // Подпись над иконкой
+    const bool showTip = hovering_ && hoverIndex_ >= 0 && pressIndex_ < 0;
+    if (showTip) {
+        tipIndex_ = hoverIndex_;
+        const std::wstring& name = items_[tipIndex_]->name();
+        if (name != tipText_ || !tipLayout_) {
+            tipText_ = name;
+            tipLayout_.Reset();
+            env_.dev->dwrite->CreateTextLayout(tipText_.c_str(), (UINT32)tipText_.size(), tooltipFormat_.Get(), 2000, 200, &tipLayout_);
+        }
+    }
+    tipOpacity_.setTarget(showTip ? 1.0 : 0.0, mo.tooltipFade);
+    if (!tipOpacity_.resting()) dirty_ = true;
+    float tipA = (float)clamp01(tipOpacity_.value());
+    if (tipA > 0.002f && tipLayout_ && tipIndex_ >= 0 && tipIndex_ < (int)items_.size()) {
+        DWRITE_TEXT_METRICS tm{};
+        tipLayout_->GetMetrics(&tm);
+        const RectF& ir = items_[tipIndex_]->iconRect;
+        float w = tm.width + pt(t.tooltipPaddingH) * 2;
+        float h = tm.height + pt(t.tooltipPaddingV) * 2;
+        float x = std::clamp(ir.cx() - w * 0.5f, 2.0f, (float)W - w - 2.0f);
+        float y = std::min(ir.y, platter_.y) - pt(t.tooltipGap) - h;
+        GlassShape tip;
+        tip.rect = RectF{std::round(x), std::round(y), std::round(w), std::round(h)};
+        tip.radius = h * 0.5f;
+        tip.cornerExponent = 2.0f;
+        tip.opacity = tipA;
+        tip.blurOverride = theme.tooltipGlass.blur;
+        tip.bezelOverride = theme.tooltipGlass.bezel;
+        tip.refractionOverride = theme.tooltipGlass.refraction;
+        tip.tintBoost = theme.tooltipGlass.tintBoost;
+        env_.glass->draw(rtv, W, H, bg, style, tip, scale_, GlassDebug::Off);
+        d2d->BeginDraw();
+        Color tc = pal.tooltipText;
+        tc.a *= tipA;
+        brush_->SetColor(toD2D(tc));
+        d2d->DrawTextLayout(D2D1::Point2F(tip.rect.x + pt(t.tooltipPaddingH), tip.rect.y + pt(t.tooltipPaddingV)),
+                            tipLayout_.Get(), brush_.Get());
+        d2d->EndDraw();
+    }
+    d2d->SetTarget(nullptr);
+    if (!snapshotPath_.empty()) {
+        ComPtr<ID3D11Resource> res;
+        rtv->GetResource(&res);
+        ComPtr<ID3D11Texture2D> tex;
+        res.As(&tex);
+        saveCompositePng(*env_.dev, tex.Get(), backdrop_.regionTexture(backdropRegion_), snapshotPath_);
+        snapshotPath_.clear();
+        if (snapshotDone_) {
+            auto done = std::move(snapshotDone_);
+            snapshotDone_ = nullptr;
+            done();
+        }
+    }
+    surface_.present();
+}
+
+void Dock::requestSnapshot(std::wstring path, std::function<void()> done) {
+    snapshotPath_ = std::move(path);
+    snapshotDone_ = std::move(done);
+    markDirty();
+}
+
+void Dock::simulateHover(float fraction) {
+    layout();
+    hovering_ = true;
+    hoverX_ = platter_.x + platter_.w * fraction;
+    hoverY_ = platter_.cy();
+    magnify_.snap(1.0);
+    markDirty();
+}
+
+// ───────────────────────────── ввод ─────────────────────────────
+
+LRESULT CALLBACK Dock::visualProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_NCHITTEST) return HTTRANSPARENT;
+    if (msg == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+LRESULT CALLBACK Dock::hitProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_NCCREATE) {
+        auto cs = reinterpret_cast<CREATESTRUCTW*>(lp);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
+    }
+    auto self = reinterpret_cast<Dock*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (self && self->hit_ == hwnd) return self->onHitMessage(msg, wp, lp);
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+LRESULT Dock::onHitMessage(UINT msg, WPARAM wp, LPARAM lp) {
+    const auto& mo = env_.cfg->motion().dock;
+    switch (msg) {
+    case WM_MOUSEACTIVATE:
+        return MA_NOACTIVATE;
+    case WM_MOUSEMOVE: {
+        if (!tracking_) {
+            TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, hit_, 0};
+            TrackMouseEvent(&tme);
+            tracking_ = true;
+        }
+        hoverX_ = (float)GET_X_LPARAM(lp);
+        hoverY_ = (float)GET_Y_LPARAM(lp);
+        if (!hovering_) {
+            hovering_ = true;
+            magnify_.setTarget(1.0, mo.magnifyEnter);
+        }
+        markDirty();
+        return 0;
+    }
+    case WM_MOUSELEAVE:
+        tracking_ = false;
+        if (GetCapture() == hit_) return 0;
+        hovering_ = false;
+        magnify_.setTarget(0.0, mo.magnifyExit);
+        markDirty();
+        return 0;
+    case WM_LBUTTONDOWN: {
+        layout();
+        int idx = itemAt((float)GET_X_LPARAM(lp), (float)GET_Y_LPARAM(lp));
+        pressIndex_ = idx;
+        if (idx >= 0) items_[idx]->press.setTarget(1.0, mo.press);
+        SetCapture(hit_);
+        markDirty();
+        return 0;
+    }
+    case WM_LBUTTONUP: {
+        int pressed = pressIndex_;
+        pressIndex_ = -1;
+        if (GetCapture() == hit_) ReleaseCapture();
+        int idx = itemAt((float)GET_X_LPARAM(lp), (float)GET_Y_LPARAM(lp));
+        if (pressed >= 0 && pressed < (int)items_.size()) {
+            items_[pressed]->press.setTarget(0.0, mo.press);
+            if (idx == pressed) clickItem(idx);
+        }
+        markDirty();
+        return 0;
+    }
+    case WM_CAPTURECHANGED:
+        if (pressIndex_ >= 0 && pressIndex_ < (int)items_.size()) items_[pressIndex_]->press.setTarget(0.0, mo.press);
+        pressIndex_ = -1;
+        markDirty();
+        return 0;
+    case WM_RBUTTONUP: {
+        int idx = itemAt((float)GET_X_LPARAM(lp), (float)GET_Y_LPARAM(lp));
+        if (idx >= 0) {
+            POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+            ClientToScreen(hit_, &p);
+            showContextMenu(idx, p);
+        }
+        return 0;
+    }
+    }
+    return DefWindowProcW(hit_, msg, wp, lp);
+}
+
+void Dock::clickItem(int index) {
+    auto& it = *items_[index];
+    if (it.kind == PinnedEntry::Kind::Trash) {
+        openShellPath(L"shell:RecycleBinFolder");
+        return;
+    }
+    if (it.kind != PinnedEntry::Kind::App) return;
+    if (!it.running()) {
+        launchApp(it.entry.launch, it.entry.args);
+        startBounce(it, DockItem::Bounce::Launch);
+        return;
+    }
+    // Как в macOS: клик по уже активному приложению ничего не сворачивает.
+    HWND fg = env_.tracker->foreground();
+    bool isActive = std::find(it.windows.begin(), it.windows.end(), fg) != it.windows.end();
+    HWND target = nullptr;
+    for (HWND w : it.windows)
+        if (!IsIconic(w)) { target = w; break; }
+    if (isActive && target) return;
+    activateWindow(target ? target : it.windows.front());
+}
+
+void Dock::togglePin(int index) {
+    auto& it = *items_[index];
+    if (it.kind != PinnedEntry::Kind::App) return;
+    it.pinned = !it.pinned;
+    if (!it.pinned) {
+        if (it.running()) {
+            it.runKey = identifyWindow(it.windows.front()).key();
+        } else {
+            it.removing = true;
+            it.slot.setTarget(0, env_.cfg->motion().dock.slot);
+        }
+    }
+    savePinned();
+    markDirty();
+}
+
+void Dock::showContextMenu(int index, POINT screen) {
+    auto& it = *items_[index];
+    HMENU menu = CreatePopupMenu();
+    if (it.kind == PinnedEntry::Kind::Trash) {
+        AppendMenuW(menu, MF_STRING, kMenuOpen, L"Открыть");
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING, kMenuEmptyTrash, L"Очистить Корзину");
+    } else {
+        for (size_t i = 0; i < it.windows.size() && i < 12; ++i) {
+            wchar_t title[256] = {};
+            GetWindowTextW(it.windows[i], title, (int)std::size(title));
+            AppendMenuW(menu, MF_STRING, kMenuWindowBase + (UINT)i, title[0] ? title : it.name().c_str());
+        }
+        if (!it.windows.empty()) AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING | (it.pinned ? MF_CHECKED : 0), kMenuPin, L"Оставить в Dock");
+        if (!it.entry.exe.empty()) AppendMenuW(menu, MF_STRING, kMenuReveal, L"Показать в Проводнике");
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        if (it.running()) {
+            AppendMenuW(menu, MF_STRING, kMenuHide, L"Скрыть");
+            AppendMenuW(menu, MF_STRING, kMenuQuit, L"Завершить");
+        } else {
+            AppendMenuW(menu, MF_STRING, kMenuOpen, L"Открыть");
+        }
+    }
+    POINT anchor{(LONG)std::round(it.iconRect.cx()), (LONG)std::round(std::min(it.iconRect.y, platter_.y) - pt(6))};
+    ClientToScreen(hit_, &anchor);
+    (void)screen;
+    SetForegroundWindow(env_.appWindow);
+    UINT cmd = (UINT)TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_BOTTOMALIGN | TPM_CENTERALIGN | TPM_RIGHTBUTTON,
+                                      anchor.x, anchor.y, env_.appWindow, nullptr);
+    PostMessageW(env_.appWindow, WM_NULL, 0, 0);
+    DestroyMenu(menu);
+    if (index >= (int)items_.size() || items_[index].get() != &it) return; // Dock изменился, пока меню было открыто
+
+    switch (cmd) {
+    case kMenuPin: togglePin(index); break;
+    case kMenuReveal: revealInExplorer(it.entry.exe); break;
+    case kMenuHide: for (HWND w : it.windows) minimizeWindow(w); break;
+    case kMenuQuit: for (HWND w : it.windows) closeWindow(w); break;
+    case kMenuOpen:
+        if (it.kind == PinnedEntry::Kind::Trash) openShellPath(L"shell:RecycleBinFolder");
+        else clickItem(index);
+        break;
+    case kMenuEmptyTrash: SHEmptyRecycleBinW(env_.appWindow, nullptr, 0); break; // Windows сама спросит подтверждение
+    default:
+        if (cmd >= kMenuWindowBase && cmd - kMenuWindowBase < it.windows.size()) activateWindow(it.windows[cmd - kMenuWindowBase]);
+    }
+}
+
+} // namespace tahoe

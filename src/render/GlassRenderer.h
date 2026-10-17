@@ -1,0 +1,48 @@
+#pragma once
+#include "core/Config.h"
+#include "render/Device.h"
+
+namespace tahoe {
+
+// Одна стеклянная фигура. Геометрия — в физических пикселях поверхности.
+struct GlassShape {
+    RectF rect;
+    float radius = 0;
+    float cornerExponent = 2.8f;   // 2 — обычная дуга, больше — «непрерывный» угол Apple
+    float opacity = 1;
+    float blurOverride = -1;       // pt; < 0 — из стиля
+    float bezelOverride = -1;
+    float refractionOverride = -1;
+    float tintBoost = 0;           // добавка к плотности тинта
+};
+
+struct BackdropView {
+    ID3D11ShaderResourceView* srv = nullptr;
+    UINT width = 0, height = 0;
+    float offsetX = 0, offsetY = 0; // положение поверхности внутри текстуры фона
+};
+
+class GlassRenderer {
+public:
+    // shaderDir — если задан и там есть glass.hlsl, шейдер берётся оттуда (горячая перезагрузка)
+    bool init(Device& dev, const std::wstring& shaderDir);
+    bool reloadShader();
+    const std::wstring& shaderPath() const { return shaderPath_; }
+
+    void draw(ID3D11RenderTargetView* rtv, UINT surfaceW, UINT surfaceH, const BackdropView& bg,
+              const GlassStyle& style, const GlassShape& shape, float scale, GlassDebug debug);
+
+private:
+    bool compile(const std::string& source);
+
+    Device* dev_ = nullptr;
+    std::wstring shaderPath_;
+    ComPtr<ID3D11VertexShader> vs_;
+    ComPtr<ID3D11PixelShader> ps_;
+    ComPtr<ID3D11Buffer> cb_;
+    ComPtr<ID3D11BlendState> blend_;
+    ComPtr<ID3D11SamplerState> sampler_;
+    ComPtr<ID3D11RasterizerState> raster_;
+};
+
+} // namespace tahoe

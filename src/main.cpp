@@ -1,0 +1,128 @@
+// TahoeShell — Dock и Menu Bar в стиле macOS Tahoe 26 для Windows 11.
+//
+// Процессы:
+//   TahoeShell.exe                 — watchdog: запускает рабочий процесс и следит за ним.
+//                                    Если тот упал — возвращает панель задач Windows и перезапускает его.
+//   TahoeShell.exe --child         — рабочий процесс (Dock, Menu Bar).
+//   TahoeShell.exe --restore-taskbar — аварийно вернуть панель задач.
+// Общие ключи: --config <папка>, --shaders <папка>.
+
+#include "app/App.h"
+#include "core/Log.h"
+#include "core/Paths.h"
+#include "platform/Taskbar.h"
+
+using namespace tahoe;
+
+namespace {
+
+struct Args {
+    bool child = false;
+    bool restoreTaskbar = false;
+    std::wstring configDir, shaderDir;
+    std::wstring snapshot;
+    float hover = -1;
+    bool exitAfter = false;
+};
+
+Args parseArgs() {
+    Args a;
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    for (int i = 1; i < argc; ++i) {
+        std::wstring s = argv[i];
+        if (s == L"--child") a.child = true;
+        else if (s == L"--restore-taskbar") a.restoreTaskbar = true;
+        else if (s == L"--config" && i + 1 < argc) a.configDir = argv[++i];
+        else if (s == L"--shaders" && i + 1 < argc) a.shaderDir = argv[++i];
+        else if (s == L"--snapshot" && i + 1 < argc) a.snapshot = argv[++i];
+        else if (s == L"--hover" && i + 1 < argc) a.hover = (float)_wtof(argv[++i]);
+        else if (s == L"--exit-after") a.exitAfter = true;
+    }
+    LocalFree(argv);
+    if (a.configDir.empty()) a.configDir = exeDir() + L"\\config";
+    return a;
+}
+
+std::wstring quote(const std::wstring& s) { return L"\"" + s + L"\""; }
+
+LONG WINAPI crashFilter(EXCEPTION_POINTERS*) {
+    // Последний шанс вернуть панель задач; watchdog сделает то же самое ещё раз.
+    Taskbar::restoreFromDisk();
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+int runWatchdog(const Args& args) {
+    HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\TahoeShell.Watchdog");
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        CloseHandle(mutex);
+        return 0; // уже запущен
+    }
+    logInit(appDataDir() + L"\\watchdog-log.txt");
+    wchar_t exe[MAX_PATH * 2];
+    GetModuleFileNameW(nullptr, exe, (DWORD)std::size(exe));
+    std::wstring cmd = quote(exe) + L" --child --config " + quote(args.configDir);
+    if (!args.shaderDir.empty()) cmd += L" --shaders " + quote(args.shaderDir);
+    if (!args.snapshot.empty()) cmd += L" --snapshot " + quote(args.snapshot);
+    if (args.hover >= 0) cmd += L" --hover " + std::to_wstring(args.hover);
+    if (args.exitAfter) cmd += L" --exit-after";
+
+    std::vector<ULONGLONG> crashes;
+    for (;;) {
+        STARTUPINFOW si{sizeof(si)};
+        PROCESS_INFORMATION pi{};
+        std::wstring line = cmd;
+        if (!CreateProcessW(exe, line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+            TLOG("watchdog: cannot start child (%lu)", GetLastError());
+            break;
+        }
+        CloseHandle(pi.hThread);
+        WaitForSingleObject(pi.hProcess, INFINITE);
+        DWORD code = 0;
+        GetExitCodeProcess(pi.hProcess, &code);
+        CloseHandle(pi.hProcess);
+        if (code == 0) break; // обычный выход
+        TLOG("watchdog: child exited with 0x%08lx", code);
+        Taskbar::restoreFromDisk();
+        // Перезапускаем только после настоящего падения (код исключения), не после «Снять задачу»
+        if (code < 0xC0000000u) break;
+        ULONGLONG now = GetTickCount64();
+        crashes.push_back(now);
+        crashes.erase(std::remove_if(crashes.begin(), crashes.end(), [&](ULONGLONG t) { return now - t > 60000; }), crashes.end());
+        if (crashes.size() >= 3) {
+            MessageBoxW(nullptr,
+                        L"TahoeShell несколько раз завершился с ошибкой и остановлен.\n"
+                        L"Панель задач Windows возвращена. Подробности — в %LOCALAPPDATA%\\TahoeShell\\log.txt",
+                        L"TahoeShell", MB_ICONWARNING);
+            break;
+        }
+    }
+    CloseHandle(mutex);
+    return 0;
+}
+
+} // namespace
+
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
+    Args args = parseArgs();
+    if (args.restoreTaskbar) {
+        Taskbar::restoreFromDisk();
+        return 0;
+    }
+    if (!args.child) return runWatchdog(args);
+
+    HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\TahoeShell.Child");
+    if (GetLastError() == ERROR_ALREADY_EXISTS) return 0;
+    SetUnhandledExceptionFilter(crashFilter);
+    logInit(appDataDir() + L"\\log.txt");
+    if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) return 3;
+    AppOptions opts{args.configDir, args.shaderDir, args.snapshot, args.hover, args.exitAfter};
+    int code = 0;
+    {
+        App app;
+        code = app.run(opts);
+    }
+    CoUninitialize();
+    CloseHandle(mutex);
+    return code;
+}

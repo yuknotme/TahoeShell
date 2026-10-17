@@ -1,0 +1,40 @@
+#pragma once
+#include "render/Device.h"
+
+namespace tahoe {
+
+// Содержимое окна через DirectComposition: composition swapchain (премультиплицированная альфа)
+// прикреплён к визуалу окна. D3D и D2D рисуют в один и тот же back buffer.
+class Surface {
+public:
+    bool create(Device& dev, HWND hwnd, UINT width, UINT height);
+    void destroy();
+    bool resize(UINT width, UINT height);
+
+    // Можно ли рисовать новый кадр (очередь swapchain не переполнена). Не блокирует.
+    bool ready();
+    // Начать кадр: очистить в прозрачный цвет и вернуть цели
+    ID3D11RenderTargetView* beginFrame();
+    ID2D1Bitmap1* d2dTarget() { return d2dTarget_.Get(); }
+    void present();
+
+    UINT width() const { return width_; }
+    UINT height() const { return height_; }
+    HWND hwnd() const { return hwnd_; }
+
+private:
+    bool createTargets();
+    void releaseTargets();
+
+    Device* dev_ = nullptr;
+    HWND hwnd_ = nullptr;
+    UINT width_ = 0, height_ = 0;
+    ComPtr<IDXGISwapChain2> swap_;
+    HANDLE waitable_ = nullptr;
+    ComPtr<ID3D11RenderTargetView> rtv_;
+    ComPtr<ID2D1Bitmap1> d2dTarget_;
+    ComPtr<IDCompositionTarget> target_;
+    ComPtr<IDCompositionVisual> visual_;
+};
+
+} // namespace tahoe

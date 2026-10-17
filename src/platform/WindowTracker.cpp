@@ -1,0 +1,144 @@
+#include "platform/WindowTracker.h"
+#include "core/Log.h"
+
+namespace tahoe {
+
+namespace {
+WindowTracker* g_tracker = nullptr;
+constexpr WPARAM kRescan = 1;
+}
+
+bool WindowTracker::isTaskbarWindow(HWND hwnd) {
+    if (!IsWindowVisible(hwnd)) return false;
+    LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    bool appWindow = (ex & WS_EX_APPWINDOW) != 0;
+    if (!appWindow) {
+        if (ex & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) return false;
+        if (GetWindow(hwnd, GW_OWNER) != nullptr) return false;
+    }
+    // Скрытые DWM окна: приостановленные UWP и пр. Окна на другом рабочем столе (CLOAKED_SHELL) — оставляем.
+    DWORD cloaked = 0;
+    if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked != 0 &&
+        cloaked != DWM_CLOAKED_SHELL)
+        return false;
+    wchar_t cls[64] = {};
+    GetClassNameW(hwnd, cls, (int)std::size(cls));
+    static const wchar_t* kSkip[] = {L"Progman", L"WorkerW", L"Shell_TrayWnd", L"Shell_SecondaryTrayWnd",
+                                     L"Windows.UI.Core.CoreWindow"};
+    for (auto s : kSkip)
+        if (wcscmp(cls, s) == 0) return false;
+    return true;
+}
+
+bool WindowTracker::start(HWND messageWindow) {
+    msgWnd_ = messageWindow;
+    g_tracker = this;
+    shellHookMsg_ = RegisterWindowMessageW(L"SHELLHOOK");
+    if (!RegisterShellHookWindow(messageWindow)) TLOG("tracker: RegisterShellHookWindow failed");
+
+    auto hook = [&](DWORD from, DWORD to) {
+        HWINEVENTHOOK h = SetWinEventHook(from, to, nullptr, winEventProc, 0, 0,
+                                          WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        if (h) hooks_.push_back(h);
+    };
+    hook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND);
+    hook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND);
+    hook(EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED);
+    foreground_ = GetForegroundWindow();
+    rescan();
+    return true;
+}
+
+void WindowTracker::stop() {
+    for (auto h : hooks_) UnhookWinEvent(h);
+    hooks_.clear();
+    if (msgWnd_) DeregisterShellHookWindow(msgWnd_);
+    g_tracker = nullptr;
+}
+
+void CALLBACK WindowTracker::winEventProc(HWINEVENTHOOK, DWORD event, HWND hwnd, LONG idObject, LONG idChild, DWORD, DWORD) {
+    if (!g_tracker || idObject != OBJID_WINDOW || idChild != CHILDID_SELF || !hwnd) return;
+    switch (event) {
+    case EVENT_SYSTEM_FOREGROUND:
+        g_tracker->foreground_ = hwnd;
+        if (g_tracker->onForeground) g_tracker->onForeground(hwnd);
+        break;
+    case EVENT_SYSTEM_MINIMIZESTART:
+    case EVENT_SYSTEM_MINIMIZEEND:
+    case EVENT_OBJECT_CLOAKED:
+    case EVENT_OBJECT_UNCLOAKED:
+        g_tracker->scheduleRescan();
+        break;
+    }
+}
+
+void WindowTracker::scheduleRescan() {
+    if (rescanPending_) return;
+    rescanPending_ = true;
+    PostMessageW(msgWnd_, WM_APP_WINEVENT, kRescan, 0);
+}
+
+bool WindowTracker::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_APP_WINEVENT && wp == kRescan) {
+        rescanPending_ = false;
+        rescan();
+        return true;
+    }
+    if (shellHookMsg_ && msg == shellHookMsg_) {
+        HWND hwnd = reinterpret_cast<HWND>(lp);
+        switch (wp & 0x7FFF) {
+        case HSHELL_WINDOWCREATED:
+        case HSHELL_WINDOWDESTROYED:
+        case HSHELL_WINDOWREPLACED:
+            scheduleRescan();
+            break;
+        case HSHELL_REDRAW:
+            // HSHELL_FLASH = HSHELL_REDRAW | HSHELL_HIGHBIT
+            if ((wp & HSHELL_HIGHBIT) && onFlash) onFlash(hwnd);
+            break;
+        case HSHELL_WINDOWACTIVATED:
+            foreground_ = hwnd;
+            if (onForeground) onForeground(hwnd);
+            break;
+        }
+        return true;
+    }
+    return false;
+}
+
+void WindowTracker::rescan() {
+    std::vector<HWND> found;
+    EnumWindows([](HWND hwnd, LPARAM lp) -> BOOL {
+        reinterpret_cast<std::vector<HWND>*>(lp)->push_back(hwnd);
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&found));
+
+    std::vector<TrackedWindow> next;
+    std::unordered_map<HWND, AppIdentity> cache;
+    for (HWND h : found) {
+        if (excluded_.count(h) || !isTaskbarWindow(h)) continue;
+        TrackedWindow w;
+        w.hwnd = h;
+        auto it = identityCache_.find(h);
+        w.app = it != identityCache_.end() ? it->second : identifyWindow(h);
+        if (w.app.empty()) continue;
+        w.minimized = IsIconic(h) != FALSE;
+        cache[h] = w.app;
+        next.push_back(std::move(w));
+    }
+    identityCache_ = std::move(cache);
+
+    bool changed = next.size() != windows_.size();
+    for (size_t i = 0; !changed && i < next.size(); ++i)
+        changed = next[i].hwnd != windows_[i].hwnd || next[i].minimized != windows_[i].minimized;
+    windows_ = std::move(next);
+    if (changed && onChanged) onChanged();
+}
+
+std::wstring WindowTracker::foregroundAppKey() const {
+    for (auto& w : windows_)
+        if (w.hwnd == foreground_) return w.app.key();
+    return {};
+}
+
+} // namespace tahoe

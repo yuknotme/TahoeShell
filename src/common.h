@@ -1,0 +1,75 @@
+#pragma once
+// Общие системные заголовки. C++/WinRT подключается только там, где нужен (Backdrop, Device).
+
+#include <unknwn.h>
+#include <windows.h>
+#include <windowsx.h>
+#include <wrl/client.h>
+#include <d3d11_4.h>
+#include <dxgi1_6.h>
+#include <d2d1_3.h>
+#include <dwrite_3.h>
+#include <dcomp.h>
+#include <wincodec.h>
+#include <dwmapi.h>
+#include <shellapi.h>
+#include <shlobj.h>
+#include <shobjidl.h>
+#include <propkey.h>
+#include <propsys.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+using Microsoft::WRL::ComPtr;
+
+namespace tahoe {
+
+constexpr double kPi = 3.14159265358979323846;
+
+// Собственные сообщения окна приложения
+enum : UINT {
+    WM_APP_TRAY = WM_APP + 1,
+    WM_APP_BACKDROP,        // пришёл новый кадр захвата фона (wParam = индекс монитора)
+    WM_APP_WINEVENT,        // событие окна (обработано в WindowTracker)
+    WM_APP_ICON_READY,      // фоновая загрузка иконки завершена
+    WM_APP_APPBAR,          // уведомления AppBar
+};
+
+struct RectF {
+    float x = 0, y = 0, w = 0, h = 0;
+    float right() const { return x + w; }
+    float bottom() const { return y + h; }
+    float cx() const { return x + w * 0.5f; }
+    float cy() const { return y + h * 0.5f; }
+    bool contains(float px, float py) const { return px >= x && px < x + w && py >= y && py < y + h; }
+};
+
+struct Color {
+    float r = 0, g = 0, b = 0, a = 1;
+};
+
+inline D2D1_COLOR_F toD2D(const Color& c) { return D2D1::ColorF(c.r, c.g, c.b, c.a); }
+inline D2D1_RECT_F toD2D(const RectF& r) { return D2D1::RectF(r.x, r.y, r.right(), r.bottom()); }
+
+template <class T>
+T clamp01(T v) { return v < T(0) ? T(0) : (v > T(1) ? T(1) : v); }
+
+template <class T>
+T lerp(T a, T b, T t) { return a + (b - a) * t; }
+
+std::wstring widen(std::string_view s);
+std::string narrow(std::wstring_view s);
+std::wstring toLower(std::wstring s);
+
+} // namespace tahoe

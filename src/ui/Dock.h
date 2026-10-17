@@ -1,0 +1,150 @@
+#pragma once
+#include "core/Config.h"
+#include "core/Spring.h"
+#include "platform/AppBar.h"
+#include "platform/IconLoader.h"
+#include "platform/Monitors.h"
+#include "platform/WindowTracker.h"
+#include "render/Backdrop.h"
+#include "render/GlassRenderer.h"
+#include "render/Surface.h"
+#include "ui/DockStore.h"
+
+namespace tahoe {
+
+struct DockItem {
+    PinnedEntry::Kind kind = PinnedEntry::Kind::App;
+    bool pinned = false;
+    PinnedEntry entry;                 // для закреплённых — как в dock.json; для запущенных — собрано из окна
+    std::wstring runKey;               // ключ приложения (AppIdentity::key) для незакреплённых
+    std::vector<HWND> windows;         // окна приложения в z-порядке (верхнее первое)
+
+    // Иконка
+    uint64_t iconRequest = 0;
+    IconImage image;
+    ComPtr<ID2D1Bitmap1> tile;         // готовая плитка (подложка/маска + иконка), размер = увеличенная иконка
+
+    // Анимации
+    Spring slot{0};                    // доля ширины слота 0..1 (появление/исчезновение)
+    Spring dot{0};                     // индикатор запущенного
+    Spring press{0};                   // затемнение при нажатии
+    bool removing = false;
+
+    enum class Bounce { None, Launch, Attention } bounce = Bounce::None;
+    double bounceTime = 0;
+    double bounceEnd = -1;             // момент приземления после запроса остановки (< 0 — не запрошено)
+
+    // Раскладка текущего кадра (пиксели поверхности)
+    RectF iconRect;
+    float slotLeft = 0, slotRight = 0;
+    bool hovered = false;
+
+    bool running() const { return !windows.empty(); }
+    const std::wstring& name() const { return entry.name; }
+};
+
+// Dock: два окна (визуальное «прозрачное для мыши» + невидимое окно ввода по форме Dock).
+class Dock {
+public:
+    struct Env {
+        Device* dev = nullptr;
+        Config* cfg = nullptr;
+        GlassRenderer* glass = nullptr;
+        IconLoader* icons = nullptr;
+        WindowTracker* tracker = nullptr;
+        HWND appWindow = nullptr;
+        std::function<void()> requestFrame;
+    };
+
+    bool create(const Env& env, const MonitorInfo& monitor);
+    void destroy();
+    void applyConfig();
+    void setMonitor(const MonitorInfo& monitor);
+    void setFullscreenHidden(bool hidden);
+
+    void onWindowsChanged();
+    void onFlash(HWND hwnd);
+    void onForeground(HWND hwnd);
+    void onIconReady(uint64_t id, IconImage image);
+    void onBackdropFrame();
+
+    // Кадр
+    bool tick(double dt);          // true — анимация продолжается
+    bool needsRender() const { return dirty_; }
+    void invalidate() { markDirty(); }
+
+    // Отладка: снимок «как видит пользователь» и имитация курсора над Dock (доля ширины экрана)
+    void requestSnapshot(std::wstring path, std::function<void()> done);
+    void simulateHover(float fraction);
+    void render(const std::wstring& fpsText);
+
+    Backdrop& backdrop() { return backdrop_; }
+    HWND visualWindow() const { return visual_; }
+    HWND hitWindow() const { return hit_; }
+
+private:
+    static LRESULT CALLBACK hitProc(HWND, UINT, WPARAM, LPARAM);
+    static LRESULT CALLBACK visualProc(HWND, UINT, WPARAM, LPARAM);
+    LRESULT onHitMessage(UINT msg, WPARAM wp, LPARAM lp);
+
+    void createWindows();
+    void positionWindows();
+    void loadPinned();
+    void savePinned();
+    void requestIcon(DockItem& item);
+    void buildTile(DockItem& item);
+    void rebuildAllTiles();
+    void layout();
+    void updateHitRegion();
+    void markDirty();
+    int itemAt(float x, float y) const;
+    float pt(float v) const { return v * scale_; }
+    float windowHeightPt() const;
+
+    void clickItem(int index);
+    void showContextMenu(int index, POINT screen);
+    void togglePin(int index);
+    DockItem* findItemForApp(const AppIdentity& app);
+    int separatorIndex() const;
+    void startBounce(DockItem& item, DockItem::Bounce kind);
+    void requestBounceStop(DockItem& item);
+    double bounceCycle(const DockItem& item) const;
+    double bounceOffset(const DockItem& item) const;
+
+    Env env_;
+    MonitorInfo monitor_;
+    float scale_ = 1.0f;
+    HWND visual_ = nullptr, hit_ = nullptr;
+    Surface surface_;
+    Backdrop backdrop_;
+    int backdropRegion_ = -1;
+    AppBar appBar_;
+    DockStore store_;
+    std::vector<std::unique_ptr<DockItem>> items_;
+    ComPtr<IDWriteTextFormat> tooltipFormat_, fpsFormat_;
+    ComPtr<ID2D1SolidColorBrush> brush_;
+
+    // Взаимодействие
+    bool hovering_ = false;
+    float hoverX_ = 0, hoverY_ = 0;
+    int hoverIndex_ = -1;
+    int pressIndex_ = -1;
+    bool tracking_ = false;
+    bool fullscreenHidden_ = false;
+    Spring magnify_{0};
+
+    // Подпись
+    Spring tipOpacity_{0};
+    int tipIndex_ = -1;
+    std::wstring tipText_;
+    ComPtr<IDWriteTextLayout> tipLayout_;
+
+    // Геометрия кадра
+    RectF platter_;
+    std::vector<RECT> lastHitRects_;
+    bool dirty_ = true;
+    std::wstring snapshotPath_;
+    std::function<void()> snapshotDone_;
+};
+
+} // namespace tahoe

@@ -1,0 +1,48 @@
+// Тайминги анимаций TahoeShell. Описание каждого параметра — docs/motion-spec.md.
+// Пружина: { "response": секунды, "damping": dampingFraction (1 = без отскока) }.
+// Файл перечитывается на лету при сохранении.
+{
+  "presets": {
+    "smooth":      { "response": 0.50, "damping": 1.00 },
+    "snappy":      { "response": 0.50, "damping": 0.85 },
+    "bouncy":      { "response": 0.50, "damping": 0.70 },
+    "interactive": { "response": 0.15, "damping": 0.86 }
+  },
+  "spring": {
+    "restDistance": 0.001,
+    "restVelocity": 0.001
+  },
+  "dock": {
+    "magnify": {
+      "enter": { "response": 0.18, "damping": 0.95 },
+      "exit":  { "response": 0.28, "damping": 1.00 }
+    },
+    "launchBounce": {
+      "heightTiles": 0.55,
+      "period": 0.62,
+      "timeout": 12.0
+    },
+    "attentionBounce": {
+      "heightTiles": 0.90,
+      "period": 0.70,
+      "pause": 0.35,
+      "maxBounces": 10
+    },
+    "press": {
+      "darken": 0.35,
+      "spring": { "response": 0.10, "damping": 1.00 }
+    },
+    "slot":    { "response": 0.38, "damping": 0.90 },
+    "tooltip": {
+      "fade": { "response": 0.12, "damping": 1.00 },
+      "move": { "response": 0.12, "damping": 1.00 }
+    },
+    "dot": { "response": 0.25, "damping": 1.00 },
+    "autohide": {
+      "enabled": false,
+      "showDelay": 0.5,
+      "hideDelay": 0.35,
+      "slide": { "response": 0.45, "damping": 1.00 }
+    }
+  }
+}
