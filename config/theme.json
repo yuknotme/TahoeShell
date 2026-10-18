@@ -6,6 +6,9 @@
   // "auto" — интерфейс занимает ту же долю экрана, что на MacBook Pro 14" [M, кадр WWDC25]; число — свой множитель
   "uiScale": "auto",
   "uiScaleAuto": { "reference": 982, "max": 1.5 },
+  // visible — Dock и панели видны на скриншотах и демонстрации экрана; стекло тогда показывает обои
+  // (окна под Dock сквозь стекло не видны). hidden — стекло «живое», но на скриншотах панелей нет.
+  "screenCapture": "visible",
   "font": {
     "family": ["SF Pro", "SF Pro Text", "Segoe UI Variable Text", "Segoe UI"]
   },
@@ -184,6 +187,14 @@
   },
 
   // [M] Spotlight — запись экрана WWDC25: MacBook Pro 14" целиком в кадре, 0.866 px/pt. Все размеры — pt.
+  // Окно трея под кнопкой-шевроном (значки, не закреплённые в строке меню). [≈] — в macOS аналога нет,
+  // размеры подобраны под сетку Пункта управления: ячейка 44 pt, значок 22 pt, радиус как у меню-панелей
+  "trayPopup": {
+    "columns": 6, "cell": 44, "icon": 22, "pad": 12, "radius": 18,
+    "sectionHeight": 26, "sectionFont": 11, "footerHeight": 30, "footerFont": 12, "emptyHeight": 34,
+    "hoverRadius": 10, "hoverAlpha": 0.10, "pressAlpha": 0.18,
+    "offsetY": 6, "chevronSymbol": 11
+  },
   "spotlight": {
     "width": 640,                 // [M] капсула 553 px
     "barHeight": 55,              // [M] 48 px; капсула — полностью скруглённая

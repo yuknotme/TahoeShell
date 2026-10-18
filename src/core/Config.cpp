@@ -226,6 +226,7 @@ bool Config::load(const std::wstring& dir) {
             for (auto& f : t.at("font.family").items()) th.fontFamilies.push_back(widen(f.str()));
         }
         readTypography(t["typography"], th.typography);
+        th.captureVisible = t["screenCapture"].str("visible") != "hidden";
         const Json& d = t["dock"];
         auto& dt = th.dock;
         readF(d["iconSize"], dt.iconSize);
@@ -358,6 +359,18 @@ bool Config::load(const std::wstring& dir) {
         readI(sp["maxRows"], s.maxRows);
         if (sp["hotkey"].isString()) th.spotlightHotkey = widen(sp["hotkey"].str());
         s.maxRows = std::clamp(s.maxRows, 1, 20);
+
+        const Json& tp = t["trayPopup"];
+        auto& tr = th.trayPopup;
+        for (auto [key, ptr] : std::initializer_list<std::pair<const char*, float*>>{
+                 {"cell", &tr.cell}, {"icon", &tr.icon}, {"pad", &tr.pad}, {"radius", &tr.radius},
+                 {"sectionHeight", &tr.sectionHeight}, {"sectionFont", &tr.sectionFont}, {"footerHeight", &tr.footerHeight},
+                 {"footerFont", &tr.footerFont}, {"emptyHeight", &tr.emptyHeight}, {"hoverRadius", &tr.hoverRadius},
+                 {"hoverAlpha", &tr.hoverAlpha}, {"pressAlpha", &tr.pressAlpha}, {"offsetY", &tr.offsetY},
+                 {"chevronSymbol", &tr.chevronSymbol}})
+            readF(tp[key], *ptr);
+        readI(tp["columns"], tr.columns);
+        tr.columns = std::clamp(tr.columns, 3, 12);
 
         const Json& mb = t["menuBar"];
         auto& b = th.menuBar;

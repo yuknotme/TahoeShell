@@ -225,6 +225,16 @@ struct SpotlightTheme {
     int maxRows = 8;
 };
 
+// Окно трея под кнопкой-шевроном в строке меню (значки, которые не закреплены в строке)
+struct TrayPopupTheme {
+    int columns = 6;
+    float cell = 44, icon = 22, pad = 12, radius = 18;
+    float sectionHeight = 26, sectionFont = 11, footerHeight = 30, footerFont = 12, emptyHeight = 34;
+    float hoverRadius = 10, hoverAlpha = 0.10f, pressAlpha = 0.18f;
+    float offsetY = 6;           // зазор между строкой меню и окном
+    float chevronSymbol = 11;    // chevron.down в строке меню, кегль
+};
+
 struct TooltipGlass {
     float blur = 12;
     float tintBoost = 0.35f;
@@ -250,7 +260,9 @@ struct Theme {
     GlassStyle controlGlassDark, controlGlassLight;
     ControlCenterTheme controlCenter;
     SpotlightTheme spotlight;
+    TrayPopupTheme trayPopup;
     std::wstring spotlightHotkey = L"Alt+Space";
+    bool captureVisible = true; // панели видны на скриншотах и демонстрации экрана (фон стекла — из обоев)
     TooltipGlass tooltipGlass;
     Palette dark, light;
     bool fpsOverlay = false;

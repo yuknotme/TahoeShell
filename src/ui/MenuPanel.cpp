@@ -1,3 +1,4 @@
+#include "platform/CaptureVisibility.h"
 #include "ui/MenuPanel.h"
 #include "core/Log.h"
 #include "core/Stats.h"
@@ -38,7 +39,7 @@ void MenuPanel::ensureWindow() {
                                 WS_EX_NOACTIVATE,
                             kPanelClass, L"TahoeShell Menu", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, inst, nullptr);
     SetLayeredWindowAttributes(hwnd_, 0, 255, LWA_ALPHA);
-    SetWindowDisplayAffinity(hwnd_, WDA_EXCLUDEFROMCAPTURE);
+    capture::protect(hwnd_);
     BOOL noTransitions = TRUE;
     DwmSetWindowAttribute(hwnd_, DWMWA_TRANSITIONS_FORCEDISABLED, &noTransitions, sizeof(noTransitions));
 }

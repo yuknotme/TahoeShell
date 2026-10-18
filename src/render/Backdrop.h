@@ -4,7 +4,8 @@
 namespace tahoe {
 
 // Захват одного монитора (Windows.Graphics.Capture) и вырезка областей под нашими панелями.
-// Наши окна исключены из захвата (WDA_EXCLUDEFROMCAPTURE), поэтому в кадре — то, что под ними.
+// Живой захват: наши окна исключены из захвата (WDA_EXCLUDEFROMCAPTURE), поэтому в кадре — то, что под ними.
+// Режим обоев (startWallpaper): панели видны на скриншотах, а фоном служит картинка обоев монитора.
 // Кадры приходят только когда экран меняется; если включены DirtyRegions (Windows 11 24H2+),
 // область перекопируется, только если изменилось именно то, что под ней.
 // Один захват на монитор — общий для Dock, Menu Bar и выпадающих меню.
@@ -14,6 +15,11 @@ public:
     ~Backdrop();
     // minIntervalMs > 0 — не получать кадры чаще (для мониторов, где фон нужен только для цвета текста)
     bool start(Device& dev, HMONITOR monitor, HWND notifyWindow, WPARAM tag, int minIntervalMs = 0);
+    // Режим «обои»: вместо захвата экрана фон — картинка обоев этого монитора (как её рисует Windows).
+    // Нужен, когда наши окна видны на скриншотах и демонстрации экрана: захват видел бы и их самих.
+    bool startWallpaper(Device& dev, HMONITOR monitor, const RECT& monitorRect);
+    void reloadWallpaper(); // обои сменились (WM_SETTINGCHANGE)
+    bool wallpaperMode() const;
     void stop();
     bool active() const;
     HMONITOR monitor() const { return monitor_; }

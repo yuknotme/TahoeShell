@@ -1,3 +1,4 @@
+#include "platform/CaptureVisibility.h"
 #include "ui/GlassPopup.h"
 #include "core/Log.h"
 #include "platform/InputHooks.h"
@@ -118,7 +119,7 @@ void GlassPopup::ensureWindows() {
     }
     SetLayeredWindowAttributes(visual_, 0, 255, LWA_ALPHA);
     for (HWND w : {visual_, hit_}) {
-        SetWindowDisplayAffinity(w, WDA_EXCLUDEFROMCAPTURE);
+        capture::protect(w);
         BOOL noTransitions = TRUE;
         DwmSetWindowAttribute(w, DWMWA_TRANSITIONS_FORCEDISABLED, &noTransitions, sizeof(noTransitions));
     }

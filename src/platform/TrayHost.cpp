@@ -161,6 +161,7 @@ bool TrayHost::handleNotify(DWORD message, const void* data, size_t size) {
         i.hasGuid = byGuid;
         if (byGuid) i.guid = nid.guidItem;
         GetWindowThreadProcessId(owner, &i.pid);
+        identify(i);
         apply(i);
         icons_.push_back(std::move(i));
         break;
@@ -190,6 +191,48 @@ bool TrayHost::handleNotify(DWORD message, const void* data, size_t size) {
                  icons_.end());
     if (onChanged) onChanged();
     return true;
+}
+
+void TrayHost::identify(TrayIcon& i) {
+    // Путь к программе-владельцу: hwnd и pid меняются, путь — нет
+    if (HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, i.pid)) {
+        wchar_t path[MAX_PATH * 2];
+        DWORD n = (DWORD)std::size(path);
+        if (QueryFullProcessImageNameW(p, 0, path, &n)) i.exePath.assign(path, n);
+        CloseHandle(p);
+    }
+    std::wstring lowerPath = i.exePath;
+    CharLowerBuffW(lowerPath.data(), (DWORD)lowerPath.size());
+    i.exePath = lowerPath;
+    wchar_t tail[64];
+    if (i.hasGuid) {
+        StringFromGUID2(i.guid, tail, (int)std::size(tail));
+    } else {
+        swprintf_s(tail, L"#%u", i.id);
+    }
+    i.key = (i.exePath.empty() ? std::wstring(L"?") : i.exePath) + L"|" + tail;
+    // Подпись: описание файла из ресурсов версии («Telegram Desktop»), иначе имя exe
+    std::wstring name;
+    if (!i.exePath.empty()) {
+        DWORD h = 0, sz = GetFileVersionInfoSizeW(i.exePath.c_str(), &h);
+        std::vector<uint8_t> buf(sz);
+        struct Lang { WORD lang, cp; }* langs = nullptr;
+        UINT len = 0;
+        if (sz && GetFileVersionInfoW(i.exePath.c_str(), 0, sz, buf.data()) &&
+            VerQueryValueW(buf.data(), L"\\VarFileInfo\\Translation", (void**)&langs, &len) && len >= sizeof(Lang)) {
+            wchar_t q[80];
+            swprintf_s(q, L"\\StringFileInfo\\%04x%04x\\FileDescription", langs[0].lang, langs[0].cp);
+            wchar_t* v = nullptr;
+            UINT vl = 0;
+            if (VerQueryValueW(buf.data(), q, (void**)&v, &vl) && v && vl > 1) name.assign(v, wcsnlen(v, vl));
+        }
+        if (name.empty()) {
+            size_t s = i.exePath.find_last_of(L'\\'), d = i.exePath.find_last_of(L'.');
+            name = i.exePath.substr(s == std::wstring::npos ? 0 : s + 1, d == std::wstring::npos || d < s ? std::wstring::npos : d - s - 1);
+            if (!name.empty()) name[0] = towupper(name[0]);
+        }
+    }
+    i.appName = name;
 }
 
 void TrayHost::click(const TrayIcon& icon, bool right, POINT anchor) {

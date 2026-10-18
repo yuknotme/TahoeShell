@@ -4,6 +4,7 @@
 #include "core/Paths.h"
 #include "design/Design.h"
 #include "platform/Autostart.h"
+#include "platform/CaptureVisibility.h"
 #include "platform/InputHooks.h"
 #include "ui/MenuActions.h"
 #include "platform/Monitors.h"
@@ -79,8 +80,13 @@ void App::createDisplays() {
     monitors_ = enumerateMonitors();
     for (size_t i = 0; i < monitors_.size(); ++i) {
         auto b = std::make_unique<Backdrop>();
-        // Там, где нет Dock, фон нужен только для цвета текста строки меню — хватит 10 кадров в секунду
-        b->start(dev_, monitors_[i].handle, wnd_, (WPARAM)i, monitors_[i].primary ? 0 : 100);
+        if (capture::visible()) {
+            // Панели видны на скриншотах — фон из обоев (захват экрана видел бы и сами панели)
+            b->startWallpaper(dev_, monitors_[i].handle, monitors_[i].rect);
+        } else {
+            // Там, где нет Dock, фон нужен только для цвета текста строки меню — хватит 10 кадров в секунду
+            b->start(dev_, monitors_[i].handle, wnd_, (WPARAM)i, monitors_[i].primary ? 0 : 100);
+        }
         backdrops_.push_back(std::move(b));
     }
     MenuBar::Env env;
@@ -91,6 +97,8 @@ void App::createDisplays() {
     env.tray = &trayHost_;
     env.onControlCenter = [this](MenuBar* b) { toggleControlCenter(b); };
     env.onSpotlight = [this] { toggleSpotlight(); };
+    env.isTrayPinned = [this](const TrayIcon& i) { return trayPins_.isPinned(i); };
+    env.onTrayMore = [this](MenuBar* b) { toggleTrayPopup(b); };
     env.appWindow = wnd_;
     env.requestFrame = [this] { requestFrame(); };
     for (size_t i = 0; i < monitors_.size(); ++i) {
@@ -107,6 +115,7 @@ void App::destroyDisplays() {
     cc_.forgetBackdrops();
     hud_.forgetBackdrops();
     stack_.forgetBackdrops();
+    trayPopup_.forgetBackdrops();
     for (auto& b : bars_) b->destroy();
     bars_.clear();
 }
@@ -169,6 +178,7 @@ bool App::init() {
     QueryPerformanceCounter(&lastTick_);
 
     if (!cfg_.load(opts_.configDir)) TLOG("app: config incomplete, using defaults where missing");
+    capture::setVisible(cfg_.theme().captureVisible);
 
     HINSTANCE inst = GetModuleHandleW(nullptr);
     WNDCLASSEXW wc{sizeof(wc)};
@@ -241,8 +251,14 @@ bool App::init() {
     hud_.onHidden = [this] { setCcActive(cc_.isOpen()); };
     createDisplays();
     // Значки трея других приложений — в строку меню
-    trayHost_.onChanged = [this] {
-        for (auto& b : bars_) b->trayChanged();
+    trayHost_.onChanged = [this] { trayLayoutChanged(); };
+    // Самопроверка не меняет user.json — закрепление живёт только в памяти
+    trayPins_.load(&cfg_, opts_.selfTestDir.empty() && opts_.snapshotPath.empty());
+    trayPopup_.init(popupEnv);
+    trayPopup_.setSources(&trayHost_, &trayPins_);
+    trayPopup_.onContext = [this](const TrayIcon& icon, POINT at) { showTrayIconMenu(icon, at); };
+    trayPopup_.onHidden = [this] {
+        for (auto& b : bars_) b->setStatusActive(MenuBar::Status::TrayMore, false);
     };
     {
         MonitorInfo pm = primaryMonitor();
@@ -326,6 +342,7 @@ void App::shutdown() {
     search_.stop();
     devices_.stop();
     stack_.destroy();
+    trayPopup_.destroy();
     settings_.destroy();
     InputHooks::get().stop();
     media_.stop();
@@ -371,6 +388,7 @@ void App::frame() {
     anim |= hud_.tick(dt);
     anim |= spotlight_.tick(dt);
     anim |= stack_.tick(dt);
+    anim |= trayPopup_.tick(dt);
     anim |= settings_.tick(dt);
 
     dock_.render(cfg_.theme().fpsOverlay ? fpsText_ : std::wstring{});
@@ -380,6 +398,7 @@ void App::frame() {
     hud_.render();
     spotlight_.render();
     stack_.render();
+    trayPopup_.render();
     settings_.render();
 
     LARGE_INTEGER end;
@@ -399,7 +418,7 @@ void App::frame() {
             statTime_ = statWork_ = statWorkMax_ = 0;
         }
     }
-    bool pending = dock_.needsRender() || menus_.needsRender() || cc_.needsRender() || hud_.needsRender() || spotlight_.needsRender() || stack_.needsRender() || settings_.needsRender();
+    bool pending = dock_.needsRender() || menus_.needsRender() || cc_.needsRender() || hud_.needsRender() || spotlight_.needsRender() || stack_.needsRender() || trayPopup_.needsRender() || settings_.needsRender();
     for (auto& b : bars_) pending |= b->needsRender();
     // FPS-оверлей держит часы запущенными — иначе в простое кадров нет вовсе
     if (!anim && !pending && !cfg_.theme().fpsOverlay) clock_.setRunning(false);
@@ -407,8 +426,14 @@ void App::frame() {
 }
 
 void App::reloadConfig() {
+    const bool wasVisible = capture::visible();
     cfg_.load(opts_.configDir);
     design().reload();
+    if (cfg_.theme().captureVisible != wasVisible) {
+        // Видимость на скриншотах сменилась — меняем и окна, и источник фона для стекла
+        capture::setVisible(cfg_.theme().captureVisible);
+        checkMonitors(true);
+    }
     FILETIME t = fileWriteTime(glass_.shaderPath());
     if (CompareFileTime(&t, &shaderTime_) != 0) {
         shaderTime_ = t;
@@ -492,6 +517,57 @@ void App::showSettings() {
     menus_.closeAll(false);
     settings_.openCentered(dockMonitor_);
     if (HWND h = settings_.inputWindow()) tracker_.excludeWindow(h);
+}
+
+void App::toggleTrayPopup(MenuBar* bar) {
+    if (trayPopup_.isOpen()) {
+        trayPopup_.hide();
+        return;
+    }
+    menus_.closeAll(false);
+    cc_.hide(false);
+    RECT icon = bar->statusScreenRect(MenuBar::Status::TrayMore);
+    trayPopup_.ignoreClickRect = icon; // клик по шеврону переключает окно
+    trayPopup_.open(POINT{(icon.left + icon.right) / 2, bar->screenBottom()}, bar->monitor(), bar->backdrop());
+    bar->setStatusActive(MenuBar::Status::TrayMore, true);
+}
+
+void App::trayLayoutChanged() {
+    for (auto& b : bars_) b->trayChanged();
+    trayPopup_.refresh();
+}
+
+void App::showTrayIconMenu(const TrayIcon& icon, POINT at) {
+    const bool pinned = trayPins_.isPinned(icon);
+    const std::wstring key = icon.key;
+    auto find = [this, key]() -> const TrayIcon* {
+        for (const TrayIcon& i : trayHost_.icons())
+            if (i.key == key) return &i;
+        return nullptr;
+    };
+    std::vector<MenuItem> items;
+    MenuItem toggle;
+    toggle.title = pinned ? L"Убрать из строки меню" : L"Закрепить в строке меню";
+    toggle.icon = pinned ? "pin.slash" : "pin";
+    toggle.action = [this, find, pinned] {
+        if (const TrayIcon* i = find()) {
+            trayPins_.setPinned(*i, !pinned);
+            trayLayoutChanged();
+        }
+    };
+    items.push_back(std::move(toggle));
+    items.push_back(MenuItem::sep());
+    MenuItem app;
+    app.title = L"Меню приложения…";
+    app.action = [this, find, at] {
+        trayPopup_.hide(false);
+        if (const TrayIcon* i = find()) trayHost_.click(*i, true, at);
+    };
+    items.push_back(std::move(app));
+    MenuBar* bar = bars_.front().get();
+    for (auto& b : bars_)
+        if (PtInRect(&b->monitor().rect, at)) bar = b.get();
+    menus_.openAt(std::move(items), at, bar->monitor(), bar->backdrop());
 }
 
 void App::setCcActive(bool active) {
@@ -613,8 +689,11 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         InputHooks::get().acknowledge();
         if (wp == WM_MOUSEMOVE) InputHooks::get().moveConsumed();
         POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        // Пока открыто стеклянное меню (например, «Закрепить» из окна трея), клик по меню не должен
+        // закрывать окно под ним — меню само закроется по клику мимо
+        const bool menuOpen = menus_.tracking();
         menus_.onHookMouse(wp, pt);
-        GlassPopup::onGlobalMouse(wp, pt);
+        if (!menuOpen) GlassPopup::onGlobalMouse(wp, pt);
         return 0;
     }
     case WM_APP_SEARCH:
@@ -661,6 +740,11 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case WM_SETTINGCHANGE:
+        if (wp == SPI_SETDESKWALLPAPER)
+            for (auto& b : backdrops_) {
+                b->reloadWallpaper();
+                b->update();
+            }
         if (lp && wcscmp(reinterpret_cast<const wchar_t*>(lp), L"ImmersiveColorSet") == 0) {
             cfg_.refreshAppearance();
             dock_.applyConfig();

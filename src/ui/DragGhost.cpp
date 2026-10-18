@@ -1,3 +1,4 @@
+#include "platform/CaptureVisibility.h"
 #include "ui/DragGhost.h"
 #include "render/Draw2D.h"
 
@@ -37,7 +38,7 @@ void DragGhost::ensureWindow(int size) {
                                     WS_EX_NOACTIVATE,
                                 kGhostClass, L"", WS_POPUP, 0, 0, size, size, nullptr, nullptr, inst, nullptr);
         SetLayeredWindowAttributes(hwnd_, 0, 255, LWA_ALPHA);
-        SetWindowDisplayAffinity(hwnd_, WDA_EXCLUDEFROMCAPTURE);
+        capture::protect(hwnd_);
         BOOL noTransitions = TRUE;
         DwmSetWindowAttribute(hwnd_, DWMWA_TRANSITIONS_FORCEDISABLED, &noTransitions, sizeof(noTransitions));
     }

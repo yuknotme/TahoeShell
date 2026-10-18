@@ -4,7 +4,7 @@
 namespace tahoe {
 
 // Сохраняет PNG «как видит пользователь»: наш кадр (премультиплицированный) поверх захваченного фона.
-// Нужен потому, что окна TahoeShell исключены из обычных скриншотов (WDA_EXCLUDEFROMCAPTURE).
+// Нужен потому, что в режиме screenCapture: "hidden" окна TahoeShell исключены из скриншотов (WDA_EXCLUDEFROMCAPTURE).
 bool saveCompositePng(Device& dev, ID3D11Texture2D* foreground, ID3D11Texture2D* background, const std::wstring& path);
 
 } // namespace tahoe

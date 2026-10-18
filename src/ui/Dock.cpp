@@ -1,3 +1,4 @@
+#include "platform/CaptureVisibility.h"
 #include "ui/Dock.h"
 #include "design/Design.h"
 #include "core/Log.h"
@@ -77,8 +78,8 @@ void Dock::createWindows() {
     SetLayeredWindowAttributes(visual_, 0, 255, LWA_ALPHA);
     // Окно ввода без содержимого (невидимо); форма — SetWindowRgn по фигуре Dock.
     hit_ = CreateWindowExW(common, kHitClass, L"TahoeShell Dock Input", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, inst, this);
-    SetWindowDisplayAffinity(visual_, WDA_EXCLUDEFROMCAPTURE);
-    SetWindowDisplayAffinity(hit_, WDA_EXCLUDEFROMCAPTURE);
+    capture::protect(visual_);
+    capture::protect(hit_);
     // Без анимаций DWM при показе/скрытии — анимируем сами
     BOOL noTransitions = TRUE;
     DwmSetWindowAttribute(visual_, DWMWA_TRANSITIONS_FORCEDISABLED, &noTransitions, sizeof(noTransitions));

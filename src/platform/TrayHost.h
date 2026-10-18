@@ -15,6 +15,11 @@ struct TrayIcon {
     bool hidden = false;
     DWORD pid = 0;
     uint64_t serial = 0;       // меняется при каждом изменении иконки
+    // Постоянный ключ значка между запусками: «путь к exe|guid» или «путь к exe|#uID».
+    // По нему запоминается, закреплён ли значок в строке меню (hwnd и serial меняются каждый запуск).
+    std::wstring key;
+    std::wstring exePath;      // нижний регистр
+    std::wstring appName;      // описание файла или имя exe — подпись в окне трея
 };
 
 // Значки области уведомлений других приложений.
@@ -40,6 +45,7 @@ private:
     LRESULT onCopyData(HWND from, COPYDATASTRUCT* cds);
     bool handleNotify(DWORD message, const void* nid, size_t size);
     void ensureTopmost();
+    static void identify(TrayIcon& i);
 
     HWND hwnd_ = nullptr;
     std::vector<TrayIcon> icons_;

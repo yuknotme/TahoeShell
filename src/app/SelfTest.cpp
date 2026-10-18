@@ -217,6 +217,54 @@ void App::startSelfTest() {
     }});
     S.push_back({2000, [=]() mutable { check(!hud_.isOpen(), "volume HUD hides by itself"); }});
 
+    // 4г+. Окно трея: шеврон, разделы, закрепление (только в памяти — user.json не трогаем)
+    S.push_back({200, [=]() mutable {
+        if (!bars_.empty()) toggleTrayPopup(bars_.front().get());
+    }});
+    S.push_back({900, [=]() mutable {
+        check(trayPopup_.isOpen(), "chevron opens the tray window");
+        note("tray icons: pinned " + std::to_string(trayPopup_.count(true)) + ", hidden " + std::to_string(trayPopup_.count(false)));
+        trayPopup_.requestSnapshot(dir + L"tray-popup.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({300, [=]() mutable {
+        // Закрепить первый скрытый значок (или убрать первый закреплённый) и вернуть как было
+        const bool fromHidden = trayPopup_.count(false) > 0;
+        if (!fromHidden && trayPopup_.count(true) == 0) {
+            note("tray: no icons to pin, skipped");
+            return;
+        }
+        const int pinnedBefore = trayPopup_.count(true);
+        float x = 0, y = 0;
+        trayPopup_.testCellCenter(!fromHidden, 0, x, y);
+        trayPopup_.testMouse(WM_RBUTTONUP, x, y);
+        check(menus_.tracking(), "right click on a tray icon opens the pin menu");
+        const TrayIcon* target = nullptr;
+        for (const TrayIcon& i : trayHost_.icons())
+            if (!i.hidden && i.icon && trayPins_.isPinned(i) == !fromHidden) {
+                target = &i;
+                break;
+            }
+        menus_.closeAll(false);
+        check(trayPopup_.isOpen(), "tray window stays open under its menu");
+        if (!target) return;
+        const std::wstring key = target->key;
+        trayPins_.setPinned(*target, fromHidden);
+        trayLayoutChanged();
+        check(trayPopup_.count(true) == pinnedBefore + (fromHidden ? 1 : -1), "pinning moves the icon between sections");
+        for (const TrayIcon& i : trayHost_.icons())
+            if (i.key == key) {
+                trayPins_.setPinned(i, !fromHidden);
+                break;
+            }
+        trayLayoutChanged();
+        check(trayPopup_.count(true) == pinnedBefore, "unpinning puts it back");
+    }});
+    S.push_back({200, [=]() mutable {
+        if (!bars_.empty()) toggleTrayPopup(bars_.front().get());
+    }});
+    S.push_back({600, [=]() mutable { check(!trayPopup_.isOpen(), "tray window closes on second chevron click"); }});
+
     // 4д. Стопка «Загрузки»
     S.push_back({100, [=]() mutable {
         auto t = dock_.testInfo();

@@ -3,6 +3,7 @@
 #include "core/Stats.h"
 
 #include <chrono>
+#include <shobjidl.h>
 #include <thread>
 
 #include <winrt/Windows.Foundation.h>
@@ -51,6 +52,13 @@ struct Backdrop::Impl {
     std::atomic<bool> pending{false};
     bool dirtySupported = false;
     std::vector<Region> regions;
+    // Режим «обои»
+    bool wallpaper = false;
+    bool wallpaperChanged = false;
+    RECT monitorRect{};
+    ComPtr<ID3D11Texture2D> wallTex;
+
+    bool buildWallpaper();
 
     bool ensureRegionTexture(Region& r) {
         UINT w = (UINT)std::max<LONG>(1, r.rect.right - r.rect.left);
@@ -134,7 +142,123 @@ struct Backdrop::Impl {
     }
 };
 
+// Картинка обоев монитора — так, как её раскладывает Windows (заполнить, вписать, растянуть, плитка, по центру)
+bool Backdrop::Impl::buildWallpaper() {
+    const UINT W = (UINT)std::max<LONG>(1, monitorRect.right - monitorRect.left);
+    const UINT H = (UINT)std::max<LONG>(1, monitorRect.bottom - monitorRect.top);
+    std::vector<uint32_t> px((size_t)W * H, 0xFF000000);
+    ComPtr<IDesktopWallpaper> dw;
+    std::wstring path;
+    DESKTOP_WALLPAPER_POSITION pos = DWPOS_FILL;
+    COLORREF bgColor = 0;
+    if (SUCCEEDED(CoCreateInstance(__uuidof(DesktopWallpaper), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&dw)))) {
+        dw->GetPosition(&pos);
+        dw->GetBackgroundColor(&bgColor);
+        UINT n = 0;
+        dw->GetMonitorDevicePathCount(&n);
+        for (UINT i = 0; i < n; ++i) {
+            LPWSTR id = nullptr;
+            if (FAILED(dw->GetMonitorDevicePathAt(i, &id))) continue;
+            RECT r{};
+            if (SUCCEEDED(dw->GetMonitorRECT(id, &r)) && EqualRect(&r, &monitorRect)) {
+                LPWSTR wp = nullptr;
+                if (SUCCEEDED(dw->GetWallpaper(id, &wp)) && wp) {
+                    path = wp;
+                    CoTaskMemFree(wp);
+                }
+            }
+            CoTaskMemFree(id);
+        }
+    }
+    if (path.empty()) {
+        wchar_t buf[MAX_PATH] = {};
+        SystemParametersInfoW(SPI_GETDESKWALLPAPER, MAX_PATH, buf, 0);
+        path = buf;
+    }
+    const uint32_t fillColor = 0xFF000000u | ((uint32_t)GetRValue(bgColor) << 16) | ((uint32_t)GetGValue(bgColor) << 8) | GetBValue(bgColor);
+    std::fill(px.begin(), px.end(), fillColor);
+    IWICImagingFactory* wic = dev->wic.Get();
+    ComPtr<IWICBitmapDecoder> decoder;
+    ComPtr<IWICBitmapFrameDecode> frame;
+    if (!path.empty() && wic &&
+        SUCCEEDED(wic->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &decoder)) &&
+        SUCCEEDED(decoder->GetFrame(0, &frame))) {
+        UINT iw = 0, ih = 0;
+        frame->GetSize(&iw, &ih);
+        if (iw && ih) {
+            // Куда и в каком размере ложится картинка
+            float sx = 1, sy = 1;
+            if (pos == DWPOS_FILL || pos == DWPOS_SPAN) sx = sy = std::max((float)W / iw, (float)H / ih);
+            else if (pos == DWPOS_FIT) sx = sy = std::min((float)W / iw, (float)H / ih);
+            else if (pos == DWPOS_STRETCH) {
+                sx = (float)W / iw;
+                sy = (float)H / ih;
+            }
+            UINT dw2 = std::max(1u, (UINT)std::lround(iw * sx)), dh2 = std::max(1u, (UINT)std::lround(ih * sy));
+            ComPtr<IWICBitmapScaler> scaler;
+            ComPtr<IWICFormatConverter> conv;
+            if (SUCCEEDED(wic->CreateBitmapScaler(&scaler)) &&
+                SUCCEEDED(scaler->Initialize(frame.Get(), dw2, dh2, WICBitmapInterpolationModeHighQualityCubic)) &&
+                SUCCEEDED(wic->CreateFormatConverter(&conv)) &&
+                SUCCEEDED(conv->Initialize(scaler.Get(), GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, nullptr, 0,
+                                           WICBitmapPaletteTypeCustom))) {
+                std::vector<uint32_t> img((size_t)dw2 * dh2);
+                if (SUCCEEDED(conv->CopyPixels(nullptr, dw2 * 4, (UINT)img.size() * 4, (BYTE*)img.data()))) {
+                    auto blit = [&](int ox, int oy) {
+                        for (UINT y = 0; y < dh2; ++y) {
+                            int ty = oy + (int)y;
+                            if (ty < 0 || ty >= (int)H) continue;
+                            for (UINT x = 0; x < dw2; ++x) {
+                                int tx = ox + (int)x;
+                                if (tx >= 0 && tx < (int)W) px[(size_t)ty * W + tx] = img[(size_t)y * dw2 + x] | 0xFF000000u;
+                            }
+                        }
+                    };
+                    if (pos == DWPOS_TILE) {
+                        for (UINT y = 0; y < H; y += dh2)
+                            for (UINT x = 0; x < W; x += dw2) blit((int)x, (int)y);
+                    } else {
+                        blit(((int)W - (int)dw2) / 2, ((int)H - (int)dh2) / 2);
+                    }
+                }
+            }
+        }
+    }
+    D3D11_TEXTURE2D_DESC td{};
+    td.Width = W;
+    td.Height = H;
+    td.MipLevels = 1;
+    td.ArraySize = 1;
+    td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    td.SampleDesc.Count = 1;
+    td.Usage = D3D11_USAGE_DEFAULT;
+    td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    D3D11_SUBRESOURCE_DATA init{px.data(), W * 4, 0};
+    wallTex.Reset();
+    if (FAILED(dev->d3d->CreateTexture2D(&td, &init, &wallTex))) return false;
+    currentTex = wallTex;
+    size = {(int32_t)W, (int32_t)H};
+    wallpaperChanged = true;
+    TLOG("backdrop: wallpaper %ux%u pos=%d '%s'", W, H, (int)pos, narrow(path).c_str());
+    return true;
+}
+
 Backdrop::Backdrop() : impl_(std::make_unique<Impl>()) {}
+
+bool Backdrop::startWallpaper(Device& dev, HMONITOR monitor, const RECT& monitorRect) {
+    auto& s = *impl_;
+    monitor_ = monitor;
+    s.dev = &dev;
+    s.wallpaper = true;
+    s.monitorRect = monitorRect;
+    return s.buildWallpaper();
+}
+
+void Backdrop::reloadWallpaper() {
+    if (impl_->wallpaper) impl_->buildWallpaper();
+}
+
+bool Backdrop::wallpaperMode() const { return impl_->wallpaper; }
 Backdrop::~Backdrop() { stop(); }
 
 bool Backdrop::start(Device& dev, HMONITOR monitor, HWND notifyWindow, WPARAM tag, int minIntervalMs) {
@@ -212,7 +336,7 @@ void Backdrop::stop() {
     s.item = nullptr;
 }
 
-bool Backdrop::active() const { return impl_->session != nullptr; }
+bool Backdrop::active() const { return impl_->session != nullptr || (impl_->wallpaper && impl_->wallTex); }
 
 int Backdrop::addRegion(std::function<void()> onChanged) {
     impl_->regions.emplace_back();
@@ -272,6 +396,22 @@ SIZE Backdrop::regionSize(int region) const {
 
 uint32_t Backdrop::update() {
     auto& s = *impl_;
+    if (s.wallpaper) {
+        // Фон неподвижен: копируем, только когда область сдвинулась или сменились обои
+        uint32_t changed = 0;
+        for (size_t i = 0; i < s.regions.size(); ++i) {
+            auto& r = s.regions[i];
+            if (IsRectEmpty(&r.rect)) continue;
+            if (r.rectChanged || !r.hasContent || s.wallpaperChanged) {
+                if (s.copyRegion(r) || r.rectChanged || s.wallpaperChanged) changed |= 1u << i;
+                r.rectChanged = false;
+            }
+        }
+        s.wallpaperChanged = false;
+        for (size_t i = 0; i < s.regions.size(); ++i)
+            if ((changed & (1u << i)) && s.regions[i].onChanged) s.regions[i].onChanged();
+        return changed;
+    }
     if (!s.pool) return 0;
     s.pending = false;
     ++g_stats.backdropUpdates;

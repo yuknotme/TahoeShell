@@ -19,6 +19,8 @@
 #include "ui/SettingsWindow.h"
 #include "ui/Spotlight.h"
 #include "ui/StackPopup.h"
+#include "ui/TrayPins.h"
+#include "ui/TrayPopup.h"
 #include "ui/VolumeHud.h"
 #include "ui/MenuBar.h"
 #include "ui/MenuController.h"
@@ -54,6 +56,9 @@ private:
     void onTrayCommand(UINT cmd);
     void showAppMenu();
     void toggleControlCenter(MenuBar* bar);
+    void toggleTrayPopup(MenuBar* bar);
+    void showTrayIconMenu(const TrayIcon& icon, POINT at);
+    void trayLayoutChanged(); // значки или закрепление поменялись
     void toggleSpotlight();
     void runSpotlightAction(const std::string& action);
     void showVolumeHud();
@@ -88,6 +93,8 @@ private:
     ControlCenter cc_;
     VolumeHud hud_;
     StackPopup stack_;
+    TrayPins trayPins_;
+    TrayPopup trayPopup_;
     Spotlight spotlight_;
     SearchService search_;
     DeviceLists devices_;

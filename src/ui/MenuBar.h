@@ -26,11 +26,14 @@ public:
         TrayHost* tray = nullptr;       // значки других приложений (может быть nullptr)
         std::function<void(MenuBar*)> onControlCenter;  // клик по значку Пункта управления
         std::function<void()> onSpotlight;              // клик по лупе
+        // Значок трея закреплён в строке (остальные — в окне трея за шевроном); нет — показываются все
+        std::function<bool(const TrayIcon&)> isTrayPinned;
+        std::function<void(MenuBar*)> onTrayMore;       // клик по шеврону — окно трея
         HWND appWindow = nullptr;
         std::function<void()> requestFrame;
     };
 
-    enum class Status { Tray, Spotlight, ControlCenter, Clock };
+    enum class Status { Tray, TrayMore, Spotlight, ControlCenter, Clock };
 
     bool create(const Env& env, const MonitorInfo& monitor, Backdrop* backdrop);
     // Экранный прямоугольник значка справа (для привязки Пункта управления и индикатора громкости)
@@ -101,6 +104,8 @@ private:
     std::wstring clockText_;
     int openIndex_ = -1;
     bool ccActive_ = false;
+    bool trayMoreActive_ = false;
+    bool isActive(Status kind) const { return (kind == Status::ControlCenter && ccActive_) || (kind == Status::TrayMore && trayMoreActive_); }
     bool fullscreenHidden_ = false;
     bool layoutDirty_ = true;
     bool dirty_ = true;

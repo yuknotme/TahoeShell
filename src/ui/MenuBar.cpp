@@ -1,3 +1,4 @@
+#include "platform/CaptureVisibility.h"
 #include "ui/MenuBar.h"
 #include "core/Log.h"
 #include "core/Stats.h"
@@ -29,7 +30,7 @@ void MenuBar::createWindow() {
     }
     hwnd_ = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kBarClass,
                             L"TahoeShell Menu Bar", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, inst, this);
-    SetWindowDisplayAffinity(hwnd_, WDA_EXCLUDEFROMCAPTURE);
+    capture::protect(hwnd_);
     BOOL noTransitions = TRUE;
     DwmSetWindowAttribute(hwnd_, DWMWA_TRANSITIONS_FORCEDISABLED, &noTransitions, sizeof(noTransitions));
 }
@@ -200,8 +201,9 @@ RECT MenuBar::statusScreenRect(Status kind) const {
 }
 
 void MenuBar::setStatusActive(Status kind, bool active) {
-    if (kind == Status::ControlCenter && ccActive_ != active) {
-        ccActive_ = active;
+    bool& flag = kind == Status::TrayMore ? trayMoreActive_ : ccActive_;
+    if ((kind == Status::ControlCenter || kind == Status::TrayMore) && flag != active) {
+        flag = active;
         markDirty();
     }
 }
@@ -269,6 +271,9 @@ void MenuBar::onStatusClick(const StatusSlot& slot, bool right) {
     // Пока своих Spotlight и Пункта управления нет — открываем ближайшие аналоги Windows
     switch (slot.kind) {
     case Status::Tray: break;
+    case Status::TrayMore:
+        if (env_.onTrayMore) env_.onTrayMore(this);
+        break;
     case Status::Spotlight:
         if (env_.onSpotlight) env_.onSpotlight();
         else sendKeys(parseKeys(L"Win+S"));
@@ -354,9 +359,13 @@ void MenuBar::layout() {
         const auto& icons = env_.tray->icons();
         for (size_t i = 0; i < icons.size(); ++i) {
             if (icons[i].hidden || !icons[i].icon) continue;
+            if (env_.isTrayPinned && !env_.isTrayPinned(icons[i])) continue; // спрятан в окно трея
             addStatus(Status::Tray, pt(mb.trayIconSize), nullptr);
             status_.back().trayIndex = (int)i;
         }
+        // Шеврон окна трея — левее закреплённых значков; есть всегда, чтобы можно было закрепить новые
+        if (env_.onTrayMore)
+            addStatus(Status::TrayMore, design().symbolSize("chevron.down", pt(env_.cfg->theme().trayPopup.chevronSymbol)).width, nullptr);
     }
     // Слева направо: логотип, имя приложения, меню. Не помещающиеся заголовки скрываются.
     slots_.assign(titles_.size(), Slot{});
@@ -421,6 +430,9 @@ void MenuBar::drawStatusIcon(ID2D1DeviceContext* d2d, const StatusSlot& s, ID2D1
                 d2d->DrawBitmap(bmp, r, 1.0f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, nullptr);
             }
         }
+    } else if (s.kind == Status::TrayMore) {
+        design().drawSymbol(d2d, "chevron.down", D2D1::Point2F(cx, cy), pt(env_.cfg->theme().trayPopup.chevronSymbol), brush,
+                            DWRITE_FONT_WEIGHT_SEMI_BOLD);
     } else if (s.kind == Status::ControlCenter) {
         design().drawSymbol(d2d, "switch.2", D2D1::Point2F(cx, cy), pt(mb.controlCenterSymbol), brush, DWRITE_FONT_WEIGHT_MEDIUM);
     }
@@ -477,7 +489,7 @@ void MenuBar::render() {
     }
     for (auto& s : status_) {
         if (s.layout) d2d->DrawTextLayout(D2D1::Point2F(s.x + pt(mb.statusSpacing), 0), s.layout.Get(), brush_.Get());
-        else if (!(s.kind == Status::ControlCenter && ccActive_)) drawStatusIcon(d2d, s, brush_.Get());
+        else if (!isActive(s.kind)) drawStatusIcon(d2d, s, brush_.Get());
     }
     if (HRESULT hrEnd = d2d->EndDraw(); FAILED(hrEnd)) TLOG("menubar: EndDraw #1 failed 0x%08x", (unsigned)hrEnd);
 
@@ -502,10 +514,10 @@ void MenuBar::render() {
         d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(s.x, top, s.x + s.w, top + hh), pt(mb.highlightRadius), pt(mb.highlightRadius)),
                                   brush_.Get());
     }
-    if (ccActive_) {
-        // [M] активный значок Пункта управления: светлая капсула, значок тёмный
+    if (ccActive_ || trayMoreActive_) {
+        // [M] активный значок (Пункт управления, окно трея): светлая капсула, значок тёмный
         for (auto& s : status_) {
-            if (s.kind != Status::ControlCenter) continue;
+            if (!isActive(s.kind)) continue;
             float hh = std::min((float)H, pt(mb.highlightHeight));
             float top = ((float)H - hh) * 0.5f;
             float l = s.x + pt(mb.statusSpacing) * 0.3f, r = s.x + s.w - pt(mb.statusSpacing) * 0.3f;
