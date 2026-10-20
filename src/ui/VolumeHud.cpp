@@ -38,7 +38,7 @@ void VolumeHud::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const Bac
     const float k = (float)env_.cfg->motion().controlCenter.appearScale;
     float s = k + (1.0f - k) * a;
     RectF r{W * (1 - s) * 0.5f, 0, W * s, H * s};
-    glassShape(rtv, w, h, bg, env_.cfg->controlGlass(), r, r.h * 0.5f, a, a);
+    glassShape(rtv, w, h, bg, env_.cfg->controlGlass(), r, pt(env_.cfg->theme().controlCenter.hudRadius) * s, a, a);
 }
 
 void VolumeHud::drawContent(ID2D1DeviceContext* d2d, float a) {
@@ -48,8 +48,8 @@ void VolumeHud::drawContent(ID2D1DeviceContext* d2d, float a) {
     D2D1_COLOR_F text = lightText_ ? D2D1::ColorF(1, 1, 1, 0.95f * a) : D2D1::ColorF(0, 0, 0, 0.85f * a);
     D2D1_COLOR_F faint = lightText_ ? D2D1::ColorF(1, 1, 1, 0.25f * a) : D2D1::ColorF(0, 0, 0, 0.15f * a);
 
-    // Название устройства — 13 pt полужирный, по базовой линии
-    Font f = design().font(13, scale(), DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    // Название устройства — как заголовок модуля Пункта управления (11.5 pt полужирный), по базовой линии
+    Font f = design().font(cc.hudTitleSize, scale(), DWRITE_FONT_WEIGHT_SEMI_BOLD);
     float tx = pt(cc.hudTitleX);
     if (auto lay = design().layout(f, device_, W - tx * 2, f.lineHeight * 2)) {
         ComPtr<IDWriteInlineObject> dots;

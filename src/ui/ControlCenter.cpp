@@ -652,6 +652,30 @@ void ControlCenter::buildRows() {
     }
     default: break;
     }
+    // Панель не выше самого Пункта управления: лишние строки списка убираем с конца (весь список — «Другие сети…»
+    // и «Настройки…»), раздел без строк — тоже. Иначе нижние строки рисовались за краем стекла
+    if (height_ > 0) {
+        const auto& c = env_.cfg->theme().controlCenter;
+        const float maxPt = height_ / scale() - c.editGap - c.editHeight;
+        auto total = [&] {
+            float h = d.padTop + d.padBottom;
+            for (auto& r : rows_) h += r.h;
+            return h;
+        };
+        while (total() > maxPt) {
+            auto last = std::find_if(rows_.rbegin(), rows_.rend(), [](const Row& r) { return r.type == Row::Type::Item; });
+            if (last == rows_.rend()) break;
+            rows_.erase(std::next(last).base());
+            for (size_t i = 0; i < rows_.size(); ++i) {
+                const bool empty = rows_[i].type == Row::Type::Section && rows_[i].title.find(L'…') == std::wstring::npos &&
+                                   (i + 1 >= rows_.size() || rows_[i + 1].type != Row::Type::Item);
+                if (empty) {
+                    rows_.erase(rows_.begin() + i);
+                    break;
+                }
+            }
+        }
+    }
     float y = d.padTop;
     for (auto& r : rows_) {
         r.y = y;

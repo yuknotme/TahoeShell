@@ -9,7 +9,8 @@ class WindowTracker;
 struct KeyCombo {
     bool ctrl = false, shift = false, alt = false, win = false;
     WORD vk = 0;
-    std::wstring keyName; // как показывать саму клавишу
+    std::wstring keyName;    // как показывать саму клавишу (знак Mac: ⎋ ↩ ⇥ …)
+    std::wstring keyNameWin; // как показывать в стиле Windows (Esc, Enter, Tab…); пусто — как keyName
     bool valid() const { return vk != 0; }
 };
 

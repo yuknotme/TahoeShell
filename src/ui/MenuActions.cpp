@@ -9,15 +9,15 @@ namespace tahoe {
 
 namespace {
 
-struct NamedKey { const wchar_t* name; WORD vk; const wchar_t* mac; };
+struct NamedKey { const wchar_t* name; WORD vk; const wchar_t* mac; const wchar_t* win = nullptr; };
 const NamedKey kNamedKeys[] = {
-    {L"enter", VK_RETURN, L"↩"},    {L"return", VK_RETURN, L"↩"}, {L"esc", VK_ESCAPE, L"⎋"},
-    {L"escape", VK_ESCAPE, L"⎋"},   {L"tab", VK_TAB, L"⇥"},       {L"space", VK_SPACE, L"Пробел"},
-    {L"backspace", VK_BACK, L"⌫"},  {L"delete", VK_DELETE, L"⌦"}, {L"del", VK_DELETE, L"⌦"},
+    {L"enter", VK_RETURN, L"↩", L"Enter"},   {L"return", VK_RETURN, L"↩", L"Enter"}, {L"esc", VK_ESCAPE, L"⎋", L"Esc"},
+    {L"escape", VK_ESCAPE, L"⎋", L"Esc"},    {L"tab", VK_TAB, L"⇥", L"Tab"},         {L"space", VK_SPACE, L"Пробел"},
+    {L"backspace", VK_BACK, L"⌫", L"Backspace"}, {L"delete", VK_DELETE, L"⌦", L"Del"}, {L"del", VK_DELETE, L"⌦", L"Del"},
     {L"left", VK_LEFT, L"←"},       {L"right", VK_RIGHT, L"→"},   {L"up", VK_UP, L"↑"},
-    {L"down", VK_DOWN, L"↓"},       {L"home", VK_HOME, L"↖"},     {L"end", VK_END, L"↘"},
-    {L"pageup", VK_PRIOR, L"⇞"},    {L"pgup", VK_PRIOR, L"⇞"},    {L"pagedown", VK_NEXT, L"⇟"},
-    {L"pgdn", VK_NEXT, L"⇟"},       {L"insert", VK_INSERT, L"Ins"}, {L"ins", VK_INSERT, L"Ins"},
+    {L"down", VK_DOWN, L"↓"},       {L"home", VK_HOME, L"↖", L"Home"}, {L"end", VK_END, L"↘", L"End"},
+    {L"pageup", VK_PRIOR, L"⇞", L"PgUp"}, {L"pgup", VK_PRIOR, L"⇞", L"PgUp"}, {L"pagedown", VK_NEXT, L"⇟", L"PgDn"},
+    {L"pgdn", VK_NEXT, L"⇟", L"PgDn"}, {L"insert", VK_INSERT, L"Ins"}, {L"ins", VK_INSERT, L"Ins"},
     {L"plus", VK_OEM_PLUS, L"+"},   {L"=", VK_OEM_PLUS, L"="},    {L"+", VK_OEM_PLUS, L"+"},
     {L"minus", VK_OEM_MINUS, L"-"}, {L"-", VK_OEM_MINUS, L"-"},   {L",", VK_OEM_COMMA, L","},
     {L".", VK_OEM_PERIOD, L"."},    {L"/", VK_OEM_2, L"/"},       {L";", VK_OEM_1, L";"},
@@ -101,7 +101,12 @@ KeyCombo parseKeys(const std::wstring& text) {
             k.keyName = std::wstring(1, (wchar_t)towupper(p[0]));
         } else {
             for (auto& nk : kNamedKeys)
-                if (p == nk.name) { k.vk = nk.vk; k.keyName = nk.mac; break; }
+                if (p == nk.name) {
+                    k.vk = nk.vk;
+                    k.keyName = nk.mac;
+                    k.keyNameWin = nk.win ? nk.win : L"";
+                    break;
+                }
         }
     }
     return k;
@@ -124,7 +129,7 @@ std::wstring formatShortcut(const KeyCombo& k, bool macStyle) {
     if (k.ctrl) s += L"Ctrl+";
     if (k.alt) s += L"Alt+";
     if (k.shift) s += L"Shift+";
-    return s + k.keyName;
+    return s + (k.keyNameWin.empty() ? k.keyName : k.keyNameWin);
 }
 
 void sendKeys(const KeyCombo& k) {

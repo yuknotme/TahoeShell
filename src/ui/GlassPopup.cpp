@@ -233,7 +233,12 @@ void GlassPopup::glassShape(ID3D11RenderTargetView* rtv, UINT w, UINT h, const B
     GlassShape s;
     s.rect = RectF{r.x + margin_, r.y + margin_, r.w, r.h};
     s.radius = radius;
-    s.cornerExponent = 2.0f;
+    // Скруглённый прямоугольник — «непрерывный» угол Tahoe, капсула и круг — полуокружность. Между ними —
+    // плавно: капсула Spotlight раскрывается в панель без скачка формы
+    const float halfMin = std::max(1.0f, std::min(r.w, r.h) * 0.5f);
+    const float capsule = std::clamp((radius / halfMin - 0.84f) / 0.16f, 0.0f, 1.0f);
+    const float n = env_.cfg->theme().cornerExponent;
+    s.cornerExponent = n + (2.0f - n) * capsule;
     s.opacity = opacity;
     // Появление стекла — нарастанием линзы, а не только прозрачностью [A]
     s.refractionOverride = style.refraction * lensScale;

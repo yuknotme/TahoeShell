@@ -220,6 +220,8 @@ bool Config::load(const std::wstring& dir) {
             th.uiScaleAuto = false;
         }
         readF(t.at("uiScaleAuto.reference"), th.uiScaleReference);
+        readF(t["cornerExponent"], th.cornerExponent);
+        th.cornerExponent = std::clamp(th.cornerExponent, 2.0f, 5.0f);
         readF(t.at("uiScaleAuto.max"), th.uiScaleMax);
         th.uiScale = std::clamp(th.uiScale, 0.5f, 3.0f);
         if (t.at("font.family").isArray()) {
@@ -340,6 +342,8 @@ bool Config::load(const std::wstring& dir) {
         readF(cc["hudHeight"], c.hudHeight);
         readF(cc["hudTrack"], c.hudTrack);
         readF(cc["hudHold"], c.hudHold);
+        readF(cc["hudRadius"], c.hudRadius);
+        readF(cc["hudTitleSize"], c.hudTitleSize);
         const Json& hud = cc["hud"];
         readF(hud["titleX"], c.hudTitleX);
         readF(hud["titleBaseline"], c.hudTitleBaseline);

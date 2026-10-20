@@ -242,7 +242,7 @@ void MenuPanel::render() {
     GlassShape shape;
     shape.rect = RectF{margin_, margin_, width_, height_};
     shape.radius = pt(mt.cornerRadius);
-    shape.cornerExponent = 2.6f;
+    shape.cornerExponent = env_.cfg->theme().cornerExponent;
     shape.opacity = a;
     env_.glass->draw(rtv, W, H, bg, gs, shape, scale_, GlassDebug::Off);
 

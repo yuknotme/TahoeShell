@@ -205,6 +205,10 @@ void App::startSelfTest() {
         S.push_back({600, [=]() mutable { check(!cc_.detailOpen(), "detail closes back to grid: " + narrow(name)); }});
     }
     S.push_back({400, [=]() mutable {
+        // Настоящий щелчок мышью мог уже закрыть панель (клик мимо) — тогда сначала открываем снова
+        if (!bars_.empty() && !cc_.isOpen()) toggleControlCenter(bars_.front().get());
+    }});
+    S.push_back({400, [=]() mutable {
         if (!bars_.empty()) toggleControlCenter(bars_.front().get());
     }});
     S.push_back({500, [=]() mutable {

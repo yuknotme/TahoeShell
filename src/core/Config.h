@@ -210,9 +210,9 @@ struct ControlCenterTheme {
         int maxItems = 8;
     } detail;
     float trackHeight = 3.5f; // полоса слайдера
-    float hudWidth = 254, hudHeight = 54.6f, hudTrack = 3;
-    float hudTitleX = 14, hudTitleBaseline = 20.2f, hudTrackY = 35.3f, hudTrackStart = 26.6f, hudTrackEndInset = 33;
-    float hudIconX = 16.7f, hudIconRightX = 21, hudIcon = 10.5f, hudDotsDY = 4.5f;
+    float hudWidth = 266, hudHeight = 58, hudTrack = 3.2f, hudRadius = 17.5f, hudTitleSize = 11.5f;
+    float hudTitleX = 15.6f, hudTitleBaseline = 21, hudTrackY = 37.9f, hudTrackStart = 29.4f, hudTrackEndInset = 35;
+    float hudIconX = 17.8f, hudIconRightX = 22, hudIcon = 10.5f, hudDotsDY = 4.8f;
     float hudHold = 1.5f;     // сколько индикатор висит после изменения, с
 };
 
@@ -275,6 +275,8 @@ struct Theme {
     bool fpsOverlay = false;
     bool statsLog = false;
     GlassDebug glassDebug = GlassDebug::Off;
+    // [M] «Непрерывные» углы скруглённых прямоугольников Tahoe: показатель суперэллипса (2 — обычная дуга)
+    float cornerExponent = 2.6f;
 };
 
 struct Motion {
