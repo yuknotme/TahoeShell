@@ -214,6 +214,7 @@ bool Dock::create(const Env& env, const MonitorInfo& monitor) {
     if (backdrop_) backdropRegion_ = backdrop_->addRegion([this] { lumaDirty_ = true; markDirty(); });
     env_.dev->d2d->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), &brush_);
     ghost_.init(*env.dev, *env.cfg, env.requestFrame);
+    genie_.init(*env.dev, *env.cfg, env.requestFrame);
     appBar_.onFullscreen([this](bool fs) { setFullscreenHidden(fs); });
     loadPinned();
     applyConfig();
@@ -236,6 +237,7 @@ bool Dock::create(const Env& env, const MonitorInfo& monitor) {
 void Dock::destroy() {
     appBar_.remove();
     ghost_.destroy();
+    genie_.destroy();
     revokeDrop();
     if (backdrop_ && backdropRegion_ >= 0) backdrop_->setRegionRect(backdropRegion_, RECT{});
     surface_.destroy();
@@ -660,6 +662,7 @@ bool Dock::tick(double dt) {
     anim |= tipOpacity_.step(dt);
     if (anim) dirty_ = true;
     anim |= ghost_.tick(dt);
+    anim |= genie_.tick(dt);
     return anim;
 }
 
@@ -780,6 +783,7 @@ void Dock::updateHitRegion() {
 
 void Dock::render(const std::wstring& fpsText) {
     ghost_.render();
+    genie_.render();
     if (!dirty_ || fullscreenHidden_ || !surface_.hwnd()) return;
     if (!surface_.ready()) return; // очередь занята — попробуем на следующем тике
     dirty_ = false;
@@ -957,6 +961,7 @@ Dock::TestInfo Dock::testInfo() {
     TestInfo t;
     t.hoverIndex = hoverIndex_;
     t.iconSize = env_.cfg->theme().dock.iconSize;
+    t.genie = genie_.active();
     for (auto& it : items_)
         if (it->kind == PinnedEntry::Kind::Window && !it->removing) ++t.windowItems;
     if (hoverIndex_ >= 0) t.hoverName = items_[hoverIndex_]->name();
@@ -1841,14 +1846,23 @@ bool Dock::onMinRect(HWND hwnd, RECT& out) {
     if (!t.minimizeIntoAppIcon && !findWindowItem(hwnd)) {
         IconImage thumb;
         bool captured = false;
+        RECT wr{}, vis{};
+        const bool rects = preMinimizeRects(hwnd, wr, vis);
         if (auto pre = precaptured_.find(hwnd); pre != precaptured_.end()) {
             thumb = std::move(pre->second);
             precaptured_.erase(pre);
             captured = thumb.valid();
-        } else if (RECT wr, vis; preMinimizeRects(hwnd, wr, vis) && env_.captureWindow) {
+        } else if (rects && env_.captureWindow) {
             captured = env_.captureWindow(hwnd, wr, vis, thumb);
         }
-        TLOG("dock: capture of minimizing window %p: %d (%dx%d)", (void*)hwnd, (int)captured, thumb.width, thumb.height);
+        // «Джинн»: кадр окна на GPU вытягивается в Dock; Windows тогда даём само место окна —
+        // её анимация (растворение на месте) пройдёт под нашей картинкой
+        ComPtr<ID3D11Texture2D> frame;
+        RECT crop{};
+        const bool genie = captured && rects && mo.genie.enabled && env_.captureFrame &&
+                           env_.captureFrame(hwnd, wr, vis, frame, crop);
+        TLOG("dock: capture of minimizing window %p: %d (%dx%d), was at %ld,%ld-%ld,%ld visible %ld,%ld-%ld,%ld", (void*)hwnd,
+             (int)captured, thumb.width, thumb.height, wr.left, wr.top, wr.right, wr.bottom, vis.left, vis.top, vis.right, vis.bottom);
         if (captured) {
             auto item = std::make_unique<DockItem>();
             item->kind = PinnedEntry::Kind::Window;
@@ -1881,7 +1895,11 @@ bool Dock::onMinRect(HWND hwnd, RECT& out) {
             out = screenRectOf(*target);
             target->slot.snap(0);
             target->slot.setTarget(1, mo.slot);
-            TLOG("dock: window %p minimizes into thumbnail at %ld,%ld", (void*)hwnd, out.left, out.top);
+            TLOG("dock: window %p minimizes into thumbnail at %ld,%ld%s", (void*)hwnd, out.left, out.top, genie ? " (genie)" : "");
+            if (genie) {
+                genie_.start(frame, crop, vis, out);
+                out = vis;
+            }
             markDirty();
             return true;
         }

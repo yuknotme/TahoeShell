@@ -49,6 +49,8 @@ public:
     // Последний кадр окна в память, уменьшенный до maxSide px по большей стороне (миниатюра для Dock).
     // visible — видимая часть окна на экране (без невидимых рамок), windowRect — его полный прямоугольник
     bool readback(HWND hwnd, const RECT& windowRect, const RECT& visible, int maxSide, IconImage& out);
+    // Копия последнего кадра окна (текстура на GPU) и видимая часть окна в её пикселях
+    bool copyFrame(HWND hwnd, const RECT& windowRect, const RECT& visible, ComPtr<ID3D11Texture2D>& out, RECT& crop);
 
 private:
     Device* dev_ = nullptr;

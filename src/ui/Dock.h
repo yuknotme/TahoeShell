@@ -11,6 +11,7 @@
 #include "render/Surface.h"
 #include "ui/DockStore.h"
 #include "ui/DragGhost.h"
+#include "ui/GenieEffect.h"
 #include "ui/MenuModel.h"
 
 namespace tahoe {
@@ -73,6 +74,8 @@ public:
         // Снимок окна, которое сворачивается (окно уже помечено свёрнутым, но его последний кадр ещё есть):
         // windowRect — полный прямоугольник до сворачивания, visible — видимая часть
         std::function<bool(HWND, const RECT& windowRect, const RECT& visible, IconImage& out)> captureWindow;
+        // То же, но кадр на GPU (для «Джинна»): crop — видимая часть окна в пикселях кадра
+        std::function<bool(HWND, const RECT& windowRect, const RECT& visible, ComPtr<ID3D11Texture2D>& out, RECT& crop)> captureFrame;
         std::function<void()> openSettings;                                 // «Настройки Dock…»
         HWND appWindow = nullptr;
         std::function<void()> requestFrame;
@@ -114,6 +117,7 @@ public:
         std::vector<RectF> icons;
         int windowItems = 0;           // миниатюр свёрнутых окон
         float iconSize = 0;            // текущий размер иконки, pt
+        bool genie = false;            // идёт анимация «Джинн»
     };
     TestInfo testInfo();
     // fractionX — доля ширины плашки; msg — WM_MOUSEMOVE / WM_MOUSELEAVE / WM_RBUTTONUP / WM_LBUTTONDOWN …
@@ -196,6 +200,7 @@ private:
     DockItem* dragItem_ = nullptr;   // перетаскиваемая иконка
     POINT dragGrab_{};               // где за иконку «схватились»
     DragGhost ghost_;
+    GenieEffect genie_;
     DropTarget* dropTarget_ = nullptr;
     bool tracking_ = false;
     bool fullscreenHidden_ = false;

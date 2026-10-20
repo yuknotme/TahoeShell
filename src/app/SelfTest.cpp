@@ -4,6 +4,7 @@
 
 #include "app/App.h"
 #include "core/Log.h"
+#include "render/Snapshot.h"
 
 namespace tahoe {
 
@@ -319,8 +320,14 @@ void App::startSelfTest() {
         shoot(L"window-under-dock", "d");
     }});
     S.push_back({400, [=]() mutable { ShowWindow(testWindow_, SW_MINIMIZE); }});
-    S.push_back({1200, [=]() mutable {
+    S.push_back({150, [=]() mutable {
+        check(dock_.testInfo().genie, "genie effect plays while the window minimizes");
+        saveScreenPng(dev_, dockMonitor_.rect, dir + L"genie-150ms-screen.png");
+    }});
+    S.push_back({150, [=]() mutable { saveScreenPng(dev_, dockMonitor_.rect, dir + L"genie-300ms-screen.png"); }});
+    S.push_back({1050, [=]() mutable {
         auto t = dock_.testInfo();
+        check(!t.genie, "genie effect finishes");
         check(t.windowItems == 1, "minimized window appears in the Dock as a thumbnail");
         check(IsIconic(testWindow_) != FALSE, "test window is minimized");
         shoot(L"minimized", "d");

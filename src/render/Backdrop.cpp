@@ -495,6 +495,28 @@ std::vector<HWND> Backdrop::neededWindows() const {
 
 bool Backdrop::compositeMode() const { return impl_->composite; }
 
+bool Backdrop::copyScreen(const RECT& screenRect, ComPtr<ID3D11Texture2D>& out) const {
+    auto& s = *impl_;
+    if (s.wallpaper || !s.currentTex) return false;
+    RECT r = screenRect;
+    OffsetRect(&r, -s.monitorRect.left, -s.monitorRect.top);
+    D3D11_BOX box{(UINT)std::clamp<LONG>(r.left, 0, s.size.Width), (UINT)std::clamp<LONG>(r.top, 0, s.size.Height), 0,
+                  (UINT)std::clamp<LONG>(r.right, 0, s.size.Width), (UINT)std::clamp<LONG>(r.bottom, 0, s.size.Height), 1};
+    if (box.right <= box.left + 8 || box.bottom <= box.top + 8) return false;
+    D3D11_TEXTURE2D_DESC td{};
+    td.Width = box.right - box.left;
+    td.Height = box.bottom - box.top;
+    td.MipLevels = td.ArraySize = 1;
+    td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    td.SampleDesc.Count = 1;
+    td.Usage = D3D11_USAGE_DEFAULT;
+    td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    out.Reset();
+    if (FAILED(s.dev->d3d->CreateTexture2D(&td, nullptr, &out))) return false;
+    s.dev->ctx->CopySubresourceRegion(out.Get(), 0, 0, 0, 0, s.currentTex.Get(), 0, &box);
+    return true;
+}
+
 bool Backdrop::readScreen(const RECT& screenRect, int maxSide, IconImage& out) const {
     auto& s = *impl_;
     if (s.wallpaper || !s.currentTex) return false;

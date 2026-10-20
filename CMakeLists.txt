@@ -23,7 +23,11 @@ target_compile_options(TahoeShell PRIVATE /W4 /permissive- /utf-8 /Zc:__cplusplu
 target_link_libraries(TahoeShell PRIVATE
     d3d11 dxgi d2d1 dwrite dcomp d3dcompiler dwmapi windowsapp dxguid
     shcore shlwapi comctl32 uxtheme version propsys windowscodecs powrprof dxva2 wlanapi ole32
-    mfplat mfreadwrite mfuuid bthprops)
+    mfplat mfreadwrite mfuuid bthprops dbghelp)
+# Символы и карта адресов и в Release: при падении crash-log.txt хранит адрес (RVA), по карте видно функцию;
+# рядом с exe пишется crash.dmp. На скорость кода не влияет
+target_compile_options(TahoeShell PRIVATE /Zi)
+target_link_options(TahoeShell PRIVATE /DEBUG /MAP /OPT:REF /OPT:ICF)
 
 # Шейдер вшивается в exe как ресурс (res/app.rc) — пересобирать при изменении.
 set_property(SOURCE res/app.rc APPEND PROPERTY OBJECT_DEPENDS

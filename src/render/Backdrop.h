@@ -40,6 +40,8 @@ public:
     bool wallpaperMode() const;
     // Кусок последнего кадра экрана (только живой захват монитора), уменьшенный до maxSide px
     bool readScreen(const RECT& screenRect, int maxSide, IconImage& out) const;
+    // Копия куска последнего кадра экрана на GPU (только живой захват монитора)
+    bool copyScreen(const RECT& screenRect, ComPtr<ID3D11Texture2D>& out) const;
     void stop();
     bool active() const;
     HMONITOR monitor() const { return monitor_; }

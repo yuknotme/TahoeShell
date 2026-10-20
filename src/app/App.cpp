@@ -291,6 +291,15 @@ bool App::init() {
             if (b->readScreen(visible, 384, img)) return true;
         return false;
     };
+    env.captureFrame = [this](HWND h, const RECT& windowRect, const RECT& visible, ComPtr<ID3D11Texture2D>& tex, RECT& crop) {
+        if (captures_.copyFrame(h, windowRect, visible, tex, crop)) return true;
+        for (auto& b : backdrops_)
+            if (b->copyScreen(visible, tex)) {
+                crop = RECT{0, 0, visible.right - visible.left, visible.bottom - visible.top};
+                return true;
+            }
+        return false;
+    };
     env.setUser = [this](const std::string& path, Json value) {
         cfg_.setUser(path, std::move(value));
         reloadConfig();

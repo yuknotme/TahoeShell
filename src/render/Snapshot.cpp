@@ -31,6 +31,25 @@ bool readTexture(Device& dev, ID3D11Texture2D* tex, std::vector<uint8_t>& out, U
 
 } // namespace
 
+bool writePng(Device& dev, const std::vector<uint8_t>& out, UINT w, UINT h, const std::wstring& path) {
+    ComPtr<IWICStream> stream;
+    ComPtr<IWICBitmapEncoder> enc;
+    ComPtr<IWICBitmapFrameEncode> frame;
+    if (!dev.wic || FAILED(dev.wic->CreateStream(&stream)) || FAILED(stream->InitializeFromFilename(path.c_str(), GENERIC_WRITE)))
+        return false;
+    if (FAILED(dev.wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &enc)) || FAILED(enc->Initialize(stream.Get(), WICBitmapEncoderNoCache)))
+        return false;
+    if (FAILED(enc->CreateNewFrame(&frame, nullptr)) || FAILED(frame->Initialize(nullptr))) return false;
+    frame->SetSize(w, h);
+    WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGRA;
+    frame->SetPixelFormat(&fmt);
+    frame->WritePixels(h, w * 4, (UINT)out.size(), const_cast<uint8_t*>(out.data()));
+    frame->Commit();
+    enc->Commit();
+    TLOG("snapshot: saved %s", narrow(path).c_str());
+    return true;
+}
+
 bool saveCompositePng(Device& dev, ID3D11Texture2D* foreground, ID3D11Texture2D* background, const std::wstring& path) {
     std::vector<uint8_t> fg, bg;
     UINT w = 0, h = 0, bw = 0, bh = 0;
@@ -50,22 +69,39 @@ bool saveCompositePng(Device& dev, ID3D11Texture2D* foreground, ID3D11Texture2D*
             out[i + 3] = 255;
         }
     }
-    ComPtr<IWICStream> stream;
-    ComPtr<IWICBitmapEncoder> enc;
-    ComPtr<IWICBitmapFrameEncode> frame;
-    if (!dev.wic || FAILED(dev.wic->CreateStream(&stream)) || FAILED(stream->InitializeFromFilename(path.c_str(), GENERIC_WRITE)))
-        return false;
-    if (FAILED(dev.wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &enc)) || FAILED(enc->Initialize(stream.Get(), WICBitmapEncoderNoCache)))
-        return false;
-    if (FAILED(enc->CreateNewFrame(&frame, nullptr)) || FAILED(frame->Initialize(nullptr))) return false;
-    frame->SetSize(w, h);
-    WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGRA;
-    frame->SetPixelFormat(&fmt);
-    frame->WritePixels(h, w * 4, (UINT)out.size(), out.data());
-    frame->Commit();
-    enc->Commit();
-    TLOG("snapshot: saved %s", narrow(path).c_str());
-    return true;
+    return writePng(dev, out, w, h, path);
+}
+
+bool saveScreenPng(Device& dev, const RECT& r, const std::wstring& path) {
+    const int W = r.right - r.left, H = r.bottom - r.top;
+    if (W <= 0 || H <= 0) return false;
+    HDC screen = GetDC(nullptr);
+    HDC mem = CreateCompatibleDC(screen);
+    BITMAPINFO bi{};
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = W;
+    bi.bmiHeader.biHeight = -H;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    void* bits = nullptr;
+    HBITMAP bmp = CreateDIBSection(mem, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    bool ok = false;
+    if (bmp && bits) {
+        HGDIOBJ old = SelectObject(mem, bmp);
+        ok = BitBlt(mem, 0, 0, W, H, screen, r.left, r.top, SRCCOPY | CAPTUREBLT) != FALSE;
+        GdiFlush();
+        if (ok) {
+            std::vector<uint8_t> out(static_cast<const uint8_t*>(bits), static_cast<const uint8_t*>(bits) + (size_t)W * H * 4);
+            for (size_t i = 3; i < out.size(); i += 4) out[i] = 255;
+            ok = writePng(dev, out, (UINT)W, (UINT)H, path);
+        }
+        SelectObject(mem, old);
+    }
+    if (bmp) DeleteObject(bmp);
+    DeleteDC(mem);
+    ReleaseDC(nullptr, screen);
+    return ok;
 }
 
 } // namespace tahoe

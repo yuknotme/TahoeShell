@@ -9,6 +9,8 @@
 
 #include "app/App.h"
 #include "core/Log.h"
+
+#include <dbghelp.h>
 #include "core/Paths.h"
 #include "platform/Taskbar.h"
 
@@ -61,9 +63,41 @@ Args parseArgs() {
 
 std::wstring quote(const std::wstring& s) { return L"\"" + s + L"\""; }
 
-LONG WINAPI crashFilter(EXCEPTION_POINTERS*) {
+LONG WINAPI crashFilter(EXCEPTION_POINTERS* ep) {
     // Последний шанс вернуть панель задач; watchdog сделает то же самое ещё раз.
     Taskbar::restoreFromDisk();
+    // Что случилось — в отдельный файл (log.txt перезапишет перезапущенный экземпляр) и дамп для отладчика
+    if (ep && ep->ExceptionRecord) {
+        const auto* r = ep->ExceptionRecord;
+        HMODULE mod = nullptr;
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           (LPCWSTR)r->ExceptionAddress, &mod);
+        wchar_t modName[MAX_PATH] = {};
+        if (mod) GetModuleFileNameW(mod, modName, MAX_PATH);
+        const uintptr_t rva = mod ? (uintptr_t)r->ExceptionAddress - (uintptr_t)mod : (uintptr_t)r->ExceptionAddress;
+        SYSTEMTIME st;
+        GetLocalTime(&st);
+        wchar_t line[1024];
+        const wchar_t* base = mod ? wcsrchr(modName, L'\\') : nullptr;
+        swprintf_s(line, L"[%04u-%02u-%02u %02u:%02u:%02u] exception 0x%08lx at %ls+0x%llx (thread %lu)\r\n", st.wYear, st.wMonth,
+                   st.wDay, st.wHour, st.wMinute, st.wSecond, r->ExceptionCode, base ? base + 1 : L"?", (unsigned long long)rva,
+                   GetCurrentThreadId());
+        if (HANDLE f = CreateFileW((appDataDir() + L"\\crash-log.txt").c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr,
+                                   OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            f != INVALID_HANDLE_VALUE) {
+            std::string u8 = narrow(line);
+            DWORD written = 0;
+            WriteFile(f, u8.data(), (DWORD)u8.size(), &written, nullptr);
+            CloseHandle(f);
+        }
+        if (HANDLE d = CreateFileW((appDataDir() + L"\\crash.dmp").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                                   FILE_ATTRIBUTE_NORMAL, nullptr);
+            d != INVALID_HANDLE_VALUE) {
+            MINIDUMP_EXCEPTION_INFORMATION mei{GetCurrentThreadId(), ep, FALSE};
+            MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), d, MiniDumpWithIndirectlyReferencedMemory, &mei, nullptr, nullptr);
+            CloseHandle(d);
+        }
+    }
     return EXCEPTION_CONTINUE_SEARCH;
 }
 

@@ -1,0 +1,271 @@
+#include "ui/GenieEffect.h"
+#include "core/Log.h"
+#include "platform/CaptureVisibility.h"
+
+#include <d3dcompiler.h>
+
+namespace tahoe {
+
+namespace {
+constexpr wchar_t kGenieClass[] = L"TahoeShell.Genie";
+// Сетка: столбцов × строк квадов. Деформация плавная, крупной сетки хватает
+constexpr int kCols = 24, kRows = 64;
+
+constexpr char kGenieHlsl[] = R"(
+cbuffer CB : register(b0) { float4 alpha; };
+struct VSIn { float2 pos : POSITION; float2 uv : TEXCOORD0; };
+struct VSOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
+VSOut VSMain(VSIn i) { VSOut o; o.pos = float4(i.pos, 0, 1); o.uv = i.uv; return o; }
+Texture2D tex : register(t0);
+SamplerState smp : register(s0);
+// Кадр окна премультиплицирован; у окон с Mica/акрилом фон в кадре полупрозрачный (материал рисует DWM) —
+// показываем его непрозрачным цветом самого окна. Совсем прозрачное (скруглённые углы) остаётся прозрачным
+float4 PSMain(VSOut i) : SV_Target {
+    float4 c = tex.Sample(smp, i.uv);
+    if (c.a < 0.05) return float4(0, 0, 0, 0);
+    return float4(c.rgb / c.a * alpha.x, alpha.x);
+}
+)";
+
+float smoothstep01(float x) {
+    x = std::clamp(x, 0.0f, 1.0f);
+    return x * x * (3 - 2 * x);
+}
+} // namespace
+
+LRESULT CALLBACK GenieEffect::wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_NCHITTEST) return HTTRANSPARENT;
+    if (msg == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+void GenieEffect::init(Device& dev, Config& cfg, std::function<void()> requestFrame) {
+    dev_ = &dev;
+    cfg_ = &cfg;
+    requestFrame_ = std::move(requestFrame);
+}
+
+void GenieEffect::destroy() {
+    active_ = false;
+    surface_.destroy();
+    if (hwnd_) DestroyWindow(hwnd_);
+    hwnd_ = nullptr;
+}
+
+bool GenieEffect::ensureWindow(const RECT& bounds) {
+    HINSTANCE inst = GetModuleHandleW(nullptr);
+    if (!hwnd_) {
+        static bool registered = false;
+        if (!registered) {
+            WNDCLASSEXW wc{sizeof(wc)};
+            wc.lpfnWndProc = wndProc;
+            wc.hInstance = inst;
+            wc.lpszClassName = kGenieClass;
+            RegisterClassExW(&wc);
+            registered = true;
+        }
+        hwnd_ = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW |
+                                    WS_EX_NOACTIVATE,
+                                kGenieClass, L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, inst, nullptr);
+        if (!hwnd_) return false;
+        SetLayeredWindowAttributes(hwnd_, 0, 255, LWA_ALPHA);
+        capture::protect(hwnd_);
+        BOOL noTransitions = TRUE;
+        DwmSetWindowAttribute(hwnd_, DWMWA_TRANSITIONS_FORCEDISABLED, &noTransitions, sizeof(noTransitions));
+    }
+    const int w = std::max<LONG>(1, bounds.right - bounds.left), h = std::max<LONG>(1, bounds.bottom - bounds.top);
+    SetWindowPos(hwnd_, HWND_TOPMOST, bounds.left, bounds.top, w, h, SWP_NOACTIVATE);
+    if (!surface_.hwnd()) {
+        if (!surface_.create(*dev_, hwnd_, w, h)) return false;
+    } else if (surface_.width() != (UINT)w || surface_.height() != (UINT)h) {
+        surface_.resize(w, h);
+    }
+    bounds_ = bounds;
+    return true;
+}
+
+bool GenieEffect::ensurePipeline() {
+    if (vs_) return true;
+    auto build = [&](const char* entry, const char* target, ComPtr<ID3DBlob>& out) {
+        ComPtr<ID3DBlob> err;
+        HRESULT hr = D3DCompile(kGenieHlsl, sizeof(kGenieHlsl) - 1, "genie.hlsl", nullptr, nullptr, entry, target,
+                                D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &out, &err);
+        if (FAILED(hr)) TLOG("genie: %s failed: %s", entry, err ? (const char*)err->GetBufferPointer() : "?");
+        return SUCCEEDED(hr);
+    };
+    ComPtr<ID3DBlob> vsb, psb;
+    if (!build("VSMain", "vs_5_0", vsb) || !build("PSMain", "ps_5_0", psb)) return false;
+    auto* d3d = dev_->d3d.Get();
+    if (FAILED(d3d->CreateVertexShader(vsb->GetBufferPointer(), vsb->GetBufferSize(), nullptr, &vs_))) return false;
+    if (FAILED(d3d->CreatePixelShader(psb->GetBufferPointer(), psb->GetBufferSize(), nullptr, &ps_))) return false;
+    D3D11_INPUT_ELEMENT_DESC il[] = {
+        {"POSITION", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
+        {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 8, D3D11_INPUT_PER_VERTEX_DATA, 0},
+    };
+    if (FAILED(d3d->CreateInputLayout(il, 2, vsb->GetBufferPointer(), vsb->GetBufferSize(), &layout_))) return false;
+    D3D11_BUFFER_DESC vd{};
+    vd.ByteWidth = (UINT)((kCols + 1) * (kRows + 1) * 4 * sizeof(float));
+    vd.Usage = D3D11_USAGE_DYNAMIC;
+    vd.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+    vd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    if (FAILED(d3d->CreateBuffer(&vd, nullptr, &vb_))) return false;
+    std::vector<uint32_t> idx;
+    idx.reserve((size_t)kCols * kRows * 6);
+    for (int r = 0; r < kRows; ++r)
+        for (int c = 0; c < kCols; ++c) {
+            uint32_t a = (uint32_t)(r * (kCols + 1) + c), b = a + 1, d2 = a + (kCols + 1), e = d2 + 1;
+            idx.insert(idx.end(), {a, b, d2, b, e, d2});
+        }
+    indexCount_ = (UINT)idx.size();
+    D3D11_BUFFER_DESC id{};
+    id.ByteWidth = (UINT)(idx.size() * sizeof(uint32_t));
+    id.Usage = D3D11_USAGE_IMMUTABLE;
+    id.BindFlags = D3D11_BIND_INDEX_BUFFER;
+    D3D11_SUBRESOURCE_DATA init{idx.data(), 0, 0};
+    if (FAILED(d3d->CreateBuffer(&id, &init, &ib_))) return false;
+    D3D11_BUFFER_DESC cd{};
+    cd.ByteWidth = 16;
+    cd.Usage = D3D11_USAGE_DYNAMIC;
+    cd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    cd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    if (FAILED(d3d->CreateBuffer(&cd, nullptr, &cb_))) return false;
+    D3D11_SAMPLER_DESC sd{};
+    sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+    sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    sd.MaxLOD = D3D11_FLOAT32_MAX;
+    d3d->CreateSamplerState(&sd, &sampler_);
+    D3D11_BLEND_DESC bd{};
+    auto& rt = bd.RenderTarget[0];
+    rt.BlendEnable = TRUE;
+    rt.SrcBlend = D3D11_BLEND_ONE;
+    rt.DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+    rt.BlendOp = D3D11_BLEND_OP_ADD;
+    rt.SrcBlendAlpha = D3D11_BLEND_ONE;
+    rt.DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+    rt.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    rt.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+    d3d->CreateBlendState(&bd, &blend_);
+    D3D11_RASTERIZER_DESC rd{};
+    rd.FillMode = D3D11_FILL_SOLID;
+    rd.CullMode = D3D11_CULL_NONE;
+    d3d->CreateRasterizerState(&rd, &raster_);
+    return sampler_ && blend_ && raster_;
+}
+
+void GenieEffect::start(ComPtr<ID3D11Texture2D> frame, const RECT& crop, const RECT& from, const RECT& to) {
+    if (!dev_ || !frame) return;
+    if (!ensurePipeline()) return;
+    frame_ = std::move(frame);
+    frameSrv_.Reset();
+    if (FAILED(dev_->d3d->CreateShaderResourceView(frame_.Get(), nullptr, &frameSrv_))) return;
+    crop_ = crop;
+    from_ = from;
+    to_ = to;
+    RECT bounds;
+    UnionRect(&bounds, &from, &to);
+    InflateRect(&bounds, 4, 4);
+    if (!ensureWindow(bounds)) return;
+    time_ = 0;
+    active_ = true;
+    dirty_ = true;
+    ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+    render(); // первый кадр — сразу, пока окно ещё не исчезло с экрана
+    if (requestFrame_) requestFrame_();
+}
+
+// Вершины сетки для момента t ∈ [0,1]: позиция (NDC окна эффекта) и координаты текстуры
+void GenieEffect::buildMesh(float t, std::vector<float>& v) const {
+    const auto& g = cfg_->motion().dock.genie;
+    // Две фазы: «вытягивание» (низ окна уходит к месту в Dock, окно растягивается в воронку)
+    // и «втягивание» (всё окно уезжает в Dock); фазы перекрываются
+    const float pull = smoothstep01(t / (float)g.pullFraction);
+    const float slide = smoothstep01((t - (float)g.slideStart) / (1 - (float)g.slideStart));
+    const float sw = (float)(from_.right - from_.left), sh = (float)(from_.bottom - from_.top);
+    const float tw = (float)(to_.right - to_.left);
+    const float scx = from_.left + sw * 0.5f, tcx = to_.left + tw * 0.5f;
+    const float tEnd = to_.top + (float)(to_.bottom - to_.top) * 0.5f; // конец воронки — середина места в Dock
+    const float yTop = from_.top + (tEnd - from_.top) * slide;
+    const float yBottom = (from_.top + sh) + (tEnd - (from_.top + sh)) * pull;
+    const float bw = (float)(bounds_.right - bounds_.left), bh = (float)(bounds_.bottom - bounds_.top);
+    const float cw = (float)(crop_.right - crop_.left), ch = (float)(crop_.bottom - crop_.top);
+    D3D11_TEXTURE2D_DESC td{};
+    frame_->GetDesc(&td);
+    v.resize((size_t)(kCols + 1) * (kRows + 1) * 4);
+    size_t k = 0;
+    for (int r = 0; r <= kRows; ++r) {
+        const float q = (float)r / kRows; // 0 — верх окна, 1 — низ (конец воронки)
+        // Сужение к Dock: внизу сразу, выше — всё позже (степень задаёт форму горлышка); втягивание сужает всё
+        const float narrow = std::max(pull * std::pow(q, (float)g.neckPower), slide);
+        const float w = sw + (tw - sw) * narrow;
+        const float cx = scx + (tcx - scx) * narrow;
+        const float y = yTop + (yBottom - yTop) * q;
+        for (int c = 0; c <= kCols; ++c) {
+            const float u = (float)c / kCols;
+            const float x = cx + (u - 0.5f) * w;
+            v[k++] = (x - bounds_.left) * 2.0f / bw - 1.0f;
+            v[k++] = 1.0f - (y - bounds_.top) * 2.0f / bh;
+            v[k++] = (crop_.left + u * cw) / (float)td.Width;
+            v[k++] = (crop_.top + q * ch) / (float)td.Height;
+        }
+    }
+}
+
+bool GenieEffect::tick(double dt) {
+    if (!active_) return false;
+    time_ += dt;
+    dirty_ = true;
+    if (time_ >= cfg_->motion().dock.genie.duration) {
+        active_ = false;
+        frame_.Reset();
+        frameSrv_.Reset();
+        if (hwnd_) ShowWindow(hwnd_, SW_HIDE);
+        return false;
+    }
+    return true;
+}
+
+void GenieEffect::render() {
+    if (!active_ || !dirty_ || !surface_.hwnd() || !surface_.ready() || !frameSrv_) return;
+    dirty_ = false;
+    const auto& g = cfg_->motion().dock.genie;
+    const float t = (float)std::clamp(time_ / std::max(0.05, g.duration), 0.0, 1.0);
+    std::vector<float> verts;
+    buildMesh(t, verts);
+    auto* ctx = dev_->ctx.Get();
+    D3D11_MAPPED_SUBRESOURCE m{};
+    if (FAILED(ctx->Map(vb_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
+    memcpy(m.pData, verts.data(), verts.size() * sizeof(float));
+    ctx->Unmap(vb_.Get(), 0);
+    // В самом конце картинка тает — её место уже заняла миниатюра в Dock
+    float alpha[4] = {t > (float)g.fadeStart ? 1.0f - (t - (float)g.fadeStart) / (1.0f - (float)g.fadeStart) : 1.0f, 0, 0, 0};
+    if (FAILED(ctx->Map(cb_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
+    memcpy(m.pData, alpha, sizeof(alpha));
+    ctx->Unmap(cb_.Get(), 0);
+
+    ID3D11RenderTargetView* rtv = surface_.beginFrame();
+    D3D11_VIEWPORT vp{0, 0, (float)surface_.width(), (float)surface_.height(), 0, 1};
+    ctx->RSSetViewports(1, &vp);
+    ctx->RSSetState(raster_.Get());
+    ctx->OMSetRenderTargets(1, &rtv, nullptr);
+    const float blendFactor[4] = {0, 0, 0, 0};
+    ctx->OMSetBlendState(blend_.Get(), blendFactor, 0xFFFFFFFF);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ctx->IASetInputLayout(layout_.Get());
+    const UINT stride = 4 * sizeof(float), offset = 0;
+    ctx->IASetVertexBuffers(0, 1, vb_.GetAddressOf(), &stride, &offset);
+    ctx->IASetIndexBuffer(ib_.Get(), DXGI_FORMAT_R32_UINT, 0);
+    ctx->VSSetShader(vs_.Get(), nullptr, 0);
+    ctx->PSSetShader(ps_.Get(), nullptr, 0);
+    ctx->PSSetConstantBuffers(0, 1, cb_.GetAddressOf());
+    ID3D11ShaderResourceView* srv = frameSrv_.Get();
+    ctx->PSSetShaderResources(0, 1, &srv);
+    ctx->PSSetSamplers(0, 1, sampler_.GetAddressOf());
+    ctx->DrawIndexed(indexCount_, 0, 0);
+    ID3D11ShaderResourceView* none = nullptr;
+    ctx->PSSetShaderResources(0, 1, &none);
+    ID3D11RenderTargetView* noRtv = nullptr;
+    ctx->OMSetRenderTargets(1, &noRtv, nullptr);
+    surface_.present();
+}
+
+} // namespace tahoe

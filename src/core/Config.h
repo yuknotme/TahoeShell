@@ -295,6 +295,12 @@ struct Motion {
         SpringParams autohideSlide{0.45, 1.0};
         double poofDuration = 0.35;
         UINT hoverCheckMs = 120; // как часто увеличенный Dock сверяет положение курсора
+        // «Джинн» при сворачивании: длительность, доля времени на вытягивание воронки, начало втягивания,
+        // форма горлышка, начало растворения
+        struct {
+            bool enabled = true;
+            double duration = 0.55, pullFraction = 0.6, slideStart = 0.3, neckPower = 2.2, fadeStart = 0.9;
+        } genie;
     } dock;
     struct {
         SpringParams open{0.10, 1.0}, close{0.20, 1.0};

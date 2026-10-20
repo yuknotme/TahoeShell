@@ -223,6 +223,30 @@ void downscaleBGRA(const uint8_t* src, size_t pitch, int w, int h, int maxSide, 
         }
 }
 
+bool WindowCaptures::copyFrame(HWND hwnd, const RECT& windowRect, const RECT& visible, ComPtr<ID3D11Texture2D>& out, RECT& crop) {
+    WindowCapture* c = get(hwnd);
+    if (!c || !c->texture()) return false;
+    c->fetch();
+    ID3D11Texture2D* tex = c->texture();
+    D3D11_TEXTURE2D_DESC d{};
+    tex->GetDesc(&d);
+    d.Usage = D3D11_USAGE_DEFAULT;
+    d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    d.CPUAccessFlags = 0;
+    d.MiscFlags = 0;
+    d.MipLevels = 1;
+    out.Reset();
+    if (FAILED(dev_->d3d->CreateTexture2D(&d, nullptr, &out))) return false;
+    dev_->ctx->CopyResource(out.Get(), tex);
+    const int W = windowRect.right - windowRect.left, H = windowRect.bottom - windowRect.top;
+    crop = RECT{0, 0, (LONG)d.Width, (LONG)d.Height};
+    if ((int)d.Width == W && (int)d.Height == H) {
+        crop = RECT{std::clamp<LONG>(visible.left - windowRect.left, 0, W), std::clamp<LONG>(visible.top - windowRect.top, 0, H),
+                    std::clamp<LONG>(visible.right - windowRect.left, 1, W), std::clamp<LONG>(visible.bottom - windowRect.top, 1, H)};
+    }
+    return true;
+}
+
 bool WindowCaptures::readback(HWND hwnd, const RECT& windowRect, const RECT& visible, int maxSide, IconImage& out) {
     WindowCapture* c = get(hwnd);
     if (!c || !c->texture()) return false;

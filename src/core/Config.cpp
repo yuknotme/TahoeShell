@@ -478,6 +478,17 @@ bool Config::load(const std::wstring& dir) {
         readD(d.at("autohide.hideDelay"), md.autohideHideDelay);
         readSpring(d.at("autohide.slide"), md.autohideSlide);
         readD(d.at("poof.duration"), md.poofDuration);
+        readB(d.at("genie.enabled"), md.genie.enabled);
+        readD(d.at("genie.duration"), md.genie.duration);
+        readD(d.at("genie.pullFraction"), md.genie.pullFraction);
+        readD(d.at("genie.slideStart"), md.genie.slideStart);
+        readD(d.at("genie.neckPower"), md.genie.neckPower);
+        readD(d.at("genie.fadeStart"), md.genie.fadeStart);
+        md.genie.duration = std::clamp(md.genie.duration, 0.1, 3.0);
+        md.genie.pullFraction = std::clamp(md.genie.pullFraction, 0.1, 1.0);
+        md.genie.slideStart = std::clamp(md.genie.slideStart, 0.0, 0.9);
+        md.genie.neckPower = std::clamp(md.genie.neckPower, 0.5, 8.0);
+        md.genie.fadeStart = std::clamp(md.genie.fadeStart, 0.5, 1.0);
         if (d["hoverCheckMs"].isNumber()) md.hoverCheckMs = (UINT)std::clamp(d["hoverCheckMs"].num(), 30.0, 1000.0);
         readSpring(m.at("menu.open"), mo.menu.open);
         readSpring(m.at("menu.close"), mo.menu.close);
