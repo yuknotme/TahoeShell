@@ -109,7 +109,7 @@ bool Spotlight::tickContent(double dt) {
     if (isOpen()) {
         // Мигание курсора ввода
         caret_ += dt;
-        if (caret_ >= 0.53) {
+        if (caret_ >= env_.cfg->motion().caretBlink) {
             caret_ = 0;
             caretOn_ = !caretOn_;
             invalidate();

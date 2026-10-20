@@ -38,6 +38,7 @@ struct AppOptions {
     int openMenu = -1;     // открыть меню строки меню с этим номером перед снимком
     bool exitAfter = false;
     std::wstring selfTestDir; // самопроверка: сценарии без настоящей мыши, снимки и журнал в эту папку
+    std::wstring appearance;  // light | dark — оформление поверх настроек, только в памяти (проверка светлой/тёмной темы)
 };
 
 class App {
@@ -53,7 +54,7 @@ private:
     void requestFrame();
     void reloadConfig();
     void checkMonitors(bool force = false);
-    void showSettings();
+    void showSettings(SettingsWindow::PaneId pane = SettingsWindow::PaneId::Dock);
     void onTrayCommand(UINT cmd);
     void showAppMenu();
     void toggleControlCenter(MenuBar* bar);

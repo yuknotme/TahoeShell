@@ -12,12 +12,18 @@
     "restDistance": 0.001,
     "restVelocity": 0.001
   },
+  "caretBlink": 0.53,                               // курсор ввода: полупериод мигания, с [≈]
+  "settings": {
+    // [≈] «таблетка» переключателя скользит с лёгким перелётом (стекло Tahoe)
+    "switch": { "response": 0.24, "damping": 0.82 }
+  },
   "dock": {
     "magnify": {
       "enter": { "response": 0.18, "damping": 0.95 },
       "exit":  { "response": 0.28, "damping": 1.00 }
     },
     "launchBounce": {
+      "enabled": true,          // «Анимировать открывающиеся программы» (настройки → Рабочий стол и Dock)
       "heightTiles": 0.55,
       "period": 0.62,
       "timeout": 12.0

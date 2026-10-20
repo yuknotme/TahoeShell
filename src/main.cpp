@@ -33,6 +33,7 @@ struct Args {
     int openMenu = -1;
     bool exitAfter = false;
     std::wstring selfTest;
+    std::wstring appearance; // --appearance light|dark: оформление поверх настроек (только в памяти — для проверок)
     std::wstring specimen;
     std::vector<std::wstring> videoFrames; // --video-frames и всё после него
 };
@@ -52,6 +53,7 @@ Args parseArgs() {
         else if (s == L"--open-menu" && i + 1 < argc) a.openMenu = _wtoi(argv[++i]);
         else if (s == L"--exit-after") a.exitAfter = true;
         else if (s == L"--self-test" && i + 1 < argc) a.selfTest = argv[++i];
+        else if (s == L"--appearance" && i + 1 < argc) a.appearance = argv[++i];
         else if (s == L"--specimen" && i + 1 < argc) a.specimen = argv[++i];
         else if (s == L"--video-frames") {
             for (++i; i < argc; ++i) a.videoFrames.push_back(argv[i]);
@@ -231,7 +233,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     logInit(appDataDir() + L"\\log.txt");
     // OLE (а не только COM) — для перетаскивания файлов из Проводника на Dock
     if (FAILED(OleInitialize(nullptr))) return 3;
-    AppOptions opts{args.configDir, args.shaderDir, args.snapshot, args.hover, args.openMenu, args.exitAfter, args.selfTest};
+    AppOptions opts{args.configDir, args.shaderDir, args.snapshot, args.hover, args.openMenu, args.exitAfter, args.selfTest, args.appearance};
     int code = 0;
     {
         App app;

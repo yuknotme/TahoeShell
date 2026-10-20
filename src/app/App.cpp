@@ -179,6 +179,7 @@ bool App::init() {
     QueryPerformanceFrequency(&freq_);
     QueryPerformanceCounter(&lastTick_);
 
+    if (!opts_.appearance.empty()) cfg_.forceAppearance(opts_.appearance == L"light" ? "light" : "dark");
     if (!cfg_.load(opts_.configDir)) TLOG("app: config incomplete, using defaults where missing");
     capture::setVisible(cfg_.theme().captureVisible);
 
@@ -234,7 +235,7 @@ bool App::init() {
     devices_.start(wnd_);
     cc_.setServices({&audio_, &brightness_, &net_, &media_, &devices_});
     cc_.onHidden = [this] { setCcActive(hud_.isOpen()); };
-    cc_.onEditControls = [this] { showSettings(); };
+    cc_.onEditControls = [this] { showSettings(SettingsWindow::PaneId::ControlCenter); };
     settings_.init(popupEnv);
     settings_.onChange = [this](const std::string& path, Json value) {
         bool allBefore = cfg_.theme().menuBar.allMonitors;
@@ -247,6 +248,14 @@ bool App::init() {
     settings_.autostartSet = [this](bool on) { setAutostart(on, autostartCommand()); };
     settings_.onQuit = [this] { PostMessageW(wnd_, WM_CLOSE, 0, 0); };
     settings_.onOpenConfigFolder = [this] { ShellExecuteW(nullptr, L"open", opts_.configDir.c_str(), nullptr, nullptr, SW_SHOWNORMAL); };
+    // Кнопки выбора в настройках открывают обычное меню TahoeShell — под кнопкой, на мониторе окна
+    settings_.onPopupMenu = [this](std::vector<MenuItem> items, POINT at) {
+        if (bars_.empty()) return;
+        MenuBar* bar = bars_.front().get();
+        for (auto& b : bars_)
+            if (PtInRect(&b->monitor().rect, at)) bar = b.get();
+        menus_.openAt(std::move(items), at, bar->monitor(), bar->backdrop());
+    };
     stack_.init(popupEnv);
     stack_.setIconLoader(&icons_);
     hud_.init(popupEnv);
@@ -549,10 +558,10 @@ void App::showAppMenu() {
     menus_.openAt(std::move(items), anchor, bar->monitor(), bar->backdrop());
 }
 
-void App::showSettings() {
+void App::showSettings(SettingsWindow::PaneId pane) {
     cc_.hide(false);
     menus_.closeAll(false);
-    settings_.openCentered(dockMonitor_);
+    settings_.openCentered(dockMonitor_, pane);
     if (HWND h = settings_.inputWindow()) tracker_.excludeWindow(h);
 }
 

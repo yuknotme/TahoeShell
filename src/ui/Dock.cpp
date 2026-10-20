@@ -1533,7 +1533,7 @@ void Dock::clickItem(int index) {
     if (it.kind != PinnedEntry::Kind::App) return;
     if (!it.running()) {
         launchApp(it.entry.launch, it.entry.args);
-        startBounce(it, DockItem::Bounce::Launch);
+        if (env_.cfg->motion().dock.launchBounce) startBounce(it, DockItem::Bounce::Launch);
         return;
     }
     // Как в macOS: клик по уже активному приложению ничего не сворачивает,

@@ -33,6 +33,9 @@ public:
     enum class Id { WiFi, NowPlaying, Bluetooth, Appearance, Overview, Project, Calculator, Screenshot, Focus, Display, Sound, Edit, None };
     void testOpenDetail(Id id);
     bool detailOpen() const { return detail_ != Id::None; }
+    // Свой набор модулей вместо theme.controlCenter.modules (без записи в user.json); nullopt — как в настройках
+    void testSetModules(std::optional<std::vector<std::string>> modules) { testModules_ = std::move(modules); }
+    int testModuleCount() const { return (int)placeModules(nullptr).size(); }
 
 protected:
     void drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, float appear) override;
@@ -105,6 +108,15 @@ private:
     Spring detailT_{0};
     std::vector<Row> rows_;
     int rowPressed_ = -1;
+    int rowHover_ = -1;
+    // Раскладка модулей из theme.controlCenter.modules: место в сетке (колонка, ряд, ширина, высота в ячейках)
+    struct Placement {
+        Id id;
+        Kind kind;
+        int col, row, w, h;
+    };
+    std::vector<Placement> placeModules(int* rows) const;
+    std::optional<std::vector<std::string>> testModules_;
     bool detailSliderDrag_ = false;
 };
 

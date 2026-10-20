@@ -4,11 +4,6 @@
 
 namespace tahoe {
 
-namespace {
-// [≈] размеры сетки стопки (эталона Tahoe пока нет — ориентир macOS Sequoia/Tahoe «Сетка»)
-constexpr float kCols = 4, kCell = 86, kIcon = 54, kPad = 14, kHeader = 34, kMaxRows = 4, kRadius = 18;
-}
-
 void StackPopup::open(const std::wstring& folder, const std::wstring& title, POINT anchor, const MonitorInfo& monitor,
                       Backdrop* backdrop) {
     folder_ = folder;
@@ -27,29 +22,31 @@ void StackPopup::open(const std::wstring& folder, const std::wstring& title, POI
         } while (FindNextFileW(h, &fd));
         FindClose(h);
     }
+    const auto& st = env_.cfg->theme().stack;
+    const auto& pn = env_.cfg->theme().panel;
     std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return CompareFileTime(&a.t, &b.t) > 0; });
-    if (entries.size() > 60) entries.resize(60);
+    if ((int)entries.size() > st.maxItems) entries.resize(st.maxItems);
 
     const float scale = env_.cfg->scaleFor(monitor.scale, monitor.rect);
-    int rows = std::max(1, std::min((int)kMaxRows, (int)std::ceil(entries.size() / kCols)));
-    float wPt = kCols * kCell + kPad * 2, hPt = kHeader + rows * kCell + kPad;
+    int rows = std::max(1, std::min(st.maxRows, ((int)entries.size() + st.columns - 1) / st.columns));
+    float wPt = st.columns * st.cell + pn.padding * 2, hPt = st.headerHeight + rows * st.cell + pn.padding;
     int w = (int)std::ceil(wPt * scale), hh = (int)std::ceil(hPt * scale);
-    int x = anchor.x - w / 2;
-    x = std::clamp<int>(x, monitor.work.left + 8, monitor.work.right - w - 8);
-    RECT content{x, anchor.y - hh - (int)std::round(10 * scale), x + w, anchor.y - (int)std::round(10 * scale)};
+    const int margin = (int)std::round(8 * scale), gap = (int)std::round(st.gap * scale);
+    int x = std::clamp<int>(anchor.x - w / 2, monitor.work.left + margin, monitor.work.right - w - margin);
+    RECT content{x, anchor.y - hh - gap, x + w, anchor.y - gap};
     show(content, monitor, backdrop);
 
     width_ = pt(wPt);
     height_ = pt(hPt);
-    gridTop_ = pt(kHeader);
+    gridTop_ = pt(st.headerHeight);
     for (size_t i = 0; i < entries.size(); ++i) {
         Item it;
         it.path = folder + L"\\" + entries[i].name;
         it.name = entries[i].name;
-        int col = (int)(i % (int)kCols), row = (int)(i / (int)kCols);
-        it.rect = RectF{pt(kPad) + col * pt(kCell), gridTop_ + row * pt(kCell), pt(kCell), pt(kCell)};
+        int col = (int)i % st.columns, row = (int)i / st.columns;
+        it.rect = RectF{pt(pn.padding) + col * pt(st.cell), gridTop_ + row * pt(st.cell), pt(st.cell), pt(st.cell)};
         // Превью (картинки, видео, PDF) или значок файла
-        if (icons_) it.request = icons_->request(L"thumb:" + it.path, (int)std::ceil(pt(kIcon) * 1.5f));
+        if (icons_) it.request = icons_->request(L"thumb:" + it.path, (int)std::ceil(pt(st.icon) * 1.5f));
         items_.push_back(std::move(it));
     }
     contentH_ = items_.empty() ? 0 : items_.back().rect.bottom() - gridTop_;
@@ -57,9 +54,9 @@ void StackPopup::open(const std::wstring& folder, const std::wstring& title, POI
     lightText_ = lum < 0 || lum < 0.62f;
     auto* dw = env_.dev->dwrite.Get();
     // Подписи файлов — в две строки с переносом: свой формат (общие форматы дизайн-системы однострочные)
-    label_ = makeTextFormat(dw, env_.cfg->theme().typography.textFamilies, pt(11));
-    header_ = design().font(13.0f, scale, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-    button_ = design().font(12.0f, scale, DWRITE_FONT_WEIGHT_MEDIUM, TextAlign::Center);
+    label_ = makeTextFormat(dw, env_.cfg->theme().typography.textFamilies, pt(st.labelSize));
+    header_ = design().font(pn.titleSize, scale, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    button_ = design().font(pn.buttonSize, scale, DWRITE_FONT_WEIGHT_MEDIUM, TextAlign::Center);
     if (label_) {
         label_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
         label_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
@@ -87,8 +84,10 @@ bool StackPopup::onIconReady(uint64_t id, IconImage& img) {
 }
 
 RectF StackPopup::openButton() const {
-    float bw = pt(150), bh = pt(22);
-    return RectF{width_ - pt(kPad) - bw, (gridTop_ - bh) / 2, bw, bh};
+    // Кнопка-капсула по ширине подписи (общие правила панелей)
+    const auto& pn = env_.cfg->theme().panel;
+    float bw = design().measure(button_, kOpenLabel) + pt(pn.buttonPadH) * 2, bh = pt(pn.buttonHeight);
+    return RectF{width_ - pt(pn.padding) - bw, (gridTop_ - bh) / 2, bw, bh};
 }
 
 void StackPopup::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, float a) {
@@ -96,7 +95,7 @@ void StackPopup::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const Ba
     float s = k + (1.0f - k) * a;
     // Растёт от иконки в Dock (низ по центру)
     RectF r{width_ * (1 - s) / 2, height_ * (1 - s), width_ * s, height_ * s};
-    glassShape(rtv, w, h, bg, env_.cfg->menuGlass(), r, pt(kRadius) * s, a, a);
+    glassShape(rtv, w, h, bg, env_.cfg->menuGlass(), r, pt(env_.cfg->theme().stack.radius) * s, a, a);
 }
 
 void StackPopup::drawContent(ID2D1DeviceContext* d2d, float a) {
@@ -104,20 +103,22 @@ void StackPopup::drawContent(ID2D1DeviceContext* d2d, float a) {
     float s = k + (1.0f - k) * a;
     d2d->SetTransform(D2D1::Matrix3x2F::Scale(s, s, D2D1::Point2F(width_ / 2, height_)) * D2D1::Matrix3x2F::Translation(margin(), margin()));
     const Palette& pal = env_.cfg->palette();
+    const auto& st = env_.cfg->theme().stack;
+    const auto& pn = env_.cfg->theme().panel;
     Color tc = pal.menuText;
     tc.a *= a;
     D2D1_COLOR_F text = toD2D(tc);
     // Заголовок: имя папки и кнопка «Открыть в Проводнике»
     brush_->SetColor(text);
-    design().drawText(d2d, header_, title_, D2D1::RectF(pt(kPad), 0, width_ / 2, gridTop_), brush_.Get());
     RectF ob = openButton();
+    design().drawText(d2d, header_, title_, D2D1::RectF(pt(pn.padding), 0, ob.x - pt(8), gridTop_), brush_.Get());
     Color fill = pal.menuText;
-    fill.a = 0.10f * a;
+    fill.a = (buttonPressed_ ? pn.pressAlpha : buttonHover_ ? pn.buttonFillAlpha + (pn.pressAlpha - pn.buttonFillAlpha) * 0.5f
+                                                            : pn.buttonFillAlpha) * a;
     brush_->SetColor(toD2D(fill));
     d2d->FillRoundedRectangle(D2D1::RoundedRect(toD2D(ob), ob.h / 2, ob.h / 2), brush_.Get());
     brush_->SetColor(text);
-    const wchar_t open[] = L"Открыть в Проводнике";
-    design().drawText(d2d, button_, open, toD2D(ob), brush_.Get());
+    design().drawText(d2d, button_, kOpenLabel, toD2D(ob), brush_.Get());
 
     if (items_.empty()) {
         const wchar_t empty[] = L"Нет объектов";
@@ -135,12 +136,13 @@ void StackPopup::drawContent(ID2D1DeviceContext* d2d, float a) {
         if (r.bottom() < gridTop_ || r.y > height_) continue;
         if ((int)i == hover_ || (int)i == pressed_) {
             Color hl = pal.menuText;
-            hl.a = ((int)i == pressed_ ? 0.16f : 0.08f) * a;
+            hl.a = ((int)i == pressed_ ? pn.pressAlpha : pn.hoverAlpha) * a;
             brush_->SetColor(toD2D(hl));
-            d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(r.x + pt(4), r.y + pt(2), r.right() - pt(4), r.bottom() - pt(2)), pt(8), pt(8)),
+            const float rad = pt(pn.cellRadius);
+            d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(r.x + pt(2), r.y + pt(2), r.right() - pt(2), r.bottom() - pt(2)), rad, rad),
                                       brush_.Get());
         }
-        float icon = pt(kIcon);
+        float icon = pt(st.icon);
         D2D1_RECT_F ir = D2D1::RectF(r.cx() - icon / 2, r.y + pt(6), r.cx() + icon / 2, r.y + pt(6) + icon);
         if (it.icon) {
             D2D1_SIZE_F sz = it.icon->GetSize();
@@ -171,22 +173,34 @@ int StackPopup::itemAt(POINT p) const {
 }
 
 void StackPopup::onMouse(UINT msg, POINT p) {
+    const bool onButton = openButton().contains((float)p.x, (float)p.y);
     switch (msg) {
+    case WM_MOUSELEAVE:
+        if ((hover_ >= 0 || buttonHover_) && pressed_ < 0 && !buttonPressed_) {
+            hover_ = -1;
+            buttonHover_ = false;
+            invalidate();
+        }
+        break;
     case WM_MOUSEMOVE: {
         int h = itemAt(p);
-        if (h != hover_) {
+        if (h != hover_ || onButton != buttonHover_) {
             hover_ = h;
+            buttonHover_ = onButton;
             invalidate();
         }
         break;
     }
     case WM_LBUTTONDOWN:
         pressed_ = itemAt(p);
+        buttonPressed_ = onButton;
         invalidate();
         break;
     case WM_LBUTTONUP: {
         int idx = itemAt(p);
-        if (openButton().contains((float)p.x, (float)p.y)) {
+        const bool wasButton = buttonPressed_;
+        buttonPressed_ = false;
+        if (onButton && wasButton) {
             hide();
             openShellPath(folder_);
         } else if (idx >= 0 && idx == pressed_) {
@@ -200,7 +214,7 @@ void StackPopup::onMouse(UINT msg, POINT p) {
     case WM_MOUSEWHEEL: {
         float visible = height_ - gridTop_ - pt(4);
         float maxScroll = std::max(0.0f, contentH_ - visible);
-        scroll_ = std::clamp(scroll_ - (p.x > 0 ? 1 : -1) * pt(kCell) * 0.5f, 0.0f, maxScroll);
+        scroll_ = std::clamp(scroll_ - (p.x > 0 ? 1 : -1) * pt(env_.cfg->theme().stack.cell) * 0.5f, 0.0f, maxScroll);
         invalidate();
         break;
     }

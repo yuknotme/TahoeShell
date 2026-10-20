@@ -204,6 +204,26 @@ void App::startSelfTest() {
         S.push_back({200, [=]() mutable { cc_.testOpenDetail(ControlCenter::Id::None); }});
         S.push_back({600, [=]() mutable { check(!cc_.detailOpen(), "detail closes back to grid: " + narrow(name)); }});
     }
+    // Свой набор модулей (без записи в user.json): раскладываются только они, панель становится ниже
+    S.push_back({300, [=]() mutable {
+        const SIZE full = cc_.sizePt();
+        cc_.testSetModules(std::vector<std::string>{"wifi", "bluetooth", "focus", "sound"});
+        check(cc_.testModuleCount() == 4, "Control Center lays out only the chosen modules");
+        check(cc_.sizePt().cy < full.cy, "Control Center gets shorter without hidden modules");
+        if (!bars_.empty() && cc_.isOpen()) toggleControlCenter(bars_.front().get());
+    }});
+    S.push_back({500, [=]() mutable {
+        if (!bars_.empty() && !cc_.isOpen()) toggleControlCenter(bars_.front().get());
+    }});
+    S.push_back({800, [=]() mutable {
+        check(cc_.isOpen(), "Control Center opens with a custom set of modules");
+        cc_.requestSnapshot(dir + L"cc-custom.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({300, [=]() mutable {
+        cc_.testSetModules(std::nullopt);
+        if (!bars_.empty() && cc_.isOpen()) toggleControlCenter(bars_.front().get());
+    }});
     S.push_back({400, [=]() mutable {
         // Настоящий щелчок мышью мог уже закрыть панель (клик мимо) — тогда сначала открываем снова
         if (!bars_.empty() && !cc_.isOpen()) toggleControlCenter(bars_.front().get());
@@ -363,9 +383,9 @@ void App::startSelfTest() {
     }});
     S.push_back({400, [=]() mutable { stack_.hide(); }});
 
-    // 4е. Окно настроек: каждый раздел
+    // 4е. Окно настроек: каждый раздел, «назад», поиск (ничего не переключаем — user.json не трогаем)
     S.push_back({150, [=]() mutable { showSettings(); }});
-    for (int pane = 0; pane < 5; ++pane) {
+    for (int pane = 0; pane < 6; ++pane) {
         S.push_back({450, [=]() mutable {
             check(settings_.isOpen(), "settings window is open (pane " + std::to_string(pane) + ")");
             settings_.testSelectPane(pane);
@@ -375,7 +395,54 @@ void App::startSelfTest() {
             requestFrame();
         }});
     }
-    S.push_back({300, [=]() mutable { settings_.hide(false); }});
+    // Светофор: значки × − ⤢ при наведении; кнопка выбора открывает меню (пункт не выбираем)
+    S.push_back({200, [=]() mutable {
+        const auto& st = cfg_.theme().settings;
+        settings_.testMouse(WM_MOUSEMOVE, st.inset + st.trafficInset, st.inset + st.trafficInset);
+    }});
+    S.push_back({250, [=]() mutable {
+        settings_.requestSnapshot(dir + L"settings-traffic-hover.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({250, [=]() mutable {
+        settings_.testMouse(WM_MOUSELEAVE, -1, -1);
+        settings_.testSelectPane(0);
+        check(settings_.testOpenPopup(L"Убирать в Dock с эффектом"), "settings has the minimize-effect popup");
+    }});
+    S.push_back({400, [=]() mutable {
+        check(menus_.depth() == 1, "settings popup button opens a menu");
+        menus_.requestSnapshot(dir + L"settings-popup-menu.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({300, [=]() mutable {
+        menus_.closeAll(false);
+        settings_.testSelectPane(4); // дальше «назад» должен вернуть в «Основные»
+        settings_.testSelectPane(5);
+    }});
+    S.push_back({200, [=]() mutable {
+        check(settings_.paneCount() == 6, "settings has 6 panes");
+        check(settings_.testCanGoBack(), "settings: back is available after switching panes");
+        settings_.testGoBack();
+        check(settings_.currentPane() == SettingsWindow::PaneId::General, "settings: back returns to the previous pane");
+        const int n = settings_.testSearch(L"dock");
+        check(n >= 1 && n < settings_.paneCount(), "settings search filters the sidebar (" + std::to_string(n) + " panes)");
+        check(settings_.currentPane() == SettingsWindow::PaneId::Dock, "settings search selects a matching pane");
+    }});
+    S.push_back({250, [=]() mutable {
+        settings_.requestSnapshot(dir + L"settings-search.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({200, [=]() mutable {
+        check(settings_.testSearch(L"") == settings_.paneCount(), "clearing the settings search shows every pane");
+        settings_.hide(false);
+        // «Изменить пункты…» в Пункте управления открывает настройки на разделе «Пункт управления»
+        showSettings(SettingsWindow::PaneId::ControlCenter);
+    }});
+    S.push_back({450, [=]() mutable {
+        check(settings_.isOpen() && settings_.currentPane() == SettingsWindow::PaneId::ControlCenter,
+              "settings open on the Control Center pane");
+        settings_.hide(false);
+    }});
     // Spotlight: открытие, поиск приложений и калькулятор, Esc
     S.push_back({150, [=]() mutable { toggleSpotlight(); }});
     S.push_back({500, [=]() mutable {

@@ -45,8 +45,10 @@ void VolumeHud::drawContent(ID2D1DeviceContext* d2d, float a) {
     const RECT& c = contentRect();
     const auto& cc = env_.cfg->theme().controlCenter;
     float W = (float)(c.right - c.left);
-    D2D1_COLOR_F text = lightText_ ? D2D1::ColorF(1, 1, 1, 0.95f * a) : D2D1::ColorF(0, 0, 0, 0.85f * a);
-    D2D1_COLOR_F faint = lightText_ ? D2D1::ColorF(1, 1, 1, 0.25f * a) : D2D1::ColorF(0, 0, 0, 0.15f * a);
+    // Цвета — общие с модулем «Звук» Пункта управления (theme.vibrant)
+    const VibrantColors V = env_.cfg->vibrant(lightText_);
+    auto vc = [&](Color c) { return D2D1::ColorF(c.r, c.g, c.b, c.a * a); };
+    const D2D1_COLOR_F text = vc(V.label);
 
     // Название устройства — как заголовок модуля Пункта управления (11.5 pt полужирный), по базовой линии
     Font f = design().font(cc.hudTitleSize, scale(), DWRITE_FONT_WEIGHT_SEMI_BOLD);
@@ -70,13 +72,13 @@ void VolumeHud::drawContent(ID2D1DeviceContext* d2d, float a) {
                         brush_.Get());
     design().drawSymbol(d2d, "speaker.wave.3.fill", D2D1::Point2F(W - pt(cc.hudIconRightX), ty), pt(cc.hudIcon), brush_.Get());
     float x0 = pt(cc.hudTrackStart), x1 = W - pt(cc.hudTrackEndInset), th = pt(cc.hudTrack);
-    brush_->SetColor(faint);
+    brush_->SetColor(vc(V.track));
     d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x0, ty - th / 2, x1, ty + th / 2), th / 2, th / 2), brush_.Get());
-    brush_->SetColor(D2D1::ColorF(1, 1, 1, a));
+    brush_->SetColor(vc(V.trackFill));
     float v = muted_ ? 0 : std::clamp(volume_, 0.0f, 1.0f);
     if (v > 0) d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x0, ty - th / 2, x0 + (x1 - x0) * v, ty + th / 2), th / 2, th / 2), brush_.Get());
     // Деления под полосой (17 точек, как в Tahoe)
-    brush_->SetColor(faint);
+    brush_->SetColor(vc(V.ticks));
     for (int i = 0; i <= 16; ++i) {
         float x = x0 + (x1 - x0) * i / 16.0f;
         d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x, ty + pt(cc.hudDotsDY)), pt(1), pt(1)), brush_.Get());

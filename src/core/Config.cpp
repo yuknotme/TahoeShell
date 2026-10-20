@@ -90,6 +90,22 @@ void applyGlassJson(const Json& j, GlassStyle& g) { readGlass(j, g); }
 
 namespace {
 
+void readVibrant(const Json& j, VibrantColors& v) {
+    if (!j.isObject()) return;
+    readColor(j["label"], v.label);
+    readColor(j["tileSubtitle"], v.tileSubtitle);
+    readColor(j["secondary"], v.secondary);
+    readColor(j["tertiary"], v.tertiary);
+    readColor(j["fill"], v.fill);
+    readColor(j["separator"], v.separator);
+    readColor(j["track"], v.track);
+    readColor(j["trackFill"], v.trackFill);
+    readColor(j["hover"], v.hover);
+    readColor(j["press"], v.press);
+    readColor(j["trackDark"], v.trackDark);
+    readColor(j["ticks"], v.ticks);
+}
+
 void readPalette(const Json& j, Palette& p) {
     if (!j.isObject()) return;
     readColor(j["dot"], p.dot);
@@ -108,6 +124,10 @@ void readPalette(const Json& j, Palette& p) {
     readColor(j["sidebar"], p.sidebar);
     readColor(j["group"], p.group);
     readColor(j["control"], p.control);
+    readColor(j["button"], p.button);
+    readColor(j["groupSeparator"], p.groupSeparator);
+    readColor(j["toolbarButton"], p.toolbarButton);
+    readColor(j["trafficInactive"], p.trafficInactive);
     const Json& l = j["labels"];
     readColor(l["label"], p.label);
     readColor(l["secondary"], p.secondaryLabel);
@@ -355,6 +375,11 @@ bool Config::load(const std::wstring& dir) {
         readF(hud["icon"], c.hudIcon);
         readF(hud["dotsDY"], c.hudDotsDY);
         c.columns = std::clamp(c.columns, 2, 8);
+        if (cc["modules"].isArray()) {
+            c.modules.clear();
+            for (auto& id : cc["modules"].items())
+                if (id.isString()) c.modules.push_back(id.str());
+        }
 
         const Json& sp = t["spotlight"];
         auto& s = th.spotlight;
@@ -375,14 +400,56 @@ bool Config::load(const std::wstring& dir) {
         const Json& tp = t["trayPopup"];
         auto& tr = th.trayPopup;
         for (auto [key, ptr] : std::initializer_list<std::pair<const char*, float*>>{
-                 {"cell", &tr.cell}, {"icon", &tr.icon}, {"pad", &tr.pad}, {"radius", &tr.radius},
-                 {"sectionHeight", &tr.sectionHeight}, {"sectionFont", &tr.sectionFont}, {"footerHeight", &tr.footerHeight},
-                 {"footerFont", &tr.footerFont}, {"emptyHeight", &tr.emptyHeight}, {"hoverRadius", &tr.hoverRadius},
-                 {"hoverAlpha", &tr.hoverAlpha}, {"pressAlpha", &tr.pressAlpha}, {"offsetY", &tr.offsetY},
+                 {"cell", &tr.cell}, {"icon", &tr.icon}, {"radius", &tr.radius}, {"footerHeight", &tr.footerHeight},
+                 {"footerFont", &tr.footerFont}, {"emptyHeight", &tr.emptyHeight}, {"offsetY", &tr.offsetY},
                  {"chevronSymbol", &tr.chevronSymbol}})
             readF(tp[key], *ptr);
         readI(tp["columns"], tr.columns);
         tr.columns = std::clamp(tr.columns, 3, 12);
+
+        {
+            const Json& sj = t["settings"];
+            auto& sg = th.settings;
+            for (auto [key, ptr] : std::initializer_list<std::pair<const char*, float*>>{
+                     {"width", &sg.width}, {"height", &sg.height}, {"radius", &sg.radius}, {"zoomMargin", &sg.zoomMargin},
+                     {"inset", &sg.inset}, {"sidebarWidth", &sg.sidebarWidth}, {"sidebarRadius", &sg.sidebarRadius},
+                     {"traffic", &sg.traffic}, {"trafficPitch", &sg.trafficPitch}, {"trafficInset", &sg.trafficInset},
+                     {"searchTop", &sg.searchTop}, {"searchHeight", &sg.searchHeight}, {"searchInset", &sg.searchInset},
+                     {"searchIconX", &sg.searchIconX}, {"searchTextX", &sg.searchTextX}, {"itemGap", &sg.itemGap},
+                     {"itemHeight", &sg.itemHeight}, {"itemInset", &sg.itemInset}, {"itemRadius", &sg.itemRadius},
+                     {"itemIcon", &sg.itemIcon}, {"itemIconX", &sg.itemIconX}, {"itemTextGap", &sg.itemTextGap},
+                     {"itemGroupGap", &sg.itemGroupGap}, {"navWidth", &sg.navWidth}, {"navHeight", &sg.navHeight},
+                     {"navGap", &sg.navGap}, {"titleGap", &sg.titleGap}, {"titleSize", &sg.titleSize},
+                     {"contentInset", &sg.contentInset}, {"contentTop", &sg.contentTop}, {"rowHeight", &sg.rowHeight},
+                     {"iconRowHeight", &sg.iconRowHeight}, {"rowInset", &sg.rowInset}, {"groupRadius", &sg.groupRadius},
+                     {"groupGap", &sg.groupGap}, {"sectionGap", &sg.sectionGap}, {"sectionBaseline", &sg.sectionBaseline},
+                     {"textSize", &sg.textSize}, {"textPadV", &sg.textPadV}, {"switchWidth", &sg.switchWidth},
+                     {"switchHeight", &sg.switchHeight}, {"switchKnob", &sg.switchKnob}, {"checkSize", &sg.checkSize},
+                     {"checkRadius", &sg.checkRadius}, {"checkX", &sg.checkX}, {"rowIcon", &sg.rowIcon}, {"rowIconX", &sg.rowIconX},
+                     {"rowTextX", &sg.rowTextX}, {"buttonHeight", &sg.buttonHeight}, {"buttonRadius", &sg.buttonRadius},
+                     {"buttonPadH", &sg.buttonPadH}, {"popupCircle", &sg.popupCircle}, {"popupGap", &sg.popupGap},
+                     {"segmentHeight", &sg.segmentHeight}, {"segmentPadH", &sg.segmentPadH}, {"sliderWidth", &sg.sliderWidth},
+                     {"sliderTrack", &sg.sliderTrack}, {"sliderKnobW", &sg.sliderKnobW}, {"sliderKnobH", &sg.sliderKnobH}})
+                readF(sj[key], *ptr);
+            readColor(sj["trafficRed"], sg.trafficRed);
+            readColor(sj["trafficYellow"], sg.trafficYellow);
+            readColor(sj["trafficGreen"], sg.trafficGreen);
+            sg.width = std::clamp(sg.width, 480.0f, 1400.0f);
+            sg.height = std::clamp(sg.height, 360.0f, 1400.0f);
+        }
+
+        const Json& st = t["stack"];
+        auto& sk = th.stack;
+        for (auto [key, ptr] : std::initializer_list<std::pair<const char*, float*>>{
+                 {"cell", &sk.cell}, {"icon", &sk.icon}, {"radius", &sk.radius}, {"headerHeight", &sk.headerHeight},
+                 {"labelSize", &sk.labelSize}, {"gap", &sk.gap}})
+            readF(st[key], *ptr);
+        readI(st["columns"], sk.columns);
+        readI(st["maxRows"], sk.maxRows);
+        readI(st["maxItems"], sk.maxItems);
+        sk.columns = std::clamp(sk.columns, 2, 10);
+        sk.maxRows = std::clamp(sk.maxRows, 1, 10);
+        sk.maxItems = std::clamp(sk.maxItems, 1, 500);
 
         const Json& mb = t["menuBar"];
         auto& b = th.menuBar;
@@ -440,6 +507,19 @@ bool Config::load(const std::wstring& dir) {
         readF(tg["bezel"], th.tooltipGlass.bezel);
         readF(tg["refraction"], th.tooltipGlass.refraction);
         readPalette(t.at("colors.dark"), th.dark);
+        readVibrant(t.at("vibrant.lightContent"), th.vibrantLight);
+        readVibrant(t.at("vibrant.darkContent"), th.vibrantDark);
+        {
+            const Json& pn = t["panel"];
+            auto& p = th.panel;
+            for (auto [key, ptr] : std::initializer_list<std::pair<const char*, float*>>{
+                     {"padding", &p.padding}, {"titleSize", &p.titleSize}, {"sectionSize", &p.sectionSize},
+                     {"sectionHeight", &p.sectionHeight}, {"itemInset", &p.itemInset}, {"hoverAlpha", &p.hoverAlpha},
+                     {"pressAlpha", &p.pressAlpha}, {"cellRadius", &p.cellRadius}, {"buttonHeight", &p.buttonHeight},
+                     {"buttonSize", &p.buttonSize},
+                     {"buttonPadH", &p.buttonPadH}, {"buttonFillAlpha", &p.buttonFillAlpha}})
+                readF(pn[key], *ptr);
+        }
         readPalette(t.at("colors.light"), th.light);
 
         readB(t.at("debug.fpsOverlay"), th.fpsOverlay);
@@ -460,10 +540,14 @@ bool Config::load(const std::wstring& dir) {
         readSpring(m.at("presets.bouncy"), mo.bouncy);
         readSpring(m.at("presets.interactive"), mo.interactive);
         readD(m.at("spring.restDistance"), mo.restDistance);
+        readD(m["caretBlink"], mo.caretBlink);
+        mo.caretBlink = std::clamp(mo.caretBlink, 0.1, 2.0);
+        readSpring(m.at("settings.switch"), mo.switchKnob);
         const Json& d = m["dock"];
         auto& md = mo.dock;
         readSpring(d.at("magnify.enter"), md.magnifyEnter);
         readSpring(d.at("magnify.exit"), md.magnifyExit);
+        readB(d.at("launchBounce.enabled"), md.launchBounce);
         readD(d.at("launchBounce.heightTiles"), md.launchHeightTiles);
         readD(d.at("launchBounce.period"), md.launchPeriod);
         readD(d.at("launchBounce.timeout"), md.launchTimeout);
@@ -541,6 +625,7 @@ void Config::setUser(const std::string& path, Json value) {
 const Json& Config::user(const std::string& path) const { return user_.at(path); }
 
 void Config::refreshAppearance() {
+    if (!forcedAppearance_.empty()) { dark_ = forcedAppearance_ == "dark"; return; }
     if (theme_.appearance == "dark") { dark_ = true; return; }
     if (theme_.appearance == "light") { dark_ = false; return; }
     DWORD value = 0, size = sizeof(value);

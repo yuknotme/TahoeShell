@@ -65,10 +65,13 @@ protected:
     virtual void drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, float appear) = 0;
     virtual void drawContent(ID2D1DeviceContext* d2d, float appear) = 0;
     virtual std::vector<RECT> hitRects() = 0;
+    // Мышь в координатах содержимого; WM_MOUSELEAVE — курсор ушёл с окна (подсветка наведения гаснет)
     virtual void onMouse(UINT msg, POINT local) {}
     // Клавиатура (WM_KEYDOWN / WM_SYSKEYDOWN / WM_CHAR); true — обработано
     virtual bool onKeyMsg(UINT msg, WPARAM wp) { return false; }
     virtual bool tickContent(double dt) { return false; }
+    // Окно стало активным / неактивным (обычное окно — настройки: светофор серый, когда окно не в фокусе)
+    virtual void onActivated(bool active) {}
 
     // Стеклянная фигура в координатах содержимого
     void glassShape(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, const GlassStyle& style, RectF r,
@@ -98,6 +101,7 @@ private:
     RECT window_{}, content_{};
     bool open_ = false;
     bool dirty_ = false;
+    bool trackingLeave_ = false;
     std::vector<RECT> lastRects_;
     std::wstring snapshotPath_;
     std::function<void()> snapshotDone_;

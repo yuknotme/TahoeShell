@@ -37,6 +37,8 @@ private:
     float width_ = 0, height_ = 0, gridTop_ = 0, contentH_ = 0;
     float scroll_ = 0;
     int pressed_ = -1, hover_ = -1;
+    bool buttonHover_ = false, buttonPressed_ = false;
+    static constexpr wchar_t kOpenLabel[] = L"Открыть в Проводнике";
     bool lightText_ = true;
     ComPtr<IDWriteTextFormat> label_;
     Font header_, button_;

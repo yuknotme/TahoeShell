@@ -53,7 +53,11 @@ struct Palette {
     Color windowBackground{0.12f, 0.12f, 0.13f, 1};
     Color sidebar{0.17f, 0.17f, 0.18f, 1};
     Color group{0.17f, 0.17f, 0.18f, 1};
-    Color control{0.32f, 0.32f, 0.34f, 1};
+    Color control{0.32f, 0.32f, 0.34f, 1};          // выключенный переключатель, поле поиска, флажок
+    Color button{0.25f, 0.25f, 0.26f, 1};           // кнопка и кружок кнопки выбора в группе строк
+    Color groupSeparator{1, 1, 1, 0.07f};           // линия между строками группы
+    Color toolbarButton{0.22f, 0.22f, 0.235f, 1};   // кнопки панели инструментов окна («назад / вперёд»)
+    Color trafficInactive{0.30f, 0.30f, 0.31f, 1};  // светофор окна не в фокусе
     // Системные цвета macOS 26 (NSColor.system*) и иерархия подписей (labelColor …)
     Color label{0, 0, 0, 0.85f}, secondaryLabel{0, 0, 0, 0.5f}, tertiaryLabel{0, 0, 0, 0.25f}, quaternaryLabel{0, 0, 0, 0.1f};
     Color blue{0, 0.533f, 1, 1}, red{1, 0.22f, 0.235f, 1}, orange{1, 0.553f, 0.157f, 1}, yellow{1, 0.8f, 0, 1};
@@ -178,6 +182,9 @@ struct DockTheme {
 
 // Пункт управления и индикатор громкости [M] по apple-press/control-center.jpg и tahoe-2025/ms-volume-brightness.png
 struct ControlCenterTheme {
+    // Какие модули показывать и в каком порядке (раскладываются по сетке слева направо, сверху вниз)
+    std::vector<std::string> modules{"wifi", "nowPlaying", "bluetooth", "appearance", "overview", "project",
+                                     "calculator", "screenshot", "focus", "display", "sound"};
     float cell = 58;          // размер ячейки сетки (круглая кнопка)
     float gap = 11.3f;
     int columns = 4;
@@ -231,12 +238,63 @@ struct SpotlightTheme {
     int maxRows = 8;
 };
 
+// Цвета содержимого на стекле, которое подстраивается под фон (Пункт управления, индикатор громкости,
+// подробные панели): светлое содержимое над тёмным стеклом и тёмное — над светлым. Одни на все такие окна
+struct VibrantColors {
+    Color label{1, 1, 1, 1}, tileSubtitle{1, 1, 1, 0.9f}, secondary{1, 1, 1, 0.6f}, tertiary{1, 1, 1, 0.45f};
+    Color fill{1, 1, 1, 0.18f}, separator{1, 1, 1, 0.16f}, track{0, 0, 0, 0.10f}, trackFill{1, 1, 1, 1};
+    Color hover{1, 1, 1, 0.10f}, press{1, 1, 1, 0.16f};
+    Color trackDark{1, 1, 1, 0.11f};  // дорожка в тёмном оформлении — светлее стекла (в светлом — темнее)
+    Color ticks{1, 1, 1, 0.25f};      // деления под дорожкой индикатора громкости
+};
+
+// Общие правила стеклянных панелей (Spotlight, «Загрузки», окно трея, подробности Пункта управления):
+// отступы, заголовок раздела, подсветка строк и ячеек, кнопка-капсула
+struct PanelTheme {
+    float padding = 12;
+    float titleSize = 13;          // заголовок панели — полужирный
+    float sectionSize = 11;        // заголовок раздела — полужирный, второстепенный цвет (как в боковых панелях macOS)
+    float sectionHeight = 24;
+    float itemInset = 6;           // подсветка отступает от края панели; радиус — концентрично панели
+    float hoverAlpha = 0.10f, pressAlpha = 0.18f;
+    float cellRadius = 10;         // подсветка ячейки сетки (окно трея, «Загрузки»)
+    float buttonHeight = 22, buttonSize = 12, buttonPadH = 12, buttonFillAlpha = 0.10f;
+};
+
+// Стопка папки в Dock, вид «Сетка» («Загрузки»)
+struct StackTheme {
+    int columns = 4, maxRows = 4, maxItems = 60;
+    float cell = 86, icon = 54, radius = 18, headerHeight = 36, labelSize = 11, gap = 10;
+};
+
+// Окно настроек — как «Системные настройки» Tahoe. [M] reference/tahoe-2025/ms-menubar-settings.png
+// (1.18 px/pt: кегль 13 pt и боковая панель 214 pt). Все размеры — pt
+struct SettingsTheme {
+    float width = 700, height = 560, radius = 26, zoomMargin = 12;
+    float inset = 8.5f, sidebarWidth = 214, sidebarRadius = 17.5f;
+    float traffic = 14, trafficPitch = 22, trafficInset = 17;
+    float searchTop = 51.5f, searchHeight = 26, searchInset = 9.5f, searchIconX = 14.5f, searchTextX = 28;
+    float itemGap = 12, itemHeight = 31.5f, itemInset = 9.5f, itemRadius = 8, itemIcon = 20, itemIconX = 15, itemTextGap = 6.5f;
+    float itemGroupGap = 12.5f;
+    float navWidth = 69, navHeight = 35, navGap = 8.5f, titleGap = 14, titleSize = 15;
+    float contentInset = 20, contentTop = 50;
+    float rowHeight = 36, iconRowHeight = 41, rowInset = 10, groupRadius = 10.5f, groupGap = 9.5f;
+    float sectionGap = 54, sectionBaseline = 12.5f;
+    float textSize = 11, textPadV = 9;
+    float switchWidth = 34, switchHeight = 15, switchKnob = 21;
+    float checkSize = 14.5f, checkRadius = 3.5f, checkX = 13.5f, rowIcon = 19, rowIconX = 36.5f, rowTextX = 61;
+    float buttonHeight = 22.5f, buttonRadius = 6.5f, buttonPadH = 12;
+    float popupCircle = 17, popupGap = 12;
+    float segmentHeight = 22, segmentPadH = 12;
+    float sliderWidth = 200, sliderTrack = 4, sliderKnobW = 20, sliderKnobH = 13;
+    Color trafficRed{1.0f, 0.365f, 0.376f, 1}, trafficYellow{0.98f, 0.78f, 0.012f, 1}, trafficGreen{0.19f, 0.78f, 0.337f, 1};
+};
+
 // Окно трея под кнопкой-шевроном в строке меню (значки, которые не закреплены в строке)
 struct TrayPopupTheme {
     int columns = 6;
-    float cell = 44, icon = 22, pad = 12, radius = 18;
-    float sectionHeight = 26, sectionFont = 11, footerHeight = 30, footerFont = 12, emptyHeight = 34;
-    float hoverRadius = 10, hoverAlpha = 0.10f, pressAlpha = 0.18f;
+    float cell = 44, icon = 22, radius = 18;
+    float footerHeight = 30, footerFont = 11, emptyHeight = 34;
     float offsetY = 6;           // зазор между строкой меню и окном
     float chevronSymbol = 11;    // chevron.down в строке меню, кегль
 };
@@ -267,6 +325,13 @@ struct Theme {
     ControlCenterTheme controlCenter;
     SpotlightTheme spotlight;
     TrayPopupTheme trayPopup;
+    StackTheme stack;
+    PanelTheme panel;
+    SettingsTheme settings;
+    VibrantColors vibrantLight;    // светлое содержимое (над тёмным стеклом)
+    VibrantColors vibrantDark{{0, 0, 0, 0.85f}, {0, 0, 0, 0.6f}, {0, 0, 0, 0.5f}, {0, 0, 0, 0.3f},
+                              {0, 0, 0, 0.08f}, {0, 0, 0, 0.10f}, {0, 0, 0, 0.10f}, {1, 1, 1, 1},
+                              {0, 0, 0, 0.06f}, {0, 0, 0, 0.10f}, {0, 0, 0, 0.10f}, {0, 0, 0, 0.15f}};
     std::wstring spotlightHotkey = L"Alt+Space";
     bool captureVisible = true; // панели видны на скриншотах и демонстрации экрана (фон стекла — рабочий стол + окна под панелями)
     int desktopMaxFps = 30;     // живые обои (Wallpaper Engine и т.п.) под стеклом — не чаще стольких кадров в секунду
@@ -282,8 +347,11 @@ struct Theme {
 struct Motion {
     SpringParams smooth{0.5, 1.0}, snappy{0.5, 0.85}, bouncy{0.5, 0.7}, interactive{0.15, 0.86};
     double restDistance = 0.001;
+    double caretBlink = 0.53;       // курсор ввода (Spotlight, поиск в настройках): полупериод мигания, с
+    SpringParams switchKnob{0.24, 0.82}; // «таблетка» переключателя в настройках
     struct {
         SpringParams magnifyEnter{0.18, 0.95}, magnifyExit{0.28, 1.0};
+        bool launchBounce = true;   // «Анимировать открывающиеся программы»
         double launchHeightTiles = 0.55, launchPeriod = 0.62, launchTimeout = 12.0;
         double attentionHeightTiles = 0.9, attentionPeriod = 0.7, attentionPause = 0.35;
         int attentionMaxBounces = 10;
@@ -334,6 +402,11 @@ public:
     // Тёмное ли оформление сейчас (с учётом appearance = auto → настройка Windows).
     // Значение кэшируется; refreshAppearance() — при WM_SETTINGCHANGE и после load().
     bool isDark() const { return dark_; }
+    // Оформление поверх настроек (--appearance): не пишется в user.json, переживает перечитывание конфига
+    void forceAppearance(std::string a) {
+        forcedAppearance_ = std::move(a);
+        refreshAppearance();
+    }
     void refreshAppearance();
 
     // Переключатели отладки из меню трея (живут до следующей перезагрузки конфига)
@@ -355,6 +428,12 @@ public:
     float scaleFor(float dpiScale, const RECT& monitorRect) const;
     const GlassStyle& glass() const { return isDark() ? theme_.glassDark : theme_.glassLight; }
     const Palette& palette() const { return isDark() ? theme_.dark : theme_.light; }
+    // Цвета содержимого на подстраивающемся стекле: lightContent — светлое (над тёмным стеклом)
+    VibrantColors vibrant(bool lightContent) const {
+        VibrantColors v = lightContent ? theme_.vibrantLight : theme_.vibrantDark;
+        if (isDark()) v.track = v.trackDark;
+        return v;
+    }
     const GlassStyle& menuGlass() const { return isDark() ? theme_.menuGlassDark : theme_.menuGlassLight; }
     const GlassStyle& controlGlass() const { return isDark() ? theme_.controlGlassDark : theme_.controlGlassLight; }
 
@@ -363,6 +442,7 @@ private:
     Theme theme_;
     Motion motion_;
     bool dark_ = true;
+    std::string forcedAppearance_; // --appearance: light | dark поверх настроек
     Json user_;
 };
 

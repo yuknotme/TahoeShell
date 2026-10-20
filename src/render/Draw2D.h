@@ -6,6 +6,13 @@ namespace tahoe {
 // Сквиркл (суперэллипс |x|^n + |y|^n = 1) — форма иконок Apple. Геометрия в квадрате [0, size].
 ComPtr<ID2D1PathGeometry> makeSquircle(ID2D1Factory1* factory, float size, float exponent = 5.0f);
 
+// Прямоугольник с «непрерывными» углами (суперэллипс степени exponent, 2 — обычная дуга), как у стекла.
+// corners — какие углы скруглять: 1 — левый верхний, 2 — правый верхний, 4 — правый нижний, 8 — левый нижний
+ComPtr<ID2D1PathGeometry> makeContinuousRect(ID2D1Factory1* factory, D2D1_RECT_F r, float radius, float exponent, int corners = 15);
+
+// Руна Bluetooth линиями толщины символов SF (в SF Symbols нет публичного значка Bluetooth)
+void drawBluetoothRune(ID2D1DeviceContext* d2d, ID2D1Factory1* factory, ID2D1Brush* brush, float cx, float cy, float sizePx);
+
 // Текстовый формат с первым установленным шрифтом из списка
 ComPtr<IDWriteTextFormat> makeTextFormat(IDWriteFactory* dw, const std::vector<std::wstring>& families, float sizePx,
                                          DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_REGULAR);

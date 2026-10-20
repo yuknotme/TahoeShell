@@ -32,6 +32,7 @@ LRESULT CALLBACK GlassPopup::hitProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
         self->hide(false);
         return 0;
     case WM_ACTIVATE:
+        self->onActivated(LOWORD(wp) != WA_INACTIVE);
         // Окно с вводом (Spotlight) закрывается, когда фокус уходит в другую программу
         if (self->takesFocus && LOWORD(wp) == WA_INACTIVE && self->open_) self->hide(true);
         break;
@@ -42,6 +43,11 @@ LRESULT CALLBACK GlassPopup::hitProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
         if (msg == WM_KEYDOWN) self->onMouse(WM_KEYDOWN, POINT{(LONG)wp, 0});
         if (msg == WM_SYSKEYDOWN) break;
         return 0;
+    case WM_MOUSELEAVE:
+        self->trackingLeave_ = false;
+        // Пока кнопка зажата (мышь захвачена) — не трогаем: окно ещё следит за перетаскиванием
+        if (GetCapture() != hwnd) self->onMouse(WM_MOUSELEAVE, POINT{-1, -1});
+        return 0;
     case WM_LBUTTONDOWN:
         SetCapture(hwnd);
         [[fallthrough]];
@@ -49,6 +55,10 @@ LRESULT CALLBACK GlassPopup::hitProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
     case WM_LBUTTONUP:
     case WM_RBUTTONUP:
     case WM_MOUSEWHEEL: {
+        if (msg == WM_MOUSEMOVE && !self->trackingLeave_) {
+            TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, hwnd, 0};
+            self->trackingLeave_ = TrackMouseEvent(&tme) != FALSE;
+        }
         POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         if (msg == WM_MOUSEWHEEL) ScreenToClient(hwnd, &p);
         p.x -= (LONG)self->margin_;
@@ -59,7 +69,12 @@ LRESULT CALLBACK GlassPopup::hitProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
         } else {
             self->onMouse(msg, p);
         }
-        if (msg == WM_LBUTTONUP && GetCapture() == hwnd) ReleaseCapture();
+        if (msg == WM_LBUTTONUP && GetCapture() == hwnd) {
+            ReleaseCapture();
+            // Кнопку отпустили уже за пределами окна — подсветка наведения гаснет
+            POINT c;
+            if (GetCursorPos(&c) && WindowFromPoint(c) != hwnd) self->onMouse(WM_MOUSELEAVE, POINT{-1, -1});
+        }
         return 0;
     }
     }

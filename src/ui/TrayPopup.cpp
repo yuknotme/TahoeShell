@@ -7,14 +7,15 @@ namespace tahoe {
 
 void TrayPopup::build() {
     const auto& tp = env_.cfg->theme().trayPopup;
+    const auto& pn = env_.cfg->theme().panel;
     cells_.clear();
     sections_[0] = Section{L"В строке меню", L"Нет закреплённых значков", 0, 0, 0, true};
     sections_[1] = Section{L"Скрытые", L"Все значки — в строке меню", 0, 0, 0, false};
-    width_ = tp.pad * 2 + tp.columns * tp.cell;
-    float y = tp.pad * 0.5f;
+    width_ = pn.padding * 2 + tp.columns * tp.cell;
+    float y = pn.padding * 0.5f;
     for (Section& s : sections_) {
         s.top = y;
-        s.gridTop = y + tp.sectionHeight;
+        s.gridTop = y + pn.sectionHeight;
         int n = 0;
         if (tray_)
             for (const TrayIcon& i : tray_->icons()) {
@@ -27,13 +28,13 @@ void TrayPopup::build() {
                 c.serial = i.serial;
                 c.pinned = pinned;
                 int col = n % tp.columns, row = n / tp.columns;
-                c.rect = RectF{tp.pad + col * tp.cell, s.gridTop + row * tp.cell, tp.cell, tp.cell};
+                c.rect = RectF{pn.padding + col * tp.cell, s.gridTop + row * tp.cell, tp.cell, tp.cell};
                 cells_.push_back(std::move(c));
                 ++n;
             }
         int rows = (n + tp.columns - 1) / tp.columns;
         s.bottom = s.gridTop + (n ? rows * tp.cell : tp.emptyHeight);
-        y = s.bottom + tp.pad * 0.25f;
+        y = s.bottom + pn.padding * 0.25f;
     }
     footerTop_ = y;
     height_ = footerTop_ + tp.footerHeight;
@@ -60,7 +61,7 @@ void TrayPopup::open(POINT anchor, const MonitorInfo& monitor, Backdrop* backdro
     build();
     show(contentRectFor(anchor), monitor, backdrop);
     const auto& tp = env_.cfg->theme().trayPopup;
-    section_ = design().font(tp.sectionFont, scale(), DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    section_ = design().font(env_.cfg->theme().panel.sectionSize, scale(), DWRITE_FONT_WEIGHT_SEMI_BOLD);
     footer_ = design().font(tp.footerFont, scale(), DWRITE_FONT_WEIGHT_MEDIUM, TextAlign::Center);
     empty_ = design().font(tp.footerFont, scale(), DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Center);
     updateHitRegion();
@@ -130,6 +131,7 @@ void TrayPopup::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const Bac
 
 void TrayPopup::drawContent(ID2D1DeviceContext* d2d, float a) {
     const auto& tp = env_.cfg->theme().trayPopup;
+    const auto& pn = env_.cfg->theme().panel;
     const float k = (float)env_.cfg->motion().controlCenter.appearScale;
     const float s = k + (1.0f - k) * a;
     d2d->SetTransform(D2D1::Matrix3x2F::Scale(s, s, D2D1::Point2F(pt(width_) / 2, 0)) *
@@ -141,9 +143,10 @@ void TrayPopup::drawContent(ID2D1DeviceContext* d2d, float a) {
 
     for (const Section& sec : sections_) {
         brush_->SetColor(toD2D(secondary));
-        design().drawText(d2d, section_, sec.title, D2D1::RectF(P(tp.pad + 4), P(sec.top), P(width_ - tp.pad), P(sec.gridTop)), brush_.Get());
+        design().drawText(d2d, section_, sec.title, D2D1::RectF(P(pn.padding + 4), P(sec.top), P(width_ - pn.padding), P(sec.gridTop)),
+                          brush_.Get());
         if (count(sec.pinned) == 0)
-            design().drawText(d2d, empty_, sec.empty, D2D1::RectF(P(tp.pad), P(sec.gridTop), P(width_ - tp.pad), P(sec.bottom)),
+            design().drawText(d2d, empty_, sec.empty, D2D1::RectF(P(pn.padding), P(sec.gridTop), P(width_ - pn.padding), P(sec.bottom)),
                               brush_.Get());
     }
     for (size_t i = 0; i < cells_.size(); ++i) {
@@ -151,11 +154,11 @@ void TrayPopup::drawContent(ID2D1DeviceContext* d2d, float a) {
         D2D1_RECT_F r = D2D1::RectF(P(c.rect.x), P(c.rect.y), P(c.rect.right()), P(c.rect.bottom()));
         if ((int)i == hover_ || (int)i == pressed_) {
             Color hl = pal.menuText;
-            hl.a = ((int)i == pressed_ ? tp.pressAlpha : tp.hoverAlpha) * a;
+            hl.a = ((int)i == pressed_ ? pn.pressAlpha : pn.hoverAlpha) * a;
             brush_->SetColor(toD2D(hl));
             const float in = P(2);
-            d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(r.left + in, r.top + in, r.right - in, r.bottom - in), P(tp.hoverRadius),
-                                                        P(tp.hoverRadius)),
+            d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(r.left + in, r.top + in, r.right - in, r.bottom - in), P(pn.cellRadius),
+                                                        P(pn.cellRadius)),
                                       brush_.Get());
         }
         const TrayIcon* icon = iconFor(c);
@@ -166,11 +169,12 @@ void TrayPopup::drawContent(ID2D1DeviceContext* d2d, float a) {
                             D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
         }
     }
-    // Низ: тонкая линия и имя значка под курсором (или подсказка)
-    Color line = pal.menuText;
-    line.a = 0.10f * a;
+    // Низ: разделитель как в меню и имя значка под курсором (или подсказка)
+    Color line = pal.menuSeparator;
+    line.a *= a;
     brush_->SetColor(toD2D(line));
-    d2d->FillRectangle(D2D1::RectF(P(tp.pad), P(footerTop_), P(width_ - tp.pad), P(footerTop_) + std::max(1.0f, P(0.5f))), brush_.Get());
+    d2d->FillRectangle(D2D1::RectF(P(pn.padding), P(footerTop_), P(width_ - pn.padding), P(footerTop_) + std::max(1.0f, P(0.5f))),
+                       brush_.Get());
     std::wstring footer = L"Правый клик — закрепить или убрать";
     Color fc = secondary;
     if (hover_ >= 0 && hover_ < (int)cells_.size() && !cells_[hover_].name.empty()) {
@@ -179,7 +183,7 @@ void TrayPopup::drawContent(ID2D1DeviceContext* d2d, float a) {
         fc.a *= a;
     }
     brush_->SetColor(toD2D(fc));
-    design().drawText(d2d, footer_, footer, D2D1::RectF(P(tp.pad), P(footerTop_), P(width_ - tp.pad), P(height_)), brush_.Get());
+    design().drawText(d2d, footer_, footer, D2D1::RectF(P(pn.padding), P(footerTop_), P(width_ - pn.padding), P(height_)), brush_.Get());
 }
 
 std::vector<RECT> TrayPopup::hitRects() { return {RECT{0, 0, (LONG)std::ceil(pt(width_)), (LONG)std::ceil(pt(height_))}}; }
@@ -193,6 +197,12 @@ int TrayPopup::cellAt(POINT p) const {
 
 void TrayPopup::onMouse(UINT msg, POINT p) {
     switch (msg) {
+    case WM_MOUSELEAVE:
+        if (hover_ >= 0 && pressed_ < 0) {
+            hover_ = -1;
+            invalidate();
+        }
+        break;
     case WM_MOUSEMOVE: {
         int h = cellAt(p);
         if (h != hover_) {

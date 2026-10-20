@@ -21,6 +21,8 @@ C++/WinRT (из Windows SDK) для Windows.Graphics.Capture. Внешних з�
 - Проверка картинки без мыши: `TahoeShell.exe --child --config <папка> --shaders <папка> --snapshot out.png
   [--hover 0.5] [--open-menu N] --exit-after` → out.png (Dock), out-menubar.png, out-menu.png.
   При `screenCapture: "hidden"` обычные скриншоты наши окна не видят (WDA_EXCLUDEFROMCAPTURE).
+- Самопроверка: `TahoeShell.exe --child --config <папка> --shaders <папка> --self-test <папка>\` → selftest.log и снимки
+  всех окон. `--appearance light|dark` — оформление только в памяти (user.json не трогается).
 - Перед запуском нужно закрыть MyDockFinder — он тоже прячет панель задач и конфликтует.
 
 ## Правила кода
