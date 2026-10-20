@@ -1,8 +1,10 @@
 #include "render/Backdrop.h"
 #include "core/Log.h"
 #include "core/Stats.h"
+#include "platform/WindowCapture.h"
 
 #include <chrono>
+#include <d3dcompiler.h>
 #include <shobjidl.h>
 #include <thread>
 
@@ -29,7 +31,9 @@ struct Backdrop::Impl {
         bool hasContent = false;
         ComPtr<ID3D11Texture2D> tex;
         ComPtr<ID3D11ShaderResourceView> srv;
+        ComPtr<ID3D11RenderTargetView> rtv; // mip 0 — для рисования окон поверх обоев
         UINT w = 0, h = 0;
+        std::vector<std::pair<HWND, uint64_t>> composed; // из каких кадров окон собрана область
         std::function<void()> onChanged;
         // «Отпечаток» содержимого: уменьшенная копия (mip 2). Если не изменился — потребителей не будим.
         ComPtr<ID3D11Texture2D> sigStaging;
@@ -57,8 +61,27 @@ struct Backdrop::Impl {
     bool wallpaperChanged = false;
     RECT monitorRect{};
     ComPtr<ID3D11Texture2D> wallTex;
+    // Режим «составной»: обои + окна
+    bool composite = false;
+    WindowCaptures* captures = nullptr;
+    std::vector<BackdropLayer> layers;
+    bool layersChanged = false;
+    // Сам рабочий стол (окно Progman: обои, живые обои Wallpaper Engine, значки) — нижний слой;
+    // пока его захват не пришёл, снизу лежит декодированная картинка обоев
+    HWND desktop = nullptr;
+    RECT desktopRect{};
+    int desktopIntervalMs = 0;
+    ComPtr<ID3D11VertexShader> blitVs;
+    ComPtr<ID3D11PixelShader> blitPs;
+    ComPtr<ID3D11Buffer> blitCb;
+    ComPtr<ID3D11SamplerState> blitSampler;
+    ComPtr<ID3D11BlendState> blitBlend;
+    ComPtr<ID3D11RasterizerState> blitRaster;
 
     bool buildWallpaper();
+    bool initBlit();
+    void blitLayer(Region& r, const RECT& regionScreen, const BackdropLayer& l, ID3D11Texture2D* tex);
+    uint32_t updateComposite();
 
     bool ensureRegionTexture(Region& r) {
         UINT w = (UINT)std::max<LONG>(1, r.rect.right - r.rect.left);
@@ -76,6 +99,8 @@ struct Backdrop::Impl {
         td.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
         r.tex.Reset();
         r.srv.Reset();
+        r.rtv.Reset();
+        r.composed.clear();
         if (FAILED(dev->d3d->CreateTexture2D(&td, nullptr, &r.tex))) return false;
         if (FAILED(dev->d3d->CreateShaderResourceView(r.tex.Get(), nullptr, &r.srv))) return false;
         r.w = w;
@@ -86,6 +111,14 @@ struct Backdrop::Impl {
 
     // Возвращает true, если содержимое области действительно изменилось
     bool copyRegion(Region& r) {
+        if (!copyRegionRaw(r)) return false;
+        dev->ctx->GenerateMips(r.srv.Get());
+        r.hasContent = true;
+        return signatureChanged(r);
+    }
+
+    // Только копия кадра в область (без mip и сигнатуры)
+    bool copyRegionRaw(Region& r) {
         if (!currentTex || !ensureRegionTexture(r)) return false;
         D3D11_BOX box{};
         box.left = (UINT)std::clamp<LONG>(r.rect.left, 0, size.Width);
@@ -98,9 +131,7 @@ struct Backdrop::Impl {
         UINT dx = (UINT)((LONG)box.left - r.rect.left);
         UINT dy = (UINT)((LONG)box.top - r.rect.top);
         dev->ctx->CopySubresourceRegion(r.tex.Get(), 0, dx, dy, 0, currentTex.Get(), 0, &box);
-        dev->ctx->GenerateMips(r.srv.Get());
-        r.hasContent = true;
-        return signatureChanged(r);
+        return true;
     }
 
     bool signatureChanged(Region& r) {
@@ -241,6 +272,253 @@ bool Backdrop::Impl::buildWallpaper() {
     wallpaperChanged = true;
     TLOG("backdrop: wallpaper %ux%u pos=%d '%s'", W, H, (int)pos, narrow(path).c_str());
     return true;
+}
+
+// ───────────────────────────── составной фон: окна поверх обоев ─────────────────────────────
+
+namespace {
+// Четырёхугольник по прямоугольнику назначения (NDC) и координатам текстуры; альфа премультиплицирована
+constexpr char kBlitHlsl[] = R"(
+cbuffer CB : register(b0) { float4 dst; float4 src; };
+struct VSOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
+VSOut VSMain(uint id : SV_VertexID) {
+    float2 q = float2(id & 1, (id >> 1) & 1);
+    VSOut o;
+    o.pos = float4(lerp(dst.x, dst.z, q.x), lerp(dst.y, dst.w, q.y), 0, 1);
+    o.uv = float2(lerp(src.x, src.z, q.x), lerp(src.y, src.w, q.y));
+    return o;
+}
+Texture2D tex : register(t0);
+SamplerState smp : register(s0);
+float4 PSMain(VSOut i) : SV_Target { return tex.Sample(smp, i.uv); }
+)";
+} // namespace
+
+bool Backdrop::Impl::initBlit() {
+    if (blitVs) return true;
+    auto build = [&](const char* entry, const char* target, ComPtr<ID3DBlob>& out) {
+        ComPtr<ID3DBlob> err;
+        HRESULT hr = D3DCompile(kBlitHlsl, sizeof(kBlitHlsl) - 1, "blit.hlsl", nullptr, nullptr, entry, target,
+                                D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &out, &err);
+        if (FAILED(hr)) TLOG("backdrop: blit %s failed: %s", entry, err ? (const char*)err->GetBufferPointer() : "?");
+        return SUCCEEDED(hr);
+    };
+    ComPtr<ID3DBlob> vsb, psb;
+    if (!build("VSMain", "vs_5_0", vsb) || !build("PSMain", "ps_5_0", psb)) return false;
+    if (FAILED(dev->d3d->CreateVertexShader(vsb->GetBufferPointer(), vsb->GetBufferSize(), nullptr, &blitVs))) return false;
+    if (FAILED(dev->d3d->CreatePixelShader(psb->GetBufferPointer(), psb->GetBufferSize(), nullptr, &blitPs))) return false;
+    D3D11_BUFFER_DESC bd{};
+    bd.ByteWidth = 32;
+    bd.Usage = D3D11_USAGE_DYNAMIC;
+    bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    dev->d3d->CreateBuffer(&bd, nullptr, &blitCb);
+    D3D11_SAMPLER_DESC sd{};
+    sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+    sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    sd.MaxLOD = D3D11_FLOAT32_MAX;
+    dev->d3d->CreateSamplerState(&sd, &blitSampler);
+    D3D11_BLEND_DESC blend{};
+    auto& rt = blend.RenderTarget[0];
+    rt.BlendEnable = TRUE;
+    rt.SrcBlend = D3D11_BLEND_ONE;
+    rt.DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+    rt.BlendOp = D3D11_BLEND_OP_ADD;
+    rt.SrcBlendAlpha = D3D11_BLEND_ONE;
+    rt.DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+    rt.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    rt.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+    dev->d3d->CreateBlendState(&blend, &blitBlend);
+    D3D11_RASTERIZER_DESC rd{};
+    rd.FillMode = D3D11_FILL_SOLID;
+    rd.CullMode = D3D11_CULL_NONE;
+    dev->d3d->CreateRasterizerState(&rd, &blitRaster);
+    return blitCb && blitSampler && blitBlend && blitRaster;
+}
+
+void Backdrop::Impl::blitLayer(Region& r, const RECT& regionScreen, const BackdropLayer& l, ID3D11Texture2D* tex) {
+    if (!r.rtv) {
+        D3D11_RENDER_TARGET_VIEW_DESC vd{};
+        vd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        vd.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+        vd.Texture2D.MipSlice = 0;
+        if (FAILED(dev->d3d->CreateRenderTargetView(r.tex.Get(), &vd, &r.rtv))) return;
+    }
+    ComPtr<ID3D11ShaderResourceView> srv;
+    if (FAILED(dev->d3d->CreateShaderResourceView(tex, nullptr, &srv))) return;
+    const float W = (float)std::max<LONG>(1, l.rect.right - l.rect.left), H = (float)std::max<LONG>(1, l.rect.bottom - l.rect.top);
+    // Видимая часть окна → место в области (NDC) и доля текстуры
+    float cb[8] = {
+        (l.frame.left - regionScreen.left) * 2.0f / r.w - 1.0f, 1.0f - (l.frame.top - regionScreen.top) * 2.0f / r.h,
+        (l.frame.right - regionScreen.left) * 2.0f / r.w - 1.0f, 1.0f - (l.frame.bottom - regionScreen.top) * 2.0f / r.h,
+        (l.frame.left - l.rect.left) / W, (l.frame.top - l.rect.top) / H,
+        (l.frame.right - l.rect.left) / W, (l.frame.bottom - l.rect.top) / H,
+    };
+    auto* ctx = dev->ctx.Get();
+    D3D11_MAPPED_SUBRESOURCE m{};
+    if (FAILED(ctx->Map(blitCb.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
+    memcpy(m.pData, cb, sizeof(cb));
+    ctx->Unmap(blitCb.Get(), 0);
+    D3D11_VIEWPORT vp{0, 0, (float)r.w, (float)r.h, 0, 1};
+    ctx->RSSetViewports(1, &vp);
+    ctx->RSSetState(blitRaster.Get());
+    ID3D11RenderTargetView* rtv = r.rtv.Get();
+    ctx->OMSetRenderTargets(1, &rtv, nullptr);
+    const float blendFactor[4] = {0, 0, 0, 0};
+    ctx->OMSetBlendState(blitBlend.Get(), blendFactor, 0xFFFFFFFF);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+    ctx->IASetInputLayout(nullptr);
+    ctx->VSSetShader(blitVs.Get(), nullptr, 0);
+    ctx->PSSetShader(blitPs.Get(), nullptr, 0);
+    ctx->VSSetConstantBuffers(0, 1, blitCb.GetAddressOf());
+    ID3D11ShaderResourceView* s = srv.Get();
+    ctx->PSSetShaderResources(0, 1, &s);
+    ctx->PSSetSamplers(0, 1, blitSampler.GetAddressOf());
+    ctx->Draw(4, 0);
+    ID3D11ShaderResourceView* none = nullptr;
+    ctx->PSSetShaderResources(0, 1, &none);
+    ID3D11RenderTargetView* noRtv = nullptr;
+    ctx->OMSetRenderTargets(1, &noRtv, nullptr);
+}
+
+uint32_t Backdrop::Impl::updateComposite() {
+    uint32_t changed = 0;
+    if (!desktop || !IsWindow(desktop)) desktop = FindWindowW(L"Progman", nullptr);
+    BackdropLayer desktopLayer{desktop};
+    if (desktop && GetWindowRect(desktop, &desktopLayer.rect)) desktopLayer.frame = desktopLayer.rect;
+    else desktopLayer.hwnd = nullptr;
+    for (size_t i = 0; i < regions.size(); ++i) {
+        auto& r = regions[i];
+        if (IsRectEmpty(&r.rect)) continue;
+        RECT rs = r.rect;
+        OffsetRect(&rs, monitorRect.left, monitorRect.top);
+        // Рабочий стол и окна под областью, снизу вверх
+        std::vector<const BackdropLayer*> hit;
+        if (desktopLayer.hwnd) hit.push_back(&desktopLayer);
+        for (auto it = layers.rbegin(); it != layers.rend(); ++it) {
+            RECT tmp;
+            if (IntersectRect(&tmp, &it->frame, &rs)) hit.push_back(&*it);
+        }
+        // Что важно в области: её «окно наблюдения» (например, плашка Dock) или вся область
+        RECT interest = rs;
+        if (!IsRectEmpty(&r.watch)) {
+            interest = r.watch;
+            OffsetRect(&interest, rs.left, rs.top);
+        }
+        bool need = r.rectChanged || !r.hasContent || wallpaperChanged || layersChanged;
+        std::vector<std::pair<HWND, uint64_t>> frames;
+        for (auto* l : hit) {
+            WindowCapture* c = captures ? captures->ensure(l->hwnd, l->hwnd == desktop ? desktopIntervalMs : 0) : nullptr;
+            const uint64_t count = c ? c->frameCount() : 0;
+            frames.push_back({l->hwnd, count});
+            if (need || !c) continue;
+            // Новые кадры этого окна с тех пор, как область собиралась: перерисовываем, только если
+            // изменение попало в область (окно сообщает, что изменилось; иначе — на всякий случай)
+            auto prev = std::find_if(r.composed.begin(), r.composed.end(), [&](auto& p) { return p.first == l->hwnd; });
+            if (prev != r.composed.end() && prev->second == count) continue;
+            if (prev == r.composed.end() || c->allDirty() || c->dirty().empty()) {
+                need = true;
+                continue;
+            }
+            for (const RECT& d : c->dirty()) {
+                RECT tmp;
+                if (IntersectRect(&tmp, &d, &interest)) {
+                    need = true;
+                    break;
+                }
+            }
+        }
+        if (!need) {
+            r.composed = std::move(frames); // кадры учтены: область они не задели
+            continue;
+        }
+        if (!copyRegionRaw(r)) continue;
+        for (auto* l : hit) {
+            WindowCapture* c = captures ? captures->get(l->hwnd) : nullptr;
+            if (c && c->texture()) blitLayer(r, rs, *l, c->texture());
+        }
+        dev->ctx->GenerateMips(r.srv.Get());
+        r.hasContent = true;
+        r.composed = std::move(frames);
+        ++g_stats.regionCopies;
+        // Сигнатура (чтение с GPU) тут не нужна: окна сами сообщают, что изменилось
+        changed |= 1u << i;
+        r.rectChanged = false;
+    }
+    wallpaperChanged = false;
+    layersChanged = false;
+    for (size_t i = 0; i < regions.size(); ++i)
+        if ((changed & (1u << i)) && regions[i].onChanged) regions[i].onChanged();
+    return changed;
+}
+
+bool Backdrop::startComposite(Device& dev, HMONITOR monitor, const RECT& monitorRect, WindowCaptures* captures, int desktopMaxFps) {
+    if (!startWallpaper(dev, monitor, monitorRect)) return false;
+    impl_->composite = impl_->initBlit();
+    impl_->captures = captures;
+    impl_->desktopIntervalMs = desktopMaxFps > 0 ? std::max(1, 1000 / desktopMaxFps) : 0;
+    TLOG("backdrop: composite mode %s", impl_->composite ? "on" : "unavailable (blit shader)");
+    return impl_->composite;
+}
+
+void Backdrop::setLayers(const std::vector<BackdropLayer>& layers) {
+    auto& s = *impl_;
+    std::vector<BackdropLayer> mine;
+    for (auto& l : layers) {
+        RECT tmp;
+        if (IntersectRect(&tmp, &l.frame, &s.monitorRect)) mine.push_back(l);
+    }
+    bool same = mine.size() == s.layers.size();
+    for (size_t i = 0; same && i < mine.size(); ++i)
+        same = mine[i].hwnd == s.layers[i].hwnd && EqualRect(&mine[i].rect, &s.layers[i].rect) && EqualRect(&mine[i].frame, &s.layers[i].frame);
+    if (same) return;
+    s.layers = std::move(mine);
+    s.layersChanged = true;
+}
+
+std::vector<HWND> Backdrop::neededWindows() const {
+    auto& s = *impl_;
+    std::vector<HWND> out;
+    if (!s.composite) return out;
+    for (auto& r : s.regions) {
+        if (IsRectEmpty(&r.rect)) continue;
+        if (s.desktop && out.empty()) out.push_back(s.desktop);
+        RECT rs = r.rect;
+        OffsetRect(&rs, s.monitorRect.left, s.monitorRect.top);
+        for (auto& l : s.layers) {
+            RECT tmp;
+            if (IntersectRect(&tmp, &l.frame, &rs) && std::find(out.begin(), out.end(), l.hwnd) == out.end()) out.push_back(l.hwnd);
+        }
+    }
+    return out;
+}
+
+bool Backdrop::compositeMode() const { return impl_->composite; }
+
+bool Backdrop::readScreen(const RECT& screenRect, int maxSide, IconImage& out) const {
+    auto& s = *impl_;
+    if (s.wallpaper || !s.currentTex) return false;
+    RECT r = screenRect;
+    OffsetRect(&r, -s.monitorRect.left, -s.monitorRect.top);
+    D3D11_BOX box{(UINT)std::clamp<LONG>(r.left, 0, s.size.Width), (UINT)std::clamp<LONG>(r.top, 0, s.size.Height), 0,
+                  (UINT)std::clamp<LONG>(r.right, 0, s.size.Width), (UINT)std::clamp<LONG>(r.bottom, 0, s.size.Height), 1};
+    if (box.right <= box.left + 8 || box.bottom <= box.top + 8) return false;
+    D3D11_TEXTURE2D_DESC sd{};
+    sd.Width = box.right - box.left;
+    sd.Height = box.bottom - box.top;
+    sd.MipLevels = sd.ArraySize = 1;
+    sd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    sd.SampleDesc.Count = 1;
+    sd.Usage = D3D11_USAGE_STAGING;
+    sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> staging;
+    if (FAILED(s.dev->d3d->CreateTexture2D(&sd, nullptr, &staging))) return false;
+    s.dev->ctx->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, s.currentTex.Get(), 0, &box);
+    D3D11_MAPPED_SUBRESOURCE m{};
+    if (FAILED(s.dev->ctx->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m))) return false;
+    downscaleBGRA(static_cast<const uint8_t*>(m.pData), m.RowPitch, (int)sd.Width, (int)sd.Height, maxSide, out, true);
+    s.dev->ctx->Unmap(staging.Get(), 0);
+    return out.valid();
 }
 
 Backdrop::Backdrop() : impl_(std::make_unique<Impl>()) {}
@@ -385,6 +663,46 @@ float Backdrop::regionLuminance(int region) const {
     return l;
 }
 
+float Backdrop::regionLuminance(int region, const RECT& sub) const {
+    auto& r = impl_->regions[region];
+    if (!r.hasContent || !r.tex) return -1;
+    RECT s{std::clamp<LONG>(sub.left, 0, (LONG)r.w), std::clamp<LONG>(sub.top, 0, (LONG)r.h),
+           std::clamp<LONG>(sub.right, 0, (LONG)r.w), std::clamp<LONG>(sub.bottom, 0, (LONG)r.h)};
+    if (s.right <= s.left || s.bottom <= s.top) return -1;
+    D3D11_TEXTURE2D_DESC d{};
+    r.tex->GetDesc(&d);
+    // Уровень mip, на котором участок — не больше ~8 px по большей стороне
+    UINT level = 0;
+    while (level + 1 < d.MipLevels && (std::max(s.right - s.left, s.bottom - s.top) >> level) > 8) ++level;
+    D3D11_BOX box{(UINT)s.left >> level, (UINT)s.top >> level, 0, std::max((UINT)s.left >> level, (UINT)s.right >> level),
+                  std::max((UINT)s.top >> level, (UINT)s.bottom >> level), 1};
+    if (box.right <= box.left) box.right = box.left + 1;
+    if (box.bottom <= box.top) box.bottom = box.top + 1;
+    box.right = std::min(box.right, std::max(1u, r.w >> level));
+    box.bottom = std::min(box.bottom, std::max(1u, r.h >> level));
+    D3D11_TEXTURE2D_DESC sd{};
+    sd.Width = box.right - box.left;
+    sd.Height = box.bottom - box.top;
+    sd.MipLevels = sd.ArraySize = 1;
+    sd.Format = d.Format;
+    sd.SampleDesc.Count = 1;
+    sd.Usage = D3D11_USAGE_STAGING;
+    sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> staging;
+    auto* dev = impl_->dev;
+    if (FAILED(dev->d3d->CreateTexture2D(&sd, nullptr, &staging))) return -1;
+    dev->ctx->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, r.tex.Get(), level, &box);
+    D3D11_MAPPED_SUBRESOURCE m{};
+    if (FAILED(dev->ctx->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m))) return -1;
+    double sum = 0;
+    for (UINT y = 0; y < sd.Height; ++y) {
+        const uint8_t* px = static_cast<const uint8_t*>(m.pData) + (size_t)y * m.RowPitch;
+        for (UINT x = 0; x < sd.Width; ++x, px += 4) sum += 0.0722 * px[0] + 0.7152 * px[1] + 0.2126 * px[2];
+    }
+    dev->ctx->Unmap(staging.Get(), 0);
+    return (float)(sum / (255.0 * sd.Width * sd.Height));
+}
+
 void Backdrop::setRegionWatch(int region, const RECT& watch) {
     impl_->regions[region].watch = watch;
 }
@@ -396,6 +714,7 @@ SIZE Backdrop::regionSize(int region) const {
 
 uint32_t Backdrop::update() {
     auto& s = *impl_;
+    if (s.composite) return s.updateComposite();
     if (s.wallpaper) {
         // Фон неподвижен: копируем, только когда область сдвинулась или сменились обои
         uint32_t changed = 0;

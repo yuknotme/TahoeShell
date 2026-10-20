@@ -20,7 +20,7 @@ public:
     bool start(HWND messageWindow);
     void stop();
     // Вызывать из оконной процедуры messageWindow; true — сообщение обработано.
-    bool handleMessage(UINT msg, WPARAM wp, LPARAM lp);
+    bool handleMessage(UINT msg, WPARAM wp, LPARAM lp, LRESULT& result);
 
     void excludeWindow(HWND hwnd) { excluded_.insert(hwnd); }
     const std::vector<TrackedWindow>& windows() const { return windows_; }
@@ -31,6 +31,11 @@ public:
     std::function<void()> onChanged;              // состав окон изменился
     std::function<void(HWND)> onFlash;            // окно просит внимания (FlashWindowEx)
     std::function<void(HWND)> onForeground;       // сменилось активное окно
+    // Окно только что свернулось или развернулось, анимация ещё не началась (HSHELL_GETMINRECT, синхронно).
+    // Вернуть true и прямоугольник (экранные координаты), куда Windows анимирует окно, —
+    // так сворачивание «улетает» в Dock, как на Mac. IsIconic(hwnd) == true — это сворачивание.
+    std::function<bool(HWND, RECT&)> onMinRect;
+    std::function<void()> onMoved;                // окно из списка сдвинулось или изменило размер
 
     static bool isTaskbarWindow(HWND hwnd);
 
@@ -47,6 +52,7 @@ private:
     std::set<HWND> excluded_;
     HWND foreground_ = nullptr;
     bool rescanPending_ = false;
+    bool movedPending_ = false;
 };
 
 } // namespace tahoe

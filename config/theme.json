@@ -9,6 +9,9 @@
   // visible — Dock и панели видны на скриншотах и демонстрации экрана; стекло тогда показывает обои
   // (окна под Dock сквозь стекло не видны). hidden — стекло «живое», но на скриншотах панелей нет.
   "screenCapture": "visible",
+  // Живые обои (Wallpaper Engine и т.п.) отдают до 60 кадров/с, и стекло пришлось бы перерисовывать каждый кадр.
+  // Рабочий стол под стеклом берём не чаще стольких кадров в секунду (0 — без ограничения). Окна — без ограничения
+  "desktopMaxFps": 30,
   "font": {
     "family": ["SF Pro", "SF Pro Text", "Segoe UI Variable Text", "Segoe UI"]
   },
@@ -76,7 +79,14 @@
     "plateContent": 0.71,         // [M] иконка Windows внутри серой подложки
     "showDots": true,             // точки под запущенными приложениями
     "iconStyle": "auto",          // auto | plate | original
-    "reserveSpace": true
+    "reserveSpace": true,
+    // Куда сворачиваются окна: "dock" — миниатюра окна справа, у Корзины (как в macOS по умолчанию);
+    // "appIcon" — в значок приложения. Переключается и в меню разделителя Dock
+    "minimizeInto": "dock",
+    "thumbnailRadius": 0.06,      // [≈] скругление миниатюры свёрнутого окна, доля её размера
+    "thumbnailBadge": 0.5,        // [≈] значок приложения в углу миниатюры, доля иконки
+    "minIconSize": 24,            // [A] пределы ползунка «Размер» в настройках Dock macOS (16…128 pt;
+    "maxIconSize": 96             //     ограничены шириной экрана; тянется за разделитель)
   },
 
   "menuBar": {
@@ -242,9 +252,11 @@
       "shadowOpacity": 0.05,
       "shadowOffsetY": 3
     },
-    "dark": {                      // [≈] тёмного эталона Dock пока нет
-      "tint": [0.10, 0.10, 0.11, 0.18],
-      "saturation": 1.2,
+    // [M] reference/macstories/dock-2x.png (Tahoe, тёмная тема, синие обои): плашка Dock и в тёмной теме
+    // светлее фона (+33/+27/+25 из 255 ≈ белый 0.16), кромка сверху ещё на +9 светлее — то же стекло, что и в светлой
+    "dark": {
+      "tint": [1.0, 1.0, 1.0, 0.16],
+      "saturation": 1.15,
       "brightness": 0.0,
       "blur": 1.5,
       "bezel": 12,
@@ -252,19 +264,19 @@
       "ior": 1.5,
       "refraction": 1.0,
       "chroma": 0.04,
-      "specular": 0.12,
+      "specular": 0.26,
       "lightAngle": -135,
-      "rim": 0.75,
+      "rim": 0.85,
       "rimWidth": 1.0,
       "rimSaturation": 1.4,
-      "rimBase": 0.6,
+      "rimBase": 0.7,
       "rimPower": 1.5,
-      "innerLine": 0.03,
+      "innerLine": 0.02,
       "innerGlow": 0.0,
-      "outline": [0, 0, 0, 0.10],
+      "outline": [0, 0, 0, 0.06],
       "outlineWidth": 1.0,
       "shadowRadius": 14,
-      "shadowOpacity": 0.18,
+      "shadowOpacity": 0.12,
       "shadowOffsetY": 3
     },
     "tooltip": {

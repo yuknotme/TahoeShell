@@ -265,6 +265,73 @@ void App::startSelfTest() {
     }});
     S.push_back({600, [=]() mutable { check(!trayPopup_.isOpen(), "tray window closes on second chevron click"); }});
 
+    // 4в+. Меню Dock: правый клик по разделителю
+    S.push_back({200, [=]() mutable {
+        auto t = dock_.testInfo();
+        for (size_t k = 0; k < t.names.size(); ++k)
+            if (t.names[k] == L"|") dock_.testMouse(WM_RBUTTONUP, (t.icons[k].cx() - t.platter.x) / t.platter.w);
+    }});
+    S.push_back({500, [=]() mutable {
+        check(menus_.tracking(), "right click on the separator opens the Dock menu");
+        shoot(L"dock-settings-menu", "m");
+    }});
+    S.push_back({300, [=]() mutable { menus_.closeAll(false); }});
+
+    // 4г+. Сворачивание окна «в Dock»: своё тестовое окно → миниатюра справа → развернуть → миниатюра исчезла
+    S.push_back({200, [=]() mutable {
+        static bool registered = false;
+        HINSTANCE inst = GetModuleHandleW(nullptr);
+        if (!registered) {
+            WNDCLASSEXW wc{sizeof(wc)};
+            wc.lpfnWndProc = [](HWND h, UINT m, WPARAM w, LPARAM l) -> LRESULT {
+                if (m == WM_PAINT) {
+                    PAINTSTRUCT ps;
+                    HDC dc = BeginPaint(h, &ps);
+                    RECT rc;
+                    GetClientRect(h, &rc);
+                    HBRUSH b = CreateSolidBrush(RGB(70, 130, 220));
+                    FillRect(dc, &rc, b);
+                    DeleteObject(b);
+                    InflateRect(&rc, -40, -40);
+                    b = CreateSolidBrush(RGB(250, 250, 250));
+                    FillRect(dc, &rc, b);
+                    DeleteObject(b);
+                    EndPaint(h, &ps);
+                    return 0;
+                }
+                return DefWindowProcW(h, m, w, l);
+            };
+            wc.hInstance = inst;
+            wc.lpszClassName = L"TahoeShell.TestWindow";
+            wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+            RegisterClassExW(&wc);
+            registered = true;
+        }
+        // Окно частично под Dock: стекло должно показать его сквозь себя (составной фон)
+        const RECT& mr = dockMonitor_.rect;
+        testWindow_ = CreateWindowExW(0, L"TahoeShell.TestWindow", L"Тестовое окно TahoeShell", WS_OVERLAPPEDWINDOW,
+                                      (mr.left + mr.right) / 2 - 420, mr.bottom - 330, 640, 420, nullptr, nullptr, inst, nullptr);
+        ShowWindow(testWindow_, SW_SHOW);
+        UpdateWindow(testWindow_);
+    }});
+    S.push_back({900, [=]() mutable {
+        check(dock_.testInfo().windowItems == 0, "no window thumbnails before minimizing");
+        shoot(L"window-under-dock", "d");
+    }});
+    S.push_back({400, [=]() mutable { ShowWindow(testWindow_, SW_MINIMIZE); }});
+    S.push_back({1200, [=]() mutable {
+        auto t = dock_.testInfo();
+        check(t.windowItems == 1, "minimized window appears in the Dock as a thumbnail");
+        check(IsIconic(testWindow_) != FALSE, "test window is minimized");
+        shoot(L"minimized", "d");
+    }});
+    S.push_back({400, [=]() mutable { ShowWindow(testWindow_, SW_RESTORE); }});
+    S.push_back({1200, [=]() mutable {
+        check(dock_.testInfo().windowItems == 0, "restoring the window removes the thumbnail");
+        DestroyWindow(testWindow_);
+        testWindow_ = nullptr;
+    }});
+
     // 4д. Стопка «Загрузки»
     S.push_back({100, [=]() mutable {
         auto t = dock_.testInfo();

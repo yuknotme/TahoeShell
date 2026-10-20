@@ -81,8 +81,10 @@ void App::createDisplays() {
     for (size_t i = 0; i < monitors_.size(); ++i) {
         auto b = std::make_unique<Backdrop>();
         if (capture::visible()) {
-            // Панели видны на скриншотах — фон из обоев (захват экрана видел бы и сами панели)
-            b->startWallpaper(dev_, monitors_[i].handle, monitors_[i].rect);
+            // Панели видны на скриншотах — захват экрана видел бы и сами панели. Фон собираем сами:
+            // обои + захваты окон, лежащих под панелями
+            if (!b->startComposite(dev_, monitors_[i].handle, monitors_[i].rect, &captures_, cfg_.theme().desktopMaxFps))
+                b->startWallpaper(dev_, monitors_[i].handle, monitors_[i].rect);
         } else {
             // Там, где нет Dock, фон нужен только для цвета текста строки меню — хватит 10 кадров в секунду
             b->start(dev_, monitors_[i].handle, wnd_, (WPARAM)i, monitors_[i].primary ? 0 : 100);
@@ -249,6 +251,7 @@ bool App::init() {
     stack_.setIconLoader(&icons_);
     hud_.init(popupEnv);
     hud_.onHidden = [this] { setCcActive(cc_.isOpen()); };
+    captures_.init(dev_, wnd_);
     createDisplays();
     // Значки трея других приложений — в строку меню
     trayHost_.onChanged = [this] { trayLayoutChanged(); };
@@ -281,6 +284,19 @@ bool App::init() {
         menus_.closeAll(false);
         stack_.open(folder, title, anchor, dockMonitor_, backdropFor(dockMonitor_.handle));
     };
+    // Снимок окна для миниатюры в Dock: последний кадр захвата окна, иначе кусок кадра экрана
+    env.captureWindow = [this](HWND h, const RECT& windowRect, const RECT& visible, IconImage& img) {
+        if (captures_.readback(h, windowRect, visible, 384, img)) return true;
+        for (auto& b : backdrops_)
+            if (b->readScreen(visible, 384, img)) return true;
+        return false;
+    };
+    env.setUser = [this](const std::string& path, Json value) {
+        cfg_.setUser(path, std::move(value));
+        reloadConfig();
+        settings_.invalidate();
+    };
+    env.openSettings = [this] { showSettings(); };
     env.appWindow = wnd_;
     env.requestFrame = [this] { requestFrame(); };
     dockMonitor_ = primaryMonitor();
@@ -289,11 +305,16 @@ bool App::init() {
     tracker_.onChanged = [this] {
         dock_.onWindowsChanged();
         if (menuWindow_ && !IsWindow(menuWindow_)) updateAppMenus(GetForegroundWindow());
+        updateLayers();
     };
+    tracker_.onMoved = [this] { updateLayers(); };
     tracker_.onFlash = [this](HWND h) { dock_.onFlash(h); };
+    // Сворачивание окон «в Dock»: куда Windows анимирует окно, и миниатюра свёрнутого окна
+    tracker_.onMinRect = [this](HWND h, RECT& rc) { return dock_.onMinRect(h, rc); };
     tracker_.onForeground = [this](HWND h) {
         dock_.onForeground(h);
         updateAppMenus(h);
+        updateLayers();
     };
     updateAppMenus(GetForegroundWindow());
 
@@ -532,6 +553,35 @@ void App::toggleTrayPopup(MenuBar* bar) {
     bar->setStatusActive(MenuBar::Status::TrayMore, true);
 }
 
+void App::updateLayers() {
+    if (!capture::visible()) return;
+    std::vector<BackdropLayer> layers;
+    for (auto& w : tracker_.windows()) {
+        if (!IsWindowVisible(w.hwnd) || IsIconic(w.hwnd)) continue;
+        DWORD cloaked = 0;
+        if (SUCCEEDED(DwmGetWindowAttribute(w.hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) continue;
+        BackdropLayer l{w.hwnd};
+        if (!GetWindowRect(w.hwnd, &l.rect)) continue;
+        l.frame = l.rect;
+        DwmGetWindowAttribute(w.hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &l.frame, sizeof(l.frame));
+        layers.push_back(l);
+    }
+    std::vector<HWND> keep;
+    // Активное окно захватываем всегда: его кадр нужен для миниатюры, когда его сворачивают
+    if (HWND fg = tracker_.foreground())
+        for (auto& l : layers)
+            if (l.hwnd == fg) {
+                captures_.ensure(fg);
+                keep.push_back(fg);
+            }
+    for (auto& b : backdrops_) {
+        b->setLayers(layers);
+        for (HWND h : b->neededWindows()) keep.push_back(h);
+    }
+    captures_.prune(keep);
+    for (auto& b : backdrops_) b->update();
+}
+
 void App::trayLayoutChanged() {
     for (auto& b : bars_) b->trayChanged();
     trayPopup_.refresh();
@@ -650,7 +700,7 @@ void App::onTrayCommand(UINT cmd) {
 }
 
 LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
-    if (tracker_.handleMessage(msg, wp, lp)) return 0;
+    if (LRESULT res = 0; tracker_.handleMessage(msg, wp, lp, res)) return res;
     if (taskbarCreatedMsg_ && msg == taskbarCreatedMsg_) {
         // Explorer перезапустился: панель задач снова видна, иконка трея пропала
         taskbar_.enforceHidden();
@@ -666,6 +716,13 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_APP_BACKDROP:
         if (wp < backdrops_.size()) backdrops_[wp]->update();
+        maybeLogStats(cfg_.theme().statsLog);
+        return 0;
+    case WM_APP_WINCAPTURE:
+        if (captures_.fetchAll()) {
+            for (auto& b : backdrops_) b->update();
+            captures_.clearDirty();
+        }
         maybeLogStats(cfg_.theme().statsLog);
         return 0;
     case WM_APP_AUDIO:

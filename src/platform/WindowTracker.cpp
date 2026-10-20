@@ -6,6 +6,7 @@ namespace tahoe {
 namespace {
 WindowTracker* g_tracker = nullptr;
 constexpr WPARAM kRescan = 1;
+constexpr WPARAM kMoved = 2;
 }
 
 bool WindowTracker::isTaskbarWindow(HWND hwnd) {
@@ -44,6 +45,10 @@ bool WindowTracker::start(HWND messageWindow) {
     hook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND);
     hook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND);
     hook(EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED);
+    // Не EVENT_OBJECT_LOCATIONCHANGE: он сыплется на каждый сдвиг курсора и любого объекта, а Chromium/Electron,
+    // заметив такой хук, включают у себя доступность и начинают слать тысячи событий. Конец перетаскивания
+    // окна — отдельное событие; во время перетаскивания окно перерисовывается, и захват сам отдаёт кадры
+    hook(EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND);
     foreground_ = GetForegroundWindow();
     rescan();
     return true;
@@ -69,6 +74,12 @@ void CALLBACK WindowTracker::winEventProc(HWINEVENTHOOK, DWORD event, HWND hwnd,
     case EVENT_OBJECT_UNCLOAKED:
         g_tracker->scheduleRescan();
         break;
+    case EVENT_SYSTEM_MOVESIZEEND:
+        if (g_tracker->onMoved && g_tracker->identityCache_.count(hwnd) && !g_tracker->movedPending_) {
+            g_tracker->movedPending_ = true;
+            PostMessageW(g_tracker->msgWnd_, WM_APP_WINEVENT, kMoved, 0);
+        }
+        break;
     }
 }
 
@@ -78,10 +89,16 @@ void WindowTracker::scheduleRescan() {
     PostMessageW(msgWnd_, WM_APP_WINEVENT, kRescan, 0);
 }
 
-bool WindowTracker::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
+bool WindowTracker::handleMessage(UINT msg, WPARAM wp, LPARAM lp, LRESULT& result) {
+    result = 0;
     if (msg == WM_APP_WINEVENT && wp == kRescan) {
         rescanPending_ = false;
         rescan();
+        return true;
+    }
+    if (msg == WM_APP_WINEVENT && wp == kMoved) {
+        movedPending_ = false;
+        if (onMoved) onMoved();
         return true;
     }
     if (shellHookMsg_ && msg == shellHookMsg_) {
@@ -99,7 +116,17 @@ bool WindowTracker::handleMessage(UINT msg, WPARAM wp, LPARAM lp) {
         case HSHELL_WINDOWACTIVATED:
             foreground_ = hwnd;
             if (onForeground) onForeground(hwnd);
+            scheduleRescan(); // порядок окон (z-order) нужен тем, кто рисует фон под панелями
             break;
+        case HSHELL_GETMINRECT: {
+            auto* info = reinterpret_cast<SHELLHOOKINFO*>(lp);
+            RECT rc{};
+            if (info && onMinRect && onMinRect(info->hwnd, rc)) {
+                info->rc = rc;
+                result = TRUE; // прямоугольник задан
+            }
+            break;
+        }
         }
         return true;
     }

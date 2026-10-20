@@ -93,6 +93,7 @@ namespace {
 void readPalette(const Json& j, Palette& p) {
     if (!j.isObject()) return;
     readColor(j["dot"], p.dot);
+    readColor(j["dotOnLight"], p.dotOnLight);
     readColor(j["separator"], p.separator);
     readColor(j["tooltipText"], p.tooltipText);
     readColor(j["plateTop"], p.plateTop);
@@ -227,6 +228,8 @@ bool Config::load(const std::wstring& dir) {
         }
         readTypography(t["typography"], th.typography);
         th.captureVisible = t["screenCapture"].str("visible") != "hidden";
+        readI(t["desktopMaxFps"], th.desktopMaxFps);
+        th.desktopMaxFps = std::clamp(th.desktopMaxFps, 0, 240);
         const Json& d = t["dock"];
         auto& dt = th.dock;
         readF(d["iconSize"], dt.iconSize);
@@ -251,6 +254,11 @@ bool Config::load(const std::wstring& dir) {
         readF(d["tooltipPaddingH"], dt.tooltipPaddingH);
         readF(d["tooltipPaddingV"], dt.tooltipPaddingV);
         readB(d["reserveSpace"], dt.reserveSpace);
+        dt.minimizeIntoAppIcon = d["minimizeInto"].str("dock") == "appIcon";
+        readF(d["thumbnailRadius"], dt.thumbnailRadius);
+        readF(d["thumbnailBadge"], dt.thumbnailBadge);
+        readF(d["minIconSize"], dt.minIconSize);
+        readF(d["maxIconSize"], dt.maxIconSize);
         std::string style = d["iconStyle"].str("auto");
         dt.iconStyle = style == "plate" ? IconStyle::Plate : style == "original" ? IconStyle::Original : IconStyle::Auto;
         dt.iconSize = std::clamp(dt.iconSize, 16.0f, 128.0f);

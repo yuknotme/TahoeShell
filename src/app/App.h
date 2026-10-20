@@ -4,6 +4,7 @@
 #include "platform/IconLoader.h"
 #include "platform/Taskbar.h"
 #include "platform/TrayHost.h"
+#include "platform/WindowCapture.h"
 #include "platform/WindowTracker.h"
 #include "render/Device.h"
 #include "render/FrameClock.h"
@@ -59,6 +60,7 @@ private:
     void toggleTrayPopup(MenuBar* bar);
     void showTrayIconMenu(const TrayIcon& icon, POINT at);
     void trayLayoutChanged(); // значки или закрепление поменялись
+    void updateLayers();      // окна экрана → слои составного фона; какие захваты окон нужны
     void toggleSpotlight();
     void runSpotlightAction(const std::string& action);
     void showVolumeHud();
@@ -86,6 +88,7 @@ private:
     MenuController menus_;
     MenuProvider provider_;
     TrayHost trayHost_;
+    WindowCaptures captures_;                            // захваты окон под панелями (составной фон) и активного окна
     AudioService audio_;
     BrightnessService brightness_;
     ConnectivityService net_;
@@ -102,7 +105,8 @@ private:
     std::vector<MonitorInfo> monitors_;
     std::vector<std::unique_ptr<Backdrop>> backdrops_;  // по одному захвату на монитор
     std::vector<std::unique_ptr<MenuBar>> bars_;
-    HWND menuWindow_ = nullptr;                          // для какого окна построены меню
+    HWND menuWindow_ = nullptr;
+    HWND testWindow_ = nullptr;                          // окно самопроверки сворачивания                          // для какого окна построены меню
     Tray tray_;
     HWINEVENTHOOK explorerShowHook_ = nullptr;
     UINT taskbarCreatedMsg_ = 0;

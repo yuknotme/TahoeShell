@@ -82,8 +82,12 @@ bool MenuBar::create(const Env& env, const MonitorInfo& monitor, Backdrop* backd
     env_.dev->d2d->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), &brush_);
     env_.dev->d2d->CreateEffect(CLSID_D2D1Shadow, &shadow_);
     if (backdrop_) region_ = backdrop_->addRegion([this] {
-        // Прозрачной строке фон нужен только для выбора цвета текста — перерисовка, только если он сменился
-        measureBackground();
+        // Прозрачной строке фон нужен только для выбора цвета текста — перерисовка, только если он сменился.
+        // Под живыми обоями фон меняется каждый кадр, а чтение с GPU останавливает конвейер — не чаще 4 раз в секунду
+        if (GetTickCount64() - lumaMeasuredAt_ > 250) {
+            lumaMeasuredAt_ = GetTickCount64();
+            measureBackground();
+        }
         if (env_.cfg->theme().menuBar.glassBackground) markDirty();
     });
     appBar_.onFullscreen([this](bool fs) { setFullscreenHidden(fs); });

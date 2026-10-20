@@ -1,7 +1,18 @@
 #pragma once
+#include "platform/IconLoader.h"
 #include "render/Device.h"
 
 namespace tahoe {
+
+class WindowCaptures;
+
+// Окно поверх обоев в составном фоне: полный прямоугольник (как GetWindowRect, его размер у кадра захвата)
+// и видимая часть без невидимых рамок (DWMWA_EXTENDED_FRAME_BOUNDS). Экранные координаты.
+struct BackdropLayer {
+    HWND hwnd = nullptr;
+    RECT rect{};
+    RECT frame{};
+};
 
 // Захват одного монитора (Windows.Graphics.Capture) и вырезка областей под нашими панелями.
 // Живой захват: наши окна исключены из захвата (WDA_EXCLUDEFROMCAPTURE), поэтому в кадре — то, что под ними.
@@ -18,8 +29,17 @@ public:
     // Режим «обои»: вместо захвата экрана фон — картинка обоев этого монитора (как её рисует Windows).
     // Нужен, когда наши окна видны на скриншотах и демонстрации экрана: захват видел бы и их самих.
     bool startWallpaper(Device& dev, HMONITOR monitor, const RECT& monitorRect);
+    // Режим «составной»: обои + захваты окон, лежащих под панелями (в z-порядке). Панели видны на
+    // скриншотах, а стекло всё равно показывает то, что под ним. Захваты окон создаются по требованию.
+    // desktopMaxFps — не чаще скольких кадров в секунду брать сам рабочий стол (живые обои отдают 60)
+    bool startComposite(Device& dev, HMONITOR monitor, const RECT& monitorRect, WindowCaptures* captures, int desktopMaxFps);
+    void setLayers(const std::vector<BackdropLayer>& layers); // все окна экрана, верхнее первым
+    std::vector<HWND> neededWindows() const;                  // окна под областями стекла — их захваты нужны
+    bool compositeMode() const;
     void reloadWallpaper(); // обои сменились (WM_SETTINGCHANGE)
     bool wallpaperMode() const;
+    // Кусок последнего кадра экрана (только живой захват монитора), уменьшенный до maxSide px
+    bool readScreen(const RECT& screenRect, int maxSide, IconImage& out) const;
     void stop();
     bool active() const;
     HMONITOR monitor() const { return monitor_; }
@@ -36,6 +56,8 @@ public:
     SIZE regionSize(int region) const;
     // Средняя яркость области 0..1 (по самому мелкому mip; ждёт GPU — вызывать редко), < 0 — нет данных
     float regionLuminance(int region) const;
+    // Средняя яркость части области (координаты области), < 0 — нет данных
+    float regionLuminance(int region, const RECT& sub) const;
 
     // Из UI-потока по WM_APP_BACKDROP (и при смене областей). Возвращает маску изменившихся областей
     // и вызывает их onChanged.

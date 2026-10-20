@@ -5,6 +5,7 @@
 #include "core/Stats.h"
 #include "core/Paths.h"
 #include "platform/Launcher.h"
+#include "platform/WindowCapture.h"
 #include "render/Draw2D.h"
 #include "render/Snapshot.h"
 #include "ui/MenuController.h"
@@ -52,6 +53,84 @@ D2D1_RECT_F opaqueBounds(const IconImage& img) {
 
 bool isPackagedExe(const std::wstring& exe) { return exe.find(L"\\windowsapps\\") != std::wstring::npos; }
 
+// Где стояло окно, которое только что свернулось (HSHELL_GETMINRECT приходит, когда окно уже помечено
+// свёрнутым): rcNormalPosition в координатах рабочей области основного монитора, либо рабочая область
+// монитора, если окно было развёрнуто. visible — без невидимых рамок (слева, справа, снизу; у развёрнутого
+// окна рамки уходят за край экрана со всех сторон)
+int invisibleBorder(HWND hwnd) {
+    if (!(GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_THICKFRAME)) return 0;
+    const UINT dpi = GetDpiForWindow(hwnd);
+    return GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+}
+
+bool preMinimizeRects(HWND hwnd, RECT& windowRect, RECT& visible) {
+    WINDOWPLACEMENT wp{sizeof(wp)};
+    if (!GetWindowPlacement(hwnd, &wp)) return false;
+    RECT wr = wp.rcNormalPosition;
+    MONITORINFO primary{sizeof(primary)};
+    GetMonitorInfoW(MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY), &primary);
+    OffsetRect(&wr, primary.rcWork.left, primary.rcWork.top);
+    RECT fb = wr;
+    const int border = invisibleBorder(hwnd);
+    if (wp.flags & WPF_RESTORETOMAXIMIZED) {
+        MONITORINFO mi{sizeof(mi)};
+        GetMonitorInfoW(MonitorFromRect(&wr, MONITOR_DEFAULTTONEAREST), &mi);
+        fb = mi.rcWork;
+        wr = fb;
+        InflateRect(&wr, border, border);
+    } else {
+        fb.left += border;
+        fb.right -= border;
+        fb.bottom -= border;
+    }
+    if (fb.right <= fb.left + 8 || fb.bottom <= fb.top + 8) return false;
+    windowRect = wr;
+    visible = fb;
+    return true;
+}
+
+// Снимок окна, которое ещё на экране (PrintWindow с содержимым DWM — работает и для окон с GPU),
+// без невидимых рамок, уменьшенный до kThumbMax px по большей стороне
+constexpr int kThumbMax = 384;
+bool printWindowImage(HWND hwnd, IconImage& out) {
+    RECT wr{};
+    if (!GetWindowRect(hwnd, &wr) || IsIconic(hwnd)) return false;
+    RECT fb = wr;
+    DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &fb, sizeof(fb));
+    const int W = wr.right - wr.left, H = wr.bottom - wr.top;
+    if (W <= 0 || H <= 0) return false;
+    HDC screen = GetDC(nullptr);
+    HDC mem = CreateCompatibleDC(screen);
+    BITMAPINFO bi{};
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = W;
+    bi.bmiHeader.biHeight = -H;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    void* bits = nullptr;
+    HBITMAP bmp = CreateDIBSection(mem, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    bool ok = false;
+    if (bmp && bits) {
+        HGDIOBJ old = SelectObject(mem, bmp);
+        ok = PrintWindow(hwnd, mem, PW_RENDERFULLCONTENT) != FALSE;
+        GdiFlush();
+        if (ok) {
+            RECT c{std::clamp<LONG>(fb.left - wr.left, 0, W), std::clamp<LONG>(fb.top - wr.top, 0, H),
+                   std::clamp<LONG>(fb.right - wr.left, 0, W), std::clamp<LONG>(fb.bottom - wr.top, 0, H)};
+            if (c.right - c.left < 8 || c.bottom - c.top < 8) c = RECT{0, 0, W, H};
+            // GDI оставляет альфу нулевой — окно непрозрачно
+            downscaleBGRA(static_cast<const uint8_t*>(bits) + ((size_t)c.top * W + c.left) * 4, (size_t)W * 4, c.right - c.left,
+                          c.bottom - c.top, kThumbMax, out, true);
+        }
+        SelectObject(mem, old);
+    }
+    if (bmp) DeleteObject(bmp);
+    DeleteDC(mem);
+    ReleaseDC(nullptr, screen);
+    return ok && out.valid();
+}
+
 } // namespace
 
 // ───────────────────────────── окна ─────────────────────────────
@@ -92,10 +171,13 @@ void Dock::createWindows() {
 float Dock::windowHeightPt() const {
     const auto& t = env_.cfg->theme().dock;
     const auto& m = env_.cfg->motion().dock;
-    float iconMax = t.magnification ? t.magnifiedSize : t.iconSize;
-    float bounce = (float)std::max(m.launchHeightTiles, m.attentionHeightTiles) * t.iconSize;
+    // Пока тянут за разделитель, окно сразу под самый большой размер — не пересоздавать на каждый сдвиг
+    const float iconSize = resizing_ ? std::max(t.iconSize, t.maxIconSize) : t.iconSize;
+    const float magnified = t.magnifiedSize * iconSize / std::max(1.0f, t.iconSize);
+    float iconMax = t.magnification ? magnified : iconSize;
+    float bounce = (float)std::max(m.launchHeightTiles, m.attentionHeightTiles) * iconSize;
     float tip = t.tooltipFontSize * 1.4f + t.tooltipPaddingV * 2;
-    return t.bottomMargin + t.paddingVRatio * t.iconSize + iconMax + bounce + t.tooltipGap + tip + env_.cfg->glass().shadowRadius + 8;
+    return t.bottomMargin + t.paddingVRatio * iconSize + iconMax + bounce + t.tooltipGap + tip + env_.cfg->glass().shadowRadius + 8;
 }
 
 void Dock::positionWindows() {
@@ -114,6 +196,7 @@ void Dock::positionWindows() {
     lastHitRects_.clear();
 
     const auto& t = env_.cfg->theme().dock;
+    if (resizing_) return; // место на экране (AppBar) резервируем, когда отпустят
     if (t.reserveSpace && !env_.cfg->motion().dock.autohide) {
         int thickness = (int)std::ceil((t.bottomMargin + t.platterHeight()) * scale_);
         appBar_.reserve(ABE_BOTTOM, monitor_.rect, thickness);
@@ -128,7 +211,7 @@ bool Dock::create(const Env& env, const MonitorInfo& monitor) {
     scale_ = env.cfg->scaleFor(monitor.scale, monitor.rect);
     createWindows();
     backdrop_ = env.backdrop;
-    if (backdrop_) backdropRegion_ = backdrop_->addRegion([this] { markDirty(); });
+    if (backdrop_) backdropRegion_ = backdrop_->addRegion([this] { lumaDirty_ = true; markDirty(); });
     env_.dev->d2d->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), &brush_);
     ghost_.init(*env.dev, *env.cfg, env.requestFrame);
     appBar_.onFullscreen([this](bool fs) { setFullscreenHidden(fs); });
@@ -165,7 +248,7 @@ void Dock::setMonitor(const MonitorInfo& monitor, Backdrop* backdrop) {
     monitor_ = monitor;
     if (backdrop != backdrop_) {
         backdrop_ = backdrop;
-        backdropRegion_ = backdrop_ ? backdrop_->addRegion([this] { markDirty(); }) : -1;
+        backdropRegion_ = backdrop_ ? backdrop_->addRegion([this] { lumaDirty_ = true; markDirty(); }) : -1;
     }
     applyConfig();
 }
@@ -275,6 +358,17 @@ void Dock::onWindowsChanged() {
         it->windows.push_back(w.hwnd);
     }
     const auto& mo = env_.cfg->motion().dock;
+    for (auto it = precaptured_.begin(); it != precaptured_.end();)
+        it = IsWindow(it->first) ? std::next(it) : precaptured_.erase(it);
+    // Миниатюра свёрнутого окна живёт, пока окно свёрнуто (первые полсекунды — пока сворачивание не завершилось)
+    for (auto& it : items_) {
+        if (it->kind != PinnedEntry::Kind::Window || it->removing) continue;
+        const bool gone = !IsWindow(it->window);
+        if (gone || (it->age > 0.5 && !IsIconic(it->window))) {
+            it->removing = true;
+            it->slot.setTarget(0, mo.slot);
+        }
+    }
     for (auto& it : items_) {
         if (it->kind != PinnedEntry::Kind::App) continue;
         it->dot.setTarget(it->running() ? 1 : 0, mo.dot);
@@ -536,6 +630,7 @@ bool Dock::tick(double dt) {
     }
     if (hide_.step(dt)) anim = true;
     for (auto& it : items_) {
+        it->age += dt;
         anim |= it->slot.step(dt);
         anim |= it->dot.step(dt);
         anim |= it->press.step(dt);
@@ -712,6 +807,21 @@ void Dock::render(const std::wstring& fpsText) {
     auto* d2d = env_.dev->d2d.Get();
     const UINT W = surface_.width(), H = surface_.height();
 
+    // Точки под иконками: тёмные на светлой плашке, светлые на тёмной (пороги с гистерезисом, как у строки меню)
+    // Не чаще 4 раз в секунду: чтение с GPU останавливает конвейер, а под живыми обоями фон меняется каждый кадр
+    if (lumaDirty_ && backdrop_ && backdropRegion_ >= 0 && t.showDots && GetTickCount64() - lumaCheckedAt_ > 250) {
+        lumaDirty_ = false;
+        lumaCheckedAt_ = GetTickCount64();
+        ++g_stats.lumaReads;
+        RECT pr{(LONG)platter_.x, (LONG)platter_.y, (LONG)platter_.right(), (LONG)platter_.bottom()};
+        float l = backdrop_->regionLuminance(backdropRegion_, pr);
+        if (l >= 0) {
+            l = l + (1 - l) * style.tint.a * style.tint.r; // стекло высветляет фон тинтом
+            if (l > theme.menuBar.darkTextAbove) darkDots_ = true;
+            else if (l < theme.menuBar.lightTextBelow) darkDots_ = false;
+        }
+    }
+
     BackdropView bg;
     if (backdrop_ && backdropRegion_ >= 0) {
         SIZE bgSize = backdrop_->regionSize(backdropRegion_);
@@ -757,7 +867,7 @@ void Dock::render(const std::wstring& fpsText) {
     for (auto& it : items_) {
         float a = (float)it->dot.value();
         if (a < 0.002f || it->dragging || !t.showDots) continue;
-        Color c = pal.dot;
+        Color c = darkDots_ ? pal.dotOnLight : pal.dot;
         c.a *= a;
         brush_->SetColor(toD2D(c));
         float cx = it->visibleRect.cx();
@@ -846,6 +956,9 @@ Dock::TestInfo Dock::testInfo() {
     layout();
     TestInfo t;
     t.hoverIndex = hoverIndex_;
+    t.iconSize = env_.cfg->theme().dock.iconSize;
+    for (auto& it : items_)
+        if (it->kind == PinnedEntry::Kind::Window && !it->removing) ++t.windowItems;
     if (hoverIndex_ >= 0) t.hoverName = items_[hoverIndex_]->name();
     t.tooltip = tipText_;
     t.tooltipOpacity = (float)tipOpacity_.value();
@@ -906,11 +1019,31 @@ LRESULT Dock::onHitMessage(UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_MOUSEACTIVATE:
         return MA_NOACTIVATE;
+    case WM_SETCURSOR: {
+        // Над разделителем — курсор «растянуть по вертикали»: за разделитель меняется размер Dock (как в macOS)
+        POINT p;
+        GetCursorPos(&p);
+        ScreenToClient(hit_, &p);
+        if (resizing_ || (LOWORD(lp) == HTCLIENT && separatorAt((float)p.x, (float)p.y) >= 0)) {
+            SetCursor(LoadCursorW(nullptr, IDC_SIZENS));
+            return TRUE;
+        }
+        break;
+    }
     case WM_MOUSEMOVE: {
         if (!tracking_ && !testMode_) {
             TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, hit_, 0};
             TrackMouseEvent(&tme);
             tracking_ = true;
+        }
+        if (resizing_) {
+            const auto& t = env_.cfg->theme().dock;
+            // Верх плашки идёт за курсором: плашка = iconSize × (1 + 2·paddingV)
+            float dy = (float)(GET_Y_LPARAM(lp) - resizeStartY_) / scale_;
+            float size = std::clamp(resizeStartSize_ - dy / (1 + 2 * t.paddingVRatio), t.minIconSize, t.maxIconSize);
+            env_.cfg->setDockIconSizeLive(size);
+            markDirty();
+            return 0;
         }
         if (pressIndex_ >= 0 || dragItem_) {
             POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
@@ -975,6 +1108,14 @@ LRESULT Dock::onHitMessage(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_LBUTTONDOWN: {
         layout();
         int idx = itemAt((float)GET_X_LPARAM(lp), (float)GET_Y_LPARAM(lp));
+        if (idx < 0 && separatorAt((float)GET_X_LPARAM(lp), (float)GET_Y_LPARAM(lp)) >= 0) {
+            resizing_ = true;
+            resizeStartSize_ = env_.cfg->theme().dock.iconSize;
+            resizeStartY_ = GET_Y_LPARAM(lp);
+            positionWindows(); // окно сразу под самый большой размер
+            if (!testMode_) SetCapture(hit_);
+            return 0;
+        }
         pressIndex_ = idx;
         pressPt_ = POINT{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         if (idx >= 0) items_[idx]->press.setTarget(1.0, mo.press);
@@ -984,6 +1125,11 @@ LRESULT Dock::onHitMessage(UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_LBUTTONUP: {
         POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        if (resizing_) {
+            if (GetCapture() == hit_) ReleaseCapture();
+            finishResize();
+            return 0;
+        }
         int pressed = pressIndex_;
         pressIndex_ = -1;
         if (dragItem_) {
@@ -1002,6 +1148,7 @@ LRESULT Dock::onHitMessage(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_CAPTURECHANGED:
+        if (resizing_) finishResize();
         if (dragItem_) {
             POINT p;
             GetCursorPos(&p);
@@ -1014,16 +1161,41 @@ LRESULT Dock::onHitMessage(UINT msg, WPARAM wp, LPARAM lp) {
         markDirty();
         return 0;
     case WM_RBUTTONUP: {
-        int idx = itemAt((float)GET_X_LPARAM(lp), (float)GET_Y_LPARAM(lp));
-        if (idx >= 0) {
-            POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
-            ClientToScreen(hit_, &p);
-            showContextMenu(idx, p);
-        }
+        const float x = (float)GET_X_LPARAM(lp), y = (float)GET_Y_LPARAM(lp);
+        int idx = itemAt(x, y);
+        POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        ClientToScreen(hit_, &p);
+        if (idx >= 0) showContextMenu(idx, p);
+        else if (platter_.contains(x, y)) showDockMenu(p); // разделитель или пустое место плашки — меню Dock
         return 0;
     }
     }
     return DefWindowProcW(hit_, msg, wp, lp);
+}
+
+void Dock::finishResize() {
+    resizing_ = false;
+    const auto& t = env_.cfg->theme().dock;
+    const float size = std::round(t.iconSize * 2) / 2;
+    positionWindows();
+    markDirty();
+    // Сохраняем в личные настройки; перечитывание конфига пересоберёт плитки под новый размер
+    if (env_.setUser && !testMode_) {
+        env_.setUser("theme.dock.magnifiedSize", Json((double)std::round(t.magnifiedSize * 2) / 2));
+        env_.setUser("theme.dock.iconSize", Json((double)size));
+    } else {
+        applyConfig();
+    }
+}
+
+int Dock::separatorAt(float x, float y) const {
+    if (y < platter_.y || y > platter_.bottom()) return -1;
+    for (size_t i = 0; i < items_.size(); ++i) {
+        auto& it = *items_[i];
+        if (it.kind != PinnedEntry::Kind::Separator) continue;
+        if (x >= it.slotLeft - pt(3) && x <= it.slotRight + pt(3)) return (int)i;
+    }
+    return -1;
 }
 
 void Dock::checkHover() {
@@ -1337,6 +1509,10 @@ void Dock::endDrag(POINT p) {
 
 void Dock::clickItem(int index) {
     auto& it = *items_[index];
+    if (it.kind == PinnedEntry::Kind::Window) {
+        activateWindow(it.window); // разворачивается из миниатюры (HSHELL_GETMINRECT даёт обратную анимацию)
+        return;
+    }
     if (it.kind == PinnedEntry::Kind::Trash) {
         openShellPath(L"shell:RecycleBinFolder");
         return;
@@ -1354,14 +1530,14 @@ void Dock::clickItem(int index) {
         startBounce(it, DockItem::Bounce::Launch);
         return;
     }
-    // Как в macOS: клик по уже активному приложению ничего не сворачивает.
+    // Как в macOS: клик по уже активному приложению ничего не сворачивает,
+    // по неактивному — поднимает все его окна (не только верхнее)
     HWND fg = env_.tracker->foreground();
     bool isActive = std::find(it.windows.begin(), it.windows.end(), fg) != it.windows.end();
-    HWND target = nullptr;
-    for (HWND w : it.windows)
-        if (!IsIconic(w)) { target = w; break; }
-    if (isActive && target) return;
-    activateWindow(target ? target : it.windows.front());
+    bool anyShown = false;
+    for (HWND w : it.windows) anyShown |= !IsIconic(w);
+    if (isActive && anyShown) return;
+    activateWindows(it.windows);
 }
 
 void Dock::togglePin(int index) {
@@ -1402,7 +1578,24 @@ void Dock::showContextMenu(int index, POINT screen) {
         m.action = std::move(action);
         menu.push_back(std::move(m));
     };
-    if (item->kind == PinnedEntry::Kind::Trash) {
+    const bool alt = GetKeyState(VK_MENU) < 0; // с Alt (⌥ на Mac): «Скрыть остальные», «Завершить принудительно»
+    if (item->kind == PinnedEntry::Kind::Window) {
+        HWND w = item->window;
+        add(L"Развернуть", [w] { activateWindow(w); });
+        menu.push_back(MenuItem::sep());
+        add(L"Закрыть", [w] { closeWindow(w); });
+    } else if (item->kind == PinnedEntry::Kind::Stack) {
+        std::wstring folder = item->entry.launch;
+        add(L"Открыть в Проводнике", [folder] { openShellPath(folder); });
+        menu.push_back(MenuItem::sep());
+        add(L"Убрать из Dock", act([this](DockItem& d) {
+            d.pinned = false;
+            d.removing = true;
+            d.slot.setTarget(0, env_.cfg->motion().dock.slot);
+            savePinned();
+            markDirty();
+        }));
+    } else if (item->kind == PinnedEntry::Kind::Trash) {
         add(L"Открыть", [] { openShellPath(L"shell:RecycleBinFolder"); });
         menu.push_back(MenuItem::sep());
         HWND owner = env_.appWindow;
@@ -1432,6 +1625,16 @@ void Dock::showContextMenu(int index, POINT screen) {
                 if (items_[i].get() == &d) togglePin((int)i);
         });
         options.children.push_back(std::move(keep));
+        if (!item->entry.launch.empty()) {
+            // Ярлык в папке автозагрузки Windows — настоящий «Открывать при входе»
+            MenuItem login;
+            login.title = L"Открывать при входе";
+            const bool on = loginItemEnabled(item->name());
+            login.checked = on;
+            std::wstring name = item->name(), launch = item->entry.launch, args = item->entry.args;
+            login.action = [name, launch, args, on] { setLoginItem(name, launch, args, !on); };
+            options.children.push_back(std::move(login));
+        }
         if (!item->entry.exe.empty()) {
             options.children.push_back(MenuItem::sep());
             MenuItem reveal;
@@ -1443,8 +1646,35 @@ void Dock::showContextMenu(int index, POINT screen) {
         menu.push_back(std::move(options));
         menu.push_back(MenuItem::sep());
         if (item->running()) {
-            add(L"Скрыть", act([](DockItem& d) { for (HWND w : d.windows) minimizeWindow(w); }));
-            add(L"Завершить", act([](DockItem& d) { for (HWND w : d.windows) closeWindow(w); }));
+            if (alt) {
+                add(L"Скрыть остальные", act([this](DockItem& d) {
+                    for (auto& other : items_)
+                        if (other.get() != &d)
+                            for (HWND w : other->windows) {
+                                precaptureWindow(w);
+                                minimizeWindow(w);
+                            }
+                }));
+                add(L"Завершить принудительно", act([](DockItem& d) {
+                    std::vector<DWORD> pids;
+                    for (HWND w : d.windows) {
+                        DWORD pid = 0;
+                        GetWindowThreadProcessId(w, &pid);
+                        if (std::find(pids.begin(), pids.end(), pid) == pids.end()) {
+                            pids.push_back(pid);
+                            killWindowProcess(w);
+                        }
+                    }
+                }));
+            } else {
+                add(L"Скрыть", act([this](DockItem& d) {
+                    for (HWND w : d.windows) {
+                        precaptureWindow(w);
+                        minimizeWindow(w);
+                    }
+                }));
+                add(L"Завершить", act([](DockItem& d) { for (HWND w : d.windows) closeWindow(w); }));
+            }
         } else {
             add(L"Открыть", act([this](DockItem& d) {
                 for (size_t i = 0; i < items_.size(); ++i)
@@ -1457,4 +1687,210 @@ void Dock::showContextMenu(int index, POINT screen) {
     ClientToScreen(hit_, &anchor);
     env_.menus->openAt(std::move(menu), anchor, monitor_, backdrop_, true);
 }
+
+void Dock::showDockMenu(POINT screen) {
+    if (!env_.menus) return;
+    const bool hiding = autohide();
+    const bool magnify = env_.cfg->theme().dock.magnification;
+    const bool intoIcon = env_.cfg->theme().dock.minimizeIntoAppIcon;
+    std::vector<MenuItem> menu;
+    auto setUser = [this](std::string path, Json value) {
+        return [this, path, value] {
+            if (env_.setUser) env_.setUser(path, value);
+        };
+    };
+    auto add = [&](std::wstring title, std::function<void()> action, bool checked = false) {
+        MenuItem m;
+        m.title = std::move(title);
+        m.checked = checked;
+        m.action = std::move(action);
+        menu.push_back(std::move(m));
+    };
+    // Как меню разделителя Dock в macOS: скрытие, увеличение, сворачивание, настройки
+    add(hiding ? L"Выключить скрытие" : L"Включить скрытие", setUser("motion.dock.autohide.enabled", Json(!hiding)));
+    add(magnify ? L"Выключить увеличение" : L"Включить увеличение", setUser("theme.dock.magnification", Json(!magnify)));
+    menu.push_back(MenuItem::sep());
+    MenuItem minimize;
+    minimize.title = L"Сворачивать окна";
+    MenuItem intoDock, intoApp;
+    intoDock.title = L"В Dock";
+    intoDock.checked = !intoIcon;
+    intoDock.action = setUser("theme.dock.minimizeInto", Json("dock"));
+    intoApp.title = L"В значок приложения";
+    intoApp.checked = intoIcon;
+    intoApp.action = setUser("theme.dock.minimizeInto", Json("appIcon"));
+    minimize.children.push_back(std::move(intoDock));
+    minimize.children.push_back(std::move(intoApp));
+    menu.push_back(std::move(minimize));
+    menu.push_back(MenuItem::sep());
+    add(L"Настройки Dock…", [this] {
+        if (env_.openSettings) env_.openSettings();
+    });
+    POINT top{0, (LONG)std::round(platter_.y - pt(8))};
+    ClientToScreen(hit_, &top);
+    env_.menus->openAt(std::move(menu), POINT{screen.x, top.y}, monitor_, backdrop_, true);
+}
+
+void Dock::precaptureWindow(HWND hwnd) {
+    if (env_.cfg->theme().dock.minimizeIntoAppIcon || IsIconic(hwnd)) return;
+    IconImage img;
+    if (printWindowImage(hwnd, img)) precaptured_[hwnd] = std::move(img);
+}
+
+DockItem* Dock::findWindowItem(HWND hwnd) {
+    for (auto& it : items_)
+        if (it->kind == PinnedEntry::Kind::Window && it->window == hwnd && !it->removing) return it.get();
+    return nullptr;
+}
+
+RECT Dock::screenRectOf(const DockItem& it) const {
+    const RectF& r = it.visibleRect;
+    POINT a{(LONG)std::round(r.x), (LONG)std::round(r.y)}, b{(LONG)std::round(r.right()), (LONG)std::round(r.bottom())};
+    ClientToScreen(hit_, &a);
+    ClientToScreen(hit_, &b);
+    return RECT{a.x, a.y, b.x, b.y};
+}
+
+// Миниатюра свёрнутого окна (как в macOS): снимок окна, вписанный в место иконки, со скруглением
+// и тонкой светлой кромкой; в правом нижнем углу — значок приложения
+void Dock::buildWindowTile(DockItem& item) {
+    const auto& t = env_.cfg->theme().dock;
+    auto* d2d = env_.dev->d2d.Get();
+    const float N = std::ceil(pt((t.magnification ? t.magnifiedSize : t.iconSize) / t.iconFraction));
+    const auto props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET,
+                                               D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+    ComPtr<ID2D1Bitmap1> tile, content;
+    if (FAILED(d2d->CreateBitmap(D2D1::SizeU((UINT32)N, (UINT32)N), nullptr, 0, props, &tile))) return;
+    if (FAILED(d2d->CreateBitmap(D2D1::SizeU((UINT32)N, (UINT32)N), nullptr, 0, props, &content))) return;
+    ComPtr<ID2D1Bitmap> img;
+    const IconImage& th = item.thumb;
+    if (th.valid())
+        d2d->CreateBitmap(D2D1::SizeU(th.width, th.height), th.pixels.data(), th.width * 4,
+                          D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)), &img);
+    const float P = N * t.iconFraction;
+    const float w = (float)std::max(1, th.width), h = (float)std::max(1, th.height);
+    const float k = std::min(P / w, P / h);
+    const float tw = w * k, thh = h * k;
+    const D2D1_RECT_F dst = D2D1::RectF((N - tw) / 2, (N - thh) / 2, (N + tw) / 2, (N + thh) / 2);
+    const float radius = std::max(tw, thh) * t.thumbnailRadius;
+
+    d2d->SetTarget(content.Get());
+    d2d->BeginDraw();
+    d2d->Clear(D2D1::ColorF(0, 0, 0, 0));
+    d2d->SetTransform(D2D1::Matrix3x2F::Identity());
+    if (img) {
+        ComPtr<ID2D1RoundedRectangleGeometry> rr;
+        env_.dev->d2dFactory->CreateRoundedRectangleGeometry(D2D1::RoundedRect(dst, radius, radius), &rr);
+        ComPtr<ID2D1Layer> layer;
+        d2d->CreateLayer(&layer);
+        d2d->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), rr.Get()), layer.Get());
+        d2d->DrawBitmap(img.Get(), dst, 1.0f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, nullptr);
+        d2d->PopLayer();
+        brush_->SetColor(D2D1::ColorF(1, 1, 1, 0.35f));
+        d2d->DrawRoundedRectangle(D2D1::RoundedRect(dst, radius, radius), brush_.Get(), std::max(1.0f, N / 96.0f));
+    }
+    if (item.badge) {
+        // Значок приложения: его сквиркл — доля thumbnailBadge от иконки, в правом нижнем углу миниатюры
+        const float B = P * t.thumbnailBadge / t.iconFraction; // размер плитки значка с полями
+        const float right = std::min((float)N, dst.right + B * (1 - t.iconFraction) * 0.5f + P * 0.04f);
+        const float bottom = std::min((float)N, dst.bottom + B * (1 - t.iconFraction) * 0.5f + P * 0.04f);
+        d2d->DrawBitmap(item.badge.Get(), D2D1::RectF(right - B, bottom - B, right, bottom), 1.0f,
+                        D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, nullptr);
+    }
+    d2d->EndDraw();
+
+    d2d->SetTarget(tile.Get());
+    d2d->BeginDraw();
+    d2d->Clear(D2D1::ColorF(0, 0, 0, 0));
+    ComPtr<ID2D1Effect> shadow;
+    if (SUCCEEDED(d2d->CreateEffect(CLSID_D2D1Shadow, &shadow))) {
+        shadow->SetInput(0, content.Get());
+        shadow->SetValue(D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION, N / 48.0f);
+        shadow->SetValue(D2D1_SHADOW_PROP_COLOR, D2D1::Vector4F(0, 0, 0, 0.35f));
+        d2d->DrawImage(shadow.Get(), D2D1::Point2F(0, N / 64.0f));
+    }
+    d2d->DrawBitmap(content.Get());
+    d2d->EndDraw();
+    d2d->SetTarget(nullptr);
+    item.tile = tile;
+}
+
+bool Dock::onMinRect(HWND hwnd, RECT& out) {
+    if (!hit_ || fullscreenHidden_) return false;
+    const auto& t = env_.cfg->theme().dock;
+    const auto& mo = env_.cfg->motion().dock;
+    // [M] HSHELL_GETMINRECT приходит, когда состояние окна уже сменилось, но анимация ещё не началась:
+    // IsIconic == true — окно только что свернулось, false — только что развернулось
+    const bool minimizing = IsIconic(hwnd) != FALSE;
+    if (!minimizing) {
+        // Окно разворачивается — растёт из своей миниатюры или из значка приложения
+        DockItem* it = findWindowItem(hwnd);
+        if (it) {
+            // Миниатюра уходит, пока окно растёт из неё
+            it->removing = true;
+            it->slot.setTarget(0, mo.slot);
+            markDirty();
+        } else {
+            it = findItemForApp(identifyWindow(hwnd));
+        }
+        if (!it) return false;
+        out = screenRectOf(*it);
+        return true;
+    }
+    const AppIdentity app = identifyWindow(hwnd);
+    if (!t.minimizeIntoAppIcon && !findWindowItem(hwnd)) {
+        IconImage thumb;
+        bool captured = false;
+        if (auto pre = precaptured_.find(hwnd); pre != precaptured_.end()) {
+            thumb = std::move(pre->second);
+            precaptured_.erase(pre);
+            captured = thumb.valid();
+        } else if (RECT wr, vis; preMinimizeRects(hwnd, wr, vis) && env_.captureWindow) {
+            captured = env_.captureWindow(hwnd, wr, vis, thumb);
+        }
+        TLOG("dock: capture of minimizing window %p: %d (%dx%d)", (void*)hwnd, (int)captured, thumb.width, thumb.height);
+        if (captured) {
+            auto item = std::make_unique<DockItem>();
+            item->kind = PinnedEntry::Kind::Window;
+            item->window = hwnd;
+            item->thumb = std::move(thumb);
+            wchar_t title[256] = {};
+            GetWindowTextW(hwnd, title, (int)std::size(title));
+            if (DockItem* owner = findItemForApp(app)) {
+                item->badge = owner->tile;
+                item->entry.name = owner->name();
+            }
+            if (title[0]) item->entry.name = title;
+            item->entry.exe = app.exePath;
+            item->slot.setEpsilon(0.001);
+            item->dot.setEpsilon(0.002);
+            item->press.setEpsilon(0.002);
+            buildWindowTile(*item);
+            // Справа от разделителя, перед Корзиной — как в macOS
+            size_t pos = items_.size();
+            for (size_t i = 0; i < items_.size(); ++i)
+                if (items_[i]->kind == PinnedEntry::Kind::Trash) {
+                    pos = i;
+                    break;
+                }
+            DockItem* target = item.get();
+            items_.insert(items_.begin() + pos, std::move(item));
+            // Куда полетит окно: место миниатюры, когда она займёт свой слот
+            target->slot.snap(1);
+            layout();
+            out = screenRectOf(*target);
+            target->slot.snap(0);
+            target->slot.setTarget(1, mo.slot);
+            TLOG("dock: window %p minimizes into thumbnail at %ld,%ld", (void*)hwnd, out.left, out.top);
+            markDirty();
+            return true;
+        }
+    }
+    DockItem* target = findItemForApp(app);
+    if (!target) return false;
+    out = screenRectOf(*target);
+    TLOG("dock: window %p minimizes into app icon at %ld,%ld", (void*)hwnd, out.left, out.top);
+    return true;
+}
+
 } // namespace tahoe

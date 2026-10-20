@@ -23,6 +23,11 @@ struct DockItem {
     PinnedEntry entry;                 // для закреплённых — как в dock.json; для запущенных — собрано из окна
     std::wstring runKey;               // ключ приложения (AppIdentity::key) для незакреплённых
     std::vector<HWND> windows;         // окна приложения в z-порядке (верхнее первое)
+    // Свёрнутое окно (Kind::Window): снимок окна и значок его приложения в углу
+    HWND window = nullptr;
+    IconImage thumb;
+    ComPtr<ID2D1Bitmap1> badge;
+    double age = 0;                    // секунд с появления
 
     // Иконка
     uint64_t iconRequest = 0;
@@ -64,6 +69,11 @@ public:
         Backdrop* backdrop = nullptr;   // захват монитора Dock (общий)
         MenuController* menus = nullptr; // стеклянные меню (контекстное меню иконки)
         std::function<void(const std::wstring& folder, const std::wstring& title, POINT anchor)> openStack;
+        std::function<void(const std::string& path, Json value)> setUser; // сохранить личную настройку (user.json)
+        // Снимок окна, которое сворачивается (окно уже помечено свёрнутым, но его последний кадр ещё есть):
+        // windowRect — полный прямоугольник до сворачивания, visible — видимая часть
+        std::function<bool(HWND, const RECT& windowRect, const RECT& visible, IconImage& out)> captureWindow;
+        std::function<void()> openSettings;                                 // «Настройки Dock…»
         HWND appWindow = nullptr;
         std::function<void()> requestFrame;
     };
@@ -78,6 +88,9 @@ public:
     void onFlash(HWND hwnd);
     void onForeground(HWND hwnd);
     bool onIconReady(uint64_t id, IconImage& image); // true — иконка Dock
+    // Окно сворачивается или разворачивается (см. WindowTracker::onMinRect): миниатюра окна в Dock
+    // и прямоугольник, куда Windows анимирует окно
+    bool onMinRect(HWND hwnd, RECT& out);
     // Имя приложения так, как его показывает Dock (для Menu Bar); пусто — если в Dock его нет
     std::wstring appNameFor(const AppIdentity& app);
 
@@ -99,6 +112,8 @@ public:
         RectF platter;
         std::vector<std::wstring> names;
         std::vector<RectF> icons;
+        int windowItems = 0;           // миниатюр свёрнутых окон
+        float iconSize = 0;            // текущий размер иконки, pt
     };
     TestInfo testInfo();
     // fractionX — доля ширины плашки; msg — WM_MOUSEMOVE / WM_MOUSELEAVE / WM_RBUTTONUP / WM_LBUTTONDOWN …
@@ -142,6 +157,14 @@ private:
     void updateDrag(POINT p);
     void endDrag(POINT p);
     void showContextMenu(int index, POINT screen);
+    void showDockMenu(POINT screen);
+    void finishResize();   // правый клик по разделителю или плашке: скрытие, увеличение, настройки
+    int separatorAt(float x, float y) const;
+    void buildWindowTile(DockItem& item);
+    DockItem* findWindowItem(HWND hwnd);
+    void precaptureWindow(HWND hwnd); // снимок окна до того, как мы сами его свернём
+    std::unordered_map<HWND, IconImage> precaptured_;
+    RECT screenRectOf(const DockItem& it) const;
     void togglePin(int index);
     DockItem* findItemForApp(const AppIdentity& app);
     int separatorIndex() const;
@@ -176,6 +199,14 @@ private:
     DropTarget* dropTarget_ = nullptr;
     bool tracking_ = false;
     bool fullscreenHidden_ = false;
+    // Изменение размера за разделитель (как в macOS)
+    bool resizing_ = false;
+    float resizeStartSize_ = 0;
+    LONG resizeStartY_ = 0;
+    // Точки под иконками: тёмные на светлой плашке, светлые на тёмной (по яркости фона под плашкой)
+    bool darkDots_ = false;
+    bool lumaDirty_ = true;
+    ULONGLONG lumaCheckedAt_ = 0;
     Spring magnify_{0};
     // Автоскрытие: 0 — Dock виден, 1 — спрятан за нижним краем
     Spring hide_{0};

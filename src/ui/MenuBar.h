@@ -115,6 +115,7 @@ private:
     bool darkText_ = false;
     ComPtr<ID3D11Texture2D> lumaStaging_;
     UINT lumaWidth_ = 0;
+    ULONGLONG lumaMeasuredAt_ = 0;
 
     Font regular_, bold_;
     float capY_ = 0; // середина заглавных букв строки, px от верха

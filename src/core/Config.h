@@ -39,6 +39,7 @@ struct GlassStyle {
 
 struct Palette {
     Color dot{1, 1, 1, 0.62f};
+    Color dotOnLight{0, 0, 0, 0.55f};  // точка на светлой плашке
     Color separator{1, 1, 1, 0.22f};
     Color tooltipText{1, 1, 1, 0.92f};
     Color plateTop{0.27f, 0.27f, 0.29f, 1};
@@ -168,6 +169,11 @@ struct DockTheme {
     float tooltipPaddingV = 4;
     IconStyle iconStyle = IconStyle::Auto;
     bool reserveSpace = true;
+    // Куда сворачиваются окна: в Dock справа (миниатюра окна, как в macOS по умолчанию) или в значок приложения
+    bool minimizeIntoAppIcon = false;
+    float thumbnailRadius = 0.06f;   // скругление миниатюры свёрнутого окна, доля её размера
+    float thumbnailBadge = 0.5f;     // значок приложения в углу миниатюры, доля иконки
+    float minIconSize = 24, maxIconSize = 96; // пределы при изменении размера за разделитель
 };
 
 // Пункт управления и индикатор громкости [M] по apple-press/control-center.jpg и tahoe-2025/ms-volume-brightness.png
@@ -262,7 +268,8 @@ struct Theme {
     SpotlightTheme spotlight;
     TrayPopupTheme trayPopup;
     std::wstring spotlightHotkey = L"Alt+Space";
-    bool captureVisible = true; // панели видны на скриншотах и демонстрации экрана (фон стекла — из обоев)
+    bool captureVisible = true; // панели видны на скриншотах и демонстрации экрана (фон стекла — рабочий стол + окна под панелями)
+    int desktopMaxFps = 30;     // живые обои (Wallpaper Engine и т.п.) под стеклом — не чаще стольких кадров в секунду
     TooltipGlass tooltipGlass;
     Palette dark, light;
     bool fpsOverlay = false;
@@ -329,6 +336,12 @@ public:
     const Json& user(const std::string& path) const;
     static std::wstring userPath();
     void setGlassDebug(GlassDebug mode) { theme_.glassDebug = mode; }
+    // Живое изменение размера Dock (перетаскивание разделителя); сохранение — setUser + load()
+    void setDockIconSizeLive(float iconSize) {
+        float k = theme_.dock.magnifiedSize / std::max(1.0f, theme_.dock.iconSize);
+        theme_.dock.iconSize = iconSize;
+        theme_.dock.magnifiedSize = iconSize * k;
+    }
     void setAutohideForTest(bool on) { motion_.dock.autohide = on; }
     // Пиксели на pt для монитора: масштаб Windows × автоподбор под размер экрана × uiScale
     float scaleFor(float dpiScale, const RECT& monitorRect) const;
