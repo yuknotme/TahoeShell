@@ -61,6 +61,8 @@ private:
     void showTrayIconMenu(const TrayIcon& icon, POINT at);
     void trayLayoutChanged(); // значки или закрепление поменялись
     void updateLayers();      // окна экрана → слои составного фона; какие захваты окон нужны
+    void updateLayersOnce();
+    bool updatingLayers_ = false, layersAgain_ = false;
     void toggleSpotlight();
     void runSpotlightAction(const std::string& action);
     void showVolumeHud();

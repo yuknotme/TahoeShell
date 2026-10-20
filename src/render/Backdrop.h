@@ -66,6 +66,7 @@ public:
     uint32_t update();
 
 private:
+    uint32_t updateOnce();
     struct Impl;
     std::unique_ptr<Impl> impl_;
     HMONITOR monitor_ = nullptr;

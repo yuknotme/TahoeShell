@@ -335,7 +335,8 @@ DockItem* Dock::findItemForApp(const AppIdentity& app) {
 
 void Dock::onWindowsChanged() {
     for (auto& it : items_) it->windows.clear();
-    for (auto& w : env_.tracker->windows()) {
+    const std::vector<TrackedWindow> windows = env_.tracker->windows(); // копия: список может смениться по ходу
+    for (auto& w : windows) {
         DockItem* it = findItemForApp(w.app);
         if (!it) {
             auto item = std::make_unique<DockItem>();

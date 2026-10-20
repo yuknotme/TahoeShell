@@ -7,6 +7,7 @@ namespace {
 WindowTracker* g_tracker = nullptr;
 constexpr WPARAM kRescan = 1;
 constexpr WPARAM kMoved = 2;
+constexpr WPARAM kForeground = 3;
 }
 
 bool WindowTracker::isTaskbarWindow(HWND hwnd) {
@@ -65,8 +66,13 @@ void CALLBACK WindowTracker::winEventProc(HWINEVENTHOOK, DWORD event, HWND hwnd,
     if (!g_tracker || idObject != OBJID_WINDOW || idChild != CHILDID_SELF || !hwnd) return;
     switch (event) {
     case EVENT_SYSTEM_FOREGROUND:
+        // Не вызываем обработчики отсюда: такие обратные вызовы приходят и посреди ожидания COM/системы
+        // (поток прокачивает сообщения) — обработаем по очереди, из цикла сообщений
         g_tracker->foreground_ = hwnd;
-        if (g_tracker->onForeground) g_tracker->onForeground(hwnd);
+        if (!g_tracker->foregroundPending_) {
+            g_tracker->foregroundPending_ = true;
+            PostMessageW(g_tracker->msgWnd_, WM_APP_WINEVENT, kForeground, 0);
+        }
         break;
     case EVENT_SYSTEM_MINIMIZESTART:
     case EVENT_SYSTEM_MINIMIZEEND:
@@ -99,6 +105,11 @@ bool WindowTracker::handleMessage(UINT msg, WPARAM wp, LPARAM lp, LRESULT& resul
     if (msg == WM_APP_WINEVENT && wp == kMoved) {
         movedPending_ = false;
         if (onMoved) onMoved();
+        return true;
+    }
+    if (msg == WM_APP_WINEVENT && wp == kForeground) {
+        foregroundPending_ = false;
+        if (onForeground) onForeground(foreground_);
         return true;
     }
     if (shellHookMsg_ && msg == shellHookMsg_) {
@@ -134,6 +145,20 @@ bool WindowTracker::handleMessage(UINT msg, WPARAM wp, LPARAM lp, LRESULT& resul
 }
 
 void WindowTracker::rescan() {
+    if (inRescan_) {
+        rescanAgain_ = true; // повторный вход (сообщение пришло, пока обработчики ждали систему)
+        return;
+    }
+    inRescan_ = true;
+    for (int pass = 0; pass < 4; ++pass) {
+        rescanAgain_ = false;
+        rescanOnce();
+        if (!rescanAgain_) break;
+    }
+    inRescan_ = false;
+}
+
+void WindowTracker::rescanOnce() {
     std::vector<HWND> found;
     EnumWindows([](HWND hwnd, LPARAM lp) -> BOOL {
         reinterpret_cast<std::vector<HWND>*>(lp)->push_back(hwnd);

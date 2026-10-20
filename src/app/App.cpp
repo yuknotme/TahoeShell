@@ -252,6 +252,9 @@ bool App::init() {
     hud_.init(popupEnv);
     hud_.onHidden = [this] { setCcActive(cc_.isOpen()); };
     captures_.init(dev_, wnd_);
+    captures_.onStarted = [this] {
+        for (auto& b : backdrops_) b->update();
+    };
     createDisplays();
     // Значки трея других приложений — в строку меню
     trayHost_.onChanged = [this] { trayLayoutChanged(); };
@@ -380,6 +383,7 @@ void App::shutdown() {
     brightness_.stop();
     audio_.stop();
     trayHost_.stop();
+    captures_.stopAll();
     destroyDisplays();
     dock_.destroy();
     backdrops_.clear();
@@ -564,8 +568,24 @@ void App::toggleTrayPopup(MenuBar* bar) {
 
 void App::updateLayers() {
     if (!capture::visible()) return;
+    if (updatingLayers_) {
+        layersAgain_ = true; // вызов изнутри самого себя (сообщение пришло, пока ждали систему) — повторим после
+        return;
+    }
+    updatingLayers_ = true;
+    for (int pass = 0; pass < 4; ++pass) {
+        layersAgain_ = false;
+        updateLayersOnce();
+        if (!layersAgain_) break;
+    }
+    updatingLayers_ = false;
+}
+
+void App::updateLayersOnce() {
     std::vector<BackdropLayer> layers;
-    for (auto& w : tracker_.windows()) {
+    // Копия: список окон может смениться, пока мы его обходим
+    const std::vector<TrackedWindow> windows = tracker_.windows();
+    for (auto& w : windows) {
         if (!IsWindowVisible(w.hwnd) || IsIconic(w.hwnd)) continue;
         DWORD cloaked = 0;
         if (SUCCEEDED(DwmGetWindowAttribute(w.hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) continue;
@@ -580,7 +600,7 @@ void App::updateLayers() {
     if (HWND fg = tracker_.foreground())
         for (auto& l : layers)
             if (l.hwnd == fg) {
-                captures_.ensure(fg);
+                captures_.want(fg);
                 keep.push_back(fg);
             }
     for (auto& b : backdrops_) {
@@ -728,6 +748,10 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         maybeLogStats(cfg_.theme().statsLog);
         return 0;
     case WM_APP_WINCAPTURE:
+        if (wp == WindowCaptures::kService) {
+            captures_.service();
+            return 0;
+        }
         if (captures_.fetchAll()) {
             for (auto& b : backdrops_) b->update();
             captures_.clearDirty();

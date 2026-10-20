@@ -19,6 +19,7 @@ using namespace tahoe;
 namespace tahoe {
 int runSpecimen(const std::wstring& configDir, const std::wstring& jobPath);
 int runVideoFrames(const std::vector<std::wstring>& args);
+bool writeHangReport(HANDLE process, DWORD pid, const std::wstring& textPath, const std::wstring& dumpPath);
 }
 
 namespace {
@@ -101,6 +102,55 @@ LONG WINAPI crashFilter(EXCEPTION_POINTERS* ep) {
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
+// Код выхода рабочего процесса, который watchdog завершил из-за зависания
+constexpr DWORD kExitHung = 0xCFFFFFFEu;
+
+// Окно рабочего процесса (TahoeShell.App) — по нему проверяем, отвечает ли он
+HWND findChildWindow(DWORD pid) {
+    HWND w = nullptr;
+    while ((w = FindWindowExW(nullptr, w, L"TahoeShell.App", nullptr)) != nullptr) {
+        DWORD owner = 0;
+        GetWindowThreadProcessId(w, &owner);
+        if (owner == pid) return w;
+    }
+    return nullptr;
+}
+
+// Ждём выхода рабочего процесса. Если он перестал отвечать (поток окон не берёт сообщения) дольше
+// kHangMs — пишем отчёт (стеки потоков, дамп) и завершаем его: watchdog перезапустит, а панели не
+// останутся замёрзшими
+DWORD waitChild(const PROCESS_INFORMATION& pi) {
+    constexpr ULONGLONG kHangMs = 8000;
+    bool responded = false; // пока процесс запускается, окна ещё нет — это не зависание
+    ULONGLONG hungSince = 0;
+    int misses = 0;
+    for (;;) {
+        if (WaitForSingleObject(pi.hProcess, 1000) == WAIT_OBJECT_0) break;
+        HWND w = findChildWindow(pi.dwProcessId);
+        if (!w) continue;
+        DWORD_PTR res = 0;
+        if (SendMessageTimeoutW(w, WM_NULL, 0, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, 2500, &res)) {
+            responded = true;
+            misses = 0;
+            continue;
+        }
+        if (!responded) continue;
+        const ULONGLONG now = GetTickCount64();
+        if (misses++ == 0) hungSince = now;
+        // Несколько промахов подряд и время: сон компьютера между проверками зависанием не считается
+        if (misses >= 3 && now - hungSince >= kHangMs) {
+            TLOG("watchdog: child not responding for %llu ms - writing hang report and restarting", now - hungSince);
+            writeHangReport(pi.hProcess, pi.dwProcessId, appDataDir() + L"\\hang-log.txt", appDataDir() + L"\\hang.dmp");
+            TerminateProcess(pi.hProcess, kExitHung);
+            WaitForSingleObject(pi.hProcess, 5000);
+            break;
+        }
+    }
+    DWORD code = 0;
+    GetExitCodeProcess(pi.hProcess, &code);
+    return code;
+}
+
 int runWatchdog(const Args& args) {
     HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\TahoeShell.Watchdog");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
@@ -127,13 +177,13 @@ int runWatchdog(const Args& args) {
             break;
         }
         CloseHandle(pi.hThread);
-        WaitForSingleObject(pi.hProcess, INFINITE);
-        DWORD code = 0;
-        GetExitCodeProcess(pi.hProcess, &code);
+        const DWORD code = waitChild(pi);
         CloseHandle(pi.hProcess);
         if (code == 0) break; // обычный выход
-        TLOG("watchdog: child exited with 0x%08lx", code);
+        TLOG("watchdog: child exited with 0x%08lx%s", code, code == kExitHung ? " (hung, see hang-log.txt)" : "");
         Taskbar::restoreFromDisk();
+        // Журнал упавшего экземпляра — рядом: перезапущенный начнёт log.txt заново
+        CopyFileW((appDataDir() + L"\\log.txt").c_str(), (appDataDir() + L"\\log-crash.txt").c_str(), FALSE);
         // Перезапускаем только после настоящего падения (код исключения), не после «Снять задачу»
         if (code < 0xC0000000u) break;
         ULONGLONG now = GetTickCount64();
@@ -142,7 +192,7 @@ int runWatchdog(const Args& args) {
         if (crashes.size() >= 3) {
             MessageBoxW(nullptr,
                         L"TahoeShell несколько раз завершился с ошибкой и остановлен.\n"
-                        L"Панель задач Windows возвращена. Подробности — в %LOCALAPPDATA%\\TahoeShell\\log.txt",
+                        L"Панель задач Windows возвращена. Подробности — в %LOCALAPPDATA%\\TahoeShell\\log-crash.txt",
                         L"TahoeShell", MB_ICONWARNING);
             break;
         }

@@ -36,16 +36,30 @@ private:
 };
 
 // Набор захватов окон, общий для всех мониторов: создаются по требованию, лишние закрываются.
+//
+// [M] Запуск и остановка захвата (CreateForWindow, StartCapture, Close) обращаются к системе, и пока поток
+// ждёт ответа, COM (поток — STA) прокачивает сообщения: приходят события окон, кадры, shell hook.
+// Если запускать и останавливать прямо по ходу дела, тот же код входит сам в себя: один захват
+// останавливался дважды, и Close() второй раз ждал блокировку, которую держал первый, — TahoeShell
+// зависал при каждом сворачивании (Zen Browser). Поэтому want()/prune() только ставят в очередь,
+// а настоящая работа идёт в service() — по сообщению, по одному захвату, без повторного входа.
 class WindowCaptures {
 public:
+    static constexpr WPARAM kFrames = 0;  // WM_APP_WINCAPTURE: пришли кадры
+    static constexpr WPARAM kService = 1; // WM_APP_WINCAPTURE: есть что запустить или остановить
+    static constexpr ULONGLONG kGraceMs = 1500; // ненужный захват живёт ещё столько (кадр для сворачивания)
+
     void init(Device& dev, HWND notify);
-    WindowCapture* ensure(HWND hwnd, int minIntervalMs = 0); // запустить захват, если его ещё нет (nullptr — не удалось)
-    WindowCapture* get(HWND hwnd) const;
-    void prune(const std::vector<HWND>& keep); // закрыть захваты окон не из списка и исчезнувших окон
-    bool fetchAll();                           // по WM_APP_WINCAPTURE; true — есть новые кадры
+    // Захват этого окна нужен: запустится в service(), если его ещё нет
+    void want(HWND hwnd, int minIntervalMs = 0);
+    WindowCapture* get(HWND hwnd) const; // уже идущий захват (nullptr — ещё нет)
+    void prune(const std::vector<HWND>& keep); // захваты окон не из списка — на остановку (после kGraceMs)
+    void service();                            // по WM_APP_WINCAPTURE(kService)
+    bool fetchAll();                           // по WM_APP_WINCAPTURE(kFrames); true — есть новые кадры
     void clearDirty();                         // после того как все потребители учли свежие кадры
     void stopAll();
     size_t count() const { return captures_.size(); }
+    std::function<void()> onStarted;           // запустился новый захват — фон стоит пересобрать
     // Последний кадр окна в память, уменьшенный до maxSide px по большей стороне (миниатюра для Dock).
     // visible — видимая часть окна на экране (без невидимых рамок), windowRect — его полный прямоугольник
     bool readback(HWND hwnd, const RECT& windowRect, const RECT& visible, int maxSide, IconImage& out);
@@ -53,10 +67,21 @@ public:
     bool copyFrame(HWND hwnd, const RECT& windowRect, const RECT& visible, ComPtr<ID3D11Texture2D>& out, RECT& crop);
 
 private:
+    void postService();
+    bool pendingFor(HWND hwnd) const;
+
+    struct Pending {
+        HWND hwnd = nullptr;
+        int minIntervalMs = 0;
+    };
     Device* dev_ = nullptr;
     HWND notify_ = nullptr;
-    std::vector<std::unique_ptr<WindowCapture>> captures_;
+    std::vector<std::unique_ptr<WindowCapture>> captures_;  // идущие захваты
+    std::vector<std::unique_ptr<WindowCapture>> graveyard_; // ждут остановки в service()
+    std::vector<Pending> pending_;                          // ждут запуска в service()
+    std::unordered_map<HWND, ULONGLONG> lastWanted_;        // когда захват был нужен в последний раз
     std::unordered_map<HWND, ULONGLONG> failedAt_; // окна, захват которых не удался: не пробовать чаще раза в секунду
+    bool servicing_ = false, servicePosted_ = false;
 };
 
 // BGRA-картинка из памяти → IconImage, уменьшенная усреднением по квадратам до maxSide по большей стороне

@@ -53,6 +53,9 @@ private:
     HWND foreground_ = nullptr;
     bool rescanPending_ = false;
     bool movedPending_ = false;
+    bool foregroundPending_ = false;
+    bool inRescan_ = false, rescanAgain_ = false;
+    void rescanOnce();
 };
 
 } // namespace tahoe

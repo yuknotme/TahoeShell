@@ -154,39 +154,99 @@ WindowCapture* WindowCaptures::get(HWND hwnd) const {
     return nullptr;
 }
 
-WindowCapture* WindowCaptures::ensure(HWND hwnd, int minIntervalMs) {
-    if (!dev_ || !hwnd) return nullptr;
-    if (WindowCapture* c = get(hwnd)) return c;
-    if (auto it = failedAt_.find(hwnd); it != failedAt_.end() && GetTickCount64() - it->second < 1000) return nullptr;
-    auto c = std::make_unique<WindowCapture>();
-    if (!c->start(*dev_, hwnd, notify_, 0, minIntervalMs)) {
-        failedAt_[hwnd] = GetTickCount64();
-        return nullptr;
-    }
-    failedAt_.erase(hwnd);
-    TLOG("wincapture: started %p (%zu active)", (void*)hwnd, captures_.size() + 1);
-    captures_.push_back(std::move(c));
-    return captures_.back().get();
+bool WindowCaptures::pendingFor(HWND hwnd) const {
+    return std::any_of(pending_.begin(), pending_.end(), [hwnd](const Pending& p) { return p.hwnd == hwnd; });
+}
+
+void WindowCaptures::postService() {
+    if (servicePosted_ || !notify_) return;
+    servicePosted_ = true;
+    PostMessageW(notify_, WM_APP_WINCAPTURE, kService, 0);
+}
+
+void WindowCaptures::want(HWND hwnd, int minIntervalMs) {
+    if (!dev_ || !hwnd) return;
+    lastWanted_[hwnd] = GetTickCount64();
+    if (get(hwnd) || pendingFor(hwnd)) return;
+    if (auto it = failedAt_.find(hwnd); it != failedAt_.end() && GetTickCount64() - it->second < 1000) return;
+    pending_.push_back(Pending{hwnd, minIntervalMs});
+    postService();
 }
 
 void WindowCaptures::prune(const std::vector<HWND>& keep) {
+    const ULONGLONG now = GetTickCount64();
+    for (HWND h : keep) lastWanted_[h] = now;
+    // Ненужные захваты не закрываем сразу: у свернувшегося окна последний кадр ещё понадобится
+    // (миниатюра и «Джинн»), а HSHELL_GETMINRECT может прийти и после смены активного окна
     for (size_t i = 0; i < captures_.size();) {
         HWND h = captures_[i]->window();
-        bool wanted = IsWindow(h) && std::find(keep.begin(), keep.end(), h) != keep.end();
-        if (wanted) {
-            ++i;
-        } else {
-            TLOG("wincapture: stopped %p", (void*)h);
+        auto lw = lastWanted_.find(h);
+        const bool gone = !IsWindow(h);
+        const bool expired = lw == lastWanted_.end() || now - lw->second >= kGraceMs;
+        if (gone || expired) {
+            graveyard_.push_back(std::move(captures_[i]));
             captures_.erase(captures_.begin() + i);
+            postService();
+        } else {
+            ++i;
         }
     }
+    pending_.erase(std::remove_if(pending_.begin(), pending_.end(),
+                                  [&](const Pending& p) {
+                                      auto lw = lastWanted_.find(p.hwnd);
+                                      return !IsWindow(p.hwnd) || lw == lastWanted_.end() || now - lw->second >= kGraceMs;
+                                  }),
+                   pending_.end());
+    for (auto it = lastWanted_.begin(); it != lastWanted_.end();)
+        it = IsWindow(it->first) ? std::next(it) : lastWanted_.erase(it);
     for (auto it = failedAt_.begin(); it != failedAt_.end();)
         it = IsWindow(it->first) ? std::next(it) : failedAt_.erase(it);
 }
 
+void WindowCaptures::service() {
+    servicePosted_ = false;
+    if (servicing_) {
+        // Мы уже внутри service() ниже по стеку (сообщение пришло, пока система отвечала) — повторим потом
+        postService();
+        return;
+    }
+    servicing_ = true;
+    bool started = false;
+    for (int step = 0; step < 32; ++step) {
+        if (!graveyard_.empty()) {
+            // Сначала вынимаем из списка, потом закрываем: Close() может прокачать сообщения
+            std::unique_ptr<WindowCapture> dead = std::move(graveyard_.back());
+            graveyard_.pop_back();
+            const HWND h = dead->window();
+            dead.reset();
+            TLOG("wincapture: stopped %p (%zu active)", (void*)h, captures_.size());
+            continue;
+        }
+        if (!pending_.empty()) {
+            const Pending p = pending_.front();
+            pending_.erase(pending_.begin());
+            if (!IsWindow(p.hwnd) || get(p.hwnd)) continue;
+            auto c = std::make_unique<WindowCapture>();
+            if (!c->start(*dev_, p.hwnd, notify_, kFrames, p.minIntervalMs)) {
+                failedAt_[p.hwnd] = GetTickCount64();
+                continue;
+            }
+            failedAt_.erase(p.hwnd);
+            captures_.push_back(std::move(c));
+            TLOG("wincapture: started %p (%zu active)", (void*)p.hwnd, captures_.size());
+            started = true;
+            continue;
+        }
+        break;
+    }
+    servicing_ = false;
+    if (!pending_.empty() || !graveyard_.empty()) postService();
+    if (started && onStarted) onStarted();
+}
+
 bool WindowCaptures::fetchAll() {
     bool any = false;
-    for (auto& c : captures_) any |= c->fetch();
+    for (size_t i = 0; i < captures_.size(); ++i) any |= captures_[i]->fetch();
     return any;
 }
 
@@ -194,7 +254,16 @@ void WindowCaptures::clearDirty() {
     for (auto& c : captures_) c->clearDirty();
 }
 
-void WindowCaptures::stopAll() { captures_.clear(); }
+void WindowCaptures::stopAll() {
+    // Сначала из списков, потом закрываем (см. service)
+    auto live = std::move(captures_);
+    auto dead = std::move(graveyard_);
+    captures_.clear();
+    graveyard_.clear();
+    pending_.clear();
+    live.clear();
+    dead.clear();
+}
 
 void downscaleBGRA(const uint8_t* src, size_t pitch, int w, int h, int maxSide, IconImage& out, bool opaque) {
     const int f = std::max(1, (std::max(w, h) + maxSide - 1) / maxSide);

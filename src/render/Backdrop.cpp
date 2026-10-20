@@ -71,6 +71,8 @@ struct Backdrop::Impl {
     HWND desktop = nullptr;
     RECT desktopRect{};
     int desktopIntervalMs = 0;
+    // update() может войти сам в себя (обработчики областей рисуют, а те — снова просят фон)
+    bool updating = false, updateAgain = false;
     ComPtr<ID3D11VertexShader> blitVs;
     ComPtr<ID3D11PixelShader> blitPs;
     ComPtr<ID3D11Buffer> blitCb;
@@ -387,6 +389,8 @@ uint32_t Backdrop::Impl::updateComposite() {
     BackdropLayer desktopLayer{desktop};
     if (desktop && GetWindowRect(desktop, &desktopLayer.rect)) desktopLayer.frame = desktopLayer.rect;
     else desktopLayer.hwnd = nullptr;
+    // Своя копия: указатели на слои живут до конца обхода, даже если слои тем временем сменят
+    const std::vector<BackdropLayer> layers = this->layers;
     for (size_t i = 0; i < regions.size(); ++i) {
         auto& r = regions[i];
         if (IsRectEmpty(&r.rect)) continue;
@@ -408,7 +412,8 @@ uint32_t Backdrop::Impl::updateComposite() {
         bool need = r.rectChanged || !r.hasContent || wallpaperChanged || layersChanged;
         std::vector<std::pair<HWND, uint64_t>> frames;
         for (auto* l : hit) {
-            WindowCapture* c = captures ? captures->ensure(l->hwnd, l->hwnd == desktop ? desktopIntervalMs : 0) : nullptr;
+            if (captures) captures->want(l->hwnd, l->hwnd == desktop ? desktopIntervalMs : 0);
+            WindowCapture* c = captures ? captures->get(l->hwnd) : nullptr;
             const uint64_t count = c ? c->frameCount() : 0;
             frames.push_back({l->hwnd, count});
             if (need || !c) continue;
@@ -735,6 +740,23 @@ SIZE Backdrop::regionSize(int region) const {
 }
 
 uint32_t Backdrop::update() {
+    auto& s = *impl_;
+    if (s.updating) {
+        s.updateAgain = true; // повторим, когда закончится внешний вызов
+        return 0;
+    }
+    s.updating = true;
+    uint32_t changed = 0;
+    for (int pass = 0; pass < 4; ++pass) {
+        s.updateAgain = false;
+        changed |= updateOnce();
+        if (!s.updateAgain) break;
+    }
+    s.updating = false;
+    return changed;
+}
+
+uint32_t Backdrop::updateOnce() {
     auto& s = *impl_;
     if (s.composite) return s.updateComposite();
     if (s.wallpaper) {
