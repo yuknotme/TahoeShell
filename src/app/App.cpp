@@ -320,6 +320,7 @@ bool App::init() {
         updateLayers();
     };
     tracker_.onMoved = [this] { updateLayers(); };
+    updateLayers(); // слои фона и захват активного окна — сразу, а не с первого события окон
     tracker_.onFlash = [this](HWND h) { dock_.onFlash(h); };
     // Сворачивание окон «в Dock»: куда Windows анимирует окно, и миниатюра свёрнутого окна
     tracker_.onMinRect = [this](HWND h, RECT& rc) { return dock_.onMinRect(h, rc); };
