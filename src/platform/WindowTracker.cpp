@@ -8,6 +8,7 @@ WindowTracker* g_tracker = nullptr;
 constexpr WPARAM kRescan = 1;
 constexpr WPARAM kMoved = 2;
 constexpr WPARAM kForeground = 3;
+constexpr WPARAM kMoveStart = 4;
 }
 
 bool WindowTracker::isTaskbarWindow(HWND hwnd) {
@@ -46,10 +47,12 @@ bool WindowTracker::start(HWND messageWindow) {
     hook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND);
     hook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND);
     hook(EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED);
-    // Не EVENT_OBJECT_LOCATIONCHANGE: он сыплется на каждый сдвиг курсора и любого объекта, а Chromium/Electron,
-    // заметив такой хук, включают у себя доступность и начинают слать тысячи событий. Конец перетаскивания
-    // окна — отдельное событие; во время перетаскивания окно перерисовывается, и захват сам отдаёт кадры
-    hook(EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND);
+    hook(EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND);
+    // [M] Окна двигает не только мышь: система (подгонка под рабочую область, разворачивание, прилипание к краю,
+    // перенос между мониторами) и сами программы. Без этого события стекло показывало окно на старом месте.
+    // Оно приходит и на каждый сдвиг курсора и каретки — их отсекает первая проверка в winEventProc (не OBJID_WINDOW),
+    // дочерние окна — поиск по списку окон верхнего уровня
+    hook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE);
     foreground_ = GetForegroundWindow();
     rescan();
     return true;
@@ -80,7 +83,21 @@ void CALLBACK WindowTracker::winEventProc(HWINEVENTHOOK, DWORD event, HWND hwnd,
     case EVENT_OBJECT_UNCLOAKED:
         g_tracker->scheduleRescan();
         break;
+    case EVENT_OBJECT_LOCATIONCHANGE:
+        if (g_tracker->onMoved && !g_tracker->movedPending_ && g_tracker->identityCache_.count(hwnd)) {
+            g_tracker->movedPending_ = true;
+            PostMessageW(g_tracker->msgWnd_, WM_APP_WINEVENT, kMoved, 0);
+        }
+        break;
+    case EVENT_SYSTEM_MOVESIZESTART:
+        g_tracker->moving_ = hwnd;
+        if (!g_tracker->moveStartPending_) {
+            g_tracker->moveStartPending_ = true;
+            PostMessageW(g_tracker->msgWnd_, WM_APP_WINEVENT, kMoveStart, 0);
+        }
+        break;
     case EVENT_SYSTEM_MOVESIZEEND:
+        if (g_tracker->moving_ == hwnd) g_tracker->moving_ = nullptr;
         if (g_tracker->onMoved && g_tracker->identityCache_.count(hwnd) && !g_tracker->movedPending_) {
             g_tracker->movedPending_ = true;
             PostMessageW(g_tracker->msgWnd_, WM_APP_WINEVENT, kMoved, 0);
@@ -105,6 +122,11 @@ bool WindowTracker::handleMessage(UINT msg, WPARAM wp, LPARAM lp, LRESULT& resul
     if (msg == WM_APP_WINEVENT && wp == kMoved) {
         movedPending_ = false;
         if (onMoved) onMoved();
+        return true;
+    }
+    if (msg == WM_APP_WINEVENT && wp == kMoveStart) {
+        moveStartPending_ = false;
+        if (onMoveStart && moving_) onMoveStart(moving_);
         return true;
     }
     if (msg == WM_APP_WINEVENT && wp == kForeground) {

@@ -25,6 +25,12 @@ public:
     const std::vector<RECT>& dirty() const { return dirty_; }
     bool allDirty() const { return allDirty_; }
     void clearDirty() { dirty_.clear(); allDirty_ = false; }
+    // Размер кадра сменился (окно развернули, прилепили к краю): заодно сменилось и его место на экране
+    bool takeResized() {
+        const bool r = resized_;
+        resized_ = false;
+        return r;
+    }
 
 private:
     struct Impl;
@@ -33,6 +39,7 @@ private:
     uint64_t frames_ = 0;
     std::vector<RECT> dirty_;
     bool allDirty_ = false;
+    bool resized_ = false;
 };
 
 // Набор захватов окон, общий для всех мониторов: создаются по требованию, лишние закрываются.
@@ -57,6 +64,7 @@ public:
     void service();                            // по WM_APP_WINCAPTURE(kService)
     bool fetchAll();                           // по WM_APP_WINCAPTURE(kFrames); true — есть новые кадры
     void clearDirty();                         // после того как все потребители учли свежие кадры
+    bool takeResized();                        // какое-то окно сменило размер с прошлого вызова
     void stopAll();
     size_t count() const { return captures_.size(); }
     std::function<void()> onStarted;           // запустился новый захват — фон стоит пересобрать

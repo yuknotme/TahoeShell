@@ -82,7 +82,7 @@ struct Backdrop::Impl {
 
     bool buildWallpaper();
     bool initBlit();
-    void blitLayer(Region& r, const RECT& regionScreen, const BackdropLayer& l, ID3D11Texture2D* tex);
+    void blitLayer(Region& r, const RECT& regionScreen, const BackdropLayer& l, ID3D11Texture2D* tex, SIZE content);
     uint32_t updateComposite();
 
     bool ensureRegionTexture(Region& r) {
@@ -338,7 +338,7 @@ bool Backdrop::Impl::initBlit() {
     return blitCb && blitSampler && blitBlend && blitRaster;
 }
 
-void Backdrop::Impl::blitLayer(Region& r, const RECT& regionScreen, const BackdropLayer& l, ID3D11Texture2D* tex) {
+void Backdrop::Impl::blitLayer(Region& r, const RECT& regionScreen, const BackdropLayer& l, ID3D11Texture2D* tex, SIZE content) {
     if (!r.rtv) {
         D3D11_RENDER_TARGET_VIEW_DESC vd{};
         vd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -348,13 +348,28 @@ void Backdrop::Impl::blitLayer(Region& r, const RECT& regionScreen, const Backdr
     }
     ComPtr<ID3D11ShaderResourceView> srv;
     if (FAILED(dev->d3d->CreateShaderResourceView(tex, nullptr, &srv))) return;
-    const float W = (float)std::max<LONG>(1, l.rect.right - l.rect.left), H = (float)std::max<LONG>(1, l.rect.bottom - l.rect.top);
+    // [M] Кадр захвата окна — его видимая часть, без невидимых рамок изменения размера (у окна 820×560 кадр
+    // 806×553). Раньше кадр растягивался на весь GetWindowRect — всё под стеклом сдвигалось и растягивалось
+    // на 7–8 px. Содержимое лежит в левом верхнем углу текстуры (пул бывает больше окна)
+    D3D11_TEXTURE2D_DESC td{};
+    tex->GetDesc(&td);
+    const float TW = (float)std::max(1u, td.Width), TH = (float)std::max(1u, td.Height);
+    const float cw = content.cx > 0 ? (float)content.cx : TW, ch = content.cy > 0 ? (float)content.cy : TH;
+    const float fw = (float)(l.frame.right - l.frame.left), fh = (float)(l.frame.bottom - l.frame.top);
+    const float rw = (float)(l.rect.right - l.rect.left), rh = (float)(l.rect.bottom - l.rect.top);
+    float u0 = 0, v0 = 0, u1 = cw / TW, v1 = ch / TH; // кадр = видимая часть окна
+    if (std::abs(cw - fw) > 2 && std::abs(cw - rw) <= 2 && std::abs(ch - rh) <= 2) {
+        // кадр — всё окно с рамками: берём из него видимую часть
+        u0 = (l.frame.left - l.rect.left) / TW;
+        v0 = (l.frame.top - l.rect.top) / TH;
+        u1 = (l.frame.right - l.rect.left) / TW;
+        v1 = (l.frame.bottom - l.rect.top) / TH;
+    }
     // Видимая часть окна → место в области (NDC) и доля текстуры
     float cb[8] = {
         (l.frame.left - regionScreen.left) * 2.0f / r.w - 1.0f, 1.0f - (l.frame.top - regionScreen.top) * 2.0f / r.h,
         (l.frame.right - regionScreen.left) * 2.0f / r.w - 1.0f, 1.0f - (l.frame.bottom - regionScreen.top) * 2.0f / r.h,
-        (l.frame.left - l.rect.left) / W, (l.frame.top - l.rect.top) / H,
-        (l.frame.right - l.rect.left) / W, (l.frame.bottom - l.rect.top) / H,
+        u0, v0, u1, v1,
     };
     auto* ctx = dev->ctx.Get();
     D3D11_MAPPED_SUBRESOURCE m{};
@@ -440,7 +455,7 @@ uint32_t Backdrop::Impl::updateComposite() {
         if (!copyRegionRaw(r)) continue;
         for (auto* l : hit) {
             WindowCapture* c = captures ? captures->get(l->hwnd) : nullptr;
-            if (c && c->texture()) blitLayer(r, rs, *l, c->texture());
+            if (c && c->texture()) blitLayer(r, rs, *l, c->texture(), c->size());
         }
         dev->ctx->GenerateMips(r.srv.Get());
         r.hasContent = true;

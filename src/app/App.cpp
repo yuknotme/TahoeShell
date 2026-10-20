@@ -320,6 +320,7 @@ bool App::init() {
         updateLayers();
     };
     tracker_.onMoved = [this] { updateLayers(); };
+    tracker_.onMoveStart = [this](HWND) { requestFrame(); }; // дальше — каждый кадр, см. trackLiveMove
     updateLayers(); // слои фона и захват активного окна — сразу, а не с первого события окон
     tracker_.onFlash = [this](HWND h) { dock_.onFlash(h); };
     // Сворачивание окон «в Dock»: куда Windows анимирует окно, и миниатюра свёрнутого окна
@@ -416,7 +417,8 @@ void App::frame() {
 
     ++g_stats.ticks;
     maybeLogStats(cfg_.theme().statsLog);
-    bool anim = dock_.tick(dt);
+    bool anim = trackLiveMove(); // до Dock: в этом же кадре он нарисует уже новое место окна
+    anim |= dock_.tick(dt);
     for (auto& b : bars_) anim |= b->tick(dt);
     anim |= menus_.tick(dt);
     anim |= cc_.tick(dt);
@@ -612,6 +614,23 @@ void App::updateLayersOnce() {
     for (auto& b : backdrops_) b->update();
 }
 
+// Окно тащат или тянут за край: Windows сообщает только о начале и конце движения, поэтому, пока оно идёт,
+// каждый кадр (с частотой композитора) сверяем прямоугольник окна — стекло видит окно там, где оно сейчас
+bool App::trackLiveMove() {
+    HWND h = tracker_.movingWindow();
+    if (!h || !IsWindow(h) || !capture::visible()) {
+        liveWindow_ = nullptr;
+        return false;
+    }
+    RECT rc{};
+    if (GetWindowRect(h, &rc) && (h != liveWindow_ || !EqualRect(&rc, &liveRect_))) {
+        liveWindow_ = h;
+        liveRect_ = rc;
+        updateLayers();
+    }
+    return true;
+}
+
 void App::trayLayoutChanged() {
     for (auto& b : bars_) b->trayChanged();
     trayPopup_.refresh();
@@ -754,6 +773,8 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         if (captures_.fetchAll()) {
+            // Окно сменило размер (развернули, прилепили к краю) — сменилось и его место: событий на это нет
+            if (captures_.takeResized()) updateLayers();
             for (auto& b : backdrops_) b->update();
             captures_.clearDirty();
         }

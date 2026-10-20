@@ -36,6 +36,9 @@ public:
     // так сворачивание «улетает» в Dock, как на Mac. IsIconic(hwnd) == true — это сворачивание.
     std::function<bool(HWND, RECT&)> onMinRect;
     std::function<void()> onMoved;                // окно из списка сдвинулось или изменило размер
+    std::function<void(HWND)> onMoveStart;        // окно начали тащить или тянуть за край
+    // Окно, которое сейчас тащат или тянут за край (между началом и концом движения), иначе nullptr
+    HWND movingWindow() const { return moving_; }
 
     static bool isTaskbarWindow(HWND hwnd);
 
@@ -54,6 +57,8 @@ private:
     bool rescanPending_ = false;
     bool movedPending_ = false;
     bool foregroundPending_ = false;
+    bool moveStartPending_ = false;
+    HWND moving_ = nullptr;
     bool inRescan_ = false, rescanAgain_ = false;
     void rescanOnce();
 };

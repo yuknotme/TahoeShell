@@ -62,6 +62,9 @@ private:
     void trayLayoutChanged(); // значки или закрепление поменялись
     void updateLayers();      // окна экрана → слои составного фона; какие захваты окон нужны
     void updateLayersOnce();
+    bool trackLiveMove();     // окно двигают — его место для стекла сверяем каждый кадр
+    HWND liveWindow_ = nullptr;
+    RECT liveRect_{};
     bool updatingLayers_ = false, layersAgain_ = false;
     void toggleSpotlight();
     void runSpotlightAction(const std::string& action);

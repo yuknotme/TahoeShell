@@ -129,6 +129,7 @@ bool WindowCapture::fetch() {
             s.size = contentSize;
             s.pool.Recreate(s.winrtDevice, wdx::DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, s.size);
             allDirty_ = true;
+            resized_ = true;
         }
         ++frames_;
         return true;
@@ -247,6 +248,12 @@ void WindowCaptures::service() {
 bool WindowCaptures::fetchAll() {
     bool any = false;
     for (size_t i = 0; i < captures_.size(); ++i) any |= captures_[i]->fetch();
+    return any;
+}
+
+bool WindowCaptures::takeResized() {
+    bool any = false;
+    for (auto& c : captures_) any |= c->takeResized();
     return any;
 }
 
