@@ -930,6 +930,14 @@ void ControlCenter::drawDetail(ID2D1DeviceContext* d2d, float a0, float t) {
     auto P = [&](float v) { return pt(v) * s; };
     d2d->PushAxisAlignedClip(toD2D(shape), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
     const float x0 = shape.x + P(d.padX), x1 = shape.right() - P(d.padX);
+    // [M] Общий принцип перехода: пока форма едет между плиткой и панелью, содержимое, у которого есть двойник
+    // в плитке (заголовок, полоса ползунка и её значки), едет с панельных отступов на отступы плитки, и при t = 0
+    // совпадает с содержимым плитки пиксель в пиксель — ничего не «отделяется» в конце. k = t: тот же ход, что у формы
+    const float k = std::clamp(t, 0.0f, 1.0f);
+    const Id src = detailShown_;
+    const bool srcSlider = src == Id::Display || src == Id::Sound, srcSound = src == Id::Sound;
+    auto mix = [&](float tileV, float panelV) { return tileV + (panelV - tileV) * k; };
+    bool sliderDone = false;
     for (size_t i = 0; i < rows_.size(); ++i) {
         const Row& r = rows_[i];
         const float y = shape.y + P(r.y), h = P(r.h);
@@ -944,7 +952,12 @@ void ControlCenter::drawDetail(ID2D1DeviceContext* d2d, float a0, float t) {
         }
         switch (r.type) {
         case Row::Type::Header: {
-            textAt(d2d, r.title, d.headerTitleSize, DWRITE_FONT_WEIGHT_BOLD, x0, y + P(d.headerBaseline), x1 - x0 - P(60), text, s, add);
+            float hx = x0, hy = y + P(d.headerBaseline);
+            if (i == 0 && srcSlider) { // заголовок панели ↔ заголовок плитки-ползунка
+                hx = mix(shape.x + P(c.sliderTitleX), x0);
+                hy = mix(shape.y + P(c.sliderTitleBaseline), y + P(d.headerBaseline));
+            }
+            textAt(d2d, r.title, d.headerTitleSize, DWRITE_FONT_WEIGHT_BOLD, hx, hy, x1 - x0 - P(60), text, s, add);
             if (r.toggle) {
                 // Переключатель как в macOS: синяя капсула и белый «кружок»
                 const float sw = P(d.switchWidth), sh = P(d.switchHeight);
@@ -984,14 +997,22 @@ void ControlCenter::drawDetail(ID2D1DeviceContext* d2d, float a0, float t) {
             const bool sound = detailShown_ == Id::Sound;
             const float v = sound ? (svc_.audio ? (svc_.audio->muted() ? 0.0f : svc_.audio->volume()) : 0.5f)
                                   : (svc_.brightness ? svc_.brightness->brightness() : 0.5f);
-            const float ty = y + h * 0.5f;
+            float ty = y + h * 0.5f, sx0 = x0 + P(18), sx1 = x1 - P(22), ixL = x0 + P(5), ixR = x1 - P(7);
+            if (!sliderDone && srcSlider) { // полоса панели ↔ полоса плитки (у «Звука» справа ещё кнопка выхода)
+                sliderDone = true;
+                ty = mix(shape.y + P(c.trackY), ty);
+                sx0 = mix(shape.x + P(srcSound ? c.soundTrackStart : c.trackStart), sx0);
+                sx1 = mix(shape.right() - P(srcSound ? c.soundTrackEndInset : c.trackEndInset), sx1);
+                ixL = mix(shape.x + P(srcSound ? c.speakerIconX : c.sliderIconX), ixL);
+                ixR = mix(shape.right() - P(srcSound ? c.soundIconRightX : c.sliderIconRightX), ixR);
+            }
             const float endK = (float)std::clamp(detailEndScale_.value(), -0.5, 1.0);
             const float endL = 1.0f + (detailEndSide_ < 0 ? endK : 0.0f), endR = 1.0f + (detailEndSide_ > 0 ? endK : 0.0f);
-            symbol(d2d, sound ? "speaker.fill" : "sun.min.fill", x0 + P(5), ty, P(sound ? c.speakerSmall : c.sliderIconSmall) * endL, glyph);
-            symbol(d2d, sound ? "speaker.wave.3.fill" : "sun.max.fill", x1 - P(7), ty, P(sound ? c.speakerBig : c.sliderIconBig) * endR, glyph);
+            symbol(d2d, sound ? "speaker.fill" : "sun.min.fill", ixL, ty, P(sound ? c.speakerSmall : c.sliderIconSmall) * endL, glyph);
+            symbol(d2d, sound ? "speaker.wave.3.fill" : "sun.max.fill", ixR, ty, P(sound ? c.speakerBig : c.sliderIconBig) * endR, glyph);
             // [M] как у ползунков сетки: таблетка под курсором, стеклянный прямоугольник пока зажат
             const bool knob = detailSliderHover_ == i || detailSliderDrag_;
-            drawSliderTrack(d2d, x0 + P(18), x1 - P(22), ty, P(c.trackHeight), v, true, ca, knob ? 1.0f : 0.0f, P(c.knobWidth), P(c.knobHeight),
+            drawSliderTrack(d2d, sx0, sx1, ty, P(c.trackHeight), v, true, ca, knob ? 1.0f : 0.0f, P(c.knobWidth), P(c.knobHeight),
                             (float)std::clamp(detailKnobGlass_.value(), 0.0, 1.0));
             break;
         }
