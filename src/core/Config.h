@@ -453,12 +453,7 @@ struct Motion {
     struct {
         SpringParams open{0.10, 1.0}, close{0.14, 1.0};
         double appearScale = 0.97;
-        // [M] Подробная панель ↔ сетка (запись 60 к/с): не пружина, а измеренная кривая по линейному времени:
-        // размер ползёт медленно (линейная доля), потом резко схлопывается (логистика с центром и крутизной),
-        // положение переезжает между detailPosStart и detailPosEnd доли времени, сетка и содержимое — по тем же долям
-        double detailDuration = 0.22;
-        double detailCurveLinear = 0.3, detailCurveCentre = 0.76, detailCurveSteep = 14.0;
-        double detailPosStart = 0.6, detailPosEnd = 0.88;
+        SpringParams detailOpen{0.32, 0.86}, detailClose{0.26, 1.0};
         SpringParams press{0.12, 1.0}, toggle{0.22, 1.0};
         double pressScale = 0.95;
         SpringParams hoverIn{0.35, 1.0}, hoverOut{0.25, 1.0};

@@ -296,14 +296,11 @@ void App::startSelfTest() {
         check(cc_.detailOpen(), "detail is open before pressing the Control Center icon");
         if (!bars_.empty()) toggleControlCenter(bars_.front().get());
     }});
-    // Последовательность возврата каждые 40 мс: cc-back-00…06 (сравнение с записью Mac покадрово)
-    for (int k = 0; k < 7; ++k) {
-        S.push_back({k == 0 ? 10 : 40, [=]() mutable {
-            cc_.requestSnapshot(dir + L"cc-back-" + std::to_wstring(k / 10) + std::to_wstring(k % 10) + L".png", nullptr);
-            requestFrame();
-        }});
-    }
-    S.push_back({500, [=]() mutable {
+    S.push_back({90, [=]() mutable { // середина возврата: панель сжимается, плитка-источник уже с содержимым
+        cc_.requestSnapshot(dir + L"cc-back-mid.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({700, [=]() mutable {
         check(cc_.isOpen() && !cc_.detailOpen(), "Control Center icon returns from detail to grid");
         cc_.requestSnapshot(dir + L"cc-back.png", nullptr);
         requestFrame();

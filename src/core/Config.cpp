@@ -629,13 +629,8 @@ bool Config::load(const std::wstring& dir) {
         readSpring(m.at("controlCenter.close"), mo.controlCenter.close);
         readD(m.at("controlCenter.appearScale"), mo.controlCenter.appearScale);
         mo.controlCenter.appearScale = std::clamp(mo.controlCenter.appearScale, 0.5, 1.0);
-        readD(m.at("controlCenter.detailDuration"), mo.controlCenter.detailDuration);
-        mo.controlCenter.detailDuration = std::clamp(mo.controlCenter.detailDuration, 0.05, 2.0);
-        readD(m.at("controlCenter.detailCurveLinear"), mo.controlCenter.detailCurveLinear);
-        readD(m.at("controlCenter.detailCurveCentre"), mo.controlCenter.detailCurveCentre);
-        readD(m.at("controlCenter.detailCurveSteep"), mo.controlCenter.detailCurveSteep);
-        readD(m.at("controlCenter.detailPosStart"), mo.controlCenter.detailPosStart);
-        readD(m.at("controlCenter.detailPosEnd"), mo.controlCenter.detailPosEnd);
+        readSpring(m.at("controlCenter.detailOpen"), mo.controlCenter.detailOpen);
+        readSpring(m.at("controlCenter.detailClose"), mo.controlCenter.detailClose);
         readSpring(m.at("controlCenter.press"), mo.controlCenter.press);
         readSpring(m.at("controlCenter.toggle"), mo.controlCenter.toggle);
         readD(m.at("controlCenter.pressScale"), mo.controlCenter.pressScale);

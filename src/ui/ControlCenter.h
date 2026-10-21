@@ -111,13 +111,6 @@ private:
     void buildRows();
     RectF detailRect() const;       // конечная форма подробной панели, px
     RectF detailShape(float t) const; // текущая форма (из модуля в панель)
-    // Ход перехода [M] Mac (60 к/с): размер меняется с самого начала, положение догоняет во второй половине
-    // (при раскрытии панель сначала растёт на месте плитки, при возврате сначала сжимается на месте, затем «падает»
-    // к плитке); сетка гаснет быстро в начале раскрытия и проявляется поздно и резко при возврате
-    bool detailOpening() const { return detail_ != Id::None; }
-    float gridAlpha(float t) const;      // прозрачность сетки при ходе формы t (0 — плитка, 1 — панель)
-    float sourceAlpha(float t) const;    // прозрачность содержимого плитки-источника
-    float detailContentAlpha(float t) const; // прозрачность содержимого панели
     void drawDetail(ID2D1DeviceContext* d2d, float a, float t);
     void detailMouse(UINT msg, POINT p);
     float detailHeightPt() const;
@@ -134,10 +127,7 @@ private:
 
     Id detail_ = Id::None, detailShown_ = Id::None; // открытая панель / та, что сейчас рисуется (в т.ч. при закрытии)
     RectF detailFrom_;
-    Spring detailT_{0};                // ход формы 0..1 (плитка → панель); задаётся из detailClock_ по кривой [M]
-    double detailClock_ = 0;           // линейное время перехода 0..1 (0 — плитка, 1 — панель)
-    double detailProgress() const;     // доля времени текущего перехода (0 — начало, 1 — конец) в его направлении
-    float detailCurve(double p) const; // измеренная кривая размера по доле времени
+    Spring detailT_{0};
     std::vector<Row> rows_;
     int rowPressed_ = -1;
     int hover_ = -1;                   // модуль под курсором

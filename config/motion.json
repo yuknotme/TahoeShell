@@ -81,13 +81,8 @@
     "open":  { "response": 0.10, "damping": 1.00 },
     "close": { "response": 0.14, "damping": 1.00 },
     "appearScale": 0.97,                              // всплывающие панели растут от 97 % размера
-    // [M] Подробная панель ↔ сетка (запись Mac 60 к/с, возврат Bluetooth): 0.2 с; первые 120 мс панель лишь слегка
-    // сжимается на месте (10 → 17 → 26 % пути), затем за 40–60 мс схлопывается и переезжает к плитке; сетка проявляется
-    // в тот же момент. Это не пружина: ход по линейному времени с кривой size = linear·p + (1 − linear)·σ(steep·(p − centre)),
-    // положение переезжает между posStart и posEnd доли времени (в обе стороны)
-    "detailDuration": 0.22,
-    "detailCurveLinear": 0.3, "detailCurveCentre": 0.76, "detailCurveSteep": 14,
-    "detailPosStart": 0.6, "detailPosEnd": 0.88,
+    "detailOpen":  { "response": 0.32, "damping": 0.86 }, // [≈] подробная панель «вырастает» из модуля
+    "detailClose": { "response": 0.26, "damping": 1.00 },
     "press":       { "response": 0.12, "damping": 1.00 }, // [≈] нажатый модуль чуть «вдавливается»
     "pressScale": 0.95,
     "toggle":      { "response": 0.22, "damping": 1.00 }, // круг плитки «наливается» белым при включении
