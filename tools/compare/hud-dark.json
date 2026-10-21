@@ -1,3 +1,4 @@
+// Тёмное стекло на половинчатом фоне (сначала: python -I half-bg.py), затем .un.ps1 hud-dark
 {
  "out": "../../build/compare/hud-dark-ours.png",
  "scale": 2.0,
