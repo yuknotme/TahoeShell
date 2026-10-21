@@ -33,4 +33,27 @@ ComPtr<ID2D1Bitmap> makeTrayIconBitmap(Device& dev, HICON icon, TrayIconStyle st
     return bmp;
 }
 
+bool trayIconIsMonochrome(Device& dev, HICON icon) {
+    auto* wic = dev.wic.Get();
+    ComPtr<IWICBitmap> wb;
+    ComPtr<IWICFormatConverter> conv;
+    if (!icon || !wic || FAILED(wic->CreateBitmapFromHICON(icon, &wb)) || FAILED(wic->CreateFormatConverter(&conv)) ||
+        FAILED(conv->Initialize(wb.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)))
+        return false;
+    UINT w = 0, h = 0;
+    conv->GetSize(&w, &h);
+    std::vector<uint8_t> px((size_t)w * h * 4);
+    conv->CopyPixels(nullptr, w * 4, (UINT)px.size(), px.data());
+    size_t opaque = 0, coloured = 0;
+    for (size_t i = 0; i < px.size(); i += 4) {
+        if (px[i + 3] < 128) continue;
+        ++opaque;
+        const float a = px[i + 3] / 255.0f;
+        const float r = px[i + 2] / a, g = px[i + 1] / a, b = px[i] / a;
+        const float mx = std::max(r, std::max(g, b)), mn = std::min(r, std::min(g, b));
+        if (mx > 40 && (mx - mn) / mx > 0.25f) ++coloured; // заметная насыщенность — цветной пиксель
+    }
+    return opaque > 0 && coloured * 20 < opaque; // цветных меньше 5 % (кромки сглаживания)
+}
+
 } // namespace tahoe

@@ -1,5 +1,6 @@
 #include "platform/CaptureVisibility.h"
 #include "ui/MenuBar.h"
+#include <cmath>
 #include "core/Log.h"
 #include "core/Stats.h"
 #include "render/Draw2D.h"
@@ -12,6 +13,8 @@ namespace tahoe {
 namespace {
 constexpr wchar_t kBarClass[] = L"TahoeShell.MenuBar";
 constexpr UINT_PTR kTimerClock = 1;
+constexpr UINT_PTR kTimerLuma = 2;   // отложенный замер яркости фона (замеры не чаще раза в kLumaIntervalMs)
+constexpr UINT kLumaIntervalMs = 250;
 }
 
 // ───────────────────────────── окно ─────────────────────────────
@@ -76,6 +79,10 @@ LRESULT MenuBar::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == kTimerClock) {
             updateClock();
             scheduleClock();
+        } else if (wp == kTimerLuma) {
+            KillTimer(hwnd_, kTimerLuma);
+            lumaMeasuredAt_ = GetTickCount64();
+            measureBackground();
         }
         return 0;
     }
@@ -92,10 +99,15 @@ bool MenuBar::create(const Env& env, const MonitorInfo& monitor, Backdrop* backd
     env_.dev->d2d->CreateEffect(CLSID_D2D1Shadow, &shadow_);
     if (backdrop_) region_ = backdrop_->addRegion([this] {
         // Прозрачной строке фон нужен только для выбора цвета текста — перерисовка, только если он сменился.
-        // Под живыми обоями фон меняется каждый кадр, а чтение с GPU останавливает конвейер — не чаще 4 раз в секунду
-        if (GetTickCount64() - lumaMeasuredAt_ > 250) {
+        // Под живыми обоями фон меняется каждый кадр, а чтение с GPU останавливает конвейер — не чаще 4 раз в секунду.
+        // Но последнее изменение терять нельзя: пока замер «остывает», ставим отложенный — иначе цвет застревал
+        // от картинки-заглушки, когда захват рабочего стола приходил сразу за первым замером
+        const ULONGLONG since = GetTickCount64() - lumaMeasuredAt_;
+        if (since > kLumaIntervalMs) {
             lumaMeasuredAt_ = GetTickCount64();
             measureBackground();
+        } else {
+            SetTimer(hwnd_, kTimerLuma, (UINT)(kLumaIntervalMs - since) + 1, nullptr);
         }
         if (env_.cfg->theme().menuBar.glassBackground) markDirty();
     });
@@ -346,8 +358,13 @@ void MenuBar::measureBackground() {
     double luma = sum / w;
     const auto& mb = env_.cfg->theme().menuBar;
     bool dark = darkText_;
-    if (luma > mb.darkTextAbove) dark = true;
+    // Гистерезис держит цвет, пока фон меняется чуть-чуть (окна под строкой); при большом скачке (смена обоев,
+    // первый замер) решаем заново по середине между порогами, иначе цвет «залипает» от прежних обоев
+    if (lastLuma_ < 0 || std::abs(luma - lastLuma_) > mb.textToneJump) dark = luma > (mb.darkTextAbove + mb.lightTextBelow) * 0.5;
+    else if (luma > mb.darkTextAbove) dark = true;
     else if (luma < mb.lightTextBelow) dark = false;
+    if (lastLuma_ < 0 || dark != darkText_) TLOG("menubar: backdrop luma %.3f -> %s text", luma, dark ? "dark" : "light");
+    lastLuma_ = luma;
     if (dark != darkText_ || textTone_.target() != (dark ? 1.0 : 0.0)) {
         darkText_ = dark;
         textTone_.setTarget(dark ? 1.0 : 0.0, env_.cfg->motion().menu.barTextColor);
@@ -441,7 +458,14 @@ void MenuBar::drawStatusIcon(ID2D1DeviceContext* d2d, const StatusSlot& s, ID2D1
     } else if (s.kind == Status::Tray) {
         const TrayIcon* icon = env_.tray ? env_.tray->find(s.trayUid) : nullptr;
         if (!icon) return;
-        const bool mono = mb.trayMonochrome;
+        // В цветном режиме одноцветные значки (белый рисунок под тёмную панель Windows) всё равно красим цветом
+        // текста — как «шаблоны» строки меню macOS; цветные остаются цветными
+        bool mono = mb.trayMonochrome;
+        if (!mono && mb.trayTemplateMono) {
+            auto it = trayMono_.find(icon->serial);
+            if (it == trayMono_.end()) it = trayMono_.emplace(icon->serial, trayIconIsMonochrome(*env_.dev, icon->icon)).first;
+            mono = it->second;
+        }
         const TrayIconStyle style = !mono ? TrayIconStyle::Color : textTone_.value() > 0.5 ? TrayIconStyle::MonoDark : TrayIconStyle::MonoLight;
         if (ID2D1Bitmap* bmp = trayBitmap(*icon, style)) {
             float sz = pt(mb.trayIconSize);

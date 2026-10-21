@@ -517,6 +517,8 @@ bool Config::load(const std::wstring& dir) {
         readF(mb["topGradientHeight"], b.topGradientHeight);
         readF(mb["darkTextAbove"], b.darkTextAbove);
         readF(mb["lightTextBelow"], b.lightTextBelow);
+        readF(mb["textToneJump"], b.textToneJump);
+        b.trayTemplateMono = mb["trayTemplateMono"].boolean(b.trayTemplateMono);
         if (mb["dateFormat"].isString()) b.dateFormat = widen(mb["dateFormat"].str());
         readB(mb["allMonitors"], b.allMonitors);
         b.height = std::clamp(b.height, 16.0f, 64.0f);

@@ -9,5 +9,7 @@ namespace tahoe {
 // Маска белая и премультиплицированная — рисуется FillOpacityMask кистью цвета текста.
 enum class TrayIconStyle { Color = 0, MonoLight = 1, MonoDark = 2 };
 ComPtr<ID2D1Bitmap> makeTrayIconBitmap(Device& dev, HICON icon, TrayIconStyle style, float detail);
+// Одноцветный ли значок (белый/серый/чёрный рисунок без цвета): такие в macOS — «шаблоны», их красят цветом текста
+bool trayIconIsMonochrome(Device& dev, HICON icon);
 
 } // namespace tahoe

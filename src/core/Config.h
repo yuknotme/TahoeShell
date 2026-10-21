@@ -123,6 +123,8 @@ struct MenuBarTheme {
     float spotlightSymbol = 12.6f;     // magnifyingglass, кегль
     float controlCenterSymbol = 13.5f; // switch.2, кегль
     bool trayMonochrome = true;        // значки приложений — одноцветные, как в macOS
+    bool trayTemplateMono = true;      // в цветном режиме одноцветные значки (белые/чёрные рисунки) всё равно красятся
+                                       // цветом текста, как «шаблоны» macOS: белый значок на светлой строке иначе теряется
     float trayDetail = 0.55f;          // сколько рисунка значка сохраняется в маске (0 — сплошной силуэт)
     float trayIconSize = 16;
     float highlightHeight = 22;
@@ -134,8 +136,9 @@ struct MenuBarTheme {
     float topGradient = 0.22f;
     float topGradientHeight = 1.6f;
     float textShadow = 0.18f;
-    float darkTextAbove = 0.62f;
-    float lightTextBelow = 0.5f;
+    float darkTextAbove = 0.78f;       // [M] оранжевые обои Mac пользователя (яркость 0.61) — белый текст; линейка 0.88 — чёрный
+    float lightTextBelow = 0.66f;
+    float textToneJump = 0.12f;        // скачок яркости фона больше этого (смена обоев, окно) — решаем заново по середине
     std::wstring dateFormat = L"ddd d MMM";
     bool allMonitors = true;
 };

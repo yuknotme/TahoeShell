@@ -118,6 +118,7 @@ private:
     // Цвет текста: 0 — белый, 1 — чёрный
     Spring textTone_{0};
     bool darkText_ = false;
+    double lastLuma_ = -1;             // яркость фона при прошлом решении о цвете текста
     ComPtr<ID3D11Texture2D> lumaStaging_;
     UINT lumaWidth_ = 0;
     ULONGLONG lumaMeasuredAt_ = 0;
@@ -128,6 +129,7 @@ private:
     ComPtr<ID2D1Bitmap1> content_;
     ComPtr<ID2D1Effect> shadow_;
     std::unordered_map<uint64_t, ComPtr<ID2D1Bitmap>> trayBitmaps_; // по serial значка
+    std::unordered_map<uint64_t, bool> trayMono_;                   // одноцветный ли значок, по serial
     uint64_t trayPressUid_ = 0;          // нажатый значок трея (кнопка ещё зажата)
     bool trayPressUnpin_ = false;        // Ctrl+нажатие — наше действие, приложению не отдаём
     uint64_t trayLastDownUid_ = 0;       // для двойного клика
