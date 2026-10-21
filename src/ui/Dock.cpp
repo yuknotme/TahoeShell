@@ -835,8 +835,8 @@ void Dock::render(const std::wstring& fpsText) {
     ID3D11RenderTargetView* rtv = surface_.beginFrame();
     GlassShape plat;
     plat.rect = platter_;
-    plat.radius = std::min(pt(t.cornerRadiusRatio * t.iconSize), platter_.h * 0.5f); // [M] 0.64 значка
-    plat.cornerExponent = t.cornerExponent; // [M] непрерывный угол: суперэллипс с показателем 2.5 (Mac пользователя)
+    plat.radius = std::min(pt(t.cornerRadiusRatio * t.iconSize), platter_.h * 0.5f); // [M] 0.7 значка
+    plat.cornerExponent = t.cornerExponent; // [M] непрерывный угол: суперэллипс с показателем 2.6 (Mac пользователя)
     env_.glass->draw(rtv, W, H, bg, style, plat, scale_, theme.glassDebug);
 
     d2d->SetTarget(surface_.d2dTarget());

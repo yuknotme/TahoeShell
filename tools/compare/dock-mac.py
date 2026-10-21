@@ -22,10 +22,11 @@ shaders = os.environ.get("DOCK_SHADERS", "../../shaders")
 here = os.path.dirname(os.path.abspath(__file__))
 root = os.path.abspath(os.path.join(here, "../.."))
 Y0 = 960  # кусок экрана: нижние 120 px
-RADIUS = float(os.environ.get("DOCK_RADIUS", "0.25"))  # радиус угла в долях высоты плашки [M]
+RADIUS = float(os.environ.get("DOCK_RADIUS", "0.7"))     # радиус угла плашки в долях размера значка [M]
+EXPONENT = float(os.environ.get("DOCK_EXPONENT", "2.6"))  # показатель суперэллипса угла [M]
 
-# Геометрия плашки [M]: x0, x1, top, bot (строки кромки включительно), радиус угла ≈ 0.31·h
-GEO = {"S": (341, 1579, 1002, 1073), "M": (235, 1685, 992, 1074), "L": (80, 1839, 977, 1074)}
+# Геометрия плашки [M]: x0, x1, top, bot (строки кромки включительно), размер значка
+GEO = {"S": (341, 1579, 1002, 1073, 40), "M": (235, 1685, 992, 1074, 51), "L": (80, 1839, 977, 1074, 57)}
 CASES = [  # имя, обои, кадр Mac, геометрия
     ("white", "white", "rec6/f_0002.png", "M"),
     ("black", "black", "rec5/f_0001.png", "M"),
@@ -40,7 +41,7 @@ def load(p):
 
 
 def render(name, wall, geo, over):
-    x0, x1, top, bot = GEO[geo]
+    x0, x1, top, bot, icon = GEO[geo]
     h = bot - top + 1
     job = {
         "out": f"../../build/compare/{tag}-{name}-ours.png",
@@ -48,7 +49,7 @@ def render(name, wall, geo, over):
         "image": f"../../build/glass-test/glass-{wall}.png",
         "crop": [0, Y0, 1920, 1080 - Y0],
         "glass": {"style": "dock.light", "shaders": shaders, "override": over,
-                  "shapes": [{"rect": [x0, top - Y0, x1 - x0 + 1, h], "radius": round(h * RADIUS, 1)}]},
+                  "shapes": [{"rect": [x0, top - Y0, x1 - x0 + 1, h], "radius": round(icon * RADIUS, 1), "exponent": EXPONENT}]},
         "items": [],
     }
     p = os.path.join(here, f"{tag}-job.json")
@@ -58,7 +59,7 @@ def render(name, wall, geo, over):
 
 
 def masks(geo, H, W):
-    x0, x1, top, bot = GEO[geo]
+    x0, x1, top, bot, _ = GEO[geo]
     top -= Y0; bot -= Y0
     yy, xx = np.mgrid[0:H, 0:W]
     mid = (xx > x0 + 40) & (xx < x1 - 40)
@@ -73,7 +74,7 @@ def masks(geo, H, W):
 
 
 def side_by_side(mac, ours, geo, name):
-    x0, x1, top, bot = GEO[geo]
+    x0, x1, top, bot, _ = GEO[geo]
     top -= Y0; bot -= Y0
     z = 3
     crops = [(x0 - 20, top - 16, 300, 120 - (top - 16)), (x1 - 280, top - 16, 300, 120 - (top - 16))]
