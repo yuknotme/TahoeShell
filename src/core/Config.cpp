@@ -76,6 +76,10 @@ void readGlass(const Json& j, GlassStyle& g) {
     readF(j["rimPower"], g.rimPower);
     readF(j["innerLine"], g.innerLine);
     readF(j["rimLod"], g.rimLod);
+    readF(j["rimScreen"], g.rimScreen);
+    readF(j["lift"], g.lift);
+    readF(j["liftWidth"], g.liftWidth);
+    g.rimScreen = std::clamp(g.rimScreen, 0.0f, 1.0f);
     readF(j["adaptTarget"], g.adaptTarget);
     readF(j["adaptAmount"], g.adaptAmount);
     g.ior = std::max(1.01f, g.ior);
@@ -362,6 +366,11 @@ bool Config::load(const std::wstring& dir) {
         readF(cc["hudHeight"], c.hudHeight);
         readF(cc["hudTrack"], c.hudTrack);
         readF(cc["hudHold"], c.hudHold);
+        readF(cc["hoverGlow"], c.hoverGlow);
+        readF(cc["hoverGlowRadius"], c.hoverGlowRadius);
+        readF(cc["pressGlow"], c.pressGlow);
+        readF(cc["pressGlowRadius"], c.pressGlowRadius);
+        readF(cc["pressSpread"], c.pressSpread);
         readF(cc["hudRadius"], c.hudRadius);
         readF(cc["hudTitleSize"], c.hudTitleSize);
         const Json& hud = cc["hud"];
@@ -592,6 +601,9 @@ bool Config::load(const std::wstring& dir) {
         readSpring(m.at("controlCenter.press"), mo.controlCenter.press);
         readSpring(m.at("controlCenter.toggle"), mo.controlCenter.toggle);
         readD(m.at("controlCenter.pressScale"), mo.controlCenter.pressScale);
+        readSpring(m.at("controlCenter.hoverIn"), mo.controlCenter.hoverIn);
+        readSpring(m.at("controlCenter.hoverOut"), mo.controlCenter.hoverOut);
+        readSpring(m.at("controlCenter.glowFollow"), mo.controlCenter.glowFollow);
         readSpring(m.at("spotlight.show"), mo.spotlight.show);
         readSpring(m.at("spotlight.hide"), mo.spotlight.hide);
         readSpring(m.at("spotlight.expand"), mo.spotlight.expand);

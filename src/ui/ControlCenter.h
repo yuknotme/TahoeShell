@@ -36,6 +36,11 @@ public:
     // Свой набор модулей вместо theme.controlCenter.modules (без записи в user.json); nullopt — как в настройках
     void testSetModules(std::optional<std::vector<std::string>> modules) { testModules_ = std::move(modules); }
     int testModuleCount() const { return (int)placeModules(nullptr).size(); }
+    float testHoverGlow() const {
+        double v = 0;
+        for (const auto& m : modules_) v = std::max(v, m.hover.value());
+        return (float)v;
+    }
 
 protected:
     void drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, float appear) override;
@@ -52,6 +57,8 @@ private:
         RectF rect;         // px, координаты содержимого (без анимации)
         Spring press{0};    // нажатие: модуль чуть «вдавливается»
         Spring on{0};       // включённость: белый круг/цвет значка появляются плавно
+        Spring hover{0};    // наведение: стекло светится изнутри
+        Spring glowX{0}, glowY{0}; // где свет (px): идёт за курсором, пока он над модулем
     };
     // Строка подробной панели
     struct Row {
@@ -69,6 +76,8 @@ private:
     RectF animated(const RectF& r, float appear) const;
     float radiusOf(const Module& m) const;
     int moduleAt(POINT p) const;
+    void setHover(int idx, POINT p);
+    GlassGlow glowFor(const Module& m) const;
     void activate(Module& m, POINT p);
     void setSlider(Id id, POINT p);
     bool isOn(Id id) const;
@@ -108,6 +117,7 @@ private:
     Spring detailT_{0};
     std::vector<Row> rows_;
     int rowPressed_ = -1;
+    int hover_ = -1;                   // модуль под курсором
     int rowHover_ = -1;
     // Раскладка модулей из theme.controlCenter.modules: место в сетке (колонка, ряд, ширина, высота в ячейках)
     struct Placement {

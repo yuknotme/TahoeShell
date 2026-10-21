@@ -124,6 +124,7 @@ SIZE ControlCenter::sizePt() const {
 
 void ControlCenter::buildLayout() {
     const auto& c = env_.cfg->theme().controlCenter;
+    hover_ = -1; // модули строятся заново — свечение начинается с нуля
     const float C = pt(c.cell), G = pt(c.gap);
     auto cell = [&](int col, int row, int w, int h) {
         return RectF{col * (C + G), row * (C + G), w * C + (w - 1) * G, h * C + (h - 1) * G};
@@ -253,6 +254,9 @@ bool ControlCenter::tickContent(double dt) {
     for (auto& m : modules_) {
         anim |= m.press.step(dt);
         anim |= m.on.step(dt);
+        anim |= m.hover.step(dt);
+        anim |= m.glowX.step(dt);
+        anim |= m.glowY.step(dt);
     }
     // Панель закрылась до конца — больше её не рисуем
     if (detail_ == Id::None && detailShown_ != Id::None && detailT_.value() < 0.002 && detailT_.resting()) {
@@ -281,7 +285,8 @@ void ControlCenter::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const
         // Нажатие: Liquid Glass чуть «вдавливается» к центру модуля
         const float ps = 1.0f - (1.0f - (float)mo.pressScale) * (float)m.press.value();
         r = RectF{r.cx() - r.w * ps * 0.5f, r.cy() - r.h * ps * 0.5f, r.w * ps, r.h * ps};
-        glassShape(rtv, w, h, bg, gs, r, radiusOf(m) * s * ps, a * gridA, a);
+        const GlassGlow glow = glowFor(m);
+        glassShape(rtv, w, h, bg, gs, r, radiusOf(m) * s * ps, a * gridA, a, &glow);
     }
     if (detailShown_ != Id::None) {
         RectF r = animated(detailShape(std::min(t, 1.0f)), a);
@@ -291,6 +296,50 @@ void ControlCenter::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const
             if (m.id == detailShown_) from = radiusOf(m) * s;
         glassShape(rtv, w, h, bg, gs, r, lerpf(from, rad, std::clamp(t, 0.0f, 1.0f)), a, a);
     }
+}
+
+// Свечение изнутри [A] WWDC25 «Meet Liquid Glass»: под курсором стекло чуть светится, свет идёт за курсором;
+// при нажатии — сильнее и шире, а свет растекается на соседние модули
+GlassGlow ControlCenter::glowFor(const Module& m) const {
+    const auto& c = env_.cfg->theme().controlCenter;
+    const float hv = (float)std::clamp(m.hover.value(), 0.0, 1.0), pr = (float)std::clamp(m.press.value(), 0.0, 1.0);
+    GlassGlow g;
+    g.x = (float)m.glowX.value();
+    g.y = (float)m.glowY.value();
+    g.amount = c.hoverGlow * hv + c.pressGlow * pr;
+    g.radius = pt(c.cell) * lerpf(c.hoverGlowRadius, c.pressGlowRadius, pr);
+    for (const Module& o : modules_) {
+        if (&o == &m) continue;
+        const float op = (float)std::clamp(o.press.value(), 0.0, 1.0);
+        const float spread = c.pressGlow * c.pressSpread * op;
+        if (spread <= g.amount) continue;
+        g.amount = spread;
+        g.x = (float)o.glowX.value();
+        g.y = (float)o.glowY.value();
+        g.radius = pt(c.cell) * c.pressGlowRadius;
+    }
+    return g;
+}
+
+void ControlCenter::setHover(int idx, POINT p) {
+    const auto& mo = env_.cfg->motion().controlCenter;
+    if (idx >= 0 && idx < (int)modules_.size()) {
+        Module& m = modules_[idx];
+        // Свет появляется прямо под курсором и дальше идёт за ним
+        if (idx != hover_ && m.hover.value() < 0.05) {
+            m.glowX.snap(p.x);
+            m.glowY.snap(p.y);
+        } else {
+            m.glowX.setTarget(p.x, mo.glowFollow);
+            m.glowY.setTarget(p.y, mo.glowFollow);
+        }
+    }
+    if (idx != hover_) {
+        for (size_t i = 0; i < modules_.size(); ++i)
+            modules_[i].hover.setTarget((int)i == idx ? 1.0 : 0.0, (int)i == idx ? mo.hoverIn : mo.hoverOut);
+        hover_ = idx;
+    }
+    invalidate();
 }
 
 // ───────────────────────────── отрисовка ─────────────────────────────
@@ -921,14 +970,17 @@ void ControlCenter::onMouse(UINT msg, POINT p) {
             rowHover_ = -1;
             invalidate();
         }
+        if (hover_ >= 0 && !dragging_) setHover(-1, p);
         return;
     }
     if (detail_ != Id::None) {
+        if (hover_ >= 0) setHover(-1, p);
         detailMouse(msg, p);
         return;
     }
     if (detailShown_ != Id::None) return; // панель ещё закрывается
     int idx = moduleAt(p);
+    if (msg == WM_MOUSEMOVE && !dragging_) setHover(idx, p);
     switch (msg) {
     case WM_LBUTTONDOWN:
         pressed_ = idx;

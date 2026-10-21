@@ -75,7 +75,7 @@ protected:
 
     // Стеклянная фигура в координатах содержимого
     void glassShape(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, const GlassStyle& style, RectF r,
-                    float radius, float opacity, float lensScale = 1.0f);
+                    float radius, float opacity, float lensScale = 1.0f, const GlassGlow* glow = nullptr);
     float pt(float v) const { return v * scale_; }
     float margin() const { return margin_; }
     void updateHitRegion();

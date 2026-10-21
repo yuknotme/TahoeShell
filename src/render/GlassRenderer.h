@@ -14,6 +14,13 @@ struct GlassShape {
     float bezelOverride = -1;
     float refractionOverride = -1;   // множитель линзы; < 0 — из стиля
     float tintBoost = 0;           // добавка к плотности тинта
+    // Свечение изнутри (наведение, нажатие): центр и радиус — px поверхности, сила 0..1
+    float glowX = 0, glowY = 0, glowRadius = 0, glow = 0;
+};
+
+// Свечение изнутри для GlassPopup::glassShape — в координатах содержимого, px
+struct GlassGlow {
+    float x = 0, y = 0, radius = 0, amount = 0;
 };
 
 struct BackdropView {

@@ -1,0 +1,27 @@
+{
+ "out": "../../build/compare/hud-dark-ours.png",
+ "scale": 2.0,
+ "image": "../../build/compare/half-bg.png",
+ "crop": [
+  0,
+  0,
+  800,
+  300
+ ],
+ "glass": {
+  "style": "control.dark",
+  "shaders": "../../shaders",
+  "shapes": [
+   {
+    "rect": [
+     50,
+     40,
+     300,
+     70
+    ],
+    "radius": 17.5
+   }
+  ]
+ },
+ "items": []
+}

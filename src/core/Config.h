@@ -29,6 +29,9 @@ struct GlassStyle {
     float rimPower = 1.5f;        // как быстро сила растёт к направлению света
     float innerLine = 0.03f;      // тонкая тёмная линия сразу внутри кромки
     float rimLod = 0.5f;          // размытие фона, из которого берётся цвет кромки (mip)
+    float rimScreen = 0.0f;       // 0 — свет кромки прибавляется к цвету фона, 1 — «экраном» (над чёрным — светлая линия)
+    // Подъём тёмного: над чёрным стекло светлеет на lift, с ростом яркости фона добавка гаснет (ширина liftWidth)
+    float lift = 0.0f, liftWidth = 0.12f;
     // Адаптивность: яркость под стеклом сжимается к adaptTarget на долю adaptAmount
     float adaptTarget = 0.40f;
     float adaptAmount = 0.0f;
@@ -221,6 +224,9 @@ struct ControlCenterTheme {
     float hudTitleX = 15.6f, hudTitleBaseline = 21, hudTrackY = 37.9f, hudTrackStart = 29.4f, hudTrackEndInset = 35;
     float hudIconX = 17.8f, hudIconRightX = 22, hudIcon = 10.5f, hudDotsDY = 4.8f;
     float hudHold = 1.5f;     // сколько индикатор висит после изменения, с
+    // Свечение изнутри модуля под курсором: сила (0..1) и радиус пятна в ячейках; при нажатии — сильнее, шире
+    // и растекается на соседние модули (доля pressSpread)
+    float hoverGlow = 0.10f, hoverGlowRadius = 0.9f, pressGlow = 0.22f, pressGlowRadius = 1.5f, pressSpread = 0.35f;
 };
 
 // Spotlight [M] — запись экрана WWDC25 (MacBook Pro 14", 0.866 px/pt)
@@ -384,6 +390,7 @@ struct Motion {
         SpringParams detailOpen{0.32, 0.86}, detailClose{0.26, 1.0};
         SpringParams press{0.12, 1.0}, toggle{0.22, 1.0};
         double pressScale = 0.95;
+        SpringParams hoverIn{0.16, 1.0}, hoverOut{0.40, 1.0}, glowFollow{0.10, 1.0};
     } controlCenter;
     struct {
         SpringParams show{0.10, 1.0}, hide{0.12, 1.0}, expand{0.27, 0.70}, collapse{0.36, 1.0};

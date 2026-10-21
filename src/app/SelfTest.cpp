@@ -192,6 +192,31 @@ void App::startSelfTest() {
         if (!bars_.empty()) bars_.front()->requestSnapshot(dir + L"cc-bar.png", nullptr);
         requestFrame();
     }});
+    // Свечение изнутри: под курсором и при нажатии (отпускаем мимо модулей — ничего не включается)
+    S.push_back({100, [=]() mutable {
+        const auto& c = cfg_.theme().controlCenter;
+        cc_.testMouse(WM_MOUSEMOVE, c.cell * 1.3f, c.cell * 0.45f);
+    }});
+    S.push_back({450, [=]() mutable {
+        check(cc_.testHoverGlow() > 0.5f, "module under the pointer glows");
+        cc_.requestSnapshot(dir + L"cc-hover.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({200, [=]() mutable {
+        const auto& c = cfg_.theme().controlCenter;
+        const float x = 2 * (c.cell + c.gap) + c.cell * 0.5f, y = 2 * (c.cell + c.gap) + c.cell * 0.5f;
+        cc_.testMouse(WM_MOUSEMOVE, x, y);
+        cc_.testMouse(WM_LBUTTONDOWN, x, y);
+    }});
+    S.push_back({220, [=]() mutable {
+        cc_.requestSnapshot(dir + L"cc-press.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({200, [=]() mutable {
+        cc_.testMouse(WM_LBUTTONUP, -40, -40);
+        cc_.testMouse(WM_MOUSELEAVE, -40, -40);
+    }});
+    S.push_back({900, [=]() mutable { check(cc_.testHoverGlow() < 0.05f, "glow fades after the pointer leaves"); }});
     // Подробные панели (только смотрим — ничего не переключаем)
     for (auto [id, name] : {std::pair{ControlCenter::Id::WiFi, L"wifi"}, std::pair{ControlCenter::Id::Sound, L"sound"},
                             std::pair{ControlCenter::Id::Display, L"display"}, std::pair{ControlCenter::Id::Bluetooth, L"bluetooth"}}) {

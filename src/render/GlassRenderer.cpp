@@ -22,6 +22,8 @@ struct alignas(16) GlassCB {
     float outline[4];
     float rim2[4];
     float adapt[4];
+    float glow[4];
+    float lift[4];
     float lut[64];
 };
 static_assert(sizeof(GlassCB) % 16 == 0);
@@ -167,7 +169,7 @@ void GlassRenderer::draw(ID3D11RenderTargetView* rtv, UINT surfaceW, UINT surfac
     cb.lens[0] = bezelPx;
     cb.lens[1] = snellTable(thickPx, bezelPx, style.ior, cb.lut);
     cb.lens[2] = style.chroma;
-    cb.lens[3] = 0;
+    cb.lens[3] = style.rimScreen;
     cb.tone[0] = lod;
     cb.tone[1] = style.saturation;
     cb.tone[2] = style.brightness;
@@ -196,6 +198,12 @@ void GlassRenderer::draw(ID3D11RenderTargetView* rtv, UINT surfaceW, UINT surfac
     cb.adapt[1] = style.adaptAmount;
     cb.adapt[2] = style.outlineWidth * scale;
     cb.adapt[3] = style.rimLod;
+    cb.glow[0] = s.glowX;
+    cb.glow[1] = s.glowY;
+    cb.glow[2] = s.glowRadius;
+    cb.glow[3] = std::clamp(s.glow, 0.0f, 1.0f);
+    cb.lift[0] = style.lift;
+    cb.lift[1] = style.liftWidth;
 
     D3D11_MAPPED_SUBRESOURCE m{};
     if (FAILED(ctx->Map(cb_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;

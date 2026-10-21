@@ -7,6 +7,7 @@
 //     Таблицу d(x) считает C++ (64 значения) — шейдер только интерполирует;
 //   * размытие (mip + тент), насыщенность, тинт;
 //   * ровная светлая кромка (rim) + направленный блик + тонкий контур (outline) снаружи;
+//   * свечение изнутри у курсора (наведение, нажатие);
 //   * мягкая тень из того же SDF.
 // Все величины — в физических пикселях.
 
@@ -16,7 +17,7 @@ cbuffer Glass : register(b0)
     float4 viewport;        // w, h поверхности; w, h текстуры фона
     float4 backdrop;        // смещение поверхности в текстуре фона (x, y); hasBackdrop; debugMode
     float4 shape;           // radius, cornerExponent, opacity, refractionScale
-    float4 lens;            // bezel, maxDisplacement, chroma, lensVisibility
+    float4 lens;            // bezel, maxDisplacement, chroma, rimScreen (0 — свет кромки прибавляется к фону, 1 — «экраном»)
     float4 tone;            // blurLod, saturation, brightness, innerGlow
     float4 tint;            // rgb, amount
     float4 light;           // dir.x, dir.y, specular, rimWidth
@@ -24,6 +25,8 @@ cbuffer Glass : register(b0)
     float4 outline;         // rgb, alpha (тонкий контур снаружи формы, 1 px)
     float4 rim2;            // rimSaturation, rimBase, rimPower, innerLine
     float4 adapt;           // adaptTarget, adaptAmount, outlineWidth, rimLod
+    float4 glow;            // свечение изнутри: центр x, y (px), радиус (px), сила
+    float4 lift;            // подъём тёмного: насколько (над чёрным), ширина по яркости, —, —
     float4 lut[16];         // d(x)/maxDisplacement для x = 0..1, 64 значения
 };
 
@@ -149,9 +152,24 @@ float4 PSMain(VSOut input) : SV_Target
         float l1 = lerp(l0, adapt.x, adapt.y);
         c = c * (l1 / l0);
     }
+    // Подъём тёмного [M] тёмное стекло Tahoe: над чёрным оно 45 из 255, над тёмно-серым (59) — 65, над серым (141)
+    // почти не меняется. Добавка серого, которая быстро исчезает с яркостью фона (у множителя чёрное остаётся чёрным)
+    if (lift.x > 0.0)
+        c += lift.x * exp(-max(dot(c, W), 0.0) / max(lift.y, 1e-3));
     c += tone.z;
     c = lerp(c, tint.rgb, tint.a);
     c += tone.w * pow(1.0 - x, 3.0);
+
+    // --- свечение изнутри [A] WWDC25 «Meet Liquid Glass»: при взаимодействии материал светится изнутри —
+    // свет начинается под курсором и растекается по элементу (и на соседние). Гауссово пятно, «экраном»:
+    // светлее, но не выгорает в белое
+    float glowK = 0.0;
+    if (glow.w > 0.0)
+    {
+        float gd = length(p - glow.xy) / max(glow.z, 1.0);
+        glowK = glow.w * exp(-2.0 * gd * gd);
+        c = 1.0 - (1.0 - c) * (1.0 - glowK);
+    }
 
     // --- кромка [M, apple-guide-26/cc-full.png] ---
     // Тонкая светящаяся линия цвета фона: фон у самого края, насыщеннее и ярче. Ярче всего там,
@@ -168,8 +186,12 @@ float4 PSMain(VSOut input) : SV_Target
         edge = bgTex.SampleLevel(bgSampler, (p + backdrop.xy + n * 1.0) / viewport.zw, adapt.w).rgb; // фон сразу за краем
     float edgeLuma = dot(edge, W);
     edge = lerp(edgeLuma.xxx, edge, rim2.x);            // насыщеннее фона
-    float3 rimC = edge + light.z * s;                   // и ярче — больше там, где край «ловит» свет
-    float rimMix = saturate(extra.x * band * s);
+    // и ярче — больше там, где край «ловит» свет. Прибавкой (как у Dock и меню) или «экраном» [M] sc-volume-hud:
+    // у тёмного стекла кромка — светлая линия даже над чёрным фоном и не выгорает над светлым
+    float k = saturate(light.z * s);
+    float3 rimC = lerp(edge + k, 1.0 - (1.0 - edge) * (1.0 - k), lens.w);
+    // У курсора кромка ярче: свет «обегает» край формы
+    float rimMix = saturate(extra.x * band * s + glowK * band * 2.0);
     c = lerp(c, rimC, rimMix);
     c *= 1.0 - rim2.w * inner;
     c = saturate(c);

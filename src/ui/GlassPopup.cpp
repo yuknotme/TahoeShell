@@ -244,7 +244,7 @@ void GlassPopup::updateHitRegion() {
 }
 
 void GlassPopup::glassShape(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, const GlassStyle& style, RectF r,
-                            float radius, float opacity, float lensScale) {
+                            float radius, float opacity, float lensScale, const GlassGlow* glow) {
     GlassShape s;
     s.rect = RectF{r.x + margin_, r.y + margin_, r.w, r.h};
     s.radius = radius;
@@ -257,6 +257,12 @@ void GlassPopup::glassShape(ID3D11RenderTargetView* rtv, UINT w, UINT h, const B
     s.opacity = opacity;
     // Появление стекла — нарастанием линзы, а не только прозрачностью [A]
     s.refractionOverride = style.refraction * lensScale;
+    if (glow && glow->amount > 0.001f) {
+        s.glowX = glow->x + margin_;
+        s.glowY = glow->y + margin_;
+        s.glowRadius = glow->radius;
+        s.glow = glow->amount * opacity;
+    }
     env_.glass->draw(rtv, w, h, bg, style, s, scale_, GlassDebug::Off);
 }
 
