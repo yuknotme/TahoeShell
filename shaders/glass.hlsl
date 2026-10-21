@@ -133,11 +133,22 @@ float4 PSMain(VSOut input) : SV_Target
     {
         c = sampleBlurred(uv, lod);
         if (extra2.x > 0.0) c = lerp(c, sampleBlurred(uv, extra2.y), extra2.x);
-        float2 ca = disp * lens.z / viewport.zw;
-        float r = bgTex.SampleLevel(bgSampler, uv + ca, lod).r;
-        float b = bgTex.SampleLevel(bgSampler, uv - ca, lod).b;
-        c.r = lerp(c.r, r, saturate(lensK * 2.0));
-        c.b = lerp(c.b, b, saturate(lensK * 2.0));
+        // Хроматическая аберрация: R и B берутся со сдвигом ±ca тем же ядром, что и основной цвет. Раньше здесь была
+        // одиночная выборка mip без тента и без слоя ясности — каналы размывались по-разному, и на контрастных
+        // линиях под стеклом появлялись зелёные и пурпурные полосы даже при chroma = 0
+        if (lens.z > 0.0 && lensK > 0.0)
+        {
+            float2 ca = disp * lens.z / viewport.zw;
+            float3 cr = sampleBlurred(uv + ca, lod), cb = sampleBlurred(uv - ca, lod);
+            if (extra2.x > 0.0)
+            {
+                cr = lerp(cr, sampleBlurred(uv + ca, extra2.y), extra2.x);
+                cb = lerp(cb, sampleBlurred(uv - ca, extra2.y), extra2.x);
+            }
+            float k = saturate(lensK * 2.0);
+            c.r = lerp(c.r, cr.r, k);
+            c.b = lerp(c.b, cb.b, k);
+        }
     }
     else
     {
