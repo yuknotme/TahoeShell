@@ -390,21 +390,27 @@ void ControlCenter::drawSliderTrack(ID2D1DeviceContext* d2d, float x0, float x1,
     const float gr = knobH / 2 + (pt(c.knobPressRadius) - knobH / 2) * g;
     const D2D1_ROUNDED_RECT shape = D2D1::RoundedRect(D2D1::RectF(kx - gw / 2, y - gh / 2, kx + gw / 2, y + gh / 2), gr, gr);
     if (g > 0.001f) {
+        // Белая заливка полосы под стеклом чуть приглушается (250 → 238)
         d2d->PushAxisAlignedClip(D2D1::RectF(kx - gw / 2, y - th / 2, kx + gw / 2, y + th / 2), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         brush_->SetColor(withAlpha(V.track, a * g * c.knobPressDim));
         d2d->FillRoundedRectangle(shape, brush_.Get());
         d2d->PopAxisAlignedClip();
-        brush_->SetColor(withAlpha(Color{1, 1, 1, 1}, a * g * c.knobPressFill));
-        d2d->FillRoundedRectangle(shape, brush_.Get());
-        // Подсветка боков: белым у левого и правого края, ничего сверху и снизу
+        // Само стекло: одна заливка горизонтальным градиентом — яркие бока, мягко гаснущие внутрь, ровная середина;
+        // сверху и снизу подсветки нет (как у Mac: свет ловят только левая и правая грани)
         ComPtr<ID2D1GradientStopCollection> stops;
-        const D2D1_GRADIENT_STOP gs[3] = {{0.0f, D2D1::ColorF(1, 1, 1, a * g * c.knobPressEdge)}, {0.5f, D2D1::ColorF(1, 1, 1, 0.0f)},
-                                           {1.0f, D2D1::ColorF(1, 1, 1, a * g * c.knobPressEdge)}};
-        d2d->CreateGradientStopCollection(gs, 3, &stops);
-        ComPtr<ID2D1LinearGradientBrush> edge;
+        const float fill = a * g * c.knobPressFill, edgeA = a * g * c.knobPressEdge;
+        const float fade = std::clamp(pt(3.0f) / std::max(gw, 1.0f), 0.05f, 0.45f); // ширина спада ~3 pt
+        const D2D1_GRADIENT_STOP gs[4] = {{0.0f, D2D1::ColorF(1, 1, 1, edgeA)}, {fade, D2D1::ColorF(1, 1, 1, fill)},
+                                           {1.0f - fade, D2D1::ColorF(1, 1, 1, fill)}, {1.0f, D2D1::ColorF(1, 1, 1, edgeA)}};
+        d2d->CreateGradientStopCollection(gs, 4, &stops);
+        ComPtr<ID2D1LinearGradientBrush> glassBrush;
         d2d->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(kx - gw / 2, y), D2D1::Point2F(kx + gw / 2, y)),
-                                       stops.Get(), &edge);
-        if (edge) d2d->DrawRoundedRectangle(shape, edge.Get(), pt(1.5f));
+                                       stops.Get(), &glassBrush);
+        if (glassBrush) d2d->FillRoundedRectangle(shape, glassBrush.Get());
+        else {
+            brush_->SetColor(withAlpha(Color{1, 1, 1, 1}, fill));
+            d2d->FillRoundedRectangle(shape, brush_.Get());
+        }
     }
     if (g < 0.999f) {
         brush_->SetColor(withAlpha(V.knob, a * knob * (1.0f - g)));
@@ -952,7 +958,10 @@ void ControlCenter::setSlider(Id id, POINT p) {
         if (m.id != id) continue;
         float tx0 = m.rect.x + pt(id == Id::Display ? c.trackStart : c.soundTrackStart);
         float tx1 = m.rect.right() - pt(id == Id::Display ? c.trackEndInset : c.soundTrackEndInset);
-        float v = std::clamp((p.x - tx0) / std::max(1.0f, tx1 - tx0), 0.0f, 1.0f);
+        // [M] Ручка идёт ровно под курсором: таблетка стоит с отступом в полширины от концов полосы, поэтому значение
+        // считается от её центра, а не от края полосы (иначе ручка совпадает с курсором только в середине)
+        const float kw = pt(c.knobWidth);
+        float v = std::clamp((p.x - tx0 - kw / 2) / std::max(1.0f, tx1 - tx0 - kw), 0.0f, 1.0f);
         if (testMode()) continue; // самопроверка: яркость и громкость системы не трогаем
         if (id == Id::Display && svc_.brightness && svc_.brightness->supported()) svc_.brightness->setBrightness(v);
         if (id == Id::Sound && svc_.audio) svc_.audio->setVolume(v);
