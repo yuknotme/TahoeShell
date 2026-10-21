@@ -79,6 +79,7 @@ void readGlass(const Json& j, GlassStyle& g) {
     readF(j["rimScreen"], g.rimScreen);
     readF(j["lift"], g.lift);
     readF(j["liftWidth"], g.liftWidth);
+    readF(j["vibrance"], g.vibrance);
     g.rimScreen = std::clamp(g.rimScreen, 0.0f, 1.0f);
     readF(j["adaptTarget"], g.adaptTarget);
     readF(j["adaptAmount"], g.adaptAmount);
@@ -108,6 +109,11 @@ void readVibrant(const Json& j, VibrantColors& v) {
     readColor(j["press"], v.press);
     readColor(j["trackDark"], v.trackDark);
     readColor(j["ticks"], v.ticks);
+    readB(j["plusLighter"], v.plusLighter);
+    readColor(j["glyph"], v.glyph);
+    readColor(j["chevron"], v.chevron);
+    readColor(j["knob"], v.knob);
+    readColor(j["button"], v.button);
 }
 
 void readPalette(const Json& j, Palette& p) {
@@ -348,6 +354,8 @@ bool Config::load(const std::wstring& dir) {
         readF(cc["trackY"], c.trackY);
         readF(cc["trackStart"], c.trackStart);
         readF(cc["trackEndInset"], c.trackEndInset);
+        readF(cc["soundTrackStart"], c.soundTrackStart);
+        readF(cc["speakerIconX"], c.speakerIconX);
         readF(cc["sliderIconX"], c.sliderIconX);
         readF(cc["sliderIconRightX"], c.sliderIconRightX);
         readF(cc["sliderIconSmall"], c.sliderIconSmall);
@@ -367,10 +375,11 @@ bool Config::load(const std::wstring& dir) {
         readF(cc["hudTrack"], c.hudTrack);
         readF(cc["hudHold"], c.hudHold);
         readF(cc["hoverGlow"], c.hoverGlow);
-        readF(cc["hoverGlowRadius"], c.hoverGlowRadius);
         readF(cc["pressGlow"], c.pressGlow);
-        readF(cc["pressGlowRadius"], c.pressGlowRadius);
-        readF(cc["pressSpread"], c.pressSpread);
+        readF(cc["chevronSize"], c.chevronSize);
+        readF(cc["chevronRightX"], c.chevronRightX);
+        readF(cc["knobWidth"], c.knobWidth);
+        readF(cc["knobHeight"], c.knobHeight);
         readF(cc["hudRadius"], c.hudRadius);
         readF(cc["hudTitleSize"], c.hudTitleSize);
         const Json& hud = cc["hud"];
@@ -603,7 +612,8 @@ bool Config::load(const std::wstring& dir) {
         readD(m.at("controlCenter.pressScale"), mo.controlCenter.pressScale);
         readSpring(m.at("controlCenter.hoverIn"), mo.controlCenter.hoverIn);
         readSpring(m.at("controlCenter.hoverOut"), mo.controlCenter.hoverOut);
-        readSpring(m.at("controlCenter.glowFollow"), mo.controlCenter.glowFollow);
+        readD(m.at("controlCenter.hoverDelay"), mo.controlCenter.hoverDelay);
+        mo.controlCenter.hoverDelay = std::clamp(mo.controlCenter.hoverDelay, 0.0, 1.0);
         readSpring(m.at("spotlight.show"), mo.spotlight.show);
         readSpring(m.at("spotlight.hide"), mo.spotlight.hide);
         readSpring(m.at("spotlight.expand"), mo.spotlight.expand);

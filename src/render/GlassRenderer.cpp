@@ -204,6 +204,7 @@ void GlassRenderer::draw(ID3D11RenderTargetView* rtv, UINT surfaceW, UINT surfac
     cb.glow[3] = std::clamp(s.glow, 0.0f, 1.0f);
     cb.lift[0] = style.lift;
     cb.lift[1] = style.liftWidth;
+    cb.lift[2] = style.vibrance;
 
     D3D11_MAPPED_SUBRESOURCE m{};
     if (FAILED(ctx->Map(cb_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;

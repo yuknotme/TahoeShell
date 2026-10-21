@@ -141,9 +141,9 @@ void ControlCenter::buildLayout() {
     };
     int rows = 0;
     for (const Placement& p : placeModules(&rows)) add(p.id, p.kind, cell(p.col, p.row, p.w, p.h));
-    // «Изменить пункты…» — капсула по центру под сеткой, шириной по тексту [M]
+    // «Изменить настройки» — капсула по центру под сеткой, шириной по тексту [M]
     Font f = design().font(c.editTextSize, scale(), DWRITE_FONT_WEIGHT_MEDIUM);
-    const float bw = design().measure(f, L"Изменить пункты…") + pt(c.editPadH) * 2, bh = pt(c.editHeight);
+    const float bw = design().measure(f, L"Изменить настройки") + pt(c.editPadH) * 2, bh = pt(c.editHeight);
     const float total = c.columns * C + (c.columns - 1) * G;
     const float gridBottom = rows > 0 ? rows * (C + G) - G + pt(c.editGap) : 0;
     add(Id::Edit, Kind::Button, RectF{(total - bw) / 2, gridBottom, bw, bh});
@@ -254,9 +254,15 @@ bool ControlCenter::tickContent(double dt) {
     for (auto& m : modules_) {
         anim |= m.press.step(dt);
         anim |= m.on.step(dt);
+        if (m.hoverWait > 0) {
+            m.hoverWait -= dt;
+            if (m.hoverWait <= 0) {
+                const auto& mo = env_.cfg->motion().controlCenter;
+                m.hover.setTarget(m.hoverGoal ? 1.0 : 0.0, m.hoverGoal ? mo.hoverIn : mo.hoverOut);
+            }
+            anim = true;
+        }
         anim |= m.hover.step(dt);
-        anim |= m.glowX.step(dt);
-        anim |= m.glowY.step(dt);
     }
     // Панель закрылась до конца — больше её не рисуем
     if (detail_ == Id::None && detailShown_ != Id::None && detailT_.value() < 0.002 && detailT_.resting()) {
@@ -298,46 +304,27 @@ void ControlCenter::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const
     }
 }
 
-// Свечение изнутри [A] WWDC25 «Meet Liquid Glass»: под курсором стекло чуть светится, свет идёт за курсором;
-// при нажатии — сильнее и шире, а свет растекается на соседние модули
+// Свечение изнутри [A] WWDC25 «Meet Liquid Glass», [M] Mac пользователя: под курсором модуль ровно светлеет
+// по всей площади (пятна у курсора нет), при нажатии — сильнее
 GlassGlow ControlCenter::glowFor(const Module& m) const {
     const auto& c = env_.cfg->theme().controlCenter;
     const float hv = (float)std::clamp(m.hover.value(), 0.0, 1.0), pr = (float)std::clamp(m.press.value(), 0.0, 1.0);
     GlassGlow g;
-    g.x = (float)m.glowX.value();
-    g.y = (float)m.glowY.value();
-    g.amount = c.hoverGlow * hv + c.pressGlow * pr;
-    g.radius = pt(c.cell) * lerpf(c.hoverGlowRadius, c.pressGlowRadius, pr);
-    for (const Module& o : modules_) {
-        if (&o == &m) continue;
-        const float op = (float)std::clamp(o.press.value(), 0.0, 1.0);
-        const float spread = c.pressGlow * c.pressSpread * op;
-        if (spread <= g.amount) continue;
-        g.amount = spread;
-        g.x = (float)o.glowX.value();
-        g.y = (float)o.glowY.value();
-        g.radius = pt(c.cell) * c.pressGlowRadius;
-    }
+    g.amount = c.hoverGlow * hv + (c.pressGlow - c.hoverGlow * hv) * pr;
     return g;
 }
 
-void ControlCenter::setHover(int idx, POINT p) {
-    const auto& mo = env_.cfg->motion().controlCenter;
-    if (idx >= 0 && idx < (int)modules_.size()) {
-        Module& m = modules_[idx];
-        // Свет появляется прямо под курсором и дальше идёт за ним
-        if (idx != hover_ && m.hover.value() < 0.05) {
-            m.glowX.snap(p.x);
-            m.glowY.snap(p.y);
-        } else {
-            m.glowX.setTarget(p.x, mo.glowFollow);
-            m.glowY.setTarget(p.y, mo.glowFollow);
-        }
-    }
-    if (idx != hover_) {
-        for (size_t i = 0; i < modules_.size(); ++i)
-            modules_[i].hover.setTarget((int)i == idx ? 1.0 : 0.0, (int)i == idx ? mo.hoverIn : mo.hoverOut);
-        hover_ = idx;
+void ControlCenter::setHover(int idx, POINT) {
+    // Ручка ползунка — сразу (hover_), свечение и «›» — через hoverDelay (как в Tahoe)
+    if (idx == hover_) return;
+    hover_ = idx;
+    const double delay = env_.cfg->motion().controlCenter.hoverDelay;
+    for (size_t i = 0; i < modules_.size(); ++i) {
+        Module& m = modules_[i];
+        const bool goal = (int)i == idx;
+        if (goal == m.hoverGoal) continue;
+        m.hoverGoal = goal;
+        m.hoverWait = delay;
     }
     invalidate();
 }
@@ -345,9 +332,11 @@ void ControlCenter::setHover(int idx, POINT p) {
 // ───────────────────────────── отрисовка ─────────────────────────────
 
 void ControlCenter::symbol(ID2D1DeviceContext* d2d, const char* name, float cx, float cy, float sizePx, D2D1_COLOR_F c,
-                           DWRITE_FONT_WEIGHT w) {
+                           DWRITE_FONT_WEIGHT w, bool add) {
     brush_->SetColor(c);
+    if (add) d2d->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_ADD);
     design().drawSymbol(d2d, name, D2D1::Point2F(cx, cy), sizePx, brush_.Get(), w);
+    if (add) d2d->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
 }
 
 void ControlCenter::bluetoothRune(ID2D1DeviceContext* d2d, float cx, float cy, float sizePx, D2D1_COLOR_F c) {
@@ -356,7 +345,7 @@ void ControlCenter::bluetoothRune(ID2D1DeviceContext* d2d, float cx, float cy, f
 }
 
 void ControlCenter::textAt(ID2D1DeviceContext* d2d, const std::wstring& s, float sizePt, DWRITE_FONT_WEIGHT w, float x, float baseline,
-                           float maxW, D2D1_COLOR_F c, float animScale) {
+                           float maxW, D2D1_COLOR_F c, float animScale, bool add) {
     if (s.empty()) return;
     Font f = design().font(sizePt, scale() * animScale, w);
     auto lay = design().layout(f, s, std::max(1.0f, maxW), f.lineHeight * 2);
@@ -371,17 +360,28 @@ void ControlCenter::textAt(ID2D1DeviceContext* d2d, const std::wstring& s, float
     DWRITE_TEXT_METRICS tm{};
     lay->GetMetrics(&tm);
     brush_->SetColor(c);
+    // «Светится» поверх стекла: цвет прибавляется к стеклу (plus-lighter) — на оранжевом текст тёплый, на синем холодный
+    if (add) d2d->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_ADD);
     d2d->DrawTextLayout(D2D1::Point2F(x, baseline - (tm.top + lm.baseline)), lay.Get(), brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    if (add) d2d->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
 }
 
-void ControlCenter::drawSliderTrack(ID2D1DeviceContext* d2d, float x0, float x1, float y, float th, float v, bool enabled, float a) {
+void ControlCenter::drawSliderTrack(ID2D1DeviceContext* d2d, float x0, float x1, float y, float th, float v, bool enabled, float a,
+                                    float knob, float knobW, float knobH) {
     const VibrantColors& V = env_.cfg->vibrant(lightText_);
     brush_->SetColor(withAlpha(V.track, a));
     d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x0, y - th / 2, x1, y + th / 2), th / 2, th / 2), brush_.Get());
     if (!enabled) return;
     brush_->SetColor(withAlpha(V.trackFill, a));
-    float fx = x0 + (x1 - x0) * std::clamp(v, 0.0f, 1.0f);
+    const float t = std::clamp(v, 0.0f, 1.0f);
+    float fx = x0 + (x1 - x0) * t;
     d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x0, y - th / 2, std::max(fx, x0 + th), y + th / 2), th / 2, th / 2), brush_.Get());
+    if (knob <= 0.001f || knobW <= 0) return;
+    // [M] Ручка под курсором — белая «таблетка» у конца заливки: на 100 % её правый край совпадает с концом полосы
+    const float kx = x0 + knobW / 2 + (x1 - x0 - knobW) * t;
+    brush_->SetColor(withAlpha(V.knob, a * knob));
+    d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(kx - knobW / 2, y - knobH / 2, kx + knobW / 2, y + knobH / 2), knobH / 2, knobH / 2),
+                              brush_.Get());
 }
 
 void ControlCenter::drawContent(ID2D1DeviceContext* d2d, float a) {
@@ -406,6 +406,9 @@ void ControlCenter::drawModules(ID2D1DeviceContext* d2d, float a0, float gridA) 
         const float a = a0 * gridA;
         const VibrantColors& V = env_.cfg->vibrant(lightText_);
         D2D1_COLOR_F text = withAlpha(V.label, a), sub = withAlpha(V.tileSubtitle, a), dim = withAlpha(V.tertiary, a);
+        D2D1_COLOR_F glyph = withAlpha(V.glyph, a);
+        const bool add = V.plusLighter;
+        const float hv = (float)std::clamp(m.hover.value(), 0.0, 1.0);
         RectF r = animated(m.rect, a0);
         // Нажатие «вдавливает» и содержимое — вместе со стеклом
         const float ps = 1.0f - (1.0f - (float)mo.pressScale) * (float)m.press.value();
@@ -419,7 +422,7 @@ void ControlCenter::drawModules(ID2D1DeviceContext* d2d, float a0, float gridA) 
                           : m.id == Id::Project ? "rectangle.on.rectangle"
                           : m.id == Id::Calculator ? "plus.forwardslash.minus"
                           : "camera.viewfinder";
-            symbol(d2d, g, r.cx(), r.cy(), P(c.glyph), text, DWRITE_FONT_WEIGHT_REGULAR);
+            symbol(d2d, g, r.cx(), r.cy(), P(c.glyph), glyph, DWRITE_FONT_WEIGHT_REGULAR);
             break;
         }
         case Kind::Tile: {
@@ -434,7 +437,7 @@ void ControlCenter::drawModules(ID2D1DeviceContext* d2d, float a0, float gridA) 
             d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), ic / 2, ic / 2), brush_.Get());
             Color accentC = m.id == Id::Focus ? light.indigo : m.id == Id::Appearance ? light.label : light.blue;
             D2D1_COLOR_F accent = withAlpha(accentC, a);
-            D2D1_COLOR_F gc{lerpf(text.r, accent.r, onT), lerpf(text.g, accent.g, onT), lerpf(text.b, accent.b, onT), lerpf(text.a, accent.a, onT)};
+            D2D1_COLOR_F gc{lerpf(glyph.r, accent.r, onT), lerpf(glyph.g, accent.g, onT), lerpf(glyph.b, accent.b, onT), lerpf(glyph.a, accent.a, onT)};
             std::wstring t1, t2;
             switch (m.id) {
             case Id::WiFi:
@@ -479,17 +482,21 @@ void ControlCenter::drawModules(ID2D1DeviceContext* d2d, float a0, float gridA) 
             }
             if (t2.empty() && line2.empty()) {
                 // Одна строка — по центру плитки (по высоте заглавных)
-                textAt(d2d, t1, c.titleSize, SEMI, tx, r.cy() + P(c.titleSize * 0.35f), tw, text, s);
+                textAt(d2d, t1, c.titleSize, SEMI, tx, r.cy() + P(c.titleSize * 0.35f), tw, text, s, add);
             } else if (line2.empty()) {
-                textAt(d2d, t1, c.titleSize, SEMI, tx, r.y + P(c.titleBaseline), tw, text, s);
-                textAt(d2d, t2, c.subtitleSize, SEMI, tx, r.y + P(c.subtitleBaseline), tw, sub, s);
+                textAt(d2d, t1, c.titleSize, SEMI, tx, r.y + P(c.titleBaseline), tw, text, s, add);
+                textAt(d2d, t2, c.subtitleSize, SEMI, tx, r.y + P(c.subtitleBaseline), tw, sub, s, add);
             } else {
                 const float lh = P(c.titleSize * 1.18f);
                 const float shift = lh * 0.5f; // три строки вместо двух — поднимаем на половину строки
-                textAt(d2d, line1, c.titleSize, SEMI, tx, r.y + P(c.titleBaseline) - shift, tw, text, s);
-                textAt(d2d, line2, c.titleSize, SEMI, tx, r.y + P(c.titleBaseline) - shift + lh, tw, text, s);
-                textAt(d2d, t2, c.subtitleSize, SEMI, tx, r.y + P(c.subtitleBaseline) + lh - shift, tw, sub, s);
+                textAt(d2d, line1, c.titleSize, SEMI, tx, r.y + P(c.titleBaseline) - shift, tw, text, s, add);
+                textAt(d2d, line2, c.titleSize, SEMI, tx, r.y + P(c.titleBaseline) - shift + lh, tw, text, s, add);
+                textAt(d2d, t2, c.subtitleSize, SEMI, tx, r.y + P(c.subtitleBaseline) + lh - shift, tw, sub, s, add);
             }
+            // [M] Под курсором у плиток с подробной панелью проявляется «›» — по центру по высоте, у правого края
+            if (hv > 0.002f && m.id != Id::Appearance)
+                symbol(d2d, "chevron.right", r.right() - P(c.chevronRightX), r.cy(), P(c.chevronSize), withAlpha(V.chevron, a * hv),
+                       DWRITE_FONT_WEIGHT_MEDIUM, add);
             break;
         }
         case Kind::Square: {
@@ -513,13 +520,17 @@ void ControlCenter::drawModules(ID2D1DeviceContext* d2d, float a0, float gridA) 
             }
             float tw = r.w - pad * 2;
             float base = r.y + P(c.npTitleBaseline);
-            textAt(d2d, md.has && !md.title.empty() ? md.title : L"Не играет", c.titleSize, SEMI, r.x + pad, base, tw, text, s);
-            if (md.has) textAt(d2d, md.artist, c.subtitleSize, SEMI, r.x + pad, base + P(13), tw, sub, s);
+            // [A] русская macOS: без музыки — «Не исполняется»
+            textAt(d2d, md.has && !md.title.empty() ? md.title : L"Не исполняется", c.titleSize, SEMI, r.x + pad, base, tw,
+                   md.has ? text : sub, s, add);
+            if (md.has) textAt(d2d, md.artist, c.subtitleSize, SEMI, r.x + pad, base + P(13), tw, sub, s, add);
             float cy = r.y + P(c.npControlsY), cx = r.cx();
-            D2D1_COLOR_F gc = md.has ? text : dim;
-            symbol(d2d, "backward.fill", cx - P(c.npSkipDX), cy, P(c.npSkip), gc);
-            symbol(d2d, md.playing ? "pause.fill" : "play.fill", cx, cy, P(c.npPlay), md.has ? text : sub);
-            symbol(d2d, "forward.fill", cx + P(c.npSkipDX), cy, P(c.npSkip), gc);
+            // Без музыки кнопки «светятся» слабо (как в Tahoe), с музыкой — белые
+            D2D1_COLOR_F gc = md.has ? glyph : dim;
+            symbol(d2d, "backward.fill", cx - P(c.npSkipDX), cy, P(c.npSkip), gc, DWRITE_FONT_WEIGHT_SEMI_BOLD, !md.has && add);
+            symbol(d2d, md.playing ? "pause.fill" : "play.fill", cx, cy, P(c.npPlay), md.has ? glyph : sub, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                   !md.has && add);
+            symbol(d2d, "forward.fill", cx + P(c.npSkipDX), cy, P(c.npSkip), gc, DWRITE_FONT_WEIGHT_SEMI_BOLD, !md.has && add);
             break;
         }
         case Kind::Slider: {
@@ -528,31 +539,41 @@ void ControlCenter::drawModules(ID2D1DeviceContext* d2d, float a0, float gridA) 
                               : (svc_.audio ? (svc_.audio->muted() ? 0.0f : svc_.audio->volume()) : 0.5f);
             bool enabled = display ? (svc_.brightness && svc_.brightness->supported()) : (svc_.audio != nullptr);
             D2D1_COLOR_F tc = enabled ? text : dim;
+            D2D1_COLOR_F ic = enabled ? glyph : dim;
             textAt(d2d, display ? L"Дисплей" : L"Звук", c.titleSize, SEMI, r.x + P(c.sliderTitleX), r.y + P(c.sliderTitleBaseline),
-                   r.w - P(c.sliderTitleX) * 2, tc, s);
+                   r.w - P(c.sliderTitleX) * 2, tc, s, add);
+            // «›» — на высоте заголовка (по середине заглавных)
+            if (hv > 0.002f)
+                symbol(d2d, "chevron.right", r.right() - P(c.chevronRightX), r.y + P(c.sliderTitleBaseline - c.titleSize * 0.36f),
+                       P(c.chevronSize), withAlpha(V.chevron, a * hv), DWRITE_FONT_WEIGHT_MEDIUM, add);
             float ty = r.y + P(c.trackY);
-            float tx0 = r.x + P(c.trackStart);
+            float tx0 = r.x + P(display ? c.trackStart : c.soundTrackStart);
             float tx1 = r.right() - P(display ? c.trackEndInset : c.soundTrackEndInset);
             if (display) {
-                symbol(d2d, "sun.min.fill", r.x + P(c.sliderIconX), ty, P(c.sliderIconSmall), tc);
-                symbol(d2d, "sun.max.fill", r.right() - P(c.sliderIconRightX), ty, P(c.sliderIconBig), tc);
+                symbol(d2d, "sun.min.fill", r.x + P(c.sliderIconX), ty, P(c.sliderIconSmall), ic);
+                symbol(d2d, "sun.max.fill", r.right() - P(c.sliderIconRightX), ty, P(c.sliderIconBig), ic);
             } else {
-                symbol(d2d, svc_.audio && svc_.audio->muted() ? "speaker.slash.fill" : "speaker.fill", r.x + P(c.sliderIconX), ty,
-                       P(c.speakerSmall), tc);
-                symbol(d2d, "speaker.wave.3.fill", r.right() - P(c.soundIconRightX), ty, P(c.speakerBig), tc);
+                symbol(d2d, svc_.audio && svc_.audio->muted() ? "speaker.slash.fill" : "speaker.fill", r.x + P(c.speakerIconX), ty,
+                       P(c.speakerSmall), ic);
+                symbol(d2d, "speaker.wave.3.fill", r.right() - P(c.soundIconRightX), ty, P(c.speakerBig), ic);
                 // Кнопка выхода звука справа (как в Tahoe) — открывает список устройств
                 const float bx = r.right() - P(c.outputButtonX), bd = P(c.outputButtonSize);
-                brush_->SetColor(withAlpha(V.fill, a));
+                brush_->SetColor(withAlpha(V.button, a));
                 d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(bx, ty), bd / 2, bd / 2), brush_.Get());
-                symbol(d2d, "airplayaudio", bx, ty, bd * 0.55f, tc, DWRITE_FONT_WEIGHT_MEDIUM);
+                symbol(d2d, "airplayaudio", bx, ty, bd * 0.55f, ic, DWRITE_FONT_WEIGHT_MEDIUM);
             }
-            drawSliderTrack(d2d, tx0, tx1, ty, P(c.trackHeight), v, enabled, a);
+            // Ручка — сразу, пока курсор над модулем или тянут ползунок
+            const bool knob = (int)i == hover_ || (dragging_ && dragSlider_ == m.id);
+            drawSliderTrack(d2d, tx0, tx1, ty, P(c.trackHeight), v, enabled, a, knob ? 1.0f : 0.0f, P(c.knobWidth), P(c.knobHeight));
             break;
         }
         case Kind::Button: {
+            // [A] русская macOS: «Изменить настройки» («Edit Controls»); текст «светится» поверх стекла
             Font f = design().font(c.editTextSize, scale() * s, DWRITE_FONT_WEIGHT_MEDIUM, TextAlign::Center);
-            brush_->SetColor(text);
-            design().drawText(d2d, f, L"Изменить пункты…", toD2D(r), brush_.Get());
+            brush_->SetColor(sub);
+            if (add) d2d->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_ADD);
+            design().drawText(d2d, f, L"Изменить настройки", toD2D(r), brush_.Get());
+            if (add) d2d->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
             break;
         }
         }
@@ -886,7 +907,7 @@ void ControlCenter::setSlider(Id id, POINT p) {
     const auto& c = env_.cfg->theme().controlCenter;
     for (auto& m : modules_) {
         if (m.id != id) continue;
-        float tx0 = m.rect.x + pt(c.trackStart);
+        float tx0 = m.rect.x + pt(id == Id::Display ? c.trackStart : c.soundTrackStart);
         float tx1 = m.rect.right() - pt(id == Id::Display ? c.trackEndInset : c.soundTrackEndInset);
         float v = std::clamp((p.x - tx0) / std::max(1.0f, tx1 - tx0), 0.0f, 1.0f);
         if (id == Id::Display && svc_.brightness && svc_.brightness->supported()) svc_.brightness->setBrightness(v);

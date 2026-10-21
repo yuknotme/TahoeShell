@@ -159,7 +159,7 @@ void SettingsWindow::buildPanes() {
                        pick(RowKind::Popup, L"Вид значков", "theme.menuBar.trayIcons", {{"monochrome", L"Одноцветные"}, {"color", L"Цветные"}},
                             [cfg] { return std::string(cfg->theme().menuBar.trayMonochrome ? "monochrome" : "color"); })}});
 
-    // Пункт управления: какие модули показывать (как «Изменить пункты…» в Tahoe — здесь списком)
+    // Пункт управления: какие модули показывать (как «Изменить настройки» в Tahoe — здесь списком)
     Pane cc{PaneId::ControlCenter, L"Пункт управления", "switch.2", Color{0.56f, 0.56f, 0.58f, 1}, false, {}};
     cc.rows.push_back(text(L"Выберите, какие пункты показывать в Пункте управления. Они раскладываются по сетке "
                            L"слева направо, сверху вниз — в этом порядке."));
@@ -610,7 +610,7 @@ void SettingsWindow::drawSidebar(ID2D1DeviceContext* d2d, float a) {
     }
 
     // Разделы: значок-сквиркл и название; выбранный — капсула цвета акцента. Когда окно не в фокусе или ввод
-    // в поле поиска — выделение «неактивное»: серая капсула и обычный текст (как в окне «Изменить пункты» Tahoe)
+    // в поле поиска — выделение «неактивное»: серая капсула и обычный текст (как в окне «Изменить настройки» Tahoe)
     const bool emphasized = active_ && !searchFocused_;
     for (const Item& it : items_) {
         const Pane& p = panes_[it.pane];

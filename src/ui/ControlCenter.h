@@ -57,8 +57,9 @@ private:
         RectF rect;         // px, координаты содержимого (без анимации)
         Spring press{0};    // нажатие: модуль чуть «вдавливается»
         Spring on{0};       // включённость: белый круг/цвет значка появляются плавно
-        Spring hover{0};    // наведение: стекло светится изнутри
-        Spring glowX{0}, glowY{0}; // где свет (px): идёт за курсором, пока он над модулем
+        Spring hover{0};    // наведение: стекло ровно светлеет, проявляется «›»
+        bool hoverGoal = false;    // куда идёт наведение (с задержкой hoverDelay)
+        double hoverWait = 0;
     };
     // Строка подробной панели
     struct Row {
@@ -82,15 +83,18 @@ private:
     void setSlider(Id id, POINT p);
     bool isOn(Id id) const;
     void syncOn(bool snap);
+    // add — «светится» поверх стекла (plus-lighter: цвет прибавляется к стеклу)
     void symbol(ID2D1DeviceContext* d2d, const char* name, float cx, float cy, float sizePx, D2D1_COLOR_F c,
-                DWRITE_FONT_WEIGHT w = DWRITE_FONT_WEIGHT_SEMI_BOLD);
+                DWRITE_FONT_WEIGHT w = DWRITE_FONT_WEIGHT_SEMI_BOLD, bool add = false);
     void bluetoothRune(ID2D1DeviceContext* d2d, float cx, float cy, float sizePx, D2D1_COLOR_F c);
     // Строка по базовой линии (px), обрезка многоточием по ширине
     void textAt(ID2D1DeviceContext* d2d, const std::wstring& s, float sizePt, DWRITE_FONT_WEIGHT w, float x, float baseline,
-                float maxW, D2D1_COLOR_F c, float animScale);
+                float maxW, D2D1_COLOR_F c, float animScale, bool add = false);
     void decodeArtwork();
     void drawModules(ID2D1DeviceContext* d2d, float a, float gridAlpha);
-    void drawSliderTrack(ID2D1DeviceContext* d2d, float x0, float x1, float y, float th, float v, bool enabled, float a);
+    // knob — ручка под курсором (0..1), knobW/knobH — её размер (px)
+    void drawSliderTrack(ID2D1DeviceContext* d2d, float x0, float x1, float y, float th, float v, bool enabled, float a,
+                         float knob = 0, float knobW = 0, float knobH = 0);
 
     // Подробные панели
     void openDetail(Id id);

@@ -2,5 +2,5 @@ build/
 *.user
 .vs/
 reference/
-tools/compare/tune-job.json
+tools/compare/tune*-job.json
 __pycache__/

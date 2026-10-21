@@ -26,7 +26,7 @@ cbuffer Glass : register(b0)
     float4 rim2;            // rimSaturation, rimBase, rimPower, innerLine
     float4 adapt;           // adaptTarget, adaptAmount, outlineWidth, rimLod
     float4 glow;            // свечение изнутри: центр x, y (px), радиус (px), сила
-    float4 lift;            // подъём тёмного: насколько (над чёрным), ширина по яркости, —, —
+    float4 lift;            // подъём тёмного: насколько (над чёрным), ширина по яркости; вибрантность (степень), —
     float4 lut[16];         // d(x)/maxDisplacement для x = 0..1, 64 значения
 };
 
@@ -143,7 +143,16 @@ float4 PSMain(VSOut input) : SV_Target
     // --- тон ---
     const float3 W = float3(0.2126, 0.7152, 0.0722);
     float luma = dot(c, W);
-    c = lerp(luma.xxx, c, tone.y);
+    // Насыщенность. Вибрантность [M] (Mac пользователя: насыщенный оранжевый 0.77 остаётся 0.77; руководство Apple:
+    // средне насыщенный синий — ×1.5): бледные цвета подкрашиваются сильнее, яркие почти не меняются
+    float satK = tone.y;
+    if (lift.z > 0.0)
+    {
+        float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b));
+        float s = mx > 1e-3 ? (mx - mn) / mx : 0.0;
+        satK = 1.0 + (tone.y - 1.0) * pow(saturate(1.0 - s), lift.z);
+    }
+    c = lerp(luma.xxx, c, satK);
     // Адаптивность Regular-стекла [M]: яркость фона «сжимается» к среднему уровню —
     // над светлым стекло темнее фона, над тёмным светлее (оттенок и насыщенность сохраняются)
     if (adapt.y > 0.0)
@@ -160,14 +169,17 @@ float4 PSMain(VSOut input) : SV_Target
     c = lerp(c, tint.rgb, tint.a);
     c += tone.w * pow(1.0 - x, 3.0);
 
-    // --- свечение изнутри [A] WWDC25 «Meet Liquid Glass»: при взаимодействии материал светится изнутри —
-    // свет начинается под курсором и растекается по элементу (и на соседние). Гауссово пятно, «экраном»:
-    // светлее, но не выгорает в белое
-    float glowK = 0.0;
+    // --- свечение изнутри [A] WWDC25 «Meet Liquid Glass» («материал светится изнутри»), [M] Mac пользователя:
+    // под курсором модуль светлеет ровно по всей площади, кромка не меняется. Свет «экраном» — светлее, но не
+    // выгорает в белое. Радиус > 0 — пятно вокруг точки (glow.xy), 0 — вся форма
     if (glow.w > 0.0)
     {
-        float gd = length(p - glow.xy) / max(glow.z, 1.0);
-        glowK = glow.w * exp(-2.0 * gd * gd);
+        float glowK = glow.w;
+        if (glow.z > 0.0)
+        {
+            float gd = length(p - glow.xy) / glow.z;
+            glowK *= exp(-2.0 * gd * gd);
+        }
         c = 1.0 - (1.0 - c) * (1.0 - glowK);
     }
 
@@ -190,8 +202,7 @@ float4 PSMain(VSOut input) : SV_Target
     // у тёмного стекла кромка — светлая линия даже над чёрным фоном и не выгорает над светлым
     float k = saturate(light.z * s);
     float3 rimC = lerp(edge + k, 1.0 - (1.0 - edge) * (1.0 - k), lens.w);
-    // У курсора кромка ярче: свет «обегает» край формы
-    float rimMix = saturate(extra.x * band * s + glowK * band * 2.0);
+    float rimMix = saturate(extra.x * band * s);
     c = lerp(c, rimC, rimMix);
     c *= 1.0 - rim2.w * inner;
     c = saturate(c);

@@ -32,6 +32,8 @@ struct GlassStyle {
     float rimScreen = 0.0f;       // 0 — свет кромки прибавляется к цвету фона, 1 — «экраном» (над чёрным — светлая линия)
     // Подъём тёмного: над чёрным стекло светлеет на lift, с ростом яркости фона добавка гаснет (ширина liftWidth)
     float lift = 0.0f, liftWidth = 0.12f;
+    // Вибрантность: > 0 — насыщенность добавляется тем сильнее, чем бледнее цвет (степень); 0 — ровно для всех цветов
+    float vibrance = 0.0f;
     // Адаптивность: яркость под стеклом сжимается к adaptTarget на долю adaptAmount
     float adaptTarget = 0.40f;
     float adaptAmount = 0.0f;
@@ -204,12 +206,12 @@ struct ControlCenterTheme {
     float subtitleSize = 10;
     float sliderTitleX = 15.6f, sliderTitleBaseline = 20.1f;
     float trackY = 37.9f;     // центр полосы слайдера от верха модуля
-    float trackStart = 29.4f, trackEndInset = 30.9f;
-    float sliderIconX = 17.8f, sliderIconRightX = 20.6f; // центры значков от левого/правого края
-    float sliderIconSmall = 8.2f, sliderIconBig = 9.5f, speakerSmall = 10, speakerBig = 10;
+    float trackStart = 32.7f, trackEndInset = 33.6f, soundTrackStart = 30.9f;
+    float sliderIconX = 20.0f, sliderIconRightX = 20.9f, speakerIconX = 18.2f; // центры значков от левого/правого края
+    float sliderIconSmall = 13.6f, sliderIconBig = 12.5f, speakerSmall = 13, speakerBig = 13;
     float npArt = 36.4f, npPad = 13.5f, npTitleBaseline = 77.5f, npControlsY = 103.5f, npSkipDX = 33.8f, npPlay = 19, npSkip = 14.7f;
-    float editHeight = 21, editPadH = 13, editGap = 21.5f, editTextSize = 11; // кнопка «Изменить пункты…»
-    float soundTrackEndInset = 64, soundIconRightX = 53.7f, outputButtonX = 24.3f, outputButtonSize = 19; // «Звук» с кнопкой выхода
+    float editHeight = 21.8f, editPadH = 11, editGap = 15.5f, editTextSize = 11; // кнопка «Изменить настройки»
+    float soundTrackEndInset = 70, soundIconRightX = 53.7f, outputButtonX = 25, outputButtonSize = 23.6f; // «Звук» с кнопкой выхода
     struct Detail { // подробная панель (сети Wi-Fi, выход звука …)
         float padX = 14, padTop = 6, padBottom = 8;
         float headerHeight = 40, headerTitleSize = 13, headerBaseline = 25, switchWidth = 32, switchHeight = 18;
@@ -222,11 +224,13 @@ struct ControlCenterTheme {
     float trackHeight = 3.5f; // полоса слайдера
     float hudWidth = 266, hudHeight = 58, hudTrack = 3.2f, hudRadius = 17.5f, hudTitleSize = 11.5f;
     float hudTitleX = 15.6f, hudTitleBaseline = 21, hudTrackY = 37.9f, hudTrackStart = 29.4f, hudTrackEndInset = 35;
-    float hudIconX = 17.8f, hudIconRightX = 22, hudIcon = 10.5f, hudDotsDY = 4.8f;
+    float hudIconX = 18.2f, hudIconRightX = 22, hudIcon = 13, hudDotsDY = 4.8f;
     float hudHold = 1.5f;     // сколько индикатор висит после изменения, с
-    // Свечение изнутри модуля под курсором: сила (0..1) и радиус пятна в ячейках; при нажатии — сильнее, шире
-    // и растекается на соседние модули (доля pressSpread)
-    float hoverGlow = 0.10f, hoverGlowRadius = 0.9f, pressGlow = 0.22f, pressGlowRadius = 1.5f, pressSpread = 0.35f;
+    // Под курсором модуль ровно светлеет (свет «экраном», 0..1), при нажатии — сильнее. Стрелка «›» у модулей
+    // с подробной панелью и ручка ползунка — только под курсором
+    float hoverGlow = 0.05f, pressGlow = 0.10f;
+    float chevronSize = 11.5f, chevronRightX = 17.7f;   // chevron.right: кегль и центр от правого края модуля
+    float knobWidth = 16.4f, knobHeight = 12.7f;        // ручка ползунка
 };
 
 // Spotlight [M] — запись экрана WWDC25 (MacBook Pro 14", 0.866 px/pt)
@@ -252,6 +256,12 @@ struct VibrantColors {
     Color hover{1, 1, 1, 0.10f}, press{1, 1, 1, 0.16f};
     Color trackDark{1, 1, 1, 0.11f};  // дорожка в тёмном оформлении — светлее стекла (в светлом — темнее)
     Color ticks{1, 1, 1, 0.25f};      // деления под дорожкой индикатора громкости
+    // Текст «светится» поверх стекла (plus-lighter): к цвету стекла прибавляется серый (label, подписи, стрелка «›»)
+    bool plusLighter = false;
+    Color glyph{1, 1, 1, 1};          // символы на модулях (круглые кнопки, значки ползунков) — обычным цветом
+    Color chevron{0.35f, 0.35f, 0.35f, 1}; // «›» под курсором — тусклее заголовка (светится поверх стекла)
+    Color knob{1, 1, 1, 0.87f};       // ручка ползунка под курсором
+    Color button{1, 1, 1, 0.2f};      // круглая кнопка на модуле (выход звука)
 };
 
 // Общие правила стеклянных панелей (Spotlight, «Загрузки», окно трея, подробности Пункта управления):
@@ -334,7 +344,16 @@ struct Theme {
     StackTheme stack;
     PanelTheme panel;
     SettingsTheme settings;
-    VibrantColors vibrantLight;    // светлое содержимое (над тёмным стеклом)
+    // Светлое содержимое (над тёмным стеклом): подписи «светятся» поверх стекла
+    VibrantColors vibrantLight = [] {
+        VibrantColors v;
+        v.plusLighter = true;
+        v.tileSubtitle = v.secondary = Color{0.6f, 0.6f, 0.6f, 1};
+        v.tertiary = Color{0.3f, 0.3f, 0.3f, 1};
+        v.fill = Color{1, 1, 1, 0.15f};
+        v.trackDark = Color{0, 0, 0, 0.10f};
+        return v;
+    }();
     VibrantColors vibrantDark{{0, 0, 0, 0.85f}, {0, 0, 0, 0.6f}, {0, 0, 0, 0.5f}, {0, 0, 0, 0.3f},
                               {0, 0, 0, 0.08f}, {0, 0, 0, 0.10f}, {0, 0, 0, 0.10f}, {1, 1, 1, 1},
                               {0, 0, 0, 0.06f}, {0, 0, 0, 0.10f}, {0, 0, 0, 0.10f}, {0, 0, 0, 0.15f}};
@@ -390,7 +409,8 @@ struct Motion {
         SpringParams detailOpen{0.32, 0.86}, detailClose{0.26, 1.0};
         SpringParams press{0.12, 1.0}, toggle{0.22, 1.0};
         double pressScale = 0.95;
-        SpringParams hoverIn{0.16, 1.0}, hoverOut{0.40, 1.0}, glowFollow{0.10, 1.0};
+        SpringParams hoverIn{0.35, 1.0}, hoverOut{0.25, 1.0};
+        double hoverDelay = 0.08;   // свечение отзывается на курсор с задержкой, с
     } controlCenter;
     struct {
         SpringParams show{0.10, 1.0}, hide{0.12, 1.0}, expand{0.27, 0.70}, collapse{0.36, 1.0};

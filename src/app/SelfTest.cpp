@@ -202,6 +202,15 @@ void App::startSelfTest() {
         cc_.requestSnapshot(dir + L"cc-hover.png", nullptr);
         requestFrame();
     }});
+    // Ползунок под курсором: ручка у конца заливки и «›» у заголовка
+    S.push_back({100, [=]() mutable {
+        const auto& c = cfg_.theme().controlCenter;
+        cc_.testMouse(WM_MOUSEMOVE, c.cell * 2.0f, 4 * (c.cell + c.gap) + c.cell * 0.3f);
+    }});
+    S.push_back({450, [=]() mutable {
+        cc_.requestSnapshot(dir + L"cc-hover-slider.png", nullptr);
+        requestFrame();
+    }});
     S.push_back({200, [=]() mutable {
         const auto& c = cfg_.theme().controlCenter;
         const float x = 2 * (c.cell + c.gap) + c.cell * 0.5f, y = 2 * (c.cell + c.gap) + c.cell * 0.5f;
@@ -488,7 +497,7 @@ void App::startSelfTest() {
     S.push_back({200, [=]() mutable {
         check(settings_.testSearch(L"") == settings_.paneCount(), "clearing the settings search shows every pane");
         settings_.hide(false);
-        // «Изменить пункты…» в Пункте управления открывает настройки на разделе «Пункт управления»
+        // «Изменить настройки» в Пункте управления открывает настройки на разделе «Пункт управления»
         showSettings(SettingsWindow::PaneId::ControlCenter);
     }});
     S.push_back({450, [=]() mutable {
