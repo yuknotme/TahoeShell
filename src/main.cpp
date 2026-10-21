@@ -13,6 +13,7 @@
 #include <dbghelp.h>
 #include "core/Paths.h"
 #include "platform/Taskbar.h"
+#include "platform/Autostart.h"
 
 using namespace tahoe;
 
@@ -35,6 +36,7 @@ struct Args {
     std::wstring selfTest;
     std::wstring appearance; // --appearance light|dark: оформление поверх настроек (только в памяти — для проверок)
     std::wstring specimen;
+    std::wstring autostart;  // --autostart on|off: включить/выключить запуск при входе (задача планировщика + Run)
     std::vector<std::wstring> videoFrames; // --video-frames и всё после него
 };
 
@@ -55,6 +57,7 @@ Args parseArgs() {
         else if (s == L"--self-test" && i + 1 < argc) a.selfTest = argv[++i];
         else if (s == L"--appearance" && i + 1 < argc) a.appearance = argv[++i];
         else if (s == L"--specimen" && i + 1 < argc) a.specimen = argv[++i];
+        else if (s == L"--autostart" && i + 1 < argc) a.autostart = argv[++i];
         else if (s == L"--video-frames") {
             for (++i; i < argc; ++i) a.videoFrames.push_back(argv[i]);
         }
@@ -217,6 +220,15 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         int code = runVideoFrames(args.videoFrames);
         CoUninitialize();
         return code;
+    }
+    if (!args.autostart.empty()) {
+        // Включить/выключить запуск при входе той же командой, что и настройки
+        wchar_t exe[MAX_PATH * 2];
+        GetModuleFileNameW(nullptr, exe, (DWORD)std::size(exe));
+        std::wstring cmd = quote(exe) + L" --config " + quote(args.configDir);
+        if (!args.shaderDir.empty()) cmd += L" --shaders " + quote(args.shaderDir);
+        logInit(appDataDir() + L"utostart-log.txt");
+        return setAutostart(args.autostart == L"on", cmd) ? 0 : 1;
     }
     if (!args.specimen.empty()) {
         // Образец дизайн-системы для сравнения с эталоном (src/app/Specimen.cpp)
