@@ -1,4 +1,5 @@
 #include "ui/ControlCenter.h"
+#include <cmath>
 #include "core/Log.h"
 #include "design/Design.h"
 #include "platform/Launcher.h"
@@ -165,6 +166,7 @@ void ControlCenter::open(POINT anchorCenterTop, const MonitorInfo& monitor, Back
     RECT content{left, anchorCenterTop.y, left + w, anchorCenterTop.y + h};
     detail_ = detailShown_ = Id::None;
     detailT_.snap(0);
+    detailClock_ = 0;
     detailT_.setEpsilon(0.002);
     show(content, monitor, backdrop);
     buildLayout();
@@ -252,7 +254,20 @@ void ControlCenter::syncOn(bool snap) {
 }
 
 bool ControlCenter::tickContent(double dt) {
-    bool anim = detailT_.step(dt);
+    // Переход панель ↔ сетка по линейному времени и измеренной кривой [M]
+    bool anim = false;
+    {
+        const auto& mo = env_.cfg->motion().controlCenter;
+        const double goal = detail_ != Id::None ? 1.0 : 0.0;
+        if (detailClock_ != goal) {
+            const double step = dt / std::max(0.05, mo.detailDuration);
+            detailClock_ = goal > detailClock_ ? std::min(goal, detailClock_ + step) : std::max(goal, detailClock_ - step);
+            const double p = detailProgress();
+            const double f = detailCurve(p);
+            detailT_.snap(detailOpening() ? f : 1.0 - f);
+            anim = true;
+        }
+    }
     anim |= detailKnobGlass_.step(dt);
     anim |= endBounceTick(detailEndScale_, detailEndPhase_, dt);
     for (auto& m : modules_) {
@@ -288,7 +303,7 @@ void ControlCenter::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const
     const float k = (float)mo.appearScale;
     const float s = k + (1.0f - k) * a;
     const float t = detailShown_ != Id::None ? (float)std::clamp(detailT_.value(), 0.0, 1.2) : 0.0f;
-    const float gridA = std::clamp(1.0f - t * 1.6f, 0.0f, 1.0f);
+    const float gridA = detailShown_ != Id::None ? gridAlpha(t) : 1.0f;
     for (auto& m : modules_) {
         // Модуль, из которого растёт подробная панель, рисуется самой панелью
         if (detailShown_ != Id::None && m.id == detailShown_) continue;
@@ -426,8 +441,9 @@ void ControlCenter::drawContent(ID2D1DeviceContext* d2d, float a) {
     if (modules_.empty()) buildLayout();
     if (artworkSerial_ == 0 && svc_.media) decodeArtwork();
     const float t = detailShown_ != Id::None ? (float)std::clamp(detailT_.value(), 0.0, 1.0) : 0.0f;
-    const float gridA = std::clamp(1.0f - t * 1.6f, 0.0f, 1.0f);
-    if (gridA > 0.002f) drawModules(d2d, a, gridA);
+    const float gridA = detailShown_ != Id::None ? gridAlpha(t) : 1.0f;
+    const float srcA = detailShown_ != Id::None ? sourceAlpha(t) : 1.0f;
+    if (gridA > 0.002f || srcA > 0.002f) drawModules(d2d, a, gridA);
     if (detailShown_ != Id::None) drawDetail(d2d, a, t);
 }
 
@@ -442,7 +458,7 @@ void ControlCenter::drawModules(ID2D1DeviceContext* d2d, float a0, float gridA) 
     // до этого роль содержимого играет содержимое самой панели, которое едет вместе с формой (у ползунков это те же
     // заголовок и полоса). Плитка далеко внизу («Дисплей», «Звук») иначе показывала свой текст, пока панель ещё ехала
     const float tDetail = detailShown_ != Id::None ? (float)std::clamp(detailT_.value(), 0.0, 1.0) : 0.0f;
-    const float srcA = std::clamp(1.0f - tDetail / 0.1f, 0.0f, 1.0f);
+    const float srcA = detailShown_ != Id::None ? sourceAlpha(tDetail) : 1.0f;
     for (size_t i = 0; i < modules_.size(); ++i) {
         const Module& m = modules_[i];
         const bool source = detailShown_ != Id::None && m.id == detailShown_;
@@ -652,7 +668,7 @@ void ControlCenter::openDetail(Id id) {
         if (id == Id::Sound) svc_.devices->request(DeviceLists::Audio);
     }
     buildRows();
-    detailT_.setTarget(1.0, env_.cfg->motion().controlCenter.detailOpen);
+    if (detailClock_ >= 1.0) detailClock_ = 0.0; // с нуля (повторное раскрытие); с середины — продолжаем
     updateHitRegion();
     invalidate();
 }
@@ -660,7 +676,7 @@ void ControlCenter::openDetail(Id id) {
 void ControlCenter::closeDetail() {
     if (detail_ == Id::None) return;
     detail_ = Id::None;
-    detailT_.setTarget(0.0, env_.cfg->motion().controlCenter.detailClose);
+    // возврат идёт по часам от текущего положения
     rowPressed_ = -1;
     rowHover_ = -1;
     detailSliderHover_ = -1;
@@ -910,7 +926,54 @@ RectF ControlCenter::detailRect() const {
     return RectF{0, 0, width_, std::min(pt(detailHeightPt()), maxH)};
 }
 
-RectF ControlCenter::detailShape(float t) const { return lerpRect(detailFrom_, detailRect(), t); }
+double ControlCenter::detailProgress() const { return detailOpening() ? detailClock_ : 1.0 - detailClock_; }
+
+float ControlCenter::detailCurve(double p) const {
+    const auto& mo = env_.cfg->motion().controlCenter;
+    p = std::clamp(p, 0.0, 1.0);
+    auto sig = [&](double x) { return 1.0 / (1.0 + std::exp(-mo.detailCurveSteep * (x - mo.detailCurveCentre))); };
+    const double lin = std::clamp(mo.detailCurveLinear, 0.0, 1.0);
+    const double raw = lin * p + (1.0 - lin) * (sig(p) - sig(0.0));
+    const double full = lin + (1.0 - lin) * (sig(1.0) - sig(0.0));
+    return (float)std::clamp(raw / std::max(full, 1e-6), 0.0, 1.0);
+}
+
+static float smooth01(double x) {
+    const double c = std::clamp(x, 0.0, 1.0);
+    return (float)(c * c * (3.0 - 2.0 * c));
+}
+
+RectF ControlCenter::detailShape(float t) const {
+    // [M] Размер идёт по кривой (t), положение (верхний левый угол) переезжает между detailPosStart и detailPosEnd
+    // доли времени — в обе стороны: при раскрытии панель сначала растёт на месте плитки, при возврате сжимается на месте
+    const auto& mo = env_.cfg->motion().controlCenter;
+    const RectF from = detailFrom_, to = detailRect();
+    const float tc = std::clamp(t, 0.0f, 1.0f);
+    const float pPos = smooth01((detailProgress() - mo.detailPosStart) / std::max(0.01, mo.detailPosEnd - mo.detailPosStart));
+    const float tPos = detailOpening() ? pPos : 1.0f - pPos;
+    return RectF{from.x + (to.x - from.x) * tPos, from.y + (to.y - from.y) * tPos, from.w + (to.w - from.w) * tc,
+                 from.h + (to.h - from.h) * tc};
+}
+
+float ControlCenter::gridAlpha(float) const {
+    const auto& mo = env_.cfg->motion().controlCenter;
+    const double p = detailProgress();
+    // Раскрытие: сетка гаснет за первую треть времени; возврат: проявляется вместе с приходом панели к плитке
+    return detailOpening() ? 1.0f - smooth01(p / 0.35) : smooth01((p - mo.detailPosStart) / std::max(0.01, mo.detailPosEnd - mo.detailPosStart));
+}
+
+float ControlCenter::sourceAlpha(float t) const {
+    // Плитка-источник: при раскрытии прячется сразу (панель растёт из неё), при возврате — вместе с сеткой
+    return detailOpening() ? 1.0f - smooth01(detailProgress() / 0.2) : gridAlpha(t);
+}
+
+float ControlCenter::detailContentAlpha(float) const {
+    const auto& mo = env_.cfg->motion().controlCenter;
+    const double p = detailProgress();
+    // Содержимое панели: при раскрытии появляется в первой половине; при возврате держится, пока панель на месте,
+    // и гаснет, когда она начинает переезжать к плитке
+    return detailOpening() ? smooth01((p - 0.15) / 0.35) : 1.0f - smooth01((p - mo.detailPosStart) / 0.25);
+}
 
 void ControlCenter::drawDetail(ID2D1DeviceContext* d2d, float a0, float t) {
     const auto& c = env_.cfg->theme().controlCenter;
@@ -921,7 +984,7 @@ void ControlCenter::drawDetail(ID2D1DeviceContext* d2d, float a0, float t) {
     const float s = k + (1.0f - k) * a0; // масштаб появления — как у формы
     // [M] Содержимое панели видно почти весь переход (обрезается по форме): появляется, едва форма тронулась,
     // и при возврате держится до самого конца, гаснув лишь на последней десятой пути
-    const float ca = a0 * std::clamp((t - 0.03f) / 0.3f, 0.0f, 1.0f); // видно почти до самого конца, едет с формой
+    const float ca = a0 * detailContentAlpha(t);
     if (ca <= 0.002f) return;
     const VibrantColors& V = env_.cfg->vibrant(lightText_);
     D2D1_COLOR_F text = withAlpha(V.label, ca), sub = withAlpha(V.secondary, ca), faint = withAlpha(V.fill, ca);
