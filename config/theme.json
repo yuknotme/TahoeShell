@@ -70,8 +70,8 @@
     "gapRatio": 0.33,             // [M] промежуток между иконками / iconSize
     "paddingVRatio": 0.37,        // [M] поле сверху и снизу / iconSize (плашка = 1.74 × иконка)
     "paddingHRatio": 0.38,        // [M] поле по бокам / iconSize
-    "cornerRadiusRatio": 0.46,    // [M] радиус угла плашки / iconSize (обычная дуга, 15.5 px)
-    "bottomMargin": 4,            // [≈] зазор до края экрана
+    "cornerRadiusRatio": 0.435,   // [M] радиус угла плашки = 0.25 высоты плашки (Mac пользователя: 17/69, 21/83); дуга
+    "bottomMargin": 5,            // [M] зазор до края экрана (Mac пользователя, все три размера Dock)
     "dotSize": 4,                 // [M]
     "dotOffset": 6,               // [M] от низа плашки до центра точки
     "separatorWidth": 1,
@@ -278,66 +278,78 @@
   },
 
   "glass": {
-    // Dock: почти прозрачный, фон высветлен ~15% белого, ровная кромка 1 pt [M].
-    // [≈] Размытие и линза — по снимкам Tahoe (мини-плеер Music, переключатель приложений, Dock над обоями):
-    // то, что под стеклом, размыто и высветлено, край заметно «загибает» картинку. Было blur 1.5, bezel 12,
-    // thickness 12 — линза сдвигала фон на 6 px только в крайних 3 px, окно под Dock выглядело как через
-    // прозрачный пластик. [M] Снимок Tahoe в тёмном оформлении (The Verge, обои с чёрными линиями): под Dock линии
-    // размыты до гладкости (яркость внутри ровная 40–42 при 0–62 снаружи), плашка светлее фона на ~10 из 255.
-    // Сейчас — размытие 7 pt, край 18 pt, сдвиг до 14 px
+    // Dock [M] — Mac пользователя, записи экрана над тестовыми обоями (reference/user/mac/video, docs/tahoe-reference.md
+    // → «Стекло Dock по видео»): тон плашки = 0.69·фон + 0.185 (над чёрным 47, над белым 221 из 255) — это 31 % серого 0.6;
+    // размытие ~4–5 px, но ~25 % фона проходит почти резко (линии 1 px видны); кромка 1 px «экраном» ≈ 0.3 поверх
+    // цвета стекла, одинаковая по всему контуру; линза у края: смещение внутрь ≈ 0.21·h «полкой» на первых 0.08·h,
+    // гаснет к 0.18·h; тень только снизу (−3 %), по бокам нет. Подбор: tools/compare/dock-mac.py
     "light": {
-      "tint": [1.0, 1.0, 1.0, 0.15],
-      "saturation": 1.15,
+      "tint": [0.6, 0.6, 0.6, 0.31],
+      "saturation": 1.0,
       "brightness": 0.0,
-      "blur": 7.0,
-      "bezel": 18,
-      "thickness": 26,
+      "blur": 8.0,
+      "clarity": 0.25,
+      "clarityBlur": 2.0,
+      "lensProfile": "plateau",
+      "lensPlateau": 0.45,
+      "bezelRatio": 0.18,
+      "thicknessRatio": 0.23,
+      "bezel": 14,
+      "thickness": 16,
       "ior": 1.5,
       "refraction": 1.0,
-      "chroma": 0.04,
-      // Кромка [M, apple-guide-26/dock-full.png]: светлая линия цвета фона почти одинаковая по всему
-      // контуру (+35 к фону), сила кромки: rim — доля замены, specular — добавка света, rimBase — равномерность
-      "specular": 0.28,             // [M] подобрано по профилю кромки dock-full.png (tools/compare/dock-glass.py)
-      "lightAngle": -135,           // свет сверху слева (0 — справа, −90 — сверху)
-      "rim": 0.85,
+      "chroma": 0.0,
+      "specular": 0.3,
+      "lightAngle": -135,
+      "rim": 1.0,
       "rimWidth": 1.0,
-      "rimSaturation": 1.4,
-      "rimBase": 0.75,
-      "rimPower": 1.5,
-      "innerLine": 0.02,
+      "rimSaturation": 1.0,
+      "rimBase": 1.0,
+      "rimPower": 1.0,
+      "rimScreen": 1.0,
+      "rimFromGlass": 1.0,
+      "innerLine": 0.0,
       "innerGlow": 0.0,
-      "outline": [0, 0, 0, 0.02],
+      "outline": [0, 0, 0, 0.0],
+      "outlineWidth": 1.0,
+      "shadowRadius": 10,
+      "shadowOpacity": 0.035,
+      "shadowOffsetY": 5
+    },
+    // Тёмное оформление [≈]: замеров по видео нет (все записи — светлые). То же стекло, но серый тинта темнее:
+    // плашка над чёрным ≈ 32 (reference/macstories/dock-2x.png: плашка светлее фона на ~+33)
+    "dark": {
+      "tint": [0.4, 0.4, 0.4, 0.31],
+      "saturation": 1.0,
+      "brightness": 0.0,
+      "blur": 8.0,
+      "clarity": 0.25,
+      "clarityBlur": 2.0,
+      "lensProfile": "plateau",
+      "lensPlateau": 0.45,
+      "bezelRatio": 0.18,
+      "thicknessRatio": 0.23,
+      "bezel": 14,
+      "thickness": 16,
+      "ior": 1.5,
+      "refraction": 1.0,
+      "chroma": 0.0,
+      "specular": 0.3,
+      "lightAngle": -135,
+      "rim": 1.0,
+      "rimWidth": 1.0,
+      "rimSaturation": 1.0,
+      "rimBase": 1.0,
+      "rimPower": 1.0,
+      "rimScreen": 1.0,
+      "rimFromGlass": 1.0,
+      "innerLine": 0.0,
+      "innerGlow": 0.0,
+      "outline": [0, 0, 0, 0.0],
       "outlineWidth": 1.0,
       "shadowRadius": 12,
-      "shadowOpacity": 0.05,
-      "shadowOffsetY": 3
-    },
-    // [M] reference/macstories/dock-2x.png (Tahoe, тёмная тема, синие обои): плашка Dock и в тёмной теме
-    // светлее фона (+33/+27/+25 из 255 ≈ белый 0.16), кромка сверху ещё на +9 светлее — то же стекло, что и в светлой
-    "dark": {
-      "tint": [1.0, 1.0, 1.0, 0.16],
-      "saturation": 1.15,
-      "brightness": 0.0,
-      "blur": 7.0,
-      "bezel": 18,
-      "thickness": 26,
-      "ior": 1.5,
-      "refraction": 1.0,
-      "chroma": 0.04,
-      "specular": 0.26,
-      "lightAngle": -135,
-      "rim": 0.85,
-      "rimWidth": 1.0,
-      "rimSaturation": 1.4,
-      "rimBase": 0.7,
-      "rimPower": 1.5,
-      "innerLine": 0.02,
-      "innerGlow": 0.0,
-      "outline": [0, 0, 0, 0.06],
-      "outlineWidth": 1.0,
-      "shadowRadius": 14,
-      "shadowOpacity": 0.12,
-      "shadowOffsetY": 3
+      "shadowOpacity": 0.1,
+      "shadowOffsetY": 5
     },
     "tooltip": {
       "blur": 14.0,

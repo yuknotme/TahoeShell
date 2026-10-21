@@ -5,7 +5,9 @@
 //   * вертикальный луч преломляется по закону Снелла (n = 1.5); смещение выборки фона
 //     d(x) = h(x)·tan(θ1 − θ2) направлено ВНУТРЬ формы (выпуклая линза увеличивает край).
 //     Таблицу d(x) считает C++ (64 значения) — шейдер только интерполирует;
-//   * размытие (mip + тент), насыщенность, тинт;
+//   * размытие (mip + тент) + доля почти резкого слоя (clarity) [M]: Mac оставляет под стеклом ~25 % фона
+//     с размытием ~1 px — линии видны сквозь плашку;
+//   * насыщенность, тинт;
 //   * ровная светлая кромка (rim) + направленный блик + тонкий контур (outline) снаружи;
 //   * свечение изнутри у курсора (наведение, нажатие);
 //   * мягкая тень из того же SDF.
@@ -27,6 +29,7 @@ cbuffer Glass : register(b0)
     float4 adapt;           // adaptTarget, adaptAmount, outlineWidth, rimLod
     float4 glow;            // свечение изнутри: центр x, y (px), радиус (px), сила
     float4 lift;            // подъём тёмного: насколько (над чёрным), ширина по яркости; вибрантность (степень), —
+    float4 extra2;          // clarity (доля почти резкого слоя), его mip; rimFromGlass (кромка поверх цвета стекла); —
     float4 lut[16];         // d(x)/maxDisplacement для x = 0..1, 64 значения
 };
 
@@ -129,6 +132,7 @@ float4 PSMain(VSOut input) : SV_Target
     if (backdrop.z > 0.5)
     {
         c = sampleBlurred(uv, lod);
+        if (extra2.x > 0.0) c = lerp(c, sampleBlurred(uv, extra2.y), extra2.x);
         float2 ca = disp * lens.z / viewport.zw;
         float r = bgTex.SampleLevel(bgSampler, uv + ca, lod).r;
         float b = bgTex.SampleLevel(bgSampler, uv - ca, lod).b;
@@ -193,9 +197,11 @@ float4 PSMain(VSOut input) : SV_Target
     float2 L = normalize(light.xy);
     float facing = abs(dot(n, L));
     float s = rim2.y + (1.0 - rim2.y) * pow(facing, max(rim2.z, 0.01));
+    // Основа кромки: фон сразу за краем (Пункт управления) или сам цвет стекла (Dock [M]: над чёрным 47 → 106,
+    // над серым 128 → 168, над белым 221 → 237 — «экран» ≈ 0.3 поверх плашки)
     float3 edge = c;
-    if (backdrop.z > 0.5)
-        edge = bgTex.SampleLevel(bgSampler, (p + backdrop.xy + n * 1.0) / viewport.zw, adapt.w).rgb; // фон сразу за краем
+    if (backdrop.z > 0.5 && extra2.z < 1.0)
+        edge = lerp(bgTex.SampleLevel(bgSampler, (p + backdrop.xy + n * 1.0) / viewport.zw, adapt.w).rgb, c, extra2.z);
     float edgeLuma = dot(edge, W);
     edge = lerp(edgeLuma.xxx, edge, rim2.x);            // насыщеннее фона
     // и ярче — больше там, где край «ловит» свет. Прибавкой (как у Dock и меню) или «экраном» [M] sc-volume-hud:

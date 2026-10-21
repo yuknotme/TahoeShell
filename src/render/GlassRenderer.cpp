@@ -24,6 +24,7 @@ struct alignas(16) GlassCB {
     float adapt[4];
     float glow[4];
     float lift[4];
+    float extra2[4];   // clarity, clarityLod, rimFromGlass, —
     float lut[64];
 };
 static_assert(sizeof(GlassCB) % 16 == 0);
@@ -57,6 +58,19 @@ float snellTable(float thicknessPx, float bezelPx, float ior, float out[64]) {
     }
     for (int i = 0; i < 64; ++i) out[i] = maxD > 0 ? raw[i] / maxD : 0.0f;
     return maxD;
+}
+
+// Профиль «полка» [M]: d = 1 на x < p, дальше (1 − (x − p)/(1 − p))^3 — быстрый спад с длинным хвостом.
+// Максимум — толщина (в px), возвращается как maxD.
+float plateauTable(float thicknessPx, float p, float out[64]) {
+    p = std::clamp(p, 0.0f, 0.95f);
+    for (int i = 0; i < 64; ++i) {
+        float x = i / 63.0f;
+        float s = x <= p ? 0.0f : (x - p) / (1.0f - p);
+        float f = 1.0f - s;
+        out[i] = f * f * f;
+    }
+    return thicknessPx;
 }
 
 } // namespace
@@ -164,10 +178,11 @@ void GlassRenderer::draw(ID3D11RenderTargetView* rtv, UINT surfaceW, UINT surfac
     cb.shape[2] = s.opacity;
     cb.shape[3] = refrScale;
     // Толщина ограничена размером фигуры: тонкая капсула не может быть толще своей половины
-    const float bezelPx = std::min(bezelPt * scale, std::min(s.rect.w, s.rect.h) * 0.5f);
-    const float thickPx = std::min(style.thickness * scale, std::min(s.rect.w, s.rect.h) * 0.5f);
+    const float minSide = std::min(s.rect.w, s.rect.h);
+    const float bezelPx = std::min(style.bezelRatio > 0 && s.bezelOverride < 0 ? style.bezelRatio * minSide : bezelPt * scale, minSide * 0.5f);
+    const float thickPx = std::min(style.thicknessRatio > 0 ? style.thicknessRatio * minSide : style.thickness * scale, minSide * 0.5f);
     cb.lens[0] = bezelPx;
-    cb.lens[1] = snellTable(thickPx, bezelPx, style.ior, cb.lut);
+    cb.lens[1] = style.lensProfile == 1 ? plateauTable(thickPx, style.lensPlateau, cb.lut) : snellTable(thickPx, bezelPx, style.ior, cb.lut);
     cb.lens[2] = style.chroma;
     cb.lens[3] = style.rimScreen;
     cb.tone[0] = lod;
@@ -205,6 +220,10 @@ void GlassRenderer::draw(ID3D11RenderTargetView* rtv, UINT surfaceW, UINT surfac
     cb.lift[0] = style.lift;
     cb.lift[1] = style.liftWidth;
     cb.lift[2] = style.vibrance;
+    const float clarityPx = style.clarityBlur * scale;
+    cb.extra2[0] = std::clamp(style.clarity, 0.0f, 1.0f);
+    cb.extra2[1] = clarityPx > 1.0f ? std::log2(clarityPx) : 0.0f;
+    cb.extra2[2] = std::clamp(style.rimFromGlass, 0.0f, 1.0f);
 
     D3D11_MAPPED_SUBRESOURCE m{};
     if (FAILED(ctx->Map(cb_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;

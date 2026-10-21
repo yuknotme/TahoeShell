@@ -63,6 +63,13 @@ void readGlass(const Json& j, GlassStyle& g) {
     readF(j["thickness"], g.thickness);
     readF(j["ior"], g.ior);
     readF(j["refraction"], g.refraction);
+    if (j["lensProfile"].isString()) g.lensProfile = j["lensProfile"].str() == "plateau" ? 1 : 0;
+    readF(j["lensPlateau"], g.lensPlateau);
+    readF(j["bezelRatio"], g.bezelRatio);
+    readF(j["thicknessRatio"], g.thicknessRatio);
+    readF(j["clarity"], g.clarity);
+    readF(j["clarityBlur"], g.clarityBlur);
+    readF(j["rimFromGlass"], g.rimFromGlass);
     readF(j["chroma"], g.chroma);
     readF(j["specular"], g.specular);
     readF(j["lightAngle"], g.lightAngle);
