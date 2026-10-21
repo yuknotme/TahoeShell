@@ -42,6 +42,7 @@ public:
     void forgetBackdrops() { hide(false); regions_.clear(); backdrop_ = nullptr; }
     // Самопроверка: событие мыши в координатах содержимого (pt)
     void testMouse(UINT msg, float xPt, float yPt);
+    bool testMode() const { return testMode_; } // самопроверка: ввод синтетический, систему не трогать
 
     // Закрывать по клику мимо (окно-исключение — например, значок в строке меню, который сам переключает)
     bool dismissOnOutsideClick = true;
@@ -87,7 +88,8 @@ protected:
     ComPtr<ID2D1SolidColorBrush> brush_;
     Spring appear_{0};
 
-private:
+bool testMode_ = false;
+    private:
     static LRESULT CALLBACK visualProc(HWND, UINT, WPARAM, LPARAM);
     static LRESULT CALLBACK hitProc(HWND, UINT, WPARAM, LPARAM);
     static void updateWatch(); // нужны ли хуку нажатия кнопок

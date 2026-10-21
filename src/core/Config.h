@@ -257,10 +257,11 @@ struct ControlCenterTheme {
     float hoverGlow = 0.05f, pressGlow = 0.10f;
     float chevronSize = 12, chevronRightX = 19;         // chevron.right: кегль и центр от правого края модуля
     float knobWidth = 18, knobHeight = 14;              // ручка ползунка
-    // [M] Mac пользователя (видео Пункта управления): пока ползунок зажат, белая «таблетка» становится стеклянным
-    // кружком ≈ 24 pt — чуть светлее плитки, с тонкой кромкой, а белая заливка полосы под ним приглушена
-    float knobPressSize = 24;
-    float knobPressFill = 0.10f, knobPressRim = 0.28f, knobPressDim = 0.55f;
+    // [M] Mac пользователя (видео Пункта управления, маска отклонения от цвета плитки): пока ползунок зажат, белая
+    // таблетка становится стеклянным скруглённым прямоугольником 24 × 19 (угол ≈ 5) — ровно светлее плитки на ~20/255,
+    // с подсветкой левого и правого боков; белая заливка полосы под ним приглушена до ~165/255. Плитка при этом не меняется
+    float knobPressWidth = 24, knobPressHeight = 19, knobPressRadius = 5;
+    float knobPressFill = 0.16f, knobPressEdge = 0.4f, knobPressDim = 0.55f;
 };
 
 // Spotlight [M] — запись экрана WWDC25 (MacBook Pro 14", 0.866 px/pt)

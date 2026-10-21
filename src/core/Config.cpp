@@ -389,9 +389,11 @@ bool Config::load(const std::wstring& dir) {
         readF(cc["chevronRightX"], c.chevronRightX);
         readF(cc["knobWidth"], c.knobWidth);
         readF(cc["knobHeight"], c.knobHeight);
-        readF(cc["knobPressSize"], c.knobPressSize);
+        readF(cc["knobPressWidth"], c.knobPressWidth);
+        readF(cc["knobPressHeight"], c.knobPressHeight);
+        readF(cc["knobPressRadius"], c.knobPressRadius);
         readF(cc["knobPressFill"], c.knobPressFill);
-        readF(cc["knobPressRim"], c.knobPressRim);
+        readF(cc["knobPressEdge"], c.knobPressEdge);
         readF(cc["knobPressDim"], c.knobPressDim);
         readF(cc["hudRadius"], c.hudRadius);
         readF(cc["hudTitleSize"], c.hudTitleSize);

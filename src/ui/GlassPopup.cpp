@@ -333,6 +333,7 @@ void GlassPopup::requestSnapshot(std::wstring path, std::function<void()> done) 
 }
 
 void GlassPopup::testMouse(UINT msg, float xPt, float yPt) {
+    testMode_ = true;
     onMouse(msg, POINT{(LONG)std::round(pt(xPt)), (LONG)std::round(pt(yPt))});
 }
 

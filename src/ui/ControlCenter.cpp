@@ -137,6 +137,7 @@ void ControlCenter::buildLayout() {
         Module m{id, k, r};
         m.press.setEpsilon(0.002);
         m.on.setEpsilon(0.002);
+        m.knobGlass.setEpsilon(0.002);
         modules_.push_back(m);
     };
     int rows = 0;
@@ -254,6 +255,7 @@ bool ControlCenter::tickContent(double dt) {
     for (auto& m : modules_) {
         anim |= m.press.step(dt);
         anim |= m.on.step(dt);
+        anim |= m.knobGlass.step(dt);
         if (m.hoverWait > 0) {
             m.hoverWait -= dt;
             if (m.hoverWait <= 0) {
@@ -380,26 +382,33 @@ void ControlCenter::drawSliderTrack(ID2D1DeviceContext* d2d, float x0, float x1,
     // [M] Ручка под курсором — белая «таблетка» у конца заливки: на 100 % её правый край совпадает с концом полосы
     const float kx = x0 + knobW / 2 + (x1 - x0 - knobW) * t;
     const float g = std::clamp(glass, 0.0f, 1.0f);
+    // [M] Зажатый ползунок: таблетка вырастает в стеклянный скруглённый прямоугольник (центр тот же) — ровно светлее
+    // плитки, с подсветкой боков; белая заливка полосы под ним приглушена (стекло «впитывает» её).
+    // Размеры и силы — theme.controlCenter.knobPress*. Переход — плавный рост формы и перекрёстное растворение
+    const auto& c = env_.cfg->theme().controlCenter;
+    const float gw = knobW + (pt(c.knobPressWidth) - knobW) * g, gh = knobH + (pt(c.knobPressHeight) - knobH) * g;
+    const float gr = knobH / 2 + (pt(c.knobPressRadius) - knobH / 2) * g;
+    const D2D1_ROUNDED_RECT shape = D2D1::RoundedRect(D2D1::RectF(kx - gw / 2, y - gh / 2, kx + gw / 2, y + gh / 2), gr, gr);
     if (g > 0.001f) {
-        // [M] Зажатый ползунок: таблетка становится стеклянным кружком — чуть светлее плитки, с тонкой кромкой,
-        // белая заливка полосы под ним приглушена (стекло «впитывает» её). Размер и силы — theme.controlCenter.knobPress*
-        const auto& c = env_.cfg->theme().controlCenter;
-        const float d = pt(c.knobPressSize);
-        const float gx = x0 + d / 2 + (x1 - x0 - d) * t;
-        const D2D1_ELLIPSE disc = D2D1::Ellipse(D2D1::Point2F(gx, y), d / 2, d / 2);
-        d2d->PushAxisAlignedClip(D2D1::RectF(gx - d / 2, y - th / 2, gx + d / 2, y + th / 2), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        d2d->PushAxisAlignedClip(D2D1::RectF(kx - gw / 2, y - th / 2, kx + gw / 2, y + th / 2), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         brush_->SetColor(withAlpha(V.track, a * g * c.knobPressDim));
-        d2d->FillEllipse(disc, brush_.Get());
+        d2d->FillRoundedRectangle(shape, brush_.Get());
         d2d->PopAxisAlignedClip();
         brush_->SetColor(withAlpha(Color{1, 1, 1, 1}, a * g * c.knobPressFill));
-        d2d->FillEllipse(disc, brush_.Get());
-        brush_->SetColor(withAlpha(Color{1, 1, 1, 1}, a * g * c.knobPressRim));
-        d2d->DrawEllipse(disc, brush_.Get(), pt(1.0f));
+        d2d->FillRoundedRectangle(shape, brush_.Get());
+        // Подсветка боков: белым у левого и правого края, ничего сверху и снизу
+        ComPtr<ID2D1GradientStopCollection> stops;
+        const D2D1_GRADIENT_STOP gs[3] = {{0.0f, D2D1::ColorF(1, 1, 1, a * g * c.knobPressEdge)}, {0.5f, D2D1::ColorF(1, 1, 1, 0.0f)},
+                                           {1.0f, D2D1::ColorF(1, 1, 1, a * g * c.knobPressEdge)}};
+        d2d->CreateGradientStopCollection(gs, 3, &stops);
+        ComPtr<ID2D1LinearGradientBrush> edge;
+        d2d->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(kx - gw / 2, y), D2D1::Point2F(kx + gw / 2, y)),
+                                       stops.Get(), &edge);
+        if (edge) d2d->DrawRoundedRectangle(shape, edge.Get(), pt(1.5f));
     }
     if (g < 0.999f) {
         brush_->SetColor(withAlpha(V.knob, a * knob * (1.0f - g)));
-        d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(kx - knobW / 2, y - knobH / 2, kx + knobW / 2, y + knobH / 2), knobH / 2, knobH / 2),
-                                  brush_.Get());
+        d2d->FillRoundedRectangle(shape, brush_.Get());
     }
 }
 
@@ -596,7 +605,7 @@ void ControlCenter::drawModules(ID2D1DeviceContext* d2d, float a0, float gridA) 
             // Ручка — сразу, пока курсор над модулем или тянут ползунок; зажатая — стеклянный кружок (пружина press)
             const bool knob = (int)i == hover_ || (dragging_ && dragSlider_ == m.id);
             drawSliderTrack(d2d, tx0, tx1, ty, P(c.trackHeight), v, enabled, a, knob ? 1.0f : 0.0f, P(c.knobWidth), P(c.knobHeight),
-                            (float)std::clamp(m.press.value(), 0.0, 1.0));
+                            (float)std::clamp(m.knobGlass.value(), 0.0, 1.0));
             break;
         }
         case Kind::Button: {
@@ -944,6 +953,7 @@ void ControlCenter::setSlider(Id id, POINT p) {
         float tx0 = m.rect.x + pt(id == Id::Display ? c.trackStart : c.soundTrackStart);
         float tx1 = m.rect.right() - pt(id == Id::Display ? c.trackEndInset : c.soundTrackEndInset);
         float v = std::clamp((p.x - tx0) / std::max(1.0f, tx1 - tx0), 0.0f, 1.0f);
+        if (testMode()) continue; // самопроверка: яркость и громкость системы не трогаем
         if (id == Id::Display && svc_.brightness && svc_.brightness->supported()) svc_.brightness->setBrightness(v);
         if (id == Id::Sound && svc_.audio) svc_.audio->setVolume(v);
     }
@@ -1049,7 +1059,7 @@ void ControlCenter::onMouse(UINT msg, POINT p) {
                 dragging_ = true;
                 dragSlider_ = modules_[idx].id;
                 pressed_ = -1;
-                modules_[idx].press.setTarget(1.0, mo.press); // [M] ручка становится стеклянной
+                modules_[idx].knobGlass.setTarget(1.0, mo.press); // [M] ручка становится стеклянной, плитка — нет
                 setSlider(dragSlider_, p);
             }
         }
@@ -1063,7 +1073,7 @@ void ControlCenter::onMouse(UINT msg, POINT p) {
         if (dragging_) {
             dragging_ = false;
             for (auto& m : modules_)
-                if (m.id == dragSlider_) m.press.setTarget(0.0, mo.press);
+                if (m.id == dragSlider_) m.knobGlass.setTarget(0.0, mo.press);
         } else if (idx >= 0 && idx == pressed_) {
             activate(modules_[idx], p);
         }

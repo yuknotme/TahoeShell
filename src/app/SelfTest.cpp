@@ -211,6 +211,26 @@ void App::startSelfTest() {
         cc_.requestSnapshot(dir + L"cc-hover-slider.png", nullptr);
         requestFrame();
     }});
+    // Зажатый ползунок: таблетка становится стеклянным прямоугольником, плитка не «вдавливается» [M]
+    // (в режиме самопроверки яркость и громкость системы не трогаются)
+    S.push_back({100, [=]() mutable {
+        const auto& c = cfg_.theme().controlCenter;
+        const float x = c.cell * 2.0f, y = 4 * (c.cell + c.gap) + c.trackY;
+        cc_.testMouse(WM_MOUSEMOVE, x, y);
+        cc_.testMouse(WM_LBUTTONDOWN, x, y);
+    }});
+    S.push_back({300, [=]() mutable {
+        cc_.requestSnapshot(dir + L"cc-press-slider.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({100, [=]() mutable {
+        const auto& c = cfg_.theme().controlCenter;
+        cc_.testMouse(WM_LBUTTONUP, c.cell * 2.0f, 4 * (c.cell + c.gap) + c.trackY);
+    }});
+    S.push_back({350, [=]() mutable {
+        cc_.requestSnapshot(dir + L"cc-release-slider.png", nullptr);
+        requestFrame();
+    }});
     S.push_back({200, [=]() mutable {
         const auto& c = cfg_.theme().controlCenter;
         const float x = 2 * (c.cell + c.gap) + c.cell * 0.5f, y = 2 * (c.cell + c.gap) + c.cell * 0.5f;
