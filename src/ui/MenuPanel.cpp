@@ -100,7 +100,7 @@ void MenuPanel::open(std::vector<MenuItem> items, POINT anchor, int flipRightX, 
     ensureWindow();
     items_ = std::move(items);
     monitor_ = monitor;
-    scale_ = env_.cfg->scaleFor(monitor.scale, monitor.rect);
+    scale_ = env_.cfg->scaleFor(monitor.scale);
     highlight_ = -1;
     blinkDone_ = nullptr;
     layoutRows();

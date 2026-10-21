@@ -43,7 +43,7 @@ void TrayPopup::build() {
 }
 
 RECT TrayPopup::contentRectFor(POINT anchor) const {
-    const float scale = env_.cfg->scaleFor(monitor_.scale, monitor_.rect);
+    const float scale = env_.cfg->scaleFor(monitor_.scale);
     const auto& tp = env_.cfg->theme().trayPopup;
     int w = (int)std::ceil(width_ * scale), h = (int)std::ceil(height_ * scale);
     // Под кнопкой по центру, у края экрана — сдвиг внутрь (как Пункт управления)

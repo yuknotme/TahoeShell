@@ -12,7 +12,7 @@ void VolumeHud::showVolume(POINT anchor, const MonitorInfo& monitor, Backdrop* b
     shownFor_ = 0;
     if (!isOpen()) {
         const auto& c = env_.cfg->theme().controlCenter;
-        const float s = env_.cfg->scaleFor(monitor.scale, monitor.rect);
+        const float s = env_.cfg->scaleFor(monitor.scale);
         int w = (int)std::ceil(c.hudWidth * s), h = (int)std::ceil(c.hudHeight * s);
         // Как Пункт управления: по центру под значком, у края экрана — сдвиг внутрь
         const int margin = (int)std::round(c.screenMargin * s);
@@ -48,9 +48,10 @@ void VolumeHud::drawContent(ID2D1DeviceContext* d2d, float a) {
     // Цвета — общие с модулем «Звук» Пункта управления (theme.vibrant)
     const VibrantColors V = env_.cfg->vibrant(lightText_);
     auto vc = [&](Color c) { return D2D1::ColorF(c.r, c.g, c.b, c.a * a); };
-    const D2D1_COLOR_F text = vc(V.label);
+    const D2D1_COLOR_F text = vc(V.label), glyph = vc(V.glyph);
+    const float dy = pt(cc.symbolDY);
 
-    // Название устройства — как заголовок модуля Пункта управления (11.5 pt полужирный), по базовой линии
+    // Название устройства — как заголовок модуля Пункта управления (полужирный, «светится» поверх стекла), по базовой линии
     Font f = design().font(cc.hudTitleSize, scale(), DWRITE_FONT_WEIGHT_SEMI_BOLD);
     float tx = pt(cc.hudTitleX);
     if (auto lay = design().layout(f, device_, W - tx * 2, f.lineHeight * 2)) {
@@ -64,13 +65,15 @@ void VolumeHud::drawContent(ID2D1DeviceContext* d2d, float a) {
         DWRITE_TEXT_METRICS tm{};
         lay->GetMetrics(&tm);
         brush_->SetColor(text);
+        if (V.plusLighter) d2d->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_ADD);
         d2d->DrawTextLayout(D2D1::Point2F(tx, pt(cc.hudTitleBaseline) - (tm.top + lm.baseline)), lay.Get(), brush_.Get());
+        if (V.plusLighter) d2d->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
     }
     float ty = pt(cc.hudTrackY);
-    brush_->SetColor(text);
-    design().drawSymbol(d2d, muted_ ? "speaker.slash.fill" : "speaker.fill", D2D1::Point2F(pt(cc.hudIconX), ty), pt(cc.hudIcon),
+    brush_->SetColor(glyph);
+    design().drawSymbol(d2d, muted_ ? "speaker.slash.fill" : "speaker.fill", D2D1::Point2F(pt(cc.hudIconX), ty + dy), pt(cc.hudIcon),
                         brush_.Get());
-    design().drawSymbol(d2d, "speaker.wave.3.fill", D2D1::Point2F(W - pt(cc.hudIconRightX), ty), pt(cc.hudIcon), brush_.Get());
+    design().drawSymbol(d2d, "speaker.wave.3.fill", D2D1::Point2F(W - pt(cc.hudIconRightX), ty + dy), pt(cc.hudIcon), brush_.Get());
     float x0 = pt(cc.hudTrackStart), x1 = W - pt(cc.hudTrackEndInset), th = pt(cc.hudTrack);
     brush_->SetColor(vc(V.track));
     d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x0, ty - th / 2, x1, ty + th / 2), th / 2, th / 2), brush_.Get());

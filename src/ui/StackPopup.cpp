@@ -27,7 +27,7 @@ void StackPopup::open(const std::wstring& folder, const std::wstring& title, POI
     std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return CompareFileTime(&a.t, &b.t) > 0; });
     if ((int)entries.size() > st.maxItems) entries.resize(st.maxItems);
 
-    const float scale = env_.cfg->scaleFor(monitor.scale, monitor.rect);
+    const float scale = env_.cfg->scaleFor(monitor.scale);
     int rows = std::max(1, std::min(st.maxRows, ((int)entries.size() + st.columns - 1) / st.columns));
     float wPt = st.columns * st.cell + pn.padding * 2, hPt = st.headerHeight + rows * st.cell + pn.padding;
     int w = (int)std::ceil(wPt * scale), hh = (int)std::ceil(hPt * scale);

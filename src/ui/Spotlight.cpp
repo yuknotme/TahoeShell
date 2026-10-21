@@ -18,7 +18,7 @@ void Spotlight::toggle(const MonitorInfo& monitor, Backdrop* backdrop) {
     const auto& mo = env_.cfg->motion().spotlight;
     openSpring = &mo.show;
     closeSpring = &mo.hide;
-    const float s = env_.cfg->scaleFor(monitor.scale, monitor.rect);
+    const float s = env_.cfg->scaleFor(monitor.scale);
     // Окно — под самую большую панель; форма стекла внутри него растёт и сжимается
     maxW_ = t.width * (float)mo.expandWidth;
     maxH_ = t.barHeight + t.listPad * 2 + t.maxRows * t.rowHeight;

@@ -114,6 +114,8 @@ void readVibrant(const Json& j, VibrantColors& v) {
     readColor(j["chevron"], v.chevron);
     readColor(j["knob"], v.knob);
     readColor(j["button"], v.button);
+    readColor(j["glyphSecondary"], v.glyphSecondary);
+    readColor(j["placeholder"], v.placeholder);
 }
 
 void readPalette(const Json& j, Palette& p) {
@@ -241,19 +243,11 @@ bool Config::load(const std::wstring& dir) {
     if (okT) {
         Theme th;
         th.appearance = t["appearance"].str("auto");
-        // uiScale: число — множитель; "auto" — подбор под экран (по умолчанию). scale.reference/max — подбор
-        if (t["uiScale"].isString()) {
-            th.uiScaleAuto = t["uiScale"].str() == "auto";
-            th.uiScale = 1.0f;
-        } else {
-            readF(t["uiScale"], th.uiScale);
-            th.uiScaleAuto = false;
-        }
-        readF(t.at("uiScaleAuto.reference"), th.uiScaleReference);
+        // uiScale: множитель к масштабу Windows, 1 — как на Mac (прежнее "auto" — тоже 1)
+        if (!t["uiScale"].isString()) readF(t["uiScale"], th.uiScale);
+        th.uiScale = std::clamp(th.uiScale, 0.5f, 3.0f);
         readF(t["cornerExponent"], th.cornerExponent);
         th.cornerExponent = std::clamp(th.cornerExponent, 2.0f, 5.0f);
-        readF(t.at("uiScaleAuto.max"), th.uiScaleMax);
-        th.uiScale = std::clamp(th.uiScale, 0.5f, 3.0f);
         if (t.at("font.family").isArray()) {
             th.fontFamilies.clear();
             for (auto& f : t.at("font.family").items()) th.fontFamilies.push_back(widen(f.str()));
@@ -330,6 +324,7 @@ bool Config::load(const std::wstring& dir) {
         readF(cc["soundIconRightX"], c.soundIconRightX);
         readF(cc["outputButtonX"], c.outputButtonX);
         readF(cc["outputButtonSize"], c.outputButtonSize);
+        readF(cc["outputButtonGlyph"], c.outputButtonGlyph);
         {
             const Json& dj = cc["detail"];
             auto& d = c.detail;
@@ -352,6 +347,7 @@ bool Config::load(const std::wstring& dir) {
         readF(cc["sliderTitleX"], c.sliderTitleX);
         readF(cc["sliderTitleBaseline"], c.sliderTitleBaseline);
         readF(cc["trackY"], c.trackY);
+        readF(cc["symbolDY"], c.symbolDY);
         readF(cc["trackStart"], c.trackStart);
         readF(cc["trackEndInset"], c.trackEndInset);
         readF(cc["soundTrackStart"], c.soundTrackStart);
@@ -487,6 +483,7 @@ bool Config::load(const std::wstring& dir) {
         b.trayDetail = std::clamp(b.trayDetail, 0.0f, 1.0f);
         readF(mb["highlightHeight"], b.highlightHeight);
         readF(mb["highlightRadius"], b.highlightRadius);
+        readF(mb["activePaddingH"], b.activePaddingH);
         b.glassBackground = mb["background"].str("transparent") == "glass";
         readF(mb["textShadow"], b.textShadow);
         readF(mb["highlightOnLight"], b.highlightOnLight);
@@ -629,15 +626,6 @@ bool Config::load(const std::wstring& dir) {
 }
 
 std::wstring Config::userPath() { return appDataDir() + L"\\user.json"; }
-
-float Config::scaleFor(float dpiScale, const RECT& r) const {
-    float k = theme_.uiScale;
-    if (theme_.uiScaleAuto && dpiScale > 0) {
-        float shortPt = std::min(r.right - r.left, r.bottom - r.top) / dpiScale;
-        k *= std::clamp(shortPt / std::max(100.0f, theme_.uiScaleReference), 1.0f, std::max(1.0f, theme_.uiScaleMax));
-    }
-    return dpiScale * k;
-}
 
 void Config::setUser(const std::string& path, Json value) {
     user_.setPath(path, std::move(value));

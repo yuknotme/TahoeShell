@@ -127,7 +127,7 @@ void MenuBar::positionWindow() {
 
 void MenuBar::applyConfig() {
     const auto& t = env_.cfg->theme();
-    scale_ = env_.cfg->scaleFor(monitor_.scale, monitor_.rect);
+    scale_ = env_.cfg->scaleFor(monitor_.scale);
     height_ = std::round(pt(t.menuBar.height));
     regular_ = design().font(t.menuBar.fontSize, scale_);
     bold_ = design().font(t.menuBar.fontSize, scale_, DWRITE_FONT_WEIGHT_BOLD);
@@ -493,7 +493,7 @@ void MenuBar::render() {
     }
     for (auto& s : status_) {
         if (s.layout) d2d->DrawTextLayout(D2D1::Point2F(s.x + pt(mb.statusSpacing), 0), s.layout.Get(), brush_.Get());
-        else if (!isActive(s.kind)) drawStatusIcon(d2d, s, brush_.Get());
+        else drawStatusIcon(d2d, s, brush_.Get());
     }
     if (HRESULT hrEnd = d2d->EndDraw(); FAILED(hrEnd)) TLOG("menubar: EndDraw #1 failed 0x%08x", (unsigned)hrEnd);
 
@@ -519,16 +519,16 @@ void MenuBar::render() {
                                   brush_.Get());
     }
     if (ccActive_ || trayMoreActive_) {
-        // [M] активный значок (Пункт управления, окно трея): светлая капсула, значок тёмный
+        // [M] Mac пользователя: активный значок (открыт Пункт управления, окно трея) — та же лёгкая капсула, что у
+        // открытого меню, но шире «чернил» на activePaddingH с каждой стороны; сам значок остаётся цветом текста
         for (auto& s : status_) {
             if (!isActive(s.kind)) continue;
             float hh = std::min((float)H, pt(mb.highlightHeight));
             float top = ((float)H - hh) * 0.5f;
-            float l = s.x + pt(mb.statusSpacing) * 0.3f, r = s.x + s.w - pt(mb.statusSpacing) * 0.3f;
-            brush_->SetColor(D2D1::ColorF(1, 1, 1, 0.78f));
-            d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(l, top, r, top + hh), hh / 2, hh / 2), brush_.Get());
-            brush_->SetColor(D2D1::ColorF(0, 0, 0, 0.88f));
-            drawStatusIcon(d2d, s, brush_.Get());
+            const float cx = s.x + s.w * 0.5f, half = s.w * 0.5f - pt(mb.statusSpacing) + pt(mb.activePaddingH);
+            Color hl = tone < 0.5f ? Color{1, 1, 1, mb.highlightOnDark} : Color{0, 0, 0, mb.highlightOnLight};
+            brush_->SetColor(toD2D(hl));
+            d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx - half, top, cx + half, top + hh), hh / 2, hh / 2), brush_.Get());
         }
     }
     float shadowA = mb.textShadow * (1 - tone);

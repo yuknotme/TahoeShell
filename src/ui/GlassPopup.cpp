@@ -158,7 +158,7 @@ void GlassPopup::invalidate() {
 void GlassPopup::show(const RECT& content, const MonitorInfo& monitor, Backdrop* backdrop) {
     ensureWindows();
     monitor_ = monitor;
-    scale_ = env_.cfg->scaleFor(monitor.scale, monitor.rect);
+    scale_ = env_.cfg->scaleFor(monitor.scale);
     // Поле под тень — по самой большой тени из стилей, которыми рисуют всплывающие окна
     const GlassStyle& gs = env_.cfg->controlGlass();
     const GlassStyle& ms = env_.cfg->menuGlass();

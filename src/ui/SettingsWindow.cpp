@@ -203,13 +203,11 @@ void SettingsWindow::buildPanes() {
     Pane look{PaneId::Appearance, L"Оформление", "circle.lefthalf.filled", Color{0.12f, 0.12f, 0.13f, 1}, true,
               {pick(RowKind::Segmented, L"Оформление", "theme.appearance", {{"auto", L"Авто"}, {"light", L"Светлое"}, {"dark", L"Тёмное"}},
                     [cfg] { return cfg->theme().appearance; }),
-               // «Авто» — интерфейс занимает ту же долю экрана, что на MacBook; число — множитель к масштабу Windows
+               // Множитель к масштабу Windows; «Как на Mac» — 1 pt на пиксель (Mac на том же мониторе рисует так же)
                pick(RowKind::Popup, L"Размер интерфейса", "theme.uiScale",
-                    {{"auto", L"Как на Mac"}, {"1", L"100 %"}, {"1.1", L"110 %"}, {"1.25", L"125 %"}, {"1.5", L"150 %"}}, [cfg] {
-                        const Theme& t = cfg->theme();
-                        if (t.uiScaleAuto) return std::string("auto");
+                    {{"1", L"Как на Mac"}, {"1.1", L"110 %"}, {"1.25", L"125 %"}, {"1.5", L"150 %"}}, [cfg] {
                         char buf[16];
-                        snprintf(buf, sizeof(buf), "%g", std::round(t.uiScale * 100) / 100);
+                        snprintf(buf, sizeof(buf), "%g", std::round(cfg->theme().uiScale * 100) / 100);
                         return std::string(buf);
                     }),
                group(info(L"Шрифт интерфейса", font), L"Текст")}};
@@ -266,7 +264,7 @@ void SettingsWindow::openCentered(const MonitorInfo& monitor, PaneId pane) {
     scroll_ = 0;
     zoomed_ = false;
     const auto& S = env_.cfg->theme().settings;
-    const float s = env_.cfg->scaleFor(monitor.scale, monitor.rect);
+    const float s = env_.cfg->scaleFor(monitor.scale);
     const int margin = (int)std::round(S.zoomMargin * s);
     int w = (int)std::ceil(S.width * s);
     int h = std::min((int)std::ceil(S.height * s), (int)(monitor.work.bottom - monitor.work.top) - margin * 2);
@@ -1093,7 +1091,7 @@ bool SettingsWindow::tickContent(double dt) {
     bool anim = false;
     if (isOpen()) {
         const auto& S = env_.cfg->theme().settings;
-        const float s = env_.cfg->scaleFor(monitor_.scale, monitor_.rect);
+        const float s = env_.cfg->scaleFor(monitor_.scale);
         if (std::abs(s - scale()) > 0.001f) {
             const RECT cur = contentRect();
             const int m = (int)std::round(S.zoomMargin * s);

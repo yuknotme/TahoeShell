@@ -145,8 +145,8 @@
   Нажатие — свет вдвое сильнее и модуль чуть «вдавливается».
 - **Зачем:** [A] WWDC25 «Meet Liquid Glass»: «материал светится изнутри» в ответ на взаимодействие.
 - **Как:** [M] Mac пользователя (Tahoe, запись экрана 30 к/с на его обоях): +7–8 из 255 над стеклом 80–90 и меньше
-  над ярким — свет «экраном» `theme.controlCenter.hoverGlow` 0.05 (нажатие `pressGlow` 0.10 **≈**). «›» 6 × 11 px,
-  центр в 19.5 px от правого края (`chevronSize`, `chevronRightX`); ручка 18 × 14 px, белая 0.87 (`knobWidth`, `knobHeight`).
+  над ярким — свет «экраном» `theme.controlCenter.hoverGlow` 0.05 (нажатие `pressGlow` 0.10 **≈**). «›» 6 × 10 px,
+  центр в 19 px от правого края и на 0.65 px ниже середины (`chevronSize`, `chevronRightX`, `symbolDY`; по снимку без сжатия); ручка 18 × 14 px, белая 0.87 (`knobWidth`, `knobHeight`).
 - **Параметры:** `controlCenter.hoverDelay` 0.08 с — свечение и «›» отзываются с задержкой (ручка — сразу);
   `hoverIn` (0.35 / 1.0) — загорается (95 % за ~0.3 с), `hoverOut` (0.25 / 1.0) — гаснет быстрее.
 - **Проверка:** самопроверка «module under the pointer glows», снимки `cc-hover.png`, `cc-press.png`;

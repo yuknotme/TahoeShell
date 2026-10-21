@@ -98,24 +98,25 @@ struct TypographyTheme {
 };
 
 struct MenuBarTheme {
-    float height = 24;
+    float height = 29;
     float fontSize = 13;
     std::wstring logoGlyph = L"\xF8FF";
     float logoFontSize = 16;
-    float leftInset = 10;
-    float itemPaddingH = 9;
-    float rightInset = 10;
-    float statusSpacing = 10.5f;
+    float leftInset = 9.5f;
+    float itemPaddingH = 11;
+    float rightInset = 9;
+    float statusSpacing = 11.5f;
     float spotlightSymbol = 12.6f;     // magnifyingglass, кегль
     float controlCenterSymbol = 13.5f; // switch.2, кегль
     bool trayMonochrome = true;        // значки приложений — одноцветные, как в macOS
     float trayDetail = 0.55f;          // сколько рисунка значка сохраняется в маске (0 — сплошной силуэт)
     float trayIconSize = 16;
     float highlightHeight = 22;
-    float highlightRadius = 6;
+    float highlightRadius = 11;
+    float activePaddingH = 16.5f;      // капсула активного значка: поля от «чернил»
     bool glassBackground = false;
     float highlightOnLight = 0.07f;
-    float highlightOnDark = 0.14f;
+    float highlightOnDark = 0.17f;
     float topGradient = 0.22f;
     float topGradientHeight = 1.6f;
     float textShadow = 0.18f;
@@ -190,28 +191,30 @@ struct ControlCenterTheme {
     // Какие модули показывать и в каком порядке (раскладываются по сетке слева направо, сверху вниз)
     std::vector<std::string> modules{"wifi", "nowPlaying", "bluetooth", "appearance", "overview", "project",
                                      "calculator", "screenshot", "focus", "display", "sound"};
-    float cell = 58;          // размер ячейки сетки (круглая кнопка)
-    float gap = 11.3f;
+    float cell = 64;          // размер ячейки сетки (круглая кнопка)
+    float gap = 12;
     int columns = 4;
-    float offsetY = 6;        // от строки меню до первого ряда
+    float offsetY = 13;       // от строки меню до первого ряда
     float screenMargin = 10;  // панель по центру под значком, но не ближе к краю экрана
-    float moduleRadius = 0.44f; // радиус квадратного модуля (Now Playing) в долях ячейки
-    float sliderRadius = 0.39f; // радиус модуля-слайдера в долях ячейки
-    float iconCircle = 31.5f; // круг со значком в широких плитках
-    float glyph = 19;         // символ в круглой кнопке
-    float tileSymbol = 15.8f; // символ в круге плитки
-    float tileTextX = 52;     // начало подписей плитки от её левого края
-    float titleBaseline = 25.6f, subtitleBaseline = 40.5f; // базовые линии подписей плитки от её верха
-    float titleSize = 11.5f;
-    float subtitleSize = 10;
-    float sliderTitleX = 15.6f, sliderTitleBaseline = 20.1f;
-    float trackY = 37.9f;     // центр полосы слайдера от верха модуля
-    float trackStart = 32.7f, trackEndInset = 33.6f, soundTrackStart = 30.9f;
-    float sliderIconX = 20.0f, sliderIconRightX = 20.9f, speakerIconX = 18.2f; // центры значков от левого/правого края
-    float sliderIconSmall = 13.6f, sliderIconBig = 12.5f, speakerSmall = 13, speakerBig = 13;
-    float npArt = 36.4f, npPad = 13.5f, npTitleBaseline = 77.5f, npControlsY = 103.5f, npSkipDX = 33.8f, npPlay = 19, npSkip = 14.7f;
-    float editHeight = 21.8f, editPadH = 11, editGap = 15.5f, editTextSize = 11; // кнопка «Изменить настройки»
-    float soundTrackEndInset = 70, soundIconRightX = 53.7f, outputButtonX = 25, outputButtonSize = 23.6f; // «Звук» с кнопкой выхода
+    float moduleRadius = 0.5f;  // радиус квадратного модуля (Now Playing) в долях ячейки
+    float sliderRadius = 0.36f; // радиус модуля-слайдера в долях ячейки
+    float iconCircle = 34.65f; // круг со значком в широких плитках
+    float glyph = 22;         // символ в круглой кнопке
+    float tileSymbol = 17.4f; // символ в круге плитки
+    float tileTextX = 56.1f;  // начало подписей плитки от её левого края
+    float titleBaseline = 29, subtitleBaseline = 45; // базовые линии подписей плитки от её верха
+    float titleSize = 12.2f;
+    float subtitleSize = 10.8f;
+    float sliderTitleX = 15.7f, sliderTitleBaseline = 23;
+    float trackY = 42;        // центр полосы слайдера от верха модуля
+    float symbolDY = 0.65f;   // символы — чуть ниже геометрического центра, как в Tahoe
+    float trackStart = 36, trackEndInset = 37, soundTrackStart = 34;
+    float sliderIconX = 22, sliderIconRightX = 24, speakerIconX = 20; // центры значков от левого/правого края
+    float sliderIconSmall = 15, sliderIconBig = 13.75f, speakerSmall = 14.3f, speakerBig = 14.3f;
+    float npArt = 40, npPad = 14, npTitleBaseline = 84, npControlsY = 111.3f, npSkipDX = 40.95f, npPlay = 21.8f, npSkip = 15;
+    float editHeight = 24, editPadH = 12, editGap = 17, editTextSize = 12.1f; // кнопка «Изменить настройки»
+    float soundTrackEndInset = 77, soundIconRightX = 60.5f, outputButtonX = 27, outputButtonSize = 26; // «Звук» с кнопкой выхода
+    float outputButtonGlyph = 12.75f; // airplayaudio в кнопке выхода, кегль
     struct Detail { // подробная панель (сети Wi-Fi, выход звука …)
         float padX = 14, padTop = 6, padBottom = 8;
         float headerHeight = 40, headerTitleSize = 13, headerBaseline = 25, switchWidth = 32, switchHeight = 18;
@@ -221,16 +224,16 @@ struct ControlCenterTheme {
         float highlightInset = 6, highlightRadius = 8;
         int maxItems = 8;
     } detail;
-    float trackHeight = 3.5f; // полоса слайдера
-    float hudWidth = 266, hudHeight = 58, hudTrack = 3.2f, hudRadius = 17.5f, hudTitleSize = 11.5f;
-    float hudTitleX = 15.6f, hudTitleBaseline = 21, hudTrackY = 37.9f, hudTrackStart = 29.4f, hudTrackEndInset = 35;
-    float hudIconX = 18.2f, hudIconRightX = 22, hudIcon = 13, hudDotsDY = 4.8f;
+    float trackHeight = 4;    // полоса слайдера
+    float hudWidth = 292, hudHeight = 64, hudTrack = 3.5f, hudRadius = 19.25f, hudTitleSize = 12.2f;
+    float hudTitleX = 17.15f, hudTitleBaseline = 23.1f, hudTrackY = 42, hudTrackStart = 32.35f, hudTrackEndInset = 38.5f;
+    float hudIconX = 20, hudIconRightX = 24.2f, hudIcon = 14.3f, hudDotsDY = 5.3f;
     float hudHold = 1.5f;     // сколько индикатор висит после изменения, с
     // Под курсором модуль ровно светлеет (свет «экраном», 0..1), при нажатии — сильнее. Стрелка «›» у модулей
     // с подробной панелью и ручка ползунка — только под курсором
     float hoverGlow = 0.05f, pressGlow = 0.10f;
-    float chevronSize = 11.5f, chevronRightX = 17.7f;   // chevron.right: кегль и центр от правого края модуля
-    float knobWidth = 16.4f, knobHeight = 12.7f;        // ручка ползунка
+    float chevronSize = 12, chevronRightX = 19;         // chevron.right: кегль и центр от правого края модуля
+    float knobWidth = 18, knobHeight = 14;              // ручка ползунка
 };
 
 // Spotlight [M] — запись экрана WWDC25 (MacBook Pro 14", 0.866 px/pt)
@@ -262,6 +265,8 @@ struct VibrantColors {
     Color chevron{0.35f, 0.35f, 0.35f, 1}; // «›» под курсором — тусклее заголовка (светится поверх стекла)
     Color knob{1, 1, 1, 0.87f};       // ручка ползунка под курсором
     Color button{1, 1, 1, 0.2f};      // круглая кнопка на модуле (выход звука)
+    Color glyphSecondary{1, 1, 1, 0.33f}; // вторичный слой символа (уголки camera.viewfinder)
+    Color placeholder{1, 1, 1, 0.07f};    // заглушка обложки, когда ничего не играет
 };
 
 // Общие правила стеклянных панелей (Spotlight, «Загрузки», окно трея, подробности Пункта управления):
@@ -324,12 +329,9 @@ struct TooltipGlass {
 
 struct Theme {
     std::string appearance = "auto";
-    float uiScale = 1.0f;          // множитель поверх автоподбора
-    // [M] Автомасштаб: интерфейс занимает ту же долю экрана, что на MacBook Pro 14" (короткая сторона 982 pt,
-    // кадр презентации WWDC25). На 1920×1080 при 100 % — ×1.10.
-    bool uiScaleAuto = true;
-    float uiScaleReference = 982;
-    float uiScaleMax = 1.5f;
+    // [M] Множитель к масштабу Windows. 1 — как на Mac: Mac пользователя на том же мониторе 1920×1080 рисует
+    // 1 pt = 1 px (строка меню 13 px, ячейка Пункта управления 64 px) и не подгоняет интерфейс под размер экрана
+    float uiScale = 1.0f;
     std::vector<std::wstring> fontFamilies{L"SF Pro", L"SF Pro Text", L"Segoe UI Variable Text", L"Segoe UI"};
     TypographyTheme typography;
     DockTheme dock;
@@ -348,15 +350,26 @@ struct Theme {
     VibrantColors vibrantLight = [] {
         VibrantColors v;
         v.plusLighter = true;
-        v.tileSubtitle = v.secondary = Color{0.6f, 0.6f, 0.6f, 1};
+        v.label = Color{0.6f, 0.6f, 0.6f, 1};
+        v.tileSubtitle = Color{0.5f, 0.5f, 0.5f, 1};
+        v.secondary = Color{0.42f, 0.42f, 0.42f, 1};
         v.tertiary = Color{0.3f, 0.3f, 0.3f, 1};
-        v.fill = Color{1, 1, 1, 0.15f};
+        v.fill = Color{1, 1, 1, 0.25f};
         v.trackDark = Color{0, 0, 0, 0.10f};
         return v;
     }();
-    VibrantColors vibrantDark{{0, 0, 0, 0.85f}, {0, 0, 0, 0.6f}, {0, 0, 0, 0.5f}, {0, 0, 0, 0.3f},
-                              {0, 0, 0, 0.08f}, {0, 0, 0, 0.10f}, {0, 0, 0, 0.10f}, {1, 1, 1, 1},
-                              {0, 0, 0, 0.06f}, {0, 0, 0, 0.10f}, {0, 0, 0, 0.10f}, {0, 0, 0, 0.15f}};
+    // Тёмное содержимое (над светлым стеклом) — обычным наложением
+    VibrantColors vibrantDark = [] {
+        VibrantColors v{{0, 0, 0, 0.85f}, {0, 0, 0, 0.6f}, {0, 0, 0, 0.5f}, {0, 0, 0, 0.3f},
+                        {0, 0, 0, 0.08f}, {0, 0, 0, 0.10f}, {0, 0, 0, 0.10f}, {1, 1, 1, 1},
+                        {0, 0, 0, 0.06f}, {0, 0, 0, 0.10f}, {0, 0, 0, 0.10f}, {0, 0, 0, 0.15f}};
+        v.glyph = Color{0, 0, 0, 0.85f};
+        v.glyphSecondary = Color{0, 0, 0, 0.3f};
+        v.chevron = Color{0, 0, 0, 0.35f};
+        v.button = Color{0, 0, 0, 0.08f};
+        v.placeholder = Color{0, 0, 0, 0.05f};
+        return v;
+    }();
     std::wstring spotlightHotkey = L"Alt+Space";
     bool captureVisible = true; // панели видны на скриншотах и демонстрации экрана (фон стекла — рабочий стол + окна под панелями)
     int desktopMaxFps = 30;     // живые обои (Wallpaper Engine и т.п.) под стеклом — не чаще стольких кадров в секунду
@@ -456,8 +469,8 @@ public:
         motion_.dock.genie.enabled = true;
         theme_.dock.minimizeIntoAppIcon = false;
     }
-    // Пиксели на pt для монитора: масштаб Windows × автоподбор под размер экрана × uiScale
-    float scaleFor(float dpiScale, const RECT& monitorRect) const;
+    // Пиксели на pt для монитора: масштаб Windows × uiScale
+    float scaleFor(float dpiScale) const { return dpiScale * theme_.uiScale; }
     const GlassStyle& glass() const { return isDark() ? theme_.glassDark : theme_.glassLight; }
     const Palette& palette() const { return isDark() ? theme_.dark : theme_.light; }
     // Цвета содержимого на подстраивающемся стекле: lightContent — светлое (над тёмным стеклом)

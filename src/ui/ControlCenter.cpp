@@ -155,7 +155,7 @@ void ControlCenter::buildLayout() {
 void ControlCenter::open(POINT anchorCenterTop, const MonitorInfo& monitor, Backdrop* backdrop) {
     // Масштаб нужен до раскладки — show() ставит его, поэтому считаем размер в pt
     SIZE s = sizePt();
-    const float scale = env_.cfg->scaleFor(monitor.scale, monitor.rect);
+    const float scale = env_.cfg->scaleFor(monitor.scale);
     int w = (int)std::ceil(s.cx * scale), h = (int)std::ceil(s.cy * scale);
     const auto& c = env_.cfg->theme().controlCenter;
     const int margin = (int)std::round(c.screenMargin * scale);
@@ -335,13 +335,13 @@ void ControlCenter::symbol(ID2D1DeviceContext* d2d, const char* name, float cx, 
                            DWRITE_FONT_WEIGHT w, bool add) {
     brush_->SetColor(c);
     if (add) d2d->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_ADD);
-    design().drawSymbol(d2d, name, D2D1::Point2F(cx, cy), sizePx, brush_.Get(), w);
+    design().drawSymbol(d2d, name, D2D1::Point2F(cx, cy + pt(env_.cfg->theme().controlCenter.symbolDY)), sizePx, brush_.Get(), w);
     if (add) d2d->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
 }
 
 void ControlCenter::bluetoothRune(ID2D1DeviceContext* d2d, float cx, float cy, float sizePx, D2D1_COLOR_F c) {
     brush_->SetColor(c);
-    drawBluetoothRune(d2d, env_.dev->d2dFactory.Get(), brush_.Get(), cx, cy, sizePx);
+    drawBluetoothRune(d2d, env_.dev->d2dFactory.Get(), brush_.Get(), cx, cy + pt(env_.cfg->theme().controlCenter.symbolDY), sizePx);
 }
 
 void ControlCenter::textAt(ID2D1DeviceContext* d2d, const std::wstring& s, float sizePt, DWRITE_FONT_WEIGHT w, float x, float baseline,
@@ -397,7 +397,7 @@ void ControlCenter::drawModules(ID2D1DeviceContext* d2d, float a0, float gridA) 
     const auto& c = env_.cfg->theme().controlCenter;
     const auto& mo = env_.cfg->motion().controlCenter;
     const Palette& light = env_.cfg->theme().light; // символ в белом круге — цвета светлого оформления
-    const auto SEMI = DWRITE_FONT_WEIGHT_SEMI_BOLD;
+    const auto SEMI = DWRITE_FONT_WEIGHT_SEMI_BOLD, MEDIUM = DWRITE_FONT_WEIGHT_MEDIUM;
     ConnectivityState net = svc_.net ? svc_.net->state() : ConnectivityState{};
 
     for (size_t i = 0; i < modules_.size(); ++i) {
@@ -422,7 +422,20 @@ void ControlCenter::drawModules(ID2D1DeviceContext* d2d, float a0, float gridA) 
                           : m.id == Id::Project ? "rectangle.on.rectangle"
                           : m.id == Id::Calculator ? "plus.forwardslash.minus"
                           : "camera.viewfinder";
-            symbol(d2d, g, r.cx(), r.cy(), P(c.glyph), glyph, DWRITE_FONT_WEIGHT_REGULAR);
+            if (m.id == Id::Screenshot) {
+                // [M] Tahoe рисует camera.viewfinder «иерархически»: уголки — вторичным слоем (тусклее), камера — основным.
+                // В шрифте символ один, поэтому весь — тусклым, а середину (камеру, без уголков) — поверх обычным цветом
+                symbol(d2d, g, r.cx(), r.cy(), P(c.glyph), withAlpha(V.glyphSecondary, a), MEDIUM);
+                const D2D1_SIZE_F ink = design().symbolSize(g, P(c.glyph), MEDIUM);
+                const float dy = pt(c.symbolDY);
+                d2d->PushAxisAlignedClip(D2D1::RectF(r.cx() - ink.width * 0.34f, r.cy() + dy - ink.height * 0.34f, r.cx() + ink.width * 0.34f,
+                                                     r.cy() + dy + ink.height * 0.34f),
+                                         D2D1_ANTIALIAS_MODE_ALIASED);
+                symbol(d2d, g, r.cx(), r.cy(), P(c.glyph), glyph, MEDIUM);
+                d2d->PopAxisAlignedClip();
+            } else {
+                symbol(d2d, g, r.cx(), r.cy(), P(c.glyph), glyph, MEDIUM);
+            }
             break;
         }
         case Kind::Tile: {
@@ -468,7 +481,7 @@ void ControlCenter::drawModules(ID2D1DeviceContext* d2d, float a0, float gridA) 
                 break;
             }
             float tx = r.x + P(c.tileTextX);
-            float tw = r.right() - tx - P(6);
+            float tw = r.right() - tx - P(6.6f);
             // Длинный заголовок — на две строки, а всё вместе — по центру плитки (как «Do Not / Disturb / On» в Tahoe)
             Font tf = design().font(c.titleSize, scale() * s, SEMI);
             std::wstring line1 = t1, line2;
@@ -485,13 +498,13 @@ void ControlCenter::drawModules(ID2D1DeviceContext* d2d, float a0, float gridA) 
                 textAt(d2d, t1, c.titleSize, SEMI, tx, r.cy() + P(c.titleSize * 0.35f), tw, text, s, add);
             } else if (line2.empty()) {
                 textAt(d2d, t1, c.titleSize, SEMI, tx, r.y + P(c.titleBaseline), tw, text, s, add);
-                textAt(d2d, t2, c.subtitleSize, SEMI, tx, r.y + P(c.subtitleBaseline), tw, sub, s, add);
+                textAt(d2d, t2, c.subtitleSize, MEDIUM, tx, r.y + P(c.subtitleBaseline), tw, sub, s, add);
             } else {
                 const float lh = P(c.titleSize * 1.18f);
                 const float shift = lh * 0.5f; // три строки вместо двух — поднимаем на половину строки
                 textAt(d2d, line1, c.titleSize, SEMI, tx, r.y + P(c.titleBaseline) - shift, tw, text, s, add);
                 textAt(d2d, line2, c.titleSize, SEMI, tx, r.y + P(c.titleBaseline) - shift + lh, tw, text, s, add);
-                textAt(d2d, t2, c.subtitleSize, SEMI, tx, r.y + P(c.subtitleBaseline) + lh - shift, tw, sub, s, add);
+                textAt(d2d, t2, c.subtitleSize, MEDIUM, tx, r.y + P(c.subtitleBaseline) + lh - shift, tw, sub, s, add);
             }
             // [M] Под курсором у плиток с подробной панелью проявляется «›» — по центру по высоте, у правого края
             if (hv > 0.002f && m.id != Id::Appearance)
@@ -503,7 +516,7 @@ void ControlCenter::drawModules(ID2D1DeviceContext* d2d, float a0, float gridA) 
             MediaState md = svc_.media ? svc_.media->state() : MediaState{};
             float pad = P(c.npPad), art = P(c.npArt);
             RectF ar{r.x + pad, r.y + pad, art, art};
-            float artR = P(7);
+            float artR = P(7.7f);
             if (artwork_ && md.has) {
                 ComPtr<ID2D1RoundedRectangleGeometry> clip;
                 env_.dev->d2dFactory->CreateRoundedRectangleGeometry(D2D1::RoundedRect(toD2D(ar), artR, artR), &clip);
@@ -515,15 +528,14 @@ void ControlCenter::drawModules(ID2D1DeviceContext* d2d, float a0, float gridA) 
                 d2d->DrawBitmap(artwork_.Get(), toD2D(ar), 1.0f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
                 d2d->PopLayer();
             } else {
-                brush_->SetColor(withAlpha(V.fill, a));
+                brush_->SetColor(withAlpha(V.placeholder, a));
                 d2d->FillRoundedRectangle(D2D1::RoundedRect(toD2D(ar), artR, artR), brush_.Get());
             }
             float tw = r.w - pad * 2;
             float base = r.y + P(c.npTitleBaseline);
             // [A] русская macOS: без музыки — «Не исполняется»
-            textAt(d2d, md.has && !md.title.empty() ? md.title : L"Не исполняется", c.titleSize, SEMI, r.x + pad, base, tw,
-                   md.has ? text : sub, s, add);
-            if (md.has) textAt(d2d, md.artist, c.subtitleSize, SEMI, r.x + pad, base + P(13), tw, sub, s, add);
+            textAt(d2d, md.has && !md.title.empty() ? md.title : L"Не исполняется", c.titleSize, SEMI, r.x + pad, base, tw, text, s, add);
+            if (md.has) textAt(d2d, md.artist, c.subtitleSize, MEDIUM, r.x + pad, base + P(14.3f), tw, sub, s, add);
             float cy = r.y + P(c.npControlsY), cx = r.cx();
             // Без музыки кнопки «светятся» слабо (как в Tahoe), с музыкой — белые
             D2D1_COLOR_F gc = md.has ? glyph : dim;
@@ -560,7 +572,7 @@ void ControlCenter::drawModules(ID2D1DeviceContext* d2d, float a0, float gridA) 
                 const float bx = r.right() - P(c.outputButtonX), bd = P(c.outputButtonSize);
                 brush_->SetColor(withAlpha(V.button, a));
                 d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(bx, ty), bd / 2, bd / 2), brush_.Get());
-                symbol(d2d, "airplayaudio", bx, ty, bd * 0.55f, ic, DWRITE_FONT_WEIGHT_MEDIUM);
+                symbol(d2d, "airplayaudio", bx, ty, P(c.outputButtonGlyph), ic, DWRITE_FONT_WEIGHT_MEDIUM);
             }
             // Ручка — сразу, пока курсор над модулем или тянут ползунок
             const bool knob = (int)i == hover_ || (dragging_ && dragSlider_ == m.id);
@@ -814,6 +826,8 @@ void ControlCenter::drawDetail(ID2D1DeviceContext* d2d, float a0, float t) {
     if (ca <= 0.002f) return;
     const VibrantColors& V = env_.cfg->vibrant(lightText_);
     D2D1_COLOR_F text = withAlpha(V.label, ca), sub = withAlpha(V.secondary, ca), faint = withAlpha(V.fill, ca);
+    const D2D1_COLOR_F glyph = withAlpha(V.glyph, ca);
+    const bool add = V.plusLighter;
     auto P = [&](float v) { return pt(v) * s; };
     d2d->PushAxisAlignedClip(toD2D(shape), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
     const float x0 = shape.x + P(d.padX), x1 = shape.right() - P(d.padX);
@@ -831,7 +845,7 @@ void ControlCenter::drawDetail(ID2D1DeviceContext* d2d, float a0, float t) {
         }
         switch (r.type) {
         case Row::Type::Header: {
-            textAt(d2d, r.title, d.headerTitleSize, DWRITE_FONT_WEIGHT_BOLD, x0, y + P(d.headerBaseline), x1 - x0 - P(60), text, s);
+            textAt(d2d, r.title, d.headerTitleSize, DWRITE_FONT_WEIGHT_BOLD, x0, y + P(d.headerBaseline), x1 - x0 - P(60), text, s, add);
             if (r.toggle) {
                 // Переключатель как в macOS: синяя капсула и белый «кружок»
                 const float sw = P(d.switchWidth), sh = P(d.switchHeight);
@@ -846,7 +860,7 @@ void ControlCenter::drawDetail(ID2D1DeviceContext* d2d, float a0, float t) {
             break;
         }
         case Row::Type::Section:
-            textAt(d2d, r.title, d.sectionTitleSize, DWRITE_FONT_WEIGHT_SEMI_BOLD, x0, y + P(d.sectionBaseline), x1 - x0, sub, s);
+            textAt(d2d, r.title, d.sectionTitleSize, DWRITE_FONT_WEIGHT_SEMI_BOLD, x0, y + P(d.sectionBaseline), x1 - x0, sub, s, add);
             break;
         case Row::Type::Separator:
             brush_->SetColor(withAlpha(V.separator, ca));
@@ -858,22 +872,22 @@ void ControlCenter::drawDetail(ID2D1DeviceContext* d2d, float a0, float t) {
             const float cx = x0 + cd * 0.5f, cy = y + h * 0.5f;
             brush_->SetColor(r.on ? withAlpha(light.blue, ca) : faint);
             d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), cd / 2, cd / 2), brush_.Get());
-            symbol(d2d, r.symbol.c_str(), cx, cy, P(d.itemSymbol), r.on ? D2D1::ColorF(1, 1, 1, ca) : text, DWRITE_FONT_WEIGHT_MEDIUM);
+            symbol(d2d, r.symbol.c_str(), cx, cy, P(d.itemSymbol), r.on ? D2D1::ColorF(1, 1, 1, ca) : glyph, DWRITE_FONT_WEIGHT_MEDIUM);
             const float tx = x0 + P(d.itemTextX - d.padX);
-            textAt(d2d, r.title, d.itemTextSize, DWRITE_FONT_WEIGHT_REGULAR, tx, y + P(d.itemBaseline), x1 - tx - P(18), text, s);
-            if (r.accessoryLock) symbol(d2d, "lock.fill", x1 - P(5), cy, P(d.itemSymbol * 0.85f), sub, DWRITE_FONT_WEIGHT_MEDIUM);
+            textAt(d2d, r.title, d.itemTextSize, DWRITE_FONT_WEIGHT_REGULAR, tx, y + P(d.itemBaseline), x1 - tx - P(18), text, s, add);
+            if (r.accessoryLock) symbol(d2d, "lock.fill", x1 - P(5), cy, P(d.itemSymbol * 0.85f), sub, DWRITE_FONT_WEIGHT_MEDIUM, add);
             break;
         }
         case Row::Type::Footer:
-            textAt(d2d, r.title, d.itemTextSize, DWRITE_FONT_WEIGHT_REGULAR, x0, y + P(d.footerBaseline), x1 - x0, text, s);
+            textAt(d2d, r.title, d.itemTextSize, DWRITE_FONT_WEIGHT_REGULAR, x0, y + P(d.footerBaseline), x1 - x0, text, s, add);
             break;
         case Row::Type::Slider: {
             const bool sound = detailShown_ == Id::Sound;
             const float v = sound ? (svc_.audio ? (svc_.audio->muted() ? 0.0f : svc_.audio->volume()) : 0.5f)
                                   : (svc_.brightness ? svc_.brightness->brightness() : 0.5f);
             const float ty = y + h * 0.5f;
-            symbol(d2d, sound ? "speaker.fill" : "sun.min.fill", x0 + P(5), ty, P(sound ? c.speakerSmall : c.sliderIconSmall), text);
-            symbol(d2d, sound ? "speaker.wave.3.fill" : "sun.max.fill", x1 - P(7), ty, P(sound ? c.speakerBig : c.sliderIconBig), text);
+            symbol(d2d, sound ? "speaker.fill" : "sun.min.fill", x0 + P(5), ty, P(sound ? c.speakerSmall : c.sliderIconSmall), glyph);
+            symbol(d2d, sound ? "speaker.wave.3.fill" : "sun.max.fill", x1 - P(7), ty, P(sound ? c.speakerBig : c.sliderIconBig), glyph);
             drawSliderTrack(d2d, x0 + P(18), x1 - P(22), ty, P(c.trackHeight), v, true, ca);
             break;
         }
