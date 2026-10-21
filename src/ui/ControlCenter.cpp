@@ -933,10 +933,10 @@ void ControlCenter::drawDetail(ID2D1DeviceContext* d2d, float a0, float t) {
     // [M] Общий принцип перехода: пока форма едет между плиткой и панелью, содержимое, у которого есть двойник
     // в плитке (заголовок, полоса ползунка и её значки), едет с панельных отступов на отступы плитки, и при t = 0
     // совпадает с содержимым плитки пиксель в пиксель — ничего не «отделяется» в конце. k = t: тот же ход, что у формы
-    const float k = std::clamp(t, 0.0f, 1.0f);
+    const float kMorph = std::clamp(t, 0.0f, 1.0f);
     const Id src = detailShown_;
     const bool srcSlider = src == Id::Display || src == Id::Sound, srcSound = src == Id::Sound;
-    auto mix = [&](float tileV, float panelV) { return tileV + (panelV - tileV) * k; };
+    auto mix = [&](float tileV, float panelV) { return tileV + (panelV - tileV) * kMorph; };
     bool sliderDone = false;
     for (size_t i = 0; i < rows_.size(); ++i) {
         const Row& r = rows_[i];
