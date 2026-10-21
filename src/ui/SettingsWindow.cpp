@@ -488,7 +488,7 @@ void SettingsWindow::appendTrayRows(std::vector<Row>& rows) {
     if (!tray) return;
     std::vector<const TrayIcon*> list;
     for (const TrayIcon& i : tray->icons())
-        if (!i.hidden && i.icon) list.push_back(&i);
+        if (i.shown()) list.push_back(&i);
     // По названию — так их ищут глазами
     auto name = [](const TrayIcon* i) { return i->appName.empty() ? i->tip : i->appName; };
     std::sort(list.begin(), list.end(), [&](const TrayIcon* a, const TrayIcon* b) {

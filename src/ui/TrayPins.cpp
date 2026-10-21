@@ -4,12 +4,6 @@
 
 namespace tahoe {
 
-bool TrayPins::multiIconHost(const std::wstring& exePath) {
-    size_t s = exePath.find_last_of(L'\\');
-    const std::wstring name = s == std::wstring::npos ? exePath : exePath.substr(s + 1);
-    return name == L"explorer.exe" || name == L"rundll32.exe" || name == L"svchost.exe" || name == L"dllhost.exe";
-}
-
 void TrayPins::load(Config* cfg, bool persist) {
     cfg_ = cfg;
     persist_ = persist;
@@ -27,13 +21,13 @@ void TrayPins::load(Config* cfg, bool persist) {
 }
 
 bool TrayPins::decided(const TrayIcon& icon) const {
-    return keys_.count(icon.key) || (!icon.exePath.empty() && !multiIconHost(icon.exePath) && exes_.count(icon.exePath));
+    return keys_.count(icon.key) || (!icon.exePath.empty() && !TrayHost::shellHost(icon.exePath) && exes_.count(icon.exePath));
 }
 
 bool TrayPins::isPinned(const TrayIcon& icon) const {
     if (auto it = keys_.find(icon.key); it != keys_.end()) return it->second;
     if (icon.exePath.empty()) return false;
-    const bool byExe = !multiIconHost(icon.exePath);
+    const bool byExe = !TrayHost::shellHost(icon.exePath);
     if (byExe)
         if (auto it = exes_.find(icon.exePath); it != exes_.end()) return it->second;
     if (auto it = windowsIcons_.find(icon.key); it != windowsIcons_.end()) return it->second;
@@ -45,7 +39,7 @@ bool TrayPins::isPinned(const TrayIcon& icon) const {
 void TrayPins::setPinned(const TrayIcon& icon, bool pinned) {
     if (icon.key.empty()) return;
     keys_[icon.key] = pinned;
-    if (!icon.exePath.empty() && !multiIconHost(icon.exePath)) exes_[icon.exePath] = pinned;
+    if (!icon.exePath.empty() && !TrayHost::shellHost(icon.exePath)) exes_[icon.exePath] = pinned;
     TLOG("tray: %s %s", pinned ? "pin" : "hide", narrow(icon.key).c_str());
     save();
 }

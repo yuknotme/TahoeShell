@@ -287,7 +287,7 @@ void App::startSelfTest() {
         check(trayPopup_.isOpen(), "chevron opens the hidden icons bar");
         int pinned = 0, hidden = 0;
         for (const TrayIcon& i : trayHost_.icons())
-            if (!i.hidden && i.icon) ++(trayPins_.isPinned(i) ? pinned : hidden);
+            if (i.shown()) ++(trayPins_.isPinned(i) ? pinned : hidden);
         note("tray icons: pinned " + std::to_string(pinned) + ", hidden " + std::to_string(hidden));
         for (const TrayIcon& i : trayHost_.icons())
             note("  " + narrow(i.key.substr(i.key.find_last_of(L'\\') + 1)) + "  '" + narrow(i.tip.substr(0, i.tip.find_first_of(L"\r\n"))) +

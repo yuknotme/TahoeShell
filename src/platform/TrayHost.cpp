@@ -2,6 +2,9 @@
 #include "core/Log.h"
 #include "platform/NotifyIconSettings.h"
 
+#include <UIAutomation.h>
+#include <thread>
+
 namespace tahoe {
 
 namespace {
@@ -9,6 +12,8 @@ namespace {
 constexpr wchar_t kTrayClass[] = L"Shell_TrayWnd";
 constexpr DWORD kTraySignature = 0x34753423;
 constexpr ULONG_PTR kCopyDataTray = 1; // Shell_NotifyIcon; 0 — SHAppBarMessage, 3 — Shell_NotifyIconGetRect
+// Фоновый поток сообщает окну трея, удалось ли нажать значок руками Explorer (wParam — 1/0, lParam — pid программы)
+constexpr UINT kMsgExplorerClicked = WM_APP + 77;
 
 // Формат, в котором shell32 пересылает NOTIFYICONDATA в Shell_TrayWnd (дескрипторы — 32 бита и на x64)
 struct NotifyIconData32 {
@@ -52,6 +57,16 @@ std::string describe(const TrayIcon& i) {
 }
 
 } // namespace
+
+bool TrayIcon::shown() const {
+    return !hidden && icon && (callback || !TrayHost::shellHost(exePath));
+}
+
+bool TrayHost::shellHost(const std::wstring& exePath) {
+    size_t s = exePath.find_last_of(L'\\');
+    const std::wstring name = s == std::wstring::npos ? exePath : exePath.substr(s + 1);
+    return name == L"explorer.exe" || name == L"rundll32.exe" || name == L"svchost.exe" || name == L"dllhost.exe";
+}
 
 HWND TrayHost::explorerTray() {
     DWORD self = GetCurrentProcessId();
@@ -136,6 +151,15 @@ const TrayIcon* TrayHost::find(uint64_t uid) const {
 LRESULT CALLBACK TrayHost::wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_COPYDATA && g_host && g_host->hwnd_ == hwnd)
         return g_host->onCopyData(reinterpret_cast<HWND>(wp), reinterpret_cast<COPYDATASTRUCT*>(lp));
+    if (msg == kMsgExplorerClicked && g_host && g_host->hwnd_ == hwnd) {
+        if (wp) {
+            TLOG("tray: clicked by explorer (pid %u)", (unsigned)lp);
+        } else {
+            const bool ok = activateApp((DWORD)lp);
+            TLOG("tray: explorer has no button for it (pid %u) — %s", (unsigned)lp, ok ? "opened its window" : "no window to open");
+        }
+        return 0;
+    }
     if (g_host && g_host->hwnd_ == hwnd && msg >= WM_USER) {
         // Прочие сообщения панели задач (редкие) — Explorer'у
         HWND ex = explorerTray();
@@ -147,26 +171,24 @@ LRESULT CALLBACK TrayHost::wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 LRESULT TrayHost::onCopyData(HWND from, COPYDATASTRUCT* cds) {
-    bool ours = false;
-    DWORD message = 0;
+    Reply reply = Reply::Explorer;
     if (cds && cds->dwData == kCopyDataTray && cds->cbData >= offsetof(ShellTrayData, nid) + offsetof(NotifyIconData32, szTip)) {
         auto* d = static_cast<const ShellTrayData*>(cds->lpData);
-        if (d->dwSignature == kTraySignature) {
-            message = d->dwMessage;
-            ours = handleNotify(d->dwMessage, &d->nid, cds->cbData - offsetof(ShellTrayData, nid));
-        }
+        if (d->dwSignature == kTraySignature) reply = handleNotify(d->dwMessage, &d->nid, cds->cbData - offsetof(ShellTrayData, nid));
     }
-    // Всё пересылаем Explorer'у и возвращаем его ответ: он остаётся «главным» треем.
-    // Исключение — повторная регистрация после нашего TaskbarCreated: у Explorer значок уже есть, и он ответил бы
-    // «ошибка»; некоторые программы на это пробуют снова и снова
+    // Всё пересылаем Explorer'у: он остаётся «главным» треем, и после выхода TahoeShell у него всё на месте
     HWND ex = explorerTray();
     DWORD_PTR res = TRUE;
     if (ex) SendMessageTimeoutW(ex, WM_COPYDATA, reinterpret_cast<WPARAM>(from), reinterpret_cast<LPARAM>(cds), SMTO_ABORTIFHUNG, 1500, &res);
-    if (ours && message == NIM_ADD) res = TRUE;
+    // Повторная регистрация после нашего TaskbarCreated: у Explorer значок уже есть, и он ответил бы «ошибка» —
+    // некоторые программы на это пробуют снова и снова. А значку без регистрации отвечаем «такого нет», как только что
+    // перезапущенный трей: программа, которая проверяет ответ, тут же зарегистрирует значок заново — уже у нас
+    if (reply == Reply::Yes) res = TRUE;
+    if (reply == Reply::No) res = FALSE;
     return (LRESULT)res;
 }
 
-bool TrayHost::handleNotify(DWORD message, const void* data, size_t size) {
+TrayHost::Reply TrayHost::handleNotify(DWORD message, const void* data, size_t size) {
     NotifyIconData32 nid{};
     memcpy(&nid, data, std::min(size, sizeof(nid)));
     const bool full = size >= sizeof(nid);
@@ -208,51 +230,104 @@ bool TrayHost::handleNotify(DWORD message, const void* data, size_t size) {
     };
     auto logNew = [&](TrayIcon& i, const char* how) {
         if (!i.icon) fillMissing(i);
-        TLOG("tray: %s %s%s", how, describe(i).c_str(), !i.icon ? " (no image)" : i.standIn ? " (image from windows)" : "");
+        TLOG("tray: %s %s%s%s", how, describe(i).c_str(), !i.icon ? " (no image)" : i.standIn ? " (image from windows)" : "",
+             i.callback ? "" : " (no click message yet)");
     };
 
     TrayIcon* existing = find();
+    Reply reply = Reply::Explorer;
     switch (message) {
-    case NIM_ADD:
-        if (existing) {
-            apply(*existing);
-            if (existing->standIn && (nid.uFlags & NIF_ICON)) existing->standIn = false;
-            break;
-        }
-        if (!(existing = adopt())) return false;
+    case NIM_ADD: {
+        const bool known = existing != nullptr;
+        if (!existing && !(existing = adopt())) return Reply::Explorer;
+        const bool wasRegistered = existing->registered;
         apply(*existing);
-        logNew(*existing, "+");
+        if (existing->standIn && (nid.uFlags & NIF_ICON)) existing->standIn = false;
+        // Добавленный значок говорит по старому протоколу, пока программа не пришлёт NIM_SETVERSION
+        existing->registered = existing->versionKnown = true;
+        existing->version = 0;
+        if (!known) logNew(*existing, "+");
+        else if (!wasRegistered) TLOG("tray: = %s registered (click message 0x%X)", describe(*existing).c_str(), existing->callback);
+        reply = Reply::Yes;
         break;
+    }
     case NIM_MODIFY:
         if (existing) {
             apply(*existing);
             if (existing->standIn && (nid.uFlags & NIF_ICON)) existing->standIn = false;
             if (!existing->icon) fillMissing(*existing);
+            if (!existing->registered) reply = Reply::No;
             break;
         }
-        if (!(existing = adopt())) return false;
+        if (!(existing = adopt())) return Reply::Explorer;
         apply(*existing);
         logNew(*existing, "+ (missed add)");
+        requestRegistration(owner);
+        reply = Reply::No;
         break;
     case NIM_DELETE:
-        if (!existing) return false;
+        if (!existing) return Reply::Explorer;
         TLOG("tray: - %s", describe(*existing).c_str());
         if (existing->icon) DestroyIcon(existing->icon);
         icons_.erase(icons_.begin() + (existing - icons_.data()));
         break;
     case NIM_SETVERSION:
         if (!existing) {
-            if (!(existing = adopt())) return false;
+            if (!(existing = adopt())) return Reply::Explorer;
             logNew(*existing, "+ (missed add)");
+            requestRegistration(owner);
         }
         existing->version = nid.uVersion;
+        existing->versionKnown = true;
+        if (!existing->registered) reply = Reply::No;
         break;
     default:
-        return true;
+        return Reply::Explorer;
     }
     // Значки умерших процессов (окно-владелец уничтожено) убираем заодно
     removeDead();
     if (onChanged) onChanged();
+    return reply;
+}
+
+void TrayHost::requestRegistration(HWND owner) {
+    if (std::find(asked_.begin(), asked_.end(), owner) != asked_.end()) return;
+    asked_.push_back(owner);
+    PostMessageW(owner, taskbarCreated_, 0, 0);
+}
+
+bool TrayHost::activateApp(DWORD pid) {
+    // Главное окно программы: верхнего уровня, без владельца, с заголовком и названием, не «инструментальное» и не
+    // отключённое (отключённое показывать бессмысленно — с ним ничего не сделать); видимые и свёрнутые — в первую очередь
+    struct Ctx {
+        DWORD pid;
+        HWND best = nullptr;
+        long long score = -1;
+    } c{pid};
+    EnumWindows(
+        [](HWND h, LPARAM lp) -> BOOL {
+            auto& c = *reinterpret_cast<Ctx*>(lp);
+            DWORD pid = 0;
+            GetWindowThreadProcessId(h, &pid);
+            if (pid != c.pid || GetWindow(h, GW_OWNER)) return TRUE;
+            const LONG st = GetWindowLongW(h, GWL_STYLE), ex = GetWindowLongW(h, GWL_EXSTYLE);
+            if ((ex & WS_EX_TOOLWINDOW) || (st & WS_DISABLED) || (st & WS_CAPTION) != WS_CAPTION || GetWindowTextLengthW(h) == 0)
+                return TRUE;
+            RECT r{};
+            GetWindowRect(h, &r);
+            long long score = (long long)(r.right - r.left) * (r.bottom - r.top);
+            if (IsWindowVisible(h)) score += 1LL << 40;
+            if (score > c.score) {
+                c.score = score;
+                c.best = h;
+            }
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&c));
+    if (!c.best) return false;
+    if (IsIconic(c.best)) ShowWindow(c.best, SW_RESTORE);
+    else if (!IsWindowVisible(c.best)) ShowWindow(c.best, SW_SHOW);
+    SetForegroundWindow(c.best);
     return true;
 }
 
@@ -334,20 +409,97 @@ void TrayHost::identify(TrayIcon& i) {
 }
 
 void TrayHost::mouse(const TrayIcon& icon, UINT msg, POINT anchor) {
-    if (!IsWindow(icon.hwnd) || !icon.callback) return;
+    if (!IsWindow(icon.hwnd)) return;
+    const bool up = msg == WM_LBUTTONUP || msg == WM_RBUTTONUP;
+    if (!icon.callback) {
+        // Программа так и не сообщила, каким сообщением передавать ей клики (значок подобран, а заново она его не
+        // зарегистрировала): нажимаем его руками Explorer, иначе открываем её окно
+        if (up) {
+            TLOG("tray: click %s — the app gave no click message, asking explorer", describe(icon).c_str());
+            clickByExplorer(icon);
+        }
+        return;
+    }
     AllowSetForegroundWindow(icon.pid); // приложение откроет своё окно или меню поверх всех
+    const bool v4 = icon.versionKnown && icon.version >= NOTIFYICON_VERSION_4;
     auto post = [&](UINT m) {
-        if (icon.version >= NOTIFYICON_VERSION_4)
+        if (v4)
             PostMessageW(icon.hwnd, icon.callback, MAKEWPARAM(anchor.x, anchor.y), MAKELPARAM(m, icon.id));
         else
             PostMessageW(icon.hwnd, icon.callback, icon.id, m);
     };
     post(msg);
-    // Версия 4 после отпускания кнопки получает ещё и «смысловое» сообщение: выбор (левая) или меню (правая)
-    if (icon.version >= NOTIFYICON_VERSION_4) {
+    // Версия 4 после отпускания кнопки получает ещё и «смысловое» сообщение: выбор (левая) или меню (правая).
+    // Версия неизвестна (значок подобран) — шлём его тоже: программа старого протокола такого сообщения не знает
+    // и пропустит, а программа версии 4 только по нему и открывается
+    if (v4 || !icon.versionKnown) {
         if (msg == WM_LBUTTONUP) post(NIN_SELECT);
         if (msg == WM_RBUTTONUP) post(WM_CONTEXTMENU);
     }
+    if (up)
+        TLOG("tray: click %s %s (message 0x%X, %s)", msg == WM_LBUTTONUP ? "left" : "right", describe(icon).c_str(), icon.callback,
+             v4 ? "v4" : icon.versionKnown ? "v0" : "version unknown");
+}
+
+namespace {
+
+// Кнопка значка в скрытой панели задач Explorer по подписи; true — нажата. Вызывается в фоновом потоке (MTA)
+bool invokeExplorerButton(HWND tray, const std::wstring& tip) {
+    HWND bridge = FindWindowExW(tray, nullptr, L"Windows.UI.Composition.DesktopWindowContentBridge", nullptr);
+    if (!bridge || tip.empty()) return false;
+    ComPtr<IUIAutomation> uia;
+    if (FAILED(CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&uia)))) return false;
+    ComPtr<IUIAutomationElement> root;
+    if (FAILED(uia->ElementFromHandle(bridge, &root)) || !root) return false;
+    // Кнопки значков программ («NotifyItemIcon»); системные (часы, сеть) — другие
+    VARIANT id;
+    id.vt = VT_BSTR;
+    id.bstrVal = SysAllocString(L"NotifyItemIcon");
+    ComPtr<IUIAutomationCondition> cond;
+    const HRESULT hc = uia->CreatePropertyCondition(UIA_AutomationIdPropertyId, id, &cond);
+    VariantClear(&id);
+    ComPtr<IUIAutomationElementArray> all;
+    if (FAILED(hc) || FAILED(root->FindAll(TreeScope_Descendants, cond.Get(), &all)) || !all) return false;
+    // Имя кнопки — подпись значка; сравниваем первую строку: целиком лучше, чем по началу
+    auto firstLine = [](std::wstring s) {
+        if (size_t nl = s.find_first_of(L"\r\n"); nl != std::wstring::npos) s.resize(nl);
+        return s;
+    };
+    const std::wstring want = firstLine(tip);
+    int n = 0, bestScore = 0;
+    all->get_Length(&n);
+    ComPtr<IUIAutomationElement> best;
+    for (int k = 0; k < n; ++k) {
+        ComPtr<IUIAutomationElement> e;
+        BSTR bn = nullptr;
+        if (FAILED(all->GetElement(k, &e)) || !e || FAILED(e->get_CurrentName(&bn))) continue;
+        const std::wstring name = firstLine(bn ? bn : L"");
+        SysFreeString(bn);
+        const int score = name == want ? 2 : (!name.empty() && (name.rfind(want, 0) == 0 || want.rfind(name, 0) == 0)) ? 1 : 0;
+        if (score > bestScore) {
+            bestScore = score;
+            best = e;
+        }
+    }
+    ComPtr<IUIAutomationInvokePattern> invoke;
+    return best && SUCCEEDED(best->GetCurrentPatternAs(UIA_InvokePatternId, IID_PPV_ARGS(&invoke))) && invoke && SUCCEEDED(invoke->Invoke());
+}
+
+} // namespace
+
+void TrayHost::clickByExplorer(const TrayIcon& icon) {
+    AllowSetForegroundWindow(icon.pid); // программа откроет своё окно поверх всех
+    HWND tray = explorerTray();
+    if (!tray || !hwnd_) {
+        PostMessageW(hwnd_, kMsgExplorerClicked, 0, icon.pid);
+        return;
+    }
+    std::thread([tray, host = hwnd_, tip = icon.tip, pid = icon.pid] {
+        const bool mta = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
+        const bool ok = invokeExplorerButton(tray, tip);
+        if (mta) CoUninitialize();
+        PostMessageW(host, kMsgExplorerClicked, ok ? 1 : 0, pid);
+    }).detach();
 }
 
 void TrayHost::click(const TrayIcon& icon, bool right, POINT anchor) {

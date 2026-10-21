@@ -382,7 +382,7 @@ void MenuBar::layout() {
         // Значки приложений: первый добавленный — правее, новые появляются слева (как в macOS)
         const auto& icons = env_.tray->icons();
         for (size_t i = 0; i < icons.size(); ++i) {
-            if (icons[i].hidden || !icons[i].icon) continue;
+            if (!icons[i].shown()) continue;
             if (env_.isTrayPinned && !env_.isTrayPinned(icons[i])) continue; // спрятан в окно трея
             addStatus(Status::Tray, pt(mb.trayIconSize), nullptr);
             status_.back().trayUid = icons[i].uid;

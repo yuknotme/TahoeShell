@@ -25,8 +25,6 @@ public:
     void setPinned(const TrayIcon& icon, bool pinned);
     // Есть ли решение пользователя (а не умолчание)
     bool decided(const TrayIcon& icon) const;
-    // Программа, у которой много разных значков (Explorer), — решения «по exe» к ней не применяются
-    static bool multiIconHost(const std::wstring& exePath);
 
 private:
     void save();

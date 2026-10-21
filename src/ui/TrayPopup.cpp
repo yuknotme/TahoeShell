@@ -28,7 +28,7 @@ void TrayPopup::build() {
     std::vector<const TrayIcon*> list;
     if (tray_)
         for (const TrayIcon& i : tray_->icons()) {
-            if (i.hidden || !i.icon) continue;          // значок, который приложение само скрыло, не показываем нигде
+            if (!i.shown()) continue;                   // спрятан программой, без картинки или его не нажать
             if (pins_ && pins_->isPinned(i)) continue;  // закреплённые — в строке меню
             list.push_back(&i);
         }

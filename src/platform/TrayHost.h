@@ -11,6 +11,10 @@ struct TrayIcon {
     bool hasGuid = false;
     UINT callback = 0;         // сообщение, которым сообщаем приложению о кликах
     UINT version = 0;          // NOTIFYICON_VERSION_4 меняет формат сообщений
+    // Программа сама прислала нам NIM_ADD. Если нет — значок «подобран» по изменению (программа зарегистрировала его,
+    // пока первым было окно Explorer) и сообщения для кликов и версии протокола может не быть
+    bool registered = false;
+    bool versionKnown = false; // версия протокола известна (NIM_ADD — до NIM_SETVERSION версия 0, или NIM_SETVERSION)
     HICON icon = nullptr;      // наша копия (CopyIcon) — владелец может уничтожить свою
     bool standIn = false;      // картинка не от программы: снимок, который помнит Windows, или значок exe
     std::wstring tip;
@@ -22,6 +26,9 @@ struct TrayIcon {
     std::wstring key;
     std::wstring exePath;      // нижний регистр
     std::wstring appName;      // описание файла или имя exe — подпись значка
+    // Показывать ли значок: программа его не прятала, картинка есть, и его можно нажать — значок самой оболочки
+    // (громкость Explorer), подобранный без сообщения для кликов, не нажать ни нам, ни через Explorer
+    bool shown() const;
 };
 
 // Значки области уведомлений других приложений.
@@ -58,11 +65,25 @@ public:
     void prune();
 
     static HWND explorerTray(); // настоящее окно Explorer (не наше)
+    // Программа-«хозяин» многих разных значков (Explorer: громкость, сеть, Bluetooth…, rundll32 и т. п.)
+    static bool shellHost(const std::wstring& exePath);
 
 private:
     static LRESULT CALLBACK wndProc(HWND, UINT, WPARAM, LPARAM);
     LRESULT onCopyData(HWND from, COPYDATASTRUCT* cds);
-    bool handleNotify(DWORD message, const void* nid, size_t size);
+    // Что ответить программе: как Explorer; «готово» (наш NIM_ADD, который Explorer отверг бы как повтор);
+    // «такого значка нет» — значок без регистрации: программа, проверяющая ответ, зарегистрирует его заново
+    enum class Reply { Explorer, Yes, No };
+    Reply handleNotify(DWORD message, const void* nid, size_t size);
+    // Попросить программу зарегистрировать значки заново — TaskbarCreated прямо в её окно (общую рассылку
+    // получают не все окна), один раз за время работы
+    void requestRegistration(HWND owner);
+    // Клик по значку, программа которого не сообщила сообщение для кликов. Сначала — руками Explorer: его скрытая
+    // панель задач по-прежнему держит кнопки значков, показанных на панели, и UI Automation может нажать такую кнопку,
+    // а Explorer передаст программе клик тем сообщением, которое знает только он (в фоновом потоке: вызовы в чужой
+    // процесс ждут ответа). Не вышло — открываем главное окно программы
+    void clickByExplorer(const TrayIcon& icon);
+    static bool activateApp(DWORD pid);
     bool removeDead();
     void ensureTopmost();
     // Подобранный значок прислал только подпись — картинку берём у Windows (NotifyIconSettings) или из exe
@@ -73,6 +94,7 @@ private:
     std::vector<TrayIcon> icons_;
     uint64_t serial_ = 1;
     uint64_t nextUid_ = 1;
+    std::vector<HWND> asked_;   // окна программ, которых уже просили зарегистрироваться заново
     UINT taskbarCreated_ = 0;
 };
 
