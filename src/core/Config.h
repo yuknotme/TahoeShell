@@ -168,10 +168,15 @@ struct DockTheme {
     bool magnification = true;
     float magnifiedSize = 80;
     float influenceTiles = 3.0f;
-    float gapRatio = 0.33f;
-    float paddingVRatio = 0.37f;
+    // [M] Mac пользователя (три размера Dock): поля сверху/снизу и сбоку растут с иконкой только до предела —
+    // при иконках 40, 51 и 57 поле сверху 16 px, сбоку 14 px; радиус угла плашки — четверть её высоты
+    float gapRatio = 0.31f;
+    float paddingVRatio = 0.4f;
+    float paddingVMax = 16;        // pt
     float paddingHRatio = 0.38f;
-    float cornerRadiusRatio = 0.46f;
+    float paddingHMax = 14;        // pt
+    float cornerRadiusRatio = 0.25f;   // радиус угла плашки / высота плашки
+    float iconCornerRatio = 0.2227f;   // [A] сетка значков Apple: радиус угла 228/1024 от размера сквиркла
     float bottomMargin = 4;
     float dotSize = 4;
     float dotOffset = 6;
@@ -182,7 +187,10 @@ struct DockTheme {
     bool showDots = true;
 
     float slot() const { return iconSize * (1 + gapRatio); }               // шаг иконок
-    float platterHeight() const { return iconSize * (1 + 2 * paddingVRatio); }
+    float paddingV() const { return std::min(paddingVRatio * iconSize, paddingVMax); }
+    float paddingH() const { return std::min(paddingHRatio * iconSize, paddingHMax); }
+    float platterHeight() const { return iconSize + 2 * paddingV(); }
+    float platterHeightFor(float size) const { return size + 2 * std::min(paddingVRatio * size, paddingVMax); }
     float magnifiedSlot() const { return magnifiedSize * (1 + gapRatio); }
     float tooltipGap = 10;
     float tooltipFontSize = 13;

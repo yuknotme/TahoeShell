@@ -275,6 +275,9 @@ bool Config::load(const std::wstring& dir) {
         readF(d["paddingVRatio"], dt.paddingVRatio);
         readF(d["paddingHRatio"], dt.paddingHRatio);
         readF(d["cornerRadiusRatio"], dt.cornerRadiusRatio);
+        readF(d["paddingVMax"], dt.paddingVMax);
+        readF(d["paddingHMax"], dt.paddingHMax);
+        readF(d["iconCornerRatio"], dt.iconCornerRatio);
         readF(d["bottomMargin"], dt.bottomMargin);
         readF(d["dotSize"], dt.dotSize);
         readF(d["dotOffset"], dt.dotOffset);

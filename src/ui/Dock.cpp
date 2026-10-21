@@ -177,7 +177,7 @@ float Dock::windowHeightPt() const {
     float iconMax = t.magnification ? magnified : iconSize;
     float bounce = (float)std::max(m.launchHeightTiles, m.attentionHeightTiles) * iconSize;
     float tip = t.tooltipFontSize * 1.4f + t.tooltipPaddingV * 2;
-    return t.bottomMargin + t.paddingVRatio * iconSize + iconMax + bounce + t.tooltipGap + tip + env_.cfg->glass().shadowRadius + 8;
+    return t.bottomMargin + t.paddingV() + iconMax + bounce + t.tooltipGap + tip + env_.cfg->glass().shadowRadius + 8;
 }
 
 void Dock::positionWindows() {
@@ -476,10 +476,9 @@ void Dock::buildTile(DockItem& item) {
     const Palette& pal = env_.cfg->palette();
     const float P = N * t.iconFraction;          // сквиркл иконки
     const float off = (N - P) * 0.5f;
-    auto squircle = makeSquircle(factory, 1.0f);
-    ComPtr<ID2D1TransformedGeometry> shape;
-    factory->CreateTransformedGeometry(squircle.Get(),
-                                       D2D1::Matrix3x2F::Scale(P, P) * D2D1::Matrix3x2F::Translation(off, off), &shape);
+    // Сквиркл значка [M]: угол значка Dock Tahoe при 51 px — дуга радиусом ≈ 11.4 px (0.22 размера), стороны прямые;
+    // суперэллипс целиком (|x|^5 + |y|^5 = 1) скругляет заметно меньше и без прямых сторон
+    ComPtr<ID2D1PathGeometry> shape = makeContinuousRect(factory, D2D1::RectF(off, off, off + P, off + P), P * t.iconCornerRatio, 2.2f, 15);
 
     d2d->SetTarget(content.Get());
     d2d->BeginDraw();
@@ -697,7 +696,7 @@ void Dock::layout() {
     // Автоскрытие сдвигает весь Dock вниз за край экрана
     const float hideShift = (float)hide_.value() * (platterH + pt(t.bottomMargin) + pt(env_.cfg->glass().shadowRadius) + 2);
     const float platterBottom = H - pt(t.bottomMargin) + hideShift;
-    const float iconBase = platterBottom - pt(t.paddingVRatio * t.iconSize); // низ видимой иконки
+    const float iconBase = platterBottom - pt(t.paddingV()); // низ видимой иконки
 
     float u = restLeft;
     float minEdge = 1e9f, maxEdge = -1e9f;
@@ -727,7 +726,7 @@ void Dock::layout() {
         float tile = visible / t.iconFraction;
         it.iconRect = RectF{cx - tile * 0.5f, it.visibleRect.cy() - tile * 0.5f, tile, tile};
     }
-    const float extra = pt((t.paddingHRatio - t.gapRatio * 0.5f) * t.iconSize);
+    const float extra = pt(t.paddingH() - t.gapRatio * 0.5f * t.iconSize);
     if (items_.empty()) minEdge = maxEdge = W * 0.5f;
     const float left = X(minEdge) - extra;
     const float right = X(maxEdge) + extra;
@@ -772,7 +771,7 @@ void Dock::updateHitRegion() {
         return;
     lastHitRects_ = rects;
     const auto& dt = env_.cfg->theme().dock;
-    const int rad = (int)std::round(pt(dt.cornerRadiusRatio * dt.iconSize) * 2);
+    const int rad = (int)std::round(pt(dt.cornerRadiusRatio * dt.platterHeight()) * 2);
     HRGN rgn = CreateRoundRectRgn(rects[0].left, rects[0].top, rects[0].right + 1, rects[0].bottom + 1, rad, rad);
     for (size_t i = 1; i < rects.size(); ++i) {
         HRGN r = CreateRectRgnIndirect(&rects[i]);
@@ -836,7 +835,7 @@ void Dock::render(const std::wstring& fpsText) {
     ID3D11RenderTargetView* rtv = surface_.beginFrame();
     GlassShape plat;
     plat.rect = platter_;
-    plat.radius = pt(t.cornerRadiusRatio * t.iconSize);
+    plat.radius = pt(t.cornerRadiusRatio * t.platterHeight()); // [M] четверть высоты плашки
     plat.cornerExponent = 2.0f; // [M] у Dock Tahoe обычная дуга
     env_.glass->draw(rtv, W, H, bg, style, plat, scale_, theme.glassDebug);
 
@@ -1044,9 +1043,12 @@ LRESULT Dock::onHitMessage(UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (resizing_) {
             const auto& t = env_.cfg->theme().dock;
-            // Верх плашки идёт за курсором: плашка = iconSize × (1 + 2·paddingV)
+            // Верх плашки идёт за курсором: подбираем размер иконки, при котором высота плашки меньше исходной на dy
             float dy = (float)(GET_Y_LPARAM(lp) - resizeStartY_) / scale_;
-            float size = std::clamp(resizeStartSize_ - dy / (1 + 2 * t.paddingVRatio), t.minIconSize, t.maxIconSize);
+            float want = t.platterHeightFor(resizeStartSize_) - dy;
+            float size = want - 2 * t.paddingVMax;                       // если поля упёрлись в предел
+            if (t.paddingVRatio * size < t.paddingVMax) size = want / (1 + 2 * t.paddingVRatio);
+            size = std::clamp(size, t.minIconSize, t.maxIconSize);
             env_.cfg->setDockIconSizeLive(size);
             markDirty();
             return 0;
