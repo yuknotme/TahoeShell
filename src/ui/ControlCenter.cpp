@@ -438,10 +438,15 @@ void ControlCenter::drawModules(ID2D1DeviceContext* d2d, float a0, float gridA) 
     const auto SEMI = DWRITE_FONT_WEIGHT_SEMI_BOLD, MEDIUM = DWRITE_FONT_WEIGHT_MEDIUM;
     ConnectivityState net = svc_.net ? svc_.net->state() : ConnectivityState{};
 
+    // [M] Пока подробная панель растёт из плитки или сжимается обратно, содержимое плитки-источника видно под ней
+    // (стекло плитки в это время — сама панель), гаснет к раскрытию и проявляется к возврату
+    const float tDetail = detailShown_ != Id::None ? (float)std::clamp(detailT_.value(), 0.0, 1.0) : 0.0f;
+    const float srcA = std::clamp(1.0f - tDetail, 0.0f, 1.0f);
     for (size_t i = 0; i < modules_.size(); ++i) {
         const Module& m = modules_[i];
-        if (detailShown_ != Id::None && m.id == detailShown_) continue;
-        const float a = a0 * gridA;
+        const bool source = detailShown_ != Id::None && m.id == detailShown_;
+        if (source && srcA <= 0.002f) continue;
+        const float a = a0 * (source ? srcA : gridA);
         const VibrantColors& V = env_.cfg->vibrant(lightText_);
         D2D1_COLOR_F text = withAlpha(V.label, a), sub = withAlpha(V.tileSubtitle, a), dim = withAlpha(V.tertiary, a);
         D2D1_COLOR_F glyph = withAlpha(V.glyph, a);
@@ -913,8 +918,9 @@ void ControlCenter::drawDetail(ID2D1DeviceContext* d2d, float a0, float t) {
     RectF shape = animated(detailShape(t), a0);
     const float k = (float)env_.cfg->motion().controlCenter.appearScale;
     const float s = k + (1.0f - k) * a0; // масштаб появления — как у формы
-    // Содержимое появляется во второй половине раскрытия, пока форма доходит до панели
-    const float ca = a0 * std::clamp((t - 0.35f) / 0.65f, 0.0f, 1.0f);
+    // [M] Содержимое панели видно почти весь переход (обрезается по форме): появляется, едва форма тронулась,
+    // и при возврате держится до самого конца, гаснув лишь на последней десятой пути
+    const float ca = a0 * std::clamp((t - 0.1f) / 0.5f, 0.0f, 1.0f);
     if (ca <= 0.002f) return;
     const VibrantColors& V = env_.cfg->vibrant(lightText_);
     D2D1_COLOR_F text = withAlpha(V.label, ca), sub = withAlpha(V.secondary, ca), faint = withAlpha(V.fill, ca);

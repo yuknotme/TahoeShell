@@ -296,6 +296,10 @@ void App::startSelfTest() {
         check(cc_.detailOpen(), "detail is open before pressing the Control Center icon");
         if (!bars_.empty()) toggleControlCenter(bars_.front().get());
     }});
+    S.push_back({90, [=]() mutable { // середина возврата: панель сжимается, плитка-источник уже с содержимым
+        cc_.requestSnapshot(dir + L"cc-back-mid.png", nullptr);
+        requestFrame();
+    }});
     S.push_back({700, [=]() mutable {
         check(cc_.isOpen() && !cc_.detailOpen(), "Control Center icon returns from detail to grid");
         cc_.requestSnapshot(dir + L"cc-back.png", nullptr);
