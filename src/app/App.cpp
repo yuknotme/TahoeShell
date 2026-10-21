@@ -17,14 +17,19 @@ constexpr UINT_PTR kTimerReload = 1;
 constexpr UINT_PTR kTimerSnapshot = 2;
 constexpr UINT_PTR kTimerSnapshotShoot = 3;
 constexpr UINT_PTR kTimerSelfTest = 4;
+constexpr UINT_PTR kTimerTrayResync = 5;
 constexpr int kHotkeyQuit = 1;
 constexpr int kHotkeySpotlight = 2;
 App* g_app = nullptr;
 Taskbar* g_taskbar = nullptr;
+HWND g_appWnd = nullptr;
 
-// Explorer иногда сам показывает панель задач (например, по клавише Win) — прячем обратно.
+// Explorer иногда сам показывает панель задач (например, по клавише Win) — прячем обратно. Заодно он поднимает
+// своё окно Shell_TrayWnd выше нашего — проверим трей (из цикла сообщений, не из обратного вызова)
 void CALLBACK explorerShowProc(HWINEVENTHOOK, DWORD, HWND hwnd, LONG idObject, LONG, DWORD, DWORD) {
-    if (idObject == OBJID_WINDOW && g_taskbar && g_taskbar->isTaskbarWindow(hwnd)) g_taskbar->enforceHidden();
+    if (idObject != OBJID_WINDOW || !g_taskbar || !g_taskbar->isTaskbarWindow(hwnd)) return;
+    g_taskbar->enforceHidden();
+    if (g_appWnd) PostMessageW(g_appWnd, WM_APP_TRAYCHECK, 0, 0);
 }
 
 double seconds(LARGE_INTEGER a, LARGE_INTEGER b, LARGE_INTEGER freq) {
@@ -101,6 +106,10 @@ void App::createDisplays() {
     env.onSpotlight = [this] { toggleSpotlight(); };
     env.isTrayPinned = [this](const TrayIcon& i) { return trayPins_.isPinned(i); };
     env.onTrayMore = [this](MenuBar* b) { toggleTrayPopup(b); };
+    env.onTrayUnpin = [this](const TrayIcon& icon) {
+        trayPins_.setPinned(icon, false);
+        trayLayoutChanged();
+    };
     env.appWindow = wnd_;
     env.requestFrame = [this] { requestFrame(); };
     for (size_t i = 0; i < monitors_.size(); ++i) {
@@ -211,11 +220,8 @@ bool App::init() {
 
     taskbar_.hide();
     g_taskbar = &taskbar_;
-    DWORD explorerPid = 0;
-    if (HWND tray = TrayHost::explorerTray()) GetWindowThreadProcessId(tray, &explorerPid);
-    if (explorerPid)
-        explorerShowHook_ = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, nullptr, explorerShowProc, explorerPid, 0,
-                                            WINEVENT_OUTOFCONTEXT);
+    g_appWnd = wnd_;
+    hookExplorerShow();
 
     clock_.start();
     provider_.load(opts_.configDir, &cfg_, &tracker_);
@@ -271,7 +277,17 @@ bool App::init() {
     trayPins_.load(&cfg_, opts_.selfTestDir.empty() && opts_.snapshotPath.empty());
     trayPopup_.init(popupEnv);
     trayPopup_.setSources(&trayHost_, &trayPins_);
-    trayPopup_.onContext = [this](const TrayIcon& icon, POINT at) { showTrayIconMenu(icon, at); };
+    // Ctrl+клик (⌘ на Mac): из полосы — в строку меню, из строки меню — в полосу; и переключатели в настройках
+    trayPopup_.onPin = [this](const TrayIcon& icon) {
+        trayPins_.setPinned(icon, true);
+        trayLayoutChanged();
+    };
+    settings_.tray = &trayHost_;
+    settings_.isTrayPinned = [this](const TrayIcon& i) { return trayPins_.isPinned(i); };
+    settings_.onTrayPin = [this](const TrayIcon& icon, bool pinned) {
+        trayPins_.setPinned(icon, pinned);
+        trayLayoutChanged();
+    };
     trayPopup_.onHidden = [this] {
         for (auto& b : bars_) b->setStatusActive(MenuBar::Status::TrayMore, false);
     };
@@ -338,6 +354,9 @@ bool App::init() {
         dock_.onForeground(h);
         updateAppMenus(h);
         updateLayers();
+        // Программа из окна трея открыла своё окно или меню (или пользователь ушёл в другое окно) — окно трея закрываем
+        if (trayPopup_.isOpen()) trayPopup_.hide();
+        trayCheck();
     };
     updateAppMenus(GetForegroundWindow());
 
@@ -379,6 +398,7 @@ void App::shutdown() {
     if (explorerShowHook_) UnhookWinEvent(explorerShowHook_);
     explorerShowHook_ = nullptr;
     g_taskbar = nullptr;
+    g_appWnd = nullptr;
     menus_.destroy();
     cc_.destroy();
     hud_.destroy();
@@ -572,6 +592,7 @@ void App::toggleTrayPopup(MenuBar* bar) {
     }
     menus_.closeAll(false);
     cc_.hide(false);
+    trayCheck(); // значки закрывшихся программ — прочь до показа
     RECT icon = bar->statusScreenRect(MenuBar::Status::TrayMore);
     trayPopup_.ignoreClickRect = icon; // клик по шеврону переключает окно
     trayPopup_.open(POINT{(icon.left + icon.right) / 2, bar->screenBottom()}, bar->monitor(), bar->backdrop());
@@ -643,39 +664,30 @@ bool App::trackLiveMove() {
 void App::trayLayoutChanged() {
     for (auto& b : bars_) b->trayChanged();
     trayPopup_.refresh();
+    settings_.trayChanged();
 }
 
-void App::showTrayIconMenu(const TrayIcon& icon, POINT at) {
-    const bool pinned = trayPins_.isPinned(icon);
-    const std::wstring key = icon.key;
-    auto find = [this, key]() -> const TrayIcon* {
-        for (const TrayIcon& i : trayHost_.icons())
-            if (i.key == key) return &i;
-        return nullptr;
-    };
-    std::vector<MenuItem> items;
-    MenuItem toggle;
-    toggle.title = pinned ? L"Убрать из строки меню" : L"Закрепить в строке меню";
-    toggle.icon = pinned ? "pin.slash" : "pin";
-    toggle.action = [this, find, pinned] {
-        if (const TrayIcon* i = find()) {
-            trayPins_.setPinned(*i, !pinned);
-            trayLayoutChanged();
-        }
-    };
-    items.push_back(std::move(toggle));
-    items.push_back(MenuItem::sep());
-    MenuItem app;
-    app.title = L"Меню приложения…";
-    app.action = [this, find, at] {
-        trayPopup_.hide(false);
-        if (const TrayIcon* i = find()) trayHost_.click(*i, true, at);
-    };
-    items.push_back(std::move(app));
-    MenuBar* bar = bars_.front().get();
-    for (auto& b : bars_)
-        if (PtInRect(&b->monitor().rect, at)) bar = b.get();
-    menus_.openAt(std::move(items), at, bar->monitor(), bar->backdrop());
+void App::trayCheck() {
+    // Значки, добавленные, пока первым было окно Explorer, ушли к нему — возвращаем место и просим повторить
+    if (trayHost_.ensureFirst()) scheduleTrayResync();
+    trayHost_.prune();
+}
+
+void App::scheduleTrayResync() {
+    // Не сразу (Explorer мог ещё не закончить своё) и не чаще раза в 10 с: каждое такое сообщение заставляет
+    // все программы заново регистрировать значки
+    constexpr ULONGLONG kDelayMs = 400, kMinGapMs = 10000;
+    const ULONGLONG now = GetTickCount64(), next = trayResyncAt_ ? trayResyncAt_ + kMinGapMs : 0;
+    SetTimer(wnd_, kTimerTrayResync, (UINT)std::max(kDelayMs, next > now ? next - now : 0), nullptr);
+}
+
+void App::hookExplorerShow() {
+    DWORD pid = 0;
+    if (HWND tray = TrayHost::explorerTray()) GetWindowThreadProcessId(tray, &pid);
+    if (!pid || pid == explorerPid_) return;
+    if (explorerShowHook_) UnhookWinEvent(explorerShowHook_);
+    explorerPid_ = pid;
+    explorerShowHook_ = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, nullptr, explorerShowProc, pid, 0, WINEVENT_OUTOFCONTEXT);
 }
 
 void App::setCcActive(bool active) {
@@ -760,9 +772,12 @@ void App::onTrayCommand(UINT cmd) {
 LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
     if (LRESULT res = 0; tracker_.handleMessage(msg, wp, lp, res)) return res;
     if (taskbarCreatedMsg_ && msg == taskbarCreatedMsg_) {
-        // Explorer перезапустился: панель задач снова видна, иконка трея пропала
+        // Explorer перезапустился (или мы сами попросили приложения повторить значки): панель задач снова видна,
+        // иконка трея пропала, окно Explorer Shell_TrayWnd — новое и выше нашего
         taskbar_.enforceHidden();
         tray_.readd();
+        hookExplorerShow();
+        trayCheck();
         return 0;
     }
     switch (msg) {
@@ -771,6 +786,9 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             if (!bars_.empty()) showAppMenu();
             else onTrayCommand(tray_.showMenu(cfg_.theme().fpsOverlay, (int)cfg_.theme().glassDebug));
         }
+        return 0;
+    case WM_APP_TRAYCHECK:
+        trayCheck();
         return 0;
     case WM_APP_BACKDROP:
         if (wp < backdrops_.size()) backdrops_[wp]->update();
@@ -842,6 +860,10 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             if (opts_.hover >= 0) dock_.simulateHover(opts_.hover);
             if (opts_.openMenu >= 0 && !bars_.empty()) menus_.openFromBar(bars_.front().get(), opts_.openMenu);
             SetTimer(wnd_, kTimerSnapshotShoot, 600, nullptr); // даём анимациям доиграть
+        } else if (wp == kTimerTrayResync) {
+            KillTimer(wnd_, kTimerTrayResync);
+            trayResyncAt_ = GetTickCount64();
+            trayHost_.resync();
         } else if (wp == kTimerSelfTest) {
             KillTimer(wnd_, kTimerSelfTest);
             runSelfTestStep();

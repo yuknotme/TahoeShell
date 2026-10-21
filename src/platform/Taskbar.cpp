@@ -67,7 +67,11 @@ void Taskbar::restoreFromDisk() {
     std::string saved = readFileUtf8(statePath(), &ok);
     bool wasAutoHide = ok && saved.find("autohide=1") != std::string::npos;
     setAutoHide(wasAutoHide);
-    forEachTaskbar([](HWND h) { ShowWindow(h, SW_SHOWNA); });
+    // Поверх всех — обратно: пока работал TahoeShell, окно панели опускалось вниз (см. TrayHost::ensureFirst)
+    forEachTaskbar([](HWND h) {
+        ShowWindow(h, SW_SHOWNA);
+        SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    });
     DeleteFileW(statePath().c_str());
     TLOG("taskbar: restored (autohide=%d)", wasAutoHide);
 }

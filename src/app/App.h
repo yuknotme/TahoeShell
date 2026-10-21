@@ -59,8 +59,10 @@ private:
     void showAppMenu();
     void toggleControlCenter(MenuBar* bar);
     void toggleTrayPopup(MenuBar* bar);
-    void showTrayIconMenu(const TrayIcon& icon, POINT at);
     void trayLayoutChanged(); // значки или закрепление поменялись
+    void trayCheck();         // наше окно трея — первое (иначе значки идут мимо); значки закрывшихся программ — прочь
+    void scheduleTrayResync();
+    void hookExplorerShow();  // следить за показом панели Explorer (и после его перезапуска — с новым процессом)
     void updateLayers();      // окна экрана → слои составного фона; какие захваты окон нужны
     void updateLayersOnce();
     bool trackLiveMove();     // окно двигают — его место для стекла сверяем каждый кадр
@@ -115,7 +117,9 @@ private:
     HWND testWindow_ = nullptr;                          // окно самопроверки сворачивания                          // для какого окна построены меню
     Tray tray_;
     HWINEVENTHOOK explorerShowHook_ = nullptr;
+    DWORD explorerPid_ = 0;
     UINT taskbarCreatedMsg_ = 0;
+    ULONGLONG trayResyncAt_ = 0;     // когда последний раз просили приложения заново зарегистрировать значки
     HANDLE configWatch_ = INVALID_HANDLE_VALUE;
     HANDLE shaderWatch_ = INVALID_HANDLE_VALUE;
     FILETIME shaderTime_{};

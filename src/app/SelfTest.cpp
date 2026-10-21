@@ -276,53 +276,74 @@ void App::startSelfTest() {
     }});
     S.push_back({2000, [=]() mutable { check(!hud_.isOpen(), "volume HUD hides by itself"); }});
 
-    // 4г+. Окно трея: шеврон, разделы, закрепление (только в памяти — user.json не трогаем)
+    // 4г+. Полоса скрытых значков: наше окно трея — первое, шеврон, подсказка, закрепление (только в памяти —
+    // user.json не трогаем). Клики по значкам не проверяем: они ушли бы настоящим программам пользователя
     S.push_back({200, [=]() mutable {
+        trayCheck();
+        check(!trayHost_.ensureFirst(), "our tray window is the one apps send their icons to");
         if (!bars_.empty()) toggleTrayPopup(bars_.front().get());
     }});
     S.push_back({900, [=]() mutable {
-        check(trayPopup_.isOpen(), "chevron opens the tray window");
-        note("tray icons: pinned " + std::to_string(trayPopup_.count(true)) + ", hidden " + std::to_string(trayPopup_.count(false)));
+        check(trayPopup_.isOpen(), "chevron opens the hidden icons bar");
+        int pinned = 0, hidden = 0;
+        for (const TrayIcon& i : trayHost_.icons())
+            if (!i.hidden && i.icon) ++(trayPins_.isPinned(i) ? pinned : hidden);
+        note("tray icons: pinned " + std::to_string(pinned) + ", hidden " + std::to_string(hidden));
+        check(trayPopup_.count() == hidden, "the bar shows exactly the hidden icons");
         trayPopup_.requestSnapshot(dir + L"tray-popup.png", nullptr);
+        float x = 0, y = 0;
+        if (trayPopup_.testCellCenter(0, x, y)) trayPopup_.testMouse(WM_MOUSEMOVE, x, y);
+        requestFrame();
+    }});
+    S.push_back({1100, [=]() mutable {
+        if (trayPopup_.count() > 0) {
+            check(trayPopup_.testTooltipShown(), "hovering an icon shows its tooltip");
+            trayPopup_.requestSnapshot(dir + L"tray-popup-tip.png", nullptr);
+        }
         requestFrame();
     }});
     S.push_back({300, [=]() mutable {
-        // Закрепить первый скрытый значок (или убрать первый закреплённый) и вернуть как было
-        const bool fromHidden = trayPopup_.count(false) > 0;
-        if (!fromHidden && trayPopup_.count(true) == 0) {
-            note("tray: no icons to pin, skipped");
+        // Ctrl+клик закрепляет: клавишу Ctrl самопроверке не нажать — вызываем то же действие напрямую
+        if (trayPopup_.count() == 0) {
+            note("tray: no hidden icons, pin check skipped");
             return;
         }
-        const int pinnedBefore = trayPopup_.count(true);
-        float x = 0, y = 0;
-        trayPopup_.testCellCenter(!fromHidden, 0, x, y);
-        trayPopup_.testMouse(WM_RBUTTONUP, x, y);
-        check(menus_.tracking(), "right click on a tray icon opens the pin menu");
-        const TrayIcon* target = nullptr;
-        for (const TrayIcon& i : trayHost_.icons())
-            if (!i.hidden && i.icon && trayPins_.isPinned(i) == !fromHidden) {
-                target = &i;
-                break;
-            }
+        const uint64_t uid = trayPopup_.testCellUid(0);
+        const TrayIcon* icon = trayHost_.find(uid);
+        if (!icon || !trayPopup_.onPin) return;
+        const int before = trayPopup_.count();
+        trayPopup_.onPin(*icon);
+        check(trayPopup_.count() == before - 1, "Ctrl+click moves the icon into the menu bar");
+        if (const TrayIcon* i = trayHost_.find(uid)) {
+            trayPins_.setPinned(*i, false);
+            trayLayoutChanged();
+        }
+        check(trayPopup_.count() == before, "unpinning puts it back into the bar");
+    }});
+    // Клик по значку трея доходит до программы: пробуем на значке самого TahoeShell (его меню), не трогая чужие
+    S.push_back({300, [=]() mutable {
+        for (int i = 0; i < trayPopup_.count(); ++i) {
+            const TrayIcon* icon = trayHost_.find(trayPopup_.testCellUid(i));
+            if (!icon || icon->pid != GetCurrentProcessId()) continue;
+            float x = 0, y = 0;
+            trayPopup_.testCellCenter(i, x, y);
+            trayPopup_.testMouse(WM_LBUTTONDOWN, x, y);
+            trayPopup_.testMouse(WM_LBUTTONUP, x, y);
+            return;
+        }
+        note("tray: TahoeShell's own icon is not in the bar, click check skipped");
+    }});
+    S.push_back({500, [=]() mutable {
+        bool ours = false;
+        for (int i = 0; i < trayPopup_.count(); ++i)
+            if (const TrayIcon* icon = trayHost_.find(trayPopup_.testCellUid(i)); icon && icon->pid == GetCurrentProcessId()) ours = true;
+        if (ours) check(menus_.tracking(), "clicking a tray icon in the bar reaches its program (TahoeShell's menu opens)");
         menus_.closeAll(false);
-        check(trayPopup_.isOpen(), "tray window stays open under its menu");
-        if (!target) return;
-        const std::wstring key = target->key;
-        trayPins_.setPinned(*target, fromHidden);
-        trayLayoutChanged();
-        check(trayPopup_.count(true) == pinnedBefore + (fromHidden ? 1 : -1), "pinning moves the icon between sections");
-        for (const TrayIcon& i : trayHost_.icons())
-            if (i.key == key) {
-                trayPins_.setPinned(i, !fromHidden);
-                break;
-            }
-        trayLayoutChanged();
-        check(trayPopup_.count(true) == pinnedBefore, "unpinning puts it back");
     }});
     S.push_back({200, [=]() mutable {
         if (!bars_.empty()) toggleTrayPopup(bars_.front().get());
     }});
-    S.push_back({600, [=]() mutable { check(!trayPopup_.isOpen(), "tray window closes on second chevron click"); }});
+    S.push_back({600, [=]() mutable { check(!trayPopup_.isOpen(), "the bar closes on second chevron click"); }});
 
     // 4в+. Меню Dock: правый клик по разделителю
     S.push_back({200, [=]() mutable {

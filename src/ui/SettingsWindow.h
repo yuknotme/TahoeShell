@@ -1,8 +1,10 @@
 #pragma once
 #include "core/Json.h"
 #include "design/Design.h"
+#include "platform/TrayHost.h"
 #include "ui/GlassPopup.h"
 #include "ui/MenuModel.h"
+#include "ui/TrayIconImage.h"
 
 namespace tahoe {
 
@@ -23,6 +25,12 @@ public:
     // Меню кнопки выбора (как NSPopUpButton): пункты и левый верхний угол меню на экране.
     // Не задано — кнопка выбора просто переключает на следующий вариант
     std::function<void(std::vector<MenuItem> items, POINT anchor)> onPopupMenu;
+    // Значки трея: в разделе «Строка меню» — список с переключателями «в строке меню» (как «Разрешить в строке меню»
+    // в настройках Tahoe). Выключенные — в полосе под шевроном
+    TrayHost* tray = nullptr;
+    std::function<bool(const TrayIcon&)> isTrayPinned;
+    std::function<void(const TrayIcon&, bool pinned)> onTrayPin;
+    void trayChanged(); // значки появились или пропали — обновить список
 
     enum class PaneId { Dock, MenuBar, ControlCenter, Appearance, General, About };
     // Открыть по центру монитора (уже открытое — вывести вперёд) на нужном разделе
@@ -58,6 +66,7 @@ private:
         std::function<bool()> on;               // переключатель, флажок: текущее значение
         Json onValue = Json(true), offValue = Json(false);
         std::function<void(bool)> toggle;       // своё действие вместо записи path (флажки модулей)
+        uint64_t trayUid = 0;                   // строка значка трея: его картинка слева от подписи
         std::function<float()> number;          // ползунок
         float minV = 0, maxV = 1;
         std::function<std::string()> choice;    // сегменты, кнопка выбора
@@ -141,6 +150,9 @@ private:
     RECT unzoomed_{};
 
     ComPtr<ID2D1PathGeometry> squircle_; // единичный сквиркл значков разделов
+    std::map<uint64_t, ComPtr<ID2D1Bitmap>> trayBitmaps_; // картинки значков трея по serial
+    void appendTrayRows(std::vector<Row>& rows);
+    void drawTrayIcon(ID2D1DeviceContext* d2d, uint64_t uid, RectF r, float a);
     ComPtr<IDWriteTextFormat> desc_;     // описание с переносом строк
     float descSize_ = 0;
     Font body_, bodyRight_, bodyCenter_, title_, section_, sidebarText_;

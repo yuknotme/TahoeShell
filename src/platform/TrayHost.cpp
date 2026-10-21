@@ -41,6 +41,12 @@ bool isNullGuid(const GUID& g) {
     return memcmp(&g, &zero, sizeof(GUID)) == 0;
 }
 
+// Имя exe для журнала (без пути)
+std::string exeName(const TrayIcon& i) {
+    size_t s = i.exePath.find_last_of(L'\\');
+    return narrow(s == std::wstring::npos ? i.exePath : i.exePath.substr(s + 1));
+}
+
 } // namespace
 
 HWND TrayHost::explorerTray() {
@@ -70,6 +76,7 @@ bool TrayHost::start(const RECT& fakeTaskbarRect) {
                             fakeTaskbarRect.bottom - fakeTaskbarRect.top, nullptr, nullptr, inst, nullptr);
     if (!hwnd_) return false;
     ensureTopmost();
+    ensureFirst();
     // Просим все приложения заново зарегистрировать свои значки — теперь они придут к нам
     SendNotifyMessageW(HWND_BROADCAST, taskbarCreated_, 0, 0);
     TLOG("tray: host started, found first: %s", FindWindowW(kTrayClass, nullptr) == hwnd_ ? "ours" : "explorer");
@@ -97,6 +104,31 @@ void TrayHost::ensureTopmost() {
     SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 }
 
+bool TrayHost::ensureFirst() {
+    if (!hwnd_ || FindWindowW(kTrayClass, nullptr) == hwnd_) return false;
+    // Окна Explorer — вниз и без «поверх всех» (пока работает TahoeShell, они спрятаны; при выходе
+    // Taskbar::restore возвращает им «поверх всех»), наше — наверх. Сначала собираем: порядок меняется на ходу
+    std::vector<HWND> others;
+    for (HWND h = nullptr; (h = FindWindowExW(nullptr, h, kTrayClass, nullptr)) != nullptr;)
+        if (h != hwnd_) others.push_back(h);
+    for (HWND h : others) SetWindowPos(h, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    ensureTopmost();
+    TLOG("tray: explorer's tray window was first — took the place back (%s)", FindWindowW(kTrayClass, nullptr) == hwnd_ ? "ok" : "failed");
+    return true;
+}
+
+void TrayHost::resync() {
+    if (!hwnd_) return;
+    TLOG("tray: asking apps to re-register their icons");
+    SendNotifyMessageW(HWND_BROADCAST, taskbarCreated_, 0, 0);
+}
+
+const TrayIcon* TrayHost::find(uint64_t uid) const {
+    for (const TrayIcon& i : icons_)
+        if (i.uid == uid) return &i;
+    return nullptr;
+}
+
 LRESULT CALLBACK TrayHost::wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_COPYDATA && g_host && g_host->hwnd_ == hwnd)
         return g_host->onCopyData(reinterpret_cast<HWND>(wp), reinterpret_cast<COPYDATASTRUCT*>(lp));
@@ -111,14 +143,22 @@ LRESULT CALLBACK TrayHost::wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 }
 
 LRESULT TrayHost::onCopyData(HWND from, COPYDATASTRUCT* cds) {
+    bool ours = false;
+    DWORD message = 0;
     if (cds && cds->dwData == kCopyDataTray && cds->cbData >= offsetof(ShellTrayData, nid) + offsetof(NotifyIconData32, szTip)) {
         auto* d = static_cast<const ShellTrayData*>(cds->lpData);
-        if (d->dwSignature == kTraySignature) handleNotify(d->dwMessage, &d->nid, cds->cbData - offsetof(ShellTrayData, nid));
+        if (d->dwSignature == kTraySignature) {
+            message = d->dwMessage;
+            ours = handleNotify(d->dwMessage, &d->nid, cds->cbData - offsetof(ShellTrayData, nid));
+        }
     }
-    // Всё пересылаем Explorer'у и возвращаем его ответ: он остаётся «главным» треем
+    // Всё пересылаем Explorer'у и возвращаем его ответ: он остаётся «главным» треем.
+    // Исключение — повторная регистрация после нашего TaskbarCreated: у Explorer значок уже есть, и он ответил бы
+    // «ошибка»; некоторые программы на это пробуют снова и снова
     HWND ex = explorerTray();
     DWORD_PTR res = TRUE;
     if (ex) SendMessageTimeoutW(ex, WM_COPYDATA, reinterpret_cast<WPARAM>(from), reinterpret_cast<LPARAM>(cds), SMTO_ABORTIFHUNG, 1500, &res);
+    if (ours && message == NIM_ADD) res = TRUE;
     return (LRESULT)res;
 }
 
@@ -147,50 +187,68 @@ bool TrayHost::handleNotify(DWORD message, const void* data, size_t size) {
         if ((nid.uFlags & NIF_STATE) && (nid.dwStateMask & NIS_HIDDEN)) i.hidden = (nid.dwState & NIS_HIDDEN) != 0;
         i.serial = serial_++;
     };
-
-    TrayIcon* existing = find();
-    switch (message) {
-    case NIM_ADD: {
-        if (existing) {
-            apply(*existing);
-            break;
-        }
+    // Новый значок. Для NIM_MODIFY / NIM_SETVERSION — значок, который приложение зарегистрировало, пока первым
+    // было окно Explorer: Explorer его знает, мы — нет. Подбираем, чтобы он не пропал до следующего перезапуска
+    auto adopt = [&](const char* how) -> TrayIcon* {
+        if (!IsWindow(owner)) return nullptr;
         TrayIcon i;
+        i.uid = nextUid_++;
         i.hwnd = owner;
         i.id = nid.uID;
         i.hasGuid = byGuid;
         if (byGuid) i.guid = nid.guidItem;
         GetWindowThreadProcessId(owner, &i.pid);
         identify(i);
-        apply(i);
         icons_.push_back(std::move(i));
+        TrayIcon& added = icons_.back();
+        TLOG("tray: %s %s #%u", how, exeName(added).c_str(), added.id);
+        return &added;
+    };
+
+    TrayIcon* existing = find();
+    switch (message) {
+    case NIM_ADD:
+        if (!existing && !(existing = adopt("+"))) return false;
+        apply(*existing);
         break;
-    }
     case NIM_MODIFY:
-        if (!existing) return false;
+        if (!existing && !(existing = adopt("+ (missed add)"))) return false;
         apply(*existing);
         break;
     case NIM_DELETE:
         if (!existing) return false;
+        TLOG("tray: - %s #%u", exeName(*existing).c_str(), existing->id);
         if (existing->icon) DestroyIcon(existing->icon);
         icons_.erase(icons_.begin() + (existing - icons_.data()));
         break;
     case NIM_SETVERSION:
-        if (existing) existing->version = nid.uVersion;
-        return true;
+        if (!existing && !(existing = adopt("+ (missed add, no image yet)"))) return false;
+        existing->version = nid.uVersion;
+        break;
     default:
         return true;
     }
     // Значки умерших процессов (окно-владелец уничтожено) убираем заодно
+    removeDead();
+    if (onChanged) onChanged();
+    return true;
+}
+
+bool TrayHost::removeDead() {
+    const size_t before = icons_.size();
     icons_.erase(std::remove_if(icons_.begin(), icons_.end(),
                                 [](TrayIcon& i) {
                                     if (IsWindow(i.hwnd)) return false;
+                                    TLOG("tray: - %s #%u (window is gone)", exeName(i).c_str(), i.id);
                                     if (i.icon) DestroyIcon(i.icon);
                                     return true;
                                 }),
                  icons_.end());
-    if (onChanged) onChanged();
-    return true;
+    return icons_.size() != before;
+}
+
+void TrayHost::prune() {
+    if (removeDead() && onChanged) onChanged();
 }
 
 void TrayHost::identify(TrayIcon& i) {
@@ -235,31 +293,33 @@ void TrayHost::identify(TrayIcon& i) {
     i.appName = name;
 }
 
-void TrayHost::click(const TrayIcon& icon, bool right, POINT anchor) {
+void TrayHost::mouse(const TrayIcon& icon, UINT msg, POINT anchor) {
     if (!IsWindow(icon.hwnd) || !icon.callback) return;
-    AllowSetForegroundWindow(icon.pid); // приложение откроет своё меню поверх всех
+    AllowSetForegroundWindow(icon.pid); // приложение откроет своё окно или меню поверх всех
+    auto post = [&](UINT m) {
+        if (icon.version >= NOTIFYICON_VERSION_4)
+            PostMessageW(icon.hwnd, icon.callback, MAKEWPARAM(anchor.x, anchor.y), MAKELPARAM(m, icon.id));
+        else
+            PostMessageW(icon.hwnd, icon.callback, icon.id, m);
+    };
+    post(msg);
+    // Версия 4 после отпускания кнопки получает ещё и «смысловое» сообщение: выбор (левая) или меню (правая)
     if (icon.version >= NOTIFYICON_VERSION_4) {
-        WPARAM wp = MAKEWPARAM(anchor.x, anchor.y);
-        auto send = [&](UINT m) { PostMessageW(icon.hwnd, icon.callback, wp, MAKELPARAM(m, icon.id)); };
-        if (right) {
-            send(WM_RBUTTONDOWN);
-            send(WM_RBUTTONUP);
-            send(WM_CONTEXTMENU);
-        } else {
-            send(WM_LBUTTONDOWN);
-            send(WM_LBUTTONUP);
-            send(NIN_SELECT);
-        }
-    } else {
-        auto send = [&](UINT m) { PostMessageW(icon.hwnd, icon.callback, icon.id, m); };
-        if (right) {
-            send(WM_RBUTTONDOWN);
-            send(WM_RBUTTONUP);
-        } else {
-            send(WM_LBUTTONDOWN);
-            send(WM_LBUTTONUP);
-        }
+        if (msg == WM_LBUTTONUP) post(NIN_SELECT);
+        if (msg == WM_RBUTTONUP) post(WM_CONTEXTMENU);
     }
+}
+
+void TrayHost::click(const TrayIcon& icon, bool right, POINT anchor) {
+    mouse(icon, right ? WM_RBUTTONDOWN : WM_LBUTTONDOWN, anchor);
+    mouse(icon, right ? WM_RBUTTONUP : WM_LBUTTONUP, anchor);
+}
+
+void TrayHost::open(const TrayIcon& icon, POINT anchor) {
+    // Как двойной щелчок по значку на панели задач: нажатие, отпускание, второе нажатие (DBLCLK), отпускание
+    click(icon, false, anchor);
+    mouse(icon, WM_LBUTTONDBLCLK, anchor);
+    mouse(icon, WM_LBUTTONUP, anchor);
 }
 
 } // namespace tahoe

@@ -3,52 +3,77 @@
 
 namespace tahoe {
 
-// Вся раскладка — в pt (как в theme.json), в пиксели переводится при рисовании и проверке попаданий
+// Вся раскладка — в pt (как в theme.json), в пиксели переводится при рисовании и проверке попаданий.
+// Содержимое окна: полоса значков сверху (по центру) и под ней — место для подсказки (мышь туда не попадает)
+
+namespace {
+const wchar_t kEmptyText[] = L"Все значки — в строке меню";
+float tipHeight(const TrayPopupTheme& tp) { return tp.tooltipFont * 1.4f + tp.tooltipPaddingV * 2; }
+} // namespace
+
+TrayIconStyle TrayPopup::iconStyle() const {
+    // Как в строке меню: одноцветные «шаблоны» или цветные значки; цвет маски — под стекло окна
+    if (!env_.cfg->theme().menuBar.trayMonochrome) return TrayIconStyle::Color;
+    return env_.cfg->isDark() ? TrayIconStyle::MonoLight : TrayIconStyle::MonoDark;
+}
 
 void TrayPopup::build() {
     const auto& tp = env_.cfg->theme().trayPopup;
-    const auto& pn = env_.cfg->theme().panel;
+    const auto& mb = env_.cfg->theme().menuBar;
+    const float slotW = mb.trayIconSize + mb.statusSpacing * 2, slotH = mb.height;
     cells_.clear();
-    sections_[0] = Section{L"В строке меню", L"Нет закреплённых значков", 0, 0, 0, true};
-    sections_[1] = Section{L"Скрытые", L"Все значки — в строке меню", 0, 0, 0, false};
-    width_ = pn.padding * 2 + tp.columns * tp.cell;
-    float y = pn.padding * 0.5f;
-    for (Section& s : sections_) {
-        s.top = y;
-        s.gridTop = y + pn.sectionHeight;
-        int n = 0;
-        if (tray_)
-            for (const TrayIcon& i : tray_->icons()) {
-                if (i.hidden || !i.icon) continue; // значок, который приложение само скрыло, не показываем нигде
-                const bool pinned = pins_ && pins_->isPinned(i);
-                if (pinned != s.pinned) continue;
-                Cell c;
-                c.key = i.key;
-                c.name = !i.appName.empty() ? i.appName : i.tip;
-                c.serial = i.serial;
-                c.pinned = pinned;
-                int col = n % tp.columns, row = n / tp.columns;
-                c.rect = RectF{pn.padding + col * tp.cell, s.gridTop + row * tp.cell, tp.cell, tp.cell};
-                cells_.push_back(std::move(c));
-                ++n;
-            }
-        int rows = (n + tp.columns - 1) / tp.columns;
-        s.bottom = s.gridTop + (n ? rows * tp.cell : tp.emptyHeight);
-        y = s.bottom + pn.padding * 0.25f;
+    std::vector<const TrayIcon*> list;
+    if (tray_)
+        for (const TrayIcon& i : tray_->icons()) {
+            if (i.hidden || !i.icon) continue;          // значок, который приложение само скрыло, не показываем нигде
+            if (pins_ && pins_->isPinned(i)) continue;  // закреплённые — в строке меню
+            list.push_back(&i);
+        }
+    // Порядок — как был бы в строке меню: там первый добавленный значок правее всех, новые появляются слева
+    std::reverse(list.begin(), list.end());
+    const int n = (int)list.size();
+    // Рядов — сколько нужно при maxColumns, а значки — поровну по рядам (18 значков — 9 + 9, а не 12 + 6)
+    const int rows = std::max(1, (n + std::max(1, tp.maxColumns) - 1) / std::max(1, tp.maxColumns));
+    const int cols = std::max(1, (n + rows - 1) / rows);
+    float barW = tp.padding * 2 + cols * slotW;
+    if (n == 0) {
+        Font f = design().font(tp.emptyFont, 1.0f); // ширина надписи в pt
+        barW = design().measure(f, kEmptyText) + tp.emptyPadding * 2;
     }
-    footerTop_ = y;
-    height_ = footerTop_ + tp.footerHeight;
+    barHeight_ = tp.padding * 2 + rows * slotH;
+    // Подсказка может быть шире полосы — окно берём по самой широкой (но не шире tooltipMaxWidth)
+    Font tf = design().font(tp.tooltipFont, 1.0f);
+    float tipW = 0;
+    for (const TrayIcon* i : list) {
+        std::wstring tip = i->tip;
+        if (size_t nl = tip.find_first_of(L"\r\n"); nl != std::wstring::npos) tip.resize(nl);
+        if (tip.empty()) tip = i->appName;
+        tipW = std::max(tipW, std::min(tp.tooltipMaxWidth, design().measure(tf, tip) + tp.tooltipPaddingH * 2));
+    }
+    width_ = std::max(barW, tipW);
+    const float barX = (width_ - barW) / 2;
+    for (int k = 0; k < n; ++k) {
+        Cell c;
+        c.uid = list[k]->uid;
+        c.tip = list[k]->tip;
+        if (size_t nl = c.tip.find_first_of(L"\r\n"); nl != std::wstring::npos) c.tip.resize(nl);
+        if (c.tip.empty()) c.tip = list[k]->appName;
+        c.rect = RectF{barX + tp.padding + (k % cols) * slotW, tp.padding + (k / cols) * slotH, slotW, slotH};
+        cells_.push_back(std::move(c));
+    }
+    height_ = barHeight_ + tp.tooltipGap + tipHeight(tp);
     if (hover_ >= (int)cells_.size()) hover_ = -1;
-    pressed_ = -1;
+    if (tipCell_ >= (int)cells_.size()) tipCell_ = -1;
+    if (pressed_ >= (int)cells_.size()) pressed_ = -1;
 }
 
 RECT TrayPopup::contentRectFor(POINT anchor) const {
     const float scale = env_.cfg->scaleFor(monitor_.scale);
     const auto& tp = env_.cfg->theme().trayPopup;
     int w = (int)std::ceil(width_ * scale), h = (int)std::ceil(height_ * scale);
-    // Под кнопкой по центру, у края экрана — сдвиг внутрь (как Пункт управления)
-    int x = std::clamp<int>(anchor.x - w / 2, monitor_.work.left + (int)std::round(8 * scale),
-                            monitor_.work.right - w - (int)std::round(8 * scale));
+    // Полоса — по центру под шевроном, у края экрана сдвигается внутрь (как Пункт управления)
+    const int edge = (int)std::round(tp.screenMargin * scale);
+    int x = std::clamp<int>(anchor.x - w / 2, monitor_.work.left + edge, monitor_.work.right - w - edge);
     int top = anchor.y + (int)std::round(tp.offsetY * scale);
     return RECT{x, top, x + w, top + h};
 }
@@ -57,13 +82,16 @@ void TrayPopup::open(POINT anchor, const MonitorInfo& monitor, Backdrop* backdro
     anchor_ = anchor;
     openBackdrop_ = backdrop;
     monitor_ = monitor;
-    hover_ = -1;
+    hover_ = pressed_ = tipCell_ = -1;
+    hoverTime_ = 0;
+    tipOpacity_.snap(0);
+    tipOpacity_.setEpsilon(0.002);
+    lastDownUid_ = 0;
     build();
     show(contentRectFor(anchor), monitor, backdrop);
     const auto& tp = env_.cfg->theme().trayPopup;
-    section_ = design().font(env_.cfg->theme().panel.sectionSize, scale(), DWRITE_FONT_WEIGHT_SEMI_BOLD);
-    footer_ = design().font(tp.footerFont, scale(), DWRITE_FONT_WEIGHT_MEDIUM, TextAlign::Center);
-    empty_ = design().font(tp.footerFont, scale(), DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Center);
+    tipFont_ = design().font(tp.tooltipFont, scale(), DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Center);
+    emptyFont_ = design().font(tp.emptyFont, scale(), DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Center);
     updateHitRegion();
     invalidate();
 }
@@ -73,120 +101,171 @@ void TrayPopup::refresh() {
     if (tray_) {
         std::map<uint64_t, ComPtr<ID2D1Bitmap>> keep;
         for (const TrayIcon& i : tray_->icons())
-            if (auto it = bitmaps_.find(i.serial); it != bitmaps_.end()) keep.emplace(it->first, it->second);
+            for (uint64_t v = 0; v < 3; ++v)
+                if (auto it = bitmaps_.find(i.serial << 2 | v); it != bitmaps_.end()) keep.emplace(it->first, it->second);
         bitmaps_.swap(keep);
     }
     if (!isOpen()) return;
+    // Программы обновляют значки постоянно (громкость, состояние, анимация) — наведение, нажатие и подсказку
+    // держим за сам значок, а не за его место в ряду
+    auto uidAt = [&](int i) { return i >= 0 && i < (int)cells_.size() ? cells_[i].uid : 0; };
+    const uint64_t hoverUid = uidAt(hover_), pressUid = uidAt(pressed_), tipUid = uidAt(tipCell_);
     build();
-    show(contentRectFor(anchor_), monitor_, openBackdrop_);
+    auto indexOf = [&](uint64_t uid) {
+        for (size_t i = 0; i < cells_.size(); ++i)
+            if (uid && cells_[i].uid == uid) return (int)i;
+        return -1;
+    };
+    hover_ = indexOf(hoverUid);
+    pressed_ = indexOf(pressUid);
+    tipCell_ = indexOf(tipUid);
+    // Окно двигаем, только если поменялся его размер: сменилась лишь картинка значка — просто перерисовка
+    const RECT r = contentRectFor(anchor_);
+    const RECT& cur = contentRect();
+    if (!EqualRect(&r, &cur)) show(r, monitor_, openBackdrop_);
     updateHitRegion();
     invalidate();
 }
 
-int TrayPopup::count(bool pinned) const {
-    int n = 0;
-    for (const Cell& c : cells_) n += c.pinned == pinned;
-    return n;
+bool TrayPopup::testCellCenter(int i, float& xPt, float& yPt) const {
+    if (i < 0 || i >= (int)cells_.size()) return false;
+    xPt = cells_[i].rect.cx();
+    yPt = cells_[i].rect.cy();
+    return true;
 }
 
-bool TrayPopup::testCellCenter(bool pinned, int i, float& xPt, float& yPt) const {
-    for (const Cell& c : cells_) {
-        if (c.pinned != pinned || i-- > 0) continue;
-        xPt = c.rect.cx();
-        yPt = c.rect.y + c.rect.h * 0.5f;
-        return true;
-    }
-    return false;
+POINT TrayPopup::anchorFor(const Cell& c) const {
+    const RECT cr = contentRect();
+    return POINT{cr.left + (LONG)std::round(pt(c.rect.cx())), cr.top + (LONG)std::round(pt(c.rect.bottom()))};
 }
 
-const TrayIcon* TrayPopup::iconFor(const Cell& c) const {
-    if (!tray_) return nullptr;
-    for (const TrayIcon& i : tray_->icons())
-        if (i.key == c.key) return &i;
-    return nullptr;
-}
-
-ID2D1Bitmap* TrayPopup::bitmapFor(const TrayIcon& icon) {
-    auto it = bitmaps_.find(icon.serial);
+ID2D1Bitmap* TrayPopup::bitmapFor(const TrayIcon& icon, TrayIconStyle style) {
+    const uint64_t key = icon.serial << 2 | (uint64_t)style;
+    auto it = bitmaps_.find(key);
     if (it != bitmaps_.end()) return it->second.Get();
-    ComPtr<ID2D1Bitmap> bmp;
-    auto* wic = env_.dev->wic.Get();
-    ComPtr<IWICBitmap> wb;
-    ComPtr<IWICFormatConverter> conv;
-    if (icon.icon && wic && SUCCEEDED(wic->CreateBitmapFromHICON(icon.icon, &wb)) && SUCCEEDED(wic->CreateFormatConverter(&conv)) &&
-        SUCCEEDED(conv->Initialize(wb.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)))
-        env_.dev->d2d->CreateBitmapFromWicBitmap(conv.Get(), nullptr, &bmp);
-    bitmaps_[icon.serial] = bmp;
+    ComPtr<ID2D1Bitmap> bmp = makeTrayIconBitmap(*env_.dev, icon.icon, style, env_.cfg->theme().menuBar.trayDetail);
+    bitmaps_[key] = bmp;
     return bmp.Get();
 }
 
+RectF TrayPopup::tipRect() const {
+    if (tipCell_ < 0 || tipCell_ >= (int)cells_.size() || !tipFont_.format) return {};
+    const auto& tp = env_.cfg->theme().trayPopup;
+    const Cell& c = cells_[tipCell_];
+    const float w = std::min(tp.tooltipMaxWidth, design().measure(tipFont_, c.tip) / scale() + tp.tooltipPaddingH * 2);
+    const float h = tipHeight(tp);
+    // Под значком по центру, не выходя за окно
+    const float x = std::clamp(c.rect.cx() - w / 2, 0.0f, std::max(0.0f, width_ - w));
+    return RectF{x, barHeight_ + tp.tooltipGap, w, h};
+}
+
 void TrayPopup::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, float a) {
+    const auto& tp = env_.cfg->theme().trayPopup;
     const float k = (float)env_.cfg->motion().controlCenter.appearScale;
     const float s = k + (1.0f - k) * a;
-    const float W = pt(width_), H = pt(height_);
-    // Растёт из-под кнопки (верх по центру)
-    RectF r{W * (1 - s) / 2, 0, W * s, H * s};
-    glassShape(rtv, w, h, bg, env_.cfg->menuGlass(), r, pt(env_.cfg->theme().trayPopup.radius) * s, a, a);
+    // Растёт из-под шеврона: масштаб от середины верхнего края
+    const float W = pt(width_);
+    auto scaled = [&](RectF r) { return RectF{W / 2 + (pt(r.x) - W / 2) * s, pt(r.y) * s, pt(r.w) * s, pt(r.h) * s}; };
+    float barX = width_, barR = 0;
+    for (const Cell& c : cells_) {
+        barX = std::min(barX, c.rect.x - tp.padding);
+        barR = std::max(barR, c.rect.right() + tp.padding);
+    }
+    if (cells_.empty()) {
+        Font f = design().font(tp.emptyFont, 1.0f);
+        const float bw = design().measure(f, kEmptyText) + tp.emptyPadding * 2;
+        barX = (width_ - bw) / 2;
+        barR = barX + bw;
+    }
+    const RectF bar = scaled(RectF{barX, 0, barR - barX, barHeight_});
+    glassShape(rtv, w, h, bg, env_.cfg->menuGlass(), bar, pt(std::min(tp.radius, barHeight_ / 2)) * s, a, a);
+    const float ta = (float)tipOpacity_.value() * a;
+    if (ta > 0.002f) {
+        const RectF t = tipRect();
+        if (t.w > 0) glassShape(rtv, w, h, bg, env_.cfg->menuGlass(), scaled(t), pt(t.h / 2) * s, ta, ta);
+    }
 }
 
 void TrayPopup::drawContent(ID2D1DeviceContext* d2d, float a) {
-    const auto& tp = env_.cfg->theme().trayPopup;
-    const auto& pn = env_.cfg->theme().panel;
+    const auto& theme = env_.cfg->theme();
+    const auto& tp = theme.trayPopup;
+    const auto& mb = theme.menuBar;
     const float k = (float)env_.cfg->motion().controlCenter.appearScale;
     const float s = k + (1.0f - k) * a;
     d2d->SetTransform(D2D1::Matrix3x2F::Scale(s, s, D2D1::Point2F(pt(width_) / 2, 0)) *
                       D2D1::Matrix3x2F::Translation(margin(), margin()));
     const Palette& pal = env_.cfg->palette();
-    Color secondary = pal.menuSecondary;
-    secondary.a *= a;
+    const bool dark = env_.cfg->isDark();
     auto P = [&](float v) { return pt(v); };
 
-    for (const Section& sec : sections_) {
-        brush_->SetColor(toD2D(secondary));
-        design().drawText(d2d, section_, sec.title, D2D1::RectF(P(pn.padding + 4), P(sec.top), P(width_ - pn.padding), P(sec.gridTop)),
-                          brush_.Get());
-        if (count(sec.pinned) == 0)
-            design().drawText(d2d, empty_, sec.empty, D2D1::RectF(P(pn.padding), P(sec.gridTop), P(width_ - pn.padding), P(sec.bottom)),
-                              brush_.Get());
+    if (cells_.empty()) {
+        Color c = pal.menuSecondary;
+        c.a *= a;
+        brush_->SetColor(toD2D(c));
+        design().drawText(d2d, emptyFont_, kEmptyText, D2D1::RectF(0, 0, P(width_), P(barHeight_)), brush_.Get());
+        return;
     }
+    const TrayIconStyle style = iconStyle();
+    Color text = pal.menuText;
+    text.a *= a;
     for (size_t i = 0; i < cells_.size(); ++i) {
         const Cell& c = cells_[i];
-        D2D1_RECT_F r = D2D1::RectF(P(c.rect.x), P(c.rect.y), P(c.rect.right()), P(c.rect.bottom()));
-        if ((int)i == hover_ || (int)i == pressed_) {
-            Color hl = pal.menuText;
-            hl.a = ((int)i == pressed_ ? pn.pressAlpha : pn.hoverAlpha) * a;
+        const TrayIcon* icon = tray_ ? tray_->find(c.uid) : nullptr;
+        if (!icon) continue;
+        const float cx = P(c.rect.cx()), cy = P(c.rect.cy());
+        // [M] Нажатый значок — как активный в строке меню: лёгкая капсула шире значка (по activePaddingH с боков)
+        if ((int)i == pressed_ && !pressedPin_) {
+            const float hh = P(mb.highlightHeight), half = P(mb.trayIconSize / 2 + mb.activePaddingH);
+            Color hl = dark ? Color{1, 1, 1, mb.highlightOnDark} : Color{0, 0, 0, mb.highlightOnLight};
+            hl.a *= a;
             brush_->SetColor(toD2D(hl));
-            const float in = P(2);
-            d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(r.left + in, r.top + in, r.right - in, r.bottom - in), P(pn.cellRadius),
-                                                        P(pn.cellRadius)),
+            d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx - half, cy - hh / 2, cx + half, cy + hh / 2), hh / 2, hh / 2),
                                       brush_.Get());
         }
-        const TrayIcon* icon = iconFor(c);
-        if (!icon) continue;
-        if (ID2D1Bitmap* bmp = bitmapFor(*icon)) {
-            const float sz = P(tp.icon), cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;
-            d2d->DrawBitmap(bmp, D2D1::RectF(cx - sz / 2, cy - sz / 2, cx + sz / 2, cy + sz / 2), a,
-                            D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+        ID2D1Bitmap* bmp = bitmapFor(*icon, style);
+        if (!bmp) continue;
+        const float sz = P(mb.trayIconSize);
+        // Ctrl+клик: значок «приподнимается» — уйдёт в строку меню
+        const float lift = (int)i == pressed_ && pressedPin_ ? 0.6f : 1.0f;
+        const D2D1_RECT_F r = D2D1::RectF(cx - sz / 2, cy - sz / 2, cx + sz / 2, cy + sz / 2);
+        if (style == TrayIconStyle::Color) {
+            d2d->DrawBitmap(bmp, r, a * lift, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+        } else {
+            // Форма значка цветом текста меню — как в строке меню
+            Color tc = text;
+            tc.a *= lift;
+            brush_->SetColor(toD2D(tc));
+            d2d->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+            d2d->FillOpacityMask(bmp, brush_.Get(), r, nullptr);
+            d2d->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         }
     }
-    // Низ: разделитель как в меню и имя значка под курсором (или подсказка)
-    Color line = pal.menuSeparator;
-    line.a *= a;
-    brush_->SetColor(toD2D(line));
-    d2d->FillRectangle(D2D1::RectF(P(pn.padding), P(footerTop_), P(width_ - pn.padding), P(footerTop_) + std::max(1.0f, P(0.5f))),
-                       brush_.Get());
-    std::wstring footer = L"Правый клик — закрепить или убрать";
-    Color fc = secondary;
-    if (hover_ >= 0 && hover_ < (int)cells_.size() && !cells_[hover_].name.empty()) {
-        footer = cells_[hover_].name;
-        fc = pal.menuText;
-        fc.a *= a;
+    // Подсказка под значком
+    const float ta = (float)tipOpacity_.value() * a;
+    if (ta > 0.002f && tipCell_ >= 0 && tipCell_ < (int)cells_.size()) {
+        const RectF t = tipRect();
+        Color tc = pal.tooltipText;
+        tc.a *= ta;
+        brush_->SetColor(toD2D(tc));
+        design().drawText(d2d, tipFont_, cells_[tipCell_].tip,
+                          D2D1::RectF(P(t.x + tp.tooltipPaddingH), P(t.y), P(t.right() - tp.tooltipPaddingH), P(t.bottom())), brush_.Get());
     }
-    brush_->SetColor(toD2D(fc));
-    design().drawText(d2d, footer_, footer, D2D1::RectF(P(pn.padding), P(footerTop_), P(width_ - pn.padding), P(height_)), brush_.Get());
 }
 
-std::vector<RECT> TrayPopup::hitRects() { return {RECT{0, 0, (LONG)std::ceil(pt(width_)), (LONG)std::ceil(pt(height_))}}; }
+std::vector<RECT> TrayPopup::hitRects() {
+    // Только полоса: место под подсказкой прозрачно для мыши
+    const auto& tp = env_.cfg->theme().trayPopup;
+    float x0 = width_, x1 = 0;
+    for (const Cell& c : cells_) {
+        x0 = std::min(x0, c.rect.x - tp.padding);
+        x1 = std::max(x1, c.rect.right() + tp.padding);
+    }
+    if (cells_.empty()) {
+        x0 = 0;
+        x1 = width_;
+    }
+    return {RECT{(LONG)std::floor(pt(x0)), 0, (LONG)std::ceil(pt(x1)), (LONG)std::ceil(pt(barHeight_))}};
+}
 
 int TrayPopup::cellAt(POINT p) const {
     const float x = p.x / scale(), y = p.y / scale();
@@ -195,47 +274,87 @@ int TrayPopup::cellAt(POINT p) const {
     return -1;
 }
 
+void TrayPopup::setHover(int idx) {
+    if (idx == hover_) return;
+    hover_ = idx;
+    hoverTime_ = 0;
+    invalidate();
+}
+
+bool TrayPopup::tickContent(double dt) {
+    const auto& mo = env_.cfg->motion();
+    bool anim = false;
+    // Подсказка: первая — после задержки, пока она видна (или только что погасла), соседние — сразу
+    if (hover_ >= 0 && pressed_ < 0) {
+        hoverTime_ += dt;
+        const bool quick = tipOpacity_.value() > 0.05;
+        if (tipCell_ != hover_ && (quick || hoverTime_ >= mo.trayPopup.tooltipDelay)) tipCell_ = hover_;
+        if (tipCell_ != hover_) anim = true; // ждём задержку
+    }
+    const double target = hover_ >= 0 && pressed_ < 0 && tipCell_ == hover_ ? 1.0 : 0.0;
+    if (tipOpacity_.target() != target) tipOpacity_.setTarget(target, mo.dock.tooltipFade);
+    if (tipOpacity_.step(dt)) {
+        invalidate();
+        anim = true;
+    }
+    return anim;
+}
+
 void TrayPopup::onMouse(UINT msg, POINT p) {
     switch (msg) {
     case WM_MOUSELEAVE:
-        if (hover_ >= 0 && pressed_ < 0) {
-            hover_ = -1;
-            invalidate();
-        }
+        if (pressed_ < 0) setHover(-1);
         break;
-    case WM_MOUSEMOVE: {
-        int h = cellAt(p);
-        if (h != hover_) {
-            hover_ = h;
-            invalidate();
-        }
+    case WM_MOUSEMOVE:
+        setHover(cellAt(p));
         break;
-    }
     case WM_LBUTTONDOWN:
-        pressed_ = cellAt(p);
+    case WM_RBUTTONDOWN: {
+        const int idx = cellAt(p);
+        pressed_ = idx;
+        pressedRight_ = msg == WM_RBUTTONDOWN;
+        // Ctrl+клик (⌘ на Mac) — наше действие «закрепить в строке меню», приложению его не отдаём
+        pressedPin_ = !pressedRight_ && GetKeyState(VK_CONTROL) < 0;
         invalidate();
-        break;
-    case WM_LBUTTONUP: {
-        int idx = cellAt(p);
-        if (idx >= 0 && idx == pressed_) {
-            const Cell c = cells_[idx];
-            const RECT cr = contentRect();
-            POINT at{cr.left + (LONG)std::round(pt(c.rect.cx())), cr.top + (LONG)std::round(pt(c.rect.bottom()))};
-            hide();
-            // Приложение открывает своё окно или меню у точки под значком — как при клике на панели задач
-            if (const TrayIcon* icon = iconFor(c)) tray_->click(*icon, false, at);
+        if (idx < 0 || pressedPin_ || !tray_) break;
+        const TrayIcon* icon = tray_->find(cells_[idx].uid);
+        if (!icon) break;
+        const POINT at = anchorFor(cells_[idx]);
+        if (pressedRight_) {
+            tray_->mouse(*icon, WM_RBUTTONDOWN, at);
+            break;
         }
-        pressed_ = -1;
-        invalidate();
+        // Второе нажатие на тот же значок вскоре после первого — двойной клик, как у панели задач Windows
+        const RECT cr = contentRect();
+        const POINT sp{cr.left + p.x, cr.top + p.y};
+        const ULONGLONG now = GetTickCount64();
+        const bool dbl = icon->uid == lastDownUid_ && now - lastDownAt_ <= GetDoubleClickTime() &&
+                         std::abs(sp.x - lastDownPt_.x) <= GetSystemMetrics(SM_CXDOUBLECLK) / 2 &&
+                         std::abs(sp.y - lastDownPt_.y) <= GetSystemMetrics(SM_CYDOUBLECLK) / 2;
+        tray_->mouse(*icon, dbl ? WM_LBUTTONDBLCLK : WM_LBUTTONDOWN, at);
+        lastDownUid_ = dbl ? 0 : icon->uid; // третье нажатие — снова одиночное
+        lastDownAt_ = now;
+        lastDownPt_ = sp;
         break;
     }
+    case WM_LBUTTONUP:
     case WM_RBUTTONUP: {
-        int idx = cellAt(p);
-        if (idx < 0) break;
-        const Cell& c = cells_[idx];
-        const RECT cr = contentRect();
-        POINT at{cr.left + (LONG)std::round(pt(c.rect.x)), cr.top + (LONG)std::round(pt(c.rect.bottom()))};
-        if (const TrayIcon* icon = iconFor(c); icon && onContext) onContext(*icon, at);
+        const int idx = pressed_;
+        const bool pin = pressedPin_;
+        pressed_ = -1;
+        pressedPin_ = false;
+        invalidate();
+        if (idx < 0 || idx >= (int)cells_.size() || !tray_) break;
+        const TrayIcon* icon = tray_->find(cells_[idx].uid);
+        if (!icon) break;
+        if (pin) {
+            if (cellAt(p) == idx && onPin) onPin(*icon);
+            break;
+        }
+        // Отпускание уходит приложению всегда — нажатие ему уже отправлено (так же ведёт себя панель задач).
+        // Окно не закрываем: если программа откроет окно или меню, сменится активное окно — тогда закроется само;
+        // если ей нужен двойной клик — его можно сделать здесь же
+        tray_->mouse(*icon, msg, anchorFor(cells_[idx]));
         break;
     }
     }

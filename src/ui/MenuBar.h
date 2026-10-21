@@ -9,6 +9,7 @@
 #include "render/GlassRenderer.h"
 #include "render/Surface.h"
 #include "ui/MenuModel.h"
+#include "ui/TrayIconImage.h"
 
 namespace tahoe {
 
@@ -29,6 +30,7 @@ public:
         // Значок трея закреплён в строке (остальные — в окне трея за шевроном); нет — показываются все
         std::function<bool(const TrayIcon&)> isTrayPinned;
         std::function<void(MenuBar*)> onTrayMore;       // клик по шеврону — окно трея
+        std::function<void(const TrayIcon&)> onTrayUnpin; // Ctrl+клик (⌘ на Mac) по закреплённому значку — убрать под шеврон
         HWND appWindow = nullptr;
         std::function<void()> requestFrame;
     };
@@ -70,7 +72,7 @@ private:
     };
     struct StatusSlot {
         Status kind;
-        int trayIndex = -1;
+        uint64_t trayUid = 0;             // TrayIcon::uid (номер в TrayHost меняется при добавлении и удалении)
         float x = 0, w = 0;
         ComPtr<IDWriteTextLayout> layout;
     };
@@ -85,8 +87,11 @@ private:
     void measureBackground();
     void markDirty();
     void onStatusClick(const StatusSlot& slot, bool right);
-    enum class TrayStyle { Color = 0, MonoLight = 1, MonoDark = 2 }; // цветной или маска под белый/чёрный текст
-    ID2D1Bitmap* trayBitmap(const TrayIcon& icon, TrayStyle style);
+    // Значок трея: нажатие и отпускание уходят приложению по отдельности, второе нажатие вскоре — двойной клик
+    void trayDown(const StatusSlot& slot, bool right, POINT screen);
+    void trayUp(bool right);
+    POINT trayAnchor(const StatusSlot& slot) const;
+    ID2D1Bitmap* trayBitmap(const TrayIcon& icon, TrayIconStyle style);
     float pt(float v) const { return v * scale_; }
     void drawStatusIcon(ID2D1DeviceContext* d2d, const StatusSlot& s, ID2D1Brush* brush);
 
@@ -123,6 +128,11 @@ private:
     ComPtr<ID2D1Bitmap1> content_;
     ComPtr<ID2D1Effect> shadow_;
     std::unordered_map<uint64_t, ComPtr<ID2D1Bitmap>> trayBitmaps_; // по serial значка
+    uint64_t trayPressUid_ = 0;          // нажатый значок трея (кнопка ещё зажата)
+    bool trayPressUnpin_ = false;        // Ctrl+нажатие — наше действие, приложению не отдаём
+    uint64_t trayLastDownUid_ = 0;       // для двойного клика
+    ULONGLONG trayLastDownAt_ = 0;
+    POINT trayLastDownPt_{};
     std::wstring snapshotPath_;
     std::function<void()> snapshotDone_;
 };

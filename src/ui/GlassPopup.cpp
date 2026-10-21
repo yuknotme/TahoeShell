@@ -49,6 +49,7 @@ LRESULT CALLBACK GlassPopup::hitProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
         if (GetCapture() != hwnd) self->onMouse(WM_MOUSELEAVE, POINT{-1, -1});
         return 0;
     case WM_LBUTTONDOWN:
+    case WM_RBUTTONDOWN:
         SetCapture(hwnd);
         [[fallthrough]];
     case WM_MOUSEMOVE:
@@ -69,7 +70,7 @@ LRESULT CALLBACK GlassPopup::hitProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
         } else {
             self->onMouse(msg, p);
         }
-        if (msg == WM_LBUTTONUP && GetCapture() == hwnd) {
+        if ((msg == WM_LBUTTONUP || msg == WM_RBUTTONUP) && GetCapture() == hwnd) {
             ReleaseCapture();
             // Кнопку отпустили уже за пределами окна — подсветка наведения гаснет
             POINT c;

@@ -312,11 +312,15 @@ struct SettingsTheme {
 };
 
 // Окно трея под кнопкой-шевроном в строке меню (значки, которые не закреплены в строке)
+// Полоса скрытых значков строки меню (шаг и размер значков — из MenuBarTheme)
 struct TrayPopupTheme {
-    int columns = 6;
-    float cell = 44, icon = 22, radius = 18;
-    float footerHeight = 30, footerFont = 11, emptyHeight = 34;
-    float offsetY = 6;           // зазор между строкой меню и окном
+    float padding = 4;           // поле вокруг ряда значков
+    int maxColumns = 12;         // дальше — следующий ряд
+    float radius = 18.5f;
+    float offsetY = 6;           // зазор между строкой меню и полосой
+    float screenMargin = 8;      // у края экрана полоса сдвигается внутрь
+    float emptyFont = 12, emptyPadding = 14;
+    float tooltipGap = 6, tooltipFont = 12, tooltipPaddingH = 9, tooltipPaddingV = 3, tooltipMaxWidth = 300;
     float chevronSymbol = 11;    // chevron.down в строке меню, кегль
 };
 
@@ -429,6 +433,9 @@ struct Motion {
         SpringParams show{0.10, 1.0}, hide{0.12, 1.0}, expand{0.27, 0.70}, collapse{0.36, 1.0};
         double expandWidth = 1.09;
     } spotlight;
+    struct {
+        double tooltipDelay = 0.6;  // подсказка значка в полосе скрытых значков, с
+    } trayPopup;
 };
 
 class Config {

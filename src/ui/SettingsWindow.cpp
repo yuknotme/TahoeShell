@@ -153,11 +153,13 @@ void SettingsWindow::buildPanes() {
                                   {{"mac", L"Как в Mac (⌘)"}, {"windows", L"Как в Windows (Ctrl)"}},
                                   [cfg] { return std::string(cfg->theme().menu.macShortcuts ? "mac" : "windows"); }),
                              L"Меню"),
-                       group(text(L"Значки программ из области уведомлений Windows показываются справа в строке меню. "
-                                  L"Незакреплённые — в окне под стрелкой рядом с ними."),
+                       group(text(L"Значки программ из области уведомлений Windows. Включённые ниже видны справа в строке "
+                                  L"меню, остальные — в полосе под стрелкой рядом с ними. Ctrl+клик по значку тоже "
+                                  L"переносит его: из полосы — в строку меню, из строки меню — в полосу."),
                              L"Значки программ"),
                        pick(RowKind::Popup, L"Вид значков", "theme.menuBar.trayIcons", {{"monochrome", L"Одноцветные"}, {"color", L"Цветные"}},
                             [cfg] { return std::string(cfg->theme().menuBar.trayMonochrome ? "monochrome" : "color"); })}});
+    appendTrayRows(panes_.back().rows);
 
     // Пункт управления: какие модули показывать (как «Изменить настройки» в Tahoe — здесь списком)
     Pane cc{PaneId::ControlCenter, L"Пункт управления", "switch.2", Color{0.56f, 0.56f, 0.58f, 1}, false, {}};
@@ -475,6 +477,79 @@ void SettingsWindow::fillShape(ID2D1DeviceContext* d2d, RectF r, float radius, C
     if (geo) d2d->FillGeometry(geo.Get(), brush_.Get());
 }
 
+void SettingsWindow::appendTrayRows(std::vector<Row>& rows) {
+    if (!tray) return;
+    std::vector<const TrayIcon*> list;
+    for (const TrayIcon& i : tray->icons())
+        if (!i.hidden && i.icon) list.push_back(&i);
+    // По названию — так их ищут глазами
+    auto name = [](const TrayIcon* i) { return i->appName.empty() ? i->tip : i->appName; };
+    std::sort(list.begin(), list.end(), [&](const TrayIcon* a, const TrayIcon* b) {
+        return CompareStringEx(LOCALE_NAME_USER_DEFAULT, NORM_IGNORECASE, name(a).c_str(), -1, name(b).c_str(), -1, nullptr, nullptr, 0) ==
+               CSTR_LESS_THAN;
+    });
+    for (const TrayIcon* i : list) {
+        Row r;
+        r.kind = RowKind::Switch;
+        r.label = name(i);
+        r.trayUid = i->uid;
+        const uint64_t uid = i->uid;
+        r.on = [this, uid] {
+            const TrayIcon* t = tray ? tray->find(uid) : nullptr;
+            return t && isTrayPinned && isTrayPinned(*t);
+        };
+        r.toggle = [this, uid](bool on) {
+            if (const TrayIcon* t = tray ? tray->find(uid) : nullptr; t && onTrayPin) onTrayPin(*t, on);
+        };
+        if (i == list.front()) {
+            r.group = true;
+            r.section = L"В строке меню";
+        }
+        rows.push_back(std::move(r));
+    }
+}
+
+void SettingsWindow::trayChanged() {
+    // Картинки значков, которых больше нет или которые сменились
+    if (tray) {
+        std::map<uint64_t, ComPtr<ID2D1Bitmap>> keep;
+        for (const TrayIcon& i : tray->icons())
+            if (auto it = trayBitmaps_.find(i.serial); it != trayBitmaps_.end()) keep.emplace(it->first, it->second);
+        trayBitmaps_.swap(keep);
+    }
+    for (Pane& p : panes_) {
+        if (p.id != PaneId::MenuBar) continue;
+        std::vector<Row> fresh;
+        appendTrayRows(fresh);
+        // Тот же набор значков (например, значок просто закрепили) — строки не трогаем: переключатель доиграет анимацию
+        std::vector<uint64_t> was, now;
+        for (const Row& r : p.rows)
+            if (r.trayUid) was.push_back(r.trayUid);
+        for (const Row& r : fresh) now.push_back(r.trayUid);
+        if (was == now) break;
+        p.rows.erase(std::remove_if(p.rows.begin(), p.rows.end(), [](const Row& r) { return r.trayUid != 0; }), p.rows.end());
+        for (Row& r : fresh) p.rows.push_back(std::move(r));
+        if (isOpen()) {
+            dragRow_ = pressRow_ = -1;
+            layout();
+        }
+    }
+    if (isOpen()) invalidate();
+}
+
+void SettingsWindow::drawTrayIcon(ID2D1DeviceContext* d2d, uint64_t uid, RectF r, float a) {
+    const TrayIcon* icon = tray ? tray->find(uid) : nullptr;
+    if (!icon) return;
+    auto it = trayBitmaps_.find(icon->serial);
+    if (it == trayBitmaps_.end())
+        it = trayBitmaps_.emplace(icon->serial, makeTrayIconBitmap(*env_.dev, icon->icon, TrayIconStyle::Color, 0)).first;
+    if (!it->second) return;
+    // В родном размере значка трея — без размытия от увеличения
+    const float sz = pt(env_.cfg->theme().menuBar.trayIconSize);
+    d2d->DrawBitmap(it->second.Get(), D2D1::RectF(r.cx() - sz / 2, r.cy() - sz / 2, r.cx() + sz / 2, r.cy() + sz / 2), a,
+                    D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+}
+
 void SettingsWindow::drawRowIcon(ID2D1DeviceContext* d2d, const std::string& icon, Color tint, RectF r, float a) {
     // Цветной сквиркл с белым символом — как значки разделов «Системных настроек»
     if (!squircle_) squircle_ = makeSquircle(env_.dev->d2dFactory.Get(), 1.0f);
@@ -671,15 +746,16 @@ void SettingsWindow::drawRows(ID2D1DeviceContext* d2d, float a) {
             fillShape(d2d, g, P(S.groupRadius), withA(pal.group, a));
             if (!r.section.empty()) drawAtBaseline(d2d, section_, r.section, g.x + P(S.rowInset), g.y - P(S.sectionBaseline), g.w, col(pal.label, a));
         } else {
-            const float sx = r.rect.x + P(r.kind == RowKind::Check ? S.rowTextX : S.rowInset);
+            const float sx = r.rect.x + P(r.kind == RowKind::Check || r.trayUid ? S.rowTextX : S.rowInset);
             const float th = std::max(1.0f, std::round(P(0.75f)));
             d2d->FillRectangle(D2D1::RectF(sx, r.rect.y - th * 0.5f, r.rect.right() - P(S.rowInset), r.rect.y + th * 0.5f), col(pal.groupSeparator, a));
         }
-        const float labelX = r.rect.x + P(r.kind == RowKind::Check ? S.rowTextX : S.rowInset);
+        const float labelX = r.rect.x + P(r.kind == RowKind::Check || r.trayUid ? S.rowTextX : S.rowInset);
         const float labelR = r.control.w > 0 && r.kind != RowKind::Check ? r.control.x - P(12) : r.rect.right() - P(S.rowInset);
         const RectF& c = r.control;
         switch (r.kind) {
         case RowKind::Switch: {
+            if (r.trayUid) drawTrayIcon(d2d, r.trayUid, RectF{r.rect.x + P(S.rowIconX), r.rect.cy() - P(S.rowIcon) / 2, P(S.rowIcon), P(S.rowIcon)}, a);
             design().drawText(d2d, body_, r.label, D2D1::RectF(labelX, r.rect.y, labelR, r.rect.bottom()), col(pal.label, a));
             const float t = r.knobInit ? (float)std::clamp(r.knob.value(), -0.2, 1.2) : (r.on && r.on() ? 1.0f : 0.0f);
             const float tc = std::clamp(t, 0.0f, 1.0f);

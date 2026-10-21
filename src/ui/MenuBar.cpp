@@ -59,10 +59,19 @@ LRESULT MenuBar::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         float x = (float)GET_X_LPARAM(lp);
-        for (auto& s : status_)
-            if (x >= s.x && x < s.x + s.w) onStatusClick(s, msg == WM_RBUTTONDOWN);
+        for (auto& s : status_) {
+            if (x < s.x || x >= s.x + s.w) continue;
+            if (s.kind == Status::Tray) trayDown(s, msg == WM_RBUTTONDOWN, p);
+            else onStatusClick(s, msg == WM_RBUTTONDOWN);
+            break;
+        }
         return 0;
     }
+    case WM_LBUTTONUP:
+    case WM_RBUTTONUP:
+        // Отпускание — тому же значку трея (мышь захвачена при нажатии)
+        if (trayPressUid_) trayUp(msg == WM_RBUTTONUP);
+        return 0;
     case WM_TIMER:
         if (wp == kTimerClock) {
             updateClock();
@@ -227,51 +236,62 @@ void MenuBar::trayChanged() {
     markDirty();
 }
 
-ID2D1Bitmap* MenuBar::trayBitmap(const TrayIcon& icon, TrayStyle style) {
+ID2D1Bitmap* MenuBar::trayBitmap(const TrayIcon& icon, TrayIconStyle style) {
     const uint64_t key = icon.serial << 2 | (uint64_t)style;
     auto it = trayBitmaps_.find(key);
     if (it != trayBitmaps_.end()) return it->second.Get();
-    ComPtr<ID2D1Bitmap> bmp;
-    auto* wic = env_.dev->wic.Get();
-    ComPtr<IWICBitmap> wb;
-    ComPtr<IWICFormatConverter> conv;
-    if (icon.icon && wic && SUCCEEDED(wic->CreateBitmapFromHICON(icon.icon, &wb)) && SUCCEEDED(wic->CreateFormatConverter(&conv)) &&
-        SUCCEEDED(conv->Initialize(wb.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom))) {
-        if (style == TrayStyle::Color) {
-            env_.dev->d2d->CreateBitmapFromWicBitmap(conv.Get(), nullptr, &bmp);
-        } else {
-            // Значки строки меню macOS — одноцветные «шаблоны»: рисуется только форма цветом текста.
-            // Цветной значок Windows превращаем в маску: непрозрачность × яркость (для белого текста
-            // светлые детали ярче, для чёрного — наоборот), чтобы рисунок внутри значка не пропадал.
-            UINT w = 0, h = 0;
-            conv->GetSize(&w, &h);
-            std::vector<uint8_t> px((size_t)w * h * 4);
-            conv->CopyPixels(nullptr, w * 4, (UINT)px.size(), px.data());
-            const float detail = env_.cfg->theme().menuBar.trayDetail;
-            for (size_t i = 0; i < px.size(); i += 4) {
-                float a = px[i + 3] / 255.0f;
-                float lum = a > 0 ? (0.0722f * px[i] + 0.7152f * px[i + 1] + 0.2126f * px[i + 2]) / (255.0f * a) : 0;
-                lum = std::clamp(lum, 0.0f, 1.0f);
-                float k = style == TrayStyle::MonoLight ? (1 - detail) + detail * lum : (1 - detail) + detail * (1 - lum);
-                uint8_t m = (uint8_t)std::lround(255.0f * a * k);
-                px[i] = px[i + 1] = px[i + 2] = px[i + 3] = m; // белый, премультиплицированный
-            }
-            env_.dev->d2d->CreateBitmap(D2D1::SizeU(w, h), px.data(), w * 4,
-                                        D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)),
-                                        &bmp);
-        }
-    }
+    ComPtr<ID2D1Bitmap> bmp = makeTrayIconBitmap(*env_.dev, icon.icon, style, env_.cfg->theme().menuBar.trayDetail);
     trayBitmaps_[key] = bmp;
     return bmp.Get();
 }
 
-void MenuBar::onStatusClick(const StatusSlot& slot, bool right) {
-    if (slot.kind == Status::Tray) {
-        if (!env_.tray || slot.trayIndex < 0 || slot.trayIndex >= (int)env_.tray->icons().size()) return;
-        POINT anchor{monitor_.rect.left + (LONG)(slot.x + slot.w * 0.5f), monitor_.rect.top + (LONG)height_};
-        env_.tray->click(env_.tray->icons()[slot.trayIndex], right, anchor);
+POINT MenuBar::trayAnchor(const StatusSlot& slot) const {
+    return POINT{monitor_.rect.left + (LONG)(slot.x + slot.w * 0.5f), monitor_.rect.top + (LONG)height_};
+}
+
+void MenuBar::trayDown(const StatusSlot& slot, bool right, POINT screen) {
+    const TrayIcon* icon = env_.tray ? env_.tray->find(slot.trayUid) : nullptr;
+    if (!icon) return;
+    trayPressUid_ = icon->uid;
+    // Отпускание придёт сюда, даже если кнопку отпустят уже за пределами строки
+    SetCapture(hwnd_);
+    trayPressUnpin_ = !right && GetKeyState(VK_CONTROL) < 0;
+    if (trayPressUnpin_) return;
+    if (right) {
+        env_.tray->mouse(*icon, WM_RBUTTONDOWN, trayAnchor(slot));
         return;
     }
+    // Второе нажатие на тот же значок вскоре после первого — двойной клик, как у панели задач Windows
+    const ULONGLONG now = GetTickCount64();
+    const bool dbl = icon->uid == trayLastDownUid_ && now - trayLastDownAt_ <= GetDoubleClickTime() &&
+                     std::abs(screen.x - trayLastDownPt_.x) <= GetSystemMetrics(SM_CXDOUBLECLK) / 2 &&
+                     std::abs(screen.y - trayLastDownPt_.y) <= GetSystemMetrics(SM_CYDOUBLECLK) / 2;
+    env_.tray->mouse(*icon, dbl ? WM_LBUTTONDBLCLK : WM_LBUTTONDOWN, trayAnchor(slot));
+    trayLastDownUid_ = dbl ? 0 : icon->uid; // третье нажатие — снова одиночное
+    trayLastDownAt_ = now;
+    trayLastDownPt_ = screen;
+}
+
+void MenuBar::trayUp(bool right) {
+    const uint64_t uid = trayPressUid_;
+    const bool unpin = trayPressUnpin_;
+    trayPressUid_ = 0;
+    trayPressUnpin_ = false;
+    if (GetCapture() == hwnd_) ReleaseCapture();
+    const TrayIcon* icon = env_.tray ? env_.tray->find(uid) : nullptr;
+    if (!icon) return;
+    for (const auto& s : status_) {
+        if (s.kind != Status::Tray || s.trayUid != uid) continue;
+        if (unpin) {
+            if (env_.onTrayUnpin) env_.onTrayUnpin(*icon);
+        } else {
+            env_.tray->mouse(*icon, right ? WM_RBUTTONUP : WM_LBUTTONUP, trayAnchor(s));
+        }
+        return;
+    }
+}
+
+void MenuBar::onStatusClick(const StatusSlot& slot, bool right) {
     // Пока своих Spotlight и Пункта управления нет — открываем ближайшие аналоги Windows
     switch (slot.kind) {
     case Status::Tray: break;
@@ -365,7 +385,7 @@ void MenuBar::layout() {
             if (icons[i].hidden || !icons[i].icon) continue;
             if (env_.isTrayPinned && !env_.isTrayPinned(icons[i])) continue; // спрятан в окно трея
             addStatus(Status::Tray, pt(mb.trayIconSize), nullptr);
-            status_.back().trayIndex = (int)i;
+            status_.back().trayUid = icons[i].uid;
         }
         // Шеврон окна трея — левее закреплённых значков; есть всегда, чтобы можно было закрепить новые
         if (env_.onTrayMore)
@@ -419,10 +439,11 @@ void MenuBar::drawStatusIcon(ID2D1DeviceContext* d2d, const StatusSlot& s, ID2D1
     if (s.kind == Status::Spotlight) {
         design().drawSymbol(d2d, "magnifyingglass", D2D1::Point2F(cx, cy), pt(mb.spotlightSymbol), brush, DWRITE_FONT_WEIGHT_MEDIUM);
     } else if (s.kind == Status::Tray) {
-        if (!env_.tray || s.trayIndex < 0 || s.trayIndex >= (int)env_.tray->icons().size()) return;
+        const TrayIcon* icon = env_.tray ? env_.tray->find(s.trayUid) : nullptr;
+        if (!icon) return;
         const bool mono = mb.trayMonochrome;
-        const TrayStyle style = !mono ? TrayStyle::Color : textTone_.value() > 0.5 ? TrayStyle::MonoDark : TrayStyle::MonoLight;
-        if (ID2D1Bitmap* bmp = trayBitmap(env_.tray->icons()[s.trayIndex], style)) {
+        const TrayIconStyle style = !mono ? TrayIconStyle::Color : textTone_.value() > 0.5 ? TrayIconStyle::MonoDark : TrayIconStyle::MonoLight;
+        if (ID2D1Bitmap* bmp = trayBitmap(*icon, style)) {
             float sz = pt(mb.trayIconSize);
             D2D1_RECT_F r = D2D1::RectF(cx - sz * 0.5f, cy - sz * 0.5f, cx + sz * 0.5f, cy + sz * 0.5f);
             if (mono) {

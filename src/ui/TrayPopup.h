@@ -2,13 +2,16 @@
 #include "design/Design.h"
 #include "platform/TrayHost.h"
 #include "ui/GlassPopup.h"
+#include "ui/TrayIconImage.h"
 #include "ui/TrayPins.h"
 
 namespace tahoe {
 
-// Окно трея под кнопкой-шевроном в строке меню: все значки области уведомлений в цвете,
-// двумя разделами — «В строке меню» (закреплённые) и «Скрытые». Левый клик — как клик по значку
-// на панели задач (приложение открывает своё окно или меню), правый — меню «Закрепить / Убрать».
+// Скрытые значки строки меню — стеклянная полоса под шевроном. В macOS своего такого окна нет, ближайшее —
+// Ice / Bartender: те же значки, что в строке меню (одноцветные или цветные — как там), с тем же шагом,
+// ряд высотой со строку меню. Клики уходят приложению так же, как с панели задач Windows: одиночный, двойной
+// (так многие программы открывают главное окно), правый — его меню. Ctrl+клик (⌘ на Mac) — закрепить значок
+// в строке меню. Подпись значка — подсказкой под ним, после задержки.
 class TrayPopup : public GlassPopup {
 public:
     void setSources(TrayHost* tray, TrayPins* pins) {
@@ -17,50 +20,57 @@ public:
     }
     // anchor — середина нижнего края кнопки-шеврона (экранные координаты)
     void open(POINT anchor, const MonitorInfo& monitor, Backdrop* backdrop);
-    // Значки или закрепление поменялись: перестроить сетку (и размер окна, если оно открыто)
+    // Значки или закрепление поменялись: перестроить ряд (и размер окна, если оно открыто)
     void refresh();
-    // Правый клик по значку: показать меню закрепления; point — экранная точка под значком
-    std::function<void(const TrayIcon& icon, POINT point)> onContext;
+    // Ctrl+клик по значку — закрепить его в строке меню
+    std::function<void(const TrayIcon& icon)> onPin;
 
-    int count(bool pinned) const;
-    // Самопроверка: центр ячейки i в разделе (координаты содержимого, pt)
-    bool testCellCenter(bool pinned, int i, float& xPt, float& yPt) const;
+    // Самопроверка
+    int count() const { return (int)cells_.size(); }
+    bool testCellCenter(int i, float& xPt, float& yPt) const; // центр значка i (координаты содержимого, pt)
+    uint64_t testCellUid(int i) const { return i >= 0 && i < (int)cells_.size() ? cells_[i].uid : 0; }
+    bool testTooltipShown() const { return tipOpacity_.value() > 0.5; }
 
 protected:
     void drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, float appear) override;
     void drawContent(ID2D1DeviceContext* d2d, float appear) override;
     std::vector<RECT> hitRects() override;
     void onMouse(UINT msg, POINT local) override;
+    bool tickContent(double dt) override;
 
 private:
     struct Cell {
-        std::wstring key;  // значок ищется по ключу: индексы в TrayHost сдвигаются при добавлении и удалении
-        std::wstring name;
-        uint64_t serial = 0;
-        bool pinned = false;
-        RectF rect;
-    };
-    struct Section {
-        std::wstring title, empty;
-        float top = 0, gridTop = 0, bottom = 0;
-        bool pinned = false;
+        uint64_t uid = 0;   // TrayIcon::uid: номер в TrayHost меняется при добавлении и удалении значков
+        std::wstring tip;   // подсказка: первая строка подписи приложения, иначе его название
+        RectF rect;         // место значка (шаг строки меню), pt
     };
     void build();
     RECT contentRectFor(POINT anchor) const;
     int cellAt(POINT p) const;
-    const TrayIcon* iconFor(const Cell& c) const;
-    ID2D1Bitmap* bitmapFor(const TrayIcon& icon);
+    POINT anchorFor(const Cell& c) const;            // точка под значком, экранные координаты
+    ID2D1Bitmap* bitmapFor(const TrayIcon& icon, TrayIconStyle style);
+    TrayIconStyle iconStyle() const;
+    RectF tipRect() const;                           // подсказка под значком, pt; пустой — нет подсказки
+    void setHover(int idx);
 
     TrayHost* tray_ = nullptr;
     TrayPins* pins_ = nullptr;
     POINT anchor_{};
     Backdrop* openBackdrop_ = nullptr;
     std::vector<Cell> cells_;
-    Section sections_[2];
-    float width_ = 0, height_ = 0, footerTop_ = 0;
+    float width_ = 0, barHeight_ = 0, height_ = 0;  // pt; height_ — вместе с местом под подсказку
     int hover_ = -1, pressed_ = -1;
-    std::map<uint64_t, ComPtr<ID2D1Bitmap>> bitmaps_; // по serial значка
-    Font section_, footer_, empty_;
+    bool pressedRight_ = false, pressedPin_ = false;
+    // Двойной клик — как в Windows: второе нажатие на тот же значок в пределах GetDoubleClickTime и SM_CXDOUBLECLK
+    uint64_t lastDownUid_ = 0;
+    ULONGLONG lastDownAt_ = 0;
+    POINT lastDownPt_{};
+    // Подсказка: первая — после задержки, пока она видна, соседние — сразу
+    Spring tipOpacity_{0};
+    double hoverTime_ = 0;
+    int tipCell_ = -1;
+    std::map<uint64_t, ComPtr<ID2D1Bitmap>> bitmaps_; // по serial << 2 | стиль
+    Font tipFont_, emptyFont_;
 };
 
 } // namespace tahoe
