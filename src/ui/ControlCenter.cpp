@@ -440,8 +440,9 @@ void ControlCenter::drawModules(ID2D1DeviceContext* d2d, float a0, float gridA) 
 
     // [M] Пока подробная панель растёт из плитки или сжимается обратно, содержимое плитки-источника видно под ней
     // (стекло плитки в это время — сама панель), гаснет к раскрытию и проявляется к возврату
-    const float tDetail = detailShown_ != Id::None ? (float)std::clamp(detailT_.value(), 0.0, 1.0) : 0.0f;
-    const float srcA = std::clamp(1.0f - tDetail, 0.0f, 1.0f);
+    // Плитка под панелью приглушена вдвое сильнее остальной сетки: у Mac её прикрывает более плотное стекло панели,
+    // иначе два заголовка и две полосы ползунка накладываются в полную силу
+    const float srcA = gridA * 0.5f;
     for (size_t i = 0; i < modules_.size(); ++i) {
         const Module& m = modules_[i];
         const bool source = detailShown_ != Id::None && m.id == detailShown_;
@@ -920,7 +921,7 @@ void ControlCenter::drawDetail(ID2D1DeviceContext* d2d, float a0, float t) {
     const float s = k + (1.0f - k) * a0; // масштаб появления — как у формы
     // [M] Содержимое панели видно почти весь переход (обрезается по форме): появляется, едва форма тронулась,
     // и при возврате держится до самого конца, гаснув лишь на последней десятой пути
-    const float ca = a0 * std::clamp((t - 0.1f) / 0.5f, 0.0f, 1.0f);
+    const float ca = a0 * std::clamp((t - 0.15f) / 0.45f, 0.0f, 1.0f);
     if (ca <= 0.002f) return;
     const VibrantColors& V = env_.cfg->vibrant(lightText_);
     D2D1_COLOR_F text = withAlpha(V.label, ca), sub = withAlpha(V.secondary, ca), faint = withAlpha(V.fill, ca);
