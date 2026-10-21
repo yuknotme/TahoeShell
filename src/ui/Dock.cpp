@@ -771,7 +771,7 @@ void Dock::updateHitRegion() {
         return;
     lastHitRects_ = rects;
     const auto& dt = env_.cfg->theme().dock;
-    const int rad = (int)std::round(pt(dt.cornerRadiusRatio * dt.platterHeight()) * 2);
+    const int rad = (int)std::round(pt(dt.cornerRadiusRatio * dt.iconSize) * 2);
     HRGN rgn = CreateRoundRectRgn(rects[0].left, rects[0].top, rects[0].right + 1, rects[0].bottom + 1, rad, rad);
     for (size_t i = 1; i < rects.size(); ++i) {
         HRGN r = CreateRectRgnIndirect(&rects[i]);
@@ -835,8 +835,8 @@ void Dock::render(const std::wstring& fpsText) {
     ID3D11RenderTargetView* rtv = surface_.beginFrame();
     GlassShape plat;
     plat.rect = platter_;
-    plat.radius = pt(t.cornerRadiusRatio * t.platterHeight()); // [M] четверть высоты плашки
-    plat.cornerExponent = 2.0f; // [M] у Dock Tahoe обычная дуга
+    plat.radius = std::min(pt(t.cornerRadiusRatio * t.iconSize), platter_.h * 0.5f); // [M] 0.64 значка
+    plat.cornerExponent = t.cornerExponent; // [M] непрерывный угол: суперэллипс с показателем 2.5 (Mac пользователя)
     env_.glass->draw(rtv, W, H, bg, style, plat, scale_, theme.glassDebug);
 
     d2d->SetTarget(surface_.d2dTarget());

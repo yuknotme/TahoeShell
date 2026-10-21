@@ -175,7 +175,8 @@ struct DockTheme {
     float paddingVMax = 16;        // pt
     float paddingHRatio = 0.38f;
     float paddingHMax = 14;        // pt
-    float cornerRadiusRatio = 0.25f;   // радиус угла плашки / высота плашки
+    float cornerRadiusRatio = 0.7f;    // радиус угла плашки / размер значка [M] (вместе с cornerExponent 2.6)
+    float cornerExponent = 2.6f;       // [M] угол плашки — суперэллипс: дуга тянется дальше круга и мягче входит в прямую
     float iconCornerRatio = 0.2227f;   // [A] сетка значков Apple: радиус угла 228/1024 от размера сквиркла
     float bottomMargin = 4;
     float dotSize = 4;
