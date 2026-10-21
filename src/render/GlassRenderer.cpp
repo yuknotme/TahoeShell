@@ -73,6 +73,16 @@ float plateauTable(float thicknessPx, float p, float out[64]) {
     return thicknessPx;
 }
 
+// Плавный профиль [M] Dock Tahoe (малый Dock: 13, 11, 6, 3, 1.5 px на 1, 4, 6, 8, 12 px от края при кромке 12.5):
+// d = 1 − smoothstep(x) = 1 − 3x² + 2x³ — без излома, «полка» у края и мягкий спад к концу кромки.
+float smoothTable(float thicknessPx, float out[64]) {
+    for (int i = 0; i < 64; ++i) {
+        float x = i / 63.0f;
+        out[i] = 1.0f - (3.0f * x * x - 2.0f * x * x * x);
+    }
+    return thicknessPx;
+}
+
 } // namespace
 
 bool GlassRenderer::init(Device& dev, const std::wstring& shaderDir) {
@@ -182,7 +192,9 @@ void GlassRenderer::draw(ID3D11RenderTargetView* rtv, UINT surfaceW, UINT surfac
     const float bezelPx = std::min(style.bezelRatio > 0 && s.bezelOverride < 0 ? style.bezelRatio * minSide : bezelPt * scale, minSide * 0.5f);
     const float thickPx = std::min(style.thicknessRatio > 0 ? style.thicknessRatio * minSide : style.thickness * scale, minSide * 0.5f);
     cb.lens[0] = bezelPx;
-    cb.lens[1] = style.lensProfile == 1 ? plateauTable(thickPx, style.lensPlateau, cb.lut) : snellTable(thickPx, bezelPx, style.ior, cb.lut);
+    cb.lens[1] = style.lensProfile == 1   ? plateauTable(thickPx, style.lensPlateau, cb.lut)
+                 : style.lensProfile == 2 ? smoothTable(thickPx, cb.lut)
+                                          : snellTable(thickPx, bezelPx, style.ior, cb.lut);
     cb.lens[2] = style.chroma;
     cb.lens[3] = style.rimScreen;
     cb.tone[0] = lod;

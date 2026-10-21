@@ -281,19 +281,19 @@
     // Dock [M] — Mac пользователя, записи экрана над тестовыми обоями (reference/user/mac/video, docs/tahoe-reference.md
     // → «Стекло Dock по видео»): тон плашки = 0.69·фон + 0.185 (над чёрным 47, над белым 221 из 255) — это 31 % серого 0.6;
     // размытие ~4–5 px, но ~25 % фона проходит почти резко (линии 1 px видны); кромка 1 px «экраном» ≈ 0.3 поверх
-    // цвета стекла, одинаковая по всему контуру; линза у края: смещение внутрь ≈ 0.21·h «полкой» на первых 0.08·h,
-    // гаснет к 0.18·h; тень только снизу (−3 %), по бокам нет. Подбор: tools/compare/dock-mac.py
+    // цвета стекла, одинаковая по всему контуру; линза у края: смещение внутрь ≈ 0.19·h, плавно (1 − smoothstep)
+    // гаснет к 0.18·h от края; тень только снизу (−3 %), по бокам нет. Подбор: tools/compare/dock-mac.py
     "light": {
       "tint": [0.6, 0.6, 0.6, 0.31],
       "saturation": 1.0,
       "brightness": 0.0,
       "blur": 8.0,
-      "clarity": 0.25,
+      "clarity": 0.3,
       "clarityBlur": 2.0,
-      "lensProfile": "plateau",
+      "lensProfile": "smooth",
       "lensPlateau": 0.45,
       "bezelRatio": 0.18,
-      "thicknessRatio": 0.23,
+      "thicknessRatio": 0.21,
       "bezel": 14,
       "thickness": 16,
       "ior": 1.5,
@@ -316,19 +316,20 @@
       "shadowOpacity": 0.035,
       "shadowOffsetY": 5
     },
-    // Тёмное оформление [≈]: замеров по видео нет (все записи — светлые). То же стекло, но серый тинта темнее:
-    // плашка над чёрным ≈ 32 (reference/macstories/dock-2x.png: плашка светлее фона на ~+33)
+    // Тёмное оформление [M] reference/macstories/dock-2x.png (тёмная тема, синие обои): фон 87 → плашка 116, кромка 172,
+    // то есть при наклоне 0.69 добавка ≈ 56 — тёмный Dock Tahoe НЕ темнее светлого, тот же светлый материал
+    // (видео пользователя — только светлые; серый 0.65 — между 0.6 светлого и 0.71 по MacStories)
     "dark": {
-      "tint": [0.4, 0.4, 0.4, 0.31],
+      "tint": [0.65, 0.65, 0.65, 0.31],
       "saturation": 1.0,
       "brightness": 0.0,
       "blur": 8.0,
-      "clarity": 0.25,
+      "clarity": 0.3,
       "clarityBlur": 2.0,
-      "lensProfile": "plateau",
+      "lensProfile": "smooth",
       "lensPlateau": 0.45,
       "bezelRatio": 0.18,
-      "thicknessRatio": 0.23,
+      "thicknessRatio": 0.21,
       "bezel": 14,
       "thickness": 16,
       "ior": 1.5,

@@ -17,7 +17,7 @@ struct GlassStyle {
     float refraction = 1.0f;      // множитель к физическому смещению (1 — как по Снеллу)
     // Профиль линзы [M] Dock Tahoe (reference/user/mac/video, docs/tahoe-reference.md → «Стекло Dock»): смещение у края
     // держится «полкой» на первых lensPlateau·bezel px, затем быстро гаснет к концу кромки. 0 — профиль Снелла (kube.io)
-    int lensProfile = 0;          // 0 — выпуклый сквиркл по Снеллу, 1 — «полка»
+    int lensProfile = 0;          // 0 — выпуклый сквиркл по Снеллу, 1 — «полка», 2 — плавный (1 − smoothstep): Dock [M]
     float lensPlateau = 0.45f;    // доля кромки с полным смещением (профиль «полка»)
     // Доли от меньшей стороны формы: > 0 — кромка и толщина растут вместе с формой (у Dock [M] bezel 0.18·h, D 0.21·h)
     float bezelRatio = 0.0f;
