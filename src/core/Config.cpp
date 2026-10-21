@@ -91,6 +91,7 @@ void readGlass(const Json& j, GlassStyle& g) {
     g.rimScreen = std::clamp(g.rimScreen, 0.0f, 1.0f);
     readF(j["adaptTarget"], g.adaptTarget);
     readF(j["adaptAmount"], g.adaptAmount);
+    readF(j["adaptAmountDark"], g.adaptAmountDark);
     g.ior = std::max(1.01f, g.ior);
     readF(j["shadowRadius"], g.shadowRadius);
     readF(j["shadowOpacity"], g.shadowOpacity);
@@ -388,6 +389,10 @@ bool Config::load(const std::wstring& dir) {
         readF(cc["chevronRightX"], c.chevronRightX);
         readF(cc["knobWidth"], c.knobWidth);
         readF(cc["knobHeight"], c.knobHeight);
+        readF(cc["knobPressSize"], c.knobPressSize);
+        readF(cc["knobPressFill"], c.knobPressFill);
+        readF(cc["knobPressRim"], c.knobPressRim);
+        readF(cc["knobPressDim"], c.knobPressDim);
         readF(cc["hudRadius"], c.hudRadius);
         readF(cc["hudTitleSize"], c.hudTitleSize);
         const Json& hud = cc["hud"];

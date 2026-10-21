@@ -24,7 +24,7 @@ struct alignas(16) GlassCB {
     float adapt[4];
     float glow[4];
     float lift[4];
-    float extra2[4];   // clarity, clarityLod, rimFromGlass, —
+    float extra2[4];   // clarity, clarityLod, rimFromGlass, adaptAmountDark
     float lut[64];
 };
 static_assert(sizeof(GlassCB) % 16 == 0);
@@ -236,6 +236,7 @@ void GlassRenderer::draw(ID3D11RenderTargetView* rtv, UINT surfaceW, UINT surfac
     cb.extra2[0] = std::clamp(style.clarity, 0.0f, 1.0f);
     cb.extra2[1] = clarityPx > 1.0f ? std::log2(clarityPx) : 0.0f;
     cb.extra2[2] = std::clamp(style.rimFromGlass, 0.0f, 1.0f);
+    cb.extra2[3] = style.adaptAmountDark < 0 ? style.adaptAmount : std::clamp(style.adaptAmountDark, 0.0f, 1.0f);
 
     D3D11_MAPPED_SUBRESOURCE m{};
     if (FAILED(ctx->Map(cb_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;

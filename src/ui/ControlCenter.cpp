@@ -367,7 +367,7 @@ void ControlCenter::textAt(ID2D1DeviceContext* d2d, const std::wstring& s, float
 }
 
 void ControlCenter::drawSliderTrack(ID2D1DeviceContext* d2d, float x0, float x1, float y, float th, float v, bool enabled, float a,
-                                    float knob, float knobW, float knobH) {
+                                    float knob, float knobW, float knobH, float glass) {
     const VibrantColors& V = env_.cfg->vibrant(lightText_);
     brush_->SetColor(withAlpha(V.track, a));
     d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x0, y - th / 2, x1, y + th / 2), th / 2, th / 2), brush_.Get());
@@ -379,9 +379,28 @@ void ControlCenter::drawSliderTrack(ID2D1DeviceContext* d2d, float x0, float x1,
     if (knob <= 0.001f || knobW <= 0) return;
     // [M] Ручка под курсором — белая «таблетка» у конца заливки: на 100 % её правый край совпадает с концом полосы
     const float kx = x0 + knobW / 2 + (x1 - x0 - knobW) * t;
-    brush_->SetColor(withAlpha(V.knob, a * knob));
-    d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(kx - knobW / 2, y - knobH / 2, kx + knobW / 2, y + knobH / 2), knobH / 2, knobH / 2),
-                              brush_.Get());
+    const float g = std::clamp(glass, 0.0f, 1.0f);
+    if (g > 0.001f) {
+        // [M] Зажатый ползунок: таблетка становится стеклянным кружком — чуть светлее плитки, с тонкой кромкой,
+        // белая заливка полосы под ним приглушена (стекло «впитывает» её). Размер и силы — theme.controlCenter.knobPress*
+        const auto& c = env_.cfg->theme().controlCenter;
+        const float d = pt(c.knobPressSize);
+        const float gx = x0 + d / 2 + (x1 - x0 - d) * t;
+        const D2D1_ELLIPSE disc = D2D1::Ellipse(D2D1::Point2F(gx, y), d / 2, d / 2);
+        d2d->PushAxisAlignedClip(D2D1::RectF(gx - d / 2, y - th / 2, gx + d / 2, y + th / 2), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        brush_->SetColor(withAlpha(V.track, a * g * c.knobPressDim));
+        d2d->FillEllipse(disc, brush_.Get());
+        d2d->PopAxisAlignedClip();
+        brush_->SetColor(withAlpha(Color{1, 1, 1, 1}, a * g * c.knobPressFill));
+        d2d->FillEllipse(disc, brush_.Get());
+        brush_->SetColor(withAlpha(Color{1, 1, 1, 1}, a * g * c.knobPressRim));
+        d2d->DrawEllipse(disc, brush_.Get(), pt(1.0f));
+    }
+    if (g < 0.999f) {
+        brush_->SetColor(withAlpha(V.knob, a * knob * (1.0f - g)));
+        d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(kx - knobW / 2, y - knobH / 2, kx + knobW / 2, y + knobH / 2), knobH / 2, knobH / 2),
+                                  brush_.Get());
+    }
 }
 
 void ControlCenter::drawContent(ID2D1DeviceContext* d2d, float a) {
@@ -574,9 +593,10 @@ void ControlCenter::drawModules(ID2D1DeviceContext* d2d, float a0, float gridA) 
                 d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(bx, ty), bd / 2, bd / 2), brush_.Get());
                 symbol(d2d, "airplayaudio", bx, ty, P(c.outputButtonGlyph), ic, DWRITE_FONT_WEIGHT_MEDIUM);
             }
-            // Ручка — сразу, пока курсор над модулем или тянут ползунок
+            // Ручка — сразу, пока курсор над модулем или тянут ползунок; зажатая — стеклянный кружок (пружина press)
             const bool knob = (int)i == hover_ || (dragging_ && dragSlider_ == m.id);
-            drawSliderTrack(d2d, tx0, tx1, ty, P(c.trackHeight), v, enabled, a, knob ? 1.0f : 0.0f, P(c.knobWidth), P(c.knobHeight));
+            drawSliderTrack(d2d, tx0, tx1, ty, P(c.trackHeight), v, enabled, a, knob ? 1.0f : 0.0f, P(c.knobWidth), P(c.knobHeight),
+                            (float)std::clamp(m.press.value(), 0.0, 1.0));
             break;
         }
         case Kind::Button: {
@@ -1029,6 +1049,7 @@ void ControlCenter::onMouse(UINT msg, POINT p) {
                 dragging_ = true;
                 dragSlider_ = modules_[idx].id;
                 pressed_ = -1;
+                modules_[idx].press.setTarget(1.0, mo.press); // [M] ручка становится стеклянной
                 setSlider(dragSlider_, p);
             }
         }
@@ -1041,6 +1062,8 @@ void ControlCenter::onMouse(UINT msg, POINT p) {
     case WM_LBUTTONUP:
         if (dragging_) {
             dragging_ = false;
+            for (auto& m : modules_)
+                if (m.id == dragSlider_) m.press.setTarget(0.0, mo.press);
         } else if (idx >= 0 && idx == pressed_) {
             activate(modules_[idx], p);
         }

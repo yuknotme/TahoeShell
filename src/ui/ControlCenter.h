@@ -93,8 +93,9 @@ private:
     void decodeArtwork();
     void drawModules(ID2D1DeviceContext* d2d, float a, float gridAlpha);
     // knob — ручка под курсором (0..1), knobW/knobH — её размер (px)
+    // glass — доля «стеклянной» ручки (ползунок зажат): таблетка тает, вместо неё прозрачный кружок
     void drawSliderTrack(ID2D1DeviceContext* d2d, float x0, float x1, float y, float th, float v, bool enabled, float a,
-                         float knob = 0, float knobW = 0, float knobH = 0);
+                         float knob = 0, float knobW = 0, float knobH = 0, float glass = 0);
 
     // Подробные панели
     void openDetail(Id id);

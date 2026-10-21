@@ -48,6 +48,9 @@ struct GlassStyle {
     // Адаптивность: яркость под стеклом сжимается к adaptTarget на долю adaptAmount
     float adaptTarget = 0.40f;
     float adaptAmount = 0.0f;
+    // [M] Mac пользователя, Пункт управления над синими обоями: тёмный фон (яркость 0.3) поднимается к 0.4 почти целиком,
+    // причём добавкой серого (насыщенность падает 0.89 → 0.80), а светлый сжимается лишь на adaptAmount
+    float adaptAmountDark = -1.0f;    // сила подъёма тёмного фона; < 0 — как adaptAmount
     float shadowRadius = 12.0f;
     float shadowOpacity = 0.10f;
     float shadowOffsetY = 3.0f;
@@ -254,6 +257,10 @@ struct ControlCenterTheme {
     float hoverGlow = 0.05f, pressGlow = 0.10f;
     float chevronSize = 12, chevronRightX = 19;         // chevron.right: кегль и центр от правого края модуля
     float knobWidth = 18, knobHeight = 14;              // ручка ползунка
+    // [M] Mac пользователя (видео Пункта управления): пока ползунок зажат, белая «таблетка» становится стеклянным
+    // кружком ≈ 24 pt — чуть светлее плитки, с тонкой кромкой, а белая заливка полосы под ним приглушена
+    float knobPressSize = 24;
+    float knobPressFill = 0.10f, knobPressRim = 0.28f, knobPressDim = 0.55f;
 };
 
 // Spotlight [M] — запись экрана WWDC25 (MacBook Pro 14", 0.866 px/pt)
