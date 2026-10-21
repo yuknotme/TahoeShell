@@ -25,6 +25,7 @@ public:
 
     void setServices(const Services& s) { svc_ = s; }
     // anchorCenterTop — середина верхнего края (под значком Пункта управления), экранные координаты
+    bool navigateBack() override; // значок в строке меню из подробной панели возвращает к сетке, а не закрывает
     void open(POINT anchorCenterTop, const MonitorInfo& monitor, Backdrop* backdrop);
     void mediaChanged();       // обложка/трек
     void devicesChanged();     // пришли списки сетей/устройств
@@ -32,6 +33,7 @@ public:
     // Самопроверка
     enum class Id { WiFi, NowPlaying, Bluetooth, Appearance, Overview, Project, Calculator, Screenshot, Focus, Display, Sound, Edit, None };
     void testOpenDetail(Id id);
+    void testDetailSlider(UINT msg, float t); // самопроверка: мышь на ползунке подробной панели в доле t его длины
     bool detailOpen() const { return detail_ != Id::None; }
     // Свой набор модулей вместо theme.controlCenter.modules (без записи в user.json); nullopt — как в настройках
     void testSetModules(std::optional<std::vector<std::string>> modules) { testModules_ = std::move(modules); }
@@ -59,6 +61,10 @@ private:
         Spring on{0};       // включённость: белый круг/цвет значка появляются плавно
         Spring hover{0};    // наведение: стекло ровно светлеет, проявляется «›»
         Spring knobGlass{0}; // ползунок зажат: таблетка → стеклянный прямоугольник (плитка не «вдавливается»)
+        // Подскок значка на конце ползунка [M]: side — какой конец (−1 слева, +1 справа), phase 1 — рост, 2 — возврат
+        Spring endScale{0};
+        int endPhase = 0, endSide = 0;
+        float lastV = -1;
         bool hoverGoal = false;    // куда идёт наведение (с задержкой hoverDelay)
         double hoverWait = 0;
     };
@@ -101,6 +107,7 @@ private:
     // Подробные панели
     void openDetail(Id id);
     void closeDetail();
+
     void buildRows();
     RectF detailRect() const;       // конечная форма подробной панели, px
     RectF detailShape(float t) const; // текущая форма (из модуля в панель)
@@ -134,6 +141,14 @@ private:
     std::vector<Placement> placeModules(int* rows) const;
     std::optional<std::vector<std::string>> testModules_;
     bool detailSliderDrag_ = false;
+    int detailSliderHover_ = -1;       // строка-ползунок под курсором в подробной панели (ручка показывается сразу)
+    Spring detailKnobGlass_{0};        // зажатый ползунок подробной панели: таблетка → стекло
+    Spring detailEndScale_{0};         // подскок значка на конце ползунка подробной панели
+    int detailEndPhase_ = 0, detailEndSide_ = 0;
+    float detailLastV_ = -1;
+    // Подскок значка: вызывается при каждом новом значении ползунка (dragging — тянут ли сейчас)
+    void endBounceOnValue(Spring& scale, int& phase, int& side, float& lastV, float v, bool dragging);
+    bool endBounceTick(Spring& scale, int& phase, double dt);
 };
 
 } // namespace tahoe

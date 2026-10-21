@@ -458,6 +458,10 @@ struct Motion {
         double pressScale = 0.95;
         SpringParams hoverIn{0.35, 1.0}, hoverOut{0.25, 1.0};
         double hoverDelay = 0.08;   // свечение отзывается на курсор с задержкой, с
+        // [M] значок на конце ползунка подскакивает, когда ручка доходит до края: рост на amplitude за ~0.23 с,
+        // затем возврат с просадкой ~6 % ниже обычного и успокоение к ~0.6 с
+        SpringParams endBounceUp{0.30, 1.0}, endBounceDown{0.45, 0.6};
+        double endBounceAmplitude = 0.31;
     } controlCenter;
     struct {
         SpringParams show{0.10, 1.0}, hide{0.12, 1.0}, expand{0.27, 0.70}, collapse{0.36, 1.0};

@@ -587,7 +587,7 @@ void App::showSettings(SettingsWindow::PaneId pane) {
 
 void App::toggleTrayPopup(MenuBar* bar) {
     if (trayPopup_.isOpen()) {
-        trayPopup_.hide();
+        if (!trayPopup_.navigateBack()) trayPopup_.hide();
         return;
     }
     menus_.closeAll(false);
@@ -715,7 +715,7 @@ void App::runSpotlightAction(const std::string& action) {
 
 void App::toggleControlCenter(MenuBar* bar) {
     if (cc_.isOpen()) {
-        cc_.hide();
+        if (!cc_.navigateBack()) cc_.hide(); // [M] из подробной панели значок возвращает к сетке, из сетки — закрывает
         return;
     }
     menus_.closeAll(false);

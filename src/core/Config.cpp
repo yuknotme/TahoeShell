@@ -638,6 +638,10 @@ bool Config::load(const std::wstring& dir) {
         readSpring(m.at("controlCenter.hoverOut"), mo.controlCenter.hoverOut);
         readD(m.at("controlCenter.hoverDelay"), mo.controlCenter.hoverDelay);
         mo.controlCenter.hoverDelay = std::clamp(mo.controlCenter.hoverDelay, 0.0, 1.0);
+        readSpring(m.at("controlCenter.endBounceUp"), mo.controlCenter.endBounceUp);
+        readSpring(m.at("controlCenter.endBounceDown"), mo.controlCenter.endBounceDown);
+        readD(m.at("controlCenter.endBounceAmplitude"), mo.controlCenter.endBounceAmplitude);
+        mo.controlCenter.endBounceAmplitude = std::clamp(mo.controlCenter.endBounceAmplitude, 0.0, 1.0);
         readSpring(m.at("spotlight.show"), mo.spotlight.show);
         readSpring(m.at("spotlight.hide"), mo.spotlight.hide);
         readSpring(m.at("spotlight.expand"), mo.spotlight.expand);

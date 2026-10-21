@@ -138,6 +138,7 @@ void ControlCenter::buildLayout() {
         m.press.setEpsilon(0.002);
         m.on.setEpsilon(0.002);
         m.knobGlass.setEpsilon(0.002);
+        m.endScale.setEpsilon(0.002);
         modules_.push_back(m);
     };
     int rows = 0;
@@ -252,10 +253,13 @@ void ControlCenter::syncOn(bool snap) {
 
 bool ControlCenter::tickContent(double dt) {
     bool anim = detailT_.step(dt);
+    anim |= detailKnobGlass_.step(dt);
+    anim |= endBounceTick(detailEndScale_, detailEndPhase_, dt);
     for (auto& m : modules_) {
         anim |= m.press.step(dt);
         anim |= m.on.step(dt);
         anim |= m.knobGlass.step(dt);
+        anim |= endBounceTick(m.endScale, m.endPhase, dt);
         if (m.hoverWait > 0) {
             m.hoverWait -= dt;
             if (m.hoverWait <= 0) {
@@ -586,6 +590,9 @@ void ControlCenter::drawModules(ID2D1DeviceContext* d2d, float a0, float gridA) 
             bool enabled = display ? (svc_.brightness && svc_.brightness->supported()) : (svc_.audio != nullptr);
             D2D1_COLOR_F tc = enabled ? text : dim;
             D2D1_COLOR_F ic = enabled ? glyph : dim;
+            // [M] подскок значка на том конце, до которого довели ручку
+            const float endK = (float)std::clamp(m.endScale.value(), -0.5, 1.0);
+            const float endL = 1.0f + (m.endSide < 0 ? endK : 0.0f), endR = 1.0f + (m.endSide > 0 ? endK : 0.0f);
             textAt(d2d, display ? L"Дисплей" : L"Звук", c.titleSize, SEMI, r.x + P(c.sliderTitleX), r.y + P(c.sliderTitleBaseline),
                    r.w - P(c.sliderTitleX) * 2, tc, s, add);
             // «›» — на высоте заголовка (по середине заглавных)
@@ -596,12 +603,12 @@ void ControlCenter::drawModules(ID2D1DeviceContext* d2d, float a0, float gridA) 
             float tx0 = r.x + P(display ? c.trackStart : c.soundTrackStart);
             float tx1 = r.right() - P(display ? c.trackEndInset : c.soundTrackEndInset);
             if (display) {
-                symbol(d2d, "sun.min.fill", r.x + P(c.sliderIconX), ty, P(c.sliderIconSmall), ic);
-                symbol(d2d, "sun.max.fill", r.right() - P(c.sliderIconRightX), ty, P(c.sliderIconBig), ic);
+                symbol(d2d, "sun.min.fill", r.x + P(c.sliderIconX), ty, P(c.sliderIconSmall) * endL, ic);
+                symbol(d2d, "sun.max.fill", r.right() - P(c.sliderIconRightX), ty, P(c.sliderIconBig) * endR, ic);
             } else {
                 symbol(d2d, svc_.audio && svc_.audio->muted() ? "speaker.slash.fill" : "speaker.fill", r.x + P(c.speakerIconX), ty,
-                       P(c.speakerSmall), ic);
-                symbol(d2d, "speaker.wave.3.fill", r.right() - P(c.soundIconRightX), ty, P(c.speakerBig), ic);
+                       P(c.speakerSmall) * endL, ic);
+                symbol(d2d, "speaker.wave.3.fill", r.right() - P(c.soundIconRightX), ty, P(c.speakerBig) * endR, ic);
                 // Кнопка выхода звука справа (как в Tahoe) — открывает список устройств
                 const float bx = r.right() - P(c.outputButtonX), bd = P(c.outputButtonSize);
                 brush_->SetColor(withAlpha(V.button, a));
@@ -650,13 +657,63 @@ void ControlCenter::closeDetail() {
     detailT_.setTarget(0.0, env_.cfg->motion().controlCenter.detailClose);
     rowPressed_ = -1;
     rowHover_ = -1;
+    detailSliderHover_ = -1;
     detailSliderDrag_ = false;
+    detailKnobGlass_.snap(0);
     invalidate();
+}
+
+bool ControlCenter::navigateBack() {
+    if (detail_ == Id::None) return false;
+    closeDetail();
+    return true;
+}
+
+// Подскок значка на конце ползунка [M]: срабатывает, когда ручку дотянули до края (значение пришло к 0 или 1
+// не с края). Фаза 1 — рост к amplitude, фаза 2 — возврат к 0 с просадкой; одиночный, пока ручку не увели и не вернули
+void ControlCenter::endBounceOnValue(Spring& scale, int& phase, int& side, float& lastV, float v, bool dragging) {
+    const auto& mo = env_.cfg->motion().controlCenter;
+    const bool atEnd = v >= 0.999f || v <= 0.001f;
+    const bool wasAtEnd = lastV >= 0.999f || lastV <= 0.001f;
+    if (dragging && atEnd && !wasAtEnd && lastV >= 0.0f && mo.endBounceAmplitude > 0.0) {
+        side = v >= 0.5f ? 1 : -1;
+        scale.snap(0.0);
+        scale.setTarget(mo.endBounceAmplitude, mo.endBounceUp);
+        phase = 1;
+        invalidate();
+    }
+    lastV = v;
+}
+
+bool ControlCenter::endBounceTick(Spring& scale, int& phase, double dt) {
+    if (phase == 0) return false;
+    const auto& mo = env_.cfg->motion().controlCenter;
+    bool anim = scale.step(dt);
+    if (phase == 1 && scale.value() >= mo.endBounceAmplitude * 0.9) {
+        scale.setTarget(0.0, mo.endBounceDown);
+        phase = 2;
+        anim = true;
+    }
+    if (phase == 2 && scale.resting()) phase = 0;
+    return anim;
 }
 
 void ControlCenter::testOpenDetail(Id id) {
     if (id == Id::None) closeDetail();
     else openDetail(id);
+}
+
+void ControlCenter::testDetailSlider(UINT msg, float t) {
+    const auto& d = env_.cfg->theme().controlCenter.detail;
+    const RectF r = detailRect();
+    for (auto& row : rows_) {
+        if (row.type != Row::Type::Slider) continue;
+        const float x0 = r.x + pt(d.padX) + pt(18), x1 = r.right() - pt(d.padX) - pt(22);
+        POINT p{(LONG)std::round(x0 + (x1 - x0) * t), (LONG)std::round(r.y + pt(row.y + row.h * 0.5f))};
+        testMode_ = true;
+        onMouse(msg, p);
+        return;
+    }
 }
 
 void ControlCenter::buildRows() {
@@ -921,9 +978,14 @@ void ControlCenter::drawDetail(ID2D1DeviceContext* d2d, float a0, float t) {
             const float v = sound ? (svc_.audio ? (svc_.audio->muted() ? 0.0f : svc_.audio->volume()) : 0.5f)
                                   : (svc_.brightness ? svc_.brightness->brightness() : 0.5f);
             const float ty = y + h * 0.5f;
-            symbol(d2d, sound ? "speaker.fill" : "sun.min.fill", x0 + P(5), ty, P(sound ? c.speakerSmall : c.sliderIconSmall), glyph);
-            symbol(d2d, sound ? "speaker.wave.3.fill" : "sun.max.fill", x1 - P(7), ty, P(sound ? c.speakerBig : c.sliderIconBig), glyph);
-            drawSliderTrack(d2d, x0 + P(18), x1 - P(22), ty, P(c.trackHeight), v, true, ca);
+            const float endK = (float)std::clamp(detailEndScale_.value(), -0.5, 1.0);
+            const float endL = 1.0f + (detailEndSide_ < 0 ? endK : 0.0f), endR = 1.0f + (detailEndSide_ > 0 ? endK : 0.0f);
+            symbol(d2d, sound ? "speaker.fill" : "sun.min.fill", x0 + P(5), ty, P(sound ? c.speakerSmall : c.sliderIconSmall) * endL, glyph);
+            symbol(d2d, sound ? "speaker.wave.3.fill" : "sun.max.fill", x1 - P(7), ty, P(sound ? c.speakerBig : c.sliderIconBig) * endR, glyph);
+            // [M] как у ползунков сетки: таблетка под курсором, стеклянный прямоугольник пока зажат
+            const bool knob = detailSliderHover_ == i || detailSliderDrag_;
+            drawSliderTrack(d2d, x0 + P(18), x1 - P(22), ty, P(c.trackHeight), v, true, ca, knob ? 1.0f : 0.0f, P(c.knobWidth), P(c.knobHeight),
+                            (float)std::clamp(detailKnobGlass_.value(), 0.0, 1.0));
             break;
         }
         }
@@ -962,6 +1024,7 @@ void ControlCenter::setSlider(Id id, POINT p) {
         // считается от её центра, а не от края полосы (иначе ручка совпадает с курсором только в середине)
         const float kw = pt(c.knobWidth);
         float v = std::clamp((p.x - tx0 - kw / 2) / std::max(1.0f, tx1 - tx0 - kw), 0.0f, 1.0f);
+        endBounceOnValue(m.endScale, m.endPhase, m.endSide, m.lastV, v, dragging_);
         if (testMode()) continue; // самопроверка: яркость и громкость системы не трогаем
         if (id == Id::Display && svc_.brightness && svc_.brightness->supported()) svc_.brightness->setBrightness(v);
         if (id == Id::Sound && svc_.audio) svc_.audio->setVolume(v);
@@ -980,7 +1043,10 @@ void ControlCenter::detailMouse(UINT msg, POINT p) {
     };
     auto sliderValue = [&](float x) {
         const float x0 = r.x + pt(d.padX) + pt(18), x1 = r.right() - pt(d.padX) - pt(22);
-        float v = std::clamp((x - x0) / std::max(1.0f, x1 - x0), 0.0f, 1.0f);
+        const float kw = pt(env_.cfg->theme().controlCenter.knobWidth);
+        float v = std::clamp((x - x0 - kw / 2) / std::max(1.0f, x1 - x0 - kw), 0.0f, 1.0f); // [M] ручка ровно под курсором
+        endBounceOnValue(detailEndScale_, detailEndPhase_, detailEndSide_, detailLastV_, v, detailSliderDrag_);
+        if (testMode()) { invalidate(); return; }
         if (detail_ == Id::Sound && svc_.audio) svc_.audio->setVolume(v);
         if (detail_ == Id::Display && svc_.brightness && svc_.brightness->supported()) svc_.brightness->setBrightness(v);
         invalidate();
@@ -994,6 +1060,7 @@ void ControlCenter::detailMouse(UINT msg, POINT p) {
         }
         if (i >= 0 && rows_[i].type == Row::Type::Slider) {
             detailSliderDrag_ = true;
+            detailKnobGlass_.setTarget(1.0, env_.cfg->motion().controlCenter.press); // [M] ручка становится стеклянной
             sliderValue((float)p.x);
             return;
         }
@@ -1008,8 +1075,10 @@ void ControlCenter::detailMouse(UINT msg, POINT p) {
         }
         const int i = rowAt();
         const int h = i >= 0 && rows_[i].action ? i : -1;
-        if (h != rowHover_) {
+        const int sh = i >= 0 && rows_[i].type == Row::Type::Slider ? i : -1;
+        if (h != rowHover_ || sh != detailSliderHover_) {
             rowHover_ = h;
+            detailSliderHover_ = sh;
             invalidate();
         }
         break;
@@ -1017,6 +1086,8 @@ void ControlCenter::detailMouse(UINT msg, POINT p) {
     case WM_LBUTTONUP: {
         if (detailSliderDrag_) {
             detailSliderDrag_ = false;
+            detailKnobGlass_.setTarget(0.0, env_.cfg->motion().controlCenter.press);
+            invalidate();
             return;
         }
         int i = rowAt();

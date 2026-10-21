@@ -30,6 +30,9 @@ public:
     void show(const RECT& content, const MonitorInfo& monitor, Backdrop* backdrop);
     void hide(bool animated = true);
     bool isOpen() const { return open_; }
+    // Повторное нажатие на значок, открывший окно: если внутри есть «подстраница» (подробная панель и т. п.),
+    // вернуться на шаг назад и ответить true — тогда окно не закрывается [M] macOS Tahoe
+    virtual bool navigateBack() { return false; }
     bool visible() const { return open_ || appear_.value() > 0.002; }
     const RECT& contentRect() const { return content_; }
     float scale() const { return scale_; }

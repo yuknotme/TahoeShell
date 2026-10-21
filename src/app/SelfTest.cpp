@@ -258,6 +258,49 @@ void App::startSelfTest() {
         S.push_back({200, [=]() mutable { cc_.testOpenDetail(ControlCenter::Id::None); }});
         S.push_back({600, [=]() mutable { check(!cc_.detailOpen(), "detail closes back to grid: " + narrow(name)); }});
     }
+    // Подскок значка на конце ползунка [M]: ручку дотягиваем до правого края и снимаем через ~0.23 с (пик)
+    S.push_back({200, [=]() mutable {
+        const auto& c = cfg_.theme().controlCenter;
+        const float x = c.cell * 2.0f, y = 4 * (c.cell + c.gap) + c.trackY;
+        cc_.testMouse(WM_MOUSEMOVE, x, y);
+        cc_.testMouse(WM_LBUTTONDOWN, x, y);
+    }});
+    S.push_back({120, [=]() mutable {
+        const auto& c = cfg_.theme().controlCenter;
+        cc_.testMouse(WM_MOUSEMOVE, 4 * (c.cell + c.gap) - 10, 4 * (c.cell + c.gap) + c.trackY);
+    }});
+    S.push_back({230, [=]() mutable {
+        cc_.requestSnapshot(dir + L"cc-slider-end.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({150, [=]() mutable {
+        const auto& c = cfg_.theme().controlCenter;
+        cc_.testMouse(WM_LBUTTONUP, 4 * (c.cell + c.gap) - 10, 4 * (c.cell + c.gap) + c.trackY);
+        cc_.testMouse(WM_MOUSELEAVE, -40, -40);
+    }});
+    // Ползунок подробной панели: таблетка под курсором, стекло при зажатии [M]
+    S.push_back({300, [=]() mutable { cc_.testOpenDetail(ControlCenter::Id::Display); }});
+    S.push_back({900, [=]() mutable { cc_.testDetailSlider(WM_MOUSEMOVE, 0.6f); }});
+    S.push_back({300, [=]() mutable {
+        cc_.requestSnapshot(dir + L"cc-detail-slider-hover.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({100, [=]() mutable { cc_.testDetailSlider(WM_LBUTTONDOWN, 0.6f); }});
+    S.push_back({300, [=]() mutable {
+        cc_.requestSnapshot(dir + L"cc-detail-slider-press.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({100, [=]() mutable { cc_.testDetailSlider(WM_LBUTTONUP, 0.6f); }});
+    // Значок Пункта управления из подробной панели возвращает к сетке, а не закрывает [M]
+    S.push_back({300, [=]() mutable {
+        check(cc_.detailOpen(), "detail is open before pressing the Control Center icon");
+        if (!bars_.empty()) toggleControlCenter(bars_.front().get());
+    }});
+    S.push_back({700, [=]() mutable {
+        check(cc_.isOpen() && !cc_.detailOpen(), "Control Center icon returns from detail to grid");
+        cc_.requestSnapshot(dir + L"cc-back.png", nullptr);
+        requestFrame();
+    }});
     // Свой набор модулей (без записи в user.json): раскладываются только они, панель становится ниже
     S.push_back({300, [=]() mutable {
         const SIZE full = cc_.sizePt();
