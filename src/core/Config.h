@@ -424,6 +424,11 @@ public:
         theme_.dock.magnifiedSize = iconSize * k;
     }
     void setAutohideForTest(bool on) { motion_.dock.autohide = on; }
+    // Самопроверка «Джинна»: эффект включён и окно сворачивается в Dock, что бы ни стояло в настройках (только в памяти)
+    void setMinimizeForTest() {
+        motion_.dock.genie.enabled = true;
+        theme_.dock.minimizeIntoAppIcon = false;
+    }
     // Пиксели на pt для монитора: масштаб Windows × автоподбор под размер экрана × uiScale
     float scaleFor(float dpiScale, const RECT& monitorRect) const;
     const GlassStyle& glass() const { return isDark() ? theme_.glassDark : theme_.glassLight; }

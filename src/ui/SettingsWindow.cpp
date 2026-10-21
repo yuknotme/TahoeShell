@@ -609,15 +609,17 @@ void SettingsWindow::drawSidebar(ID2D1DeviceContext* d2d, float a) {
         design().drawSymbol(d2d, "xmark.circle.fill", D2D1::Point2F(c.cx(), c.cy()), P(13), col(pal.tertiaryLabel, a));
     }
 
-    // Разделы: значок-сквиркл и название; выбранный — капсула цвета акцента (серая, когда окно не в фокусе)
+    // Разделы: значок-сквиркл и название; выбранный — капсула цвета акцента. Когда окно не в фокусе или ввод
+    // в поле поиска — выделение «неактивное»: серая капсула и обычный текст (как в окне «Изменить пункты» Tahoe)
+    const bool emphasized = active_ && !searchFocused_;
     for (const Item& it : items_) {
         const Pane& p = panes_[it.pane];
         const bool sel = it.pane == pane_;
-        if (sel) fillShape(d2d, it.rect, P(S.itemRadius), withA(active_ ? pal.accent : pal.control, a));
+        if (sel) fillShape(d2d, it.rect, P(S.itemRadius), withA(emphasized ? pal.accent : pal.button, a));
         RectF ic{sidebar_.x + P(S.itemIconX), it.rect.cy() - P(S.itemIcon) / 2, P(S.itemIcon), P(S.itemIcon)};
         drawRowIcon(d2d, p.glyph, p.tint, ic, a);
         design().drawText(d2d, sidebarText_, p.title, D2D1::RectF(ic.right() + P(S.itemTextGap), it.rect.y, it.rect.right() - P(6), it.rect.bottom()),
-                          col(sel && active_ ? pal.accentText : pal.label, a));
+                          col(sel && emphasized ? pal.accentText : pal.label, a));
     }
     if (items_.empty())
         design().drawText(d2d, bodyCenter_, L"Ничего не найдено",

@@ -343,7 +343,10 @@ void App::startSelfTest() {
         check(dock_.testInfo().windowItems == 0, "no window thumbnails before minimizing");
         shoot(L"window-under-dock", "d");
     }});
-    S.push_back({400, [=]() mutable { ShowWindow(testWindow_, SW_MINIMIZE); }});
+    S.push_back({400, [=]() mutable {
+        cfg_.setMinimizeForTest();
+        ShowWindow(testWindow_, SW_MINIMIZE);
+    }});
     S.push_back({150, [=]() mutable {
         check(dock_.testInfo().genie, "genie effect plays while the window minimizes");
         saveScreenPng(dev_, dockMonitor_.rect, dir + L"genie-150ms-screen.png");
@@ -361,6 +364,26 @@ void App::startSelfTest() {
         check(dock_.testInfo().windowItems == 0, "restoring the window removes the thumbnail");
         DestroyWindow(testWindow_);
         testWindow_ = nullptr;
+    }});
+    // Окно уничтожено, пока его захватывают: закрытие захвата (вызов в систему, который у такого окна может не
+    // вернуться) не должно останавливать поток окон — раньше на этом месте самопроверка зависала навсегда
+    auto destroyedAt = std::make_shared<ULONGLONG>(0);
+    S.push_back({300, [=]() mutable {
+        const RECT& mr = dockMonitor_.rect;
+        testWindow_ = CreateWindowExW(0, L"TahoeShell.TestWindow", L"Тестовое окно TahoeShell", WS_OVERLAPPEDWINDOW,
+                                      (mr.left + mr.right) / 2 - 320, mr.top + 200, 640, 420, nullptr, nullptr, GetModuleHandleW(nullptr),
+                                      nullptr);
+        ShowWindow(testWindow_, SW_SHOWNOACTIVATE);
+        captures_.want(testWindow_, 0);
+    }});
+    S.push_back({900, [=]() mutable {
+        check(captures_.get(testWindow_) != nullptr, "test window is being captured");
+        DestroyWindow(testWindow_);
+        testWindow_ = nullptr;
+        *destroyedAt = GetTickCount64();
+    }});
+    S.push_back({300, [=]() mutable {
+        check(GetTickCount64() - *destroyedAt < 2500, "destroying a captured window does not block the UI thread");
     }});
 
     // 4д. Стопка «Загрузки»
@@ -424,6 +447,11 @@ void App::startSelfTest() {
         check(settings_.testCanGoBack(), "settings: back is available after switching panes");
         settings_.testGoBack();
         check(settings_.currentPane() == SettingsWindow::PaneId::General, "settings: back returns to the previous pane");
+        // Щелчок в поле поиска: фокус уходит в поле, выделение раздела становится «неактивным» (серым)
+        const auto& st = cfg_.theme().settings;
+        const float sx = st.inset + st.sidebarWidth * 0.5f, sy = st.inset + st.searchTop + st.searchHeight * 0.5f;
+        settings_.testMouse(WM_LBUTTONDOWN, sx, sy);
+        settings_.testMouse(WM_LBUTTONUP, sx, sy);
         const int n = settings_.testSearch(L"dock");
         check(n >= 1 && n < settings_.paneCount(), "settings search filters the sidebar (" + std::to_string(n) + " panes)");
         check(settings_.currentPane() == SettingsWindow::PaneId::Dock, "settings search selects a matching pane");

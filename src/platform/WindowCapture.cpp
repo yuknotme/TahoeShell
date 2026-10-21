@@ -3,6 +3,9 @@
 #include "core/Stats.h"
 
 #include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <thread>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Graphics.h>
@@ -16,6 +19,68 @@ namespace tahoe {
 
 namespace wgc = winrt::Windows::Graphics::Capture;
 namespace wdx = winrt::Windows::Graphics::DirectX;
+
+namespace {
+
+// Закрытие захвата — в фоновых потоках. GraphicsCaptureSession::Close() — вызов в систему, и у окна, которое уже
+// уничтожено, он может не вернуться вовсе (поймали самопроверкой: окно нашего процесса, сессия закрывалась после
+// DestroyWindow). В потоке окон такой вызов крутит вложенную очередь сообщений COM: события ещё обрабатываются,
+// а кадры не рисуются — и сторож этого не видит (окно отвечает). В фоне зависает только фоновый поток; если все
+// фоновые потоки заняты дольше kStuckMs, для очереди заводится ещё один
+class CaptureCloser {
+public:
+    struct Job {
+        wgc::Direct3D11CaptureFrame frame{nullptr};
+        wgc::GraphicsCaptureSession session{nullptr};
+        wgc::Direct3D11CaptureFramePool pool{nullptr};
+        wgc::GraphicsCaptureItem item{nullptr};
+    };
+    static CaptureCloser& get() {
+        static CaptureCloser* closer = new CaptureCloser; // не удаляется: поток может так и не вернуться из Close()
+        return *closer;
+    }
+    void close(Job job) {
+        std::lock_guard lock(m_);
+        jobs_.push_back(std::move(job));
+        const ULONGLONG now = GetTickCount64();
+        bool available = false;
+        for (ULONGLONG since : busy_) available |= since == 0 || now - since < kStuckMs;
+        if (!available) {
+            const size_t id = busy_.size();
+            busy_.push_back(0);
+            std::thread([this, id] { run(id); }).detach();
+        }
+        cv_.notify_one();
+    }
+
+private:
+    static constexpr ULONGLONG kStuckMs = 2000;
+    void run(size_t id) {
+        SetThreadDescription(GetCurrentThread(), L"TahoeShell.CaptureCloser");
+        winrt::init_apartment(winrt::apartment_type::multi_threaded);
+        for (;;) {
+            Job j;
+            {
+                std::unique_lock lock(m_);
+                busy_[id] = 0;
+                cv_.wait(lock, [&] { return !jobs_.empty(); });
+                j = std::move(jobs_.front());
+                jobs_.pop_front();
+                busy_[id] = GetTickCount64();
+            }
+            try { if (j.frame) j.frame.Close(); } catch (...) {}
+            try { if (j.session) j.session.Close(); } catch (...) {}
+            try { if (j.pool) j.pool.Close(); } catch (...) {}
+            j = Job{}; // последние ссылки (и их освобождение) — тоже здесь
+        }
+    }
+    std::mutex m_;
+    std::condition_variable cv_;
+    std::deque<Job> jobs_;
+    std::vector<ULONGLONG> busy_; // по потокам: 0 — свободен, иначе — с какого момента занят (под m_)
+};
+
+} // namespace
 
 struct WindowCapture::Impl {
     Device* dev = nullptr;
@@ -83,13 +148,13 @@ bool WindowCapture::start(Device& dev, HWND hwnd, HWND notify, WPARAM tag, int m
 void WindowCapture::stop() {
     auto& s = *impl_;
     try {
-        if (s.pool) s.pool.FrameArrived(s.frameToken);
-        if (s.current) s.current.Close();
-        if (s.session) s.session.Close();
-        if (s.pool) s.pool.Close();
+        if (s.pool) s.pool.FrameArrived(s.frameToken); // кадры больше не приходят — сразу, здесь
     } catch (...) {}
-    s.current = nullptr;
     s.currentTex.Reset();
+    // Сами Close() — в фоне (см. CaptureCloser): поток окон не ждёт системы
+    if (s.current || s.session || s.pool || s.item)
+        CaptureCloser::get().close({std::move(s.current), std::move(s.session), std::move(s.pool), std::move(s.item)});
+    s.current = nullptr;
     s.session = nullptr;
     s.pool = nullptr;
     s.item = nullptr;
