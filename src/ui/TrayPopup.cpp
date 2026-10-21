@@ -12,8 +12,11 @@ float tipHeight(const TrayPopupTheme& tp) { return tp.tooltipFont * 1.4f + tp.to
 } // namespace
 
 TrayIconStyle TrayPopup::iconStyle() const {
-    // Как в строке меню: одноцветные «шаблоны» или цветные значки; цвет маски — под стекло окна
-    if (!env_.cfg->theme().menuBar.trayMonochrome) return TrayIconStyle::Color;
+    // Одноцветные «шаблоны» или цветные значки — как в строке меню или своя настройка; цвет маски — под стекло окна
+    const auto mode = env_.cfg->theme().trayPopup.icons;
+    const bool mono = mode == TrayPopupTheme::Icons::MenuBar ? env_.cfg->theme().menuBar.trayMonochrome
+                                                             : mode == TrayPopupTheme::Icons::Monochrome;
+    if (!mono) return TrayIconStyle::Color;
     return env_.cfg->isDark() ? TrayIconStyle::MonoLight : TrayIconStyle::MonoDark;
 }
 

@@ -314,6 +314,7 @@ struct SettingsTheme {
 // Окно трея под кнопкой-шевроном в строке меню (значки, которые не закреплены в строке)
 // Полоса скрытых значков строки меню (шаг и размер значков — из MenuBarTheme)
 struct TrayPopupTheme {
+    enum class Icons { MenuBar, Monochrome, Color } icons = Icons::MenuBar; // вид значков: как в строке меню или свой
     float padding = 4;           // поле вокруг ряда значков
     int maxColumns = 12;         // дальше — следующий ряд
     float radius = 18.5f;

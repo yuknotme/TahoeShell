@@ -1,5 +1,6 @@
 #include "platform/TrayHost.h"
 #include "core/Log.h"
+#include "platform/NotifyIconSettings.h"
 
 namespace tahoe {
 
@@ -41,10 +42,13 @@ bool isNullGuid(const GUID& g) {
     return memcmp(&g, &zero, sizeof(GUID)) == 0;
 }
 
-// Имя exe для журнала (без пути)
-std::string exeName(const TrayIcon& i) {
+// Значок для журнала: имя exe, номер или GUID, подпись
+std::string describe(const TrayIcon& i) {
     size_t s = i.exePath.find_last_of(L'\\');
-    return narrow(s == std::wstring::npos ? i.exePath : i.exePath.substr(s + 1));
+    std::wstring tip = i.tip;
+    if (size_t nl = tip.find_first_of(L"\r\n"); nl != std::wstring::npos) tip.resize(nl);
+    return narrow((s == std::wstring::npos ? i.exePath : i.exePath.substr(s + 1)) + L" " + i.key.substr(i.key.rfind(L'|') + 1) +
+                  L" '" + tip + L"'");
 }
 
 } // namespace
@@ -189,7 +193,7 @@ bool TrayHost::handleNotify(DWORD message, const void* data, size_t size) {
     };
     // Новый значок. Для NIM_MODIFY / NIM_SETVERSION — значок, который приложение зарегистрировало, пока первым
     // было окно Explorer: Explorer его знает, мы — нет. Подбираем, чтобы он не пропал до следующего перезапуска
-    auto adopt = [&](const char* how) -> TrayIcon* {
+    auto adopt = [&]() -> TrayIcon* {
         if (!IsWindow(owner)) return nullptr;
         TrayIcon i;
         i.uid = nextUid_++;
@@ -200,29 +204,47 @@ bool TrayHost::handleNotify(DWORD message, const void* data, size_t size) {
         GetWindowThreadProcessId(owner, &i.pid);
         identify(i);
         icons_.push_back(std::move(i));
-        TrayIcon& added = icons_.back();
-        TLOG("tray: %s %s #%u", how, exeName(added).c_str(), added.id);
-        return &added;
+        return &icons_.back();
+    };
+    auto logNew = [&](TrayIcon& i, const char* how) {
+        if (!i.icon) fillMissing(i);
+        TLOG("tray: %s %s%s", how, describe(i).c_str(), !i.icon ? " (no image)" : i.standIn ? " (image from windows)" : "");
     };
 
     TrayIcon* existing = find();
     switch (message) {
     case NIM_ADD:
-        if (!existing && !(existing = adopt("+"))) return false;
+        if (existing) {
+            apply(*existing);
+            if (existing->standIn && (nid.uFlags & NIF_ICON)) existing->standIn = false;
+            break;
+        }
+        if (!(existing = adopt())) return false;
         apply(*existing);
+        logNew(*existing, "+");
         break;
     case NIM_MODIFY:
-        if (!existing && !(existing = adopt("+ (missed add)"))) return false;
+        if (existing) {
+            apply(*existing);
+            if (existing->standIn && (nid.uFlags & NIF_ICON)) existing->standIn = false;
+            if (!existing->icon) fillMissing(*existing);
+            break;
+        }
+        if (!(existing = adopt())) return false;
         apply(*existing);
+        logNew(*existing, "+ (missed add)");
         break;
     case NIM_DELETE:
         if (!existing) return false;
-        TLOG("tray: - %s #%u", exeName(*existing).c_str(), existing->id);
+        TLOG("tray: - %s", describe(*existing).c_str());
         if (existing->icon) DestroyIcon(existing->icon);
         icons_.erase(icons_.begin() + (existing - icons_.data()));
         break;
     case NIM_SETVERSION:
-        if (!existing && !(existing = adopt("+ (missed add, no image yet)"))) return false;
+        if (!existing) {
+            if (!(existing = adopt())) return false;
+            logNew(*existing, "+ (missed add)");
+        }
         existing->version = nid.uVersion;
         break;
     default:
@@ -239,12 +261,30 @@ bool TrayHost::removeDead() {
     icons_.erase(std::remove_if(icons_.begin(), icons_.end(),
                                 [](TrayIcon& i) {
                                     if (IsWindow(i.hwnd)) return false;
-                                    TLOG("tray: - %s #%u (window is gone)", exeName(i).c_str(), i.id);
+                                    TLOG("tray: - %s (window is gone)", describe(i).c_str());
                                     if (i.icon) DestroyIcon(i.icon);
                                     return true;
                                 }),
                  icons_.end());
     return icons_.size() != before;
+}
+
+void TrayHost::fillMissing(TrayIcon& i) {
+    // Снимок картинки и первая подпись, которые Windows запомнила для этого значка
+    const auto all = readWindowsTrayIcons();
+    if (auto it = all.find(i.key); it != all.end()) {
+        if (!i.icon) i.icon = iconFromPng(it->second.snapshot);
+        if (i.tip.empty()) i.tip = it->second.tooltip;
+    }
+    // Иначе — маленький значок самой программы
+    if (!i.icon && !i.exePath.empty()) {
+        HICON exeIcon = nullptr;
+        if (ExtractIconExW(i.exePath.c_str(), 0, nullptr, &exeIcon, 1) > 0 && exeIcon) i.icon = exeIcon;
+    }
+    if (i.icon) {
+        i.standIn = true;
+        i.serial = serial_++;
+    }
 }
 
 void TrayHost::prune() {

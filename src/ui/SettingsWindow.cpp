@@ -157,8 +157,15 @@ void SettingsWindow::buildPanes() {
                                   L"меню, остальные — в полосе под стрелкой рядом с ними. Ctrl+клик по значку тоже "
                                   L"переносит его: из полосы — в строку меню, из строки меню — в полосу."),
                              L"Значки программ"),
-                       pick(RowKind::Popup, L"Вид значков", "theme.menuBar.trayIcons", {{"monochrome", L"Одноцветные"}, {"color", L"Цветные"}},
-                            [cfg] { return std::string(cfg->theme().menuBar.trayMonochrome ? "monochrome" : "color"); })}});
+                       pick(RowKind::Popup, L"Значки в строке меню", "theme.menuBar.trayIcons", {{"monochrome", L"Одноцветные"}, {"color", L"Цветные"}},
+                            [cfg] { return std::string(cfg->theme().menuBar.trayMonochrome ? "monochrome" : "color"); }),
+                       pick(RowKind::Popup, L"Значки в полосе под стрелкой", "theme.trayPopup.icons",
+                            {{"menuBar", L"Как в строке меню"}, {"monochrome", L"Одноцветные"}, {"color", L"Цветные"}}, [cfg] {
+                                const auto m = cfg->theme().trayPopup.icons;
+                                return std::string(m == TrayPopupTheme::Icons::Monochrome ? "monochrome"
+                                                   : m == TrayPopupTheme::Icons::Color    ? "color"
+                                                                                          : "menuBar");
+                            })}});
     appendTrayRows(panes_.back().rows);
 
     // Пункт управления: какие модули показывать (как «Изменить настройки» в Tahoe — здесь списком)

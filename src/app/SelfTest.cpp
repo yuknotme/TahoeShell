@@ -289,6 +289,10 @@ void App::startSelfTest() {
         for (const TrayIcon& i : trayHost_.icons())
             if (!i.hidden && i.icon) ++(trayPins_.isPinned(i) ? pinned : hidden);
         note("tray icons: pinned " + std::to_string(pinned) + ", hidden " + std::to_string(hidden));
+        for (const TrayIcon& i : trayHost_.icons())
+            note("  " + narrow(i.key.substr(i.key.find_last_of(L'\\') + 1)) + "  '" + narrow(i.tip.substr(0, i.tip.find_first_of(L"\r\n"))) +
+                 "'" + (i.hidden ? "  hidden-by-app" : "") + (!i.icon ? "  no-image" : i.standIn ? "  image-from-windows" : "") +
+                 (trayPins_.isPinned(i) ? "  PINNED" : ""));
         check(trayPopup_.count() == hidden, "the bar shows exactly the hidden icons");
         trayPopup_.requestSnapshot(dir + L"tray-popup.png", nullptr);
         float x = 0, y = 0;

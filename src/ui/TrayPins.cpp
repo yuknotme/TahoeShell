@@ -1,16 +1,14 @@
 #include "ui/TrayPins.h"
 #include "core/Log.h"
-
-#include <shlobj.h>
+#include "platform/NotifyIconSettings.h"
 
 namespace tahoe {
 
-namespace {
-std::wstring lower(std::wstring s) {
-    CharLowerBuffW(s.data(), (DWORD)s.size());
-    return s;
+bool TrayPins::multiIconHost(const std::wstring& exePath) {
+    size_t s = exePath.find_last_of(L'\\');
+    const std::wstring name = s == std::wstring::npos ? exePath : exePath.substr(s + 1);
+    return name == L"explorer.exe" || name == L"rundll32.exe" || name == L"svchost.exe" || name == L"dllhost.exe";
 }
-} // namespace
 
 void TrayPins::load(Config* cfg, bool persist) {
     cfg_ = cfg;
@@ -25,25 +23,29 @@ void TrayPins::load(Config* cfg, bool persist) {
         for (auto& [exe, v] : cfg_->user("tray.apps").fields()) exes_[widen(exe)] = v.boolean();
     }
     readWindowsChoices();
-    TLOG("tray: %zu pinned/hidden icons, %zu apps, %zu windows choices", keys_.size(), exes_.size(), windows_.size());
+    TLOG("tray: %zu pinned/hidden icons, %zu apps, %zu windows choices", keys_.size(), exes_.size(), windowsIcons_.size());
 }
 
 bool TrayPins::decided(const TrayIcon& icon) const {
-    return keys_.count(icon.key) || (!icon.exePath.empty() && exes_.count(icon.exePath));
+    return keys_.count(icon.key) || (!icon.exePath.empty() && !multiIconHost(icon.exePath) && exes_.count(icon.exePath));
 }
 
 bool TrayPins::isPinned(const TrayIcon& icon) const {
     if (auto it = keys_.find(icon.key); it != keys_.end()) return it->second;
     if (icon.exePath.empty()) return false;
-    if (auto it = exes_.find(icon.exePath); it != exes_.end()) return it->second;
-    if (auto it = windows_.find(icon.exePath); it != windows_.end()) return it->second;
+    const bool byExe = !multiIconHost(icon.exePath);
+    if (byExe)
+        if (auto it = exes_.find(icon.exePath); it != exes_.end()) return it->second;
+    if (auto it = windowsIcons_.find(icon.key); it != windowsIcons_.end()) return it->second;
+    if (byExe)
+        if (auto it = windowsExes_.find(icon.exePath); it != windowsExes_.end()) return it->second;
     return false;
 }
 
 void TrayPins::setPinned(const TrayIcon& icon, bool pinned) {
     if (icon.key.empty()) return;
     keys_[icon.key] = pinned;
-    if (!icon.exePath.empty()) exes_[icon.exePath] = pinned;
+    if (!icon.exePath.empty() && !multiIconHost(icon.exePath)) exes_[icon.exePath] = pinned;
     TLOG("tray: %s %s", pinned ? "pin" : "hide", narrow(icon.key).c_str());
     save();
 }
@@ -58,35 +60,15 @@ void TrayPins::save() {
     cfg_->setUser("tray.apps", std::move(apps));
 }
 
-// Windows 11 хранит выбор «показывать значок на панели задач» в HKCU\Control Panel\NotifyIconSettings\<id>:
-// ExecutablePath (путь, начало которого может быть GUID известной папки) и IsPromoted = 1.
+// Windows 11 хранит выбор «показывать значок на панели задач» отдельно для каждого значка (NotifyIconSettings)
 void TrayPins::readWindowsChoices() {
-    windows_.clear();
-    HKEY root;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Control Panel\\NotifyIconSettings", 0, KEY_READ, &root) != ERROR_SUCCESS) return;
-    wchar_t name[256];
-    for (DWORD i = 0;; ++i) {
-        DWORD len = 256;
-        if (RegEnumKeyExW(root, i, name, &len, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
-        wchar_t path[MAX_PATH * 2] = {};
-        DWORD size = sizeof(path), promoted = 0, psize = sizeof(promoted);
-        if (RegGetValueW(root, name, L"ExecutablePath", RRF_RT_REG_SZ, nullptr, path, &size) != ERROR_SUCCESS) continue;
-        RegGetValueW(root, name, L"IsPromoted", RRF_RT_REG_DWORD, nullptr, &promoted, &psize);
-        std::wstring exe = path;
-        if (!exe.empty() && exe[0] == L'{') {
-            size_t close = exe.find(L'}');
-            GUID id;
-            PWSTR folder = nullptr;
-            if (close != std::wstring::npos && SUCCEEDED(CLSIDFromString(exe.substr(0, close + 1).c_str(), &id)) &&
-                SUCCEEDED(SHGetKnownFolderPath(id, 0, nullptr, &folder)))
-                exe = std::wstring(folder) + exe.substr(close + 1);
-            CoTaskMemFree(folder);
-        }
-        exe = lower(exe);
-        // У приложения бывает несколько записей (старые версии) — закреплён, если закреплён хоть где-то
-        windows_[exe] = windows_[exe] || promoted != 0;
+    windowsIcons_.clear();
+    windowsExes_.clear();
+    for (auto& [key, e] : readWindowsTrayIcons()) {
+        windowsIcons_[key] = e.promoted;
+        bool& exe = windowsExes_[trayKeyExe(key)];
+        exe = exe || e.promoted;
     }
-    RegCloseKey(root);
 }
 
 } // namespace tahoe

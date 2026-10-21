@@ -12,6 +12,7 @@ struct TrayIcon {
     UINT callback = 0;         // сообщение, которым сообщаем приложению о кликах
     UINT version = 0;          // NOTIFYICON_VERSION_4 меняет формат сообщений
     HICON icon = nullptr;      // наша копия (CopyIcon) — владелец может уничтожить свою
+    bool standIn = false;      // картинка не от программы: снимок, который помнит Windows, или значок exe
     std::wstring tip;
     bool hidden = false;
     DWORD pid = 0;
@@ -64,6 +65,8 @@ private:
     bool handleNotify(DWORD message, const void* nid, size_t size);
     bool removeDead();
     void ensureTopmost();
+    // Подобранный значок прислал только подпись — картинку берём у Windows (NotifyIconSettings) или из exe
+    void fillMissing(TrayIcon& i);
     static void identify(TrayIcon& i);
 
     HWND hwnd_ = nullptr;

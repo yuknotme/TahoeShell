@@ -420,6 +420,11 @@ bool Config::load(const std::wstring& dir) {
                  {"tooltipMaxWidth", &tr.tooltipMaxWidth}, {"chevronSymbol", &tr.chevronSymbol}})
             readF(tp[key], *ptr);
         readI(tp["maxColumns"], tr.maxColumns);
+        if (tp["icons"].isString()) {
+            const std::string v = tp["icons"].str();
+            tr.icons = v == "monochrome" ? TrayPopupTheme::Icons::Monochrome : v == "color" ? TrayPopupTheme::Icons::Color
+                                                                                           : TrayPopupTheme::Icons::MenuBar;
+        }
         tr.maxColumns = std::clamp(tr.maxColumns, 1, 40);
 
         {
