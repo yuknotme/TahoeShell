@@ -2,7 +2,7 @@
 # останавливает TahoeShell, по очереди ставит обои Windows, снимает через --snapshot в build\snap\<имя>.png,
 # возвращает обои и запускает оболочку. Если обои у пользователя — слайд-шоу или Spotlight, смена может не сработать.
 #   .\tools\snapshot-wallpapers.ps1
-$root = Resolve-Path "$PSScriptRoot.."
+$root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 Add-Type -Namespace TahoeWP -Name W -MemberDefinition @'
 [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
 public static extern bool SystemParametersInfo(uint a, uint b, string c, uint d);
