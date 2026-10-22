@@ -99,6 +99,10 @@ struct Row {
     bool spinner = false;          // индикатор ожидания справа (вместо значения)
     bool info = false;             // кнопка «ⓘ» справа
     std::function<void()> infoAction;
+    std::string accessory;         // Popup: символ-кнопка справа от неё («play.circle» — прослушать), нажатие — infoAction
+    std::wstring checkTitle;       // Slider: флажок под ползунком справа («Выключить звук») [M] s6
+    std::function<bool()> checkGet;
+    std::function<void(bool)> checkSet;
     Color statusColor{0, 0, 0, 0}; // Status/Nav: кружок состояния перед подзаголовком
     std::vector<std::string> keywords; // для поиска (кроме подписи)
 

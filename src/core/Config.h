@@ -447,7 +447,8 @@ struct SettingsTheme {
     float popupCircle = 17, popupGap = 12;
     float segmentHeight = 22, segmentPadH = 12;
     float sliderWidth = 200, sliderTrack = 4, sliderKnobW = 20, sliderKnobH = 13;
-    Color trafficRed{1.0f, 0.365f, 0.376f, 1}, trafficYellow{0.98f, 0.78f, 0.012f, 1}, trafficGreen{0.19f, 0.78f, 0.337f, 1};
+    Color trafficRed{0.984f, 0.314f, 0.325f, 1}, trafficYellow{0.976f, 0.765f, 0.224f, 1}, trafficGreen{0.259f, 0.753f, 0.31f, 1};
+    float trafficRim = 0.35f; // кромка кнопки светофора: её цвет, затемнённый на эту долю
 };
 
 // Окно трея под кнопкой-шевроном в строке меню (значки, которые не закреплены в строке)

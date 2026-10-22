@@ -223,6 +223,19 @@ Spring& PrefsWindow::anim(const std::string& key, double initial) {
     return it->second;
 }
 
+float PrefsWindow::animTo(const std::string& key, double target, const SpringParams& p) {
+    auto it = anims_.find(key);
+    if (it == anims_.end()) {
+        it = anims_.emplace(key, Spring(target)).first;
+        it->second.setEpsilon(0.002);
+    } else if (it->second.target() != target) {
+        // Состояние поменялось (щелчок, клавиша, система) — элемент доезжает пружиной, кадры идут, пока она движется
+        it->second.setTarget(target, p);
+        invalidate();
+    }
+    return (float)it->second.value();
+}
+
 // ───────────────────────────── содержимое ─────────────────────────────
 
 void PrefsWindow::refreshSidebar() {
@@ -930,9 +943,12 @@ void PrefsWindow::drawSidebar(ID2D1DeviceContext* d2d) {
         if (sheet && i == 0 && !trafficHover_) col = c.trafficInactive;
         if (pressTraffic_ == i) col = mixC(col, Color{0, 0, 0, 1}, 0.2f);
         d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), d / 2, d / 2), brush(col));
-        if (col.a >= 0.99f)
-            d2d->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), d / 2 - pt(0.25f), d / 2 - pt(0.25f)), brush(Color{0, 0, 0, 0.12f}),
-                             std::max(1.0f, pt(0.5f)));
+        if (col.a >= 0.99f) {
+            // Кромка [M] s3: 1 px темнее заливки по самому краю кнопки
+            const float rw = std::max(1.0f, pt(0.75f));
+            d2d->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), d / 2 - rw / 2, d / 2 - rw / 2),
+                             brush(mixC(col, Color{0, 0, 0, 1}, env_.cfg->theme().settings.trafficRim)), rw);
+        }
         if (!trafficHover_ || (sheet && i > 0)) continue;
         ID2D1SolidColorBrush* g = brush(Color{0, 0, 0, 0.55f});
         const float k = d * 0.21f, sw = std::max(1.0f, pt(1.1f));
@@ -1166,7 +1182,8 @@ void PrefsWindow::drawContent(ID2D1DeviceContext* d2d) {
         if (lr.rect.bottom() < viewTop - pt(2) || lr.rect.y > viewBottom) continue;
         const Group& grp = pageData_.groups[lr.group];
         const Row& r = grp.rows[lr.row];
-        if (!lr.first && !grp.plain && r.kind != Kind::Header) {
+        const bool fullList = r.kind == Kind::List && r.wide && !r.title.empty(); // [M] s6: таблица прямо под сегментами
+        if (!lr.first && !grp.plain && r.kind != Kind::Header && !fullList) {
             const float sx = lr.rect.x + pt(t.separatorInset) + pt((float)r.indent * 30);
             d2d->FillRectangle(D2D1::RectF(sx, lr.rect.y - std::max(1.0f, std::round(pt(1))), lr.rect.right() - pt(t.separatorInset), lr.rect.y),
                                brush(c.groupSeparator));
@@ -1176,7 +1193,17 @@ void PrefsWindow::drawContent(ID2D1DeviceContext* d2d) {
             const float k = (float)clamp01(anim("highlight", 0).value());
             if (k > 0.01f) fillRound(d2d, lr.rect, pt(t.groupRadius) * 0.6f, withA(c.focusRing, k * 0.5f));
         }
+        ComPtr<ID2D1Layer> clipLayer;
+        if (fullList && !grp.plain) {
+            // Фон таблицы во всю ширину — внутри скругления группы
+            const LaidGroup& lg = groups_[lr.group];
+            if (auto geo = makeContinuousRect(env_.dev->d2dFactory.Get(), toD2D(lg.rect), pt(t.groupRadius), env_.cfg->theme().cornerExponent)) {
+                d2d->CreateLayer(&clipLayer);
+                d2d->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), geo.Get()), clipLayer.Get());
+            }
+        }
         rp.draw(d2d, r, lr.rect, (int)i == hoverRow_ ? hoverPart_ : -1, (int)i == pressRow_ ? pressPart_ : -1, (int)i == hoverRow_);
+        if (clipLayer) d2d->PopLayer();
     }
     // Кнопки внизу справа и «?»
     if (!pageData_.buttons.empty() || pageData_.help) {

@@ -98,7 +98,8 @@ void registerShellPanes(Registry& r) {
         sizes.maxLabel2 = L"большой";
         sizes.min2 = 0;
         sizes.max2 = 1;
-        sizes.ticks2 = 0;
+        sizes.ticks = 2;  // [M] s5: точки делений — на концах «Размера» и в начале, середине, конце «Размера увеличения»
+        sizes.ticks2 = 3;
         sizes.number2 = [&th] {
             if (!th.dock.magnification) return 0.0;
             return 0.08 + 0.92 * std::clamp((th.dock.magnifiedSize - th.dock.iconSize) / std::max(1.0, 128.0 - th.dock.iconSize), 0.0, 1.0);

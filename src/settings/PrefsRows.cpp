@@ -51,6 +51,15 @@ float RowPainter::popupWidth(const Row& r) {
     return std::ceil(design().measure(w_.font(t.textSize), label)) + w_.pt(t.popupTextGap) + w_.pt(t.popupCircle) + (icon ? w_.pt(18) : 0);
 }
 
+namespace {
+// Строки, у которых подпись и элемент стоят на первой строке, а не по центру высокой строки [M] s5/s6: плитки,
+// образцы цвета, ползунок с флажком или подписями под ним
+bool topAligned(const Row& r) {
+    if (r.kind == Kind::Tiles || r.kind == Kind::Swatches) return true;
+    return r.kind == Kind::Slider && !r.wide && (!r.checkTitle.empty() || !r.minLabel.empty() || !r.maxLabel.empty());
+}
+} // namespace
+
 float RowPainter::height(const Row& r, float width) {
     const auto& t = w_.T();
     auto P = [&](float v) { return w_.pt(v); };
@@ -59,7 +68,9 @@ float RowPainter::height(const Row& r, float width) {
     float controlW = 0;
     switch (r.kind) {
     case Kind::Switch: controlW = P(t.switchWidth) + P(t.controlGap); break;
-    case Kind::Popup: controlW = popupWidth(r) + P(t.controlGap); break;
+    case Kind::Popup:
+        controlW = popupWidth(r) + P(t.controlGap) + (r.accessory.empty() ? 0 : P(t.accessorySize) + P(t.accessoryGap));
+        break;
     case Kind::Button: controlW = buttonWidth(r.value) + P(t.controlGap); break;
     case Kind::HeaderRow: controlW = r.set ? P(t.switchWidth) + P(t.controlGap) : 0; break;
     default: break;
@@ -85,20 +96,24 @@ float RowPainter::height(const Row& r, float width) {
         return std::max(hasIcon(r) ? P(t.iconRowHeight) : P(t.rowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
     case Kind::Popup: return std::max(P(t.popupRowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
     case Kind::Slider:
-        if (r.wide || !r.minLabel.empty()) return P(t.rowPadV) * 2 + P(16) + P(6) + P(t.sliderKnobHeight) + P(12) + descBlock;
+        if (r.wide) return P(t.sliderRowHeight) + descBlock;
+        if (!r.checkTitle.empty()) return P(t.rowPadV) * 2 + P(8) + P(t.sliderCheckGap) + P(t.checkSize) / 2 + descBlock;
+        if (!r.minLabel.empty() || !r.maxLabel.empty()) return std::max(P(t.sliderLabeledRowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
         return std::max(P(t.rowHeight) + (r.ticks > 0 ? P(4) : 0), P(t.rowPadV) * 2 + P(16) + descBlock);
-    case Kind::SliderPair: return P(t.rowPadV) + P(16) + P(6) + P(t.sliderKnobHeight) + P(12) + P(t.rowPadV) - P(1);
+    case Kind::SliderPair: return P(t.sliderRowHeight);
     case Kind::Segmented: return r.wide ? P(t.segmentHeight) + P(t.rowPadV) * 2 : std::max(P(t.popupRowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
     case Kind::Radio: {
         float h = P(t.rowPadV) + (r.title.empty() ? 0 : P(16) + P(6)) + P(t.radioRowHeight) * (float)r.options.size() + P(4);
         return h + descBlock;
     }
     case Kind::Text: return P(t.rowPadV) * 2 + desc;
-    case Kind::Tiles: return P(t.rowPadV) * 2 + P(t.tileHeight) + P(4) + P(14) + (r.title.empty() ? 0 : 0) + descBlock;
-    case Kind::Swatches: return P(t.rowPadV) * 2 + P(t.swatchSize) + P(6) + P(14);
+    case Kind::Tiles: return std::max(P(t.tileTop) + P(t.tileHeight) + P(4) + P(14) + P(t.tileBottom), P(t.rowPadV) * 2 + P(16) + descBlock);
+    case Kind::Swatches: return P(t.swatchRowHeight);
     case Kind::List: {
         const bool header = !r.title.empty() && r.wide;
-        return P(t.rowPadV) + (header ? P(t.listHeaderHeight) : 0) + P(t.listRowHeight) * (float)r.options.size() + P(t.rowPadV) * 0.6f;
+        // [M] s6: таблица с шапкой — во всю ширину группы, без полей: шапка 28, строки 24 (+1 снизу)
+        if (header) return P(t.listHeaderHeight) + P(t.listRowHeight) * (float)r.options.size() + P(1);
+        return P(t.rowPadV) + P(t.listRowHeight) * (float)r.options.size() + P(t.rowPadV) * 0.6f;
     }
     case Kind::Status: return std::max(P(t.iconRowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
     case Kind::Progress: return P(t.rowPadV) * 2 + P(16) + P(8) + P(20) + P(8) + P(14);
@@ -111,7 +126,7 @@ RectF RowPainter::control(const Row& r, RectF row) {
     const auto& t = w_.T();
     auto P = [&](float v) { return w_.pt(v); };
     const float right = row.right() - P(t.rowInset);
-    const float lineCy = (r.desc.empty() && r.link.empty() && r.subtitle.empty()) ? row.cy() : row.y + P(t.rowPadV) + P(8);
+    const float lineCy = (r.desc.empty() && r.link.empty() && r.subtitle.empty() && !topAligned(r)) ? row.cy() : row.y + P(t.rowPadV) + P(8);
     switch (r.kind) {
     case Kind::Switch:
         return RectF{right - P(t.switchWidth), lineCy - P(t.switchHeight) / 2, P(t.switchWidth), P(t.switchHeight)};
@@ -119,7 +134,8 @@ RectF RowPainter::control(const Row& r, RectF row) {
         return RectF{right - P(t.switchWidth), row.y + P(t.rowPadV) + P(8) - P(t.switchHeight) / 2, P(t.switchWidth), P(t.switchHeight)};
     case Kind::Popup: {
         const float w = popupWidth(r);
-        return RectF{row.right() - P(12) - w, lineCy - P(t.popupCircle) / 2, w, P(t.popupCircle)};
+        const float acc = r.accessory.empty() ? 0 : P(t.accessoryRight) + P(t.accessorySize) + P(t.accessoryGap) - P(t.popupRight);
+        return RectF{row.right() - P(t.popupRight) - acc - w, lineCy - P(t.popupCircle) / 2, w, P(t.popupCircle)};
     }
     case Kind::Button:
     case Kind::Status: {
@@ -127,12 +143,15 @@ RectF RowPainter::control(const Row& r, RectF row) {
         return RectF{right - w, lineCy - P(t.buttonHeight) / 2, w, P(t.buttonHeight)};
     }
     case Kind::Slider: {
-        if (r.wide || !r.minLabel.empty()) {
-            const float y = row.y + P(t.rowPadV) + P(16) + P(6);
+        if (r.wide) {
+            const float y = row.y + P(t.rowPadV) + P(16) + P(t.sliderTitleGap);
             return RectF{row.x + P(t.rowInset), y, row.w - P(t.rowInset) * 2, P(t.sliderKnobHeight)};
         }
-        const float iconW = (!r.minIcon.empty() ? P(t.sliderIcon) + P(t.sliderIconGap) : 0);
-        const float iconW2 = (!r.maxIcon.empty() ? P(t.sliderIcon) + P(t.sliderIconGap) : 0);
+        // [M] s6: справа, шириной 248 + значки по краям (13 через 8); ползунок с подписями, но без значков — той же
+        // общей ширины («Баланс» под «Громкостью на выходе»)
+        const bool labels = r.minIcon.empty() && r.maxIcon.empty() && (!r.minLabel.empty() || !r.maxLabel.empty());
+        const float iconW = (!r.minIcon.empty() || labels ? P(t.sliderIcon) + P(t.sliderIconGap) : 0);
+        const float iconW2 = (!r.maxIcon.empty() || labels ? P(t.sliderIcon) + P(t.sliderIconGap) : 0);
         const float w = P(t.sliderWidth) + iconW + iconW2;
         return RectF{right - w, lineCy - P(t.sliderKnobHeight) / 2, w, P(t.sliderKnobHeight)};
     }
@@ -158,14 +177,14 @@ RectF RowPainter::sliderTrack(const Row& r, RectF row, bool second) {
     const auto& t = w_.T();
     auto P = [&](float v) { return w_.pt(v); };
     if (r.kind == Kind::SliderPair) {
-        // Два ползунка рядом [M] s5 «Панель Dock»: каждый — в своей половине строки
-        const float half = (row.w - P(t.rowInset) * 3) / 2;
-        const float x = row.x + P(t.rowInset) + (second ? half + P(t.rowInset) * 2.6f : 0);
-        const float y = row.y + P(t.rowPadV) + P(16) + P(6);
-        return RectF{x, y, half - (second ? P(t.rowInset) * 1.6f : 0), P(t.sliderKnobHeight)};
+        // Два ползунка рядом [M] s5 «Панель Dock»: первый — 239 от края строки, второй — с 277 до края (без поля 10)
+        const float y = row.y + P(t.rowPadV) + P(16) + P(t.sliderTitleGap);
+        if (!second) return RectF{row.x + P(t.rowInset), y, P(t.sliderPairWidth1), P(t.sliderKnobHeight)};
+        const float x = row.x + P(t.sliderPairX2);
+        return RectF{x, y, row.right() - P(t.rowInset) - x, P(t.sliderKnobHeight)};
     }
     RectF c = control(r, row);
-    if (!(r.wide || !r.minLabel.empty())) {
+    if (!r.wide) {
         if (!r.minIcon.empty()) {
             c.x += P(t.sliderIcon) + P(t.sliderIconGap);
             c.w -= P(t.sliderIcon) + P(t.sliderIconGap);
@@ -173,6 +192,15 @@ RectF RowPainter::sliderTrack(const Row& r, RectF row, bool second) {
         if (!r.maxIcon.empty()) c.w -= P(t.sliderIcon) + P(t.sliderIconGap);
     }
     return c;
+}
+
+RectF RowPainter::checkUnderSlider(const Row& r, RectF row) {
+    const auto& t = w_.T();
+    auto P = [&](float v) { return w_.pt(v); };
+    const float tw = std::ceil(design().measure(w_.font(t.textSize), r.checkTitle));
+    const float w = P(t.checkSize) + P(t.checkGap) + tw;
+    const float cy = row.y + P(t.rowPadV) + P(8) + P(t.sliderCheckGap);
+    return RectF{row.right() - P(t.rowInset) - w, cy - P(9), w, P(18)};
 }
 
 double RowPainter::sliderValue(const Row& r, RectF row, float x, bool second) {
@@ -294,12 +322,16 @@ void RowPainter::drawSlider(ID2D1DeviceContext* d2d, RectF track, float t, int t
     if (ticks > 1)
         for (int i = 0; i < ticks; ++i) {
             const float x = track.x + kw / 2 + (track.w - kw) * (float)i / (float)(ticks - 1);
-            d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x, cy + kh / 2 + w_.pt(T.sliderTickGap)), w_.pt(1), w_.pt(1)), w_.brush(C.sliderTick, a));
+            d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x, cy + th / 2 + w_.pt(T.sliderTickGap)), w_.pt(1), w_.pt(1)), w_.brush(C.sliderTick, a));
         }
     // Ручка — белая «таблетка» с тенью (зажатая — чуть шире)
     const float k = pressed ? 1.08f : 1.0f;
     const RectF knob{kx - kw * k / 2, cy - kh / 2, kw * k, kh};
-    w_.fillRound(d2d, RectF{knob.x - w_.pt(0.5f), knob.y + w_.pt(0.5f), knob.w + w_.pt(1), knob.h + w_.pt(0.5f)}, kh / 2, withA(C.sliderKnobShadow, a * 0.6f));
+    for (int i = 1; i <= 3; ++i) {
+        const float e = w_.pt(0.5f) * (float)i;
+        w_.fillRound(d2d, RectF{knob.x - e, knob.y - e + w_.pt(1), knob.w + e * 2, knob.h + e * 2}, kh / 2 + e,
+                     withA(C.sliderKnobShadow, a / 3.0f));
+    }
     w_.fillRound(d2d, knob, kh / 2, withA(C.sliderKnob, a));
 }
 
@@ -364,7 +396,8 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
     auto P = [&](float v) { return w_.pt(v); };
     const float a = r.enabled ? 1.0f : 0.45f;
     const RectF c = control(r, row);
-    const bool oneLine = r.desc.empty() && r.link.empty() && r.subtitle.empty();
+    // [M] s2: у строки состояния («● Сеть Wi-Fi выключена» + «Подробнее…») текст — на первой строке, кнопка — по центру
+    const bool oneLine = !topAligned(r) && r.kind != Kind::Status && r.desc.empty() && r.link.empty() && r.subtitle.empty();
     const float textTop = oneLine ? row.cy() - P(8) : row.y + P(t.rowPadV);
     float textLeft = row.x + P(t.rowInset) + P((float)r.indent * 30);
     (void)rowHover;
@@ -409,7 +442,7 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
         RectF area{row.x + P(50), row.y, (r.set ? c.x - P(t.controlGap) : row.right() - P(t.rowInset)) - row.x - P(50), row.h};
         drawText(d2d, tr, area, row.y + P(t.rowPadV));
         if (r.set) {
-            const float k = (float)w_.anim(r.id + "#sw", r.get && r.get() ? 1.0 : 0.0).value();
+            const float k = (float)w_.animTo(r.id + "#sw", r.get && r.get() ? 1.0 : 0.0, w_.config()->motion().switchKnob);
             drawSwitch(d2d, c, k, pressPart == 0, r.enabled);
         }
         return;
@@ -435,7 +468,7 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
         const float cs = P(t.checkSize);
         const float bx = row.x + P(t.rowInset) + P((float)r.indent * 30);
         const RectF box{bx, textTop + P(8) - cs / 2, cs, cs};
-        const float k = (float)w_.anim(r.id + "#ck", r.get && r.get() ? 1.0 : 0.0).value();
+        const float k = (float)w_.animTo(r.id + "#ck", r.get && r.get() ? 1.0 : 0.0, w_.config()->motion().prefs.check);
         drawCheck(d2d, box, k, pressPart >= 0, r.enabled);
         textLeft = box.right() + P(t.checkGap);
         if (!r.icon.empty()) {
@@ -445,11 +478,12 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
         }
     }
     if (r.kind == Kind::Status && r.statusColor.a > 0) {
-        const float d = P(t.dotSize);
-        d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(textLeft + d / 2, textTop + P(8)), d / 2, d / 2), w_.brush(r.statusColor, a));
+        // [M] s2: кружок 10 с центром в 7.5 от начала текста строки, подпись — с 19.5
+        const float d = P(t.statusDotSize);
+        d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(textLeft + P(t.statusDotX), textTop + P(8)), d / 2, d / 2), w_.brush(r.statusColor, a));
         Row tr = r;
         tr.statusColor = Color{0, 0, 0, 0};
-        design().drawText(d2d, w_.font(t.textSize), r.title, D2D1::RectF(textLeft + d + P(6), textTop, textRight, textTop + P(16)),
+        design().drawText(d2d, w_.font(t.textSize), r.title, D2D1::RectF(textLeft + P(t.statusTextX), textTop, textRight, textTop + P(16)),
                           w_.brush(C.secondaryLabel, a));
     } else if (r.kind == Kind::Text) {
         Row tr = r;
@@ -460,13 +494,13 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
             d2d->DrawTextLayout(D2D1::Point2F(row.x + P(t.rowInset), row.y + P(t.rowPadV)), lay.Get(), w_.brush(C.secondaryLabel, a));
         }
     } else if (r.kind != Kind::SliderPair && r.kind != Kind::Radio && !(r.kind == Kind::Segmented && r.wide) &&
-               !(r.kind == Kind::List && r.title.empty())) {
+               !(r.kind == Kind::List && (r.title.empty() || r.wide))) {
         drawText(d2d, r, RectF{textLeft, row.y, textRight - textLeft, row.h}, textTop);
     }
 
     switch (r.kind) {
     case Kind::Switch: {
-        const float k = (float)w_.anim(r.id + "#sw", r.get && r.get() ? 1.0 : 0.0).value();
+        const float k = (float)w_.animTo(r.id + "#sw", r.get && r.get() ? 1.0 : 0.0, w_.config()->motion().switchKnob);
         drawSwitch(d2d, c, k, pressPart == 0, r.enabled);
         break;
     }
@@ -480,6 +514,11 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
                 if (o.color.a > 0) icon = Icon::dot(o.color);
             }
         drawPopupButton(d2d, c, value, icon, pressPart == 0, r.enabled);
+        if (!r.accessory.empty()) {
+            const float s = P(t.accessorySize);
+            design().drawSymbol(d2d, r.accessory, D2D1::Point2F(row.right() - P(t.accessoryRight) - s / 2, c.cy()), s,
+                                w_.brush(pressPart == 101 ? C.label : C.secondaryLabel, a));
+        }
         break;
     }
     case Kind::Button: drawButton(d2d, c, r.value, pressPart == 0, r.enabled); break;
@@ -518,9 +557,19 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
         if (!r.maxIcon.empty())
             design().drawSymbol(d2d, r.maxIcon, D2D1::Point2F(tr.right() + P(t.sliderIconGap) + P(t.sliderIcon) / 2, tr.cy()), P(t.sliderIcon),
                                 w_.brush(C.secondaryLabel, a));
+        if (!r.checkTitle.empty()) {
+            // [M] s6: «☐ Выключить звук» — под ползунком, правым краем к краю строки
+            const RectF cr = checkUnderSlider(r, row);
+            const float cs = P(t.checkSize);
+            const RectF box{cr.x, cr.cy() - cs / 2, cs, cs};
+            const float ck = (float)w_.animTo(r.id + "#sck", r.checkGet && r.checkGet() ? 1.0 : 0.0, w_.config()->motion().prefs.check);
+            drawCheck(d2d, box, ck, pressPart == 102, r.enabled);
+            design().drawText(d2d, w_.font(t.textSize), r.checkTitle, D2D1::RectF(box.right() + P(t.checkGap), cr.y, cr.right() + P(4), cr.bottom()),
+                              w_.brush(C.label, a));
+        }
         if (!r.minLabel.empty() || !r.maxLabel.empty()) {
             const Font lf = w_.font(t.sliderLabelSize);
-            const float ly = tr.bottom() + P(1);
+            const float ly = tr.bottom() + P(t.sliderLabelGap);
             design().drawText(d2d, lf, r.minLabel, D2D1::RectF(tr.x, ly, tr.cx(), ly + P(13)), w_.brush(C.secondaryLabel, a));
             design().drawText(d2d, w_.font(t.sliderLabelSize, DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Trailing), r.maxLabel,
                               D2D1::RectF(tr.cx(), ly, tr.right(), ly + P(13)), w_.brush(C.secondaryLabel, a));
@@ -538,7 +587,7 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
             const float k = (float)std::clamp((v - mn) / std::max(1e-9, mx - mn), 0.0, 1.0);
             drawSlider(d2d, tr, k, s == 0 ? r.ticks : r.ticks2, pressPart == (s == 0 ? 0 : 2), r.enabled);
             const Font lf = w_.font(t.sliderLabelSize);
-            const float ly = tr.bottom() + P(1);
+            const float ly = tr.bottom() + P(t.sliderLabelGap);
             design().drawText(d2d, lf, s == 0 ? r.minLabel : r.minLabel2, D2D1::RectF(tr.x, ly, tr.cx(), ly + P(13)), w_.brush(C.secondaryLabel, a));
             design().drawText(d2d, w_.font(t.sliderLabelSize, DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Trailing), s == 0 ? r.maxLabel : r.maxLabel2,
                               D2D1::RectF(tr.cx(), ly, tr.right(), ly + P(13)), w_.brush(C.secondaryLabel, a));
@@ -566,7 +615,7 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
             const float cs = P(t.checkSize);
             const float bx = x - tw - P(t.checkGap) - cs;
             const bool on = i < (int)r.checksGet.size() && r.checksGet[i] && r.checksGet[i]();
-            const float k = (float)w_.anim(r.id + "#c" + std::to_string(i), on ? 1.0 : 0.0).value();
+            const float k = (float)w_.animTo(r.id + "#c" + std::to_string(i), on ? 1.0 : 0.0, w_.config()->motion().prefs.check);
             drawCheck(d2d, RectF{bx, row.cy() - cs / 2, cs, cs}, k, pressPart == i + 1, r.enabled && r.options[i].enabled);
             design().drawText(d2d, w_.font(t.textSize), r.options[i].title, D2D1::RectF(bx + cs + P(t.checkGap), row.y, x + P(2), row.bottom()),
                               w_.brush(C.label, r.options[i].enabled ? a : 0.45f));
@@ -584,7 +633,7 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
         for (size_t i = 0; i < r.options.size(); ++i) {
             const float cs = P(t.radioSize);
             const RectF box{row.x + P(t.rowInset), y + (P(t.radioRowHeight) - cs) / 2, cs, cs};
-            const float k = (float)w_.anim(r.id + "#r" + r.options[i].key, r.options[i].key == cur ? 1.0 : 0.0).value();
+            const float k = (float)w_.animTo(r.id + "#r" + r.options[i].key, r.options[i].key == cur ? 1.0 : 0.0, w_.config()->motion().prefs.check);
             drawRadio(d2d, box, k, pressPart == (int)i + 1, r.enabled && r.options[i].enabled);
             design().drawText(d2d, w_.font(t.textSize), r.options[i].title, D2D1::RectF(box.right() + P(t.checkGap), y, row.right(), y + P(t.radioRowHeight)),
                               w_.brush(C.label, r.options[i].enabled ? a : 0.45f));
@@ -596,10 +645,10 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
         // Плитки с картинкой и подписью справа [M] s4 «Оформление»: выбранная — синяя рамка и полужирная подпись
         const std::string cur = r.choice ? r.choice() : "";
         const float tw = P(t.tileWidth), th = P(t.tileHeight);
-        float x = row.right() - P(t.rowInset) - tw * (float)r.options.size() - P(t.tileGap) * (float)(r.options.size() - 1);
+        float x = row.right() - P(t.tileRight) - tw * (float)r.options.size() - P(t.tileGap) * (float)(r.options.size() - 1);
         for (size_t i = 0; i < r.options.size(); ++i) {
             const Option& o = r.options[i];
-            const RectF tile{x, row.y + P(t.rowPadV), tw, th};
+            const RectF tile{x, row.y + P(t.tileTop), tw, th};
             const bool sel = o.key == cur;
             if (r.draw) {
                 // Своя картинка плитки (Оформление: окна на обоях)
@@ -613,10 +662,9 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
                 w_.fillRound(d2d, tile, P(t.tileRadius), o.color.a > 0 ? o.color : C.segmentFill);
             }
             if (sel) {
-                const float e = P(2.5f);
-                const RectF ring{tile.x - e * 0.5f, tile.y - e * 0.5f, tile.w + e, tile.h + e};
-                d2d->DrawRoundedRectangle(D2D1::RoundedRect(toD2D(ring), P(t.tileRadius) + e * 0.5f, P(t.tileRadius) + e * 0.5f),
-                                          w_.brush(C.checkOn, a), e);
+                const float e = P(t.tileRingWidth), g = P(t.tileRingGap) + e * 0.5f;
+                const RectF ring{tile.x - g, tile.y - g, tile.w + g * 2, tile.h + g * 2};
+                d2d->DrawRoundedRectangle(D2D1::RoundedRect(toD2D(ring), P(t.tileRadius) + g, P(t.tileRadius) + g), w_.brush(C.checkOn, a), e);
             }
             design().drawText(d2d, w_.font(t.tileLabelSize, sel ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Center),
                               o.title, D2D1::RectF(tile.x - P(12), tile.bottom() + P(3), tile.right() + P(12), tile.bottom() + P(17)),
@@ -654,12 +702,19 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
             } else {
                 d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), d / 2, d / 2), w_.brush(o.color, a));
             }
-            d2d->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), d / 2 - P(0.25f), d / 2 - P(0.25f)), w_.brush(Color{0, 0, 0, 0.1f}, a), P(0.5f));
+            // Кромка 1 px темнее заливки [M] s5 (синий 16/110/248 → 61/100/168 по краю)
+            {
+                const float rw = std::max(1.0f, P(0.75f));
+                const Color rim = o.key == "multicolor" ? Color{0, 0, 0, t.swatchRim} : mixC(o.color, Color{0, 0, 0, 1}, t.swatchRim);
+                d2d->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), d / 2 - rw / 2, d / 2 - rw / 2), w_.brush(rim, a), rw);
+            }
             if (o.key == cur) {
-                const float rr = d / 2 + P(t.swatchRing) + P(1);
-                d2d->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rr, rr), w_.brush(o.key == "multicolor" ? C.checkOn : o.color, a), P(1.6f));
+                const float rr = d / 2 + P(t.swatchRing);
+                d2d->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rr, rr), w_.brush(o.key == "multicolor" ? C.checkOn : o.color, a),
+                                 P(t.swatchRingWidth));
+                const float ly = cy + d / 2 + P(t.swatchLabelGap);
                 design().drawText(d2d, w_.font(t.tileLabelSize, DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Center), o.title,
-                                  D2D1::RectF(cx - P(60), cy + d / 2 + P(4), cx + P(60), cy + d / 2 + P(18)), w_.brush(C.secondaryLabel, a));
+                                  D2D1::RectF(cx - P(60), ly, cx + P(60), ly + P(14)), w_.brush(C.secondaryLabel, a));
             }
             x += pitch - P(t.swatchGap) + P(t.swatchGap);
         }
@@ -668,10 +723,11 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
     case Kind::List: {
         // Таблица с выбором [M] s4 (разрешения), s6 (устройства звука): строки 24, выбранная — серая плашка
         const std::string cur = r.choice ? r.choice() : "";
-        float y = row.y + P(t.rowPadV) * 0.5f;
         const bool header = !r.title.empty() && r.wide;
+        float y = header ? row.y : row.y + P(t.rowPadV) * 0.5f;
         const float col2 = row.x + row.w * 0.64f;
         if (header) {
+            d2d->FillRectangle(toD2D(row), w_.brush(C.listBackground, a));
             design().drawText(d2d, w_.font(t.descSize), r.title, D2D1::RectF(row.x + P(t.rowInset), y, col2, y + P(t.listHeaderHeight)), w_.brush(C.listHeader));
             design().drawText(d2d, w_.font(t.descSize), r.title2, D2D1::RectF(col2, y, row.right(), y + P(t.listHeaderHeight)), w_.brush(C.listHeader));
             y += P(t.listHeaderHeight);
@@ -792,6 +848,9 @@ int RowPainter::hit(const Row& r, RectF row, float x, float y) {
     case Kind::Switch:
     case Kind::HeaderRow: return grow(c, P(6)).contains(x, y) ? 0 : -1;
     case Kind::Popup:
+        if (!r.accessory.empty() && x > row.right() - P(t.accessoryRight) - P(t.accessorySize) - P(4) && std::abs(y - c.cy()) < P(t.accessorySize))
+            return 101;
+        return grow(c, P(4)).contains(x, y) ? 0 : -1;
     case Kind::Button:
     case Kind::Status:
     case Kind::Field: return grow(c, P(4)).contains(x, y) ? 0 : -1;
@@ -799,7 +858,9 @@ int RowPainter::hit(const Row& r, RectF row, float x, float y) {
     case Kind::Info:
         if (r.info && x > row.right() - P(t.rowInset) - P(t.infoSize) - P(6)) return 101;
         return -1;
-    case Kind::Slider: return grow(sliderTrack(r, row, false), P(6)).contains(x, y) ? 0 : -1;
+    case Kind::Slider:
+        if (!r.checkTitle.empty() && checkUnderSlider(r, row).contains(x, y)) return 102;
+        return grow(sliderTrack(r, row, false), P(6)).contains(x, y) ? 0 : -1;
     case Kind::SliderPair:
         if (grow(sliderTrack(r, row, false), P(6)).contains(x, y)) return 0;
         if (grow(sliderTrack(r, row, true), P(6)).contains(x, y)) return 2;
@@ -830,9 +891,9 @@ int RowPainter::hit(const Row& r, RectF row, float x, float y) {
     }
     case Kind::Tiles: {
         const float tw = P(t.tileWidth), th = P(t.tileHeight);
-        float tx = row.right() - P(t.rowInset) - tw * (float)r.options.size() - P(t.tileGap) * (float)(r.options.size() - 1);
+        float tx = row.right() - P(t.tileRight) - tw * (float)r.options.size() - P(t.tileGap) * (float)(r.options.size() - 1);
         for (size_t i = 0; i < r.options.size(); ++i) {
-            if (RectF{tx - P(4), row.y, tw + P(8), P(t.rowPadV) + th + P(20)}.contains(x, y)) return (int)i + 1;
+            if (RectF{tx - P(4), row.y, tw + P(8), P(t.tileTop) + th + P(20)}.contains(x, y)) return (int)i + 1;
             tx += tw + P(t.tileGap);
         }
         return -1;

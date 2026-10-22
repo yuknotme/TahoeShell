@@ -192,6 +192,11 @@ void PrefsApp::startSelfTest() {
         }
     });
     step(600, shot("gallery-switch-animated"));
+    step(50, [this] {
+        // «Таблетка» доехала до нового положения (пружина получила новую цель после щелчка)
+        const double k = win_.testAnim("g.sw1#sw");
+        check(k >= 0 && std::abs(k - (g_gallery.sw[1] ? 1.0 : 0.0)) < 0.05, "gallery: switch knob follows the new state");
+    });
     step(100, [this] {
         RectF r;
         // Строки ниже окна — сначала прокрутить к ним (окно 676 pt, галерея длиннее)

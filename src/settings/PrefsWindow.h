@@ -110,6 +110,10 @@ public:
     float testScroll() const { return scroll_.target() / scale_; }
     bool testFind(const std::string& rowId, RectF& out);  // где строка (pt, координаты окна, с учётом прокрутки)
     void testReveal(const std::string& rowId) { scrollToRow(rowId); } // прокрутить к строке (она может быть ниже окна)
+    double testAnim(const std::string& key) const {                    // где сейчас пружина элемента (-1 — нет такой)
+        auto it = anims_.find(key);
+        return it == anims_.end() ? -1.0 : it->second.value();
+    }
     int sideCount() const { return (int)side_.size(); }
     const Page& currentPage() const { return pageData_; }
     void setActiveForTest(bool on) { active_ = on; invalidate(); }
@@ -131,6 +135,8 @@ public:
     double clock() const { return clock_; }
     // Анимации элементов по ключу строки (переключатели, флажки, наведение)
     Spring& anim(const std::string& key, double initial);
+    // Значение пружины, которая идёт к target: новая — сразу в нём, при смене цели — плавно с параметрами p
+    float animTo(const std::string& key, double target, const SpringParams& p);
     bool focusedRow(const std::string& id) const { return focusRow_ == id; }
 
 private:
@@ -283,6 +289,7 @@ public:
     float height(const Row& r, float width);
     // Прямоугольник главного элемента управления (координаты строки)
     RectF control(const Row& r, RectF row);
+    RectF checkUnderSlider(const Row& r, RectF row); // флажок под ползунком («Выключить звук»)
     void draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hoverPart, int pressPart, bool rowHover);
     // Часть строки под курсором: 0 — элемент управления, 1..n — флажок/сегмент/плитка/вариант, 100 — ссылка, 101 — «ⓘ», −1 — мимо
     int hit(const Row& r, RectF row, float x, float y);

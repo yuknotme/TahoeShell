@@ -405,12 +405,14 @@ struct Accent {
     Color c;
 };
 // [M] s4: «Многоцветный» и 8 цветов Tahoe (синий, лиловый, розовый, красный, оранжевый, жёлтый, зелёный, графит)
+// [M] s5: цвета кружков «Цвет» на Mac пользователя — 16/110/248, 140/70/140, 247/84/149, 219/53/55, 247/121/59,
+// 254/194/59, 87/178/61, 142/142/142 («Многоцветный» — системный синий)
 const Accent kAccents[] = {
-    {"multicolor", L"Многоцветный", {0.0f, 0.48f, 1.0f, 1}},   {"blue", L"Синий", {0.0f, 0.48f, 1.0f, 1}},
-    {"purple", L"Лиловый", {0.58f, 0.24f, 0.59f, 1}},          {"pink", L"Розовый", {0.97f, 0.31f, 0.62f, 1}},
-    {"red", L"Красный", {0.88f, 0.22f, 0.24f, 1}},             {"orange", L"Оранжевый", {0.97f, 0.51f, 0.11f, 1}},
-    {"yellow", L"Желтый", {1.0f, 0.78f, 0.0f, 1}},             {"green", L"Зеленый", {0.38f, 0.73f, 0.27f, 1}},
-    {"graphite", L"Графит", {0.6f, 0.6f, 0.6f, 1}},
+    {"multicolor", L"Многоцветный", {0.0f, 0.48f, 1.0f, 1}},      {"blue", L"Синий", {0.063f, 0.431f, 0.973f, 1}},
+    {"purple", L"Лиловый", {0.549f, 0.275f, 0.549f, 1}},          {"pink", L"Розовый", {0.969f, 0.329f, 0.584f, 1}},
+    {"red", L"Красный", {0.859f, 0.208f, 0.216f, 1}},             {"orange", L"Оранжевый", {0.969f, 0.475f, 0.231f, 1}},
+    {"yellow", L"Желтый", {0.996f, 0.761f, 0.231f, 1}},           {"green", L"Зеленый", {0.341f, 0.698f, 0.239f, 1}},
+    {"graphite", L"Графит", {0.557f, 0.557f, 0.557f, 1}},
 };
 
 DWORD abgr(Color c, float k = 0) {
@@ -1046,7 +1048,9 @@ void registerMediaPanes(Registry& r) {
                 win::setRegString(HKEY_CURRENT_USER, key, nullptr, widen(v));
                 PlaySoundW(widen(v).c_str(), nullptr, SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
             });
-            Row play = button("sound.play", L"", L"▶", [curKey] { PlaySoundW(widen(curKey).c_str(), nullptr, SND_FILENAME | SND_ASYNC | SND_NODEFAULT); });
+            // [M] s6: «▶» — кружок справа от кнопки выбора: прослушать выбранный звук
+            alert.accessory = "play.circle";
+            alert.infoAction = [curKey] { PlaySoundW(widen(curKey).c_str(), nullptr, SND_FILENAME | SND_ASYNC | SND_NODEFAULT); };
             Row vol = slider("sound.alertVolume", L"Громкость уведомлений", 0, 1,
                              [] {
                                  float v = 1;
@@ -1069,7 +1073,7 @@ void registerMediaPanes(Registry& r) {
             Row feedback = toggle("sound.feedback", L"Подавать звуковой сигнал при изменении громкости",
                                   [c] { return c.cfg->user("theme.volumeFeedback").boolean(false); },
                                   [c](bool on) { c.setUser("theme.volumeFeedback", Json(on)); });
-            p.groups.push_back(group({alert, play, vol, startup, feedback}, L"Звуковые эффекты"));
+            p.groups.push_back(group({alert, vol, startup, feedback}, L"Звуковые эффекты"));
         }
         // Выход и вход [M] s6: сегменты, таблица устройств «Имя | Тип», громкость, баланс
         {
@@ -1106,7 +1110,10 @@ void registerMediaPanes(Registry& r) {
                 v.minIcon = "speaker.fill";
                 v.maxIcon = "speaker.wave.3.fill";
                 v.ticks = 7;
-                Row mute = check("sound.mute", L"Выключить звук", [&au] { return au.muted(); }, [&au](bool on) { au.setMuted(on); });
+                // [M] s6: «Выключить звук» — флажок под ползунком громкости, справа
+                v.checkTitle = L"Выключить звук";
+                v.checkGet = [&au] { return au.muted(); };
+                v.checkSet = [&au](bool on) { au.setMuted(on); };
                 Row bal = slider("sound.balance", L"Баланс", -1, 1,
                                  [] {
                                      auto ev = endpointVolume(eRender);
@@ -1131,7 +1138,7 @@ void registerMediaPanes(Registry& r) {
                 bal.minLabel = L"Левый";
                 bal.maxLabel = L"Правый";
                 bal.ticks = 3;
-                p.groups.push_back(group({v, mute, bal}));
+                p.groups.push_back(group({v, bal}));
             } else {
                 Row v = slider("sound.inVolume", L"Громкость на входе", 0, 1,
                                [] {

@@ -27,7 +27,7 @@ namespace tahoe {
     X(titleX, 14) X(titleSize, 15) X(subtitleSize, 11) X(toolbarHeight, 52) X(edgeBlur, 8) X(edgeFade, 26)                   \
     /* содержимое */                                                                                                         \
     X(contentLeft, 280) X(contentRight, 20) X(contentTop, 52) X(contentBottom, 20) X(groupRadius, 12) X(groupGap, 10)        \
-    X(sectionGap, 26) X(sectionTitleSize, 13) X(sectionToGroup, 10) X(sectionLine, 16) X(rowHeight, 36) X(rowPadV, 10)      \
+    X(sectionGap, 40) X(sectionTitleSize, 13) X(sectionToGroup, 10) X(sectionLine, 16) X(rowHeight, 36) X(rowPadV, 10)      \
     X(popupRowHeight, 37) X(iconRowHeight, 44) X(rowInset, 10) X(rowIcon, 22) X(rowIconX, 21) X(rowTextX, 42)               \
     X(textSize, 13) X(descSize, 11) X(descLine, 14) X(descGap, 2) X(separatorInset, 10) X(chevronRight, 12.5f)              \
     X(chevronSize, 12) X(controlGap, 12) X(valueGap, 8)                                                                       \
@@ -42,14 +42,18 @@ namespace tahoe {
     X(textGamma, 1.8f) X(textContrast, 1.5f)                                                                                  \
     /* элементы управления */                                                                                                \
     X(switchWidth, 36) X(switchHeight, 16) X(switchKnobWidth, 21) X(switchKnobHeight, 13.5f) X(switchKnobInset, 1.25f)       \
-    X(switchPressStretch, 0.12f) X(popupCircle, 20) X(popupGlyph, 9) X(popupTextGap, 12) X(buttonHeight, 24)                 \
+    X(switchPressStretch, 0.12f) X(popupCircle, 20) X(popupGlyph, 11) X(popupTextGap, 12) X(popupRight, 13) X(buttonHeight, 24)                 \
     X(buttonPadH, 13) X(buttonTextSize, 13) X(helpSize, 24) X(helpGap, 10) X(footerTop, 20) X(footerGap, 10)                 \
-    X(sliderTrack, 4) X(sliderKnobWidth, 22) X(sliderKnobHeight, 16) X(sliderWidth, 240) X(sliderTicks, 2) X(sliderTickGap, 5) \
+    X(sliderTrack, 6) X(sliderKnobWidth, 20) X(sliderKnobHeight, 16) X(sliderWidth, 240) X(sliderTicks, 2) X(sliderTickGap, 4) \
+    X(sliderTitleGap, 1.5f) X(sliderLabelGap, 3) X(sliderRowHeight, 69) X(sliderPairWidth1, 239) X(sliderPairX2, 277)          \
     X(sliderLabelSize, 10) X(sliderIcon, 13) X(sliderIconGap, 8) X(checkSize, 16) X(checkRadius, 4.5f) X(checkGap, 7)       \
     X(radioSize, 16) X(radioDot, 6) X(radioRowHeight, 22) X(segmentHeight, 24) X(segmentRadius, 7) X(segmentInset, 2)       \
     X(stepperWidth, 19) X(stepperHeight, 24) X(fieldHeight, 24) X(fieldRadius, 6) X(infoSize, 15) X(spinnerSize, 14)       \
-    X(swatchSize, 20) X(swatchGap, 15) X(swatchRing, 2.5f) X(tileWidth, 68) X(tileHeight, 46) X(tileRadius, 7)              \
-    X(tileGap, 14) X(tileLabelSize, 11) X(listRowHeight, 24) X(listHeaderHeight, 28) X(listRadius, 6) X(dotSize, 8)         \
+    X(swatchSize, 24) X(swatchGap, 12) X(swatchRing, 2.5f) X(swatchRingWidth, 2) X(swatchLabelGap, 0.5f) X(swatchRowHeight, 62)   \
+    X(swatchRim, 0.25f) X(tileWidth, 69) X(tileHeight, 46) X(tileRadius, 7) X(tileGap, 16) X(tileTop, 13) X(tileRight, 12)       \
+    X(tileBottom, 9) X(tileRingGap, 1) X(tileRingWidth, 2.5f) X(tileLabelSize, 11)                                             \
+    X(listRowHeight, 24) X(listHeaderHeight, 28) X(listRadius, 6) X(dotSize, 8) X(statusDotSize, 10) X(statusDotX, 7.5f) X(statusTextX, 19.5f)                                               \
+    X(accessorySize, 17) X(accessoryRight, 12.5f) X(accessoryGap, 11.5f) X(sliderCheckGap, 24) X(sliderLabeledRowHeight, 50) \
     X(linkSize, 13)                                                                                                           \
     /* листы и предупреждения */                                                                                              \
     X(sheetWidth, 476) X(sheetRadius, 26) X(sheetPad, 20) X(sheetTitleSize, 13) X(sheetButtonsHeight, 52)                    \
@@ -67,7 +71,7 @@ namespace tahoe {
     X(sliderTick) X(checkOff) X(checkOn) X(checkMark) X(link) X(scrollKnob) X(scrollTrack) X(sheetBackground) X(sheetVeil)    \
     X(listSelection) X(listHeader) X(segmentFill) X(segmentSelected) X(segmentSelectedText) X(badge) X(badgeText)             \
     X(statusOn) X(statusOff) X(statusWarn) X(trafficInactive) X(focusRing) X(chevron) X(fieldFill) X(fieldBorder)           \
-    X(avatarTop) X(avatarBottom) X(avatarText)
+    X(avatarTop) X(avatarBottom) X(avatarText) X(listBackground)
 
 struct PrefsColors {
 #define PREFS_DECL_COLOR(name) Color name{0, 0, 0, 1};

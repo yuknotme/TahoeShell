@@ -611,6 +611,7 @@ bool Config::load(const std::wstring& dir) {
             readColor(sj["trafficRed"], sg.trafficRed);
             readColor(sj["trafficYellow"], sg.trafficYellow);
             readColor(sj["trafficGreen"], sg.trafficGreen);
+            readF(sj["trafficRim"], sg.trafficRim);
             sg.width = std::clamp(sg.width, 480.0f, 1400.0f);
             sg.height = std::clamp(sg.height, 360.0f, 1400.0f);
         }

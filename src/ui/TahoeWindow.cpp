@@ -87,8 +87,10 @@ void TahoeWindow::drawContent(ID2D1DeviceContext* d2d, float a) {
         Color c = (active_ || trafficHover_) && !disabled ? lights[i] : pal.trafficInactive;
         if (trafficPress_ == i) c = mixC(c, Color{0, 0, 0, 1}, 0.18f);
         d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), dia / 2, dia / 2), col(c, a));
-        d2d->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), dia / 2 - P(0.25f), dia / 2 - P(0.25f)), col(Color{0, 0, 0, 0.10f}, a),
-                         std::max(1.0f, P(0.5f)));
+        // Кромка [M] (Mac пользователя): 1 px темнее заливки по самому краю кнопки
+        const float rw = std::max(1.0f, P(0.75f));
+        d2d->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), dia / 2 - rw / 2, dia / 2 - rw / 2),
+                         col(mixC(c, Color{0, 0, 0, 1}, S.trafficRim), a), rw);
         if (!trafficHover_ || disabled) continue;
         ID2D1SolidColorBrush* g = col(Color{0, 0, 0, 0.55f}, a);
         const float k = dia * 0.22f, sw = std::max(1.0f, P(1.1f));

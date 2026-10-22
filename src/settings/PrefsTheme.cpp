@@ -51,16 +51,16 @@ PrefsTheme::PrefsTheme() {
     l.buttonText = {0, 0, 0, 0.85f};
     l.buttonDefault = {0.0f, 0.48f, 1.0f, 1};
     l.buttonDefaultText = {1, 1, 1, 1};
-    l.popupCircle = {0, 0, 0, 0.053f};
-    l.popupGlyph = {0, 0, 0, 0.7f};
-    l.switchOff = {0, 0, 0, 0.09f};
+    l.popupCircle = {0, 0, 0, 0.08f};
+    l.popupGlyph = {0, 0, 0, 0.85f};
+    l.switchOff = {0, 0, 0, 0.12f};
     l.switchOn = {0.0f, 0.48f, 1.0f, 1};
     l.switchKnob = {1, 1, 1, 1};
-    l.switchKnobShadow = {0, 0, 0, 0.22f};
+    l.switchKnobShadow = {0, 0, 0, 0.14f};
     l.sliderTrack = {0, 0, 0, 0.10f};
     l.sliderFill = {0.0f, 0.48f, 1.0f, 1};
     l.sliderKnob = {1, 1, 1, 1};
-    l.sliderKnobShadow = {0, 0, 0, 0.25f};
+    l.sliderKnobShadow = {0, 0, 0, 0.075f};
     l.sliderTick = {0, 0, 0, 0.25f};
     l.checkOff = {0, 0, 0, 0.11f};
     l.checkOn = {0.0f, 0.48f, 1.0f, 1};
@@ -70,15 +70,15 @@ PrefsTheme::PrefsTheme() {
     l.scrollTrack = {0, 0, 0, 0};
     l.sheetBackground = {1, 1, 1, 1};
     l.sheetVeil = {1, 1, 1, 0.55f};
-    l.listSelection = {0, 0, 0, 0.10f};
+    l.listSelection = {0, 0, 0, 0.075f};
     l.listHeader = {0, 0, 0, 0.5f};
-    l.segmentFill = {0, 0, 0, 0.057f};
+    l.segmentFill = {0, 0, 0, 0.085f};
     l.segmentSelected = {0.0f, 0.48f, 1.0f, 1};
     l.segmentSelectedText = {1, 1, 1, 1};
     l.badge = {1, 0.23f, 0.19f, 1};
     l.badgeText = {1, 1, 1, 1};
     l.statusOn = {0.2f, 0.78f, 0.35f, 1};
-    l.statusOff = {1, 0.23f, 0.19f, 1};
+    l.statusOff = {0.988f, 0.231f, 0.243f, 1}; // [M] s2: «● Сеть Wi-Fi выключена» 252/59/62
     l.statusWarn = {1, 0.8f, 0, 1};
     l.trafficInactive = {0, 0, 0, 0.12f};
     l.focusRing = {0.0f, 0.48f, 1.0f, 0.5f};
@@ -88,6 +88,7 @@ PrefsTheme::PrefsTheme() {
     l.avatarTop = {0.66f, 0.67f, 0.70f, 1};
     l.avatarBottom = {0.53f, 0.54f, 0.57f, 1};
     l.avatarText = {1, 1, 1, 1};
+    l.listBackground = {0, 0, 0, 0.037f};
 
     PrefsColors& d = dark;
     d = l;
@@ -146,6 +147,7 @@ PrefsTheme::PrefsTheme() {
     d.fieldBorder = {1, 1, 1, 0.12f};
     d.avatarTop = {0.55f, 0.56f, 0.59f, 1};
     d.avatarBottom = {0.42f, 0.43f, 0.46f, 1};
+    d.listBackground = {1, 1, 1, 0.03f};
 }
 
 void PrefsTheme::read(const Json& j) {

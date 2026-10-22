@@ -590,6 +590,10 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
             if (r.infoAction) r.infoAction();
             return;
         }
+        if (part == 102) {
+            if (r.enabled && r.checkSet && r.checkGet) r.checkSet(!r.checkGet());
+            return;
+        }
         if (!r.enabled) return;
         switch (r.kind) {
         case Kind::Switch:
