@@ -25,6 +25,8 @@ struct LaunchOptions {
     std::wstring appearance;
     std::wstring selfTest;
     std::wstring at;            // --at x,y: левый верхний угол окна (снимки для сравнения с кадрами Mac)
+    std::wstring dumpPages;     // --dump-pages <файл>: все страницы и строки с текущими значениями
+    std::wstring verifyWrites;  // --verify-writes <файл>: запись настроек «туда и обратно» (PrefsVerify.cpp)
     bool exitAfter = false;
 };
 
@@ -127,6 +129,8 @@ private:
     void openPage(const std::wstring& pane, const std::wstring& row);
     void startSelfTest();
     void runSelfTestStep();
+    void dumpPages(const std::wstring& path);      // PrefsVerify.cpp
+    void verifyWrites(const std::wstring& path);
 
     LaunchOptions opts_;
     HWND wnd_ = nullptr;           // скрытое окно приложения: IPC, службы, захваты

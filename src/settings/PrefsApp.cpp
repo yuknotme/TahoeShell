@@ -16,7 +16,7 @@ namespace {
 constexpr wchar_t kAppClass[] = L"TahoeShell.SettingsApp";
 constexpr ULONG_PTR kOpenPane = 0x50414E45;   // 'PANE' — второй запуск передаёт страницу первому
 constexpr ULONG_PTR kShellCmd = 0x54534853;   // 'TSHS' — команда основной оболочке
-constexpr UINT_PTR kTimerSelfTest = 1, kTimerSnapshot = 2, kTimerQuit = 3, kTimerUser = 4, kTimerConfig = 5;
+constexpr UINT_PTR kTimerSelfTest = 1, kTimerSnapshot = 2, kTimerQuit = 3, kTimerUser = 4, kTimerConfig = 5, kTimerTool = 6;
 PrefsApp* g_app = nullptr;
 
 std::wstring lowerW(std::wstring s) {
@@ -116,7 +116,7 @@ std::wstring Ctx::exePath() const {
 // ───────────────────────────── запуск ─────────────────────────────
 
 int runSettingsApp(const LaunchOptions& opts) {
-    const bool tool = !opts.snapshot.empty() || !opts.selfTest.empty();
+    const bool tool = !opts.snapshot.empty() || !opts.selfTest.empty() || !opts.dumpPages.empty() || !opts.verifyWrites.empty();
     HANDLE mutex = nullptr;
     if (!tool) {
         mutex = CreateMutexW(nullptr, TRUE, L"Local\\TahoeShell.Settings");
@@ -332,6 +332,7 @@ bool PrefsApp::init() {
     configWatch_ = FindFirstChangeNotificationW(configDir_.c_str(), TRUE, FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME);
     if (!opts_.snapshot.empty()) SetTimer(wnd_, kTimerSnapshot, 1500, nullptr);
     if (!opts_.selfTest.empty()) startSelfTest();
+    if (!opts_.dumpPages.empty() || !opts_.verifyWrites.empty()) SetTimer(wnd_, kTimerTool, 1500, nullptr);
     TLOG("settings: started (%s), page %s", narrow(mon.device).c_str(), page.c_str());
     return true;
 }
@@ -616,6 +617,11 @@ LRESULT PrefsApp::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         } else if (wp == kTimerQuit) {
             KillTimer(wnd_, kTimerQuit);
             if (opts_.exitAfter) PostMessageW(wnd_, WM_CLOSE, 0, 0);
+        } else if (wp == kTimerTool) {
+            KillTimer(wnd_, kTimerTool);
+            if (!opts_.dumpPages.empty()) dumpPages(opts_.dumpPages);
+            if (!opts_.verifyWrites.empty()) verifyWrites(opts_.verifyWrites);
+            PostMessageW(wnd_, WM_CLOSE, 0, 0);
         } else if (wp == kTimerConfig) {
             KillTimer(wnd_, kTimerConfig);
             cfg_.load(configDir_);

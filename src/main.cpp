@@ -49,6 +49,7 @@ struct Args {
     std::wstring app;                      // --app settings: приложение «Системные настройки» (src/settings)
     std::wstring pane, row;                // --pane <страница>, --row <строка>: что открыть в нём
     std::wstring at;                       // --at x,y: где окно «Системных настроек» (снимки для сравнения с Mac)
+    std::wstring dumpPages, verifyWrites;  // --dump-pages / --verify-writes <файл>: проверки «Системных настроек»
     std::vector<std::wstring> elevated;    // --elevated <действие…>: одно действие с правами администратора (запрос UAC)
 };
 
@@ -79,6 +80,8 @@ Args parseArgs() {
         else if (s == L"--pane" && i + 1 < argc) a.pane = argv[++i];
         else if (s == L"--row" && i + 1 < argc) a.row = argv[++i];
         else if (s == L"--at" && i + 1 < argc) a.at = argv[++i];
+        else if (s == L"--dump-pages" && i + 1 < argc) a.dumpPages = argv[++i];
+        else if (s == L"--verify-writes" && i + 1 < argc) a.verifyWrites = argv[++i];
         else if (s == L"--elevated") {
             for (++i; i < argc; ++i) a.elevated.push_back(argv[i]);
         }
@@ -301,6 +304,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         o.selfTest = args.selfTest;
         o.exitAfter = args.exitAfter;
         o.at = args.at;
+        o.dumpPages = args.dumpPages;
+        o.verifyWrites = args.verifyWrites;
         return prefs::runSettingsApp(o);
     }
     // Снимок монитора как у «Ножниц» — с окнами DirectComposition (src/app/ScreenGrab.cpp)

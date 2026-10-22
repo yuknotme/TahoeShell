@@ -57,6 +57,14 @@ std::vector<Adapter> adapters() {
         Adapter ad;
         ad.name = a->FriendlyName;
         ad.desc = a->Description;
+        // Служебные адаптеры Windows, которых не показывают и её «Сетевые подключения»: Wi-Fi Direct («Подключение по
+        // локальной сети* 9»), коммутатор Hyper-V, отладка ядра, WAN Miniport
+        {
+            const std::wstring d = toLower(ad.desc);
+            if (d.find(L"wi-fi direct") != std::wstring::npos || d.find(L"hyper-v") != std::wstring::npos ||
+                d.find(L"kernel debug") != std::wstring::npos || d.find(L"wan miniport") != std::wstring::npos)
+                continue;
+        }
         // Виртуальные адаптеры (Hyper-V, VPN-драйверы, «Kernel Debug») — в «Других службах»
         ad.type = a->IfType;
         ad.up = a->OperStatus == IfOperStatusUp;

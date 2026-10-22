@@ -10,7 +10,9 @@
 #include "settings/PrefsBuild.h"
 #include "settings/WinSettings.h"
 
+#include <map>
 #include <powrprof.h>
+#include <shlwapi.h>
 #include <wuapi.h>
 
 namespace tahoe::prefs {
@@ -236,14 +238,60 @@ std::vector<Drive> drives() {
 constexpr wchar_t kNotif[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings";
 constexpr wchar_t kPush[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications";
 
+// Программа, присылающая уведомления (подраздел Notifications\Settings): имя и значок — как их показывает Windows.
+// Пустое имя — служебная запись без имени (NotifyIconGeneratedAumid_…, внутренние Windows.*, расширения браузера):
+// в списке её нет, как и в «Параметрах» Windows
+struct NotifApp {
+    std::wstring name;
+    Icon icon;
+};
+
+NotifApp notifApp(const std::wstring& id) {
+    NotifApp a;
+    // Программы из меню «Пуск» (ярлык с этим AppUserModelID) и Магазина
+    a.name = displayNameForAumid(id);
+    if (!a.name.empty()) {
+        a.icon = Icon::img(L"shell:AppsFolder\\" + id);
+        return a;
+    }
+    // Классические программы регистрируют имя и картинку для уведомлений сами
+    const std::wstring reg = L"Software\\Classes\\AppUserModelId\\" + id;
+    std::wstring name = win::regString(HKEY_CURRENT_USER, reg.c_str(), L"DisplayName");
+    if (!name.empty() && name[0] == L'@') {
+        wchar_t buf[256] = {};
+        if (SUCCEEDED(SHLoadIndirectString(name.c_str(), buf, (UINT)std::size(buf), nullptr))) name = buf;
+    }
+    if (!name.empty()) {
+        a.name = name;
+        const std::wstring iconPath = win::regString(HKEY_CURRENT_USER, reg.c_str(), L"IconUri");
+        a.icon = !iconPath.empty() && GetFileAttributesW(iconPath.c_str()) != INVALID_FILE_ATTRIBUTES ? Icon::img(iconPath)
+                                                                                                   : icon("app.badge.fill", tint::gray, 0.6f);
+        return a;
+    }
+    if (id == L"Windows.Defender.SecurityCenter") {
+        a.name = L"Безопасность Windows";
+        a.icon = icon("checkmark.shield.fill", tint::blue, 0.6f);
+    }
+    return a;
+}
+
 std::wstring appTitle(const std::wstring& id) {
-    std::wstring n = displayNameForAumid(id);
-    if (!n.empty()) return n;
-    // Классические программы регистрируются по пути или своему имени — последняя часть
-    std::wstring s = id;
-    if (const size_t p = s.find_last_of(L"\\!"); p != std::wstring::npos) s = s.substr(p + 1);
-    if (s.size() > 4 && _wcsicmp(s.substr(s.size() - 4).c_str(), L".exe") == 0) s.resize(s.size() - 4);
-    return s;
+    const NotifApp a = notifApp(id);
+    return a.name.empty() ? id : a.name;
+}
+
+// Параметр страницы «notifications/app:…» — один или несколько id через «|» (одна программа под разными id:
+// три версии Plarium Play — одна строка, переключатели меняют все)
+std::vector<std::wstring> splitIds(const std::wstring& s) {
+    std::vector<std::wstring> out;
+    size_t a = 0;
+    while (a <= s.size()) {
+        const size_t b = s.find(L'|', a);
+        out.push_back(s.substr(a, b == std::wstring::npos ? std::wstring::npos : b - a));
+        if (b == std::wstring::npos) break;
+        a = b + 1;
+    }
+    return out;
 }
 
 } // namespace
@@ -522,9 +570,7 @@ void registerSystemPanes(Registry& r) {
         p.groups.push_back(group({tz}));
         p.groups.push_back(group({toggle("time.24", L"24-часовой формат времени",
                                          [] {
-                                             wchar_t buf[80] = {};
-                                             GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_SSHORTTIME, buf, 80);
-                                             return wcschr(buf, L'H') != nullptr;
+                                             return win::intlValue(LOCALE_SSHORTTIME, L"sShortTime").find(L'H') != std::wstring::npos;
                                          },
                                          [](bool on) {
                                              SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SSHORTTIME, on ? L"HH:mm" : L"h:mm tt");
@@ -578,16 +624,30 @@ void registerSystemPanes(Registry& r) {
         std::vector<Row> rows;
         for (const LoginItem& it : loginItems()) {
             if (it.command.find(L"TahoeShell") != std::wstring::npos) continue;
-            Row row = toggle("login." + narrow(it.name), it.name, [e = it.enabled] { return e; }, [c, it](bool on) {
+            // Имя — как у программы (описание файла: «Microsoft Edge», а не «MicrosoftEdgeAutoLaunch_C436…»); если описания
+            // нет — имя записи автозагрузки
+            const std::wstring exe = exeFromCommand(it.command);
+            std::wstring title = it.name;
+            if (!exe.empty() && GetFileAttributesW(exe.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                const std::wstring desc = displayNameForExe(toLower(exe));
+                std::wstring stem = exe.substr(exe.find_last_of(L"\\/") + 1);
+                if (stem.size() > 4) stem.resize(stem.size() - 4);
+                const bool fileName = desc.size() > 4 && _wcsicmp(desc.substr(desc.size() - 4).c_str(), L".exe") == 0;
+                if (!desc.empty() && !fileName && _wcsicmp(desc.c_str(), stem.c_str()) != 0) title = desc;
+            }
+            const std::string id = it.source == L"run-hklm" ? "login.all." + narrow(it.name)
+                                   : it.source == L"folder" ? "login.folder." + narrow(it.name)
+                                                            : "login." + narrow(it.name);
+            Row row = toggle(id, title, [e = it.enabled] { return e; }, [c, it](bool on) {
                 setLoginEnabled(it, on);
                 c.refresh();
             });
             row.subtitle = it.source == L"run-hklm" ? L"Для всех пользователей" : it.source == L"folder" ? L"Папка автозагрузки" : L"";
             row.enabled = it.canToggle;
-            const std::wstring exe = exeFromCommand(it.command);
             row.icon = Icon::img(exe.empty() ? it.command : exe);
             rows.push_back(row);
         }
+        std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return _wcsicmp(a.title.c_str(), b.title.c_str()) < 0; });
         if (rows.empty()) rows.push_back(text("login.none", L"Нет программ, открывающихся при входе."));
         p.groups.push_back(group(rows, L"Программы", L"Эти программы открываются автоматически при входе в систему."));
         p.buttons.push_back(footer(L"Папка автозагрузки…", [c] { c.open(L"shell:startup"); }));
@@ -627,10 +687,8 @@ void registerSystemPanes(Registry& r) {
         wchar_t geo[16] = {};
         GetUserDefaultGeoName(geo, 16);
         const std::string curGeo = narrow(geo);
-        wchar_t fdow[8] = {};
-        GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_IFIRSTDAYOFWEEK, fdow, 8);
-        wchar_t meas[8] = {};
-        GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_IMEASURE, meas, 8);
+        const std::wstring fdow = win::intlValue(LOCALE_IFIRSTDAYOFWEEK, L"iFirstDayOfWeek");
+        const std::wstring meas = win::intlValue(LOCALE_IMEASURE, L"iMeasure");
         SYSTEMTIME st;
         GetLocalTime(&st);
         wchar_t dfmt[64] = {};
@@ -808,20 +866,22 @@ void registerSystemPanes(Registry& r) {
         const bool hasSaver = !win::regString(HKEY_CURRENT_USER, L"Control Panel\\Desktop", L"SCRNSAVE.EXE").empty();
         std::vector<Option> saverOpts = timeoutOptions();
         Row saver = popup("lock.saver", L"Запускать заставку при бездействии", saverOpts,
-                          [] { return win::spiBool(SPI_GETSCREENSAVEACTIVE) ? nearestTimeout(win::spiUint(SPI_GETSCREENSAVETIMEOUT)) : std::string("0"); },
-                          [](const std::string& v) {
-                              const UINT s = (UINT)std::stoul(v);
-                              win::setSpi(SPI_SETSCREENSAVEACTIVE, s ? TRUE : FALSE);
-                              if (s) win::setSpi(SPI_SETSCREENSAVETIMEOUT, s);
+                          [] { return win::screenSaverActive() ? nearestTimeout(win::screenSaverTimeout()) : std::string("0"); },
+                          [c](const std::string& v) {
+                              win::setScreenSaver((UINT)std::stoul(v));
+                              c.refresh();
                           });
-        if (!hasSaver) saver.desc = L"Заставка не выбрана — выберите её в «Обои → Заставка…».";
+        if (!hasSaver) saver.desc = L"Заставка не выбрана — будет «Пустой экран»; другую можно выбрать в «Обои → Заставка…».";
+        Row secure = toggle("lock.password", L"Запрашивать пароль после включения заставки", [] { return win::screenSaverSecure(); },
+                            [](bool on) { win::setScreenSaverSecure(on); });
+        // Без заставки пароль после неё не спрашивается — как пункт Mac без заставки
+        secure.enabled = win::screenSaverActive();
         p.groups.push_back(group({
             saver,
             popup("lock.display", L"Выключать дисплей при бездействии", timeoutOptions(),
                   [] { return nearestTimeout(powerValue(GUID_VIDEO_SUBGROUP, GUID_VIDEO_POWERDOWN_TIMEOUT, false)); },
                   [](const std::string& v) { setPowerValue(GUID_VIDEO_SUBGROUP, GUID_VIDEO_POWERDOWN_TIMEOUT, (DWORD)std::stoul(v), false); }),
-            toggle("lock.password", L"Запрашивать пароль после включения заставки", [] { return win::spiBool(SPI_GETSCREENSAVESECURE); },
-                   [](bool on) { win::setSpi(SPI_SETSCREENSAVESECURE, on ? TRUE : FALSE); }),
+            secure,
         }));
         const wchar_t* cdm = L"Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager";
         p.groups.push_back(group({toggle("lock.tips", L"Показывать советы и интересные факты на экране блокировки",
@@ -969,15 +1029,33 @@ void registerSystemPanes(Registry& r) {
                     [](bool on) { win::setRegDword(HKEY_CURRENT_USER, kNotif, L"NOC_GLOBAL_SETTING_ALLOW_NOTIFICATION_SOUND", on ? 1 : 0); })},
             L"Центр уведомлений", L"Центр уведомлений Windows открывается сочетанием Win + N."));
         std::vector<Row> apps;
+        // [M] s5: «Уведомления от приложений» — значок, имя, подпись (что разрешено) и «›». Одна программа под
+        // несколькими id — одной строкой
+        std::map<std::wstring, std::pair<NotifApp, std::vector<std::wstring>>> byName;
         for (const std::wstring& id : win::regSubkeys(HKEY_CURRENT_USER, kNotif)) {
             if (id.rfind(L"Windows.SystemToast", 0) == 0 || id.find(L"Microsoft.Windows.") == 0) continue;
+            NotifApp a = notifApp(id);
+            if (a.name.empty()) continue;
+            auto& slot = byName[a.name];
+            if (slot.second.empty()) slot.first = a;
+            slot.second.push_back(id);
+        }
+        for (auto& [name, entry] : byName) {
+            const std::wstring& id = entry.second.front();
             const std::wstring key = std::wstring(kNotif) + L"\\" + id;
             const bool on = win::regDword(HKEY_CURRENT_USER, key.c_str(), L"Enabled", 1) != 0;
+            const bool banner = win::regDword(HKEY_CURRENT_USER, key.c_str(), L"ShowBanner", 1) != 0;
             const bool center = win::regDword(HKEY_CURRENT_USER, key.c_str(), L"ShowInActionCenter", 1) != 0;
-            const std::wstring name = appTitle(id);
-            if (name.empty()) continue;
-            Row row = nav("notif.app." + narrow(id), name, Icon::img(L"shell:AppsFolder\\" + id), "notifications/app:" + narrow(id));
-            row.subtitle = on ? (center ? L"Баннеры, центр уведомлений" : L"Баннеры") : L"Выкл.";
+            const bool sound = win::regDword(HKEY_CURRENT_USER, key.c_str(), L"SoundFile", 1) != 0;
+            std::wstring ids;
+            for (const std::wstring& i : entry.second) ids += (ids.empty() ? L"" : L"|") + i;
+            Row row = nav("notif.app." + narrow(id), name, entry.first.icon, "notifications/app:" + narrow(ids));
+            std::wstring sub;
+            auto add = [&sub](const wchar_t* s) { sub += (sub.empty() ? L"" : L", ") + std::wstring(s); };
+            if (banner) add(L"Баннеры");
+            if (center) add(L"Центр уведомлений");
+            if (sound) add(L"Звуки");
+            row.subtitle = !on ? L"Выкл." : sub.empty() ? L"Без баннеров" : sub;
             apps.push_back(row);
         }
         std::sort(apps.begin(), apps.end(), [](const Row& a, const Row& b) { return _wcsicmp(a.title.c_str(), b.title.c_str()) < 0; });
@@ -986,25 +1064,34 @@ void registerSystemPanes(Registry& r) {
         return p;
     });
     r.page("notifications/app", [](const Ctx& c) {
-        const std::wstring id = widen(c.param());
-        const std::wstring key = std::wstring(kNotif) + L"\\" + id;
+        const std::vector<std::wstring> ids = splitIds(widen(c.param()));
+        const std::wstring key = std::wstring(kNotif) + L"\\" + ids.front();
+        const NotifApp app = notifApp(ids.front());
         Page p;
-        p.title = appTitle(id);
+        p.title = app.name.empty() ? ids.front() : app.name;
         p.toolbarTitleAlways = true;
         p.helpUri = L"ms-settings:notifications";
-        Row allow = toggle("napp.allow", L"Разрешить уведомления", [key] { return win::regDword(HKEY_CURRENT_USER, key.c_str(), L"Enabled", 1) != 0; },
-                           [key](bool on) { win::setRegDword(HKEY_CURRENT_USER, key.c_str(), L"Enabled", on ? 1 : 0); });
-        allow.icon = Icon::img(L"shell:AppsFolder\\" + id);
+        // Значение — у первого id, запись — во все (одна программа под несколькими id)
+        auto flag = [key, ids](const wchar_t* value) {
+            return std::make_pair(std::function<bool()>([key, value] { return win::regDword(HKEY_CURRENT_USER, key.c_str(), value, 1) != 0; }),
+                                  std::function<void(bool)>([ids, value](bool on) {
+                                      for (const std::wstring& i : ids)
+                                          win::setRegDword(HKEY_CURRENT_USER, (std::wstring(kNotif) + L"\\" + i).c_str(), value, on ? 1 : 0);
+                                  }));
+        };
+        auto [allowGet, allowSet] = flag(L"Enabled");
+        Row allow = toggle("napp.allow", L"Разрешить уведомления", allowGet, allowSet);
+        allow.icon = app.icon;
         p.groups.push_back(group({allow}));
+        auto [bannerGet, bannerSet] = flag(L"ShowBanner");
+        auto [centerGet, centerSet] = flag(L"ShowInActionCenter");
+        auto [lockGet, lockSet] = flag(L"AllowContentAboveLock");
+        auto [soundGet, soundSet] = flag(L"SoundFile");
         p.groups.push_back(group({
-            toggle("napp.center", L"Показывать в центре уведомлений",
-                   [key] { return win::regDword(HKEY_CURRENT_USER, key.c_str(), L"ShowInActionCenter", 1) != 0; },
-                   [key](bool on) { win::setRegDword(HKEY_CURRENT_USER, key.c_str(), L"ShowInActionCenter", on ? 1 : 0); }),
-            toggle("napp.lock", L"Показывать на экране блокировки",
-                   [key] { return win::regDword(HKEY_CURRENT_USER, key.c_str(), L"AllowContentAboveLock", 1) != 0; },
-                   [key](bool on) { win::setRegDword(HKEY_CURRENT_USER, key.c_str(), L"AllowContentAboveLock", on ? 1 : 0); }),
-            toggle("napp.sound", L"Звук уведомлений", [key] { return win::regDword(HKEY_CURRENT_USER, key.c_str(), L"SoundFile", 1) != 0; },
-                   [key](bool on) { win::setRegDword(HKEY_CURRENT_USER, key.c_str(), L"SoundFile", on ? 1 : 0); }),
+            toggle("napp.banner", L"Показывать баннеры", bannerGet, bannerSet),
+            toggle("napp.center", L"Показывать в центре уведомлений", centerGet, centerSet),
+            toggle("napp.lock", L"Показывать на экране блокировки", lockGet, lockSet),
+            toggle("napp.sound", L"Воспроизводить звук уведомлений", soundGet, soundSet),
         }));
         return p;
     }, "notifications");

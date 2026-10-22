@@ -91,6 +91,56 @@ bool setSpi(UINT action, UINT uiParam, void* pv) {
 
 namespace {
 constexpr wchar_t kPersonalize[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
+constexpr wchar_t kDesktop[] = L"Control Panel\\Desktop";
+}
+
+std::wstring intlValue(LCTYPE type, const wchar_t* regName) {
+    std::wstring v = regString(HKEY_CURRENT_USER, L"Control Panel\\International", regName);
+    if (!v.empty()) return v;
+    wchar_t buf[128] = {};
+    GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, type, buf, (int)std::size(buf));
+    return buf;
+}
+
+bool screenSaverActive() {
+    if (spiBool(SPI_GETSCREENSAVEACTIVE)) return true;
+    // Вызов отклонён или заставки нет: смотрим, что записано (и что заставка вообще выбрана)
+    return !regString(HKEY_CURRENT_USER, kDesktop, L"SCRNSAVE.EXE").empty() && regString(HKEY_CURRENT_USER, kDesktop, L"ScreenSaveActive") == L"1" &&
+           screenSaverTimeout() > 0;
+}
+
+UINT screenSaverTimeout() {
+    if (const UINT t = spiUint(SPI_GETSCREENSAVETIMEOUT); t > 0) return t;
+    const std::wstring s = regString(HKEY_CURRENT_USER, kDesktop, L"ScreenSaveTimeOut");
+    return s.empty() ? 0 : (UINT)wcstoul(s.c_str(), nullptr, 10);
+}
+
+void setScreenSaver(UINT seconds) {
+    // Заставка не выбрана — как на Mac, без неё «запускать заставку» не бывает: берём «Пустой экран» Windows
+    if (seconds && regString(HKEY_CURRENT_USER, kDesktop, L"SCRNSAVE.EXE").empty()) {
+        wchar_t sys[MAX_PATH] = {};
+        GetSystemDirectoryW(sys, MAX_PATH);
+        const std::wstring blank = std::wstring(sys) + L"\\scrnsave.scr";
+        if (GetFileAttributesW(blank.c_str()) != INVALID_FILE_ATTRIBUTES) setRegString(HKEY_CURRENT_USER, kDesktop, L"SCRNSAVE.EXE", blank);
+    }
+    const bool ok = setSpi(SPI_SETSCREENSAVEACTIVE, seconds ? TRUE : FALSE) && (!seconds || setSpi(SPI_SETSCREENSAVETIMEOUT, seconds));
+    if (!ok) {
+        setRegString(HKEY_CURRENT_USER, kDesktop, L"ScreenSaveActive", seconds ? L"1" : L"0");
+        if (seconds) setRegString(HKEY_CURRENT_USER, kDesktop, L"ScreenSaveTimeOut", std::to_wstring(seconds));
+        broadcastSetting(nullptr);
+    }
+}
+
+bool screenSaverSecure() {
+    if (spiBool(SPI_GETSCREENSAVESECURE)) return true;
+    return regString(HKEY_CURRENT_USER, kDesktop, L"ScreenSaverIsSecure") == L"1";
+}
+
+void setScreenSaverSecure(bool on) {
+    if (!setSpi(SPI_SETSCREENSAVESECURE, on ? TRUE : FALSE)) {
+        setRegString(HKEY_CURRENT_USER, kDesktop, L"ScreenSaverIsSecure", on ? L"1" : L"0");
+        broadcastSetting(nullptr);
+    }
 }
 
 bool windowsDark() { return regDword(HKEY_CURRENT_USER, kPersonalize, L"AppsUseLightTheme", 1) == 0; }

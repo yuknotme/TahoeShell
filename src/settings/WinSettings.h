@@ -38,6 +38,16 @@ std::wstring biosSerial();                   // серийный номер (WMI
 std::wstring modelName();                    // производитель и модель
 std::wstring userName();                     // отображаемое имя пользователя
 std::wstring userDisplayName();              // имя из учётной записи Microsoft / «Полное имя» (WinUser.cpp); пусто — нет
+// Формат региона пользователя (HKCU\Control Panel\International → regName), иначе — значение языка по умолчанию.
+// GetLocaleInfoEx в своей программе после SetLocaleInfo отдаёт старое значение из кэша — поэтому реестр
+std::wstring intlValue(LCTYPE type, const wchar_t* regName);
+// Заставка: включена ли и через сколько секунд; задать (0 — выключить). На части сборок Windows 11 системный вызов
+// заставки отклоняется (ошибка 329) — тогда значения пишутся в реестр, как это делает классическое окно «Заставка»
+bool screenSaverActive();
+UINT screenSaverTimeout();
+void setScreenSaver(UINT seconds);
+bool screenSaverSecure();
+void setScreenSaverSecure(bool on);
 std::wstring userEmail();                    // учётная запись Microsoft, если есть
 std::wstring userPicture();                  // путь к фото учётной записи (если есть)
 bool isAdmin();
