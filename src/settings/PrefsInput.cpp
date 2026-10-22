@@ -249,7 +249,7 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
             const LaidRow& lr = rows_[dragRow_];
             const Row& r = pageData_.groups[lr.group].rows[lr.row];
             RectF rr = lr.rect;
-            rr.y -= scroll_.value();
+            rr.y -= rowScroll(lr.group);
             const double v = rp.sliderValue(r, rr, x - colW + colW, drag_ == Drag::Slider2);
             auto& set = drag_ == Drag::Slider2 ? r.setNumber2 : r.setNumber;
             if (set) set(v, false);
@@ -333,20 +333,21 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
         hoverNav_ = hn;
         int hr = -1, hp = -1;
         if (x >= colW && y >= pt(t.toolbarHeight)) {
-            const float cy = y + scroll_.value();
-            for (size_t i = 0; i < rows_.size(); ++i)
-                if (rows_[i].rect.contains(x, cy)) {
+            for (size_t i = 0; i < rows_.size(); ++i) {
+                const float cy = y + rowScroll(rows_[i].group);
+                if (rows_[i].rect.contains(x, cy) && !underHero(rows_[i].group, y)) {
                     hr = (int)i;
                     const Row& r = pageData_.groups[rows_[i].group].rows[rows_[i].row];
                     hp = rp.hit(r, rows_[i].rect, x, cy);
                 }
+            }
         }
         changed |= hr != hoverRow_ || hp != hoverPart_;
         hoverRow_ = hr;
         hoverPart_ = hp;
         int hf = -1;
         // Кнопки внизу
-        if (x >= colW && (!pageData_.buttons.empty() || pageData_.help)) {
+        if (x >= colW && (!pageData_.buttons.empty() || pageData_.help) && !(heroLine_ >= 0 && y < heroLine_ + 1)) {
             const float fy = (groups_.empty() ? pt(t.contentTop) : groups_.back().rect.bottom()) + pt(t.footerTop) - scroll_.value();
             if (y >= fy && y < fy + pt(t.buttonHeight)) {
                 float fx = width_ - pt(t.contentRight);
@@ -406,7 +407,8 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
             invalidate();
         }
         // Полосы прокрутки
-        if (x >= width_ - pt(t.scrollbarInset + t.scrollbarWidth + 2) && y > pt(t.toolbarHeight) && scroll_.max() > 0) {
+        if (x >= width_ - pt(t.scrollbarInset + t.scrollbarWidth + 2) && y > (heroLine_ >= 0 ? heroLine_ : pt(t.toolbarHeight)) &&
+            scroll_.max() > 0) {
             drag_ = Drag::ScrollContent;
             GetCursorPos(&dragStart_);
             dragGrab_ = scroll_.target();
@@ -442,9 +444,9 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
         }
         // Строки
         if (x >= colW && y >= pt(t.toolbarHeight)) {
-            const float cy = y + scroll_.value();
             for (size_t i = 0; i < rows_.size(); ++i) {
-                if (!rows_[i].rect.contains(x, cy)) continue;
+                const float cy = y + rowScroll(rows_[i].group);
+                if (!rows_[i].rect.contains(x, cy) || underHero(rows_[i].group, y)) continue;
                 const Row& r = pageData_.groups[rows_[i].group].rows[rows_[i].row];
                 const int part = rp.hit(r, rows_[i].rect, x, cy);
                 if (!r.enabled && part != 100) return;
@@ -596,7 +598,7 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
         invalidate();
         if (was2 >= (int)rows_.size()) return;
         const LaidRow lr = rows_[was2];
-        const float cy = y + scroll_.value();
+        const float cy = y + rowScroll(lr.group);
         if (!lr.rect.contains(x, cy)) return;
         const Row& r = pageData_.groups[lr.group].rows[lr.row];
         const int nowPart = rp.hit(r, lr.rect, x, cy);
@@ -629,6 +631,7 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
         case Kind::Popup:
             if (part == 0) {
                 RectF c = lr.control;
+                if (lr.group < pinnedCount()) c.y += scroll_.value(); // строка шапки не прокручивается
                 openPopup(r, c);
             }
             return;
@@ -637,6 +640,7 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
         case Kind::Tiles:
         case Kind::Swatches:
         case Kind::List:
+        case Kind::Buttons:
             if (part >= 1 && part <= (int)r.options.size() && r.options[part - 1].enabled && r.choose) r.choose(r.options[part - 1].key);
             break;
         case Kind::Stepper:

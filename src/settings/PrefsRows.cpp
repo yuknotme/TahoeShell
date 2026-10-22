@@ -117,6 +117,7 @@ float RowPainter::height(const Row& r, float width) {
     }
     case Kind::Status: return std::max(P(t.iconRowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
     case Kind::Progress: return P(t.rowPadV) * 2 + P(16) + P(8) + P(20) + P(8) + P(14);
+    case Kind::Buttons: return P(t.buttonHeight);
     case Kind::Custom: return r.height ? r.height(width) : P(t.rowHeight);
     default: return std::max(P(t.rowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
     }
@@ -800,6 +801,16 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
         }
         break;
     }
+    case Kind::Buttons: {
+        // Кнопки в ряд справа [M] s4 («Заставка…», «Внешний вид часов…»): капсулы 24 через 8
+        float x = row.right();
+        for (int i = (int)r.options.size() - 1; i >= 0; --i) {
+            const float bw = buttonWidth(r.options[i].title);
+            drawButton(d2d, RectF{x - bw, row.y, bw, P(t.buttonHeight)}, r.options[i].title, pressPart == i + 1, r.enabled && r.options[i].enabled);
+            x -= bw + P(t.buttonsGap);
+        }
+        break;
+    }
     case Kind::Custom:
         if (r.draw) {
             DrawCtx ctx{d2d, &w_, row, w_.scale(), hoverPart >= 0, pressPart >= 0, r.enabled};
@@ -920,6 +931,15 @@ int RowPainter::hit(const Row& r, RectF row, float x, float y) {
         if (!grow(c, P(3)).contains(x, y)) return -1;
         return y < c.cy() ? 1 : 2;
     case Kind::Nav: return 0;
+    case Kind::Buttons: {
+        float bx = row.right();
+        for (int i = (int)r.options.size() - 1; i >= 0; --i) {
+            const float bw = buttonWidth(r.options[i].title);
+            if (x >= bx - bw && x < bx && y >= row.y && y < row.y + P(t.buttonHeight)) return i + 1;
+            bx -= bw + P(t.buttonsGap);
+        }
+        return -1;
+    }
     case Kind::Custom: return 0;
     default: return -1;
     }

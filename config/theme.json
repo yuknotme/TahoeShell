@@ -825,6 +825,22 @@
     // «Левый … Правый» справа (не во всю ширину) — строка 50. Таблица устройств — во всю ширину группы под сегментами:
     // свой фон (listBackground), шапка «Имя | Тип» 28, строки 24
     "accessorySize": 17, "accessoryRight": 12.5, "accessoryGap": 11.5, "sliderCheckGap": 24, "sliderLabeledRowHeight": 50,
+    // Кнопки в ряд справа [M] s4 («Заставка…», «Внешний вид часов…»): через 8
+    "buttonsGap": 8,
+    // «Обои» [M] s4, s7: неподвижная шапка — превью 160 × 100 (угол 5.5) в 16 от краёв колонки и от панели инструментов,
+    // справа от него через 10 группа (название и размещение), под группой через 10 кнопки справа; линия 1 px в 16 под
+    // шапкой, заголовок первого раздела — в 19.5 под линией; остальное прокручивается под линией. Галерея: картинки
+    // 108 × 70 (угол 4) через 117.5 от края содержимого до края окна (последняя обрезана окном); заголовок раздела
+    // вровень с картинками, картинки — в 26 от верха строки заголовка; подпись 11 pt строками по 13 (центр первой —
+    // в 11 под картинкой), под картинками с подписями — 20 до конца строки, без подписей — 1; кружки цветов 48 через
+    // 58.75; выбранная — картинка меньше на 3.5 с каждой стороны в серой рамке 2.5. «Добавить фото…» — значок фото
+    // с плюсом в 24.5 от верха плитки, подпись 11 pt в 55.5; папка — символ 13 перед заголовком (центр в 9.5), текст с 25
+    "heroInset": 16, "heroGap": 10, "heroPadBottom": 16, "heroScrollTop": 19.5, "heroPreviewWidth": 160,
+    "heroPreviewHeight": 100, "heroPreviewRadius": 5.5, "wallTileWidth": 108, "wallTileHeight": 70, "wallTilePitch": 117.5,
+    "wallTileRadius": 4, "wallTileTop": 0, "wallLabelSize": 11, "wallLabelLine": 13, "wallLabelTop": 4.5, "wallLabelArea": 20,
+    "wallRowGap": 14, "wallSelInset": 3.5, "wallSelRing": 2.5, "wallColorSize": 48, "wallColorPitch": 58.75,
+    "wallAddIcon": 21, "wallAddIconY": 24.5, "wallAddTextY": 55.5, "titleSymbolSize": 13, "titleSymbolX": 9.5,
+    "titleSymbolGap": 25,
     // Листы и предупреждения [M] s2: лист 476 по центру окна, угол 26, кнопки справа внизу; предупреждение 260 [≈]
     "sheetWidth": 476, "sheetRadius": 26, "sheetPad": 20, "sheetTitleSize": 13, "sheetButtonsHeight": 52,
     "sheetShadowRadius": 30, "sheetShadowOpacity": 0.25, "alertWidth": 260, "alertIcon": 64, "alertTitleSize": 13,
@@ -850,13 +866,16 @@
       "link": [0.05, 0.38, 0.85, 1], "scrollKnob": [0.44, 0.44, 0.44, 1], "scrollTrack": [0, 0, 0, 0],
       "sheetBackground": [1, 1, 1, 1], "sheetVeil": [1, 1, 1, 0.55],
       "listSelection": [0, 0, 0, 0.075], "listHeader": [0, 0, 0, 0.5],   // [M] s6: таблица 237, выбранная строка 220
-      "segmentFill": [0, 0, 0, 0.085],                                     // [M] s6: невыбранный сегмент 225 на 246 "segmentSelected": [0.0, 0.48, 1.0, 1], "segmentSelectedText": [1, 1, 1, 1],
+      "segmentFill": [0, 0, 0, 0.085], "segmentSelected": [0.0, 0.48, 1.0, 1], "segmentSelectedText": [1, 1, 1, 1],   // [M] s6: невыбранный сегмент 225 на 246
       "badge": [1, 0.23, 0.19, 1], "badgeText": [1, 1, 1, 1],
       "statusOn": [0.2, 0.78, 0.35, 1], "statusOff": [0.988, 0.231, 0.243, 1], "statusWarn": [1, 0.8, 0, 1],
       "trafficInactive": [0, 0, 0, 0.12], "focusRing": [0.0, 0.48, 1.0, 0.5], "chevron": [0, 0, 0, 0.3],
       "fieldFill": [1, 1, 1, 1], "fieldBorder": [0, 0, 0, 0.12],
       "avatarTop": [0.66, 0.67, 0.70, 1], "avatarBottom": [0.53, 0.54, 0.57, 1], "avatarText": [1, 1, 1, 1],  // монограмма [≈]
-      "listBackground": [0, 0, 0, 0.037]
+      "listBackground": [0, 0, 0, 0.037],
+      // [M] s4 «Обои»: линия под шапкой 227 на 255, рамка выбранной картинки 207–223, «Добавить фото…» 242, значок в ней 172
+      "heroSeparator": [0, 0, 0, 0.11], "wallSelection": [0, 0, 0, 0.17], "wallTileFill": [0, 0, 0, 0.05], "wallAddGlyph": [0, 0, 0, 0.29],
+      "wallTileEdge": [0, 0, 0, 0.035]   // кромка 1 px внутри картинки: 227 по краю у 235 внутри — белая не сливается с окном
     },
     "dark": {
       "windowBackground": [0.114, 0.122, 0.137, 1], "windowRimColor": [1, 1, 1, 0.20],
@@ -885,7 +904,10 @@
       "trafficInactive": [1, 1, 1, 0.15], "focusRing": [0.04, 0.52, 1.0, 0.5], "chevron": [1, 1, 1, 0.3],
       "fieldFill": [1, 1, 1, 0.06], "fieldBorder": [1, 1, 1, 0.12],
       "avatarTop": [0.55, 0.56, 0.59, 1], "avatarBottom": [0.42, 0.43, 0.46, 1], "avatarText": [1, 1, 1, 1],
-      "listBackground": [1, 1, 1, 0.03]
+      "listBackground": [1, 1, 1, 0.03],
+      // [M] s7: линия 48/52/58 на 29/33/39, рамка выбранной 57–62, «Добавить фото…» 38/42/48, значок 87/91/95
+      "heroSeparator": [1, 1, 1, 0.085], "wallSelection": [1, 1, 1, 0.13], "wallTileFill": [1, 1, 1, 0.04], "wallAddGlyph": [1, 1, 1, 0.23],
+      "wallTileEdge": [0, 0, 0, 0.02]    // 228 по краю у 232 внутри
     }
   },
   // [M] Галерея «Изменить элементы управления» — Mac пользователя (rec13/rec14, 1080p, 1 px = 1 pt). Окно 736 × 900,

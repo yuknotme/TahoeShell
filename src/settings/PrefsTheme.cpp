@@ -89,6 +89,11 @@ PrefsTheme::PrefsTheme() {
     l.avatarBottom = {0.53f, 0.54f, 0.57f, 1};
     l.avatarText = {1, 1, 1, 1};
     l.listBackground = {0, 0, 0, 0.037f};
+    l.heroSeparator = {0, 0, 0, 0.11f}; // [M] s4 «Обои»: линия под шапкой 227 на 255
+    l.wallSelection = {0, 0, 0, 0.17f}; // рамка выбранной картинки 207–223
+    l.wallTileFill = {0, 0, 0, 0.05f};  // «Добавить фото…» 242
+    l.wallAddGlyph = {0, 0, 0, 0.29f};  // значок в ней 172
+    l.wallTileEdge = {0, 0, 0, 0.035f}; // кромка картинки: 227 по краю у 235 внутри
 
     PrefsColors& d = dark;
     d = l;
@@ -148,6 +153,11 @@ PrefsTheme::PrefsTheme() {
     d.avatarTop = {0.55f, 0.56f, 0.59f, 1};
     d.avatarBottom = {0.42f, 0.43f, 0.46f, 1};
     d.listBackground = {1, 1, 1, 0.03f};
+    d.heroSeparator = {1, 1, 1, 0.085f}; // [M] s7: 48/52/58 на 29/33/39
+    d.wallSelection = {1, 1, 1, 0.13f};  // 57–62
+    d.wallTileFill = {1, 1, 1, 0.04f};   // 38/42/48
+    d.wallAddGlyph = {1, 1, 1, 0.23f};   // 87/91/95
+    d.wallTileEdge = {0, 0, 0, 0.02f};   // 228 по краю у 232 внутри
 }
 
 void PrefsTheme::read(const Json& j) {

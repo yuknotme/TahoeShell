@@ -77,6 +77,7 @@ enum class Kind {
     Field,      // поле ввода
     Status,     // кружок состояния и текст, справа — кнопка
     Progress,   // полоса заполнения (хранилище), сегменты
+    Buttons,    // кнопки в ряд справа (шапка «Обоев» [M] s4: «Заставка…»): options — подписи, choose — нажатие
     Custom,     // своё рисование
 };
 
@@ -153,6 +154,11 @@ struct Group {
     std::string id;
     std::wstring titleLink;        // серая ссылка справа в строке заголовка («Показать все (34)» [M] s4/s7)
     std::function<void()> titleLinkAction;
+    std::string titleSymbol;       // символ перед заголовком (папка в «Обоях» [M] s4)
+    bool flush = false;            // заголовок вровень с содержимым, без отступа строки (галерея «Обоев» [M] s4)
+    // Слева от группы — своя картинка (превью обоев в шапке [M] s4): размер в pt, группа сдвигается вправо
+    float leadingWidth = 0, leadingHeight = 0;
+    std::function<void(DrawCtx&)> leadingDraw;
 };
 
 // Кнопки внизу панели («Дополнительно…», «?»)
@@ -172,6 +178,8 @@ struct Page {
     bool help = true;
     std::wstring helpUri;          // «?» — справка Windows по теме (ms-settings / support.microsoft.com)
     bool toolbarTitleAlways = false; // заголовок виден и без прокрутки (у панелей без шапки)
+    int pinned = 0;                // первые группы — неподвижная шапка («Обои» [M] s4): под ней линия, остальное
+                                   // прокручивается под линией
 };
 
 // Лист (sheet) и предупреждение

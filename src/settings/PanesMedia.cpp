@@ -9,10 +9,12 @@
 
 #include <endpointvolume.h>
 #include <audiopolicy.h>
+#include <commdlg.h>
 #include <functiondiscoverykeys_devpkey.h>
 #include <mmdeviceapi.h>
 #include <mmsystem.h>
 #include <shellscalingapi.h>
+#include <shlwapi.h>
 
 namespace tahoe::prefs {
 
@@ -153,82 +155,241 @@ std::vector<std::wstring> imagesIn(const std::wstring& dir, bool recursive, size
 
 std::map<std::string, bool> g_expanded; // «Показать все» по разделам
 
-// Лента превью обоев: своя строка (картинки 112 × 70 с подписью, клик — поставить обои)
-Row wallpaperStrip(const Ctx& c, std::string id, std::vector<std::wstring> files, std::vector<std::wstring> labels,
-                   std::function<void(size_t)> pick, std::function<void(DrawCtx&, size_t, RectF)> custom = {}) {
+// Рабочий стол — сплошной цвет (картинка выключена)
+bool solidColorDesktop() { return win::regString(HKEY_CURRENT_USER, L"Control Panel\\Desktop", L"WallPaper").empty(); }
+
+COLORREF desktopColor() {
+    ComPtr<IDesktopWallpaper> dw;
+    COLORREF c = GetSysColor(COLOR_DESKTOP);
+    if (SUCCEEDED(CoCreateInstance(CLSID_DesktopWallpaper, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&dw)))) dw->GetBackgroundColor(&c);
+    return c;
+}
+
+Color colorOf(COLORREF c) { return Color{GetRValue(c) / 255.0f, GetGValue(c) / 255.0f, GetBValue(c) / 255.0f, 1}; }
+
+// Названия обоев Windows — из её тем (Resources\Themes\*.theme): DisplayName (строка ресурса — на языке Windows) по
+// картинке темы; остальные картинки той же папки — тем же названием
+const std::wstring& themeName(const std::wstring& file) {
+    static std::map<std::wstring, std::wstring> byFile, byFolder;
+    static bool loaded = false;
+    if (!loaded) {
+        loaded = true;
+        wchar_t windir[MAX_PATH];
+        GetWindowsDirectoryW(windir, MAX_PATH);
+        const std::wstring dir = std::wstring(windir) + L"\\Resources\\Themes\\";
+        WIN32_FIND_DATAW fd;
+        HANDLE f = FindFirstFileW((dir + L"*.theme").c_str(), &fd);
+        if (f != INVALID_HANDLE_VALUE) {
+            do {
+                const std::wstring path = dir + fd.cFileName;
+                wchar_t wp[1024] = {}, dn[512] = {}, full[1024] = {};
+                GetPrivateProfileStringW(L"Control Panel\\Desktop", L"Wallpaper", L"", wp, (DWORD)std::size(wp), path.c_str());
+                GetPrivateProfileStringW(L"Theme", L"DisplayName", L"", dn, (DWORD)std::size(dn), path.c_str());
+                if (!wp[0] || !dn[0]) continue;
+                ExpandEnvironmentStringsW(wp, full, (DWORD)std::size(full));
+                std::wstring name = dn;
+                if (name[0] == L'@') {
+                    wchar_t src[512] = {}, buf[512] = {};
+                    ExpandEnvironmentStringsW(dn, src, (DWORD)std::size(src));
+                    name = SUCCEEDED(SHLoadIndirectString(src, buf, (UINT)std::size(buf), nullptr)) ? buf : L"";
+                }
+                if (name.empty()) continue;
+                const std::wstring low = toLower(full);
+                byFile.emplace(low, name);
+                byFolder.emplace(low.substr(0, low.find_last_of(L'\\')), name);
+            } while (FindNextFileW(f, &fd));
+            FindClose(f);
+        }
+    }
+    static const std::wstring none;
+    const std::wstring low = toLower(file);
+    if (auto it = byFile.find(low); it != byFile.end()) return it->second;
+    if (auto it = byFolder.find(low.substr(0, low.find_last_of(L'\\'))); it != byFolder.end()) return it->second;
+    return none;
+}
+
+// Название обоев: тема Windows или имя файла без расширения
+std::wstring wallpaperName(const std::wstring& file) {
+    if (const std::wstring& theme = themeName(file); !theme.empty()) return theme;
+    std::wstring name = file.substr(file.find_last_of(L"\\/") + 1);
+    if (const size_t dot = name.find_last_of(L'.'); dot != std::wstring::npos && dot > 0) name.resize(dot);
+    return name;
+}
+
+// Не влезает — середина заменяется «…» («Водоросли у берего…ифорнии» [M] s4)
+std::wstring middleTruncate(const Font& f, const std::wstring& text, float width) {
+    if (design().measure(f, text) <= width) return text;
+    for (size_t keep = text.size(); keep > 1; --keep) {
+        const size_t head = (keep + 1) / 2, tail = keep / 2;
+        std::wstring cut = text.substr(0, head) + L"\u2026" + text.substr(text.size() - tail);
+        if (design().measure(f, cut) <= width) return cut;
+    }
+    return L"\u2026";
+}
+
+// Картинка с обрезкой лишнего (заполнение без искажений) в скруглённой рамке
+void drawCover(DrawCtx& d, const std::wstring& file, RectF r, float radius) {
+    PrefsWindow& w = *d.win;
+    ID2D1Bitmap* bmp = file.empty() ? nullptr : w.imageFor(file);
+    if (!bmp && !file.empty()) w.requestImage(file);
+    ComPtr<ID2D1RoundedRectangleGeometry> clip;
+    w.device()->d2dFactory->CreateRoundedRectangleGeometry(D2D1::RoundedRect(toD2D(r), radius, radius), &clip);
+    ComPtr<ID2D1Layer> layer;
+    d.d2d->CreateLayer(&layer);
+    d.d2d->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), clip.Get()), layer.Get());
+    d.d2d->FillRectangle(toD2D(r), w.brush(w.C().wallTileFill));
+    if (bmp) {
+        const D2D1_SIZE_F bs = bmp->GetSize();
+        const float k = std::max(r.w / std::max(1.0f, bs.width), r.h / std::max(1.0f, bs.height));
+        const float bw = bs.width * k, bh = bs.height * k;
+        const D2D1_RECT_F dst = D2D1::RectF(r.cx() - bw / 2, r.cy() - bh / 2, r.cx() + bw / 2, r.cy() + bh / 2);
+        d.d2d->DrawBitmap(bmp, &dst, 1, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, nullptr);
+    }
+    d.d2d->PopLayer();
+    // Кромка 1 px внутри [M] s4: белая картинка не сливается с белым окном
+    const float e = std::max(1.0f, std::round(w.pt(1)));
+    d.d2d->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(r.x + e / 2, r.y + e / 2, r.right() - e / 2, r.bottom() - e / 2),
+                                                  std::max(0.0f, radius - e / 2), std::max(0.0f, radius - e / 2)),
+                                w.brush(w.C().wallTileEdge), e);
+}
+
+// Подпись под картинкой [M] s4: по центру, до двух строк; что не влезло во вторую — многоточием в середине
+void drawTileLabel(DrawCtx& d, const std::wstring& text, float cx, float top, float width) {
+    PrefsWindow& w = *d.win;
+    const auto& t = w.T();
+    const Font f = w.font(t.wallLabelSize, DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Center);
+    const float line = w.pt(t.wallLabelLine);
+    auto lay = w.wrapped(f, text, width, line);
+    if (!lay) return;
+    UINT32 lines = 0;
+    lay->GetLineMetrics(nullptr, 0, &lines);
+    if (lines <= 2) {
+        d.d2d->DrawTextLayout(D2D1::Point2F(cx - width / 2, top), lay.Get(), w.brush(w.C().label));
+        return;
+    }
+    std::vector<DWRITE_LINE_METRICS> lm(lines);
+    lay->GetLineMetrics(lm.data(), lines, &lines);
+    std::wstring first = text.substr(0, lm[0].length), rest = text.substr(std::min<size_t>(text.size(), lm[0].length));
+    while (!first.empty() && iswspace(first.back())) first.pop_back();
+    while (!rest.empty() && iswspace(rest.front())) rest.erase(rest.begin());
+    design().drawText(d.d2d, f, first, D2D1::RectF(cx - width / 2, top, cx + width / 2, top + line), w.brush(w.C().label));
+    design().drawText(d.d2d, f, middleTruncate(f, rest, width), D2D1::RectF(cx - width / 2, top + line, cx + width / 2, top + line * 2),
+                      w.brush(w.C().label));
+}
+
+// Плитка ленты «Обоев»
+struct WallItem {
+    std::wstring file;             // картинка; пусто — своя (цвет, «Добавить фото…», «+»)
+    std::wstring label;            // подпись под картинкой (у обоев Windows — название темы)
+    Color color{0, 0, 0, 0};       // кружок цвета
+    enum class Special { None, AddPhoto, AddColor } special = Special::None;
+    bool selected = false;
+};
+
+// Лента «Обоев» [M] s4, s7: картинки 108 × 70 через 117.5 (кружки цветов 48 через 58.75) от края содержимого до края
+// окна — последняя обрезана окном; «Показать все» раскрывает ленту в сетку по ширине содержимого. Выбранная —
+// картинка меньше на 3.5 в серой рамке
+Row wallpaperStrip(const Ctx& c, std::string id, std::vector<WallItem> items, bool circles, std::function<void(size_t)> pick) {
     Row r;
     r.kind = Kind::Custom;
     r.id = id;
     r.keywords = {"обои"};
-    const size_t n = custom ? labels.size() : files.size();
-    auto cell = [](float s) { return std::make_pair(112.0f * s, 70.0f * s); };
-    auto perRow = [cell](float width, float s) { return std::max(1, (int)((width + 10 * s) / (cell(s).first + 10 * s))); };
-    const bool expanded = g_expanded[id];
-    r.height = [n, perRow, cell, expanded, s = c.win->scale()](float width) {
-        const int pr = perRow(width - 20 * s, s);
-        const size_t shown = expanded ? n : std::min<size_t>(n, (size_t)pr);
-        const int rows = std::max(1, (int)((shown + pr - 1) / pr));
-        return 10 * s + rows * (cell(s).second + 26 * s);
-    };
-    auto layout = [n, perRow, cell, expanded](float width, float s, std::vector<RectF>& out) {
-        const int pr = perRow(width - 20 * s, s);
-        const size_t shown = expanded ? n : std::min<size_t>(n, (size_t)pr);
-        for (size_t i = 0; i < shown; ++i) {
-            const float x = 10 * s + (float)(i % pr) * (cell(s).first + 10 * s);
-            const float y = 10 * s + (float)(i / pr) * (cell(s).second + 26 * s);
-            out.push_back(RectF{x, y, cell(s).first, cell(s).second});
-        }
-    };
-    const std::wstring current = toLower(currentWallpaper());
-    r.draw = [files, labels, layout, current, custom](DrawCtx& d) {
-        std::vector<RectF> cells;
-        layout(d.rect.w, d.scale, cells);
-        PrefsWindow& w = *d.win;
-        for (size_t i = 0; i < cells.size(); ++i) {
-            RectF cr{d.rect.x + cells[i].x, d.rect.y + cells[i].y, cells[i].w, cells[i].h};
-            if (custom) {
-                custom(d, i, cr);
-            } else {
-                ID2D1Bitmap* bmp = w.imageFor(files[i]);
-                if (!bmp) w.requestImage(files[i]);
-                ComPtr<ID2D1RoundedRectangleGeometry> clip;
-                w.device()->d2dFactory->CreateRoundedRectangleGeometry(D2D1::RoundedRect(toD2D(cr), 7 * d.scale, 7 * d.scale), &clip);
-                ComPtr<ID2D1Layer> layer;
-                d.d2d->CreateLayer(&layer);
-                d.d2d->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), clip.Get()), layer.Get());
-                d.d2d->FillRectangle(toD2D(cr), w.brush(w.C().segmentFill));
-                if (bmp) {
-                    // Заполнение без искажений: обрезаем лишнее
-                    const D2D1_SIZE_F bs = bmp->GetSize();
-                    const float k = std::max(cr.w / std::max(1.0f, bs.width), cr.h / std::max(1.0f, bs.height));
-                    const float bw = bs.width * k, bh = bs.height * k;
-                    d.d2d->DrawBitmap(bmp, D2D1::RectF(cr.cx() - bw / 2, cr.cy() - bh / 2, cr.cx() + bw / 2, cr.cy() + bh / 2), 1,
-                                      D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
-                }
-                d.d2d->PopLayer();
-                if (toLower(files[i]) == current) {
-                    const float e = 2.5f * d.scale;
-                    const RectF ring{cr.x - e * 0.5f, cr.y - e * 0.5f, cr.w + e, cr.h + e};
-                    d.d2d->DrawRoundedRectangle(D2D1::RoundedRect(toD2D(ring), 7 * d.scale + e * 0.5f, 7 * d.scale + e * 0.5f), w.brush(w.C().checkOn), e);
-                }
-            }
-            if (i < labels.size() && !labels[i].empty())
-                design().drawText(d.d2d, w.font(11, DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Center), labels[i],
-                                  D2D1::RectF(cr.x - 4 * d.scale, cr.bottom() + 3 * d.scale, cr.right() + 4 * d.scale, cr.bottom() + 18 * d.scale),
-                                  w.brush(w.C().label));
-        }
-    };
     PrefsWindow* win = c.win;
-    r.mouse = [layout, pick, win](UINT msg, float x, float y) {
-        if (msg != WM_LBUTTONUP) return false;
-        // Ширина строки — у окна (строка не знает своей ширины в обработчике): берём из раскладки страницы
-        RectF row;
-        (void)row;
-        std::vector<RectF> cells;
-        const float s = win->scale();
-        layout(win->T().windowWidth * s - win->T().contentLeft * s - win->T().contentRight * s, s, cells);
-        for (size_t i = 0; i < cells.size(); ++i)
-            if (cells[i].contains(x, y)) {
+    bool labels = false;
+    for (const WallItem& it : items) labels |= !it.label.empty();
+    const bool expanded = g_expanded[id];
+    const size_t n = items.size();
+    struct Geo {
+        float cw, ch, pitch, rowPitch, top, below;
+    };
+    auto geo = [win, circles, labels] {
+        const auto& t = win->T();
+        Geo g;
+        g.cw = win->pt(circles ? t.wallColorSize : t.wallTileWidth);
+        g.ch = win->pt(circles ? t.wallColorSize : t.wallTileHeight);
+        g.pitch = win->pt(circles ? t.wallColorPitch : t.wallTilePitch);
+        g.below = win->pt(labels ? t.wallLabelArea : 1);
+        g.rowPitch = g.ch + (labels ? win->pt(t.wallLabelArea + t.wallRowGap) : g.pitch - g.cw);
+        g.top = win->pt(t.wallTileTop);
+        return g;
+    };
+    // Клетки (от левого верхнего угла строки): свёрнутая лента — до края окна, раскрытая — сетка в ширину содержимого
+    auto cells = [win, geo, expanded, n](float width, std::vector<RectF>& out) {
+        const Geo g = geo();
+        const int cols = std::max(1, (int)((width + g.pitch - g.cw) / g.pitch));
+        if (!expanded) {
+            const float limit = width + win->pt(win->T().contentRight);
+            for (size_t i = 0; i < n && (float)i * g.pitch < limit; ++i) out.push_back(RectF{(float)i * g.pitch, g.top, g.cw, g.ch});
+            return;
+        }
+        for (size_t i = 0; i < n; ++i) out.push_back(RectF{(float)(i % cols) * g.pitch, g.top + (float)(i / cols) * g.rowPitch, g.cw, g.ch});
+    };
+    r.height = [geo, expanded, n](float width) {
+        const Geo g = geo();
+        const int cols = std::max(1, (int)((width + g.pitch - g.cw) / g.pitch));
+        const size_t rows = expanded ? std::max<size_t>(1, (n + cols - 1) / cols) : 1;
+        return g.top + (float)(rows - 1) * g.rowPitch + g.ch + g.below;
+    };
+    auto lastWidth = std::make_shared<float>(0.0f);
+    r.draw = [items, circles, cells, geo, lastWidth](DrawCtx& d) {
+        *lastWidth = d.rect.w;
+        std::vector<RectF> cs;
+        cells(d.rect.w, cs);
+        PrefsWindow& w = *d.win;
+        const auto& T = w.T();
+        const PrefsColors& C = w.C();
+        const Geo g = geo();
+        for (size_t i = 0; i < cs.size() && i < items.size(); ++i) {
+            const WallItem& it = items[i];
+            const RectF cr{d.rect.x + cs[i].x, d.rect.y + cs[i].y, cs[i].w, cs[i].h};
+            const float in = it.selected ? w.pt(T.wallSelInset) : 0;
+            const RectF ir{cr.x + in, cr.y + in, cr.w - in * 2, cr.h - in * 2};
+            if (circles) {
+                const D2D1_ELLIPSE e = D2D1::Ellipse(D2D1::Point2F(ir.cx(), ir.cy()), ir.w / 2, ir.h / 2);
+                if (it.special == WallItem::Special::AddColor) {
+                    // «+» — свой цвет [M] s4: серый кружок с плюсом
+                    d.d2d->FillEllipse(e, w.brush(C.wallTileFill, 2.0f));
+                    design().drawSymbol(d.d2d, "plus", D2D1::Point2F(ir.cx(), ir.cy()), w.pt(20), w.brush(C.wallAddGlyph, 2.0f));
+                } else {
+                    d.d2d->FillEllipse(e, w.brush(it.color));
+                }
+            } else if (it.special == WallItem::Special::AddPhoto) {
+                // «Добавить фото…» [M] s4: серая плитка, значок фото с плюсом, подпись внутри
+                w.fillRound(d.d2d, ir, w.pt(T.wallTileRadius), C.wallTileFill);
+                const D2D1_POINT_2F ic = D2D1::Point2F(ir.cx() - w.pt(3), ir.y + w.pt(T.wallAddIconY));
+                design().drawSymbol(d.d2d, "photo", ic, w.pt(T.wallAddIcon), w.brush(C.wallAddGlyph));
+                // Плюс в кружке — с вырезом цвета плитки вокруг
+                const Color under = C.windowBackground;
+                const Color fill{under.r + (C.wallTileFill.r - under.r) * C.wallTileFill.a, under.g + (C.wallTileFill.g - under.g) * C.wallTileFill.a,
+                                 under.b + (C.wallTileFill.b - under.b) * C.wallTileFill.a, 1};
+                const D2D1_POINT_2F bc = D2D1::Point2F(ic.x + w.pt(T.wallAddIcon * 0.55f), ic.y + w.pt(T.wallAddIcon * 0.36f));
+                d.d2d->FillEllipse(D2D1::Ellipse(bc, w.pt(T.wallAddIcon * 0.4f), w.pt(T.wallAddIcon * 0.4f)), w.brush(fill));
+                design().drawSymbol(d.d2d, "plus.circle.fill", bc, w.pt(T.wallAddIcon * 0.62f), w.brush(C.wallAddGlyph));
+                design().drawText(d.d2d, w.font(T.wallLabelSize, DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Center), L"Добавить фото\u2026",
+                                  D2D1::RectF(ir.x, ir.y + w.pt(T.wallAddTextY) - w.pt(T.wallLabelLine) / 2, ir.right(),
+                                              ir.y + w.pt(T.wallAddTextY) + w.pt(T.wallLabelLine) / 2),
+                                  w.brush(C.secondaryLabel));
+            } else {
+                drawCover(d, it.file, ir, std::max(w.pt(1), w.pt(T.wallTileRadius) - in * 0.5f));
+            }
+            if (it.selected) {
+                const float e = w.pt(T.wallSelRing);
+                const RectF rr{cr.x + e / 2, cr.y + e / 2, cr.w - e, cr.h - e};
+                if (circles)
+                    d.d2d->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(rr.cx(), rr.cy()), rr.w / 2, rr.h / 2), w.brush(C.wallSelection), e);
+                else
+                    d.d2d->DrawRoundedRectangle(D2D1::RoundedRect(toD2D(rr), w.pt(T.wallTileRadius) + w.pt(1), w.pt(T.wallTileRadius) + w.pt(1)),
+                                                w.brush(C.wallSelection), e);
+            }
+            if (!it.label.empty()) drawTileLabel(d, it.label, cr.cx(), cr.bottom() + w.pt(T.wallLabelTop), g.pitch - w.pt(4));
+        }
+    };
+    r.mouse = [cells, pick, lastWidth](UINT msg, float x, float y) {
+        if (msg != WM_LBUTTONUP || *lastWidth <= 0) return false;
+        std::vector<RectF> cs;
+        cells(*lastWidth, cs);
+        for (size_t i = 0; i < cs.size(); ++i)
+            if (cs[i].contains(x, y)) {
                 pick(i);
                 return true;
             }
@@ -237,15 +398,21 @@ Row wallpaperStrip(const Ctx& c, std::string id, std::vector<std::wstring> files
     return r;
 }
 
-Group stripGroup(const Ctx& c, std::string id, std::wstring title, std::vector<std::wstring> files, std::vector<std::wstring> labels,
-                 std::function<void(size_t)> pick, std::function<void(DrawCtx&, size_t, RectF)> custom = {}) {
-    const size_t n = custom ? labels.size() : files.size();
-    Group g = group({wallpaperStrip(c, id, std::move(files), std::move(labels), std::move(pick), std::move(custom))}, title);
+// Раздел ленты: заголовок вровень с картинками, «Показать все (N)» справа — если целиком видно не всё [M] s4, s7
+Group stripGroup(const Ctx& c, std::string id, std::wstring title, std::vector<WallItem> items, bool circles, std::function<void(size_t)> pick) {
+    const auto& t = c.win->T();
+    size_t count = 0;
+    for (const WallItem& it : items) count += it.special == WallItem::Special::None ? 1 : 0;
+    const float width = t.windowWidth - t.contentLeft - t.contentRight;
+    const float cw = circles ? t.wallColorSize : t.wallTileWidth, pitch = circles ? t.wallColorPitch : t.wallTilePitch;
+    const size_t fit = (size_t)std::max(1.0f, std::floor((width + pitch - cw) / pitch));
+    const size_t n = items.size();
+    Group g = group({wallpaperStrip(c, id, std::move(items), circles, std::move(pick))}, std::move(title));
     g.plain = true;
+    g.flush = true;
     g.id = id;
-    // «Показать все (N)» — серым справа в строке заголовка раздела [M] s4, s7
-    if (n > 4) {
-        g.titleLink = g_expanded[id] ? L"Показать меньше" : L"Показать все (" + std::to_wstring(n) + L")";
+    if (n > fit) {
+        g.titleLink = g_expanded[id] ? L"Показать меньше" : L"Показать все (" + std::to_wstring(count) + L")";
         g.titleLinkAction = [c, id] {
             g_expanded[id] = !g_expanded[id];
             c.refresh();
@@ -685,77 +852,89 @@ void registerMediaPanes(Registry& r) {
         p.title = L"Обои";
         p.toolbarTitleAlways = true;
         p.helpUri = L"ms-settings:personalization-background";
-        const std::wstring cur = currentWallpaper();
-        // Превью текущих обоев и размещение
+        const auto& t = c.win->T();
+        const bool solid = solidColorDesktop();
+        const std::wstring cur = solid ? std::wstring{} : currentWallpaper();
+        const std::wstring curLow = toLower(cur);
+        const COLORREF back = desktopColor();
+        // Шапка [M] s4: превью слева, справа — название и размещение, под ними «Заставка…»; не прокручивается
         {
-            Row prev;
-            prev.kind = Kind::Custom;
-            prev.id = "wallpaper.preview";
-            const float s = c.win->scale();
-            prev.height = [s](float) { return 104 * s; };
-            prev.draw = [cur](DrawCtx& d) {
+            Row name;
+            if (solid) {
+                name.kind = Kind::Info;
+                name.id = "wallpaper.name";
+                name.title = L"Сплошной цвет";
+            } else {
+                // Название — до кнопки выбора (длинное имя файла — с многоточием в середине)
+                const float room = t.windowWidth - t.sidebarInset - t.sidebarWidth - t.heroInset * 2 - t.heroPreviewWidth - t.heroGap - 190;
+                name = popup("wallpaper.fit", middleTruncate(c.win->font(t.textSize), wallpaperName(cur), c.win->pt(room)),
+                             {opt("4", L"Заполнение"), opt("3", L"По размеру"), opt("2", L"Растянуть"), opt("1", L"Замостить"),
+                              opt("0", L"По центру"), opt("5", L"Расширение")},
+                             [] {
+                                 ComPtr<IDesktopWallpaper> dw;
+                                 DESKTOP_WALLPAPER_POSITION pos = DWPOS_FILL;
+                                 if (SUCCEEDED(CoCreateInstance(CLSID_DesktopWallpaper, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&dw)))) dw->GetPosition(&pos);
+                                 return std::to_string((int)pos);
+                             },
+                             [](const std::string& v) {
+                                 ComPtr<IDesktopWallpaper> dw;
+                                 if (SUCCEEDED(CoCreateInstance(CLSID_DesktopWallpaper, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&dw))))
+                                     dw->SetPosition((DESKTOP_WALLPAPER_POSITION)std::stoi(v));
+                             });
+                name.keywords = {"размещение", "заполнение", "растянуть"};
+            }
+            Group hero = group({name});
+            hero.id = "wall.hero";
+            hero.leadingWidth = t.heroPreviewWidth;
+            hero.leadingHeight = t.heroPreviewHeight;
+            hero.leadingDraw = [cur, solid, back](DrawCtx& d) {
                 PrefsWindow& w = *d.win;
-                const float s = d.scale;
-                const RectF pr{d.rect.x, d.rect.y + 2 * s, 160 * s, 100 * s};
-                ID2D1Bitmap* bmp = w.imageFor(cur);
-                if (!bmp && !cur.empty()) w.requestImage(cur);
-                ComPtr<ID2D1RoundedRectangleGeometry> clip;
-                w.device()->d2dFactory->CreateRoundedRectangleGeometry(D2D1::RoundedRect(toD2D(pr), 9 * s, 9 * s), &clip);
-                ComPtr<ID2D1Layer> layer;
-                d.d2d->CreateLayer(&layer);
-                d.d2d->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), clip.Get()), layer.Get());
-                d.d2d->FillRectangle(toD2D(pr), w.brush(w.C().segmentFill));
-                if (bmp) {
-                    const D2D1_SIZE_F bs = bmp->GetSize();
-                    const float k = std::max(pr.w / std::max(1.0f, bs.width), pr.h / std::max(1.0f, bs.height));
-                    d.d2d->DrawBitmap(bmp, D2D1::RectF(pr.cx() - bs.width * k / 2, pr.cy() - bs.height * k / 2, pr.cx() + bs.width * k / 2,
-                                                       pr.cy() + bs.height * k / 2),
-                                      1, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
-                }
-                d.d2d->PopLayer();
-                std::wstring name = cur.empty() ? L"Сплошной цвет" : cur.substr(cur.find_last_of(L"\\/") + 1);
-                if (const size_t dot = name.find_last_of(L'.'); dot != std::wstring::npos && dot > 0) name.resize(dot);
-                design().drawText(d.d2d, w.font(13, DWRITE_FONT_WEIGHT_SEMI_BOLD), name, D2D1::RectF(pr.right() + 16 * s, pr.y + 8 * s, d.rect.right(), pr.y + 26 * s),
-                                  w.brush(w.C().label));
-                design().drawText(d.d2d, w.font(11), cur, D2D1::RectF(pr.right() + 16 * s, pr.y + 28 * s, d.rect.right(), pr.y + 44 * s),
-                                  w.brush(w.C().secondaryLabel));
+                if (solid) w.fillRound(d.d2d, d.rect, w.pt(w.T().heroPreviewRadius), colorOf(back));
+                else drawCover(d, cur, d.rect, w.pt(w.T().heroPreviewRadius));
             };
-            Group g = group({prev});
-            g.plain = true;
-            p.groups.push_back(g);
+            p.groups.push_back(std::move(hero));
+            Row buttons;
+            buttons.kind = Kind::Buttons;
+            buttons.id = "wallpaper.buttons";
+            buttons.options = {opt("saver", L"Заставка\u2026")};
+            buttons.choose = [c](const std::string&) { c.navigate("wallpaper/saver"); };
+            Group bg = group({buttons});
+            bg.plain = true;
+            p.groups.push_back(std::move(bg));
+            p.pinned = 2;
         }
-        p.groups.push_back(group({popup("wallpaper.fit", L"Размещение",
-                                        {opt("4", L"Заполнение"), opt("3", L"По размеру"), opt("2", L"Растянуть"), opt("1", L"Замостить"),
-                                         opt("0", L"По центру"), opt("5", L"Расширение")},
-                                        [] {
-                                            ComPtr<IDesktopWallpaper> dw;
-                                            DESKTOP_WALLPAPER_POSITION pos = DWPOS_FILL;
-                                            if (SUCCEEDED(CoCreateInstance(CLSID_DesktopWallpaper, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&dw)))) dw->GetPosition(&pos);
-                                            return std::to_string((int)pos);
-                                        },
-                                        [](const std::string& v) {
-                                            ComPtr<IDesktopWallpaper> dw;
-                                            if (SUCCEEDED(CoCreateInstance(CLSID_DesktopWallpaper, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&dw))))
-                                                dw->SetPosition((DESKTOP_WALLPAPER_POSITION)std::stoi(v));
-                                        })}));
-        // Разделы с превью [M] s4: обои Windows, «Ваши фото», «Изображения», «Цвета»
         auto pickFile = [c](std::vector<std::wstring> files) {
             return [c, files](size_t i) {
                 if (i < files.size()) setWallpaper(files[i]);
                 c.refresh();
             };
         };
+        auto item = [&curLow](const std::wstring& f, std::wstring label = {}) {
+            WallItem it;
+            it.file = f;
+            it.label = std::move(label);
+            it.selected = !curLow.empty() && toLower(f) == curLow;
+            return it;
+        };
+        // Обои Windows — картинки её тем (как «Динамические обои» Mac), подписи — названия тем; сначала «Windows»
         {
             wchar_t windir[MAX_PATH];
             GetWindowsDirectoryW(windir, MAX_PATH);
             std::vector<std::wstring> files = imagesIn(std::wstring(windir) + L"\\Web\\Wallpaper", true, 40);
-            std::vector<std::wstring> labels;
+            std::stable_partition(files.begin(), files.end(),
+                                  [](const std::wstring& f) { return toLower(f).find(L"\\wallpaper\\windows\\") != std::wstring::npos; });
+            std::vector<WallItem> items;
             for (const std::wstring& f : files) {
-                std::wstring folder = f.substr(0, f.find_last_of(L'\\'));
-                labels.push_back(folder.substr(folder.find_last_of(L'\\') + 1));
+                std::wstring label = themeName(f);
+                if (label.empty()) {
+                    const std::wstring folder = f.substr(0, f.find_last_of(L'\\'));
+                    label = folder.substr(folder.find_last_of(L'\\') + 1);
+                }
+                items.push_back(item(f, label));
             }
-            if (!files.empty()) p.groups.push_back(stripGroup(c, "wall.windows", L"Обои Windows", files, labels, pickFile(files)));
+            if (!items.empty()) p.groups.push_back(stripGroup(c, "wall.windows", L"Обои Windows", std::move(items), false, pickFile(files)));
         }
+        // Ваши фото — недавние обои Windows; первая плитка — «Добавить фото…» [M] s4
         {
             std::vector<std::wstring> files;
             for (int i = 0; i < 5; ++i) {
@@ -763,10 +942,11 @@ void registerMediaPanes(Registry& r) {
                                                       (L"BackgroundHistoryPath" + std::to_wstring(i)).c_str());
                 if (!h.empty() && GetFileAttributesW(h.c_str()) != INVALID_FILE_ATTRIBUTES) files.push_back(h);
             }
-            std::vector<std::wstring> labels(files.size());
-            // «Добавить фото…» — первая плитка [M] s4
-            files.insert(files.begin(), L"");
-            labels.insert(labels.begin(), L"Добавить фото…");
+            std::vector<WallItem> items;
+            WallItem add;
+            add.special = WallItem::Special::AddPhoto;
+            items.push_back(add);
+            for (const std::wstring& f : files) items.push_back(item(f));
             auto pick = [c, files](size_t i) {
                 if (i == 0) {
                     ComPtr<IFileOpenDialog> dlg;
@@ -775,76 +955,66 @@ void registerMediaPanes(Registry& r) {
                         dlg->SetFileTypes(1, spec);
                         dlg->SetTitle(L"Выберите фото для обоев");
                         if (SUCCEEDED(dlg->Show(c.win->hwnd()))) {
-                            ComPtr<IShellItem> item;
+                            ComPtr<IShellItem> it;
                             LPWSTR path = nullptr;
-                            if (SUCCEEDED(dlg->GetResult(&item)) && SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+                            if (SUCCEEDED(dlg->GetResult(&it)) && SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
                                 setWallpaper(path);
                                 CoTaskMemFree(path);
                             }
                         }
                     }
-                } else if (i < files.size()) {
-                    setWallpaper(files[i]);
+                } else if (i - 1 < files.size()) {
+                    setWallpaper(files[i - 1]);
                 }
                 c.refresh();
             };
-            auto custom = [files](DrawCtx& d, size_t i, RectF cr) {
-                PrefsWindow& w = *d.win;
-                if (i == 0) {
-                    w.fillRound(d.d2d, cr, 7 * d.scale, w.C().segmentFill);
-                    design().drawSymbol(d.d2d, "plus", D2D1::Point2F(cr.cx(), cr.cy()), 22 * d.scale, w.brush(w.C().secondaryLabel));
-                    return;
-                }
-                ID2D1Bitmap* bmp = w.imageFor(files[i]);
-                if (!bmp) w.requestImage(files[i]);
-                ComPtr<ID2D1RoundedRectangleGeometry> clip;
-                w.device()->d2dFactory->CreateRoundedRectangleGeometry(D2D1::RoundedRect(toD2D(cr), 7 * d.scale, 7 * d.scale), &clip);
-                ComPtr<ID2D1Layer> layer;
-                d.d2d->CreateLayer(&layer);
-                d.d2d->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), clip.Get()), layer.Get());
-                d.d2d->FillRectangle(toD2D(cr), w.brush(w.C().segmentFill));
-                if (bmp) {
-                    const D2D1_SIZE_F bs = bmp->GetSize();
-                    const float k = std::max(cr.w / std::max(1.0f, bs.width), cr.h / std::max(1.0f, bs.height));
-                    d.d2d->DrawBitmap(bmp, D2D1::RectF(cr.cx() - bs.width * k / 2, cr.cy() - bs.height * k / 2, cr.cx() + bs.width * k / 2,
-                                                       cr.cy() + bs.height * k / 2),
-                                      1, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
-                }
-                d.d2d->PopLayer();
-            };
-            p.groups.push_back(stripGroup(c, "wall.recent", L"Ваши фото", files, labels, pick, custom));
+            p.groups.push_back(stripGroup(c, "wall.recent", L"Ваши фото", std::move(items), false, pick));
         }
+        // Цвета [M] s4 — сплошной цвет рабочего стола; «+» — свой цвет (выбор цвета Windows — как палитра цветов Mac)
+        {
+            static const COLORREF colors[] = {RGB(0, 0, 0), RGB(98, 95, 158), RGB(22, 158, 199), RGB(219, 92, 104), RGB(64, 92, 213),
+                                              RGB(246, 207, 193), RGB(240, 218, 191), RGB(196, 142, 72), RGB(70, 70, 72), RGB(28, 120, 70)};
+            std::vector<WallItem> items;
+            WallItem add;
+            add.special = WallItem::Special::AddColor;
+            items.push_back(add);
+            for (COLORREF col : colors) {
+                WallItem it;
+                it.color = colorOf(col);
+                it.selected = solid && back == col;
+                items.push_back(it);
+            }
+            auto pick = [c, back](size_t i) {
+                if (i == 0) {
+                    static COLORREF custom[16] = {};
+                    CHOOSECOLORW cc{};
+                    cc.lStructSize = sizeof(cc);
+                    cc.hwndOwner = c.win->hwnd();
+                    cc.rgbResult = back;
+                    cc.lpCustColors = custom;
+                    cc.Flags = CC_FULLOPEN | CC_RGBINIT;
+                    if (ChooseColorW(&cc)) setSolidColor(cc.rgbResult);
+                } else if (i - 1 < std::size(colors)) {
+                    setSolidColor(colors[i - 1]);
+                }
+                c.refresh();
+            };
+            p.groups.push_back(stripGroup(c, "wall.colors", L"Цвета", std::move(items), true, pick));
+        }
+        // Папка «Изображения» — как папки в «Обоях» Mac: значок папки перед названием, без подписей [M] s4
         {
             wchar_t pics[MAX_PATH];
             if (SHGetFolderPathW(nullptr, CSIDL_MYPICTURES, nullptr, 0, pics) == S_OK) {
                 std::vector<std::wstring> files = imagesIn(pics, false, 30);
-                std::vector<std::wstring> labels;
-                for (const std::wstring& f : files) {
-                    std::wstring n = f.substr(f.find_last_of(L'\\') + 1);
-                    if (const size_t dot = n.find_last_of(L'.'); dot != std::wstring::npos && dot > 0) n.resize(dot);
-                    labels.push_back(n);
+                std::vector<WallItem> items;
+                for (const std::wstring& f : files) items.push_back(item(f));
+                if (!items.empty()) {
+                    Group g = stripGroup(c, "wall.pictures", L"Изображения", std::move(items), false, pickFile(files));
+                    g.titleSymbol = "folder";
+                    p.groups.push_back(std::move(g));
                 }
-                if (!files.empty()) p.groups.push_back(stripGroup(c, "wall.pictures", L"Изображения", files, labels, pickFile(files)));
             }
         }
-        {
-            // Цвета [M] s4 — сплошной цвет рабочего стола
-            static const COLORREF colors[] = {RGB(0, 0, 0), RGB(98, 95, 158), RGB(22, 158, 199), RGB(219, 92, 104), RGB(64, 92, 213),
-                                              RGB(246, 207, 193), RGB(240, 218, 191), RGB(196, 142, 72), RGB(70, 70, 72), RGB(28, 120, 70)};
-            std::vector<std::wstring> labels(std::size(colors));
-            auto pick = [c](size_t i) {
-                if (i < std::size(colors)) setSolidColor(colors[i]);
-                c.refresh();
-            };
-            auto custom = [](DrawCtx& d, size_t i, RectF cr) {
-                const COLORREF col = colors[i];
-                const float rr = std::min(cr.w, cr.h) * 0.42f;
-                d.d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cr.cx(), cr.cy()), rr, rr),
-                                   d.win->brush(Color{GetRValue(col) / 255.0f, GetGValue(col) / 255.0f, GetBValue(col) / 255.0f, 1}));
-            };
-            p.groups.push_back(stripGroup(c, "wall.colors", L"Цвета", {}, labels, pick, custom));
-        }
-        p.buttons.push_back(footer(L"Заставка…", [c] { c.navigate("wallpaper/saver"); }));
         return p;
     });
 

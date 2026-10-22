@@ -55,7 +55,14 @@ namespace tahoe {
     X(tileBottom, 9) X(tileRingGap, 1) X(tileRingWidth, 2.5f) X(tileLabelSize, 11)                                             \
     X(listRowHeight, 24) X(listHeaderHeight, 28) X(listRadius, 6) X(dotSize, 8) X(statusDotSize, 10) X(statusDotX, 7.5f) X(statusTextX, 19.5f)                                               \
     X(accessorySize, 17) X(accessoryRight, 12.5f) X(accessoryGap, 11.5f) X(sliderCheckGap, 24) X(sliderLabeledRowHeight, 50) \
-    X(linkSize, 13)                                                                                                           \
+    X(linkSize, 13) X(buttonsGap, 8)                                                                                                           \
+    /* неподвижная шапка («Обои»): превью слева, группа справа, линия снизу; галерея обоев */                             \
+    X(heroInset, 16) X(heroGap, 10) X(heroPadBottom, 16) X(heroScrollTop, 19.5f) X(heroPreviewWidth, 160)                  \
+    X(heroPreviewHeight, 100) X(heroPreviewRadius, 5.5f) X(wallTileWidth, 108) X(wallTileHeight, 70)                       \
+    X(wallTilePitch, 117.5f) X(wallTileRadius, 4) X(wallTileTop, 0) X(wallLabelSize, 11) X(wallLabelLine, 13)           \
+    X(wallLabelTop, 4.5f) X(wallLabelArea, 20) X(wallRowGap, 14) X(wallSelInset, 3.5f) X(wallSelRing, 2.5f)              \
+    X(wallColorSize, 48) X(wallColorPitch, 58.75f) X(wallAddIcon, 21) X(wallAddIconY, 24.5f) X(wallAddTextY, 55.5f)       \
+    X(titleSymbolSize, 13) X(titleSymbolX, 9.5f) X(titleSymbolGap, 25)                                                    \
     /* листы и предупреждения */                                                                                              \
     X(sheetWidth, 476) X(sheetRadius, 26) X(sheetPad, 20) X(sheetTitleSize, 13) X(sheetButtonsHeight, 52)                    \
     X(sheetShadowRadius, 30) X(sheetShadowOpacity, 0.25f) X(alertWidth, 260) X(alertIcon, 64) X(alertTitleSize, 13)          \
@@ -72,7 +79,8 @@ namespace tahoe {
     X(sliderTick) X(checkOff) X(checkOn) X(checkMark) X(link) X(scrollKnob) X(scrollTrack) X(sheetBackground) X(sheetVeil)    \
     X(listSelection) X(listHeader) X(segmentFill) X(segmentSelected) X(segmentSelectedText) X(badge) X(badgeText)             \
     X(statusOn) X(statusOff) X(statusWarn) X(trafficInactive) X(focusRing) X(chevron) X(fieldFill) X(fieldBorder)           \
-    X(avatarTop) X(avatarBottom) X(avatarText) X(listBackground)
+    X(avatarTop) X(avatarBottom) X(avatarText) X(listBackground) X(heroSeparator) X(wallSelection) X(wallTileFill)          \
+    X(wallAddGlyph) X(wallTileEdge)
 
 struct PrefsColors {
 #define PREFS_DECL_COLOR(name) Color name{0, 0, 0, 1};

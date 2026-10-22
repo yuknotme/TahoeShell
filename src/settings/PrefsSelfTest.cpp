@@ -230,8 +230,28 @@ void PrefsApp::startSelfTest() {
         std::wstring after;
         check(found && win_.testTitleLink("wall.windows", x, y, after) && after == L"Показать меньше", "wallpaper: «Показать все» expands the section");
         if (found) win_.testClick(x, y); // как было
-        win_.navigate("test/gallery");
     });
+    // Шапка «Обоев» [M] s4 (превью, название, «Заставка…») не прокручивается, галерея уходит под её линию
+    {
+        auto before = std::make_shared<std::pair<float, float>>(0.0f, 0.0f);
+        step(100, [this, before] {
+            RectF b, s;
+            const bool ok = win_.testFind("wallpaper.buttons", b) && win_.testFind("wall.recent", s);
+            check(ok, "wallpaper: header and gallery are laid out");
+            *before = {b.y, s.y};
+            win_.testWheel(600, 500, -WHEEL_DELTA * 3);
+        });
+        step(700, [this, before] {
+            RectF b, s;
+            const bool ok = win_.testFind("wallpaper.buttons", b) && win_.testFind("wall.recent", s);
+            check(ok && std::abs(b.y - before->first) < 0.5f, "wallpaper: header stays while the gallery scrolls");
+            check(ok && s.y < before->second - 10, "wallpaper: gallery scrolls under the header");
+            // «Заставка…» — справа в шапке: открывает страницу заставки
+            if (ok) win_.testClick(b.x + b.w - 20, b.y + b.h / 2);
+            check(win_.page() == "wallpaper/saver", "wallpaper: «Заставка…» in the header opens the screen saver page");
+            win_.navigate("test/gallery");
+        });
+    }
     step(300, [this] {
         win_.testWheel(500, 400, -WHEEL_DELTA * 3);
         check(win_.testScroll() > 0, "wheel scrolls the page");

@@ -178,6 +178,10 @@ private:
     int resizeEdgeAt(float x, float y) const;   // 1 — низ, −1 — верх, 0 — нет
     RectF titleLinkRect(size_t group) const;    // ссылка справа в заголовке раздела (координаты содержимого); пусто — нет
     int titleLinkAt(float x, float y) const;    // раздел, чья ссылка под точкой окна, или −1
+    // Неподвижная шапка («Обои» [M] s4): первые pinned групп не прокручиваются, прокручиваемое уходит под линию
+    int pinnedCount() const { return std::clamp(pageData_.pinned, 0, (int)pageData_.groups.size()); }
+    float rowScroll(int group) const { return group < pinnedCount() ? 0.0f : scroll_.value(); }
+    bool underHero(int group, float y) const { return heroLine_ >= 0 && group >= pinnedCount() && y < heroLine_ + 1; }
 
     struct SideRow {
         int item = -1;
@@ -192,6 +196,7 @@ private:
     struct LaidGroup {
         RectF rect;              // подложка
         RectF titleRect;         // заголовок раздела (и описание)
+        RectF leading;           // своя картинка слева от группы (превью обоев)
     };
 
     Env env_;
@@ -226,6 +231,7 @@ private:
     std::vector<LaidGroup> groups_;
     std::vector<LaidRow> rows_;
     float contentH_ = 0;
+    float heroLine_ = -1;        // линия под неподвижной шапкой (y окна); −1 — шапки нет
     SmoothScroll scroll_;
     std::vector<std::pair<std::string, float>> back_, forward_; // история: страница и прокрутка
     std::string highlightRow_;   // найденная поиском строка — подсвечена

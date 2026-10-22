@@ -226,13 +226,13 @@ RectF PrefsWindow::titleLinkRect(size_t g) const {
     const auto& t = T();
     const RectF tr = groups_[g].titleRect;
     const float w = design().measure(const_cast<PrefsWindow*>(this)->font(t.descSize), grp.titleLink);
-    return RectF{tr.right() - pt(t.rowInset) - w, tr.y, w, pt(t.sectionLine)};
+    return RectF{tr.right() - (grp.flush ? 0 : pt(t.rowInset)) - w, tr.y, w, pt(t.sectionLine)};
 }
 
 int PrefsWindow::titleLinkAt(float x, float y) const {
     const float cy = y + scroll_.value();
-    for (size_t g = 0; g < groups_.size() && g < pageData_.groups.size(); ++g) {
-        if (!pageData_.groups[g].titleLinkAction) continue;
+    for (size_t g = (size_t)pinnedCount(); g < groups_.size() && g < pageData_.groups.size(); ++g) {
+        if (!pageData_.groups[g].titleLinkAction || underHero((int)g, y)) continue;
         RectF r = titleLinkRect(g);
         if (r.w <= 0) continue;
         // Попасть легче, чем видно: поле 4 pt по бокам и 2 pt сверху и снизу
@@ -332,8 +332,10 @@ void PrefsWindow::scrollToRow(const std::string& rowId) {
     for (const LaidRow& lr : rows_) {
         const Row& r = pageData_.groups[lr.group].rows[lr.row];
         if (r.id != rowId) continue;
-        const float want = lr.rect.y - pt(T().contentTop) - pt(40);
-        scroll_.jumpTo(std::max(0.0f, want));
+        if (lr.group >= pinnedCount()) {
+            const float want = lr.rect.y - (heroLine_ >= 0 ? heroLine_ + pt(20) : pt(T().contentTop) + pt(40));
+            scroll_.jumpTo(std::max(0.0f, want));
+        }
         highlightRow_ = rowId;
         highlightT_ = 0;
         anim("highlight", 0).snap(1);
@@ -410,28 +412,48 @@ void PrefsWindow::layoutPage() {
     const auto& t = T();
     RowPainter rp(*this);
     const float left = pt(t.contentLeft), right = width_ - pt(t.contentRight);
-    const float gw = right - left;
     // Раскладка — в целых пикселях: края групп и линии между строками чёткие (как на Mac), и при 125/150 % тоже
     const float hair = std::max(1.0f, std::round(pt(1)));
-    float y = std::round(pt(t.contentTop));
+    // Неподвижная шапка [M] «Обои» s4: в 16 от краёв колонки и от панели инструментов, под ней — линия, под линией —
+    // остальное (прокручивается)
+    const int pinned = pinnedCount();
+    heroLine_ = -1;
+    float heroBottom = 0;
+    float y = std::round(pt(pinned > 0 ? t.contentTop + t.heroInset : t.contentTop));
     for (size_t g = 0; g < pageData_.groups.size(); ++g) {
         const Group& grp = pageData_.groups[g];
+        const bool pin = (int)g < pinned, afterHero = pinned > 0 && (int)g == pinned;
+        float gl = left, gr = right;
+        if (pin) {
+            gl = pt(t.sidebarInset + t.sidebarWidth + t.heroInset);
+            gr = width_ - pt(t.heroInset);
+        }
+        if (afterHero) {
+            heroLine_ = std::round(heroBottom + pt(t.heroPadBottom));
+            y = std::round(heroLine_ + hair + pt(t.heroScrollTop));
+        }
         LaidGroup lg;
         if (!grp.title.empty() || !grp.desc.empty()) {
-            y += g == 0 ? pt(4) : pt(t.sectionGap - t.groupGap);
+            if (!afterHero) y += g == 0 ? pt(4) : pt(t.sectionGap - t.groupGap);
             float th = grp.title.empty() ? 0 : pt(t.sectionLine);
             if (!grp.desc.empty()) {
-                auto lay = wrapped(font(t.descSize), grp.desc, gw - pt(t.rowInset) * 2, pt(t.descLine));
+                auto lay = wrapped(font(t.descSize), grp.desc, gr - gl - pt(t.rowInset) * 2, pt(t.descLine));
                 DWRITE_TEXT_METRICS m{};
                 if (lay) lay->GetMetrics(&m);
                 th += pt(t.descGap) + std::ceil(m.height);
             }
-            lg.titleRect = RectF{left, y, gw, th};
+            lg.titleRect = RectF{gl, y, gr - gl, th};
             y += th + pt(t.sectionToGroup);
-        } else if (g > 0) {
+        } else if (g > 0 && !afterHero) {
             y += pt(t.groupGap);
         }
         y = std::round(y);
+        // Своя картинка слева (превью обоев) — группа справа от неё
+        if (grp.leadingWidth > 0) {
+            lg.leading = RectF{gl, y, std::round(pt(grp.leadingWidth)), std::round(pt(grp.leadingHeight))};
+            gl += std::round(pt(grp.leadingWidth + t.heroGap));
+        }
+        const float gw = gr - gl;
         const float top = y;
         for (size_t r = 0; r < grp.rows.size(); ++r) {
             const Row& row = grp.rows[r];
@@ -439,16 +461,18 @@ void PrefsWindow::layoutPage() {
             LaidRow lr;
             lr.group = (int)g;
             lr.row = (int)r;
-            lr.rect = RectF{left, y, gw, h};
+            lr.rect = RectF{gl, y, gw, h};
             lr.first = r == 0;
             lr.last = r + 1 == grp.rows.size();
             lr.control = rp.control(row, lr.rect);
             rows_.push_back(lr);
             y += h + (lr.last || grp.plain ? 0 : hair); // линия между строками — свой пиксель
         }
-        lg.rect = RectF{left, top, gw, y - top};
+        lg.rect = RectF{gl, top, gw, y - top};
+        if (pin) heroBottom = std::max({heroBottom, lg.rect.bottom(), lg.leading.h > 0 ? lg.leading.bottom() : 0.0f});
         groups_.push_back(lg);
     }
+    if (pinned > 0 && heroLine_ < 0) heroLine_ = std::round(heroBottom + pt(t.heroPadBottom)); // вся страница — шапка
     // Кнопки внизу: справа, «?» — последней
     if (!pageData_.buttons.empty() || pageData_.help) y += pt(t.footerTop) + pt(t.buttonHeight);
     contentH_ = y + pt(t.contentBottom);
@@ -936,6 +960,10 @@ void PrefsWindow::drawChrome(ID2D1DeviceContext* d2d) {
         d2d->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), clip.Get()), layer.Get());
         const float edge = (float)edgeShown_.value();
         drawEdgeBlur(d2d, contentLayer_.Get(), contentDst, 0, pt(t.toolbarHeight), c.windowBackground, 0, edge * 0.82f);
+        // Линия под неподвижной шапкой [M] «Обои» s4: 1 px во всю ширину колонки
+        if (heroLine_ >= 0)
+            d2d->FillRectangle(D2D1::RectF(pt(t.sidebarInset + t.sidebarWidth), heroLine_, width_, heroLine_ + std::max(1.0f, std::round(pt(1)))),
+                               brush(c.heroSeparator));
         d2d->PopLayer();
     }
     drawToolbar(d2d);
@@ -1193,59 +1221,80 @@ void PrefsWindow::drawContent(ID2D1DeviceContext* d2d) {
     const PrefsColors& c = C();
     const float colW = pt(t.sidebarInset * 2 + t.sidebarWidth);
     const float off = -std::round(scroll_.value());
-    D2D1_MATRIX_3X2_F base = D2D1::Matrix3x2F::Translation(-colW, off);
-    d2d->SetTransform(base);
+    const int pinned = pinnedCount();
     RowPainter rp(*this);
-    const float viewTop = scroll_.value(), viewBottom = viewTop + height_;
-    for (size_t g = 0; g < groups_.size(); ++g) {
-        const Group& grp = pageData_.groups[g];
-        const LaidGroup& lg = groups_[g];
-        if (lg.titleRect.h > 0 && lg.titleRect.bottom() > viewTop && lg.titleRect.y < viewBottom) {
-            float y = lg.titleRect.y;
-            if (!grp.title.empty()) {
-                design().drawText(d2d, font(t.sectionTitleSize, DWRITE_FONT_WEIGHT_BOLD), grp.title,
-                                  D2D1::RectF(lg.titleRect.x + pt(t.rowInset), y, lg.titleRect.right(), y + pt(t.sectionLine)), brush(c.label));
-                if (const RectF lr = titleLinkRect(g); lr.w > 0)
-                    design().drawText(d2d, font(t.descSize, DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Trailing), grp.titleLink,
-                                      D2D1::RectF(lg.titleRect.cx(), lr.y, lr.right(), lr.bottom()),
-                                      brush(pressTitleLink_ == (int)g ? c.label : c.secondaryLabel));
-                y += pt(t.sectionLine) + pt(t.descGap);
+    // Группы [from, to): заголовки разделов, подложки, свои картинки, строки — то, что видно в [viewTop, viewBottom)
+    auto drawGroups = [&](int from, int to, float viewTop, float viewBottom) {
+        for (int g = from; g < to; ++g) {
+            const Group& grp = pageData_.groups[g];
+            const LaidGroup& lg = groups_[g];
+            if (lg.titleRect.h > 0 && lg.titleRect.bottom() > viewTop && lg.titleRect.y < viewBottom) {
+                float y = lg.titleRect.y;
+                if (!grp.title.empty()) {
+                    float tx = lg.titleRect.x + (grp.flush ? 0 : pt(t.rowInset));
+                    // Символ перед заголовком — папка [M] s4
+                    if (!grp.titleSymbol.empty()) {
+                        design().drawSymbol(d2d, grp.titleSymbol, D2D1::Point2F(tx + pt(t.titleSymbolX), y + pt(t.sectionLine) / 2),
+                                            pt(t.titleSymbolSize), brush(c.label));
+                        tx += pt(t.titleSymbolGap);
+                    }
+                    design().drawText(d2d, font(t.sectionTitleSize, DWRITE_FONT_WEIGHT_BOLD), grp.title,
+                                      D2D1::RectF(tx, y, lg.titleRect.right(), y + pt(t.sectionLine)), brush(c.label));
+                    if (const RectF lr = titleLinkRect(g); lr.w > 0)
+                        design().drawText(d2d, font(t.descSize, DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Trailing), grp.titleLink,
+                                          D2D1::RectF(lg.titleRect.cx(), lr.y, lr.right(), lr.bottom()),
+                                          brush(pressTitleLink_ == g ? c.label : c.secondaryLabel));
+                    y += pt(t.sectionLine) + pt(t.descGap);
+                }
+                if (!grp.desc.empty())
+                    if (auto lay = wrapped(font(t.descSize), grp.desc, lg.titleRect.w - pt(t.rowInset) * 2, pt(t.descLine)))
+                        d2d->DrawTextLayout(D2D1::Point2F(lg.titleRect.x + pt(t.rowInset), y), lay.Get(), brush(c.secondaryLabel));
             }
-            if (!grp.desc.empty())
-                if (auto lay = wrapped(font(t.descSize), grp.desc, lg.titleRect.w - pt(t.rowInset) * 2, pt(t.descLine)))
-                    d2d->DrawTextLayout(D2D1::Point2F(lg.titleRect.x + pt(t.rowInset), y), lay.Get(), brush(c.secondaryLabel));
-        }
-        if (!grp.plain && lg.rect.h > 0 && lg.rect.bottom() > viewTop && lg.rect.y < viewBottom)
-            fillRound(d2d, lg.rect, pt(t.groupRadius), c.groupBackground);
-    }
-    for (size_t i = 0; i < rows_.size(); ++i) {
-        const LaidRow& lr = rows_[i];
-        if (lr.rect.bottom() < viewTop - pt(2) || lr.rect.y > viewBottom) continue;
-        const Group& grp = pageData_.groups[lr.group];
-        const Row& r = grp.rows[lr.row];
-        const bool fullList = r.kind == Kind::List && r.wide && !r.title.empty(); // [M] s6: таблица прямо под сегментами
-        if (!lr.first && !grp.plain && r.kind != Kind::Header && !fullList) {
-            const float sx = lr.rect.x + pt(t.separatorInset) + pt((float)r.indent * 30);
-            d2d->FillRectangle(D2D1::RectF(sx, lr.rect.y - std::max(1.0f, std::round(pt(1))), lr.rect.right() - pt(t.separatorInset), lr.rect.y),
-                               brush(c.groupSeparator));
-        }
-        // Найденная поиском строка — мягкая подсветка цветом акцента, гаснет
-        if (r.id == highlightRow_ && !r.id.empty()) {
-            const float k = (float)clamp01(anim("highlight", 0).value());
-            if (k > 0.01f) fillRound(d2d, lr.rect, pt(t.groupRadius) * 0.6f, withA(c.focusRing, k * 0.5f));
-        }
-        ComPtr<ID2D1Layer> clipLayer;
-        if (fullList && !grp.plain) {
-            // Фон таблицы во всю ширину — внутри скругления группы
-            const LaidGroup& lg = groups_[lr.group];
-            if (auto geo = makeContinuousRect(env_.dev->d2dFactory.Get(), toD2D(lg.rect), pt(t.groupRadius), env_.cfg->theme().cornerExponent)) {
-                d2d->CreateLayer(&clipLayer);
-                d2d->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), geo.Get()), clipLayer.Get());
+            if (!grp.plain && lg.rect.h > 0 && lg.rect.bottom() > viewTop && lg.rect.y < viewBottom)
+                fillRound(d2d, lg.rect, pt(t.groupRadius), c.groupBackground);
+            if (grp.leadingDraw && lg.leading.h > 0 && lg.leading.bottom() > viewTop && lg.leading.y < viewBottom) {
+                DrawCtx ctx{d2d, this, lg.leading, scale_};
+                grp.leadingDraw(ctx);
             }
         }
-        rp.draw(d2d, r, lr.rect, (int)i == hoverRow_ ? hoverPart_ : -1, (int)i == pressRow_ ? pressPart_ : -1, (int)i == hoverRow_);
-        if (clipLayer) d2d->PopLayer();
+        for (size_t i = 0; i < rows_.size(); ++i) {
+            const LaidRow& lr = rows_[i];
+            if (lr.group < from || lr.group >= to) continue;
+            if (lr.rect.bottom() < viewTop - pt(2) || lr.rect.y > viewBottom) continue;
+            const Group& grp = pageData_.groups[lr.group];
+            const Row& r = grp.rows[lr.row];
+            const bool fullList = r.kind == Kind::List && r.wide && !r.title.empty(); // [M] s6: таблица прямо под сегментами
+            if (!lr.first && !grp.plain && r.kind != Kind::Header && !fullList) {
+                const float sx = lr.rect.x + pt(t.separatorInset) + pt((float)r.indent * 30);
+                d2d->FillRectangle(D2D1::RectF(sx, lr.rect.y - std::max(1.0f, std::round(pt(1))), lr.rect.right() - pt(t.separatorInset), lr.rect.y),
+                                   brush(c.groupSeparator));
+            }
+            // Найденная поиском строка — мягкая подсветка цветом акцента, гаснет
+            if (r.id == highlightRow_ && !r.id.empty()) {
+                const float k = (float)clamp01(anim("highlight", 0).value());
+                if (k > 0.01f) fillRound(d2d, lr.rect, pt(t.groupRadius) * 0.6f, withA(c.focusRing, k * 0.5f));
+            }
+            ComPtr<ID2D1Layer> clipLayer;
+            if (fullList && !grp.plain) {
+                // Фон таблицы во всю ширину — внутри скругления группы
+                const LaidGroup& lg = groups_[lr.group];
+                if (auto geo = makeContinuousRect(env_.dev->d2dFactory.Get(), toD2D(lg.rect), pt(t.groupRadius), env_.cfg->theme().cornerExponent)) {
+                    d2d->CreateLayer(&clipLayer);
+                    d2d->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), geo.Get()), clipLayer.Get());
+                }
+            }
+            rp.draw(d2d, r, lr.rect, (int)i == hoverRow_ ? hoverPart_ : -1, (int)i == pressRow_ ? pressPart_ : -1, (int)i == hoverRow_);
+            if (clipLayer) d2d->PopLayer();
+        }
+    };
+    // Неподвижная шапка — без прокрутки; остальное — только под её линией
+    if (pinned > 0) {
+        d2d->SetTransform(D2D1::Matrix3x2F::Translation(-colW, 0));
+        drawGroups(0, pinned, 0, height_);
+        d2d->PushAxisAlignedClip(D2D1::RectF(colW, heroLine_ + std::max(1.0f, std::round(pt(1))), width_, height_), D2D1_ANTIALIAS_MODE_ALIASED);
     }
+    d2d->SetTransform(D2D1::Matrix3x2F::Translation(-colW, off));
+    drawGroups(pinned, (int)groups_.size(), scroll_.value(), scroll_.value() + height_);
     // Кнопки внизу справа и «?»
     if (!pageData_.buttons.empty() || pageData_.help) {
         float y = (groups_.empty() ? pt(t.contentTop) : groups_.back().rect.bottom()) + pt(t.footerTop);
@@ -1266,10 +1315,12 @@ void PrefsWindow::drawContent(ID2D1DeviceContext* d2d) {
             x = b.x - pt(t.footerGap);
         }
     }
+    if (pinned > 0) d2d->PopAxisAlignedClip();
     d2d->SetTransform(D2D1::Matrix3x2F::Identity());
-    // Полоса прокрутки содержимого — справа, во всю высоту под панелью инструментов
-    const RectF track{width_ - colW - pt(t.scrollbarInset + t.scrollbarWidth), pt(t.toolbarHeight + 8), pt(t.scrollbarWidth),
-                      height_ - pt(t.toolbarHeight + 8) - pt(t.scrollbarInset + 4)};
+    // Полоса прокрутки содержимого — справа, во всю высоту под панелью инструментов (у страницы с шапкой — под линией)
+    const float trackTop = heroLine_ >= 0 ? heroLine_ + pt(8) : pt(t.toolbarHeight + 8);
+    const RectF track{width_ - colW - pt(t.scrollbarInset + t.scrollbarWidth), trackTop, pt(t.scrollbarWidth),
+                      height_ - trackTop - pt(t.scrollbarInset + 4)};
     drawScrollbar(d2d, track, scroll_.value(), scroll_.max(), height_, drag_ == Drag::ScrollContent);
 }
 
@@ -1455,7 +1506,8 @@ bool PrefsWindow::tick(double dt) {
     anim |= sideScroll_.step(dt);
     // Заголовок панели инструментов и эффект края — по прокрутке
     const auto& t = T();
-    const bool scrolled = scroll_.value() > pt(1);
+    // У страницы с неподвижной шапкой содержимое уходит под её линию, а не под панель инструментов — края нет
+    const bool scrolled = scroll_.value() > pt(1) && heroLine_ < 0;
     float headerBottom = pt(t.contentTop);
     if (!pageData_.groups.empty() && !pageData_.groups.front().rows.empty() &&
         pageData_.groups.front().rows.front().kind == Kind::Header && !rows_.empty())
@@ -1539,7 +1591,7 @@ bool PrefsWindow::testFind(const std::string& rowId, RectF& out) {
     for (const LaidRow& lr : rows_) {
         const Row& r = pageData_.groups[lr.group].rows[lr.row];
         if (r.id == rowId) {
-            out = RectF{lr.rect.x / scale_, (lr.rect.y - scroll_.value()) / scale_, lr.rect.w / scale_, lr.rect.h / scale_};
+            out = RectF{lr.rect.x / scale_, (lr.rect.y - rowScroll(lr.group)) / scale_, lr.rect.w / scale_, lr.rect.h / scale_};
             return true;
         }
     }

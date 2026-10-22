@@ -12,7 +12,7 @@ namespace {
 const char* kindName(Kind k) {
     static const char* names[] = {"Nav",    "Switch",    "Popup",    "Slider", "SliderPair", "Segmented", "Check", "Checks",
                                   "Radio",  "Button",    "Info",     "Text",   "Header",     "HeaderRow", "Swatches", "Tiles",
-                                  "List",   "Stepper",   "Field",    "Status", "Progress",   "Custom"};
+                                  "List",   "Stepper",   "Field",    "Status", "Progress",   "Buttons",  "Custom"};
     const size_t i = (size_t)k;
     return i < std::size(names) ? names[i] : "?";
 }
