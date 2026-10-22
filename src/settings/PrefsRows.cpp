@@ -1,0 +1,867 @@
+// Строки страницы «Системных настроек»: высота, раскладка, рисование и попадания всех видов строк и элементов
+// управления. Размеры — theme.json → prefs ([M] замеры по записям Mac пользователя, docs/settings-app.md)
+#include "settings/PrefsWindow.h"
+#include "render/Draw2D.h"
+
+namespace tahoe::prefs {
+
+namespace {
+
+Color withA(Color c, float k) {
+    c.a *= k;
+    return c;
+}
+
+Color mixC(Color a, Color b, float t) {
+    return Color{a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t};
+}
+
+bool hasIcon(const Row& r) { return !r.icon.empty() && r.kind != Kind::Header && r.kind != Kind::HeaderRow; }
+
+} // namespace
+
+// ───────────────────────────── размеры ─────────────────────────────
+
+float RowPainter::descHeight(const Row& r, float width) {
+    if (r.desc.empty() && r.link.empty()) return 0;
+    const auto& t = w_.T();
+    std::wstring text = r.desc;
+    if (!r.link.empty()) text += (text.empty() ? L"" : L" ") + r.link;
+    auto lay = w_.wrapped(w_.font(t.descSize), text, std::max(1.0f, width), w_.pt(t.descLine));
+    DWRITE_TEXT_METRICS m{};
+    if (lay) lay->GetMetrics(&m);
+    return std::ceil(m.height);
+}
+
+float RowPainter::buttonWidth(const std::wstring& title) {
+    const auto& t = w_.T();
+    return std::ceil(design().measure(w_.font(t.buttonTextSize), title)) + w_.pt(t.buttonPadH) * 2;
+}
+
+float RowPainter::popupWidth(const Row& r) {
+    const auto& t = w_.T();
+    const std::string cur = r.choice ? r.choice() : "";
+    std::wstring label;
+    bool icon = false;
+    for (const Option& o : r.options)
+        if (o.key == cur) {
+            label = o.title;
+            icon = o.color.a > 0;
+        }
+    return std::ceil(design().measure(w_.font(t.textSize), label)) + w_.pt(t.popupTextGap) + w_.pt(t.popupCircle) + (icon ? w_.pt(18) : 0);
+}
+
+float RowPainter::height(const Row& r, float width) {
+    const auto& t = w_.T();
+    auto P = [&](float v) { return w_.pt(v); };
+    const float textLeft = hasIcon(r) ? P(t.rowTextX) : P(t.rowInset) + P((float)r.indent * 30);
+    // Описание переносится в ширину строки минус элемент справа
+    float controlW = 0;
+    switch (r.kind) {
+    case Kind::Switch: controlW = P(t.switchWidth) + P(t.controlGap); break;
+    case Kind::Popup: controlW = popupWidth(r) + P(t.controlGap); break;
+    case Kind::Button: controlW = buttonWidth(r.value) + P(t.controlGap); break;
+    case Kind::HeaderRow: controlW = r.set ? P(t.switchWidth) + P(t.controlGap) : 0; break;
+    default: break;
+    }
+    const float descW = width - textLeft - P(t.rowInset) - controlW;
+    const float desc = descHeight(r, r.kind == Kind::HeaderRow ? width - P(50) - P(t.rowInset) - controlW : descW);
+    const float descBlock = desc > 0 ? P(t.descGap) + desc : 0;
+    switch (r.kind) {
+    case Kind::Header: {
+        // Шапка: значок, название, описание по центру
+        std::wstring text = r.desc;
+        if (!r.link.empty()) text += (text.empty() ? L"" : L" ") + r.link;
+        auto lay = w_.wrapped(w_.font(t.headerDescSize), text, width - P(t.headerDescInset * 2), P(t.headerDescLine));
+        DWRITE_TEXT_METRICS m{};
+        if (lay && !text.empty()) lay->GetMetrics(&m);
+        return P(t.headerIconTop + t.headerIcon + t.headerTitleGap + t.headerTitleLine + t.headerDescGap) + std::ceil(m.height) +
+               P(t.headerPadBottom);
+    }
+    case Kind::HeaderRow:
+        return std::max(P(t.headerRowIcon) + P(16), P(t.rowPadV) * 2 + P(16) + descBlock);
+    case Kind::Nav:
+        if (!r.subtitle.empty()) return P(t.rowPadV) * 2 + P(16) + P(16) + descBlock;
+        return std::max(hasIcon(r) ? P(t.iconRowHeight) : P(t.rowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
+    case Kind::Popup: return std::max(P(t.popupRowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
+    case Kind::Slider:
+        if (r.wide || !r.minLabel.empty()) return P(t.rowPadV) * 2 + P(16) + P(6) + P(t.sliderKnobHeight) + P(12) + descBlock;
+        return std::max(P(t.rowHeight) + (r.ticks > 0 ? P(4) : 0), P(t.rowPadV) * 2 + P(16) + descBlock);
+    case Kind::SliderPair: return P(t.rowPadV) + P(16) + P(6) + P(t.sliderKnobHeight) + P(12) + P(t.rowPadV) - P(1);
+    case Kind::Segmented: return r.wide ? P(t.segmentHeight) + P(t.rowPadV) * 2 : std::max(P(t.popupRowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
+    case Kind::Radio: {
+        float h = P(t.rowPadV) + (r.title.empty() ? 0 : P(16) + P(6)) + P(t.radioRowHeight) * (float)r.options.size() + P(4);
+        return h + descBlock;
+    }
+    case Kind::Text: return P(t.rowPadV) * 2 + desc;
+    case Kind::Tiles: return P(t.rowPadV) * 2 + P(t.tileHeight) + P(4) + P(14) + (r.title.empty() ? 0 : 0) + descBlock;
+    case Kind::Swatches: return P(t.rowPadV) * 2 + P(t.swatchSize) + P(6) + P(14);
+    case Kind::List: {
+        const bool header = !r.title.empty() && r.wide;
+        return P(t.rowPadV) + (header ? P(t.listHeaderHeight) : 0) + P(t.listRowHeight) * (float)r.options.size() + P(t.rowPadV) * 0.6f;
+    }
+    case Kind::Status: return std::max(P(t.iconRowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
+    case Kind::Progress: return P(t.rowPadV) * 2 + P(16) + P(8) + P(20) + P(8) + P(14);
+    case Kind::Custom: return r.height ? r.height(width) : P(t.rowHeight);
+    default: return std::max(P(t.rowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
+    }
+}
+
+RectF RowPainter::control(const Row& r, RectF row) {
+    const auto& t = w_.T();
+    auto P = [&](float v) { return w_.pt(v); };
+    const float right = row.right() - P(t.rowInset);
+    const float lineCy = (r.desc.empty() && r.link.empty() && r.subtitle.empty()) ? row.cy() : row.y + P(t.rowPadV) + P(8);
+    switch (r.kind) {
+    case Kind::Switch:
+        return RectF{right - P(t.switchWidth), lineCy - P(t.switchHeight) / 2, P(t.switchWidth), P(t.switchHeight)};
+    case Kind::HeaderRow:
+        return RectF{right - P(t.switchWidth), row.y + P(t.rowPadV) + P(8) - P(t.switchHeight) / 2, P(t.switchWidth), P(t.switchHeight)};
+    case Kind::Popup: {
+        const float w = popupWidth(r);
+        return RectF{row.right() - P(12) - w, lineCy - P(t.popupCircle) / 2, w, P(t.popupCircle)};
+    }
+    case Kind::Button:
+    case Kind::Status: {
+        const float w = buttonWidth(r.value);
+        return RectF{right - w, lineCy - P(t.buttonHeight) / 2, w, P(t.buttonHeight)};
+    }
+    case Kind::Slider: {
+        if (r.wide || !r.minLabel.empty()) {
+            const float y = row.y + P(t.rowPadV) + P(16) + P(6);
+            return RectF{row.x + P(t.rowInset), y, row.w - P(t.rowInset) * 2, P(t.sliderKnobHeight)};
+        }
+        const float iconW = (!r.minIcon.empty() ? P(t.sliderIcon) + P(t.sliderIconGap) : 0);
+        const float iconW2 = (!r.maxIcon.empty() ? P(t.sliderIcon) + P(t.sliderIconGap) : 0);
+        const float w = P(t.sliderWidth) + iconW + iconW2;
+        return RectF{right - w, lineCy - P(t.sliderKnobHeight) / 2, w, P(t.sliderKnobHeight)};
+    }
+    case Kind::Segmented: {
+        if (r.wide) return RectF{row.x + P(t.rowInset), row.y + P(t.rowPadV), row.w - P(t.rowInset) * 2, P(t.segmentHeight)};
+        float w = 0;
+        for (const Option& o : r.options) w = std::max(w, design().measure(w_.font(t.textSize), o.title));
+        w = (w + P(24)) * (float)r.options.size();
+        return RectF{right - w, lineCy - P(t.segmentHeight) / 2, w, P(t.segmentHeight)};
+    }
+    case Kind::Stepper:
+        return RectF{right - P(t.stepperWidth), lineCy - P(t.stepperHeight) / 2, P(t.stepperWidth), P(t.stepperHeight)};
+    case Kind::Field: {
+        const float w = std::min(row.w * 0.55f, P(260));
+        return RectF{right - w, lineCy - P(t.fieldHeight) / 2, w, P(t.fieldHeight)};
+    }
+    default:
+        return RectF{right, row.cy(), 0, 0};
+    }
+}
+
+RectF RowPainter::sliderTrack(const Row& r, RectF row, bool second) {
+    const auto& t = w_.T();
+    auto P = [&](float v) { return w_.pt(v); };
+    if (r.kind == Kind::SliderPair) {
+        // Два ползунка рядом [M] s5 «Панель Dock»: каждый — в своей половине строки
+        const float half = (row.w - P(t.rowInset) * 3) / 2;
+        const float x = row.x + P(t.rowInset) + (second ? half + P(t.rowInset) * 2.6f : 0);
+        const float y = row.y + P(t.rowPadV) + P(16) + P(6);
+        return RectF{x, y, half - (second ? P(t.rowInset) * 1.6f : 0), P(t.sliderKnobHeight)};
+    }
+    RectF c = control(r, row);
+    if (!(r.wide || !r.minLabel.empty())) {
+        if (!r.minIcon.empty()) {
+            c.x += P(t.sliderIcon) + P(t.sliderIconGap);
+            c.w -= P(t.sliderIcon) + P(t.sliderIconGap);
+        }
+        if (!r.maxIcon.empty()) c.w -= P(t.sliderIcon) + P(t.sliderIconGap);
+    }
+    return c;
+}
+
+double RowPainter::sliderValue(const Row& r, RectF row, float x, bool second) {
+    const auto& t = w_.T();
+    const RectF tr = sliderTrack(r, row, second);
+    const float kw = w_.pt(t.sliderKnobWidth);
+    const double k = std::clamp((x - tr.x - kw / 2) / std::max(1.0f, tr.w - kw), 0.0f, 1.0f);
+    const double mn = second ? r.min2 : r.min, mx = second ? r.max2 : r.max;
+    double v = mn + k * (mx - mn);
+    if (r.step > 0) v = mn + std::round((v - mn) / r.step) * r.step;
+    return std::clamp(v, std::min(mn, mx), std::max(mn, mx));
+}
+
+// ───────────────────────────── элементы ─────────────────────────────
+
+void RowPainter::drawSwitch(ID2D1DeviceContext* d2d, RectF c, float t, bool pressed, bool enabled) {
+    const auto& T = w_.T();
+    const PrefsColors& C = w_.C();
+    const float a = enabled ? 1.0f : 0.45f;
+    const float tc = std::clamp(t, 0.0f, 1.0f);
+    // Дорожка — капсула: серая → синяя; «таблетка» — белая, чуть вытягивается, пока нажата [M] s5: 36 × 16, таблетка 21 × 13.5
+    w_.fillRound(d2d, c, c.h / 2, withA(mixC(C.switchOff, C.switchOn, tc), a));
+    const float in = w_.pt(T.switchKnobInset);
+    float kw = w_.pt(T.switchKnobWidth) * (pressed ? 1.0f + T.switchPressStretch : 1.0f);
+    const float kh = w_.pt(T.switchKnobHeight);
+    const float x = c.x + in + (c.w - in * 2 - kw) * t;
+    const RectF k{x, c.cy() - kh / 2, kw, kh};
+    w_.fillRound(d2d, RectF{k.x, k.y + w_.pt(0.5f), k.w, k.h}, kh / 2, withA(C.switchKnobShadow, a));
+    w_.fillRound(d2d, k, kh / 2, withA(C.switchKnob, a));
+}
+
+void RowPainter::drawCheck(ID2D1DeviceContext* d2d, RectF c, float t, bool pressed, bool enabled) {
+    const auto& T = w_.T();
+    const PrefsColors& C = w_.C();
+    const float a = enabled ? 1.0f : 0.45f;
+    Color fill = mixC(C.checkOff, C.checkOn, t);
+    if (pressed) fill = mixC(fill, Color{0, 0, 0, fill.a}, 0.15f);
+    w_.fillRound(d2d, c, w_.pt(T.checkRadius), withA(fill, a));
+    if (t > 0.02f) {
+        ComPtr<ID2D1PathGeometry> geo;
+        w_.device()->d2dFactory->CreatePathGeometry(&geo);
+        ComPtr<ID2D1GeometrySink> sink;
+        if (geo && SUCCEEDED(geo->Open(&sink))) {
+            sink->BeginFigure(D2D1::Point2F(c.x + c.w * 0.25f, c.y + c.h * 0.52f), D2D1_FIGURE_BEGIN_HOLLOW);
+            const D2D1_POINT_2F pts[2] = {{c.x + c.w * 0.42f, c.y + c.h * 0.70f}, {c.x + c.w * 0.76f, c.y + c.h * 0.30f}};
+            sink->AddLines(pts, 2);
+            sink->EndFigure(D2D1_FIGURE_END_OPEN);
+            sink->Close();
+            ComPtr<ID2D1StrokeStyle> st;
+            w_.device()->d2dFactory->CreateStrokeStyle(
+                D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND), nullptr, 0, &st);
+            d2d->DrawGeometry(geo.Get(), w_.brush(C.checkMark, a * std::clamp(t, 0.0f, 1.0f)), w_.pt(1.9f), st.Get());
+        }
+    }
+}
+
+void RowPainter::drawRadio(ID2D1DeviceContext* d2d, RectF c, float t, bool pressed, bool enabled) {
+    const auto& T = w_.T();
+    const PrefsColors& C = w_.C();
+    const float a = enabled ? 1.0f : 0.45f;
+    Color fill = mixC(C.checkOff, C.checkOn, t);
+    if (pressed) fill = mixC(fill, Color{0, 0, 0, fill.a}, 0.15f);
+    d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(c.cx(), c.cy()), c.w / 2, c.h / 2), w_.brush(fill, a));
+    if (t > 0.02f) {
+        const float r = w_.pt(T.radioDot) * 0.5f * std::clamp(t, 0.0f, 1.0f);
+        d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(c.cx(), c.cy()), r, r), w_.brush(C.checkMark, a));
+    }
+}
+
+void RowPainter::drawButton(ID2D1DeviceContext* d2d, RectF c, const std::wstring& title, bool pressed, bool enabled, bool primary, bool hover) {
+    const auto& T = w_.T();
+    const PrefsColors& C = w_.C();
+    const float a = enabled ? 1.0f : 0.45f;
+    Color fill = primary ? C.buttonDefault : (pressed ? C.buttonPressed : C.button);
+    if (primary && pressed) fill = mixC(fill, Color{0, 0, 0, 1}, 0.15f);
+    (void)hover;
+    // [M] s2: кнопки Tahoe — капсулы 24 pt, заливка — фон, затемнённый на ~9 %
+    w_.fillRound(d2d, c, c.h / 2, withA(fill, a));
+    design().drawText(d2d, w_.font(T.buttonTextSize, DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Center), title, toD2D(c),
+                      w_.brush(primary ? C.buttonDefaultText : C.buttonText, a));
+}
+
+void RowPainter::drawHelp(ID2D1DeviceContext* d2d, RectF c, bool pressed) {
+    const PrefsColors& C = w_.C();
+    d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(c.cx(), c.cy()), c.w / 2, c.h / 2), w_.brush(pressed ? C.buttonPressed : C.button));
+    design().drawSymbol(d2d, "questionmark", D2D1::Point2F(c.cx(), c.cy()), c.h * 0.5f, w_.brush(C.buttonText), DWRITE_FONT_WEIGHT_SEMI_BOLD);
+}
+
+void RowPainter::drawPopupButton(ID2D1DeviceContext* d2d, RectF c, const std::wstring& value, const Icon& icon, bool pressed, bool enabled) {
+    const auto& T = w_.T();
+    const PrefsColors& C = w_.C();
+    const float a = enabled ? 1.0f : 0.45f;
+    const float d = w_.pt(T.popupCircle);
+    const float cx = c.right() - d / 2;
+    const float textRight = cx - d / 2 - w_.pt(T.popupTextGap);
+    const Font f = w_.font(T.textSize, DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Trailing);
+    design().drawText(d2d, f, value, D2D1::RectF(c.x - w_.pt(4), c.cy() - w_.pt(10), textRight, c.cy() + w_.pt(10)), w_.brush(C.label, a));
+    if (icon.type == Icon::Type::Dot) {
+        const float tw = design().measure(w_.font(T.textSize), value);
+        const float dr = w_.pt(6.5f);
+        const float dx = textRight - tw - w_.pt(6) - dr;
+        d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(dx, c.cy()), dr, dr), w_.brush(icon.tint, a));
+    }
+    d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, c.cy()), d / 2, d / 2), w_.brush(pressed ? C.buttonPressed : C.popupCircle, a));
+    design().drawSymbol(d2d, "chevron.up.chevron.down", D2D1::Point2F(cx, c.cy()), w_.pt(T.popupGlyph), w_.brush(C.popupGlyph, a),
+                        DWRITE_FONT_WEIGHT_SEMI_BOLD);
+}
+
+void RowPainter::drawSlider(ID2D1DeviceContext* d2d, RectF track, float t, int ticks, bool pressed, bool enabled) {
+    const auto& T = w_.T();
+    const PrefsColors& C = w_.C();
+    const float a = enabled ? 1.0f : 0.45f;
+    const float th = w_.pt(T.sliderTrack), kw = w_.pt(T.sliderKnobWidth), kh = w_.pt(T.sliderKnobHeight);
+    const float cy = track.cy();
+    const float kx = track.x + kw / 2 + (track.w - kw) * std::clamp(t, 0.0f, 1.0f);
+    w_.fillRound(d2d, RectF{track.x, cy - th / 2, track.w, th}, th / 2, withA(C.sliderTrack, a));
+    w_.fillRound(d2d, RectF{track.x, cy - th / 2, kx - track.x, th}, th / 2, withA(C.sliderFill, a));
+    // Деления под дорожкой [M] s5 (размер Dock), s6 (громкость)
+    if (ticks > 1)
+        for (int i = 0; i < ticks; ++i) {
+            const float x = track.x + kw / 2 + (track.w - kw) * (float)i / (float)(ticks - 1);
+            d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x, cy + kh / 2 + w_.pt(T.sliderTickGap)), w_.pt(1), w_.pt(1)), w_.brush(C.sliderTick, a));
+        }
+    // Ручка — белая «таблетка» с тенью (зажатая — чуть шире)
+    const float k = pressed ? 1.08f : 1.0f;
+    const RectF knob{kx - kw * k / 2, cy - kh / 2, kw * k, kh};
+    w_.fillRound(d2d, RectF{knob.x - w_.pt(0.5f), knob.y + w_.pt(0.5f), knob.w + w_.pt(1), knob.h + w_.pt(0.5f)}, kh / 2, withA(C.sliderKnobShadow, a * 0.6f));
+    w_.fillRound(d2d, knob, kh / 2, withA(C.sliderKnob, a));
+}
+
+void RowPainter::drawSpinner(ID2D1DeviceContext* d2d, float cx, float cy, float size) {
+    // Индикатор ожидания macOS: 8 лепестков, яркость бежит по кругу
+    const PrefsColors& C = w_.C();
+    const double period = w_.config()->motion().prefs.spinnerPeriod;
+    const double phase = std::fmod(w_.clock() / std::max(0.1, period), 1.0);
+    const int n = 8;
+    for (int i = 0; i < n; ++i) {
+        const float ang = (float)(2 * kPi * i / n - kPi / 2);
+        const float r0 = size * 0.22f, r1 = size * 0.48f;
+        const double lead = std::fmod(phase * n - i + n, (double)n) / n;
+        const float alpha = 0.25f + 0.75f * (float)(1.0 - lead);
+        d2d->DrawLine(D2D1::Point2F(cx + std::cos(ang) * r0, cy + std::sin(ang) * r0), D2D1::Point2F(cx + std::cos(ang) * r1, cy + std::sin(ang) * r1),
+                      w_.brush(C.secondaryLabel, alpha), std::max(1.0f, size * 0.12f));
+    }
+}
+
+void RowPainter::drawChevron(ID2D1DeviceContext* d2d, float cx, float cy, Color c) {
+    design().drawSymbol(d2d, "chevron.right", D2D1::Point2F(cx, cy), w_.pt(w_.T().chevronSize), w_.brush(c), DWRITE_FONT_WEIGHT_SEMI_BOLD);
+}
+
+// ───────────────────────────── текст строки ─────────────────────────────
+
+void RowPainter::drawText(ID2D1DeviceContext* d2d, const Row& r, RectF area, float topY) {
+    const auto& t = w_.T();
+    const PrefsColors& C = w_.C();
+    const float a = r.enabled ? 1.0f : 0.45f;
+    const Font f = w_.font(t.textSize, r.bold ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_REGULAR);
+    design().drawText(d2d, f, r.title, D2D1::RectF(area.x, topY, area.right(), topY + w_.pt(16)), w_.brush(C.label, a));
+    float y = topY + w_.pt(16);
+    if (!r.subtitle.empty()) {
+        float x = area.x;
+        if (r.statusColor.a > 0) {
+            const float d = w_.pt(w_.T().dotSize);
+            d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x + d / 2, y + w_.pt(7.5f)), d / 2, d / 2), w_.brush(r.statusColor, a));
+            x += d + w_.pt(6);
+        }
+        design().drawText(d2d, w_.font(t.descSize), r.subtitle, D2D1::RectF(x, y, area.right(), y + w_.pt(15)), w_.brush(C.secondaryLabel, a));
+        y += w_.pt(16);
+    }
+    if (!r.desc.empty() || !r.link.empty()) {
+        y += w_.pt(t.descGap);
+        std::wstring text = r.desc;
+        const UINT32 linkStart = (UINT32)(text.empty() ? 0 : text.size() + 1);
+        if (!r.link.empty()) text += (text.empty() ? L"" : L" ") + r.link;
+        auto lay = w_.wrapped(w_.font(t.descSize), text, area.w, w_.pt(t.descLine));
+        if (!lay) return;
+        ComPtr<ID2D1SolidColorBrush> link;
+        if (!r.link.empty() && SUCCEEDED(d2d->CreateSolidColorBrush(toD2D(withA(C.link, a)), &link)))
+            lay->SetDrawingEffect(link.Get(), DWRITE_TEXT_RANGE{linkStart, (UINT32)r.link.size()});
+        d2d->DrawTextLayout(D2D1::Point2F(area.x, y), lay.Get(), w_.brush(C.secondaryLabel, a));
+    }
+}
+
+// ───────────────────────────── строка целиком ─────────────────────────────
+
+void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hoverPart, int pressPart, bool rowHover) {
+    const auto& t = w_.T();
+    const PrefsColors& C = w_.C();
+    auto P = [&](float v) { return w_.pt(v); };
+    const float a = r.enabled ? 1.0f : 0.45f;
+    const RectF c = control(r, row);
+    const bool oneLine = r.desc.empty() && r.link.empty() && r.subtitle.empty();
+    const float textTop = oneLine ? row.cy() - P(8) : row.y + P(t.rowPadV);
+    float textLeft = row.x + P(t.rowInset) + P((float)r.indent * 30);
+    (void)rowHover;
+    (void)hoverPart;
+
+    // Значок слева (строки-переходы, строки приложений); у строки-флажка значок — после флажка
+    if (hasIcon(r) && r.kind != Kind::Check) {
+        const float s = P(r.subtitle.empty() ? t.rowIcon : 30);
+        const float cy = oneLine ? row.cy() : row.y + P(t.rowPadV) + (r.subtitle.empty() ? P(8) : P(16));
+        w_.drawIcon(d2d, r.icon, RectF{row.x + P(t.rowIconX) - s / 2, cy - s / 2, s, s}, a);
+        textLeft = row.x + P(r.subtitle.empty() ? t.rowTextX : 50);
+    }
+
+    switch (r.kind) {
+    case Kind::Header: {
+        // Шапка панели [M] s1/s3: значок 52 по центру, название 22 полужирным, описание 13 pt по центру
+        const float is = P(t.headerIcon);
+        const float cx = row.cx();
+        w_.drawIcon(d2d, r.icon, RectF{cx - is / 2, row.y + P(t.headerIconTop), is, is});
+        float y = row.y + P(t.headerIconTop) + is + P(t.headerTitleGap);
+        Font tf = w_.font(t.headerTitleSize, (DWRITE_FONT_WEIGHT)(int)t.headerTitleWeight, TextAlign::Center);
+        tf.tracking = P(t.headerTitleTracking);
+        design().drawText(d2d, tf, r.title, D2D1::RectF(row.x, y, row.right(), y + P(t.headerTitleLine)), w_.brush(C.label));
+        y += P(t.headerTitleLine + t.headerDescGap);
+        std::wstring text = r.desc;
+        const UINT32 linkStart = (UINT32)(text.empty() ? 0 : text.size() + 1);
+        if (!r.link.empty()) text += (text.empty() ? L"" : L" ") + r.link;
+        if (auto lay = w_.wrapped(w_.font(t.headerDescSize), text, row.w - P(t.headerDescInset * 2), P(t.headerDescLine))) {
+            lay->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+            ComPtr<ID2D1SolidColorBrush> link;
+            if (!r.link.empty() && SUCCEEDED(d2d->CreateSolidColorBrush(toD2D(C.link), &link)))
+                lay->SetDrawingEffect(link.Get(), DWRITE_TEXT_RANGE{linkStart, (UINT32)r.link.size()});
+            d2d->DrawTextLayout(D2D1::Point2F(row.x + P(t.headerDescInset), y), lay.Get(), w_.brush(C.secondaryLabel));
+        }
+        return;
+    }
+    case Kind::HeaderRow: {
+        // Строка-шапка Wi-Fi / Bluetooth [M] s2: значок 30, название, описание со ссылкой, переключатель справа
+        const float is = P(t.headerRowIcon);
+        w_.drawIcon(d2d, r.icon, RectF{row.x + P(t.headerRowIconX) - is / 2, row.y + P(t.rowPadV) + P(2), is, is}, a);
+        Row tr = r;
+        RectF area{row.x + P(50), row.y, (r.set ? c.x - P(t.controlGap) : row.right() - P(t.rowInset)) - row.x - P(50), row.h};
+        drawText(d2d, tr, area, row.y + P(t.rowPadV));
+        if (r.set) {
+            const float k = (float)w_.anim(r.id + "#sw", r.get && r.get() ? 1.0 : 0.0).value();
+            drawSwitch(d2d, c, k, pressPart == 0, r.enabled);
+        }
+        return;
+    }
+    default: break;
+    }
+
+    // Подпись, подзаголовок, описание
+    float textRight = row.right() - P(t.rowInset);
+    switch (r.kind) {
+    case Kind::Switch:
+    case Kind::Popup:
+    case Kind::Button:
+    case Kind::Status:
+    case Kind::Stepper:
+    case Kind::Field: textRight = c.x - P(t.controlGap); break;
+    case Kind::Nav: textRight = row.right() - P(t.chevronRight) - P(14); break;
+    case Kind::Info: textRight = row.cx(); break;
+    default: break;
+    }
+    if (r.kind == Kind::Check) {
+        // Флажок слева, за ним значок (если есть) и подпись [M] s5 «Строка меню»: флажок 10…26, значок 34…54, текст с 62
+        const float cs = P(t.checkSize);
+        const float bx = row.x + P(t.rowInset) + P((float)r.indent * 30);
+        const RectF box{bx, textTop + P(8) - cs / 2, cs, cs};
+        const float k = (float)w_.anim(r.id + "#ck", r.get && r.get() ? 1.0 : 0.0).value();
+        drawCheck(d2d, box, k, pressPart >= 0, r.enabled);
+        textLeft = box.right() + P(t.checkGap);
+        if (!r.icon.empty()) {
+            const float is = P(20);
+            w_.drawIcon(d2d, r.icon, RectF{box.right() + P(8), textTop + P(8) - is / 2, is, is}, a);
+            textLeft = box.right() + P(8) + is + P(8);
+        }
+    }
+    if (r.kind == Kind::Status && r.statusColor.a > 0) {
+        const float d = P(t.dotSize);
+        d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(textLeft + d / 2, textTop + P(8)), d / 2, d / 2), w_.brush(r.statusColor, a));
+        Row tr = r;
+        tr.statusColor = Color{0, 0, 0, 0};
+        design().drawText(d2d, w_.font(t.textSize), r.title, D2D1::RectF(textLeft + d + P(6), textTop, textRight, textTop + P(16)),
+                          w_.brush(C.secondaryLabel, a));
+    } else if (r.kind == Kind::Text) {
+        Row tr = r;
+        if (auto lay = w_.wrapped(w_.font(t.descSize), r.desc + (r.link.empty() ? L"" : L" " + r.link), row.w - P(t.rowInset) * 2, P(t.descLine))) {
+            ComPtr<ID2D1SolidColorBrush> link;
+            if (!r.link.empty() && SUCCEEDED(d2d->CreateSolidColorBrush(toD2D(C.link), &link)))
+                lay->SetDrawingEffect(link.Get(), DWRITE_TEXT_RANGE{(UINT32)(r.desc.size() + 1), (UINT32)r.link.size()});
+            d2d->DrawTextLayout(D2D1::Point2F(row.x + P(t.rowInset), row.y + P(t.rowPadV)), lay.Get(), w_.brush(C.secondaryLabel, a));
+        }
+    } else if (r.kind != Kind::SliderPair && r.kind != Kind::Radio && !(r.kind == Kind::Segmented && r.wide) &&
+               !(r.kind == Kind::List && r.title.empty())) {
+        drawText(d2d, r, RectF{textLeft, row.y, textRight - textLeft, row.h}, textTop);
+    }
+
+    switch (r.kind) {
+    case Kind::Switch: {
+        const float k = (float)w_.anim(r.id + "#sw", r.get && r.get() ? 1.0 : 0.0).value();
+        drawSwitch(d2d, c, k, pressPart == 0, r.enabled);
+        break;
+    }
+    case Kind::Popup: {
+        const std::string cur = r.choice ? r.choice() : "";
+        std::wstring value;
+        Icon icon;
+        for (const Option& o : r.options)
+            if (o.key == cur) {
+                value = o.title;
+                if (o.color.a > 0) icon = Icon::dot(o.color);
+            }
+        drawPopupButton(d2d, c, value, icon, pressPart == 0, r.enabled);
+        break;
+    }
+    case Kind::Button: drawButton(d2d, c, r.value, pressPart == 0, r.enabled); break;
+    case Kind::Status:
+        if (!r.value.empty()) drawButton(d2d, c, r.value, pressPart == 0, r.enabled);
+        break;
+    case Kind::Info:
+        if (r.spinner) drawSpinner(d2d, row.right() - P(t.rowInset) - P(t.spinnerSize) / 2, row.y + (oneLine ? row.h / 2 : P(t.rowPadV + 8)), P(t.spinnerSize));
+        else
+            design().drawText(d2d, w_.font(t.textSize, DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Trailing), r.value,
+                              D2D1::RectF(row.cx() - P(40), textTop, row.right() - P(t.rowInset) - (r.info ? P(t.infoSize + 8) : 0), textTop + P(16)),
+                              w_.brush(C.secondaryLabel, a));
+        if (r.info) {
+            const float s = P(t.infoSize), cx = row.right() - P(t.rowInset) - s / 2, cy = textTop + P(8);
+            design().drawSymbol(d2d, "info.circle", D2D1::Point2F(cx, cy), s, w_.brush(C.secondaryLabel, hoverPart == 101 ? 1.0f : 0.8f));
+        }
+        break;
+    case Kind::Nav: {
+        const float chevX = row.right() - P(t.chevronRight);
+        const float cy = oneLine ? row.cy() : row.y + P(t.rowPadV) + (r.subtitle.empty() ? P(8) : P(16));
+        if (r.chevron) drawChevron(d2d, chevX, cy, C.chevron);
+        if (r.spinner) drawSpinner(d2d, chevX - P(14) - P(t.spinnerSize) / 2, cy, P(t.spinnerSize));
+        else if (!r.value.empty())
+            design().drawText(d2d, w_.font(t.textSize, DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Trailing), r.value,
+                              D2D1::RectF(row.cx() - P(60), cy - P(8), chevX - P(13), cy + P(8)), w_.brush(C.secondaryLabel, a));
+        break;
+    }
+    case Kind::Slider: {
+        const RectF tr = sliderTrack(r, row, false);
+        const double v = r.number ? r.number() : r.min;
+        const float k = (float)std::clamp((v - r.min) / std::max(1e-9, r.max - r.min), 0.0, 1.0);
+        drawSlider(d2d, tr, k, r.ticks, pressPart == 0, r.enabled);
+        if (!r.minIcon.empty())
+            design().drawSymbol(d2d, r.minIcon, D2D1::Point2F(tr.x - P(t.sliderIconGap) - P(t.sliderIcon) / 2, tr.cy()), P(t.sliderIcon) * 0.85f,
+                                w_.brush(C.secondaryLabel, a));
+        if (!r.maxIcon.empty())
+            design().drawSymbol(d2d, r.maxIcon, D2D1::Point2F(tr.right() + P(t.sliderIconGap) + P(t.sliderIcon) / 2, tr.cy()), P(t.sliderIcon),
+                                w_.brush(C.secondaryLabel, a));
+        if (!r.minLabel.empty() || !r.maxLabel.empty()) {
+            const Font lf = w_.font(t.sliderLabelSize);
+            const float ly = tr.bottom() + P(1);
+            design().drawText(d2d, lf, r.minLabel, D2D1::RectF(tr.x, ly, tr.cx(), ly + P(13)), w_.brush(C.secondaryLabel, a));
+            design().drawText(d2d, w_.font(t.sliderLabelSize, DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Trailing), r.maxLabel,
+                              D2D1::RectF(tr.cx(), ly, tr.right(), ly + P(13)), w_.brush(C.secondaryLabel, a));
+        }
+        break;
+    }
+    case Kind::SliderPair: {
+        for (int s = 0; s < 2; ++s) {
+            const RectF tr = sliderTrack(r, row, s == 1);
+            const std::wstring& title = s == 0 ? r.title : r.title2;
+            design().drawText(d2d, w_.font(t.textSize), title, D2D1::RectF(tr.x, row.y + P(t.rowPadV) - P(1), tr.right(), row.y + P(t.rowPadV) + P(15)),
+                              w_.brush(C.label, a));
+            const double v = s == 0 ? (r.number ? r.number() : r.min) : (r.number2 ? r.number2() : r.min2);
+            const double mn = s == 0 ? r.min : r.min2, mx = s == 0 ? r.max : r.max2;
+            const float k = (float)std::clamp((v - mn) / std::max(1e-9, mx - mn), 0.0, 1.0);
+            drawSlider(d2d, tr, k, s == 0 ? r.ticks : r.ticks2, pressPart == (s == 0 ? 0 : 2), r.enabled);
+            const Font lf = w_.font(t.sliderLabelSize);
+            const float ly = tr.bottom() + P(1);
+            design().drawText(d2d, lf, s == 0 ? r.minLabel : r.minLabel2, D2D1::RectF(tr.x, ly, tr.cx(), ly + P(13)), w_.brush(C.secondaryLabel, a));
+            design().drawText(d2d, w_.font(t.sliderLabelSize, DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Trailing), s == 0 ? r.maxLabel : r.maxLabel2,
+                              D2D1::RectF(tr.cx(), ly, tr.right(), ly + P(13)), w_.brush(C.secondaryLabel, a));
+        }
+        break;
+    }
+    case Kind::Segmented: {
+        const std::string cur = r.choice ? r.choice() : "";
+        w_.fillRound(d2d, c, P(t.segmentRadius), withA(C.segmentFill, a));
+        const float sw = c.w / std::max<size_t>(1, r.options.size());
+        for (size_t i = 0; i < r.options.size(); ++i) {
+            const RectF s{c.x + sw * (float)i, c.y, sw, c.h};
+            const bool sel = r.options[i].key == cur;
+            if (sel) w_.fillRound(d2d, RectF{s.x + P(t.segmentInset) * 0, s.y, s.w, s.h}, P(t.segmentRadius), withA(C.segmentSelected, a));
+            design().drawText(d2d, w_.font(t.textSize, DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Center), r.options[i].title, toD2D(s),
+                              w_.brush(sel ? C.segmentSelectedText : C.label, a));
+        }
+        break;
+    }
+    case Kind::Checks: {
+        // [M] s5: «☑ На Рабочем столе  ☐ В Постановщике» — справа
+        float x = row.right() - P(t.rowInset);
+        for (int i = (int)r.options.size() - 1; i >= 0; --i) {
+            const float tw = design().measure(w_.font(t.textSize), r.options[i].title);
+            const float cs = P(t.checkSize);
+            const float bx = x - tw - P(t.checkGap) - cs;
+            const bool on = i < (int)r.checksGet.size() && r.checksGet[i] && r.checksGet[i]();
+            const float k = (float)w_.anim(r.id + "#c" + std::to_string(i), on ? 1.0 : 0.0).value();
+            drawCheck(d2d, RectF{bx, row.cy() - cs / 2, cs, cs}, k, pressPart == i + 1, r.enabled && r.options[i].enabled);
+            design().drawText(d2d, w_.font(t.textSize), r.options[i].title, D2D1::RectF(bx + cs + P(t.checkGap), row.y, x + P(2), row.bottom()),
+                              w_.brush(C.label, r.options[i].enabled ? a : 0.45f));
+            x = bx - P(22);
+        }
+        break;
+    }
+    case Kind::Radio: {
+        float y = row.y + P(t.rowPadV);
+        if (!r.title.empty()) {
+            design().drawText(d2d, w_.font(t.textSize), r.title, D2D1::RectF(row.x + P(t.rowInset), y, row.right(), y + P(16)), w_.brush(C.label, a));
+            y += P(16) + P(6);
+        }
+        const std::string cur = r.choice ? r.choice() : "";
+        for (size_t i = 0; i < r.options.size(); ++i) {
+            const float cs = P(t.radioSize);
+            const RectF box{row.x + P(t.rowInset), y + (P(t.radioRowHeight) - cs) / 2, cs, cs};
+            const float k = (float)w_.anim(r.id + "#r" + r.options[i].key, r.options[i].key == cur ? 1.0 : 0.0).value();
+            drawRadio(d2d, box, k, pressPart == (int)i + 1, r.enabled && r.options[i].enabled);
+            design().drawText(d2d, w_.font(t.textSize), r.options[i].title, D2D1::RectF(box.right() + P(t.checkGap), y, row.right(), y + P(t.radioRowHeight)),
+                              w_.brush(C.label, r.options[i].enabled ? a : 0.45f));
+            y += P(t.radioRowHeight);
+        }
+        break;
+    }
+    case Kind::Tiles: {
+        // Плитки с картинкой и подписью справа [M] s4 «Оформление»: выбранная — синяя рамка и полужирная подпись
+        const std::string cur = r.choice ? r.choice() : "";
+        const float tw = P(t.tileWidth), th = P(t.tileHeight);
+        float x = row.right() - P(t.rowInset) - tw * (float)r.options.size() - P(t.tileGap) * (float)(r.options.size() - 1);
+        for (size_t i = 0; i < r.options.size(); ++i) {
+            const Option& o = r.options[i];
+            const RectF tile{x, row.y + P(t.rowPadV), tw, th};
+            const bool sel = o.key == cur;
+            if (r.draw) {
+                // Своя картинка плитки (Оформление: окна на обоях)
+                DrawCtx ctx{d2d, &w_, tile, w_.scale(), hoverPart == (int)i + 1, (int)i == pressPart - 1, r.enabled};
+                ctx.index = (int)i;
+                ctx.selected = sel;
+                r.draw(ctx);
+            } else if (o.icon.type != Icon::Type::None) {
+                w_.drawIcon(d2d, o.icon, tile, a);
+            } else {
+                w_.fillRound(d2d, tile, P(t.tileRadius), o.color.a > 0 ? o.color : C.segmentFill);
+            }
+            if (sel) {
+                const float e = P(2.5f);
+                const RectF ring{tile.x - e * 0.5f, tile.y - e * 0.5f, tile.w + e, tile.h + e};
+                d2d->DrawRoundedRectangle(D2D1::RoundedRect(toD2D(ring), P(t.tileRadius) + e * 0.5f, P(t.tileRadius) + e * 0.5f),
+                                          w_.brush(C.checkOn, a), e);
+            }
+            design().drawText(d2d, w_.font(t.tileLabelSize, sel ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Center),
+                              o.title, D2D1::RectF(tile.x - P(12), tile.bottom() + P(3), tile.right() + P(12), tile.bottom() + P(17)),
+                              w_.brush(sel ? C.label : C.secondaryLabel, a));
+            x += tw + P(t.tileGap);
+        }
+        break;
+    }
+    case Kind::Swatches: {
+        // Цвета акцента [M] s4: кружки 20 через 36, у выбранного — кольцо и подпись под ним
+        const std::string cur = r.choice ? r.choice() : "";
+        const float d = P(t.swatchSize), pitch = d + P(t.swatchGap);
+        float x = row.right() - P(t.rowInset) - d * (float)r.options.size() - P(t.swatchGap) * (float)(r.options.size() - 1);
+        const float cy = row.y + P(t.rowPadV) + d / 2;
+        for (size_t i = 0; i < r.options.size(); ++i) {
+            const Option& o = r.options[i];
+            const float cx = x + d / 2;
+            if (o.key == "multicolor") {
+                // «Многоцветный» — круг-радуга
+                const Color rainbow[6] = {{1, 0.23f, 0.19f, 1}, {1, 0.6f, 0, 1}, {1, 0.8f, 0, 1}, {0.2f, 0.78f, 0.35f, 1}, {0, 0.48f, 1, 1}, {0.69f, 0.32f, 0.87f, 1}};
+                for (int s = 0; s < 6; ++s) {
+                    ComPtr<ID2D1PathGeometry> geo;
+                    w_.device()->d2dFactory->CreatePathGeometry(&geo);
+                    ComPtr<ID2D1GeometrySink> sink;
+                    if (!geo || FAILED(geo->Open(&sink))) continue;
+                    const float a0 = (float)(2 * kPi * s / 6 - kPi / 2), a1 = (float)(2 * kPi * (s + 1) / 6 - kPi / 2);
+                    sink->BeginFigure(D2D1::Point2F(cx, cy), D2D1_FIGURE_BEGIN_FILLED);
+                    sink->AddLine(D2D1::Point2F(cx + std::cos(a0) * d / 2, cy + std::sin(a0) * d / 2));
+                    sink->AddArc(D2D1::ArcSegment(D2D1::Point2F(cx + std::cos(a1) * d / 2, cy + std::sin(a1) * d / 2), D2D1::SizeF(d / 2, d / 2), 0,
+                                                  D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_SMALL));
+                    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+                    sink->Close();
+                    d2d->FillGeometry(geo.Get(), w_.brush(rainbow[s], a));
+                }
+            } else {
+                d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), d / 2, d / 2), w_.brush(o.color, a));
+            }
+            d2d->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), d / 2 - P(0.25f), d / 2 - P(0.25f)), w_.brush(Color{0, 0, 0, 0.1f}, a), P(0.5f));
+            if (o.key == cur) {
+                const float rr = d / 2 + P(t.swatchRing) + P(1);
+                d2d->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rr, rr), w_.brush(o.key == "multicolor" ? C.checkOn : o.color, a), P(1.6f));
+                design().drawText(d2d, w_.font(t.tileLabelSize, DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Center), o.title,
+                                  D2D1::RectF(cx - P(60), cy + d / 2 + P(4), cx + P(60), cy + d / 2 + P(18)), w_.brush(C.secondaryLabel, a));
+            }
+            x += pitch - P(t.swatchGap) + P(t.swatchGap);
+        }
+        break;
+    }
+    case Kind::List: {
+        // Таблица с выбором [M] s4 (разрешения), s6 (устройства звука): строки 24, выбранная — серая плашка
+        const std::string cur = r.choice ? r.choice() : "";
+        float y = row.y + P(t.rowPadV) * 0.5f;
+        const bool header = !r.title.empty() && r.wide;
+        const float col2 = row.x + row.w * 0.64f;
+        if (header) {
+            design().drawText(d2d, w_.font(t.descSize), r.title, D2D1::RectF(row.x + P(t.rowInset), y, col2, y + P(t.listHeaderHeight)), w_.brush(C.listHeader));
+            design().drawText(d2d, w_.font(t.descSize), r.title2, D2D1::RectF(col2, y, row.right(), y + P(t.listHeaderHeight)), w_.brush(C.listHeader));
+            y += P(t.listHeaderHeight);
+        }
+        for (size_t i = 0; i < r.options.size(); ++i) {
+            const Option& o = r.options[i];
+            const RectF lr{row.x + P(t.rowInset) * (header ? 0.0f : 1.0f), y, row.w - P(t.rowInset) * (header ? 0.0f : 2.0f), P(t.listRowHeight)};
+            if (o.key == cur) w_.fillRound(d2d, lr, header ? 0 : P(t.listRadius), C.listSelection);
+            else if (pressPart == (int)i + 1) w_.fillRound(d2d, lr, header ? 0 : P(t.listRadius), withA(C.listSelection, 0.5f));
+            design().drawText(d2d, w_.font(t.textSize), o.title, D2D1::RectF(lr.x + P(t.rowInset), y, header ? col2 - P(8) : lr.right(), y + P(t.listRowHeight)),
+                              w_.brush(C.label, o.enabled ? a : 0.45f));
+            if (!o.detail.empty())
+                design().drawText(d2d, w_.font(t.textSize), o.detail, D2D1::RectF(header ? col2 : lr.cx(), y, lr.right() - P(t.rowInset), y + P(t.listRowHeight)),
+                                  w_.brush(header ? C.label : C.secondaryLabel, a));
+            y += P(t.listRowHeight);
+        }
+        break;
+    }
+    case Kind::Stepper: {
+        const double v = r.number ? r.number() : 0;
+        design().drawText(d2d, w_.font(t.textSize, DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Trailing), r.format ? r.format(v) : std::to_wstring((int)v),
+                          D2D1::RectF(c.x - P(120), c.y, c.x - P(8), c.bottom()), w_.brush(C.label, a));
+        w_.fillRound(d2d, c, P(6), withA(C.button, a));
+        design().drawSymbol(d2d, "chevron.up", D2D1::Point2F(c.cx(), c.y + c.h * 0.28f), P(8), w_.brush(C.label, a), DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        design().drawSymbol(d2d, "chevron.down", D2D1::Point2F(c.cx(), c.y + c.h * 0.72f), P(8), w_.brush(C.label, a), DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        break;
+    }
+    case Kind::Field: {
+        w_.fillRound(d2d, c, P(t.fieldRadius), C.fieldFill);
+        d2d->DrawRoundedRectangle(D2D1::RoundedRect(toD2D(c), P(t.fieldRadius), P(t.fieldRadius)),
+                                  w_.brush(w_.focusedRow(r.id) ? C.focusRing : C.fieldBorder), w_.focusedRow(r.id) ? P(2.5f) : P(1));
+        const std::wstring text = r.text ? r.text() : L"";
+        design().drawText(d2d, w_.font(t.textSize), text.empty() ? r.placeholder : text, D2D1::RectF(c.x + P(7), c.y, c.right() - P(7), c.bottom()),
+                          w_.brush(text.empty() ? C.tertiaryLabel : C.label, a));
+        break;
+    }
+    case Kind::Progress: {
+        // Полоса хранилища [M] s3: заголовок, справа «Используется: …», полоса 20 из сегментов, ниже — легенда
+        const float y = row.y + P(t.rowPadV) + P(16) + P(8);
+        const RectF bar{row.x + P(t.rowInset), y, row.w - P(t.rowInset) * 2, P(20)};
+        design().drawText(d2d, w_.font(t.textSize, DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Trailing), r.value,
+                          D2D1::RectF(row.cx() - P(80), row.y + P(t.rowPadV), row.right() - P(t.rowInset), row.y + P(t.rowPadV) + P(16)),
+                          w_.brush(C.secondaryLabel, a));
+        ComPtr<ID2D1RoundedRectangleGeometry> clip;
+        w_.device()->d2dFactory->CreateRoundedRectangleGeometry(D2D1::RoundedRect(toD2D(bar), P(4), P(4)), &clip);
+        ComPtr<ID2D1Layer> layer;
+        d2d->CreateLayer(&layer);
+        d2d->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), clip.Get()), layer.Get());
+        d2d->FillRectangle(toD2D(bar), w_.brush(C.segmentFill, 2.5f));
+        float x = bar.x;
+        for (const auto& [frac, col] : r.segments) {
+            const float wseg = bar.w * (float)std::clamp(frac, 0.0, 1.0);
+            d2d->FillRectangle(D2D1::RectF(x, bar.y, x + wseg, bar.bottom()), w_.brush(col, a));
+            x += wseg;
+            if (wseg > P(1)) d2d->FillRectangle(D2D1::RectF(x - P(1), bar.y, x, bar.bottom()), w_.brush(C.windowBackground, 0.8f));
+        }
+        d2d->PopLayer();
+        if (!r.subtitle.empty())
+            design().drawText(d2d, w_.font(t.descSize, DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Center), r.subtitle, D2D1::RectF(x, bar.y, bar.right(), bar.bottom()),
+                              w_.brush(C.label, a));
+        // Легенда
+        float lx = bar.x;
+        const float ly = bar.bottom() + P(8);
+        for (const Option& o : r.options) {
+            const float d = P(t.dotSize);
+            d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(lx + d / 2, ly + P(7)), d / 2, d / 2), w_.brush(o.color, a));
+            const float tw = design().measure(w_.font(t.descSize), o.title);
+            design().drawText(d2d, w_.font(t.descSize), o.title, D2D1::RectF(lx + d + P(4), ly, lx + d + P(4) + tw + P(4), ly + P(14)), w_.brush(C.secondaryLabel, a));
+            lx += d + P(4) + tw + P(14);
+        }
+        break;
+    }
+    case Kind::Custom:
+        if (r.draw) {
+            DrawCtx ctx{d2d, &w_, row, w_.scale(), hoverPart >= 0, pressPart >= 0, r.enabled};
+            r.draw(ctx);
+        }
+        break;
+    default: break;
+    }
+}
+
+// ───────────────────────────── попадания ─────────────────────────────
+
+int RowPainter::hit(const Row& r, RectF row, float x, float y) {
+    const auto& t = w_.T();
+    auto P = [&](float v) { return w_.pt(v); };
+    if (!row.contains(x, y)) return -1;
+    const RectF c = control(r, row);
+    auto grow = [&](RectF q, float e) { return RectF{q.x - e, q.y - e, q.w + e * 2, q.h + e * 2}; };
+    // Ссылка «Подробнее…» в описании
+    if (!r.link.empty() && r.linkAction) {
+        const bool header = r.kind == Kind::Header;
+        std::wstring text = r.desc;
+        const UINT32 linkStart = (UINT32)(text.empty() ? 0 : text.size() + 1);
+        if (!r.link.empty()) text += (text.empty() ? L"" : L" ") + r.link;
+        float ax = row.x + P(t.rowInset), ay = row.y + P(t.rowPadV) + P(16) + P(t.descGap), aw = row.w - P(t.rowInset) * 2;
+        if (header) {
+            ax = row.x + P(t.headerDescInset);
+            aw = row.w - P(t.headerDescInset * 2);
+            ay = row.y + P(t.headerIconTop + t.headerIcon + t.headerTitleGap + t.headerTitleLine + t.headerDescGap);
+        } else if (r.kind == Kind::HeaderRow) {
+            ax = row.x + P(50);
+            aw = (r.set ? c.x - P(t.controlGap) : row.right() - P(t.rowInset)) - ax;
+        } else if (r.kind == Kind::Text) {
+            ay = row.y + P(t.rowPadV);
+        }
+        if (auto lay = w_.wrapped(w_.font(header ? t.headerDescSize : t.descSize), text, aw, P(header ? t.headerDescLine : t.descLine))) {
+            if (header) lay->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+            DWRITE_HIT_TEST_METRICS hm[8];
+            UINT32 n = 0;
+            if (SUCCEEDED(lay->HitTestTextRange(linkStart, (UINT32)r.link.size(), ax, ay, hm, 8, &n)))
+                for (UINT32 i = 0; i < n; ++i)
+                    if (x >= hm[i].left && x < hm[i].left + hm[i].width && y >= hm[i].top && y < hm[i].top + hm[i].height) return 100;
+        }
+    }
+    switch (r.kind) {
+    case Kind::Switch:
+    case Kind::HeaderRow: return grow(c, P(6)).contains(x, y) ? 0 : -1;
+    case Kind::Popup:
+    case Kind::Button:
+    case Kind::Status:
+    case Kind::Field: return grow(c, P(4)).contains(x, y) ? 0 : -1;
+    case Kind::Check: return 0; // флажок — по всей строке, как у Mac
+    case Kind::Info:
+        if (r.info && x > row.right() - P(t.rowInset) - P(t.infoSize) - P(6)) return 101;
+        return -1;
+    case Kind::Slider: return grow(sliderTrack(r, row, false), P(6)).contains(x, y) ? 0 : -1;
+    case Kind::SliderPair:
+        if (grow(sliderTrack(r, row, false), P(6)).contains(x, y)) return 0;
+        if (grow(sliderTrack(r, row, true), P(6)).contains(x, y)) return 2;
+        return -1;
+    case Kind::Segmented:
+        if (!c.contains(x, y) || r.options.empty()) return -1;
+        return 1 + std::min((int)r.options.size() - 1, (int)((x - c.x) / (c.w / r.options.size())));
+    case Kind::Checks: {
+        float rx = row.right() - P(t.rowInset);
+        for (int i = (int)r.options.size() - 1; i >= 0; --i) {
+            const float tw = design().measure(w_.font(t.textSize), r.options[i].title);
+            const float cs = P(t.checkSize);
+            const float bx = rx - tw - P(t.checkGap) - cs;
+            if (x >= bx - P(3) && x < rx + P(3)) return i + 1;
+            rx = bx - P(22);
+        }
+        return -1;
+    }
+    case Kind::Radio: {
+        float ry = row.y + P(t.rowPadV) + (r.title.empty() ? 0 : P(16) + P(6));
+        for (size_t i = 0; i < r.options.size(); ++i) {
+            if (y >= ry && y < ry + P(t.radioRowHeight) && x < row.x + P(t.rowInset) + P(t.radioSize) + P(t.checkGap) +
+                                                                    design().measure(w_.font(t.textSize), r.options[i].title) + P(8))
+                return (int)i + 1;
+            ry += P(t.radioRowHeight);
+        }
+        return -1;
+    }
+    case Kind::Tiles: {
+        const float tw = P(t.tileWidth), th = P(t.tileHeight);
+        float tx = row.right() - P(t.rowInset) - tw * (float)r.options.size() - P(t.tileGap) * (float)(r.options.size() - 1);
+        for (size_t i = 0; i < r.options.size(); ++i) {
+            if (RectF{tx - P(4), row.y, tw + P(8), P(t.rowPadV) + th + P(20)}.contains(x, y)) return (int)i + 1;
+            tx += tw + P(t.tileGap);
+        }
+        return -1;
+    }
+    case Kind::Swatches: {
+        const float d = P(t.swatchSize);
+        float sx = row.right() - P(t.rowInset) - d * (float)r.options.size() - P(t.swatchGap) * (float)(r.options.size() - 1);
+        const float cy = row.y + P(t.rowPadV) + d / 2;
+        for (size_t i = 0; i < r.options.size(); ++i) {
+            if (std::hypot(x - (sx + d / 2), y - cy) <= d / 2 + P(5)) return (int)i + 1;
+            sx += d + P(t.swatchGap);
+        }
+        return -1;
+    }
+    case Kind::List: {
+        float ly = row.y + P(t.rowPadV) * 0.5f + (!r.title.empty() && r.wide ? P(t.listHeaderHeight) : 0);
+        for (size_t i = 0; i < r.options.size(); ++i) {
+            if (y >= ly && y < ly + P(t.listRowHeight)) return (int)i + 1;
+            ly += P(t.listRowHeight);
+        }
+        return -1;
+    }
+    case Kind::Stepper:
+        if (!grow(c, P(3)).contains(x, y)) return -1;
+        return y < c.cy() ? 1 : 2;
+    case Kind::Nav: return 0;
+    case Kind::Custom: return 0;
+    default: return -1;
+    }
+}
+
+} // namespace tahoe::prefs

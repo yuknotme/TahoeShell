@@ -62,7 +62,7 @@ void MenuPanel::layoutRows() {
     font_ = design().font(mt.fontSize, scale_);
     headerFont_ = design().font(mt.headerSize, scale_, DWRITE_FONT_WEIGHT_SEMI_BOLD);
     hasIcons_ = false;
-    for (auto& it : items_) hasIcons_ |= !it.icon.empty() && design().symbolCode(it.icon) != 0;
+    for (auto& it : items_) hasIcons_ |= (!it.icon.empty() && design().symbolCode(it.icon) != 0) || it.dotColor.a > 0;
     textX_ = pt(hasIcons_ ? mt.textInsetIcons : mt.textInset);
     rows_.assign(items_.size(), Row{});
     // Высота строки дробная (23.4 pt) — копим точно, границы строк округляем до пикселя
@@ -288,8 +288,17 @@ void MenuPanel::render() {
         const float cy = r.y + r.h * 0.5f + capY_;
         if (it.checked) {
             // Со значками галочка встаёт на место значка, без них — в свою колонку
-            float cx = hasIcons_ && it.icon.empty() ? pt(mt.iconCenter) : pt(mt.checkCenter);
+            float cx = hasIcons_ && it.icon.empty() && it.dotColor.a <= 0 ? pt(mt.iconCenter) : pt(mt.checkCenter);
             design().drawSymbol(d2d, "checkmark", D2D1::Point2F(cx, cy), pt(mt.iconSize), color(text), DWRITE_FONT_WEIGHT_MEDIUM);
+        }
+        if (it.dotColor.a > 0) {
+            // Кружок цвета на месте значка (меню цветов) — с тонким контуром, светлый цвет не теряется на светлом стекле
+            const float rr = pt(mt.iconSize) * 0.62f;
+            Color dc = it.dotColor;
+            if (!it.enabled) dc.a *= 0.4f;
+            d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(pt(mt.iconCenter), r.y + r.h * 0.5f), rr, rr), color(dc));
+            d2d->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(pt(mt.iconCenter), r.y + r.h * 0.5f), rr, rr), color(Color{0, 0, 0, 0.12f}),
+                             std::max(1.0f, pt(0.5f)));
         }
         if (!it.icon.empty())
             design().drawSymbol(d2d, it.icon, D2D1::Point2F(pt(mt.iconCenter), cy), pt(mt.iconSize), color(text));

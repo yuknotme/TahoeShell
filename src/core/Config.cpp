@@ -614,6 +614,17 @@ bool Config::load(const std::wstring& dir) {
             sg.width = std::clamp(sg.width, 480.0f, 1400.0f);
             sg.height = std::clamp(sg.height, 360.0f, 1400.0f);
         }
+        // «Системные настройки» (src/settings): размеры, цвета и материалы стекла — колонка окна под боковой панелью
+        // и сама плавающая боковая панель (по умолчанию — материалы окна галереи)
+        th.prefs.read(t["prefs"]);
+        th.prefsColumnGlassDark = th.windowGlassDark;
+        th.prefsColumnGlassLight = th.windowGlassLight;
+        readGlass(t.at("glass.prefsColumn.dark"), th.prefsColumnGlassDark);
+        readGlass(t.at("glass.prefsColumn.light"), th.prefsColumnGlassLight);
+        th.prefsSidebarGlassDark = th.windowSidebarGlassDark;
+        th.prefsSidebarGlassLight = th.windowSidebarGlassLight;
+        readGlass(t.at("glass.prefsSidebar.dark"), th.prefsSidebarGlassDark);
+        readGlass(t.at("glass.prefsSidebar.light"), th.prefsSidebarGlassLight);
 
         const Json& st = t["stack"];
         auto& sk = th.stack;
@@ -733,6 +744,21 @@ bool Config::load(const std::wstring& dir) {
         mo.caretBlink = std::clamp(mo.caretBlink, 0.1, 2.0);
         readSpring(m.at("settings.switch"), mo.switchKnob);
         readSpring(m.at("scroll.wheel"), mo.scroll);
+        {
+            const Json& p = m["prefs"];
+            auto& mp = mo.prefs;
+            readSpring(p["sheetOpen"], mp.sheetOpen);
+            readSpring(p["sheetClose"], mp.sheetClose);
+            readSpring(p["hover"], mp.hover);
+            readSpring(p["press"], mp.press);
+            readSpring(p["segment"], mp.segment);
+            readSpring(p["check"], mp.check);
+            readSpring(p["windowOpen"], mp.windowOpen);
+            readSpring(p["edge"], mp.edge);
+            readD(p["spinnerPeriod"], mp.spinnerPeriod);
+            readD(p["searchDelay"], mp.searchDelay);
+            readD(p["displayRevert"], mp.displayRevert);
+        }
         const Json& d = m["dock"];
         auto& md = mo.dock;
         readSpring(d.at("magnify.enter"), md.magnifyEnter);

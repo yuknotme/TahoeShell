@@ -2,6 +2,7 @@
 #include "common.h"
 #include "core/Json.h"
 #include "core/Spring.h"
+#include "settings/PrefsTheme.h"
 
 #include <array>
 
@@ -496,6 +497,9 @@ struct Theme {
     StackTheme stack;
     PanelTheme panel;
     SettingsTheme settings;
+    PrefsTheme prefs;                                           // приложение «Системные настройки» (src/settings)
+    GlassStyle prefsColumnGlassDark, prefsColumnGlassLight;     // его колонка окна под боковой панелью
+    GlassStyle prefsSidebarGlassDark, prefsSidebarGlassLight;   // и плавающая боковая панель
     // Светлое содержимое (над тёмным стеклом): подписи «светятся» поверх стекла
     VibrantColors vibrantLight = [] {
         VibrantColors v;
@@ -597,6 +601,18 @@ struct Motion {
     struct {
         double tooltipDelay = 0.6;  // подсказка значка в полосе скрытых значков, с
     } trayPopup;
+    // «Системные настройки» (src/settings, docs/motion-spec.md → «Системные настройки»)
+    struct {
+        SpringParams sheetOpen{0.30, 0.90}, sheetClose{0.22, 1.0}; // лист и предупреждение: появление и уход
+        SpringParams hover{0.15, 1.0}, press{0.08, 1.0};           // подсветка под курсором и нажатие
+        SpringParams segment{0.28, 0.86};                          // плашка выбранного сегмента едет к новому
+        SpringParams check{0.12, 1.0};                             // флажок и радиокнопка
+        SpringParams windowOpen{0.18, 1.0};                        // окно появляется
+        SpringParams edge{0.20, 1.0};                              // заголовок панели инструментов и край прокрутки
+        double spinnerPeriod = 1.0;                                // оборот индикатора ожидания, с
+        double searchDelay = 0.0;                                  // поиск отвечает сразу
+        double displayRevert = 15.0;                               // разрешение экрана вернётся через, с
+    } prefs;
 };
 
 class Config {
@@ -655,6 +671,9 @@ public:
     const GlassStyle& galleryTileGlass() const { return isDark() ? theme_.galleryTileGlassDark : theme_.galleryTileGlassLight; }
     const GlassStyle& editSlotGlass() const { return isDark() ? theme_.editSlotGlassDark : theme_.editSlotGlassLight; }
     const GlassStyle& editBadgeGlass() const { return isDark() ? theme_.editBadgeGlassDark : theme_.editBadgeGlassLight; }
+    const GlassStyle& prefsColumnGlass() const { return isDark() ? theme_.prefsColumnGlassDark : theme_.prefsColumnGlassLight; }
+    const GlassStyle& prefsSidebarGlass() const { return isDark() ? theme_.prefsSidebarGlassDark : theme_.prefsSidebarGlassLight; }
+    const PrefsColors& prefsColors() const { return isDark() ? theme_.prefs.dark : theme_.prefs.light; }
 
 private:
     std::wstring dir_;

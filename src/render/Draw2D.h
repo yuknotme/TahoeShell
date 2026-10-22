@@ -13,6 +13,10 @@ ComPtr<ID2D1PathGeometry> makeContinuousRect(ID2D1Factory1* factory, D2D1_RECT_F
 // Руна Bluetooth линиями толщины символов SF (в SF Symbols нет публичного значка Bluetooth)
 void drawBluetoothRune(ID2D1DeviceContext* d2d, ID2D1Factory1* factory, ID2D1Brush* brush, float cx, float cy, float sizePx);
 
+// Шестерёнка «Основные» Системных настроек macOS: зубчатое кольцо (18 зубцов), втулка и три спицы
+// sizePx — сторона значка, под которым она рисуется [M] s3
+void drawSettingsGear(ID2D1DeviceContext* d2d, ID2D1Factory1* factory, ID2D1Brush* brush, float cx, float cy, float sizePx);
+
 // Текстовый формат с первым установленным шрифтом из списка
 ComPtr<IDWriteTextFormat> makeTextFormat(IDWriteFactory* dw, const std::vector<std::wstring>& families, float sizePx,
                                          DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_REGULAR);

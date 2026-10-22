@@ -1,0 +1,169 @@
+#pragma once
+#include "core/Config.h"
+#include "platform/AudioService.h"
+#include "platform/BrightnessService.h"
+#include "platform/ConnectivityService.h"
+#include "platform/DeviceLists.h"
+#include "platform/WindowCapture.h"
+#include "render/Device.h"
+#include "render/FrameClock.h"
+#include "render/GlassRenderer.h"
+#include "settings/PrefsWindow.h"
+#include "ui/MenuController.h"
+
+namespace tahoe::prefs {
+
+// Запуск: TahoeShell.exe --app settings [--pane <id>] [--config …] [--shaders …]
+//   снимок: … --snapshot out.png [--backdrop обои.png] [--appearance light|dark] --exit-after
+//   самопроверка: … --self-test <папка>
+struct LaunchOptions {
+    std::wstring configDir, shaderDir;
+    std::wstring pane;          // страница: wifi, general/about, … (или ms-settings:… — переводится)
+    std::wstring row;           // строка на странице (подсветить)
+    std::wstring snapshot;
+    std::wstring backdrop;
+    std::wstring appearance;
+    std::wstring selfTest;
+    std::wstring at;            // --at x,y: левый верхний угол окна (снимки для сравнения с кадрами Mac)
+    bool exitAfter = false;
+};
+
+int runSettingsApp(const LaunchOptions& opts);
+// ms-settings:… или наш id → id страницы (пусто — такой страницы нет)
+std::string pageForUri(const std::wstring& uri);
+
+class PrefsApp;
+
+// Всё, что нужно описаниям панелей: настройки TahoeShell, службы Windows, окно (листы, переходы, обновление)
+struct Ctx {
+    PrefsApp* app = nullptr;
+    Config* cfg = nullptr;
+    PrefsWindow* win = nullptr;
+    mutable std::string pageId;       // страница, которую строят (у «notifications/app:<id>» — с параметром)
+    std::string param() const {       // часть id после «:»
+        const size_t p = pageId.find(':');
+        return p == std::string::npos ? std::string{} : pageId.substr(p + 1);
+    }
+    // Настройка TahoeShell (user.json) + оболочка перечитывает
+    void setUser(const std::string& path, Json value) const;
+    const Theme& theme() const { return cfg->theme(); }
+    const Motion& motion() const { return cfg->motion(); }
+    // Команда основной оболочке (WM_COPYDATA окну TahoeShell.App): reload, editControls, quit, trayPin …
+    bool shell(const std::string& json) const;
+    bool shellRunning() const;
+    void refresh() const;
+    void navigate(const std::string& page) const;
+    void sheet(Sheet s) const;
+    void alert(std::wstring title, std::wstring message, std::vector<Sheet::Button> buttons, Icon icon = {}) const;
+    // Честный аналог: открыть раздел «Параметров» Windows
+    void openWindows(const std::wstring& uri) const;
+    void open(const std::wstring& target, const std::wstring& args = {}) const;
+    AudioService& audio() const;
+    ConnectivityService& net() const;
+    DeviceLists& devices() const;
+    BrightnessService& brightness() const;
+    std::wstring exePath() const;
+};
+
+struct PaneDef {
+    std::string id;
+    std::wstring title;
+    Icon icon;
+    int group = 0;
+    std::function<bool()> visible;                  // раздел есть на этом компьютере (Трекпад, Аккумулятор…)
+    std::vector<std::wstring> keywords;             // для поиска
+};
+
+// Регистрация панелей (Panes*.cpp)
+struct Registry {
+    std::vector<PaneDef> panes;                                     // разделы боковой панели по порядку
+    std::map<std::string, std::function<Page(const Ctx&)>> pages;   // все страницы, и подстраницы тоже
+    std::map<std::string, std::string> parent;                      // подстраница → раздел боковой панели
+    void page(const std::string& id, std::function<Page(const Ctx&)> build, const std::string& parentId = {}) {
+        pages[id] = std::move(build);
+        if (!parentId.empty()) parent[id] = parentId;
+    }
+};
+void registerSidebar(Registry& r);       // разделы боковой панели по порядку (PanesIndex.cpp)
+void registerShellPanes(Registry& r);    // TahoeShell: Рабочий стол и Dock, Строка меню, Spotlight
+void registerMediaPanes(Registry& r);    // Дисплеи, Обои, Оформление, Звук
+bool updatesAvailable();                 // Центр обновления что-то нашёл (строка-предложение в боковой панели)
+void registerNetworkPanes(Registry& r);  // Wi-Fi, Bluetooth, Сеть
+void registerSystemPanes(Registry& r);   // Основные и подстраницы, Дисплеи, Обои, Оформление, Звук, Энергия…
+void registerPeoplePanes(Registry& r);   // учётная запись, пользователи, пароль, конфиденциальность…
+void registerDevicePanes(Registry& r);   // клавиатура, мышь, принтеры, игры…
+void registerGallery(Registry& r);       // «test/gallery» — все элементы управления (самопроверка, сравнение с Mac)
+
+class PrefsApp {
+public:
+    int run(const LaunchOptions& opts);
+
+    // Для Ctx
+    Config cfg_;
+    PrefsWindow win_;
+    std::wstring configDir_, shaderDir_;
+    AudioService& audio();
+    ConnectivityService& net();
+    DeviceLists& devices();
+    BrightnessService& brightness();
+    void requestFrame();
+    void userChanged();                      // user.json записан — перечитать и сказать оболочке
+
+private:
+    static LRESULT CALLBACK wndProc(HWND, UINT, WPARAM, LPARAM);
+    static void CALLBACK winEventProc(HWINEVENTHOOK, DWORD event, HWND hwnd, LONG idObject, LONG idChild, DWORD, DWORD);
+    LRESULT onMessage(UINT msg, WPARAM wp, LPARAM lp);
+    bool init();
+    void applyTextRendering();
+    void shutdown();
+    void frame();
+    void createBackdrops();
+    void updateLayers();
+    Backdrop* backdropFor(HMONITOR monitor);
+    std::vector<PrefsWindow::SideItem> sideItems();
+    Page build(const std::string& id);
+    std::vector<PrefsWindow::SearchHit> search(const std::wstring& q);
+    void buildSearchIndex();
+    void openPage(const std::wstring& pane, const std::wstring& row);
+    void startSelfTest();
+    void runSelfTestStep();
+
+    LaunchOptions opts_;
+    HWND wnd_ = nullptr;           // скрытое окно приложения: IPC, службы, захваты
+    Device dev_;
+    GlassRenderer glass_;
+    FrameClock clock_;
+    MenuController menus_;
+    WindowCaptures captures_;
+    std::vector<MonitorInfo> monitors_;
+    std::vector<std::unique_ptr<Backdrop>> backdrops_;
+    std::vector<HWINEVENTHOOK> hooks_;
+    bool layersPending_ = false, updatingLayers_ = false;
+    Registry reg_;
+    Ctx ctx_;
+    AudioService audio_;
+    ConnectivityService net_;
+    DeviceLists devices_;
+    BrightnessService brightness_;
+    bool audioOn_ = false, netOn_ = false, devicesOn_ = false, brightnessOn_ = false;
+    struct IndexEntry {
+        std::string page, row;
+        std::wstring title, where, text;   // text — всё, по чему ищем (нижний регистр)
+    };
+    std::vector<IndexEntry> index_;
+    bool indexed_ = false;
+    LARGE_INTEGER freq_{}, lastTick_{};
+    bool quitting_ = false;
+    int snapshotWaits_ = 0;           // снимок ждёт загрузки картинок (по 150 мс)
+    HANDLE userWatch_ = INVALID_HANDLE_VALUE;
+    HANDLE configWatch_ = INVALID_HANDLE_VALUE; // папка config: theme.json, motion.json
+    // Самопроверка
+    struct TestStep { int delayMs; std::function<void()> fn; };
+    std::vector<TestStep> testSteps_;
+    size_t testIndex_ = 0;
+    std::string testLog_;
+    int testPass_ = 0, testFail_ = 0;
+    void check(bool ok, const char* what);
+};
+
+} // namespace tahoe::prefs

@@ -1,0 +1,48 @@
+#pragma once
+#include "common.h"
+
+// Настройки Windows для «Системных настроек»: реестр, SystemParametersInfo, рассылка изменений.
+// Только документированные пути Windows (или широко известные ключи реестра, которые «Параметры» пишут сами).
+namespace tahoe::win {
+
+DWORD regDword(HKEY root, const wchar_t* path, const wchar_t* name, DWORD def);
+bool setRegDword(HKEY root, const wchar_t* path, const wchar_t* name, DWORD value);
+std::wstring regString(HKEY root, const wchar_t* path, const wchar_t* name, const std::wstring& def = {});
+bool setRegString(HKEY root, const wchar_t* path, const wchar_t* name, const std::wstring& value);
+bool regExists(HKEY root, const wchar_t* path);
+std::vector<std::wstring> regSubkeys(HKEY root, const wchar_t* path);
+std::vector<uint8_t> regBinary(HKEY root, const wchar_t* path, const wchar_t* name);
+
+// Рассылка «настройка изменилась» (WM_SETTINGCHANGE) — без ожидания зависших окон
+void broadcastSetting(const wchar_t* area = nullptr, UINT spi = 0);
+
+// SystemParametersInfo
+UINT spiUint(UINT action, UINT def = 0);
+bool spiBool(UINT action);
+bool setSpi(UINT action, UINT uiParam, void* pv = nullptr); // с записью в профиль и рассылкой
+
+// Оформление Windows: светлое/тёмное для приложений и системы
+bool windowsDark();
+void setWindowsDark(bool dark);
+bool transparencyOn();
+void setTransparency(bool on);
+
+// Компьютер
+std::wstring computerName();
+std::wstring windowsVersion();      // «Windows 11 Pro 25H2 (26200.1234)»
+std::wstring cpuName();
+std::wstring gpuName();
+uint64_t memoryBytes();
+std::wstring formatBytes(uint64_t bytes);   // «16 ГБ», «186,82 ГБ»
+std::wstring biosSerial();                   // серийный номер (WMI Win32_BIOS), может быть пусто
+std::wstring modelName();                    // производитель и модель
+std::wstring userName();                     // отображаемое имя пользователя
+std::wstring userDisplayName();              // имя из учётной записи Microsoft / «Полное имя» (WinUser.cpp); пусто — нет
+std::wstring userEmail();                    // учётная запись Microsoft, если есть
+std::wstring userPicture();                  // путь к фото учётной записи (если есть)
+bool isAdmin();
+
+// Запустить себя с правами администратора для одного действия (запрос UAC, как замок на Mac); true — выполнено
+bool runElevated(const std::wstring& args);
+
+} // namespace tahoe::win

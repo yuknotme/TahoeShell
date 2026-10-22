@@ -1,0 +1,313 @@
+#pragma once
+#include "core/Config.h"
+#include "core/Spring.h"
+#include "design/Design.h"
+#include "platform/Monitors.h"
+#include "render/Backdrop.h"
+#include "render/GlassRenderer.h"
+#include "render/Surface.h"
+#include "settings/PrefsModel.h"
+#include "ui/MenuController.h"
+#include "ui/SmoothScroll.h"
+
+#include <map>
+#include <set>
+
+namespace tahoe::prefs {
+
+class PrefsWindow;
+
+// Рисование строки и элементов управления: всё в px окна (pt × масштаб)
+struct DrawCtx {
+    ID2D1DeviceContext* d2d = nullptr;
+    PrefsWindow* win = nullptr;
+    RectF rect;          // строка (или своя область) в координатах слоя
+    float scale = 1;
+    bool hover = false, pressed = false, enabled = true;
+    int index = -1;      // плитка: номер варианта; selected — выбранная
+    bool selected = false;
+};
+
+// Окно «Системных настроек»: настоящее окно Windows (Alt+Tab, Dock, сворачивание) — содержимое через DirectComposition
+// с прозрачными углами, тень — отдельное окно-спутник. Внутри: колонка окна и плавающая стеклянная боковая панель
+// (стекло видит обои и окна под окном), панель инструментов «‹ ›» и заголовок, прокручиваемые группы строк с эффектом
+// края под панелью инструментов, листы и предупреждения. Размеры — theme.json → prefs, цвета — prefs.light/dark
+class PrefsWindow {
+public:
+    struct Env {
+        Device* dev = nullptr;
+        Config* cfg = nullptr;
+        GlassRenderer* glass = nullptr;
+        MenuController* menus = nullptr;
+        std::function<void()> requestFrame;
+        std::function<Backdrop*(HMONITOR)> backdropFor; // фон монитора, на котором окно
+    };
+    // Раздел боковой панели
+    struct SideItem {
+        enum class Style { Item, Account, Suggestion } style = Style::Item;
+        std::string id;          // страница, которую открывает раздел
+        std::wstring title, subtitle;
+        Icon icon;
+        int group = 0;           // разрыв между группами
+        std::wstring badge;      // красный кружок с числом (предложение)
+    };
+    // Найденная настройка (поиск)
+    struct SearchHit {
+        std::string page;        // страница
+        std::string row;         // строка на ней (подсветить и прокрутить к ней)
+        std::wstring title;      // что нашли
+        std::wstring where;      // в каком разделе
+    };
+
+    // Источники содержимого — задаёт приложение
+    std::function<std::vector<SideItem>()> sideItems;
+    std::function<Page(const std::string& pageId)> buildPage;
+    std::function<std::string(const std::string& pageId)> sideOf;   // какой раздел подсветить для страницы
+    std::function<std::vector<SearchHit>(const std::wstring&)> search;
+    std::function<void()> onClosed;                                 // окно закрыли — приложение завершается
+    std::function<void(const std::string& pageId)> onPageShown;     // открыли страницу (службы этой панели — в работу)
+
+    bool create(const Env& env, const MonitorInfo& monitor);
+    void destroy();
+    void showWindow();                         // показать (и активировать)
+    void activate();                           // вывести вперёд (повторный запуск)
+    void navigate(const std::string& pageId, bool remember = true, const std::string& rowId = {});
+    void goBack();
+    void goForward();
+    void refresh();                            // перестроить страницу (состояние сменилось) с той же прокруткой
+    void refreshSidebar();
+    void showSheet(Sheet s);
+    void closeSheet();
+    bool sheetOpen() const { return !sheets_.empty(); }
+    void setQuery(std::wstring q);
+    const std::string& page() const { return pageId_; }
+    // Стеклянное меню выбора у точки экрана (свои строки — обои, плитки)
+    void popupMenu(const std::vector<Option>& options, const std::string& current, std::function<void(const std::string&)> choose, POINT screen);
+    float contentScroll() const { return scroll_.value(); }
+
+    bool tick(double dt);
+    bool needsRender() const { return dirty_ || shadowDirty_; }
+    void render();
+    void invalidate();
+    HWND hwnd() const { return hwnd_; }
+    bool visible() const { return hwnd_ && IsWindowVisible(hwnd_) && !IsIconic(hwnd_); }
+    float scale() const { return scale_; }
+    float pt(float v) const { return v * scale_; }
+    RectF navRect() const;                     // капсула «‹ ›» на панели инструментов
+    const MonitorInfo& monitor() const { return monitor_; }
+
+    // Снимок окна (содержимое с тенью — как на экране, над фоном под окном)
+    void requestSnapshot(std::wstring path, std::function<void()> done);
+    RECT screenRect() const { return rect_; }
+    float shadowMargin() const { return shadowMargin_; }
+    void moveTo(int x, int y);                 // левый верхний угол окна на экране
+
+    // Самопроверка
+    void testClick(float xPt, float yPt);                 // нажать и отпустить в точке окна (pt)
+    void testMouse(UINT msg, float xPt, float yPt);
+    void testKey(UINT msg, WPARAM wp);
+    void testWheel(float xPt, float yPt, int delta);
+    float testScroll() const { return scroll_.target() / scale_; }
+    bool testFind(const std::string& rowId, RectF& out);  // где строка (pt, координаты окна, с учётом прокрутки)
+    void testReveal(const std::string& rowId) { scrollToRow(rowId); } // прокрутить к строке (она может быть ниже окна)
+    int sideCount() const { return (int)side_.size(); }
+    const Page& currentPage() const { return pageData_; }
+    void setActiveForTest(bool on) { active_ = on; invalidate(); }
+
+    // Для рисования строк (PrefsRows.cpp)
+    const PrefsTheme& T() const { return env_.cfg->theme().prefs; }
+    const PrefsColors& C() const { return env_.cfg->prefsColors(); }
+    ID2D1SolidColorBrush* brush(Color c, float alpha = 1);
+    Font font(float sizePt, DWRITE_FONT_WEIGHT w = DWRITE_FONT_WEIGHT_REGULAR, TextAlign a = TextAlign::Leading);
+    ComPtr<IDWriteTextLayout> wrapped(const Font& f, const std::wstring& text, float width, float lineHeightPx);
+    void fillRound(ID2D1DeviceContext* d2d, RectF r, float radius, Color c);
+    void drawIcon(ID2D1DeviceContext* d2d, const Icon& icon, RectF r, float alpha = 1);
+    ID2D1Bitmap* imageFor(const std::wstring& path);   // картинки (значки приложений, аватар), кэш
+    void requestImage(const std::wstring& path);       // загрузить в фоне
+    void imageArrived(const std::wstring& path, std::vector<uint8_t> bgra, int w, int h);
+    Device* device() const { return env_.dev; }
+    Config* config() const { return env_.cfg; }
+    bool isActive() const { return active_; }
+    double clock() const { return clock_; }
+    // Анимации элементов по ключу строки (переключатели, флажки, наведение)
+    Spring& anim(const std::string& key, double initial);
+    bool focusedRow(const std::string& id) const { return focusRow_ == id; }
+
+private:
+    friend class RowPainter;
+    static LRESULT CALLBACK wndProc(HWND, UINT, WPARAM, LPARAM);
+    static LRESULT CALLBACK shadowProc(HWND, UINT, WPARAM, LPARAM);
+    LRESULT onMessage(UINT msg, WPARAM wp, LPARAM lp);
+    void setRect(RECT r, bool moveShadow = true);
+    void updateBackdrop();
+    void layoutSidebar();
+    void layoutPage();
+    void ensureLayers();
+    void applyQuery();
+    void openPopup(const Row& r, RectF control);
+    void scrollToRow(const std::string& rowId);
+
+    // Рисование
+    void drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg);
+    void drawChrome(ID2D1DeviceContext* d2d);
+    void drawSidebar(ID2D1DeviceContext* d2d);
+    void drawSidebarList(ID2D1DeviceContext* d2d);
+    void drawToolbar(ID2D1DeviceContext* d2d);
+    void drawContent(ID2D1DeviceContext* d2d);
+    void drawScrollbar(ID2D1DeviceContext* d2d, RectF track, float scroll, float maxScroll, float view, bool hover);
+    void drawSheets(ID2D1DeviceContext* d2d);
+    void drawEdgeBlur(ID2D1DeviceContext* d2d, ID2D1Bitmap1* layer, RectF dst, float bandTop, float bandBottom, Color fadeColor,
+                      float fadeTop, float fadeAlpha);
+    void renderShadow();
+    void saveSnapshot(ID3D11Texture2D* windowTex);
+
+    // Мышь и клавиатура
+    void onMouse(UINT msg, float x, float y, WPARAM keys);
+    bool onKey(UINT msg, WPARAM wp);
+    int sideItemAt(float x, float y) const;
+    int trafficAt(float x, float y) const;
+    bool inDragArea(float x, float y) const;
+    int resizeEdgeAt(float x, float y) const;   // 1 — низ, −1 — верх, 0 — нет
+
+    struct SideRow {
+        int item = -1;
+        RectF rect;              // в координатах списка (без прокрутки)
+    };
+    struct LaidRow {
+        int group = -1, row = -1;
+        RectF rect;              // в координатах содержимого (без прокрутки)
+        RectF control;           // главный элемент управления
+        bool first = false, last = false;
+    };
+    struct LaidGroup {
+        RectF rect;              // подложка
+        RectF titleRect;         // заголовок раздела (и описание)
+    };
+
+    Env env_;
+    HWND hwnd_ = nullptr, shadow_ = nullptr;
+    Surface surface_, shadowSurface_;
+    MonitorInfo monitor_;
+    float scale_ = 1;
+    RECT rect_{};                // окно на экране (без тени)
+    float width_ = 0, height_ = 0;
+    float shadowMargin_ = 0;
+    Backdrop* backdrop_ = nullptr;
+    std::map<Backdrop*, int> regions_;
+    bool dirty_ = false, shadowDirty_ = true;
+    bool active_ = true, shadowActive_ = true;
+    double clock_ = 0;
+
+    // Боковая панель
+    std::vector<SideItem> side_;
+    std::vector<SideRow> sideRows_;
+    float sideContentH_ = 0;
+    SmoothScroll sideScroll_;
+    std::wstring query_;
+    bool searchFocused_ = false;
+    double caretT_ = 0;
+    bool caretOn_ = true;
+    std::vector<SearchHit> hits_;
+    bool searching_ = false;     // идёт поиск: в боковой панели — найденные разделы, в содержимом — результаты
+
+    // Страница
+    std::string pageId_;
+    Page pageData_;
+    std::vector<LaidGroup> groups_;
+    std::vector<LaidRow> rows_;
+    float contentH_ = 0;
+    SmoothScroll scroll_;
+    std::vector<std::pair<std::string, float>> back_, forward_; // история: страница и прокрутка
+    std::string highlightRow_;   // найденная поиском строка — подсвечена
+    double highlightT_ = 0;
+    std::string focusRow_;
+
+    // Ввод
+    enum class Drag { None, Window, Resize, Slider, Slider2, ScrollContent, ScrollSide };
+    Drag drag_ = Drag::None;
+    POINT dragStart_{};
+    RECT dragRect_{};
+    int dragEdge_ = 0;
+    int dragRow_ = -1;
+    float dragGrab_ = 0;
+    int pressRow_ = -1, hoverRow_ = -1, pressPart_ = -1, hoverPart_ = -1;
+    int pressSide_ = -1, hoverSide_ = -1;
+    int pressNav_ = 0, hoverNav_ = 0;     // −1 назад, 1 вперёд
+    int pressTraffic_ = -1;
+    bool trafficHover_ = false;
+    int pressFooter_ = -1, hoverFooter_ = -1;
+    int pressSheetButton_ = -1, hoverSheetButton_ = -1;
+    bool trackingLeave_ = false;
+    bool zoomed_ = false;
+    RECT unzoomed_{};
+
+    // Листы
+    struct SheetState {
+        Sheet sheet;
+        Spring appear{0};
+        bool closing = false;
+        std::vector<LaidGroup> groups;
+        std::vector<LaidRow> rows;
+        RectF rect;
+        std::vector<RectF> buttons;
+    };
+    std::vector<std::unique_ptr<SheetState>> sheets_;
+    void layoutSheet(SheetState& s);
+
+    // Слои для эффекта края (содержимое и список боковой панели рисуются в них, верх — размыт)
+    ComPtr<ID2D1Bitmap1> contentLayer_, sideLayer_;
+    ComPtr<ID2D1Effect> blur_, crop_;
+    ComPtr<ID2D1SolidColorBrush> brush_;
+    std::map<std::string, Spring> anims_;
+    std::map<std::wstring, ComPtr<ID2D1Bitmap>> images_;
+    std::set<std::wstring> imagesPending_;
+    std::set<std::wstring> stockAvatars_;      // картинки учётной записи «по умолчанию» — рисуем монограмму
+public:
+    bool imagesPending() const { return !imagesPending_.empty(); } // снимок ждёт картинки
+private:
+    ComPtr<ID2D1PathGeometry> squircle_;
+    Spring titleShown_{0};       // заголовок в панели инструментов (появляется, когда шапка уехала)
+    Spring edgeShown_{0};        // эффект края (содержимое ушло под панель инструментов)
+    Spring sideEdge_{0};
+
+    std::wstring snapshotPath_;
+    std::function<void()> snapshotDone_;
+    bool destroyed_ = false;
+};
+
+// Рисование и попадания строк страницы (PrefsRows.cpp)
+class RowPainter {
+public:
+    explicit RowPainter(PrefsWindow& w) : w_(w) {}
+    // Высота строки при ширине группы, px
+    float height(const Row& r, float width);
+    // Прямоугольник главного элемента управления (координаты строки)
+    RectF control(const Row& r, RectF row);
+    void draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hoverPart, int pressPart, bool rowHover);
+    // Часть строки под курсором: 0 — элемент управления, 1..n — флажок/сегмент/плитка/вариант, 100 — ссылка, 101 — «ⓘ», −1 — мимо
+    int hit(const Row& r, RectF row, float x, float y);
+    // Значение ползунка по x (Slider), second — второй ползунок пары
+    double sliderValue(const Row& r, RectF row, float x, bool second);
+    RectF sliderTrack(const Row& r, RectF row, bool second);
+
+    // Общие элементы
+    void drawSwitch(ID2D1DeviceContext* d2d, RectF c, float t, bool pressed, bool enabled);
+    void drawPopupButton(ID2D1DeviceContext* d2d, RectF c, const std::wstring& value, const Icon& icon, bool pressed, bool enabled);
+    void drawButton(ID2D1DeviceContext* d2d, RectF c, const std::wstring& title, bool pressed, bool enabled, bool primary = false,
+                    bool hover = false);
+    void drawHelp(ID2D1DeviceContext* d2d, RectF c, bool pressed);
+    void drawCheck(ID2D1DeviceContext* d2d, RectF c, float t, bool pressed, bool enabled);
+    void drawRadio(ID2D1DeviceContext* d2d, RectF c, float t, bool pressed, bool enabled);
+    void drawSlider(ID2D1DeviceContext* d2d, RectF track, float t, int ticks, bool pressed, bool enabled);
+    void drawSpinner(ID2D1DeviceContext* d2d, float cx, float cy, float size);
+    void drawChevron(ID2D1DeviceContext* d2d, float cx, float cy, Color c);
+    float buttonWidth(const std::wstring& title);
+    float popupWidth(const Row& r);
+
+private:
+    float descHeight(const Row& r, float width);
+    void drawText(ID2D1DeviceContext* d2d, const Row& r, RectF textArea, float topY);
+    PrefsWindow& w_;
+};
+
+} // namespace tahoe::prefs

@@ -1,0 +1,1009 @@
+// «Основные» и подстраницы, «Энергия/Аккумулятор», «Экран блокировки», «Универсальный доступ», «Уведомления»,
+// «Фокусирование». Строки — по Mac пользователя [M] s1, s3, s5, s6; содержимое — настоящие настройки Windows
+#include "core/Log.h"
+#include "core/Paths.h"
+#include "platform/AppIdentity.h"
+#include "platform/Autostart.h"
+#include "platform/Monitors.h"
+#include "platform/SystemControls.h"
+#include "settings/PrefsBuild.h"
+#include "settings/WinSettings.h"
+
+#include <powrprof.h>
+#include <wuapi.h>
+
+namespace tahoe::prefs {
+
+using namespace b;
+
+// ───────────────────────────── Центр обновления (в фоне) ─────────────────────────────
+
+namespace {
+
+struct UpdateState {
+    std::mutex m;
+    bool searching = false, done = false, failed = false;
+    std::vector<std::wstring> titles;
+    ULONGLONG at = 0;
+} g_updates;
+
+void searchUpdates(HWND notify) {
+    {
+        std::lock_guard<std::mutex> l(g_updates.m);
+        if (g_updates.searching) return;
+        g_updates.searching = true;
+    }
+    std::thread([notify] {
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        std::vector<std::wstring> titles;
+        bool ok = false;
+        ComPtr<IUpdateSession> session;
+        if (SUCCEEDED(CoCreateInstance(CLSID_UpdateSession, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&session)))) {
+            ComPtr<IUpdateSearcher> searcher;
+            if (SUCCEEDED(session->CreateUpdateSearcher(&searcher))) {
+                ComPtr<ISearchResult> result;
+                BSTR q = SysAllocString(L"IsInstalled=0 and IsHidden=0");
+                if (SUCCEEDED(searcher->Search(q, &result)) && result) {
+                    ok = true;
+                    ComPtr<IUpdateCollection> list;
+                    LONG n = 0;
+                    if (SUCCEEDED(result->get_Updates(&list)) && list && SUCCEEDED(list->get_Count(&n)))
+                        for (LONG i = 0; i < n; ++i) {
+                            ComPtr<IUpdate> u;
+                            BSTR t = nullptr;
+                            if (SUCCEEDED(list->get_Item(i, &u)) && u && SUCCEEDED(u->get_Title(&t)) && t) {
+                                titles.emplace_back(t);
+                                SysFreeString(t);
+                            }
+                        }
+                }
+                SysFreeString(q);
+            }
+        }
+        CoUninitialize();
+        {
+            std::lock_guard<std::mutex> l(g_updates.m);
+            g_updates.searching = false;
+            g_updates.done = true;
+            g_updates.failed = !ok;
+            g_updates.titles = std::move(titles);
+            g_updates.at = GetTickCount64();
+        }
+        PostMessageW(notify, WM_APP_RADIO, 0, 0); // любое «состояние сменилось» — страница перестроится
+    }).detach();
+}
+
+// ───────────────────────────── электропитание ─────────────────────────────
+
+DWORD powerValue(const GUID& sub, const GUID& setting, bool dc) {
+    GUID* scheme = nullptr;
+    DWORD v = 0;
+    if (PowerGetActiveScheme(nullptr, &scheme) == ERROR_SUCCESS && scheme) {
+        if (dc) PowerReadDCValueIndex(nullptr, scheme, &sub, &setting, &v);
+        else PowerReadACValueIndex(nullptr, scheme, &sub, &setting, &v);
+        LocalFree(scheme);
+    }
+    return v;
+}
+
+void setPowerValue(const GUID& sub, const GUID& setting, DWORD v, bool dc) {
+    GUID* scheme = nullptr;
+    if (PowerGetActiveScheme(nullptr, &scheme) != ERROR_SUCCESS || !scheme) return;
+    if (dc) PowerWriteDCValueIndex(nullptr, scheme, &sub, &setting, v);
+    else PowerWriteACValueIndex(nullptr, scheme, &sub, &setting, v);
+    PowerSetActiveScheme(nullptr, scheme); // применить сразу
+    LocalFree(scheme);
+}
+
+// Пробуждение по таймерам (RTC wake) — подгруппа сна
+const GUID kWakeTimers = {0xbd3b718a, 0x0680, 0x4d9d, {0x8a, 0xb2, 0xe1, 0xd2, 0xb4, 0xac, 0x80, 0x6d}};
+
+std::vector<Option> timeoutOptions(bool withNever = true) {
+    std::vector<Option> o;
+    for (int m : {1, 2, 3, 5, 10, 15, 20, 25, 30, 45}) o.push_back(opt(std::to_string(m * 60), std::to_wstring(m) + L" мин"));
+    for (int h : {1, 2, 3, 4, 5}) o.push_back(opt(std::to_string(h * 3600), std::to_wstring(h) + L" ч"));
+    if (withNever) o.push_back(opt("0", L"Никогда", true));
+    return o;
+}
+
+std::string nearestTimeout(DWORD v) {
+    if (v == 0) return "0";
+    static const int steps[] = {60, 120, 180, 300, 600, 900, 1200, 1500, 1800, 2700, 3600, 7200, 10800, 14400, 18000};
+    int best = steps[0];
+    for (int s : steps)
+        if (std::abs((int)v - s) < std::abs((int)v - best)) best = s;
+    return std::to_string(best);
+}
+
+// ───────────────────────────── объекты входа ─────────────────────────────
+
+struct LoginItem {
+    std::wstring name, command, source; // source: run-hkcu / run-hklm / folder
+    std::wstring approvedKey;           // где Windows хранит «включено/выключено»
+    std::wstring file;                  // ярлык в папке автозагрузки
+    bool enabled = true;
+    bool canToggle = true;
+};
+
+bool approved(HKEY root, const wchar_t* key, const std::wstring& name) {
+    const std::vector<uint8_t> v = win::regBinary(root, key, name.c_str());
+    // 02/06 — включено, 03/07 — выключено (так пишет «Диспетчер задач»)
+    return v.empty() || (v[0] & 1) == 0;
+}
+
+std::vector<LoginItem> loginItems() {
+    std::vector<LoginItem> out;
+    const wchar_t* runKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+    const wchar_t* apprRun = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
+    const wchar_t* apprFolder = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\StartupFolder";
+    for (HKEY root : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}) {
+        HKEY k = nullptr;
+        if (RegOpenKeyExW(root, runKey, 0, KEY_READ, &k) != ERROR_SUCCESS) continue;
+        wchar_t name[512];
+        for (DWORD i = 0;; ++i) {
+            DWORD len = (DWORD)std::size(name), type = 0;
+            if (RegEnumValueW(k, i, name, &len, nullptr, &type, nullptr, nullptr) != ERROR_SUCCESS) break;
+            LoginItem it;
+            it.name = std::wstring(name, len);
+            it.command = win::regString(root, runKey, it.name.c_str());
+            it.source = root == HKEY_CURRENT_USER ? L"run-hkcu" : L"run-hklm";
+            it.enabled = approved(root, apprRun, it.name);
+            it.canToggle = root == HKEY_CURRENT_USER; // у общих для всех — только с правами администратора
+            out.push_back(it);
+        }
+        RegCloseKey(k);
+    }
+    wchar_t dir[MAX_PATH];
+    if (SHGetFolderPathW(nullptr, CSIDL_STARTUP, nullptr, 0, dir) == S_OK) {
+        WIN32_FIND_DATAW fd;
+        HANDLE f = FindFirstFileW((std::wstring(dir) + L"\\*.*").c_str(), &fd);
+        if (f != INVALID_HANDLE_VALUE) {
+            do {
+                if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+                std::wstring n = fd.cFileName;
+                if (_wcsicmp(n.c_str(), L"desktop.ini") == 0) continue;
+                LoginItem it;
+                it.file = std::wstring(dir) + L"\\" + n;
+                it.name = n.size() > 4 && _wcsicmp(n.substr(n.size() - 4).c_str(), L".lnk") == 0 ? n.substr(0, n.size() - 4) : n;
+                it.command = it.file;
+                it.source = L"folder";
+                it.enabled = approved(HKEY_CURRENT_USER, apprFolder, n);
+                out.push_back(it);
+            } while (FindNextFileW(f, &fd));
+            FindClose(f);
+        }
+    }
+    std::sort(out.begin(), out.end(), [](const LoginItem& a, const LoginItem& b) { return _wcsicmp(a.name.c_str(), b.name.c_str()) < 0; });
+    return out;
+}
+
+void setLoginEnabled(const LoginItem& it, bool on) {
+    const wchar_t* key = it.source == L"folder" ? L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\StartupFolder"
+                                                : L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
+    const std::wstring name = it.source == L"folder" ? it.file.substr(it.file.find_last_of(L'\\') + 1) : it.name;
+    uint8_t v[12] = {};
+    v[0] = on ? 2 : 3;
+    if (!on) {
+        FILETIME ft;
+        GetSystemTimeAsFileTime(&ft);
+        memcpy(v + 4, &ft, 8);
+    }
+    HKEY k = nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, key, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &k, nullptr) == ERROR_SUCCESS) {
+        RegSetValueExW(k, name.c_str(), 0, REG_BINARY, v, sizeof(v));
+        RegCloseKey(k);
+    }
+}
+
+std::wstring exeFromCommand(std::wstring cmd) {
+    if (cmd.empty()) return cmd;
+    if (cmd.front() == L'"') return cmd.substr(1, cmd.find(L'"', 1) - 1);
+    const size_t sp = cmd.find(L".exe");
+    return sp == std::wstring::npos ? cmd : cmd.substr(0, sp + 4);
+}
+
+// ───────────────────────────── хранилище ─────────────────────────────
+
+struct Drive {
+    std::wstring root, label;
+    uint64_t total = 0, free = 0;
+};
+
+std::vector<Drive> drives() {
+    std::vector<Drive> out;
+    const DWORD mask = GetLogicalDrives();
+    for (int i = 0; i < 26; ++i) {
+        if (!(mask & (1u << i))) continue;
+        std::wstring root = std::wstring(1, (wchar_t)(L'A' + i)) + L":\\";
+        if (GetDriveTypeW(root.c_str()) != DRIVE_FIXED) continue;
+        ULARGE_INTEGER freeU{}, total{}, freeAll{};
+        if (!GetDiskFreeSpaceExW(root.c_str(), &freeU, &total, &freeAll)) continue;
+        wchar_t label[MAX_PATH] = {};
+        GetVolumeInformationW(root.c_str(), label, MAX_PATH, nullptr, nullptr, nullptr, nullptr, 0);
+        Drive d;
+        d.root = root;
+        d.label = (label[0] ? std::wstring(label) : std::wstring(L"Локальный диск")) + L" (" + root.substr(0, 2) + L")";
+        d.total = total.QuadPart;
+        d.free = freeAll.QuadPart;
+        out.push_back(d);
+    }
+    return out;
+}
+
+// ───────────────────────────── уведомления ─────────────────────────────
+
+constexpr wchar_t kNotif[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings";
+constexpr wchar_t kPush[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications";
+
+std::wstring appTitle(const std::wstring& id) {
+    std::wstring n = displayNameForAumid(id);
+    if (!n.empty()) return n;
+    // Классические программы регистрируются по пути или своему имени — последняя часть
+    std::wstring s = id;
+    if (const size_t p = s.find_last_of(L"\\!"); p != std::wstring::npos) s = s.substr(p + 1);
+    if (s.size() > 4 && _wcsicmp(s.substr(s.size() - 4).c_str(), L".exe") == 0) s.resize(s.size() - 4);
+    return s;
+}
+
+} // namespace
+
+bool updatesAvailable() {
+    std::lock_guard<std::mutex> l(g_updates.m);
+    return g_updates.done && !g_updates.titles.empty();
+}
+
+void registerSystemPanes(Registry& r) {
+    // ───────────── Основные ─────────────
+    r.page("general", [](const Ctx& c) {
+        Page p;
+        p.title = L"Основные";
+        p.helpUri = L"https://support.apple.com/ru-ru/guide/mac-help/welcome/mac";
+        p.groups.push_back(group({header(L"Основные", icon("tahoe.gear", tint::gray),
+                                         L"Настройте основные параметры компьютера, такие как обновление ПО, язык устройства и обмен с устройствами "
+                                         L"поблизости.")}));
+        p.groups.push_back(group({nav("about", L"Описание", icon(sys::powerState().hasBattery ? "laptopcomputer" : "desktopcomputer", tint::gray, 0.6f),
+                                      "general/about"),
+                                  nav("update", L"Обновление ПО", icon("gearshape.2.fill", tint::gray, 0.6f), "general/update"),
+                                  nav("storage", L"Хранилище", icon("internaldrive.fill", tint::gray, 0.6f), "general/storage")}));
+        p.groups.push_back(group({nav("nearby", L"Обмен с устройствами поблизости",
+                                      Icon::sym("dot.radiowaves.left.and.right", tint::white, Color{0.0f, 0.48f, 1.0f, 1}, 0.6f), "general/nearby")}));
+        p.groups.push_back(group({nav("datetime", L"Дата и время", icon("calendar.badge.clock", tint::blue, 0.6f), "general/datetime"),
+                                  nav("sharing", L"Общий доступ", icon("square.and.arrow.up", tint::gray, 0.58f), "general/sharing"),
+                                  nav("login", L"Объекты входа", icon("list.bullet", tint::gray, 0.6f), "general/login"),
+                                  nav("language", L"Язык и регион", icon("globe", tint::blue, 0.62f), "general/language"),
+                                  nav("apps", L"Приложения", icon("square.grid.2x2.fill", tint::gray, 0.56f), "general/apps")}));
+        p.groups.push_back(group({nav("reset", L"Перенос или сброс", icon("arrow.counterclockwise", tint::gray, 0.6f), "general/reset")}));
+        (void)c;
+        return p;
+    });
+
+    // Описание [M] s3: картинка, модель, имя, процессор, графика, память, серийный номер; ОС, дисплеи, хранилище
+    r.page("general/about", [](const Ctx& c) {
+        Page p;
+        p.title = L"Описание";
+        p.helpUri = L"ms-settings:about";
+        Row hdr = header(win::modelName().empty() ? L"Компьютер" : win::modelName(),
+                         Icon::plain(sys::powerState().hasBattery ? "laptopcomputer" : "desktopcomputer", Color{0.35f, 0.36f, 0.4f, 1}), L"");
+        hdr.icon.glyphScale = 0.95f;
+        p.groups.push_back(group({hdr}));
+        p.groups.back().plain = true;
+        p.groups.push_back(group({info("about.name", L"Имя", win::computerName()), info("about.cpu", L"Процессор", win::cpuName()),
+                                  info("about.gpu", L"Графика", win::gpuName()), info("about.ram", L"Память", win::formatBytes(win::memoryBytes())),
+                                  info("about.serial", L"Серийный номер", win::biosSerial().empty() ? L"Нет данных" : win::biosSerial())}));
+        p.groups.push_back(group({info("about.os", L"Windows", win::windowsVersion())}, L"Windows"));
+        {
+            std::vector<Row> rows;
+            for (const MonitorInfo& m : enumerateMonitors()) {
+                DISPLAY_DEVICEW dd{sizeof(dd)};
+                std::wstring name = m.device;
+                if (EnumDisplayDevicesW(m.device.c_str(), 0, &dd, 0)) name = dd.DeviceString;
+                Row row = info("about.display", name,
+                               std::to_wstring(m.rect.right - m.rect.left) + L" × " + std::to_wstring(m.rect.bottom - m.rect.top) + L", " +
+                                   std::to_wstring(m.refreshHz) + L" Гц");
+                row.icon = Icon::plain("display", Color{0.35f, 0.36f, 0.4f, 1});
+                rows.push_back(row);
+            }
+            rows.push_back(button("about.displays", L"", L"Настройки дисплеев…", [c] { c.navigate("displays"); }));
+            p.groups.push_back(group(rows, L"Дисплеи"));
+        }
+        {
+            std::vector<Row> rows;
+            for (const auto& d : drives()) {
+                Row row = info("about.disk", d.label, L"Свободно " + win::formatBytes(d.free) + L" из " + win::formatBytes(d.total));
+                row.icon = Icon::plain("internaldrive.fill", Color{0.45f, 0.46f, 0.5f, 1});
+                rows.push_back(row);
+            }
+            rows.push_back(button("about.storage", L"", L"Настройки хранилища…", [c] { c.navigate("general/storage"); }));
+            p.groups.push_back(group(rows, L"Хранилище"));
+        }
+        p.buttons.push_back(footer(L"Отчет о системе…", [c] { c.open(L"msinfo32.exe"); }));
+        return p;
+    }, "general");
+
+    // Обновление ПО [M] s3 — Центр обновления Windows
+    r.page("general/update", [](const Ctx& c) {
+        Page p;
+        p.title = L"Обновление ПО";
+        p.helpUri = L"ms-settings:windowsupdate";
+        bool searching, done, failed;
+        std::vector<std::wstring> titles;
+        {
+            std::lock_guard<std::mutex> l(g_updates.m);
+            searching = g_updates.searching;
+            done = g_updates.done;
+            failed = g_updates.failed;
+            titles = g_updates.titles;
+        }
+        if (!searching && !done) {
+            searchUpdates(FindWindowW(L"TahoeShell.SettingsApp", nullptr));
+            searching = true;
+        }
+        if (searching) {
+            Row r0 = info("update.status", L"Проверка наличия обновлений…", L"");
+            r0.spinner = true;
+            p.groups.push_back(group({r0}));
+        } else if (failed) {
+            p.groups.push_back(group({button("update.retry", L"Не удалось проверить наличие обновлений", L"Повторить", [c] {
+                {
+                    std::lock_guard<std::mutex> l(g_updates.m);
+                    g_updates.done = false;
+                }
+                c.refresh();
+            })}));
+        } else if (titles.empty()) {
+            p.groups.push_back(group({button("update.none", L"Компьютер обновлен", L"Проверить снова", [c] {
+                {
+                    std::lock_guard<std::mutex> l(g_updates.m);
+                    g_updates.done = false;
+                }
+                c.refresh();
+            })}));
+        } else {
+            std::vector<Row> rows;
+            for (const std::wstring& t : titles) {
+                Row row = info("update.item", t, L"");
+                row.icon = icon("arrow.down.circle.fill", tint::blue, 0.6f);
+                rows.push_back(row);
+            }
+            // Установка — силами Windows (у неё права и перезагрузка); Центр обновления откроется на кнопке «Установить»
+            rows.push_back(button("update.install", L"Доступны обновления", L"Обновить сейчас…",
+                                  [c] { c.openWindows(L"ms-settings:windowsupdate-action"); }));
+            p.groups.push_back(group(rows, L"Доступные обновления"));
+        }
+        p.groups.push_back(group({info("update.installed", L"Установлено", win::windowsVersion())}));
+        Row aut = info("update.auto", L"Автообновление", L"Вкл.");
+        aut.info = true;
+        aut.infoAction = [c] {
+            c.alert(L"Автообновление", L"Windows сама загружает и устанавливает обновления. Приостановить их на несколько недель можно в «Параметрах Windows».",
+                    {{L"Открыть в Параметрах Windows…", [c] { c.openWindows(L"ms-settings:windowsupdate-options"); }}, {L"OK", {}, true, true}});
+        };
+        const bool insider = win::regExists(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\WindowsSelfHost\\Applicability") &&
+                             win::regDword(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\WindowsSelfHost\\Applicability", L"EnablePreviewBuilds", 0) != 0;
+        Row beta = info("update.beta", L"Бета-обновления", insider ? L"Вкл." : L"Выкл.");
+        beta.info = true;
+        beta.infoAction = [c] {
+            c.alert(L"Бета-обновления", L"Предварительные сборки Windows — программа предварительной оценки Windows.",
+                    {{L"Открыть в Параметрах Windows…", [c] { c.openWindows(L"ms-settings:windowsinsider"); }}, {L"OK", {}, true, true}});
+        };
+        p.groups.push_back(group({aut, beta}));
+        p.groups.push_back(group({text("update.legal", L"Обновления загружает и устанавливает Центр обновления Windows.", L"Подробнее…",
+                                       [c] { c.openWindows(L"ms-settings:windowsupdate"); })}));
+        return p;
+    }, "general");
+
+    // Хранилище [M] s3: диск с полосой, «Рекомендации»
+    r.page("general/storage", [](const Ctx& c) {
+        Page p;
+        p.title = L"Хранилище";
+        p.helpUri = L"ms-settings:storagesense";
+        for (const Drive& d : drives()) {
+            Row row;
+            row.kind = Kind::Progress;
+            row.id = "storage." + narrow(d.root.substr(0, 1));
+            row.title = d.label;
+            row.value = L"Используется: " + win::formatBytes(d.total - d.free) + L" из " + win::formatBytes(d.total);
+            const double used = d.total ? double(d.total - d.free) / double(d.total) : 0;
+            row.segments = {{used, Color{0.5f, 0.5f, 0.52f, 1}}};
+            row.subtitle = win::formatBytes(d.free);
+            row.options = {colorOpt("used", L"Занято", Color{0.5f, 0.5f, 0.52f, 1}), colorOpt("free", L"Свободно", Color{0.85f, 0.85f, 0.86f, 1})};
+            p.groups.push_back(group({row}));
+        }
+        const wchar_t* ss = L"Software\\Microsoft\\Windows\\CurrentVersion\\StorageSense\\Parameters\\StoragePolicy";
+        Row sense = toggle("storage.sense", L"Контроль памяти", [ss] { return win::regDword(HKEY_CURRENT_USER, ss, L"01", 0) != 0; },
+                           [ss](bool on) { win::setRegDword(HKEY_CURRENT_USER, ss, L"01", on ? 1 : 0); },
+                           L"Windows автоматически освобождает место: удаляет временные файлы и старое содержимое Корзины.");
+        sense.icon = icon("internaldrive.fill", tint::gray, 0.6f);
+        Row trash = popup("storage.trash", L"Автоматическая очистка Корзины",
+                          {opt("0", L"Никогда"), opt("1", L"Через 1 день"), opt("14", L"Через 14 дней"), opt("30", L"Через 30 дней"),
+                           opt("60", L"Через 60 дней")},
+                          [ss] { return std::to_string(win::regDword(HKEY_CURRENT_USER, ss, L"256", 30)); },
+                          [ss](const std::string& v) { win::setRegDword(HKEY_CURRENT_USER, ss, L"256", (DWORD)std::stoul(v)); },
+                          L"Для экономии места на диске автоматически удаляйте объекты, находящиеся в Корзине дольше этого срока.");
+        trash.icon = icon("trash.fill", tint::gray, 0.6f);
+        p.groups.push_back(group({sense, trash}, L"Рекомендации"));
+        p.buttons.push_back(footer(L"Очистка диска…", [c] { c.open(L"cleanmgr.exe"); }));
+        return p;
+    }, "general");
+
+    // Обмен с устройствами поблизости — вместо AirDrop [M] s3
+    r.page("general/nearby", [](const Ctx& c) {
+        Page p;
+        p.title = L"Обмен с устройствами поблизости";
+        p.helpUri = L"ms-settings:crossdevice";
+        const wchar_t* cdp = L"Software\\Microsoft\\Windows\\CurrentVersion\\CDP";
+        Row hdr;
+        hdr.kind = Kind::HeaderRow;
+        hdr.id = "nearby.header";
+        hdr.title = L"Обмен с устройствами поблизости";
+        hdr.icon = Icon::sym("dot.radiowaves.left.and.right", tint::white, Color{0.0f, 0.48f, 1.0f, 1}, 0.6f);
+        hdr.desc = L"Отправляйте файлы и ссылки на компьютеры Windows рядом по Bluetooth и Wi-Fi.";
+        p.groups.push_back(group({hdr}));
+        p.groups.push_back(group({popup("nearby.who", L"Разрешить обмен с",
+                                        {opt("0", L"Никем"), opt("1", L"Только моими устройствами"), opt("2", L"Всеми поблизости")},
+                                        [cdp] { return std::to_string(std::min<DWORD>(2, win::regDword(HKEY_CURRENT_USER, cdp, L"NearShareChannelUserAuthzPolicy", 0))); },
+                                        [cdp](const std::string& v) {
+                                            const DWORD d = (DWORD)std::stoul(v);
+                                            win::setRegDword(HKEY_CURRENT_USER, cdp, L"NearShareChannelUserAuthzPolicy", d);
+                                            win::setRegDword(HKEY_CURRENT_USER, cdp, L"CdpSessionUserAuthzPolicy", d ? 1 : 0);
+                                        })}));
+        p.groups.push_back(group({action("nearby.phone", L"Связь с телефоном", icon("iphone", tint::blue, 0.6f),
+                                         [c] { c.open(L"ms-phone:"); })}));
+        return p;
+    }, "general");
+
+    // Дата и время
+    r.page("general/datetime", [](const Ctx& c) {
+        Page p;
+        p.title = L"Дата и время";
+        p.helpUri = L"ms-settings:dateandtime";
+        const std::wstring svc = win::regString(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\W32Time\\Parameters", L"Type");
+        Row autoTime = info("time.auto", L"Устанавливать время автоматически", svc == L"NoSync" ? L"Выкл." : L"Вкл.");
+        autoTime.desc = L"Время сверяется с сервером " + win::regString(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\W32Time\\Parameters", L"NtpServer", L"time.windows.com").substr(0, 40);
+        SYSTEMTIME st;
+        GetLocalTime(&st);
+        wchar_t d[64] = {}, t[32] = {};
+        GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_LONGDATE, &st, nullptr, d, 64, nullptr);
+        GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, &st, nullptr, t, 32);
+        p.groups.push_back(group({autoTime, info("time.now", L"Дата и время", std::wstring(d) + L", " + t)}));
+        // Часовой пояс: менять может любой пользователь (право «Изменение часового пояса»)
+        std::vector<Option> zones;
+        DYNAMIC_TIME_ZONE_INFORMATION z{};
+        for (DWORD i = 0; EnumDynamicTimeZoneInformation(i, &z) == ERROR_SUCCESS; ++i) {
+            Option o = opt(narrow(z.TimeZoneKeyName), z.TimeZoneKeyName);
+            HKEY k = nullptr;
+            const std::wstring key = std::wstring(L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Time Zones\\") + z.TimeZoneKeyName;
+            o.title = win::regString(HKEY_LOCAL_MACHINE, key.c_str(), L"Display", z.TimeZoneKeyName);
+            (void)k;
+            zones.push_back(o);
+        }
+        DYNAMIC_TIME_ZONE_INFORMATION cur{};
+        GetDynamicTimeZoneInformation(&cur);
+        const std::string curKey = narrow(cur.TimeZoneKeyName);
+        Row tz = popup("time.zone", L"Часовой пояс", zones, [curKey] { return curKey; }, [c](const std::string& key) {
+            DYNAMIC_TIME_ZONE_INFORMATION z2{};
+            for (DWORD i = 0; EnumDynamicTimeZoneInformation(i, &z2) == ERROR_SUCCESS; ++i)
+                if (narrow(z2.TimeZoneKeyName) == key) {
+                    HANDLE tok = nullptr;
+                    if (OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &tok)) {
+                        TOKEN_PRIVILEGES tp{1};
+                        LookupPrivilegeValueW(nullptr, SE_TIME_ZONE_NAME, &tp.Privileges[0].Luid);
+                        tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+                        AdjustTokenPrivileges(tok, FALSE, &tp, 0, nullptr, nullptr);
+                        CloseHandle(tok);
+                    }
+                    if (!SetDynamicTimeZoneInformation(&z2))
+                        c.alert(L"Не удалось сменить часовой пояс", L"Windows не разрешила это действие.", {{L"OK", {}, true, true}});
+                    win::broadcastSetting(L"intl");
+                    break;
+                }
+        });
+        tz.keywords = {"часовой пояс", "timezone"};
+        p.groups.push_back(group({tz}));
+        p.groups.push_back(group({toggle("time.24", L"24-часовой формат времени",
+                                         [] {
+                                             wchar_t buf[80] = {};
+                                             GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_SSHORTTIME, buf, 80);
+                                             return wcschr(buf, L'H') != nullptr;
+                                         },
+                                         [](bool on) {
+                                             SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SSHORTTIME, on ? L"HH:mm" : L"h:mm tt");
+                                             SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_STIMEFORMAT, on ? L"HH:mm:ss" : L"h:mm:ss tt");
+                                             win::broadcastSetting(L"intl");
+                                         })}));
+        p.buttons.push_back(footer(L"Синхронизировать сейчас", [c] {
+            if (!win::runElevated(L"timesync"))
+                c.alert(L"Время не синхронизировано", L"Синхронизация требует прав администратора.", {{L"OK", {}, true, true}});
+        }));
+        return p;
+    }, "general");
+
+    // Общий доступ
+    r.page("general/sharing", [](const Ctx& c) {
+        Page p;
+        p.title = L"Общий доступ";
+        p.helpUri = L"ms-settings:remotedesktop";
+        p.groups.push_back(group({info("share.name", L"Имя компьютера", win::computerName())}));
+        const bool rdp = win::regDword(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\Terminal Server", L"fDenyTSConnections", 1) == 0;
+        Row remote = toggle("share.rdp", L"Удаленный рабочий стол", [rdp] { return rdp; }, [c](bool on) {
+            // Как замок на Mac: права администратора — только для этого действия
+            if (!win::runElevated(on ? L"rdp on" : L"rdp off"))
+                c.alert(L"Не удалось изменить", L"Для этого нужны права администратора.", {{L"OK", {}, true, true}});
+            c.refresh();
+        }, L"Подключайтесь к этому компьютеру с другого устройства по протоколу RDP.");
+        remote.icon = icon("display", tint::gray, 0.6f);
+        p.groups.push_back(group({remote}));
+        p.groups.push_back(group({action("share.files", L"Общий доступ к файлам и принтерам", icon("folder.fill", tint::blue, 0.6f),
+                                         [c] { c.openWindows(L"ms-settings:network-advancedsharing"); }),
+                                  action("share.hotspot", L"Мобильный хот-спот", icon("personalhotspot", tint::green, 0.6f),
+                                         [c] { c.openWindows(L"ms-settings:network-mobilehotspot"); })}));
+        return p;
+    }, "general");
+
+    // Объекты входа [M] s3 — автозагрузка Windows и сам TahoeShell
+    r.page("general/login", [](const Ctx& c) {
+        Page p;
+        p.title = L"Объекты входа";
+        p.helpUri = L"ms-settings:startupapps";
+        Row ts = toggle("login.tahoe", L"TahoeShell", [] { return autostartEnabled(); }, [c](bool on) {
+            wchar_t exe[MAX_PATH * 2];
+            GetModuleFileNameW(nullptr, exe, (DWORD)std::size(exe));
+            std::wstring cmd = L"\"" + std::wstring(exe) + L"\" --config \"" + c.app->configDir_ + L"\"";
+            if (!c.app->shaderDir_.empty()) cmd += L" --shaders \"" + c.app->shaderDir_ + L"\"";
+            setAutostart(on, cmd);
+        }, L"Dock, строка меню и Пункт управления — сразу после входа в систему.");
+        ts.icon = Icon::img(c.exePath());
+        ts.keywords = {"автозапуск", "при входе", "автозагрузка"};
+        p.groups.push_back(group({ts}, L"Открывать при входе"));
+        std::vector<Row> rows;
+        for (const LoginItem& it : loginItems()) {
+            if (it.command.find(L"TahoeShell") != std::wstring::npos) continue;
+            Row row = toggle("login." + narrow(it.name), it.name, [e = it.enabled] { return e; }, [c, it](bool on) {
+                setLoginEnabled(it, on);
+                c.refresh();
+            });
+            row.subtitle = it.source == L"run-hklm" ? L"Для всех пользователей" : it.source == L"folder" ? L"Папка автозагрузки" : L"";
+            row.enabled = it.canToggle;
+            const std::wstring exe = exeFromCommand(it.command);
+            row.icon = Icon::img(exe.empty() ? it.command : exe);
+            rows.push_back(row);
+        }
+        if (rows.empty()) rows.push_back(text("login.none", L"Нет программ, открывающихся при входе."));
+        p.groups.push_back(group(rows, L"Программы", L"Эти программы открываются автоматически при входе в систему."));
+        p.buttons.push_back(footer(L"Папка автозагрузки…", [c] { c.open(L"shell:startup"); }));
+        return p;
+    }, "general");
+
+    // Язык и регион
+    r.page("general/language", [](const Ctx& c) {
+        Page p;
+        p.title = L"Язык и регион";
+        p.helpUri = L"ms-settings:regionlanguage";
+        std::vector<Row> langs;
+        ULONG n = 0, len = 0;
+        GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &n, nullptr, &len);
+        std::wstring buf(len, L'\0');
+        if (len && GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &n, buf.data(), &len)) {
+            for (const wchar_t* s = buf.c_str(); *s; s += wcslen(s) + 1) {
+                wchar_t name[128] = {};
+                GetLocaleInfoEx(s, LOCALE_SLOCALIZEDDISPLAYNAME, name, 128);
+                Row row = info("lang." + narrow(s), name[0] ? name : s, langs.empty() ? L"Основной" : L"");
+                langs.push_back(row);
+            }
+        }
+        langs.push_back(button("lang.edit", L"", L"Изменить языки…", [c] { c.openWindows(L"ms-settings:regionlanguage"); }));
+        p.groups.push_back(group(langs, L"Предпочитаемые языки", L"Приложения и сайты будут использовать первый язык из этого списка, если он поддерживается."));
+        // Регион — SetUserGeoName (документировано), первый день недели и система мер — формат пользователя
+        std::vector<Option> regions;
+        EnumSystemGeoNames(GEOCLASS_NATION, [](PWSTR geo, LPARAM lp) -> BOOL {
+            auto* v = reinterpret_cast<std::vector<Option>*>(lp);
+            wchar_t name[128] = {};
+            if (GetGeoInfoEx(geo, GEO_FRIENDLYNAME, name, 128)) v->push_back(opt(narrow(geo), name));
+            return TRUE;
+        }, (LPARAM)&regions);
+        std::sort(regions.begin(), regions.end(), [](const Option& a, const Option& b) {
+            return CompareStringEx(LOCALE_NAME_USER_DEFAULT, NORM_IGNORECASE, a.title.c_str(), -1, b.title.c_str(), -1, nullptr, nullptr, 0) == CSTR_LESS_THAN;
+        });
+        wchar_t geo[16] = {};
+        GetUserDefaultGeoName(geo, 16);
+        const std::string curGeo = narrow(geo);
+        wchar_t fdow[8] = {};
+        GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_IFIRSTDAYOFWEEK, fdow, 8);
+        wchar_t meas[8] = {};
+        GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_IMEASURE, meas, 8);
+        SYSTEMTIME st;
+        GetLocalTime(&st);
+        wchar_t dfmt[64] = {};
+        GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE, &st, nullptr, dfmt, 64, nullptr);
+        wchar_t num[64] = {};
+        GetNumberFormatEx(LOCALE_NAME_USER_DEFAULT, 0, L"1234567.89", nullptr, num, 64);
+        p.groups.push_back(group({
+            popup("region", L"Регион", regions, [curGeo] { return curGeo; }, [](const std::string& g) {
+                SetUserGeoName(widen(g).data());
+                win::broadcastSetting(L"intl");
+            }),
+            popup("weekstart", L"Первый день недели",
+                  {opt("0", L"Понедельник"), opt("1", L"Вторник"), opt("2", L"Среда"), opt("3", L"Четверг"), opt("4", L"Пятница"), opt("5", L"Суббота"),
+                   opt("6", L"Воскресенье")},
+                  [f = narrow(fdow)] { return f; },
+                  [](const std::string& v) {
+                      SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_IFIRSTDAYOFWEEK, widen(v).c_str());
+                      win::broadcastSetting(L"intl");
+                  }),
+            info("dateformat", L"Формат даты", dfmt),
+            info("numberformat", L"Формат чисел", num),
+            popup("measure", L"Система мер", {opt("0", L"Метрическая"), opt("1", L"Американская")}, [m = narrow(meas)] { return m; },
+                  [](const std::string& v) {
+                      SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_IMEASURE, widen(v).c_str());
+                      win::broadcastSetting(L"intl");
+                  }),
+        }));
+        p.buttons.push_back(footer(L"Форматы…", [c] { c.open(L"intl.cpl"); }));
+        return p;
+    }, "general");
+
+    // Приложения (только Windows): установленные программы и приложения по умолчанию
+    r.page("general/apps", [](const Ctx& c) {
+        Page p;
+        p.title = L"Приложения";
+        p.helpUri = L"ms-settings:appsfeatures";
+        p.groups.push_back(group({action("apps.defaults", L"Приложения по умолчанию", icon("checkmark.circle.fill", tint::blue, 0.6f),
+                                         [c] { c.openWindows(L"ms-settings:defaultapps"); }),
+                                  action("apps.optional", L"Дополнительные компоненты", icon("puzzlepiece.extension.fill", tint::gray, 0.6f),
+                                         [c] { c.openWindows(L"ms-settings:optionalfeatures"); })}));
+        struct App {
+            std::wstring name, version, publisher, uninstall, icon;
+            uint64_t size = 0;
+        };
+        std::vector<App> apps;
+        std::set<std::wstring> seen;
+        for (auto [root, path] : {std::pair{HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall"},
+                                  std::pair{HKEY_LOCAL_MACHINE, L"SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall"},
+                                  std::pair{HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall"}}) {
+            for (const std::wstring& k : win::regSubkeys(root, path)) {
+                const std::wstring key = std::wstring(path) + L"\\" + k;
+                App a;
+                a.name = win::regString(root, key.c_str(), L"DisplayName");
+                if (a.name.empty() || win::regDword(root, key.c_str(), L"SystemComponent", 0)) continue;
+                if (!win::regString(root, key.c_str(), L"ParentKeyName").empty()) continue;
+                if (!seen.insert(toLower(a.name)).second) continue;
+                a.version = win::regString(root, key.c_str(), L"DisplayVersion");
+                a.publisher = win::regString(root, key.c_str(), L"Publisher");
+                a.uninstall = win::regString(root, key.c_str(), L"UninstallString");
+                a.icon = win::regString(root, key.c_str(), L"DisplayIcon");
+                if (const size_t comma = a.icon.find(L','); comma != std::wstring::npos) a.icon.resize(comma);
+                if (!a.icon.empty() && a.icon.front() == L'"') a.icon = a.icon.substr(1, a.icon.find(L'"', 1) - 1);
+                a.size = (uint64_t)win::regDword(root, key.c_str(), L"EstimatedSize", 0) * 1024;
+                apps.push_back(a);
+            }
+        }
+        std::sort(apps.begin(), apps.end(), [](const App& a, const App& b) { return _wcsicmp(a.name.c_str(), b.name.c_str()) < 0; });
+        std::vector<Row> rows;
+        for (const App& a : apps) {
+            Row row = button("app." + narrow(a.name), a.name, L"Удалить…", [c, a] {
+                c.alert(L"Удалить «" + a.name + L"»?", L"Откроется программа удаления «" + a.name + L"».",
+                        {{L"Отменить", {}, false, true}, {L"Удалить", [a] {
+                              // Команда удаления программы — как в «Параметрах» (её собственная программа удаления)
+                              STARTUPINFOW si{sizeof(si)};
+                              PROCESS_INFORMATION pi{};
+                              std::wstring cmd = a.uninstall;
+                              if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+                                  CloseHandle(pi.hThread);
+                                  CloseHandle(pi.hProcess);
+                              }
+                          }, true}});
+            });
+            row.subtitle = a.publisher + (a.version.empty() ? L"" : (a.publisher.empty() ? L"" : L" · ") + a.version) +
+                           (a.size ? L" · " + win::formatBytes(a.size) : L"");
+            row.icon = a.icon.empty() ? icon("app.fill", tint::gray, 0.6f) : Icon::img(a.icon);
+            row.enabled = !a.uninstall.empty();
+            rows.push_back(row);
+        }
+        p.groups.push_back(group(rows, L"Установленные программы"));
+        return p;
+    }, "general");
+
+    // Перенос или сброс
+    r.page("general/reset", [](const Ctx& c) {
+        Page p;
+        p.title = L"Перенос или сброс";
+        p.helpUri = L"ms-settings:recovery";
+        p.groups.push_back(group({button("reset.pc", L"Вернуть компьютер в исходное состояние", L"Стереть контент и настройки…", [c] {
+            c.alert(L"Вернуть компьютер в исходное состояние?",
+                    L"Windows переустановится. Можно сохранить личные файлы или удалить всё — выбор будет на следующем шаге.",
+                    {{L"Отменить", {}, false, true}, {L"Продолжить…", [c] { c.open(L"systemreset.exe"); }, true}});
+        }, L"Переустановка Windows с сохранением личных файлов или без него.")}));
+        p.groups.push_back(group({action("reset.recovery", L"Параметры восстановления", icon("arrow.counterclockwise", tint::gray, 0.6f),
+                                         [c] { c.openWindows(L"ms-settings:recovery"); })}));
+        return p;
+    }, "general");
+
+    // ───────────── Энергия / Аккумулятор ─────────────
+    r.page("energy", [](const Ctx& c) {
+        const sys::PowerState ps = sys::powerState();
+        Page p;
+        p.title = ps.hasBattery ? L"Аккумулятор" : L"Энергия";
+        p.helpUri = L"ms-settings:powersleep";
+        if (ps.hasBattery) {
+            // [M] s2: заголовок в две строки — «Аккумулятор / 🔋 Полностью заряжен»
+            p.subtitle = ps.percent >= 100 ? L"Полностью заряжен" : std::to_wstring(ps.percent) + L" %" + (ps.charging ? L", заряжается" : L"");
+            p.subtitleIcon = "battery.100";
+            p.toolbarTitleAlways = true;
+            p.groups.push_back(group({popup("energy.saver", L"Режим энергосбережения",
+                                            {opt("0", L"Никогда"), opt("20", L"При низком заряде"), opt("100", L"Всегда")},
+                                            [] {
+                                                const DWORD v = powerValue(GUID_ENERGY_SAVER_SUBGROUP, GUID_ENERGY_SAVER_BATTERY_THRESHOLD, true);
+                                                return std::string(v == 0 ? "0" : v >= 100 ? "100" : "20");
+                                            },
+                                            [](const std::string& v) {
+                                                setPowerValue(GUID_ENERGY_SAVER_SUBGROUP, GUID_ENERGY_SAVER_BATTERY_THRESHOLD, (DWORD)std::stoul(v), true);
+                                            })}));
+        } else {
+            p.toolbarTitleAlways = true;
+        }
+        std::vector<Option> plans;
+        std::string curPlan;
+        for (const sys::PowerPlan& pl : sys::powerPlans()) {
+            wchar_t g[64];
+            StringFromGUID2(pl.guid, g, 64);
+            plans.push_back(opt(narrow(g), pl.name));
+            if (pl.active) curPlan = narrow(g);
+        }
+        p.groups.push_back(group({popup("energy.plan", L"Схема электропитания", plans, [curPlan] { return curPlan; },
+                                        [](const std::string& v) {
+                                            GUID g{};
+                                            if (SUCCEEDED(CLSIDFromString(widen(v).c_str(), &g))) sys::setPowerPlan(g);
+                                        })}));
+        auto timeoutRow = [](std::string id, std::wstring title, GUID sub, GUID setting, bool dc) {
+            return popup(std::move(id), std::move(title), timeoutOptions(),
+                         [sub, setting, dc] { return nearestTimeout(powerValue(sub, setting, dc)); },
+                         [sub, setting, dc](const std::string& v) { setPowerValue(sub, setting, (DWORD)std::stoul(v), dc); });
+        };
+        std::vector<Row> ac = {
+            timeoutRow("energy.display", L"Выключать дисплей через", GUID_VIDEO_SUBGROUP, GUID_VIDEO_POWERDOWN_TIMEOUT, false),
+            timeoutRow("energy.sleep", L"Переходить в режим сна через", GUID_SLEEP_SUBGROUP, GUID_STANDBY_TIMEOUT, false),
+            toggle("energy.disks", L"Переводить жесткие диски в режим сна, если это возможно",
+                   [] { return powerValue(GUID_DISK_SUBGROUP, GUID_DISK_POWERDOWN_TIMEOUT, false) != 0; },
+                   [](bool on) { setPowerValue(GUID_DISK_SUBGROUP, GUID_DISK_POWERDOWN_TIMEOUT, on ? 1200 : 0, false); }),
+            toggle("energy.wake", L"Выводить из режима сна для задач по расписанию",
+                   [] { return powerValue(GUID_SLEEP_SUBGROUP, kWakeTimers, false) != 0; },
+                   [](bool on) { setPowerValue(GUID_SLEEP_SUBGROUP, kWakeTimers, on ? 1 : 0, false); },
+                   L"Таймеры пробуждения: Windows и программы могут будить компьютер для обновлений и заданий."),
+        };
+        p.groups.push_back(group(ac, ps.hasBattery ? L"От сети" : L""));
+        if (ps.hasBattery)
+            p.groups.push_back(group({timeoutRow("energy.display.dc", L"Выключать дисплей через", GUID_VIDEO_SUBGROUP, GUID_VIDEO_POWERDOWN_TIMEOUT, true),
+                                      timeoutRow("energy.sleep.dc", L"Переходить в режим сна через", GUID_SLEEP_SUBGROUP, GUID_STANDBY_TIMEOUT, true)},
+                                     L"От аккумулятора"));
+        p.buttons.push_back(footer(L"Электропитание…", [c] { c.open(L"control.exe", L"/name Microsoft.PowerOptions"); }));
+        return p;
+    });
+
+    // ───────────── Экран блокировки ─────────────
+    r.page("lockscreen", [](const Ctx& c) {
+        Page p;
+        p.title = L"Экран блокировки";
+        p.toolbarTitleAlways = true;
+        p.helpUri = L"ms-settings:lockscreen";
+        const bool hasSaver = !win::regString(HKEY_CURRENT_USER, L"Control Panel\\Desktop", L"SCRNSAVE.EXE").empty();
+        std::vector<Option> saverOpts = timeoutOptions();
+        Row saver = popup("lock.saver", L"Запускать заставку при бездействии", saverOpts,
+                          [] { return win::spiBool(SPI_GETSCREENSAVEACTIVE) ? nearestTimeout(win::spiUint(SPI_GETSCREENSAVETIMEOUT)) : std::string("0"); },
+                          [](const std::string& v) {
+                              const UINT s = (UINT)std::stoul(v);
+                              win::setSpi(SPI_SETSCREENSAVEACTIVE, s ? TRUE : FALSE);
+                              if (s) win::setSpi(SPI_SETSCREENSAVETIMEOUT, s);
+                          });
+        if (!hasSaver) saver.desc = L"Заставка не выбрана — выберите её в «Обои → Заставка…».";
+        p.groups.push_back(group({
+            saver,
+            popup("lock.display", L"Выключать дисплей при бездействии", timeoutOptions(),
+                  [] { return nearestTimeout(powerValue(GUID_VIDEO_SUBGROUP, GUID_VIDEO_POWERDOWN_TIMEOUT, false)); },
+                  [](const std::string& v) { setPowerValue(GUID_VIDEO_SUBGROUP, GUID_VIDEO_POWERDOWN_TIMEOUT, (DWORD)std::stoul(v), false); }),
+            toggle("lock.password", L"Запрашивать пароль после включения заставки", [] { return win::spiBool(SPI_GETSCREENSAVESECURE); },
+                   [](bool on) { win::setSpi(SPI_SETSCREENSAVESECURE, on ? TRUE : FALSE); }),
+        }));
+        const wchar_t* cdm = L"Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager";
+        p.groups.push_back(group({toggle("lock.tips", L"Показывать советы и интересные факты на экране блокировки",
+                                         [cdm] { return win::regDword(HKEY_CURRENT_USER, cdm, L"RotatingLockScreenOverlayEnabled", 1) != 0; },
+                                         [cdm](bool on) { win::setRegDword(HKEY_CURRENT_USER, cdm, L"RotatingLockScreenOverlayEnabled", on ? 1 : 0); }),
+                                  action("lock.picture", L"Картинка экрана блокировки", icon("photo.fill", tint::cyan, 0.6f),
+                                         [c] { c.openWindows(L"ms-settings:lockscreen"); })}));
+        p.buttons.push_back(footer(L"Заставка…", [c] { c.navigate("wallpaper/saver"); }));
+        return p;
+    });
+
+    // ───────────── Универсальный доступ ─────────────
+    r.page("accessibility", [](const Ctx& c) {
+        Page p;
+        p.title = L"Универсальный доступ";
+        p.helpUri = L"ms-settings:easeofaccess";
+        p.groups.push_back(group({header(L"Универсальный доступ", icon("figure.arms.open", tint::blue, 0.7f),
+                                         L"Настройте компьютер под свои потребности: зрение, слух, моторика.")}));
+        const wchar_t* acc = L"Software\\Microsoft\\Accessibility";
+        p.groups.push_back(group(
+            {toggle("acc.narrator", L"Экранный диктор", [] { return sys::narratorOn(); }, [c](bool) {
+                 sys::toggleNarrator();
+                 c.refresh();
+             }),
+             toggle("acc.magnifier", L"Увеличение", [] { return sys::magnifierOn(); }, [](bool on) { sys::setMagnifier(on); },
+                    L"Экранная лупа: Win + «+» увеличивает, Win + Esc — выход."),
+             toggle("acc.motion", L"Уменьшить движение", [] { return !win::spiBool(SPI_GETCLIENTAREAANIMATION); },
+                    [](bool on) {
+                        BOOL v = on ? FALSE : TRUE;
+                        win::setSpi(SPI_SETCLIENTAREAANIMATION, 0, (void*)(uintptr_t)v);
+                    }),
+             toggle("acc.transparency", L"Уменьшить прозрачность", [] { return !win::transparencyOn(); },
+                    [](bool on) { win::setTransparency(!on); }),
+             [&] {
+                 Row ts = slider("acc.textsize", L"Размер текста", 100, 225,
+                                 [acc] { return (double)win::regDword(HKEY_CURRENT_USER, acc, L"TextScaleFactor", 100); },
+                                 [acc](double v, bool final) {
+                                     if (!final) return;
+                                     win::setRegDword(HKEY_CURRENT_USER, acc, L"TextScaleFactor", (DWORD)std::lround(v));
+                                     win::broadcastSetting(L"WindowMetrics");
+                                 });
+                 ts.step = 5;
+                 ts.minIcon = "textformat.size.smaller";
+                 ts.maxIcon = "textformat.size.larger";
+                 return ts;
+             }(),
+             toggle("acc.filters", L"Светофильтры", [] { return sys::colorFiltersOn(); }, [c](bool) {
+                 if (!sys::toggleColorFilters()) c.openWindows(L"ms-settings:easeofaccess-colorfilter");
+                 c.refresh();
+             })},
+            L"Зрение"));
+        p.groups.push_back(group(
+            {toggle("acc.mono", L"Монофонический звук",
+                    [] { return win::regDword(HKEY_CURRENT_USER, L"Software\\Microsoft\\Multimedia\\Audio", L"AccessibilityMonoMixState", 0) != 0; },
+                    [](bool on) { win::setRegDword(HKEY_CURRENT_USER, L"Software\\Microsoft\\Multimedia\\Audio", L"AccessibilityMonoMixState", on ? 1 : 0); }),
+             toggle("acc.captions", L"Живые субтитры", [] { return sys::liveCaptionsOn(); }, [c](bool) {
+                 sys::toggleLiveCaptions();
+                 c.refresh();
+             }),
+             toggle("acc.flash", L"Мигать экраном при звуковых уведомлениях",
+                    [] {
+                        SOUNDSENTRYW s{sizeof(s)};
+                        SystemParametersInfoW(SPI_GETSOUNDSENTRY, sizeof(s), &s, 0);
+                        return (s.dwFlags & SSF_SOUNDSENTRYON) != 0;
+                    },
+                    [](bool on) {
+                        SOUNDSENTRYW s{sizeof(s)};
+                        SystemParametersInfoW(SPI_GETSOUNDSENTRY, sizeof(s), &s, 0);
+                        s.dwFlags = on ? (s.dwFlags | SSF_SOUNDSENTRYON) : (s.dwFlags & ~SSF_SOUNDSENTRYON);
+                        if (on && !s.iWindowsEffect) s.iWindowsEffect = SSWF_DISPLAY;
+                        SystemParametersInfoW(SPI_SETSOUNDSENTRY, sizeof(s), &s, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+                    })},
+            L"Слух"));
+        p.groups.push_back(group(
+            {toggle("acc.sticky", L"Залипание клавиш", [] { return sys::stickyKeysOn(); }, [](bool on) { sys::setStickyKeys(on); },
+                    L"Сочетания клавиш можно нажимать по одной клавише."),
+             toggle("acc.filterkeys", L"Фильтрация ввода",
+                    [] {
+                        FILTERKEYS f{sizeof(f)};
+                        SystemParametersInfoW(SPI_GETFILTERKEYS, sizeof(f), &f, 0);
+                        return (f.dwFlags & FKF_FILTERKEYSON) != 0;
+                    },
+                    [](bool on) {
+                        FILTERKEYS f{sizeof(f)};
+                        SystemParametersInfoW(SPI_GETFILTERKEYS, sizeof(f), &f, 0);
+                        f.dwFlags = on ? (f.dwFlags | FKF_FILTERKEYSON) : (f.dwFlags & ~FKF_FILTERKEYSON);
+                        SystemParametersInfoW(SPI_SETFILTERKEYS, sizeof(f), &f, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+                    },
+                    L"Короткие и повторные нажатия не учитываются."),
+             toggle("acc.osk", L"Экранная клавиатура", [] { return sys::onscreenKeyboardOn(); }, [](bool on) { sys::setOnscreenKeyboard(on); }),
+             toggle("acc.mousekeys", L"Управление указателем с клавиатуры",
+                    [] {
+                        MOUSEKEYS m{sizeof(m)};
+                        SystemParametersInfoW(SPI_GETMOUSEKEYS, sizeof(m), &m, 0);
+                        return (m.dwFlags & MKF_MOUSEKEYSON) != 0;
+                    },
+                    [](bool on) {
+                        MOUSEKEYS m{sizeof(m)};
+                        SystemParametersInfoW(SPI_GETMOUSEKEYS, sizeof(m), &m, 0);
+                        m.dwFlags = on ? (m.dwFlags | MKF_MOUSEKEYSON) : (m.dwFlags & ~MKF_MOUSEKEYSON);
+                        SystemParametersInfoW(SPI_SETMOUSEKEYS, sizeof(m), &m, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+                    },
+                    L"Указатель двигается клавишами цифровой клавиатуры.")},
+            L"Моторика"));
+        p.buttons.push_back(footer(L"Контрастные темы…", [c] { c.openWindows(L"ms-settings:easeofaccess-highcontrast"); }));
+        return p;
+    });
+
+    // ───────────── Уведомления [M] s5, s6 ─────────────
+    r.page("notifications", [](const Ctx& c) {
+        Page p;
+        p.title = L"Уведомления";
+        p.helpUri = L"ms-settings:notifications";
+        Row hdr;
+        hdr.kind = Kind::HeaderRow;
+        hdr.id = "notif.header";
+        hdr.title = L"Уведомления";
+        hdr.icon = icon("bell.badge.fill", tint::red, 0.6f);
+        hdr.desc = L"Вы можете выбрать, когда и при каких условиях будут приходить уведомления, будут ли они сопровождаться звуком и какие приложения "
+                   L"смогут их отправлять.";
+        hdr.get = [] { return win::regDword(HKEY_CURRENT_USER, kPush, L"ToastEnabled", 1) != 0; };
+        hdr.set = [](bool on) { win::setRegDword(HKEY_CURRENT_USER, kPush, L"ToastEnabled", on ? 1 : 0); };
+        p.groups.push_back(group({hdr}));
+        Row label = info("notif.show", L"Показывать уведомления:", L"");
+        p.groups.push_back(group(
+            {label,
+             [] {
+                 Row r0 = toggle("notif.lock", L"когда экран заблокирован",
+                                 [] { return win::regDword(HKEY_CURRENT_USER, kPush, L"LockScreenToastEnabled", 1) != 0; },
+                                 [](bool on) { win::setRegDword(HKEY_CURRENT_USER, kPush, L"LockScreenToastEnabled", on ? 1 : 0); });
+                 r0.indent = 1;
+                 return r0;
+             }(),
+             [] {
+                 Row r0 = toggle("notif.critical", L"напоминания и входящие звонки — поверх экрана блокировки",
+                                 [] { return win::regDword(HKEY_CURRENT_USER, kNotif, L"NOC_GLOBAL_SETTING_ALLOW_CRITICAL_TOASTS_ABOVE_LOCK", 1) != 0; },
+                                 [](bool on) {
+                                     win::setRegDword(HKEY_CURRENT_USER, kNotif, L"NOC_GLOBAL_SETTING_ALLOW_CRITICAL_TOASTS_ABOVE_LOCK", on ? 1 : 0);
+                                 });
+                 r0.indent = 1;
+                 return r0;
+             }(),
+             toggle("notif.sound", L"Воспроизводить звук уведомлений",
+                    [] { return win::regDword(HKEY_CURRENT_USER, kNotif, L"NOC_GLOBAL_SETTING_ALLOW_NOTIFICATION_SOUND", 1) != 0; },
+                    [](bool on) { win::setRegDword(HKEY_CURRENT_USER, kNotif, L"NOC_GLOBAL_SETTING_ALLOW_NOTIFICATION_SOUND", on ? 1 : 0); })},
+            L"Центр уведомлений", L"Центр уведомлений Windows открывается сочетанием Win + N."));
+        std::vector<Row> apps;
+        for (const std::wstring& id : win::regSubkeys(HKEY_CURRENT_USER, kNotif)) {
+            if (id.rfind(L"Windows.SystemToast", 0) == 0 || id.find(L"Microsoft.Windows.") == 0) continue;
+            const std::wstring key = std::wstring(kNotif) + L"\\" + id;
+            const bool on = win::regDword(HKEY_CURRENT_USER, key.c_str(), L"Enabled", 1) != 0;
+            const bool center = win::regDword(HKEY_CURRENT_USER, key.c_str(), L"ShowInActionCenter", 1) != 0;
+            const std::wstring name = appTitle(id);
+            if (name.empty()) continue;
+            Row row = nav("notif.app." + narrow(id), name, Icon::img(L"shell:AppsFolder\\" + id), "notifications/app:" + narrow(id));
+            row.subtitle = on ? (center ? L"Баннеры, центр уведомлений" : L"Баннеры") : L"Выкл.";
+            apps.push_back(row);
+        }
+        std::sort(apps.begin(), apps.end(), [](const Row& a, const Row& b) { return _wcsicmp(a.title.c_str(), b.title.c_str()) < 0; });
+        if (!apps.empty()) p.groups.push_back(group(apps, L"Уведомления от приложений"));
+        (void)c;
+        return p;
+    });
+    r.page("notifications/app", [](const Ctx& c) {
+        const std::wstring id = widen(c.param());
+        const std::wstring key = std::wstring(kNotif) + L"\\" + id;
+        Page p;
+        p.title = appTitle(id);
+        p.toolbarTitleAlways = true;
+        p.helpUri = L"ms-settings:notifications";
+        Row allow = toggle("napp.allow", L"Разрешить уведомления", [key] { return win::regDword(HKEY_CURRENT_USER, key.c_str(), L"Enabled", 1) != 0; },
+                           [key](bool on) { win::setRegDword(HKEY_CURRENT_USER, key.c_str(), L"Enabled", on ? 1 : 0); });
+        allow.icon = Icon::img(L"shell:AppsFolder\\" + id);
+        p.groups.push_back(group({allow}));
+        p.groups.push_back(group({
+            toggle("napp.center", L"Показывать в центре уведомлений",
+                   [key] { return win::regDword(HKEY_CURRENT_USER, key.c_str(), L"ShowInActionCenter", 1) != 0; },
+                   [key](bool on) { win::setRegDword(HKEY_CURRENT_USER, key.c_str(), L"ShowInActionCenter", on ? 1 : 0); }),
+            toggle("napp.lock", L"Показывать на экране блокировки",
+                   [key] { return win::regDword(HKEY_CURRENT_USER, key.c_str(), L"AllowContentAboveLock", 1) != 0; },
+                   [key](bool on) { win::setRegDword(HKEY_CURRENT_USER, key.c_str(), L"AllowContentAboveLock", on ? 1 : 0); }),
+            toggle("napp.sound", L"Звук уведомлений", [key] { return win::regDword(HKEY_CURRENT_USER, key.c_str(), L"SoundFile", 1) != 0; },
+                   [key](bool on) { win::setRegDword(HKEY_CURRENT_USER, key.c_str(), L"SoundFile", on ? 1 : 0); }),
+        }));
+        return p;
+    }, "notifications");
+
+    // ───────────── Фокусирование [M] s6 ─────────────
+    r.page("focus", [](const Ctx& c) {
+        Page p;
+        p.title = L"Фокусирование";
+        p.toolbarTitleAlways = true;
+        p.helpUri = L"ms-settings:quiethours";
+        Row dnd = toggle("focus.dnd", L"Не беспокоить", [] { return win::regDword(HKEY_CURRENT_USER, kPush, L"ToastEnabled", 1) == 0; },
+                         [](bool on) { win::setRegDword(HKEY_CURRENT_USER, kPush, L"ToastEnabled", on ? 0 : 1); },
+                         L"Пока включено, уведомления Windows не показываются.");
+        dnd.icon = icon("moon.fill", tint::indigo, 0.6f);
+        p.groups.push_back(group({dnd}));
+        p.groups.push_back(group({text("focus.note",
+                                       L"Режимы и расписания фокусирования Windows закрыты для сторонних программ — их настраивают в «Параметрах Windows».",
+                                       L"Открыть…", [c] { c.openWindows(L"ms-settings:quiethours"); })}));
+        return p;
+    });
+}
+
+} // namespace tahoe::prefs

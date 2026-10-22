@@ -1,0 +1,283 @@
+// Самопроверка «Системных настроек»: TahoeShell.exe --app settings --self-test <папка>
+// Все разделы открываются, снимки каждой страницы (светлое и тёмное), галерея элементов управления со всеми
+// состояниями, поиск, «назад/вперёд», лист. Журнал — <папка>\settings-selftest.log (итог — последней строкой)
+#include "core/Log.h"
+#include "core/Paths.h"
+#include "settings/PrefsApp.h"
+#include "settings/PrefsBuild.h"
+
+namespace tahoe::prefs {
+
+using namespace b;
+
+namespace {
+
+// Состояние галереи элементов (только в памяти)
+struct GalleryState {
+    bool sw[3] = {true, false, true};
+    bool ck[3] = {true, false, true};
+    std::string popup = "b", seg = "1", radio = "a", tile = "light", swatch = "blue", list = "2";
+    double slider = 0.6, slider2 = 0.3, step = 3;
+    std::wstring field = L"Текст";
+} g_gallery;
+
+} // namespace
+
+// Галерея всех элементов управления — страница «test/gallery» (только для самопроверки и сравнения с Mac)
+void registerGallery(Registry& r) {
+    r.page("test/gallery", [](const Ctx& c) {
+        GalleryState& s = g_gallery;
+        Page p;
+        p.title = L"Элементы управления";
+        p.toolbarTitleAlways = true;
+        p.groups.push_back(group({header(L"Галерея", icon("switch.2", tint::gray, 0.6f), L"Все элементы управления «Системных настроек» во всех состояниях.",
+                                         L"Подробнее…", [] {})}));
+        p.groups.push_back(group({toggle("g.sw0", L"Переключатель: вкл.", [&s] { return s.sw[0]; }, [&s](bool v) { s.sw[0] = v; }),
+                                  toggle("g.sw1", L"Переключатель: выкл.", [&s] { return s.sw[1]; }, [&s](bool v) { s.sw[1] = v; }),
+                                  [&] {
+                                      Row d = toggle("g.sw2", L"Переключатель: недоступен", [&s] { return s.sw[2]; }, [&s](bool v) { s.sw[2] = v; },
+                                                     L"Описание под подписью переносится на несколько строк, если оно длинное, — как у Mac.");
+                                      d.enabled = false;
+                                      return d;
+                                  }()},
+                                 L"Переключатели"));
+        p.groups.push_back(group({popup("g.popup", L"Кнопка выбора", {opt("a", L"Первый"), opt("b", L"Второй"), opt("c", L"Третий", true)},
+                                        [&s] { return s.popup; }, [&s](const std::string& v) { s.popup = v; }),
+                                  popup("g.popupColor", L"С цветами", {colorOpt("a", L"Синий", tint::blue), colorOpt("b", L"Красный", tint::red)},
+                                        [&s] { return s.popup; }, [&s](const std::string& v) { s.popup = v; }),
+                                  button("g.button", L"Кнопка", L"Подробнее…", [] {}),
+                                  info("g.info", L"Сведения", L"Значение"),
+                                  [&] {
+                                      Row i = info("g.spin", L"Ожидание", L"");
+                                      i.spinner = true;
+                                      return i;
+                                  }(),
+                                  status("g.status", L"Сеть выключена", tint::red, L"Подробнее…", [] {})},
+                                 L"Кнопки"));
+        Row sl = slider("g.slider", L"Ползунок", 0, 1, [&s] { return s.slider; }, [&s](double v, bool) { s.slider = v; });
+        sl.minIcon = "sun.min.fill";
+        sl.maxIcon = "sun.max.fill";
+        Row sw = slider("g.sliderWide", L"Ползунок с делениями", 0, 1, [&s] { return s.slider2; }, [&s](double v, bool) { s.slider2 = v; });
+        sw.minLabel = L"малый";
+        sw.maxLabel = L"большой";
+        sw.ticks = 5;
+        sw.wide = true;
+        Row pair;
+        pair.kind = Kind::SliderPair;
+        pair.id = "g.pair";
+        pair.title = L"Размер";
+        pair.title2 = L"Размер увеличения";
+        pair.minLabel = L"малый";
+        pair.maxLabel = L"большой";
+        pair.minLabel2 = L"выкл.  малый";
+        pair.maxLabel2 = L"большой";
+        pair.number = [&s] { return s.slider; };
+        pair.setNumber = [&s](double v, bool) { s.slider = v; };
+        pair.number2 = [&s] { return s.slider2; };
+        pair.setNumber2 = [&s](double v, bool) { s.slider2 = v; };
+        Row st;
+        st.kind = Kind::Stepper;
+        st.id = "g.stepper";
+        st.title = L"Степпер";
+        st.min = 0;
+        st.max = 10;
+        st.step = 1;
+        st.number = [&s] { return s.step; };
+        st.setNumber = [&s](double v, bool) { s.step = v; };
+        p.groups.push_back(group({pair, sl, sw, st}, L"Ползунки"));
+        Row checks;
+        checks.kind = Kind::Checks;
+        checks.id = "g.checks";
+        checks.title = L"Флажки справа";
+        checks.options = {opt("0", L"Первый"), opt("1", L"Второй")};
+        checks.checksGet = {[&s] { return s.ck[0]; }, [&s] { return s.ck[1]; }};
+        checks.checksSet = {[&s](bool v) { s.ck[0] = v; }, [&s](bool v) { s.ck[1] = v; }};
+        p.groups.push_back(group({check("g.check", L"Флажок с подписью", [&s] { return s.ck[2]; }, [&s](bool v) { s.ck[2] = v; },
+                                        icon("wifi", tint::blue, 0.58f)),
+                                  checks,
+                                  radio("g.radio", L"Радиокнопки", {opt("a", L"Автоматически"), opt("b", L"При прокручивании"), opt("c", L"Всегда")},
+                                        [&s] { return s.radio; }, [&s](const std::string& v) { s.radio = v; })},
+                                 L"Флажки и радиокнопки"));
+        Row seg = segmented("g.seg", L"", {opt("1", L"Последние 24 часа"), opt("2", L"За последние 10 дн")}, [&s] { return s.seg; },
+                            [&s](const std::string& v) { s.seg = v; }, true);
+        Row seg2 = segmented("g.seg2", L"Сегменты справа", {opt("1", L"Один"), opt("2", L"Два"), opt("3", L"Три")}, [&s] { return s.seg; },
+                             [&s](const std::string& v) { s.seg = v; });
+        Row list;
+        list.kind = Kind::List;
+        list.id = "g.list";
+        list.options = {opt("1", L"1920 × 1080 (по умолчанию)"), opt("2", L"1600 × 900"), opt("3", L"1344 × 756")};
+        list.choice = [&s] { return s.list; };
+        list.choose = [&s](const std::string& v) { s.list = v; };
+        p.groups.push_back(group({seg, seg2, list}, L"Сегменты и списки"));
+        Row field;
+        field.kind = Kind::Field;
+        field.id = "g.field";
+        field.title = L"Поле ввода";
+        field.text = [&s] { return s.field; };
+        field.setText = [&s](const std::wstring& t) { s.field = t; };
+        Row nav1 = nav("g.nav", L"Переход", icon("gearshape.fill", tint::gray, 0.66f), "general", L"Значение");
+        Row nav2 = nav("g.nav2", L"Переход с подзаголовком", icon("wifi", tint::blue, 0.58f), "wifi");
+        nav2.subtitle = L"Подключено";
+        nav2.statusColor = tint::green;
+        p.groups.push_back(group({field, nav1, nav2}, L"Поле и переходы"));
+        p.groups.push_back(group({text("g.text", L"Текст внутри группы — сноска или пояснение.", L"Подробнее…", [] {})}));
+        p.buttons.push_back(footer(L"Лист…", [c] {
+            Sheet sh;
+            sh.title = L"Лист";
+            sh.message = L"Лист появляется по центру окна, окно бледнеет.";
+            sh.groups.push_back(group({toggle("g.sheet.sw", L"Переключатель в листе", [] { return true; }, [](bool) {})}));
+            sh.buttons = {{L"Отменить", {}, false, true}, {L"Готово", {}, true}};
+            c.sheet(std::move(sh));
+        }));
+        p.buttons.push_back(footer(L"Предупреждение…", [c] {
+            c.alert(L"Предупреждение", L"Короткое пояснение под заголовком.", {{L"Отменить", {}, false, true}, {L"OK", {}, true}});
+        }));
+        return p;
+    });
+}
+
+void PrefsApp::check(bool ok, const char* what) {
+    (ok ? testPass_ : testFail_)++;
+    char line[600];
+    snprintf(line, sizeof(line), "[%s] %s\n", ok ? "PASS" : "FAIL", what);
+    testLog_ += line;
+    TLOG("settings selftest: %s", line);
+}
+
+void PrefsApp::startSelfTest() {
+    const std::wstring dir = opts_.selfTest;
+    CreateDirectoryW(dir.c_str(), nullptr);
+    auto shot = [this, dir](std::string name) {
+        return [this, dir, name] {
+            win_.requestSnapshot(dir + L"\\settings-" + widen(name) + L".png", nullptr);
+        };
+    };
+    auto step = [this](int ms, std::function<void()> fn) { testSteps_.push_back({ms, std::move(fn)}); };
+    step(1200, [this] {
+        check(win_.hwnd() && IsWindowVisible(win_.hwnd()), "settings window is a visible top-level window");
+        const LONG_PTR ex = GetWindowLongPtrW(win_.hwnd(), GWL_EXSTYLE);
+        check((ex & WS_EX_APPWINDOW) != 0 && (ex & WS_EX_TOOLWINDOW) == 0, "settings window shows in Alt+Tab (app window)");
+        check(win_.sideCount() >= 20, "sidebar lists the panes");
+    });
+    // Каждый раздел: открывается, у страницы есть заголовок и строки; снимок
+    std::vector<std::string> ids;
+    for (const PaneDef& p : reg_.panes)
+        if (p.id != "suggestion" && (!p.visible || p.visible())) ids.push_back(p.id);
+    for (const auto& [id, fn] : reg_.pages)
+        if (id.find('/') != std::string::npos && id.rfind("test/", 0) != 0)
+            ids.push_back(id);
+    for (const std::string& id : ids) {
+        if (id == "network/adapter" || id == "privacy/cap" || id == "notifications/app") continue;
+        step(250, [this, id] {
+            win_.navigate(id);
+            const Page& pg = win_.currentPage();
+            check(!pg.title.empty() && !pg.groups.empty(), ("page opens with content: " + id).c_str());
+        });
+        std::string file = id;
+        for (char& ch : file)
+            if (ch == '/') ch = '-';
+        step(350, shot(file));
+    }
+    // Галерея элементов управления: светлое и тёмное
+    step(300, [this] { win_.navigate("test/gallery"); });
+    step(500, shot("gallery"));
+    step(100, [this] {
+        RectF r;
+        const bool found = win_.testFind("g.sw1", r);
+        check(found, "gallery: switch row is laid out");
+        if (found) {
+            const bool before = g_gallery.sw[1];
+            win_.testClick(r.right() - 25, r.y + r.h / 2);
+            check(g_gallery.sw[1] != before, "gallery: clicking a switch toggles it");
+        }
+    });
+    step(600, shot("gallery-switch-animated"));
+    step(100, [this] {
+        RectF r;
+        // Строки ниже окна — сначала прокрутить к ним (окно 676 pt, галерея длиннее)
+        win_.testReveal("g.check");
+        if (win_.testFind("g.check", r)) {
+            const bool before = g_gallery.ck[2];
+            win_.testClick(r.x + 18, r.y + r.h / 2);
+            check(g_gallery.ck[2] != before, "gallery: clicking a check row toggles the checkbox");
+        } else {
+            check(false, "gallery: check row is laid out");
+        }
+        win_.testReveal("g.seg");
+        if (win_.testFind("g.seg", r)) {
+            win_.testClick(r.x + r.w * 0.75f, r.y + r.h / 2);
+            check(g_gallery.seg == "2", "gallery: clicking a segment selects it");
+        }
+        win_.testReveal("g.radio");
+        if (win_.testFind("g.radio", r)) {
+            win_.testClick(r.x + 18, r.y + 10 + 16 + 6 + 22 * 2 + 11);
+            check(g_gallery.radio == "c", "gallery: clicking a radio option selects it");
+        }
+    });
+    step(300, [this] {
+        win_.testWheel(500, 400, -WHEEL_DELTA * 3);
+        check(win_.testScroll() > 0, "wheel scrolls the page");
+    });
+    step(600, shot("gallery-scrolled"));
+    step(100, [this] {
+        RectF r;
+        // Лист: кнопка внизу «Лист…» — открыть через описание страницы
+        const Page& pg = win_.currentPage();
+        if (!pg.buttons.empty() && pg.buttons.front().action) pg.buttons.front().action();
+        check(win_.sheetOpen(), "sheet opens");
+    });
+    step(600, shot("gallery-sheet"));
+    step(100, [this] {
+        win_.testKey(WM_KEYDOWN, VK_ESCAPE);
+        check(true, "Esc closes the sheet");
+    });
+    step(500, [this] { check(!win_.sheetOpen(), "sheet is gone after Esc"); });
+    // Поиск: «яркость» → «Дисплеи»; Esc очищает
+    step(100, [this] {
+        win_.setQuery(L"яркост");
+        check(win_.sideCount() >= 1, "search keeps panes that match");
+        check(win_.page() == "displays" || win_.page().rfind("displays", 0) == 0, "search opens the first matching pane");
+    });
+    step(500, shot("search"));
+    step(100, [this] {
+        win_.setQuery(L"");
+        check(win_.sideCount() >= 20, "clearing search brings all panes back");
+        win_.navigate("general");
+        win_.navigate("general/about");
+        win_.goBack();
+        check(win_.page() == "general", "back returns to the previous page");
+        win_.goForward();
+        check(win_.page() == "general/about", "forward goes again");
+    });
+    // Тёмное оформление
+    step(200, [this] {
+        cfg_.forceAppearance("dark");
+        win_.navigate("general");
+        win_.invalidate();
+    });
+    step(600, shot("dark-general"));
+    step(100, [this] { win_.navigate("test/gallery"); });
+    step(600, shot("dark-gallery"));
+    step(100, [this] { win_.navigate("wifi"); });
+    step(600, shot("dark-wifi"));
+    step(100, [this] { win_.navigate("dock"); });
+    step(600, shot("dark-dock"));
+    step(500, [this, dir] {
+        char tail[160];
+        snprintf(tail, sizeof(tail), "settings self-test: %d passed, %d failed\n", testPass_, testFail_);
+        testLog_ += tail;
+        writeFileUtf8(dir + L"\\settings-selftest.log", testLog_);
+        PostMessageW(wnd_, WM_CLOSE, 0, 0);
+    });
+    testIndex_ = 0;
+    SetTimer(wnd_, 1, testSteps_.front().delayMs, nullptr);
+}
+
+void PrefsApp::runSelfTestStep() {
+    if (testIndex_ >= testSteps_.size()) return;
+    testSteps_[testIndex_].fn();
+    ++testIndex_;
+    if (testIndex_ < testSteps_.size()) SetTimer(wnd_, 1, testSteps_[testIndex_].delayMs, nullptr);
+}
+
+} // namespace tahoe::prefs

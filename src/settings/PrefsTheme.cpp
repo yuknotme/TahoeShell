@@ -1,0 +1,160 @@
+#include "settings/PrefsTheme.h"
+
+namespace tahoe {
+
+namespace {
+
+void readColor(const Json& j, Color& c) {
+    if (!j.isArray() || j.items().size() < 3) return;
+    const auto& a = j.items();
+    c = Color{(float)a[0].num(), (float)a[1].num(), (float)a[2].num(), a.size() > 3 ? (float)a[3].num() : 1.0f};
+}
+
+void readColors(const Json& j, PrefsColors& c) {
+    if (!j.isObject()) return;
+#define PREFS_READ_COLOR(name) readColor(j[#name], c.name);
+    PREFS_COLOR_FIELDS(PREFS_READ_COLOR)
+#undef PREFS_READ_COLOR
+}
+
+} // namespace
+
+PrefsTheme::PrefsTheme() {
+    // Значения по умолчанию — те же, что в theme.json → prefs.light / prefs.dark
+    PrefsColors& l = light;
+    l.windowBackground = {1, 1, 1, 1};
+    l.windowRimColor = {0, 0, 0, 0.22f};
+    l.windowTint = {0, 0, 0, 0};
+    l.groupBackground = {0, 0, 0, 0.035f};
+    l.groupSeparator = {0, 0, 0, 0.053f};
+    l.label = {0, 0, 0, 0.85f};
+    l.secondaryLabel = {0, 0, 0, 0.5f};
+    l.tertiaryLabel = {0, 0, 0, 0.25f};
+    l.sidebarText = {0, 0, 0, 1.0f}; // [M] s3: на стекле панели текст плотнее, чем в колонке
+    l.sidebarSecondary = {0, 0, 0, 0.5f};
+    l.sidebarSelection = {0.04f, 0.40f, 0.88f, 1};
+    l.sidebarSelectionText = {1, 1, 1, 1};
+    l.sidebarInactiveSelection = {0, 0, 0, 0.10f};
+    l.searchFill = {0, 0, 0, 0.075f};
+    l.searchText = {0, 0, 0, 0.45f};
+    l.sidebarRim = {1, 1, 1, 0.9f};
+    l.columnRim = {1, 1, 1, 0.5f};
+    l.navFill = {1, 1, 1, 1};
+    l.navRim = {0, 0, 0, 0};
+    l.navHover = {0, 0, 0, 0.06f};
+    l.navPress = {0, 0, 0, 0.12f};
+    l.navChevron = {0, 0, 0, 0.74f};
+    l.navChevronOff = {0, 0, 0, 0.28f};
+    l.navSeparator = {0, 0, 0, 0.055f};
+    l.button = {0, 0, 0, 0.086f};
+    l.buttonPressed = {0, 0, 0, 0.17f};
+    l.buttonText = {0, 0, 0, 0.85f};
+    l.buttonDefault = {0.0f, 0.48f, 1.0f, 1};
+    l.buttonDefaultText = {1, 1, 1, 1};
+    l.popupCircle = {0, 0, 0, 0.053f};
+    l.popupGlyph = {0, 0, 0, 0.7f};
+    l.switchOff = {0, 0, 0, 0.09f};
+    l.switchOn = {0.0f, 0.48f, 1.0f, 1};
+    l.switchKnob = {1, 1, 1, 1};
+    l.switchKnobShadow = {0, 0, 0, 0.22f};
+    l.sliderTrack = {0, 0, 0, 0.10f};
+    l.sliderFill = {0.0f, 0.48f, 1.0f, 1};
+    l.sliderKnob = {1, 1, 1, 1};
+    l.sliderKnobShadow = {0, 0, 0, 0.25f};
+    l.sliderTick = {0, 0, 0, 0.25f};
+    l.checkOff = {0, 0, 0, 0.11f};
+    l.checkOn = {0.0f, 0.48f, 1.0f, 1};
+    l.checkMark = {1, 1, 1, 1};
+    l.link = {0.05f, 0.38f, 0.85f, 1};
+    l.scrollKnob = {0.44f, 0.44f, 0.44f, 1};
+    l.scrollTrack = {0, 0, 0, 0};
+    l.sheetBackground = {1, 1, 1, 1};
+    l.sheetVeil = {1, 1, 1, 0.55f};
+    l.listSelection = {0, 0, 0, 0.10f};
+    l.listHeader = {0, 0, 0, 0.5f};
+    l.segmentFill = {0, 0, 0, 0.057f};
+    l.segmentSelected = {0.0f, 0.48f, 1.0f, 1};
+    l.segmentSelectedText = {1, 1, 1, 1};
+    l.badge = {1, 0.23f, 0.19f, 1};
+    l.badgeText = {1, 1, 1, 1};
+    l.statusOn = {0.2f, 0.78f, 0.35f, 1};
+    l.statusOff = {1, 0.23f, 0.19f, 1};
+    l.statusWarn = {1, 0.8f, 0, 1};
+    l.trafficInactive = {0, 0, 0, 0.12f};
+    l.focusRing = {0.0f, 0.48f, 1.0f, 0.5f};
+    l.chevron = {0, 0, 0, 0.3f};
+    l.fieldFill = {1, 1, 1, 1};
+    l.fieldBorder = {0, 0, 0, 0.12f};
+    l.avatarTop = {0.66f, 0.67f, 0.70f, 1};
+    l.avatarBottom = {0.53f, 0.54f, 0.57f, 1};
+    l.avatarText = {1, 1, 1, 1};
+
+    PrefsColors& d = dark;
+    d = l;
+    d.windowBackground = {0.114f, 0.122f, 0.137f, 1};
+    d.windowRimColor = {1, 1, 1, 0.20f};
+    d.windowTint = {0, 0, 0, 0.05f}; // доля обоев в фоне окна («Оттенять фон окон цветом обоев»)
+    d.groupBackground = {1, 1, 1, 0.035f};
+    d.groupSeparator = {1, 1, 1, 0.045f};
+    d.label = {1, 1, 1, 0.85f};
+    d.secondaryLabel = {1, 1, 1, 0.55f};
+    d.tertiaryLabel = {1, 1, 1, 0.25f};
+    d.sidebarText = {1, 1, 1, 0.95f};
+    d.sidebarSecondary = {1, 1, 1, 0.55f};
+    d.sidebarSelection = {0.075f, 0.36f, 0.81f, 1};
+    d.sidebarInactiveSelection = {1, 1, 1, 0.10f};
+    d.searchFill = {1, 1, 1, 0.06f};
+    d.searchText = {1, 1, 1, 0.45f};
+    d.sidebarRim = {1, 1, 1, 0.12f};
+    d.columnRim = {1, 1, 1, 0.06f};
+    d.navFill = {1, 1, 1, 0.025f};
+    d.navRim = {1, 1, 1, 0.11f};
+    d.navHover = {1, 1, 1, 0.08f};
+    d.navPress = {1, 1, 1, 0.16f};
+    d.navChevron = {1, 1, 1, 0.80f};
+    d.navChevronOff = {1, 1, 1, 0.30f};
+    d.navSeparator = {1, 1, 1, 0.12f};
+    d.button = {1, 1, 1, 0.12f};
+    d.buttonPressed = {1, 1, 1, 0.22f};
+    d.buttonText = {1, 1, 1, 0.85f};
+    d.buttonDefault = {0.04f, 0.52f, 1.0f, 1};
+    d.popupCircle = {1, 1, 1, 0.10f};
+    d.popupGlyph = {1, 1, 1, 0.75f};
+    d.switchOff = {1, 1, 1, 0.15f};
+    d.switchOn = {0.04f, 0.52f, 1.0f, 1};
+    d.switchKnob = {0.92f, 0.92f, 0.93f, 1};
+    d.switchKnobShadow = {0, 0, 0, 0.35f};
+    d.sliderTrack = {1, 1, 1, 0.15f};
+    d.sliderFill = {0.04f, 0.52f, 1.0f, 1};
+    d.sliderKnob = {0.92f, 0.92f, 0.93f, 1};
+    d.sliderKnobShadow = {0, 0, 0, 0.4f};
+    d.sliderTick = {1, 1, 1, 0.25f};
+    d.checkOff = {1, 1, 1, 0.15f};
+    d.checkOn = {0.04f, 0.52f, 1.0f, 1};
+    d.link = {0.35f, 0.62f, 1.0f, 1};
+    d.scrollKnob = {0.6f, 0.61f, 0.62f, 1};
+    d.sheetBackground = {0.16f, 0.17f, 0.18f, 1};
+    d.sheetVeil = {0, 0, 0, 0.35f};
+    d.listSelection = {1, 1, 1, 0.10f};
+    d.listHeader = {1, 1, 1, 0.55f};
+    d.segmentFill = {1, 1, 1, 0.10f};
+    d.segmentSelected = {0.04f, 0.52f, 1.0f, 1};
+    d.trafficInactive = {1, 1, 1, 0.15f};
+    d.focusRing = {0.04f, 0.52f, 1.0f, 0.5f};
+    d.chevron = {1, 1, 1, 0.3f};
+    d.fieldFill = {1, 1, 1, 0.06f};
+    d.fieldBorder = {1, 1, 1, 0.12f};
+    d.avatarTop = {0.55f, 0.56f, 0.59f, 1};
+    d.avatarBottom = {0.42f, 0.43f, 0.46f, 1};
+}
+
+void PrefsTheme::read(const Json& j) {
+    if (!j.isObject()) return;
+#define PREFS_READ_FIELD(name, def) if (j[#name].isNumber()) name = (float)j[#name].num();
+    PREFS_THEME_FIELDS(PREFS_READ_FIELD)
+#undef PREFS_READ_FIELD
+    readColors(j["light"], light);
+    readColors(j["dark"], dark);
+}
+
+} // namespace tahoe

@@ -80,6 +80,49 @@ void drawBluetoothRune(ID2D1DeviceContext* d2d, ID2D1Factory1* factory, ID2D1Bru
     d2d->DrawGeometry(geo.Get(), brush, sw, style.Get());
 }
 
+void drawSettingsGear(ID2D1DeviceContext* d2d, ID2D1Factory1* factory, ID2D1Brush* brush, float cx, float cy, float sizePx) {
+    // [M] s3, значок 52: кольцо 13.4–16.7 px от центра, 18 зубцов до 19.2, втулка — кольцо 2.0–4.25, спицы ~2 px под
+    // углами 2°, 123°, 233° (почти прямые). Доли — от стороны значка
+    const float S = sizePx;
+    const float ri = 0.258f * S, ro = 0.321f * S, rt = 0.369f * S; // кольцо изнутри и снаружи, вершины зубцов
+    const float rh = 0.06f * S, hw = std::max(1.0f, 0.043f * S);   // втулка: средняя линия и толщина
+    const float sw = std::max(1.0f, 0.04f * S);                      // толщина спиц
+    constexpr int kTeeth = 18;
+    constexpr float kPiF = (float)kPi;
+    auto at = [&](float r, float a) { return D2D1::Point2F(cx + r * std::cos(a), cy - r * std::sin(a)); };
+    // Кольцо с зубцами: контур зубцов (трапеции) и вырез внутри — одной фигурой с чередующейся заливкой
+    ComPtr<ID2D1PathGeometry> ring;
+    factory->CreatePathGeometry(&ring);
+    ComPtr<ID2D1GeometrySink> sink;
+    ring->Open(&sink);
+    sink->SetFillMode(D2D1_FILL_MODE_ALTERNATE);
+    const float step = 2 * kPiF / kTeeth;
+    const float base = step * 0.325f, tip = step * 0.15f; // полуширины зубца (угол) у основания и у вершины
+    for (int i = 0; i < kTeeth; ++i) {
+        const float a = i * step + step * 0.5f;
+        const D2D1_POINT_2F p[4] = {at(ro, a - base), at(rt, a - tip), at(rt, a + tip), at(ro, a + base)};
+        if (i == 0) sink->BeginFigure(p[0], D2D1_FIGURE_BEGIN_FILLED);
+        else sink->AddLine(p[0]);
+        sink->AddLines(p + 1, 3);
+        // до следующего зубца — по окружности кольца
+        sink->AddArc(D2D1::ArcSegment(at(ro, a + step - base), D2D1::SizeF(ro, ro), 0, D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
+                                      D2D1_ARC_SIZE_SMALL));
+    }
+    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+    sink->BeginFigure(at(ri, 0), D2D1_FIGURE_BEGIN_FILLED);
+    sink->AddArc(D2D1::ArcSegment(at(ri, kPiF), D2D1::SizeF(ri, ri), 0, D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE, D2D1_ARC_SIZE_SMALL));
+    sink->AddArc(D2D1::ArcSegment(at(ri, 0), D2D1::SizeF(ri, ri), 0, D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE, D2D1_ARC_SIZE_SMALL));
+    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+    sink->Close();
+    d2d->FillGeometry(ring.Get(), brush);
+    // Втулка и три спицы от неё до кольца
+    d2d->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rh, rh), brush, hw);
+    for (float deg : {2.0f, 123.0f, 233.0f}) {
+        const float a = deg * kPiF / 180.0f;
+        d2d->DrawLine(at(rh + hw * 0.5f, a), at(ri + sw * 0.25f, a), brush, sw);
+    }
+}
+
 std::wstring pickFontFamily(IDWriteFactory* dw, const std::vector<std::wstring>& families) {
     ComPtr<IDWriteFontCollection> fonts;
     dw->GetSystemFontCollection(&fonts);

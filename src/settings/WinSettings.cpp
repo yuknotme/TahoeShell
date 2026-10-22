@@ -1,0 +1,323 @@
+#include "settings/WinSettings.h"
+#include "core/Log.h"
+
+#include <sddl.h>
+#define SECURITY_WIN32
+#include <security.h>
+
+namespace tahoe::win {
+
+DWORD regDword(HKEY root, const wchar_t* path, const wchar_t* name, DWORD def) {
+    DWORD v = 0, size = sizeof(v);
+    if (RegGetValueW(root, path, name, RRF_RT_REG_DWORD, nullptr, &v, &size) == ERROR_SUCCESS) return v;
+    return def;
+}
+
+bool setRegDword(HKEY root, const wchar_t* path, const wchar_t* name, DWORD value) {
+    HKEY k = nullptr;
+    if (RegCreateKeyExW(root, path, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &k, nullptr) != ERROR_SUCCESS) return false;
+    const bool ok = RegSetValueExW(k, name, 0, REG_DWORD, (const BYTE*)&value, sizeof(value)) == ERROR_SUCCESS;
+    RegCloseKey(k);
+    return ok;
+}
+
+std::wstring regString(HKEY root, const wchar_t* path, const wchar_t* name, const std::wstring& def) {
+    DWORD size = 0;
+    if (RegGetValueW(root, path, name, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, nullptr, nullptr, &size) != ERROR_SUCCESS || size == 0) return def;
+    std::wstring s(size / sizeof(wchar_t), L'\0');
+    if (RegGetValueW(root, path, name, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, nullptr, s.data(), &size) != ERROR_SUCCESS) return def;
+    while (!s.empty() && s.back() == 0) s.pop_back();
+    return s;
+}
+
+bool setRegString(HKEY root, const wchar_t* path, const wchar_t* name, const std::wstring& value) {
+    HKEY k = nullptr;
+    if (RegCreateKeyExW(root, path, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &k, nullptr) != ERROR_SUCCESS) return false;
+    const bool ok = RegSetValueExW(k, name, 0, REG_SZ, (const BYTE*)value.c_str(), (DWORD)((value.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
+    RegCloseKey(k);
+    return ok;
+}
+
+bool regExists(HKEY root, const wchar_t* path) {
+    HKEY k = nullptr;
+    if (RegOpenKeyExW(root, path, 0, KEY_READ, &k) != ERROR_SUCCESS) return false;
+    RegCloseKey(k);
+    return true;
+}
+
+std::vector<std::wstring> regSubkeys(HKEY root, const wchar_t* path) {
+    std::vector<std::wstring> out;
+    HKEY k = nullptr;
+    if (RegOpenKeyExW(root, path, 0, KEY_READ, &k) != ERROR_SUCCESS) return out;
+    wchar_t name[512];
+    for (DWORD i = 0;; ++i) {
+        DWORD len = (DWORD)std::size(name);
+        if (RegEnumKeyExW(k, i, name, &len, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
+        out.emplace_back(name, len);
+    }
+    RegCloseKey(k);
+    return out;
+}
+
+std::vector<uint8_t> regBinary(HKEY root, const wchar_t* path, const wchar_t* name) {
+    DWORD size = 0;
+    std::vector<uint8_t> out;
+    if (RegGetValueW(root, path, name, RRF_RT_REG_BINARY, nullptr, nullptr, &size) != ERROR_SUCCESS) return out;
+    out.resize(size);
+    if (RegGetValueW(root, path, name, RRF_RT_REG_BINARY, nullptr, out.data(), &size) != ERROR_SUCCESS) out.clear();
+    return out;
+}
+
+void broadcastSetting(const wchar_t* area, UINT spi) {
+    DWORD_PTR res = 0;
+    SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, spi, (LPARAM)area, SMTO_ABORTIFHUNG | SMTO_NOTIMEOUTIFNOTHUNG, 200, &res);
+}
+
+UINT spiUint(UINT action, UINT def) {
+    UINT v = def;
+    SystemParametersInfoW(action, 0, &v, 0);
+    return v;
+}
+
+bool spiBool(UINT action) {
+    BOOL v = FALSE;
+    SystemParametersInfoW(action, 0, &v, 0);
+    return v != FALSE;
+}
+
+bool setSpi(UINT action, UINT uiParam, void* pv) {
+    return SystemParametersInfoW(action, uiParam, pv, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) != FALSE;
+}
+
+namespace {
+constexpr wchar_t kPersonalize[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
+}
+
+bool windowsDark() { return regDword(HKEY_CURRENT_USER, kPersonalize, L"AppsUseLightTheme", 1) == 0; }
+
+void setWindowsDark(bool dark) {
+    setRegDword(HKEY_CURRENT_USER, kPersonalize, L"AppsUseLightTheme", dark ? 0 : 1);
+    setRegDword(HKEY_CURRENT_USER, kPersonalize, L"SystemUsesLightTheme", dark ? 0 : 1);
+    broadcastSetting(L"ImmersiveColorSet");
+}
+
+bool transparencyOn() { return regDword(HKEY_CURRENT_USER, kPersonalize, L"EnableTransparency", 1) != 0; }
+
+void setTransparency(bool on) {
+    setRegDword(HKEY_CURRENT_USER, kPersonalize, L"EnableTransparency", on ? 1 : 0);
+    broadcastSetting(L"ImmersiveColorSet");
+}
+
+std::wstring computerName() {
+    wchar_t buf[256];
+    DWORD n = (DWORD)std::size(buf);
+    if (GetComputerNameExW(ComputerNamePhysicalDnsHostname, buf, &n)) return std::wstring(buf, n);
+    return L"";
+}
+
+std::wstring windowsVersion() {
+    const wchar_t* key = L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion";
+    std::wstring name = regString(HKEY_LOCAL_MACHINE, key, L"ProductName", L"Windows");
+    const std::wstring build = regString(HKEY_LOCAL_MACHINE, key, L"CurrentBuild");
+    const DWORD ubr = regDword(HKEY_LOCAL_MACHINE, key, L"UBR", 0);
+    // В реестре Windows 11 по-прежнему называется «Windows 10» — по номеру сборки
+    if (_wtoi(build.c_str()) >= 22000)
+        if (size_t p = name.find(L"Windows 10"); p != std::wstring::npos) name.replace(p, 10, L"Windows 11");
+    const std::wstring display = regString(HKEY_LOCAL_MACHINE, key, L"DisplayVersion");
+    std::wstring s = name;
+    if (!display.empty()) s += L" " + display;
+    if (!build.empty()) s += L" (" + build + (ubr ? L"." + std::to_wstring(ubr) : L"") + L")";
+    return s;
+}
+
+std::wstring cpuName() {
+    std::wstring s = regString(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", L"ProcessorNameString");
+    while (!s.empty() && s.back() == L' ') s.pop_back();
+    while (!s.empty() && s.front() == L' ') s.erase(s.begin());
+    return s;
+}
+
+std::wstring gpuName() {
+    ComPtr<IDXGIFactory1> f;
+    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&f)))) return L"";
+    ComPtr<IDXGIAdapter1> a;
+    std::wstring best;
+    SIZE_T bestMem = 0;
+    for (UINT i = 0; f->EnumAdapters1(i, &a) != DXGI_ERROR_NOT_FOUND; ++i) {
+        DXGI_ADAPTER_DESC1 d{};
+        a->GetDesc1(&d);
+        a.Reset();
+        if (d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) continue;
+        if (d.DedicatedVideoMemory >= bestMem) {
+            bestMem = d.DedicatedVideoMemory;
+            best = std::wstring(d.Description) + (bestMem ? L" " + formatBytes(bestMem) : L"");
+        }
+    }
+    return best;
+}
+
+uint64_t memoryBytes() {
+    ULONGLONG kb = 0;
+    if (GetPhysicallyInstalledSystemMemory(&kb)) return kb * 1024ull;
+    MEMORYSTATUSEX m{sizeof(m)};
+    GlobalMemoryStatusEx(&m);
+    return m.ullTotalPhys;
+}
+
+std::wstring formatBytes(uint64_t b) {
+    // Как в macOS: десятичные гигабайты с двумя знаками («186,82 ГБ»), целые — без дробной части
+    const double gb = b / 1e9;
+    wchar_t buf[64];
+    if (b >= 1000000000000ull) swprintf_s(buf, L"%.2f ТБ", b / 1e12);
+    else if (b >= 1000000000ull) {
+        if (std::abs(gb - std::round(gb)) < 0.005 || b % (1ull << 30) == 0) swprintf_s(buf, L"%.0f ГБ", b % (1ull << 30) == 0 ? b / double(1ull << 30) : gb);
+        else swprintf_s(buf, L"%.2f ГБ", gb);
+    } else if (b >= 1000000ull) swprintf_s(buf, L"%.1f МБ", b / 1e6);
+    else swprintf_s(buf, L"%.0f КБ", b / 1e3);
+    std::wstring s = buf;
+    for (wchar_t& c : s)
+        if (c == L'.') c = L',';
+    return s;
+}
+
+std::wstring biosSerial() {
+    // SMBIOS, структура 1 (System Information): серийный номер — строка по номеру в смещении 7
+    const UINT size = GetSystemFirmwareTable('RSMB', 0, nullptr, 0);
+    if (!size) return L"";
+    std::vector<uint8_t> buf(size);
+    if (GetSystemFirmwareTable('RSMB', 0, buf.data(), size) != size || size < 8) return L"";
+    const uint32_t len = *reinterpret_cast<const uint32_t*>(buf.data() + 4);
+    const uint8_t* p = buf.data() + 8;
+    const uint8_t* end = p + std::min<uint32_t>(len, size - 8);
+    while (p + 4 <= end) {
+        const uint8_t type = p[0], hl = p[1];
+        const uint8_t* strings = p + hl;
+        auto str = [&](uint8_t index) -> std::string {
+            if (!index) return {};
+            const char* s = (const char*)strings;
+            for (uint8_t i = 1; i < index && (const uint8_t*)s < end; ++i) s += strlen(s) + 1;
+            return (const uint8_t*)s < end ? std::string(s) : std::string{};
+        };
+        if (type == 1 && hl >= 8) {
+            std::string s = str(p[7]);
+            if (s.find("O.E.M") != std::string::npos || s.find("Default") != std::string::npos || s.find("To be filled") != std::string::npos) s.clear();
+            return widen(s);
+        }
+        // Следующая структура: после строк — двойной ноль
+        const uint8_t* q = strings;
+        while (q + 1 < end && !(q[0] == 0 && q[1] == 0)) ++q;
+        p = q + 2;
+        if (type == 127) break;
+    }
+    return L"";
+}
+
+std::wstring modelName() {
+    const wchar_t* key = L"HARDWARE\\DESCRIPTION\\System\\BIOS";
+    std::wstring maker = regString(HKEY_LOCAL_MACHINE, key, L"SystemManufacturer");
+    std::wstring model = regString(HKEY_LOCAL_MACHINE, key, L"SystemProductName");
+    auto junk = [](const std::wstring& s) {
+        return s.empty() || s.find(L"To be filled") != std::wstring::npos || s.find(L"System Product") != std::wstring::npos ||
+               s.find(L"O.E.M") != std::wstring::npos || s.find(L"Default") != std::wstring::npos;
+    };
+    if (junk(model)) {
+        // Самосборный ПК: модель системной платы
+        maker = regString(HKEY_LOCAL_MACHINE, key, L"BaseBoardManufacturer");
+        model = regString(HKEY_LOCAL_MACHINE, key, L"BaseBoardProduct");
+    }
+    if (junk(maker)) maker.clear();
+    if (!maker.empty() && model.find(maker) == 0) maker.clear();
+    return maker.empty() ? model : maker + L" " + model;
+}
+
+std::wstring userName() {
+    // Как в «Параметрах» Windows: имя из учётной записи Microsoft или «Полное имя», иначе — имя входа
+    if (std::wstring d = userDisplayName(); !d.empty()) return d;
+    wchar_t buf[256];
+    ULONG n = (ULONG)std::size(buf);
+    if (GetUserNameExW(NameDisplay, buf, &n) && n > 1) return std::wstring(buf);
+    DWORD m = (DWORD)std::size(buf);
+    if (GetUserNameW(buf, &m)) return std::wstring(buf);
+    return L"";
+}
+
+std::wstring userEmail() {
+    for (const std::wstring& k : regSubkeys(HKEY_CURRENT_USER, L"Software\\Microsoft\\IdentityCRL\\UserExtendedProperties"))
+        if (k.find(L'@') != std::wstring::npos) return k;
+    std::wstring s = regString(HKEY_CURRENT_USER, L"Software\\Microsoft\\OneDrive\\Accounts\\Personal", L"UserEmail");
+    return s;
+}
+
+namespace {
+std::wstring currentSid() {
+    HANDLE tok = nullptr;
+    std::wstring out;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok)) return out;
+    DWORD size = 0;
+    GetTokenInformation(tok, TokenUser, nullptr, 0, &size);
+    std::vector<uint8_t> buf(size);
+    if (size && GetTokenInformation(tok, TokenUser, buf.data(), size, &size)) {
+        LPWSTR s = nullptr;
+        if (ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(buf.data())->User.Sid, &s)) {
+            out = s;
+            LocalFree(s);
+        }
+    }
+    CloseHandle(tok);
+    return out;
+}
+} // namespace
+
+std::wstring userPicture() {
+    const std::wstring sid = currentSid();
+    if (sid.empty()) return L"";
+    const std::wstring key = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AccountPicture\\Users\\" + sid;
+    for (const wchar_t* n : {L"Image448", L"Image240", L"Image192", L"Image96"}) {
+        std::wstring p = regString(HKEY_LOCAL_MACHINE, key.c_str(), n);
+        if (!p.empty() && GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES) return p;
+    }
+    return L"";
+}
+
+bool isAdmin() {
+    HANDLE tok = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok)) return false;
+    TOKEN_ELEVATION_TYPE type{};
+    DWORD size = 0;
+    bool admin = false;
+    if (GetTokenInformation(tok, TokenElevationType, &type, sizeof(type), &size)) {
+        if (type == TokenElevationTypeLimited || type == TokenElevationTypeFull) admin = true;
+    }
+    if (!admin) {
+        SID_IDENTIFIER_AUTHORITY nt = SECURITY_NT_AUTHORITY;
+        PSID group = nullptr;
+        if (AllocateAndInitializeSid(&nt, 2, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS, 0, 0, 0, 0, 0, 0, &group)) {
+            BOOL member = FALSE;
+            CheckTokenMembership(nullptr, group, &member);
+            admin = member != FALSE;
+            FreeSid(group);
+        }
+    }
+    CloseHandle(tok);
+    return admin;
+}
+
+bool runElevated(const std::wstring& args) {
+    wchar_t exe[MAX_PATH * 2];
+    GetModuleFileNameW(nullptr, exe, (DWORD)std::size(exe));
+    SHELLEXECUTEINFOW sei{sizeof(sei)};
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
+    sei.lpVerb = L"runas";
+    sei.lpFile = exe;
+    const std::wstring a = L"--elevated " + args;
+    sei.lpParameters = a.c_str();
+    sei.nShow = SW_HIDE;
+    if (!ShellExecuteExW(&sei) || !sei.hProcess) return false;
+    WaitForSingleObject(sei.hProcess, 30000);
+    DWORD code = 1;
+    GetExitCodeProcess(sei.hProcess, &code);
+    CloseHandle(sei.hProcess);
+    return code == 0;
+}
+
+} // namespace tahoe::win

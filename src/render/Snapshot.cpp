@@ -50,6 +50,8 @@ bool writePng(Device& dev, const std::vector<uint8_t>& out, UINT w, UINT h, cons
     return true;
 }
 
+bool writePngFile(Device& dev, const std::vector<uint8_t>& px, UINT w, UINT h, const std::wstring& path) { return writePng(dev, px, w, h, path); }
+
 bool saveTexturePng(Device& dev, ID3D11Texture2D* tex, const std::wstring& path) {
     std::vector<uint8_t> px;
     UINT w = 0, h = 0;

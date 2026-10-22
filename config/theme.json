@@ -626,6 +626,28 @@
       "dark":  { "lab": [0.05, 72.3, 0.49, -6.5, 0], "blur": 12, "saturation": 1.0, "clarity": 0.0, "adaptAmount": 0.0, "adaptAmountDark": 0.0,
                  "tint": [1, 1, 1, 0], "shadowRadius": 4, "shadowOpacity": 0.25, "shadowOffsetY": 1, "bezel": 4, "thickness": 4 }
     },
+    // [M] «Системные настройки» Mac пользователя (s2/s3 светлое над розово-синими обоями, s7 тёмное над зелёно-синими;
+    // tools: material.py — Lab стекла против размытых обоев под ним). Колонка окна под боковой панелью: почти белая
+    // лаванда L ≈ 96 (у края панели темнее — её тень), хрома фона ×0.1; тёмная — L ≈ 12.6, хрома ×0.15
+    "prefsColumn": {
+      "light": { "lab": [0.05, 93.8, 0.10, 1.6, -2.9], "blur": 140, "tint": [1, 1, 1, 0], "saturation": 1.0, "clarity": 0.0, "bezel": 2,
+                 "thickness": 0, "refraction": 0, "specular": 0, "rim": 0, "adaptAmount": 0.0, "adaptAmountDark": 0.0, "outline": [0, 0, 0, 0],
+                 "shadowOpacity": 0 },
+      "dark":  { "lab": [0.05, 12.9, 0.15, -1.06, -1.75], "blur": 140, "tint": [0, 0, 0, 0], "saturation": 1.0, "clarity": 0.0, "bezel": 2,
+                 "thickness": 0, "refraction": 0, "specular": 0, "rim": 0, "adaptAmount": 0.0, "adaptAmountDark": 0.0, "outline": [0, 0, 0, 0],
+                 "shadowOpacity": 0 }
+    },
+    // [M] Плавающая боковая панель: светлая — почти белая с розовым (L 97–98, a +2…+7, b −3…−5 над фоном L 40, a 25, b −58),
+    // тёмная — L ≈ 10, синеватая. Тень широкая и слабая [M] s3: справа от панели белый фон окна темнее на 12 у края, на 9
+    // через 7 pt, на 5 через 17 → 0.05·(1 − d/46)²; в тёмном [M] s7 фон 29 → 25 у края, 27 через 10 → 0.16·(1 − d/40)²
+    "prefsSidebar": {
+      "light": { "lab": [0.05, 94.1, 0.08, 5.07, -1.92], "blur": 140, "tint": [1, 1, 1, 0], "saturation": 1.0, "clarity": 0.0, "bezel": 2,
+                 "thickness": 0, "refraction": 0, "specular": 0, "rim": 0, "adaptAmount": 0.0, "adaptAmountDark": 0.0, "outline": [0, 0, 0, 0],
+                 "shadowRadius": 46, "shadowOpacity": 0.05, "shadowOffsetY": 3 },
+      "dark":  { "lab": [0.05, 8.1, 0.15, -1.0, -0.34], "blur": 140, "tint": [0, 0, 0, 0], "saturation": 1.0, "clarity": 0.0, "bezel": 2,
+                 "thickness": 0, "refraction": 0, "specular": 0, "rim": 0, "adaptAmount": 0.0, "adaptAmountDark": 0.0, "outline": [0, 0, 0, 0],
+                 "shadowRadius": 40, "shadowOpacity": 0.16, "shadowOffsetY": 3 }
+    },
     // Меню: «толстое» матовое стекло (крупный элемент → сильнее рассеивание) [A]; светлая панель
     // почти белая, с тонким тёмным контуром [M]. Линза — как у Dock (общая, glass.light) [M] три меню Mac на тестовых
     // обоях: сдвиг у края 37.6 / 31.2 / 26.0 / 21.8 px на глубине 1.5 / 2.5 / 3.5 / 4.5 — со всех четырёх сторон;
@@ -711,6 +733,138 @@
     "sliderWidth": 200, "sliderTrack": 4, "sliderKnobW": 20, "sliderKnobH": 13,
     // [M] цвета светофора (там же): середина кнопок 255/93/96, 250/199/3, 49/199/86
     "trafficRed": [1.0, 0.365, 0.376, 1], "trafficYellow": [0.98, 0.78, 0.012, 1], "trafficGreen": [0.19, 0.78, 0.337, 1]
+  },
+  // [M] Приложение «Системные настройки» (src/settings) — Mac пользователя: записи reference/user/mac/settings/s1–s7
+  // (Tahoe 26, монитор 1920 × 1080, 1 pt = 1 px). Размеры — pt от левого верхнего угла окна, если не сказано иное;
+  // замеры — docs/tahoe-reference.md → «Системные настройки — Mac пользователя», описание — docs/motion-spec.md.
+  // Стекло боковой панели и колонки окна — glass.prefsSidebar / glass.prefsColumn
+  "prefs": {
+    // Окно 845 × 676 [M] s2–s7, угол 26 [≈]; тень — отдельное окно-спутник (у неактивного окна меньше и светлее [≈])
+    "windowWidth": 845, "windowHeight": 676, "windowMinHeight": 420, "windowRadius": 26, "windowRim": 1,
+    "shadowRadius": 34, "shadowOpacity": 0.30, "shadowOffsetY": 14,
+    "shadowInactiveRadius": 20, "shadowInactiveOpacity": 0.18, "shadowInactiveOffsetY": 6,
+    "resizeBorder": 6,                 // за столько pt от края окна тянется размер
+    "windowTintOn": 1,                 // 1 — фон окна оттеняется обоями («Оттенять фон окон цветом обоев»)
+    // Боковая панель [M]: в 8 от краёв окна, ширина 252, угол 18; светофор Ø14 через 23, центр первого — 18/18 от угла
+    // панели; поиск — капсула 28 в 53 от верха панели и 10 от краёв; список с 88: учётная запись 48, пункты 32,
+    // разрыв групп 13, значок 20 с центром в 17, текст 13 pt с 43; выделение — плашка в 10 от краёв, угол 9
+    "sidebarInset": 8, "sidebarWidth": 252, "sidebarRadius": 18,   // тень панели — у её стекла (glass.prefsSidebar)
+    "trafficSize": 14, "trafficPitch": 23, "trafficX": 18, "trafficY": 18,
+    "searchTop": 53, "searchHeight": 28, "searchInset": 10, "searchIconX": 15, "searchTextX": 29, "searchIcon": 13,
+    "searchFocusRing": 3.5,            // кольцо фокуса вокруг поля поиска [≈]
+    "listTop": 88, "listFade": 22,     // список пунктов и растворение под полем поиска при прокрутке
+    "itemHeight": 32, "itemInset": 10, "itemRadius": 9, "itemIcon": 20, "itemIconX": 17, "itemTextX": 43,
+    "itemTextSize": 13, "itemGroupGap": 13, "itemLine": 16,
+    "accountHeight": 48, "accountAvatar": 38, "accountTextX": 62, "accountNameSize": 13, "accountSubSize": 11, "accountGap": 13,
+    "suggestionHeight": 45, "badgeSize": 17, "badgeTextSize": 11,
+    "scrollbarWidth": 10, "scrollbarInset": 3, "scrollbarMinKnob": 28, "sidebarScrollbarTop": 92,
+    // Панель инструментов [M]: капсула «‹ ›» 73 × 36 в 8 от боковой панели и 8 от верха; стрелки 16 с центрами в 18.25 и
+    // 54.25 от её левого края, разделитель в 8 от верха и низа; тень широкая и слабая: 3.8 % у края, сходит на нет к 26,
+    // сдвинута вниз на 2; заголовок 15 pt полужирный в 14 от капсулы; содержимое уходит под панель с размытием
+    // (edgeBlur) и растворением (edgeFade)
+    "navX": 8, "navY": 8, "navWidth": 73, "navHeight": 36, "navChevron": 16, "navBackX": 18.25, "navForwardX": 54.25,
+    "navSeparatorInset": 8, "navShadowRadius": 26, "navShadowOpacity": 0.038, "navShadowOffsetY": 2,
+    "titleX": 14, "titleSize": 15, "subtitleSize": 11, "toolbarHeight": 52, "edgeBlur": 8, "edgeFade": 26,
+    // Содержимое [M]: группы с 280 до 20 от правого края, первая — в 52 от верха; угол группы 12, между группами 10,
+    // перед группой с заголовком — 26; строки: 36 (переключатель), 37 (кнопка выбора), 44 (со значком 22 с центром в 21,
+    // текст с 42); подпись 13 pt, описание 11 pt через 14; линия между строками — 1 px в 10 от краёв; «›» в 12.5 от края
+    "contentLeft": 280, "contentRight": 20, "contentTop": 52, "contentBottom": 20, "groupRadius": 12, "groupGap": 10,
+    "sectionGap": 26, "sectionTitleSize": 13, "sectionToGroup": 10, "sectionLine": 16,
+    "rowHeight": 36, "rowPadV": 10, "popupRowHeight": 37, "iconRowHeight": 44, "rowInset": 10,
+    "rowIcon": 22, "rowIconX": 21, "rowTextX": 42, "textSize": 13, "descSize": 11, "descLine": 14, "descGap": 2,
+    "separatorInset": 10, "chevronRight": 12.5, "chevronSize": 12, "controlGap": 12, "valueGap": 8,
+    // Шапка панели [M] s1/s3 («Основные»): карточка 164, значок 52 в 24 от верха, название 22 pt (строка 24) в 11 под
+    // значком, описание 13 pt строками по 17 сразу под названием, поля по 30, снизу 19; строка-шапка Wi-Fi — значок 30.
+    // Название у Mac при 1 px = 1 pt: ширина 109 px, «масса чернил» 689 — так выходит у нас начертание 900 с трекингом
+    // −0.4 pt (полужирное 700 — 102–108 px и 610)
+    "headerIcon": 52, "headerIconTop": 24, "headerTitleSize": 22, "headerTitleWeight": 900, "headerTitleTracking": -0.4,
+    "headerTitleLine": 24, "headerTitleGap": 11,
+    "headerDescGap": 0, "headerDescSize": 13, "headerDescLine": 17, "headerDescInset": 30, "headerPadBottom": 19,
+    "headerRowIcon": 30, "headerRowIconX": 25,
+    // Значки разделов [M] s3: у верхнего края подложка смешана с белым на 27 %, к 3/4 высоты — свой цвет (синий 73/153/235 →
+    // 17/121/247, серый «Основные» 162 → 130); iconBottomDark — затемнение низа к чёрному; монограмма аватара (нет
+    // фото) — инициалы 0.42 от круга [≈]
+    "iconTopLight": 0.27, "iconBottomDark": 0, "iconBottomAt": 0.75, "avatarTextScale": 0.42,
+    // [M] s3/s7: Mac при 1 px = 1 pt рисует текст плотнее — «масса чернил» 13 pt у нас была 0.69–0.88 от Mac; с усиленным
+    // контрастом сглаживания 1.5 (DirectWrite enhancedContrast) — 0.99–1.02 в колонке (светлое и тёмное) при той же
+    // ширине строк; на стекле боковой панели текст у Mac ещё плотнее — sidebarText непрозрачный. Только для этого окна
+    "textGamma": 1.8, "textContrast": 1.5,
+    // Элементы управления [M] s5: переключатель 36 × 16, таблетка 21 × 13.5 (при нажатии растягивается на 12 % [≈]);
+    // кружок кнопки выбора 20 (стрелки 9) в 12 от текста; кнопка — капсула 24 с полями 13; «?» — круг 24 в 10 от
+    // кнопок; кнопки внизу — в 20 под последней группой
+    "switchWidth": 36, "switchHeight": 16, "switchKnobWidth": 21, "switchKnobHeight": 13.5, "switchKnobInset": 1.25,
+    "switchPressStretch": 0.12,
+    "popupCircle": 20, "popupGlyph": 9, "popupTextGap": 12, "buttonHeight": 24, "buttonPadH": 13, "buttonTextSize": 13,
+    "helpSize": 24, "helpGap": 10, "footerTop": 20, "footerGap": 10,
+    // Ползунок [M] s3 (Звук): дорожка 4, ручка 22 × 16, ширина 240, деления в 5 под дорожкой; флажки и радиокнопки 16 [≈]
+    "sliderTrack": 4, "sliderKnobWidth": 22, "sliderKnobHeight": 16, "sliderWidth": 240, "sliderTicks": 2, "sliderTickGap": 5,
+    "sliderLabelSize": 10, "sliderIcon": 13, "sliderIconGap": 8,
+    "checkSize": 16, "checkRadius": 4.5, "checkGap": 7, "radioSize": 16, "radioDot": 6, "radioRowHeight": 22,
+    "segmentHeight": 24, "segmentRadius": 7, "segmentInset": 2, "stepperWidth": 19, "stepperHeight": 24,
+    "fieldHeight": 24, "fieldRadius": 6, "infoSize": 15, "spinnerSize": 14,
+    // Образцы цвета (Оформление) и плитки (Обои, Пункт управления) [M] s4
+    "swatchSize": 20, "swatchGap": 15, "swatchRing": 2.5, "tileWidth": 68, "tileHeight": 46, "tileRadius": 7, "tileGap": 14,
+    "tileLabelSize": 11, "listRowHeight": 24, "listHeaderHeight": 28, "listRadius": 6, "dotSize": 8, "linkSize": 13,
+    // Листы и предупреждения [M] s2: лист 476 по центру окна, угол 26, кнопки справа внизу; предупреждение 260 [≈]
+    "sheetWidth": 476, "sheetRadius": 26, "sheetPad": 20, "sheetTitleSize": 13, "sheetButtonsHeight": 52,
+    "sheetShadowRadius": 30, "sheetShadowOpacity": 0.25, "alertWidth": 260, "alertIcon": 64, "alertTitleSize": 13,
+    "alertTextSize": 11, "alertButtonHeight": 28,
+    // Цвета [M]: фон окна белый (тёмный — 29/31/35 с долей обоев 5 %), группа — фон темнее на 3.5 %, линия — на 5.3 %;
+    // выделение пункта — синий акцент (запись видео темнит — взят по ярким кадрам); кнопка — темнее фона на 8.6 %
+    "light": {
+      "windowBackground": [1, 1, 1, 1], "windowRimColor": [0, 0, 0, 0.22], "windowTint": [0, 0, 0, 0],
+      "groupBackground": [0, 0, 0, 0.035], "groupSeparator": [0, 0, 0, 0.053],
+      "label": [0, 0, 0, 0.85], "secondaryLabel": [0, 0, 0, 0.5], "tertiaryLabel": [0, 0, 0, 0.25],
+      "sidebarText": [0, 0, 0, 1.0], "sidebarSecondary": [0, 0, 0, 0.5], "sidebarSelection": [0.04, 0.40, 0.88, 1],
+      "sidebarSelectionText": [1, 1, 1, 1], "sidebarInactiveSelection": [0, 0, 0, 0.10],
+      "searchFill": [0, 0, 0, 0.075], "searchText": [0, 0, 0, 0.45], "sidebarRim": [1, 1, 1, 0.9], "columnRim": [1, 1, 1, 0.5],
+      "navFill": [1, 1, 1, 1], "navRim": [0, 0, 0, 0], "navHover": [0, 0, 0, 0.06], "navPress": [0, 0, 0, 0.12],
+      "navChevron": [0, 0, 0, 0.74], "navChevronOff": [0, 0, 0, 0.28], "navSeparator": [0, 0, 0, 0.055],
+      "button": [0, 0, 0, 0.086], "buttonPressed": [0, 0, 0, 0.17], "buttonText": [0, 0, 0, 0.85],
+      "buttonDefault": [0.0, 0.48, 1.0, 1], "buttonDefaultText": [1, 1, 1, 1],
+      "popupCircle": [0, 0, 0, 0.053], "popupGlyph": [0, 0, 0, 0.7],
+      "switchOff": [0, 0, 0, 0.09], "switchOn": [0.0, 0.48, 1.0, 1], "switchKnob": [1, 1, 1, 1], "switchKnobShadow": [0, 0, 0, 0.22],
+      "sliderTrack": [0, 0, 0, 0.10], "sliderFill": [0.0, 0.48, 1.0, 1], "sliderKnob": [1, 1, 1, 1],
+      "sliderKnobShadow": [0, 0, 0, 0.25], "sliderTick": [0, 0, 0, 0.25],
+      "checkOff": [0, 0, 0, 0.11], "checkOn": [0.0, 0.48, 1.0, 1], "checkMark": [1, 1, 1, 1],
+      "link": [0.05, 0.38, 0.85, 1], "scrollKnob": [0.44, 0.44, 0.44, 1], "scrollTrack": [0, 0, 0, 0],
+      "sheetBackground": [1, 1, 1, 1], "sheetVeil": [1, 1, 1, 0.55],
+      "listSelection": [0, 0, 0, 0.10], "listHeader": [0, 0, 0, 0.5],
+      "segmentFill": [0, 0, 0, 0.057], "segmentSelected": [0.0, 0.48, 1.0, 1], "segmentSelectedText": [1, 1, 1, 1],
+      "badge": [1, 0.23, 0.19, 1], "badgeText": [1, 1, 1, 1],
+      "statusOn": [0.2, 0.78, 0.35, 1], "statusOff": [1, 0.23, 0.19, 1], "statusWarn": [1, 0.8, 0, 1],
+      "trafficInactive": [0, 0, 0, 0.12], "focusRing": [0.0, 0.48, 1.0, 0.5], "chevron": [0, 0, 0, 0.3],
+      "fieldFill": [1, 1, 1, 1], "fieldBorder": [0, 0, 0, 0.12],
+      "avatarTop": [0.66, 0.67, 0.70, 1], "avatarBottom": [0.53, 0.54, 0.57, 1], "avatarText": [1, 1, 1, 1]   // монограмма [≈]
+    },
+    "dark": {
+      "windowBackground": [0.114, 0.122, 0.137, 1], "windowRimColor": [1, 1, 1, 0.20],
+      "windowTint": [0, 0, 0, 0.05],   // доля обоев в фоне окна (альфа), цвет берётся из обоев
+      "groupBackground": [1, 1, 1, 0.035], "groupSeparator": [1, 1, 1, 0.045],
+      "label": [1, 1, 1, 0.85], "secondaryLabel": [1, 1, 1, 0.55], "tertiaryLabel": [1, 1, 1, 0.25],
+      "sidebarText": [1, 1, 1, 0.95], "sidebarSecondary": [1, 1, 1, 0.55], "sidebarSelection": [0.075, 0.36, 0.81, 1],
+      "sidebarSelectionText": [1, 1, 1, 1], "sidebarInactiveSelection": [1, 1, 1, 0.10],
+      "searchFill": [1, 1, 1, 0.06], "searchText": [1, 1, 1, 0.45], "sidebarRim": [1, 1, 1, 0.12], "columnRim": [1, 1, 1, 0.06],
+      "navFill": [1, 1, 1, 0.025], "navRim": [1, 1, 1, 0.11], "navHover": [1, 1, 1, 0.08], "navPress": [1, 1, 1, 0.16],
+      "navChevron": [1, 1, 1, 0.80], "navChevronOff": [1, 1, 1, 0.30], "navSeparator": [1, 1, 1, 0.12],
+      "button": [1, 1, 1, 0.12], "buttonPressed": [1, 1, 1, 0.22], "buttonText": [1, 1, 1, 0.85],
+      "buttonDefault": [0.04, 0.52, 1.0, 1], "buttonDefaultText": [1, 1, 1, 1],
+      "popupCircle": [1, 1, 1, 0.10], "popupGlyph": [1, 1, 1, 0.75],
+      "switchOff": [1, 1, 1, 0.15], "switchOn": [0.04, 0.52, 1.0, 1], "switchKnob": [0.92, 0.92, 0.93, 1],
+      "switchKnobShadow": [0, 0, 0, 0.35],
+      "sliderTrack": [1, 1, 1, 0.15], "sliderFill": [0.04, 0.52, 1.0, 1], "sliderKnob": [0.92, 0.92, 0.93, 1],
+      "sliderKnobShadow": [0, 0, 0, 0.4], "sliderTick": [1, 1, 1, 0.25],
+      "checkOff": [1, 1, 1, 0.15], "checkOn": [0.04, 0.52, 1.0, 1], "checkMark": [1, 1, 1, 1],
+      "link": [0.35, 0.62, 1.0, 1], "scrollKnob": [0.6, 0.61, 0.62, 1], "scrollTrack": [0, 0, 0, 0],
+      "sheetBackground": [0.16, 0.17, 0.18, 1], "sheetVeil": [0, 0, 0, 0.35],
+      "listSelection": [1, 1, 1, 0.10], "listHeader": [1, 1, 1, 0.55],
+      "segmentFill": [1, 1, 1, 0.10], "segmentSelected": [0.04, 0.52, 1.0, 1], "segmentSelectedText": [1, 1, 1, 1],
+      "badge": [1, 0.23, 0.19, 1], "badgeText": [1, 1, 1, 1],
+      "statusOn": [0.2, 0.78, 0.35, 1], "statusOff": [1, 0.23, 0.19, 1], "statusWarn": [1, 0.8, 0, 1],
+      "trafficInactive": [1, 1, 1, 0.15], "focusRing": [0.04, 0.52, 1.0, 0.5], "chevron": [1, 1, 1, 0.3],
+      "fieldFill": [1, 1, 1, 0.06], "fieldBorder": [1, 1, 1, 0.12],
+      "avatarTop": [0.55, 0.56, 0.59, 1], "avatarBottom": [0.42, 0.43, 0.46, 1], "avatarText": [1, 1, 1, 1]
+    }
   },
   // [M] Галерея «Изменить элементы управления» — Mac пользователя (rec13/rec14, 1080p, 1 px = 1 pt). Окно 736 × 900,
   // угол 26, по центру по горизонтали, сверху свободного места вчетверо меньше, чем снизу. Боковая панель 246 (линия

@@ -15,6 +15,7 @@
 #include "platform/Taskbar.h"
 #include "platform/Autostart.h"
 #include "platform/DesktopShell.h"
+#include "settings/PrefsApp.h"
 
 using namespace tahoe;
 
@@ -45,6 +46,10 @@ struct Args {
     std::wstring desktopMenu;              // --desktop-menu x,y[,folder|sort]: меню рабочего стола перед снимком
     std::wstring openCc;                   // --open-cc [wifi|sound|display|bluetooth]: Пункт управления перед снимком
     std::wstring grabScreen;               // --grab-screen <png>: снимок монитора через Windows.Graphics.Capture
+    std::wstring app;                      // --app settings: приложение «Системные настройки» (src/settings)
+    std::wstring pane, row;                // --pane <страница>, --row <строка>: что открыть в нём
+    std::wstring at;                       // --at x,y: где окно «Системных настроек» (снимки для сравнения с Mac)
+    std::vector<std::wstring> elevated;    // --elevated <действие…>: одно действие с правами администратора (запрос UAC)
 };
 
 Args parseArgs() {
@@ -70,6 +75,13 @@ Args parseArgs() {
         else if (s == L"--desktop-menu" && i + 1 < argc) a.desktopMenu = argv[++i];
         else if (s == L"--open-cc") a.openCc = (i + 1 < argc && argv[i + 1][0] != L'-') ? argv[++i] : L"grid";
         else if (s == L"--grab-screen" && i + 1 < argc) a.grabScreen = argv[++i];
+        else if (s == L"--app" && i + 1 < argc) a.app = argv[++i];
+        else if (s == L"--pane" && i + 1 < argc) a.pane = argv[++i];
+        else if (s == L"--row" && i + 1 < argc) a.row = argv[++i];
+        else if (s == L"--at" && i + 1 < argc) a.at = argv[++i];
+        else if (s == L"--elevated") {
+            for (++i; i < argc; ++i) a.elevated.push_back(argv[i]);
+        }
         else if (s == L"--video-frames") {
             for (++i; i < argc; ++i) a.videoFrames.push_back(argv[i]);
         }
@@ -220,8 +232,50 @@ int runWatchdog(const Args& args) {
 
 } // namespace
 
+// Действие «Системных настроек», которому нужны права администратора: процесс запущен через «runas» (UAC) только
+// ради него — как замок на панели Mac. Код выхода 0 — сделано
+int runElevatedAction(const std::vector<std::wstring>& a) {
+    auto setDword = [](HKEY root, const wchar_t* path, const wchar_t* name, DWORD v) {
+        HKEY k = nullptr;
+        if (RegCreateKeyExW(root, path, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &k, nullptr) != ERROR_SUCCESS) return false;
+        const bool ok = RegSetValueExW(k, name, 0, REG_DWORD, (const BYTE*)&v, sizeof(v)) == ERROR_SUCCESS;
+        RegCloseKey(k);
+        return ok;
+    };
+    auto run = [](std::wstring cmd) {
+        STARTUPINFOW si{sizeof(si)};
+        si.dwFlags = STARTF_USESHOWWINDOW;
+        si.wShowWindow = SW_HIDE;
+        PROCESS_INFORMATION pi{};
+        if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) return false;
+        WaitForSingleObject(pi.hProcess, 20000);
+        DWORD code = 1;
+        GetExitCodeProcess(pi.hProcess, &code);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        return code == 0;
+    };
+    if (a.empty()) return 2;
+    const std::wstring& what = a[0];
+    const bool on = a.size() > 1 && a.back() == L"on";
+    if (what == L"timesync") return run(L"w32tm.exe /resync /force") ? 0 : 1;
+    if (what == L"rdp")
+        return setDword(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\Terminal Server", L"fDenyTSConnections", on ? 0 : 1) ? 0 : 1;
+    if (what == L"startupsound")
+        return setDword(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Authentication\\LogonUI\\BootAnimation",
+                        L"DisableStartupSound", on ? 0 : 1)
+                   ? 0
+                   : 1;
+    if (what == L"firewall" && a.size() >= 3) {
+        const std::wstring profile = a[1] == L"domain" ? L"domainprofile" : a[1] == L"private" ? L"privateprofile" : L"publicprofile";
+        return run(L"netsh.exe advfirewall set " + profile + L" state " + (on ? L"on" : L"off")) ? 0 : 1;
+    }
+    return 2;
+}
+
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     Args args = parseArgs();
+    if (!args.elevated.empty()) return runElevatedAction(args.elevated);
     if (args.restoreTaskbar) {
         Taskbar::restoreFromDisk();
         return 0;
@@ -234,6 +288,21 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         return code;
     }
     if (!args.desktopProbe.empty()) return desk::runProbe(args.desktopProbe);
+    if (args.app == L"settings") {
+        // «Системные настройки» — свой процесс того же exe: своё окно и значок в Dock, падение не роняет оболочку
+        prefs::LaunchOptions o;
+        o.configDir = args.configDir;
+        o.shaderDir = args.shaderDir;
+        o.pane = args.pane;
+        o.row = args.row;
+        o.snapshot = args.snapshot;
+        o.backdrop = args.backdrop;
+        o.appearance = args.appearance;
+        o.selfTest = args.selfTest;
+        o.exitAfter = args.exitAfter;
+        o.at = args.at;
+        return prefs::runSettingsApp(o);
+    }
     // Снимок монитора как у «Ножниц» — с окнами DirectComposition (src/app/ScreenGrab.cpp)
     if (!args.grabScreen.empty()) return runScreenGrab(args.grabScreen);
     if (!args.autostart.empty()) {

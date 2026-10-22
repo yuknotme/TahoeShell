@@ -1,0 +1,87 @@
+#pragma once
+#include "core/Json.h"
+#include "common.h"
+
+namespace tahoe {
+
+// Приложение «Системные настройки» — размеры (pt от левого верхнего угла окна, если не сказано иное) и цвета.
+// Числа — theme.json → prefs (с описанием в docs/motion-spec.md и docs/tahoe-reference.md → «Системные настройки —
+// Mac пользователя [M]»); здесь — только значения по умолчанию, совпадающие с конфигом.
+#define PREFS_THEME_FIELDS(X)                                                                                                 \
+    /* окно */                                                                                                               \
+    X(windowWidth, 845) X(windowHeight, 676) X(windowMinHeight, 420) X(windowRadius, 26) X(windowRim, 1)                   \
+    X(shadowRadius, 34) X(shadowOpacity, 0.30f) X(shadowOffsetY, 14) X(shadowInactiveRadius, 20)                             \
+    X(shadowInactiveOpacity, 0.18f) X(shadowInactiveOffsetY, 6) X(resizeBorder, 6) X(windowTintOn, 1)                        \
+    /* боковая панель: плавающее стекло */                                                                                    \
+    X(sidebarInset, 8) X(sidebarWidth, 252) X(sidebarRadius, 18)                                                              \
+    X(trafficSize, 14) X(trafficPitch, 23) X(trafficX, 18) X(trafficY, 18)                                                    \
+    X(searchTop, 53) X(searchHeight, 28) X(searchInset, 10) X(searchIconX, 15) X(searchTextX, 29) X(searchIcon, 13)         \
+    X(searchFocusRing, 3.5f) X(listTop, 88) X(listFade, 22) X(itemHeight, 32) X(itemInset, 10) X(itemRadius, 9)             \
+    X(itemIcon, 20) X(itemIconX, 17) X(itemTextX, 43) X(itemTextSize, 13) X(itemGroupGap, 13) X(itemLine, 16)               \
+    X(accountHeight, 48) X(accountAvatar, 38) X(accountTextX, 62) X(accountNameSize, 13) X(accountSubSize, 11)              \
+    X(accountGap, 13) X(suggestionHeight, 45) X(badgeSize, 17) X(badgeTextSize, 11) X(scrollbarWidth, 10) X(scrollbarInset, 3) \
+    X(scrollbarMinKnob, 28) X(sidebarScrollbarTop, 92)                                                                        \
+    /* панель инструментов */                                                                                                \
+    X(navX, 8) X(navY, 8) X(navWidth, 73) X(navHeight, 36) X(navChevron, 16) X(navBackX, 18.25f) X(navForwardX, 54.25f)     \
+    X(navSeparatorInset, 8) X(navShadowRadius, 26) X(navShadowOpacity, 0.038f) X(navShadowOffsetY, 2)                       \
+    X(titleX, 14) X(titleSize, 15) X(subtitleSize, 11) X(toolbarHeight, 52) X(edgeBlur, 8) X(edgeFade, 26)                   \
+    /* содержимое */                                                                                                         \
+    X(contentLeft, 280) X(contentRight, 20) X(contentTop, 52) X(contentBottom, 20) X(groupRadius, 12) X(groupGap, 10)        \
+    X(sectionGap, 26) X(sectionTitleSize, 13) X(sectionToGroup, 10) X(sectionLine, 16) X(rowHeight, 36) X(rowPadV, 10)      \
+    X(popupRowHeight, 37) X(iconRowHeight, 44) X(rowInset, 10) X(rowIcon, 22) X(rowIconX, 21) X(rowTextX, 42)               \
+    X(textSize, 13) X(descSize, 11) X(descLine, 14) X(descGap, 2) X(separatorInset, 10) X(chevronRight, 12.5f)              \
+    X(chevronSize, 12) X(controlGap, 12) X(valueGap, 8)                                                                       \
+    /* шапка панели (Основные, Wi-Fi…) */                                                                                    \
+    X(headerIcon, 52) X(headerIconTop, 24) X(headerTitleSize, 22) X(headerTitleWeight, 900) X(headerTitleTracking, -0.4f)       \
+    X(headerTitleLine, 24) X(headerTitleGap, 11)              \
+    X(headerDescGap, 0) X(headerDescSize, 13) X(headerDescLine, 17) X(headerDescInset, 30) X(headerPadBottom, 19)        \
+    X(headerRowIcon, 30) X(headerRowIconX, 25)                                                                                \
+    /* значки разделов: градиент подложки, монограмма аватара */                                                             \
+    X(iconTopLight, 0.27f) X(iconBottomDark, 0) X(iconBottomAt, 0.75f) X(avatarTextScale, 0.42f)                         \
+    /* растеризация текста в окне настроек */                                                                                 \
+    X(textGamma, 1.8f) X(textContrast, 1.5f)                                                                                  \
+    /* элементы управления */                                                                                                \
+    X(switchWidth, 36) X(switchHeight, 16) X(switchKnobWidth, 21) X(switchKnobHeight, 13.5f) X(switchKnobInset, 1.25f)       \
+    X(switchPressStretch, 0.12f) X(popupCircle, 20) X(popupGlyph, 9) X(popupTextGap, 12) X(buttonHeight, 24)                 \
+    X(buttonPadH, 13) X(buttonTextSize, 13) X(helpSize, 24) X(helpGap, 10) X(footerTop, 20) X(footerGap, 10)                 \
+    X(sliderTrack, 4) X(sliderKnobWidth, 22) X(sliderKnobHeight, 16) X(sliderWidth, 240) X(sliderTicks, 2) X(sliderTickGap, 5) \
+    X(sliderLabelSize, 10) X(sliderIcon, 13) X(sliderIconGap, 8) X(checkSize, 16) X(checkRadius, 4.5f) X(checkGap, 7)       \
+    X(radioSize, 16) X(radioDot, 6) X(radioRowHeight, 22) X(segmentHeight, 24) X(segmentRadius, 7) X(segmentInset, 2)       \
+    X(stepperWidth, 19) X(stepperHeight, 24) X(fieldHeight, 24) X(fieldRadius, 6) X(infoSize, 15) X(spinnerSize, 14)       \
+    X(swatchSize, 20) X(swatchGap, 15) X(swatchRing, 2.5f) X(tileWidth, 68) X(tileHeight, 46) X(tileRadius, 7)              \
+    X(tileGap, 14) X(tileLabelSize, 11) X(listRowHeight, 24) X(listHeaderHeight, 28) X(listRadius, 6) X(dotSize, 8)         \
+    X(linkSize, 13)                                                                                                           \
+    /* листы и предупреждения */                                                                                              \
+    X(sheetWidth, 476) X(sheetRadius, 26) X(sheetPad, 20) X(sheetTitleSize, 13) X(sheetButtonsHeight, 52)                    \
+    X(sheetShadowRadius, 30) X(sheetShadowOpacity, 0.25f) X(alertWidth, 260) X(alertIcon, 64) X(alertTitleSize, 13)          \
+    X(alertTextSize, 11) X(alertButtonHeight, 28)
+
+// Цвета — свои для светлого и тёмного оформления (theme.json → prefs.light / prefs.dark)
+#define PREFS_COLOR_FIELDS(X)                                                                                                 \
+    X(windowBackground) X(windowRimColor) X(windowTint) X(groupBackground) X(groupSeparator) X(label) X(secondaryLabel)      \
+    X(tertiaryLabel) X(sidebarText) X(sidebarSecondary) X(sidebarSelection) X(sidebarSelectionText) X(sidebarInactiveSelection) \
+    X(searchFill) X(searchText) X(sidebarRim) X(columnRim) X(navFill) X(navRim) X(navHover) X(navPress) X(navChevron)      \
+    X(navChevronOff) X(navSeparator)       \
+    X(button) X(buttonPressed) X(buttonText) X(buttonDefault) X(buttonDefaultText) X(popupCircle) X(popupGlyph)               \
+    X(switchOff) X(switchOn) X(switchKnob) X(switchKnobShadow) X(sliderTrack) X(sliderFill) X(sliderKnob) X(sliderKnobShadow) \
+    X(sliderTick) X(checkOff) X(checkOn) X(checkMark) X(link) X(scrollKnob) X(scrollTrack) X(sheetBackground) X(sheetVeil)    \
+    X(listSelection) X(listHeader) X(segmentFill) X(segmentSelected) X(segmentSelectedText) X(badge) X(badgeText)             \
+    X(statusOn) X(statusOff) X(statusWarn) X(trafficInactive) X(focusRing) X(chevron) X(fieldFill) X(fieldBorder)           \
+    X(avatarTop) X(avatarBottom) X(avatarText)
+
+struct PrefsColors {
+#define PREFS_DECL_COLOR(name) Color name{0, 0, 0, 1};
+    PREFS_COLOR_FIELDS(PREFS_DECL_COLOR)
+#undef PREFS_DECL_COLOR
+};
+
+struct PrefsTheme {
+#define PREFS_DECL_FIELD(name, def) float name = def;
+    PREFS_THEME_FIELDS(PREFS_DECL_FIELD)
+#undef PREFS_DECL_FIELD
+    PrefsColors light, dark;
+    PrefsTheme();
+    void read(const Json& j); // поверх значений по умолчанию (theme.json → prefs)
+};
+
+} // namespace tahoe

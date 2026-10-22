@@ -1,0 +1,1481 @@
+#include "settings/PrefsWindow.h"
+#include "core/Log.h"
+#include "platform/CaptureVisibility.h"
+#include "render/Draw2D.h"
+#include "render/Snapshot.h"
+
+#include <d2d1effects.h>
+#include <propkey.h>
+#include <propvarutil.h>
+
+namespace tahoe {
+bool writePngFile(Device& dev, const std::vector<uint8_t>& px, UINT w, UINT h, const std::wstring& path); // render/Snapshot.cpp
+}
+
+namespace tahoe::prefs {
+
+namespace {
+
+constexpr wchar_t kClass[] = L"TahoeShell.Settings";
+constexpr wchar_t kShadowClass[] = L"TahoeShell.SettingsShadow";
+constexpr wchar_t kAppId[] = L"TahoeShell.Settings";
+
+Color withA(Color c, float k) {
+    c.a *= k;
+    return c;
+}
+
+Color mixC(Color a, Color b, float t) {
+    return Color{a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t};
+}
+
+std::wstring lowerW(std::wstring s) {
+    if (!s.empty()) CharLowerBuffW(s.data(), (DWORD)s.size());
+    return s;
+}
+
+} // namespace
+
+// ───────────────────────────── окно ─────────────────────────────
+
+LRESULT CALLBACK PrefsWindow::wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_NCCREATE) {
+        auto cs = reinterpret_cast<CREATESTRUCTW*>(lp);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
+    }
+    auto self = reinterpret_cast<PrefsWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (!self || self->hwnd_ != hwnd) return DefWindowProcW(hwnd, msg, wp, lp);
+    return self->onMessage(msg, wp, lp);
+}
+
+LRESULT CALLBACK PrefsWindow::shadowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_NCHITTEST) return HTTRANSPARENT;
+    if (msg == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+bool PrefsWindow::create(const Env& env, const MonitorInfo& monitor) {
+    env_ = env;
+    monitor_ = monitor;
+    scale_ = env_.cfg->scaleFor(monitor.scale);
+    HINSTANCE inst = GetModuleHandleW(nullptr);
+    static bool registered = false;
+    if (!registered) {
+        WNDCLASSEXW wc{sizeof(wc)};
+        wc.lpfnWndProc = wndProc;
+        wc.hInstance = inst;
+        wc.lpszClassName = kClass;
+        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        wc.style = CS_DBLCLKS;
+        RegisterClassExW(&wc);
+        wc.lpfnWndProc = shadowProc;
+        wc.lpszClassName = kShadowClass;
+        wc.style = 0;
+        RegisterClassExW(&wc);
+        registered = true;
+    }
+    const auto& T = env_.cfg->theme().prefs;
+    const int w = (int)std::ceil(T.windowWidth * scale_);
+    const int workH = monitor.work.bottom - monitor.work.top;
+    const int h = std::min((int)std::ceil(T.windowHeight * scale_), workH - (int)std::round(24 * scale_));
+    // [M] Mac открывает окно по центру по горизонтали, чуть выше середины
+    const int x = (monitor.work.left + monitor.work.right) / 2 - w / 2;
+    const int y = monitor.work.top + std::max(0, (workH - h) * 2 / 5);
+    rect_ = RECT{x, y, x + w, y + h};
+    hwnd_ = CreateWindowExW(WS_EX_APPWINDOW | WS_EX_NOREDIRECTIONBITMAP, kClass, L"Системные настройки",
+                            WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU, x, y, w, h, nullptr, nullptr, inst, this);
+    if (!hwnd_) return false;
+    // Своё приложение в Dock и Alt+Tab (не TahoeShell): AppUserModelID окна и команда перезапуска
+    {
+        ComPtr<IPropertyStore> store;
+        if (SUCCEEDED(SHGetPropertyStoreForWindow(hwnd_, IID_PPV_ARGS(&store)))) {
+            PROPVARIANT pv;
+            if (SUCCEEDED(InitPropVariantFromString(kAppId, &pv))) {
+                store->SetValue(PKEY_AppUserModel_ID, pv);
+                PropVariantClear(&pv);
+            }
+            store->Commit();
+        }
+    }
+    // Углы, тень и анимации окна — свои (DWM их не рисует)
+    DWM_WINDOW_CORNER_PREFERENCE corner = DWMWCP_DONOTROUND;
+    DwmSetWindowAttribute(hwnd_, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof(corner));
+    BOOL noTransitions = TRUE;
+    DwmSetWindowAttribute(hwnd_, DWMWA_TRANSITIONS_FORCEDISABLED, &noTransitions, sizeof(noTransitions));
+    // Тень — окно-спутник: принадлежит окну (сворачивается и прячется вместе с ним), прозрачно для мыши
+    shadowMargin_ = std::ceil((std::max(T.shadowRadius, T.shadowInactiveRadius) * 2 + std::abs(T.shadowOffsetY) + 4) * scale_);
+    const int m = (int)shadowMargin_;
+    shadow_ = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP,
+                              kShadowClass, L"", WS_POPUP, x - m, y - m, w + 2 * m, h + 2 * m, hwnd_, nullptr, inst, nullptr);
+    if (shadow_) {
+        SetLayeredWindowAttributes(shadow_, 0, 255, LWA_ALPHA);
+        DwmSetWindowAttribute(shadow_, DWMWA_TRANSITIONS_FORCEDISABLED, &noTransitions, sizeof(noTransitions));
+        shadowSurface_.create(*env_.dev, shadow_, w + 2 * m, h + 2 * m);
+    }
+    width_ = (float)w;
+    height_ = (float)h;
+    if (!surface_.create(*env_.dev, hwnd_, w, h)) return false;
+    env_.dev->d2d->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 1), &brush_);
+    sideScroll_.jumpTo(0);
+    scroll_.jumpTo(0);
+    refreshSidebar();
+    updateBackdrop();
+    return true;
+}
+
+void PrefsWindow::destroy() {
+    if (destroyed_) return;
+    destroyed_ = true;
+    if (backdrop_ && regions_.count(backdrop_)) backdrop_->setRegionRect(regions_[backdrop_], RECT{});
+    surface_.destroy();
+    shadowSurface_.destroy();
+    if (shadow_) DestroyWindow(shadow_);
+    if (hwnd_) DestroyWindow(hwnd_);
+    shadow_ = hwnd_ = nullptr;
+}
+
+void PrefsWindow::showWindow() {
+    if (!hwnd_) return;
+    ShowWindow(hwnd_, SW_SHOW);
+    if (shadow_) ShowWindow(shadow_, SW_SHOWNOACTIVATE);
+    activate();
+    invalidate();
+}
+
+void PrefsWindow::activate() {
+    if (!hwnd_) return;
+    if (IsIconic(hwnd_)) ShowWindow(hwnd_, SW_RESTORE);
+    // Повторный запуск из другого процесса: окно вперёд (система разрешает — нас запустил активный процесс)
+    SetForegroundWindow(hwnd_);
+    BringWindowToTop(hwnd_);
+}
+
+void PrefsWindow::setRect(RECT r, bool moveShadow) {
+    const bool resized = (r.right - r.left) != (rect_.right - rect_.left) || (r.bottom - r.top) != (rect_.bottom - rect_.top);
+    rect_ = r;
+    const int w = r.right - r.left, h = r.bottom - r.top;
+    const int m = (int)shadowMargin_;
+    HDWP dwp = BeginDeferWindowPos(2);
+    dwp = DeferWindowPos(dwp, hwnd_, nullptr, r.left, r.top, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+    if (shadow_ && moveShadow) dwp = DeferWindowPos(dwp, shadow_, nullptr, r.left - m, r.top - m, w + 2 * m, h + 2 * m,
+                                                   SWP_NOZORDER | SWP_NOACTIVATE);
+    EndDeferWindowPos(dwp);
+    if (resized) {
+        width_ = (float)w;
+        height_ = (float)h;
+        surface_.resize(w, h);
+        if (shadow_) shadowSurface_.resize(w + 2 * m, h + 2 * m);
+        shadowDirty_ = true;
+        layoutSidebar();
+        layoutPage();
+        for (auto& s : sheets_) layoutSheet(*s);
+    }
+    updateBackdrop();
+    invalidate();
+}
+
+void PrefsWindow::updateBackdrop() {
+    if (!env_.backdropFor) return;
+    HMONITOR hm = MonitorFromRect(&rect_, MONITOR_DEFAULTTONEAREST);
+    if (hm != monitor_.handle) {
+        for (const MonitorInfo& m : enumerateMonitors())
+            if (m.handle == hm) {
+                monitor_ = m;
+                const float s = env_.cfg->scaleFor(m.scale);
+                if (std::abs(s - scale_) > 0.001f) {
+                    // Другой масштаб на другом мониторе: окно — того же размера в pt
+                    scale_ = s;
+                    const auto& T = env_.cfg->theme().prefs;
+                    shadowMargin_ = std::ceil((std::max(T.shadowRadius, T.shadowInactiveRadius) * 2 + std::abs(T.shadowOffsetY) + 4) * scale_);
+                    RECT r = rect_;
+                    r.right = r.left + (LONG)std::ceil(width_ / (float)(rect_.right - rect_.left) * 0 + T.windowWidth * scale_);
+                    r.bottom = r.top + (LONG)std::ceil((height_ / std::max(0.01f, scale_)) * scale_);
+                    contentLayer_.Reset();
+                    sideLayer_.Reset();
+                    setRect(r);
+                }
+            }
+    }
+    Backdrop* b = env_.backdropFor(hm);
+    if (backdrop_ && backdrop_ != b && regions_.count(backdrop_)) backdrop_->setRegionRect(regions_[backdrop_], RECT{});
+    backdrop_ = b;
+    if (!backdrop_) return;
+    if (!regions_.count(backdrop_)) regions_[backdrop_] = backdrop_->addRegion([this] { invalidate(); });
+    // Область фона — окно с полем под тень: снимок окна с тенью видит и фон вокруг (стекло берёт его со сдвигом)
+    RECT rel = rect_;
+    InflateRect(&rel, (int)shadowMargin_, (int)shadowMargin_);
+    OffsetRect(&rel, -monitor_.rect.left, -monitor_.rect.top);
+    backdrop_->setRegionRect(regions_[backdrop_], rel);
+    backdrop_->update();
+}
+
+void PrefsWindow::invalidate() {
+    dirty_ = true;
+    if (env_.requestFrame) env_.requestFrame();
+}
+
+Spring& PrefsWindow::anim(const std::string& key, double initial) {
+    auto it = anims_.find(key);
+    if (it == anims_.end()) {
+        it = anims_.emplace(key, Spring(initial)).first;
+        it->second.setEpsilon(0.002);
+    }
+    return it->second;
+}
+
+// ───────────────────────────── содержимое ─────────────────────────────
+
+void PrefsWindow::refreshSidebar() {
+    side_ = sideItems ? sideItems() : std::vector<SideItem>{};
+    layoutSidebar();
+    invalidate();
+}
+
+void PrefsWindow::navigate(const std::string& pageId, bool remember, const std::string& rowId) {
+    if (!buildPage) return;
+    if (remember && !pageId_.empty() && pageId != pageId_) {
+        back_.push_back({pageId_, scroll_.target()});
+        forward_.clear();
+    }
+    const bool same = pageId == pageId_;
+    pageId_ = pageId;
+    pageData_ = buildPage(pageId);
+    if (!same) {
+        // [M] Переход — без анимации: новое содержимое сразу, прокрутка — к началу
+        scroll_.jumpTo(0);
+        pressRow_ = hoverRow_ = -1;
+        focusRow_.clear();
+        titleShown_.snap(pageData_.toolbarTitleAlways ? 1 : 0);
+    }
+    layoutPage();
+    if (!rowId.empty()) scrollToRow(rowId);
+    if (onPageShown) onPageShown(pageId);
+    invalidate();
+}
+
+void PrefsWindow::goBack() {
+    if (back_.empty()) return;
+    forward_.push_back({pageId_, scroll_.target()});
+    auto [id, y] = back_.back();
+    back_.pop_back();
+    navigate(id, false);
+    scroll_.jumpTo(y); // [M] «‹» возвращает на прежнее место прокрутки
+    invalidate();
+}
+
+void PrefsWindow::goForward() {
+    if (forward_.empty()) return;
+    back_.push_back({pageId_, scroll_.target()});
+    auto [id, y] = forward_.back();
+    forward_.pop_back();
+    navigate(id, false);
+    scroll_.jumpTo(y);
+    invalidate();
+}
+
+void PrefsWindow::refresh() {
+    if (pageId_.empty() || !buildPage) return;
+    const float y = scroll_.target();
+    pageData_ = buildPage(pageId_);
+    layoutPage();
+    scroll_.jumpTo(std::min(y, scroll_.max()));
+    for (auto& s : sheets_) layoutSheet(*s);
+    invalidate();
+}
+
+void PrefsWindow::scrollToRow(const std::string& rowId) {
+    for (const LaidRow& lr : rows_) {
+        const Row& r = pageData_.groups[lr.group].rows[lr.row];
+        if (r.id != rowId) continue;
+        const float want = lr.rect.y - pt(T().contentTop) - pt(40);
+        scroll_.jumpTo(std::max(0.0f, want));
+        highlightRow_ = rowId;
+        highlightT_ = 0;
+        anim("highlight", 0).snap(1);
+        anim("highlight", 0).setTarget(0, SpringParams{1.6, 1.0});
+        return;
+    }
+}
+
+void PrefsWindow::setQuery(std::wstring q) {
+    query_ = std::move(q);
+    caretT_ = 0;
+    caretOn_ = true;
+    applyQuery();
+}
+
+void PrefsWindow::applyQuery() {
+    // Поиск как в «Системных настройках»: боковая панель оставляет разделы, где что-то нашлось, справа — найденное
+    searching_ = !query_.empty();
+    hits_ = searching_ && search ? search(query_) : std::vector<SearchHit>{};
+    side_ = sideItems ? sideItems() : std::vector<SideItem>{};
+    if (searching_) {
+        std::vector<SideItem> keep;
+        std::set<std::string> found;
+        for (const SearchHit& h : hits_) found.insert(sideOf ? sideOf(h.page) : h.page);
+        for (const SideItem& it : side_)
+            if (it.style != SideItem::Style::Suggestion && (found.count(it.id) || lowerW(it.title).find(lowerW(query_)) != std::wstring::npos))
+                keep.push_back(it);
+        side_ = std::move(keep);
+        // Первый найденный раздел открывается сразу (как на Mac)
+        if (!side_.empty()) {
+            const std::string want = side_.front().id;
+            const std::string cur = sideOf ? sideOf(pageId_) : pageId_;
+            bool curFound = false;
+            for (const SideItem& it : side_) curFound |= it.id == cur;
+            if (!curFound) navigate(want, true);
+        }
+    }
+    sideScroll_.jumpTo(0);
+    layoutSidebar();
+    invalidate();
+}
+
+// ───────────────────────────── раскладка ─────────────────────────────
+
+void PrefsWindow::layoutSidebar() {
+    const auto& t = T();
+    sideRows_.clear();
+    float y = pt(t.listTop);
+    int lastGroup = -1;
+    for (size_t i = 0; i < side_.size(); ++i) {
+        const SideItem& it = side_[i];
+        float h = pt(t.itemHeight);
+        if (it.style == SideItem::Style::Account) h = pt(t.accountHeight);
+        if (i > 0 && (it.group != lastGroup || it.style != SideItem::Style::Item || side_[i - 1].style != SideItem::Style::Item))
+            y += pt(t.itemGroupGap);
+        // Длинное название — в две строки («Конфиденциальность / и безопасность»): строка выше на одну строку текста
+        if (it.style == SideItem::Style::Item) {
+            const float textW = pt(t.sidebarWidth) - pt(t.itemTextX) - pt(t.itemInset) - pt(t.scrollbarWidth + t.scrollbarInset + 6);
+            Font f = font(t.itemTextSize);
+            if (design().measure(f, it.title) > textW) h += pt(t.itemLine);
+        }
+        sideRows_.push_back({(int)i, RectF{0, y, pt(t.sidebarWidth), h}});
+        y += h;
+        lastGroup = it.group;
+    }
+    sideContentH_ = y + pt(t.itemInset);
+    const float view = height_ - pt(t.sidebarInset) * 2;
+    sideScroll_.setMax(sideContentH_ - view);
+}
+
+void PrefsWindow::layoutPage() {
+    groups_.clear();
+    rows_.clear();
+    const auto& t = T();
+    RowPainter rp(*this);
+    const float left = pt(t.contentLeft), right = width_ - pt(t.contentRight);
+    const float gw = right - left;
+    // Раскладка — в целых пикселях: края групп и линии между строками чёткие (как на Mac), и при 125/150 % тоже
+    const float hair = std::max(1.0f, std::round(pt(1)));
+    float y = std::round(pt(t.contentTop));
+    for (size_t g = 0; g < pageData_.groups.size(); ++g) {
+        const Group& grp = pageData_.groups[g];
+        LaidGroup lg;
+        if (!grp.title.empty() || !grp.desc.empty()) {
+            y += g == 0 ? pt(4) : pt(t.sectionGap - t.groupGap);
+            float th = grp.title.empty() ? 0 : pt(t.sectionLine);
+            if (!grp.desc.empty()) {
+                auto lay = wrapped(font(t.descSize), grp.desc, gw - pt(t.rowInset) * 2, pt(t.descLine));
+                DWRITE_TEXT_METRICS m{};
+                if (lay) lay->GetMetrics(&m);
+                th += pt(t.descGap) + std::ceil(m.height);
+            }
+            lg.titleRect = RectF{left, y, gw, th};
+            y += th + pt(t.sectionToGroup);
+        } else if (g > 0) {
+            y += pt(t.groupGap);
+        }
+        y = std::round(y);
+        const float top = y;
+        for (size_t r = 0; r < grp.rows.size(); ++r) {
+            const Row& row = grp.rows[r];
+            const float h = std::round(rp.height(row, gw));
+            LaidRow lr;
+            lr.group = (int)g;
+            lr.row = (int)r;
+            lr.rect = RectF{left, y, gw, h};
+            lr.first = r == 0;
+            lr.last = r + 1 == grp.rows.size();
+            lr.control = rp.control(row, lr.rect);
+            rows_.push_back(lr);
+            y += h + (lr.last || grp.plain ? 0 : hair); // линия между строками — свой пиксель
+        }
+        lg.rect = RectF{left, top, gw, y - top};
+        groups_.push_back(lg);
+    }
+    // Кнопки внизу: справа, «?» — последней
+    if (!pageData_.buttons.empty() || pageData_.help) y += pt(t.footerTop) + pt(t.buttonHeight);
+    contentH_ = y + pt(t.contentBottom);
+    scroll_.setMax(contentH_ - height_);
+}
+
+// ───────────────────────────── рисование ─────────────────────────────
+
+ID2D1SolidColorBrush* PrefsWindow::brush(Color c, float alpha) {
+    c.a *= alpha;
+    brush_->SetColor(toD2D(c));
+    return brush_.Get();
+}
+
+Font PrefsWindow::font(float sizePt, DWRITE_FONT_WEIGHT w, TextAlign a) { return design().font(sizePt, scale_, w, a); }
+
+ComPtr<IDWriteTextLayout> PrefsWindow::wrapped(const Font& f, const std::wstring& text, float width, float lineHeightPx) {
+    auto lay = design().layout(f, text, std::max(1.0f, width), 10000);
+    if (!lay) return lay;
+    lay->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+    lay->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+    if (lineHeightPx > 0) lay->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, lineHeightPx, lineHeightPx * 0.8f);
+    return lay;
+}
+
+void PrefsWindow::fillRound(ID2D1DeviceContext* d2d, RectF r, float radius, Color c) {
+    if (c.a <= 0.001f || r.w <= 0 || r.h <= 0) return;
+    if (radius <= 0.01f) {
+        d2d->FillRectangle(toD2D(r), brush(c));
+        return;
+    }
+    if (radius >= std::min(r.w, r.h) * 0.5f - 0.01f) {
+        const float rr = std::min(r.w, r.h) * 0.5f;
+        d2d->FillRoundedRectangle(D2D1::RoundedRect(toD2D(r), rr, rr), brush(c));
+        return;
+    }
+    auto geo = makeContinuousRect(env_.dev->d2dFactory.Get(), toD2D(r), radius, env_.cfg->theme().cornerExponent);
+    if (geo) d2d->FillGeometry(geo.Get(), brush(c));
+}
+
+void PrefsWindow::drawIcon(ID2D1DeviceContext* d2d, const Icon& icon, RectF r, float alpha) {
+    switch (icon.type) {
+    case Icon::Type::None: return;
+    case Icon::Type::Dot:
+        d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(r.cx(), r.cy()), r.w * 0.5f, r.h * 0.5f), brush(icon.tint, alpha));
+        return;
+    case Icon::Type::Plain:
+        design().drawSymbol(d2d, icon.symbol, D2D1::Point2F(r.cx(), r.cy()), r.h * icon.glyphScale, brush(icon.glyph, alpha));
+        return;
+    case Icon::Type::Image:
+    case Icon::Type::Avatar: {
+        ID2D1Bitmap* bmp = imageFor(icon.image);
+        if (!bmp) requestImage(icon.image);
+        if (icon.type == Icon::Type::Avatar && (!bmp || stockAvatars_.count(icon.image))) {
+            // Без фото (или со стандартным серым силуэтом Windows) — монограмма, как у Mac: серый круг с градиентом и
+            // белые инициалы; без имени — силуэт
+            const PrefsColors& c = C();
+            D2D1_GRADIENT_STOP stops[2] = {{0, toD2D(withA(c.avatarTop, alpha))}, {1, toD2D(withA(c.avatarBottom, alpha))}};
+            ComPtr<ID2D1GradientStopCollection> coll;
+            ComPtr<ID2D1LinearGradientBrush> grad;
+            if (SUCCEEDED(d2d->CreateGradientStopCollection(stops, 2, &coll)) &&
+                SUCCEEDED(d2d->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, r.y), D2D1::Point2F(0, r.bottom())),
+                                                         coll.Get(), &grad)))
+                d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(r.cx(), r.cy()), r.w * 0.5f, r.h * 0.5f), grad.Get());
+            if (!icon.text.empty())
+                design().drawText(d2d, design().font(r.h / scale_ * T().avatarTextScale, scale_, DWRITE_FONT_WEIGHT_MEDIUM, TextAlign::Center),
+                                  icon.text, toD2D(r), brush(c.avatarText, alpha), false);
+            else
+                design().drawSymbol(d2d, "person.fill", D2D1::Point2F(r.cx(), r.cy() + r.h * 0.06f), r.h * 0.6f, brush(c.avatarText, alpha));
+            return;
+        }
+        if (!bmp) return;
+        if (icon.type == Icon::Type::Avatar) {
+            ComPtr<ID2D1EllipseGeometry> circle;
+            env_.dev->d2dFactory->CreateEllipseGeometry(D2D1::Ellipse(D2D1::Point2F(r.cx(), r.cy()), r.w * 0.5f, r.h * 0.5f), &circle);
+            ComPtr<ID2D1Layer> layer;
+            d2d->CreateLayer(&layer);
+            d2d->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), circle.Get()), layer.Get());
+            d2d->DrawBitmap(bmp, toD2D(r), alpha, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, nullptr, nullptr);
+            d2d->PopLayer();
+        } else {
+            d2d->DrawBitmap(bmp, toD2D(r), alpha, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, nullptr, nullptr);
+        }
+        return;
+    }
+    case Icon::Type::Symbol:
+    case Icon::Type::Bluetooth: {
+        // Цветной сквиркл с лёгким градиентом сверху вниз и белым символом — значки разделов «Системных настроек»
+        if (!squircle_) squircle_ = makeSquircle(env_.dev->d2dFactory.Get(), 1.0f);
+        D2D1_MATRIX_3X2_F base;
+        d2d->GetTransform(&base);
+        const auto& t = T();
+        const Color top = mixC(icon.tint, Color{1, 1, 1, icon.tint.a}, t.iconTopLight),
+                    bottom = mixC(icon.tint, Color{0, 0, 0, icon.tint.a}, t.iconBottomDark);
+        D2D1_GRADIENT_STOP stops[3] = {{0, toD2D(withA(top, alpha))}, {t.iconBottomAt, toD2D(withA(bottom, alpha))}, {1, toD2D(withA(bottom, alpha))}};
+        ComPtr<ID2D1GradientStopCollection> coll;
+        ComPtr<ID2D1LinearGradientBrush> grad;
+        d2d->SetTransform(D2D1::Matrix3x2F::Scale(r.w, r.h) * D2D1::Matrix3x2F::Translation(r.x, r.y) * base);
+        if (squircle_ && SUCCEEDED(d2d->CreateGradientStopCollection(stops, 3, &coll)) &&
+            SUCCEEDED(d2d->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, 0), D2D1::Point2F(0, 1)), coll.Get(), &grad)))
+            d2d->FillGeometry(squircle_.Get(), grad.Get());
+        d2d->SetTransform(base);
+        if (icon.type == Icon::Type::Bluetooth)
+            drawBluetoothRune(d2d, env_.dev->d2dFactory.Get(), brush(icon.glyph, alpha), r.cx(), r.cy(), r.h * 0.62f);
+        else if (icon.symbol == "tahoe.gear")
+            drawSettingsGear(d2d, env_.dev->d2dFactory.Get(), brush(icon.glyph, alpha), r.cx(), r.cy(), r.h);
+        else
+            design().drawSymbol(d2d, icon.symbol, D2D1::Point2F(r.cx(), r.cy()), r.h * icon.glyphScale, brush(icon.glyph, alpha),
+                                DWRITE_FONT_WEIGHT_MEDIUM);
+        return;
+    }
+    }
+}
+
+ID2D1Bitmap* PrefsWindow::imageFor(const std::wstring& path) {
+    auto it = images_.find(path);
+    return it == images_.end() ? nullptr : it->second.Get();
+}
+
+void PrefsWindow::requestImage(const std::wstring& path) {
+    if (path.empty() || imagesPending_.count(path) || images_.count(path)) return;
+    imagesPending_.insert(path);
+    HWND target = hwnd_;
+    // Значок/картинка — в фоновом потоке (IShellItemImageFactory бывает медленным), в окно — сообщением
+    std::thread([path, target] {
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        std::vector<uint8_t> px;
+        int w = 0, h = 0;
+        ComPtr<IShellItemImageFactory> f;
+        HRESULT hr = SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(&f));
+        if (SUCCEEDED(hr)) {
+            HBITMAP hb = nullptr;
+            hr = f->GetImage(SIZE{256, 256}, SIIGBF_RESIZETOFIT | SIIGBF_BIGGERSIZEOK, &hb);
+            if (SUCCEEDED(hr) && hb) {
+                BITMAP bm{};
+                GetObjectW(hb, sizeof(bm), &bm);
+                w = bm.bmWidth;
+                h = std::abs(bm.bmHeight);
+                BITMAPINFO bi{};
+                bi.bmiHeader = {sizeof(BITMAPINFOHEADER), w, -h, 1, 32, BI_RGB};
+                px.resize((size_t)w * h * 4);
+                HDC dc = GetDC(nullptr);
+                GetDIBits(dc, hb, 0, h, px.data(), &bi, DIB_RGB_COLORS);
+                ReleaseDC(nullptr, dc);
+                DeleteObject(hb);
+                // Значки без альфы (старые .ico) — непрозрачными
+                bool anyAlpha = false;
+                for (size_t i = 3; i < px.size(); i += 4) anyAlpha |= px[i] != 0;
+                if (!anyAlpha)
+                    for (size_t i = 3; i < px.size(); i += 4) px[i] = 255;
+            }
+        }
+        CoUninitialize();
+        if (px.empty()) TLOG("settings: image failed 0x%08X", (unsigned)hr);
+        auto* msg = new std::tuple<std::wstring, std::vector<uint8_t>, int, int>(path, std::move(px), w, h);
+        if (!PostMessageW(target, WM_APP_ICON_READY, 0, (LPARAM)msg)) delete msg;
+    }).detach();
+}
+
+void PrefsWindow::imageArrived(const std::wstring& path, std::vector<uint8_t> bgra, int w, int h) {
+    imagesPending_.erase(path);
+    ComPtr<ID2D1Bitmap> bmp;
+    if (w > 0 && h > 0 && bgra.size() >= (size_t)w * h * 4) {
+        // Стандартный аватар Windows: только серые тона, почти всё — светлый фон или средне-серый силуэт
+        bool gray = true;
+        size_t twoTone = 0;
+        const size_t n = (size_t)w * h;
+        for (size_t i = 0; i < n && gray; ++i) {
+            const int b = bgra[i * 4], g = bgra[i * 4 + 1], r = bgra[i * 4 + 2];
+            if (std::max({r, g, b}) - std::min({r, g, b}) > 8) gray = false;
+            const int l = (r + g + b) / 3;
+            if ((l >= 115 && l <= 180) || l >= 215) ++twoTone;
+        }
+        if (gray && twoTone >= n * 97 / 100) stockAvatars_.insert(path);
+        // Премультиплицированная альфа
+        for (size_t i = 0; i + 3 < bgra.size(); i += 4) {
+            const float a = bgra[i + 3] / 255.0f;
+            bgra[i] = (uint8_t)std::lround(bgra[i] * a);
+            bgra[i + 1] = (uint8_t)std::lround(bgra[i + 1] * a);
+            bgra[i + 2] = (uint8_t)std::lround(bgra[i + 2] * a);
+        }
+        env_.dev->d2d->CreateBitmap(D2D1::SizeU(w, h), bgra.data(), w * 4,
+                                    D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)),
+                                    &bmp);
+    }
+    images_[path] = bmp;
+    invalidate();
+}
+
+void PrefsWindow::ensureLayers() {
+    auto* d2d = env_.dev->d2d.Get();
+    const auto& t = T();
+    const UINT cw = (UINT)std::max(1.0f, std::ceil(width_ - pt(t.sidebarInset * 2 + t.sidebarWidth)));
+    const UINT ch = (UINT)std::max(1.0f, std::ceil(height_));
+    D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(
+        D2D1_BITMAP_OPTIONS_TARGET, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+    if (!contentLayer_ || contentLayer_->GetPixelSize().width != cw || contentLayer_->GetPixelSize().height != ch) {
+        contentLayer_.Reset();
+        d2d->CreateBitmap(D2D1::SizeU(cw, ch), nullptr, 0, &props, &contentLayer_);
+    }
+    const UINT sw = (UINT)std::ceil(pt(t.sidebarWidth)), sh = (UINT)std::max(1.0f, std::ceil(height_ - pt(t.sidebarInset) * 2));
+    if (!sideLayer_ || sideLayer_->GetPixelSize().width != sw || sideLayer_->GetPixelSize().height != sh) {
+        sideLayer_.Reset();
+        d2d->CreateBitmap(D2D1::SizeU(sw, sh), nullptr, 0, &props, &sideLayer_);
+    }
+    if (!blur_) {
+        d2d->CreateEffect(CLSID_D2D1GaussianBlur, &blur_);
+        d2d->CreateEffect(CLSID_D2D1Crop, &crop_);
+        if (blur_) blur_->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_HARD);
+    }
+}
+
+void PrefsWindow::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg) {
+    const auto& t = T();
+    auto shape = [&](const GlassStyle& style, RectF r, float radius, const RectF* clip, float exponent) {
+        GlassShape s;
+        s.rect = r;
+        s.radius = radius;
+        s.cornerExponent = exponent;
+        s.opacity = 1;
+        s.refractionOverride = style.refraction;
+        if (clip) s.clip = RECT{(LONG)std::floor(clip->x), (LONG)std::floor(clip->y), (LONG)std::ceil(clip->right()), (LONG)std::ceil(clip->bottom())};
+        env_.glass->draw(rtv, w, h, bg, style, s, scale_, GlassDebug::Off);
+    };
+    const float n = env_.cfg->theme().cornerExponent;
+    // 1) Само окно: непрозрачный фон окна (стиль окна без линзы и тени), «непрерывные» углы
+    GlassStyle win = env_.cfg->prefsColumnGlass();
+    win.tint = C().windowBackground;
+    // «Оттенять фон окон цветом обоев» [M] s7: в тёмном фон окна чуть окрашен обоями (29/33/37 над зелёно-синими)
+    win.tint.a = t.windowTintOn > 0.5f ? 1.0f - C().windowTint.a : 1.0f;
+    win.labScale = 0;
+    win.refraction = 0;
+    win.rim = win.specular = 0;
+    win.shadowOpacity = 0;
+    win.outline = Color{0, 0, 0, 0};
+    shape(win, RectF{0, 0, width_, height_}, pt(t.windowRadius), nullptr, n);
+    // 2) Колонка под боковой панелью — материал окна Tahoe: размытые обои и окна под окном, сжатые в светлый/тёмный тон
+    // [M] s3/s7: справа от панели уже фон окна (белый, в тёмном — тёмный) с мягкой тенью панели, стекло видно только
+    // слева, сверху и снизу от неё
+    const float colW = pt(t.sidebarInset + t.sidebarWidth);
+    GlassStyle col = env_.cfg->prefsColumnGlass();
+    col.shadowOpacity = 0;
+    const RectF colClip{0, 0, colW, height_};
+    shape(col, RectF{0, 0, width_, height_}, pt(t.windowRadius), &colClip, n);
+    // 3) Плавающая боковая панель — своё стекло с тенью
+    const RectF sb{pt(t.sidebarInset), pt(t.sidebarInset), pt(t.sidebarWidth), height_ - pt(t.sidebarInset) * 2};
+    GlassStyle side = env_.cfg->prefsSidebarGlass();
+    shape(side, sb, pt(t.sidebarRadius), nullptr, n);
+}
+
+void PrefsWindow::render() {
+    if (shadowDirty_) renderShadow();
+    if (!dirty_) return;
+    if (!hwnd_ || !surface_.hwnd() || IsIconic(hwnd_)) {
+        dirty_ = false;
+        return;
+    }
+    if (!surface_.ready()) return;
+    dirty_ = false;
+    ensureLayers();
+    auto* d2d = env_.dev->d2d.Get();
+    const UINT W = surface_.width(), H = surface_.height();
+    ID3D11RenderTargetView* rtv = surface_.beginFrame();
+    BackdropView bg;
+    if (backdrop_ && regions_.count(backdrop_)) {
+        const int r = regions_[backdrop_];
+        const SIZE s = backdrop_->regionSize(r);
+        bg = BackdropView{backdrop_->regionSrv(r), (UINT)s.cx, (UINT)s.cy, shadowMargin_, shadowMargin_};
+    }
+    drawGlass(rtv, W, H, bg);
+
+    // Слои эффекта края: содержимое и список боковой панели
+    d2d->SetTarget(contentLayer_.Get());
+    d2d->BeginDraw();
+    d2d->Clear(D2D1::ColorF(0, 0, 0, 0));
+    drawContent(d2d);
+    d2d->EndDraw();
+    d2d->SetTarget(sideLayer_.Get());
+    d2d->BeginDraw();
+    d2d->Clear(D2D1::ColorF(0, 0, 0, 0));
+    drawSidebarList(d2d);
+    d2d->EndDraw();
+
+    d2d->SetTarget(surface_.d2dTarget());
+    d2d->BeginDraw();
+    d2d->SetTransform(D2D1::Matrix3x2F::Identity());
+    drawChrome(d2d);
+    drawSheets(d2d);
+    d2d->EndDraw();
+    d2d->SetTarget(nullptr);
+    if (!snapshotPath_.empty()) {
+        ComPtr<ID3D11Resource> res;
+        rtv->GetResource(&res);
+        ComPtr<ID3D11Texture2D> tex;
+        res.As(&tex);
+        saveSnapshot(tex.Get());
+        snapshotPath_.clear();
+        if (snapshotDone_) {
+            auto done = std::move(snapshotDone_);
+            snapshotDone_ = nullptr;
+            done();
+        }
+    }
+    surface_.present();
+}
+
+namespace {
+
+bool readTex(Device& dev, ID3D11Texture2D* tex, std::vector<uint8_t>& out, UINT& w, UINT& h) {
+    if (!tex) return false;
+    D3D11_TEXTURE2D_DESC d{};
+    tex->GetDesc(&d);
+    w = d.Width;
+    h = d.Height;
+    D3D11_TEXTURE2D_DESC sd = d;
+    sd.MipLevels = sd.ArraySize = 1;
+    sd.SampleDesc.Count = 1;
+    sd.Usage = D3D11_USAGE_STAGING;
+    sd.BindFlags = 0;
+    sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    sd.MiscFlags = 0;
+    ComPtr<ID3D11Texture2D> st;
+    if (FAILED(dev.d3d->CreateTexture2D(&sd, nullptr, &st))) return false;
+    dev.ctx->CopySubresourceRegion(st.Get(), 0, 0, 0, 0, tex, 0, nullptr);
+    D3D11_MAPPED_SUBRESOURCE m{};
+    if (FAILED(dev.ctx->Map(st.Get(), 0, D3D11_MAP_READ, 0, &m))) return false;
+    out.resize((size_t)w * h * 4);
+    for (UINT y = 0; y < h; ++y) memcpy(out.data() + (size_t)y * w * 4, (const uint8_t*)m.pData + (size_t)y * m.RowPitch, (size_t)w * 4);
+    dev.ctx->Unmap(st.Get(), 0);
+    return true;
+}
+
+} // namespace
+
+void PrefsWindow::saveSnapshot(ID3D11Texture2D* windowTex) {
+    // Как на экране: фон под окном (с полем под тень), тень, само окно — непрозрачная картинка
+    std::vector<uint8_t> bg, sh, win;
+    UINT bw = 0, bh = 0, sw = 0, shh = 0, ww = 0, wh = 0;
+    ID3D11Texture2D* bgTex = backdrop_ && regions_.count(backdrop_) ? backdrop_->regionTexture(regions_[backdrop_]) : nullptr;
+    readTex(*env_.dev, bgTex, bg, bw, bh);
+    ComPtr<IDXGISurface> ss;
+    ComPtr<ID3D11Texture2D> shadowTex;
+    if (shadowSurface_.d2dTarget() && SUCCEEDED(shadowSurface_.d2dTarget()->GetSurface(&ss))) ss.As(&shadowTex);
+    readTex(*env_.dev, shadowTex.Get(), sh, sw, shh);
+    readTex(*env_.dev, windowTex, win, ww, wh);
+    const int m = (int)shadowMargin_;
+    const UINT W = ww + 2 * m, H = wh + 2 * m;
+    std::vector<uint8_t> out((size_t)W * H * 4, 0);
+    for (UINT y = 0; y < H; ++y)
+        for (UINT x = 0; x < W; ++x) {
+            float c[3] = {40, 40, 40};
+            if (!bg.empty() && x < bw && y < bh) {
+                const size_t j = ((size_t)y * bw + x) * 4;
+                c[0] = bg[j];
+                c[1] = bg[j + 1];
+                c[2] = bg[j + 2];
+            }
+            auto over = [&](const std::vector<uint8_t>& src, UINT sw2, UINT sh2, int ox, int oy) {
+                const int sx = (int)x - ox, sy = (int)y - oy;
+                if (src.empty() || sx < 0 || sy < 0 || sx >= (int)sw2 || sy >= (int)sh2) return;
+                const size_t j = ((size_t)sy * sw2 + sx) * 4;
+                const float a = src[j + 3] / 255.0f;
+                for (int k = 0; k < 3; ++k) c[k] = src[j + k] + c[k] * (1 - a);
+            };
+            over(sh, sw, shh, 0, 0);
+            over(win, ww, wh, m, m);
+            const size_t i = ((size_t)y * W + x) * 4;
+            for (int k = 0; k < 3; ++k) out[i + k] = (uint8_t)std::clamp((int)std::lround(c[k]), 0, 255);
+            out[i + 3] = 255;
+        }
+    writePngFile(*env_.dev, out, W, H, snapshotPath_);
+}
+
+void PrefsWindow::moveTo(int x, int y) {
+    RECT r = rect_;
+    OffsetRect(&r, x - r.left, y - r.top);
+    setRect(r);
+}
+
+void PrefsWindow::renderShadow() {
+    shadowDirty_ = false;
+    if (!shadow_ || !shadowSurface_.hwnd() || !shadowSurface_.ready()) {
+        shadowDirty_ = !!shadow_;
+        return;
+    }
+    shadowActive_ = active_;
+    const auto& t = T();
+    auto* d2d = env_.dev->d2d.Get();
+    shadowSurface_.beginFrame();
+    d2d->SetTarget(shadowSurface_.d2dTarget());
+    d2d->BeginDraw();
+    d2d->Clear(D2D1::ColorF(0, 0, 0, 0));
+    const float m = shadowMargin_;
+    const float radius = pt(active_ ? t.shadowRadius : t.shadowInactiveRadius);
+    const float opacity = active_ ? t.shadowOpacity : t.shadowInactiveOpacity;
+    const float dy = pt(active_ ? t.shadowOffsetY : t.shadowInactiveOffsetY);
+    const D2D1_RECT_F wr = D2D1::RectF(m, m, m + width_, m + height_);
+    auto shape = makeContinuousRect(env_.dev->d2dFactory.Get(), wr, pt(t.windowRadius), env_.cfg->theme().cornerExponent);
+    // Мягкая тень: фигура окна, размытая эффектом «Тень» D2D, со сдвигом вниз; плюс тонкий тёмный контур у края
+    ComPtr<ID2D1Bitmap1> mask;
+    D2D1_BITMAP_PROPERTIES1 props =
+        D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+    const D2D1_SIZE_U sz = shadowSurface_.d2dTarget()->GetPixelSize();
+    if (shape && SUCCEEDED(d2d->CreateBitmap(sz, nullptr, 0, &props, &mask))) {
+        d2d->SetTarget(mask.Get());
+        d2d->Clear(D2D1::ColorF(0, 0, 0, 0));
+        d2d->FillGeometry(shape.Get(), brush(Color{0, 0, 0, 1}));
+        d2d->SetTarget(shadowSurface_.d2dTarget());
+        ComPtr<ID2D1Effect> sh;
+        if (SUCCEEDED(d2d->CreateEffect(CLSID_D2D1Shadow, &sh))) {
+            sh->SetInput(0, mask.Get());
+            sh->SetValue(D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION, radius / 2.5f);
+            sh->SetValue(D2D1_SHADOW_PROP_COLOR, D2D1::Vector4F(0, 0, 0, opacity));
+            d2d->DrawImage(sh.Get(), D2D1::Point2F(0, dy));
+        }
+        // Тонкий контур снаружи окна [M]: на краю окна фон темнее на ~20 %
+        d2d->DrawGeometry(shape.Get(), brush(C().windowRimColor.r > 0.5f ? Color{0, 0, 0, 0.18f} : C().windowRimColor), std::max(1.0f, pt(1)));
+        // Внутри фигуры — пусто: прозрачные углы окна показывают тень только снаружи
+        d2d->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_COPY);
+        d2d->FillGeometry(shape.Get(), brush(Color{0, 0, 0, 0}));
+        d2d->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
+    }
+    d2d->EndDraw();
+    d2d->SetTarget(nullptr);
+    shadowSurface_.present();
+}
+
+void PrefsWindow::drawEdgeBlur(ID2D1DeviceContext* d2d, ID2D1Bitmap1* layer, RectF dst, float bandTop, float bandBottom, Color fadeColor,
+                               float fadeTop, float fadeAlpha) {
+    // Слой целиком (резко) — ниже полосы; в полосе — размытая копия, к верху растворяется в цвете фона [M] эффект края Tahoe
+    const float blend = pt(10);
+    d2d->PushAxisAlignedClip(D2D1::RectF(dst.x, dst.y + bandBottom - blend, dst.right(), dst.bottom()), D2D1_ANTIALIAS_MODE_ALIASED);
+    d2d->DrawBitmap(layer, toD2D(dst), 1, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+    d2d->PopAxisAlignedClip();
+    if (blur_ && crop_ && bandBottom > bandTop) {
+        crop_->SetInput(0, layer);
+        crop_->SetValue(D2D1_CROP_PROP_RECT, D2D1::Vector4F(0, 0, dst.w, bandBottom + pt(T().edgeBlur) * 3));
+        blur_->SetInputEffect(0, crop_.Get());
+        blur_->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, pt(T().edgeBlur));
+        // Размытое — над резким с плавным переходом вниз
+        D2D1_GRADIENT_STOP stops[2] = {{0, D2D1::ColorF(0, 0, 0, 1)}, {1, D2D1::ColorF(0, 0, 0, 0)}};
+        ComPtr<ID2D1GradientStopCollection> coll;
+        ComPtr<ID2D1LinearGradientBrush> mask;
+        if (SUCCEEDED(d2d->CreateGradientStopCollection(stops, 2, &coll)) &&
+            SUCCEEDED(d2d->CreateLinearGradientBrush(
+                D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, dst.y + bandBottom - blend), D2D1::Point2F(0, dst.y + bandBottom)),
+                coll.Get(), &mask))) {
+            ComPtr<ID2D1Layer> lay;
+            d2d->CreateLayer(&lay);
+            d2d->PushLayer(D2D1::LayerParameters(D2D1::RectF(dst.x, dst.y + bandTop, dst.right(), dst.y + bandBottom), nullptr,
+                                                 D2D1_ANTIALIAS_MODE_ALIASED, D2D1::IdentityMatrix(), 1.0f, mask.Get()),
+                           lay.Get());
+            d2d->DrawImage(blur_.Get(), D2D1::Point2F(dst.x, dst.y));
+            d2d->PopLayer();
+        }
+    }
+    if (fadeAlpha > 0.001f) {
+        D2D1_GRADIENT_STOP stops[2] = {{0, toD2D(withA(fadeColor, fadeAlpha))}, {1, toD2D(withA(fadeColor, 0))}};
+        ComPtr<ID2D1GradientStopCollection> coll;
+        ComPtr<ID2D1LinearGradientBrush> grad;
+        if (SUCCEEDED(d2d->CreateGradientStopCollection(stops, 2, &coll)) &&
+            SUCCEEDED(d2d->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, dst.y + fadeTop),
+                                                                                         D2D1::Point2F(0, dst.y + bandBottom)),
+                                                     coll.Get(), &grad)))
+            d2d->FillRectangle(D2D1::RectF(dst.x, dst.y + bandTop, dst.right(), dst.y + bandBottom), grad.Get());
+    }
+}
+
+void PrefsWindow::drawChrome(ID2D1DeviceContext* d2d) {
+    const auto& t = T();
+    const PrefsColors& c = C();
+    // Содержимое (слой) с эффектом края под панелью инструментов
+    const float colW = pt(t.sidebarInset * 2 + t.sidebarWidth);
+    const RectF contentDst{colW, 0, width_ - colW, height_};
+    {
+        auto clip = makeContinuousRect(env_.dev->d2dFactory.Get(), D2D1::RectF(0, 0, width_, height_), pt(t.windowRadius),
+                                       env_.cfg->theme().cornerExponent);
+        ComPtr<ID2D1Layer> layer;
+        d2d->CreateLayer(&layer);
+        d2d->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), clip.Get()), layer.Get());
+        const float edge = (float)edgeShown_.value();
+        drawEdgeBlur(d2d, contentLayer_.Get(), contentDst, 0, pt(t.toolbarHeight), c.windowBackground, 0, edge * 0.82f);
+        d2d->PopLayer();
+    }
+    drawToolbar(d2d);
+    drawSidebar(d2d);
+    // Кромка окна: светлая линия 1 px внутри (в тёмном — заметная, в светлом — едва)
+    if (auto rim = makeContinuousRect(env_.dev->d2dFactory.Get(),
+                                      D2D1::RectF(pt(0.5f), pt(0.5f), width_ - pt(0.5f), height_ - pt(0.5f)), pt(t.windowRadius) - pt(0.5f),
+                                      env_.cfg->theme().cornerExponent))
+        d2d->DrawGeometry(rim.Get(), brush(c.windowRimColor.r > 0.5f ? c.windowRimColor : Color{1, 1, 1, 0.35f}), std::max(1.0f, pt(t.windowRim)));
+}
+
+void PrefsWindow::drawSidebar(ID2D1DeviceContext* d2d) {
+    const auto& t = T();
+    const PrefsColors& c = C();
+    const RectF sb{pt(t.sidebarInset), pt(t.sidebarInset), pt(t.sidebarWidth), height_ - pt(t.sidebarInset) * 2};
+    // Список разделов (слой) — уезжает под поиск и светофор с размытием и растворением
+    {
+        auto clip = makeContinuousRect(env_.dev->d2dFactory.Get(), toD2D(sb), pt(t.sidebarRadius), env_.cfg->theme().cornerExponent);
+        ComPtr<ID2D1Layer> layer;
+        d2d->CreateLayer(&layer);
+        d2d->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), clip.Get()), layer.Get());
+        const float edge = (float)sideEdge_.value();
+        // Цвет растворения — средний тон самой панели (стекло): светлое — почти белое с розовым, тёмное — тёмное
+        const Color fade = env_.cfg->isDark() ? Color{0.10f, 0.11f, 0.15f, 1} : Color{0.99f, 0.95f, 1.0f, 1};
+        drawEdgeBlur(d2d, sideLayer_.Get(), sb, 0, pt(t.listTop - 4), fade, 0, edge * 0.85f);
+        d2d->PopLayer();
+    }
+    // Кромка панели — светлая линия 1 px
+    if (auto rim = makeContinuousRect(env_.dev->d2dFactory.Get(),
+                                      D2D1::RectF(sb.x + pt(0.5f), sb.y + pt(0.5f), sb.right() - pt(0.5f), sb.bottom() - pt(0.5f)),
+                                      pt(t.sidebarRadius) - pt(0.5f), env_.cfg->theme().cornerExponent))
+        d2d->DrawGeometry(rim.Get(), brush(c.sidebarRim), std::max(1.0f, pt(1)));
+
+    // Светофор: серый, пока окно не в фокусе; × − + — при наведении на любую из кнопок
+    const Color lights[3] = {env_.cfg->theme().settings.trafficRed, env_.cfg->theme().settings.trafficYellow,
+                             env_.cfg->theme().settings.trafficGreen};
+    const float d = pt(t.trafficSize);
+    const bool sheet = !sheets_.empty();
+    for (int i = 0; i < 3; ++i) {
+        const float cx = sb.x + pt(t.trafficX) + i * pt(t.trafficPitch), cy = sb.y + pt(t.trafficY);
+        Color col = (active_ || trafficHover_) && !(sheet && i > 0) ? lights[i] : c.trafficInactive;
+        if (sheet && i == 0 && !trafficHover_) col = c.trafficInactive;
+        if (pressTraffic_ == i) col = mixC(col, Color{0, 0, 0, 1}, 0.2f);
+        d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), d / 2, d / 2), brush(col));
+        if (col.a >= 0.99f)
+            d2d->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), d / 2 - pt(0.25f), d / 2 - pt(0.25f)), brush(Color{0, 0, 0, 0.12f}),
+                             std::max(1.0f, pt(0.5f)));
+        if (!trafficHover_ || (sheet && i > 0)) continue;
+        ID2D1SolidColorBrush* g = brush(Color{0, 0, 0, 0.55f});
+        const float k = d * 0.21f, sw = std::max(1.0f, pt(1.1f));
+        if (i == 0) {
+            d2d->DrawLine(D2D1::Point2F(cx - k, cy - k), D2D1::Point2F(cx + k, cy + k), g, sw);
+            d2d->DrawLine(D2D1::Point2F(cx - k, cy + k), D2D1::Point2F(cx + k, cy - k), g, sw);
+        } else if (i == 1) {
+            d2d->DrawLine(D2D1::Point2F(cx - k * 1.25f, cy), D2D1::Point2F(cx + k * 1.25f, cy), g, sw);
+        } else {
+            // «Развернуть» — два треугольника в углы (Tahoe: Заполнить экран)
+            const float q = d * 0.25f, s = d * 0.33f;
+            ComPtr<ID2D1PathGeometry> geo;
+            env_.dev->d2dFactory->CreatePathGeometry(&geo);
+            ComPtr<ID2D1GeometrySink> sink;
+            if (geo && SUCCEEDED(geo->Open(&sink))) {
+                const D2D1_POINT_2F tl[3] = {{cx - q, cy - q}, {cx - q + s, cy - q}, {cx - q, cy - q + s}};
+                const D2D1_POINT_2F br[3] = {{cx + q, cy + q}, {cx + q - s, cy + q}, {cx + q, cy + q - s}};
+                for (const D2D1_POINT_2F* tr : std::initializer_list<const D2D1_POINT_2F*>{tl, br}) {
+                    sink->BeginFigure(tr[0], D2D1_FIGURE_BEGIN_FILLED);
+                    sink->AddLines(tr + 1, 2);
+                    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+                }
+                sink->Close();
+                d2d->FillGeometry(geo.Get(), g);
+            }
+        }
+    }
+
+    // Поиск: капсула на стекле, лупа, подсказка или текст, курсор ввода; в фокусе — кольцо цвета акцента
+    const RectF sr{sb.x + pt(t.searchInset), sb.y + pt(t.searchTop), sb.w - pt(t.searchInset) * 2, pt(t.searchHeight)};
+    fillRound(d2d, sr, sr.h / 2, c.searchFill);
+    if (searchFocused_ && active_) {
+        const float e = pt(t.searchFocusRing) * 0.5f;
+        const RectF fr{sr.x - e, sr.y - e, sr.w + e * 2, sr.h + e * 2};
+        d2d->DrawRoundedRectangle(D2D1::RoundedRect(toD2D(fr), fr.h / 2, fr.h / 2), brush(c.focusRing), pt(t.searchFocusRing));
+    }
+    design().drawSymbol(d2d, "magnifyingglass", D2D1::Point2F(sr.x + pt(t.searchIconX), sr.cy()), pt(t.searchIcon), brush(c.searchText),
+                        DWRITE_FONT_WEIGHT_MEDIUM);
+    const Font body = font(t.itemTextSize);
+    const float tx = sr.x + pt(t.searchTextX), tr = sr.right() - pt(24);
+    if (query_.empty()) design().drawText(d2d, body, L"Поиск", D2D1::RectF(tx, sr.y, tr, sr.bottom()), brush(c.searchText));
+    else design().drawText(d2d, body, query_, D2D1::RectF(tx, sr.y, tr, sr.bottom()), brush(c.label));
+    if (searchFocused_ && active_ && caretOn_) {
+        const float x = tx + (query_.empty() ? -pt(1) : std::min(design().measure(body, query_), tr - tx)) + pt(1);
+        const float ch = pt(15);
+        d2d->FillRectangle(D2D1::RectF(x, sr.cy() - ch / 2, x + std::max(1.0f, pt(1.5f)), sr.cy() + ch / 2), brush(c.focusRing, 2.0f));
+    }
+    if (!query_.empty())
+        design().drawSymbol(d2d, "xmark.circle.fill", D2D1::Point2F(sr.right() - pt(13), sr.cy()), pt(13), brush(c.searchText));
+
+    // Полоса прокрутки списка
+    const float view = sb.h;
+    if (sideContentH_ > view + 1) {
+        const RectF track{sb.right() - pt(t.scrollbarInset + t.scrollbarWidth), sb.y + pt(t.sidebarScrollbarTop), pt(t.scrollbarWidth),
+                          sb.h - pt(t.sidebarScrollbarTop) - pt(t.scrollbarInset)};
+        drawScrollbar(d2d, track, sideScroll_.value(), sideScroll_.max(), view, drag_ == Drag::ScrollSide);
+    }
+}
+
+void PrefsWindow::drawSidebarList(ID2D1DeviceContext* d2d) {
+    // Рисуется в слой размером с боковую панель: координаты — от её левого верхнего угла
+    const auto& t = T();
+    const PrefsColors& c = C();
+    const float off = -std::round(sideScroll_.value());
+    const bool scrollbar = sideContentH_ > height_ - pt(t.sidebarInset) * 2 + 1;
+    const float right = pt(t.sidebarWidth) - (scrollbar ? pt(t.scrollbarInset + t.scrollbarWidth + 13) : pt(t.itemInset));
+    const std::string curSide = sideOf ? sideOf(pageId_) : pageId_;
+    const bool emphasized = active_ && !searchFocused_ && sheets_.empty();
+    for (const SideRow& sr : sideRows_) {
+        const SideItem& it = side_[sr.item];
+        RectF r{pt(t.itemInset), sr.rect.y + off, right - pt(t.itemInset), sr.rect.h};
+        if (r.bottom() < 0 || r.y > height_) continue;
+        const bool sel = it.id == curSide && it.style != SideItem::Style::Suggestion;
+        if (sel) fillRound(d2d, r, pt(t.itemRadius), emphasized ? c.sidebarSelection : c.sidebarInactiveSelection);
+        else if (pressSide_ == sr.item) fillRound(d2d, r, pt(t.itemRadius), withA(c.sidebarInactiveSelection, 0.7f));
+        const Color text = sel && emphasized ? c.sidebarSelectionText : c.sidebarText;
+        const Color sub = sel && emphasized ? withA(c.sidebarSelectionText, 0.75f) : c.sidebarSecondary;
+        if (it.style == SideItem::Style::Account) {
+            const float a = pt(t.accountAvatar);
+            drawIcon(d2d, it.icon, RectF{pt(t.itemIconX) - pt(1), r.cy() - a / 2, a, a});
+            const Font name = font(t.accountNameSize, DWRITE_FONT_WEIGHT_SEMI_BOLD), subFont = font(t.accountSubSize);
+            const float x = pt(t.accountTextX);
+            design().drawText(d2d, name, it.title, D2D1::RectF(x, r.cy() - pt(17), r.right() - pt(6), r.cy() + pt(1)), brush(text));
+            design().drawText(d2d, subFont, it.subtitle, D2D1::RectF(x, r.cy() + pt(1), r.right() - pt(6), r.cy() + pt(16)), brush(sub));
+            continue;
+        }
+        if (it.style == SideItem::Style::Suggestion) {
+            // Предложение: текст в две строки без значка, справа — красный кружок с числом
+            const Font f = font(t.itemTextSize);
+            const float x = pt(t.itemInset) + pt(6);
+            auto lay = wrapped(f, it.title, r.right() - x - pt(30), pt(t.itemLine));
+            DWRITE_TEXT_METRICS m{};
+            if (lay) lay->GetMetrics(&m);
+            if (lay) d2d->DrawTextLayout(D2D1::Point2F(x, r.cy() - m.height / 2), lay.Get(), brush(text));
+            if (!it.badge.empty()) {
+                const float bs = pt(t.badgeSize);
+                const RectF b{r.right() - pt(6) - bs, r.cy() - bs / 2, bs, bs};
+                d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(b.cx(), b.cy()), bs / 2, bs / 2), brush(c.badge));
+                design().drawText(d2d, font(t.badgeTextSize, DWRITE_FONT_WEIGHT_SEMI_BOLD, TextAlign::Center), it.badge, toD2D(b), brush(c.badgeText));
+            }
+            continue;
+        }
+        const float ic = pt(t.itemIcon);
+        drawIcon(d2d, it.icon, RectF{pt(t.itemIconX), r.cy() - ic / 2, ic, ic});
+        const Font f = font(t.itemTextSize);
+        const float x = pt(t.itemTextX), w = r.right() - x - pt(4);
+        if (design().measure(f, it.title) > w + pt(2)) {
+            auto lay = wrapped(f, it.title, w, pt(t.itemLine));
+            DWRITE_TEXT_METRICS m{};
+            if (lay) lay->GetMetrics(&m);
+            if (lay) d2d->DrawTextLayout(D2D1::Point2F(x, r.cy() - m.height / 2), lay.Get(), brush(text));
+        } else {
+            design().drawText(d2d, f, it.title, D2D1::RectF(x, r.y, r.right() - pt(4), r.bottom()), brush(text));
+        }
+    }
+    if (side_.empty() && searching_) {
+        const Font f = font(t.itemTextSize, DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Center);
+        design().drawText(d2d, f, L"Нет результатов", D2D1::RectF(0, pt(t.listTop), pt(t.sidebarWidth), pt(t.listTop + t.itemHeight)),
+                          brush(c.sidebarSecondary));
+    }
+}
+
+RectF PrefsWindow::navRect() const {
+    const auto& t = env_.cfg->theme().prefs;
+    // [M] в 8 от правого края плавающей боковой панели и 8 от верха окна
+    return RectF{pt(t.sidebarInset + t.sidebarWidth + t.navX), pt(t.navY), pt(t.navWidth), pt(t.navHeight)};
+}
+
+void PrefsWindow::drawToolbar(ID2D1DeviceContext* d2d) {
+    const auto& t = T();
+    const PrefsColors& c = C();
+    const RectF nav = navRect();
+    // Капсула «‹ ›» — кнопка-стекло панели инструментов. Тень [M] s3: широкая и едва заметная (у края 3.5 %, сходит на нет
+    // к ~26 pt), снизу чуть сильнее; спадает как (1 − d/R)² — кольцами, каждое добавляет свою долю
+    {
+        constexpr int kRings = 8;
+        const float R = pt(t.navShadowRadius), A = t.navShadowOpacity * (env_.cfg->isDark() ? 2.0f : 1.0f);
+        auto f = [&](float d) { const float u = std::max(0.0f, 1.0f - d / R); return A * u * u; };
+        for (int k = kRings; k >= 1; --k) {
+            const float e0 = R * (k - 1) / kRings, e1 = R * k / kRings;
+            const RectF s{nav.x - e1, nav.y - e1 + pt(t.navShadowOffsetY), nav.w + e1 * 2, nav.h + e1 * 2};
+            fillRound(d2d, s, s.h / 2, Color{0, 0, 0, f(e0) - f(e1)});
+        }
+    }
+    fillRound(d2d, nav, nav.h / 2, c.navFill);
+    if (c.navRim.a > 0.001f) {
+        // Кромка 1 px внутри капсулы (в тёмном оформлении [M] s7 — светлая)
+        const float in = std::max(1.0f, pt(0.5f)) * 0.5f;
+        const RectF rr{nav.x + in, nav.y + in, nav.w - in * 2, nav.h - in * 2};
+        d2d->DrawRoundedRectangle(D2D1::RoundedRect(toD2D(rr), rr.h / 2, rr.h / 2), brush(c.navRim), in * 2);
+    }
+    const RectF b{nav.x, nav.y, nav.w / 2, nav.h}, f{nav.cx(), nav.y, nav.w / 2, nav.h};
+    for (int dir : {-1, 1}) {
+        const RectF& r = dir < 0 ? b : f;
+        const bool can = dir < 0 ? !back_.empty() : !forward_.empty();
+        // Центры стрелок [M] s3: «‹» в 18.25 от левого края капсулы, «›» в 54.25 (не зеркально — у Apple так)
+        const D2D1_POINT_2F at = D2D1::Point2F(nav.x + pt(dir < 0 ? t.navBackX : t.navForwardX), r.cy());
+        if (can && (pressNav_ == dir || hoverNav_ == dir)) {
+            const float dd = std::min(r.w, r.h) - pt(6);
+            d2d->FillEllipse(D2D1::Ellipse(at, dd / 2, dd / 2), brush(pressNav_ == dir ? c.navPress : c.navHover));
+        }
+        design().drawSymbol(d2d, dir < 0 ? "chevron.left" : "chevron.right", at, pt(t.navChevron),
+                            brush(can ? c.navChevron : c.navChevronOff), DWRITE_FONT_WEIGHT_MEDIUM);
+    }
+    // Разделитель [M] s3: 1 px, в 8 от верха и низа капсулы
+    d2d->FillRectangle(D2D1::RectF(nav.cx() - pt(0.5f), nav.y + pt(t.navSeparatorInset), nav.cx() + pt(0.5f),
+                                   nav.bottom() - pt(t.navSeparatorInset)),
+                       brush(c.navSeparator));
+    // Заголовок панели (появляется, когда шапка уехала под панель инструментов)
+    const float a = (float)clamp01(titleShown_.value());
+    if (a > 0.01f && !pageData_.title.empty()) {
+        const float x = nav.right() + pt(t.titleX);
+        const Font title = font(t.titleSize, DWRITE_FONT_WEIGHT_BOLD);
+        if (pageData_.subtitle.empty()) {
+            design().drawText(d2d, title, pageData_.title, D2D1::RectF(x, nav.y, width_ - pt(t.contentRight), nav.bottom()), brush(c.label, a));
+        } else {
+            // Заголовок в две строки [M] «Аккумулятор / 🔋 Полностью заряжен»
+            design().drawText(d2d, title, pageData_.title, D2D1::RectF(x, nav.y - pt(1), width_ - pt(t.contentRight), nav.cy() + pt(2)),
+                              brush(c.label, a));
+            float sx = x;
+            if (!pageData_.subtitleIcon.empty()) {
+                design().drawSymbol(d2d, pageData_.subtitleIcon, D2D1::Point2F(sx + pt(8), nav.cy() + pt(9)), pt(10), brush(c.secondaryLabel, a));
+                sx += pt(19);
+            }
+            design().drawText(d2d, font(t.subtitleSize), pageData_.subtitle, D2D1::RectF(sx, nav.cy() + pt(2), width_ - pt(t.contentRight), nav.cy() + pt(16)),
+                              brush(c.secondaryLabel, a));
+        }
+    }
+}
+
+void PrefsWindow::drawScrollbar(ID2D1DeviceContext* d2d, RectF track, float scroll, float maxScroll, float view, bool hover) {
+    if (maxScroll <= 0.5f || track.h <= 0) return;
+    const auto& t = T();
+    const float total = maxScroll + view;
+    const float kh = std::max(pt(t.scrollbarMinKnob), track.h * view / total);
+    const float ky = track.y + (track.h - kh) * std::clamp(scroll / maxScroll, 0.0f, 1.0f);
+    const float kw = track.w * (hover ? 1.0f : 0.8f);
+    const RectF k{track.right() - kw - (track.w - kw) * 0.5f, ky, kw, kh};
+    fillRound(d2d, k, kw / 2, C().scrollKnob);
+}
+
+void PrefsWindow::drawContent(ID2D1DeviceContext* d2d) {
+    // Рисуется в слой содержимого: x — от левого края области содержимого (правее колонки), y — от верха окна
+    const auto& t = T();
+    const PrefsColors& c = C();
+    const float colW = pt(t.sidebarInset * 2 + t.sidebarWidth);
+    const float off = -std::round(scroll_.value());
+    D2D1_MATRIX_3X2_F base = D2D1::Matrix3x2F::Translation(-colW, off);
+    d2d->SetTransform(base);
+    RowPainter rp(*this);
+    const float viewTop = scroll_.value(), viewBottom = viewTop + height_;
+    for (size_t g = 0; g < groups_.size(); ++g) {
+        const Group& grp = pageData_.groups[g];
+        const LaidGroup& lg = groups_[g];
+        if (lg.titleRect.h > 0 && lg.titleRect.bottom() > viewTop && lg.titleRect.y < viewBottom) {
+            float y = lg.titleRect.y;
+            if (!grp.title.empty()) {
+                design().drawText(d2d, font(t.sectionTitleSize, DWRITE_FONT_WEIGHT_BOLD), grp.title,
+                                  D2D1::RectF(lg.titleRect.x + pt(t.rowInset), y, lg.titleRect.right(), y + pt(t.sectionLine)), brush(c.label));
+                y += pt(t.sectionLine) + pt(t.descGap);
+            }
+            if (!grp.desc.empty())
+                if (auto lay = wrapped(font(t.descSize), grp.desc, lg.titleRect.w - pt(t.rowInset) * 2, pt(t.descLine)))
+                    d2d->DrawTextLayout(D2D1::Point2F(lg.titleRect.x + pt(t.rowInset), y), lay.Get(), brush(c.secondaryLabel));
+        }
+        if (!grp.plain && lg.rect.h > 0 && lg.rect.bottom() > viewTop && lg.rect.y < viewBottom)
+            fillRound(d2d, lg.rect, pt(t.groupRadius), c.groupBackground);
+    }
+    for (size_t i = 0; i < rows_.size(); ++i) {
+        const LaidRow& lr = rows_[i];
+        if (lr.rect.bottom() < viewTop - pt(2) || lr.rect.y > viewBottom) continue;
+        const Group& grp = pageData_.groups[lr.group];
+        const Row& r = grp.rows[lr.row];
+        if (!lr.first && !grp.plain && r.kind != Kind::Header) {
+            const float sx = lr.rect.x + pt(t.separatorInset) + pt((float)r.indent * 30);
+            d2d->FillRectangle(D2D1::RectF(sx, lr.rect.y - std::max(1.0f, std::round(pt(1))), lr.rect.right() - pt(t.separatorInset), lr.rect.y),
+                               brush(c.groupSeparator));
+        }
+        // Найденная поиском строка — мягкая подсветка цветом акцента, гаснет
+        if (r.id == highlightRow_ && !r.id.empty()) {
+            const float k = (float)clamp01(anim("highlight", 0).value());
+            if (k > 0.01f) fillRound(d2d, lr.rect, pt(t.groupRadius) * 0.6f, withA(c.focusRing, k * 0.5f));
+        }
+        rp.draw(d2d, r, lr.rect, (int)i == hoverRow_ ? hoverPart_ : -1, (int)i == pressRow_ ? pressPart_ : -1, (int)i == hoverRow_);
+    }
+    // Кнопки внизу справа и «?»
+    if (!pageData_.buttons.empty() || pageData_.help) {
+        float y = (groups_.empty() ? pt(t.contentTop) : groups_.back().rect.bottom()) + pt(t.footerTop);
+        float x = width_ - pt(t.contentRight);
+        if (pageData_.help) {
+            const RectF h{x - pt(t.helpSize), y, pt(t.helpSize), pt(t.helpSize)};
+            rp.drawHelp(d2d, h, pressFooter_ == 1000);
+            x = h.x - pt(t.helpGap);
+        }
+        for (int i = (int)pageData_.buttons.size() - 1; i >= 0; --i) {
+            const FooterButton& fb = pageData_.buttons[i];
+            const float bw = rp.buttonWidth(fb.title) + (fb.menu.empty() ? 0 : pt(14));
+            const RectF b{x - bw, y, bw, pt(t.buttonHeight)};
+            rp.drawButton(d2d, b, fb.title, pressFooter_ == i, true, false, hoverFooter_ == i);
+            if (!fb.menu.empty())
+                design().drawSymbol(d2d, "chevron.down", D2D1::Point2F(b.right() - pt(12), b.cy()), pt(8), brush(c.buttonText),
+                                    DWRITE_FONT_WEIGHT_SEMI_BOLD);
+            x = b.x - pt(t.footerGap);
+        }
+    }
+    d2d->SetTransform(D2D1::Matrix3x2F::Identity());
+    // Полоса прокрутки содержимого — справа, во всю высоту под панелью инструментов
+    const RectF track{width_ - colW - pt(t.scrollbarInset + t.scrollbarWidth), pt(t.toolbarHeight + 8), pt(t.scrollbarWidth),
+                      height_ - pt(t.toolbarHeight + 8) - pt(t.scrollbarInset + 4)};
+    drawScrollbar(d2d, track, scroll_.value(), scroll_.max(), height_, drag_ == Drag::ScrollContent);
+}
+
+void PrefsWindow::requestSnapshot(std::wstring path, std::function<void()> done) {
+    snapshotPath_ = std::move(path);
+    snapshotDone_ = std::move(done);
+    invalidate();
+}
+
+// ───────────────────────────── листы ─────────────────────────────
+
+void PrefsWindow::showSheet(Sheet s) {
+    auto st = std::make_unique<SheetState>();
+    st->sheet = std::move(s);
+    st->appear.setEpsilon(0.002);
+    st->appear.setTarget(1, env_.cfg->motion().prefs.sheetOpen);
+    layoutSheet(*st);
+    sheets_.push_back(std::move(st));
+    searchFocused_ = false;
+    invalidate();
+}
+
+void PrefsWindow::closeSheet() {
+    for (auto it = sheets_.rbegin(); it != sheets_.rend(); ++it)
+        if (!(*it)->closing) {
+            (*it)->closing = true;
+            (*it)->appear.setTarget(0, env_.cfg->motion().prefs.sheetClose);
+            break;
+        }
+    invalidate();
+}
+
+void PrefsWindow::layoutSheet(SheetState& s) {
+    const auto& t = T();
+    RowPainter rp(*this);
+    const float w = pt(s.sheet.width > 0 ? s.sheet.width : (s.sheet.alert ? t.alertWidth : t.sheetWidth));
+    const float pad = pt(t.sheetPad);
+    float y = pad;
+    if (s.sheet.alert) y += pt(t.alertIcon) + pt(12);
+    if (!s.sheet.title.empty()) {
+        auto lay = wrapped(font(s.sheet.alert ? t.alertTitleSize : 15, DWRITE_FONT_WEIGHT_BOLD), s.sheet.title, w - pad * 2, 0);
+        DWRITE_TEXT_METRICS m{};
+        if (lay) lay->GetMetrics(&m);
+        y += std::ceil(m.height) + pt(6);
+    }
+    if (!s.sheet.message.empty()) {
+        auto lay = wrapped(font(s.sheet.alert ? t.alertTextSize : t.descSize + 1), s.sheet.message, w - pad * 2, 0);
+        DWRITE_TEXT_METRICS m{};
+        if (lay) lay->GetMetrics(&m);
+        y += std::ceil(m.height) + pt(12);
+    }
+    s.groups.clear();
+    s.rows.clear();
+    for (size_t g = 0; g < s.sheet.groups.size(); ++g) {
+        const Group& grp = s.sheet.groups[g];
+        if (g > 0) y += pt(t.groupGap);
+        LaidGroup lg;
+        if (!grp.title.empty()) {
+            lg.titleRect = RectF{pad, y, w - pad * 2, pt(t.sectionLine)};
+            y += pt(t.sectionLine) + pt(t.sectionToGroup);
+        }
+        const float top = y;
+        for (size_t r = 0; r < grp.rows.size(); ++r) {
+            LaidRow lr;
+            lr.group = (int)g;
+            lr.row = (int)r;
+            const float h = rp.height(grp.rows[r], w - pad * 2);
+            lr.rect = RectF{pad, y, w - pad * 2, h};
+            lr.first = r == 0;
+            lr.last = r + 1 == grp.rows.size();
+            lr.control = rp.control(grp.rows[r], lr.rect);
+            s.rows.push_back(lr);
+            y += h + (lr.last ? 0 : pt(1));
+        }
+        lg.rect = RectF{pad, top, w - pad * 2, y - top};
+        s.groups.push_back(lg);
+    }
+    y += pad;
+    // Кнопки: справа (лист) или во всю ширину столбиком (предупреждение)
+    s.buttons.clear();
+    if (s.sheet.alert) {
+        for (size_t i = 0; i < s.sheet.buttons.size(); ++i) {
+            s.buttons.push_back(RectF{pad, y, w - pad * 2, pt(t.alertButtonHeight)});
+            y += pt(t.alertButtonHeight) + pt(8);
+        }
+        y += pad - pt(8);
+    } else if (!s.sheet.buttons.empty()) {
+        y += pt(1); // линия над кнопками
+        const float by = y + (pt(t.sheetButtonsHeight) - pt(t.buttonHeight)) / 2;
+        float x = w - pad;
+        for (int i = (int)s.sheet.buttons.size() - 1; i >= 0; --i) {
+            const float bw = std::max(rp.buttonWidth(s.sheet.buttons[i].title) + pt(10), pt(80));
+            s.buttons.insert(s.buttons.begin(), RectF{x - bw, by, bw, pt(t.buttonHeight)});
+            x -= bw + pt(t.footerGap);
+        }
+        y += pt(t.sheetButtonsHeight);
+    }
+    const float h = std::min(y, height_ - pt(40));
+    s.rect = RectF{(width_ - w) / 2 + pt(t.sidebarWidth) * 0.0f, std::max(pt(40), (height_ - h) * 0.42f), w, h};
+}
+
+void PrefsWindow::drawSheets(ID2D1DeviceContext* d2d) {
+    const auto& t = T();
+    const PrefsColors& c = C();
+    RowPainter rp(*this);
+    for (size_t si = 0; si < sheets_.size(); ++si) {
+        SheetState& s = *sheets_[si];
+        const float a = (float)clamp01(s.appear.value());
+        if (a <= 0.002f) continue;
+        // Окно бледнеет (белая вуаль в светлом, тёмная — в тёмном) [M] s2
+        if (si == 0) {
+            auto clip = makeContinuousRect(env_.dev->d2dFactory.Get(), D2D1::RectF(0, 0, width_, height_), pt(t.windowRadius),
+                                           env_.cfg->theme().cornerExponent);
+            if (clip) d2d->FillGeometry(clip.Get(), brush(c.sheetVeil, a));
+        }
+        // Лист «вырастает» из чуть меньшего размера
+        const float k = 0.96f + 0.04f * a;
+        D2D1_MATRIX_3X2_F m = D2D1::Matrix3x2F::Scale(k, k, D2D1::Point2F(s.rect.cx(), s.rect.cy()));
+        d2d->SetTransform(m);
+        for (int i = 4; i >= 1; --i) {
+            const float e = pt(t.sheetShadowRadius) * i / 4.0f;
+            fillRound(d2d, RectF{s.rect.x - e * 0.5f, s.rect.y - e * 0.2f + e * 0.3f, s.rect.w + e, s.rect.h + e}, pt(t.sheetRadius) + e * 0.5f,
+                      Color{0, 0, 0, t.sheetShadowOpacity / 4.0f * a});
+        }
+        fillRound(d2d, s.rect, pt(t.sheetRadius), withA(c.sheetBackground, a));
+        D2D1_MATRIX_3X2_F inner = D2D1::Matrix3x2F::Translation(s.rect.x, s.rect.y) * m;
+        d2d->SetTransform(inner);
+        const float w = s.rect.w, pad = pt(t.sheetPad);
+        float y = pad;
+        if (s.sheet.alert) {
+            const float is = pt(t.alertIcon);
+            if (!s.sheet.icon.empty()) drawIcon(d2d, s.sheet.icon, RectF{(w - is) / 2, y, is, is}, a);
+            y += is + pt(12);
+        }
+        if (!s.sheet.title.empty()) {
+            auto lay = wrapped(font(s.sheet.alert ? t.alertTitleSize : 15, DWRITE_FONT_WEIGHT_BOLD), s.sheet.title, w - pad * 2, 0);
+            if (lay) {
+                if (s.sheet.alert) lay->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+                DWRITE_TEXT_METRICS mt{};
+                lay->GetMetrics(&mt);
+                d2d->DrawTextLayout(D2D1::Point2F(pad, y), lay.Get(), brush(c.label, a));
+                y += std::ceil(mt.height) + pt(6);
+            }
+        }
+        if (!s.sheet.message.empty()) {
+            auto lay = wrapped(font(s.sheet.alert ? t.alertTextSize : t.descSize + 1), s.sheet.message, w - pad * 2, 0);
+            if (lay) {
+                if (s.sheet.alert) lay->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+                d2d->DrawTextLayout(D2D1::Point2F(pad, y), lay.Get(), brush(c.secondaryLabel, a));
+            }
+        }
+        for (size_t g = 0; g < s.groups.size(); ++g) {
+            const Group& grp = s.sheet.groups[g];
+            if (!grp.title.empty())
+                design().drawText(d2d, font(t.sectionTitleSize, DWRITE_FONT_WEIGHT_BOLD), grp.title, toD2D(s.groups[g].titleRect), brush(c.label, a));
+            if (!grp.plain) fillRound(d2d, s.groups[g].rect, pt(t.groupRadius), withA(c.groupBackground, a));
+        }
+        for (const LaidRow& lr : s.rows) {
+            const Row& r = s.sheet.groups[lr.group].rows[lr.row];
+            if (!lr.first && !s.sheet.groups[lr.group].plain)
+                d2d->FillRectangle(D2D1::RectF(lr.rect.x + pt(t.separatorInset), lr.rect.y - pt(1), lr.rect.right() - pt(t.separatorInset), lr.rect.y),
+                                   brush(c.groupSeparator, a));
+            rp.draw(d2d, r, lr.rect, -1, -1, false);
+        }
+        if (!s.sheet.alert && !s.sheet.buttons.empty() && !s.buttons.empty())
+            d2d->FillRectangle(D2D1::RectF(0, s.buttons.front().y - (pt(t.sheetButtonsHeight) - pt(t.buttonHeight)) / 2 - pt(1), w,
+                                           s.buttons.front().y - (pt(t.sheetButtonsHeight) - pt(t.buttonHeight)) / 2),
+                               brush(c.groupSeparator, a));
+        for (size_t i = 0; i < s.buttons.size() && i < s.sheet.buttons.size(); ++i) {
+            const auto& b = s.sheet.buttons[i];
+            const bool top = si + 1 == sheets_.size();
+            rp.drawButton(d2d, s.buttons[i], b.title, top && pressSheetButton_ == (int)i, true, b.primary, top && hoverSheetButton_ == (int)i);
+        }
+        d2d->SetTransform(D2D1::Matrix3x2F::Identity());
+    }
+}
+
+// ───────────────────────────── такт ─────────────────────────────
+
+bool PrefsWindow::tick(double dt) {
+    clock_ += dt;
+    bool anim = scroll_.step(dt);
+    anim |= sideScroll_.step(dt);
+    // Заголовок панели инструментов и эффект края — по прокрутке
+    const auto& t = T();
+    const bool scrolled = scroll_.value() > pt(1);
+    float headerBottom = pt(t.contentTop);
+    if (!pageData_.groups.empty() && !pageData_.groups.front().rows.empty() &&
+        pageData_.groups.front().rows.front().kind == Kind::Header && !rows_.empty())
+        headerBottom = rows_.front().rect.y + pt(t.headerIconTop + t.headerIcon + t.headerTitleGap + t.headerTitleLine);
+    const bool titleWanted = pageData_.toolbarTitleAlways || scroll_.value() + pt(t.toolbarHeight) > headerBottom - pt(4) ||
+                             pageData_.groups.empty() || pageData_.groups.front().rows.empty() ||
+                             pageData_.groups.front().rows.front().kind != Kind::Header;
+    if (titleShown_.target() != (titleWanted ? 1 : 0)) titleShown_.setTarget(titleWanted ? 1 : 0, env_.cfg->motion().prefs.edge);
+    if (edgeShown_.target() != (scrolled ? 1 : 0)) edgeShown_.setTarget(scrolled ? 1 : 0, env_.cfg->motion().prefs.edge);
+    const bool sideScrolled = sideScroll_.value() > pt(1);
+    if (sideEdge_.target() != (sideScrolled ? 1 : 0)) sideEdge_.setTarget(sideScrolled ? 1 : 0, env_.cfg->motion().prefs.edge);
+    anim |= titleShown_.step(dt);
+    anim |= edgeShown_.step(dt);
+    anim |= sideEdge_.step(dt);
+    for (auto& [k, s] : anims_) anim |= s.step(dt);
+    for (auto it = sheets_.begin(); it != sheets_.end();) {
+        anim |= (*it)->appear.step(dt);
+        if ((*it)->sheet.tick && (*it)->sheet.tick(dt)) anim = true;
+        if ((*it)->closing && (*it)->appear.resting()) it = sheets_.erase(it);
+        else ++it;
+    }
+    if (searchFocused_ && active_) {
+        caretT_ += dt;
+        if (caretT_ >= env_.cfg->motion().caretBlink) {
+            caretT_ = 0;
+            caretOn_ = !caretOn_;
+            invalidate();
+        }
+        anim = true;
+    }
+    // Индикаторы ожидания крутятся, пока видны
+    bool spinner = false;
+    for (const Group& g : pageData_.groups)
+        for (const Row& r : g.rows) spinner |= r.spinner;
+    if (spinner) {
+        anim = true;
+        invalidate();
+    }
+    if (active_ != shadowActive_) shadowDirty_ = true;
+    if (anim) dirty_ = true;
+    return anim || dirty_;
+}
+
+// ───────────────────────────── попадания ─────────────────────────────
+
+int PrefsWindow::trafficAt(float x, float y) const {
+    const auto& t = T();
+    for (int i = 0; i < 3; ++i) {
+        const float cx = pt(t.sidebarInset + t.trafficX) + i * pt(t.trafficPitch), cy = pt(t.sidebarInset + t.trafficY);
+        if (std::hypot(x - cx, y - cy) <= pt(t.trafficSize) * 0.5f + pt(3)) return i;
+    }
+    return -1;
+}
+
+int PrefsWindow::sideItemAt(float x, float y) const {
+    const auto& t = T();
+    const float sx = x - pt(t.sidebarInset), sy = y - pt(t.sidebarInset) + sideScroll_.value();
+    if (y < pt(t.sidebarInset + t.listTop - 2) || sx < 0 || sx > pt(t.sidebarWidth)) return -1;
+    for (const SideRow& r : sideRows_)
+        if (sy >= r.rect.y && sy < r.rect.bottom()) return r.item;
+    return -1;
+}
+
+bool PrefsWindow::inDragArea(float x, float y) const {
+    const auto& t = T();
+    // Окно тянется за панель инструментов (кроме кнопок) и за пустые места боковой панели над поиском
+    if (y < pt(t.toolbarHeight) && x > pt(t.sidebarInset * 2 + t.sidebarWidth)) return true;
+    if (x < pt(t.sidebarInset * 2 + t.sidebarWidth) && y < pt(t.sidebarInset + t.searchTop - 4)) return true;
+    if (x < pt(t.sidebarInset) || y < pt(t.sidebarInset)) return true;
+    return false;
+}
+
+int PrefsWindow::resizeEdgeAt(float x, float y) const {
+    const float b = pt(T().resizeBorder);
+    if (y >= height_ - b && x > pt(T().windowRadius) && x < width_ - pt(T().windowRadius)) return 1;
+    if (y < b * 0.6f && x > pt(T().windowRadius) && x < width_ - pt(T().windowRadius)) return -1;
+    return 0;
+}
+
+bool PrefsWindow::testFind(const std::string& rowId, RectF& out) {
+    for (const LaidRow& lr : rows_) {
+        const Row& r = pageData_.groups[lr.group].rows[lr.row];
+        if (r.id == rowId) {
+            out = RectF{lr.rect.x / scale_, (lr.rect.y - scroll_.value()) / scale_, lr.rect.w / scale_, lr.rect.h / scale_};
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace tahoe::prefs

@@ -7,6 +7,7 @@ struct MenuItem {
     std::wstring title;
     std::wstring shortcut;   // уже в виде для показа (⇧⌘N или Ctrl+Shift+N)
     std::string icon;        // значок слева — имя SF Symbol ("gearshape", "doc.on.doc")
+    Color dotColor{0, 0, 0, 0}; // вместо значка — кружок цвета [M] «Цвет выделенного текста» в «Оформлении» Tahoe
     bool separator = false;
     // Заголовок раздела [M] rec16 («Размер» в меню модуля Пункта управления): серый, мельче, не выбирается
     bool header = false;
