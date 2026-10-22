@@ -95,6 +95,8 @@ void applyMode(const Ctx& c, const std::wstring& dev, DEVMODEW next) {
 
 // ───────────────────────────── обои ─────────────────────────────
 
+// Картинка на рабочем столе; пусто — сплошной цвет. Значение WallPaper в реестре после выбора «Сплошной цвет» остаётся
+// прежним — ему не верим (как и Backdrop): только IDesktopWallpaper и SPI_GETDESKWALLPAPER
 std::wstring currentWallpaper() {
     ComPtr<IDesktopWallpaper> dw;
     if (SUCCEEDED(CoCreateInstance(CLSID_DesktopWallpaper, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&dw)))) {
@@ -105,7 +107,9 @@ std::wstring currentWallpaper() {
             if (!s.empty()) return s;
         }
     }
-    return win::regString(HKEY_CURRENT_USER, L"Control Panel\\Desktop", L"WallPaper");
+    wchar_t buf[MAX_PATH * 2] = {};
+    SystemParametersInfoW(SPI_GETDESKWALLPAPER, (UINT)std::size(buf), buf, 0);
+    return buf;
 }
 
 void setWallpaper(const std::wstring& path) {
@@ -155,8 +159,8 @@ std::vector<std::wstring> imagesIn(const std::wstring& dir, bool recursive, size
 
 std::map<std::string, bool> g_expanded; // «Показать все» по разделам
 
-// Рабочий стол — сплошной цвет (картинка выключена)
-bool solidColorDesktop() { return win::regString(HKEY_CURRENT_USER, L"Control Panel\\Desktop", L"WallPaper").empty(); }
+// Рабочий стол — сплошной цвет (картинки нет)
+bool solidColorDesktop() { return currentWallpaper().empty(); }
 
 COLORREF desktopColor() {
     ComPtr<IDesktopWallpaper> dw;
@@ -700,10 +704,10 @@ void registerMediaPanes(Registry& r) {
             band.id = "displays.band";
             band.wide = true;
             const std::wstring wall = currentWallpaper();
-            band.height = [](float) { return 0.0f; };
+            const COLORREF back = desktopColor();
             const float s = c.win->scale();
             band.height = [s](float) { return 160 * s; };
-            band.draw = [mons, sel, wall](DrawCtx& d) {
+            band.draw = [mons, sel, wall, back](DrawCtx& d) {
                 PrefsWindow& w = *d.win;
                 const float s = d.scale;
                 d.d2d->FillRectangle(toD2D(d.rect), w.brush(w.C().groupBackground, 1.4f));
@@ -722,7 +726,7 @@ void registerMediaPanes(Registry& r) {
                     // Рамка монитора, экран — обои
                     w.fillRound(d.d2d, RectF{mr.x - 3 * s, mr.y - 3 * s, mr.w + 6 * s, mr.h + 6 * s}, 5 * s, Color{0.12f, 0.12f, 0.13f, 1});
                     if (bmp) d.d2d->DrawBitmap(bmp, toD2D(mr), 1, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
-                    else d.d2d->FillRectangle(toD2D(mr), w.brush(Color{0.3f, 0.45f, 0.75f, 1}));
+                    else d.d2d->FillRectangle(toD2D(mr), w.brush(colorOf(back))); // сплошной цвет рабочего стола
                     if (m.device == sel.device && mons.size() > 1)
                         d.d2d->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(mr.x - 5 * s, mr.y - 5 * s, mr.right() + 5 * s, mr.bottom() + 5 * s), 7 * s, 7 * s),
                                                     w.brush(w.C().checkOn), 2.5f * s);
