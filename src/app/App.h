@@ -16,7 +16,11 @@
 #include "platform/DeviceLists.h"
 #include "platform/SearchService.h"
 #include "ui/ControlCenter.h"
+#include "ui/ControlGallery.h"
+#include "ui/ControlGhost.h"
+#include "ui/Controls.h"
 #include "ui/Dock.h"
+#include "ui/ScreenDim.h"
 #include "ui/SettingsWindow.h"
 #include "ui/Spotlight.h"
 #include "ui/StackPopup.h"
@@ -39,6 +43,7 @@ struct AppOptions {
     bool exitAfter = false;
     std::wstring selfTestDir; // самопроверка: сценарии без настоящей мыши, снимки и журнал в эту папку
     std::wstring appearance;  // light | dark — оформление поверх настроек, только в памяти (проверка светлой/тёмной темы)
+    std::wstring backdropImage; // --backdrop: стекло видит эту картинку вместо рабочего стола (сравнение с кадрами Mac)
 };
 
 class App {
@@ -58,6 +63,17 @@ private:
     void onTrayCommand(UINT cmd);
     void showAppMenu();
     void toggleControlCenter(MenuBar* bar);
+    // Галерея «Изменить элементы управления»: Пункт управления в режиме правки + окно галереи + затемнение экрана
+    void startEditingControls();
+    void finishEditingControls();
+    void saveModules(std::vector<ModuleSlot> slots);              // набор модулей Пункта управления → user.json
+    void setMenuBarControl(ControlId id, bool present);           // элемент в строке меню: добавить / убрать
+    void showAddControlMenu(ControlId id, ControlSize size, POINT anchor);
+    void showModuleMenu(ControlId id, ControlSize current, POINT at); // правая кнопка на модуле Пункта управления
+    void galleryDrag(ControlGallery::Drag drag, ControlId id, ControlSize size, POINT screen);
+    void menuBarControl(MenuBar* bar, ControlId id, const RECT& icon);
+    void controlsStateChanged();                                  // состояния элементов сменились — перерисовать их везде
+    MenuBar* barAt(POINT screen) const;
     void toggleTrayPopup(MenuBar* bar);
     void trayLayoutChanged(); // значки или закрепление поменялись
     void trayCheck();         // наше окно трея — первое (иначе значки идут мимо); значки закрывшихся программ — прочь
@@ -101,7 +117,13 @@ private:
     BrightnessService brightness_;
     ConnectivityService net_;
     MediaService media_;
+    Controls controls_;                                  // элементы управления: Пункт управления, галерея, строка меню
     ControlCenter cc_;
+    ControlGallery gallery_;
+    ControlGhost ghost_;
+    ScreenDim dim_;
+    bool editingControls_ = false;
+    MenuBar* ccBar_ = nullptr;                           // строка меню, под значком которой открыт Пункт управления
     VolumeHud hud_;
     StackPopup stack_;
     TrayPins trayPins_;
@@ -131,6 +153,10 @@ private:
     double statTime_ = 0, statWork_ = 0, statWorkMax_ = 0;
     std::wstring fpsText_;
     bool quitting_ = false;
+    // Запуск закончен (Dock, строки меню и службы созданы). До этого системные уведомления о смене экранов
+    // и настроек не обрабатываем: они приходят вложенно (SHAppBarMessage ждёт Explorer и прокачивает сообщения),
+    // а Dock ещё не создан — так TahoeShell падал при запуске
+    bool ready_ = false;
     struct TestStep { int delayMs; std::function<void()> fn; };
     std::vector<TestStep> testSteps_;
     size_t testIndex_ = 0;

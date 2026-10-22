@@ -225,6 +225,19 @@ RECT MenuBar::statusScreenRect(Status kind) const {
     return RECT{monitor_.rect.right - 60, monitor_.rect.top, monitor_.rect.right, monitor_.rect.top + (LONG)height_};
 }
 
+RECT MenuBar::controlScreenRect(ControlId id) const {
+    for (auto& s : status_)
+        if (s.kind == Status::Control && s.control == id)
+            return RECT{monitor_.rect.left + (LONG)s.x, monitor_.rect.top, monitor_.rect.left + (LONG)(s.x + s.w),
+                        monitor_.rect.top + (LONG)height_};
+    return statusScreenRect(Status::ControlCenter);
+}
+
+void MenuBar::controlsChanged() {
+    layoutDirty_ = true;
+    markDirty();
+}
+
 void MenuBar::setStatusActive(Status kind, bool active) {
     bool& flag = kind == Status::TrayMore ? trayMoreActive_ : ccActive_;
     if ((kind == Status::ControlCenter || kind == Status::TrayMore) && flag != active) {
@@ -319,6 +332,16 @@ void MenuBar::onStatusClick(const StatusSlot& slot, bool right) {
         else sendKeys(parseKeys(L"Win+A"));
         break;
     case Status::Clock: sendKeys(parseKeys(L"Win+N")); break;
+    case Status::Control: {
+        const RECT r{monitor_.rect.left + (LONG)slot.x, monitor_.rect.top, monitor_.rect.left + (LONG)(slot.x + slot.w),
+                     monitor_.rect.top + (LONG)height_};
+        if (right) {
+            if (env_.onControlMenu) env_.onControlMenu(this, slot.control, POINT{r.left, r.bottom});
+        } else if (env_.onControl) {
+            env_.onControl(this, slot.control, r);
+        }
+        break;
+    }
     }
 }
 
@@ -395,6 +418,17 @@ void MenuBar::layout() {
     addStatus(Status::Clock, design().measure(regular_, clockText_), clock);
     addStatus(Status::ControlCenter, design().symbolSize("switch.2", pt(mb.controlCenterSymbol)).width, nullptr);
     addStatus(Status::Spotlight, design().symbolSize("magnifyingglass", pt(mb.spotlightSymbol)).width, nullptr);
+    // Элементы управления, добавленные из галереи («Добавить в строку меню»): левее Spotlight, первый — правее
+    if (env_.controls)
+        for (const std::string& key : mb.controls) {
+            const ControlInfo* info = controlInfo(key);
+            if (!info) continue;
+            const std::string sym = env_.controls->symbol(info->id);
+            const float w = info->id == ControlId::Bluetooth ? pt(mb.controlSymbol) * 0.7f
+                                                             : design().symbolSize(sym, pt(mb.controlSymbol), DWRITE_FONT_WEIGHT_MEDIUM).width;
+            addStatus(Status::Control, std::max(w, pt(mb.controlSymbol) * 0.6f), nullptr);
+            status_.back().control = info->id;
+        }
     if (env_.tray) {
         // Значки приложений: первый добавленный — правее, новые появляются слева (как в macOS)
         const auto& icons = env_.tray->icons();
@@ -484,6 +518,14 @@ void MenuBar::drawStatusIcon(ID2D1DeviceContext* d2d, const StatusSlot& s, ID2D1
                             DWRITE_FONT_WEIGHT_SEMI_BOLD);
     } else if (s.kind == Status::ControlCenter) {
         design().drawSymbol(d2d, "switch.2", D2D1::Point2F(cx, cy), pt(mb.controlCenterSymbol), brush, DWRITE_FONT_WEIGHT_MEDIUM);
+    } else if (s.kind == Status::Control && env_.controls) {
+        // Символ элемента цветом текста строки меню (как значки состояния macOS)
+        if (s.control == ControlId::Bluetooth) {
+            drawBluetoothRune(d2d, env_.dev->d2dFactory.Get(), brush, cx, cy, pt(mb.controlSymbol));
+            return;
+        }
+        const std::string sym = env_.controls->symbol(s.control);
+        design().drawSymbol(d2d, sym, D2D1::Point2F(cx, cy), pt(mb.controlSymbol), brush, DWRITE_FONT_WEIGHT_MEDIUM);
     }
 }
 

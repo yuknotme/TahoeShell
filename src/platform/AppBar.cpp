@@ -5,7 +5,10 @@ namespace tahoe {
 
 namespace {
 constexpr wchar_t kClass[] = L"TahoeShell.AppBar";
+bool g_suppressFullscreen = false;
 }
+
+void AppBar::setSuppressFullscreen(bool on) { g_suppressFullscreen = on; }
 
 bool AppBar::reserve(UINT edge, const RECT& monitor, int thickness) {
     if (!hwnd_) {
@@ -90,6 +93,7 @@ LRESULT CALLBACK AppBar::wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (self->registered_) self->applyPos();
             break;
         case ABN_FULLSCREENAPP:
+            if (lp != 0 && g_suppressFullscreen) break; // это наше затемнение экрана, а не игра или видео
             if (self->fullscreenCb_) self->fullscreenCb_(lp != 0);
             break;
         }

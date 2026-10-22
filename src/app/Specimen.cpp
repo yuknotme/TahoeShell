@@ -101,6 +101,8 @@ const GlassStyle* glassStyleOf(const Config& cfg, const std::string& name) {
     if (name == "control.dark") return &t.controlGlassDark;
     if (name == "menu.light") return &t.menuGlassLight;
     if (name == "menu.dark") return &t.menuGlassDark;
+    if (name == "window.light") return &t.windowGlassLight;
+    if (name == "window.dark") return &t.windowGlassDark;
     return nullptr;
 }
 

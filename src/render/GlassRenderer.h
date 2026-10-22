@@ -16,6 +16,8 @@ struct GlassShape {
     float tintBoost = 0;           // добавка к плотности тинта
     // Свечение изнутри (наведение, нажатие): центр и радиус — px поверхности, сила 0..1
     float glowX = 0, glowY = 0, glowRadius = 0, glow = 0;
+    // Обрезка прямоугольником, px поверхности (плитки в прокручиваемой части окна); пустой — без обрезки
+    RECT clip{};
 };
 
 // Свечение изнутри для GlassPopup::glassShape — в координатах содержимого, px
@@ -49,7 +51,7 @@ private:
     ComPtr<ID3D11Buffer> cb_;
     ComPtr<ID3D11BlendState> blend_;
     ComPtr<ID3D11SamplerState> sampler_;
-    ComPtr<ID3D11RasterizerState> raster_;
+    ComPtr<ID3D11RasterizerState> raster_, rasterClip_;
 };
 
 } // namespace tahoe

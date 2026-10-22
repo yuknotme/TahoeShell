@@ -34,7 +34,7 @@ LRESULT CALLBACK GlassPopup::hitProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
     case WM_ACTIVATE:
         self->onActivated(LOWORD(wp) != WA_INACTIVE);
         // Окно с вводом (Spotlight) закрывается, когда фокус уходит в другую программу
-        if (self->takesFocus && LOWORD(wp) == WA_INACTIVE && self->open_) self->hide(true);
+        if (self->takesFocus && self->hideOnDeactivate && LOWORD(wp) == WA_INACTIVE && self->open_) self->hide(true);
         break;
     case WM_KEYDOWN:
     case WM_SYSKEYDOWN:
@@ -88,6 +88,7 @@ void GlassPopup::onGlobalMouse(WPARAM msg, POINT pt) {
     for (GlassPopup* p : open) {
         if (!p->open_ || !p->dismissOnOutsideClick) continue;
         if (PtInRect(&p->content_, pt) || PtInRect(&p->ignoreClickRect, pt)) continue;
+        if (p->keepOpenAt && p->keepOpenAt(pt)) continue;
         p->hide(true); // клик мимо закрывает и проходит дальше
     }
 }
@@ -202,6 +203,12 @@ void GlassPopup::show(const RECT& content, const MonitorInfo& monitor, Backdrop*
     invalidate();
 }
 
+void GlassPopup::raise() {
+    if (windowMode) return;
+    for (HWND hw : {visual_, hit_})
+        if (hw && IsWindowVisible(hw)) SetWindowPos(hw, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+}
+
 void GlassPopup::moveBy(int dx, int dy) {
     OffsetRect(&window_, dx, dy);
     OffsetRect(&content_, dx, dy);
@@ -245,9 +252,14 @@ void GlassPopup::updateHitRegion() {
 }
 
 void GlassPopup::glassShape(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, const GlassStyle& style, RectF r,
-                            float radius, float opacity, float lensScale, const GlassGlow* glow) {
+                            float radius, float opacity, float lensScale, const GlassGlow* glow, const RectF* clip) {
     GlassShape s;
     s.rect = RectF{r.x + margin_, r.y + margin_, r.w, r.h};
+    if (clip) {
+        s.clip = RECT{(LONG)std::floor(clip->x + margin_), (LONG)std::floor(clip->y + margin_), (LONG)std::ceil(clip->right() + margin_),
+                      (LONG)std::ceil(clip->bottom() + margin_)};
+        if (s.clip.right <= s.clip.left || s.clip.bottom <= s.clip.top) return;
+    }
     s.radius = radius;
     // Скруглённый прямоугольник — «непрерывный» угол Tahoe, капсула и круг — полуокружность. Между ними —
     // плавно: капсула Spotlight раскрывается в панель без скачка формы

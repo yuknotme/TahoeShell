@@ -23,7 +23,7 @@ const NamedKey kNamedKeys[] = {
     {L".", VK_OEM_PERIOD, L"."},    {L"/", VK_OEM_2, L"/"},       {L";", VK_OEM_1, L";"},
     {L"[", VK_OEM_4, L"["},         {L"]", VK_OEM_6, L"]"},       {L"\\", VK_OEM_5, L"\\"},
     {L"`", VK_OEM_3, L"`"},         {L"'", VK_OEM_7, L"'"},       {L"num+", VK_ADD, L"+"},
-    {L"num-", VK_SUBTRACT, L"-"},
+    {L"num-", VK_SUBTRACT, L"-"},   {L"printscreen", VK_SNAPSHOT, L"PrtSc"}, {L"prtsc", VK_SNAPSHOT, L"PrtSc"},
 };
 
 std::wstring trimW(std::wstring s) {

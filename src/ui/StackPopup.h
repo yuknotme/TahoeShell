@@ -2,6 +2,7 @@
 #include "design/Design.h"
 #include "platform/IconLoader.h"
 #include "ui/GlassPopup.h"
+#include "ui/SmoothScroll.h"
 
 namespace tahoe {
 
@@ -20,6 +21,7 @@ protected:
     void drawContent(ID2D1DeviceContext* d2d, float appear) override;
     std::vector<RECT> hitRects() override;
     void onMouse(UINT msg, POINT local) override;
+    bool tickContent(double dt) override { return scroll_.step(dt); }
 
 private:
     struct Item {
@@ -35,7 +37,7 @@ private:
     std::wstring folder_, title_;
     std::vector<Item> items_;
     float width_ = 0, height_ = 0, gridTop_ = 0, contentH_ = 0;
-    float scroll_ = 0;
+    SmoothScroll scroll_;
     int pressed_ = -1, hover_ = -1;
     bool buttonHover_ = false, buttonPressed_ = false;
     static constexpr wchar_t kOpenLabel[] = L"Открыть в Проводнике";

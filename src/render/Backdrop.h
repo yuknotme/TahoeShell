@@ -33,6 +33,9 @@ public:
     // скриншотах, а стекло всё равно показывает то, что под ним. Захваты окон создаются по требованию.
     // desktopMaxFps — не чаще скольких кадров в секунду брать сам рабочий стол (живые обои отдают 60)
     bool startComposite(Device& dev, HMONITOR monitor, const RECT& monitorRect, WindowCaptures* captures, int desktopMaxFps);
+    // Самопроверка (--backdrop): вместо обоев Windows — эта картинка (кадр с Mac), чтобы стекло видело то же, что на Mac
+    static void setWallpaperOverride(std::wstring path);
+    static bool wallpaperOverridden();
     void setLayers(const std::vector<BackdropLayer>& layers); // все окна экрана, верхнее первым
     std::vector<HWND> neededWindows() const;                  // окна под областями стекла — их захваты нужны
     bool compositeMode() const;

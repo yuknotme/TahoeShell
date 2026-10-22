@@ -175,6 +175,13 @@ struct Backdrop::Impl {
     }
 };
 
+namespace {
+std::wstring g_wallpaperOverride; // --backdrop: картинка вместо обоев (самопроверка, сравнение с Mac)
+}
+
+void Backdrop::setWallpaperOverride(std::wstring path) { g_wallpaperOverride = std::move(path); }
+bool Backdrop::wallpaperOverridden() { return !g_wallpaperOverride.empty(); }
+
 // Картинка обоев монитора — так, как её раскладывает Windows (заполнить, вписать, растянуть, плитка, по центру)
 bool Backdrop::Impl::buildWallpaper() {
     const UINT W = (UINT)std::max<LONG>(1, monitorRect.right - monitorRect.left);
@@ -207,6 +214,10 @@ bool Backdrop::Impl::buildWallpaper() {
         wchar_t buf[MAX_PATH] = {};
         SystemParametersInfoW(SPI_GETDESKWALLPAPER, MAX_PATH, buf, 0);
         path = buf;
+    }
+    if (!g_wallpaperOverride.empty()) {
+        path = g_wallpaperOverride;
+        pos = DWPOS_FILL;
     }
     const uint32_t fillColor = 0xFF000000u | ((uint32_t)GetRValue(bgColor) << 16) | ((uint32_t)GetGValue(bgColor) << 8) | GetBValue(bgColor);
     std::fill(px.begin(), px.end(), fillColor);

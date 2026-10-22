@@ -9,7 +9,7 @@ void StackPopup::open(const std::wstring& folder, const std::wstring& title, POI
     folder_ = folder;
     title_ = title;
     items_.clear();
-    scroll_ = 0;
+    scroll_.jumpTo(0);
     // Файлы папки: свежие первыми (по дате создания — в «Загрузках» это дата загрузки)
     struct Entry { std::wstring name; FILETIME t; };
     std::vector<Entry> entries;
@@ -132,7 +132,7 @@ void StackPopup::drawContent(ID2D1DeviceContext* d2d, float a) {
     d2d->PushAxisAlignedClip(D2D1::RectF(0, gridTop_, width_, height_ - pt(4)), D2D1_ANTIALIAS_MODE_ALIASED);
     for (size_t i = 0; i < items_.size(); ++i) {
         const Item& it = items_[i];
-        RectF r{it.rect.x, it.rect.y - scroll_, it.rect.w, it.rect.h};
+        RectF r{it.rect.x, it.rect.y - scroll_.value(), it.rect.w, it.rect.h};
         if (r.bottom() < gridTop_ || r.y > height_) continue;
         if ((int)i == hover_ || (int)i == pressed_) {
             Color hl = pal.menuText;
@@ -166,7 +166,7 @@ int StackPopup::itemAt(POINT p) const {
     if (p.y < gridTop_) return -1;
     for (size_t i = 0; i < items_.size(); ++i) {
         RectF r = items_[i].rect;
-        r.y -= scroll_;
+        r.y -= scroll_.value();
         if (r.contains((float)p.x, (float)p.y)) return (int)i;
     }
     return -1;
@@ -212,10 +212,9 @@ void StackPopup::onMouse(UINT msg, POINT p) {
         break;
     }
     case WM_MOUSEWHEEL: {
-        float visible = height_ - gridTop_ - pt(4);
-        float maxScroll = std::max(0.0f, contentH_ - visible);
-        scroll_ = std::clamp(scroll_ - (p.x > 0 ? 1 : -1) * pt(env_.cfg->theme().stack.cell) * 0.5f, 0.0f, maxScroll);
-        invalidate();
+        const float visible = height_ - gridTop_ - pt(4);
+        scroll_.setMax(contentH_ - visible);
+        if (scroll_.scrollBy(wheelPixels(p.x, pt(env_.cfg->theme().scrollLine), visible * 0.9f), env_.cfg->motion().scroll)) invalidate();
         break;
     }
     }

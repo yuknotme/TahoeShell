@@ -25,6 +25,8 @@ struct alignas(16) GlassCB {
     float glow[4];
     float lift[4];
     float extra2[4];   // clarity, clarityLod, rimFromGlass, adaptAmountDark
+    float labA[4];     // материал окна: светлота ×, +, хрома ×, включено
+    float labB[4];     // оттенок материала: a, b
     float lut[64];
 };
 static_assert(sizeof(GlassCB) % 16 == 0);
@@ -118,6 +120,8 @@ bool GlassRenderer::init(Device& dev, const std::wstring& shaderDir) {
     rd.FillMode = D3D11_FILL_SOLID;
     rd.CullMode = D3D11_CULL_NONE;
     dev.d3d->CreateRasterizerState(&rd, &raster_);
+    rd.ScissorEnable = TRUE; // фигура, обрезанная прямоугольником (плитки в прокручиваемой области окна)
+    dev.d3d->CreateRasterizerState(&rd, &rasterClip_);
 
     return reloadShader();
 }
@@ -237,6 +241,12 @@ void GlassRenderer::draw(ID3D11RenderTargetView* rtv, UINT surfaceW, UINT surfac
     cb.extra2[1] = clarityPx > 1.0f ? std::log2(clarityPx) : 0.0f;
     cb.extra2[2] = std::clamp(style.rimFromGlass, 0.0f, 1.0f);
     cb.extra2[3] = style.adaptAmountDark < 0 ? style.adaptAmount : std::clamp(style.adaptAmountDark, 0.0f, 1.0f);
+    cb.labA[0] = style.labScale;
+    cb.labA[1] = style.labOffset;
+    cb.labA[2] = style.labChroma;
+    cb.labA[3] = style.labScale > 0 ? 1.0f : 0.0f;
+    cb.labB[0] = style.labTintA;
+    cb.labB[1] = style.labTintB;
 
     D3D11_MAPPED_SUBRESOURCE m{};
     if (FAILED(ctx->Map(cb_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
@@ -245,7 +255,9 @@ void GlassRenderer::draw(ID3D11RenderTargetView* rtv, UINT surfaceW, UINT surfac
 
     D3D11_VIEWPORT vp{0, 0, (float)surfaceW, (float)surfaceH, 0, 1};
     ctx->RSSetViewports(1, &vp);
-    ctx->RSSetState(raster_.Get());
+    const bool clip = s.clip.right > s.clip.left && s.clip.bottom > s.clip.top;
+    ctx->RSSetState(clip ? rasterClip_.Get() : raster_.Get());
+    if (clip) ctx->RSSetScissorRects(1, &s.clip);
     ctx->OMSetRenderTargets(1, &rtv, nullptr);
     const float blendFactor[4] = {0, 0, 0, 0};
     ctx->OMSetBlendState(blend_.Get(), blendFactor, 0xFFFFFFFF);

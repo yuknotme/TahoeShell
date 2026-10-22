@@ -4,6 +4,8 @@
 #include "platform/ConnectivityService.h"
 #include "platform/DeviceLists.h"
 #include "platform/MediaService.h"
+#include "ui/ControlPainter.h"
+#include "ui/Controls.h"
 #include "ui/GlassPopup.h"
 
 namespace tahoe {
@@ -11,9 +13,12 @@ namespace tahoe {
 // Пункт управления Tahoe: сетка 4 колонки, каждый модуль — отдельное стекло прямо над обоями.
 // Клик по значку плитки — включить/выключить; по подписи (или заголовку слайдера, кнопке выхода звука) —
 // подробная панель, которая «вырастает» из модуля: сети Wi-Fi, устройства Bluetooth, выход звука,
-// настройки дисплея, «Фокус». Где у Windows нет аналога — ближайшее полезное действие Windows.
+// настройки дисплея, «Фокус», электропитание, пользователи. Где у Windows нет аналога — ближайшее действие Windows.
+// Режим правки (галерея «Изменить элементы управления»): кружки «−», пустые ячейки, модули переставляются мышью,
+// элементы из галереи кладутся перетаскиванием или через «+».
 class ControlCenter : public GlassPopup {
 public:
+    using Id = ControlId;
     struct Services {
         AudioService* audio = nullptr;
         BrightnessService* brightness = nullptr;
@@ -22,27 +27,63 @@ public:
         DeviceLists* devices = nullptr;
     };
     std::function<void()> onEditControls;
+    // Набор модулей изменили в режиме правки — сохранить (user.json, у самопроверки — в памяти)
+    std::function<void(std::vector<ModuleSlot>)> onModulesChanged;
 
     void setServices(const Services& s) { svc_ = s; }
+    void setControls(Controls* c) { controls_ = c; }
     // anchorCenterTop — середина верхнего края (под значком Пункта управления), экранные координаты
     bool navigateBack() override; // значок в строке меню из подробной панели возвращает к сетке, а не закрывает
     void open(POINT anchorCenterTop, const MonitorInfo& monitor, Backdrop* backdrop);
     void mediaChanged();       // обложка/трек
     void devicesChanged();     // пришли списки сетей/устройств
+    void layoutChanged();      // набор модулей в настройках сменился — разложить заново
     SIZE sizePt() const;
+    ID2D1Bitmap* artwork() const { return artwork_.Get(); }
+    // Открыть подробную панель модуля (элемент в строке меню у такого модуля открывает Пункт управления сразу на ней)
+    void openDetailFor(Id id);
+
+    // ── Режим правки ──
+    void beginEdit();
+    void endEdit();
+    bool editing() const { return editing_; }
+    // Есть ли элемент в Пункте управления
+    bool contains(Id id) const;
+    // Положить элемент в первое свободное место (галерея → «+» → «Добавить в Пункт управления»)
+    bool addControl(Id id, ControlSize size);
+    // Перетаскивание элемента из галереи: курсор (экран) над Пунктом управления — подсветка места; drop — положить.
+    // true — элемент лёг (или лёг бы) в Пункт управления
+    bool dragFromGallery(Id id, ControlSize size, POINT screen, bool drop);
+    void cancelGalleryDrag();
+    // Затемнение экрана в режиме правки (0..1 — доля чёрного): растёт вместе с пустыми ячейками
+    float editDim() const;
+    // [M] rec16: правая кнопка на модуле — меню «Размер (Мелкий / Средний / Крупный) · Скопировать в строку меню ·
+    // Удалить». Меню строит App (оно общее со строкой меню); screen — где курсор
+    std::function<void(Id, ControlSize, POINT screen)> onModuleMenu;
+    // Сменить размер модуля: он растёт вправо и вниз от своего места, модули, которые он накрыл, съезжают вниз
+    void setModuleSize(Id id, ControlSize size);
+    void removeControl(Id id);   // убрать из Пункта управления (в режиме правки и без него)
+    ControlSize sizeOf(Id id) const;
+
     // Самопроверка
-    enum class Id { WiFi, NowPlaying, Bluetooth, Appearance, Overview, Project, Calculator, Screenshot, Focus, Display, Sound, Edit, None };
     void testOpenDetail(Id id);
     void testDetailSlider(UINT msg, float t); // самопроверка: мышь на ползунке подробной панели в доле t его длины
     bool detailOpen() const { return detail_ != Id::None; }
     // Свой набор модулей вместо theme.controlCenter.modules (без записи в user.json); nullopt — как в настройках
-    void testSetModules(std::optional<std::vector<std::string>> modules) { testModules_ = std::move(modules); }
+    void testSetModules(std::optional<std::vector<ModuleSlot>> modules);
+    void testSetModules(const std::vector<std::string>& ids);
     int testModuleCount() const { return (int)placeModules(nullptr).size(); }
     float testHoverGlow() const {
         double v = 0;
         for (const auto& m : modules_) v = std::max(v, m.hover.value());
         return (float)v;
     }
+    // Центр модуля (pt от левого верхнего угла содержимого); false — такого нет
+    bool testModuleCenter(Id id, float& xPt, float& yPt) const;
+    bool testRemoveBadge(Id id); // нажать «−» у модуля
+    bool testModuleCell(Id id, int& col, int& row, ControlSize* size = nullptr) const; // место модуля в сетке
+    void testRightClick(Id id);  // правая кнопка на модуле (меню)
+    bool testSlotVisible(int col, int row) const; // видна ли пустая ячейка (режим правки)
 
 protected:
     void drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, float appear) override;
@@ -56,6 +97,8 @@ private:
     struct Module {
         Id id;
         Kind kind;
+        ControlSize size = ControlSize::Small;
+        int col = 0, row = 0, w = 1, h = 1; // место в сетке (ячейки)
         RectF rect;         // px, координаты содержимого (без анимации)
         Spring press{0};    // нажатие: модуль чуть «вдавливается»
         Spring on{0};       // включённость: белый круг/цвет значка появляются плавно
@@ -67,6 +110,14 @@ private:
         float lastV = -1;
         bool hoverGoal = false;    // куда идёт наведение (с задержкой hoverDelay)
         double hoverWait = 0;
+        // Режим правки: модуль едет на новое место (смещение от rect, px) и исчезает при удалении
+        Spring dx{0}, dy{0}, gone{0};
+        // Смена размера: разница с прежним размером (px, тает к 0); содержимое прежнего размера растворяется, нового —
+        // проявляется (morph 0 → 1), форма стекла перетекает
+        Spring dw{0}, dh{0}, morph{1};
+        ControlSize prevSize = ControlSize::Small;
+        Kind prevKind = Kind::Circle;
+        bool removing = false;
     };
     // Строка подробной панели
     struct Row {
@@ -77,47 +128,87 @@ private:
         bool toggle = false;       // у заголовка — переключатель справа
         bool accessoryLock = false;
         std::function<void()> action;
+        std::wstring value;        // у заголовка — значение справа («75 %»)
         float y = 0, h = 0;        // pt от верха панели
+    };
+    // Раскладка модулей: место в сетке (колонка, ряд, ширина, высота в ячейках)
+    struct Placement {
+        Id id;
+        Kind kind;
+        ControlSize size;
+        int col, row, w, h;
     };
 
     void buildLayout();
+    void resize();             // размер окна по сетке (режим правки добавляет пустые ряды)
     RectF animated(const RectF& r, float appear) const;
     float radiusOf(const Module& m) const;
+    float radiusFor(Kind kind, ControlSize size, const RectF& r) const;
     int moduleAt(POINT p) const;
     void setHover(int idx, POINT p);
     GlassGlow glowFor(const Module& m) const;
     void activate(Module& m, POINT p);
-    void setSlider(Id id, POINT p);
-    bool isOn(Id id) const;
+    void setSlider(Module& m, POINT p);
+    void sliderSpan(const Module& m, float& x0, float& x1) const;
     void syncOn(bool snap);
-    // add — «светится» поверх стекла (plus-lighter: цвет прибавляется к стеклу)
-    void symbol(ID2D1DeviceContext* d2d, const char* name, float cx, float cy, float sizePx, D2D1_COLOR_F c,
-                DWRITE_FONT_WEIGHT w = DWRITE_FONT_WEIGHT_SEMI_BOLD, bool add = false);
-    void bluetoothRune(ID2D1DeviceContext* d2d, float cx, float cy, float sizePx, D2D1_COLOR_F c);
-    // Строка по базовой линии (px), обрезка многоточием по ширине
-    void textAt(ID2D1DeviceContext* d2d, const std::wstring& s, float sizePt, DWRITE_FONT_WEIGHT w, float x, float baseline,
-                float maxW, D2D1_COLOR_F c, float animScale, bool add = false);
     void decodeArtwork();
-    void drawModules(ID2D1DeviceContext* d2d, float a, float gridAlpha);
-    // knob — ручка под курсором (0..1), knobW/knobH — её размер (px)
-    // glass — доля «стеклянной» ручки (ползунок зажат): таблетка тает, вместо неё прозрачный кружок
-    void drawSliderTrack(ID2D1DeviceContext* d2d, float x0, float x1, float y, float th, float v, bool enabled, float a,
-                         float knob = 0, float knobW = 0, float knobH = 0, float glass = 0);
+    void drawModules(ControlPainter& P, float a, float gridA);
+    void drawEditChrome(ID2D1DeviceContext* d2d, float a);
+    // С анимациями появления, нажатия и перестановки; lifted — модуль «в руке» (под курсором)
+    RectF moduleRect(const Module& m, float a, bool lifted = false) const;
+    std::vector<ModuleSlot> currentSlots() const;
+    std::vector<Placement> placeModules(int* rows) const;
+    std::vector<Placement> placeSlots(const std::vector<ModuleSlot>& slots, int* rows) const;
+    // Нынешняя раскладка с явными местами (в режиме правки — рабочая, без него — как сейчас разложено)
+    std::vector<ModuleSlot> explicitSlots() const;
+    // [M] rec16: элемент кладут на (col, row) — модули, которые он накрыл, съезжают вниз в своих колонках цепочкой;
+    // остальные стоят, дыры остаются. base — раскладка, где элемента нет или он ещё на старом месте
+    std::vector<ModuleSlot> layoutWith(const std::vector<Placement>& base, Id id, ControlSize size, int col, int row) const;
+    static Kind kindFor(Id id, ControlSize size);
 
     // Подробные панели
     void openDetail(Id id);
     void closeDetail();
-
     void buildRows();
     RectF detailRect() const;       // конечная форма подробной панели, px
     RectF detailShape(float t) const; // текущая форма (из модуля в панель)
-    void drawDetail(ID2D1DeviceContext* d2d, float a, float t);
+    void drawDetail(ControlPainter& P, float a, float t);
     void detailMouse(UINT msg, POINT p);
     float detailHeightPt() const;
+    // Предел высоты подробной панели: до низа рабочей области экрана (Пункт управления растёт под панель, как в macOS)
+    float detailMaxPt() const;
+
+    // Режим правки
+    struct Cell {
+        int col = -1, row = -1;
+        bool valid = false;
+    };
+    int gridRows() const;             // рядов сетки сейчас (с пустыми в режиме правки)
+    RectF cellRect(int col, int row, int w, int h) const;
+    // Куда ляжет модуль w×h, если его левый верхний угол в точке (px содержимого): ближайшая ячейка сетки
+    Cell dropCell(float x, float y, int w, int h) const;
+    bool cellsFree(int col, int row, int w, int h, Id ignore) const;
+    void commitLayout();              // набор модулей сменился — сообщить и разложить с анимацией
+    void removeModule(int idx);
+    int badgeAt(POINT p) const;
+    RectF badgeRect(const Module& m) const;
+    int moduleIndex(Id id) const;
+    // Предпросмотр перетаскивания: элемент id размера size ляжет на target (соседи уже съехали); invalid — отменить
+    void previewDrop(Id id, ControlSize size, Cell target);
+    // Пустые ячейки: освободившиеся после удаления модуля появляются не сразу [M] rec16 (~1 с)
+    struct SlotCell {
+        double hold = 0;
+        Spring a{1};
+    };
+    SlotCell* slotCell(int col, int row);
+    const SlotCell* slotCell(int col, int row) const;
+    void holdSlots(int col, int row, int w, int h);
 
     Services svc_;
+    Controls* controls_ = nullptr;
     std::vector<Module> modules_;
     float width_ = 0, height_ = 0;
+    POINT anchor_{};
     bool lightText_ = true;      // белый текст (над тёмным фоном)
     int pressed_ = -1;
     Id dragSlider_ = Id::None;
@@ -132,14 +223,7 @@ private:
     int rowPressed_ = -1;
     int hover_ = -1;                   // модуль под курсором
     int rowHover_ = -1;
-    // Раскладка модулей из theme.controlCenter.modules: место в сетке (колонка, ряд, ширина, высота в ячейках)
-    struct Placement {
-        Id id;
-        Kind kind;
-        int col, row, w, h;
-    };
-    std::vector<Placement> placeModules(int* rows) const;
-    std::optional<std::vector<std::string>> testModules_;
+    std::optional<std::vector<ModuleSlot>> testModules_;
     bool detailSliderDrag_ = false;
     int detailSliderHover_ = -1;       // строка-ползунок под курсором в подробной панели (ручка показывается сразу)
     Spring detailKnobGlass_{0};        // зажатый ползунок подробной панели: таблетка → стекло
@@ -149,6 +233,33 @@ private:
     // Подскок значка: вызывается при каждом новом значении ползунка (dragging — тянут ли сейчас)
     void endBounceOnValue(Spring& scale, int& phase, int& side, float& lastV, float v, bool dragging);
     bool endBounceTick(Spring& scale, int& phase, double dt);
+
+    // Режим правки
+    bool editing_ = false;
+    std::optional<std::vector<ModuleSlot>> editSlots_; // рабочий набор модулей с местами (сохраняется после каждой правки)
+    std::vector<Module> dying_;        // удалённые модули доигрывают исчезновение
+    Spring editT_{0};                  // кружки «−»
+    Spring slotsT_{0};                 // пустые ячейки и затемнение экрана
+    double slotsWait_ = 0;
+    int editRowsShown_ = 0;            // сколько рядов сетки уже показано (окно растёт вместе с пустыми ячейками)
+    Id moveId_ = Id::None;             // модуль под нажатой кнопкой (пока не оторван — просто нажат)
+    bool moveLifted_ = false;          // модуль «в руке»
+    Id landing_ = Id::None;            // отпущенный модуль летит на место и уменьшается до обычного размера
+    POINT moveStart_{}, moveCur_{};    // px содержимого
+    POINT grab_{};                     // курсор относительно левого верхнего угла модуля
+    Spring lift_{0};
+    Cell dropTarget_;                  // куда ляжет модуль (из Пункта управления или из галереи)
+    int dropW_ = 1, dropH_ = 1;
+    ControlSize dropSize_ = ControlSize::Small;
+    Spring dropT_{0};                  // «лунка» на месте, куда ляжет модуль
+    Id galleryDrag_ = Id::None;        // элемент из галереи над Пунктом управления
+    ControlSize galleryDragSize_ = ControlSize::Small;
+    // Предпросмотр: раскладка, если отпустить сейчас (соседи уже съехали вниз); dragBase_ — раскладка до перетаскивания
+    std::optional<std::vector<ModuleSlot>> previewSlots_;
+    std::vector<Placement> dragBase_;
+    Id previewHidden_ = Id::None;      // элемент из галереи в предпросмотре: место занято, рисует его «призрак» App
+    std::vector<SlotCell> slotCells_;  // ряд × колонка
+    bool animateLayout_ = false;       // следующая раскладка — с анимацией и вне режима правки (размер, удаление)
 };
 
 } // namespace tahoe

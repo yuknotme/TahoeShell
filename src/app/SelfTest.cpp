@@ -465,29 +465,37 @@ void App::startSelfTest() {
         ShowWindow(testWindow_, SW_SHOW);
         UpdateWindow(testWindow_);
     }});
+    // Миниатюры уже свёрнутых окон пользователя — точка отсчёта (проверяем, что добавилась ровно одна и ушла)
+    auto baseThumbs = std::make_shared<int>(0);
     S.push_back({900, [=]() mutable {
-        check(dock_.testInfo().windowItems == 0, "no window thumbnails before minimizing");
+        *baseThumbs = dock_.testInfo().windowItems;
+        note("window thumbnails before minimizing: " + std::to_string(*baseThumbs));
         shoot(L"window-under-dock", "d");
     }});
     S.push_back({400, [=]() mutable {
         cfg_.setMinimizeForTest();
         ShowWindow(testWindow_, SW_MINIMIZE);
     }});
+    // С --backdrop кадров экрана нет: картинка окна — только из его захвата, а первый кадр к этому мигу может ещё
+    // не прийти. Тогда нет ни «джинна», ни миниатюры — это не ошибка, Dock проверяем в обычном прогоне
+    const bool noScreen = Backdrop::wallpaperOverridden();
     S.push_back({150, [=]() mutable {
-        check(dock_.testInfo().genie, "genie effect plays while the window minimizes");
+        if (noScreen) note("genie: skipped with --backdrop (no screen frames)");
+        else check(dock_.testInfo().genie, "genie effect plays while the window minimizes");
         saveScreenPng(dev_, dockMonitor_.rect, dir + L"genie-150ms-screen.png");
     }});
     S.push_back({150, [=]() mutable { saveScreenPng(dev_, dockMonitor_.rect, dir + L"genie-300ms-screen.png"); }});
     S.push_back({1050, [=]() mutable {
         auto t = dock_.testInfo();
         check(!t.genie, "genie effect finishes");
-        check(t.windowItems == 1, "minimized window appears in the Dock as a thumbnail");
+        if (noScreen) note("minimized thumbnail: skipped with --backdrop");
+        else check(t.windowItems == *baseThumbs + 1, "minimized window appears in the Dock as a thumbnail");
         check(IsIconic(testWindow_) != FALSE, "test window is minimized");
         shoot(L"minimized", "d");
     }});
     S.push_back({400, [=]() mutable { ShowWindow(testWindow_, SW_RESTORE); }});
     S.push_back({1200, [=]() mutable {
-        check(dock_.testInfo().windowItems == 0, "restoring the window removes the thumbnail");
+        check(dock_.testInfo().windowItems == *baseThumbs, "restoring the window removes the thumbnail");
         DestroyWindow(testWindow_);
         testWindow_ = nullptr;
     }});
@@ -596,6 +604,309 @@ void App::startSelfTest() {
         check(settings_.isOpen() && settings_.currentPane() == SettingsWindow::PaneId::ControlCenter,
               "settings open on the Control Center pane");
         settings_.hide(false);
+    }});
+
+    // 4ж. Элементы управления: все элементы в Пункте управления, галерея «Изменить элементы управления», режим правки
+    // (добавить, убрать, перетащить из галереи), элемент в строке меню. Всё — только в памяти (user.json не трогаем)
+    S.push_back({200, [=]() mutable {
+        std::vector<ModuleSlot> all;
+        for (const ControlInfo& c : controlCatalog()) all.push_back(ModuleSlot{c.key, sizeKey(c.gallerySize)});
+        cc_.testSetModules(std::optional<std::vector<ModuleSlot>>(all));
+        if (!bars_.empty() && !cc_.isOpen()) toggleControlCenter(bars_.front().get());
+    }});
+    S.push_back({800, [=]() mutable {
+        check(cc_.isOpen() && cc_.testModuleCount() == (int)controlCatalog().size(), "Control Center lays out every control");
+        cc_.requestSnapshot(dir + L"cc-all.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({400, [=]() mutable {
+        // Кнопки — квадратами 2×2 и плитками 2×1
+        std::vector<ModuleSlot> big;
+        for (const char* k : {"lockScreen", "screenSaver", "quickNote", "tileLeftRight", "recordScreen", "printCenter"})
+            big.push_back(ModuleSlot{k, "large"});
+        for (const char* k : {"alarm", "voiceMemos", "magnifier", "liveCaptions", "battery", "autohideDock"}) big.push_back(ModuleSlot{k, "medium"});
+        for (const char* k : {"wifi", "bluetooth", "focus", "battery", "appearance"}) big.push_back(ModuleSlot{k, "small"});
+        big.push_back(ModuleSlot{"sound", "medium"});
+        big.push_back(ModuleSlot{"display", "medium"});
+        cc_.testSetModules(std::optional<std::vector<ModuleSlot>>(big));
+    }});
+    S.push_back({500, [=]() mutable {
+        cc_.requestSnapshot(dir + L"cc-sizes.png", nullptr);
+        requestFrame();
+    }});
+    // Каждый элемент в каждом своём размере — снимки для проверки вида (cc-size-<размер>-<n>.png)
+    for (ControlSize size : {ControlSize::Small, ControlSize::Medium, ControlSize::Large}) {
+        std::vector<std::string> keys;
+        for (const ControlInfo& ci : controlCatalog())
+            if (sizeAllowed(ci, size)) keys.push_back(ci.key);
+        const size_t per = size == ControlSize::Small ? 16 : size == ControlSize::Medium ? 12 : 8;
+        for (size_t start = 0, n = 1; start < keys.size(); start += per, ++n) {
+            std::vector<ModuleSlot> group;
+            for (size_t i = start; i < std::min(keys.size(), start + per); ++i) group.push_back(ModuleSlot{keys[i], sizeKey(size)});
+            const std::wstring name = dir + L"cc-size-" + widen(sizeKey(size)) + L"-" + std::to_wstring(n) + L".png";
+            S.push_back({250, [=]() mutable { cc_.testSetModules(std::optional<std::vector<ModuleSlot>>(group)); }});
+            S.push_back({400, [=]() mutable {
+                cc_.requestSnapshot(name, nullptr);
+                requestFrame();
+            }});
+        }
+    }
+    S.push_back({300, [=]() mutable {
+        cc_.testSetModules(std::nullopt);
+        startEditingControls();
+    }});
+    S.push_back({100, [=]() mutable {
+        // Сравнение с кадрами Mac (--backdrop): окно галереи — ровно там же, где на Mac пользователя (592, 46)
+        if (!opts_.backdropImage.empty() && gallery_.isOpen()) {
+            const RECT cr = gallery_.contentRect();
+            gallery_.moveBy(592 - cr.left, 46 - cr.top);
+        }
+        // [M] rec15/16: окно галереи не двигается — тянуть за пустое место бесполезно
+        const RECT before = gallery_.testRect();
+        gallery_.testMouse(WM_LBUTTONDOWN, 400, 860);
+        gallery_.testMouse(WM_MOUSEMOVE, 300, 700);
+        gallery_.testMouse(WM_LBUTTONUP, 300, 700);
+        const RECT after = gallery_.testRect();
+        check(EqualRect(&before, &after) != FALSE, "the gallery window stays put when dragged by empty space");
+    }});
+    S.push_back({400, [=]() mutable {
+        check(gallery_.isOpen(), "«Edit Controls» opens the gallery window");
+        check(cc_.isOpen() && cc_.editing(), "Control Center switches to edit mode");
+        note("gallery: " + std::to_string(gallery_.testSectionCount()) + " sections, " + std::to_string(gallery_.testItemCount()) + " items");
+        check(gallery_.testSectionCount() >= 15, "gallery lists the suggestions and every category");
+        gallery_.requestSnapshot(dir + L"gallery.png", nullptr);
+        cc_.requestSnapshot(dir + L"cc-edit-badges.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({1100, [=]() mutable {
+        check(cc_.editDim() > 0.05f, "edit mode dims the screen behind the panels");
+        cc_.requestSnapshot(dir + L"cc-edit.png", nullptr);
+        saveScreenPng(dev_, bars_.empty() ? dockMonitor_.rect : bars_.front()->monitor().rect, dir + L"edit-screen.png");
+        requestFrame();
+    }});
+    S.push_back({200, [=]() mutable {
+        const int n = gallery_.testSearch(L"окна");
+        check(n >= 3 && n < gallery_.testItemCount() + 100, "gallery search filters controls (" + std::to_string(n) + " for «окна»)");
+        gallery_.requestSnapshot(dir + L"gallery-search.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({300, [=]() mutable {
+        check(gallery_.testSearch(L"zzzz") == 0, "gallery search with no matches is empty");
+        gallery_.testSearch(L"");
+        int desktop = 0;
+        for (size_t i = 0; i < controlCategories().size(); ++i)
+            if (std::string_view(controlCategories()[i].key) == "desktop") desktop = (int)i;
+        gallery_.testSelectCategory(desktop);
+    }});
+    S.push_back({300, [=]() mutable {
+        check(gallery_.testSectionCount() == 1, "choosing a category shows only its controls");
+        gallery_.requestSnapshot(dir + L"gallery-category.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({300, [=]() mutable {
+        gallery_.testSelectCategory(-1);
+        gallery_.testWheel(-WHEEL_DELTA * 3); // три щелчка колеса к себе
+        check(gallery_.testScrollTarget() > 1 && gallery_.testScrollShown() < gallery_.testScrollTarget() - 1,
+              "wheel scrolling in the gallery is animated, not a jump");
+    }});
+    S.push_back({700, [=]() mutable {
+        check(std::abs(gallery_.testScrollShown() - gallery_.testScrollTarget()) < 1, "smooth scrolling comes to rest at the target");
+        gallery_.testScroll(700);
+    }});
+    S.push_back({300, [=]() mutable {
+        gallery_.requestSnapshot(dir + L"gallery-scrolled.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({200, [=]() mutable {
+        gallery_.testScroll(-2000);
+        float x = 0, y = 0;
+        if (gallery_.testItemCenter(ControlId::Battery, x, y)) gallery_.testMouse(WM_MOUSEMOVE, x, y);
+    }});
+    S.push_back({500, [=]() mutable {
+        gallery_.requestSnapshot(dir + L"gallery-hover.png", nullptr);
+        requestFrame();
+    }});
+    auto before = std::make_shared<int>(0);
+    S.push_back({200, [=]() mutable {
+        *before = cc_.testModuleCount();
+        check(!cc_.contains(ControlId::Battery), "battery is not in Control Center yet");
+        cc_.addControl(ControlId::Battery, ControlSize::Medium);
+    }});
+    S.push_back({500, [=]() mutable {
+        check(cc_.contains(ControlId::Battery) && cc_.testModuleCount() == *before + 1, "«Add to Control Center» puts the control in");
+        cc_.requestSnapshot(dir + L"cc-edit-added.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({200, [=]() mutable { check(cc_.testRemoveBadge(ControlId::Battery), "battery has a remove badge"); }});
+    S.push_back({500, [=]() mutable {
+        check(!cc_.contains(ControlId::Battery) && cc_.testModuleCount() == *before, "the «−» badge removes the control");
+        // Перетаскивание из галереи: «Заблокировать экран» — в пустую ячейку внизу Пункта управления
+        const RECT cr = cc_.contentRect();
+        const float s = cc_.scale();
+        const auto& c = cfg_.theme().controlCenter;
+        const int rows = (int)std::round((cr.bottom - cr.top) / s / (c.cell + c.gap));
+        const POINT drop{cr.left + (LONG)std::round((c.cell * 0.5f) * s), cr.top + (LONG)std::round(((rows - 1) * (c.cell + c.gap) + c.cell * 0.5f) * s)};
+        galleryDrag(ControlGallery::Drag::Begin, ControlId::LockScreen, ControlSize::Small, POINT{drop.x - 300, drop.y});
+        galleryDrag(ControlGallery::Drag::Move, ControlId::LockScreen, ControlSize::Small, drop);
+    }});
+    S.push_back({300, [=]() mutable {
+        check(ghost_.isOpen(), "the dragged control follows the pointer");
+        cc_.requestSnapshot(dir + L"cc-edit-drop-target.png", nullptr);
+        saveScreenPng(dev_, bars_.empty() ? dockMonitor_.rect : bars_.front()->monitor().rect, dir + L"edit-drag-screen.png");
+        requestFrame();
+    }});
+    S.push_back({200, [=]() mutable {
+        const RECT cr = cc_.contentRect();
+        const float s = cc_.scale();
+        const auto& c = cfg_.theme().controlCenter;
+        const int rows = (int)std::round((cr.bottom - cr.top) / s / (c.cell + c.gap));
+        galleryDrag(ControlGallery::Drag::Drop, ControlId::LockScreen, ControlSize::Small,
+                    POINT{cr.left + (LONG)std::round((c.cell * 0.5f) * s), cr.top + (LONG)std::round(((rows - 1) * (c.cell + c.gap) + c.cell * 0.5f) * s)});
+    }});
+    S.push_back({500, [=]() mutable {
+        check(cc_.contains(ControlId::LockScreen), "dropping a control from the gallery puts it in Control Center");
+        cc_.testRemoveBadge(ControlId::LockScreen);
+    }});
+    // Перестановка в самом Пункте управления: «Калькулятор» тянут мышью в пустую ячейку (ряд 6, колонка 3)
+    S.push_back({400, [=]() mutable {
+        const auto& c = cfg_.theme().controlCenter;
+        float x = 0, y = 0;
+        check(cc_.testModuleCenter(ControlId::Calculator, x, y), "calculator is in Control Center");
+        const float tx = (c.cell + c.gap) * 3 + c.cell * 0.5f, ty = (c.cell + c.gap) * 6 + c.cell * 0.5f;
+        cc_.testMouse(WM_LBUTTONDOWN, x, y);
+        cc_.testMouse(WM_MOUSEMOVE, x + 8, y + 8);
+        cc_.testMouse(WM_MOUSEMOVE, (x + tx) * 0.5f, (y + ty) * 0.5f);
+        cc_.testMouse(WM_MOUSEMOVE, tx, ty);
+    }});
+    S.push_back({250, [=]() mutable {
+        cc_.requestSnapshot(dir + L"cc-edit-moving.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({200, [=]() mutable {
+        const auto& c = cfg_.theme().controlCenter;
+        cc_.testMouse(WM_LBUTTONUP, (c.cell + c.gap) * 3 + c.cell * 0.5f, (c.cell + c.gap) * 6 + c.cell * 0.5f);
+    }});
+    S.push_back({600, [=]() mutable {
+        const auto& c = cfg_.theme().controlCenter;
+        float x = 0, y = 0;
+        cc_.testModuleCenter(ControlId::Calculator, x, y);
+        const float tx = (c.cell + c.gap) * 3 + c.cell * 0.5f, ty = (c.cell + c.gap) * 6 + c.cell * 0.5f;
+        check(std::abs(x - tx) < 1 && std::abs(y - ty) < 1, "a module dragged inside Control Center lands in the empty cell");
+        cc_.requestSnapshot(dir + L"cc-edit-moved.png", nullptr);
+        // [M] rec16: модуль кладут на занятое место — тот, кого он накрыл, съезжает вниз (и сталкивает тех, кто ниже).
+        // «Калькулятор» — на ряд «Дисплея» (ряд 4): «Дисплей» → ряд 5, «Звук» → ряд 6
+        float cx = 0, cy = 0;
+        cc_.testModuleCenter(ControlId::Calculator, cx, cy);
+        const float tx2 = c.cell * 0.5f, ty2 = (c.cell + c.gap) * 4 + c.cell * 0.5f;
+        cc_.testMouse(WM_LBUTTONDOWN, cx, cy);
+        cc_.testMouse(WM_MOUSEMOVE, cx - 8, cy - 8);
+        cc_.testMouse(WM_MOUSEMOVE, tx2, ty2);
+    }});
+    S.push_back({350, [=]() mutable {
+        int col = -1, row = -1;
+        cc_.testModuleCell(ControlId::Display, col, row);
+        check(row == 5, "while dragging, the module under the drop place already moves down (preview)");
+        cc_.requestSnapshot(dir + L"cc-edit-pushing.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({200, [=]() mutable {
+        const auto& c = cfg_.theme().controlCenter;
+        cc_.testMouse(WM_LBUTTONUP, c.cell * 0.5f, (c.cell + c.gap) * 4 + c.cell * 0.5f);
+    }});
+    S.push_back({600, [=]() mutable {
+        int col = -1, row = -1, dRow = -1, sRow = -1, dc = 0;
+        cc_.testModuleCell(ControlId::Calculator, col, row);
+        cc_.testModuleCell(ControlId::Display, dc, dRow);
+        cc_.testModuleCell(ControlId::Sound, dc, sRow);
+        check(col == 0 && row == 4 && dRow == 5 && sRow == 6, "dropping on an occupied place pushes the modules below down");
+        cc_.requestSnapshot(dir + L"cc-edit-pushed.png", nullptr);
+        // Меню «Размер»: «Снимок экрана» 1×1 → 2×1 — растёт вправо, «Фокусирование», которое он накрыл, съезжает вниз
+        cc_.setModuleSize(ControlId::Screenshot, ControlSize::Medium);
+    }});
+    S.push_back({110, [=]() mutable {
+        cc_.requestSnapshot(dir + L"cc-resize-mid.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({600, [=]() mutable {
+        int col = -1, row = -1, fc = -1, fr = -1;
+        ControlSize size = ControlSize::Small;
+        cc_.testModuleCell(ControlId::Screenshot, col, row, &size);
+        cc_.testModuleCell(ControlId::Focus, fc, fr);
+        check(size == ControlSize::Medium && col == 1 && row == 3, "«Size → Medium» makes the control 2×1 in place");
+        check(fr == 4 && fc == 2, "a resized control pushes the module it covers down");
+        cc_.requestSnapshot(dir + L"cc-resize-medium.png", nullptr);
+        cc_.setModuleSize(ControlId::Screenshot, ControlSize::Large);
+    }});
+    S.push_back({600, [=]() mutable {
+        ControlSize size = ControlSize::Small;
+        int col = -1, row = -1;
+        cc_.testModuleCell(ControlId::Screenshot, col, row, &size);
+        check(size == ControlSize::Large, "«Size → Large» makes the control 2×2");
+        cc_.requestSnapshot(dir + L"cc-resize-large.png", nullptr);
+        cc_.setModuleSize(ControlId::Screenshot, ControlSize::Small);
+        cc_.testRightClick(ControlId::Calculator); // правая кнопка — меню модуля
+    }});
+    S.push_back({300, [=]() mutable {
+        MenuPanel* p = menus_.panelAt(0);
+        const bool ok = p && p->count() == 8 && p->item(0).header && p->item(0).title == L"Размер" && p->item(1).checked &&
+                        p->item(1).title == L"Мелкий" && p->item(3).title == L"Крупный" && p->item(5).title == L"Скопировать в строку меню" &&
+                        p->item(7).title == L"Удалить";
+        check(ok, "right click on a module opens «Size · Copy to menu bar · Remove»");
+        menus_.requestSnapshot(dir + L"cc-module-menu.png", nullptr, 0);
+        requestFrame();
+    }});
+    S.push_back({300, [=]() mutable {
+        menus_.closeAll(false);
+        cc_.testRightClick(ControlId::WiFi);
+    }});
+    S.push_back({250, [=]() mutable {
+        MenuPanel* p = menus_.panelAt(0);
+        bool large = false;
+        for (int i = 0; p && i < p->count(); ++i) large |= p->item(i).title == L"Крупный";
+        check(p && !large && p->count() == 7, "Wi-Fi offers only the small and the medium size");
+        menus_.closeAll(false);
+        // «−» у «Калькулятора»: его ячейка стоит пустой ~1 с, потом в ней появляется круг [M] rec16
+        cc_.testRemoveBadge(ControlId::Calculator);
+    }});
+    S.push_back({150, [=]() mutable { check(!cc_.testSlotVisible(0, 4), "a removed module leaves its cells blank for a moment"); }});
+    S.push_back({1300, [=]() mutable {
+        check(cc_.testSlotVisible(0, 4), "then an empty slot appears in its place");
+        cc_.requestSnapshot(dir + L"cc-edit-after-remove.png", nullptr);
+        // Элемент в строке меню
+        setMenuBarControl(ControlId::Stopwatch, true);
+    }});
+    S.push_back({400, [=]() mutable {
+        const auto& list = cfg_.theme().menuBar.controls;
+        check(std::find(list.begin(), list.end(), "stopwatch") != list.end(), "«Add to menu bar» puts the control in the menu bar");
+        if (!bars_.empty()) bars_.front()->requestSnapshot(dir + L"bar-control.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({300, [=]() mutable {
+        setMenuBarControl(ControlId::Stopwatch, false);
+        // Перетаскивание из галереи на строку меню (мимо Пункта управления): «Таймер» встаёт в строку меню
+        if (bars_.empty()) return;
+        const RECT r = bars_.front()->monitor().rect;
+        const POINT drop{(r.left + r.right) / 2, r.top + 6};
+        galleryDrag(ControlGallery::Drag::Begin, ControlId::Timer, ControlSize::Small, POINT{drop.x, drop.y + 300});
+        galleryDrag(ControlGallery::Drag::Move, ControlId::Timer, ControlSize::Small, drop);
+        galleryDrag(ControlGallery::Drag::Drop, ControlId::Timer, ControlSize::Small, drop);
+    }});
+    S.push_back({400, [=]() mutable {
+        const auto& list = cfg_.theme().menuBar.controls;
+        check(std::find(list.begin(), list.end(), "timer") != list.end() && !ghost_.isOpen(),
+              "dropping a control from the gallery on the menu bar puts it there");
+        setMenuBarControl(ControlId::Timer, false);
+        if (gallery_.onDone) gallery_.onDone(); // «Готово»
+    }});
+    S.push_back({600, [=]() mutable {
+        check(!gallery_.isOpen() && cc_.isOpen() && !cc_.editing(), "«Done» closes the gallery and keeps Control Center open");
+        check(cc_.editDim() < 0.02f, "the screen is no longer dimmed after «Done»");
+        cc_.requestSnapshot(dir + L"cc-after-edit.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({300, [=]() mutable {
+        if (!bars_.empty() && cc_.isOpen()) toggleControlCenter(bars_.front().get());
+        cc_.testSetModules(std::nullopt);
     }});
     // Spotlight: открытие, поиск приложений и калькулятор, Esc
     S.push_back({150, [=]() mutable { toggleSpotlight(); }});

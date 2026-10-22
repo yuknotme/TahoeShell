@@ -33,27 +33,6 @@ void drawAtBaseline(ID2D1DeviceContext* d2d, const Font& f, const std::wstring& 
     d2d->DrawTextLayout(D2D1::Point2F(x, baseline - (tm.top + lm.baseline)), lay.Get(), b);
 }
 
-// Модули Пункта управления в порядке Tahoe — тот же список, что theme.controlCenter.modules по умолчанию
-struct CcModule {
-    const char* id;
-    const wchar_t* title;
-    const char* icon;
-    Color tint;
-};
-const CcModule kCcModules[] = {
-    {"wifi", L"Wi-Fi", "wifi", {0.0f, 0.48f, 1.0f, 1}},
-    {"nowPlaying", L"Сейчас играет", "play.fill", {1.0f, 0.18f, 0.33f, 1}},
-    {"bluetooth", L"Bluetooth", "bluetooth", {0.0f, 0.48f, 1.0f, 1}},
-    {"appearance", L"Тема", "circle.lefthalf.filled", {0.12f, 0.12f, 0.13f, 1}},
-    {"overview", L"Все окна", "rectangle.3.group", {0.38f, 0.33f, 0.96f, 1}},
-    {"project", L"Повтор экрана", "rectangle.on.rectangle", {0.0f, 0.75f, 0.91f, 1}},
-    {"calculator", L"Калькулятор", "plus.forwardslash.minus", {1.0f, 0.55f, 0.16f, 1}},
-    {"screenshot", L"Снимок экрана", "camera.viewfinder", {0.56f, 0.56f, 0.58f, 1}},
-    {"focus", L"Фокусирование", "moon.fill", {0.38f, 0.33f, 0.96f, 1}},
-    {"display", L"Дисплей", "sun.max.fill", {0.0f, 0.48f, 1.0f, 1}},
-    {"sound", L"Звук", "speaker.wave.2.fill", {1.0f, 0.18f, 0.33f, 1}},
-};
-
 } // namespace
 
 // ───────────────────────────── разделы ─────────────────────────────
@@ -168,42 +147,22 @@ void SettingsWindow::buildPanes() {
                             })}});
     appendTrayRows(panes_.back().rows);
 
-    // Пункт управления: какие модули показывать (как «Изменить настройки» в Tahoe — здесь списком)
+    // Пункт управления: элементы выбирают и раскладывают в галерее «Изменить элементы управления» (как в Tahoe)
     Pane cc{PaneId::ControlCenter, L"Пункт управления", "switch.2", Color{0.56f, 0.56f, 0.58f, 1}, false, {}};
-    cc.rows.push_back(text(L"Выберите, какие пункты показывать в Пункте управления. Они раскладываются по сетке "
-                           L"слева направо, сверху вниз — в этом порядке."));
-    for (const CcModule& m : kCcModules) {
-        Row r;
-        r.kind = RowKind::Check;
-        r.label = m.title;
-        r.icon = m.icon;
-        r.iconTint = m.tint;
-        const std::string id = m.id;
-        r.on = [cfg, id] {
-            const auto& list = cfg->theme().controlCenter.modules;
-            return std::find(list.begin(), list.end(), id) != list.end();
-        };
-        r.toggle = [this, cfg, id](bool on) {
-            // Новый список — в порядке Tahoe; модули, которых мы не знаем, сохраняются в конце
-            std::vector<std::string> cur = cfg->theme().controlCenter.modules;
-            std::vector<std::string> out;
-            for (const CcModule& k : kCcModules) {
-                const bool was = std::find(cur.begin(), cur.end(), k.id) != cur.end();
-                if (k.id == id ? on : was) out.push_back(k.id);
-            }
-            for (const std::string& s : cur)
-                if (std::none_of(std::begin(kCcModules), std::end(kCcModules), [&](const CcModule& k) { return s == k.id; }))
-                    out.push_back(s);
-            Json arr = Json::array();
-            for (const std::string& s : out) arr.push(Json(s));
-            if (onChange) onChange("theme.controlCenter.modules", std::move(arr));
-        };
-        if (cc.rows.size() == 1) r = group(std::move(r), L"Пункты");
-        cc.rows.push_back(std::move(r));
+    cc.rows.push_back(text(L"Элементы управления перетаскивают из галереи в Пункт управления или в строку меню, "
+                           L"переставляют прямо в Пункте управления, а убирают кнопкой «−»."));
+    cc.rows.push_back(group(btn(L"Элементы управления", L"Изменить…", [this] {
+                                if (onEditControls) onEditControls();
+                            }),
+                            L"Пункт управления"));
+    {
+        const size_t inCc = cfg->theme().controlCenter.modules.size(), inBar = cfg->theme().menuBar.controls.size();
+        cc.rows.push_back(info(L"В Пункте управления", std::to_wstring(inCc)));
+        cc.rows.push_back(info(L"В строке меню", std::to_wstring(inBar)));
     }
-    cc.rows.push_back(group(btn(L"Стандартный набор пунктов", L"Вернуть", [this] {
+    cc.rows.push_back(group(btn(L"Стандартный набор элементов", L"Вернуть", [this] {
         Json arr = Json::array();
-        for (const CcModule& k : kCcModules) arr.push(Json(k.id));
+        for (const ModuleSlot& s : ControlCenterTheme{}.modules) arr.push(Json(s.id));
         if (onChange) onChange("theme.controlCenter.modules", std::move(arr));
     })));
     panes_.push_back(std::move(cc));
@@ -270,7 +229,7 @@ void SettingsWindow::openCentered(const MonitorInfo& monitor, PaneId pane) {
     forward_.clear();
     query_.clear();
     searchFocused_ = false;
-    scroll_ = 0;
+    scroll_.jumpTo(0);
     zoomed_ = false;
     const auto& S = env_.cfg->theme().settings;
     const float s = env_.cfg->scaleFor(monitor.scale);
@@ -294,7 +253,7 @@ void SettingsWindow::selectPane(int index, bool remember) {
         forward_.clear();
     }
     pane_ = index;
-    scroll_ = 0;
+    scroll_.jumpTo(0);
     dragRow_ = pressRow_ = -1;
     layout();
     invalidate();
@@ -305,7 +264,7 @@ void SettingsWindow::goBack() {
     forward_.push_back(pane_);
     pane_ = back_.back();
     back_.pop_back();
-    scroll_ = 0;
+    scroll_.jumpTo(0);
     layout();
     invalidate();
 }
@@ -315,7 +274,7 @@ void SettingsWindow::goForward() {
     back_.push_back(pane_);
     pane_ = forward_.back();
     forward_.pop_back();
-    scroll_ = 0;
+    scroll_.jumpTo(0);
     layout();
     invalidate();
 }
@@ -466,7 +425,7 @@ void SettingsWindow::layout() {
         y += h;
     }
     contentH_ = y + P(S.contentInset);
-    scroll_ = std::clamp(scroll_, 0.0f, std::max(0.0f, contentH_ - height_));
+    scroll_.setMax(contentH_ - height_);
 }
 
 // ───────────────────────────── рисование ─────────────────────────────
@@ -593,10 +552,10 @@ void SettingsWindow::drawContent(ID2D1DeviceContext* d2d, float a) {
     D2D1_MATRIX_3X2_F base;
     d2d->GetTransform(&base);
     d2d->PushAxisAlignedClip(D2D1::RectF(sidebar_.right(), 0, width_, height_), D2D1_ANTIALIAS_MODE_ALIASED);
-    d2d->SetTransform(D2D1::Matrix3x2F::Translation(0, -scroll_) * base);
+    d2d->SetTransform(D2D1::Matrix3x2F::Translation(0, -scroll_.value()) * base);
     drawRows(d2d, a);
     d2d->SetTransform(base);
-    if (scroll_ > 0.5f) {
+    if (scroll_.value() > 0.5f) {
         // «Край прокрутки» Tahoe: под шапкой содержимое плавно растворяется в фоне окна
         const float y1 = pt(S.contentTop) + pt(6);
         D2D1_GRADIENT_STOP stops[3] = {{0, toD2D(withA(pal.windowBackground, a))},
@@ -938,7 +897,7 @@ void SettingsWindow::openPopup(Row& r) {
     }
     // Меню — под кнопкой, от левого края значения (как у кнопки выбора macOS)
     const RECT& cr = contentRect();
-    POINT at{cr.left + (LONG)std::round(r.control.x), cr.top + (LONG)std::round(r.control.bottom() - scroll_ + pt(4))};
+    POINT at{cr.left + (LONG)std::round(r.control.x), cr.top + (LONG)std::round(r.control.bottom() - scroll_.value() + pt(4))};
     onPopupMenu(std::move(items), at);
 }
 
@@ -958,12 +917,9 @@ void SettingsWindow::onMouse(UINT msg, POINT p) {
         }
         return;
     case WM_MOUSEWHEEL: {
-        const float maxScroll = std::max(0.0f, contentH_ - height_);
-        const float next = std::clamp(scroll_ - (float)p.x / WHEEL_DELTA * pt(S.rowHeight) * 1.5f, 0.0f, maxScroll);
-        if (next != scroll_) {
-            scroll_ = next;
-            invalidate();
-        }
+        // Плавно: колесо задаёт цель, содержимое догоняет её пружиной (motion.json → scroll.wheel)
+        scroll_.setMax(contentH_ - height_);
+        if (scroll_.scrollBy(wheelPixels(p.x, pt(env_.cfg->theme().scrollLine), height_ * 0.9f), env_.cfg->motion().scroll)) invalidate();
         return;
     }
     case WM_MOUSEMOVE: {
@@ -1017,7 +973,7 @@ void SettingsWindow::onMouse(UINT msg, POINT p) {
             return;
         }
         if (fx > sidebar_.right() && fy > nav_.bottom()) {
-            const int ri = rowAt(fx, fy + scroll_);
+            const int ri = rowAt(fx, fy + scroll_.value());
             if (ri >= 0) {
                 Row& r = rows[ri];
                 if (r.kind == RowKind::Slider && fx >= r.control.x - pt(10)) {
@@ -1072,7 +1028,7 @@ void SettingsWindow::onMouse(UINT msg, POINT p) {
         const int was = pressRow_;
         pressRow_ = -1;
         invalidate();
-        const float cy = fy + scroll_;
+        const float cy = fy + scroll_.value();
         if (rowAt(fx, cy) != was) return;
         Row& r = rows[was];
         const RectF c{r.control.x - pt(6), r.control.y - pt(6), r.control.w + pt(12), r.control.h + pt(12)};
@@ -1171,7 +1127,7 @@ bool SettingsWindow::onKeyMsg(UINT msg, WPARAM wp) {
 }
 
 bool SettingsWindow::tickContent(double dt) {
-    bool anim = false;
+    bool anim = scroll_.step(dt);
     if (isOpen()) {
         const auto& S = env_.cfg->theme().settings;
         const float s = env_.cfg->scaleFor(monitor_.scale);

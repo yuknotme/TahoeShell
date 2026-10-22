@@ -2,6 +2,8 @@
 #include "core/Log.h"
 #include "core/Paths.h"
 
+#include <tuple>
+
 namespace tahoe {
 
 std::string readFileUtf8(const std::wstring& path, bool* ok) {
@@ -96,6 +98,14 @@ void readGlass(const Json& j, GlassStyle& g) {
     readF(j["shadowRadius"], g.shadowRadius);
     readF(j["shadowOpacity"], g.shadowOpacity);
     readF(j["shadowOffsetY"], g.shadowOffsetY);
+    // "lab": [множитель светлоты, сдвиг светлоты, множитель хромы, сдвиг a, сдвиг b]
+    if (const Json& lab = j["lab"]; lab.isArray() && lab.size() >= 3) {
+        g.labScale = (float)lab[0].num();
+        g.labOffset = (float)lab[1].num();
+        g.labChroma = (float)lab[2].num(1);
+        g.labTintA = lab.size() > 3 ? (float)lab[3].num() : 0.0f;
+        g.labTintB = lab.size() > 4 ? (float)lab[4].num() : 0.0f;
+    }
 }
 
 } // namespace
@@ -257,6 +267,8 @@ bool Config::load(const std::wstring& dir) {
         th.uiScale = std::clamp(th.uiScale, 0.5f, 3.0f);
         readF(t["cornerExponent"], th.cornerExponent);
         th.cornerExponent = std::clamp(th.cornerExponent, 2.0f, 5.0f);
+        readF(t["scrollLine"], th.scrollLine);
+        th.scrollLine = std::clamp(th.scrollLine, 4.0f, 200.0f);
         if (t.at("font.family").isArray()) {
             th.fontFamilies.clear();
             for (auto& f : t.at("font.family").items()) th.fontFamilies.push_back(widen(f.str()));
@@ -315,6 +327,23 @@ bool Config::load(const std::wstring& dir) {
         th.controlGlassLight = th.glassLight;
         readGlass(t.at("glass.control.dark"), th.controlGlassDark);
         readGlass(t.at("glass.control.light"), th.controlGlassLight);
+        th.windowGlassDark = th.controlGlassDark;
+        th.windowGlassLight = th.controlGlassLight;
+        readGlass(t.at("glass.window.dark"), th.windowGlassDark);
+        readGlass(t.at("glass.window.light"), th.windowGlassLight);
+        th.windowSidebarGlassDark = th.windowGlassDark;
+        th.windowSidebarGlassLight = th.windowGlassLight;
+        readGlass(t.at("glass.windowSidebar.dark"), th.windowSidebarGlassDark);
+        readGlass(t.at("glass.windowSidebar.light"), th.windowSidebarGlassLight);
+        // Плитки галереи, пустые ячейки и кружки «−» — стекло Пункта управления со своим материалом
+        for (auto [key, dark, light] : {std::tuple{"galleryTile", &th.galleryTileGlassDark, &th.galleryTileGlassLight},
+                                        std::tuple{"editSlot", &th.editSlotGlassDark, &th.editSlotGlassLight},
+                                        std::tuple{"editBadge", &th.editBadgeGlassDark, &th.editBadgeGlassLight}}) {
+            *dark = th.controlGlassDark;
+            *light = th.controlGlassLight;
+            readGlass(t.at(std::string("glass.") + key + ".dark"), *dark);
+            readGlass(t.at(std::string("glass.") + key + ".light"), *light);
+        }
         const Json& cc = t["controlCenter"];
         auto& c = th.controlCenter;
         readF(cc["cell"], c.cell);
@@ -407,11 +436,83 @@ bool Config::load(const std::wstring& dir) {
         readF(hud["iconRightX"], c.hudIconRightX);
         readF(hud["icon"], c.hudIcon);
         readF(hud["dotsDY"], c.hudDotsDY);
+        for (auto [key, ptr] : std::initializer_list<std::pair<const char*, float*>>{
+                 {"mediumIconX", &c.mediumIconX}, {"mediumSymbol", &c.mediumSymbol}, {"mediumTitleX", &c.mediumTitleX},
+                 {"mediumTitleSize", &c.mediumTitleSize}, {"mediumTitleLine", &c.mediumTitleLine}, {"mediumTitleRight", &c.mediumTitleRight}, {"largeSymbolX", &c.largeSymbolX},
+                 {"largeSymbolY", &c.largeSymbolY}, {"largeSymbol", &c.largeSymbol}, {"largeTitleX", &c.largeTitleX},
+                 {"largeTitleBaseline", &c.largeTitleBaseline}, {"largeTitleLine", &c.largeTitleLine},
+                 {"compactTitleX", &c.compactTitleX}, {"compactTitleBaseline", &c.compactTitleBaseline},
+                 {"compactTrackStart", &c.compactTrackStart}, {"compactTrackEndInset", &c.compactTrackEndInset},
+                 {"compactIconX", &c.compactIconX}, {"compactButtonX", &c.compactButtonX}, {"compactButtonY", &c.compactButtonY},
+                 {"batterySymbol", &c.batterySymbol}, {"batteryTextSize", &c.batteryTextSize}})
+            readF(cc.at(std::string("sizes.") + key), *ptr);
+        {
+            const Json& ej = cc["edit"];
+            readF(ej["badgeSize"], c.badgeSize);
+            readF(ej["badgeOffset"], c.badgeOffset);
+            readF(ej["badgeMinusWidth"], c.badgeMinusWidth);
+            readF(ej["badgeMinusHeight"], c.badgeMinusHeight);
+            readColor(ej["badgeFill"], c.badgeFill);
+            readColor(ej["badgeGlyph"], c.badgeGlyph);
+            readI(ej["rows"], c.editRows);
+            readF(ej["dim"], c.editDim);
+            readF(ej["liftScale"], c.liftScale);
+            readF(ej["dropOpacity"], c.dropOpacity);
+            readF(ej["slotOpacity"], c.slotOpacity);
+            c.editRows = std::clamp(c.editRows, 1, 16);
+            c.editDim = std::clamp(c.editDim, 0.0f, 0.6f);
+        }
         c.columns = std::clamp(c.columns, 2, 8);
         if (cc["modules"].isArray()) {
+            // Модуль — строка (id, место — по порядку) или объект { "id", "size", "col", "row" }
             c.modules.clear();
-            for (auto& id : cc["modules"].items())
-                if (id.isString()) c.modules.push_back(id.str());
+            for (auto& mj : cc["modules"].items()) {
+                ModuleSlot s;
+                if (mj.isString()) {
+                    s.id = mj.str();
+                } else if (mj.isObject() && mj["id"].isString()) {
+                    s.id = mj["id"].str();
+                    s.size = mj["size"].str("");
+                    readI(mj["col"], s.col);
+                    readI(mj["row"], s.row);
+                }
+                if (!s.id.empty()) c.modules.push_back(std::move(s));
+            }
+        }
+
+        {
+            const Json& gj = t["gallery"];
+            auto& g = th.gallery;
+            for (auto [key, ptr] : std::initializer_list<std::pair<const char*, float*>>{
+                     {"width", &g.width}, {"height", &g.height}, {"radius", &g.radius}, {"topFraction", &g.topFraction},
+                     {"screenMargin", &g.screenMargin}, {"sidebarWidth", &g.sidebarWidth}, {"searchX", &g.searchX},
+                     {"searchY", &g.searchY}, {"searchWidth", &g.searchWidth}, {"searchHeight", &g.searchHeight},
+                     {"searchIconX", &g.searchIconX}, {"searchTextX", &g.searchTextX}, {"focusRing", &g.focusRing},
+                     {"itemX", &g.itemX}, {"itemTop", &g.itemTop}, {"itemWidth", &g.itemWidth}, {"itemHeight", &g.itemHeight},
+                     {"itemRadius", &g.itemRadius}, {"itemIcon", &g.itemIcon}, {"itemIconX", &g.itemIconX},
+                     {"itemTextX", &g.itemTextX}, {"itemTextSize", &g.itemTextSize}, {"scrollbarWidth", &g.scrollbarWidth},
+                     {"sidebarScrollbarX", &g.sidebarScrollbarX}, {"sidebarScrollbarTop", &g.sidebarScrollbarTop},
+                     {"contentScrollbarRight", &g.contentScrollbarRight}, {"contentScrollbarTop", &g.contentScrollbarTop},
+                     {"headerX", &g.headerX}, {"gridX", &g.gridX}, {"headerSize", &g.headerSize}, {"firstBaseline", &g.firstBaseline},
+                     {"headerToTiles", &g.headerToTiles}, {"captionSize", &g.captionSize}, {"captionLine", &g.captionLine},
+                     {"captionBaseline", &g.captionBaseline}, {"captionToDivider", &g.captionToDivider},
+                     {"dividerToHeader", &g.dividerToHeader}, {"dividerRight", &g.dividerRight}, {"barTop", &g.barTop},
+                     {"hintX", &g.hintX}, {"hintSize", &g.hintSize}, {"hintBaseline", &g.hintBaseline}, {"hintLine", &g.hintLine},
+                     {"doneWidth", &g.doneWidth}, {"doneHeight", &g.doneHeight}, {"doneRight", &g.doneRight},
+                     {"doneBottom", &g.doneBottom}, {"doneTextSize", &g.doneTextSize}, {"badgeSize", &g.badgeSize},
+                     {"badgeOffset", &g.badgeOffset}})
+                readF(gj[key], *ptr);
+            readI(gj["columns"], g.columns);
+            readColor(gj["doneColor"], g.doneColor);
+            readColor(gj["addBadge"], g.addBadge);
+            readColor(gj["selection"], g.selection);
+            readColor(gj["separator"], g.separator);
+            readColor(gj["scrollKnob"], g.scrollKnob);
+            readColor(gj["scrollTrack"], g.scrollTrack);
+            readColor(gj["label"], g.label);
+            g.columns = std::clamp(g.columns, 2, 12);
+            g.width = std::clamp(g.width, 400.0f, 1600.0f);
+            g.height = std::clamp(g.height, 300.0f, 1600.0f);
         }
 
         const Json& sp = t["spotlight"];
@@ -521,6 +622,13 @@ bool Config::load(const std::wstring& dir) {
         b.trayTemplateMono = mb["trayTemplateMono"].boolean(b.trayTemplateMono);
         if (mb["dateFormat"].isString()) b.dateFormat = widen(mb["dateFormat"].str());
         readB(mb["allMonitors"], b.allMonitors);
+        if (mb["controls"].isArray()) {
+            b.controls.clear();
+            for (auto& id : mb["controls"].items())
+                if (id.isString() && std::find(b.controls.begin(), b.controls.end(), id.str()) == b.controls.end())
+                    b.controls.push_back(id.str());
+        }
+        readF(mb["controlSymbol"], b.controlSymbol);
         b.height = std::clamp(b.height, 16.0f, 64.0f);
 
         const Json& mn = t["menu"];
@@ -535,6 +643,7 @@ bool Config::load(const std::wstring& dir) {
         readF(mn["iconCenter"], me.iconCenter);
         readF(mn["iconSize"], me.iconSize);
         readF(mn["checkCenter"], me.checkCenter);
+        readF(mn["headerSize"], me.headerSize);
         readF(mn["rightInset"], me.rightInset);
         readF(mn["shortcutGap"], me.shortcutGap);
         readF(mn["separatorHeight"], me.separatorHeight);
@@ -585,6 +694,7 @@ bool Config::load(const std::wstring& dir) {
         readD(m["caretBlink"], mo.caretBlink);
         mo.caretBlink = std::clamp(mo.caretBlink, 0.1, 2.0);
         readSpring(m.at("settings.switch"), mo.switchKnob);
+        readSpring(m.at("scroll.wheel"), mo.scroll);
         const Json& d = m["dock"];
         auto& md = mo.dock;
         readSpring(d.at("magnify.enter"), md.magnifyEnter);
@@ -644,6 +754,18 @@ bool Config::load(const std::wstring& dir) {
         readSpring(m.at("controlCenter.endBounceDown"), mo.controlCenter.endBounceDown);
         readD(m.at("controlCenter.endBounceAmplitude"), mo.controlCenter.endBounceAmplitude);
         mo.controlCenter.endBounceAmplitude = std::clamp(mo.controlCenter.endBounceAmplitude, 0.0, 1.0);
+        readSpring(m.at("controlCenter.edit.badges"), mo.controlCenter.edit);
+        readSpring(m.at("controlCenter.edit.slots"), mo.controlCenter.editSlots);
+        readD(m.at("controlCenter.edit.slotsDelay"), mo.controlCenter.editSlotsDelay);
+        readSpring(m.at("controlCenter.edit.move"), mo.controlCenter.move);
+        readSpring(m.at("controlCenter.edit.lift"), mo.controlCenter.lift);
+        readSpring(m.at("controlCenter.edit.remove"), mo.controlCenter.remove);
+        readSpring(m.at("controlCenter.edit.resize"), mo.controlCenter.resize);
+        readD(m.at("controlCenter.edit.slotsReappear"), mo.controlCenter.slotsReappear);
+        mo.controlCenter.slotsReappear = std::clamp(mo.controlCenter.slotsReappear, 0.0, 5.0);
+        readD(m.at("controlCenter.edit.dragThreshold"), mo.controlCenter.dragThreshold);
+        mo.controlCenter.editSlotsDelay = std::clamp(mo.controlCenter.editSlotsDelay, 0.0, 3.0);
+        mo.controlCenter.dragThreshold = std::clamp(mo.controlCenter.dragThreshold, 1.0, 30.0);
         readSpring(m.at("spotlight.show"), mo.spotlight.show);
         readSpring(m.at("spotlight.hide"), mo.spotlight.hide);
         readSpring(m.at("spotlight.expand"), mo.spotlight.expand);

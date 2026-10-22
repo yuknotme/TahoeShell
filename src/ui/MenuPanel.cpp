@@ -60,6 +60,7 @@ void MenuPanel::markDirty() {
 void MenuPanel::layoutRows() {
     const auto& mt = env_.cfg->theme().menu;
     font_ = design().font(mt.fontSize, scale_);
+    headerFont_ = design().font(mt.headerSize, scale_, DWRITE_FONT_WEIGHT_SEMI_BOLD);
     hasIcons_ = false;
     for (auto& it : items_) hasIcons_ |= !it.icon.empty() && design().symbolCode(it.icon) != 0;
     textX_ = pt(hasIcons_ ? mt.textInsetIcons : mt.textInset);
@@ -76,8 +77,9 @@ void MenuPanel::layoutRows() {
         yExact += h;
         r.h = std::round(yExact) - r.y;
         if (it.separator) continue;
-        r.title = design().layout(font_, it.title, 4000, r.h);
-        maxTitle = std::max(maxTitle, design().measure(font_, it.title));
+        const Font& f = it.header ? headerFont_ : font_;
+        r.title = design().layout(f, it.title, 4000, r.h);
+        maxTitle = std::max(maxTitle, design().measure(f, it.title));
         if (!it.shortcut.empty()) {
             r.shortcut = design().layout(font_, it.shortcut, 4000, r.h);
             maxShortcut = std::max(maxShortcut, design().measure(font_, it.shortcut));
@@ -160,7 +162,7 @@ int MenuPanel::itemAt(POINT p) const {
     if (!open_ || !contains(p)) return -1;
     float y = (float)(p.y - content_.top);
     for (size_t i = 0; i < rows_.size(); ++i)
-        if (y >= rows_[i].y && y < rows_[i].y + rows_[i].h) return items_[i].separator ? -1 : (int)i;
+        if (y >= rows_[i].y && y < rows_[i].y + rows_[i].h) return items_[i].separator || items_[i].header ? -1 : (int)i;
     return -1;
 }
 
@@ -171,7 +173,7 @@ RECT MenuPanel::itemScreenRect(int index) const {
 }
 
 void MenuPanel::setHighlight(int index) {
-    if (index >= 0 && (index >= (int)items_.size() || items_[index].separator)) index = -1;
+    if (index >= 0 && (index >= (int)items_.size() || items_[index].separator || items_[index].header)) index = -1;
     if (index == highlight_) return;
     highlight_ = index;
     markDirty();
@@ -263,6 +265,10 @@ void MenuPanel::render() {
             float y = std::floor(r.y + r.h * 0.5f);
             d2d->FillRectangle(D2D1::RectF(pt(mt.separatorInset), y, width_ - pt(mt.separatorInset), y + std::max(1.0f, scale_)),
                                color(pal.menuSeparator));
+            continue;
+        }
+        if (it.header) {
+            if (r.title) d2d->DrawTextLayout(D2D1::Point2F(textX_, r.y), r.title.Get(), color(pal.menuDisabled));
             continue;
         }
         bool hl = (int)i == highlight_ && it.enabled && showHighlight;

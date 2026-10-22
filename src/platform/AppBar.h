@@ -14,6 +14,9 @@ public:
     bool reserve(UINT edge, const RECT& monitor, int thickness);
     void remove();
     void onFullscreen(FullscreenCallback cb) { fullscreenCb_ = std::move(cb); }
+    // Своё окно во весь экран (затемнение в режиме правки Пункта управления) Windows тоже считает «полноэкранной
+    // программой» — пока оно показано, такие сообщения не прячут панели
+    static void setSuppressFullscreen(bool on);
 
 private:
     static LRESULT CALLBACK wndProc(HWND, UINT, WPARAM, LPARAM);

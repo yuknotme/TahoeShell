@@ -1,0 +1,7 @@
+// Стекло окна галереи «Изменить элементы управления» поверх обоев Mac пользователя (кадр до открытия галереи).
+// Сравнивать с кадром пустой галереи (поиск без результатов): tools/compare/gallery-glass.py
+{"out": "../../build/compare/gallery-glass-ours.png", "scale": 1.0,
+ "image": "../../reference/user/mac/gallery-wall.png", "crop": [585, 40, 750, 912],
+ "glass": {"style": "window.light", "shaders": "../../shaders",
+           "shapes": [{"rect": [6.5, 5.5, 736, 900], "radius": 26, "exponent": 2.6}]},
+ "items": []}

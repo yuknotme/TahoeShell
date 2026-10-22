@@ -53,13 +53,21 @@ public:
     bool windowMode = false;
     // Поверх всех, но с клавиатурным фокусом (Spotlight): закрывается при уходе фокуса; задать до первого show()
     bool takesFocus = false;
+    // Окну с фокусом — закрываться, когда фокус уходит (Spotlight). Галерея элементов управления остаётся:
+    // её закрывают «Готово», Esc и щелчок мимо, а не уведомление или программа, перехватившая фокус
+    bool hideOnDeactivate = true;
     // Пружины появления/исчезновения; nullptr — как у Пункта управления
     const SpringParams* openSpring = nullptr;
     const SpringParams* closeSpring = nullptr;
     std::wstring windowTitle = L"TahoeShell";
     void moveBy(int dx, int dy);
     HWND inputWindow() const { return hit_; }
+    HWND visualWindow() const { return visual_; }
     RECT ignoreClickRect{};
+    // Клик в этой точке экрана не закрывает окно (Пункт управления в режиме правки и галерея — одно целое)
+    std::function<bool(POINT)> keepOpenAt;
+    // Поднять окна наверх среди «поверх всех» (над затемнением экрана в режиме правки)
+    void raise();
     std::function<void()> onHidden;
     // Нажатие кнопки мыши где угодно на экране (из потока хуков): закрывает окна, по которым промахнулись
     static void onGlobalMouse(WPARAM msg, POINT pt);
@@ -77,11 +85,13 @@ protected:
     // Окно стало активным / неактивным (обычное окно — настройки: светофор серый, когда окно не в фокусе)
     virtual void onActivated(bool active) {}
 
-    // Стеклянная фигура в координатах содержимого
+    // Стеклянная фигура в координатах содержимого; clip — обрезка прямоугольником (координаты содержимого, px)
     void glassShape(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, const GlassStyle& style, RectF r,
-                    float radius, float opacity, float lensScale = 1.0f, const GlassGlow* glow = nullptr);
+                    float radius, float opacity, float lensScale = 1.0f, const GlassGlow* glow = nullptr, const RectF* clip = nullptr);
     float pt(float v) const { return v * scale_; }
     float margin() const { return margin_; }
+    // Новый прямоугольник содержимого у открытого окна (тот же монитор и фон) — окно растёт без повторного появления
+    void reshow(const RECT& content) { show(content, monitor_, backdrop_); }
     void updateHitRegion();
     void markDirty() { invalidate(); }
     float backdropLuminance() const; // средняя яркость фона под окном, < 0 — неизвестно

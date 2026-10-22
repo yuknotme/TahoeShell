@@ -54,6 +54,10 @@ struct GlassStyle {
     float shadowRadius = 12.0f;
     float shadowOpacity = 0.10f;
     float shadowOffsetY = 3.0f;
+    // Материал окна [M] (галерея «Изменить элементы управления» Tahoe над обоями Mac пользователя): размытые обои
+    // в CIELAB — светлота сжимается в светлый диапазон L' = labScale·L + labOffset, хрома ×labChroma, оттенок
+    // сдвигается на (labTintA, labTintB). Синий под окном так становится лавандовым, как у Mac. labScale ≤ 0 — выкл.
+    float labScale = 0.0f, labOffset = 0.0f, labChroma = 1.0f, labTintA = 0.0f, labTintB = 0.0f;
 };
 
 struct Palette {
@@ -141,6 +145,9 @@ struct MenuBarTheme {
     float textToneJump = 0.12f;        // скачок яркости фона больше этого (смена обоев, окно) — решаем заново по середине
     std::wstring dateFormat = L"ddd d MMM";
     bool allMonitors = true;
+    // Элементы управления в строке меню (галерея → «Добавить в строку меню»): id из ui/Controls.h, правый — первый
+    std::vector<std::string> controls;
+    float controlSymbol = 14;          // символ элемента в строке меню, кегль
 };
 
 struct MenuTheme {
@@ -153,7 +160,8 @@ struct MenuTheme {
     float textInsetIcons = 37;
     float iconCenter = 23;
     float iconSize = 10.4f;  // символ SF «малого» масштаба при тексте 13 pt
-    float checkCenter = 11;  // центр галочки в меню без значков
+    float checkCenter = 14.5f; // центр галочки в меню без значков
+    float headerSize = 11;   // заголовок раздела меню («Размер»)
     float rightInset = 15;
     float shortcutGap = 32;
     float separatorHeight = 11;
@@ -212,11 +220,19 @@ struct DockTheme {
     float minIconSize = 24, maxIconSize = 96; // пределы при изменении размера за разделитель
 };
 
+// Модуль Пункта управления в настройках: id элемента (ui/Controls.h), размер ("small" 1×1, "medium" 2×1, "large" 2×2,
+// "wide" 4×1; пусто — по умолчанию) и место в сетке (колонка, ряд; −1 — первое свободное место по порядку)
+struct ModuleSlot {
+    std::string id;
+    std::string size;
+    int col = -1, row = -1;
+};
+
 // Пункт управления и индикатор громкости [M] по apple-press/control-center.jpg и tahoe-2025/ms-volume-brightness.png
 struct ControlCenterTheme {
-    // Какие модули показывать и в каком порядке (раскладываются по сетке слева направо, сверху вниз)
-    std::vector<std::string> modules{"wifi", "nowPlaying", "bluetooth", "appearance", "overview", "project",
-                                     "calculator", "screenshot", "focus", "display", "sound"};
+    // Какие модули показывать и где (без места — раскладываются по сетке слева направо, сверху вниз)
+    std::vector<ModuleSlot> modules{{"wifi"}, {"nowPlaying"}, {"bluetooth"}, {"appearance"}, {"overview"}, {"project"},
+                                    {"calculator"}, {"screenshot"}, {"focus"}, {"display"}, {"sound"}};
     float cell = 64;          // размер ячейки сетки (круглая кнопка)
     float gap = 12;
     int columns = 4;
@@ -266,6 +282,54 @@ struct ControlCenterTheme {
     // приглушена (250 → 238). Центр — тот же, что у таблетки. Плитка при этом не меняется
     float knobPressWidth = 26, knobPressHeight = 20, knobPressRadius = 8;
     float knobPressFill = 0.15f, knobPressEdge = 0.45f, knobPressDim = 0.08f;
+    // Размеры элементов [M] галерея Mac пользователя (rec13): средняя кнопка 2×1 — значок без круга с центром в 31 pt
+    // от левого края, название полужирным 13.5 pt с 55 pt (до трёх строк, по центру по высоте); большая 2×2 — значок
+    // в (31, 32.5), название снизу слева с 13 pt, нижняя базовая линия в 121 pt; компактный ползунок 2×1 — название
+    // в (17, 26), полоса от 44 pt до правого края − 17 на высоте 42, динамик в 26 pt, кнопка выхода звука вверху справа
+    float mediumIconX = 31, mediumSymbol = 20, mediumTitleX = 55, mediumTitleSize = 12, mediumTitleLine = 15;
+    float mediumTitleRight = 15; // [M] rec16: справа от названия кнопки 2×1 — столько pt (длинное слово переносится)
+    float largeSymbolX = 31, largeSymbolY = 32.5f, largeSymbol = 22, largeTitleX = 13, largeTitleBaseline = 121, largeTitleLine = 14;
+    float compactTitleX = 17, compactTitleBaseline = 26, compactTrackStart = 44, compactTrackEndInset = 17, compactIconX = 26;
+    float compactButtonX = 26, compactButtonY = 21;
+    float batterySymbol = 22, batteryTextSize = 13; // «Аккумулятор» 2×1: символ батареи и «100 %» по центру
+    // Режим правки [M] Mac пользователя (rec13/rec14): у модулей — кружок «−» 20 pt с центром в 7 pt от левого верхнего
+    // угла; под модулями — пустые ячейки-круги, сетка не ниже editRows рядов и всегда с одним свободным рядом снизу;
+    // весь экран, кроме Пункта управления и галереи, затемнён на editDim; поднятый модуль увеличен в liftScale раз
+    float badgeSize = 20, badgeOffset = 7, badgeMinusWidth = 9, badgeMinusHeight = 2;
+    Color badgeFill{0, 0, 0, 0}, badgeGlyph{0.12f, 0.12f, 0.14f, 1}; // кружок — стекло editBadge, заливка поверх — прозрачная
+    int editRows = 8;
+    // [M] rec16: место, куда ляжет модуль, — «лунка»: стекло пустой ячейки вполовину, формой модуля
+    float editDim = 0.11f, liftScale = 1.06f, dropOpacity = 0.5f;
+    // [M] Пустая ячейка — стекло editSlot (над синими обоями лавандовое: 103/107/213 при обоях 47/75/166)
+    float slotOpacity = 1.0f;
+};
+
+// Галерея «Изменить элементы управления» [M] Mac пользователя (rec13, rec14: 1080p, 1 px = 1 pt): окно 736 × 900 без
+// заголовка, по центру по горизонтали и чуть выше середины. Слева — поиск и разделы (строка 46, значок 26), справа —
+// разделы с элементами настоящего размера Пункта управления (ячейка 64, промежуток 12, 6 колонок) и подписями 11 pt,
+// снизу — подсказка и «Готово». Все размеры — pt от левого верхнего угла окна
+struct GalleryTheme {
+    float width = 736, height = 900, radius = 26, topFraction = 0.25f, screenMargin = 16;
+    float sidebarWidth = 246;                   // линия-разделитель — по этой границе
+    float searchX = 21, searchY = 21.5f, searchWidth = 203, searchHeight = 26, searchIconX = 14.5f, searchTextX = 28.5f;
+    float focusRing = 3.5f;
+    float itemX = 20.5f, itemTop = 58.5f, itemWidth = 205, itemHeight = 46, itemRadius = 10;
+    float itemIcon = 26, itemIconX = 23, itemTextX = 47, itemTextSize = 13;
+    float scrollbarWidth = 10, sidebarScrollbarX = 231.5f, sidebarScrollbarTop = 61.5f;
+    float contentScrollbarRight = 1.5f, contentScrollbarTop = 23.5f;
+    float headerX = 262.5f, gridX = 269.5f, headerSize = 13, firstBaseline = 26.5f, headerToTiles = 23.5f;
+    int columns = 6;
+    float captionSize = 11, captionLine = 14, captionBaseline = 16.5f, captionToDivider = 28, dividerToHeader = 25;
+    float dividerRight = 18.5f;
+    float barTop = 827.5f, hintX = 264.5f, hintSize = 13, hintBaseline = 34, hintLine = 16;
+    float doneWidth = 70, doneHeight = 28, doneRight = 20, doneBottom = 22, doneTextSize = 13;
+    float badgeSize = 20, badgeOffset = 5.5f;   // «+» у элемента под курсором: центр от его левого верхнего угла
+    Color doneColor{0.063f, 0.431f, 0.973f, 1}, addBadge{0.204f, 0.78f, 0.349f, 1};
+    Color selection{0, 0, 0, 0.16f}, separator{0, 0, 0, 0.13f}, scrollKnob{0.455f, 0.455f, 0.455f, 1};
+    Color scrollTrack{1, 1, 1, 0.55f};
+    // [M] Текст на светлом стекле окна — фон, затемнённый на ~130/255 (plus-darker): чёрный ≈ 0.75 поверх фона.
+    // В тёмном оформлении — подписи палитры
+    Color label{0, 0, 0, 0.75f};
 };
 
 // Spotlight [M] — запись экрана WWDC25 (MacBook Pro 14", 0.866 px/pt)
@@ -377,7 +441,13 @@ struct Theme {
     GlassStyle glassDark, glassLight;
     GlassStyle menuGlassDark, menuGlassLight;
     GlassStyle controlGlassDark, controlGlassLight;
+    GlassStyle windowGlassDark, windowGlassLight; // окна-стекло (галерея элементов управления)
+    GlassStyle windowSidebarGlassDark, windowSidebarGlassLight; // их боковая панель (розовее и ровнее по светлоте)
+    GlassStyle galleryTileGlassDark, galleryTileGlassLight;     // плитки в галерее — «стекло на стекле»
+    GlassStyle editSlotGlassDark, editSlotGlassLight;           // пустые ячейки Пункта управления в режиме правки
+    GlassStyle editBadgeGlassDark, editBadgeGlassLight;         // кружки «−» у модулей в режиме правки
     ControlCenterTheme controlCenter;
+    GalleryTheme gallery;
     SpotlightTheme spotlight;
     TrayPopupTheme trayPopup;
     StackTheme stack;
@@ -417,6 +487,7 @@ struct Theme {
     GlassDebug glassDebug = GlassDebug::Off;
     // [M] «Непрерывные» углы скруглённых прямоугольников Tahoe: показатель суперэллипса (2 — обычная дуга)
     float cornerExponent = 2.6f;
+    float scrollLine = 20.0f;   // pt на одну «строку» прокрутки колесом (строк за щелчок — из настроек Windows)
 };
 
 struct Motion {
@@ -424,6 +495,7 @@ struct Motion {
     double restDistance = 0.001;
     double caretBlink = 0.53;       // курсор ввода (Spotlight, поиск в настройках): полупериод мигания, с
     SpringParams switchKnob{0.24, 0.82}; // «таблетка» переключателя в настройках
+    SpringParams scroll{0.30, 1.0};      // прокрутка колесом: видимое положение догоняет цель
     struct {
         SpringParams magnifyEnter{0.18, 0.95}, magnifyExit{0.28, 1.0};
         bool launchBounce = true;   // «Анимировать открывающиеся программы»
@@ -465,6 +537,13 @@ struct Motion {
         // затем возврат с просадкой ~6 % ниже обычного и успокоение к ~0.6 с
         SpringParams endBounceUp{0.30, 1.0}, endBounceDown{0.45, 0.6};
         double endBounceAmplitude = 0.31;
+        // Режим правки [M] rec13: кружки «−» появляются сразу, пустые ячейки и затемнение экрана — через ~0.8 с после
+        // открытия галереи, за ~0.1 с. Модули при перестановке едут пружиной move, поднятый модуль — lift
+        SpringParams edit{0.12, 1.0}, editSlots{0.12, 1.0}, move{0.30, 0.86}, lift{0.16, 0.9}, remove{0.18, 1.0};
+        SpringParams resize{0.32, 0.9}; // смена размера модуля (меню «Размер»): форма перетекает, содержимое — сменяется
+        double editSlotsDelay = 0.8;
+        double slotsReappear = 1.0;  // [M] rec16: ячейки удалённого модуля пустеют и проявляются кругами через ~1 с
+        double dragThreshold = 4;    // pt: столько надо сдвинуть мышь с зажатой кнопкой, чтобы модуль «оторвался»
     } controlCenter;
     struct {
         SpringParams show{0.10, 1.0}, hide{0.12, 1.0}, expand{0.27, 0.70}, collapse{0.36, 1.0};
@@ -508,6 +587,7 @@ public:
         theme_.dock.magnifiedSize = iconSize * k;
     }
     void setAutohideForTest(bool on) { motion_.dock.autohide = on; }
+    void setMenuBarControlsForTest(std::vector<std::string> list) { theme_.menuBar.controls = std::move(list); }
     // Самопроверка «Джинна»: эффект включён и окно сворачивается в Dock, что бы ни стояло в настройках (только в памяти)
     void setMinimizeForTest() {
         motion_.dock.genie.enabled = true;
@@ -525,6 +605,11 @@ public:
     }
     const GlassStyle& menuGlass() const { return isDark() ? theme_.menuGlassDark : theme_.menuGlassLight; }
     const GlassStyle& controlGlass() const { return isDark() ? theme_.controlGlassDark : theme_.controlGlassLight; }
+    const GlassStyle& windowGlass() const { return isDark() ? theme_.windowGlassDark : theme_.windowGlassLight; }
+    const GlassStyle& windowSidebarGlass() const { return isDark() ? theme_.windowSidebarGlassDark : theme_.windowSidebarGlassLight; }
+    const GlassStyle& galleryTileGlass() const { return isDark() ? theme_.galleryTileGlassDark : theme_.galleryTileGlassLight; }
+    const GlassStyle& editSlotGlass() const { return isDark() ? theme_.editSlotGlassDark : theme_.editSlotGlassLight; }
+    const GlassStyle& editBadgeGlass() const { return isDark() ? theme_.editBadgeGlassDark : theme_.editBadgeGlassLight; }
 
 private:
     std::wstring dir_;

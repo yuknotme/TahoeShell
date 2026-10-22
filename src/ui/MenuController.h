@@ -14,8 +14,10 @@ public:
     void destroy();
 
     void openFromBar(MenuBar* bar, int titleIndex);
-    // Открыть произвольное меню у точки (контекстные меню Dock и т.п.)
-    void openAt(std::vector<MenuItem> items, POINT anchor, const MonitorInfo& monitor, Backdrop* backdrop, bool above = false);
+    // Открыть произвольное меню у точки (контекстные меню Dock и т.п.). flipRightX ≥ 0 — не влезает вправо: правый край
+    // меню встаёт сюда (контекстное меню у курсора — по другую сторону курсора, как в macOS)
+    void openAt(std::vector<MenuItem> items, POINT anchor, const MonitorInfo& monitor, Backdrop* backdrop, bool above = false,
+                int flipRightX = -1);
     // Самопроверка: клавиша как от пользователя; глубина открытых панелей
     void testKey(DWORD vk) { if (depth_ > 0) onKey(vk); }
     int depth() const { return depth_; }
@@ -39,7 +41,8 @@ private:
     bool onKey(DWORD vk);
     void startTracking();
     void stopTracking();
-    void openRoot(std::vector<MenuItem> items, POINT anchor, const MonitorInfo& monitor, Backdrop* backdrop, bool above = false);
+    void openRoot(std::vector<MenuItem> items, POINT anchor, const MonitorInfo& monitor, Backdrop* backdrop, bool above = false,
+                  int flipRightX = -1);
     void openSubmenu(int level, int index);
     void truncate(int level); // закрыть панели глубже level
     void activate(int level, int index);

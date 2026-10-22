@@ -3,6 +3,7 @@
 #include "design/Design.h"
 #include "platform/TrayHost.h"
 #include "ui/GlassPopup.h"
+#include "ui/SmoothScroll.h"
 #include "ui/MenuModel.h"
 #include "ui/TrayIconImage.h"
 
@@ -22,6 +23,7 @@ public:
     std::function<bool()> autostartGet;
     std::function<void(bool)> autostartSet;
     std::function<void()> onQuit, onOpenConfigFolder;
+    std::function<void()> onEditControls; // галерея «Изменить элементы управления»
     // Меню кнопки выбора (как NSPopUpButton): пункты и левый верхний угол меню на экране.
     // Не задано — кнопка выбора просто переключает на следующий вариант
     std::function<void(std::vector<MenuItem> items, POINT anchor)> onPopupMenu;
@@ -130,7 +132,8 @@ private:
     std::vector<int> back_, forward_;
     float width_ = 0, height_ = 0;
     RectF sidebar_, search_, nav_;
-    float scroll_ = 0, contentH_ = 0;
+    SmoothScroll scroll_;     // плавная прокрутка раздела, px
+    float contentH_ = 0;
 
     // Ввод
     int dragRow_ = -1;

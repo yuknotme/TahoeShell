@@ -7,7 +7,7 @@
 //     Таблицу d(x) считает C++ (64 значения) — шейдер только интерполирует;
 //   * размытие (mip + тент) + доля почти резкого слоя (clarity) [M]: Mac оставляет под стеклом ~25 % фона
 //     с размытием ~1 px — линии видны сквозь плашку;
-//   * насыщенность, тинт;
+//   * материал окна (светлота и хрома в CIELAB), насыщенность, тинт;
 //   * ровная светлая кромка (rim) + направленный блик + тонкий контур (outline) снаружи;
 //   * свечение изнутри у курсора (наведение, нажатие);
 //   * мягкая тень из того же SDF.
@@ -30,6 +30,8 @@ cbuffer Glass : register(b0)
     float4 glow;            // свечение изнутри: центр x, y (px), радиус (px), сила
     float4 lift;            // подъём тёмного: насколько (над чёрным), ширина по яркости; вибрантность (степень), —
     float4 extra2;          // clarity (доля почти резкого слоя), его mip; rimFromGlass (кромка поверх цвета стекла); adaptAmountDark
+    float4 labA;            // материал окна в CIELAB: светлота L' = x·L + y, хрома ×z; w > 0 — включено
+    float4 labB;            // оттенок материала: сдвиг a, сдвиг b
     float4 lut[16];         // d(x)/maxDisplacement для x = 0..1, 64 значения
 };
 
@@ -70,6 +72,52 @@ float lutAt(float x)
     float a = lut[i >> 2][i & 3];
     float b = lut[j >> 2][j & 3];
     return lerp(a, b, f - i);
+}
+
+// sRGB ↔ CIELAB (D65). Материал окон Tahoe [M] (галерея «Изменить элементы управления», Mac пользователя):
+// размытые обои, у которых светлота сжата в светлый диапазон, а оттенок держится по Lab — поэтому синий
+// под окном становится лавандовым, а не голубым, как при смешивании с белым в RGB
+float3 srgbToLinear(float3 c)
+{
+    c = saturate(c);
+    return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
+}
+
+float3 linearToSrgb(float3 c)
+{
+    c = saturate(c);
+    return c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1.0 / 2.4) - 0.055;
+}
+
+float3 labF(float3 t)
+{
+    t = max(t, 0.0);
+    return t > 0.008856 ? pow(t, 1.0 / 3.0) : t * 7.787 + 16.0 / 116.0;
+}
+
+float3 labFInv(float3 t)
+{
+    return t > 0.206893 ? t * t * t : (t - 16.0 / 116.0) / 7.787;
+}
+
+static const float3 kWhite = float3(0.95047, 1.0, 1.08883);
+
+float3 toLab(float3 srgb)
+{
+    float3 l = srgbToLinear(srgb);
+    float3 xyz = float3(dot(l, float3(0.4124, 0.3576, 0.1805)), dot(l, float3(0.2126, 0.7152, 0.0722)),
+                        dot(l, float3(0.0193, 0.1192, 0.9505))) / kWhite;
+    float3 f = labF(xyz);
+    return float3(116.0 * f.y - 16.0, 500.0 * (f.x - f.y), 200.0 * (f.y - f.z));
+}
+
+float3 fromLab(float3 lab)
+{
+    float fy = (lab.x + 16.0) / 116.0;
+    float3 xyz = labFInv(float3(fy + lab.y / 500.0, fy, fy - lab.z / 200.0)) * kWhite;
+    float3 l = float3(dot(xyz, float3(3.2406, -1.5372, -0.4986)), dot(xyz, float3(-0.9689, 1.8758, 0.0415)),
+                      dot(xyz, float3(0.0557, -0.2040, 1.0570)));
+    return linearToSrgb(l);
 }
 
 float3 sampleBlurred(float2 uv, float lod)
@@ -153,6 +201,13 @@ float4 PSMain(VSOut input) : SV_Target
     else
     {
         c = tint.rgb;
+    }
+    // Материал окна: светлота и насыщенность — в Lab (до остальных поправок тона)
+    if (labA.w > 0.0)
+    {
+        float3 lab = toLab(c);
+        lab = float3(lab.x * labA.x + labA.y, lab.y * labA.z + labB.x, lab.z * labA.z + labB.y);
+        c = fromLab(lab);
     }
 
     // --- тон ---

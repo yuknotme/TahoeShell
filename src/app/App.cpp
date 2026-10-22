@@ -18,6 +18,7 @@ constexpr UINT_PTR kTimerSnapshot = 2;
 constexpr UINT_PTR kTimerSnapshotShoot = 3;
 constexpr UINT_PTR kTimerSelfTest = 4;
 constexpr UINT_PTR kTimerTrayResync = 5;
+constexpr UINT_PTR kTimerControls = 6;   // лупа, экранный диктор… включаются не сразу — состояние перечитываем позже
 constexpr int kHotkeyQuit = 1;
 constexpr int kHotkeySpotlight = 2;
 App* g_app = nullptr;
@@ -85,7 +86,10 @@ void App::createDisplays() {
     monitors_ = enumerateMonitors();
     for (size_t i = 0; i < monitors_.size(); ++i) {
         auto b = std::make_unique<Backdrop>();
-        if (capture::visible()) {
+        if (Backdrop::wallpaperOverridden()) {
+            // --backdrop: стекло видит только заданную картинку (сравнение снимков с кадрами Mac)
+            b->startWallpaper(dev_, monitors_[i].handle, monitors_[i].rect);
+        } else if (capture::visible()) {
             // Панели видны на скриншотах — захват экрана видел бы и сами панели. Фон собираем сами:
             // обои + захваты окон, лежащих под панелями
             if (!b->startComposite(dev_, monitors_[i].handle, monitors_[i].rect, &captures_, cfg_.theme().desktopMaxFps))
@@ -110,6 +114,18 @@ void App::createDisplays() {
         trayPins_.setPinned(icon, false);
         trayLayoutChanged();
     };
+    env.controls = &controls_;
+    env.onControl = [this](MenuBar* b, ControlId id, RECT r) { menuBarControl(b, id, r); };
+    env.onControlMenu = [this](MenuBar* b, ControlId id, POINT at) {
+        MenuItem remove;
+        remove.title = L"Убрать из строки меню";
+        remove.action = [this, id] { setMenuBarControl(id, false); };
+        MenuItem edit;
+        edit.title = L"Изменить элементы управления…";
+        edit.action = [this] { startEditingControls(); };
+        menus_.openAt({remove, MenuItem::sep(), edit}, POINT{at.x, at.y + (LONG)std::round(cfg_.theme().menu.gap * b->scale())},
+                      b->monitor(), b->backdrop());
+    };
     env.appWindow = wnd_;
     env.requestFrame = [this] { requestFrame(); };
     for (size_t i = 0; i < monitors_.size(); ++i) {
@@ -122,8 +138,12 @@ void App::createDisplays() {
 }
 
 void App::destroyDisplays() {
+    finishEditingControls();
     menus_.forgetBackdrops();
     cc_.forgetBackdrops();
+    gallery_.forgetBackdrops();
+    ghost_.forgetBackdrops();
+    ccBar_ = nullptr;
     hud_.forgetBackdrops();
     stack_.forgetBackdrops();
     trayPopup_.forgetBackdrops();
@@ -189,6 +209,7 @@ bool App::init() {
     QueryPerformanceCounter(&lastTick_);
 
     if (!opts_.appearance.empty()) cfg_.forceAppearance(opts_.appearance == L"light" ? "light" : "dark");
+    if (!opts_.backdropImage.empty()) Backdrop::setWallpaperOverride(opts_.backdropImage);
     if (!cfg_.load(opts_.configDir)) TLOG("app: config incomplete, using defaults where missing");
     capture::setVisible(cfg_.theme().captureVisible);
 
@@ -239,10 +260,47 @@ bool App::init() {
     spotlight_.setServices(&search_, &icons_);
     spotlight_.onAction = [this](const std::string& a) { runSpotlightAction(a); };
     devices_.start(wnd_);
+    {
+        Controls::Services cs;
+        cs.audio = &audio_;
+        cs.brightness = &brightness_;
+        cs.net = &net_;
+        cs.media = &media_;
+        cs.devices = &devices_;
+        cs.tracker = &tracker_;
+        cs.cfg = &cfg_;
+        cs.appWindow = wnd_;
+        cs.setUser = [this](const std::string& path, Json value) {
+            if (!opts_.selfTestDir.empty()) return; // самопроверка user.json не трогает
+            cfg_.setUser(path, std::move(value));
+            reloadConfig();
+            settings_.invalidate();
+        };
+        controls_.setServices(cs);
+    }
     cc_.setServices({&audio_, &brightness_, &net_, &media_, &devices_});
-    cc_.onHidden = [this] { setCcActive(hud_.isOpen()); };
-    cc_.onEditControls = [this] { showSettings(SettingsWindow::PaneId::ControlCenter); };
+    cc_.setControls(&controls_);
+    cc_.onHidden = [this] {
+        setCcActive(hud_.isOpen());
+        finishEditingControls(); // клик мимо Пункта управления и галереи — правка закончена
+    };
+    cc_.onEditControls = [this] { startEditingControls(); };
+    cc_.onModulesChanged = [this](std::vector<ModuleSlot> slots) { saveModules(std::move(slots)); };
+    cc_.onModuleMenu = [this](ControlId id, ControlSize size, POINT at) { showModuleMenu(id, size, at); };
+    gallery_.init(popupEnv);
+    gallery_.setControls(&controls_);
+    gallery_.artwork = [this] { return cc_.artwork(); };
+    gallery_.onDone = [this] { finishEditingControls(); };
+    gallery_.onHidden = [this] { finishEditingControls(); };
+    gallery_.onAddMenu = [this](ControlId id, ControlSize size, POINT at) { showAddControlMenu(id, size, at); };
+    gallery_.onDrag = [this](ControlGallery::Drag d, ControlId id, ControlSize size, POINT at) { galleryDrag(d, id, size, at); };
+    // Галерея и Пункт управления в режиме правки — одно целое: клик по одному не закрывает другое
+    gallery_.keepOpenAt = [this](POINT p) { return cc_.isOpen() && PtInRect(&cc_.contentRect(), p); };
+    ghost_.init(popupEnv);
+    ghost_.setControls(&controls_);
+    ghost_.artwork = [this] { return cc_.artwork(); };
     settings_.init(popupEnv);
+    settings_.onEditControls = [this] { startEditingControls(); };
     settings_.onChange = [this](const std::string& path, Json value) {
         bool allBefore = cfg_.theme().menuBar.allMonitors;
         cfg_.setUser(path, std::move(value));
@@ -374,6 +432,10 @@ bool App::init() {
         }
         TLOG("app: spotlight hotkey %s busy", narrow(combo).c_str());
     }
+    // Всё создано — уведомления о смене экранов и настроек дальше обрабатываем; смену мониторов, пропущенную
+    // во время запуска, догоняем сразу
+    ready_ = true;
+    checkMonitors();
     watchFiles();
     if (!opts_.snapshotPath.empty()) SetTimer(wnd_, kTimerSnapshot, 3000, nullptr);
     if (!opts_.selfTestDir.empty()) startSelfTest();
@@ -400,6 +462,10 @@ void App::shutdown() {
     g_taskbar = nullptr;
     g_appWnd = nullptr;
     menus_.destroy();
+    editingControls_ = false;
+    gallery_.destroy();
+    ghost_.destroy();
+    dim_.destroy();
     cc_.destroy();
     hud_.destroy();
     spotlight_.destroy();
@@ -451,16 +517,27 @@ void App::frame() {
     for (auto& b : bars_) anim |= b->tick(dt);
     anim |= menus_.tick(dt);
     anim |= cc_.tick(dt);
+    anim |= gallery_.tick(dt);
+    anim |= ghost_.tick(dt);
     anim |= hud_.tick(dt);
     anim |= spotlight_.tick(dt);
     anim |= stack_.tick(dt);
     anim |= trayPopup_.tick(dt);
     anim |= settings_.tick(dt);
+    // Режим правки Пункта управления: экран темнеет вместе с появлением пустых ячеек, над затемнением — только
+    // Пункт управления, галерея и элемент «в руке»
+    dim_.set(cc_.editDim(), [this] {
+        gallery_.raise();
+        cc_.raise();
+        ghost_.raise();
+    });
 
     dock_.render(cfg_.theme().fpsOverlay ? fpsText_ : std::wstring{});
     for (auto& b : bars_) b->render();
     menus_.render();
     cc_.render();
+    gallery_.render();
+    ghost_.render();
     hud_.render();
     spotlight_.render();
     stack_.render();
@@ -484,7 +561,8 @@ void App::frame() {
             statTime_ = statWork_ = statWorkMax_ = 0;
         }
     }
-    bool pending = dock_.needsRender() || menus_.needsRender() || cc_.needsRender() || hud_.needsRender() || spotlight_.needsRender() || stack_.needsRender() || trayPopup_.needsRender() || settings_.needsRender();
+    bool pending = dock_.needsRender() || menus_.needsRender() || cc_.needsRender() || hud_.needsRender() || spotlight_.needsRender() ||
+                   stack_.needsRender() || trayPopup_.needsRender() || settings_.needsRender() || gallery_.needsRender() || ghost_.needsRender();
     for (auto& b : bars_) pending |= b->needsRender();
     // FPS-оверлей держит часы запущенными — иначе в простое кадров нет вовсе
     if (!anim && !pending && !cfg_.theme().fpsOverlay) clock_.setRunning(false);
@@ -509,6 +587,8 @@ void App::reloadConfig() {
     provider_.load(opts_.configDir, &cfg_, &tracker_);
     dock_.applyConfig();
     for (auto& b : bars_) b->applyConfig();
+    cc_.layoutChanged(); // набор модулей могли сменить (настройки, user.json)
+    gallery_.refresh();
     menuWindow_ = nullptr;
     updateAppMenus(GetForegroundWindow());
 }
@@ -725,7 +805,210 @@ void App::toggleControlCenter(MenuBar* bar) {
     POINT anchor{(icon.left + icon.right) / 2, bar->screenBottom() + (LONG)std::round(cfg_.theme().controlCenter.offsetY * bar->scale())};
     cc_.ignoreClickRect = icon; // клик по самому значку переключает, а не «закрывает и сразу открывает»
     cc_.open(anchor, bar->monitor(), bar->backdrop());
+    ccBar_ = bar;
     setCcActive(true);
+}
+
+// ───────────────────────────── элементы управления ─────────────────────────────
+
+MenuBar* App::barAt(POINT screen) const {
+    for (auto& b : bars_)
+        if (PtInRect(&b->monitor().rect, screen)) return b.get();
+    return bars_.empty() ? nullptr : bars_.front().get();
+}
+
+void App::startEditingControls() {
+    if (editingControls_) {
+        if (gallery_.isOpen()) SetForegroundWindow(gallery_.inputWindow());
+        return;
+    }
+    if (bars_.empty()) return;
+    menus_.closeAll(false);
+    MenuBar* bar = ccBar_;
+    if (!bar || !cc_.isOpen()) {
+        bar = bars_.front().get();
+        for (auto& b : bars_)
+            if (b->monitor().primary) bar = b.get();
+    }
+    if (!cc_.isOpen()) toggleControlCenter(bar);
+    if (!cc_.isOpen()) return;
+    editingControls_ = true;
+    TLOG("controls: editing started");
+    controls_.refresh();
+    // [M] rec13: Пункт управления остаётся на месте и переходит в режим правки, галерея — окно по центру экрана
+    cc_.keepOpenAt = [this](POINT p) { return gallery_.isOpen() && PtInRect(&gallery_.contentRect(), p); };
+    cc_.beginEdit();
+    gallery_.openOn(bar->monitor(), bar->backdrop());
+    if (HWND h = gallery_.inputWindow()) tracker_.excludeWindow(h);
+    cc_.raise();
+    requestFrame();
+}
+
+void App::finishEditingControls() {
+    if (!editingControls_) return;
+    editingControls_ = false;
+    TLOG("controls: editing finished (gallery %s, Control Center %s)", gallery_.isOpen() ? "open" : "closed", cc_.isOpen() ? "open" : "closed");
+    menus_.closeAll(false); // меню «+» не переживает правку
+    ghost_.end();
+    cc_.cancelGalleryDrag();
+    cc_.endEdit();
+    cc_.keepOpenAt = nullptr;
+    // «Готово»: галерея закрывается, Пункт управления остаётся открытым уже в обычном виде (как в Tahoe)
+    if (gallery_.isOpen()) gallery_.hide(true);
+    requestFrame();
+}
+
+void App::saveModules(std::vector<ModuleSlot> slots) {
+    if (!opts_.selfTestDir.empty()) {
+        cc_.testSetModules(std::optional<std::vector<ModuleSlot>>(std::move(slots))); // самопроверка: только в памяти
+        return;
+    }
+    Json arr = Json::array();
+    for (const ModuleSlot& s : slots) {
+        Json o = Json::object();
+        o.set("id", Json(s.id));
+        if (!s.size.empty()) o.set("size", Json(s.size));
+        if (s.col >= 0 && s.row >= 0) {
+            o.set("col", Json(s.col));
+            o.set("row", Json(s.row));
+        }
+        arr.push(std::move(o));
+    }
+    cfg_.setUser("theme.controlCenter.modules", std::move(arr));
+    reloadConfig();
+    settings_.invalidate();
+    gallery_.refresh();
+}
+
+void App::setMenuBarControl(ControlId id, bool present) {
+    const ControlInfo* info = controlInfo(id);
+    if (!info) return;
+    std::vector<std::string> list = cfg_.theme().menuBar.controls;
+    const auto it = std::find(list.begin(), list.end(), info->key);
+    if (present == (it != list.end())) return;
+    if (present) list.push_back(info->key); // новый — левее прежних
+    else list.erase(it);
+    if (!opts_.selfTestDir.empty()) {
+        cfg_.setMenuBarControlsForTest(std::move(list));
+        for (auto& b : bars_) b->controlsChanged();
+        return;
+    }
+    Json arr = Json::array();
+    for (const std::string& k : list) arr.push(Json(k));
+    cfg_.setUser("theme.menuBar.controls", std::move(arr));
+    reloadConfig();
+    settings_.invalidate();
+}
+
+void App::showAddControlMenu(ControlId id, ControlSize size, POINT anchor) {
+    const ControlInfo* info = controlInfo(id);
+    MenuBar* bar = barAt(anchor);
+    if (!info || !bar) return;
+    // [M] rec14: «+» — меню «Добавить в Пункт управления / Добавить в строку меню»; уже добавленное — неактивно
+    const auto& list = cfg_.theme().menuBar.controls;
+    MenuItem cc;
+    cc.title = L"Добавить в Пункт управления";
+    cc.enabled = !cc_.contains(id);
+    cc.action = [this, id, size] {
+        cc_.addControl(id, size);
+        requestFrame();
+    };
+    MenuItem mb;
+    mb.title = L"Добавить в строку меню";
+    mb.enabled = std::find(list.begin(), list.end(), info->key) == list.end();
+    mb.action = [this, id] { setMenuBarControl(id, true); };
+    menus_.openAt({cc, mb}, anchor, bar->monitor(), bar->backdrop());
+}
+
+void App::showModuleMenu(ControlId id, ControlSize current, POINT at) {
+    const ControlInfo* info = controlInfo(id);
+    MenuBar* bar = barAt(at);
+    if (!info || !bar) return;
+    // [M] rec16: «Размер» — Мелкий / Средний / Крупный с галочкой у нынешнего (у ползунков «Крупный» — во всю ширину),
+    // «Скопировать в строку меню», «Удалить». Размеров, которых у элемента нет, в меню нет; один размер — без раздела
+    std::vector<MenuItem> items, sizes;
+    for (ControlSize s : {ControlSize::Small, ControlSize::Medium, ControlSize::Large, ControlSize::Wide}) {
+        if (!sizeAllowed(*info, s)) continue;
+        MenuItem it;
+        it.title = s == ControlSize::Small ? L"Мелкий" : s == ControlSize::Medium ? L"Средний" : L"Крупный";
+        it.checked = s == current;
+        it.action = [this, id, s] {
+            cc_.setModuleSize(id, s);
+            requestFrame();
+        };
+        sizes.push_back(std::move(it));
+    }
+    if (sizes.size() > 1) {
+        items.push_back(MenuItem::section(L"Размер"));
+        for (MenuItem& it : sizes) items.push_back(std::move(it));
+        items.push_back(MenuItem::sep());
+    }
+    const auto& list = cfg_.theme().menuBar.controls;
+    MenuItem copy;
+    copy.title = L"Скопировать в строку меню";
+    copy.enabled = std::find(list.begin(), list.end(), info->key) == list.end();
+    copy.action = [this, id] { setMenuBarControl(id, true); };
+    items.push_back(std::move(copy));
+    items.push_back(MenuItem::sep());
+    MenuItem remove;
+    remove.title = L"Удалить";
+    remove.action = [this, id] {
+        cc_.removeControl(id);
+        requestFrame();
+    };
+    items.push_back(std::move(remove));
+    // Как контекстное меню macOS: левый верхний угол — у курсора, не влезает вправо — правый верхний
+    menus_.openAt(std::move(items), at, bar->monitor(), bar->backdrop(), false, at.x);
+}
+
+void App::galleryDrag(ControlGallery::Drag drag, ControlId id, ControlSize size, POINT screen) {
+    MenuBar* bar = barAt(screen);
+    switch (drag) {
+    case ControlGallery::Drag::Begin:
+        menus_.closeAll(false);
+        if (bar) ghost_.begin(id, size, screen, bar->monitor(), bar->backdrop(), true);
+        cc_.raise();
+        ghost_.raise();
+        [[fallthrough]];
+    case ControlGallery::Drag::Move:
+        ghost_.moveTo(screen);
+        cc_.dragFromGallery(id, size, screen, false);
+        break;
+    case ControlGallery::Drag::Drop: {
+        const bool placed = cc_.dragFromGallery(id, size, screen, true);
+        // Мимо Пункта управления, но на строку меню — элемент встаёт в строку меню (подсказка галереи об этом и говорит)
+        if (!placed && bar && screen.y < bar->screenBottom()) setMenuBarControl(id, true);
+        ghost_.end(!placed); // лёг в Пункт управления — модуль сам летит на место из-под «призрака»
+        break;
+    }
+    case ControlGallery::Drag::Cancel:
+        cc_.cancelGalleryDrag();
+        ghost_.end();
+        break;
+    }
+    requestFrame();
+}
+
+void App::menuBarControl(MenuBar* bar, ControlId id, const RECT& icon) {
+    const ControlInfo* info = controlInfo(id);
+    if (!info) return;
+    // Элементы с подробной панелью и ползунки — Пункт управления сразу на этой панели (в macOS — меню под значком)
+    if (info->detail || info->style == ControlStyle::Slider || info->style == ControlStyle::NowPlaying) {
+        if (!cc_.isOpen()) toggleControlCenter(bar);
+        if (info->style != ControlStyle::NowPlaying) cc_.openDetailFor(id);
+        cc_.ignoreClickRect = icon;
+        return;
+    }
+    menus_.closeAll(false);
+    controls_.perform(id);
+    controlsStateChanged();
+    SetTimer(wnd_, kTimerControls, 1200, nullptr);
+}
+
+void App::controlsStateChanged() {
+    for (auto& b : bars_) b->controlsChanged();
+    gallery_.refresh();
+    cc_.devicesChanged();
 }
 
 void App::showVolumeHud() {
@@ -811,16 +1094,23 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == 2) audio_.attachDefault();
         else if (wp == 0 && !cc_.isOpen()) showVolumeHud(); // громкость меняли клавишами или другой программой
         cc_.invalidate();
+        for (auto& b : bars_) b->controlsChanged(); // «Звук» в строке меню — символ по громкости
+        gallery_.refresh();
         return 0;
     case WM_APP_MEDIA:
         cc_.mediaChanged();
+        gallery_.refresh();
         return 0;
     case WM_APP_RADIO:
-        cc_.devicesChanged(); // Wi-Fi/Bluetooth включили — плитки и открытая панель обновляются
+        controlsStateChanged(); // Wi-Fi/Bluetooth включили — плитки, открытая панель и строка меню обновляются
         return 0;
     case WM_APP_BRIGHTNESS:
         cc_.invalidate();
+        gallery_.refresh();
         return 0;
+    case WM_POWERBROADCAST:
+        if (wp == PBT_APMPOWERSTATUSCHANGE) controlsStateChanged(); // заряд, питание от сети — «Аккумулятор»
+        return TRUE;
     case WM_APP_DEVICES:
         cc_.devicesChanged();
         return 0;
@@ -864,6 +1154,10 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             KillTimer(wnd_, kTimerTrayResync);
             trayResyncAt_ = GetTickCount64();
             trayHost_.resync();
+        } else if (wp == kTimerControls) {
+            KillTimer(wnd_, kTimerControls);
+            controls_.refresh();
+            controlsStateChanged();
         } else if (wp == kTimerSelfTest) {
             KillTimer(wnd_, kTimerSelfTest);
             runSelfTestStep();
@@ -883,6 +1177,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case WM_SETTINGCHANGE:
+        if (!ready_) return 0; // во время запуска (см. ready_)
         if (wp == SPI_SETDESKWALLPAPER)
             for (auto& b : backdrops_) {
                 b->reloadWallpaper();
@@ -892,11 +1187,13 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             cfg_.refreshAppearance();
             dock_.applyConfig();
             for (auto& b : bars_) b->applyConfig();
+            controlsStateChanged(); // «Тёмный режим» в Пункте управления, галерее и строке меню
         }
+        if (wp == SPI_SETSTICKYKEYS) controlsStateChanged();
         checkMonitors();
         return 0;
     case WM_DISPLAYCHANGE:
-        checkMonitors();
+        if (ready_) checkMonitors();
         return 0;
     case WM_QUERYENDSESSION:
         return TRUE;

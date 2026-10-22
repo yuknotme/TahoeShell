@@ -80,7 +80,7 @@ private:
     std::vector<MenuItem> items_;
     std::vector<Row> rows_;
     float width_ = 0, height_ = 0;
-    Font font_;
+    Font font_, headerFont_;
     bool hasIcons_ = false;          // есть ли в меню значки (тогда текст правее, по колонке значков)
     float textX_ = 0;
     float capY_ = 0;                 // середина заглавных относительно середины строки, px

@@ -8,6 +8,7 @@
 #include "render/Backdrop.h"
 #include "render/GlassRenderer.h"
 #include "render/Surface.h"
+#include "ui/Controls.h"
 #include "ui/MenuModel.h"
 #include "ui/TrayIconImage.h"
 
@@ -31,11 +32,15 @@ public:
         std::function<bool(const TrayIcon&)> isTrayPinned;
         std::function<void(MenuBar*)> onTrayMore;       // клик по шеврону — окно трея
         std::function<void(const TrayIcon&)> onTrayUnpin; // Ctrl+клик (⌘ на Mac) по закреплённому значку — убрать под шеврон
+        // Элементы управления в строке меню (theme.menuBar.controls): символ — по состоянию элемента
+        const Controls* controls = nullptr;
+        std::function<void(MenuBar*, ControlId, RECT)> onControl;       // клик (экранный прямоугольник значка)
+        std::function<void(MenuBar*, ControlId, POINT)> onControlMenu;  // правый клик: меню «Убрать из строки меню»
         HWND appWindow = nullptr;
         std::function<void()> requestFrame;
     };
 
-    enum class Status { Tray, TrayMore, Spotlight, ControlCenter, Clock };
+    enum class Status { Tray, TrayMore, Spotlight, ControlCenter, Clock, Control };
 
     bool create(const Env& env, const MonitorInfo& monitor, Backdrop* backdrop);
     // Экранный прямоугольник значка справа (для привязки Пункта управления и индикатора громкости)
@@ -47,6 +52,8 @@ public:
     void setTitles(std::vector<MenuTitle> titles);
     void setFullscreenHidden(bool hidden);
     void trayChanged();
+    void controlsChanged();   // состояние элементов в строке меню сменилось (Wi-Fi, звук…) — перерисовать
+    RECT controlScreenRect(ControlId id) const;
 
     // Для MenuController
     int titleAt(POINT screen) const;
@@ -73,6 +80,7 @@ private:
     struct StatusSlot {
         Status kind;
         uint64_t trayUid = 0;             // TrayIcon::uid (номер в TrayHost меняется при добавлении и удалении)
+        ControlId control = ControlId::None;
         float x = 0, w = 0;
         ComPtr<IDWriteTextLayout> layout;
     };
