@@ -186,6 +186,10 @@ void SettingsWindow::buildPanes() {
 
     panes_.push_back({PaneId::General, L"Основные", "gearshape", Color{0.56f, 0.56f, 0.58f, 1}, false,
                       {sw(L"Запускать при входе в систему", "autostart", [this] { return autostartGet && autostartGet(); }),
+                       group(text(L"Правый клик по рабочему столу и значкам на нём открывает меню Finder. Полное меню "
+                                  L"Windows — в его пункте «Меню Windows» или по Shift + правый клик."),
+                             L"Рабочий стол"),
+                       sw(L"Меню рабочего стола в стиле macOS", "theme.desktopMenu", [cfg] { return cfg->theme().desktopMenu; }),
                        group(btn(L"Файлы настроек", L"Открыть папку", [this] { if (onOpenConfigFolder) onOpenConfigFolder(); })),
                        group(btn(L"Выйти из TahoeShell и вернуть панель задач Windows", L"Выйти", [this] { if (onQuit) onQuit(); }))}});
 

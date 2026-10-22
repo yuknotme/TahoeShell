@@ -1,0 +1,54 @@
+#pragma once
+#include "ui/GlassPopup.h"
+
+namespace tahoe {
+
+// Окно в стиле macOS Tahoe поверх GlassPopup: сплошной фон окна, «непрерывные» углы, тень, светофор (серый, пока окно
+// не в фокусе; значки × − при наведении), заголовок по центру (со значком), перетаскивание за любое пустое место,
+// Esc закрывает. Наследники рисуют содержимое ниже заголовка (drawBody) и ловят в нём мышь (bodyMouse) —
+// «Свойства» и «Параметры вида» меню рабочего стола
+class TahoeWindow : public GlassPopup {
+public:
+    TahoeWindow() {
+        windowMode = true;
+        dismissOnOutsideClick = false;
+    }
+    // Размер в pt; at — левый верхний угол на экране (без него — по центру монитора)
+    void openWindow(const MonitorInfo& monitor, SIZE sizePt, std::optional<POINT> at = std::nullopt);
+    // Новая высота (pt) — окно растёт или сжимается вниз от заголовка (свернули раздел)
+    void setHeightPt(float hPt);
+    std::function<void()> onClosed;
+
+protected:
+    std::wstring title_;
+    ComPtr<ID2D1Bitmap> titleIcon_; // значок слева от заголовка
+    bool panel_ = false;            // панель: только «закрыть», мелкий серый заголовок («Параметры вида»)
+    float width_ = 0, height_ = 0;  // px
+    bool active_ = true;
+
+    virtual void drawBody(ID2D1DeviceContext* d2d, float a) = 0;
+    virtual bool bodyMouse(UINT msg, POINT p) { return false; } // true — обработано (окно не тянуть)
+    virtual bool bodyKey(UINT msg, WPARAM wp) { return false; }
+    virtual bool bodyTick(double dt) { return false; }
+    float titleHeight() const;    // px
+    ID2D1SolidColorBrush* col(Color c, float a);
+    ComPtr<ID2D1Bitmap> makeBitmap(const struct IconImage& img); // картинка значка → D2D (в потоке интерфейса)
+
+    void drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, float appear) override;
+    void drawContent(ID2D1DeviceContext* d2d, float appear) override;
+    std::vector<RECT> hitRects() override;
+    void onMouse(UINT msg, POINT local) override;
+    bool onKeyMsg(UINT msg, WPARAM wp) override;
+    bool tickContent(double dt) override { return bodyTick(dt); }
+    void onActivated(bool active) override;
+
+private:
+    int trafficAt(float x, float y) const;
+    RectF trafficRect() const;
+    bool trafficHover_ = false;
+    int trafficPress_ = -1;
+    bool movingWindow_ = false;
+    POINT moveStart_{};
+};
+
+} // namespace tahoe

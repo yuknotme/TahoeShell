@@ -55,6 +55,8 @@ enum : UINT {
     WM_APP_DEVICES,         // готов список сетей/устройств для Пункта управления (wParam = DeviceLists::Kind)
     WM_APP_WINCAPTURE,      // пришёл кадр захвата окна (platform/WindowCapture.h)
     WM_APP_TRAYCHECK,       // Explorer показывал свою панель — проверить, что окно трея по-прежнее наше
+    WM_APP_DESKTOP_RCLICK,  // правый клик по рабочему столу из потока хуков (lParam = экранная точка)
+    WM_APP_DESKTOP,         // ответ потока рабочего стола (ui/DesktopMenu: wParam — что, lParam — данные)
 };
 
 struct RectF {

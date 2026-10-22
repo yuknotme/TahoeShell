@@ -31,6 +31,7 @@ void ControlGhost::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const 
     if (size_ == ControlSize::Small) rad = w_ * 0.5f;
     else if (size_ == ControlSize::Large) rad = pt(c.cell * c.moduleRadius);
     else if (size_ == ControlSize::Wide) rad = pt(c.cell * c.sliderRadius);
+    cornerExponent_ = c.cornerExponent; // как у модулей Пункта управления
     glassShape(rtv, w, h, bg, env_.cfg->controlGlass(), r, rad, a, a);
 }
 

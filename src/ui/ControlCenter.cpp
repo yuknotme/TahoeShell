@@ -480,6 +480,19 @@ void ControlCenter::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const
     const float s = k + (1.0f - k) * a;
     const float t = detailShown_ != Id::None ? (float)std::clamp(detailT_.value(), 0.0, 1.2) : 0.0f;
     const float gridA = std::clamp(1.0f - t * 1.6f, 0.0f, 1.0f);
+    cornerExponent_ = c.cornerExponent;
+    // [M] Tahoe размывает фон за всем Пунктом управления — и между модулями (тестовые обои: σ ≈ 2.7 px в зазорах,
+    // слабее в 12 px за модулями, на нет к ~40 px); у открытой подробной панели — только вокруг неё. Модули берут
+    // фон сами (своё размытие), слой виден лишь между ними и вокруг
+    if (c.backdropBlur > 0) {
+        RectF area{0, 0, width_, height_};
+        if (detailShown_ != Id::None) area = lerpRect(area, detailShape(std::min(t, 1.0f)), std::clamp(t, 0.0f, 1.0f));
+        area = animated(area, a);
+        const float m = std::max(0.0f, std::min(pt(c.backdropMargin), margin() - 1.0f));
+        const float top = std::min(m, pt(c.offsetY)); // выше — строка меню, её не трогаем
+        blurLayer(rtv, w, h, bg, RectF{area.x - m, area.y - top, area.w + 2 * m, area.h + m + top}, m + pt(16), c.backdropBlur,
+                  pt(c.backdropFeather), a);
+    }
     // [M] Режим правки: пустые ячейки — круги из своего стекла (лавандовые над синими обоями)
     const float slotsA = (float)std::clamp(slotsT_.value(), 0.0, 1.0);
     auto inHand = [&](const Module& m) { return m.id != Id::None && ((m.id == moveId_ && moveLifted_) || m.id == previewHidden_); };
@@ -549,7 +562,7 @@ void ControlCenter::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const
     if (lifted) drawOne(*lifted, a, true); // «в руке» — поверх остальных
     if (detailShown_ != Id::None) {
         RectF r = animated(detailShape(std::min(t, 1.0f)), a);
-        const float rad = pt(c.cell * c.sliderRadius) * s;
+        const float rad = pt(c.cell * c.detailRadius) * s;
         float from = 0;
         for (auto& m : modules_)
             if (m.id == detailShown_) from = radiusOf(m) * s;

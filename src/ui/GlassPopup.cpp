@@ -265,7 +265,7 @@ void GlassPopup::glassShape(ID3D11RenderTargetView* rtv, UINT w, UINT h, const B
     // плавно: капсула Spotlight раскрывается в панель без скачка формы
     const float halfMin = std::max(1.0f, std::min(r.w, r.h) * 0.5f);
     const float capsule = std::clamp((radius / halfMin - 0.84f) / 0.16f, 0.0f, 1.0f);
-    const float n = env_.cfg->theme().cornerExponent;
+    const float n = cornerExponent_ > 0 ? cornerExponent_ : env_.cfg->theme().cornerExponent;
     s.cornerExponent = n + (2.0f - n) * capsule;
     s.opacity = opacity;
     // Появление стекла — нарастанием линзы, а не только прозрачностью [A]
@@ -277,6 +277,27 @@ void GlassPopup::glassShape(ID3D11RenderTargetView* rtv, UINT w, UINT h, const B
         s.glow = glow->amount * opacity;
     }
     env_.glass->draw(rtv, w, h, bg, style, s, scale_, GlassDebug::Off);
+}
+
+void GlassPopup::blurLayer(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, RectF r, float radius, float blurPt,
+                           float feather, float opacity) {
+    if (opacity <= 0.002f || r.w <= 0 || r.h <= 0) return;
+    GlassStyle st; // только размытие: без тинта, материала, линзы, кромки, контура и тени
+    st.tint = Color{0, 0, 0, 0};
+    st.saturation = 1;
+    st.blur = blurPt;
+    st.refraction = 0;
+    st.specular = st.rim = st.innerLine = st.innerGlow = 0;
+    st.outline = Color{0, 0, 0, 0};
+    st.shadowOpacity = st.shadowRadius = st.shadowOffsetY = 0;
+    st.adaptAmount = st.adaptAmountDark = 0;
+    GlassShape s;
+    s.rect = RectF{r.x + margin_, r.y + margin_, r.w, r.h};
+    s.radius = radius;
+    s.cornerExponent = 2;
+    s.opacity = opacity;
+    s.feather = feather;
+    env_.glass->draw(rtv, w, h, bg, st, s, scale_, GlassDebug::Off);
 }
 
 bool GlassPopup::tick(double dt) {

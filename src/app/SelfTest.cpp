@@ -4,13 +4,64 @@
 
 #include "app/App.h"
 #include "core/Log.h"
+#include "platform/InputHooks.h"
+#include "platform/ShellOps.h"
 #include "render/Snapshot.h"
+
+#include <filesystem>
+#include <thread>
 
 namespace tahoe {
 
 namespace {
 constexpr UINT_PTR kTimerSelfTest = 4;
+
+std::string readAll(const std::wstring& path) {
+    std::string s;
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, path.c_str(), L"rb") != 0 || !f) return s;
+    char buf[65536];
+    for (size_t n; (n = fread(buf, 1, sizeof(buf), f)) > 0;) s.append(buf, n);
+    fclose(f);
+    return s;
 }
+
+void writeAll(const std::wstring& path, const std::string& data) {
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, path.c_str(), L"wb") != 0 || !f) return;
+    fwrite(data.data(), 1, data.size(), f);
+    fclose(f);
+}
+
+// Архив глазами Windows: её «Сжатая ZIP-папка» находит в нём файл и копирует наружу — независимая проверка имён и
+// сжатия. Объект создаётся напрямую, так что работает, даже если ZIP-файлы открывает другая программа
+bool explorerUnzip(const std::wstring& zip, const std::wstring& name, const std::wstring& destDir) {
+    static const CLSID kCompressedFolder = {0xE88DCCE0, 0xB7B3, 0x11d1, {0xA9, 0xF0, 0x00, 0xAA, 0x00, 0x60, 0xFA, 0x31}};
+    PIDLIST_ABSOLUTE pidl = nullptr;
+    if (FAILED(SHParseDisplayName(zip.c_str(), nullptr, &pidl, 0, nullptr))) return false;
+    bool ok = false;
+    ComPtr<IPersistFolder> pf;
+    ComPtr<IShellFolder> sf;
+    PIDLIST_RELATIVE child = nullptr;
+    if (SUCCEEDED(CoCreateInstance(kCompressedFolder, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&pf))) && SUCCEEDED(pf->Initialize(pidl)) &&
+        SUCCEEDED(pf.As(&sf)) && SUCCEEDED(sf->ParseDisplayName(nullptr, nullptr, const_cast<LPWSTR>(name.c_str()), nullptr, &child, nullptr))) {
+        ComPtr<IShellItem> src, dst;
+        ComPtr<IFileOperation> op;
+        CreateDirectoryW(destDir.c_str(), nullptr);
+        if (SUCCEEDED(SHCreateItemWithParent(pidl, sf.Get(), (PCUITEMID_CHILD)child, IID_PPV_ARGS(&src))) &&
+            SUCCEEDED(SHCreateItemFromParsingName(destDir.c_str(), nullptr, IID_PPV_ARGS(&dst))) &&
+            SUCCEEDED(CoCreateInstance(CLSID_FileOperation, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&op)))) {
+            op->SetOperationFlags(FOF_NO_UI);
+            BOOL aborted = FALSE;
+            ok = SUCCEEDED(op->CopyItem(src.Get(), dst.Get(), nullptr, nullptr)) && SUCCEEDED(op->PerformOperations()) &&
+                 SUCCEEDED(op->GetAnyOperationsAborted(&aborted)) && !aborted;
+        }
+        CoTaskMemFree(child);
+    }
+    CoTaskMemFree(pidl);
+    return ok;
+}
+} // namespace
 
 void App::startSelfTest() {
     CreateDirectoryW(opts_.selfTestDir.c_str(), nullptr);
@@ -907,6 +958,320 @@ void App::startSelfTest() {
     S.push_back({300, [=]() mutable {
         if (!bars_.empty() && cc_.isOpen()) toggleControlCenter(bars_.front().get());
         cc_.testSetModules(std::nullopt);
+    }});
+    // 4з. Меню рабочего стола (правый клик — меню Finder): состав меню по данным (без Проводника), меню Windows фона
+    // (только чтение), действия с файлами и окна «Свойства», «Параметры вида», «Быстрый просмотр» — во временной
+    // папке. Сам рабочий стол не трогаем: ни выделения, ни значков
+    const std::wstring tmp = [] {
+        std::wstring t = std::filesystem::temp_directory_path().wstring();
+        wchar_t full[MAX_PATH];
+        if (GetLongPathNameW(t.c_str(), full, MAX_PATH)) t = full;
+        if (!t.empty() && t.back() == L'\\') t.pop_back();
+        return t + L"\\TahoeShellTest-" + std::to_wstring(GetCurrentProcessId());
+    }();
+    auto menuTitles = [](const std::vector<MenuItem>& items) {
+        std::vector<std::wstring> out;
+        for (const MenuItem& it : items)
+            if (!it.separator) out.push_back(it.title);
+        return out;
+    };
+    auto has = [](const std::vector<std::wstring>& list, const wchar_t* t) { return std::find(list.begin(), list.end(), t) != list.end(); };
+    auto testItem = [tmp](const wchar_t* name, bool folder) {
+        desk::Item it;
+        it.index = 0;
+        it.name = name;
+        it.path = it.parsing = tmp + L"\\" + name;
+        it.folder = folder;
+        it.fileSystem = true;
+        return it;
+    };
+    struct ShellOpsResult {
+        std::atomic<bool> done{false};
+        std::atomic<int> stage{0}; // какое действие идёт (если не успели — видно, на каком застряли)
+        int ms[5]{};
+        std::vector<std::wstring> dup, alias;
+        std::wstring zip, zip2, folder1, folder2;
+        bool unzipped = false;
+    };
+    auto ops = std::make_shared<ShellOpsResult>();
+    S.push_back({200, [=]() mutable {
+        std::error_code ec;
+        std::filesystem::create_directories(tmp + L"\\Папка\\вложенная", ec);
+        std::filesystem::copy_file(dir + L"gallery.png", tmp + L"\\картинка.png", std::filesystem::copy_options::overwrite_existing, ec);
+        writeAll(tmp + L"\\файл.txt", "TahoeShell");
+        writeAll(tmp + L"\\Папка\\вложенная\\мелочь.txt", "Finder");
+        // 200 КБ текста — сжатию есть что искать и окну 32 КБ — куда сдвигаться
+        std::string text;
+        uint32_t seed = 12345;
+        const char* words[] = {"Finder", "рабочий", "стол", "папка", "файл", "Tahoe", "Liquid", "Glass", "окно", "меню", "сжатие", "архив"};
+        while (text.size() < 200000) {
+            seed = seed * 1664525u + 1013904223u;
+            text += words[(seed >> 16) % 12];
+            text += seed % 13 == 0 ? ".\n" : " ";
+        }
+        writeAll(tmp + L"\\текст.txt", text);
+        DesktopMenu::Context bg;
+        bg.ok = true;
+        bg.point = POINT{dockMonitor_.rect.left + 700, dockMonitor_.rect.top + 300};
+        bg.desktopPath = tmp;
+        bg.widgets = true;
+        const auto t = menuTitles(desktopMenu_.build(bg));
+        check(!t.empty() && t.front() == L"Новая папка" && has(t, L"Свойства") && has(t, L"Сменить обои…") && has(t, L"Изменить виджеты…") &&
+                  has(t, L"Сортировать") && has(t, L"Очистить") && has(t, L"Расставить") && has(t, L"Показать параметры вида") &&
+                  t.back() == L"Меню Windows",
+              "desktop menu: New Folder · Get Info · Change Wallpaper · Edit Widgets · Sort By · Clean Up · Clean Up By · View Options · "
+              "the Windows menu");
+        bg.clipboardFiles = true;
+        check(has(menuTitles(desktopMenu_.build(bg)), L"Вставить"), "«Paste» appears when files are on the clipboard");
+        bg.clipboardFiles = false;
+        DesktopMenu::Context folder = bg;
+        folder.items = {testItem(L"Папка", true)};
+        const auto tf = menuTitles(desktopMenu_.build(folder));
+        check(has(tf, L"Открыть") && has(tf, L"Переместить в Корзину") && has(tf, L"Переименовать") && has(tf, L"Сжать файл «Папка»") &&
+                  has(tf, L"Дублировать") && has(tf, L"Создать псевдоним") && has(tf, L"Быстрый просмотр") && has(tf, L"Скопировать") &&
+                  has(tf, L"Настроить папку…") && has(tf, L"Быстрые действия") && has(tf, L"Новая вкладка терминала по адресу папки") &&
+                  has(tf, L"Новый терминал по адресу папки") && !has(tf, L"Открыть в программе"),
+              "folder menu: Open · Move to Trash · Rename · Compress · Duplicate · Make Alias · Quick Look · Copy · Customize Folder · "
+              "Quick Actions · Terminal");
+        DesktopMenu::Context file = bg;
+        file.items = {testItem(L"файл.txt", false)};
+        const auto tt = menuTitles(desktopMenu_.build(file));
+        check(has(tt, L"Открыть в программе") && has(tt, L"Поделиться…") && !has(tt, L"Настроить папку…") &&
+                  !has(tt, L"Новый терминал по адресу папки"),
+              "file menu: Open With and Share, no folder items");
+        DesktopMenu::Context two = bg;
+        two.items = {testItem(L"файл.txt", false), testItem(L"картинка.png", false)};
+        const auto t2 = menuTitles(desktopMenu_.build(two));
+        check(has(t2, L"Сжать 2 объекта") && has(t2, L"Создать псевдонимы") && has(t2, L"Быстрый просмотр (2)") &&
+                  has(t2, L"Скопировать 2 объекта") && !has(t2, L"Переименовать"),
+              "two items: «Сжать 2 объекта», «Быстрый просмотр (2)», no Rename");
+        if (MenuBar* bar = barAt(bg.point)) menus_.openAt(desktopMenu_.build(bg), bg.point, bar->monitor(), bar->backdrop(), false, bg.point.x);
+    }});
+    S.push_back({400, [=]() mutable {
+        check(menus_.depth() == 1, "the desktop menu opens");
+        menus_.requestSnapshot(dir + L"desktop-menu.png", nullptr, 0);
+        requestFrame();
+    }});
+    // «Сортировать ›» с клавиатуры: пятый пункт (разделители пропускаются), → открывает подменю
+    S.push_back({200, [=]() mutable {
+        for (int i = 0; i < 5; ++i) menus_.testKey(VK_DOWN);
+        menus_.testKey(VK_RIGHT);
+    }});
+    S.push_back({400, [=]() mutable {
+        check(menus_.depth() == 2, "«Sort By ›» opens its submenu");
+        menus_.requestSnapshot(dir + L"desktop-menu-sort.png", nullptr, 1);
+        requestFrame();
+    }});
+    S.push_back({300, [=]() mutable {
+        menus_.closeAll(false);
+        DesktopMenu::Context folder;
+        folder.ok = true;
+        folder.point = POINT{dockMonitor_.rect.left + 700, dockMonitor_.rect.top + 300};
+        folder.items = {testItem(L"Папка", true)};
+        if (MenuBar* bar = barAt(folder.point))
+            menus_.openAt(desktopMenu_.build(folder), folder.point, bar->monitor(), bar->backdrop(), false, folder.point.x);
+    }});
+    S.push_back({400, [=]() mutable {
+        check(menus_.depth() == 1, "the folder menu opens");
+        menus_.requestSnapshot(dir + L"desktop-menu-folder.png", nullptr, 0);
+        requestFrame();
+    }});
+    S.push_back({300, [=]() mutable {
+        menus_.closeAll(false);
+        const int n = desktopMenu_.testNativeBackground(4000);
+        note("Windows desktop menu: " + std::to_string(n) + " top-level item(s)");
+        check(n > 0, "the Windows menu of the desktop background is read (for «Show more options»)");
+        // Действия с файлами — в своём потоке с COM, как в меню (окна Windows не держат интерфейс)
+        std::thread([ops, tmp] {
+            CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+            OleInitialize(nullptr);
+            auto timed = [&](int i, auto fn) {
+                ops->stage = i;
+                const ULONGLONG t0 = GetTickCount64();
+                fn();
+                ops->ms[i] = (int)(GetTickCount64() - t0);
+            };
+            timed(0, [&] { ops->dup = shellops::duplicate({tmp + L"\\файл.txt"}, nullptr); });
+            timed(1, [&] { ops->alias = shellops::makeAliases({tmp + L"\\Папка"}); });
+            timed(2, [&] {
+                ops->zip = shellops::compress({tmp + L"\\файл.txt"});
+                ops->zip2 = shellops::compress({tmp + L"\\Папка", tmp + L"\\текст.txt"});
+                ops->unzipped = !ops->zip2.empty() && explorerUnzip(ops->zip2, L"текст.txt", tmp + L"\\извлечено");
+            });
+            timed(3, [&] { ops->folder1 = shellops::newFolder(tmp); });
+            timed(4, [&] { ops->folder2 = shellops::newFolder(tmp); });
+            OleUninitialize();
+            CoUninitialize();
+            ops->done = true;
+        }).detach();
+        showInfo(tmp + L"\\Папка");
+    }});
+    S.push_back({2000, [=]() mutable {
+        check(!infos_.empty() && infos_.back()->isOpen(), "«Get Info» opens a window");
+        if (!infos_.empty()) infos_.back()->requestSnapshot(dir + L"info-window.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({300, [=]() mutable {
+        for (auto& w : infos_) w->hide(false);
+        showInfo(tmp + L"\\картинка.png");
+    }});
+    S.push_back({1500, [=]() mutable {
+        if (!infos_.empty()) infos_.back()->requestSnapshot(dir + L"info-window-image.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({300, [=]() mutable {
+        for (auto& w : infos_) w->hide(false);
+        if (bars_.empty()) return;
+        viewOptions_.openNear(bars_.front()->monitor(), POINT{dockMonitor_.rect.left + 300, dockMonitor_.rect.top + 120});
+        desk::ViewInfo vi;
+        vi.iconSize = 48;
+        vi.snapToGrid = true;
+        viewOptions_.setInfo(vi);
+    }});
+    S.push_back({500, [=]() mutable {
+        check(viewOptions_.isOpen(), "«Show View Options» opens the panel");
+        viewOptions_.requestSnapshot(dir + L"view-options.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({300, [=]() mutable {
+        viewOptions_.hide(false);
+        if (!bars_.empty()) quickLook_.openFor({tmp + L"\\картинка.png", tmp + L"\\файл.txt"}, bars_.front()->monitor());
+    }});
+    S.push_back({1500, [=]() mutable {
+        check(quickLook_.isOpen(), "«Quick Look» opens a preview window");
+        quickLook_.requestSnapshot(dir + L"quick-look.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({400, [=]() mutable {
+        quickLook_.hide(false);
+        namespace fs = std::filesystem;
+        char buf[160];
+        snprintf(buf, sizeof(buf), "file actions: stage %d, ms: duplicate %d, alias %d, compress %d, new folder %d + %d", ops->stage.load(),
+                 ops->ms[0], ops->ms[1], ops->ms[2], ops->ms[3], ops->ms[4]);
+        note(buf);
+        check(ops->done, "file actions finish in a few seconds");
+        if (ops->done) {
+            check(ops->dup.size() == 1 && fs::exists(tmp + L"\\файл копия.txt"), "«Duplicate» makes «файл копия.txt» next to it");
+            check(ops->alias.size() == 1 && fs::exists(tmp + L"\\Папка псевдоним.lnk"), "«Make Alias» makes the shortcut «Папка псевдоним»");
+            std::error_code ec;
+            check(!ops->zip.empty() && fs::file_size(tmp + L"\\файл.txt.zip", ec) > 22, "«Compress» one file makes «файл.txt.zip»");
+            const std::string original = readAll(tmp + L"\\текст.txt");
+            check(fs::path(ops->zip2).filename() == L"Архив.zip" && ops->unzipped && readAll(tmp + L"\\извлечено\\текст.txt") == original &&
+                      fs::file_size(ops->zip2, ec) < original.size() / 2,
+                  "«Compress» two items makes «Архив.zip», smaller by half; Windows' own ZIP reads it back byte for byte");
+            check(fs::path(ops->folder1).filename() == L"Новая папка" && fs::path(ops->folder2).filename() == L"Новая папка 2" &&
+                      fs::is_directory(ops->folder2),
+                  "«New Folder» names: «Новая папка», then «Новая папка 2»");
+        }
+        std::error_code ec;
+        fs::remove_all(tmp, ec); // только свои временные файлы
+    }});
+    // 4и. Правый клик дважды подряд, щелчок мимо меню, клавиша меню, «нажал — повёл — отпустил» — через ту же логику,
+    // что у хуков (что под кликом — подставляет самопроверка, Проводник не трогаем). Отпускание кнопки после нажатия,
+    // которое забрали мы, не должно уходить Windows: правое отпускание для неё — «покажи своё меню»
+    const POINT ra{dockMonitor_.rect.left + 400, dockMonitor_.rect.top + 260}, rb{dockMonitor_.rect.left + 860, dockMonitor_.rect.top + 380},
+                rc{dockMonitor_.rect.left + 180, dockMonitor_.rect.top + 700};
+    auto menuAt = [](MenuPanel* p, POINT pt) {
+        if (!p) return false;
+        const RECT r = p->contentRect();
+        return std::abs(r.left - pt.x) < 40 && std::abs(r.top - pt.y) < 40;
+    };
+    S.push_back({300, [=]() mutable {
+        InputHooks& h = InputHooks::get();
+        h.testDesktopAt = [](POINT) { return true; };
+        h.testDesktopKeys = [] { return true; };
+        desktopMenu_.testContext = [tmp](DesktopMenu::Context& c) {
+            c.ok = true;
+            c.desktopPath = tmp;
+            return true;
+        };
+        check(h.testMouse(WM_RBUTTONDOWN, ra), "a right press on the desktop is taken by TahoeShell");
+    }});
+    S.push_back({350, [=]() mutable {
+        InputHooks& h = InputHooks::get();
+        check(menus_.depth() == 1 && menuAt(menus_.panelAt(0), ra), "…and opens the Finder menu at the cursor");
+        check(h.testMouse(WM_RBUTTONUP, ra), "…its release does not reach Windows");
+        check(h.testMouse(WM_RBUTTONDOWN, rb), "a second right press on the desktop while the menu is open is taken too");
+    }});
+    S.push_back({350, [=]() mutable {
+        InputHooks& h = InputHooks::get();
+        check(menus_.depth() == 1 && menuAt(menus_.panelAt(0), rb), "…the menu moves to the new place (one menu, not two)");
+        check(h.testMouse(WM_RBUTTONUP, rb), "…and its release does not reach Windows (Windows would open its own menu)");
+        // Щелчок мимо меню по другому окну: нажатие закрывает меню, отпускание тоже не уходит этому окну
+        h.testDesktopAt = [](POINT) { return false; };
+        check(h.testMouse(WM_RBUTTONDOWN, rc), "a right press on another window while the menu is open is taken by the menu");
+    }});
+    S.push_back({350, [=]() mutable {
+        InputHooks& h = InputHooks::get();
+        check(menus_.depth() == 0, "…which closes");
+        check(h.testMouse(WM_RBUTTONUP, rc), "…and the release of that press is swallowed too (no stray menu of that window)");
+        check(!h.testMouse(WM_RBUTTONDOWN, rc) && !h.testMouse(WM_RBUTTONUP, rc), "with no menu open, a click on another window goes to it");
+        check(h.testKey(WM_KEYDOWN, VK_APPS), "the Menu key on the desktop is taken by TahoeShell");
+        check(h.testKey(WM_KEYDOWN, VK_APPS), "…its auto-repeat too");
+    }});
+    S.push_back({350, [=]() mutable {
+        InputHooks& h = InputHooks::get();
+        check(menus_.depth() == 1, "…and it opens the Finder menu");
+        check(h.testKey(WM_KEYUP, VK_APPS), "…its release does not reach Windows");
+        // «Меню Windows ›» — последний пункт: подменю собирается в фоне только при открытии (настоящее меню фона
+        // рабочего стола, только чтение) — до этого Windows не запускает служебных процессов и не крутит курсор
+        menus_.testKey(VK_UP);
+        menus_.testKey(VK_RIGHT);
+    }});
+    S.push_back({2500, [=]() mutable {
+        MenuPanel* sub = menus_.panelAt(1);
+        check(menus_.depth() == 2 && sub && sub->count() > 3 && sub->item(0).title != L"Загрузка…",
+              "«Меню Windows ›» fills in from the background with the Windows items");
+        if (sub) note("Windows submenu: " + std::to_string(sub->count()) + " item(s)");
+        menus_.requestSnapshot(dir + L"desktop-menu-windows.png", nullptr, 1);
+        requestFrame();
+    }});
+    S.push_back({300, [=]() mutable {
+        InputHooks& h = InputHooks::get();
+        menus_.closeAll(false);
+        // Нажал на рабочем столе — повёл к пункту — отпустил: пункт выбран (как в macOS)
+        h.testDesktopAt = [](POINT) { return true; };
+        check(h.testMouse(WM_RBUTTONDOWN, ra), "a right press for «press, drag, release»");
+    }});
+    S.push_back({350, [=]() mutable {
+        InputHooks& h = InputHooks::get();
+        MenuPanel* p = menus_.panelAt(0);
+        int idx = -1;
+        for (int i = 0; p && menus_.depth() > 0 && i < p->count(); ++i)
+            if (p->item(i).title == L"Показать параметры вида") idx = i;
+        check(idx >= 0, "the menu under the press has «Показать параметры вида»");
+        if (idx < 0) return;
+        const RECT r = p->itemScreenRect(idx);
+        const POINT target{(r.left + r.right) / 2, (r.top + r.bottom) / 2};
+        h.testMouse(WM_MOUSEMOVE, target);
+        check(h.testMouse(WM_RBUTTONUP, target), "the release over the item is ours");
+    }});
+    S.push_back({900, [=]() mutable {
+        check(viewOptions_.isOpen(), "press, drag to «Показать параметры вида», release — the item is chosen");
+        viewOptions_.hide(false);
+        menus_.closeAll(false);
+        // Правый клик у самого низа экрана: меню встаёт над Dock (низ стекла в dockGap над плашкой), а не на него [M] rec20
+        InputHooks& h = InputHooks::get();
+        const POINT low{dockMonitor_.rect.left + 700, dockMonitor_.rect.bottom - 20};
+        h.testMouse(WM_RBUTTONDOWN, low);
+        h.testMouse(WM_RBUTTONUP, low);
+    }});
+    S.push_back({400, [=]() mutable {
+        MenuPanel* p = menus_.panelAt(0);
+        const LONG top = dock_.platterTop();
+        const LONG gap = std::lround(cfg_.theme().menu.dockGap * cfg_.scaleFor(dockMonitor_.scale));
+        if (top < 0) {
+            note("Dock is hidden: the menu may go down to the bottom of the screen");
+        } else {
+            note("menu bottom " + std::to_string(p ? p->contentRect().bottom : -1) + ", Dock top " + std::to_string(top));
+            check(p && p->contentRect().bottom <= top - gap && p->contentRect().bottom >= top - gap - 2,
+                  "a menu opened low stands right above the Dock, not on it");
+        }
+        menus_.closeAll(false);
+        InputHooks& h = InputHooks::get();
+        h.testDesktopAt = nullptr;
+        h.testDesktopKeys = nullptr;
+        desktopMenu_.testContext = nullptr;
     }});
     // Spotlight: открытие, поиск приложений и калькулятор, Esc
     S.push_back({150, [=]() mutable { toggleSpotlight(); }});

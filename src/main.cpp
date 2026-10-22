@@ -14,12 +14,14 @@
 #include "core/Paths.h"
 #include "platform/Taskbar.h"
 #include "platform/Autostart.h"
+#include "platform/DesktopShell.h"
 
 using namespace tahoe;
 
 namespace tahoe {
 int runSpecimen(const std::wstring& configDir, const std::wstring& jobPath);
 int runVideoFrames(const std::vector<std::wstring>& args);
+int runScreenGrab(const std::wstring& out);
 bool writeHangReport(HANDLE process, DWORD pid, const std::wstring& textPath, const std::wstring& dumpPath);
 }
 
@@ -39,6 +41,10 @@ struct Args {
     std::wstring specimen;
     std::wstring autostart;  // --autostart on|off: включить/выключить запуск при входе (задача планировщика + Run)
     std::vector<std::wstring> videoFrames; // --video-frames и всё после него
+    std::wstring desktopProbe;             // --desktop-probe <файл>: что видно о рабочем столе (без изменений)
+    std::wstring desktopMenu;              // --desktop-menu x,y[,folder|sort]: меню рабочего стола перед снимком
+    std::wstring openCc;                   // --open-cc [wifi|sound|display|bluetooth]: Пункт управления перед снимком
+    std::wstring grabScreen;               // --grab-screen <png>: снимок монитора через Windows.Graphics.Capture
 };
 
 Args parseArgs() {
@@ -60,6 +66,10 @@ Args parseArgs() {
         else if (s == L"--backdrop" && i + 1 < argc) a.backdrop = argv[++i];
         else if (s == L"--specimen" && i + 1 < argc) a.specimen = argv[++i];
         else if (s == L"--autostart" && i + 1 < argc) a.autostart = argv[++i];
+        else if (s == L"--desktop-probe" && i + 1 < argc) a.desktopProbe = argv[++i];
+        else if (s == L"--desktop-menu" && i + 1 < argc) a.desktopMenu = argv[++i];
+        else if (s == L"--open-cc") a.openCc = (i + 1 < argc && argv[i + 1][0] != L'-') ? argv[++i] : L"grid";
+        else if (s == L"--grab-screen" && i + 1 < argc) a.grabScreen = argv[++i];
         else if (s == L"--video-frames") {
             for (++i; i < argc; ++i) a.videoFrames.push_back(argv[i]);
         }
@@ -223,6 +233,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         CoUninitialize();
         return code;
     }
+    if (!args.desktopProbe.empty()) return desk::runProbe(args.desktopProbe);
+    // Снимок монитора как у «Ножниц» — с окнами DirectComposition (src/app/ScreenGrab.cpp)
+    if (!args.grabScreen.empty()) return runScreenGrab(args.grabScreen);
     if (!args.autostart.empty()) {
         // Включить/выключить запуск при входе той же командой, что и настройки
         wchar_t exe[MAX_PATH * 2];
@@ -248,7 +261,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     // OLE (а не только COM) — для перетаскивания файлов из Проводника на Dock
     if (FAILED(OleInitialize(nullptr))) return 3;
     AppOptions opts{args.configDir, args.shaderDir, args.snapshot, args.hover, args.openMenu, args.exitAfter, args.selfTest, args.appearance,
-                    args.backdrop};
+                    args.backdrop, args.desktopMenu, args.openCc};
     int code = 0;
     {
         App app;

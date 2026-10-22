@@ -3,6 +3,8 @@
 #include "core/Json.h"
 #include "core/Spring.h"
 
+#include <array>
+
 namespace tahoe {
 
 // Параметры стекла (docs/tahoe-reference.md → «Liquid Glass — как устроено»)
@@ -11,17 +13,28 @@ struct GlassStyle {
     float saturation = 1.15f;
     float brightness = 0.0f;
     float blur = 1.5f;            // pt
+    float blurRatio = 0.0f;       // > 0 — у крупных форм размытие не меньше этой доли меньшей стороны [M] Пункт управления
     float bezel = 12.0f;          // ширина выпуклой кромки, pt
     float thickness = 12.0f;      // толщина стекла, pt (чем толще — тем сильнее линза)
     float ior = 1.5f;             // показатель преломления
     float refraction = 1.0f;      // множитель к физическому смещению (1 — как по Снеллу)
     // Профиль линзы [M] Dock Tahoe (reference/user/mac/video, docs/tahoe-reference.md → «Стекло Dock»): смещение у края
     // держится «полкой» на первых lensPlateau·bezel px, затем быстро гаснет к концу кромки. 0 — профиль Снелла (kube.io)
-    int lensProfile = 0;          // 0 — выпуклый сквиркл по Снеллу, 1 — «полка», 2 — плавный (1 − smoothstep): Dock [M]
+    int lensProfile = 0;          // 0 — выпуклый сквиркл по Снеллу, 1 — «полка», 2 — плавный (1 − smoothstep): Dock [M],
+                                  // 3 — таблица lensTable [M] (Пункт управления на тестовых обоях)
     float lensPlateau = 0.45f;    // доля кромки с полным смещением (профиль «полка»)
+    // Профиль «таблица»: смещение / смещение у края для x = 0 (край) … 1 (конец кромки) через равные шаги.
+    // Смещение у края — thickness (pt); у этого профиля оно не ограничено половиной формы: стекло Tahoe у края
+    // берёт картинку с другой половины плитки (как стеклянный стержень — у краёв она перевёрнута)
+    std::array<float, 64> lensTable{};
+    int lensTableSize = 0;
     // Доли от меньшей стороны формы: > 0 — кромка и толщина растут вместе с формой (у Dock [M] bezel 0.18·h, D 0.21·h)
     float bezelRatio = 0.0f;
     float thicknessRatio = 0.0f;
+    float bezelMax = 0.0f;        // > 0 — кромка из bezelRatio не шире этого (pt) [M] Пункт управления: 0.3·h, не больше 24
+    // > 0 — у угла, скруглённого меньше lensCorner·кромки, глубина и направление линзы — по «мягкому минимуму» расстояний
+    // до двух сторон: у настоящего SDF по диагонали такого угла «шов» и острый внутренний угол сжатых полос [M]
+    float lensCorner = 0.0f;
     // «Ясность» [M]: Mac оставляет под стеклом ~25 % почти резкого фона (линии в 1 px видны при размытии ~4 px)
     float clarity = 0.0f;         // доля резкого слоя
     float clarityBlur = 2.0f;     // размытие резкого слоя, pt
@@ -58,6 +71,8 @@ struct GlassStyle {
     // в CIELAB — светлота сжимается в светлый диапазон L' = labScale·L + labOffset, хрома ×labChroma, оттенок
     // сдвигается на (labTintA, labTintB). Синий под окном так становится лавандовым, как у Mac. labScale ≤ 0 — выкл.
     float labScale = 0.0f, labOffset = 0.0f, labChroma = 1.0f, labTintA = 0.0f, labTintB = 0.0f;
+    // [M] тёмное меню Tahoe (rec17–19): насыщенный фон просвечивает ярче — L' += labChromaLight·C (C — хрома фона)
+    float labChromaLight = 0.0f;
 };
 
 struct Palette {
@@ -71,6 +86,7 @@ struct Palette {
     Color menuSecondary{1, 1, 1, 0.5f};
     Color menuDisabled{1, 1, 1, 0.28f};
     Color menuSeparator{1, 1, 1, 0.12f};
+    Color menuHighlight{0.086f, 0.365f, 0.73f, 1}; // выбранный пункт меню [M] rec19 (тёмное) — приглушённее акцента
     Color accent{0.04f, 0.52f, 1.0f, 1};
     Color accentText{1, 1, 1, 1};
     Color windowBackground{0.12f, 0.12f, 0.13f, 1};
@@ -151,24 +167,25 @@ struct MenuBarTheme {
 };
 
 struct MenuTheme {
-    float itemHeight = 23.4f;
+    float itemHeight = 24;
     float fontSize = 13;
     float paddingV = 5;
-    float highlightInset = 5;
-    float highlightRadius = 6;
+    float highlightInset = 6;
+    float highlightRadius = 7;
     float textInset = 22;
-    float textInsetIcons = 37;
-    float iconCenter = 23;
+    float textInsetIcons = 38.5f;
+    float iconCenter = 24.5f;
     float iconSize = 10.4f;  // символ SF «малого» масштаба при тексте 13 pt
     float checkCenter = 14.5f; // центр галочки в меню без значков
     float headerSize = 11;   // заголовок раздела меню («Размер»)
-    float rightInset = 15;
+    float rightInset = 18;
     float shortcutGap = 32;
     float separatorHeight = 11;
-    float separatorInset = 10;
+    float separatorInset = 17;
     float minWidth = 200;
-    float cornerRadius = 12;
-    float gap = 3;
+    float cornerRadius = 13;
+    float gap = 2;
+    float dockGap = 7;       // меню у нижнего края: низ стекла — в стольких pt над плашкой Dock
     bool macShortcuts = true;
 };
 
@@ -240,6 +257,10 @@ struct ControlCenterTheme {
     float screenMargin = 10;  // панель по центру под значком, но не ближе к краю экрана
     float moduleRadius = 0.5f;  // радиус квадратного модуля (Now Playing) в долях ячейки
     float sliderRadius = 0.36f; // радиус модуля-слайдера в долях ячейки
+    float detailRadius = 0.22f; // радиус подробной панели в долях ячейки
+    float cornerExponent = 2.0f; // показатель угла модулей и панелей (2 — дуга окружности)
+    // Фон за Пунктом управления размыт целиком (между модулями тоже), к краям размытие мягко сходит на нет
+    float backdropBlur = 4.5f, backdropMargin = 30, backdropFeather = 36; // pt
     float iconCircle = 34.65f; // круг со значком в широких плитках
     float glyph = 22;         // символ в круглой кнопке
     float tileSymbol = 17.4f; // символ в круге плитки
@@ -330,6 +351,27 @@ struct GalleryTheme {
     // [M] Текст на светлом стекле окна — фон, затемнённый на ~130/255 (plus-darker): чёрный ≈ 0.75 поверх фона.
     // В тёмном оформлении — подписи палитры
     Color label{0, 0, 0, 0.75f};
+};
+
+// Окна меню рабочего стола [M] rec17 (Mac пользователя, тёмное оформление, 1 px = 1 pt): «Свойства» (Get Info),
+// «Параметры вида» и «Быстрый просмотр». Окно: заголовок 28, светофор Ø13.5 через 23 (центр первого — в 14.5 от
+// левого края), заголовок 13 pt; у панели — только «закрыть» и мелкий серый заголовок
+struct DesktopWindowsTheme {
+    float titleHeight = 28, traffic = 13.5f, trafficPitch = 23, trafficX = 14.5f, titleSize = 13, radius = 16;
+    float panelTitleHeight = 22, panelTitleSize = 11;
+    // «Свойства»: ширина 276; шапка — значок 32, имя и размер 13 полужирным, «Изменен:» 11; разделы с треугольником,
+    // подписи справа до колонки 108, текст 12 через 17, превью до 150
+    float infoWidth = 276, infoPad = 14, infoIcon = 32, infoHeader = 50, infoSectionHeight = 26, infoSectionSize = 13;
+    float infoLabelColumn = 108, infoTextSize = 12, infoLine = 17, infoPreview = 150, infoTableRow = 19;
+    // «Параметры вида»: ширина 377, отступ 20, строки с выбором 28, ползунки 50, флажки 21
+    float viewWidth = 377, viewPad = 20, viewTextSize = 13, viewPopupRow = 28, viewSliderRow = 50, viewCheckRow = 21;
+    float viewPopupX = 150;
+    // Ползунок с делениями [M] rec17: дорожка от 43 pt слева до 59 pt справа, ручка — вертикальная «таблетка» 10×18,
+    // 9 делений через 5.5 pt под дорожкой; значки документа 14 (центр в 26 pt от левого края) и 28 (35 pt от правого)
+    float viewSliderLeft = 43, viewSliderRight = 59, viewKnobWidth = 10, viewKnobHeight = 18, viewTicks = 9, viewTickOffset = 5.5f;
+    float viewSmallDoc = 14, viewSmallDocX = 26, viewBigDoc = 28, viewBigDocRight = 35;
+    // «Быстрый просмотр»: картинка до 512 pt, окно не больше 0.7 рабочей области
+    float quickLook = 512, quickLookScreen = 0.7f;
 };
 
 // Spotlight [M] — запись экрана WWDC25 (MacBook Pro 14", 0.866 px/pt)
@@ -448,6 +490,7 @@ struct Theme {
     GlassStyle editBadgeGlassDark, editBadgeGlassLight;         // кружки «−» у модулей в режиме правки
     ControlCenterTheme controlCenter;
     GalleryTheme gallery;
+    DesktopWindowsTheme desktopWindows;
     SpotlightTheme spotlight;
     TrayPopupTheme trayPopup;
     StackTheme stack;
@@ -488,6 +531,7 @@ struct Theme {
     // [M] «Непрерывные» углы скруглённых прямоугольников Tahoe: показатель суперэллипса (2 — обычная дуга)
     float cornerExponent = 2.6f;
     float scrollLine = 20.0f;   // pt на одну «строку» прокрутки колесом (строк за щелчок — из настроек Windows)
+    bool desktopMenu = true;    // правый клик по рабочему столу — меню Finder вместо меню Windows
 };
 
 struct Motion {
@@ -523,6 +567,7 @@ struct Motion {
         SpringParams open{0.10, 1.0}, close{0.20, 1.0};
         double blink = 0.065;
         double submenuDelay = 0.08;
+        double asyncWait = 0.15; // подменю, чьи пункты приходят позже: дольше — сначала «Загрузка…»
         SpringParams barTextColor{0.35, 1.0};
     } menu;
     struct {

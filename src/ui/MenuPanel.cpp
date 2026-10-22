@@ -146,6 +146,12 @@ void MenuPanel::open(std::vector<MenuItem> items, POINT anchor, int flipRightX, 
     markDirty();
 }
 
+void MenuPanel::replace(std::vector<MenuItem> items, POINT anchor, int flipRightX) {
+    const bool shown = open_;
+    open(std::move(items), anchor, flipRightX, monitor_, backdrop_);
+    if (shown) opacity_.snap(1);
+}
+
 void MenuPanel::close(bool animated) {
     if (!open_ && !visible()) return;
     open_ = false;
@@ -275,7 +281,7 @@ void MenuPanel::render() {
         if (hl) {
             float inset = pt(mt.highlightInset);
             D2D1_ROUNDED_RECT rr{D2D1::RectF(inset, r.y, width_ - inset, r.y + r.h), pt(mt.highlightRadius), pt(mt.highlightRadius)};
-            d2d->FillRoundedRectangle(rr, color(pal.accent));
+            d2d->FillRoundedRectangle(rr, color(pal.menuHighlight));
         }
         Color text = !it.enabled ? pal.menuDisabled : hl ? pal.accentText : pal.menuText;
         Color secondary = !it.enabled ? pal.menuDisabled : hl ? pal.accentText : pal.menuSecondary;

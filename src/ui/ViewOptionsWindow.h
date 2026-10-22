@@ -1,0 +1,74 @@
+#pragma once
+#include "platform/DesktopShell.h"
+#include "platform/IconLoader.h"
+#include "ui/MenuModel.h"
+#include "ui/TahoeWindow.h"
+
+namespace tahoe {
+
+// «Параметры вида» рабочего стола [M] rec17: панель «Рабочий стол» (только «закрыть», мелкий заголовок).
+// Работает то, что у рабочего стола Windows есть: «Сортировать» (кнопка выбора), «Размер значка» (ползунок 16–256,
+// подпись «48 × 48»), «Привязывать к сетке», «Показывать значки рабочего стола». Меняется сразу, как в Finder
+class ViewOptionsWindow : public TahoeWindow {
+public:
+    ViewOptionsWindow() {
+        panel_ = true;
+        title_ = L"Рабочий стол";
+        windowTitle = L"Параметры вида";
+    }
+    // Изменения — в поток рабочего стола (ui/DesktopMenu)
+    std::function<void(desk::SortKey)> onSort;
+    std::function<void(int px)> onIconSize;
+    std::function<void(bool)> onSnap;
+    std::function<void(bool hidden)> onIconsHidden;
+    // Меню кнопки выбора: пункты и левый верхний угол (экран)
+    std::function<void(std::vector<MenuItem> items, POINT anchor)> onPopupMenu;
+
+    void openNear(const MonitorInfo& monitor, POINT at);
+    void setInfo(const desk::ViewInfo& vi); // текущие настройки рабочего стола
+
+protected:
+    void drawBody(ID2D1DeviceContext* d2d, float a) override;
+    bool bodyMouse(UINT msg, POINT p) override;
+    bool bodyTick(double dt) override;
+
+private:
+    void layout();
+    int sizeAt(float x) const;
+    desk::ViewInfo info_;
+    int iconSize_ = 48;
+    RectF sortBox_, slider_, snapBox_, iconsBox_;
+    bool dragging_ = false;
+    int pressed_ = -1;          // 0 — «Сортировать», 2 — «сетка», 3 — «значки»
+    double sendWait_ = 0;       // ползунок: размер уходит рабочему столу не чаще 10 раз в секунду
+    bool sendPending_ = false;
+    ComPtr<ID2D1Bitmap> docSmall_, docBig_;
+};
+
+// «Быстрый просмотр» (Quick Look): окно с превью Windows (картинка, видео, PDF, документ — что умеют её обработчики
+// эскизов), иначе — крупный значок; под ним тип и размер. Esc, пробел, Ctrl+W — закрыть; «Открыть» — программой
+class QuickLookWindow : public TahoeWindow {
+public:
+    QuickLookWindow() { windowTitle = L"Быстрый просмотр"; }
+    void setAppWindow(HWND app) { app_ = app; }
+    void openFor(std::vector<std::wstring> parsing, const MonitorInfo& monitor);
+
+protected:
+    void drawBody(ID2D1DeviceContext* d2d, float a) override;
+    bool bodyMouse(UINT msg, POINT p) override;
+    bool bodyKey(UINT msg, WPARAM wp) override;
+
+private:
+    void load();
+    void postUi(std::function<void()> fn);
+    HWND app_ = nullptr;
+    std::vector<std::wstring> items_;
+    size_t index_ = 0;
+    uint64_t gen_ = 0;
+    std::wstring info_;
+    ComPtr<ID2D1Bitmap> image_;
+    RectF openBox_, prevBox_, nextBox_;
+    int pressed_ = -1;
+};
+
+} // namespace tahoe

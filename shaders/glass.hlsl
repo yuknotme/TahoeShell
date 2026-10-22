@@ -10,7 +10,8 @@
 //   * материал окна (светлота и хрома в CIELAB), насыщенность, тинт;
 //   * ровная светлая кромка (rim) + направленный блик + тонкий контур (outline) снаружи;
 //   * свечение изнутри у курсора (наведение, нажатие);
-//   * мягкая тень из того же SDF.
+//   * мягкая тень из того же SDF;
+//   * слой одного размытия с краем, растворяющимся внутрь (extra3.x) — фон за Пунктом управления Tahoe [M].
 // Все величины — в физических пикселях.
 
 cbuffer Glass : register(b0)
@@ -31,7 +32,9 @@ cbuffer Glass : register(b0)
     float4 lift;            // подъём тёмного: насколько (над чёрным), ширина по яркости; вибрантность (степень), —
     float4 extra2;          // clarity (доля почти резкого слоя), его mip; rimFromGlass (кромка поверх цвета стекла); adaptAmountDark
     float4 labA;            // материал окна в CIELAB: светлота L' = x·L + y, хрома ×z; w > 0 — включено
-    float4 labB;            // оттенок материала: сдвиг a, сдвиг b
+    float4 labB;            // оттенок материала: сдвиг a, сдвиг b; z — прибавка светлоты на единицу хромы фона
+    float4 extra3;          // x — мягкий край (px): форма растворяется внутрь на x (слой размытия за Пунктом управления);
+                            // y — порог угла (px): угол меньше — линза по мягкому минимуму (lensDepth); z, w — свободны
     float4 lut[16];         // d(x)/maxDisplacement для x = 0..1, 64 значения
 };
 
@@ -53,15 +56,36 @@ VSOut VSMain(uint id : SV_VertexID)
     return o;
 }
 
-float sdShape(float2 p)
+float sdBox(float2 p, float radius)
 {
     float2 halfSize = rect.zw * 0.5;
-    float r = min(shape.x, min(halfSize.x, halfSize.y));
+    float r = min(radius, min(halfSize.x, halfSize.y));
     float n = shape.y;
     float2 q = abs(p - (rect.xy + halfSize)) - halfSize + r;
     float2 qp = max(q, 0.0);
     float len = (n == 2.0) ? length(qp) : pow(pow(qp.x, n) + pow(qp.y, n), 1.0 / n);
     return len + min(max(q.x, q.y), 0.0) - r;
+}
+
+float sdShape(float2 p)
+{
+    return sdBox(p, shape.x);
+}
+
+// Глубина для линзы у угла, скруглённого меньше кромки: «мягкий минимум» расстояний до двух ближайших сторон.
+// У настоящего SDF линии равной глубины внутри угла радиуса r — дуги радиуса r − t: за пару пикселей они становятся
+// острыми, полосы, которые линза сжимает вдоль края, ломаются в острый внутренний угол («рамка» и «пузырь» в углу,
+// шов по диагонали). Мягкий минимум с шириной k = 4·r·(1 − 2^(−1/n)) проходит через ту же точку угла на диагонали
+// и почти совпадает с краем (отличие ~0.1 px), а внутри его линии остаются скруглёнными на всю глубину кромки
+float lensDepth(float2 p)
+{
+    float2 halfSize = rect.zw * 0.5;
+    float2 h = halfSize - abs(p - (rect.xy + halfSize));
+    float r = min(shape.x, min(halfSize.x, halfSize.y));
+    float cut = r * (1.0 - pow(2.0, -1.0 / shape.y));        // отступ угла от сторон по диагонали
+    float k = max(4.0 * cut, 1e-3);                           // ширина поворота линий равной глубины
+    float s = max(k - abs(h.x - h.y), 0.0) / k;
+    return min(h.x, h.y) - s * s * cut;
 }
 
 float lutAt(float x)
@@ -152,7 +176,7 @@ float4 PSMain(VSOut input) : SV_Target
     float ow = max(adapt.z, 1.0);
     float outlineA = outline.a * saturate(1.0 - abs(d - ow * 0.5) / (ow * 0.5 + 0.5)) * opacity;
 
-    float coverage = saturate(0.5 - d);
+    float coverage = extra3.x > 0.0 ? smoothstep(0.0, 1.0, saturate(-d / extra3.x)) : saturate(0.5 - d);
     if (coverage <= 0.0)
     {
         float4 o = float4(outline.rgb * outlineA, outlineA);
@@ -168,9 +192,25 @@ float4 PSMain(VSOut input) : SV_Target
     // --- линза: смещение внутрь по таблице Снелла ---
     float inside = max(-d, 0.0);
     float bezel = max(lens.x, 0.001);
-    float x = saturate(inside / bezel);
+    // Угол, скруглённый меньше ширины кромки (extra3.y — порог: lensCorner·кромка): глубина и направление сдвига — по
+    // мягкому минимуму (lensDepth), а не по настоящему SDF [M] панель Bluetooth высотой ~90, угол 14, кромка 24: у SDF
+    // по диагонали угла «шов», сжатые полосы ломаются в острый внутренний угол. Переход к обычному SDF — плавный
+    // (у плитки, которая раскрывается в панель, угол и кромка меняются на ходу)
+    float insideLens = inside;
+    float2 nl = n;
+    float soft = extra3.y > 0.0 ? saturate((extra3.y - shape.x) / (0.3 * extra3.y)) : 0.0;
+    if (soft > 0.0)
+    {
+        float tl = lensDepth(p);
+        float2 gl = -float2(lensDepth(p + float2(e, 0)) - lensDepth(p - float2(e, 0)),
+                            lensDepth(p + float2(0, e)) - lensDepth(p - float2(0, e)));
+        gl = gl / max(length(gl), 1e-5);
+        nl = normalize(lerp(n, gl, soft) + 1e-5);
+        insideLens = lerp(inside, max(tl, 0.0), soft);
+    }
+    float x = saturate(insideLens / bezel);
     float dispPx = lutAt(x) * lens.y * shape.w;
-    float2 disp = -n * dispPx;                  // внутрь
+    float2 disp = -nl * dispPx;                 // внутрь
     float lensK = lens.y > 0.0 ? dispPx / max(lens.y * shape.w, 1e-4) : 0.0;
 
     float2 uv = (p + backdrop.xy + disp) / viewport.zw;
@@ -206,7 +246,8 @@ float4 PSMain(VSOut input) : SV_Target
     if (labA.w > 0.0)
     {
         float3 lab = toLab(c);
-        lab = float3(lab.x * labA.x + labA.y, lab.y * labA.z + labB.x, lab.z * labA.z + labB.y);
+        // labB.z [M] тёмное меню Tahoe: насыщенный фон просвечивает ярче — светлота растёт с хромой фона
+        lab = float3(lab.x * labA.x + labA.y + labB.z * length(lab.yz), lab.y * labA.z + labB.x, lab.z * labA.z + labB.y);
         c = fromLab(lab);
     }
 

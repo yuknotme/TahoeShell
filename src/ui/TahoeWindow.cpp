@@ -1,0 +1,210 @@
+#include "ui/TahoeWindow.h"
+#include "design/Design.h"
+#include "platform/IconLoader.h"
+#include "render/Draw2D.h"
+
+namespace tahoe {
+
+namespace {
+Color mixC(Color a, Color b, float t) { return Color{a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t}; }
+} // namespace
+
+void TahoeWindow::openWindow(const MonitorInfo& monitor, SIZE sizePt, std::optional<POINT> at) {
+    const float s = env_.cfg->scaleFor(monitor.scale);
+    const RECT& work = monitor.work;
+    const int w = std::min((int)std::ceil(sizePt.cx * s), (int)(work.right - work.left));
+    const int h = std::min((int)std::ceil(sizePt.cy * s), (int)(work.bottom - work.top));
+    int x = (work.left + work.right) / 2 - w / 2, y = (work.top + work.bottom) / 2 - h / 2;
+    if (at) {
+        x = std::clamp<int>(at->x, work.left, work.right - w);
+        y = std::clamp<int>(at->y, work.top, work.bottom - h);
+    }
+    show(RECT{x, y, x + w, y + h}, monitor, nullptr);
+    width_ = (float)w;
+    height_ = (float)h;
+    updateHitRegion();
+    invalidate();
+}
+
+void TahoeWindow::setHeightPt(float hPt) {
+    if (!isOpen()) return;
+    const RECT cur = contentRect();
+    const int h = std::min((int)std::ceil(pt(hPt)), (int)(monitor_.work.bottom - cur.top));
+    if (h == cur.bottom - cur.top) return;
+    reshow(RECT{cur.left, cur.top, cur.right, cur.top + h});
+    height_ = (float)h;
+    updateHitRegion();
+    invalidate();
+}
+
+float TahoeWindow::titleHeight() const {
+    const auto& d = env_.cfg->theme().desktopWindows;
+    return pt(panel_ ? d.panelTitleHeight : d.titleHeight);
+}
+
+ID2D1SolidColorBrush* TahoeWindow::col(Color c, float a) {
+    c.a *= a;
+    brush_->SetColor(toD2D(c));
+    return brush_.Get();
+}
+
+ComPtr<ID2D1Bitmap> TahoeWindow::makeBitmap(const IconImage& img) {
+    ComPtr<ID2D1Bitmap> bmp;
+    if (img.valid())
+        env_.dev->d2d->CreateBitmap(D2D1::SizeU(img.width, img.height), img.pixels.data(), img.width * 4,
+                                    D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)), &bmp);
+    return bmp;
+}
+
+void TahoeWindow::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, float a) {
+    // Окно — сплошной фон окна, «непрерывные» углы, мягкая тень (тот же шейдер стекла с непрозрачным тинтом)
+    GlassStyle s = env_.cfg->controlGlass();
+    s.tint = env_.cfg->palette().windowBackground;
+    s.tint.a = 1;
+    s.refraction = 0;
+    s.rim = 0.06f;
+    s.specular = 0.05f;
+    s.shadowRadius = 34;
+    s.shadowOpacity = env_.cfg->isDark() ? 0.45f : 0.22f;
+    s.shadowOffsetY = 10;
+    glassShape(rtv, w, h, bg, s, RectF{0, 0, width_, height_}, pt(env_.cfg->theme().desktopWindows.radius), a, 0);
+}
+
+void TahoeWindow::drawContent(ID2D1DeviceContext* d2d, float a) {
+    const auto& d = env_.cfg->theme().desktopWindows;
+    const auto& S = env_.cfg->theme().settings;
+    const Palette& pal = env_.cfg->palette();
+    auto P = [&](float v) { return pt(v); };
+    drawBody(d2d, a);
+    // Светофор: серый, пока окно не в фокусе; × и − при наведении. У панели — только «закрыть»
+    const Color lights[3] = {S.trafficRed, S.trafficYellow, S.trafficGreen};
+    const float dia = P(d.traffic), cy = titleHeight() / 2;
+    const int count = panel_ ? 1 : 3;
+    for (int i = 0; i < count; ++i) {
+        const float cx = P(d.trafficX) + i * P(d.trafficPitch);
+        // Зелёная («во весь экран») у этих окон недоступна — как у окон, которые нельзя развернуть
+        const bool disabled = i == 2;
+        Color c = (active_ || trafficHover_) && !disabled ? lights[i] : pal.trafficInactive;
+        if (trafficPress_ == i) c = mixC(c, Color{0, 0, 0, 1}, 0.18f);
+        d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), dia / 2, dia / 2), col(c, a));
+        d2d->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), dia / 2 - P(0.25f), dia / 2 - P(0.25f)), col(Color{0, 0, 0, 0.10f}, a),
+                         std::max(1.0f, P(0.5f)));
+        if (!trafficHover_ || disabled) continue;
+        ID2D1SolidColorBrush* g = col(Color{0, 0, 0, 0.55f}, a);
+        const float k = dia * 0.22f, sw = std::max(1.0f, P(1.1f));
+        if (i == 0) {
+            d2d->DrawLine(D2D1::Point2F(cx - k, cy - k), D2D1::Point2F(cx + k, cy + k), g, sw);
+            d2d->DrawLine(D2D1::Point2F(cx - k, cy + k), D2D1::Point2F(cx + k, cy - k), g, sw);
+        } else {
+            d2d->DrawLine(D2D1::Point2F(cx - k * 1.2f, cy), D2D1::Point2F(cx + k * 1.2f, cy), g, sw);
+        }
+    }
+    // Заголовок по центру: значок и текст (у панели — мельче и тусклее)
+    Font f = design().font(panel_ ? d.panelTitleSize : d.titleSize, scale(), DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    const float tw = design().measure(f, title_);
+    const float icon = titleIcon_ ? P(d.titleSize + 3) : 0, gap = titleIcon_ ? P(5) : 0;
+    const float x0 = std::max(P(d.trafficX) + P(d.trafficPitch) * count, (width_ - tw - icon - gap) / 2);
+    if (titleIcon_) d2d->DrawBitmap(titleIcon_.Get(), D2D1::RectF(x0, cy - icon / 2, x0 + icon, cy + icon / 2), a);
+    const Color tc = panel_ || !active_ ? pal.tertiaryLabel : pal.secondaryLabel;
+    design().drawText(d2d, f, title_, D2D1::RectF(x0 + icon + gap, 0, width_ - P(8), titleHeight()), col(tc, a), true);
+}
+
+std::vector<RECT> TahoeWindow::hitRects() { return {RECT{0, 0, (LONG)std::ceil(width_), (LONG)std::ceil(height_)}}; }
+
+RectF TahoeWindow::trafficRect() const {
+    const auto& d = env_.cfg->theme().desktopWindows;
+    const int count = panel_ ? 1 : 3;
+    return RectF{pt(d.trafficX) - pt(d.traffic) / 2 - pt(3), titleHeight() / 2 - pt(d.traffic) / 2 - pt(3),
+                 pt(d.trafficPitch) * (count - 1) + pt(d.traffic) + pt(6), pt(d.traffic) + pt(6)};
+}
+
+int TahoeWindow::trafficAt(float x, float y) const {
+    const auto& d = env_.cfg->theme().desktopWindows;
+    const int count = panel_ ? 1 : 2; // зелёная недоступна
+    for (int i = 0; i < count; ++i) {
+        const float cx = pt(d.trafficX) + i * pt(d.trafficPitch), cy = titleHeight() / 2;
+        if (std::hypot(x - cx, y - cy) <= pt(d.traffic) * 0.5f + pt(2)) return i;
+    }
+    return -1;
+}
+
+void TahoeWindow::onMouse(UINT msg, POINT p) {
+    const float fx = (float)p.x, fy = (float)p.y;
+    switch (msg) {
+    case WM_KEYDOWN:
+        if (p.x == VK_ESCAPE) hide(true);
+        return;
+    case WM_MOUSELEAVE:
+        if (trafficHover_ && trafficPress_ < 0) {
+            trafficHover_ = false;
+            invalidate();
+        }
+        bodyMouse(msg, p);
+        return;
+    case WM_MOUSEMOVE: {
+        const bool th = trafficRect().contains(fx, fy) || trafficPress_ >= 0;
+        if (th != trafficHover_) {
+            trafficHover_ = th;
+            invalidate();
+        }
+        if (movingWindow_) {
+            POINT now;
+            GetCursorPos(&now);
+            moveBy(now.x - moveStart_.x, now.y - moveStart_.y);
+            moveStart_ = now;
+            return;
+        }
+        bodyMouse(msg, p);
+        return;
+    }
+    case WM_LBUTTONDOWN:
+        if (int t = trafficAt(fx, fy); t >= 0) {
+            trafficPress_ = t;
+            invalidate();
+            return;
+        }
+        if (bodyMouse(msg, p)) return;
+        // Пустое место — окно тянется за него, как за заголовок
+        movingWindow_ = true;
+        GetCursorPos(&moveStart_);
+        return;
+    case WM_LBUTTONUP:
+        if (trafficPress_ >= 0) {
+            const int was = trafficPress_;
+            trafficPress_ = -1;
+            invalidate();
+            if (trafficAt(fx, fy) == was) {
+                if (was == 0) hide(true);
+                else ShowWindow(inputWindow(), SW_MINIMIZE);
+            }
+            return;
+        }
+        if (movingWindow_) {
+            movingWindow_ = false;
+            return;
+        }
+        bodyMouse(msg, p);
+        return;
+    default:
+        bodyMouse(msg, p);
+        return;
+    }
+}
+
+bool TahoeWindow::onKeyMsg(UINT msg, WPARAM wp) {
+    if (bodyKey(msg, wp)) return true;
+    if (msg == WM_KEYDOWN && (wp == VK_ESCAPE || (wp == 'W' && GetKeyState(VK_CONTROL) < 0))) {
+        hide(true); // Esc и Ctrl+W (⌘W на Mac) закрывают
+        return true;
+    }
+    return false;
+}
+
+void TahoeWindow::onActivated(bool active) {
+    if (active_ == active) return;
+    active_ = active;
+    if (!active) trafficHover_ = false;
+    invalidate();
+}
+
+} // namespace tahoe

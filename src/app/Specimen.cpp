@@ -168,6 +168,7 @@ static bool renderGlassLayer(Device& dev, const Config& cfg, const Json& job, co
         shape.rect = RectF{(float)r[0].num() * s, (float)r[1].num() * s, (float)r[2].num() * s, (float)r[3].num() * s};
         shape.radius = (float)sh["radius"].num(0) * s;
         shape.cornerExponent = (float)sh["exponent"].num(2.0);
+        shape.feather = (float)sh["feather"].num(0) * s;
         glass.draw(rtv.Get(), W, H, view, *style, shape, s, GlassDebug::Off);
     }
     return true;

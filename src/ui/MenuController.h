@@ -12,6 +12,9 @@ class MenuController {
 public:
     void init(const MenuPanel::Env& env);
     void destroy();
+    // Где меню может стоять на мониторе (как visibleFrame у Mac): рабочая область на момент открытия и выше Dock, пока
+    // он виден. Без него — рабочая область из MonitorInfo
+    std::function<RECT(const MonitorInfo&)> workArea;
 
     void openFromBar(MenuBar* bar, int titleIndex);
     // Открыть произвольное меню у точки (контекстные меню Dock и т.п.). flipRightX ≥ 0 — не влезает вправо: правый край
@@ -44,6 +47,10 @@ private:
     void openRoot(std::vector<MenuItem> items, POINT anchor, const MonitorInfo& monitor, Backdrop* backdrop, bool above = false,
                   int flipRightX = -1);
     void openSubmenu(int level, int index);
+    // Подменю пункта index уровня level с готовыми пунктами; replace — пункты «пришли позже»: та же панель на том же
+    // месте, без нового появления
+    void showSubmenu(int level, int index, std::vector<MenuItem> children, bool replace);
+    void asyncArrived(uint64_t token, std::vector<MenuItem> items);
     void truncate(int level); // закрыть панели глубже level
     void activate(int level, int index);
     MenuPanel& panel(int level);
@@ -65,6 +72,15 @@ private:
     MonitorInfo monitor_;
     Backdrop* backdrop_ = nullptr;
     std::vector<int> openedFrom_;    // какой пункт уровня l открыл подменю уровня l+1
+    // Подменю, чьи пункты придут позже (MenuItem::populateAsync): чьё ждём, с какого времени, показано ли «Загрузка…»
+    struct AsyncSub {
+        int level = -1, index = -1;
+        uint64_t token = 0;
+        double since = 0;
+        bool placeholder = false;
+    };
+    AsyncSub async_;
+    uint64_t asyncToken_ = 0;
 };
 
 } // namespace tahoe

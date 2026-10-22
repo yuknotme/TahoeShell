@@ -61,15 +61,24 @@ void readGlass(const Json& j, GlassStyle& g) {
     readF(j["saturation"], g.saturation);
     readF(j["brightness"], g.brightness);
     readF(j["blur"], g.blur);
+    readF(j["blurRatio"], g.blurRatio);
     readF(j["bezel"], g.bezel);
     readF(j["thickness"], g.thickness);
     readF(j["ior"], g.ior);
     readF(j["refraction"], g.refraction);
-    if (j["lensProfile"].isString())
-        g.lensProfile = j["lensProfile"].str() == "plateau" ? 1 : j["lensProfile"].str() == "smooth" ? 2 : 0;
+    if (j["lensProfile"].isString()) {
+        const std::string p = j["lensProfile"].str();
+        g.lensProfile = p == "plateau" ? 1 : p == "smooth" ? 2 : p == "table" ? 3 : 0;
+    }
     readF(j["lensPlateau"], g.lensPlateau);
+    if (const Json& t = j["lensTable"]; t.isArray() && t.size() >= 2) {
+        g.lensTableSize = (int)std::min<size_t>(t.size(), g.lensTable.size());
+        for (int i = 0; i < g.lensTableSize; ++i) g.lensTable[i] = (float)t[i].num();
+    }
     readF(j["bezelRatio"], g.bezelRatio);
     readF(j["thicknessRatio"], g.thicknessRatio);
+    readF(j["bezelMax"], g.bezelMax);
+    readF(j["lensCorner"], g.lensCorner);
     readF(j["clarity"], g.clarity);
     readF(j["clarityBlur"], g.clarityBlur);
     readF(j["rimFromGlass"], g.rimFromGlass);
@@ -98,13 +107,14 @@ void readGlass(const Json& j, GlassStyle& g) {
     readF(j["shadowRadius"], g.shadowRadius);
     readF(j["shadowOpacity"], g.shadowOpacity);
     readF(j["shadowOffsetY"], g.shadowOffsetY);
-    // "lab": [множитель светлоты, сдвиг светлоты, множитель хромы, сдвиг a, сдвиг b]
+    // "lab": [множитель светлоты, сдвиг светлоты, множитель хромы, сдвиг a, сдвиг b, светлота от хромы]
     if (const Json& lab = j["lab"]; lab.isArray() && lab.size() >= 3) {
         g.labScale = (float)lab[0].num();
         g.labOffset = (float)lab[1].num();
         g.labChroma = (float)lab[2].num(1);
         g.labTintA = lab.size() > 3 ? (float)lab[3].num() : 0.0f;
         g.labTintB = lab.size() > 4 ? (float)lab[4].num() : 0.0f;
+        g.labChromaLight = lab.size() > 5 ? (float)lab[5].num() : 0.0f;
     }
 }
 
@@ -149,6 +159,7 @@ void readPalette(const Json& j, Palette& p) {
     readColor(j["menuSecondary"], p.menuSecondary);
     readColor(j["menuDisabled"], p.menuDisabled);
     readColor(j["menuSeparator"], p.menuSeparator);
+    readColor(j["menuHighlight"], p.menuHighlight);
     readColor(j["accent"], p.accent);
     readColor(j["accentText"], p.accentText);
     readColor(j["windowBackground"], p.windowBackground);
@@ -268,6 +279,7 @@ bool Config::load(const std::wstring& dir) {
         readF(t["cornerExponent"], th.cornerExponent);
         th.cornerExponent = std::clamp(th.cornerExponent, 2.0f, 5.0f);
         readF(t["scrollLine"], th.scrollLine);
+        readB(t["desktopMenu"], th.desktopMenu);
         th.scrollLine = std::clamp(th.scrollLine, 4.0f, 200.0f);
         if (t.at("font.family").isArray()) {
             th.fontFamilies.clear();
@@ -357,6 +369,12 @@ bool Config::load(const std::wstring& dir) {
         readF(cc["subtitleSize"], c.subtitleSize);
         readF(cc["trackHeight"], c.trackHeight);
         readF(cc["sliderRadius"], c.sliderRadius);
+        readF(cc["detailRadius"], c.detailRadius);
+        readF(cc["cornerExponent"], c.cornerExponent);
+        c.cornerExponent = std::clamp(c.cornerExponent, 2.0f, 5.0f);
+        readF(cc["backdropBlur"], c.backdropBlur);
+        readF(cc["backdropMargin"], c.backdropMargin);
+        readF(cc["backdropFeather"], c.backdropFeather);
         readF(cc["screenMargin"], c.screenMargin);
         readF(cc["editHeight"], c.editHeight);
         readF(cc["editPadH"], c.editPadH);
@@ -514,6 +532,25 @@ bool Config::load(const std::wstring& dir) {
             g.width = std::clamp(g.width, 400.0f, 1600.0f);
             g.height = std::clamp(g.height, 300.0f, 1600.0f);
         }
+        {
+            const Json& dj = t["desktopWindows"];
+            auto& dw = th.desktopWindows;
+            for (auto [key, ptr] : std::initializer_list<std::pair<const char*, float*>>{
+                     {"titleHeight", &dw.titleHeight}, {"traffic", &dw.traffic}, {"trafficPitch", &dw.trafficPitch}, {"trafficX", &dw.trafficX},
+                     {"titleSize", &dw.titleSize}, {"radius", &dw.radius}, {"panelTitleHeight", &dw.panelTitleHeight},
+                     {"panelTitleSize", &dw.panelTitleSize}, {"infoWidth", &dw.infoWidth}, {"infoPad", &dw.infoPad}, {"infoIcon", &dw.infoIcon},
+                     {"infoHeader", &dw.infoHeader}, {"infoSectionHeight", &dw.infoSectionHeight}, {"infoSectionSize", &dw.infoSectionSize},
+                     {"infoLabelColumn", &dw.infoLabelColumn}, {"infoTextSize", &dw.infoTextSize}, {"infoLine", &dw.infoLine},
+                     {"infoPreview", &dw.infoPreview}, {"infoTableRow", &dw.infoTableRow}, {"viewWidth", &dw.viewWidth}, {"viewPad", &dw.viewPad},
+                     {"viewTextSize", &dw.viewTextSize}, {"viewPopupRow", &dw.viewPopupRow}, {"viewSliderRow", &dw.viewSliderRow},
+                     {"viewCheckRow", &dw.viewCheckRow}, {"viewPopupX", &dw.viewPopupX}, {"viewSliderLeft", &dw.viewSliderLeft},
+                     {"viewSliderRight", &dw.viewSliderRight}, {"viewKnobWidth", &dw.viewKnobWidth}, {"viewKnobHeight", &dw.viewKnobHeight},
+                     {"viewTicks", &dw.viewTicks}, {"viewTickOffset", &dw.viewTickOffset}, {"viewSmallDoc", &dw.viewSmallDoc},
+                     {"viewSmallDocX", &dw.viewSmallDocX}, {"viewBigDoc", &dw.viewBigDoc}, {"viewBigDocRight", &dw.viewBigDocRight},
+                     {"quickLook", &dw.quickLook}, {"quickLookScreen", &dw.quickLookScreen}})
+                readF(dj[key], *ptr);
+            dw.viewTicks = std::clamp(std::round(dw.viewTicks), 2.0f, 40.0f);
+        }
 
         const Json& sp = t["spotlight"];
         auto& s = th.spotlight;
@@ -651,6 +688,7 @@ bool Config::load(const std::wstring& dir) {
         readF(mn["minWidth"], me.minWidth);
         readF(mn["cornerRadius"], me.cornerRadius);
         readF(mn["gap"], me.gap);
+        readF(mn["dockGap"], me.dockGap);
         me.macShortcuts = mn["shortcutStyle"].str("mac") != "windows";
         const Json& tg = t.at("glass.tooltip");
         readF(tg["blur"], th.tooltipGlass.blur);
@@ -734,6 +772,8 @@ bool Config::load(const std::wstring& dir) {
         readSpring(m.at("menu.close"), mo.menu.close);
         readD(m.at("menu.blink"), mo.menu.blink);
         readD(m.at("menu.submenuDelay"), mo.menu.submenuDelay);
+        readD(m.at("menu.asyncWait"), mo.menu.asyncWait);
+        mo.menu.asyncWait = std::clamp(mo.menu.asyncWait, 0.0, 2.0);
         readD(m.at("trayPopup.tooltipDelay"), mo.trayPopup.tooltipDelay);
         mo.trayPopup.tooltipDelay = std::clamp(mo.trayPopup.tooltipDelay, 0.0, 5.0);
         readSpring(m.at("menuBar.textColor"), mo.menu.barTextColor);

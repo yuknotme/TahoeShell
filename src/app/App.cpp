@@ -19,6 +19,8 @@ constexpr UINT_PTR kTimerSnapshotShoot = 3;
 constexpr UINT_PTR kTimerSelfTest = 4;
 constexpr UINT_PTR kTimerTrayResync = 5;
 constexpr UINT_PTR kTimerControls = 6;   // лупа, экранный диктор… включаются не сразу — состояние перечитываем позже
+constexpr UINT_PTR kTimerSnapshotCc = 7; // снимок: Пункт управления уже открыт — открыть подробную панель
+constexpr UINT_PTR kTimerSnapshotQuit = 8; // снимок: страховка — выйти, даже если какое-то окно так и не перерисовалось
 constexpr int kHotkeyQuit = 1;
 constexpr int kHotkeySpotlight = 2;
 App* g_app = nullptr;
@@ -248,6 +250,19 @@ bool App::init() {
     provider_.load(opts_.configDir, &cfg_, &tracker_);
     MenuPanel::Env menuEnv{&dev_, &cfg_, &glass_, [this] { requestFrame(); }};
     menus_.init(menuEnv);
+    // [M] rec20: меню у нижнего края встаёт над Dock (нижний контур в 7 pt над плашкой), а не на него; рабочую область
+    // берём заново — Dock мог занять место после того, как запомнили монитор
+    menus_.workArea = [this](const MonitorInfo& m) {
+        RECT work = m.work;
+        MONITORINFO mi{sizeof(mi)};
+        if (m.handle && GetMonitorInfoW(m.handle, &mi)) work = mi.rcWork;
+        const LONG top = dock_.monitorHandle() == m.handle ? dock_.platterTop() : -1;
+        if (top > work.top) {
+            const float s = cfg_.scaleFor(m.scale);
+            work.bottom = std::min<LONG>(work.bottom, top - (LONG)std::lround(cfg_.theme().menu.dockGap * s));
+        }
+        return work;
+    };
     // Системные службы для Пункта управления и индикатора громкости
     audio_.start(wnd_);
     brightness_.start(wnd_);
@@ -287,6 +302,36 @@ bool App::init() {
     cc_.onEditControls = [this] { startEditingControls(); };
     cc_.onModulesChanged = [this](std::vector<ModuleSlot> slots) { saveModules(std::move(slots)); };
     cc_.onModuleMenu = [this](ControlId id, ControlSize size, POINT at) { showModuleMenu(id, size, at); };
+    // Правый клик по рабочему столу — меню Finder (своё меню, свои потоки для Проводника)
+    desktopMenu_.init(DesktopMenu::Env{wnd_, &menus_, [this](POINT p) { return barAt(p); }, [this] { requestFrame(); }});
+    desktopMenu_.onGetInfo = [this](const std::wstring& p) { showInfo(p); };
+    desktopMenu_.onViewOptions = [this] {
+        POINT c;
+        GetCursorPos(&c);
+        MenuBar* bar = barAt(c);
+        if (!bar) return;
+        const RECT& w = bar->monitor().work;
+        viewOptions_.openNear(bar->monitor(), POINT{w.left + (w.right - w.left) / 2 - 190, w.top + 120});
+        desktopMenu_.viewInfo([this](desk::ViewInfo vi) { viewOptions_.setInfo(vi); });
+    };
+    desktopMenu_.onQuickLook = [this](const std::vector<std::wstring>& items) {
+        POINT c;
+        GetCursorPos(&c);
+        if (MenuBar* bar = barAt(c)) quickLook_.openFor(items, bar->monitor());
+    };
+    popupEnv_ = popupEnv;
+    viewOptions_.init(popupEnv);
+    viewOptions_.onSort = [this](desk::SortKey k) { desktopMenu_.setSort(k, true); };
+    viewOptions_.onIconSize = [this](int px) { desktopMenu_.setIconSize(px); };
+    viewOptions_.onSnap = [this](bool on) { desktopMenu_.setSnapToGrid(on); };
+    viewOptions_.onIconsHidden = [this](bool hidden) { desktopMenu_.setIconsHidden(hidden); };
+    viewOptions_.onPopupMenu = [this](std::vector<MenuItem> items, POINT at) {
+        if (MenuBar* bar = barAt(at)) menus_.openAt(std::move(items), at, bar->monitor(), bar->backdrop());
+    };
+    quickLook_.init(popupEnv);
+    quickLook_.setAppWindow(wnd_);
+    InputHooks::get().desktopBusy = [this] { return desktopMenu_.busy(); };
+    InputHooks::get().setDesktopMenu(cfg_.theme().desktopMenu);
     gallery_.init(popupEnv);
     gallery_.setControls(&controls_);
     gallery_.artwork = [this] { return cc_.artwork(); };
@@ -474,7 +519,13 @@ void App::shutdown() {
     stack_.destroy();
     trayPopup_.destroy();
     settings_.destroy();
+    for (auto& w : infos_) w->destroy();
+    infos_.clear();
+    viewOptions_.destroy();
+    quickLook_.destroy();
+    InputHooks::get().setDesktopMenu(false);
     InputHooks::get().stop();
+    desktopMenu_.shutdown();
     media_.stop();
     net_.stop();
     brightness_.stop();
@@ -524,6 +575,9 @@ void App::frame() {
     anim |= stack_.tick(dt);
     anim |= trayPopup_.tick(dt);
     anim |= settings_.tick(dt);
+    for (auto& w : infos_) anim |= w->tick(dt);
+    anim |= viewOptions_.tick(dt);
+    anim |= quickLook_.tick(dt);
     // Режим правки Пункта управления: экран темнеет вместе с появлением пустых ячеек, над затемнением — только
     // Пункт управления, галерея и элемент «в руке»
     dim_.set(cc_.editDim(), [this] {
@@ -543,6 +597,9 @@ void App::frame() {
     stack_.render();
     trayPopup_.render();
     settings_.render();
+    for (auto& w : infos_) w->render();
+    viewOptions_.render();
+    quickLook_.render();
 
     LARGE_INTEGER end;
     QueryPerformanceCounter(&end);
@@ -562,7 +619,9 @@ void App::frame() {
         }
     }
     bool pending = dock_.needsRender() || menus_.needsRender() || cc_.needsRender() || hud_.needsRender() || spotlight_.needsRender() ||
-                   stack_.needsRender() || trayPopup_.needsRender() || settings_.needsRender() || gallery_.needsRender() || ghost_.needsRender();
+                   stack_.needsRender() || trayPopup_.needsRender() || settings_.needsRender() || gallery_.needsRender() || ghost_.needsRender() ||
+                   viewOptions_.needsRender() || quickLook_.needsRender();
+    for (auto& w : infos_) pending |= w->needsRender();
     for (auto& b : bars_) pending |= b->needsRender();
     // FPS-оверлей держит часы запущенными — иначе в простое кадров нет вовсе
     if (!anim && !pending && !cfg_.theme().fpsOverlay) clock_.setRunning(false);
@@ -589,6 +648,7 @@ void App::reloadConfig() {
     for (auto& b : bars_) b->applyConfig();
     cc_.layoutChanged(); // набор модулей могли сменить (настройки, user.json)
     gallery_.refresh();
+    InputHooks::get().setDesktopMenu(cfg_.theme().desktopMenu);
     menuWindow_ = nullptr;
     updateAppMenus(GetForegroundWindow());
 }
@@ -810,6 +870,37 @@ void App::toggleControlCenter(MenuBar* bar) {
 }
 
 // ───────────────────────────── элементы управления ─────────────────────────────
+
+void App::showInfo(const std::wstring& parsing) {
+    // Как Finder: окно на каждый объект (уже открытое — вперёд), новые — лесенкой от правого верхнего угла
+    for (auto& w : infos_)
+        if (w->isOpen() && w->target() == parsing) {
+            SetForegroundWindow(w->inputWindow());
+            return;
+        }
+    InfoWindow* win = nullptr;
+    int open = 0;
+    for (auto& w : infos_) {
+        if (w->isOpen()) ++open;
+        else if (!win && !w->visible()) win = w.get();
+    }
+    if (!win) {
+        if (infos_.size() >= 12) return;
+        infos_.push_back(std::make_unique<InfoWindow>());
+        win = infos_.back().get();
+        win->init(popupEnv_);
+        win->setAppWindow(wnd_);
+    }
+    POINT c;
+    GetCursorPos(&c);
+    MenuBar* bar = barAt(c);
+    if (!bar) return;
+    const RECT& w = bar->monitor().work;
+    const float s = cfg_.scaleFor(bar->monitor().scale);
+    const LONG width = (LONG)std::ceil(cfg_.theme().desktopWindows.infoWidth * s);
+    const LONG step = (LONG)std::round(24 * s);
+    win->openFor(parsing, bar->monitor(), POINT{w.right - width - (LONG)std::round(60 * s) - step * open, w.top + (LONG)std::round(40 * s) + step * open});
+}
 
 MenuBar* App::barAt(POINT screen) const {
     for (auto& b : bars_)
@@ -1114,6 +1205,13 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP_DEVICES:
         cc_.devicesChanged();
         return 0;
+    case WM_APP_DESKTOP_RCLICK:
+        InputHooks::get().acknowledge();
+        desktopMenu_.rightClick(POINT{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)}, wp == 1); // 1 — клавиша меню или Shift+F10
+        return 0;
+    case WM_APP_DESKTOP:
+        desktopMenu_.onWorker(lp);
+        return 0;
     case WM_APP_HOOK_MOUSE: {
         InputHooks::get().acknowledge();
         if (wp == WM_MOUSEMOVE) InputHooks::get().moveConsumed();
@@ -1149,7 +1247,49 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             KillTimer(wnd_, kTimerSnapshot);
             if (opts_.hover >= 0) dock_.simulateHover(opts_.hover);
             if (opts_.openMenu >= 0 && !bars_.empty()) menus_.openFromBar(bars_.front().get(), opts_.openMenu);
+            if (!opts_.desktopMenu.empty()) {
+                // Меню рабочего стола в точке — по данным, без Проводника (сравнение с кадрами Mac)
+                int x = 0, y = 0;
+                wchar_t kind[16] = L"";
+                swscanf_s(opts_.desktopMenu.c_str(), L"%d,%d,%15s", &x, &y, kind, (unsigned)std::size(kind));
+                DesktopMenu::Context c;
+                c.ok = true;
+                c.point = POINT{x, y};
+                c.widgets = true;
+                c.desktopPath = desk::desktopPath();
+                if (std::wstring(kind) == L"folder") {
+                    desk::Item it;
+                    it.name = L"Новая папка";
+                    it.path = it.parsing = c.desktopPath + L"\\Новая папка";
+                    it.folder = it.fileSystem = true;
+                    c.items = {it};
+                }
+                if (MenuBar* bar = barAt(c.point)) menus_.openAt(desktopMenu_.build(c), c.point, bar->monitor(), bar->backdrop(), false, x);
+                if (std::wstring(kind) == L"sort") {
+                    for (int i = 0; i < 5; ++i) menus_.testKey(VK_DOWN);
+                    menus_.testKey(VK_RIGHT);
+                }
+            }
+            // Пункт управления (сравнение с Mac на тех же обоях): сетка — сразу, подробная панель — когда сетка встала
+            if (!opts_.openCc.empty() && !bars_.empty()) {
+                if (!cc_.isOpen()) toggleControlCenter(bars_.front().get());
+                if (opts_.openCc != L"grid") {
+                    SetTimer(wnd_, kTimerSnapshotCc, 700, nullptr);
+                    return 0;
+                }
+            }
             SetTimer(wnd_, kTimerSnapshotShoot, 600, nullptr); // даём анимациям доиграть
+        } else if (wp == kTimerSnapshotQuit) {
+            KillTimer(wnd_, kTimerSnapshotQuit);
+            TLOG("snapshot: not every window rendered in 5 s — exiting anyway");
+            PostMessageW(wnd_, WM_CLOSE, 0, 0);
+        } else if (wp == kTimerSnapshotCc) {
+            KillTimer(wnd_, kTimerSnapshotCc);
+            using Id = ControlCenter::Id;
+            const std::wstring& d = opts_.openCc;
+            cc_.testOpenDetail(d == L"wifi" ? Id::WiFi : d == L"sound" ? Id::Sound : d == L"display" ? Id::Display
+                                                                                     : d == L"bluetooth" ? Id::Bluetooth : Id::None);
+            SetTimer(wnd_, kTimerSnapshotShoot, 1500, nullptr);
         } else if (wp == kTimerTrayResync) {
             KillTimer(wnd_, kTimerTrayResync);
             trayResyncAt_ = GetTickCount64();
@@ -1163,8 +1303,11 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             runSelfTestStep();
         } else if (wp == kTimerSnapshotShoot) {
             KillTimer(wnd_, kTimerSnapshotShoot);
-            // Снимки: Dock, строка меню, открытое меню; выходим, когда готовы все
-            auto remaining = std::make_shared<int>(3);
+            // Снимки: Dock, строка меню, открытое меню (и подменю); выходим, когда готовы все
+            const bool sub = menus_.depth() > 1;
+            const bool cc = cc_.isOpen();
+            auto remaining = std::make_shared<int>((sub ? 4 : 3) + (cc ? 1 : 0));
+            if (opts_.exitAfter) SetTimer(wnd_, kTimerSnapshotQuit, 5000, nullptr);
             auto done = [this, remaining] {
                 if (--*remaining == 0 && opts_.exitAfter) PostMessageW(wnd_, WM_CLOSE, 0, 0);
             };
@@ -1174,6 +1317,30 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             if (!bars_.empty()) bars_.front()->requestSnapshot(base + L"-menubar.png", done);
             else done();
             menus_.requestSnapshot(base + L"-menu.png", done);
+            if (sub) menus_.requestSnapshot(base + L"-submenu.png", done, 1);
+            if (cc) {
+                cc_.requestSnapshot(base + L"-cc.png", done);
+                if (FILE* f = nullptr; _wfopen_s(&f, (base + L"-cc.txt").c_str(), L"w") == 0 && f) {
+                    const RECT& w = cc_.windowRect();
+                    const RECT& c = cc_.contentRect();
+                    fprintf(f, "window %ld %ld %ld %ld\ncontent %ld %ld %ld %ld\n", w.left, w.top, w.right, w.bottom, c.left, c.top,
+                            c.right, c.bottom);
+                    fclose(f);
+                }
+            }
+            // Где панели на экране (содержимое без поля под тень) — чтобы наложить снимок на кадр Mac
+            if (FILE* f = nullptr; _wfopen_s(&f, (base + L"-menu.txt").c_str(), L"w") == 0 && f) {
+                for (int l = 0; l < menus_.depth(); ++l)
+                    if (MenuPanel* p = menus_.panelAt(l)) {
+                        const RECT& r = p->contentRect();
+                        fprintf(f, "%d %ld %ld %ld %ld\n", l, r.left, r.top, r.right, r.bottom);
+                    }
+                fprintf(f, "dock %ld\n", dock_.platterTop()); // верх плашки Dock (−1 — спрятан)
+                RECT dw{}; // окно Dock на экране — где лежит снимок <снимок>.png (сравнение с Mac на тех же обоях)
+                if (dock_.visualWindow() && GetWindowRect(dock_.visualWindow(), &dw))
+                    fprintf(f, "dockwin %ld %ld %ld %ld\n", dw.left, dw.top, dw.right, dw.bottom);
+                fclose(f);
+            }
         }
         return 0;
     case WM_SETTINGCHANGE:

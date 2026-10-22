@@ -602,6 +602,13 @@ void Dock::markDirty() {
 
 bool Dock::autohide() const { return env_.cfg->motion().dock.autohide; }
 
+LONG Dock::platterTop() const {
+    if (!visual_ || !IsWindowVisible(visual_) || hide_.value() > 0.5 || platter_.h <= 0) return -1;
+    RECT wr{};
+    GetWindowRect(visual_, &wr);
+    return wr.top + (LONG)std::floor(platter_.y);
+}
+
 bool Dock::tick(double dt) {
     const auto& m = env_.cfg->motion().dock;
     bool anim = magnify_.step(dt);

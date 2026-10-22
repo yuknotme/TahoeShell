@@ -19,7 +19,12 @@ C++/WinRT (из Windows SDK) для Windows.Graphics.Capture. Внешних з�
 - `.\run.ps1` — запуск (через watchdog). Выход — иконка в трее → «Выйти», или `Ctrl+Alt+Shift+Q`.
 - `.\stop.ps1` — штатно закрыть запущенный TahoeShell (нужно перед пересборкой: exe занят).
 - Проверка картинки без мыши: `TahoeShell.exe --child --config <папка> --shaders <папка> --snapshot out.png
-  [--hover 0.5] [--open-menu N] --exit-after` → out.png (Dock), out-menubar.png, out-menu.png.
+  [--hover 0.5] [--open-menu N] [--open-cc [wifi|sound|display|bluetooth]] [--backdrop обои.png] --exit-after`
+  → out.png (Dock), out-menubar.png, out-menu.png, out-cc.png (+ out-cc.txt — где окно на экране).
+  `--backdrop` — стекло видит эту картинку вместо рабочего стола (сравнение с Mac на тех же обоях). Работает, только
+  пока основной TahoeShell остановлен (`.\stop.ps1`).
+- Живой экран как его видит пользователь: `TahoeShell.exe --grab-screen out.png` (Windows.Graphics.Capture).
+  Скриншоты удалённого управления и GDI окна TahoeShell (DirectComposition) не видят.
   При `screenCapture: "hidden"` обычные скриншоты наши окна не видят (WDA_EXCLUDEFROMCAPTURE).
 - Самопроверка: `TahoeShell.exe --child --config <папка> --shaders <папка> --self-test <папка>\` → selftest.log и снимки
   всех окон. `--appearance light|dark` — оформление только в памяти (user.json не трогается).

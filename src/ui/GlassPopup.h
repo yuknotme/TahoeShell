@@ -35,6 +35,7 @@ public:
     virtual bool navigateBack() { return false; }
     bool visible() const { return open_ || appear_.value() > 0.002; }
     const RECT& contentRect() const { return content_; }
+    const RECT& windowRect() const { return window_; } // окно целиком: содержимое и поле под тень
     float scale() const { return scale_; }
 
     bool tick(double dt);
@@ -88,6 +89,11 @@ protected:
     // Стеклянная фигура в координатах содержимого; clip — обрезка прямоугольником (координаты содержимого, px)
     void glassShape(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, const GlassStyle& style, RectF r,
                     float radius, float opacity, float lensScale = 1.0f, const GlassGlow* glow = nullptr, const RectF* clip = nullptr);
+    // Слой одного размытия (без линзы, тинта, кромки и тени), край растворяется внутрь на feather px —
+    // фон за Пунктом управления Tahoe [M]; координаты содержимого
+    void blurLayer(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, RectF r, float radius, float blurPt,
+                   float feather, float opacity);
+    float cornerExponent_ = 0; // > 0 — свой показатель угла фигур вместо theme.cornerExponent
     float pt(float v) const { return v * scale_; }
     float margin() const { return margin_; }
     // Новый прямоугольник содержимого у открытого окна (тот же монитор и фон) — окно растёт без повторного появления

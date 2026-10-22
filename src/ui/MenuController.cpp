@@ -62,14 +62,16 @@ void MenuController::truncate(int level) {
     for (int l = level; l < depth_; ++l) panel(l).close(false);
     depth_ = std::min(depth_, level);
     if (pendingLevel_ >= level) pendingLevel_ = pendingIndex_ = -1;
+    if (async_.token && async_.level + 1 >= level) async_ = {}; // ждали подменю, которое закрылось
 }
 
 void MenuController::openRoot(std::vector<MenuItem> items, POINT anchor, const MonitorInfo& monitor, Backdrop* backdrop, bool above,
                               int flipRightX) {
     truncate(0);
     monitor_ = monitor;
+    if (workArea) monitor_.work = workArea(monitor); // и для подменю
     backdrop_ = backdrop;
-    panel(0).open(std::move(items), anchor, flipRightX, monitor, backdrop, above);
+    panel(0).open(std::move(items), anchor, flipRightX, monitor_, backdrop, above);
     depth_ = 1;
     openedAt_ = now_;
     startTracking();
@@ -101,24 +103,60 @@ void MenuController::openSubmenu(int level, int index) {
     MenuPanel& parent = panel(level);
     if (index < 0 || index >= parent.count()) return;
     MenuItem& it = parent.item(index);
+    if (it.children.empty() && !it.populate && it.populateAsync) {
+        if (async_.token && async_.level == level && async_.index == index) return; // уже ждём это подменю
+        truncate(level + 1);
+        async_ = AsyncSub{level, index, ++asyncToken_, now_, false};
+        auto fetch = it.populateAsync; // копия: пункты родителя могут смениться
+        fetch([this, token = async_.token](std::vector<MenuItem> items) { asyncArrived(token, std::move(items)); });
+        return;
+    }
     std::vector<MenuItem> children = !it.children.empty() ? it.children : (it.populate ? it.populate() : std::vector<MenuItem>{});
-    truncate(level + 1);
+    showSubmenu(level, index, std::move(children), false);
+}
+
+void MenuController::showSubmenu(int level, int index, std::vector<MenuItem> children, bool replace) {
+    if (level >= depth_) return;
+    MenuPanel& parent = panel(level);
+    if (index < 0 || index >= parent.count()) return;
+    if (!replace) {
+        const AsyncSub keep = async_; // «Загрузка…» на месте этого же подменю — ожидание остаётся
+        truncate(level + 1);
+        async_ = keep;
+    }
     if (children.empty()) return;
     const float s = env_.cfg->scaleFor(monitor_.scale);
     const auto& mt = env_.cfg->theme().menu;
     RECT r = parent.itemScreenRect(index);
     const RECT& c = parent.contentRect();
     POINT anchor{c.right + (LONG)std::round(2 * s), r.top - (LONG)std::round(mt.paddingV * s)};
-    panel(level + 1).open(std::move(children), anchor, c.left - (LONG)std::round(2 * s), monitor_, backdrop_);
+    const int flipX = c.left - (LONG)std::round(2 * s);
+    if (replace && depth_ > level + 1) panel(level + 1).replace(std::move(children), anchor, flipX);
+    else panel(level + 1).open(std::move(children), anchor, flipX, monitor_, backdrop_);
     depth_ = level + 2;
     if ((int)openedFrom_.size() <= level) openedFrom_.resize(level + 1, -1);
     openedFrom_[level] = index;
+}
+
+void MenuController::asyncArrived(uint64_t token, std::vector<MenuItem> items) {
+    if (!async_.token || token != async_.token) return; // ушли с пункта или меню закрыли
+    const AsyncSub a = async_;
+    async_ = {};
+    if (a.level >= depth_) return;
+    if (items.empty()) {
+        MenuItem none;
+        none.title = L"Нет пунктов";
+        none.enabled = false;
+        items.push_back(none);
+    }
+    showSubmenu(a.level, a.index, std::move(items), a.placeholder && depth_ > a.level + 1);
 }
 
 void MenuController::closeAll(bool animated) {
     for (int l = 0; l < depth_; ++l) panel(l).close(animated);
     depth_ = 0;
     pendingLevel_ = pendingIndex_ = -1;
+    async_ = {};
     if (bar_) bar_->setOpenIndex(-1);
     bar_ = nullptr;
     barIndex_ = -1;
@@ -159,8 +197,10 @@ bool MenuController::onMouse(WPARAM msg, POINT pt) {
             MenuPanel& p = panel(level);
             int idx = p.itemAt(pt);
             p.setHighlight(idx);
-            // Наведение на пункт: подменю открывается/закрывается с небольшой задержкой
-            bool isOpenChild = depth_ > level + 1 && idx >= 0 && idx == openedFromIndex(level);
+            // Наведение на пункт: подменю открывается/закрывается с небольшой задержкой. Подменю, чьи пункты ещё
+            // собираются, — тоже «открыто» (иначе ожидание начиналось бы заново с каждым движением мыши)
+            bool isOpenChild = idx >= 0 && ((depth_ > level + 1 && idx == openedFromIndex(level)) ||
+                                            (async_.token && async_.level == level && async_.index == idx));
             if (isOpenChild) {
                 pendingLevel_ = pendingIndex_ = -1; // вернулись на пункт, который открыл подменю
             } else if (pendingLevel_ != level || pendingIndex_ != idx) {
@@ -272,6 +312,18 @@ bool MenuController::tick(double dt) {
         }
     }
     if (pendingLevel_ >= 0) anim = true;
+    // Пункты подменю собираются дольше asyncWait — «Загрузка…» на его месте, пока не придут
+    if (async_.token && !async_.placeholder) {
+        if (now_ - async_.since >= env_.cfg->motion().menu.asyncWait) {
+            MenuItem wait;
+            wait.title = L"Загрузка…";
+            wait.enabled = false;
+            async_.placeholder = true;
+            showSubmenu(async_.level, async_.index, {wait}, false);
+        } else {
+            anim = true; // нужен следующий кадр, чтобы заметить срок
+        }
+    }
     for (auto& p : panels_) anim |= p->tick(dt);
     return anim;
 }

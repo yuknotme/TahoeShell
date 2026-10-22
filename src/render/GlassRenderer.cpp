@@ -26,7 +26,8 @@ struct alignas(16) GlassCB {
     float lift[4];
     float extra2[4];   // clarity, clarityLod, rimFromGlass, adaptAmountDark
     float labA[4];     // материал окна: светлота ×, +, хрома ×, включено
-    float labB[4];     // оттенок материала: a, b
+    float labB[4];     // оттенок материала: a, b; светлота от хромы фона
+    float extra3[4];   // мягкий край (px), —, —, —
     float lut[64];
 };
 static_assert(sizeof(GlassCB) % 16 == 0);
@@ -83,6 +84,19 @@ float smoothTable(float thicknessPx, float out[64]) {
         out[i] = 1.0f - (3.0f * x * x - 2.0f * x * x * x);
     }
     return thicknessPx;
+}
+
+// Профиль из таблицы [M] (lensTable в theme.json): n значений через равные шаги от края (x = 0) до конца кромки
+// (x = 1), пересчёт в 64 точки линейной интерполяцией. Максимум — смещение у края (px).
+float tableLut(const GlassStyle& style, float edgePx, float out[64]) {
+    const int n = std::max(2, style.lensTableSize);
+    for (int i = 0; i < 64; ++i) {
+        const float f = i / 63.0f * (n - 1);
+        const int a = std::min((int)f, n - 2);
+        const float t = f - a;
+        out[i] = style.lensTable[a] + (style.lensTable[a + 1] - style.lensTable[a]) * t;
+    }
+    return edgePx;
 }
 
 } // namespace
@@ -173,7 +187,9 @@ void GlassRenderer::draw(ID3D11RenderTargetView* rtv, UINT surfaceW, UINT surfac
     const float blurPt = s.blurOverride >= 0 ? s.blurOverride : style.blur;
     const float bezelPt = s.bezelOverride >= 0 ? s.bezelOverride : style.bezel;
     const float refrScale = s.refractionOverride >= 0 ? s.refractionOverride : style.refraction;
-    const float blurPx = blurPt * scale;
+    float blurPx = blurPt * scale;
+    // Крупное стекло мутнее [M] (Пункт управления: плитка и панель 82 px — 5, панель 180 px — ~6.5)
+    if (s.blurOverride < 0 && style.blurRatio > 0) blurPx = std::max(blurPx, style.blurRatio * std::min(s.rect.w, s.rect.h));
     const float lod = blurPx > 1.0f ? std::log2(blurPx) : 0.0f;
     const float angle = style.lightAngle * (float)kPi / 180.0f;
 
@@ -193,10 +209,17 @@ void GlassRenderer::draw(ID3D11RenderTargetView* rtv, UINT surfaceW, UINT surfac
     cb.shape[3] = refrScale;
     // Толщина ограничена размером фигуры: тонкая капсула не может быть толще своей половины
     const float minSide = std::min(s.rect.w, s.rect.h);
-    const float bezelPx = std::min(style.bezelRatio > 0 && s.bezelOverride < 0 ? style.bezelRatio * minSide : bezelPt * scale, minSide * 0.5f);
-    const float thickPx = std::min(style.thicknessRatio > 0 ? style.thicknessRatio * minSide : style.thickness * scale, minSide * 0.5f);
+    float bezelPx = style.bezelRatio > 0 && s.bezelOverride < 0 ? style.bezelRatio * minSide : bezelPt * scale;
+    if (style.bezelMax > 0 && s.bezelOverride < 0) bezelPx = std::min(bezelPx, style.bezelMax * scale);
+    bezelPx = std::min(bezelPx, minSide * 0.5f);
+    const bool table = style.lensProfile == 3 && style.lensTableSize >= 2;
+    // У профиля-таблицы смещение у края — не толщина: Tahoe берёт картинку и с другой половины формы [M]
+    const float thickRaw = style.thicknessRatio > 0 ? style.thicknessRatio * minSide : style.thickness * scale;
+    const float thickPx = table ? std::min(style.thickness * scale, style.thicknessRatio > 0 ? style.thicknessRatio * minSide : 1e9f)
+                                : std::min(thickRaw, minSide * 0.5f);
     cb.lens[0] = bezelPx;
-    cb.lens[1] = style.lensProfile == 1   ? plateauTable(thickPx, style.lensPlateau, cb.lut)
+    cb.lens[1] = table                    ? tableLut(style, thickPx, cb.lut)
+                 : style.lensProfile == 1 ? plateauTable(thickPx, style.lensPlateau, cb.lut)
                  : style.lensProfile == 2 ? smoothTable(thickPx, cb.lut)
                                           : snellTable(thickPx, bezelPx, style.ior, cb.lut);
     cb.lens[2] = style.chroma;
@@ -247,6 +270,9 @@ void GlassRenderer::draw(ID3D11RenderTargetView* rtv, UINT surfaceW, UINT surfac
     cb.labA[3] = style.labScale > 0 ? 1.0f : 0.0f;
     cb.labB[0] = style.labTintA;
     cb.labB[1] = style.labTintB;
+    cb.labB[2] = style.labChromaLight;
+    cb.extra3[0] = std::max(0.0f, s.feather);
+    cb.extra3[1] = style.lensCorner > 0 ? style.lensCorner * bezelPx : 0.0f;
 
     D3D11_MAPPED_SUBRESOURCE m{};
     if (FAILED(ctx->Map(cb_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;

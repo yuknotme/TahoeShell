@@ -50,6 +50,14 @@ bool writePng(Device& dev, const std::vector<uint8_t>& out, UINT w, UINT h, cons
     return true;
 }
 
+bool saveTexturePng(Device& dev, ID3D11Texture2D* tex, const std::wstring& path) {
+    std::vector<uint8_t> px;
+    UINT w = 0, h = 0;
+    if (!readTexture(dev, tex, px, w, h)) return false;
+    for (size_t i = 3; i < px.size(); i += 4) px[i] = 255;
+    return writePng(dev, px, w, h, path);
+}
+
 bool saveCompositePng(Device& dev, ID3D11Texture2D* foreground, ID3D11Texture2D* background, const std::wstring& path) {
     std::vector<uint8_t> fg, bg;
     UINT w = 0, h = 0, bw = 0, bh = 0;

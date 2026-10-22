@@ -128,6 +128,9 @@ public:
 
     HWND visualWindow() const { return visual_; }
     HWND hitWindow() const { return hit_; }
+    // Верх плашки на экране, пока Dock виден (меню не заходят на него — как visibleFrame у Mac); спрятан — −1
+    LONG platterTop() const;
+    HMONITOR monitorHandle() const { return monitor_.handle; }
 
 private:
     static LRESULT CALLBACK hitProc(HWND, UINT, WPARAM, LPARAM);

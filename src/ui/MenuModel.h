@@ -15,9 +15,12 @@ struct MenuItem {
     std::vector<MenuItem> children;
     // Подменю, которое строится при открытии (меню Win32 приложений обновляют пункты в этот момент)
     std::function<std::vector<MenuItem>()> populate;
+    // Подменю, чьи пункты собираются в другом потоке (меню Windows): deliver — позже, в потоке интерфейса. Пока ждём —
+    // ничего, дольше motion.menu.asyncWait — «Загрузка…», потом пункты на её месте
+    std::function<void(std::function<void(std::vector<MenuItem>)> deliver)> populateAsync;
     std::function<void()> action;
 
-    bool hasSubmenu() const { return !children.empty() || (bool)populate; }
+    bool hasSubmenu() const { return !children.empty() || (bool)populate || (bool)populateAsync; }
     bool selectable() const { return !separator && !header && enabled; }
 
     static MenuItem sep() {

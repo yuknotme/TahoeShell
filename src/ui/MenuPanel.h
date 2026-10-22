@@ -31,6 +31,8 @@ public:
     // above = true: anchor — середина нижнего края панели (меню над иконкой Dock)
     void open(std::vector<MenuItem> items, POINT anchor, int flipRightX, const MonitorInfo& monitor, Backdrop* backdrop,
               bool above = false);
+    // Пункты пришли позже («Загрузка…» → настоящие): та же панель на том же месте, без нового появления
+    void replace(std::vector<MenuItem> items, POINT anchor, int flipRightX);
     void close(bool animated);
     bool isOpen() const { return open_; }
     bool visible() const { return open_ || opacity_.value() > 0.002; }

@@ -28,6 +28,13 @@ public:
     void setMenuTracking(bool on);
     // Открыто всплывающее окно, которое закрывается кликом мимо: нужны нажатия кнопок
     void setPopupWatch(bool on);
+    // Правый клик по рабочему столу — своё меню вместо меню Windows (ui/DesktopMenu): нажатие и отпускание правой
+    // кнопки над рабочим столом не доходят до Проводника, в поток интерфейса приходит WM_APP_DESKTOP_RCLICK
+    // (wParam = 0, lParam — точка). Так же — клавиша меню и Shift+F10, когда клавиатура у рабочего стола (wParam = 1,
+    // lParam — курсор). Shift+правый клик, занятый поток рабочего стола (desktopBusy) или зависший интерфейс — меню
+    // Windows, как было
+    void setDesktopMenu(bool on);
+    std::function<bool()> desktopBusy; // задать до setDesktopMenu(true); зовётся из потока хуков
     bool menuTracking() const { return menu_.load(); }
 
     // Поток интерфейса разобрал событие (для страховки от зависания)
@@ -35,10 +42,22 @@ public:
     // Движение разобрано — можно присылать следующее (движения не копятся в очереди)
     void moveConsumed() { movePending_.store(false); }
 
+    // Самопроверка: событие мыши или клавиши «как от человека» через ту же логику, что у хуков (true — проглочено).
+    // testDesktopAt / testDesktopKeys подменяют вопросы «под курсором рабочий стол?» и «клавиатура у рабочего стола?»
+    // (зовётся из потока интерфейса — только пока человек не трогает мышь)
+    bool testMouse(WPARAM wp, POINT pt);
+    bool testKey(WPARAM wp, DWORD vk);
+    std::function<bool(POINT)> testDesktopAt;
+    std::function<bool()> testDesktopKeys;
+
 private:
     InputHooks() = default;
     static LRESULT CALLBACK mouseProc(int code, WPARAM wp, LPARAM lp);
     static LRESULT CALLBACK keyProc(int code, WPARAM wp, LPARAM lp);
+    bool onMouse(WPARAM wp, const MSLLHOOKSTRUCT& m); // true — проглотить
+    bool onKey(WPARAM wp, const KBDLLHOOKSTRUCT& k);
+    bool desktopAt(POINT pt) const;
+    bool desktopKeys() const;
     void threadMain();
     void updateHooks(); // в потоке хуков
     void post(UINT msg, WPARAM wp, LPARAM lp);
@@ -48,7 +67,14 @@ private:
     std::thread thread_;
     DWORD threadId_ = 0;
     HHOOK mouse_ = nullptr, key_ = nullptr;
-    std::atomic<bool> menu_{false}, popup_{false}, movePending_{false};
+    std::atomic<bool> menu_{false}, popup_{false}, movePending_{false}, desktop_{false};
+    // Только поток хуков: кнопки, чьё нажатие проглочено (биты kLeft…), — их отпускание тоже наше; где нажата правая
+    // на рабочем столе и повели ли мышь (тогда отпускание над пунктом меню выбирает его); клавиша меню, ушедшая нам
+    unsigned swallowed_ = 0;
+    bool rightDesktop_ = false; // правое нажатие — правый клик по рабочему столу (а не щелчок в меню или мимо него)
+    POINT rightDown_{};
+    bool rightDrag_ = false;
+    DWORD keySwallowed_ = 0;
     std::atomic<bool> stallBypass_{false};      // страховка сработала: ничего не глотаем до следующего меню
     std::atomic<ULONGLONG> oldestUnacked_{0};   // время самого старого неразобранного события, мс
     static constexpr ULONGLONG stallMs = 1500;

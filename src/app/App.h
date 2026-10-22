@@ -17,6 +17,9 @@
 #include "platform/SearchService.h"
 #include "ui/ControlCenter.h"
 #include "ui/ControlGallery.h"
+#include "ui/DesktopMenu.h"
+#include "ui/InfoWindow.h"
+#include "ui/ViewOptionsWindow.h"
 #include "ui/ControlGhost.h"
 #include "ui/Controls.h"
 #include "ui/Dock.h"
@@ -44,6 +47,12 @@ struct AppOptions {
     std::wstring selfTestDir; // самопроверка: сценарии без настоящей мыши, снимки и журнал в эту папку
     std::wstring appearance;  // light | dark — оформление поверх настроек, только в памяти (проверка светлой/тёмной темы)
     std::wstring backdropImage; // --backdrop: стекло видит эту картинку вместо рабочего стола (сравнение с кадрами Mac)
+    // --desktop-menu x,y[,folder|sort]: перед снимком открыть меню рабочего стола (фона, папки или с подменю
+    // «Сортировать») левым верхним углом в точке — для сравнения с кадрами Mac; рядом — <снимок>-menu.txt с местом
+    std::wstring desktopMenu;
+    // --open-cc [wifi|sound|display|bluetooth]: перед снимком открыть Пункт управления (и подробную панель);
+    // снимок — <снимок>-cc.png, место окна на экране — <снимок>-cc.txt
+    std::wstring openCc;
 };
 
 class App {
@@ -70,6 +79,7 @@ private:
     void setMenuBarControl(ControlId id, bool present);           // элемент в строке меню: добавить / убрать
     void showAddControlMenu(ControlId id, ControlSize size, POINT anchor);
     void showModuleMenu(ControlId id, ControlSize current, POINT at); // правая кнопка на модуле Пункта управления
+    void showInfo(const std::wstring& parsing);                     // «Свойства» объекта (меню рабочего стола)
     void galleryDrag(ControlGallery::Drag drag, ControlId id, ControlSize size, POINT screen);
     void menuBarControl(MenuBar* bar, ControlId id, const RECT& icon);
     void controlsStateChanged();                                  // состояния элементов сменились — перерисовать их везде
@@ -120,6 +130,11 @@ private:
     Controls controls_;                                  // элементы управления: Пункт управления, галерея, строка меню
     ControlCenter cc_;
     ControlGallery gallery_;
+    DesktopMenu desktopMenu_;                            // правый клик по рабочему столу — меню Finder
+    std::vector<std::unique_ptr<InfoWindow>> infos_;     // окна «Свойства» (по одному на объект, как в Finder)
+    ViewOptionsWindow viewOptions_;                      // «Параметры вида» рабочего стола
+    QuickLookWindow quickLook_;                          // «Быстрый просмотр»
+    GlassPopup::Env popupEnv_{};
     ControlGhost ghost_;
     ScreenDim dim_;
     bool editingControls_ = false;
