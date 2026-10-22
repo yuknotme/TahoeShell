@@ -4,6 +4,9 @@
 #include "core/Paths.h"
 #include "design/Design.h"
 #include "platform/Autostart.h"
+#include "platform/DesktopShell.h"
+#include "platform/Launcher.h"
+#include "render/SettingsIcon.h"
 #include "platform/CaptureVisibility.h"
 #include "platform/InputHooks.h"
 #include "ui/MenuActions.h"
@@ -290,7 +293,6 @@ bool App::init() {
             if (!opts_.selfTestDir.empty()) return; // самопроверка user.json не трогает
             cfg_.setUser(path, std::move(value));
             reloadConfig();
-            settings_.invalidate();
         };
         controls_.setServices(cs);
     }
@@ -345,27 +347,15 @@ bool App::init() {
     ghost_.init(popupEnv);
     ghost_.setControls(&controls_);
     ghost_.artwork = [this] { return cc_.artwork(); };
-    settings_.init(popupEnv);
-    settings_.onEditControls = [this] { startEditingControls(); };
-    settings_.onChange = [this](const std::string& path, Json value) {
-        bool allBefore = cfg_.theme().menuBar.allMonitors;
-        cfg_.setUser(path, std::move(value));
-        reloadConfig();
-        if (cfg_.theme().menuBar.allMonitors != allBefore) checkMonitors(true); // пересоздать строки меню
-        settings_.invalidate();
-    };
-    settings_.autostartGet = [] { return autostartEnabled(); };
-    settings_.autostartSet = [this](bool on) { setAutostart(on, autostartCommand()); };
-    settings_.onQuit = [this] { PostMessageW(wnd_, WM_CLOSE, 0, 0); };
-    settings_.onOpenConfigFolder = [this] { ShellExecuteW(nullptr, L"open", opts_.configDir.c_str(), nullptr, nullptr, SW_SHOWNORMAL); };
-    // Кнопки выбора в настройках открывают обычное меню TahoeShell — под кнопкой, на мониторе окна
-    settings_.onPopupMenu = [this](std::vector<MenuItem> items, POINT at) {
-        if (bars_.empty()) return;
-        MenuBar* bar = bars_.front().get();
-        for (auto& b : bars_)
-            if (PtInRect(&b->monitor().rect, at)) bar = b.get();
-        menus_.openAt(std::move(items), at, bar->monitor(), bar->backdrop());
-    };
+    // «Системные настройки» — отдельный процесс того же exe с теми же папками конфигурации и шейдеров:
+    // ms-settings:… (меню, Пункт управления, Spotlight) открываются в нём
+    {
+        wchar_t exe[MAX_PATH * 2];
+        GetModuleFileNameW(nullptr, exe, (DWORD)std::size(exe));
+        std::wstring args = L"--app settings --config \"" + opts_.configDir + L"\"";
+        if (!opts_.shaderDir.empty()) args += L" --shaders \"" + opts_.shaderDir + L"\"";
+        setSettingsApp(exe, args);
+    }
     stack_.init(popupEnv);
     stack_.setIconLoader(&icons_);
     hud_.init(popupEnv);
@@ -384,12 +374,6 @@ bool App::init() {
     // Ctrl+клик (⌘ на Mac): из полосы — в строку меню, из строки меню — в полосу; и переключатели в настройках
     trayPopup_.onPin = [this](const TrayIcon& icon) {
         trayPins_.setPinned(icon, true);
-        trayLayoutChanged();
-    };
-    settings_.tray = &trayHost_;
-    settings_.isTrayPinned = [this](const TrayIcon& i) { return trayPins_.isPinned(i); };
-    settings_.onTrayPin = [this](const TrayIcon& icon, bool pinned) {
-        trayPins_.setPinned(icon, pinned);
         trayLayoutChanged();
     };
     trayPopup_.onHidden = [this] {
@@ -435,9 +419,8 @@ bool App::init() {
     env.setUser = [this](const std::string& path, Json value) {
         cfg_.setUser(path, std::move(value));
         reloadConfig();
-        settings_.invalidate();
     };
-    env.openSettings = [this] { showSettings(); };
+    env.openSettings = [this] { showSettings(L"dock"); };
     env.appWindow = wnd_;
     env.requestFrame = [this] { requestFrame(); };
     dockMonitor_ = primaryMonitor();
@@ -520,7 +503,6 @@ void App::shutdown() {
     devices_.stop();
     stack_.destroy();
     trayPopup_.destroy();
-    settings_.destroy();
     for (auto& w : infos_) w->destroy();
     infos_.clear();
     viewOptions_.destroy();
@@ -576,7 +558,6 @@ void App::frame() {
     anim |= spotlight_.tick(dt);
     anim |= stack_.tick(dt);
     anim |= trayPopup_.tick(dt);
-    anim |= settings_.tick(dt);
     for (auto& w : infos_) anim |= w->tick(dt);
     anim |= viewOptions_.tick(dt);
     anim |= quickLook_.tick(dt);
@@ -598,7 +579,6 @@ void App::frame() {
     spotlight_.render();
     stack_.render();
     trayPopup_.render();
-    settings_.render();
     for (auto& w : infos_) w->render();
     viewOptions_.render();
     quickLook_.render();
@@ -621,7 +601,7 @@ void App::frame() {
         }
     }
     bool pending = dock_.needsRender() || menus_.needsRender() || cc_.needsRender() || hud_.needsRender() || spotlight_.needsRender() ||
-                   stack_.needsRender() || trayPopup_.needsRender() || settings_.needsRender() || gallery_.needsRender() || ghost_.needsRender() ||
+                   stack_.needsRender() || trayPopup_.needsRender() || gallery_.needsRender() || ghost_.needsRender() ||
                    viewOptions_.needsRender() || quickLook_.needsRender();
     for (auto& w : infos_) pending |= w->needsRender();
     for (auto& b : bars_) pending |= b->needsRender();
@@ -685,7 +665,7 @@ void App::showAppMenu() {
     const bool autohide = cfg_.motion().dock.autohide;
     const bool magnify = cfg_.theme().dock.magnification;
     std::vector<MenuItem> items;
-    items.push_back(item(L"Настройки TahoeShell…", [this] { showSettings(); }));
+    items.push_back(item(L"Системные настройки…", [this] { showSettings(L"dock"); }));
     items.push_back(MenuItem::sep());
     items.push_back(check(L"Запускать при входе в систему", autostartEnabled(),
                           [this] { setAutostart(!autostartEnabled(), autostartCommand()); }));
@@ -720,11 +700,78 @@ void App::showAppMenu() {
     menus_.openAt(std::move(items), anchor, bar->monitor(), bar->backdrop());
 }
 
-void App::showSettings(SettingsWindow::PaneId pane) {
+void App::showSettings(const std::wstring& page) {
     cc_.hide(false);
     menus_.closeAll(false);
-    settings_.openCentered(dockMonitor_, pane);
-    if (HWND h = settings_.inputWindow()) tracker_.excludeWindow(h);
+    if (!openSettingsApp(page)) TLOG("app: settings app is not configured");
+}
+
+// ───────────────────────────── команды «Системных настроек» ─────────────────────────────
+
+bool App::onShellCommand(const std::string& json) {
+    const Json j = Json::parse(json);
+    const std::string cmd = j["cmd"].str("");
+    // Список значков трея нужен настройкам сразу (они читают файл после ответа) — пишется здесь же: только чтение
+    if (cmd == "exportTray") return exportTray(widen(j["path"].str("")));
+    if (cmd != "reload" && cmd != "editControls" && cmd != "quit" && cmd != "trayPin" && cmd != "desktopIcons") return false;
+    // Остальное — после WM_COPYDATA: он приходит и посреди ожидания COM, когда наш код может быть на полпути
+    PostMessageW(wnd_, WM_APP_SHELLCMD, 0, (LPARAM) new std::string(json));
+    return true;
+}
+
+void App::runShellCommand(const std::string& json) {
+    const Json j = Json::parse(json);
+    const std::string cmd = j["cmd"].str("");
+    if (cmd == "reload") {
+        const bool allBefore = cfg_.theme().menuBar.allMonitors;
+        reloadConfig();
+        if (cfg_.theme().menuBar.allMonitors != allBefore) checkMonitors(true); // пересоздать строки меню
+    } else if (cmd == "editControls") {
+        startEditingControls();
+    } else if (cmd == "quit") {
+        PostMessageW(wnd_, WM_CLOSE, 0, 0);
+    } else if (cmd == "trayPin") {
+        const std::wstring key = widen(j["key"].str(""));
+        for (const TrayIcon& i : trayHost_.icons())
+            if (i.key == key) {
+                trayPins_.setPinned(i, j["on"].boolean());
+                trayLayoutChanged();
+                break;
+            }
+    } else if (cmd == "desktopIcons") {
+        // Значки рабочего стола — флагом представления Проводника; тот же ключ, что пишет его «Показывать значки
+        // рабочего стола», — по нему «Системные настройки» показывают флажок
+        const bool hidden = j["hidden"].boolean();
+        desk::View view;
+        if (view.attach()) view.setIconsHidden(hidden);
+        HKEY k = nullptr;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", 0, KEY_SET_VALUE, &k) == ERROR_SUCCESS) {
+            const DWORD v = hidden ? 1 : 0;
+            RegSetValueExW(k, L"HideIcons", 0, REG_DWORD, (const BYTE*)&v, sizeof(v));
+            RegCloseKey(k);
+        }
+    }
+}
+
+bool App::exportTray(const std::wstring& path) {
+    if (path.empty()) return false;
+    // Значки — PNG рядом с файлом списка (по номеру), список — JSON: ключ, подпись, закреплён ли
+    const std::wstring dir = path.substr(0, path.find_last_of(L"\\/") + 1);
+    Json icons = Json::array();
+    int n = 0;
+    for (const TrayIcon& i : trayHost_.icons()) {
+        if (!i.shown()) continue;
+        Json o = Json::object();
+        o.set("key", Json(narrow(i.key)));
+        o.set("name", Json(narrow(i.appName.empty() ? i.tip : i.appName)));
+        o.set("pinned", Json(trayPins_.isPinned(i)));
+        const std::wstring png = dir + L"settings-tray-" + std::to_wstring(n++) + L".png";
+        if (saveIconPng(dev_, i.icon, png)) o.set("png", Json(narrow(png)));
+        icons.push(std::move(o));
+    }
+    Json root = Json::object();
+    root.set("icons", std::move(icons));
+    return writeFileUtf8(path, root.dump());
 }
 
 void App::toggleTrayPopup(MenuBar* bar) {
@@ -806,7 +853,6 @@ bool App::trackLiveMove() {
 void App::trayLayoutChanged() {
     for (auto& b : bars_) b->trayChanged();
     trayPopup_.refresh();
-    settings_.trayChanged();
 }
 
 void App::trayCheck() {
@@ -850,7 +896,7 @@ void App::toggleSpotlight() {
 }
 
 void App::runSpotlightAction(const std::string& action) {
-    if (action == "tahoe-settings") showSettings();
+    if (action == "tahoe-settings") showSettings(L"dock");
     else if (action == "screenshot") sendKeys(parseKeys(L"Win+Shift+S"));
     else runBuiltinAction(action, GetForegroundWindow(), &tracker_);
 }
@@ -969,7 +1015,6 @@ void App::saveModules(std::vector<ModuleSlot> slots) {
     }
     cfg_.setUser("theme.controlCenter.modules", std::move(arr));
     reloadConfig();
-    settings_.invalidate();
     gallery_.refresh();
 }
 
@@ -990,7 +1035,6 @@ void App::setMenuBarControl(ControlId id, bool present) {
     for (const std::string& k : list) arr.push(Json(k));
     cfg_.setUser("theme.menuBar.controls", std::move(arr));
     reloadConfig();
-    settings_.invalidate();
 }
 
 void App::showAddControlMenu(ControlId id, ControlSize size, POINT anchor) {
@@ -1166,6 +1210,17 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP_TRAYCHECK:
         trayCheck();
         return 0;
+    case WM_COPYDATA: {
+        // Команда «Системных настроек» (src/settings/PrefsApp.cpp, 'TSHS')
+        const auto* cd = reinterpret_cast<const COPYDATASTRUCT*>(lp);
+        if (!cd || cd->dwData != 0x54534853 || !cd->lpData) return FALSE;
+        return onShellCommand(std::string((const char*)cd->lpData, cd->cbData)) ? TRUE : FALSE;
+    }
+    case WM_APP_SHELLCMD: {
+        std::unique_ptr<std::string> json(reinterpret_cast<std::string*>(lp));
+        if (json) runShellCommand(*json);
+        return 0;
+    }
     case WM_APP_BACKDROP:
         if (wp < backdrops_.size()) backdrops_[wp]->update();
         maybeLogStats(cfg_.theme().statsLog);

@@ -1,7 +1,8 @@
-// «Основные» и подстраницы, «Энергия/Аккумулятор», «Экран блокировки», «Универсальный доступ», «Уведомления»,
+﻿// «Основные» и подстраницы, «Энергия/Аккумулятор», «Экран блокировки», «Универсальный доступ», «Уведомления»,
 // «Фокусирование». Строки — по Mac пользователя [M] s1, s3, s5, s6; содержимое — настоящие настройки Windows
 #include "core/Log.h"
 #include "core/Paths.h"
+#include "render/Draw2D.h"
 #include "platform/AppIdentity.h"
 #include "platform/Autostart.h"
 #include "platform/Monitors.h"
@@ -291,6 +292,26 @@ void registerSystemPanes(Registry& r) {
                                   info("about.gpu", L"Графика", win::gpuName()), info("about.ram", L"Память", win::formatBytes(win::memoryBytes())),
                                   info("about.serial", L"Серийный номер", win::biosSerial().empty() ? L"Нет данных" : win::biosSerial())}));
         p.groups.push_back(group({info("about.os", L"Windows", win::windowsVersion())}, L"Windows"));
+        {
+            // TahoeShell — как «macOS Tahoe, версия» на Mac; здесь же — всё, что было в «О TahoeShell» прежнего окна настроек
+            const std::wstring font = pickFontFamily(c.win->device()->dwrite.Get(), c.cfg->theme().typography.textFamilies);
+            std::vector<Row> rows{info("about.tahoe", L"TahoeShell", L"Версия 0.5 · оформление macOS Tahoe 26"),
+                                  info("about.font", L"Шрифт интерфейса", font)};
+            if (font.rfind(L"SF Pro", 0) != 0)
+                rows.push_back(text("about.fontNote", L"Шрифт SF Pro не установлен — текст рисуется шрифтом Windows. Для точного вида macOS "
+                                                      L"установите SF Pro с developer.apple.com/fonts."));
+            rows.push_back(button("about.config", L"Файлы настроек", L"Открыть папку", [c] { c.open(c.cfg->dir()); }));
+            rows.push_back(button("about.quit", L"Выйти из TahoeShell и вернуть панель задач Windows", L"Выйти…", [c] {
+                c.alert(L"Выйти из TahoeShell?", L"Dock и строка меню закроются, вернётся панель задач Windows.",
+                        {{L"Отменить", {}, false, true},
+                         {L"Выйти", [c] {
+                              if (!c.shell("{\"cmd\":\"quit\"}"))
+                                  c.alert(L"TahoeShell не запущен", L"Панель задач Windows уже на месте.", {{L"OK", {}, true, true}});
+                          },
+                          true, false}});
+            }));
+            p.groups.push_back(group(rows, L"TahoeShell"));
+        }
         {
             std::vector<Row> rows;
             for (const MonitorInfo& m : enumerateMonitors()) {

@@ -80,7 +80,7 @@ void drawBluetoothRune(ID2D1DeviceContext* d2d, ID2D1Factory1* factory, ID2D1Bru
     d2d->DrawGeometry(geo.Get(), brush, sw, style.Get());
 }
 
-void drawSettingsGear(ID2D1DeviceContext* d2d, ID2D1Factory1* factory, ID2D1Brush* brush, float cx, float cy, float sizePx) {
+void drawSettingsGear(ID2D1RenderTarget* d2d, ID2D1Factory1* factory, ID2D1Brush* brush, float cx, float cy, float sizePx) {
     // [M] s3, значок 52: кольцо 13.4–16.7 px от центра, 18 зубцов до 19.2, втулка — кольцо 2.0–4.25, спицы ~2 px под
     // углами 2°, 123°, 233° (почти прямые). Доли — от стороны значка
     const float S = sizePx;

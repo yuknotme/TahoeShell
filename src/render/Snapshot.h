@@ -10,5 +10,7 @@ bool saveCompositePng(Device& dev, ID3D11Texture2D* foreground, ID3D11Texture2D*
 bool saveScreenPng(Device& dev, const RECT& screenRect, const std::wstring& path);
 // Текстура целиком в PNG (непрозрачный)
 bool saveTexturePng(Device& dev, ID3D11Texture2D* tex, const std::wstring& path);
+// Пиксели BGRA (обычная, не премультиплицированная альфа) в PNG
+bool writePngFile(Device& dev, const std::vector<uint8_t>& px, UINT w, UINT h, const std::wstring& path);
 
 } // namespace tahoe

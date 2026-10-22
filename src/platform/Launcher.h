@@ -4,7 +4,15 @@
 namespace tahoe {
 
 // source: путь к exe/lnk/url или "aumid:<AUMID>". Запуск идёт в фоновом потоке — ShellExecute бывает медленным.
+// ms-settings:… открываются в «Системных настройках» TahoeShell, если там есть такая страница (см. setSettingsApp)
 void launchApp(const std::wstring& source, const std::wstring& args = {});
+// «Системные настройки» — отдельный процесс того же exe (--app settings). Оболочка задаёт команду запуска при старте;
+// до этого (и в самом приложении настроек) ms-settings уходят в «Параметры» Windows
+void setSettingsApp(const std::wstring& exe, const std::wstring& args);
+const std::wstring& settingsAppExe();
+const std::wstring& settingsAppArgs();
+// Открыть «Системные настройки» на странице (id — «dock», «general/about» — или ms-settings:…); false — не настроено
+bool openSettingsApp(const std::wstring& pane = {});
 // Вывести окно на передний план (восстановив, если свернуто).
 void activateWindow(HWND hwnd);
 void minimizeWindow(HWND hwnd);

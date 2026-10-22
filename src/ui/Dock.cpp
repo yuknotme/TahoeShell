@@ -8,6 +8,7 @@
 #include "platform/WindowCapture.h"
 #include "render/Draw2D.h"
 #include "render/Snapshot.h"
+#include "render/SettingsIcon.h"
 #include "ui/MenuController.h"
 
 namespace tahoe {
@@ -348,6 +349,13 @@ void Dock::onWindowsChanged() {
             item->entry.launch = packaged ? L"aumid:" + w.app.aumid : w.app.exePath;
             item->entry.name = packaged ? displayNameForAumid(w.app.aumid) : L"";
             if (item->entry.name.empty()) item->entry.name = displayNameForExe(w.app.exePath);
+            // «Системные настройки» — процесс того же exe (--app settings): своё имя, значок и запуск, а не «TahoeShell»
+            if (item->entry.aumid == L"tahoeshell.settings") {
+                item->entry.name = L"Системные настройки";
+                item->entry.launch = settingsAppExe();
+                item->entry.args = settingsAppArgs();
+                item->entry.icon = settingsAppIconPath(*env_.dev);
+            }
             item->slot.setEpsilon(0.001);
             item->dot.setEpsilon(0.002);
             item->press.setEpsilon(0.002);

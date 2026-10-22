@@ -8,10 +8,6 @@
 #include <propkey.h>
 #include <propvarutil.h>
 
-namespace tahoe {
-bool writePngFile(Device& dev, const std::vector<uint8_t>& px, UINT w, UINT h, const std::wstring& path); // render/Snapshot.cpp
-}
-
 namespace tahoe::prefs {
 
 namespace {

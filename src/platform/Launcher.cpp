@@ -6,7 +6,22 @@
 
 namespace tahoe {
 
+namespace prefs {
+std::string pageForUri(const std::wstring& uri); // settings/PrefsApp.cpp: страница «Системных настроек» для ms-settings:…
+}
+
 namespace {
+
+std::wstring g_settingsExe, g_settingsArgs;
+
+void shellExecuteAsync(std::wstring file, std::wstring args);
+
+// ms-settings:… с нашей страницей — в «Системные настройки» TahoeShell
+bool routeToSettings(const std::wstring& target) {
+    if (g_settingsExe.empty() || _wcsnicmp(target.c_str(), L"ms-settings:", 12) != 0) return false;
+    if (prefs::pageForUri(target).empty()) return false; // такой страницы у нас нет — пусть открывает Windows
+    return openSettingsApp(target);
+}
 
 void shellExecuteAsync(std::wstring file, std::wstring args) {
     std::thread([file = std::move(file), args = std::move(args)] {
@@ -24,14 +39,36 @@ void shellExecuteAsync(std::wstring file, std::wstring args) {
 
 } // namespace
 
+void setSettingsApp(const std::wstring& exe, const std::wstring& args) {
+    g_settingsExe = exe;
+    g_settingsArgs = args;
+}
+
+const std::wstring& settingsAppExe() { return g_settingsExe; }
+const std::wstring& settingsAppArgs() { return g_settingsArgs; }
+
+bool openSettingsApp(const std::wstring& pane) {
+    if (g_settingsExe.empty()) return false;
+    std::wstring args = g_settingsArgs;
+    if (!pane.empty()) args += L" --pane \"" + pane + L"\"";
+    // Уже открытое окно приложение поднимет само (второй запуск передаёт ему страницу) — разрешаем ему выйти вперёд
+    AllowSetForegroundWindow(ASFW_ANY);
+    shellExecuteAsync(g_settingsExe, args);
+    return true;
+}
+
 void launchApp(const std::wstring& source, const std::wstring& args) {
+    if (args.empty() && routeToSettings(source)) return;
     if (source.rfind(L"aumid:", 0) == 0)
         shellExecuteAsync(L"shell:AppsFolder\\" + source.substr(6), args);
     else
         shellExecuteAsync(source, args);
 }
 
-void openShellPath(const std::wstring& path) { shellExecuteAsync(path, {}); }
+void openShellPath(const std::wstring& path) {
+    if (routeToSettings(path)) return;
+    shellExecuteAsync(path, {});
+}
 
 void revealInExplorer(const std::wstring& path) {
     shellExecuteAsync(L"explorer.exe", L"/select,\"" + path + L"\"");

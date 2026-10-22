@@ -96,6 +96,11 @@ public:
     bool onMinRect(HWND hwnd, RECT& out);
     // Имя приложения так, как его показывает Dock (для Menu Bar); пусто — если в Dock его нет
     std::wstring appNameFor(const AppIdentity& app);
+    bool testHasItem(const std::wstring& name) const {   // самопроверка: есть ли в Dock значок с таким именем
+        for (const auto& it : items_)
+            if (!it->removing && it->name() == name) return true;
+        return false;
+    }
 
     // Кадр
     bool tick(double dt);          // true — анимация продолжается

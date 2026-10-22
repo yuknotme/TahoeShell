@@ -24,7 +24,6 @@
 #include "ui/Controls.h"
 #include "ui/Dock.h"
 #include "ui/ScreenDim.h"
-#include "ui/SettingsWindow.h"
 #include "ui/Spotlight.h"
 #include "ui/StackPopup.h"
 #include "ui/TrayPins.h"
@@ -68,7 +67,13 @@ private:
     void requestFrame();
     void reloadConfig();
     void checkMonitors(bool force = false);
-    void showSettings(SettingsWindow::PaneId pane = SettingsWindow::PaneId::Dock);
+    // «Системные настройки» (отдельный процесс, src/settings) на странице page
+    void showSettings(const std::wstring& page = L"dock");
+    // Команды «Системных настроек» оболочке (WM_COPYDATA 'TSHS', JSON): reload, editControls, quit, trayPin, exportTray,
+    // desktopIcons. true — команда понята
+    bool onShellCommand(const std::string& json);
+    void runShellCommand(const std::string& json);       // то, что нельзя делать внутри WM_COPYDATA, — после него
+    bool exportTray(const std::wstring& path);           // значки трея для «Строки меню» в настройках: JSON + PNG
     void onTrayCommand(UINT cmd);
     void showAppMenu();
     void toggleControlCenter(MenuBar* bar);
@@ -146,7 +151,6 @@ private:
     Spotlight spotlight_;
     SearchService search_;
     DeviceLists devices_;
-    SettingsWindow settings_;
     std::vector<MonitorInfo> monitors_;
     std::vector<std::unique_ptr<Backdrop>> backdrops_;  // по одному захвату на монитор
     std::vector<std::unique_ptr<MenuBar>> bars_;
@@ -175,6 +179,9 @@ private:
     struct TestStep { int delayMs; std::function<void()> fn; };
     std::vector<TestStep> testSteps_;
     size_t testIndex_ = 0;
+    HANDLE prefsTest_ = nullptr;                         // самопроверка «Системных настроек» (отдельный процесс)
+    int prefsWaits_ = 0;
+    bool dockSawSettings_ = false;
     std::string testLog_;
     int testPass_ = 0, testFail_ = 0;
 };

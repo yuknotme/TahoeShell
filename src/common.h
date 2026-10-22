@@ -57,6 +57,7 @@ enum : UINT {
     WM_APP_TRAYCHECK,       // Explorer показывал свою панель — проверить, что окно трея по-прежнее наше
     WM_APP_DESKTOP_RCLICK,  // правый клик по рабочему столу из потока хуков (lParam = экранная точка)
     WM_APP_DESKTOP,         // ответ потока рабочего стола (ui/DesktopMenu: wParam — что, lParam — данные)
+    WM_APP_SHELLCMD,        // команда «Системных настроек» (lParam — new std::string с JSON), выполняется вне WM_COPYDATA
 };
 
 struct RectF {

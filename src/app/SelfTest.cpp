@@ -7,11 +7,17 @@
 #include "platform/InputHooks.h"
 #include "platform/ShellOps.h"
 #include "render/Snapshot.h"
+#include "render/SettingsIcon.h"
+#include "platform/Launcher.h"
 
 #include <filesystem>
 #include <thread>
 
 namespace tahoe {
+
+namespace prefs {
+std::string pageForUri(const std::wstring& uri); // settings/PrefsApp.cpp
+}
 
 namespace {
 constexpr UINT_PTR kTimerSelfTest = 4;
@@ -591,70 +597,55 @@ void App::startSelfTest() {
     }});
     S.push_back({400, [=]() mutable { stack_.hide(); }});
 
-    // 4е. Окно настроек: каждый раздел, «назад», поиск (ничего не переключаем — user.json не трогаем)
-    S.push_back({150, [=]() mutable { showSettings(); }});
-    for (int pane = 0; pane < 6; ++pane) {
-        S.push_back({450, [=]() mutable {
-            check(settings_.isOpen(), "settings window is open (pane " + std::to_string(pane) + ")");
-            settings_.testSelectPane(pane);
-        }});
-        S.push_back({250, [=]() mutable {
-            settings_.requestSnapshot(dir + L"settings-" + std::to_wstring(pane) + L".png", nullptr);
-            requestFrame();
-        }});
-    }
-    // Светофор: значки × − ⤢ при наведении; кнопка выбора открывает меню (пункт не выбираем)
-    S.push_back({200, [=]() mutable {
-        const auto& st = cfg_.theme().settings;
-        settings_.testMouse(WM_MOUSEMOVE, st.inset + st.trafficInset, st.inset + st.trafficInset);
+    // 4е. «Системные настройки» — отдельное приложение (--app settings, src/settings): ссылки ms-settings ведут в него,
+    // его собственная самопроверка проходит целиком (её строки — ниже, «settings app: …»), окно видно в Dock под своим
+    // именем. user.json не трогается: приложение в режиме самопроверки только смотрит
+    S.push_back({150, [=]() mutable {
+        check(prefs::pageForUri(L"ms-settings:network-wifi") == "wifi", "ms-settings:network-wifi opens our Wi-Fi pane");
+        check(prefs::pageForUri(L"ms-settings:sound") == "sound", "ms-settings:sound opens our Sound pane");
+        check(prefs::pageForUri(L"ms-settings:") == "general", "ms-settings: opens System Settings");
+        check(prefs::pageForUri(L"ms-settings:holographic").empty(), "pages we do not have stay with Windows Settings");
+        check(settingsAppArgs().find(L"--app settings") != std::wstring::npos, "System Settings have a launch command");
+        check(!settingsAppIconPath(dev_).empty(), "System Settings icon is drawn for the Dock");
+        const std::wstring sdir = dir + L"settings-app";
+        CreateDirectoryW(sdir.c_str(), nullptr);
+        DeleteFileW((sdir + L"\\settings-selftest.log").c_str());
+        std::wstring cmd = L"\"" + settingsAppExe() + L"\" " + settingsAppArgs() + L" --self-test \"" + sdir + L"\"";
+        STARTUPINFOW si{sizeof(si)};
+        PROCESS_INFORMATION pi{};
+        prefsTest_ = nullptr;
+        if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+            CloseHandle(pi.hThread);
+            prefsTest_ = pi.hProcess;
+        }
+        check(prefsTest_ != nullptr, "System Settings self-test starts");
+        prefsWaits_ = 0;
+        dockSawSettings_ = false;
     }});
-    S.push_back({250, [=]() mutable {
-        settings_.requestSnapshot(dir + L"settings-traffic-hover.png", nullptr);
-        requestFrame();
-    }});
-    S.push_back({250, [=]() mutable {
-        settings_.testMouse(WM_MOUSELEAVE, -1, -1);
-        settings_.testSelectPane(0);
-        check(settings_.testOpenPopup(L"Убирать в Dock с эффектом"), "settings has the minimize-effect popup");
-    }});
-    S.push_back({400, [=]() mutable {
-        check(menus_.depth() == 1, "settings popup button opens a menu");
-        menus_.requestSnapshot(dir + L"settings-popup-menu.png", nullptr);
-        requestFrame();
-    }});
-    S.push_back({300, [=]() mutable {
-        menus_.closeAll(false);
-        settings_.testSelectPane(4); // дальше «назад» должен вернуть в «Основные»
-        settings_.testSelectPane(5);
-    }});
-    S.push_back({200, [=]() mutable {
-        check(settings_.paneCount() == 6, "settings has 6 panes");
-        check(settings_.testCanGoBack(), "settings: back is available after switching panes");
-        settings_.testGoBack();
-        check(settings_.currentPane() == SettingsWindow::PaneId::General, "settings: back returns to the previous pane");
-        // Щелчок в поле поиска: фокус уходит в поле, выделение раздела становится «неактивным» (серым)
-        const auto& st = cfg_.theme().settings;
-        const float sx = st.inset + st.sidebarWidth * 0.5f, sy = st.inset + st.searchTop + st.searchHeight * 0.5f;
-        settings_.testMouse(WM_LBUTTONDOWN, sx, sy);
-        settings_.testMouse(WM_LBUTTONUP, sx, sy);
-        const int n = settings_.testSearch(L"dock");
-        check(n >= 1 && n < settings_.paneCount(), "settings search filters the sidebar (" + std::to_string(n) + " panes)");
-        check(settings_.currentPane() == SettingsWindow::PaneId::Dock, "settings search selects a matching pane");
-    }});
-    S.push_back({250, [=]() mutable {
-        settings_.requestSnapshot(dir + L"settings-search.png", nullptr);
-        requestFrame();
-    }});
-    S.push_back({200, [=]() mutable {
-        check(settings_.testSearch(L"") == settings_.paneCount(), "clearing the settings search shows every pane");
-        settings_.hide(false);
-        // «Изменить настройки» в Пункте управления открывает настройки на разделе «Пункт управления»
-        showSettings(SettingsWindow::PaneId::ControlCenter);
-    }});
-    S.push_back({450, [=]() mutable {
-        check(settings_.isOpen() && settings_.currentPane() == SettingsWindow::PaneId::ControlCenter,
-              "settings open on the Control Center pane");
-        settings_.hide(false);
+    S.push_back({1000, [=]() mutable {
+        // Ждём конца самопроверки приложения (до 5 минут); пока ждём — его окно должно появиться в Dock
+        if (!dockSawSettings_) dockSawSettings_ = dock_.testHasItem(L"Системные настройки");
+        if (prefsTest_ && WaitForSingleObject(prefsTest_, 0) == WAIT_TIMEOUT && ++prefsWaits_ < 300) {
+            --testIndex_;
+            return;
+        }
+        if (prefsTest_) {
+            CloseHandle(prefsTest_);
+            prefsTest_ = nullptr;
+        }
+        check(dockSawSettings_, "System Settings show in the Dock under their own name");
+        bool ok = false;
+        const std::string log = readFileUtf8(dir + L"settings-app\\settings-selftest.log", &ok);
+        check(ok, "System Settings self-test wrote its log");
+        size_t pos = 0;
+        while (ok && pos < log.size()) {
+            size_t end = log.find('\n', pos);
+            if (end == std::string::npos) end = log.size();
+            const std::string line = log.substr(pos, end - pos);
+            pos = end + 1;
+            if (line.rfind("[PASS] ", 0) == 0) check(true, "settings app: " + line.substr(7));
+            else if (line.rfind("[FAIL] ", 0) == 0) check(false, "settings app: " + line.substr(7));
+        }
     }});
 
     // 4ж. Элементы управления: все элементы в Пункте управления, галерея «Изменить элементы управления», режим правки
