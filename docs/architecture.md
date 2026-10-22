@@ -27,7 +27,12 @@ src/
     Log, Time
   platform/
     Taskbar           спрятать/вернуть Shell_TrayWnd (+ состояние на диске для watchdog)
-    AppBar            резерв места (SHAppBarMessage) под Menu Bar и Dock
+    AppBar            резерв места (SHAppBarMessage) под Menu Bar и Dock; «полноэкранная программа» (ABN_FULLSCREENAPP)
+                      прячет панели, только если монитор целиком закрывает настоящее окно — прозрачные для мыши
+                      накладки (удалённое управление Claude, оверлеи NVIDIA и Discord, рамки записи) не в счёт;
+                      перепроверка при смене активного окна
+    BrightnessService яркость по DDC/CI в своём потоке; монитор, промолчавший при опросе (занят, только проснулся),
+                      спрашивается ещё через 1, 3, 10, 30 с, заново — после смены мониторов и выхода из сна
     Monitors          мониторы, DPI (per-monitor v2), частоты
     WindowTracker     список окон «как в Alt+Tab»: SetWinEventHook + shell hook (вспышки → bounce,
                       HSHELL_GETMINRECT → сворачивание «в Dock»)

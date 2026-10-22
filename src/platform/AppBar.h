@@ -17,10 +17,13 @@ public:
     // Своё окно во весь экран (затемнение в режиме правки Пункта управления) Windows тоже считает «полноэкранной
     // программой» — пока оно показано, такие сообщения не прячут панели
     static void setSuppressFullscreen(bool on);
+    // Сменилось активное окно: пока Windows считает, что на мониторе полноэкранная программа, проверить это заново
+    static void recheckFullscreen();
 
 private:
     static LRESULT CALLBACK wndProc(HWND, UINT, WPARAM, LPARAM);
     void applyPos();
+    void evaluateFullscreen();
 
     HWND hwnd_ = nullptr;
     bool registered_ = false;
@@ -28,6 +31,8 @@ private:
     RECT monitor_{};
     int thickness_ = 0;
     FullscreenCallback fullscreenCb_;
+    bool systemFullscreen_ = false; // что говорит Windows (ABN_FULLSCREENAPP)
+    bool reportedFullscreen_ = false;
 };
 
 } // namespace tahoe

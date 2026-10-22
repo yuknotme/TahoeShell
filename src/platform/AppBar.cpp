@@ -6,9 +6,49 @@ namespace tahoe {
 namespace {
 constexpr wchar_t kClass[] = L"TahoeShell.AppBar";
 bool g_suppressFullscreen = false;
+std::vector<AppBar*> g_bars;
+
+// [M] Windows считает «полноэкранной программой» и прозрачную накладку во весь экран — накладку удалённого управления
+// Claude, оверлеи NVIDIA и Discord, рамку записи экрана: мышь проходит сквозь них, а строка меню и Dock прятались.
+// Проверяем сами: сверху вниз по окнам — есть ли настоящее (видимое, не прозрачное для мыши, не наше) окно, которое
+// закрывает монитор целиком, раньше, чем дошли до рабочего стола
+bool reallyFullscreen(const RECT& mon) {
+    const DWORD self = GetCurrentProcessId();
+    for (HWND h = GetTopWindow(nullptr); h; h = GetWindow(h, GW_HWNDNEXT)) {
+        if (!IsWindowVisible(h)) continue;
+        DWORD pid = 0;
+        GetWindowThreadProcessId(h, &pid);
+        if (pid == self) continue;
+        const LONG ex = GetWindowLongW(h, GWL_EXSTYLE);
+        if (ex & WS_EX_TRANSPARENT) continue;                                  // мышь насквозь — накладка
+        if ((ex & WS_EX_TOOLWINDOW) && (ex & WS_EX_NOACTIVATE)) continue;      // всплывающая накладка без фокуса
+        int cloaked = 0;
+        if (SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) continue;
+        wchar_t cls[32]{};
+        GetClassNameW(h, cls, 32);
+        if (!wcscmp(cls, L"Progman") || !wcscmp(cls, L"WorkerW")) return false; // дальше — только рабочий стол
+        RECT r{};
+        if (!GetWindowRect(h, &r)) continue;
+        if (r.left <= mon.left && r.top <= mon.top && r.right >= mon.right && r.bottom >= mon.bottom) return true;
+    }
+    return false;
+}
 }
 
 void AppBar::setSuppressFullscreen(bool on) { g_suppressFullscreen = on; }
+
+void AppBar::recheckFullscreen() {
+    for (AppBar* b : g_bars)
+        if (b->systemFullscreen_) b->evaluateFullscreen();
+}
+
+void AppBar::evaluateFullscreen() {
+    const bool fs = systemFullscreen_ && !g_suppressFullscreen && reallyFullscreen(monitor_);
+    if (fs == reportedFullscreen_) return;
+    reportedFullscreen_ = fs;
+    TLOG("appbar: fullscreen %d (windows says %d)", fs ? 1 : 0, systemFullscreen_ ? 1 : 0);
+    if (fullscreenCb_) fullscreenCb_(fs);
+}
 
 bool AppBar::reserve(UINT edge, const RECT& monitor, int thickness) {
     if (!hwnd_) {
@@ -25,6 +65,7 @@ bool AppBar::reserve(UINT edge, const RECT& monitor, int thickness) {
         hwnd_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kClass, L"", WS_POPUP,
                                 0, 0, 0, 0, nullptr, nullptr, inst, this);
         if (!hwnd_) return false;
+        g_bars.push_back(this);
     }
     if (!registered_) {
         APPBARDATA abd{sizeof(abd)};
@@ -78,6 +119,7 @@ void AppBar::remove() {
     if (hwnd_) {
         DestroyWindow(hwnd_);
         hwnd_ = nullptr;
+        g_bars.erase(std::remove(g_bars.begin(), g_bars.end(), this), g_bars.end());
     }
 }
 
@@ -93,8 +135,9 @@ LRESULT CALLBACK AppBar::wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (self->registered_) self->applyPos();
             break;
         case ABN_FULLSCREENAPP:
-            if (lp != 0 && g_suppressFullscreen) break; // это наше затемнение экрана, а не игра или видео
-            if (self->fullscreenCb_) self->fullscreenCb_(lp != 0);
+            // Наше затемнение экрана и прозрачные накладки других программ — не игра и не видео (reallyFullscreen)
+            self->systemFullscreen_ = lp != 0;
+            self->evaluateFullscreen();
             break;
         }
         return 0;

@@ -157,6 +157,7 @@ void App::checkMonitors(bool force) {
     auto now = enumerateMonitors();
     if (!force && sameMonitors(now, monitors_)) return;
     TLOG("app: monitors changed");
+    if (!force) brightness_.reprobe(); // другой набор мониторов — заново узнаём, кто из них отвечает на DDC/CI
     destroyDisplays();
     auto old = std::move(backdrops_);
     backdrops_.clear();
@@ -454,6 +455,7 @@ bool App::init() {
     // Сворачивание окон «в Dock»: куда Windows анимирует окно, и миниатюра свёрнутого окна
     tracker_.onMinRect = [this](HWND h, RECT& rc) { return dock_.onMinRect(h, rc); };
     tracker_.onForeground = [this](HWND h) {
+        AppBar::recheckFullscreen(); // Windows всё ещё говорит «полноэкранная программа» — а она ли сейчас наверху
         dock_.onForeground(h);
         updateAppMenus(h);
         updateLayers();
@@ -1201,6 +1203,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_POWERBROADCAST:
         if (wp == PBT_APMPOWERSTATUSCHANGE) controlsStateChanged(); // заряд, питание от сети — «Аккумулятор»
+        if (wp == PBT_APMRESUMEAUTOMATIC) brightness_.reprobe();    // после сна монитор отвечает на DDC/CI заново
         return TRUE;
     case WM_APP_DEVICES:
         cc_.devicesChanged();
