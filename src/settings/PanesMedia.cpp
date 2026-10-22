@@ -243,17 +243,13 @@ Group stripGroup(const Ctx& c, std::string id, std::wstring title, std::vector<s
     Group g = group({wallpaperStrip(c, id, std::move(files), std::move(labels), std::move(pick), std::move(custom))}, title);
     g.plain = true;
     g.id = id;
-    // «Показать все (N)» — справа от заголовка [M] s4
+    // «Показать все (N)» — серым справа в строке заголовка раздела [M] s4, s7
     if (n > 4) {
-        Row more;
-        more.kind = Kind::Text;
-        more.id = id + ".more";
-        more.link = g_expanded[id] ? L"Показать меньше" : L"Показать все (" + std::to_wstring(n) + L")";
-        more.linkAction = [c, id] {
+        g.titleLink = g_expanded[id] ? L"Показать меньше" : L"Показать все (" + std::to_wstring(n) + L")";
+        g.titleLinkAction = [c, id] {
             g_expanded[id] = !g_expanded[id];
             c.refresh();
         };
-        g.rows.push_back(more);
     }
     return g;
 }

@@ -110,6 +110,8 @@ public:
     float testScroll() const { return scroll_.target() / scale_; }
     bool testFind(const std::string& rowId, RectF& out);  // где строка (pt, координаты окна, с учётом прокрутки)
     void testReveal(const std::string& rowId) { scrollToRow(rowId); } // прокрутить к строке (она может быть ниже окна)
+    // Где ссылка справа в заголовке раздела (pt, координаты окна); пусто — нет такой
+    bool testTitleLink(const std::string& groupId, float& xPt, float& yPt, std::wstring& text);
     double testAnim(const std::string& key) const {                    // где сейчас пружина элемента (-1 — нет такой)
         auto it = anims_.find(key);
         return it == anims_.end() ? -1.0 : it->second.value();
@@ -174,6 +176,8 @@ private:
     int trafficAt(float x, float y) const;
     bool inDragArea(float x, float y) const;
     int resizeEdgeAt(float x, float y) const;   // 1 — низ, −1 — верх, 0 — нет
+    RectF titleLinkRect(size_t group) const;    // ссылка справа в заголовке раздела (координаты содержимого); пусто — нет
+    int titleLinkAt(float x, float y) const;    // раздел, чья ссылка под точкой окна, или −1
 
     struct SideRow {
         int item = -1;
@@ -242,6 +246,7 @@ private:
     int pressTraffic_ = -1;
     bool trafficHover_ = false;
     int pressFooter_ = -1, hoverFooter_ = -1;
+    int pressTitleLink_ = -1;             // нажата ссылка в заголовке раздела («Показать все»)
     int pressSheetButton_ = -1, hoverSheetButton_ = -1;
     bool trackingLeave_ = false;
     bool zoomed_ = false;

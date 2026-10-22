@@ -37,7 +37,8 @@ namespace tahoe {
     X(headerDescGap, 0) X(headerDescSize, 13) X(headerDescLine, 17) X(headerDescInset, 30) X(headerPadBottom, 19)        \
     X(headerRowIcon, 30) X(headerRowIconX, 25)                                                                                \
     /* значки разделов: градиент подложки, монограмма аватара */                                                             \
-    X(iconTopLight, 0.27f) X(iconBottomDark, 0) X(iconBottomAt, 0.75f) X(avatarTextScale, 0.42f)                         \
+    X(iconTopLight, 0.27f) X(iconBottomDark, 0) X(iconBottomAt, 0.75f) X(iconLightBottomDark, 0.07f) X(iconLightRim, 0.12f)  \
+    X(avatarTextScale, 0.42f)                         \
     /* растеризация текста в окне настроек */                                                                                 \
     X(textGamma, 1.8f) X(textContrast, 1.5f)                                                                                  \
     /* элементы управления */                                                                                                \

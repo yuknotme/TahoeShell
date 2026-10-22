@@ -219,6 +219,19 @@ void PrefsApp::startSelfTest() {
             check(g_gallery.radio == "c", "gallery: clicking a radio option selects it");
         }
     });
+    // «Показать все (N)» — серой ссылкой справа в заголовке раздела «Обоев» [M] s4/s7: раскрывает раздел
+    step(100, [this] { win_.navigate("wallpaper"); });
+    step(500, [this] {
+        float x = 0, y = 0;
+        std::wstring before;
+        const bool found = win_.testTitleLink("wall.windows", x, y, before);
+        check(found && before.rfind(L"Показать все", 0) == 0, "wallpaper: section title has «Показать все (N)» on the right");
+        if (found) win_.testClick(x, y);
+        std::wstring after;
+        check(found && win_.testTitleLink("wall.windows", x, y, after) && after == L"Показать меньше", "wallpaper: «Показать все» expands the section");
+        if (found) win_.testClick(x, y); // как было
+        win_.navigate("test/gallery");
+    });
     step(300, [this] {
         win_.testWheel(500, 400, -WHEEL_DELTA * 3);
         check(win_.testScroll() > 0, "wheel scrolls the page");

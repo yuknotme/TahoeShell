@@ -218,6 +218,7 @@ bool PrefsApp::init() {
     configDir_ = opts_.configDir;
     shaderDir_ = opts_.shaderDir;
     if (!opts_.appearance.empty()) cfg_.forceAppearance(opts_.appearance == L"light" ? "light" : "dark");
+    if (opts_.uiScale > 0) cfg_.forceUiScale(opts_.uiScale);
     if (!opts_.backdrop.empty()) Backdrop::setWallpaperOverride(opts_.backdrop);
     if (!cfg_.load(configDir_)) TLOG("settings: config incomplete");
     HINSTANCE inst = GetModuleHandleW(nullptr);

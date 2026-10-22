@@ -656,7 +656,9 @@ public:
         theme_.dock.minimizeIntoAppIcon = false;
     }
     // Пиксели на pt для монитора: масштаб Windows × uiScale
-    float scaleFor(float dpiScale) const { return dpiScale * theme_.uiScale; }
+    float scaleFor(float dpiScale) const { return dpiScale * (forcedUiScale_ > 0 ? forcedUiScale_ : theme_.uiScale); }
+    // Масштаб поверх настроек (--ui-scale: проверка 125/150 % на мониторе 100 %), не пишется в user.json
+    void forceUiScale(float s) { forcedUiScale_ = s; }
     const GlassStyle& glass() const { return isDark() ? theme_.glassDark : theme_.glassLight; }
     const Palette& palette() const { return isDark() ? theme_.dark : theme_.light; }
     // Цвета содержимого на подстраивающемся стекле: lightContent — светлое (над тёмным стеклом)
@@ -682,6 +684,7 @@ private:
     Motion motion_;
     bool dark_ = true;
     std::string forcedAppearance_; // --appearance: light | dark поверх настроек
+    float forcedUiScale_ = 0;      // --ui-scale: масштаб поверх настроек (0 — нет)
     Json user_;
 };
 

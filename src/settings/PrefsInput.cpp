@@ -432,6 +432,14 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
             invalidate();
             return;
         }
+        // Ссылка справа в строке заголовка раздела («Показать все (34)» [M] s4, s7)
+        if (x >= colW && y >= pt(t.toolbarHeight)) {
+            if (const int g = titleLinkAt(x, y); g >= 0) {
+                pressTitleLink_ = g;
+                invalidate();
+                return;
+            }
+        }
         // Строки
         if (x >= colW && y >= pt(t.toolbarHeight)) {
             const float cy = y + scroll_.value();
@@ -485,6 +493,17 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
     }
 
     if (msg == WM_LBUTTONUP) {
+        // Ссылка в заголовке раздела: срабатывает, если отпустили на ней же
+        if (pressTitleLink_ >= 0) {
+            const int g = pressTitleLink_;
+            pressTitleLink_ = -1;
+            invalidate();
+            if (titleLinkAt(x, y) == g) {
+                auto act = pageData_.groups[g].titleLinkAction; // действие перестраивает страницу — держим копию
+                if (act) act();
+            }
+            return;
+        }
         const Drag was = drag_;
         drag_ = Drag::None;
         if (was == Drag::Slider || was == Drag::Slider2) {

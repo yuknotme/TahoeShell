@@ -151,6 +151,8 @@ struct Group {
     std::vector<Row> rows;
     bool plain = false;            // без подложки (кнопки, картинка)
     std::string id;
+    std::wstring titleLink;        // серая ссылка справа в строке заголовка («Показать все (34)» [M] s4/s7)
+    std::function<void()> titleLinkAction;
 };
 
 // Кнопки внизу панели («Дополнительно…», «?»)

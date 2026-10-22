@@ -219,6 +219,42 @@ Spring& PrefsWindow::anim(const std::string& key, double initial) {
     return it->second;
 }
 
+RectF PrefsWindow::titleLinkRect(size_t g) const {
+    if (g >= groups_.size() || g >= pageData_.groups.size()) return {};
+    const Group& grp = pageData_.groups[g];
+    if (grp.title.empty() || grp.titleLink.empty()) return {};
+    const auto& t = T();
+    const RectF tr = groups_[g].titleRect;
+    const float w = design().measure(const_cast<PrefsWindow*>(this)->font(t.descSize), grp.titleLink);
+    return RectF{tr.right() - pt(t.rowInset) - w, tr.y, w, pt(t.sectionLine)};
+}
+
+int PrefsWindow::titleLinkAt(float x, float y) const {
+    const float cy = y + scroll_.value();
+    for (size_t g = 0; g < groups_.size() && g < pageData_.groups.size(); ++g) {
+        if (!pageData_.groups[g].titleLinkAction) continue;
+        RectF r = titleLinkRect(g);
+        if (r.w <= 0) continue;
+        // Попасть легче, чем видно: поле 4 pt по бокам и 2 pt сверху и снизу
+        r = RectF{r.x - pt(4), r.y - pt(2), r.w + pt(8), r.h + pt(4)};
+        if (r.contains(x, cy)) return (int)g;
+    }
+    return -1;
+}
+
+bool PrefsWindow::testTitleLink(const std::string& groupId, float& xPt, float& yPt, std::wstring& text) {
+    for (size_t g = 0; g < groups_.size() && g < pageData_.groups.size(); ++g) {
+        if (pageData_.groups[g].id != groupId) continue;
+        const RectF r = titleLinkRect(g);
+        if (r.w <= 0) return false;
+        xPt = r.cx() / scale_;
+        yPt = (r.cy() - scroll_.value()) / scale_;
+        text = pageData_.groups[g].titleLink;
+        return true;
+    }
+    return false;
+}
+
 float PrefsWindow::animTo(const std::string& key, double target, const SpringParams& p) {
     auto it = anims_.find(key);
     if (it == anims_.end()) {
@@ -505,8 +541,12 @@ void PrefsWindow::drawIcon(ID2D1DeviceContext* d2d, const Icon& icon, RectF r, f
         D2D1_MATRIX_3X2_F base;
         d2d->GetTransform(&base);
         const auto& t = T();
-        const Color top = mixC(icon.tint, Color{1, 1, 1, icon.tint.a}, t.iconTopLight),
-                    bottom = mixC(icon.tint, Color{0, 0, 0, icon.tint.a}, t.iconBottomDark);
+        // Светлый значок («AirDrop» [M] s3): сверху белый, к низу светло-серый (255 → 226), с тонкой кромкой — иначе он
+        // сливается с группой
+        const bool light = icon.tint.r * 0.3f + icon.tint.g * 0.59f + icon.tint.b * 0.11f > 0.85f;
+        const Color top = light ? Color{1, 1, 1, icon.tint.a} : mixC(icon.tint, Color{1, 1, 1, icon.tint.a}, t.iconTopLight),
+                    bottom = light ? mixC(icon.tint, Color{0, 0, 0, icon.tint.a}, t.iconLightBottomDark)
+                                   : mixC(icon.tint, Color{0, 0, 0, icon.tint.a}, t.iconBottomDark);
         D2D1_GRADIENT_STOP stops[3] = {{0, toD2D(withA(top, alpha))}, {t.iconBottomAt, toD2D(withA(bottom, alpha))}, {1, toD2D(withA(bottom, alpha))}};
         ComPtr<ID2D1GradientStopCollection> coll;
         ComPtr<ID2D1LinearGradientBrush> grad;
@@ -514,6 +554,7 @@ void PrefsWindow::drawIcon(ID2D1DeviceContext* d2d, const Icon& icon, RectF r, f
         if (squircle_ && SUCCEEDED(d2d->CreateGradientStopCollection(stops, 3, &coll)) &&
             SUCCEEDED(d2d->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, 0), D2D1::Point2F(0, 1)), coll.Get(), &grad)))
             d2d->FillGeometry(squircle_.Get(), grad.Get());
+        if (light && squircle_) d2d->DrawGeometry(squircle_.Get(), brush(Color{0, 0, 0, t.iconLightRim}, alpha), 1.0f / std::max(1.0f, r.w));
         d2d->SetTransform(base);
         if (icon.type == Icon::Type::Bluetooth)
             drawBluetoothRune(d2d, env_.dev->d2dFactory.Get(), brush(icon.glyph, alpha), r.cx(), r.cy(), r.h * 0.62f);
@@ -1164,6 +1205,10 @@ void PrefsWindow::drawContent(ID2D1DeviceContext* d2d) {
             if (!grp.title.empty()) {
                 design().drawText(d2d, font(t.sectionTitleSize, DWRITE_FONT_WEIGHT_BOLD), grp.title,
                                   D2D1::RectF(lg.titleRect.x + pt(t.rowInset), y, lg.titleRect.right(), y + pt(t.sectionLine)), brush(c.label));
+                if (const RectF lr = titleLinkRect(g); lr.w > 0)
+                    design().drawText(d2d, font(t.descSize, DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Trailing), grp.titleLink,
+                                      D2D1::RectF(lg.titleRect.cx(), lr.y, lr.right(), lr.bottom()),
+                                      brush(pressTitleLink_ == (int)g ? c.label : c.secondaryLabel));
                 y += pt(t.sectionLine) + pt(t.descGap);
             }
             if (!grp.desc.empty())
