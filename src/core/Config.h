@@ -558,6 +558,12 @@ struct Theme {
     std::string titleDoubleClick = "zoom";
     bool revealDesktopOnClick = false;
     std::array<std::string, 4> hotCorners;
+    // «Сочетания клавиш…» Mission Control: для Mission Control, окон приложения и рабочего стола — клавиша ("f11",
+    // "ctrl+up", "rshift"…) и кнопка мыши ("right", "middle", "x1", "x2"); "" — нет
+    struct MissionShortcut {
+        std::string key, mouse;
+    };
+    std::array<MissionShortcut, 3> missionShortcuts;
     // Цветовые профили мониторов (как у macOS): код модели → файл ICC в папке config. Содержимое окон пересчитывается
     // из sRGB в профиль монитора; без профиля — цвета уходят на монитор как есть
     std::vector<std::pair<std::wstring, std::wstring>> colorProfiles;
@@ -681,6 +687,7 @@ public:
     }
     void setAutohideForTest(bool on) { motion_.dock.autohide = on; }
     void setShowRecentsForTest(bool on) { theme_.dock.showRecents = on; }
+    void setMissionShortcutsForTest(std::array<Theme::MissionShortcut, 3> s) { theme_.missionShortcuts = std::move(s); }
     // Самопроверка «Рабочего стола и Dock» (только в памяти)
     void setWindowPrefsForTest(std::string title, bool reveal, std::array<std::string, 4> corners) {
         theme_.titleDoubleClick = std::move(title);

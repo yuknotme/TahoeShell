@@ -1572,17 +1572,22 @@ void PrefsWindow::layoutSheet(SheetState& s) {
     const float pad = pt(t.sheetPad);
     float y = pad;
     if (s.sheet.alert) y += pt(t.alertIcon) + pt(12);
+    // Заголовок и описание: у листа — крупные; «малые» [M] s8 — 13 и 11 pt по тексту строк групп
+    const bool compact = s.sheet.smallHeader && !s.sheet.alert;
+    const float hx = compact ? pad + pt(t.rowInset) : pad;
     if (!s.sheet.title.empty()) {
-        auto lay = wrapped(font(s.sheet.alert ? t.alertTitleSize : 15, DWRITE_FONT_WEIGHT_BOLD), s.sheet.title, w - pad * 2, 0);
+        auto lay = wrapped(font(s.sheet.alert ? t.alertTitleSize : compact ? t.sheetTitleSize : t.sheetTitleLargeSize, DWRITE_FONT_WEIGHT_BOLD),
+                           s.sheet.title, w - hx * 2, 0);
         DWRITE_TEXT_METRICS m{};
         if (lay) lay->GetMetrics(&m);
-        y += std::ceil(m.height) + pt(6);
+        y += std::ceil(m.height) + pt(compact ? 1 : 6);
     }
     if (!s.sheet.message.empty()) {
-        auto lay = wrapped(font(s.sheet.alert ? t.alertTextSize : t.descSize + 1), s.sheet.message, w - pad * 2, 0);
+        auto lay = wrapped(font(s.sheet.alert ? t.alertTextSize : compact ? t.descSize : t.descSize + 1), s.sheet.message, w - hx * 2,
+                           compact ? pt(t.descLine) : 0);
         DWRITE_TEXT_METRICS m{};
         if (lay) lay->GetMetrics(&m);
-        y += std::ceil(m.height) + pt(12);
+        y += std::ceil(m.height) + pt(compact ? 10 : 12);
     }
     s.groups.clear();
     s.rows.clear();
@@ -1715,21 +1720,25 @@ void PrefsWindow::drawSheets(ID2D1DeviceContext* d2d) {
             if (!s.sheet.icon.empty()) drawIcon(d2d, s.sheet.icon, RectF{(w - is) / 2, y, is, is}, a);
             y += is + pt(12);
         }
+        const bool compact = s.sheet.smallHeader && !s.sheet.alert;
+        const float hx = compact ? pad + pt(t.rowInset) : pad;
         if (!s.sheet.title.empty()) {
-            auto lay = wrapped(font(s.sheet.alert ? t.alertTitleSize : 15, DWRITE_FONT_WEIGHT_BOLD), s.sheet.title, w - pad * 2, 0);
+            auto lay = wrapped(font(s.sheet.alert ? t.alertTitleSize : compact ? t.sheetTitleSize : t.sheetTitleLargeSize, DWRITE_FONT_WEIGHT_BOLD),
+                               s.sheet.title, w - hx * 2, 0);
             if (lay) {
                 if (s.sheet.alert) lay->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
                 DWRITE_TEXT_METRICS mt{};
                 lay->GetMetrics(&mt);
-                d2d->DrawTextLayout(D2D1::Point2F(pad, y), lay.Get(), brush(c.label, a));
-                y += std::ceil(mt.height) + pt(6);
+                d2d->DrawTextLayout(D2D1::Point2F(hx, y), lay.Get(), brush(c.label, a));
+                y += std::ceil(mt.height) + pt(compact ? 1 : 6);
             }
         }
         if (!s.sheet.message.empty()) {
-            auto lay = wrapped(font(s.sheet.alert ? t.alertTextSize : t.descSize + 1), s.sheet.message, w - pad * 2, 0);
+            auto lay = wrapped(font(s.sheet.alert ? t.alertTextSize : compact ? t.descSize : t.descSize + 1), s.sheet.message, w - hx * 2,
+                               compact ? pt(t.descLine) : 0);
             if (lay) {
                 if (s.sheet.alert) lay->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-                d2d->DrawTextLayout(D2D1::Point2F(pad, y), lay.Get(), brush(c.secondaryLabel, a));
+                d2d->DrawTextLayout(D2D1::Point2F(hx, y), lay.Get(), brush(c.secondaryLabel, a));
             }
         }
         for (size_t g = 0; g < s.groups.size(); ++g) {

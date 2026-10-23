@@ -209,6 +209,8 @@ struct Sheet {
     };
     std::vector<Button> buttons;
     bool alert = false;            // предупреждение (узкое, значок сверху, кнопки во всю ширину)
+    // [M] s8 «Сочетания клавиш…»: заголовок 13 pt и описание 11 pt по тексту строк (а не крупный заголовок листа)
+    bool smallHeader = false;
     float width = 0;               // pt; 0 — по умолчанию
     std::function<bool(double dt)> tick; // обратный отсчёт и т.п.: true — перерисовать
 };

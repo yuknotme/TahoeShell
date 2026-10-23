@@ -71,7 +71,7 @@ namespace tahoe {
     /* листы и предупреждения */                                                                                              \
     X(knobPressWidth, 25) X(knobPressHeight, 19) X(knobPressRadius, 9) X(knobGlowDy, 2) X(cornerSheetWidth, 790) X(cornerRowHeight, 95)              \
     X(cornerPopupWidth, 308) X(cornerPopupHeight, 24) X(cornerPopupRadius, 6) X(cornerPopupInset, 13) X(cornerRow1, 25)       \
-    X(cornerRow2, 71) X(cornerPictureWidth, 98) X(cornerPictureHeight, 68) X(cornerMark, 9) X(sheetWidth, 476) X(sheetRadius, 32.5f) X(sheetPad, 20) X(sheetTitleSize, 13) X(sheetButtonsHeight, 52)                    \
+    X(cornerRow2, 71) X(cornerPictureWidth, 98) X(cornerPictureHeight, 68) X(cornerMark, 9) X(sheetWidth, 476) X(sheetRadius, 32.5f) X(sheetPad, 20) X(sheetTitleSize, 13) X(sheetTitleLargeSize, 15) X(sheetButtonsHeight, 52)                    \
     X(sheetShadowRadius, 20.5f) X(sheetShadowOpacity, 0.28f) X(sheetShadowOffsetY, 19) X(sheetButtonHeight, 24)              \
     X(sheetButtonGap, 10) X(sheetButtonRight, 19) X(sheetButtonTop, 20) X(sheetButtonBottom, 18) X(sheetButtonMin, 0) X(cardHeight, 78) X(cardTextY, 18.5f)                              \
     X(cardTextWidth, 330) X(cardButtonY, 45) X(cardArtRight, 7) X(cardStrip, 10)        \

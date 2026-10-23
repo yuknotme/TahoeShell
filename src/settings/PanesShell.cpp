@@ -186,6 +186,57 @@ void hotCornersSheet(const Ctx& c) {
     c.sheet(std::move(s));
 }
 
+// «Сочетания клавиш…» [M] s8 #17220–17550: лист «Сочетания клавиш клавиатуры и мыши» с описанием; три группы — Mission
+// Control, Окна приложения, Показывать Рабочий стол — по две кнопки выбора: клавиша и кнопка мыши; внизу подсказка и
+// «Готово». Делает оболочка (хук клавиатуры и мыши, app/WindowActions.cpp): Mission Control — «Представление задач»
+// (Win+Tab), рабочий стол — Win+D; «Окна приложения» у Windows нет — недоступны
+void missionShortcutsSheet(const Ctx& c) {
+    std::vector<Option> keys = {opt("ctrl+up", L"\u2303\u2191"), opt("ctrl+down", L"\u2303\u2193")};
+    for (int i = 1; i <= 12; ++i) keys.push_back(opt("f" + std::to_string(i), L"F" + std::to_wstring(i), i == 1));
+    keys.push_back(opt("rshift", L"Правая клавиша Shift", true));
+    keys.push_back(opt("rctrl", L"Правая клавиша Ctrl"));
+    keys.push_back(opt("ralt", L"Правая клавиша Alt"));
+    keys.push_back(opt("rwin", L"Правая клавиша Windows"));
+    keys.push_back(opt("lshift", L"Левая клавиша Shift", true));
+    keys.push_back(opt("lctrl", L"Левая клавиша Ctrl"));
+    keys.push_back(opt("lalt", L"Левая клавиша Alt"));
+    keys.push_back(opt("lwin", L"Левая клавиша Windows"));
+    keys.push_back(opt("", L"-", true));
+    const std::vector<Option> mouse = {opt("right", L"Вспомогательная кнопка мыши"), opt("middle", L"Кнопка мыши 3"),
+                                       opt("x1", L"Кнопка мыши 4"), opt("x2", L"Кнопка мыши 5"), opt("", L"-", true)};
+    static const char* names[3] = {"missionControl", "appWindows", "desktop"};
+    static const wchar_t* titles[3] = {L"Mission Control", L"Окна приложения", L"Показывать Рабочий стол"};
+    Sheet s;
+    s.smallHeader = true;
+    s.title = L"Сочетания клавиш клавиатуры и мыши";
+    s.message = L"Одним нажатием клавиши можно просмотреть миниатюры всех открытых окон, а также скрыть все окна, чтобы найти на "
+                L"Рабочем столе объект, который мог быть незаметен за другими объектами.";
+    for (int i = 0; i < 3; ++i) {
+        const std::string name = names[i];
+        auto setPart = [c, name](int part, const std::string& v) {
+            const auto& ms = c.theme().missionShortcuts[name == "missionControl" ? 0 : name == "appWindows" ? 1 : 2];
+            Json arr = Json::array();
+            arr.push(Json(part == 0 ? v : ms.key));
+            arr.push(Json(part == 1 ? v : ms.mouse));
+            c.setUser("theme.missionShortcuts." + name, std::move(arr));
+        };
+        const size_t idx = (size_t)i;
+        Row head = info("ms.head." + name, titles[i], L"");
+        head.bold = true;
+        Row key = popup("ms.key." + name, L"Сочетание клавиш", keys, [c, idx] { return c.theme().missionShortcuts[idx].key; },
+                        [setPart](const std::string& v) { setPart(0, v); });
+        Row mo = popup("ms.mouse." + name, L"Сочетание клавиш для мыши", mouse, [c, idx] { return c.theme().missionShortcuts[idx].mouse; },
+                       [setPart](const std::string& v) { setPart(1, v); });
+        if (i == 1) key.enabled = mo.enabled = false; // у Windows нет окон одной программы отдельно
+        s.groups.push_back(group({head, key, mo}));
+    }
+    // [M] s8: подсказка — внутри последней группы, под её строками
+    s.groups.back().rows.push_back(text("ms.note", L"Нажатие той же клавиши ещё раз возвращает окна. Клавиши ⌃↑ и F-клавиши заняты "
+                                                   L"во многих программах — выбирайте сочетание, которое вам не мешает."));
+    s.buttons.push_back({L"Готово", {}, true, true});
+    c.sheet(std::move(s));
+}
+
 } // namespace
 
 void registerShellPanes(Registry& r) {
@@ -396,6 +447,7 @@ void registerShellPanes(Registry& r) {
             L"рабочие столы."));
 
         // [M] s8: внизу «Сочетания клавиш…», «Активные углы…» и «?»
+        p.buttons.push_back({L"Сочетания клавиш…", [c] { missionShortcutsSheet(c); }});
         p.buttons.push_back({L"Активные углы…", [c] { hotCornersSheet(c); }});
         return p;
     });

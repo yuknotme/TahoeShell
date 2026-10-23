@@ -43,6 +43,16 @@ public:
     // Щелчок по обоям без перетаскивания — WM_APP_WALLPAPER_CLICK (lParam — точка); значок ли там — решает поток
     // интерфейса (щелчок не проглатывается: Проводник снимает выделение, как обычно)
     void setWallpaperClick(bool on);
+    // Сочетания Mission Control: клавиша или кнопка мыши → действие (WM_APP_SHORTCUT, wParam — действие 1…3).
+    // Клавиша-модификатор одна (rshift…) срабатывает, когда её отпустили, ничего не нажав вместе с ней
+    struct Shortcut {
+        DWORD vk = 0;            // клавиша; для кнопки мыши — 0
+        bool ctrl = false;       // нужен Ctrl (^↑, ^↓)
+        bool modifierOnly = false;
+        int mouse = 0;           // 1 — правая, 2 — средняя, 3 — X1, 4 — X2
+        int action = 0;
+    };
+    void setShortcuts(std::vector<Shortcut> list);
     bool menuTracking() const { return menu_.load(); }
 
     // Поток интерфейса разобрал событие (для страховки от зависания)
@@ -77,6 +87,11 @@ private:
     HHOOK mouse_ = nullptr, key_ = nullptr;
     std::atomic<bool> menu_{false}, popup_{false}, movePending_{false}, desktop_{false};
     std::atomic<unsigned> corners_{0};
+    std::mutex shortcutsMutex_;
+    std::vector<Shortcut> shortcuts_;   // под shortcutsMutex_
+    std::atomic<bool> keyShortcuts_{false}, mouseShortcuts_{false};
+    DWORD modPending_ = 0;              // только поток хуков: нажат модификатор-сочетание, других клавиш ещё не было
+    unsigned shortcutSwallowed_ = 0;    // кнопка мыши сочетания: её отпускание тоже наше
     std::atomic<bool> title_{false}, wallpaper_{false};
     // Только поток хуков: угол, в котором курсор (−1 — ни в каком), и где он в него вошёл; прошлое левое нажатие (для
     // двойного); левое нажатие на обоях

@@ -1464,10 +1464,32 @@ void App::startSelfTest() {
         check(wallpaperLog_ == "click" || wallpaperLog_ == "icon", "click on the wallpaper reaches TahoeShell, a drag does not");
         note("wallpaper: " + wallpaperLog_);
         InputHooks::get().testDesktopAt = nullptr;
-        cfg_.load(opts_.configDir); // свои настройки пользователя — обратно
-        applyWindowPrefs();
         DestroyWindow(testWindow_);
         testWindow_ = nullptr;
+        // Сочетания Mission Control: F9 и средняя кнопка — рабочий стол, правый Shift один — Mission Control
+        cfg_.setMissionShortcutsForTest({Theme::MissionShortcut{"rshift", ""}, Theme::MissionShortcut{"", ""}, Theme::MissionShortcut{"f9", "middle"}});
+        applyWindowPrefs();
+        shortcutLog_.clear();
+        auto& h = InputHooks::get();
+        const bool f9 = h.testKey(WM_KEYDOWN, VK_F9);
+        const bool f9rep = h.testKey(WM_KEYDOWN, VK_F9); // автоповтор — не второе срабатывание
+        h.testKey(WM_KEYUP, VK_F9);
+        check(f9 && f9rep, "shortcut key is taken from the focused program");
+        const RECT& mr = dockMonitor_.rect;
+        const POINT p{(mr.left + mr.right) / 2, (mr.top + mr.bottom) / 2};
+        check(h.testMouse(WM_MBUTTONDOWN, p) && h.testMouse(WM_MBUTTONUP, p), "shortcut mouse button is taken too");
+        h.testKey(WM_KEYDOWN, VK_RSHIFT);
+        h.testKey(WM_KEYUP, VK_RSHIFT);        // один Shift — сочетание
+        h.testKey(WM_KEYDOWN, VK_RSHIFT);
+        h.testKey(WM_KEYDOWN, 'A');
+        h.testKey(WM_KEYUP, 'A');
+        h.testKey(WM_KEYUP, VK_RSHIFT);        // Shift+A — нет
+    }});
+    S.push_back({400, [=]() mutable {
+        check(shortcutLog_ == "331", "mission shortcuts: F9, middle button, lone right Shift (not Shift+A)");
+        note("shortcuts: " + shortcutLog_);
+        cfg_.load(opts_.configDir); // свои настройки пользователя — обратно
+        applyWindowPrefs();
     }});
     // Итог
     S.push_back({300, [=]() mutable {

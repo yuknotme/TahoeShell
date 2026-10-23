@@ -290,6 +290,15 @@ bool Config::load(const std::wstring& dir) {
         for (const auto& [model, file] : t["colorProfiles"].fields())
             if (file.isString() && !file.str().empty()) th.colorProfiles.emplace_back(widen(model), widen(file.str()));
         th.titleDoubleClick = t["titleDoubleClick"].str("zoom");
+        {
+            static const char* names[3] = {"missionControl", "appWindows", "desktop"};
+            const Json& ms = t["missionShortcuts"];
+            for (size_t i = 0; i < 3; ++i) {
+                const Json& v = ms[names[i]];
+                th.missionShortcuts[i].key = v[0].str("");
+                th.missionShortcuts[i].mouse = v[1].str("");
+            }
+        }
         readB(t["revealDesktopOnClick"], th.revealDesktopOnClick);
         if (t["hotCorners"].isArray()) {
             size_t i = 0;

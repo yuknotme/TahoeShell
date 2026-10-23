@@ -68,6 +68,18 @@ void InputHooks::setWallpaperClick(bool on) {
     if (threadId_) PostThreadMessageW(threadId_, kMsgUpdate, 0, 0);
 }
 
+void InputHooks::setShortcuts(std::vector<Shortcut> list) {
+    bool keys = false, mouse = false;
+    for (const Shortcut& s : list) (s.mouse ? mouse : keys) = true;
+    {
+        std::lock_guard lock(shortcutsMutex_);
+        shortcuts_ = std::move(list);
+    }
+    keyShortcuts_ = keys;
+    mouseShortcuts_ = mouse;
+    if (threadId_) PostThreadMessageW(threadId_, kMsgUpdate, 0, 0);
+}
+
 void InputHooks::acknowledge() { oldestUnacked_ = 0; }
 
 void InputHooks::threadMain() {
@@ -85,7 +97,8 @@ void InputHooks::threadMain() {
 void InputHooks::updateHooks() {
     HINSTANCE inst = GetModuleHandleW(nullptr);
     // Клавиатура: пока открыто меню, и всегда при своём меню рабочего стола (клавиша меню, Shift+F10)
-    const bool wantMouse = menu_ || popup_ || desktop_ || corners_ || title_ || wallpaper_, wantKeys = menu_ || desktop_;
+    const bool wantMouse = menu_ || popup_ || desktop_ || corners_ || title_ || wallpaper_ || mouseShortcuts_,
+               wantKeys = menu_ || desktop_ || keyShortcuts_;
     if (wantMouse && !mouse_) {
         mouse_ = SetWindowsHookExW(WH_MOUSE_LL, mouseProc, inst, 0);
         swallowed_ = 0; // без хука отпускания могли пройти мимо — старые отметки не в счёт
@@ -241,6 +254,33 @@ bool InputHooks::onMouse(WPARAM wp, const MSLLHOOKSTRUCT& m) {
         post(WM_APP_DESKTOP_RCLICK, 0, pt);
         return true;
     }
+    // Кнопка мыши — сочетание Mission Control: нажатие и отпускание — наши
+    if (mouseShortcuts_ && !injected && !menu_ && !popup_) {
+        int btn = 0;
+        if (wp == WM_RBUTTONDOWN || wp == WM_RBUTTONUP) btn = 1;
+        else if (wp == WM_MBUTTONDOWN || wp == WM_MBUTTONUP) btn = 2;
+        else if (wp == WM_XBUTTONDOWN || wp == WM_XBUTTONUP) btn = HIWORD(m.mouseData) == XBUTTON1 ? 3 : 4;
+        if (btn) {
+            const unsigned bitB = 1u << btn;
+            if (!down && (shortcutSwallowed_ & bitB)) {
+                shortcutSwallowed_ &= ~bitB;
+                return true;
+            }
+            if (down) {
+                int action = 0;
+                {
+                    std::lock_guard lock(shortcutsMutex_);
+                    for (const Shortcut& s : shortcuts_)
+                        if (s.mouse == btn) action = s.action;
+                }
+                if (action) {
+                    shortcutSwallowed_ |= bitB;
+                    post(WM_APP_SHORTCUT, (WPARAM)action, 0);
+                    return true;
+                }
+            }
+        }
+    }
     // Двойное нажатие на строку заголовка чужого окна — наше действие (настройка «Рабочий стол и Dock»), второе нажатие
     // окну не достаётся. Строку заголовка спрашиваем у самого окна (WM_NCHITTEST): так узнаются и нарисованные
     // программой заголовки (браузеры). Обои: запоминаем нажатие, щелчок — когда отпустили там же
@@ -309,6 +349,41 @@ bool InputHooks::onKey(WPARAM wp, const KBDLLHOOKSTRUCT& k) {
     if (keySwallowed_ && k.vkCode == keySwallowed_) {
         if (!down) keySwallowed_ = 0;
         return true;
+    }
+    // Сочетания Mission Control («Рабочий стол и Dock → Сочетания клавиш…»)
+    if (keyShortcuts_ && !menu_) {
+        int action = 0;
+        bool modOnly = false, swallow = false;
+        {
+            std::lock_guard lock(shortcutsMutex_);
+            for (const Shortcut& s : shortcuts_) {
+                if (s.mouse || s.vk != k.vkCode) continue;
+                if (s.modifierOnly) {
+                    modOnly = true;
+                    action = s.action;
+                } else if (down && ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0) == s.ctrl && (GetAsyncKeyState(VK_MENU) & 0x8000) == 0 &&
+                           (GetAsyncKeyState(VK_LWIN) & 0x8000) == 0 && (GetAsyncKeyState(VK_RWIN) & 0x8000) == 0) {
+                    action = s.action;
+                    swallow = true;
+                }
+            }
+        }
+        if (modOnly) {
+            // Модификатор один: нажали — ждём; отпустили, ничего не нажав с ним, — действие
+            if (down) {
+                if (modPending_ != k.vkCode) modPending_ = k.vkCode;
+            } else if (modPending_ == k.vkCode) {
+                modPending_ = 0;
+                post(WM_APP_SHORTCUT, (WPARAM)action, 0);
+            }
+            return false; // сам модификатор Windows получает как обычно
+        }
+        if (down) modPending_ = 0; // нажата другая клавиша — модификатор был частью сочетания
+        if (swallow && action) {
+            keySwallowed_ = k.vkCode; // отпускание и автоповтор — тоже наши
+            post(WM_APP_SHORTCUT, (WPARAM)action, 0);
+            return true;
+        }
     }
     if (down && desktop_ && !menu_ && (k.vkCode == VK_APPS || (k.vkCode == VK_F10 && (GetAsyncKeyState(VK_SHIFT) & 0x8000))) &&
         !stalled() && !(desktopBusy && desktopBusy()) && desktopKeys()) {

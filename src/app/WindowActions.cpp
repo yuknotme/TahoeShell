@@ -45,6 +45,46 @@ void App::applyWindowPrefs() {
     InputHooks::get().setHotCorners(mask);
     InputHooks::get().setTitleDoubleClick(t.titleDoubleClick != "zoom"); // «Увеличить окно» — Windows делает это сама
     InputHooks::get().setWallpaperClick(t.revealDesktopOnClick);
+    // Сочетания Mission Control: клавиши и кнопки мыши из настроек
+    std::vector<InputHooks::Shortcut> list;
+    for (size_t i = 0; i < t.missionShortcuts.size(); ++i) {
+        const auto& ms = t.missionShortcuts[i];
+        const int action = (int)i + 1;
+        if (!ms.key.empty()) {
+            InputHooks::Shortcut s;
+            s.action = action;
+            const std::string& k = ms.key;
+            static const std::pair<const char*, DWORD> mods[] = {{"lshift", VK_LSHIFT}, {"rshift", VK_RSHIFT}, {"lctrl", VK_LCONTROL},
+                                                                 {"rctrl", VK_RCONTROL}, {"lalt", VK_LMENU},   {"ralt", VK_RMENU},
+                                                                 {"lwin", VK_LWIN},     {"rwin", VK_RWIN}};
+            for (const auto& [name, vk] : mods)
+                if (k == name) s.vk = vk, s.modifierOnly = true;
+            if (k == "ctrl+up") s.vk = VK_UP, s.ctrl = true;
+            else if (k == "ctrl+down") s.vk = VK_DOWN, s.ctrl = true;
+            else if (k.size() >= 2 && k[0] == 'f') {
+                const int n = atoi(k.c_str() + 1);
+                if (n >= 1 && n <= 24) s.vk = (DWORD)(VK_F1 + n - 1);
+            }
+            if (s.vk) list.push_back(s);
+        }
+        if (!ms.mouse.empty()) {
+            InputHooks::Shortcut s;
+            s.action = action;
+            s.mouse = ms.mouse == "right" ? 1 : ms.mouse == "middle" ? 2 : ms.mouse == "x1" ? 3 : ms.mouse == "x2" ? 4 : 0;
+            if (s.mouse) list.push_back(s);
+        }
+    }
+    InputHooks::get().setShortcuts(std::move(list));
+}
+
+void App::missionShortcut(int action) {
+    if (!opts_.selfTestDir.empty()) {
+        shortcutLog_ += std::to_string(action);
+        return;
+    }
+    TLOG("mission shortcut: %d", action);
+    if (action == 1) pressKeys({VK_LWIN, VK_TAB});      // Mission Control → Представление задач
+    else if (action == 3) pressKeys({VK_LWIN, 'D'});    // Показать рабочий стол (повторно — вернуть окна)
 }
 
 void App::hotCorner(int corner, bool enter) {

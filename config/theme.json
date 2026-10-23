@@ -34,6 +34,12 @@
   // «Активные углы…»: левый верхний, правый верхний, левый нижний, правый нижний — "missionControl" (Представление задач),
   // "desktop", "notifications", "apps" (Пуск), "screensaver", "noScreensaver", "displaySleep", "lock" или "" (ничего)
   "hotCorners": ["", "", "", ""],
+  // «Сочетания клавиш…» (Рабочий стол и Dock): [клавиша, кнопка мыши] для Mission Control (Представление задач, Win+Tab)
+  // и «Показать Рабочий стол» (Win+D). Клавиши: "ctrl+up", "ctrl+down", "f1"…"f12", "lshift"/"rshift", "lctrl"/"rctrl",
+  // "lalt"/"ralt", "lwin"/"rwin" (одна клавиша-модификатор — когда её отпустили, ничего не нажав с ней); мышь: "right"
+  // (вспомогательная), "middle" (3), "x1" (4), "x2" (5). Пусто — нет (у Mac по умолчанию ^↑ и F11, но в Windows они
+  // заняты программами, поэтому выключены)
+  "missionShortcuts": { "missionControl": ["", ""], "appWindows": ["", ""], "desktop": ["", ""] },
   // Живые обои (Wallpaper Engine и т.п.) отдают до 60 кадров/с, и стекло пришлось бы перерисовывать каждый кадр.
   // Рабочий стол под стеклом берём не чаще стольких кадров в секунду (0 — без ограничения). Окна — без ограничения
   "desktopMaxFps": 30,
@@ -896,7 +902,7 @@
     // — 25 и 71 от её верха; картинка рабочего стола 98 × 68 по центру, уголки 9
     "cornerSheetWidth": 790, "cornerRowHeight": 95, "cornerPopupWidth": 308, "cornerPopupHeight": 24, "cornerPopupRadius": 6,
     "cornerPopupInset": 13, "cornerRow1": 25, "cornerRow2": 71, "cornerPictureWidth": 98, "cornerPictureHeight": 68, "cornerMark": 9,
-    "sheetWidth": 476, "sheetRadius": 32.5, "sheetPad": 20, "sheetTitleSize": 13, "sheetButtonsHeight": 52,
+    "sheetWidth": 476, "sheetRadius": 32.5, "sheetPad": 20, "sheetTitleSize": 13, "sheetTitleLargeSize": 15, "sheetButtonsHeight": 52,
     // [M] s2 (лист iCloud+): 476 по центру окна (и по высоте); тень — размытый лист, сдвинутый вниз на 19: σ 20.5, у края
     // 28 % (справа у края 13 %, снизу 21 %, сверху 4.5 %); над кнопками линия 1 px (sheetSeparator); кнопки 28 высотой,
     // не уже 90, через 19, в 21 от правого края, 19 под линией и 24 над низом листа

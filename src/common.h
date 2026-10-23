@@ -61,6 +61,7 @@ enum : UINT {
     WM_APP_HOT_CORNER,      // курсор упёрся в активный угол (wParam — угол 0…3, lParam — 1 вошёл, 0 ушёл)
     WM_APP_TITLE_DBLCLK,    // двойное нажатие на строку заголовка чужого окна (lParam — окно)
     WM_APP_WALLPAPER_CLICK, // щелчок по обоям без перетаскивания (lParam — экранная точка)
+    WM_APP_SHORTCUT,        // сочетание Mission Control (wParam — действие: 1 Mission Control, 2 окна приложения, 3 рабочий стол)
 };
 
 struct RectF {

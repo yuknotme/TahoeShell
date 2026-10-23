@@ -77,6 +77,8 @@ private:
     void hotCorner(int corner, bool enter);
     void titleDoubleClick(HWND hwnd);
     void wallpaperClick(POINT pt);
+    void missionShortcut(int action);
+    std::string shortcutLog_;      // самопроверка: какие сочетания сработали (клавиш не жмём)
     std::unordered_map<HWND, RECT> filled_; // окна, «заполнившие экран» двойным нажатием, и их прежние места
     bool desktopRevealed_ = false; // рабочий стол открыт нажатием на обои — следующее нажатие вернёт окна
     std::string hotCornerLog_, wallpaperLog_; // самопроверка: что сделали бы углы и щелчок по обоям (клавиш не жмём)

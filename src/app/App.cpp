@@ -512,6 +512,7 @@ void App::shutdown() {
     InputHooks::get().setHotCorners(0);
     InputHooks::get().setTitleDoubleClick(false);
     InputHooks::get().setWallpaperClick(false);
+    InputHooks::get().setShortcuts({});
     InputHooks::get().stop();
     desktopMenu_.shutdown();
     media_.stop();
@@ -1239,6 +1240,10 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP_WALLPAPER_CLICK:
         InputHooks::get().acknowledge();
         wallpaperClick(POINT{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
+        return 0;
+    case WM_APP_SHORTCUT:
+        InputHooks::get().acknowledge();
+        missionShortcut((int)wp);
         return 0;
     case WM_APP_SHELLCMD: {
         std::unique_ptr<std::string> json(reinterpret_cast<std::string*>(lp));
