@@ -24,7 +24,7 @@ namespace tahoe {
     /* панель инструментов */                                                                                                \
     X(navX, 8) X(navY, 8) X(navWidth, 73) X(navHeight, 36) X(navChevron, 16) X(navBackX, 18.25f) X(navForwardX, 54.25f)     \
     X(navSeparatorInset, 8) X(navShadowRadius, 26) X(navShadowOpacity, 0.038f) X(navShadowOffsetY, 2)                       \
-    X(titleX, 14) X(titleSize, 15) X(subtitleSize, 11) X(toolbarHeight, 52) X(edgeBlur, 8) X(edgeFade, 26)                   \
+    X(titleX, 12) X(titleSize, 15) X(subtitleSize, 11) X(toolbarHeight, 52) X(edgeBlur, 8) X(edgeFade, 26)                   \
     /* содержимое */                                                                                                         \
     X(contentLeft, 280) X(contentRight, 20) X(contentTop, 52) X(contentBottom, 20) X(groupRadius, 15.5f) X(groupGap, 10)        \
     X(sectionGap, 40) X(sectionTitleSize, 13) X(sectionToGroup, 10) X(sectionLine, 16) X(rowHeight, 36) X(rowPadV, 10)      \
