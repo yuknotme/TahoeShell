@@ -371,7 +371,7 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
                     fx -= pt(t.helpSize) + pt(t.helpGap);
                 }
                 for (int i = (int)pageData_.buttons.size() - 1; i >= 0 && hf < 0; --i) {
-                    const float bw = rp.buttonWidth(pageData_.buttons[i].title) + (pageData_.buttons[i].menu.empty() ? 0 : pt(14));
+                    const float bw = rp.footerButtonWidth(pageData_.buttons[i]);
                     if (x >= fx - bw && x < fx) hf = i;
                     fx -= bw + pt(t.footerGap);
                 }

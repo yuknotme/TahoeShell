@@ -821,12 +821,13 @@
     "rowIcon": 22, "rowIconX": 21, "rowTextX": 42, "textSize": 13, "descSize": 11, "descLine": 14, "descGap": 2,
     "separatorInset": 10, "chevronRight": 12.5, "chevronSize": 12, "controlGap": 12, "valueGap": 8,
     // Шапка панели [M] s1/s3 («Основные»): карточка 164, значок 52 в 24 от верха, название 22 pt (строка 24) в 11 под
-    // значком, описание 13 pt строками по 17 сразу под названием, поля по 30, снизу 19; строка-шапка Wi-Fi — значок 30.
+    // значком, описание 13 pt строками по 17 на 1 pt выше конца строки названия, поля по 30, снизу 20; строка-шапка Wi-Fi —
+    // значок 30.
     // Название у Mac при 1 px = 1 pt: ширина 109 px, «масса чернил» 689 — так выходит у нас начертание 900 с трекингом
     // −0.4 pt (полужирное 700 — 102–108 px и 610)
     "headerIcon": 52, "headerIconTop": 24, "headerTitleSize": 22, "headerTitleWeight": 900, "headerTitleTracking": -0.4,
     "headerTitleLine": 24, "headerTitleGap": 11,
-    "headerDescGap": 0, "headerDescSize": 13, "headerDescLine": 17, "headerDescInset": 30, "headerPadBottom": 19,
+    "headerDescGap": -1, "headerDescSize": 13, "headerDescLine": 17, "headerDescInset": 30, "headerPadBottom": 20,
     "headerRowIcon": 30, "headerRowIconX": 25,
     // Значки разделов [M] s3: у верхнего края подложка смешана с белым на 27 %, к 3/4 высоты — свой цвет (синий 73/153/235 →
     // 17/121/247, серый «Основные» 162 → 130); iconBottomDark — затемнение низа к чёрному; монограмма аватара (нет
@@ -847,6 +848,12 @@
     // [M] c-00.24.43 «Заставка…», s8 листы: кнопка — не капсула, а «непрерывный» угол 7 (суперэллипс 2.6) при высоте 24
     "buttonRadius": 7,
     "helpSize": 24, "helpGap": 10, "footerTop": 20, "footerGap": 10,
+    // Кнопка-меню внизу [M] s2 «Сеть» «··· ⌄»: не уже 62, содержимое — от левого отступа кнопки, «···» — символ
+    // ellipsis (три точки по 12 pt на всю тройку), стрелка — центр в 13 от правого края
+    "menuButtonMinWidth": 62, "menuButtonEllipsis": 12, "menuButtonChevronRight": 13,
+    // Список с выбором (разрешения) [M] s4: строки по 24 с 10 от верха группы; строка под списком — без линии, середина
+    // переключателя в 18 над низом группы (список заканчивается на 2 раньше последней строки)
+    "listPadTop": 10, "listPadBottom": -2,
     // Кнопка выбора под курсором [M] s5 («Внизу ⌃⌄»): серая плашка цвета кнопки 24 высотой, угол 6, от 14 левее текста
     // до 3 правее кружка (кружка не видно) — так же, пока открыто её меню
     "popupHotPadL": 14, "popupHotPadR": 3, "popupHotHeight": 24, "popupHotRadius": 6,

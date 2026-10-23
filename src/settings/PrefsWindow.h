@@ -375,6 +375,7 @@ public:
     void drawSpinner(ID2D1DeviceContext* d2d, float cx, float cy, float size);
     void drawChevron(ID2D1DeviceContext* d2d, float cx, float cy, Color c);
     float buttonWidth(const std::wstring& title);
+    float footerButtonWidth(const FooterButton& b); // кнопка внизу страницы (кнопка-меню — не уже menuButtonMinWidth)
     float popupWidth(const Row& r);
 
 private:

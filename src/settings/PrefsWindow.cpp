@@ -1450,7 +1450,9 @@ void PrefsWindow::drawContent(ID2D1DeviceContext* d2d) {
             const Group& grp = pageData_.groups[lr.group];
             const Row& r = grp.rows[lr.row];
             const bool fullList = r.kind == Kind::List && r.wide && !r.title.empty(); // [M] s6: таблица прямо под сегментами
-            if (!lr.first && !grp.plain && r.kind != Kind::Header && !fullList) {
+            // [M] s4: строка сразу под списком («Показать все разрешения») — без линии
+            const bool afterList = lr.row > 0 && grp.rows[lr.row - 1].kind == Kind::List && !(grp.rows[lr.row - 1].wide && !grp.rows[lr.row - 1].title.empty());
+            if (!lr.first && !grp.plain && r.kind != Kind::Header && !fullList && !afterList) {
                 const float sx = lr.rect.x + pt(t.separatorInset) + pt((float)r.indent * 30);
                 d2d->FillRectangle(D2D1::RectF(sx, lr.rect.y - std::max(1.0f, std::round(pt(1))), lr.rect.right() - pt(t.separatorInset), lr.rect.y),
                                    brush(c.groupSeparator));
@@ -1503,12 +1505,24 @@ void PrefsWindow::drawContent(ID2D1DeviceContext* d2d) {
         }
         for (int i = (int)pageData_.buttons.size() - 1; i >= 0; --i) {
             const FooterButton& fb = pageData_.buttons[i];
-            const float bw = rp.buttonWidth(fb.title) + (fb.menu.empty() ? 0 : pt(14));
+            const float bw = rp.footerButtonWidth(fb);
             const RectF b{x - bw, y, bw, pt(t.buttonHeight)};
-            rp.drawButton(d2d, b, fb.title, pressFooter_ == i, true, false, hoverFooter_ == i);
-            if (!fb.menu.empty())
-                design().drawSymbol(d2d, "chevron.down", D2D1::Point2F(b.right() - pt(12), b.cy()), pt(8), brush(c.buttonText),
-                                    DWRITE_FONT_WEIGHT_SEMI_BOLD);
+            if (fb.menu.empty()) {
+                rp.drawButton(d2d, b, fb.title, pressFooter_ == i, true, false, hoverFooter_ == i);
+            } else {
+                // Кнопка-меню [M] s2: содержимое — от левого отступа, стрелка — у правого края; «···» — символ ellipsis
+                rp.drawButton(d2d, b, {}, pressFooter_ == i, true, false, hoverFooter_ == i);
+                const float lx = b.x + pt(t.buttonPadH);
+                if (fb.title == L"···") {
+                    const D2D1_SIZE_F es = design().symbolSize("ellipsis", pt(t.menuButtonEllipsis), DWRITE_FONT_WEIGHT_SEMI_BOLD);
+                    design().drawSymbol(d2d, "ellipsis", D2D1::Point2F(lx + es.width / 2, b.cy()), pt(t.menuButtonEllipsis), brush(c.buttonText),
+                                        DWRITE_FONT_WEIGHT_SEMI_BOLD);
+                } else {
+                    design().drawText(d2d, font(t.buttonTextSize), fb.title, D2D1::RectF(lx, b.y, b.right(), b.bottom()), brush(c.buttonText));
+                }
+                design().drawSymbol(d2d, "chevron.down", D2D1::Point2F(b.right() - pt(t.menuButtonChevronRight), b.cy()), pt(8),
+                                    brush(c.buttonText), DWRITE_FONT_WEIGHT_BOLD);
+            }
             x = b.x - pt(t.footerGap);
         }
     }

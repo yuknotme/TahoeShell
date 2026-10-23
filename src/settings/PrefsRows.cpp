@@ -38,6 +38,11 @@ float RowPainter::buttonWidth(const std::wstring& title) {
     return std::ceil(design().measure(w_.font(t.buttonTextSize), title)) + w_.pt(t.buttonPadH) * 2;
 }
 
+float RowPainter::footerButtonWidth(const FooterButton& b) {
+    if (b.menu.empty()) return buttonWidth(b.title);
+    return std::max(buttonWidth(b.title) + w_.pt(14), w_.pt(w_.T().menuButtonMinWidth));
+}
+
 float RowPainter::popupWidth(const Row& r) {
     const auto& t = w_.T();
     const std::string cur = r.choice ? r.choice() : "";
@@ -147,7 +152,9 @@ float RowPainter::heightOneLine(const Row& r, float width) {
         const bool header = !r.title.empty() && r.wide;
         // [M] s6: таблица с шапкой — во всю ширину группы, без полей: шапка 28, строки 24 (+1 снизу)
         if (header) return P(t.listHeaderHeight) + P(t.listRowHeight) * (float)r.options.size() + P(1);
-        return P(t.rowPadV) + P(t.listRowHeight) * (float)r.options.size() + P(t.rowPadV) * 0.6f;
+        // [M] s4 «Дисплеи»: строки — в listPadTop от верха группы, следующая строка (переключатель) — без линии,
+        // её середина — в 18 под концом списка минус listPadBottom
+        return P(t.listPadTop) + P(t.listRowHeight) * (float)r.options.size() + P(t.listPadBottom);
     }
     case Kind::Status: return std::max(P(t.iconRowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
     case Kind::Progress: return P(t.progressHeight);
@@ -912,7 +919,7 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
         // Таблица с выбором [M] s4 (разрешения), s6 (устройства звука): строки 24, выбранная — серая плашка
         const std::string cur = r.choice ? r.choice() : "";
         const bool header = !r.title.empty() && r.wide;
-        float y = header ? row.y : row.y + P(t.rowPadV) * 0.5f;
+        float y = header ? row.y : row.y + P(t.listPadTop);
         const float col2 = row.x + row.w * 0.64f;
         if (header) {
             d2d->FillRectangle(toD2D(row), w_.brush(C.listBackground, a));
