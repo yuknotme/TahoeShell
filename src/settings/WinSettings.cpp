@@ -14,6 +14,11 @@ std::function<void(const std::wstring&)> g_sandbox;
 
 void setSandbox(std::function<void(const std::wstring&)> log) { g_sandbox = std::move(log); }
 
+// Для журнала песочницы: имя значения может быть nullptr — значение «по умолчанию» (так пишет «Звук предупреждения»)
+static std::wstring regWhat(const wchar_t* path, const wchar_t* name) {
+    return std::wstring(L"реестр: ") + (path ? path : L"") + L"\\" + (name && *name ? name : L"(по умолчанию)");
+}
+
 bool sandboxBlocks(const std::wstring& what) {
     if (!g_sandbox) return false;
     g_sandbox(what);
@@ -27,7 +32,7 @@ DWORD regDword(HKEY root, const wchar_t* path, const wchar_t* name, DWORD def) {
 }
 
 bool setRegDword(HKEY root, const wchar_t* path, const wchar_t* name, DWORD value) {
-    if (sandboxBlocks(std::wstring(L"реестр: ") + path + L"\\" + name + L" = " + std::to_wstring(value))) return true;
+    if (g_sandbox && sandboxBlocks(regWhat(path, name) + L" = " + std::to_wstring(value))) return true;
     HKEY k = nullptr;
     if (RegCreateKeyExW(root, path, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &k, nullptr) != ERROR_SUCCESS) return false;
     const bool ok = RegSetValueExW(k, name, 0, REG_DWORD, (const BYTE*)&value, sizeof(value)) == ERROR_SUCCESS;
@@ -45,7 +50,7 @@ std::wstring regString(HKEY root, const wchar_t* path, const wchar_t* name, cons
 }
 
 bool setRegString(HKEY root, const wchar_t* path, const wchar_t* name, const std::wstring& value) {
-    if (sandboxBlocks(std::wstring(L"реестр: ") + path + L"\\" + name + L" = " + value)) return true;
+    if (g_sandbox && sandboxBlocks(regWhat(path, name) + L" = " + value)) return true;
     HKEY k = nullptr;
     if (RegCreateKeyExW(root, path, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &k, nullptr) != ERROR_SUCCESS) return false;
     const bool ok = RegSetValueExW(k, name, 0, REG_SZ, (const BYTE*)value.c_str(), (DWORD)((value.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
@@ -101,7 +106,7 @@ bool spiBool(UINT action) {
 }
 
 bool setSpi(UINT action, UINT uiParam, void* pv) {
-    if (sandboxBlocks(L"SystemParametersInfo " + std::to_wstring(action))) return true;
+    if (g_sandbox && sandboxBlocks(L"SystemParametersInfo " + std::to_wstring(action))) return true;
     return SystemParametersInfoW(action, uiParam, pv, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) != FALSE;
 }
 

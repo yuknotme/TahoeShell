@@ -292,6 +292,31 @@ void PrefsApp::verifyWrites(const std::wstring& path) {
             restore = [r, v] { r.setNumber(v, true); };
             break;
         }
+        case Kind::SliderPair: {
+            // Два ползунка рядом (частота и задержка автоповтора): оба сдвигаются на 20 % и оба возвращаются
+            if (!r.number2 || !r.setNumber2) {
+                note(std::string("SKIP  ") + it.page + " / " + it.row + ": такой элемент не проверяется");
+                ++skipped;
+                continue;
+            }
+            auto shift = [](double v, double mn, double mx) {
+                double nv = v + (mx - mn) * 0.2;
+                if (nv > std::max(mn, mx)) nv = v - (mx - mn) * 0.2;
+                return std::clamp(nv, std::min(mn, mx), std::max(mn, mx));
+            };
+            const double v1 = r.number(), v2 = r.number2();
+            const double n1 = shift(v1, r.min, r.max), n2 = shift(v2, r.min2, r.max2);
+            r.setNumber(n1, true);
+            r.setNumber2(n2, true);
+            char buf[64];
+            snprintf(buf, sizeof(buf), "%.3f / %.3f", n1, n2);
+            wrote = buf;
+            restore = [r, v1, v2] {
+                r.setNumber(v1, true);
+                r.setNumber2(v2, true);
+            };
+            break;
+        }
         case Kind::Checks: {
             const bool v = r.checksGet[0]();
             r.checksSet[0](!v);
