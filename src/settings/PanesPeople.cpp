@@ -219,7 +219,7 @@ void registerPeoplePanes(Registry& r) {
         p.title = L"Конфиденциальность и безопасность";
         p.toolbarTitleAlways = true;
         p.helpUri = L"ms-settings:privacy";
-        p.groups.push_back(group({headerCard("priv.header", L"Конфиденциальность", icon("hand.raised.fill", tint::blue, 0.6f),
+        p.groups.push_back(group({headerCard("priv.header", L"Конфиденциальность", apple("SecurityPrivacyExtension.appex", icon("hand.raised.fill", tint::blue, 0.6f)),
                                              L"Вы можете управлять доступом приложений к данным, геопозиции, камере, микрофону и настройкам "
                                              L"безопасности.",
                                              L"Подробнее…", [c] { c.open(L"https://support.microsoft.com/windows/windows-privacy-faq"); })}));

@@ -63,6 +63,28 @@ float RowPainter::footerButtonWidth(const FooterButton& b) {
     return std::max(buttonWidth(b.title) + w_.pt(14), w_.pt(w_.T().menuButtonMinWidth));
 }
 
+std::vector<std::pair<float, float>> RowPainter::iconTileColumns(const Row& r, RectF row) {
+    const auto& t = w_.T();
+    auto P = [&](float v) { return w_.pt(v); };
+    const std::string cur = r.choice ? r.choice() : "";
+    // Колонка — по ширине подписи (у выбранной — полужирной, как у Mac: соседние колонки сдвигаются), не уже кольца
+    std::vector<float> widths;
+    float total = 0;
+    for (const Option& o : r.options) {
+        const Font f = w_.font(t.tileLabelSize, o.key == cur ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Center);
+        widths.push_back(std::max(std::ceil(design().measure(f, o.title)), P(t.iconTileSize) + P(t.iconTileRing) * 2));
+        total += widths.back();
+    }
+    if (!widths.empty()) total += P(t.iconTileGap) * (float)(widths.size() - 1);
+    std::vector<std::pair<float, float>> cols;
+    float x = row.right() - P(t.tileRight) - total;
+    for (float w : widths) {
+        cols.emplace_back(x, w);
+        x += w + P(t.iconTileGap);
+    }
+    return cols;
+}
+
 float RowPainter::popupWidth(const Row& r) {
     const auto& t = w_.T();
     const std::string cur = r.choice ? r.choice() : "";
@@ -211,7 +233,9 @@ float RowPainter::heightOneLine(const Row& r, float width) {
         return h + descBlock;
     }
     case Kind::Text: return P(t.rowPadV) * 2 + desc;
-    case Kind::Tiles: return std::max(P(t.tileTop) + P(t.tileHeight) + P(4) + P(14) + P(t.tileBottom), P(t.rowPadV) * 2 + P(16) + descBlock);
+    case Kind::Tiles:
+        if (r.wide) return P(t.iconTilesRowHeight) + descBlock;
+        return std::max(P(t.tileTop) + P(t.tileHeight) + P(4) + P(14) + P(t.tileBottom), P(t.rowPadV) * 2 + P(16) + descBlock);
     case Kind::Swatches: return P(t.swatchRowHeight);
     case Kind::List: {
         const bool header = !r.title.empty() && r.wide;
@@ -948,6 +972,34 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
     case Kind::Tiles: {
         // Плитки с картинкой и подписью справа [M] s4 «Оформление»: выбранная — синяя рамка и полужирная подпись
         const std::string cur = r.choice ? r.choice() : "";
+        if (r.wide) {
+            // Плитки под подписью [M] s8 «Оформление значков и виджетов»: значок по центру колонки, у выбранной — кольцо
+            // цвета акцента и полужирная подпись
+            const float is = P(t.iconTileSize);
+            const auto cols = iconTileColumns(r, row);
+            for (size_t i = 0; i < r.options.size() && i < cols.size(); ++i) {
+                const Option& o = r.options[i];
+                const bool sel = o.key == cur, on = r.enabled && o.enabled;
+                const RectF icon{cols[i].first + cols[i].second * 0.5f - is * 0.5f, row.y + P(t.iconTileTop), is, is};
+                if (r.draw) {
+                    DrawCtx ctx{d2d, &w_, icon, w_.scale(), hoverPart == (int)i + 1, (int)i == pressPart - 1, on};
+                    ctx.index = (int)i;
+                    ctx.selected = sel;
+                    r.draw(ctx);
+                }
+                if (sel) {
+                    const float e = P(t.iconTileRingWidth), g = P(t.iconTileRing) - e * 0.5f, rr = P(t.iconTileRingRadius) - e * 0.5f;
+                    const RectF ring{icon.x - g, icon.y - g, icon.w + g * 2, icon.h + g * 2};
+                    d2d->DrawRoundedRectangle(D2D1::RoundedRect(toD2D(ring), rr, rr), w_.brush(C.checkOn, a), e);
+                }
+                design().drawText(d2d, w_.font(t.tileLabelSize, sel ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Center),
+                                  o.title,
+                                  D2D1::RectF(cols[i].first - P(4), icon.bottom() + P(t.iconTileLabelGap), cols[i].first + cols[i].second + P(4),
+                                              icon.bottom() + P(t.iconTileLabelGap) + P(14)),
+                                  w_.brush(sel ? C.label : C.secondaryLabel, on ? a : a * 0.5f));
+            }
+            break;
+        }
         const float tw = P(t.tileWidth), th = P(t.tileHeight);
         float x = row.right() - P(t.tileRight) - tw * (float)r.options.size() - P(t.tileGap) * (float)(r.options.size() - 1);
         for (size_t i = 0; i < r.options.size(); ++i) {
@@ -1272,6 +1324,13 @@ int RowPainter::hit(const Row& r, RectF row, float x, float y) {
         return -1;
     }
     case Kind::Tiles: {
+        if (r.wide) {
+            const auto cols = iconTileColumns(r, row);
+            const float top = row.y + P(t.iconTileTop) - P(t.iconTileRing), bottom = row.y + P(t.iconTileTop) + P(t.iconTileSize) + P(20);
+            for (size_t i = 0; i < cols.size(); ++i)
+                if (x >= cols[i].first - P(4) && x < cols[i].first + cols[i].second + P(4) && y >= top && y < bottom) return (int)i + 1;
+            return -1;
+        }
         const float tw = P(t.tileWidth), th = P(t.tileHeight);
         float tx = row.right() - P(t.tileRight) - tw * (float)r.options.size() - P(t.tileGap) * (float)(r.options.size() - 1);
         for (size_t i = 0; i < r.options.size(); ++i) {

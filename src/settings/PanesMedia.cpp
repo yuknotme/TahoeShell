@@ -2,6 +2,7 @@
 #include "core/Log.h"
 #include "core/Paths.h"
 #include "design/Design.h"
+#include "platform/AppleIcons.h"
 #include "platform/Monitors.h"
 #include "render/Draw2D.h"
 #include "settings/AudioEndpoints.h"
@@ -709,10 +710,29 @@ void setWindowsAccent(const Accent& a) {
 }
 
 // Картинка плитки «Оформление»: окно на обоях (светлое, тёмное, половинки) [M] s4
+// Картинка Mac из выгрузки — каталог Assets.car пакета «Системных настроек»: @1x на 100 %, иначе @2x; тёмный вариант
+// выгружен только @2x («-dark@2x»). Размер совпал с картинкой — на целых пикселях, без размытия
+bool drawAsset(DrawCtx& d, const wchar_t* bundle, const std::wstring& name, bool darkVariant, RectF dst) {
+    std::wstring path;
+    if (darkVariant) path = appleicons::asset(bundle, name + L"-dark@2x.png");
+    if (path.empty()) path = appleicons::asset(bundle, name + (d.scale > 1.01f ? L"@2x.png" : L"@1x.png"));
+    if (path.empty()) path = appleicons::asset(bundle, name + L"@2x.png");
+    ID2D1Bitmap* bmp = path.empty() ? nullptr : d.win->pngBitmap(path);
+    if (!bmp) return false;
+    const D2D1_SIZE_U px = bmp->GetPixelSize();
+    if (std::fabs(dst.w - (float)px.width) < 0.5f && std::fabs(dst.h - (float)px.height) < 0.5f)
+        dst = RectF{std::round(dst.x), std::round(dst.y), (float)px.width, (float)px.height};
+    d.d2d->DrawBitmap(bmp, toD2D(dst), d.enabled ? 1.0f : 0.5f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, nullptr, nullptr);
+    return true;
+}
+
 void drawAppearanceTile(DrawCtx& d, int mode) {
     PrefsWindow& w = *d.win;
     const RectF r = d.rect;
     const float s = d.scale;
+    // Картинка Mac (выгрузка): окна на обоях Tahoe, 67 × 44 в плитке 69 × 46 (по краю плитки у Mac — тень картинки)
+    static const wchar_t* kNames[3] = {L"AppearanceAuto", L"AppearanceLight", L"AppearanceDark"};
+    if (drawAsset(d, L"Appearance.appex", kNames[std::clamp(mode, 0, 2)], false, RectF{r.x + s, r.y + s, r.w - 2 * s, r.h - 2 * s})) return;
     ComPtr<ID2D1RoundedRectangleGeometry> clip;
     w.device()->d2dFactory->CreateRoundedRectangleGeometry(D2D1::RoundedRect(toD2D(r), 7 * s, 7 * s), &clip);
     ComPtr<ID2D1Layer> layer;
@@ -749,11 +769,28 @@ void drawAppearanceTile(DrawCtx& d, int mode) {
     d.d2d->PopLayer();
 }
 
+// «Оформление значков и виджетов» [M] s8: значок «Погоды» в стиле плитки (выгрузка с Mac), сквиркл — во весь прямоугольник;
+// стиля ещё нет в выгрузке — значок «По умолчанию», бледно
+void drawIconStyleTile(DrawCtx& d) {
+    static const char* kStyles[4] = {"default", "dark", "clear", "tinted"};
+    const appleicons::Style style = appleicons::styleFrom(kStyles[std::clamp(d.index, 0, 3)]);
+    const float canvas = d.rect.w / d.win->config()->theme().dock.appleIconFraction;
+    const std::wstring path = appleicons::app(L"Weather", appleicons::hasStyle(style) ? style : appleicons::Style::Default, (int)std::ceil(canvas));
+    ID2D1Bitmap* bmp = path.empty() ? nullptr : d.win->pngBitmap(path);
+    if (!bmp) return;
+    const RectF dst{d.rect.cx() - canvas * 0.5f, d.rect.cy() - canvas * 0.5f, canvas, canvas};
+    d.d2d->DrawBitmap(bmp, toD2D(dst), d.enabled ? 1.0f : 0.35f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, nullptr, nullptr);
+}
+
 // «Liquid Glass»: прозрачное / однотонное — капсула на обоях
 void drawGlassTile(DrawCtx& d, bool tinted) {
     PrefsWindow& w = *d.win;
     const RectF r = d.rect;
     const float s = d.scale;
+    // Картинка Mac (выгрузка), в тёмном оформлении — её тёмный вариант
+    if (drawAsset(d, L"Appearance.appex", tinted ? L"GlassTinted" : L"GlassClear", w.config()->isDark(),
+                  RectF{r.x + s, r.y + s, r.w - 2 * s, r.h - 2 * s}))
+        return;
     D2D1_GRADIENT_STOP st[2] = {{0, D2D1::ColorF(0.95f, 0.78f, 0.45f)}, {1, D2D1::ColorF(0.3f, 0.55f, 0.95f)}};
     ComPtr<ID2D1GradientStopCollection> coll;
     ComPtr<ID2D1LinearGradientBrush> g;
@@ -1291,6 +1328,37 @@ void registerMediaPanes(Registry& r) {
                                c.setUser("theme.highlightColor", Json(v));
                            });
         p.groups.push_back(group({sw, hilite}, L"Тема"));
+
+        // «Оформление значков и виджетов» и «Цвет папок» [M] s8 кадры 13590, 15180 — отдельная группа без заголовка
+        std::vector<Row> iconRows;
+        if (appleicons::available()) {
+            // Плитки — значки Apple из выгрузки с Mac (без неё строки нет: рисовать значки Apple сами не берёмся); стиля,
+            // которого в выгрузке ещё нет, выбрать нельзя
+            Row st;
+            st.kind = Kind::Tiles;
+            st.wide = true;
+            st.id = "appearance.icons";
+            st.title = L"Оформление значков и виджетов";
+            st.options = {opt("default", L"По умолчанию"), opt("dark", L"Темное"), opt("clear", L"Прозрачное"), opt("tinted", L"Однотонное")};
+            for (Option& o : st.options) o.enabled = appleicons::hasStyle(appleicons::styleFrom(o.key));
+            st.choice = [c] { return c.theme().iconAppearance; };
+            st.choose = [c](const std::string& v) { c.setUser("theme.iconAppearance", Json(v)); };
+            st.draw = [](DrawCtx& d) { drawIconStyleTile(d); };
+            st.keywords = {"значки", "иконки", "виджеты", "темные значки", "прозрачные значки", "icons"};
+            iconRows.push_back(st);
+        }
+        {
+            // Меню [M] s8 кадр 15180: «Автоматически» (цветом акцента), черта, красный … графит в этом порядке. «Выбрать
+            // цвет…» у Mac есть, у нас нет: папки Apple красятся только готовыми цветами
+            std::vector<Option> fc{colorOpt("auto", L"Автоматически", autoHl)};
+            const char* order[] = {"red", "orange", "yellow", "green", "blue", "purple", "pink", "graphite"};
+            for (size_t i = 0; i < std::size(order); ++i)
+                for (const Accent& a : kAccents)
+                    if (std::string(a.key) == order[i]) fc.push_back(colorOpt(a.key, a.title, a.c, i == 0));
+            iconRows.push_back(popup("appearance.folders", L"Цвет папок", fc, [c] { return c.theme().folderColor; },
+                                     [c](const std::string& v) { c.setUser("theme.folderColor", Json(v)); }));
+        }
+        p.groups.push_back(group(iconRows));
 
         p.groups.push_back(group({popup("appearance.sidebarIcons", L"Размер значков в боковом меню",
                                         {opt("16", L"Мелкий"), opt("20", L"Средний"), opt("24", L"Крупный")},

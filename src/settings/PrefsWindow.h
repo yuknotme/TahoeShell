@@ -161,6 +161,7 @@ public:
     void drawSoftShadow(ID2D1DeviceContext* d2d, RectF r, float radius, float sigma, float peak, float dy);
     void drawIcon(ID2D1DeviceContext* d2d, const Icon& icon, RectF r, float alpha = 1);
     ID2D1Bitmap* imageFor(const std::wstring& path);   // картинки (значки приложений, аватар), кэш
+    ID2D1Bitmap* pngBitmap(const std::wstring& path);  // PNG как есть, в родном размере (значки Apple), кэш
     void requestImage(const std::wstring& path);       // загрузить в фоне
     void imageArrived(const std::wstring& path, std::vector<uint8_t> bgra, int w, int h);
     Device* device() const { return env_.dev; }
@@ -360,6 +361,7 @@ private:
     ComPtr<ID2D1SolidColorBrush> brush_;
     std::map<std::string, Spring> anims_;
     std::map<std::wstring, ComPtr<ID2D1Bitmap>> images_;
+    std::map<std::wstring, ComPtr<ID2D1Bitmap>> pngs_;
     std::set<std::wstring> imagesPending_;
     std::set<std::wstring> stockAvatars_;      // картинки учётной записи «по умолчанию» — рисуем монограмму
 public:
@@ -410,6 +412,8 @@ public:
     float popupWidth(const Row& r);
 
 private:
+    // Плитки под подписью (Tiles + wide): левый край и ширина колонок — по ширине подписей, правая — у края строки
+    std::vector<std::pair<float, float>> iconTileColumns(const Row& r, RectF row);
     float descHeight(const Row& r, float width);
     // Длинная подпись переносится, а не обрезается [M] s8 («Выключать дисплей в неактивном режиме при работе / от сети
     // питания»): сколько строк займёт подпись строки шириной width

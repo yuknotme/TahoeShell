@@ -63,6 +63,8 @@ enum : UINT {
     WM_APP_TITLE_DBLCLK,    // двойное нажатие на строку заголовка чужого окна (lParam — окно)
     WM_APP_WALLPAPER_CLICK, // щелчок по обоям без перетаскивания (lParam — экранная точка)
     WM_APP_SHORTCUT,        // сочетание Mission Control (wParam — действие: 1 Mission Control, 2 окна приложения, 3 рабочий стол)
+    WM_APP_TRASH,           // оболочка: файлы удалены, восстановлены, Корзину очистили (SHChangeNotifyRegister, Dock)
+    WM_APP_TRASH_STATE,     // прочитано, пуста ли Корзина (wParam = 1 — в ней что-то есть)
 };
 
 struct RectF {

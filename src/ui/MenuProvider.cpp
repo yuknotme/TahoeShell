@@ -1,6 +1,7 @@
 #include "ui/MenuProvider.h"
 #include "core/Lang.h"
 #include "core/Log.h"
+#include "platform/AppleIcons.h"
 #include "platform/Launcher.h"
 #include "platform/WindowTracker.h"
 #include "ui/MenuActions.h"
@@ -117,20 +118,27 @@ std::function<void(std::function<void(std::vector<MenuItem>)>)> MenuProvider::re
     const uint64_t cleared = (uint64_t)(cfg_->theme().menuBar.recentClearedAt * 1e7);
     const HWND ui = ui_;
     const auto setUser = setUser_;
-    return [count, cleared, ui, setUser](std::function<void(std::vector<MenuItem>)> deliver) {
+    const appleicons::Style style = appleicons::styleFrom(cfg_->theme().iconAppearance);
+    return [count, cleared, ui, setUser, style](std::function<void(std::vector<MenuItem>)> deliver) {
         // Журнал запусков, ярлыки «Недавних» и значки — в своём потоке (оболочка отвечает не мгновенно)
-        std::thread([count, cleared, ui, setUser, deliver] {
+        std::thread([count, cleared, ui, setUser, deliver, style] {
             const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
             const RecentLists lists = readRecentItems(count, cleared);
             std::vector<MenuItem> items;
-            auto add = [&items](const std::vector<RecentItem>& list, const wchar_t* title, bool docs) {
+            auto add = [&items, style](const std::vector<RecentItem>& list, const wchar_t* title, bool docs) {
                 if (list.empty()) return;
                 if (!items.empty()) items.push_back(MenuItem::sep());
                 items.push_back(MenuItem::section(title));
                 for (const RecentItem& r : list) {
                     MenuItem m;
                     m.title = r.name;
-                    IconImage icon = IconLoader::loadNow(r.launch, 32, {});
+                    // Программа с двойником на Mac — значок Apple из выгрузки, как в Dock
+                    std::wstring apple;
+                    if (!docs) {
+                        const bool aumid = r.launch.rfind(L"aumid:", 0) == 0;
+                        apple = appleicons::forWindowsApp(r.name, aumid ? std::wstring() : r.launch, aumid ? r.launch : std::wstring(), style, 32);
+                    }
+                    IconImage icon = IconLoader::loadNow(apple.empty() ? r.launch : apple, 32, {});
                     if (icon.valid()) {
                         auto img = std::make_shared<MenuImage>();
                         img->width = icon.width;

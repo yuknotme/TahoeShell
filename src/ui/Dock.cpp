@@ -4,6 +4,7 @@
 #include "core/Log.h"
 #include "core/Stats.h"
 #include "core/Paths.h"
+#include "platform/AppleIcons.h"
 #include "platform/Launcher.h"
 #include "platform/ShellOps.h"
 #include "platform/UiSounds.h"
@@ -21,6 +22,25 @@ constexpr wchar_t kVisualClass[] = L"TahoeShell.DockVisual";
 constexpr wchar_t kHitClass[] = L"TahoeShell.DockHit";
 constexpr wchar_t kRecycleBin[] = L"::{645FF040-5081-101B-9F08-00AA002F954E}";
 constexpr UINT_PTR kTimerHoverCheck = 7;
+constexpr UINT_PTR kTimerTrash = 8;
+constexpr UINT kTrashSettleMs = 250; // уведомления об удалении идут пачкой — состояние Корзины читаем, когда утихнут
+
+// Папка стопки → значок Apple: «Загрузки», «Документы», «Рабочий стол», домашняя. Пусто — обычная папка: её значка
+// Tahoe в выгрузке пока нет (вместо неё там «Библиотека»), остаётся значок Windows
+std::string appleFolderKind(const std::wstring& path) {
+    static const std::pair<const KNOWNFOLDERID*, const char*> kKnown[] = {
+        {&FOLDERID_Downloads, "downloads"}, {&FOLDERID_Documents, "documents"}, {&FOLDERID_Desktop, "desktop"}, {&FOLDERID_Profile, "home"}};
+    std::wstring p = path;
+    while (p.size() > 3 && (p.back() == L'\\' || p.back() == L'/')) p.pop_back();
+    for (const auto& [id, kind] : kKnown) {
+        PWSTR known = nullptr;
+        if (FAILED(SHGetKnownFolderPath(*id, 0, nullptr, &known))) continue;
+        const bool same = _wcsicmp(known, p.c_str()) == 0;
+        CoTaskMemFree(known);
+        if (same) return kind;
+    }
+    return {};
+}
 
 
 // Иконка «во всю плитку» (квадрат/скруглённый квадрат) → обрезаем сквирклом; иначе — на подложку.
@@ -214,6 +234,7 @@ bool Dock::create(const Env& env, const MonitorInfo& monitor) {
     scale_ = env.cfg->scaleFor(monitor.scale);
     colorLayer_.setMonitor(*env.dev, *env.cfg, monitor.device);
     createWindows();
+    watchTrash();
     backdrop_ = env.backdrop;
     if (backdrop_) backdropRegion_ = backdrop_->addRegion([this] { lumaDirty_ = true; markDirty(); });
     env_.dev->d2d->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), &brush_);
@@ -239,6 +260,8 @@ bool Dock::create(const Env& env, const MonitorInfo& monitor) {
 }
 
 void Dock::destroy() {
+    if (trashNotify_) SHChangeNotifyDeregister(trashNotify_);
+    trashNotify_ = 0;
     appBar_.remove();
     ghost_.destroy();
     genie_.destroy();
@@ -284,6 +307,14 @@ void Dock::applyConfig() {
         it->press.setEpsilon(0.002);
     }
     (void)eps;
+    // Сменили «Оформление значков» или выгрузку значков Apple — значки заново (при создании они только что запрошены)
+    if (env_.cfg->theme().iconAppearance != iconAppearance_ || appleicons::generation() != appleIconsGen_) {
+        const bool first = appleIconsGen_ < 0;
+        iconAppearance_ = env_.cfg->theme().iconAppearance;
+        appleIconsGen_ = appleicons::generation();
+        if (!first)
+            for (auto& it : items_) requestIcon(*it);
+    }
     syncRecents();
     positionWindows();
     rebuildAllTiles();
@@ -539,6 +570,25 @@ void Dock::onForeground(HWND hwnd) {
 void Dock::requestIcon(DockItem& item) {
     std::wstring source;
     if (item.kind == PinnedEntry::Kind::Separator) return;
+    // Значок Apple из выгрузки с Mac пользователя: двойник программы на Mac, папка, Корзина. Нет — значок Windows
+    item.appleIcon = false;
+    if (appleicons::available()) {
+        const auto style = appleicons::styleFrom(env_.cfg->theme().iconAppearance);
+        std::wstring apple;
+        if (item.kind == PinnedEntry::Kind::Trash) {
+            apple = appleicons::trash(trashFull_ > 0, style, 256);
+        } else if (item.kind == PinnedEntry::Kind::Stack) {
+            const std::string kind = appleFolderKind(item.entry.launch);
+            if (!kind.empty()) apple = appleicons::folder(kind, style, 256);
+        } else if (item.kind == PinnedEntry::Kind::App) {
+            apple = appleicons::forWindowsApp(item.entry.name, item.entry.exe, item.entry.aumid, style, 256);
+        }
+        if (!apple.empty()) {
+            item.appleIcon = true;
+            item.iconRequest = env_.icons->request(apple, 256);
+            return;
+        }
+    }
     if (item.kind == PinnedEntry::Kind::Trash) {
         source = kRecycleBin;
     } else if (item.kind == PinnedEntry::Kind::Stack) {
@@ -566,6 +616,36 @@ bool Dock::onIconReady(uint64_t id, IconImage& image) {
         return true;
     }
     return false;
+}
+
+void Dock::watchTrash() {
+    // Оболочка сообщает об удалении, восстановлении, очистке Корзины. Следим за всем пространством имён: удаление в
+    // Корзину приходит как удаление исходного файла, очистка — как смена значка Корзины
+    PIDLIST_ABSOLUTE root = nullptr;
+    if (SUCCEEDED(SHGetFolderLocation(nullptr, CSIDL_DESKTOP, nullptr, 0, &root))) {
+        SHChangeNotifyEntry e{root, TRUE};
+        trashNotify_ = SHChangeNotifyRegister(hit_, SHCNRF_ShellLevel | SHCNRF_NewDelivery,
+                                              SHCNE_DELETE | SHCNE_RMDIR | SHCNE_CREATE | SHCNE_MKDIR | SHCNE_UPDATEDIR | SHCNE_UPDATEIMAGE |
+                                                  SHCNE_RENAMEITEM | SHCNE_RENAMEFOLDER,
+                                              WM_APP_TRASH, 1, &e);
+        CoTaskMemFree(root);
+    }
+    queryTrash();
+}
+
+void Dock::queryTrash() {
+    if (trashQuery_) {
+        trashAgain_ = true;
+        return;
+    }
+    trashQuery_ = true;
+    HWND target = hit_;
+    // SHQueryRecycleBin обходит корзины всех дисков — в фоне
+    std::thread([target] {
+        SHQUERYRBINFO info{sizeof(info)};
+        const bool full = SUCCEEDED(SHQueryRecycleBinW(nullptr, &info)) && info.i64NumItems > 0;
+        PostMessageW(target, WM_APP_TRASH_STATE, full ? 1 : 0, 0);
+    }).detach();
 }
 
 void Dock::rebuildAllTiles() {
@@ -613,7 +693,9 @@ void Dock::buildTile(DockItem& item) {
     if (style == IconStyle::Original) {
         if (icon) {
             float w = (float)img.width, h = (float)img.height;
-            float k = N / std::max(w, h);
+            // Значок Apple: холст сетки Apple, сквиркл (824/1024 холста) — ровно в размер значка Dock
+            const float canvas = item.appleIcon ? N * t.iconFraction / t.appleIconFraction : N;
+            float k = canvas / std::max(w, h);
             D2D1_RECT_F dst = D2D1::RectF((N - w * k) / 2, (N - h * k) / 2, (N + w * k) / 2, (N + h * k) / 2);
             d2d->DrawBitmap(icon.Get(), dst, 1.0f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, nullptr);
         }
@@ -1238,6 +1320,30 @@ LRESULT Dock::onHitMessage(UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_TIMER:
         if (wp == kTimerHoverCheck) checkHover();
+        if (wp == kTimerTrash) {
+            KillTimer(hit_, kTimerTrash);
+            queryTrash();
+        }
+        return 0;
+    case WM_APP_TRASH: {
+        // Сами события не нужны — только «что-то изменилось»; разделяемую память уведомления освобождаем
+        PIDLIST_ABSOLUTE* pidls = nullptr;
+        LONG event = 0;
+        if (HANDLE lock = SHChangeNotification_Lock((HANDLE)wp, (DWORD)lp, &pidls, &event)) SHChangeNotification_Unlock(lock);
+        SetTimer(hit_, kTimerTrash, kTrashSettleMs, nullptr);
+        return 0;
+    }
+    case WM_APP_TRASH_STATE:
+        trashQuery_ = false;
+        if ((int)wp != trashFull_) {
+            trashFull_ = (int)wp;
+            for (auto& it : items_)
+                if (it->kind == PinnedEntry::Kind::Trash) requestIcon(*it);
+        }
+        if (trashAgain_) {
+            trashAgain_ = false;
+            queryTrash();
+        }
         return 0;
     case WM_MOUSELEAVE:
         tracking_ = false;

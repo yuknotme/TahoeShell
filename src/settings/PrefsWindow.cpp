@@ -1,6 +1,7 @@
 #include "settings/PrefsWindow.h"
 #include "core/Lang.h"
 #include "core/Log.h"
+#include "platform/AppleIcons.h"
 #include "platform/CaptureVisibility.h"
 #include "render/Draw2D.h"
 #include "render/Snapshot.h"
@@ -602,6 +603,19 @@ void PrefsWindow::drawTahoeGlyph(ID2D1DeviceContext* d2d, const std::string& nam
 }
 
 void PrefsWindow::drawIcon(ID2D1DeviceContext* d2d, const Icon& icon, RectF r, float alpha) {
+    if (!icon.apple.empty()) {
+        // Значок Apple из выгрузки с Mac: видимый сквиркл — во весь прямоугольник значка, как у Mac (20 pt — холст 24 px
+        // с полями сетки). Есть картинка ровно такого холста — 1:1 на целых пикселях, иначе ближайшая большая, уменьшенная
+        float canvas = 0;
+        const std::wstring path = appleicons::settingsIcon(icon.apple, appleicons::styleFrom(env_.cfg->theme().iconAppearance),
+                                                           (int)std::lround(std::max(r.w, r.h)), &canvas);
+        if (ID2D1Bitmap* bmp = path.empty() ? nullptr : pngBitmap(path)) {
+            float x = r.cx() - canvas * 0.5f, y = r.cy() - canvas * 0.5f;
+            if (std::fabs(canvas - (float)bmp->GetPixelSize().width) < 0.01f) x = std::round(x), y = std::round(y);
+            d2d->DrawBitmap(bmp, D2D1::RectF(x, y, x + canvas, y + canvas), alpha, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, nullptr, nullptr);
+            return;
+        }
+    }
     switch (icon.type) {
     case Icon::Type::None: return;
     case Icon::Type::Dot:
@@ -688,6 +702,23 @@ void PrefsWindow::drawIcon(ID2D1DeviceContext* d2d, const Icon& icon, RectF r, f
         return;
     }
     }
+}
+
+ID2D1Bitmap* PrefsWindow::pngBitmap(const std::wstring& path) {
+    auto it = pngs_.find(path);
+    if (it != pngs_.end()) return it->second.Get();
+    // Маленькие PNG (16…256 px) читаются сразу, без фонового потока; цвета — sRGB, как у всего окна
+    ComPtr<ID2D1Bitmap> bmp;
+    ComPtr<IWICBitmapDecoder> dec;
+    ComPtr<IWICBitmapFrameDecode> frame;
+    ComPtr<IWICFormatConverter> conv;
+    IWICImagingFactory* wic = env_.dev->wic.Get();
+    if (wic && SUCCEEDED(wic->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnLoad, &dec)) &&
+        SUCCEEDED(dec->GetFrame(0, &frame)) && SUCCEEDED(wic->CreateFormatConverter(&conv)) &&
+        SUCCEEDED(conv->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)))
+        env_.dev->d2d->CreateBitmapFromWicBitmap(conv.Get(), nullptr, &bmp);
+    pngs_[path] = bmp; // и неудачу — чтобы не читать файл снова
+    return bmp.Get();
 }
 
 ID2D1Bitmap* PrefsWindow::imageFor(const std::wstring& path) {

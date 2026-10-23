@@ -742,7 +742,7 @@ void registerShellPanes(Registry& r) {
             h.kind = Kind::HeaderRow;
             h.id = "spotlight.header";
             h.title = L"Spotlight";
-            h.icon = icon("magnifyingglass", tint::blue);
+            h.icon = apple("SpotlightPreferenceExtension.appex", icon("magnifyingglass", tint::blue));
             h.desc = L"Spotlight помогает быстро находить приложения, документы, настройки, папки и файлы на компьютере, считать и выполнять действия.";
             return h;
         }()}));

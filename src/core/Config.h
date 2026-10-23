@@ -224,6 +224,7 @@ enum class GlassDebug { Off = 0, Mask, Normals, Displacement, Specular };
 struct DockTheme {
     float iconSize = 40;           // видимый сквиркл, pt
     float iconFraction = 0.82f;    // доля картинки иконки, занятая сквирклом
+    float appleIconFraction = 0.8047f; // то же у значков Apple из выгрузки с Mac (сетка 824/1024)
     bool magnification = true;
     float magnifiedSize = 80;
     float influenceTiles = 3.0f;
@@ -527,6 +528,10 @@ struct Theme {
     std::vector<AccentSwatch> accents;
     // Язык интерфейса TahoeShell: "auto" — как у Windows, "ru", "en" (core/Lang.h)
     std::string language = "auto";
+    // «Оформление значков и виджетов»: "default" | "dark" | "clear" | "tinted" — стиль значков Apple (platform/AppleIcons.h)
+    std::string iconAppearance = "default";
+    // «Цвет папок»: "auto" (цветом акцента) или ключ акцента
+    std::string folderColor = "auto";
     // [M] Множитель к масштабу Windows. 1 — как на Mac: Mac пользователя на том же мониторе 1920×1080 рисует
     // 1 pt = 1 px (строка меню 13 px, ячейка Пункта управления 64 px) и не подгоняет интерфейс под размер экрана
     float uiScale = 1.0f;

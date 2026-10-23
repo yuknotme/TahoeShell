@@ -1,0 +1,95 @@
+{
+  // Значки Apple для программ Windows (выгрузка с Mac пользователя — tools/mac/export-icons.js, см. platform/AppleIcons.h).
+  // Ключ — имя exe, AUMID целиком или имя пакета Microsoft Store (до «_»), строчными. Значение — программа Mac (название
+  // или имя пакета) или список: берётся первая, что есть в выгрузке. «-» — нарочно без двойника (остаётся свой значок).
+  // Кого нет в таблице, ищем по названию: та же программа на Mac (Telegram, Discord, Steam, Spotify, Chrome…).
+  // Двойник — ближайший по смыслу аналог Apple: Проводник → Finder, «Параметры» → Системные настройки и т. д.
+  "apps": {
+    // Оболочка и система
+    "explorer.exe": "Finder",
+    "microsoft.windows.explorer": "Finder",
+    "tahoeshell.settings": "System Settings",
+    "systemsettings.exe": "System Settings",
+    "windows.immersivecontrolpanel": "System Settings",
+    "microsoft.windowsstore": "App Store",
+    "taskmgr.exe": "Activity Monitor",
+    "resmon.exe": "Activity Monitor",
+    "perfmon.exe": "Activity Monitor",
+    "eventvwr.exe": "Console",
+    "msinfo32.exe": "System Information",
+    "colorcpl.exe": "ColorSync Utility",
+    "mstsc.exe": "Screen Sharing",
+    "microsoftcorporationii.quickassist": "Screen Sharing",
+    "microsoftcorporationii.windows365": ["Windows App", "Screen Sharing"],
+    "microsoftwindows.client.cbs_cw5n1h2txyewy!windowsbackup.app": "Time Machine",
+    "microsoft.windowsfeedbackhub": "Feedback Assistant",
+    "microsoft.getstarted": "Tips",
+
+    // Терминал
+    "microsoft.windowsterminal": "Terminal",
+    "microsoft.windowsterminalpreview": "Terminal",
+    "windowsterminal.exe": "Terminal",
+    "wt.exe": "Terminal",
+    "cmd.exe": "Terminal",
+    "powershell.exe": "Terminal",
+    "pwsh.exe": "Terminal",
+    "microsoft.powershell": "Terminal",
+
+    // Стандартные программы
+    "microsoft.windowscalculator": "Calculator",
+    "calc.exe": "Calculator",
+    "calculatorapp.exe": "Calculator",
+    "microsoft.windowsnotepad": "TextEdit",
+    "notepad.exe": "TextEdit",
+    "wordpad.exe": "TextEdit",
+    "microsoft.screensketch": "Screenshot",
+    "snippingtool.exe": "Screenshot",
+    "microsoft.windows.photos": "Photos",
+    "microsoft.windowscamera": "Photo Booth",
+    "microsoft.zunemusic": "Music",
+    "microsoft.zunevideo": "TV",
+    "wmplayer.exe": "QuickTime Player",
+    "microsoft.windowsalarms": "Clock",
+    "microsoft.windowsmaps": "Maps",
+    "microsoft.bingweather": "Weather",
+    "microsoft.bingnews": "News",
+    "microsoft.bingfinance": "Stocks",
+    "microsoft.windowssoundrecorder": "Voice Memos",
+    "microsoft.microsoftstickynotes": "Stickies",
+    "microsoft.todos": "Reminders",
+    "microsoft.people": "Contacts",
+    "microsoft.yourphone": "iPhone Mirroring",
+    "microsoft.whiteboard": "Freeform",
+    "microsoft.windowsscan": "Image Capture",
+    "microsoft.powerautomatedesktop": "Shortcuts",
+    "microsoft.gamingapp": "Games",
+    "microsoft.xboxapp": "Games",
+    "microsoft.windows.clipchamp": "iMovie",
+    "clipchamp.clipchamp": "iMovie",
+
+    // Почта и календарь: та же программа на Mac, если стоит, иначе — Apple
+    "microsoft.outlookforwindows": ["Microsoft Outlook", "Mail"],
+    "olk.exe": ["Microsoft Outlook", "Mail"],
+    "outlook.exe": ["Microsoft Outlook", "Mail"],
+    "microsoft.windowscommunicationsapps_8wekyb3d8bbwe!microsoft.windowslive.mail": "Mail",
+    "microsoft.windowscommunicationsapps_8wekyb3d8bbwe!microsoft.windowslive.calendar": "Calendar",
+
+    // Программы Microsoft — только та же программа на Mac
+    "msedge.exe": "Microsoft Edge",
+    "microsoft.microsoftedge.stable": "Microsoft Edge",
+    "winword.exe": "Microsoft Word",
+    "excel.exe": "Microsoft Excel",
+    "powerpnt.exe": "Microsoft PowerPoint",
+    "onenote.exe": "Microsoft OneNote",
+    "ms-teams.exe": "Microsoft Teams",
+    "msteams": "Microsoft Teams",
+    "onedrive.exe": "OneDrive",
+
+    // Сторонние, у которых на Mac другое название
+    "chrome.exe": "Google Chrome",
+    "zoom.exe": "zoom.us",
+    "5319275a.whatsappdesktop": "WhatsApp",
+    "spotifyab.spotifymusic": "Spotify",
+    "code.exe": "Visual Studio Code"
+  }
+}

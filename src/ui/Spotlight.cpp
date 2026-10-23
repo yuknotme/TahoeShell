@@ -1,5 +1,6 @@
 #include "ui/Spotlight.h"
 #include "core/Log.h"
+#include "platform/AppleIcons.h"
 #include "platform/Launcher.h"
 #include "render/Draw2D.h"
 
@@ -147,11 +148,20 @@ void Spotlight::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const Bac
 
 ID2D1Bitmap* Spotlight::iconFor(const SearchItem& it) {
     if (it.icon.empty() || !icons_) return nullptr;
-    auto found = iconCache_.find(it.icon);
+    const int px = (int)std::ceil(pt(env_.cfg->theme().spotlight.rowIcon) * 2);
+    // Программа с двойником на Mac — значок Apple из выгрузки, как в Dock
+    std::wstring src = it.icon;
+    if (it.kind == SearchItem::Kind::App && appleicons::available()) {
+        const bool aumid = it.icon.rfind(L"aumid:", 0) == 0;
+        const std::wstring apple = appleicons::forWindowsApp(it.title, aumid ? std::wstring() : it.icon, aumid ? it.icon : std::wstring(),
+                                                             appleicons::styleFrom(env_.cfg->theme().iconAppearance), px);
+        if (!apple.empty()) src = apple;
+    }
+    auto found = iconCache_.find(src);
     if (found != iconCache_.end()) return found->second.bitmap.Get();
     Icon ic;
-    ic.request = icons_->request(it.icon, (int)std::ceil(pt(env_.cfg->theme().spotlight.rowIcon) * 2));
-    iconCache_[it.icon] = ic;
+    ic.request = icons_->request(src, px);
+    iconCache_[src] = ic;
     if (iconCache_.size() > 400) iconCache_.clear(); // не копим бесконечно
     return nullptr;
 }

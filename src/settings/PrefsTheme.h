@@ -54,6 +54,8 @@ namespace tahoe {
     X(swatchSize, 24) X(swatchGap, 12) X(swatchRing, 3) X(swatchRingWidth, 2) X(swatchLabelGap, 4.5f) X(swatchRowHeight, 62)   \
     X(swatchRim, 0.25f) X(tileWidth, 69) X(tileHeight, 46) X(tileRadius, 7) X(tileGap, 16) X(tileTop, 13) X(tileRight, 12)       \
     X(tileBottom, 9) X(tileRingGap, 1) X(tileRingWidth, 2.5f) X(tileLabelSize, 11)                                             \
+    X(iconTilesRowHeight, 112) X(iconTileTop, 37) X(iconTileSize, 30) X(iconTileRing, 4) X(iconTileRingWidth, 3)               \
+    X(iconTileRingRadius, 10) X(iconTileGap, 19) X(iconTileLabelGap, 3)                                                        \
     X(listRowHeight, 24) X(listHeaderHeight, 28) X(listHeaderInset, 8) X(listMinBody, 68) X(listBodyPad, 8) X(radioInlineGap, 18) X(langSampleHeight, 50) X(listFooterHeight, 23) X(listFooterPlusX, 11) X(listFooterMinusX, 36) \
     X(listFooterDividerX, 24) X(listFooterDividerHeight, 16) X(listFooterGlyph, 9) X(listRadius, 6) X(dotSize, 8) X(statusDotSize, 10) X(statusDotX, 7.5f) X(statusTextX, 19.5f)                                               \
     X(accessorySize, 17) X(accessoryRowHeight, 41) X(sliderTicksExtra, 3) X(accessoryRight, 12.5f) X(accessoryGap, 11.5f) X(sliderCheckGap, 24) X(sliderLabeledRowHeight, 50) \

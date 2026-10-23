@@ -2,6 +2,7 @@
 #include "core/Lang.h"
 #include "settings/WinSettings.h"
 #include "render/SettingsIcon.h"
+#include "platform/AppleIcons.h"
 #include "core/Log.h"
 #include "core/Paths.h"
 #include "design/Design.h"
@@ -271,6 +272,7 @@ bool PrefsApp::init() {
     if (opts_.uiScale > 0) cfg_.forceUiScale(opts_.uiScale);
     if (!opts_.backdrop.empty()) Backdrop::setWallpaperOverride(opts_.backdrop);
     if (!cfg_.load(configDir_)) TLOG("settings: config incomplete");
+    appleicons::load(configDir_); // значки Apple из выгрузки с Mac (если она есть)
     HINSTANCE inst = GetModuleHandleW(nullptr);
     WNDCLASSEXW wc{sizeof(wc)};
     wc.lpfnWndProc = wndProc;
@@ -703,6 +705,7 @@ LRESULT PrefsApp::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         } else if (wp == kTimerConfig) {
             KillTimer(wnd_, kTimerConfig);
             cfg_.load(configDir_);
+            appleicons::load(configDir_);
             design().reload();
             applyTextRendering();
             applyLanguage();

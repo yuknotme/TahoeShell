@@ -270,7 +270,7 @@ void registerNetworkPanes(Registry& r) {
         hdr.kind = Kind::HeaderRow;
         hdr.id = "wifi.header";
         hdr.title = L"Wi-Fi";
-        hdr.icon = icon("wifi", tint::blue, 0.58f);
+        hdr.icon = apple("Wi-Fi.appex", icon("wifi", tint::blue, 0.58f));
         hdr.desc = L"Настройте Wi-Fi, чтобы подключать компьютер к интернету по беспроводной сети. Включите Wi-Fi, затем выберите сеть для подключения.";
         hdr.link = L"Подробнее…";
         hdr.linkAction = [c] { c.open(L"https://support.microsoft.com/windows/connect-to-a-wi-fi-network-in-windows"); };
@@ -430,6 +430,7 @@ void registerNetworkPanes(Registry& r) {
         hdr.title = L"Bluetooth";
         hdr.icon.type = Icon::Type::Bluetooth;
         hdr.icon.tint = tint::blue;
+        hdr.icon.apple = L"Bluetooth.appex";
         hdr.desc = L"Подключайтесь к аксессуарам для стриминга музыки, ввода текста, игр и многого другого.";
         hdr.link = L"Подробнее…";
         hdr.linkAction = [c] { c.open(L"https://support.microsoft.com/windows/pair-a-bluetooth-device-in-windows"); };

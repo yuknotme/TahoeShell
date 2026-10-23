@@ -324,6 +324,8 @@ bool Config::load(const std::wstring& dir) {
         Theme th;
         th.appearance = t["appearance"].str("auto");
         th.language = t["language"].str("auto");
+        th.iconAppearance = t["iconAppearance"].str("default");
+        th.folderColor = t["folderColor"].str("auto");
         readF(t["slider"]["grabSlop"], th.slider.grabSlop);
         // uiScale: множитель к масштабу Windows, 1 — как на Mac (прежнее "auto" — тоже 1)
         if (!t["uiScale"].isString()) readF(t["uiScale"], th.uiScale);
@@ -365,6 +367,7 @@ bool Config::load(const std::wstring& dir) {
         auto& dt = th.dock;
         readF(d["iconSize"], dt.iconSize);
         readF(d["iconFraction"], dt.iconFraction);
+        readF(d["appleIconFraction"], dt.appleIconFraction);
         readB(d["magnification"], dt.magnification);
         readF(d["magnifiedSize"], dt.magnifiedSize);
         readF(d["influenceTiles"], dt.influenceTiles);

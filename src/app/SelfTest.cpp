@@ -5,6 +5,7 @@
 #include "app/App.h"
 #include "core/Log.h"
 #include "core/Lang.h"
+#include "platform/AppleIcons.h"
 #include "platform/InputHooks.h"
 #include "platform/ShellOps.h"
 #include "render/Snapshot.h"
@@ -644,6 +645,22 @@ void App::startSelfTest() {
         check(prefs::pageForUri(L"ms-settings:holographic").empty(), "pages we do not have stay with Windows Settings");
         check(settingsAppArgs().find(L"--app settings") != std::wstring::npos, "System Settings have a launch command");
         check(!settingsAppIconPath(dev_).empty(), "System Settings icon is drawn for the Dock");
+        // Значки Apple из выгрузки с Mac (если она есть на этом компьютере): Проводник — Finder, Корзина, программа без
+        // двойника на Mac — со своим значком, значок Настроек 20 pt — холст 24 px, как рисует Mac
+        if (appleicons::available()) {
+            using appleicons::Style;
+            const std::wstring finder = appleicons::forWindowsApp(L"Проводник", L"C:\\Windows\\explorer.exe", L"", Style::Default, 256);
+            check(finder.find(L"\\Finder.app\\icon@256.png") != std::wstring::npos, "Apple icons: File Explorer gets the Finder icon");
+            check(!appleicons::trash(false, Style::Default, 256).empty() && !appleicons::trash(true, Style::Default, 256).empty(),
+                  "Apple icons: empty and full Trash");
+            check(appleicons::forWindowsApp(L"TahoeShell Test 7d1f", L"C:\\Test\\tahoe-test-7d1f.exe", L"", Style::Default, 256).empty(),
+                  "Apple icons: an app without a Mac twin keeps its own icon");
+            float canvas = 0;
+            check(!appleicons::settingsIcon(L"Wi-Fi.appex", Style::Default, 20, &canvas).empty() && std::fabs(canvas - 24) < 0.01f,
+                  "Apple icons: a 20 pt Settings icon is the 24 px canvas, like on the Mac");
+        } else {
+            note("Apple icons: no export from a Mac on this computer, skipped");
+        }
         const std::wstring sdir = dir + L"settings-app";
         CreateDirectoryW(sdir.c_str(), nullptr);
         DeleteFileW((sdir + L"\\settings-selftest.log").c_str());

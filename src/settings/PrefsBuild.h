@@ -20,6 +20,11 @@ constexpr Color white{0.97f, 0.97f, 0.98f, 1};
 } // namespace tint
 
 inline Icon icon(const char* symbol, Color c, float scale = 0.62f) { return Icon::sym(symbol, c, Color{1, 1, 1, 1}, scale); }
+// Значок раздела Mac (пакет «Системных настроек» из выгрузки, platform/AppleIcons.h); без выгрузки — свой значок
+inline Icon apple(const char* bundle, Icon own) {
+    own.apple = widen(bundle);
+    return own;
+}
 
 inline Option opt(std::string key, std::wstring title, bool separatorBefore = false) {
     Option o;

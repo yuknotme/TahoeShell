@@ -567,22 +567,29 @@ void registerSystemPanes(Registry& r) {
                                          L"поблизости.")}));
         p.groups.push_back(group({nav("about", L"Описание", icon(sys::powerState().hasBattery ? "laptopcomputer" : "desktopcomputer", tint::gray, 0.6f),
                                       "general/about"),
-                                  nav("update", L"Обновление ПО", icon("gearshape.arrow.triangle.2.circlepath", tint::gray, 0.62f), "general/update"),
-                                  nav("storage", L"Хранилище", icon("internaldrive.fill", tint::gray, 0.6f), "general/storage")}));
+                                  nav("update", L"Обновление ПО",
+                                      apple("SoftwareUpdateSettingsExtension.appex", icon("gearshape.arrow.triangle.2.circlepath", tint::gray, 0.62f)),
+                                      "general/update"),
+                                  nav("storage", L"Хранилище", apple("Storage.appex", icon("internaldrive.fill", tint::gray, 0.6f)), "general/storage")}));
         p.groups.push_back(group({nav("nearby", L"Обмен с устройствами поблизости",
-                                      Icon::sym("dot.radiowaves.left.and.right", tint::white, Color{0.0f, 0.48f, 1.0f, 1}, 0.6f), "general/nearby")}));
+                                      apple("AirDropHandoffExtension.appex",
+                                            Icon::sym("dot.radiowaves.left.and.right", tint::white, Color{0.0f, 0.48f, 1.0f, 1}, 0.6f)),
+                                      "general/nearby")}));
         p.groups.push_back(group({nav("autofill", L"Автозаполнение и пароли", icon("rectangle.and.pencil.and.ellipsis", tint::gray, 0.6f),
                                       "general/autofill"),
-                                  nav("datetime", L"Дата и время", icon("calendar.badge.clock", tint::blue, 0.6f), "general/datetime"),
-                                  nav("startup", L"Загрузочный диск", icon("internaldrive.fill", tint::gray, 0.6f), "general/startup"),
-                                  nav("sharing", L"Общий доступ", icon("figure.walk.diamond.fill", tint::gray, 0.62f), "general/sharing"),
-                                  nav("login", L"Объекты входа", icon("list.bullet.rectangle", tint::gray, 0.6f), "general/login"),
-                                  nav("language", L"Язык и регион", icon("globe", tint::blue, 0.62f), "general/language"),
+                                  nav("datetime", L"Дата и время", apple("DateAndTime Extension.appex", icon("calendar.badge.clock", tint::blue, 0.6f)),
+                                      "general/datetime"),
+                                  nav("startup", L"Загрузочный диск", apple("StartupDisk.appex", icon("internaldrive.fill", tint::gray, 0.6f)), "general/startup"),
+                                  nav("sharing", L"Общий доступ", apple("Sharing.appex", icon("figure.walk.diamond.fill", tint::gray, 0.62f)), "general/sharing"),
+                                  nav("login", L"Объекты входа", apple("LoginItems.appex", icon("list.bullet.rectangle", tint::gray, 0.6f)), "general/login"),
+                                  nav("language", L"Язык и регион", apple("Localization.appex", icon("globe", tint::blue, 0.62f)), "general/language"),
                                   nav("apps", L"Приложения", icon("square.grid.2x2.fill", tint::gray, 0.56f), "general/apps"),
-                                  nav("backup", L"Резервное копирование", icon("clock.arrow.circlepath", tint::gray, 0.6f), "general/backup")}));
-        p.groups.push_back(group({action("mdm", L"Управление устройством", icon("gearshape.fill", tint::gray, 0.6f),
+                                  nav("backup", L"Резервное копирование", apple("TimeMachineSettings.appex", icon("clock.arrow.circlepath", tint::gray, 0.6f)),
+                                      "general/backup")}));
+        p.groups.push_back(group({action("mdm", L"Управление устройством", apple("ProfilesSettingsExt.appex", icon("gearshape.fill", tint::gray, 0.6f)),
                                          [c] { c.openWindows(L"ms-settings:workplace"); })}));
-        p.groups.push_back(group({nav("reset", L"Перенос или сброс", icon("arrow.counterclockwise", tint::gray, 0.6f), "general/reset")}));
+        p.groups.push_back(group({nav("reset", L"Перенос или сброс", apple("TransferResetExtension.appex", icon("arrow.counterclockwise", tint::gray, 0.6f)),
+                                      "general/reset")}));
         (void)c;
         return p;
     });
@@ -876,7 +883,7 @@ void registerSystemPanes(Registry& r) {
         hdr.kind = Kind::HeaderRow;
         hdr.id = "nearby.header";
         hdr.title = L"Обмен с устройствами поблизости";
-        hdr.icon = Icon::sym("dot.radiowaves.left.and.right", tint::white, Color{0.0f, 0.48f, 1.0f, 1}, 0.6f);
+        hdr.icon = apple("AirDropHandoffExtension.appex", Icon::sym("dot.radiowaves.left.and.right", tint::white, Color{0.0f, 0.48f, 1.0f, 1}, 0.6f));
         hdr.desc = L"Отправляйте файлы и ссылки на компьютеры Windows рядом по Bluetooth и Wi-Fi.";
         p.groups.push_back(group({hdr}));
         p.groups.push_back(group({popup("nearby.who", L"Разрешить обмен с",
@@ -1632,7 +1639,7 @@ void registerSystemPanes(Registry& r) {
         p.title = L"Универсальный доступ";
         p.toolbarTitleAlways = true;
         p.helpUri = L"ms-settings:easeofaccess";
-        p.groups.push_back(group({headerCard("acc.header", L"Универсальный доступ", icon("tahoe.accessibility", tint::blue, 0.7f),
+        p.groups.push_back(group({headerCard("acc.header", L"Универсальный доступ", apple("AccessibilitySettingsExtension.appex", icon("tahoe.accessibility", tint::blue, 0.7f)),
                                              L"На компьютере можно настроить функции Универсального доступа для пользователей с особыми "
                                              L"потребностями, связанными со зрением, слухом, подвижностью, речью и когнитивными навыками.",
                                              L"Подробнее…", [c] { c.open(L"https://support.microsoft.com/accessibility/windows"); })}));
@@ -1824,7 +1831,7 @@ void registerSystemPanes(Registry& r) {
         hdr.kind = Kind::HeaderRow;
         hdr.id = "notif.header";
         hdr.title = L"Уведомления";
-        hdr.icon = icon("bell.badge.fill", tint::red, 0.6f);
+        hdr.icon = apple("NotificationsSettings.appex", icon("bell.badge.fill", tint::red, 0.6f));
         hdr.desc = L"Вы можете выбрать, когда и при каких условиях будут приходить уведомления, будут ли они сопровождаться звуком и какие приложения "
                    L"смогут их отправлять.";
         hdr.get = [] { return win::regDword(HKEY_CURRENT_USER, kPush, L"ToastEnabled", 1) != 0; };

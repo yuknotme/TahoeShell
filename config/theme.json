@@ -17,6 +17,12 @@
     "pink": [0.969, 0.329, 0.584], "red": [0.859, 0.208, 0.216], "orange": [0.969, 0.475, 0.231],
     "yellow": [0.996, 0.761, 0.231], "green": [0.341, 0.698, 0.239], "graphite": [0.557, 0.557, 0.557]
   },
+  // «Оформление значков и виджетов»: default | dark | clear | tinted — стиль значков Apple. Значки берутся из выгрузки
+  // с Mac пользователя (tools/mac/export-icons.js, export-icon-styles.js → %LOCALAPPDATA%\TahoeShell\AppleIcons);
+  // стиля нет в выгрузке — «По умолчанию»
+  "iconAppearance": "default",
+  // «Цвет папок»: auto — цветом акцента, как у Mac, или ключ из accents
+  "folderColor": "auto",
   // 1 — как на Mac: 1 pt = 1 пиксель при масштабе Windows 100 % [M: Mac пользователя на том же мониторе 1920×1080 —
   // строка меню 13 px, ячейка Пункта управления 64 px; размер экрана macOS не учитывает]; 1.1 — на 10 % крупнее
   "uiScale": 1,
@@ -106,6 +112,8 @@
   "dock": {
     "iconSize": 40,               // видимый размер иконки (сквиркл), pt
     "iconFraction": 0.82,         // какую долю картинки иконки занимает сквиркл (сетка Apple 824/1024)
+    "appleIconFraction": 0.8047,  // [A] то же у значков Apple из выгрузки с Mac: сквиркл 412 из 512 px — 824/1024;
+                                  // их холст растягивается так, чтобы сквиркл был ровно iconSize
     "magnification": true,
     "magnifiedSize": 80,          // видимый размер увеличенной иконки
     "influenceTiles": 3.0,        // радиус влияния магнификации, в слотах
@@ -952,6 +960,11 @@
     "swatchSize": 24, "swatchGap": 12, "swatchRing": 3, "swatchRingWidth": 2, "swatchLabelGap": 4.5, "swatchRowHeight": 62,
     "swatchRim": 0.25, "tileWidth": 69, "tileHeight": 46, "tileRadius": 7, "tileGap": 16, "tileTop": 13, "tileRight": 12,
     "tileBottom": 9, "tileRingGap": 1, "tileRingWidth": 2.5, "tileLabelSize": 11, "listRowHeight": 24, "listHeaderHeight": 28, "listRadius": 6,
+    // «Оформление значков и виджетов» [M] s8 кадр 13590 (1:1): строка 112, плитки под подписью — значок 30 × 30 в 37 от
+    // верха строки; колонки шириной в подпись (полужирную у выбранной) через 19, правая кончается в 12 от края; подпись — в 3
+    // под значком; у выбранной — кольцо цвета акцента 3 px, внешний край в 4 от значка, скругление снаружи 10
+    "iconTilesRowHeight": 112, "iconTileTop": 37, "iconTileSize": 30, "iconTileRing": 4, "iconTileRingWidth": 3,
+    "iconTileRingRadius": 10, "iconTileGap": 19, "iconTileLabelGap": 3,
     // Таблица с «+ −» [M] s8 кадр 10140: пустое тело — 68, полоса кнопок 23 под линией; «+» и «−» 9 × 9 с центрами в 11 и 36
     // от края группы, между ними черта 16 в 24
     "listHeaderInset": 8,  // [M] s8 кадры 10140 и 22320: подписи шапки («Объект», «Имя») — в 8 от края группы (строки — в 10)
