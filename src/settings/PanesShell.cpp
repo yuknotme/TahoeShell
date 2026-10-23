@@ -726,7 +726,10 @@ void registerShellPanes(Registry& r) {
                                    {"folders", L"Папки", icon("folder.fill", tint::cyan, 0.58f), r.folders},
                                    {"files", L"Файлы", icon("doc.fill", tint::gray, 0.58f), r.files},
                                    {"calc", L"Калькулятор", icon("plus.forwardslash.minus", tint::orange, 0.58f), r.calc}};
-            std::vector<Row> rows;
+            // [M] s5: заголовок и пояснение — первой строкой внутри группы, как «Результаты из приложений» у Mac
+            Row head = info("spotlight.res", L"Результаты поиска", L"");
+            head.desc = L"Выберите, что Spotlight показывает в результатах поиска.";
+            std::vector<Row> rows{head};
             for (const Kind2& k : kinds) {
                 const std::string key = k.key;
                 const bool on = k.on;
@@ -735,7 +738,7 @@ void registerShellPanes(Registry& r) {
                 row.icon = k.ic;
                 rows.push_back(row);
             }
-            p.groups.push_back(group(rows, L"Системные результаты", L"Выберите, что Spotlight показывает в результатах поиска."));
+            p.groups.push_back(group(rows));
         }
         return p;
     });

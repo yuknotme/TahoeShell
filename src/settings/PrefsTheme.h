@@ -44,7 +44,7 @@ namespace tahoe {
     /* элементы управления */                                                                                                \
     X(switchWidth, 36) X(switchHeight, 16) X(switchKnobWidth, 21) X(switchKnobHeight, 13.5f) X(switchKnobInset, 1.25f)       \
     X(switchPressStretch, 0.12f) X(popupCircle, 20) X(popupGlyph, 11) X(popupTextGap, 12) X(popupRight, 13) X(buttonHeight, 24)                 \
-    X(buttonPadH, 13) X(buttonRadius, 7) X(buttonTextSize, 13) X(helpSize, 24) X(helpGap, 10) X(footerTop, 20) X(footerGap, 10) X(checkRowInset, 14) X(checkRowIcon, 22) X(checkIconGap, 8.5f) X(checkTextGap, 6.5f) X(listPadTop, 10) X(listPadBottom, -2) X(menuButtonMinWidth, 62) X(menuButtonEllipsis, 12) X(menuButtonChevronRight, 13)                 \
+    X(buttonPadH, 13) X(buttonRadius, 7) X(buttonTextSize, 13) X(helpSize, 24) X(helpGap, 10) X(footerTop, 20) X(footerGap, 10) X(switchIconRowHeight, 43) X(checkRowInset, 14) X(checkRowIcon, 22) X(checkIconGap, 8.5f) X(checkTextGap, 6.5f) X(listPadTop, 10) X(listPadBottom, -2) X(menuButtonMinWidth, 62) X(menuButtonEllipsis, 12) X(menuButtonChevronRight, 13)                 \
     X(sliderTrack, 6) X(sliderKnobWidth, 20) X(sliderKnobHeight, 16) X(sliderWidth, 240) X(sliderTicks, 2) X(sliderTickGap, 4) \
     X(sliderTitleGap, 1.5f) X(sliderLabelGap, 3) X(sliderRowHeight, 69) X(sliderPairWidth1, 239) X(sliderPairX2, 277)          \
     X(sliderLabelSize, 10) X(sliderIcon, 13) X(sliderIconGap, 8) X(checkSize, 16) X(checkRadius, 4.5f) X(checkGap, 7)       \

@@ -135,8 +135,12 @@ float RowPainter::heightOneLine(const Row& r, float width) {
         return std::max(r.info ? P(t.infoRowHeight) : P(t.rowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
     case Kind::Popup: return std::max(P(t.popupRowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
     case Kind::Check:
-        // [M] s5 «Строка меню»: строка флажка со значком — как строка-переход со значком (44)
+        // [M] s5 «Строка меню»: строка флажка со значком — 44 (шаг 45)
         return std::max(!r.icon.empty() ? P(t.iconRowHeight) : P(t.rowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
+    case Kind::Switch:
+        // [M] s5 Spotlight «Результаты из приложений»: строка переключателя со значком — 43 (шаг 44)
+        if (!r.icon.empty()) return std::max(P(t.switchIconRowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
+        return std::max(P(t.rowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
     case Kind::Slider:
         if (r.wide) return P(t.sliderRowHeight) + descBlock;
         if (!r.checkTitle.empty()) return P(t.rowPadV) * 2 + P(8) + P(t.sliderCheckGap) + P(t.checkSize) / 2 + descBlock;
