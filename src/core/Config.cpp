@@ -716,6 +716,8 @@ bool Config::load(const std::wstring& dir) {
         b.trayTemplateMono = mb["trayTemplateMono"].boolean(b.trayTemplateMono);
         if (mb["dateFormat"].isString()) b.dateFormat = widen(mb["dateFormat"].str());
         readB(mb["allMonitors"], b.allMonitors);
+        if (mb["recentItems"].isNumber()) b.recentItems = std::clamp((int)mb["recentItems"].num(), 0, 50);
+        if (mb["recentClearedAt"].isNumber()) b.recentClearedAt = mb["recentClearedAt"].num();
         if (mb["autohide"].isString()) {
             const std::string a = mb["autohide"].str();
             if (a == "always" || a == "desktop" || a == "fullscreen" || a == "never") b.autohide = a;
@@ -739,6 +741,7 @@ bool Config::load(const std::wstring& dir) {
         readF(mn["textInset"], me.textInset);
         readF(mn["textInsetIcons"], me.textInsetIcons);
         readF(mn["iconCenter"], me.iconCenter);
+        readF(mn["imageSize"], me.imageSize);
         readF(mn["iconSize"], me.iconSize);
         readF(mn["checkCenter"], me.checkCenter);
         readF(mn["headerSize"], me.headerSize);

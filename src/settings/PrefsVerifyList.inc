@@ -60,6 +60,7 @@
 {"lockscreen", "lock.tips"},
 {"menubar", "menubar.autohide"},
 {"menubar", "menubar.background"},
+{"menubar", "menubar.recent"},
 {"menubar", "menubar.shortcuts"},
 {"menubar", "mb.wifi"},
 {"menubar", "tray.style"},

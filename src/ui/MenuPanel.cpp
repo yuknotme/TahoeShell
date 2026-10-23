@@ -57,12 +57,23 @@ void MenuPanel::markDirty() {
     if (env_.requestFrame) env_.requestFrame();
 }
 
+ID2D1Bitmap* MenuPanel::imageFor(ID2D1DeviceContext* d2d, const MenuImage& img) {
+    auto it = images_.find(&img);
+    if (it != images_.end()) return it->second.Get();
+    ComPtr<ID2D1Bitmap> bmp;
+    if (img.width > 0 && img.height > 0 && img.bgra.size() >= (size_t)img.width * img.height * 4)
+        d2d->CreateBitmap(D2D1::SizeU(img.width, img.height), img.bgra.data(), img.width * 4,
+                          D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)), &bmp);
+    return images_.emplace(&img, bmp).first->second.Get();
+}
+
 void MenuPanel::layoutRows() {
     const auto& mt = env_.cfg->theme().menu;
     font_ = design().font(mt.fontSize, scale_);
     headerFont_ = design().font(mt.headerSize, scale_, DWRITE_FONT_WEIGHT_SEMI_BOLD);
     hasIcons_ = false;
-    for (auto& it : items_) hasIcons_ |= (!it.icon.empty() && design().symbolCode(it.icon) != 0) || it.dotColor.a > 0;
+    for (auto& it : items_) hasIcons_ |= (!it.icon.empty() && design().symbolCode(it.icon) != 0) || it.dotColor.a > 0 || it.image;
+    images_.clear(); // пункты сменились — картинки прежних не нужны
     textX_ = pt(hasIcons_ ? mt.textInsetIcons : mt.textInset);
     rows_.assign(items_.size(), Row{});
     // Высота строки дробная (23.4 pt) — копим точно, границы строк округляем до пикселя
@@ -300,8 +311,16 @@ void MenuPanel::render() {
             d2d->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(pt(mt.iconCenter), r.y + r.h * 0.5f), rr, rr), color(Color{0, 0, 0, 0.12f}),
                              std::max(1.0f, pt(0.5f)));
         }
-        if (!it.icon.empty())
+        if (it.image) {
+            // Значок программы / документа — в колонке значков, по середине строки (не по заглавным: картинка квадратная)
+            if (ID2D1Bitmap* bmp = imageFor(d2d, *it.image)) {
+                const float s = pt(mt.imageSize), cx = pt(mt.iconCenter), my = r.y + r.h * 0.5f;
+                d2d->DrawBitmap(bmp, D2D1::RectF(cx - s / 2, my - s / 2, cx + s / 2, my + s / 2), it.enabled ? a : a * 0.45f,
+                                D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, nullptr);
+            }
+        } else if (!it.icon.empty()) {
             design().drawSymbol(d2d, it.icon, D2D1::Point2F(pt(mt.iconCenter), cy), pt(mt.iconSize), color(text));
+        }
         if (r.title) d2d->DrawTextLayout(D2D1::Point2F(textX_, r.y), r.title.Get(), color(text));
         if (it.hasSubmenu()) {
             // Шеврон подменю — символ chevron.right по правому краю колонки сочетаний

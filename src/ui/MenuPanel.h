@@ -89,6 +89,8 @@ private:
     float textX_ = 0;
     float capY_ = 0;                 // середина заглавных относительно середины строки, px
     ComPtr<ID2D1SolidColorBrush> brush_;
+    std::map<const MenuImage*, ComPtr<ID2D1Bitmap>> images_; // значки-картинки пунктов (на время, пока пункты те же)
+    ID2D1Bitmap* imageFor(ID2D1DeviceContext* d2d, const MenuImage& img);
     int highlight_ = -1;
     bool open_ = false;
     Spring opacity_{0};

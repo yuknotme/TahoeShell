@@ -11,10 +11,9 @@
         { "title": "Системные настройки…", "open": "ms-settings:", "shortcut": "Ctrl+,", "icon": "gearshape" },
         { "title": "App Store…", "open": "ms-windows-store:", "icon": "bag" },
         "-",
-        { "title": "Недавние объекты", "icon": "clock", "items": [
-          { "title": "Недавние файлы", "open": "shell:Recent", "icon": "clock" },
-          { "title": "Загрузки", "open": "shell:Downloads", "icon": "arrow.down.circle" }
-        ] },
+        // «recent» — живой список, как у Mac: программы (журнал запусков Windows) и документы (папка «Недавние»),
+        // сколько — «Системные настройки» → «Строка меню» → «Недавние документы, приложения и серверы»
+        { "title": "Недавние объекты", "icon": "clock", "recent": true },
         "-",
         { "title": "Завершить принудительно…", "action": "force-quit", "shortcut": "Ctrl+Alt+Esc", "icon": "xmark" },
         "-",

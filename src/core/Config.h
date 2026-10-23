@@ -169,6 +169,10 @@ struct MenuBarTheme {
     // «Автоматически скрывать и показывать строку меню» (как у macOS): "always" — всегда (место под строку не
     // резервируется), "desktop" — когда активен рабочий стол, "fullscreen" — в полноэкранной программе, "never" — никогда
     std::string autohide = "fullscreen";
+    // «Недавние документы, приложения и серверы»: сколько в каждом разделе «Недавних объектов» (0 — нет);
+    // recentClearedAt — «Очистить меню»: что открыто раньше (секунды FILETIME), не показывается
+    int recentItems = 10;
+    double recentClearedAt = 0;
     // Элементы управления в строке меню (галерея → «Добавить в строку меню»): id из ui/Controls.h, правый — первый
     std::vector<std::string> controls;
     float controlSymbol = 14;          // символ элемента в строке меню, кегль
@@ -184,6 +188,7 @@ struct MenuTheme {
     float textInsetIcons = 38.5f;
     float iconCenter = 24.5f;
     float iconSize = 10.4f;  // символ SF «малого» масштаба при тексте 13 pt
+    float imageSize = 16;    // значок-картинка пункта (программа, документ), pt
     float checkCenter = 14.5f; // центр галочки в меню без значков
     float headerSize = 11;   // заголовок раздела меню («Размер»)
     float rightInset = 18;

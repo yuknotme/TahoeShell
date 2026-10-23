@@ -3,6 +3,10 @@
 #include "platform/Launcher.h"
 #include "platform/WindowTracker.h"
 #include "ui/MenuActions.h"
+#include "platform/IconLoader.h"
+#include "platform/RecentItems.h"
+
+#include <thread>
 
 namespace tahoe {
 
@@ -105,6 +109,63 @@ std::wstring MenuProvider::shortcutText(const std::wstring& keys) const {
     return k.valid() ? formatShortcut(k, cfg_->theme().menu.macShortcuts) : keys;
 }
 
+std::function<void(std::function<void(std::vector<MenuItem>)>)> MenuProvider::recentItemsMenu() const {
+    const size_t count = (size_t)std::max(0, cfg_->theme().menuBar.recentItems);
+    const uint64_t cleared = (uint64_t)(cfg_->theme().menuBar.recentClearedAt * 1e7);
+    const HWND ui = ui_;
+    const auto setUser = setUser_;
+    return [count, cleared, ui, setUser](std::function<void(std::vector<MenuItem>)> deliver) {
+        // Журнал запусков, ярлыки «Недавних» и значки — в своём потоке (оболочка отвечает не мгновенно)
+        std::thread([count, cleared, ui, setUser, deliver] {
+            const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+            const RecentLists lists = readRecentItems(count, cleared);
+            std::vector<MenuItem> items;
+            auto add = [&items](const std::vector<RecentItem>& list, const wchar_t* title, bool docs) {
+                if (list.empty()) return;
+                if (!items.empty()) items.push_back(MenuItem::sep());
+                items.push_back(MenuItem::section(title));
+                for (const RecentItem& r : list) {
+                    MenuItem m;
+                    m.title = r.name;
+                    IconImage icon = IconLoader::loadNow(r.launch, 32, {});
+                    if (icon.valid()) {
+                        auto img = std::make_shared<MenuImage>();
+                        img->width = icon.width;
+                        img->height = icon.height;
+                        img->bgra = std::move(icon.pixels);
+                        m.image = std::move(img);
+                    }
+                    const std::wstring launch = r.launch;
+                    if (docs) m.action = [launch] { openShellPath(launch); };
+                    else m.action = [launch] { launchApp(launch, {}); };
+                    items.push_back(std::move(m));
+                }
+            };
+            add(lists.apps, L"Программы", false);
+            add(lists.docs, L"Документы", true);
+            const bool any = !items.empty();
+            if (!any) {
+                MenuItem none;
+                none.title = L"Нет недавних объектов";
+                none.enabled = false;
+                items.push_back(std::move(none));
+            }
+            items.push_back(MenuItem::sep());
+            // «Очистить меню»: файлы Windows не трогаем — запоминаем момент, раньше которого объекты не показываются
+            MenuItem clear;
+            clear.title = L"Очистить меню";
+            clear.enabled = any && (bool)setUser;
+            clear.action = [setUser] {
+                if (setUser) setUser("theme.menuBar.recentClearedAt", Json((double)fileTimeNow() / 1e7));
+            };
+            items.push_back(std::move(clear));
+            if (SUCCEEDED(co)) CoUninitialize();
+            auto* fn = new std::function<void()>([deliver, items = std::move(items)] { deliver(items); });
+            if (!PostMessageW(ui, WM_APP_DESKTOP, 0, reinterpret_cast<LPARAM>(fn))) delete fn;
+        }).detach();
+    };
+}
+
 std::vector<MenuItem> MenuProvider::buildItems(const Json& items, const AppContext& ctx) const {
     std::vector<MenuItem> out;
     for (auto& j : items.items()) {
@@ -140,6 +201,13 @@ std::vector<MenuItem> MenuProvider::buildItems(const Json& items, const AppConte
         std::wstring shown = widen(j["shortcut"].str(""));
         m.shortcut = shortcutText(shown.empty() ? keys : shown);
         if (j["items"].isArray()) m.children = buildItems(j["items"], ctx);
+        if (j["recent"].boolean(false)) {
+            // «Недавние документы, приложения и серверы: Нет» — пункт есть, но недоступен, как у Mac
+            m.enabled = cfg_->theme().menuBar.recentItems > 0 && ui_;
+            if (m.enabled) m.populateAsync = recentItemsMenu();
+            out.push_back(std::move(m));
+            continue;
+        }
         HWND target = ctx.hwnd;
         if (!keys.empty()) {
             KeyCombo combo = parseKeys(keys);

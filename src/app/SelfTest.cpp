@@ -1420,6 +1420,48 @@ void App::startSelfTest() {
         *capPt = POINT{(r.left + r.right) / 2, r.top + 16};
         check(!dblClick(*capPt), "«Увеличить окно» leaves the double-click to Windows");
     }});
+    // «Недавние объекты» меню-логотипа: подменю собирается в фоне и приходит в поток интерфейса
+    auto recent = std::make_shared<std::vector<MenuItem>>();
+    auto recentArrived = std::make_shared<bool>(false);
+    S.push_back({100, [=]() mutable {
+        MenuBar* b = bars_.empty() ? nullptr : bars_.front().get();
+        std::vector<MenuItem> logo = b ? b->buildMenu(0) : std::vector<MenuItem>{};
+        auto it = std::find_if(logo.begin(), logo.end(), [](const MenuItem& m) { return m.title == L"Недавние объекты"; });
+        check(it != logo.end() && it->populateAsync, "logo menu has a live «Недавние объекты» submenu");
+        if (it != logo.end() && it->populateAsync)
+            it->populateAsync([recent, recentArrived](std::vector<MenuItem> items) {
+                *recent = std::move(items);
+                *recentArrived = true;
+            });
+    }});
+    S.push_back({2500, [=]() mutable {
+        check(*recentArrived, "«Недавние объекты» arrive from the background thread");
+        int apps = 0, docs = 0, images = 0;
+        std::string section, titles;
+        for (const MenuItem& m : *recent) {
+            if (m.header) section = narrow(m.title);
+            else if (!m.separator && m.title != L"Очистить меню") {
+                (section == "Программы" ? apps : docs) += 1;
+                images += m.image ? 1 : 0;
+                if (titles.size() < 300) titles += narrow(m.title) + "; ";
+            }
+        }
+        const bool clearLast = !recent->empty() && recent->back().title == L"Очистить меню";
+        check(clearLast, "«Недавние объекты» end with «Очистить меню»");
+        check(apps + docs == 0 || images > 0, "recent items carry icons");
+        note("recent: apps " + std::to_string(apps) + ", docs " + std::to_string(docs) + ", icons " + std::to_string(images) + " — " + titles);
+        // Как пользователь: меню-логотип, стрелками до «Недавних объектов», вправо — подменю приходит из фона
+        if (!bars_.empty()) menus_.openFromBar(bars_.front().get(), 0);
+    }});
+    S.push_back({300, [=]() mutable {
+        for (int i = 0; i < 4; ++i) menus_.testKey(VK_DOWN);
+        menus_.testKey(VK_RIGHT);
+    }});
+    S.push_back({2500, [=]() mutable {
+        check(menus_.depth() >= 2, "«Недавние объекты» open as a submenu from the keyboard");
+        shoot(L"recent-items", "s");
+    }});
+    S.push_back({600, [=]() mutable { menus_.closeAll(false); }});
     // Автоскрытие строки меню «Всегда» (только в памяти: место под строку не освобождается — окна не двигаются)
     auto menuBarAutohide = std::make_shared<std::string>();
     S.push_back({100, [=]() mutable {

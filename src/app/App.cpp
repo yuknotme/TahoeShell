@@ -255,6 +255,10 @@ bool App::init() {
 
     clock_.start();
     provider_.load(opts_.configDir, &cfg_, &tracker_);
+    provider_.setHost(wnd_, [this](const std::string& path, Json v) {
+        cfg_.setUser(path, std::move(v));
+        reloadConfig();
+    });
     MenuPanel::Env menuEnv{&dev_, &cfg_, &glass_, [this] { requestFrame(); }};
     menus_.init(menuEnv);
     // [M] rec20: меню у нижнего края встаёт над Dock (нижний контур в 7 pt над плашкой), а не на него; рабочую область

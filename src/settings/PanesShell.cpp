@@ -467,6 +467,11 @@ void registerShellPanes(Registry& r) {
                   [&th] { return th.menuBar.autohide; }, [c](const std::string& v) { c.setUser("theme.menuBar.autohide", Json(v)); }),
             toggle("menubar.background", L"Показывать фон строки меню", [&th] { return th.menuBar.glassBackground; },
                    [c](bool on) { c.setUser("theme.menuBar.background", Json(on ? "glass" : "transparent")); }),
+            // [M] s7: сколько программ и документов в «Недавних объектах» меню-логотипа
+            popup("menubar.recent", L"Недавние документы, приложения и серверы",
+                  {opt("0", L"Нет"), opt("5", L"5"), opt("10", L"10"), opt("15", L"15"), opt("20", L"20"), opt("30", L"30"), opt("50", L"50")},
+                  [&th] { return std::to_string(th.menuBar.recentItems); },
+                  [c](const std::string& v) { c.setUser("theme.menuBar.recentItems", Json((double)std::stoi(v))); }),
             toggle("menubar.all", L"Строка меню на всех мониторах", [&th] { return th.menuBar.allMonitors; },
                    [c](bool on) { c.setUser("theme.menuBar.allMonitors", Json(on)); }),
             popup("menubar.shortcuts", L"Сочетания клавиш в меню", {opt("mac", L"Как в Mac (⌘)"), opt("windows", L"Как в Windows (Ctrl)")},
