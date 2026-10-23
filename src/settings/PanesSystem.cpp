@@ -316,11 +316,17 @@ void registerSystemPanes(Registry& r) {
                                   nav("storage", L"Хранилище", icon("internaldrive.fill", tint::gray, 0.6f), "general/storage")}));
         p.groups.push_back(group({nav("nearby", L"Обмен с устройствами поблизости",
                                       Icon::sym("dot.radiowaves.left.and.right", tint::white, Color{0.0f, 0.48f, 1.0f, 1}, 0.6f), "general/nearby")}));
-        p.groups.push_back(group({nav("datetime", L"Дата и время", icon("calendar.badge.clock", tint::blue, 0.6f), "general/datetime"),
+        p.groups.push_back(group({nav("autofill", L"Автозаполнение и пароли", icon("rectangle.and.pencil.and.ellipsis", tint::gray, 0.6f),
+                                      "general/autofill"),
+                                  nav("datetime", L"Дата и время", icon("calendar.badge.clock", tint::blue, 0.6f), "general/datetime"),
+                                  nav("startup", L"Загрузочный диск", icon("internaldrive.fill", tint::gray, 0.6f), "general/startup"),
                                   nav("sharing", L"Общий доступ", icon("figure.walk.diamond.fill", tint::gray, 0.62f), "general/sharing"),
                                   nav("login", L"Объекты входа", icon("list.bullet.rectangle", tint::gray, 0.6f), "general/login"),
                                   nav("language", L"Язык и регион", icon("globe", tint::blue, 0.62f), "general/language"),
-                                  nav("apps", L"Приложения", icon("square.grid.2x2.fill", tint::gray, 0.56f), "general/apps")}));
+                                  nav("apps", L"Приложения", icon("square.grid.2x2.fill", tint::gray, 0.56f), "general/apps"),
+                                  nav("backup", L"Резервное копирование", icon("clock.arrow.circlepath", tint::gray, 0.6f), "general/backup")}));
+        p.groups.push_back(group({action("mdm", L"Управление устройством", icon("gearshape.fill", tint::gray, 0.6f),
+                                         [c] { c.openWindows(L"ms-settings:workplace"); })}));
         p.groups.push_back(group({nav("reset", L"Перенос или сброс", icon("arrow.counterclockwise", tint::gray, 0.6f), "general/reset")}));
         (void)c;
         return p;
@@ -802,6 +808,61 @@ void registerSystemPanes(Registry& r) {
             rows.push_back(row);
         }
         p.groups.push_back(group(rows, L"Установленные программы"));
+        return p;
+    }, "general");
+
+    // Автозаполнение и пароли [M] s3 (строка «Основных»): пароли Windows — Диспетчер учётных данных, ключи доступа
+    r.page("general/autofill", [](const Ctx& c) {
+        Page p;
+        p.title = L"Автозаполнение и пароли";
+        p.helpUri = L"ms-settings:savedpasskeys";
+        p.groups.push_back(group({action("autofill.passwords", L"Пароли", icon("key.fill", tint::gray, 0.58f),
+                                         [c] { c.open(L"control.exe", L"/name Microsoft.CredentialManager"); }),
+                                  action("autofill.passkeys", L"Ключи доступа", icon("person.badge.key.fill", tint::blue, 0.58f),
+                                         [c] { c.openWindows(L"ms-settings:savedpasskeys"); })}));
+        p.groups.push_back(group({text("autofill.note", L"Пароли сайтов и программ Windows хранит в Диспетчере учётных данных, ключи "
+                                                        L"доступа — в Windows Hello. Пароли браузеров — в настройках самих браузеров.")}));
+        return p;
+    }, "general");
+
+    // Загрузочный диск [M] s3 (строка «Основных»): с какого тома загружается Windows и вход в особые варианты загрузки
+    r.page("general/startup", [](const Ctx& c) {
+        Page p;
+        p.title = L"Загрузочный диск";
+        p.helpUri = L"ms-settings:recovery";
+        wchar_t sysDir[MAX_PATH] = {};
+        GetSystemWindowsDirectoryW(sysDir, MAX_PATH);
+        const std::wstring root = std::wstring(sysDir).substr(0, 3);
+        wchar_t label[MAX_PATH] = {};
+        GetVolumeInformationW(root.c_str(), label, MAX_PATH, nullptr, nullptr, nullptr, nullptr, 0);
+        FIRMWARE_TYPE fw = FirmwareTypeUnknown;
+        GetFirmwareType(&fw);
+        Row vol = info("startup.volume", label[0] ? std::wstring(label) + L" (" + root.substr(0, 2) + L")" : root.substr(0, 2),
+                       win::windowsVersion());
+        vol.icon = icon("internaldrive.fill", tint::gray, 0.6f);
+        p.groups.push_back(group({vol, info("startup.firmware", L"Режим загрузки", fw == FirmwareTypeUefi ? L"UEFI" : fw == FirmwareTypeBios ? L"BIOS (Legacy)" : L"Неизвестно")},
+                                 L"Компьютер загружается с тома"));
+        p.groups.push_back(group({button("startup.advanced", L"Особые варианты загрузки", L"Открыть…",
+                                         [c] { c.openWindows(L"ms-settings:recovery"); },
+                                         L"Запуск с другого диска или флешки, безопасный режим и восстановление — кнопка «Перезагрузить "
+                                         L"сейчас» в «Восстановлении» Windows.")}));
+        return p;
+    }, "general");
+
+    // Резервное копирование — на месте Time Machine [M] s3: архивация Windows и история файлов
+    r.page("general/backup", [](const Ctx& c) {
+        Page p;
+        p.title = L"Резервное копирование";
+        p.helpUri = L"ms-settings:backup";
+        p.groups.push_back(group({action("backup.windows", L"Архивация Windows", icon("arrow.triangle.2.circlepath", tint::blue, 0.56f),
+                                         [c] { c.openWindows(L"ms-settings:backup"); }),
+                                  action("backup.history", L"История файлов", icon("clock.arrow.circlepath", tint::gray, 0.6f),
+                                         [c] { c.open(L"control.exe", L"/name Microsoft.FileHistory"); }),
+                                  nav("backup.onedrive", L"Резервное копирование папок в OneDrive", Icon::sym("cloud.fill", tint::white,
+                                                                                                            Color{0.0f, 0.47f, 0.84f, 1}, 0.6f),
+                                      "onedrive")}));
+        p.groups.push_back(group({text("backup.note", L"Архивация Windows сохраняет настройки, программы и файлы в OneDrive; история файлов — "
+                                                      L"копии папок на внешнем диске, как Time Machine.")}));
         return p;
     }, "general");
 

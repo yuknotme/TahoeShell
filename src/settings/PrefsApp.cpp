@@ -54,6 +54,7 @@ std::string pageForUri(const std::wstring& uri0) {
         {L"keyboard", "keyboard"}, {L"typing", "keyboard"}, {L"mousetouchpad", "mouse"}, {L"devices-touchpad", "trackpad"},
         {L"printers", "printers"}, {L"autoplay", "autoplay"}, {L"gaming", "games"}, {L"gaming-gamebar", "games"},
         {L"gaming-gamemode", "games"}, {L"multitasking", "dock"}, {L"taskbar", "dock"}, {L"clipboard", "spotlight"},
+        {L"backup", "general/backup"}, {L"savedpasskeys", "general/autofill"}, {L"recovery", "general/reset"},
     };
     for (const auto& [k, v] : map)
         if (uri == k) return v;
