@@ -23,7 +23,8 @@ CASES = [  # снимок, окно (без контура): x, y, высота;
 cfg = sys.argv[1]
 mode = sys.argv[2] if len(sys.argv) > 2 else "fit"
 PART = sys.argv[3] if len(sys.argv) > 3 else "side"
-XS = {"side": range(110, 246, 15), "col": [3, 4], "content": range(300, 836, 24), "column": [3, 4, 266, 270]}[PART]
+XS = {"side": list(range(14, 106, 8)) + list(range(110, 246, 15)), "col": [3, 4], "content": range(300, 836, 24),
+      "column": [3, 4, 266, 270]}[PART]  # боковая панель — по всей ширине: у левого края обои окрашивают сильнее
 # «column» — стекло под всем окном: полоса у левого края, левое поле правой колонки (фон и у Mac, и у нас) и полоса
 # панели инструментов над содержимым (y 30–58, x 420–820)
 TOOLBAR = [(dx, dy) for dx in range(420, 821, 20) for dy in (30, 38, 46, 54)] if PART == "column" else []
@@ -116,4 +117,5 @@ for app, P in pts.items():
     Aab = np.zeros((2 * n, 3)); Aab[:n, 0] = Bl[:, 1]; Aab[:n, 1] = 1; Aab[n:, 0] = Bl[:, 2]; Aab[n:, 2] = 1
     xab = np.linalg.lstsq(Aab, np.concatenate([Ml[:, 1], Ml[:, 2]]), rcond=None)[0]
     pred = np.stack([A @ xL, Aab[:n] @ xab, Aab[n:] @ xab], 1)
-    print("%s without edge model: err %.2f" % (app, np.abs(lab_to_srgb(pred) - Mr).mean()))
+    print("%s without edge model: err %.2f  lab [kL, L0, s, a0, b0, kC] = [%.3f, %.1f, %.3f, %.2f, %.2f, %.3f]" %
+          (app, np.abs(lab_to_srgb(pred) - Mr).mean(), xL[0], xL[1], xab[0], xab[1], xab[2], xL[2]))

@@ -77,12 +77,18 @@ struct Backdrop::Impl {
     ComPtr<ID3D11PixelShader> blitPs;
     ComPtr<ID3D11Buffer> blitCb;
     ComPtr<ID3D11SamplerState> blitSampler;
-    ComPtr<ID3D11BlendState> blitBlend;
+    ComPtr<ID3D11BlendState> blitBlend, blitOpaque;
     ComPtr<ID3D11RasterizerState> blitRaster;
+    // Продолжение края: видимая часть области, из неё рисуется вся область с «зажатыми» координатами
+    ComPtr<ID3D11Texture2D> edgeTex;
+    ComPtr<ID3D11ShaderResourceView> edgeSrv;
+    UINT edgeW = 0, edgeH = 0;
 
     bool buildWallpaper();
     bool initBlit();
     void blitLayer(Region& r, const RECT& regionScreen, const BackdropLayer& l, ID3D11Texture2D* tex, SIZE content);
+    void drawQuad(Region& r, const float cb[8], ID3D11ShaderResourceView* srv, ID3D11BlendState* blend);
+    void extendEdges(Region& r);
     uint32_t updateComposite();
 
     bool ensureRegionTexture(Region& r) {
@@ -114,6 +120,7 @@ struct Backdrop::Impl {
     // Возвращает true, если содержимое области действительно изменилось
     bool copyRegion(Region& r) {
         if (!copyRegionRaw(r)) return false;
+        extendEdges(r);
         dev->ctx->GenerateMips(r.srv.Get());
         r.hasContent = true;
         return signatureChanged(r);
@@ -342,11 +349,13 @@ bool Backdrop::Impl::initBlit() {
     rt.BlendOpAlpha = D3D11_BLEND_OP_ADD;
     rt.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
     dev->d3d->CreateBlendState(&blend, &blitBlend);
+    rt.BlendEnable = FALSE;
+    dev->d3d->CreateBlendState(&blend, &blitOpaque);
     D3D11_RASTERIZER_DESC rd{};
     rd.FillMode = D3D11_FILL_SOLID;
     rd.CullMode = D3D11_CULL_NONE;
     dev->d3d->CreateRasterizerState(&rd, &blitRaster);
-    return blitCb && blitSampler && blitBlend && blitRaster;
+    return blitCb && blitSampler && blitBlend && blitOpaque && blitRaster;
 }
 
 void Backdrop::Impl::blitLayer(Region& r, const RECT& regionScreen, const BackdropLayer& l, ID3D11Texture2D* tex, SIZE content) {
@@ -382,10 +391,78 @@ void Backdrop::Impl::blitLayer(Region& r, const RECT& regionScreen, const Backdr
         (l.frame.right - regionScreen.left) * 2.0f / r.w - 1.0f, 1.0f - (l.frame.bottom - regionScreen.top) * 2.0f / r.h,
         u0, v0, u1, v1,
     };
+    drawQuad(r, cb, srv.Get(), blitBlend.Get());
+}
+
+// [M] несжатые снимки «Системных настроек» у краёв экрана: у macOS стекло у края экрана не темнеет — размытие видит
+// продолжение края картинки. Часть области за монитором (поле под размытие и тень) раньше оставалась чёрной, и у окна
+// с размытием 140 у края экрана цвет уходил в серый на 20–30 из 255. Теперь видимая часть копируется в сторону, и
+// вся область рисуется из неё с «зажатыми» координатами текстуры — за краем монитора повторяется крайний пиксель
+void Backdrop::Impl::extendEdges(Region& r) {
+    const LONG l = std::clamp<LONG>(r.rect.left, 0, size.Width), t = std::clamp<LONG>(r.rect.top, 0, size.Height);
+    const LONG rr = std::clamp<LONG>(r.rect.right, 0, size.Width), b = std::clamp<LONG>(r.rect.bottom, 0, size.Height);
+    if (rr <= l || b <= t) return;
+    if (l == r.rect.left && t == r.rect.top && rr == r.rect.right && b == r.rect.bottom) return; // целиком на мониторе
+    if (!initBlit()) return;
+    const UINT vw = (UINT)(rr - l), vh = (UINT)(b - t), dx = (UINT)(l - r.rect.left), dy = (UINT)(t - r.rect.top);
+    if (!edgeTex || edgeW < vw || edgeH < vh) {
+        D3D11_TEXTURE2D_DESC td{};
+        td.Width = std::max(vw, edgeW);
+        td.Height = std::max(vh, edgeH);
+        td.MipLevels = 1;
+        td.ArraySize = 1;
+        td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        td.SampleDesc.Count = 1;
+        td.Usage = D3D11_USAGE_DEFAULT;
+        td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        edgeTex.Reset();
+        edgeSrv.Reset();
+        if (FAILED(dev->d3d->CreateTexture2D(&td, nullptr, &edgeTex)) ||
+            FAILED(dev->d3d->CreateShaderResourceView(edgeTex.Get(), nullptr, &edgeSrv))) {
+            edgeTex.Reset();
+            return;
+        }
+        edgeW = td.Width;
+        edgeH = td.Height;
+    }
+    D3D11_BOX box{dx, dy, 0, dx + vw, dy + vh, 1};
+    dev->ctx->CopySubresourceRegion(edgeTex.Get(), 0, 0, 0, 0, r.tex.Get(), 0, &box);
+    // Края — полосами из крайних строк и столбцов видимой части (координаты — центры крайних пикселей копии), углы —
+    // угловыми пикселями; сама видимая часть в области уже есть
+    const float W = (float)r.w, H = (float)r.h;
+    auto ndcX = [&](float x) { return x * 2.0f / W - 1.0f; };
+    auto ndcY = [&](float y) { return 1.0f - y * 2.0f / H; };
+    const float x0 = (float)dx, y0 = (float)dy, x1 = (float)(dx + vw), y1 = (float)(dy + vh);
+    const float ex = 1.0f / edgeW, ey = 1.0f / edgeH; // один пиксель копии
+    const float cu0 = 0.5f * ex, cv0 = 0.5f * ey, cu1 = (vw - 0.5f) * ex, cv1 = (vh - 0.5f) * ey; // центры крайних пикселей
+    struct Q { float x0, y0, x1, y1, u0, v0, u1, v1; };
+    const Q quads[8] = {
+        {0, y0, x0, y1, cu0, 0, cu0, vh * ey},                 // слева
+        {x1, y0, W, y1, cu1, 0, cu1, vh * ey},                 // справа
+        {x0, 0, x1, y0, 0, cv0, vw * ex, cv0},                 // сверху
+        {x0, y1, x1, H, 0, cv1, vw * ex, cv1},                 // снизу
+        {0, 0, x0, y0, cu0, cv0, cu0, cv0}, {x1, 0, W, y0, cu1, cv0, cu1, cv0},  // углы
+        {0, y1, x0, H, cu0, cv1, cu0, cv1}, {x1, y1, W, H, cu1, cv1, cu1, cv1},
+    };
+    for (const Q& q : quads) {
+        if (q.x1 <= q.x0 || q.y1 <= q.y0) continue;
+        const float c[8] = {ndcX(q.x0), ndcY(q.y0), ndcX(q.x1), ndcY(q.y1), q.u0, q.v0, q.u1, q.v1};
+        drawQuad(r, c, edgeSrv.Get(), blitOpaque.Get());
+    }
+}
+
+void Backdrop::Impl::drawQuad(Region& r, const float cb[8], ID3D11ShaderResourceView* srv, ID3D11BlendState* blend) {
+    if (!r.rtv) {
+        D3D11_RENDER_TARGET_VIEW_DESC vd{};
+        vd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        vd.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+        vd.Texture2D.MipSlice = 0;
+        if (FAILED(dev->d3d->CreateRenderTargetView(r.tex.Get(), &vd, &r.rtv))) return;
+    }
     auto* ctx = dev->ctx.Get();
     D3D11_MAPPED_SUBRESOURCE m{};
     if (FAILED(ctx->Map(blitCb.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
-    memcpy(m.pData, cb, sizeof(cb));
+    memcpy(m.pData, cb, sizeof(float) * 8);
     ctx->Unmap(blitCb.Get(), 0);
     D3D11_VIEWPORT vp{0, 0, (float)r.w, (float)r.h, 0, 1};
     ctx->RSSetViewports(1, &vp);
@@ -393,13 +470,13 @@ void Backdrop::Impl::blitLayer(Region& r, const RECT& regionScreen, const Backdr
     ID3D11RenderTargetView* rtv = r.rtv.Get();
     ctx->OMSetRenderTargets(1, &rtv, nullptr);
     const float blendFactor[4] = {0, 0, 0, 0};
-    ctx->OMSetBlendState(blitBlend.Get(), blendFactor, 0xFFFFFFFF);
+    ctx->OMSetBlendState(blend, blendFactor, 0xFFFFFFFF);
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
     ctx->IASetInputLayout(nullptr);
     ctx->VSSetShader(blitVs.Get(), nullptr, 0);
     ctx->PSSetShader(blitPs.Get(), nullptr, 0);
     ctx->VSSetConstantBuffers(0, 1, blitCb.GetAddressOf());
-    ID3D11ShaderResourceView* s = srv.Get();
+    ID3D11ShaderResourceView* s = srv;
     ctx->PSSetShaderResources(0, 1, &s);
     ctx->PSSetSamplers(0, 1, blitSampler.GetAddressOf());
     ctx->Draw(4, 0);
@@ -468,6 +545,7 @@ uint32_t Backdrop::Impl::updateComposite() {
             WindowCapture* c = captures ? captures->get(l->hwnd) : nullptr;
             if (c && c->texture()) blitLayer(r, rs, *l, c->texture(), c->size());
         }
+        extendEdges(r);
         dev->ctx->GenerateMips(r.srv.Get());
         r.hasContent = true;
         r.composed = std::move(frames);

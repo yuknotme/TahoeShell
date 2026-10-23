@@ -24,7 +24,7 @@ if len(sys.argv) > 1 and sys.argv[1] == "snap":
         if not act:
             args.append("--inactive")
         subprocess.run(args, timeout=60)
-PARTS = {"side": (range(110, 246, 15), 14), "col": ([3, 4], 40)}
+PARTS = {"sideL": (range(14, 106, 8), 14), "side": (range(110, 246, 15), 14), "col": ([3, 4], 40)}
 tot = {}
 for name, bx, by, h, app, act in CASES:
     mac = np.asarray(Image.open(os.path.join(PNG, name + ".png")).convert("RGB")).astype(float)
@@ -46,6 +46,8 @@ for name, bx, by, h, app, act in CASES:
             for i, (dy, o, m) in enumerate(col):
                 nb = [c for c in col[max(0, i - 3):i + 4] if abs(c[0] - dy) <= 40 and c[0] != dy]
                 if nb and (np.abs(m - np.median([c[2] for c in nb], 0)).max() > 4 or np.abs(o - np.median([c[1] for c in nb], 0)).max() > 4):
+                    continue
+                if np.abs(o - m).max() > 40:  # разное содержимое (плашка выделения у нас, стекло у Mac) — не стекло
                     continue
                 d = np.abs(o - m).mean()
                 tot.setdefault((part, app, act), []).append((d, name, dx, dy, o.astype(int), m.astype(int)))
