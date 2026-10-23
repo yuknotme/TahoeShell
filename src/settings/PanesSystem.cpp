@@ -566,12 +566,13 @@ void registerSystemPanes(Registry& r) {
             }
             Row osRow = info("about.os", os, ver);
             osRow.icon = Icon::plain("tahoe.windows", Color{0.0f, 0.47f, 0.84f, 1});
-            // [M] s3: значок системы 28 с центром в 25.5 от края группы, подпись с 53, строка 51
+            // [M] s3: значок системы 28 с центром в 25.5 от края группы, подпись с 53; строка 52 [M] s8 кадр 6750 (группа
+            // 529…580; прежде высота группы до строк сведений не доходила — строка была 38)
             osRow.iconSize = 28;
             osRow.iconX = 25.5f;
             osRow.textX = 53;
             Group og = group({osRow}, L"Windows");
-            og.rowHeight = 51;
+            og.rowHeight = 52;
             p.groups.push_back(std::move(og));
         }
         {
@@ -607,7 +608,9 @@ void registerSystemPanes(Registry& r) {
                 rows.push_back(row);
             }
             rows.push_back(button("about.displays", L"", L"Настройки дисплеев…", [c] { c.navigate("displays"); }));
-            p.groups.push_back(group(rows, L"Дисплеи"));
+            Group dg = group(rows, L"Дисплеи");
+            dg.rowHeight = 52; // [M] s8 кадр 6750: строка дисплея 52 (637…688), под ней кнопка
+            p.groups.push_back(std::move(dg));
         }
         {
             std::vector<Row> rows;

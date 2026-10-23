@@ -482,7 +482,9 @@ void PrefsWindow::layoutPage() {
         for (size_t r = 0; r < grp.rows.size(); ++r) {
             const Row& row = grp.rows[r];
             float h = std::round(rp.height(row, gw));
-            if (grp.rowHeight > 0 && row.kind == Kind::Nav && row.subtitle.empty() && row.desc.empty()) h = std::round(pt(grp.rowHeight));
+            // Высота строк группы со значками — у переходов и у строк сведений («Описание» [M] s8: «Windows», «Дисплеи» — 52)
+            if (grp.rowHeight > 0 && (row.kind == Kind::Nav || row.kind == Kind::Info) && row.subtitle.empty() && row.desc.empty())
+                h = std::round(pt(grp.rowHeight));
             LaidRow lr;
             lr.group = (int)g;
             lr.row = (int)r;
