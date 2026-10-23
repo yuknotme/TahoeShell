@@ -778,8 +778,11 @@
     // что у Dock и меню (суперэллипс cornerExponent 2.6), но радиус в нём больше «паспортного» Apple примерно в 1.25 раза:
     // окно 32.5 (Apple 26), лист 32.5, боковая панель 22 (18), группа 15.5 (12), выделение в боковой панели 10.25 (9)
     "windowWidth": 845, "windowHeight": 676, "windowMinHeight": 420, "windowRadius": 32.5, "windowRim": 1,
-    "shadowRadius": 34, "shadowOpacity": 0.30, "shadowOffsetY": 14,
-    "shadowInactiveRadius": 20, "shadowInactiveOpacity": 0.18, "shadowInactiveOffsetY": 6,
+    // Тень окна [M] несжатые снимки (профиль справа и слева от окна над ровным фоном): размытый край — сила·(1 − Φ(d/σ)),
+    // σ = shadowRadius/2.5: в фокусе σ 20, сила 0.68 в тёмном и 0.40 в светлом; не в фокусе σ 12, 0.44 и 0.25.
+    // Сдвиг вниз — [≈] (сверху окна на снимках строка меню)
+    "shadowRadius": 50, "shadowOpacity": 0.40, "shadowOpacityDark": 0.68, "shadowOffsetY": 14,
+    "shadowInactiveRadius": 30, "shadowInactiveOpacity": 0.25, "shadowInactiveOpacityDark": 0.44, "shadowInactiveOffsetY": 6,
     "resizeBorder": 6,                 // за столько pt от края окна тянется размер
     "windowTintOn": 1,                 // 1 — фон окна оттеняется обоями («Оттенять фон окон цветом обоев»)
     // Боковая панель [M]: в 8 от краёв окна, ширина 252, угол 22; светофор Ø14 через 23, центр первого — 18/18 от угла

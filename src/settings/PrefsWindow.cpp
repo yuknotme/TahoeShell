@@ -1057,7 +1057,8 @@ void PrefsWindow::drawShadow(ID2D1DeviceContext* d2d, ID2D1Image* target, D2D1_S
     d2d->Clear(D2D1::ColorF(0, 0, 0, 0));
     const float m = shadowMargin_;
     const float radius = pt(active_ ? t.shadowRadius : t.shadowInactiveRadius);
-    const float opacity = active_ ? t.shadowOpacity : t.shadowInactiveOpacity;
+    const bool dark = env_.cfg->isDark();
+    const float opacity = active_ ? (dark ? t.shadowOpacityDark : t.shadowOpacity) : (dark ? t.shadowInactiveOpacityDark : t.shadowInactiveOpacity);
     const float dy = pt(active_ ? t.shadowOffsetY : t.shadowInactiveOffsetY);
     const D2D1_RECT_F wr = D2D1::RectF(m, m, m + width_, m + height_);
     auto shape = makeContinuousRect(env_.dev->d2dFactory.Get(), wr, pt(t.windowRadius), env_.cfg->theme().cornerExponent);

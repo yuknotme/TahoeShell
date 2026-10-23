@@ -29,12 +29,16 @@ tot = {}
 for name, bx, by, h, app, act in CASES:
     mac = np.asarray(Image.open(os.path.join(PNG, name + ".png")).convert("RGB")).astype(float)
     ours = np.asarray(Image.open(path(name)).convert("RGB")).astype(float)
+    mg = 86  # поле тени вокруг окна на нашем снимке — из .txt рядом со снимком
+    for line in open(path(name)[:-4] + ".txt"):
+        if line.startswith("margin"):
+            mg = int(float(line.split()[1]))
     for part, (xs, m0) in PARTS.items():
         for dx in xs:
             col = []
             for dy in range(m0, h - m0, 8):
                 m = mac[by + dy - 2:by + dy + 3, bx + dx - 2:bx + dx + 3].reshape(-1, 3)
-                o = ours[86 + dy - 2:86 + dy + 3, 86 + dx - 2:86 + dx + 3].reshape(-1, 3)
+                o = ours[mg + dy - 2:mg + dy + 3, mg + dx - 2:mg + dx + 3].reshape(-1, 3)
                 if m.std(0).max() > 2.5 or o.std(0).max() > 2.5:
                     continue
                 col.append((dy, np.median(o, 0), np.median(m, 0)))

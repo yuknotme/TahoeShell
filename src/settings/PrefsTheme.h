@@ -10,8 +10,8 @@ namespace tahoe {
 #define PREFS_THEME_FIELDS(X)                                                                                                 \
     /* окно */                                                                                                               \
     X(windowWidth, 845) X(windowHeight, 676) X(windowMinHeight, 420) X(windowRadius, 32.5f) X(windowRim, 1)                   \
-    X(shadowRadius, 34) X(shadowOpacity, 0.30f) X(shadowOffsetY, 14) X(shadowInactiveRadius, 20)                             \
-    X(shadowInactiveOpacity, 0.18f) X(shadowInactiveOffsetY, 6) X(resizeBorder, 6) X(windowTintOn, 1)                        \
+    X(shadowRadius, 50) X(shadowOpacity, 0.40f) X(shadowOpacityDark, 0.68f) X(shadowOffsetY, 14) X(shadowInactiveRadius, 30)                             \
+    X(shadowInactiveOpacity, 0.25f) X(shadowInactiveOpacityDark, 0.44f) X(shadowInactiveOffsetY, 6) X(resizeBorder, 6) X(windowTintOn, 1)                        \
     /* боковая панель: плавающее стекло */                                                                                    \
     X(sidebarInset, 8) X(sidebarWidth, 252) X(sidebarRadius, 22)                                                              \
     X(trafficSize, 14) X(trafficPitch, 23) X(trafficX, 18) X(trafficY, 18)                                                    \
