@@ -51,6 +51,7 @@ struct Args {
     std::wstring at;                       // --at x,y: где окно «Системных настроек» (снимки для сравнения с Mac)
     float scroll = 0;                      // --scroll pt: прокрутка содержимого (снимки прокрученной страницы)
     std::wstring hold;                     // --hold x,y: зажать кнопку мыши в точке окна настроек (снимки)
+    std::wstring click;                    // --click x,y: нажать и отпустить в точке окна настроек (снимки листов)
     std::wstring dumpPages, verifyWrites;  // --dump-pages / --verify-writes <файл>: проверки «Системных настроек»
     float uiScale = 0;                     // --ui-scale 1.25: масштаб «Системных настроек» поверх настроек (проверка)
     std::vector<std::wstring> elevated;    // --elevated <действие…>: одно действие с правами администратора (запрос UAC)
@@ -85,6 +86,7 @@ Args parseArgs() {
         else if (s == L"--at" && i + 1 < argc) a.at = argv[++i];
         else if (s == L"--scroll" && i + 1 < argc) a.scroll = (float)_wtof(argv[++i]);
         else if (s == L"--hold" && i + 1 < argc) a.hold = argv[++i];
+        else if (s == L"--click" && i + 1 < argc) a.click = argv[++i];
         else if (s == L"--dump-pages" && i + 1 < argc) a.dumpPages = argv[++i];
         else if (s == L"--ui-scale" && i + 1 < argc) a.uiScale = (float)_wtof(argv[++i]);
         else if (s == L"--verify-writes" && i + 1 < argc) a.verifyWrites = argv[++i];
@@ -330,6 +332,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         o.at = args.at;
         o.scroll = args.scroll;
         o.hold = args.hold;
+        o.click = args.click;
         o.dumpPages = args.dumpPages;
         o.uiScale = args.uiScale;
         o.verifyWrites = args.verifyWrites;

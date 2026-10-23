@@ -17,7 +17,10 @@ struct GlassKnobStyle {
     float width = 0, height = 0, radius = 0;   // форма зажатой ручки, px
     float fill = 0;                            // белая заливка середины
     float edge = 0;                            // белая подсветка левой и правой граней (свет ловят бока)
-    D2D1_COLOR_F rimLight{}, rimShade{};       // кромка 1 px: свет снизу справа, тень сверху слева (альфа 0 — нет)
+    // Кромка 1 px (альфа 0 — нет): светлая внутри по низу (rimLight) и справа (rimSide), тёмная снаружи по верху (rimShade)
+    D2D1_COLOR_F rimLight{}, rimSide{}, rimShade{};
+    D2D1_COLOR_F glow{};                       // мягкое свечение под стеклом (кольца по 1 px, сдвинуто вниз на glowDy)
+    float glowDy = 0;
 };
 D2D1_ROUNDED_RECT glassKnobShape(D2D1_POINT_2F c, float knobW, float knobH, float g, const GlassKnobStyle& s);
 void drawGlassKnob(ID2D1DeviceContext* d2d, D2D1_POINT_2F c, float knobW, float knobH, float g, float a, const GlassKnobStyle& s,

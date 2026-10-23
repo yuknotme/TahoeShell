@@ -77,6 +77,7 @@ LRESULT PrefsWindow::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_LBUTTONUP:
     case WM_LBUTTONDBLCLK:
     case WM_RBUTTONUP: {
+        if (ignoreRealMouse_) return 0;
         if (msg == WM_MOUSEMOVE && !trackingLeave_) {
             TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, hwnd_, 0};
             trackingLeave_ = TrackMouseEvent(&tme) != FALSE;
@@ -313,6 +314,9 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
                     c.x += s.rect.x;
                     c.y += s.rect.y + scroll_.value();
                     openPopup(r, c);
+                } else if (r.kind == Kind::Custom && r.mouse) {
+                    auto mouse = r.mouse; // может перестроить лист
+                    mouse(WM_LBUTTONDOWN, lx - lr.rect.x, ly - lr.rect.y);
                 }
                 layoutSheet(s);
                 invalidate();

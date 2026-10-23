@@ -72,6 +72,10 @@ bool explorerUnzip(const std::wstring& zip, const std::wstring& name, const std:
 void App::startSelfTest() {
     CreateDirectoryW(opts_.selfTestDir.c_str(), nullptr);
     dock_.setTestMode(true);
+    // Проверка не зависит от личных настроек: автоскрытие Dock (его включают в «Рабочий стол и Dock») спрятало бы Dock,
+    // и наведение не нашло бы значков. Только в памяти — user.json не трогаем
+    cfg_.setAutohideForTest(false);
+    dock_.applyConfig();
     const std::wstring dir = opts_.selfTestDir + L"\\";
     auto shotNo = std::make_shared<int>(0);
 
@@ -1328,6 +1332,114 @@ void App::startSelfTest() {
         menus_.testKey(VK_ESCAPE);
     }});
     S.push_back({400, [=]() mutable { check(menus_.depth() == 0, "Esc closes all menus"); }});
+
+    // «Рабочий стол и Dock» (WindowActions.cpp): двойное нажатие на строку заголовка окна, активные углы, щелчок по обоям.
+    // Хук мыши — его же логикой (InputHooks::testMouse), действия с окном — по-настоящему на тестовом окне
+    auto capPt = std::make_shared<POINT>();
+    auto rectBefore = std::make_shared<RECT>();
+    auto dblClick = [](POINT p) {
+        auto& h = InputHooks::get();
+        h.testMouse(WM_LBUTTONDOWN, p);
+        h.testMouse(WM_LBUTTONUP, p);
+        const bool swallowed = h.testMouse(WM_LBUTTONDOWN, p);
+        h.testMouse(WM_LBUTTONUP, p);
+        return swallowed;
+    };
+    S.push_back({300, [=]() mutable {
+        const RECT& mr = dockMonitor_.rect;
+        testWindow_ = CreateWindowExW(WS_EX_TOPMOST, L"TahoeShell.TestWindow", L"Тестовое окно TahoeShell", WS_OVERLAPPEDWINDOW,
+                                      mr.left + 300, mr.top + 200, 640, 420, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+        ShowWindow(testWindow_, SW_SHOWNOACTIVATE);
+        RECT r{};
+        GetWindowRect(testWindow_, &r);
+        *rectBefore = r;
+        *capPt = POINT{(r.left + r.right) / 2, r.top + 16};
+        cfg_.setWindowPrefsForTest("minimize", false, {});
+        applyWindowPrefs();
+    }});
+    S.push_back({500, [=]() mutable {
+        DWORD_PTR hit = 0;
+        SendMessageTimeoutW(testWindow_, WM_NCHITTEST, 0, MAKELPARAM(capPt->x, capPt->y), SMTO_ABORTIFHUNG, 200, &hit);
+        check(hit == HTCAPTION, "test point is on the window title bar");
+        check(dblClick(*capPt), "title double-click goes to TahoeShell, not to Windows (minimize)");
+    }});
+    S.push_back({900, [=]() mutable {
+        check(IsIconic(testWindow_) != FALSE, "title double-click minimizes the window into the Dock");
+        ShowWindow(testWindow_, SW_SHOWNOACTIVATE);
+        cfg_.setWindowPrefsForTest("fill", false, {});
+        applyWindowPrefs();
+    }});
+    S.push_back({900, [=]() mutable { dblClick(*capPt); }});
+    S.push_back({500, [=]() mutable {
+        MONITORINFO mi{sizeof(mi)};
+        GetMonitorInfoW(MonitorFromWindow(testWindow_, MONITOR_DEFAULTTONEAREST), &mi);
+        RECT v{};
+        DwmGetWindowAttribute(testWindow_, DWMWA_EXTENDED_FRAME_BOUNDS, &v, sizeof(v));
+        const RECT& w = mi.rcWork;
+        check(std::abs(v.left - w.left) <= 2 && std::abs(v.top - w.top) <= 2 && std::abs(v.right - w.right) <= 2 && std::abs(v.bottom - w.bottom) <= 2,
+              "title double-click fills the screen between the menu bar and the Dock (fill)");
+        check(!IsZoomed(testWindow_), "filled window stays a normal window (not maximized)");
+        *capPt = POINT{(v.left + v.right) / 2, v.top + 16};
+    }});
+    S.push_back({300, [=]() mutable { dblClick(*capPt); }});
+    S.push_back({500, [=]() mutable {
+        RECT r{};
+        GetWindowRect(testWindow_, &r);
+        check(EqualRect(&r, rectBefore.get()) != FALSE, "second title double-click returns the window to its place");
+        cfg_.setWindowPrefsForTest("zoom", false, {});
+        applyWindowPrefs();
+        *capPt = POINT{(r.left + r.right) / 2, r.top + 16};
+        check(!dblClick(*capPt), "«Увеличить окно» leaves the double-click to Windows");
+    }});
+    S.push_back({600, [=]() mutable {
+        if (IsZoomed(testWindow_)) ShowWindow(testWindow_, SW_RESTORE);
+        // Активные углы: курсор упёрся в левый верхний угол — действие один раз; снова — когда ушёл и вернулся
+        cfg_.setWindowPrefsForTest("zoom", false, {"desktop", "", "", ""});
+        applyWindowPrefs();
+        hotCornerLog_.clear();
+        const RECT& mr = dockMonitor_.rect;
+        auto& h = InputHooks::get();
+        h.testMouse(WM_MOUSEMOVE, POINT{mr.left + 40, mr.top + 40});
+        h.testMouse(WM_MOUSEMOVE, POINT{mr.left, mr.top});
+        h.testMouse(WM_MOUSEMOVE, POINT{mr.left + 1, mr.top});
+    }});
+    S.push_back({300, [=]() mutable {
+        check(hotCornerLog_ == "desktop+", "hot corner fires once when the cursor hits it");
+        note("hot corners: " + hotCornerLog_);
+        const RECT& mr = dockMonitor_.rect;
+        auto& h = InputHooks::get();
+        h.testMouse(WM_MOUSEMOVE, POINT{mr.left + 30, mr.top + 30});
+        h.testMouse(WM_MOUSEMOVE, POINT{mr.right - 1, mr.top}); // правый верхний — не задан
+        h.testMouse(WM_MOUSEMOVE, POINT{mr.left + 300, mr.top + 300});
+        h.testMouse(WM_MOUSEMOVE, POINT{mr.left, mr.top});
+    }});
+    S.push_back({300, [=]() mutable {
+        check(hotCornerLog_ == "desktop+desktop-desktop+", "hot corner re-arms only after the cursor leaves it");
+        note("hot corners: " + hotCornerLog_);
+        // Щелчок по обоям (рабочий стол под точкой — подмена): щелчок — да, перетаскивание — нет
+        cfg_.setWindowPrefsForTest("zoom", true, {});
+        applyWindowPrefs();
+        wallpaperLog_.clear();
+        auto& h = InputHooks::get();
+        h.testDesktopAt = [](POINT) { return true; };
+        const RECT& mr = dockMonitor_.rect;
+        const POINT p{(mr.left + mr.right) / 2 + 200, (mr.top + mr.bottom) / 2};
+        h.testMouse(WM_LBUTTONDOWN, p);
+        h.testMouse(WM_LBUTTONUP, p);
+        h.testMouse(WM_MOUSEMOVE, POINT{mr.left + 300, mr.top + 300});
+        Sleep(600); // не двойной щелчок
+        h.testMouse(WM_LBUTTONDOWN, p);
+        h.testMouse(WM_LBUTTONUP, POINT{p.x + 40, p.y});
+    }});
+    S.push_back({900, [=]() mutable {
+        check(wallpaperLog_ == "click" || wallpaperLog_ == "icon", "click on the wallpaper reaches TahoeShell, a drag does not");
+        note("wallpaper: " + wallpaperLog_);
+        InputHooks::get().testDesktopAt = nullptr;
+        cfg_.load(opts_.configDir); // свои настройки пользователя — обратно
+        applyWindowPrefs();
+        DestroyWindow(testWindow_);
+        testWindow_ = nullptr;
+    }});
     // Итог
     S.push_back({300, [=]() mutable {
         char buf[96];

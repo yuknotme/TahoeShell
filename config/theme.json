@@ -20,6 +20,15 @@
   // Правый клик по рабочему столу — меню Finder из macOS Tahoe (ui/DesktopMenu) вместо меню Windows; всё меню Windows —
   // в подменю «Меню Windows», Shift+правый клик — меню Windows как было. false — как в Windows
   "desktopMenu": true,
+  // «Рабочий стол и Dock» → «Окна» (Системные настройки). Двойное нажатие на строку заголовка окна: "zoom" — развернуть
+  // (как Windows, «Увеличить окно» Mac), "fill" — заполнить экран без разворачивания (повторно — прежний размер),
+  // "minimize" — убрать в Dock, "none" — ничего
+  "titleDoubleClick": "zoom",
+  // «Показывать Рабочий стол при нажатии на обои»: щелчок по обоям убирает окна (как Win+D), повторный — возвращает
+  "revealDesktopOnClick": false,
+  // «Активные углы…»: левый верхний, правый верхний, левый нижний, правый нижний — "missionControl" (Представление задач),
+  // "desktop", "notifications", "apps" (Пуск), "screensaver", "noScreensaver", "displaySleep", "lock" или "" (ничего)
+  "hotCorners": ["", "", "", ""],
   // Живые обои (Wallpaper Engine и т.п.) отдают до 60 кадров/с, и стекло пришлось бы перерисовывать каждый кадр.
   // Рабочий стол под стеклом берём не чаще стольких кадров в секунду (0 — без ограничения). Окна — без ограничения
   "desktopMaxFps": 30,
@@ -805,6 +814,8 @@
     "switchWidth": 36, "switchHeight": 16, "switchKnobWidth": 21, "switchKnobHeight": 13.5, "switchKnobInset": 1.25,
     "switchPressStretch": 0.12,
     "popupCircle": 20, "popupGlyph": 11, "popupTextGap": 12, "popupRight": 13, "buttonHeight": 24, "buttonPadH": 13, "buttonTextSize": 13,
+    // [M] c-00.24.43 «Заставка…», s8 листы: кнопка — не капсула, а «непрерывный» угол 7 (суперэллипс 2.6) при высоте 24
+    "buttonRadius": 7,
     "helpSize": 24, "helpGap": 10, "footerTop": 20, "footerGap": 10,
     // Кнопка выбора под курсором [M] s5 («Внизу ⌃⌄»): серая плашка цвета кнопки 24 высотой, угол 6, от 14 левее текста
     // до 3 правее кружка (кружка не видно) — так же, пока открыто её меню
@@ -825,8 +836,10 @@
     // Ползунок [M] s5 (Панель Dock): дорожка 6, ручка 20 × 16, деления — точки 2 × 2 в 4 под дорожкой; строка с подписью
     // над ползунком и «малый … большой» под ним — 69: дорожка в 1.5 под строкой подписи, подписи в 3 под ручкой; два
     // ползунка в строке — первый 239 от края, второй с 277 до края. Ширина одиночного ползунка 240 [≈]; флажки 16 [≈]
-    // [M] s8 (Dock, тёмное): зажатая ручка 20 × 16 → стекло 24 × 20, угол 8, центр тот же; кромка — prefs.light/dark.knobGlass*
-    "knobPressWidth": 24, "knobPressHeight": 20, "knobPressRadius": 8,
+    // [M] s8 #462 (Dock, тёмное): зажатая ручка 20 × 16 → стекло 25 × 19 почти капсулой (угол 9: край по строкам — 5.5,
+    // 4.5, 2.5, 1.5, 0.7 px от верха), центр тот же; под ним свечение, сдвинутое вниз на 2 (knobGlowDy); заливка полосы,
+    // пока ручку держат, светлее (sliderFillPressed); цвета — prefs.light/dark.knobGlass*
+    "knobPressWidth": 25, "knobPressHeight": 19, "knobPressRadius": 9, "knobGlowDy": 2,
     "sliderTrack": 6, "sliderKnobWidth": 20, "sliderKnobHeight": 16, "sliderWidth": 240, "sliderTicks": 2, "sliderTickGap": 4,
     "sliderTitleGap": 1.5, "sliderLabelGap": 3, "sliderRowHeight": 69, "sliderPairWidth1": 239, "sliderPairX2": 277,
     "sliderLabelSize": 10, "sliderIcon": 13, "sliderIconGap": 8,
@@ -863,12 +876,18 @@
     "wallAddIcon": 21, "wallAddIconY": 24.5, "wallAddTextY": 55.5, "titleSymbolSize": 13, "titleSymbolX": 9.5,
     "titleSymbolGap": 25,
     // Листы и предупреждения [M] s2: лист 476 по центру окна, угол 32.5, кнопки справа внизу; предупреждение 260 [≈]
+    // «Активные углы…» [M] s8 #17940–18060: лист 790; группа 95; кнопки выбора 308 × 24 (угол 6) в 13 от краёв группы, ряды
+    // — 25 и 71 от её верха; картинка рабочего стола 98 × 68 по центру, уголки 9
+    "cornerSheetWidth": 790, "cornerRowHeight": 95, "cornerPopupWidth": 308, "cornerPopupHeight": 24, "cornerPopupRadius": 6,
+    "cornerPopupInset": 13, "cornerRow1": 25, "cornerRow2": 71, "cornerPictureWidth": 98, "cornerPictureHeight": 68, "cornerMark": 9,
     "sheetWidth": 476, "sheetRadius": 32.5, "sheetPad": 20, "sheetTitleSize": 13, "sheetButtonsHeight": 52,
     // [M] s2 (лист iCloud+): 476 по центру окна (и по высоте); тень — размытый лист, сдвинутый вниз на 19: σ 20.5, у края
     // 28 % (справа у края 13 %, снизу 21 %, сверху 4.5 %); над кнопками линия 1 px (sheetSeparator); кнопки 28 высотой,
     // не уже 90, через 19, в 21 от правого края, 19 под линией и 24 над низом листа
-    "sheetShadowRadius": 20.5, "sheetShadowOpacity": 0.28, "sheetShadowOffsetY": 19, "sheetButtonHeight": 28, "sheetButtonGap": 19,
-    "sheetButtonRight": 21, "sheetButtonTop": 19, "sheetButtonBottom": 24, "sheetButtonMin": 90,
+    "sheetShadowRadius": 20.5, "sheetShadowOpacity": 0.28, "sheetShadowOffsetY": 19,
+    // [M] s8 (листы Ethernet, «Активные углы», «Не беспокоить», «Аккумулятор»): кнопки 24 (как все кнопки), одной ширины —
+    // по самой длинной надписи (+13 с боков), через 10; в 19 от правого края, 20 под линией, 18 над низом листа
+    "sheetButtonHeight": 24, "sheetButtonGap": 10, "sheetButtonRight": 19, "sheetButtonTop": 20, "sheetButtonBottom": 18, "sheetButtonMin": 0,
     // Карточка «Элементы управления строкой меню» [M] s5: 78 высотой; описание 11 pt (центр первой строки в 18.5, шириной
     // до 330), под ним в 45 кнопка «Добавить элементы управления…» слева; справа рисунок — полоса строки меню 10 по верху
     // (растворяется влево) и плитки Пункта управления (серые, 17 / 37), правый край в 7 от края карточки
@@ -912,7 +931,9 @@
       "windowOutline": [0, 0, 0, 0.22],  // [M] s3: линия 1 px снаружи окна — фон за ней темнее на 17–25 %
       "sidebarSheetFade": [0, 0, 0, 0.65], // [M] s8: под листом боковую панель не накрывает вуаль — её пункты бледнеют на столько (альфа)
       // Стеклянная ручка ползунка [≈] (светлое не записано): середина, свет снизу справа, тень сверху слева
-      "knobGlassFill": [1, 1, 1, 0.30], "knobGlassRimLight": [1, 1, 1, 0.90], "knobGlassRimShade": [0, 0, 0, 0.16]
+      "knobGlassFill": [1, 1, 1, 0.30], "knobGlassRimLight": [1, 1, 1, 0.90], "knobGlassRimSide": [1, 1, 1, 0.60],
+      "knobGlassRimShade": [0, 0, 0, 0.16], "knobGlassGlow": [0, 0, 0, 0.05],
+      "sliderFillPressed": [0.12, 0.49, 1.0, 1]  // [≈] как в тёмном: заливка светлеет, пока ручку держат
     },
     "dark": {
       "windowBackground": [0.114, 0.122, 0.137, 1], "windowRimColor": [1, 1, 1, 0.20],
@@ -929,7 +950,7 @@
       "popupCircle": [1, 1, 1, 0.10], "popupGlyph": [1, 1, 1, 0.75],
       "switchOff": [1, 1, 1, 0.15], "switchOn": [0.04, 0.52, 1.0, 1], "switchKnob": [0.92, 0.92, 0.93, 1],
       "switchKnobShadow": [0, 0, 0, 0.35],
-      "sliderTrack": [1, 1, 1, 0.15], "sliderFill": [0.04, 0.52, 1.0, 1], "sliderKnob": [0.92, 0.92, 0.93, 1],
+      "sliderTrack": [1, 1, 1, 0.095], "sliderFill": [0.04, 0.52, 1.0, 1], "sliderKnob": [0.92, 0.92, 0.93, 1],
       "sliderKnobShadow": [0, 0, 0, 0.4], "sliderTick": [1, 1, 1, 0.25],
       "checkOff": [1, 1, 1, 0.15], "checkOn": [0.04, 0.52, 1.0, 1], "checkMark": [1, 1, 1, 1],
       "link": [0.35, 0.62, 1.0, 1], "scrollKnob": [0.6, 0.61, 0.62, 1], "scrollTrack": [0, 0, 0, 0],
@@ -951,9 +972,13 @@
       "sheetRimOuter": [0, 0, 0, 1], "sheetRimInner": [1, 1, 1, 0.18],  // [M] s8: лист — чёрная линия снаружи и светлая 73 внутри
       "windowOutline": [0, 0, 0, 0.95],  // [M] s7, s8: тёмное окно — чёрная линия 1 px снаружи светлой кромки
       "sidebarSheetFade": [0, 0, 0, 0.6],
-      // [M] s8 #80–96: середина стекла 56 над фоном 38 и 71 над полосой 55 (белый 8 %), снизу и справа кромка 90 (белый
-      // ~20–25 %), сверху и слева 27–30 (чёрный ~25 %)
-      "knobGlassFill": [1, 1, 1, 0.08], "knobGlassRimLight": [1, 1, 1, 0.24], "knobGlassRimShade": [0, 0, 0, 0.28]
+      // [M] s8 #90, #462 (knobcmp.py — яркость минус фон по столбцу и строкам рядом с кадром Mac): середина стекла +18
+      // к фону и +36 над полосой (белый 8.5 %); внутри по низу кромка +47, справа +60 на полосе; снаружи по верху линия −2;
+      // под стеклом свечение +9 на 3–4 px
+      "knobGlassFill": [1, 1, 1, 0.085], "knobGlassRimLight": [1, 1, 1, 0.16], "knobGlassRimSide": [1, 1, 1, 0.15],
+      "knobGlassRimShade": [0, 0, 0, 0.05], "knobGlassGlow": [1, 1, 1, 0.05],
+      // [M] s8 #74 → #462: пока ручку держат, вся заливка светлее — 27/110/246 → 57/113/248 (красный +30)
+      "sliderFillPressed": [0.16, 0.53, 1.0, 1]
     }
   },
   // [M] Галерея «Изменить элементы управления» — Mac пользователя (rec13/rec14, 1080p, 1 px = 1 pt). Окно 736 × 900,

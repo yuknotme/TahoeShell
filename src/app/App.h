@@ -72,6 +72,14 @@ private:
     // Команды «Системных настроек» оболочке (WM_COPYDATA 'TSHS', JSON): reload, editControls, quit, trayPin, exportTray,
     // desktopIcons. true — команда понята
     bool onShellCommand(const std::string& json);
+    // «Рабочий стол и Dock»: активные углы, двойное нажатие на заголовок окна, нажатие на обои (WindowActions.cpp)
+    void applyWindowPrefs();
+    void hotCorner(int corner, bool enter);
+    void titleDoubleClick(HWND hwnd);
+    void wallpaperClick(POINT pt);
+    std::unordered_map<HWND, RECT> filled_; // окна, «заполнившие экран» двойным нажатием, и их прежние места
+    bool desktopRevealed_ = false; // рабочий стол открыт нажатием на обои — следующее нажатие вернёт окна
+    std::string hotCornerLog_, wallpaperLog_; // самопроверка: что сделали бы углы и щелчок по обоям (клавиш не жмём)
     void runShellCommand(const std::string& json);       // то, что нельзя делать внутри WM_COPYDATA, — после него
     bool exportTray(const std::wstring& path);           // значки трея для «Строки меню» в настройках: JSON + PNG
     void onTrayCommand(UINT cmd);

@@ -35,6 +35,14 @@ public:
     // Windows, как было
     void setDesktopMenu(bool on);
     std::function<bool()> desktopBusy; // задать до setDesktopMenu(true); зовётся из потока хуков
+    // Активные углы (биты 1, 2, 4, 8 — левый верхний, правый верхний, левый нижний, правый нижний): курсор упёрся в угол
+    // монитора — WM_APP_HOT_CORNER (wParam — угол, lParam — 1), ушёл от него — lParam 0; снова сработает, когда уйдёт
+    void setHotCorners(unsigned mask);
+    // Двойное нажатие на строку заголовка чужого окна — наше (WM_APP_TITLE_DBLCLK, lParam — окно), а не Windows
+    void setTitleDoubleClick(bool on);
+    // Щелчок по обоям без перетаскивания — WM_APP_WALLPAPER_CLICK (lParam — точка); значок ли там — решает поток
+    // интерфейса (щелчок не проглатывается: Проводник снимает выделение, как обычно)
+    void setWallpaperClick(bool on);
     bool menuTracking() const { return menu_.load(); }
 
     // Поток интерфейса разобрал событие (для страховки от зависания)
@@ -68,6 +76,16 @@ private:
     DWORD threadId_ = 0;
     HHOOK mouse_ = nullptr, key_ = nullptr;
     std::atomic<bool> menu_{false}, popup_{false}, movePending_{false}, desktop_{false};
+    std::atomic<unsigned> corners_{0};
+    std::atomic<bool> title_{false}, wallpaper_{false};
+    // Только поток хуков: угол, в котором курсор (−1 — ни в каком), и где он в него вошёл; прошлое левое нажатие (для
+    // двойного); левое нажатие на обоях
+    int cornerIn_ = -1;
+    POINT cornerPt_{};
+    DWORD lastLeftTime_ = 0;
+    POINT lastLeft_{};
+    bool wallDown_ = false;
+    POINT wallDownPt_{};
     // Только поток хуков: кнопки, чьё нажатие проглочено (биты kLeft…), — их отпускание тоже наше; где нажата правая
     // на рабочем столе и повели ли мышь (тогда отпускание над пунктом меню выбирает его); клавиша меню, ушедшая нам
     unsigned swallowed_ = 0;

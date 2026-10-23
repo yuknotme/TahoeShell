@@ -74,6 +74,26 @@ void drawGlassKnob(ID2D1DeviceContext* d2d, D2D1_POINT_2F c, float knobW, float 
     g = std::clamp(g, 0.0f, 1.0f);
     const D2D1_ROUNDED_RECT shape = glassKnobShape(c, knobW, knobH, g, s);
     const float gw = shape.rect.right - shape.rect.left;
+    if (g > 0.001f && s.glow.a > 0) {
+        // Свечение вокруг стекла [M] s8 #462: +9 к фону на 3–4 px под нижней кромкой, по бокам слабее, сверху нет — кольца
+        // по 1 px снаружи формы (внутрь не попадает), сдвинутые вниз на glowDy, к краю бледнее
+        for (int i = 1; i <= 4; ++i) {
+            D2D1_ROUNDED_RECT r = shape;
+            const float e = (float)i - 0.5f;
+            r.rect.left -= e, r.rect.right += e, r.rect.top -= e, r.rect.bottom += e;
+            r.radiusX = r.radiusY = shape.radiusX + e;
+            const float k = i < 4 ? 1.0f : 0.6f;
+            ComPtr<ID2D1GradientStopCollection> coll;
+            ComPtr<ID2D1LinearGradientBrush> br;
+            const D2D1_GRADIENT_STOP st[3] = {{0.0f, D2D1::ColorF(s.glow.r, s.glow.g, s.glow.b, 0)},
+                                              {0.45f, D2D1::ColorF(s.glow.r, s.glow.g, s.glow.b, s.glow.a * a * g * k * 0.4f)},
+                                              {1.0f, D2D1::ColorF(s.glow.r, s.glow.g, s.glow.b, s.glow.a * a * g * k)}};
+            if (SUCCEEDED(d2d->CreateGradientStopCollection(st, 3, &coll)) &&
+                SUCCEEDED(d2d->CreateLinearGradientBrush(
+                    D2D1::LinearGradientBrushProperties(D2D1::Point2F(c.x, r.rect.top), D2D1::Point2F(c.x, r.rect.bottom + s.glowDy)), coll.Get(), &br)))
+                d2d->DrawRoundedRectangle(r, br.Get(), 1.0f);
+        }
+    }
     if (g > 0.001f) {
         // Стекло: одна заливка горизонтальным градиентом — бока ярче (edge), мягко гаснут внутрь к ровной середине (fill)
         const float fill = a * g * s.fill, edgeA = a * g * std::max(s.edge, s.fill);
@@ -90,23 +110,35 @@ void drawGlassKnob(ID2D1DeviceContext* d2d, D2D1_POINT_2F c, float knobW, float 
             brush->SetColor(D2D1::ColorF(1, 1, 1, fill));
             d2d->FillRoundedRectangle(shape, brush);
         }
-        // Кромка 1 px: по диагонали от тени (сверху слева) к свету (снизу справа)
-        if (s.rimLight.a > 0 || s.rimShade.a > 0) {
-            const D2D1_COLOR_F sh{s.rimShade.r, s.rimShade.g, s.rimShade.b, s.rimShade.a * a * g};
-            const D2D1_COLOR_F li{s.rimLight.r, s.rimLight.g, s.rimLight.b, s.rimLight.a * a * g};
-            const D2D1_GRADIENT_STOP rs[3] = {{0.0f, sh}, {0.5f, D2D1::ColorF(sh.r, sh.g, sh.b, 0)}, {1.0f, li}};
-            ComPtr<ID2D1GradientStopCollection> rstops;
-            ComPtr<ID2D1LinearGradientBrush> rim;
-            if (SUCCEEDED(d2d->CreateGradientStopCollection(rs, 3, &rstops)))
-                d2d->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(shape.rect.left, shape.rect.top),
-                                                                                   D2D1::Point2F(shape.rect.right, shape.rect.bottom)),
-                                               rstops.Get(), &rim);
-            if (rim) {
-                D2D1_ROUNDED_RECT in = shape;
-                in.rect.left += 0.5f, in.rect.top += 0.5f, in.rect.right -= 0.5f, in.rect.bottom -= 0.5f;
-                in.radiusX = in.radiusY = std::max(0.0f, shape.radiusX - 0.5f);
-                d2d->DrawRoundedRectangle(in, rim.Get(), 1.0f);
-            }
+        // Кромка [M] s8 #462 (тёмное): снаружи по верху — тёмная линия 1 px, к середине высоты сходит на нет; внутри — светлая
+        // 1 px: ярче всего по низу (и нижним углам), справа — слабее (rimSide), слева и сверху её нет
+        auto stroke = [&](D2D1_ROUNDED_RECT r, D2D1_POINT_2F p0, D2D1_POINT_2F p1, const D2D1_GRADIENT_STOP* st, UINT n) {
+            ComPtr<ID2D1GradientStopCollection> coll;
+            ComPtr<ID2D1LinearGradientBrush> br;
+            if (FAILED(d2d->CreateGradientStopCollection(st, n, &coll)) ||
+                FAILED(d2d->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(p0, p1), coll.Get(), &br)))
+                return;
+            d2d->DrawRoundedRectangle(r, br.Get(), 1.0f);
+        };
+        auto withA = [&](D2D1_COLOR_F col, float k) { return D2D1::ColorF(col.r, col.g, col.b, col.a * a * g * k); };
+        const D2D1_RECT_F& R = shape.rect;
+        if (s.rimShade.a > 0) {
+            D2D1_ROUNDED_RECT out = shape;
+            out.rect.left -= 0.5f, out.rect.top -= 0.5f, out.rect.right += 0.5f, out.rect.bottom += 0.5f;
+            out.radiusX = out.radiusY = shape.radiusX + 0.5f;
+            const D2D1_GRADIENT_STOP st[3] = {{0.0f, withA(s.rimShade, 1)}, {0.5f, withA(s.rimShade, 0)}, {1.0f, withA(s.rimShade, 0)}};
+            stroke(out, D2D1::Point2F(c.x, R.top), D2D1::Point2F(c.x, R.bottom), st, 3);
+        }
+        D2D1_ROUNDED_RECT in = shape;
+        in.rect.left += 0.5f, in.rect.top += 0.5f, in.rect.right -= 0.5f, in.rect.bottom -= 0.5f;
+        in.radiusX = in.radiusY = std::max(0.0f, shape.radiusX - 0.5f);
+        if (s.rimLight.a > 0) {
+            const D2D1_GRADIENT_STOP st[3] = {{0.0f, withA(s.rimLight, 0)}, {0.5f, withA(s.rimLight, 0)}, {1.0f, withA(s.rimLight, 1)}};
+            stroke(in, D2D1::Point2F(c.x, R.top), D2D1::Point2F(c.x, R.bottom), st, 3);
+        }
+        if (s.rimSide.a > 0) {
+            const D2D1_GRADIENT_STOP st[3] = {{0.0f, withA(s.rimSide, 0)}, {0.6f, withA(s.rimSide, 0)}, {1.0f, withA(s.rimSide, 1)}};
+            stroke(in, D2D1::Point2F(R.left, c.y), D2D1::Point2F(R.right, c.y), st, 3);
         }
     }
     if (g < 0.999f) {

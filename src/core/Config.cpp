@@ -280,6 +280,13 @@ bool Config::load(const std::wstring& dir) {
         th.cornerExponent = std::clamp(th.cornerExponent, 2.0f, 5.0f);
         readF(t["scrollLine"], th.scrollLine);
         readB(t["desktopMenu"], th.desktopMenu);
+        th.titleDoubleClick = t["titleDoubleClick"].str("zoom");
+        readB(t["revealDesktopOnClick"], th.revealDesktopOnClick);
+        if (t["hotCorners"].isArray()) {
+            size_t i = 0;
+            for (auto& c : t["hotCorners"].items())
+                if (i < th.hotCorners.size()) th.hotCorners[i++] = c.str("");
+        }
         th.scrollLine = std::clamp(th.scrollLine, 4.0f, 200.0f);
         if (t.at("font.family").isArray()) {
             th.fontFamilies.clear();

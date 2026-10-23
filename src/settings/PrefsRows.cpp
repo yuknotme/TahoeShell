@@ -316,8 +316,12 @@ void RowPainter::drawButton(ID2D1DeviceContext* d2d, RectF c, const std::wstring
     Color fill = primary ? C.buttonDefault : (pressed ? C.buttonPressed : C.button);
     if (primary && pressed) fill = mixC(fill, Color{0, 0, 0, 1}, 0.15f);
     (void)hover;
-    // [M] s2: кнопки Tahoe — капсулы 24 pt, заливка — фон, затемнённый на ~9 %
-    w_.fillRound(d2d, c, c.h / 2, withA(fill, a));
+    // [M] c-00.24.43, s8: кнопки Tahoe — 24 pt с «непрерывным» углом 7 (не капсулы), заливка — фон, затемнённый на ~9 %
+    if (auto geo = makeContinuousRect(w_.device()->d2dFactory.Get(), toD2D(c), std::min(w_.pt(T.buttonRadius), c.h / 2),
+                                      w_.config()->theme().cornerExponent))
+        d2d->FillGeometry(geo.Get(), w_.brush(fill, a));
+    else
+        w_.fillRound(d2d, c, w_.pt(T.buttonRadius), withA(fill, a));
     design().drawText(d2d, w_.font(T.buttonTextSize, DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Center), title, toD2D(c),
                       w_.brush(primary ? C.buttonDefaultText : C.buttonText, a));
 }
@@ -366,7 +370,8 @@ void RowPainter::drawSlider(ID2D1DeviceContext* d2d, RectF track, float t, int t
     const float cy = track.cy();
     const float kx = track.x + kw / 2 + (track.w - kw) * std::clamp(t, 0.0f, 1.0f);
     w_.fillRound(d2d, RectF{track.x, cy - th / 2, track.w, th}, th / 2, withA(C.sliderTrack, a));
-    if (fill) w_.fillRound(d2d, RectF{track.x, cy - th / 2, kx - track.x, th}, th / 2, withA(C.sliderFill, a));
+    // [M] s8: пока ручку держат, заливка светлее (вместе со стеклом ручки)
+    if (fill) w_.fillRound(d2d, RectF{track.x, cy - th / 2, kx - track.x, th}, th / 2, withA(mixC(C.sliderFill, C.sliderFillPressed, std::clamp(glass, 0.0f, 1.0f)), a));
     // Деления под дорожкой [M] s5 (размер Dock), s6 (громкость)
     if (ticks > 1)
         for (int i = 0; i < ticks; ++i) {
@@ -386,7 +391,10 @@ void RowPainter::drawSlider(ID2D1DeviceContext* d2d, RectF track, float t, int t
     st.width = w_.pt(T.knobPressWidth), st.height = w_.pt(T.knobPressHeight), st.radius = w_.pt(T.knobPressRadius);
     st.fill = st.edge = C.knobGlassFill.a;
     st.rimLight = D2D1::ColorF(C.knobGlassRimLight.r, C.knobGlassRimLight.g, C.knobGlassRimLight.b, C.knobGlassRimLight.a);
+    st.rimSide = D2D1::ColorF(C.knobGlassRimSide.r, C.knobGlassRimSide.g, C.knobGlassRimSide.b, C.knobGlassRimSide.a);
     st.rimShade = D2D1::ColorF(C.knobGlassRimShade.r, C.knobGlassRimShade.g, C.knobGlassRimShade.b, C.knobGlassRimShade.a);
+    st.glow = D2D1::ColorF(C.knobGlassGlow.r, C.knobGlassGlow.g, C.knobGlassGlow.b, C.knobGlassGlow.a);
+    st.glowDy = w_.pt(T.knobGlowDy);
     drawGlassKnob(d2d, D2D1::Point2F(kx, cy), kw, kh, g, a, st, D2D1::ColorF(C.sliderKnob.r, C.sliderKnob.g, C.sliderKnob.b, C.sliderKnob.a),
                   w_.brush(Color{1, 1, 1, 1}));
 }

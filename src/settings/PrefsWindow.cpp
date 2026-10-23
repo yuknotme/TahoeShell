@@ -1566,12 +1566,13 @@ void PrefsWindow::layoutSheet(SheetState& s) {
         }
         y += pad - pt(8);
     } else if (!s.sheet.buttons.empty()) {
-        // [M] s2: линия, под ней 19, кнопки 28 через 19 в 21 от правого края, снизу 24
+        // [M] s8: линия, под ней 20, кнопки 24 одной ширины (по самой длинной надписи) через 10 в 19 от правого края, снизу 18
         y = std::round(y) + std::max(1.0f, std::round(pt(1)));
         const float by = y + pt(t.sheetButtonTop);
         float x = w - pt(t.sheetButtonRight);
+        float bw = pt(t.sheetButtonMin);
+        for (const auto& b : s.sheet.buttons) bw = std::max(bw, rp.buttonWidth(b.title));
         for (int i = (int)s.sheet.buttons.size() - 1; i >= 0; --i) {
-            const float bw = std::max(rp.buttonWidth(s.sheet.buttons[i].title) + pt(10), pt(t.sheetButtonMin));
             s.buttons.insert(s.buttons.begin(), RectF{x - bw, by, bw, pt(t.sheetButtonHeight)});
             x -= bw + pt(t.sheetButtonGap);
         }

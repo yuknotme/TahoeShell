@@ -17,7 +17,8 @@ namespace {
 constexpr wchar_t kAppClass[] = L"TahoeShell.SettingsApp";
 constexpr ULONG_PTR kOpenPane = 0x50414E45;   // 'PANE' — второй запуск передаёт страницу первому
 constexpr ULONG_PTR kShellCmd = 0x54534853;   // 'TSHS' — команда основной оболочке
-constexpr UINT_PTR kTimerSelfTest = 1, kTimerSnapshot = 2, kTimerQuit = 3, kTimerUser = 4, kTimerConfig = 5, kTimerTool = 6;
+constexpr UINT_PTR kTimerSelfTest = 1, kTimerSnapshot = 2, kTimerQuit = 3, kTimerUser = 4, kTimerConfig = 5, kTimerTool = 6,
+                   kTimerUserApply = 7;
 PrefsApp* g_app = nullptr;
 
 std::wstring lowerW(std::wstring s) {
@@ -68,7 +69,13 @@ std::string pageForUri(const std::wstring& uri0) {
 
 void Ctx::setUser(const std::string& path, Json value) const {
     cfg->setUser(path, std::move(value));
-    app->userChanged();
+    app->userChanged(path);
+}
+
+void Ctx::setUsers(std::vector<std::pair<std::string, Json>> values) const {
+    if (values.empty()) return;
+    for (auto& [path, v] : values) cfg->setUser(path, std::move(v));
+    app->userChanged(values.front().first);
 }
 
 bool Ctx::shellRunning() const { return FindWindowW(L"TahoeShell.App", nullptr) != nullptr; }
@@ -190,10 +197,30 @@ void PrefsApp::applyTextRendering() {
     design().setRendering(cfg_.theme().prefs.textGamma, cfg_.theme().prefs.textContrast);
 }
 
-void PrefsApp::userChanged() {
+void PrefsApp::userChanged(const std::string& path) {
     cfg_.load(configDir_);
-    design().reload();
-    applyTextRendering();
+    userTime_ = fileWriteTime(Config::userPath());
+    // Шрифты и цвета перечитываем, только если поменяли оформление: Dock, строка меню, движение их не трогают
+    static const char* kNoDesign[] = {"theme.dock.", "motion.", "theme.menuBar.", "theme.spotlight", "theme.controlCenter.", "theme.trayPopup.",
+                                      "theme.menu.", "theme.desktopMenu", "theme.titleDoubleClick", "theme.revealDesktopOnClick",
+                                      "theme.hotCorners", "theme.volumeFeedback"};
+    bool design = true;
+    for (const char* p : kNoDesign)
+        if (path.rfind(p, 0) == 0) design = false;
+    designPending_ |= design;
+    if (!userPending_) {
+        userPending_ = true;
+        SetTimer(wnd_, kTimerUserApply, 0, nullptr);
+    }
+}
+
+void PrefsApp::applyUserChange() {
+    userPending_ = false;
+    if (designPending_) {
+        designPending_ = false;
+        design().reload();
+        applyTextRendering();
+    }
     // Оболочка перечитывает настройки сразу (а не по наблюдению за файлом)
     ctx_.shell("{\"cmd\":\"reload\"}");
     win_.refresh();
@@ -331,6 +358,11 @@ bool PrefsApp::init() {
         if (n == 3) win_.setHeight(h); // --at x,y,высота
     }
     if (opts_.scroll > 0) win_.testScrollTo(opts_.scroll);
+    if (!opts_.click.empty() || !opts_.hold.empty()) win_.ignoreRealMouse(true);
+    if (!opts_.click.empty()) {
+        float cx = 0, cy = 0;
+        if (swscanf_s(opts_.click.c_str(), L"%f,%f", &cx, &cy) == 2) win_.testClick(cx, cy);
+    }
     if (!opts_.hold.empty()) {
         float hx = 0, hy = 0;
         if (swscanf_s(opts_.hold.c_str(), L"%f,%f", &hx, &hy) == 2) {
@@ -646,11 +678,15 @@ LRESULT PrefsApp::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             win_.refresh();
             win_.invalidate();
             TLOG("settings: config reloaded");
+        } else if (wp == kTimerUserApply) {
+            KillTimer(wnd_, kTimerUserApply);
+            applyUserChange();
         } else if (wp == kTimerUser) {
             KillTimer(wnd_, kTimerUser);
             static FILETIME last{};
             const FILETIME t = fileWriteTime(Config::userPath());
-            if (CompareFileTime(&t, &last) != 0) {
+            // Свою запись мы уже применили — чужая (меню Dock, галерея Пункта управления) перечитывается
+            if (CompareFileTime(&t, &last) != 0 && CompareFileTime(&t, &userTime_) != 0) {
                 last = t;
                 cfg_.load(configDir_);
                 design().reload();

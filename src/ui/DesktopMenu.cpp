@@ -129,6 +129,13 @@ void DesktopMenu::onWorker(LPARAM data) {
 
 // ───────────────────────────── правый клик ─────────────────────────────
 
+void DesktopMenu::iconAt(POINT pt, std::function<void(bool icon)> done) {
+    desk_.post([this, pt, done] {
+        const bool icon = viewD_.attach() && viewD_.hitTest(pt) >= 0;
+        postUi([done, icon] { done(icon); });
+    });
+}
+
 void DesktopMenu::rightClick(POINT pt, bool keyboard) {
     const uint64_t serial = ++serial_;
     if (testContext) {

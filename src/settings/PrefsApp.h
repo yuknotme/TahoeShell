@@ -27,6 +27,7 @@ struct LaunchOptions {
     std::wstring at;            // --at x,y[,высота]: левый верхний угол окна и высота (снимки для сравнения с кадрами Mac)
     float scroll = 0;           // --scroll pt: прокрутка содержимого (снимки)
     std::wstring hold;          // --hold x,y: нажать и держать кнопку мыши в этой точке окна, pt (снимок зажатой ручки)
+    std::wstring click;         // --click x,y: нажать и отпустить (снимок листа или меню, которые открывает кнопка)
     std::wstring dumpPages;     // --dump-pages <файл>: все страницы и строки с текущими значениями
     float uiScale = 0;          // --ui-scale 1.25: масштаб поверх настроек (проверка 125/150 %)
     std::wstring verifyWrites;  // --verify-writes <файл>: запись настроек «туда и обратно» (PrefsVerify.cpp)
@@ -51,6 +52,8 @@ struct Ctx {
     }
     // Настройка TahoeShell (user.json) + оболочка перечитывает
     void setUser(const std::string& path, Json value) const;
+    // Несколько ключей разом — одно обновление страницы и оболочки (каждое перестраивает страницу)
+    void setUsers(std::vector<std::pair<std::string, Json>> values) const;
     const Theme& theme() const { return cfg->theme(); }
     const Motion& motion() const { return cfg->motion(); }
     // Команда основной оболочке (WM_COPYDATA окну TahoeShell.App): reload, editControls, quit, trayPin …
@@ -112,7 +115,9 @@ public:
     DeviceLists& devices();
     BrightnessService& brightness();
     void requestFrame();
-    void userChanged();                      // user.json записан — перечитать и сказать оболочке
+    // user.json записан: настройки перечитываются сразу, а шрифты, оболочка и страница — следом, когда кнопка доделала
+    // своё (запись идёт посреди её вызова); path — что поменяли (оформление перечитывается, только если нужно)
+    void userChanged(const std::string& path = {});
 
 private:
     static LRESULT CALLBACK wndProc(HWND, UINT, WPARAM, LPARAM);
@@ -134,6 +139,10 @@ private:
     void runSelfTestStep();
     void dumpPages(const std::wstring& path);      // PrefsVerify.cpp
     void verifyWrites(const std::wstring& path);
+
+    void applyUserChange();
+    bool userPending_ = false, designPending_ = false;
+    FILETIME userTime_{};          // наша последняя запись user.json — наблюдатель за файлом её пропускает
 
     LaunchOptions opts_;
     HWND wnd_ = nullptr;           // скрытое окно приложения: IPC, службы, захваты

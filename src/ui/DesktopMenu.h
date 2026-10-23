@@ -46,6 +46,8 @@ public:
     // Правый клик по рабочему столу (из хука): выделить, как Windows, и открыть меню. keyboard — клавиша меню или
     // Shift+F10: меню для выделенного, у первого выделенного значка (без выделения — у курсора)
     void rightClick(POINT screen, bool keyboard = false);
+    // Есть ли значок под точкой (экран) — ответ в поток интерфейса (щелчок по обоям: «Показывать Рабочий стол»)
+    void iconAt(POINT screen, std::function<void(bool icon)> done);
     // Самопроверка: что под кликом — без Проводника (false — рабочий стол не найден)
     std::function<bool(Context& c)> testContext;
     void onWorker(LPARAM data); // WM_APP_DESKTOP: задача потока интерфейса от потоков рабочего стола

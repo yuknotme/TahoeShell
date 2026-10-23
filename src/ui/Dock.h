@@ -84,6 +84,7 @@ public:
     bool create(const Env& env, const MonitorInfo& monitor);
     void destroy();
     void applyConfig();
+    void liveChanged() { markDirty(); } // размер поменяли в памяти (ползунок настроек тянут) — перерисовать
     void setMonitor(const MonitorInfo& monitor, Backdrop* backdrop);
     void setFullscreenHidden(bool hidden);
 

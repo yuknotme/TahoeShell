@@ -53,6 +53,21 @@ void InputHooks::setDesktopMenu(bool on) {
     if (threadId_) PostThreadMessageW(threadId_, kMsgUpdate, 0, 0);
 }
 
+void InputHooks::setHotCorners(unsigned mask) {
+    corners_ = mask;
+    if (threadId_) PostThreadMessageW(threadId_, kMsgUpdate, 0, 0);
+}
+
+void InputHooks::setTitleDoubleClick(bool on) {
+    title_ = on;
+    if (threadId_) PostThreadMessageW(threadId_, kMsgUpdate, 0, 0);
+}
+
+void InputHooks::setWallpaperClick(bool on) {
+    wallpaper_ = on;
+    if (threadId_) PostThreadMessageW(threadId_, kMsgUpdate, 0, 0);
+}
+
 void InputHooks::acknowledge() { oldestUnacked_ = 0; }
 
 void InputHooks::threadMain() {
@@ -70,7 +85,7 @@ void InputHooks::threadMain() {
 void InputHooks::updateHooks() {
     HINSTANCE inst = GetModuleHandleW(nullptr);
     // Клавиатура: пока открыто меню, и всегда при своём меню рабочего стола (клавиша меню, Shift+F10)
-    const bool wantMouse = menu_ || popup_ || desktop_, wantKeys = menu_ || desktop_;
+    const bool wantMouse = menu_ || popup_ || desktop_ || corners_ || title_ || wallpaper_, wantKeys = menu_ || desktop_;
     if (wantMouse && !mouse_) {
         mouse_ = SetWindowsHookExW(WH_MOUSE_LL, mouseProc, inst, 0);
         swallowed_ = 0; // без хука отпускания могли пройти мимо — старые отметки не в счёт
@@ -124,6 +139,24 @@ void closeNativeMenus() {
             PostMessageW(w, WM_KEYDOWN, VK_ESCAPE, 0);
             PostMessageW(w, WM_KEYUP, VK_ESCAPE, 0xC0000001);
         }
+}
+
+} // namespace
+
+namespace {
+
+// Угол монитора под точкой: 0 — левый верхний, 1 — правый верхний, 2 — левый нижний, 3 — правый нижний; −1 — не угол
+int cornerAt(POINT p) {
+    HMONITOR mon = MonitorFromPoint(p, MONITOR_DEFAULTTONULL);
+    MONITORINFO mi{sizeof(mi)};
+    if (!mon || !GetMonitorInfoW(mon, &mi)) return -1;
+    const RECT& r = mi.rcMonitor;
+    const bool l = p.x <= r.left, t = p.y <= r.top, rt = p.x >= r.right - 1, b = p.y >= r.bottom - 1;
+    if (t && l) return 0;
+    if (t && rt) return 1;
+    if (b && l) return 2;
+    if (b && rt) return 3;
+    return -1;
 }
 
 } // namespace
@@ -208,7 +241,51 @@ bool InputHooks::onMouse(WPARAM wp, const MSLLHOOKSTRUCT& m) {
         post(WM_APP_DESKTOP_RCLICK, 0, pt);
         return true;
     }
+    // Двойное нажатие на строку заголовка чужого окна — наше действие (настройка «Рабочий стол и Dock»), второе нажатие
+    // окну не достаётся. Строку заголовка спрашиваем у самого окна (WM_NCHITTEST): так узнаются и нарисованные
+    // программой заголовки (браузеры). Обои: запоминаем нажатие, щелчок — когда отпустили там же
+    if (wp == WM_LBUTTONDOWN && !injected && !menu_ && !popup_) {
+        const bool dbl = lastLeftTime_ != 0 && m.time - lastLeftTime_ <= GetDoubleClickTime() &&
+                         std::abs(m.pt.x - lastLeft_.x) <= GetSystemMetrics(SM_CXDOUBLECLK) / 2 &&
+                         std::abs(m.pt.y - lastLeft_.y) <= GetSystemMetrics(SM_CYDOUBLECLK) / 2;
+        lastLeftTime_ = dbl ? 0 : m.time;
+        lastLeft_ = m.pt;
+        if (dbl && title_ && !stalled()) {
+            HWND w = WindowFromPoint(m.pt);
+            HWND root = w ? GetAncestor(w, GA_ROOT) : nullptr;
+            DWORD_PTR hit = HTNOWHERE;
+            if (root && !desktopAt(m.pt) &&
+                SendMessageTimeoutW(root, WM_NCHITTEST, 0, MAKELPARAM((SHORT)m.pt.x, (SHORT)m.pt.y), SMTO_ABORTIFHUNG, 50, &hit) &&
+                hit == HTCAPTION) {
+                swallowed_ |= kLeft;
+                post(WM_APP_TITLE_DBLCLK, 0, (LPARAM)root);
+                return true;
+            }
+        }
+        wallDown_ = wallpaper_ && desktopAt(m.pt);
+        wallDownPt_ = m.pt;
+    }
+    if (wp == WM_LBUTTONUP && !injected && wallDown_) {
+        wallDown_ = false;
+        if (!menu_ && !popup_ && std::abs(m.pt.x - wallDownPt_.x) <= GetSystemMetrics(SM_CXDRAG) &&
+            std::abs(m.pt.y - wallDownPt_.y) <= GetSystemMetrics(SM_CYDRAG) && desktopAt(m.pt))
+            post(WM_APP_WALLPAPER_CLICK, 0, pt);
+    }
     if (wp == WM_MOUSEMOVE) {
+        // Активные углы: упёрся в угол — действие; снова — когда ушёл от угла дальше 8 px и вернулся
+        if (!injected && corners_.load()) {
+            const int c = cornerAt(m.pt);
+            if (cornerIn_ >= 0) {
+                if (c != cornerIn_ && (std::abs(m.pt.x - cornerPt_.x) > 8 || std::abs(m.pt.y - cornerPt_.y) > 8)) {
+                    post(WM_APP_HOT_CORNER, (WPARAM)cornerIn_, 0);
+                    cornerIn_ = -1;
+                }
+            } else if (c >= 0 && (corners_.load() & (1u << c)) && !menu_) {
+                cornerIn_ = c;
+                cornerPt_ = m.pt;
+                post(WM_APP_HOT_CORNER, (WPARAM)c, 1);
+            }
+        }
         if (rightDesktop_ && !rightDrag_ &&
             (std::abs(m.pt.x - rightDown_.x) > GetSystemMetrics(SM_CXDRAG) || std::abs(m.pt.y - rightDown_.y) > GetSystemMetrics(SM_CYDRAG)))
             rightDrag_ = true;

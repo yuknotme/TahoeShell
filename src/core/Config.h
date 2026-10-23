@@ -541,6 +541,12 @@ struct Theme {
     float cornerExponent = 2.6f;
     float scrollLine = 20.0f;   // pt на одну «строку» прокрутки колесом (строк за щелчок — из настроек Windows)
     bool desktopMenu = true;    // правый клик по рабочему столу — меню Finder вместо меню Windows
+    // «Рабочий стол и Dock» (Системные настройки): двойное нажатие на строку заголовка окна — "zoom" (развернуть, как
+    // Windows), "fill" (заполнить экран), "minimize" (убрать в Dock), "none"; нажатие на обои открывает рабочий стол;
+    // активные углы — левый верхний, правый верхний, левый нижний, правый нижний ("" — ничего)
+    std::string titleDoubleClick = "zoom";
+    bool revealDesktopOnClick = false;
+    std::array<std::string, 4> hotCorners;
 };
 
 struct Motion {
@@ -647,6 +653,12 @@ public:
     const Json& user(const std::string& path) const;
     static std::wstring userPath();
     void setGlassDebug(GlassDebug mode) { theme_.glassDebug = mode; }
+    // Ползунки «Размер» и «Размер увеличения» Системных настроек тянут — Dock меняется сразу, только в памяти
+    void setDockLive(float iconSize, bool magnification, float magnifiedSize) {
+        theme_.dock.iconSize = std::clamp(iconSize, theme_.dock.minIconSize, theme_.dock.maxIconSize);
+        theme_.dock.magnification = magnification;
+        theme_.dock.magnifiedSize = std::max(magnifiedSize, theme_.dock.iconSize);
+    }
     // Живое изменение размера Dock (перетаскивание разделителя); сохранение — setUser + load()
     void setDockIconSizeLive(float iconSize) {
         float k = theme_.dock.magnifiedSize / std::max(1.0f, theme_.dock.iconSize);
@@ -654,6 +666,12 @@ public:
         theme_.dock.magnifiedSize = iconSize * k;
     }
     void setAutohideForTest(bool on) { motion_.dock.autohide = on; }
+    // Самопроверка «Рабочего стола и Dock» (только в памяти)
+    void setWindowPrefsForTest(std::string title, bool reveal, std::array<std::string, 4> corners) {
+        theme_.titleDoubleClick = std::move(title);
+        theme_.revealDesktopOnClick = reveal;
+        theme_.hotCorners = std::move(corners);
+    }
     void setMenuBarControlsForTest(std::vector<std::string> list) { theme_.menuBar.controls = std::move(list); }
     // Самопроверка «Джинна»: эффект включён и окно сворачивается в Dock, что бы ни стояло в настройках (только в памяти)
     void setMinimizeForTest() {

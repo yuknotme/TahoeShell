@@ -103,7 +103,10 @@ PrefsTheme::PrefsTheme() {
     l.sidebarSheetFade = {0, 0, 0, 0.65f}; // [M] s8: под листом пункты боковой панели бледнеют (текст 2 → 165)
     l.knobGlassFill = {1, 1, 1, 0.30f};    // [≈] стеклянная ручка ползунка в светлом
     l.knobGlassRimLight = {1, 1, 1, 0.90f};
+    l.knobGlassRimSide = {1, 1, 1, 0.60f};
     l.knobGlassRimShade = {0, 0, 0, 0.16f};
+    l.knobGlassGlow = {0, 0, 0, 0.05f};
+    l.sliderFillPressed = {0.12f, 0.49f, 1.0f, 1}; // [≈] заливка светлеет, пока ручку держат
     l.sheetRimInner = {0, 0, 0, 0};
 
     PrefsColors& d = dark;
@@ -141,7 +144,7 @@ PrefsTheme::PrefsTheme() {
     d.switchOn = {0.04f, 0.52f, 1.0f, 1};
     d.switchKnob = {0.92f, 0.92f, 0.93f, 1};
     d.switchKnobShadow = {0, 0, 0, 0.35f};
-    d.sliderTrack = {1, 1, 1, 0.15f};
+    d.sliderTrack = {1, 1, 1, 0.095f}; // [M] s8 #74, #462: полоса 55–57 на группе 37–38 (+18…20)
     d.sliderFill = {0.04f, 0.52f, 1.0f, 1};
     d.sliderKnob = {0.92f, 0.92f, 0.93f, 1};
     d.sliderKnobShadow = {0, 0, 0, 0.4f};
@@ -176,9 +179,12 @@ PrefsTheme::PrefsTheme() {
     d.sheetRimOuter = {0, 0, 0, 1};        // [M] s8: тёмный лист — чёрная линия снаружи
     d.windowOutline = {0, 0, 0, 0.95f};    // [M] s7, s8: тёмное окно — чёрная линия 1 px снаружи светлой кромки
     d.sidebarSheetFade = {0, 0, 0, 0.6f};
-    d.knobGlassFill = {1, 1, 1, 0.08f};    // [M] s8: стеклянная ручка ползунка
-    d.knobGlassRimLight = {1, 1, 1, 0.24f};
-    d.knobGlassRimShade = {0, 0, 0, 0.28f};
+    d.knobGlassFill = {1, 1, 1, 0.085f};   // [M] s8: стеклянная ручка ползунка
+    d.knobGlassRimLight = {1, 1, 1, 0.16f};
+    d.knobGlassRimSide = {1, 1, 1, 0.15f};
+    d.knobGlassRimShade = {0, 0, 0, 0.05f};
+    d.knobGlassGlow = {1, 1, 1, 0.05f};
+    d.sliderFillPressed = {0.16f, 0.53f, 1.0f, 1}; // [M] s8 #74 → #462: 27/110/246 → 57/113/248
     d.sheetRimInner = {1, 1, 1, 0.18f};    // и светлая 73 внутри
 }
 

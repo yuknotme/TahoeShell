@@ -335,6 +335,7 @@ bool App::init() {
     quickLook_.setAppWindow(wnd_);
     InputHooks::get().desktopBusy = [this] { return desktopMenu_.busy(); };
     InputHooks::get().setDesktopMenu(cfg_.theme().desktopMenu);
+    applyWindowPrefs();
     gallery_.init(popupEnv);
     gallery_.setControls(&controls_);
     gallery_.artwork = [this] { return cc_.artwork(); };
@@ -508,6 +509,9 @@ void App::shutdown() {
     viewOptions_.destroy();
     quickLook_.destroy();
     InputHooks::get().setDesktopMenu(false);
+    InputHooks::get().setHotCorners(0);
+    InputHooks::get().setTitleDoubleClick(false);
+    InputHooks::get().setWallpaperClick(false);
     InputHooks::get().stop();
     desktopMenu_.shutdown();
     media_.stop();
@@ -631,6 +635,7 @@ void App::reloadConfig() {
     cc_.layoutChanged(); // набор модулей могли сменить (настройки, user.json)
     gallery_.refresh();
     InputHooks::get().setDesktopMenu(cfg_.theme().desktopMenu);
+    applyWindowPrefs();
     menuWindow_ = nullptr;
     updateAppMenus(GetForegroundWindow());
 }
@@ -713,7 +718,8 @@ bool App::onShellCommand(const std::string& json) {
     const std::string cmd = j["cmd"].str("");
     // Список значков трея нужен настройкам сразу (они читают файл после ответа) — пишется здесь же: только чтение
     if (cmd == "exportTray") return exportTray(widen(j["path"].str("")));
-    if (cmd != "reload" && cmd != "editControls" && cmd != "quit" && cmd != "trayPin" && cmd != "desktopIcons") return false;
+    if (cmd != "reload" && cmd != "editControls" && cmd != "quit" && cmd != "trayPin" && cmd != "desktopIcons" && cmd != "dockLive")
+        return false;
     // Остальное — после WM_COPYDATA: он приходит и посреди ожидания COM, когда наш код может быть на полпути
     PostMessageW(wnd_, WM_APP_SHELLCMD, 0, (LPARAM) new std::string(json));
     return true;
@@ -726,6 +732,12 @@ void App::runShellCommand(const std::string& json) {
         const bool allBefore = cfg_.theme().menuBar.allMonitors;
         reloadConfig();
         if (cfg_.theme().menuBar.allMonitors != allBefore) checkMonitors(true); // пересоздать строки меню
+    } else if (cmd == "dockLive") {
+        // Ползунки «Размер» и «Размер увеличения» тянут: Dock меняется сразу, только в памяти (в файл — при отпускании)
+        const auto& d = cfg_.theme().dock;
+        cfg_.setDockLive((float)j["iconSize"].num(d.iconSize), j["magnification"].boolean(d.magnification),
+                         (float)j["magnifiedSize"].num(d.magnifiedSize));
+        dock_.liveChanged();
     } else if (cmd == "editControls") {
         startEditingControls();
     } else if (cmd == "quit") {
@@ -1216,6 +1228,18 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         if (!cd || cd->dwData != 0x54534853 || !cd->lpData) return FALSE;
         return onShellCommand(std::string((const char*)cd->lpData, cd->cbData)) ? TRUE : FALSE;
     }
+    case WM_APP_HOT_CORNER:
+        InputHooks::get().acknowledge();
+        hotCorner((int)wp, lp != 0);
+        return 0;
+    case WM_APP_TITLE_DBLCLK:
+        InputHooks::get().acknowledge();
+        titleDoubleClick((HWND)lp);
+        return 0;
+    case WM_APP_WALLPAPER_CLICK:
+        InputHooks::get().acknowledge();
+        wallpaperClick(POINT{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
+        return 0;
     case WM_APP_SHELLCMD: {
         std::unique_ptr<std::string> json(reinterpret_cast<std::string*>(lp));
         if (json) runShellCommand(*json);

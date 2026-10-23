@@ -14,11 +14,11 @@ using namespace b;
 
 namespace {
 
-// Запись во время перетаскивания ползунка — не чаще раза в 40 мс (оболочка перечитывает настройки на каждую)
+// Команда оболочке во время перетаскивания ползунка — не чаще раза в 16 мс (кадр 60 Гц)
 bool throttle(bool final) {
     static ULONGLONG last = 0;
     const ULONGLONG now = GetTickCount64();
-    if (!final && now - last < 40) return false;
+    if (!final && now - last < 16) return false;
     last = now;
     return true;
 }
@@ -69,10 +69,131 @@ std::string defaultBrowserKey() {
     return narrow(prog);
 }
 
+// «Активные углы…» [M] s8 #17940–18060: лист без заголовка — четыре кнопки выбора вокруг картинки рабочего стола
+// (кнопки 308 × 24 в 13 от краёв группы, ряды — 25 и 71 от её верха; картинка 98 × 68 по центру, с уголками) и «Готово».
+// Действия выполняет оболочка (app/WindowActions.cpp); чего у Windows нет — пункт недоступен
+void hotCornersSheet(const Ctx& c) {
+    auto options = std::make_shared<std::vector<Option>>(std::vector<Option>{
+        opt("missionControl", L"Mission Control"), opt("appWindows", L"Окна приложения"), opt("desktop", L"Рабочий стол"),
+        opt("notifications", L"Центр уведомлений"), opt("apps", L"Приложения", true), opt("quickNote", L"Короткая заметка", true),
+        opt("screensaver", L"Запустить заставку", true), opt("noScreensaver", L"Отключить заставку"),
+        opt("displaySleep", L"Перевести дисплей в режим сна", true), opt("lock", L"Блокировка экрана", true), opt("", L"-", true)});
+    for (Option& o : *options)
+        if (o.key == "appWindows" || o.key == "quickNote") o.enabled = false; // у Windows нет «окон одной программы» и заметок
+    PrefsWindow* win = c.win;
+    const auto& T = win->T();
+    // Клетки: 0 — левый верхний, 1 — правый верхний, 2 — левый нижний, 3 — правый нижний
+    auto cell = [win, &T](RectF row, int i) {
+        const float w = win->pt(T.cornerPopupWidth), h = win->pt(T.cornerPopupHeight), inset = win->pt(T.cornerPopupInset);
+        const float x = (i % 2 == 0) ? row.x + inset : row.right() - inset - w;
+        const float cy = row.y + win->pt(i < 2 ? T.cornerRow1 : T.cornerRow2);
+        return RectF{x, cy - h / 2, w, h};
+    };
+    auto titleOf = [options](const std::string& key) {
+        for (const Option& o : *options)
+            if (o.key == key) return o.title;
+        return std::wstring(L"-");
+    };
+    Row grid;
+    grid.kind = Kind::Custom;
+    grid.id = "corners";
+    grid.height = [win, &T](float) { return win->pt(T.cornerRowHeight); };
+    grid.draw = [c, cell, titleOf](DrawCtx& d) {
+        PrefsWindow& w = *d.win;
+        const auto& T = w.T();
+        const PrefsColors& C = w.C();
+        for (int i = 0; i < 4; ++i) {
+            const RectF r = cell(d.rect, i);
+            w.fillRound(d.d2d, r, w.pt(T.cornerPopupRadius), C.button);
+            design().drawText(d.d2d, w.font(T.textSize), titleOf(c.theme().hotCorners[(size_t)i]),
+                              D2D1::RectF(r.x + w.pt(10), r.y, r.right() - w.pt(24), r.bottom()), w.brush(C.label));
+            design().drawSymbol(d.d2d, "chevron.up.chevron.down", D2D1::Point2F(r.right() - w.pt(13), r.cy()), w.pt(T.popupGlyph),
+                                w.brush(C.label), DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        }
+        // Картинка рабочего стола (как обои «Обоев»), в углах — белые уголки с тёмной кромкой
+        const RectF pic{d.rect.cx() - w.pt(T.cornerPictureWidth) / 2, d.rect.cy() - w.pt(T.cornerPictureHeight) / 2, w.pt(T.cornerPictureWidth),
+                        w.pt(T.cornerPictureHeight)};
+        const std::wstring file = win::currentWallpaper();
+        ID2D1Bitmap* bmp = file.empty() ? nullptr : w.imageFor(file);
+        if (!bmp && !file.empty()) w.requestImage(file);
+        const COLORREF dc = win::desktopColor();
+        d.d2d->FillRectangle(toD2D(pic), w.brush(file.empty() ? Color{GetRValue(dc) / 255.0f, GetGValue(dc) / 255.0f, GetBValue(dc) / 255.0f, 1}
+                                                              : C.wallTileFill));
+        if (bmp) {
+            const D2D1_SIZE_F bs = bmp->GetSize();
+            const float k = std::max(pic.w / std::max(1.0f, bs.width), pic.h / std::max(1.0f, bs.height));
+            const float bw = bs.width * k, bh = bs.height * k;
+            d.d2d->PushAxisAlignedClip(toD2D(pic), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            const D2D1_RECT_F dst = D2D1::RectF(pic.cx() - bw / 2, pic.cy() - bh / 2, pic.cx() + bw / 2, pic.cy() + bh / 2);
+            d.d2d->DrawBitmap(bmp, &dst, 1, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, nullptr);
+            d.d2d->PopAxisAlignedClip();
+        }
+        const float s = w.pt(T.cornerMark);
+        for (int i = 0; i < 4; ++i) {
+            const float x = i % 2 == 0 ? pic.x : pic.right(), y = i < 2 ? pic.y : pic.bottom();
+            const float dx = i % 2 == 0 ? s : -s, dy = i < 2 ? s : -s;
+            ComPtr<ID2D1PathGeometry> tri;
+            ComPtr<ID2D1GeometrySink> sink;
+            if (FAILED(w.device()->d2dFactory->CreatePathGeometry(&tri)) || FAILED(tri->Open(&sink))) continue;
+            sink->BeginFigure(D2D1::Point2F(x, y), D2D1_FIGURE_BEGIN_FILLED);
+            sink->AddLine(D2D1::Point2F(x + dx, y));
+            sink->AddLine(D2D1::Point2F(x, y + dy));
+            sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+            sink->Close();
+            d.d2d->FillGeometry(tri.Get(), w.brush(Color{1, 1, 1, 1}));
+            d.d2d->DrawGeometry(tri.Get(), w.brush(Color{0, 0, 0, 0.6f}), std::max(1.0f, w.pt(0.75f)));
+        }
+    };
+    grid.mouse = [c, cell, options](UINT msg, float x, float y) {
+        if (msg != WM_LBUTTONDOWN) return false;
+        PrefsWindow& w = *c.win;
+        const RectF row{0, 0, w.pt(w.T().cornerSheetWidth) - w.pt(w.T().sheetPad) * 2, w.pt(w.T().cornerRowHeight)};
+        for (int i = 0; i < 4; ++i) {
+            const RectF r = cell(row, i);
+            if (!r.contains(x, y)) continue;
+            const std::string cur = c.theme().hotCorners[(size_t)i];
+            // Меню ложится на кнопку: отмеченный пункт — на месте её текста (как у кнопок выбора)
+            const auto& mt = w.config()->theme().menu;
+            int idx = 0, seps = 0;
+            for (size_t k = 0; k < options->size(); ++k) {
+                if ((*options)[k].separatorBefore && k > 0) ++seps;
+                if ((*options)[k].key == cur) {
+                    idx = (int)k;
+                    break;
+                }
+            }
+            POINT cursor{};
+            GetCursorPos(&cursor);
+            const float itemY = w.pt(mt.paddingV) + idx * w.pt(mt.itemHeight) + seps * w.pt(mt.separatorHeight) + w.pt(mt.itemHeight) / 2;
+            const POINT at{cursor.x - (LONG)std::lround(x - r.x) + (LONG)std::lround(w.pt(10) - w.pt(mt.textInset)),
+                           cursor.y - (LONG)std::lround(y - r.cy()) - (LONG)std::lround(itemY)};
+            w.popupMenu(*options, cur, [c, i](const std::string& key) {
+                std::array<std::string, 4> list = c.theme().hotCorners;
+                list[(size_t)i] = key;
+                Json arr = Json::array();
+                for (const std::string& k : list) arr.push(Json(k));
+                c.setUser("theme.hotCorners", std::move(arr));
+            }, at);
+            return true;
+        }
+        return false;
+    };
+    grid.keywords = {"активные углы", "углы экрана", "hot corners"};
+    Sheet s;
+    s.width = T.cornerSheetWidth;
+    s.groups.push_back(group({grid}));
+    s.buttons.push_back({L"Готово", {}, true, true});
+    c.sheet(std::move(s));
+}
+
 } // namespace
 
 void registerShellPanes(Registry& r) {
     // ───────────── Рабочий стол и Dock ─────────────
+    // [M] s8 #15240–18630 (тёмное): «Панель Dock» — ползунки размера и увеличения, расположение, анимация, двойное нажатие
+    // на заголовок, «в значок приложения»; автоскрытие, анимация запуска, индикаторы; «Рабочий стол и Постановщик»;
+    // браузер; «Окна» (плитки); «Mission Control»; внизу «Активные углы…» и «?». Чего у Windows нет (Постановщик,
+    // виджеты, вкладки документов, Spaces) — строк нет (docs/architecture.md → «Отличия от macOS»)
     r.page("dock", [](const Ctx& c) {
         const Theme& th = c.theme();
         const Motion& mo = c.motion();
@@ -81,7 +202,17 @@ void registerShellPanes(Registry& r) {
         p.toolbarTitleAlways = true;
         p.helpUri = L"https://support.apple.com/ru-ru/guide/mac-help/mchlp1119/mac";
 
-        // [M] s5: «Панель Dock» — два ползунка рядом: «Размер» и «Размер увеличения» (крайнее левое — «выкл.»)
+        // Пока ползунок тянут, Dock меняется сразу — в памяти оболочки (команда dockLive); в файл — когда отпустили
+        auto dockLive = [c](double icon, bool mag, double magSize) {
+            char buf[160];
+            snprintf(buf, sizeof(buf), "{\"cmd\":\"dockLive\",\"iconSize\":%.1f,\"magnification\":%s,\"magnifiedSize\":%.1f}", icon,
+                     mag ? "true" : "false", magSize);
+            c.shell(buf);
+        };
+        // «Размер увеличения»: крайнее левое — выкл., дальше — от чуть больше значка до 128
+        auto magSizeFor = [](double v, double icon) { return std::max(icon + 4, icon + (128.0 - icon) * std::clamp((v - 0.08) / 0.92, 0.0, 1.0)); };
+
+        // [M] s5, s8: «Панель Dock» — два ползунка рядом: «Размер» и «Размер увеличения» (крайнее левое — «выкл.»)
         Row sizes;
         sizes.kind = Kind::SliderPair;
         sizes.id = "dock.size";
@@ -91,8 +222,13 @@ void registerShellPanes(Registry& r) {
         sizes.min = th.dock.minIconSize;
         sizes.max = th.dock.maxIconSize;
         sizes.number = [&th] { return (double)th.dock.iconSize; };
-        sizes.setNumber = [c](double v, bool final) {
-            if (throttle(final)) c.setUser("theme.dock.iconSize", Json(std::round(v)));
+        sizes.setNumber = [c, dockLive](double v, bool final) {
+            const auto& d = c.theme().dock;
+            if (!final) {
+                if (throttle(false)) dockLive(v, d.magnification, std::max<double>(d.magnifiedSize, v));
+                return;
+            }
+            c.setUser("theme.dock.iconSize", Json(std::round(v)));
         };
         sizes.title2 = L"Размер увеличения";
         sizes.minLabel2 = L"выкл.  малый";
@@ -105,27 +241,42 @@ void registerShellPanes(Registry& r) {
             if (!th.dock.magnification) return 0.0;
             return 0.08 + 0.92 * std::clamp((th.dock.magnifiedSize - th.dock.iconSize) / std::max(1.0, 128.0 - th.dock.iconSize), 0.0, 1.0);
         };
-        sizes.setNumber2 = [c](double v, bool final) {
-            if (!throttle(final)) return;
-            if (v < 0.04) {
-                c.setUser("theme.dock.magnification", Json(false));
+        sizes.setNumber2 = [c, dockLive, magSizeFor](double v, bool final) {
+            const auto& d = c.theme().dock;
+            const bool mag = v >= 0.04;
+            const double size = mag ? magSizeFor(v, d.iconSize) : (double)d.magnifiedSize;
+            if (!final) {
+                if (throttle(false)) dockLive(d.iconSize, mag, size);
                 return;
             }
-            const double icon = c.theme().dock.iconSize;
-            const double size = icon + (128.0 - icon) * std::clamp((v - 0.08) / 0.92, 0.0, 1.0);
-            if (!c.theme().dock.magnification) c.setUser("theme.dock.magnification", Json(true));
-            c.setUser("theme.dock.magnifiedSize", Json(std::round(std::max(size, icon + 4))));
+            // Оба значения — одной записью: каждая запись перестраивает страницу
+            if (mag) c.setUsers({{"theme.dock.magnification", Json(true)}, {"theme.dock.magnifiedSize", Json(std::round(size))}});
+            else c.setUser("theme.dock.magnification", Json(false));
         };
         sizes.keywords = {"увеличение", "magnification", "размер dock"};
-        p.groups.push_back(group({sizes}, L"Панель Dock"));
 
-        p.groups.push_back(group({
+        // [M] s8: «Расположение Dock на экране — Слева / Внизу / Справа». Dock TahoeShell — только внизу
+        Row position = popup("dock.position", L"Расположение Dock на экране", {opt("left", L"Слева"), opt("bottom", L"Внизу"), opt("right", L"Справа")},
+                             [] { return std::string("bottom"); }, [](const std::string&) {});
+        position.options[0].enabled = position.options[2].enabled = false;
+        position.keywords = {"положение", "слева", "справа", "position"};
+        // [M] s8: двойное нажатие на строку заголовка любого окна — делает оболочка (хук мыши, app/WindowActions.cpp)
+        Row title = popup("windows.titleDoubleClick", L"Действие при двойном нажатии на строку заголовка окна",
+                          {opt("fill", L"Заполнить экран"), opt("zoom", L"Увеличить окно"), opt("minimize", L"Убрать окно в Dock"),
+                           opt("none", L"Без действия")},
+                          [&th] { return th.titleDoubleClick; }, [c](const std::string& v) { c.setUser("theme.titleDoubleClick", Json(v)); });
+        title.keywords = {"двойное нажатие", "заголовок", "развернуть", "title bar"};
+        // [M] s8: ползунки — своя группа под заголовком «Панель Dock», кнопки выбора — следующая
+        p.groups.push_back(group({sizes}, L"Панель Dock"));
+        p.groups.push_back(group({position}));
+        p.groups.back().rows.push_back(
             popup("dock.genie", L"Анимация окон, убираемых в Dock", {opt("true", L"Джинн"), opt("false", L"Простое уменьшение")},
                   [&mo] { return std::string(mo.dock.genie.enabled ? "true" : "false"); },
-                  [c](const std::string& v) { c.setUser("motion.dock.genie.enabled", Json(v == "true")); }),
-            toggle("dock.minimizeInto", L"Убирать окно в Dock в значок приложения", [&th] { return th.dock.minimizeIntoAppIcon; },
-                   [c](bool on) { c.setUser("theme.dock.minimizeInto", Json(on ? "appIcon" : "dock")); }),
-        }));
+                  [c](const std::string& v) { c.setUser("motion.dock.genie.enabled", Json(v == "true")); }));
+        p.groups.back().rows.push_back(title);
+        p.groups.back().rows.push_back(toggle("dock.minimizeInto", L"Убирать окно в Dock в значок приложения",
+                                              [&th] { return th.dock.minimizeIntoAppIcon; },
+                                              [c](bool on) { c.setUser("theme.dock.minimizeInto", Json(on ? "appIcon" : "dock")); }));
         p.groups.push_back(group({
             toggle("dock.autohide", L"Автоматически скрывать/показывать Dock", [&mo] { return mo.dock.autohide; },
                    [c](bool on) { c.setUser("motion.dock.autohide.enabled", Json(on)); }),
@@ -151,7 +302,7 @@ void registerShellPanes(Registry& r) {
             }));
         }
 
-        // Рабочий стол [M] s5 «Рабочий стол и Постановщик» (Постановщика в Windows нет)
+        // Рабочий стол [M] s5, s8 «Рабочий стол и Постановщик» (Постановщика в Windows нет)
         Row items;
         items.kind = Kind::Checks;
         items.id = "desktop.items";
@@ -164,8 +315,16 @@ void registerShellPanes(Registry& r) {
                 win::setRegDword(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", L"HideIcons", on ? 0 : 1);
         }};
         items.keywords = {"значки рабочего стола", "icons"};
+        // [M] s8: «Показывать Рабочий стол при нажатии на обои — Всегда / Только в Постановщике»; Постановщика нет —
+        // второе значение честно «Никогда». Щелчок по обоям — Win+D (окна уходят, повторный щелчок их возвращает)
+        Row reveal = popup("desktop.reveal", L"Показывать Рабочий стол при нажатии на обои", {opt("always", L"Всегда"), opt("never", L"Никогда")},
+                           [&th] { return std::string(th.revealDesktopOnClick ? "always" : "never"); },
+                           [c](const std::string& v) { c.setUser("theme.revealDesktopOnClick", Json(v == "always")); },
+                           L"При нажатии на обоях окна убираются, и отображается Рабочий стол с объектами. Повторное нажатие "
+                           L"возвращает окна.");
+        reveal.keywords = {"обои", "показать рабочий стол", "win+d"};
         p.groups.push_back(group(
-            {items,
+            {items, reveal,
              toggle("desktop.menu", L"Меню рабочего стола в стиле macOS", [&th] { return th.desktopMenu; },
                     [c](bool on) { c.setUser("theme.desktopMenu", Json(on)); },
                     L"Правый клик по рабочему столу и значкам открывает меню Finder. Полное меню Windows — в его пункте «Показать "
@@ -189,7 +348,7 @@ void registerShellPanes(Registry& r) {
             p.groups.push_back(group({browser}));
         }
 
-        // Окна: привязка к краям (Snap Windows), перезапуск программ при входе
+        // Окна [M] s8: закрытие при завершении, затем плитки — привязка окон Windows (Snap)
         const wchar_t* adv = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced";
         p.groups.push_back(group(
             {toggle("windows.restart", L"Закрывать окна при завершении приложения",
@@ -203,16 +362,16 @@ void registerShellPanes(Registry& r) {
             toggle("snap", L"Перетягивать окна к левому или правому краю экрана, чтобы создать плитки",
                    [] { return win::spiBool(SPI_GETWINARRANGING); },
                    [](bool on) { win::setSpi(SPI_SETWINARRANGING, on ? TRUE : FALSE); }),
-            toggle("snap.flyout", L"Показывать варианты плиток при наведении на кнопку «Развернуть»",
-                   [adv] { return win::regDword(HKEY_CURRENT_USER, adv, L"EnableSnapAssistFlyout", 1) != 0; },
-                   [adv](bool on) {
-                       win::setRegDword(HKEY_CURRENT_USER, adv, L"EnableSnapAssistFlyout", on ? 1 : 0);
-                       win::broadcastSetting(L"TraySettings");
-                   }),
             toggle("snap.bar", L"Показывать варианты плиток при перетягивании окна к верхнему краю экрана",
                    [adv] { return win::regDword(HKEY_CURRENT_USER, adv, L"EnableSnapBar", 1) != 0; },
                    [adv](bool on) {
                        win::setRegDword(HKEY_CURRENT_USER, adv, L"EnableSnapBar", on ? 1 : 0);
+                       win::broadcastSetting(L"TraySettings");
+                   }),
+            toggle("snap.flyout", L"Показывать варианты плиток при наведении на кнопку «Развернуть»",
+                   [adv] { return win::regDword(HKEY_CURRENT_USER, adv, L"EnableSnapAssistFlyout", 1) != 0; },
+                   [adv](bool on) {
+                       win::setRegDword(HKEY_CURRENT_USER, adv, L"EnableSnapAssistFlyout", on ? 1 : 0);
                        win::broadcastSetting(L"TraySettings");
                    }),
             toggle("snap.assist", L"Предлагать окна для соседней плитки", [adv] { return win::regDword(HKEY_CURRENT_USER, adv, L"SnapAssist", 1) != 0; },
@@ -221,6 +380,21 @@ void registerShellPanes(Registry& r) {
                        win::broadcastSetting(L"TraySettings");
                    }),
         }));
+        // Mission Control [M] s8 — в Windows это «Представление задач» (Win+Tab) и рабочие столы
+        p.groups.push_back(group(
+            {toggle("mc.switch", L"При переключении на программу переключаться в пространство с открытыми окнами программы",
+                    [adv] { return win::regDword(HKEY_CURRENT_USER, adv, L"VirtualDesktopAltTabFilter", 1) == 0; },
+                    [adv](bool on) {
+                        // Alt+Tab показывает окна всех рабочих столов: выбранное окно переключает на свой стол
+                        win::setRegDword(HKEY_CURRENT_USER, adv, L"VirtualDesktopAltTabFilter", on ? 0 : 1);
+                        win::broadcastSetting(L"TraySettings");
+                    })},
+            L"Mission Control",
+            L"В Mission Control (в Windows — «Представление задач», Win+Tab) можно одновременно увидеть все открытые окна и "
+            L"рабочие столы."));
+
+        // [M] s8: внизу «Сочетания клавиш…», «Активные углы…» и «?»
+        p.buttons.push_back({L"Активные углы…", [c] { hotCornersSheet(c); }});
         return p;
     });
 

@@ -44,7 +44,7 @@ namespace tahoe {
     /* элементы управления */                                                                                                \
     X(switchWidth, 36) X(switchHeight, 16) X(switchKnobWidth, 21) X(switchKnobHeight, 13.5f) X(switchKnobInset, 1.25f)       \
     X(switchPressStretch, 0.12f) X(popupCircle, 20) X(popupGlyph, 11) X(popupTextGap, 12) X(popupRight, 13) X(buttonHeight, 24)                 \
-    X(buttonPadH, 13) X(buttonTextSize, 13) X(helpSize, 24) X(helpGap, 10) X(footerTop, 20) X(footerGap, 10)                 \
+    X(buttonPadH, 13) X(buttonRadius, 7) X(buttonTextSize, 13) X(helpSize, 24) X(helpGap, 10) X(footerTop, 20) X(footerGap, 10)                 \
     X(sliderTrack, 6) X(sliderKnobWidth, 20) X(sliderKnobHeight, 16) X(sliderWidth, 240) X(sliderTicks, 2) X(sliderTickGap, 4) \
     X(sliderTitleGap, 1.5f) X(sliderLabelGap, 3) X(sliderRowHeight, 69) X(sliderPairWidth1, 239) X(sliderPairX2, 277)          \
     X(sliderLabelSize, 10) X(sliderIcon, 13) X(sliderIconGap, 8) X(checkSize, 16) X(checkRadius, 4.5f) X(checkGap, 7)       \
@@ -69,9 +69,11 @@ namespace tahoe {
     X(progressBarHeight, 20) X(progressLegendY, 73) X(progressHeight, 85) X(progressRadius, 4) X(bleedGap, 10)                     \
     X(infoRowHeight, 38) X(trailingSize, 15) X(trailingGap, 10)                                                    \
     /* листы и предупреждения */                                                                                              \
-    X(knobPressWidth, 24) X(knobPressHeight, 20) X(knobPressRadius, 8) X(sheetWidth, 476) X(sheetRadius, 32.5f) X(sheetPad, 20) X(sheetTitleSize, 13) X(sheetButtonsHeight, 52)                    \
-    X(sheetShadowRadius, 20.5f) X(sheetShadowOpacity, 0.28f) X(sheetShadowOffsetY, 19) X(sheetButtonHeight, 28)              \
-    X(sheetButtonGap, 19) X(sheetButtonRight, 21) X(sheetButtonTop, 19) X(sheetButtonBottom, 24) X(sheetButtonMin, 90) X(cardHeight, 78) X(cardTextY, 18.5f)                              \
+    X(knobPressWidth, 25) X(knobPressHeight, 19) X(knobPressRadius, 9) X(knobGlowDy, 2) X(cornerSheetWidth, 790) X(cornerRowHeight, 95)              \
+    X(cornerPopupWidth, 308) X(cornerPopupHeight, 24) X(cornerPopupRadius, 6) X(cornerPopupInset, 13) X(cornerRow1, 25)       \
+    X(cornerRow2, 71) X(cornerPictureWidth, 98) X(cornerPictureHeight, 68) X(cornerMark, 9) X(sheetWidth, 476) X(sheetRadius, 32.5f) X(sheetPad, 20) X(sheetTitleSize, 13) X(sheetButtonsHeight, 52)                    \
+    X(sheetShadowRadius, 20.5f) X(sheetShadowOpacity, 0.28f) X(sheetShadowOffsetY, 19) X(sheetButtonHeight, 24)              \
+    X(sheetButtonGap, 10) X(sheetButtonRight, 19) X(sheetButtonTop, 20) X(sheetButtonBottom, 18) X(sheetButtonMin, 0) X(cardHeight, 78) X(cardTextY, 18.5f)                              \
     X(cardTextWidth, 330) X(cardButtonY, 45) X(cardArtRight, 7) X(cardStrip, 10)        \
     X(alertWidth, 260) X(alertIcon, 64) X(alertTitleSize, 13)          \
     X(alertTextSize, 11) X(alertButtonHeight, 28)
@@ -88,7 +90,7 @@ namespace tahoe {
     X(listSelection) X(listHeader) X(segmentFill) X(segmentSelected) X(segmentSelectedText) X(badge) X(badgeText)             \
     X(statusOn) X(statusOff) X(statusWarn) X(trafficInactive) X(focusRing) X(chevron) X(fieldFill) X(fieldBorder)           \
     X(avatarTop) X(avatarBottom) X(avatarText) X(listBackground) X(heroSeparator) X(wallSelection) X(wallTileFill)          \
-    X(wallAddGlyph) X(wallTileEdge) X(rowPressed) X(progressUsed) X(progressFree) X(sheetSeparator) X(sheetRimOuter) X(sheetRimInner) X(windowOutline) X(sidebarSheetFade) X(knobGlassFill) X(knobGlassRimLight) X(knobGlassRimShade)
+    X(wallAddGlyph) X(wallTileEdge) X(rowPressed) X(progressUsed) X(progressFree) X(sheetSeparator) X(sheetRimOuter) X(sheetRimInner) X(windowOutline) X(sidebarSheetFade) X(knobGlassFill) X(knobGlassRimLight) X(knobGlassRimSide) X(knobGlassRimShade) X(knobGlassGlow) X(sliderFillPressed)
 
 struct PrefsColors {
 #define PREFS_DECL_COLOR(name) Color name{0, 0, 0, 1};
