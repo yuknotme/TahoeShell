@@ -134,6 +134,9 @@ float RowPainter::heightOneLine(const Row& r, float width) {
         // [M] s3: строка со значением и «ⓘ» («Автообновление — Выкл. ⓘ») — 38
         return std::max(r.info ? P(t.infoRowHeight) : P(t.rowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
     case Kind::Popup: return std::max(P(t.popupRowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
+    case Kind::Check:
+        // [M] s5 «Строка меню»: строка флажка со значком — как строка-переход со значком (44)
+        return std::max(!r.icon.empty() ? P(t.iconRowHeight) : P(t.rowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
     case Kind::Slider:
         if (r.wide) return P(t.sliderRowHeight) + descBlock;
         if (!r.checkTitle.empty()) return P(t.rowPadV) * 2 + P(8) + P(t.sliderCheckGap) + P(t.checkSize) / 2 + descBlock;
@@ -595,9 +598,10 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
     default: break;
     }
     if (r.kind == Kind::Check) {
-        // Флажок слева, за ним значок (если есть) и подпись [M] s5 «Строка меню»: флажок 10…26, значок 34…54, текст с 62
+        // Флажок слева, за ним значок (если есть) и подпись [M] s5 «Строка меню» (кадр 870, по «чернилам»): флажок
+        // 14…30 от края группы, значок 22 с 38.5, подпись с 67 — флажок отступает от края больше, чем текст строк
         const float cs = P(t.checkSize);
-        const float bx = row.x + P(t.rowInset) + P((float)r.indent * 30);
+        const float bx = row.x + P(t.checkRowInset) + P((float)r.indent * 30);
         const RectF box{bx, textTop + P(8) - cs / 2, cs, cs};
         if (!r.checkHidden) {
             const float k = (float)w_.animTo(r.id + "#ck", r.get && r.get() ? 1.0 : 0.0, w_.config()->motion().prefs.check);
@@ -609,9 +613,9 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
         }
         textLeft = box.right() + P(t.checkGap);
         if (!r.icon.empty()) {
-            const float is = P(20);
-            w_.drawIcon(d2d, r.icon, RectF{box.right() + P(8), textTop + P(8) - is / 2, is, is}, a);
-            textLeft = box.right() + P(8) + is + P(8);
+            const float is = P(t.checkRowIcon);
+            w_.drawIcon(d2d, r.icon, RectF{box.right() + P(t.checkIconGap), textTop + P(8) - is / 2, is, is}, a);
+            textLeft = box.right() + P(t.checkIconGap) + is + P(t.checkTextGap);
         }
     }
     if (r.kind == Kind::Status && r.statusColor.a > 0) {

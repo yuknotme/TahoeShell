@@ -44,7 +44,7 @@ namespace tahoe {
     /* элементы управления */                                                                                                \
     X(switchWidth, 36) X(switchHeight, 16) X(switchKnobWidth, 21) X(switchKnobHeight, 13.5f) X(switchKnobInset, 1.25f)       \
     X(switchPressStretch, 0.12f) X(popupCircle, 20) X(popupGlyph, 11) X(popupTextGap, 12) X(popupRight, 13) X(buttonHeight, 24)                 \
-    X(buttonPadH, 13) X(buttonRadius, 7) X(buttonTextSize, 13) X(helpSize, 24) X(helpGap, 10) X(footerTop, 20) X(footerGap, 10) X(listPadTop, 10) X(listPadBottom, -2) X(menuButtonMinWidth, 62) X(menuButtonEllipsis, 12) X(menuButtonChevronRight, 13)                 \
+    X(buttonPadH, 13) X(buttonRadius, 7) X(buttonTextSize, 13) X(helpSize, 24) X(helpGap, 10) X(footerTop, 20) X(footerGap, 10) X(checkRowInset, 14) X(checkRowIcon, 22) X(checkIconGap, 8.5f) X(checkTextGap, 6.5f) X(listPadTop, 10) X(listPadBottom, -2) X(menuButtonMinWidth, 62) X(menuButtonEllipsis, 12) X(menuButtonChevronRight, 13)                 \
     X(sliderTrack, 6) X(sliderKnobWidth, 20) X(sliderKnobHeight, 16) X(sliderWidth, 240) X(sliderTicks, 2) X(sliderTickGap, 4) \
     X(sliderTitleGap, 1.5f) X(sliderLabelGap, 3) X(sliderRowHeight, 69) X(sliderPairWidth1, 239) X(sliderPairX2, 277)          \
     X(sliderLabelSize, 10) X(sliderIcon, 13) X(sliderIconGap, 8) X(checkSize, 16) X(checkRadius, 4.5f) X(checkGap, 7)       \
@@ -65,8 +65,8 @@ namespace tahoe {
     X(titleSymbolSize, 13) X(titleSymbolX, 9.5f) X(titleSymbolGap, 25) X(popupHotPadL, 14) X(popupHotPadR, 3) X(popupHotHeight, 24) \
     X(popupHotRadius, 6) X(profileAvatar, 100) X(profileAvatarTop, 10) X(profileNameSize, 17) X(profileNameY, 127)          \
     X(profileSubSize, 14) X(profileSubY, 149) X(profileHeight, 170) X(deviceTop, 50) X(deviceWidth, 100) X(deviceHeight, 62)       \
-    X(deviceTitleSize, 24) X(deviceTitleY, 155.5f) X(deviceRowHeight, 181) X(progressTitleY, 20) X(progressBarY, 38)            \
-    X(progressBarHeight, 20) X(progressLegendY, 73) X(progressHeight, 85) X(progressRadius, 4) X(bleedGap, 10)                     \
+    X(deviceTitleSize, 24) X(deviceTitleY, 155.5f) X(deviceRowHeight, 181) X(progressTitleY, 21) X(progressBarY, 40)            \
+    X(progressBarHeight, 21) X(progressLegendY, 75) X(progressHeight, 88) X(progressRadius, 4) X(bleedGap, 10)                     \
     X(infoRowHeight, 38) X(trailingSize, 15) X(trailingGap, 10)                                                    \
     /* листы и предупреждения */                                                                                              \
     X(knobPressWidth, 25) X(knobPressHeight, 19) X(knobPressRadius, 9) X(knobGlowDy, 2) X(cornerSheetWidth, 790) X(cornerRowHeight, 95)              \
