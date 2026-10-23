@@ -3,6 +3,7 @@
 #include "platform/BrightnessService.h"
 #include "platform/ConnectivityService.h"
 #include "platform/Launcher.h"
+#include "platform/MediaService.h"
 #include "platform/SystemControls.h"
 #include "ui/MenuActions.h"
 
@@ -219,6 +220,34 @@ bool Controls::isOn(ControlId id) const {
     case ControlId::ColorFilters: refreshStates(); return colorFilters_;
     case ControlId::StickyKeys: refreshStates(); return sticky_;
     default: return false;
+    }
+}
+
+bool Controls::hasActiveMode(ControlId id) {
+    switch (id) {
+    case ControlId::Focus:
+    case ControlId::Project:
+    case ControlId::Display:
+    case ControlId::Sound:
+    case ControlId::NowPlaying: return true;
+    default: return false;
+    }
+}
+
+bool Controls::inUse(ControlId id) const {
+    switch (id) {
+    case ControlId::Focus: return doNotDisturbOn();
+    case ControlId::NowPlaying:
+    case ControlId::Sound: {
+        // У Windows нет дешёвого события «программа заиграла» без подписки на каждый звуковой сеанс — берём «что сейчас
+        // играет» системного управления медиа (музыка, видео, браузеры)
+        if (!svc_.media) return false;
+        const MediaState m = svc_.media->state();
+        return m.has && m.playing;
+    }
+    case ControlId::Display:
+    case ControlId::Project: return GetSystemMetrics(SM_CMONITORS) > 1;
+    default: return true;
     }
 }
 

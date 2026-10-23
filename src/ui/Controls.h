@@ -80,6 +80,10 @@ public:
     const Services& services() const { return svc_; }
 
     bool isOn(ControlId id) const;
+    // Элемент «используется» — для «Показывать во время использования» в строке меню [M] s8: Фокусирование включено, что-то
+    // играет (Исполняется, Звук), подключён второй экран (Дисплей, Повтор экрана); у остальных — всегда
+    bool inUse(ControlId id) const;
+    static bool hasActiveMode(ControlId id); // есть ли у элемента выбор «во время использования»
     bool available(ControlId id) const;          // элемент работает на этом компьютере (Wi-Fi-модуль, Bluetooth)
     std::wstring tileTitle(ControlId id) const;  // заголовок плитки 2×1 («Wi-Fi», «Не беспокоить»)
     std::wstring subtitle(ControlId id) const;   // вторая строка плитки («Вкл.», имя сети); пусто — без неё

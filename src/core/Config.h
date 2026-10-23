@@ -179,6 +179,10 @@ struct MenuBarTheme {
     // Элементы управления в строке меню (галерея → «Добавить в строку меню»): id из ui/Controls.h, правый — первый
     std::vector<std::string> controls;
     float controlSymbol = 14;          // символ элемента в строке меню, кегль
+    // [M] s8 «Строка меню»: у «Фокусирования», «Повтора экрана», «Дисплея», «Звука», «Исполняется» — «Показывать во время
+    // использования» (по умолчанию, как у Mac) или «Всегда»: id → "active" / "always"
+    std::map<std::string, std::string> controlModes;
+    bool showSpotlight = true;         // лупа Spotlight в строке меню (флажок «Spotlight» в настройках)
 };
 
 struct MenuTheme {
@@ -716,6 +720,7 @@ public:
         theme_.hotCorners = std::move(corners);
     }
     void setMenuBarControlsForTest(std::vector<std::string> list) { theme_.menuBar.controls = std::move(list); }
+    void setMenuBarControlModeForTest(const std::string& key, std::string mode) { theme_.menuBar.controlModes[key] = std::move(mode); }
     // Самопроверка «Джинна»: эффект включён и окно сворачивается в Dock, что бы ни стояло в настройках (только в памяти)
     void setMinimizeForTest() {
         motion_.dock.genie.enabled = true;

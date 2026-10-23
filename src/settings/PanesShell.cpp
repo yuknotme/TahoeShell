@@ -611,8 +611,19 @@ void registerShellPanes(Registry& r) {
             };
             clock.keywords = {"часы", "дата", "время", "clock"};
             rows.push_back(clock);
+            // [M] s8 (кадры 18750…19620): как у Mac — Spotlight, Wi-Fi, Bluetooth, Аккумулятор, Фокусирование, Повтор экрана,
+            // Дисплей, Звук, Исполняется, Быстрое переключение пользователей, Таймер; у пяти — «Показывать во время
+            // использования ⌃⌄». Остальные элементы ставятся из галереи («Добавить элементы управления…»), в списке — когда
+            // уже в строке меню (чтобы их можно было убрать)
+            {
+                Row sp = check("mb.spotlight", L"Spotlight", [c] { return c.theme().menuBar.showSpotlight; },
+                               [c](bool on) { c.setUser("theme.menuBar.showSpotlight", Json(on)); },
+                               Icon::sym("magnifyingglass", tint::white, tint::blue, 0.6f));
+                sp.kind = Kind::Check;
+                rows.push_back(sp);
+            }
             const auto& list = th.menuBar.controls;
-            for (const ControlInfo& ci : controlCatalog()) {
+            auto controlRow = [&](const ControlInfo& ci) {
                 const std::string key = ci.key;
                 Icon ic = icon(ci.symbol, tint::gray);
                 for (const ControlCategory& cat : controlCategories())
@@ -632,7 +643,27 @@ void registerShellPanes(Registry& r) {
                                 },
                                 ic);
                 row.kind = Kind::Check;
-                rows.push_back(row);
+                if (Controls::hasActiveMode(ci.id)) {
+                    row.options = {opt("active", L"Показывать во время использования"), opt("always", L"Всегда показывать")};
+                    row.choice = [c, key] {
+                        const auto& m = c.theme().menuBar.controlModes;
+                        const auto it = m.find(key);
+                        return std::string(it != m.end() && it->second == "always" ? "always" : "active");
+                    };
+                    row.choose = [c, key](const std::string& v) { c.setUser("theme.menuBar.controlModes." + key, Json(v)); };
+                }
+                if (ci.id == ControlId::Battery) { // [M] s8: «Параметры аккумулятора…» справа
+                    row.value = L"Параметры аккумулятора\u2026";
+                    row.action = [c] { c.navigate("energy"); };
+                }
+                return row;
+            };
+            static const char* kMacOrder[] = {"wifi", "bluetooth", "battery", "focus", "project", "display", "sound", "nowPlaying", "userSwitch", "timer"};
+            for (const char* k : kMacOrder)
+                if (const ControlInfo* ci = controlInfo(k)) rows.push_back(controlRow(*ci));
+            for (const ControlInfo& ci : controlCatalog()) {
+                const bool listed = std::any_of(std::begin(kMacOrder), std::end(kMacOrder), [&](const char* k) { return ci.key == std::string(k); });
+                if (!listed && std::find(list.begin(), list.end(), ci.key) != list.end()) rows.push_back(controlRow(ci));
             }
             p.groups.push_back(group(rows));
         }

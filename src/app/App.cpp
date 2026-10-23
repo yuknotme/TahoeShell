@@ -1306,6 +1306,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP_MEDIA:
         cc_.mediaChanged();
         gallery_.refresh();
+        for (auto& b : bars_) b->controlsChanged(); // «Исполняется», «Звук» «во время использования» — появляются, пока играет
         return 0;
     case WM_APP_RADIO:
         controlsStateChanged(); // Wi-Fi/Bluetooth включили — плитки, открытая панель и строка меню обновляются

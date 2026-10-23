@@ -953,6 +953,26 @@ void App::startSelfTest() {
     S.push_back({300, [=]() mutable {
         if (!bars_.empty() && cc_.isOpen()) toggleControlCenter(bars_.front().get());
         cc_.testSetModules(std::nullopt);
+        // «Показывать во время использования» [M] s8: «Дисплей» в строке меню — только при втором экране; «Всегда» — всегда
+        setMenuBarControl(ControlId::Display, true);
+        requestFrame();
+    }});
+    S.push_back({300, [=]() mutable {
+        if (bars_.empty()) return;
+        const RECT cc = bars_.front()->statusScreenRect(MenuBar::Status::ControlCenter);
+        const RECT d = bars_.front()->controlScreenRect(ControlId::Display);
+        check((GetSystemMetrics(SM_CMONITORS) > 1) == !EqualRect(&cc, &d), "menu bar «when active»: Display shows only with a second screen");
+        cfg_.setMenuBarControlModeForTest("display", "always");
+        for (auto& b : bars_) b->controlsChanged();
+        requestFrame();
+    }});
+    S.push_back({300, [=]() mutable {
+        if (bars_.empty()) return;
+        const RECT cc = bars_.front()->statusScreenRect(MenuBar::Status::ControlCenter);
+        const RECT d = bars_.front()->controlScreenRect(ControlId::Display);
+        check(!EqualRect(&cc, &d), "menu bar «always»: Display stays in the menu bar");
+        cfg_.setMenuBarControlModeForTest("display", "active");
+        setMenuBarControl(ControlId::Display, false);
     }});
     // 4з. Меню рабочего стола (правый клик — меню Finder): состав меню по данным (без Проводника), меню Windows фона
     // (только чтение), действия с файлами и окна «Свойства», «Параметры вида», «Быстрый просмотр» — во временной

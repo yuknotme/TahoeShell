@@ -732,6 +732,10 @@ bool Config::load(const std::wstring& dir) {
                     b.controls.push_back(id.str());
         }
         readF(mb["controlSymbol"], b.controlSymbol);
+        if (mb["controlModes"].isObject())
+            for (const auto& [k, v] : mb["controlModes"].fields())
+                if (v.isString()) b.controlModes[k] = v.str();
+        readB(mb["showSpotlight"], b.showSpotlight);
         b.height = std::clamp(b.height, 16.0f, 64.0f);
 
         const Json& mn = t["menu"];

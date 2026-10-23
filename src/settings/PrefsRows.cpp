@@ -204,6 +204,10 @@ RectF RowPainter::control(const Row& r, RectF row) {
     case Kind::Button:
     case Kind::Status:
     case Kind::Check: {
+        if (r.kind == Kind::Check && !r.options.empty()) { // [M] s8 «Строка меню»: «Показывать во время использования ⌃⌄»
+            const float w = popupWidth(r);
+            return RectF{row.right() - P(t.popupRight) - w, lineCy - P(t.popupCircle) / 2, w, P(t.popupCircle)};
+        }
         if (r.kind == Kind::Check && r.value.empty()) return RectF{right, row.cy(), 0, 0};
         const float w = buttonWidth(r.value);
         return RectF{right - w, lineCy - P(t.buttonHeight) / 2, w, P(t.buttonHeight)};
@@ -630,6 +634,15 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
         if (!r.value.empty()) {
             textRight = c.x - P(t.controlGap);
             drawButton(d2d, c, r.value, pressPart == 1, r.enabled);
+        } else if (!r.options.empty()) {
+            // Кнопка выбора справа; без флажка — бледная и не нажимается [M] s8 («Повтор экрана»)
+            textRight = c.x - P(t.controlGap);
+            const std::string cur = r.choice ? r.choice() : "";
+            std::wstring value;
+            for (const Option& o : r.options)
+                if (o.key == cur) value = o.title;
+            const bool on = r.enabled && (!r.get || r.get());
+            drawPopupButton(d2d, c, value, Icon{}, pressPart == 103, on, on && (hoverPart == 103 || pressPart == 103 || w_.popupOpenFor(r.id)));
         }
         textLeft = box.right() + P(t.checkGap);
         if (!r.icon.empty()) {
@@ -1159,6 +1172,7 @@ int RowPainter::hit(const Row& r, RectF row, float x, float y) {
     case Kind::Field: return grow(c, P(4)).contains(x, y) ? 0 : -1;
     case Kind::Check:
         if (!r.value.empty() && grow(c, P(4)).contains(x, y)) return 1;
+        if (!r.options.empty() && grow(c, P(4)).contains(x, y)) return 103;
         return r.checkHidden ? -1 : 0; // флажок — по всей строке, как у Mac
     case Kind::Info:
         if (r.info && x > row.right() - P(t.rowInset) - P(t.infoSize) - P(6)) return 101;

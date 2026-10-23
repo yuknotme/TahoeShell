@@ -658,6 +658,14 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
                 if (r.action) r.action();
                 return;
             }
+            if (part == 103) { // кнопка выбора справа — только у отмеченного
+                if (!r.get || r.get()) {
+                    RectF c = lr.control;
+                    if (lr.group < pinnedCount()) c.y += scroll_.value();
+                    openPopup(r, c);
+                }
+                return;
+            }
             if (r.set && r.get) r.set(!r.get());
             break;
         case Kind::Checks:

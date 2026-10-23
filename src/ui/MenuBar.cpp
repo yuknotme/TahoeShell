@@ -472,12 +472,16 @@ void MenuBar::layout() {
     auto clock = design().layout(regular_, clockText_, 2000, H);
     addStatus(Status::Clock, design().measure(regular_, clockText_), clock);
     addStatus(Status::ControlCenter, design().symbolSize("switch.2", pt(mb.controlCenterSymbol)).width, nullptr);
-    addStatus(Status::Spotlight, design().symbolSize("magnifyingglass", pt(mb.spotlightSymbol)).width, nullptr);
+    if (mb.showSpotlight) addStatus(Status::Spotlight, design().symbolSize("magnifyingglass", pt(mb.spotlightSymbol)).width, nullptr);
     // Элементы управления, добавленные из галереи («Добавить в строку меню»): левее Spotlight, первый — правее
     if (env_.controls)
         for (const std::string& key : mb.controls) {
             const ControlInfo* info = controlInfo(key);
             if (!info) continue;
+            // «Показывать во время использования» (по умолчанию у тех, у кого он есть) — только пока используется
+            const auto mode = mb.controlModes.find(key);
+            const bool whenActive = Controls::hasActiveMode(info->id) && (mode == mb.controlModes.end() || mode->second != "always");
+            if (whenActive && !env_.controls->inUse(info->id)) continue;
             const std::string sym = env_.controls->symbol(info->id);
             const float w = info->id == ControlId::Bluetooth ? pt(mb.controlSymbol) * 0.7f
                                                              : design().symbolSize(sym, pt(mb.controlSymbol), DWRITE_FONT_WEIGHT_MEDIUM).width;
