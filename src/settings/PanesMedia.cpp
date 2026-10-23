@@ -859,8 +859,10 @@ void registerMediaPanes(Registry& r) {
                 // Название — до кнопки выбора (длинное имя файла — с многоточием в середине)
                 const float room = t.windowWidth - t.sidebarInset - t.sidebarWidth - t.heroInset * 2 - t.heroPreviewWidth - t.heroGap - 190;
                 name = popup("wallpaper.fit", middleTruncate(c.win->font(t.textSize), wallpaperName(cur), c.win->pt(room)),
-                             {opt("4", L"Заполнение"), opt("3", L"По размеру"), opt("2", L"Растянуть"), opt("1", L"Замостить"),
-                              opt("0", L"По центру"), opt("5", L"Расширение")},
+                             // Подписи — как у Mac ([M] PNG c-00.24.43: «Во весь экран»; остальные [≈] по macOS) и в его
+                             // порядке; «На все мониторы» — только у Windows (одна картинка на несколько экранов)
+                             {opt("4", L"Во весь экран"), opt("3", L"По размеру экрана"), opt("2", L"Растянуть на весь экран"),
+                              opt("0", L"По центру"), opt("1", L"Мозаикой"), opt("5", L"На все мониторы")},
                              [] {
                                  ComPtr<IDesktopWallpaper> dw;
                                  DESKTOP_WALLPAPER_POSITION pos = DWPOS_FILL;

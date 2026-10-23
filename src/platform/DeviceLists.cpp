@@ -42,6 +42,28 @@ std::string symbolForClass(ULONG cod) {
     }
 }
 
+std::wstring kindForClass(ULONG cod) {
+    const ULONG major = (cod >> 8) & 0x1F, minor = (cod >> 2) & 0x3F;
+    switch (major) {
+    case 0x01: return L"Компьютер";
+    case 0x02: return L"Телефон";
+    case 0x04: return minor == 0x06 || minor == 0x01 ? L"Наушники" : L"Колонка";
+    case 0x05: return (minor & 0x10) ? L"Клавиатура" : (minor & 0x20) ? L"Мышь" : L"Игровой контроллер";
+    case 0x06: return L"Принтер или сканер";
+    default: return L"Устройство";
+    }
+}
+
+std::wstring formatTime(const SYSTEMTIME& utc) {
+    if (utc.wYear < 2000) return {};
+    SYSTEMTIME local{};
+    if (!SystemTimeToTzSpecificLocalTime(nullptr, &utc, &local)) return {};
+    wchar_t date[64] = {}, time[32] = {};
+    GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_LONGDATE, &local, nullptr, date, 64, nullptr);
+    GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, &local, nullptr, time, 32);
+    return std::wstring(date) + L", " + time;
+}
+
 } // namespace
 
 void DeviceLists::start(HWND notify) {
@@ -212,6 +234,12 @@ void DeviceLists::readBluetooth() {
             d.name = info.szName;
             d.connected = info.fConnected != FALSE;
             d.symbol = symbolForClass(info.ulClassofDevice);
+            d.kind = kindForClass(info.ulClassofDevice);
+            wchar_t addr[24];
+            const BYTE* b = info.Address.rgBytes;
+            swprintf_s(addr, L"%02X:%02X:%02X:%02X:%02X:%02X", b[5], b[4], b[3], b[2], b[1], b[0]);
+            d.address = addr;
+            d.lastUsed = formatTime(info.stLastUsed);
             if (!d.name.empty() && std::none_of(out.begin(), out.end(), [&](const BluetoothDevice& x) { return x.name == d.name; }))
                 out.push_back(d);
             info = BLUETOOTH_DEVICE_INFO{sizeof(info)};

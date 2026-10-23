@@ -18,6 +18,9 @@ struct BluetoothDevice {
     std::wstring name;
     bool connected = false;
     std::string symbol;     // символ SF по классу устройства
+    std::wstring kind;      // тип по классу устройства: «Наушники», «Клавиатура»…
+    std::wstring address;   // AA:BB:CC:DD:EE:FF
+    std::wstring lastUsed;  // когда подключали в последний раз (местное время), пусто — неизвестно
 };
 
 struct AudioOutput {

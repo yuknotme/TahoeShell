@@ -32,6 +32,7 @@ struct LaunchOptions {
     std::wstring dumpPages;     // --dump-pages <файл>: все страницы и строки с текущими значениями
     float uiScale = 0;          // --ui-scale 1.25: масштаб поверх настроек (проверка 125/150 %)
     std::wstring verifyWrites;  // --verify-writes <файл>: запись настроек «туда и обратно» (PrefsVerify.cpp)
+    std::wstring clickAll;      // --click-all <файл>: нажать все кнопки всех страниц в «песочнице» (PrefsClickAll.cpp)
     bool exitAfter = false;
 };
 
@@ -120,6 +121,14 @@ public:
     // своё (запись идёт посреди её вызова); path — что поменяли (оформление перечитывается, только если нужно)
     void userChanged(const std::string& path = {});
 
+    // Цель обхода всех кнопок (PrefsClickAll.cpp)
+    struct ClickTarget {
+        std::string row;        // строка (или группа — у ссылки в заголовке группы)
+        int part = 0;           // 0 — сама строка, 1 — «ⓘ», 2 — ссылка под подписью, 3 — ссылка заголовка группы, 4 — кнопка внизу
+        int index = -1;         // номер группы / кнопки внизу
+        std::wstring label;
+        bool inSheet = false;   // строка листа, который открыла предыдущая цель
+    };
 private:
     static LRESULT CALLBACK wndProc(HWND, UINT, WPARAM, LPARAM);
     static void CALLBACK winEventProc(HWINEVENTHOOK, DWORD event, HWND hwnd, LONG idObject, LONG idChild, DWORD, DWORD);
@@ -181,6 +190,29 @@ private:
     std::string testLog_;
     int testPass_ = 0, testFail_ = 0;
     void check(bool ok, const char* what);
+    // Обход всех кнопок (PrefsClickAll.cpp)
+    struct ClickAll {
+        static constexpr UINT_PTR kTimer = 8;  // таймер окна приложения (1–7 — в PrefsApp.cpp)
+        std::wstring path;
+        std::string log;
+        std::vector<std::string> pages;
+        size_t page = 0;
+        std::vector<ClickTarget> targets;
+        size_t target = 0;
+        int phase = 0;          // 0 — открыть страницу, 1 — нажать цель, 2 — посмотреть, что вышло
+        std::wstring sheetTitle;    // лист, по строкам которого идём
+        size_t sheetDepth = 0;
+        // До нажатия: сколько было листов, какая страница, где кончался журнал (строки песочницы после — от нажатия)
+        size_t sheetsBefore = 0;
+        std::string pageBefore;
+        size_t logBefore = 0;
+        bool menuSeen = false;      // после нажатия открылось меню выбора
+        std::wstring contentBefore; // подписи и значения страницы — изменилась ли она на месте
+        int clicks = 0, sheets = 0, navigations = 0, blocked = 0, menus = 0, problems = 0;
+    } ca_;
+    void startClickAll();
+    void clickAllStep();
+    void clickAllNote(const std::string& line);
 };
 
 } // namespace tahoe::prefs

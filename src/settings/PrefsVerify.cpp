@@ -91,14 +91,18 @@ void PrefsApp::dumpPages(const std::wstring& path) {
                 if (!r.enabled) out += " (недоступно)";
                 if (r.kind == Kind::Nav && !r.target.empty()) out += " → " + r.target;
                 // Заглушки: выглядит нажимаемым, но ничего не делает
-                const bool dead = (r.kind == Kind::Nav && r.target.empty() && !r.action) ||
+                // (строка пользователя — кнопка «ⓘ»; «Часы» — без флажка, с кнопкой справа; заголовок без переключателя — подпись)
+                const bool dead = (r.kind == Kind::Nav && r.target.empty() && !r.action && !r.infoAction) ||
                                   ((r.kind == Kind::Button || r.kind == Kind::Status) && !r.action) ||
-                                  ((r.kind == Kind::Switch || r.kind == Kind::Check || r.kind == Kind::HeaderRow) && !r.set) ||
+                                  ((r.kind == Kind::Switch || (r.kind == Kind::Check && !r.checkHidden)) && !r.set) ||
+                                  (r.kind == Kind::Check && r.checkHidden && !r.action) ||
+                                  (r.kind == Kind::HeaderRow && r.get && !r.set) ||
                                   ((r.kind == Kind::Popup || r.kind == Kind::Segmented || r.kind == Kind::Radio || r.kind == Kind::Tiles ||
                                     r.kind == Kind::Buttons) && !r.choose) ||
                                   ((r.kind == Kind::Slider || r.kind == Kind::Stepper || r.kind == Kind::SliderPair) && !r.setNumber);
                 if (dead && r.enabled) out += " ⚠ нет действия";
                 if (!r.link.empty() && !r.linkAction) out += " ⚠ ссылка без действия";
+                if ((r.info || !r.accessory.empty()) && !r.infoAction) out += " ⚠ ⓘ без действия";
                 out += "\n";
             }
         }

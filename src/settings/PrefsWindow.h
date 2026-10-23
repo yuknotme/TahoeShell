@@ -122,6 +122,20 @@ public:
     }
     int sideCount() const { return (int)side_.size(); }
     const Page& currentPage() const { return pageData_; }
+    // Обход всех кнопок (--click-all): открытые листы (без закрывающихся), верхний лист, меню выбора
+    size_t testSheetCount() const {
+        size_t n = 0;
+        for (const auto& s : sheets_) n += s->closing ? 0 : 1;
+        return n;
+    }
+    const Sheet* testTopSheet() const {
+        for (auto it = sheets_.rbegin(); it != sheets_.rend(); ++it)
+            if (!(*it)->closing) return &(*it)->sheet;
+        return nullptr;
+    }
+    bool testSheetsSettled() const { return std::all_of(sheets_.begin(), sheets_.end(), [](const auto& s) { return !s->closing; }); }
+    bool testMenuOpen() const { return env_.menus && env_.menus->depth() > 0; }
+    void testCloseMenus() { if (env_.menus) env_.menus->closeAll(false); }
     void setActiveForTest(bool on) { active_ = on; invalidate(); }
 
     // Для рисования строк (PrefsRows.cpp)

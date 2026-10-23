@@ -54,6 +54,7 @@ struct Args {
     std::wstring click;                    // --click x,y: нажать и отпустить в точке окна настроек (снимки листов)
     bool inactive = false;                 // --inactive: снимок окна настроек не в фокусе
     std::wstring dumpPages, verifyWrites;  // --dump-pages / --verify-writes <файл>: проверки «Системных настроек»
+    std::wstring clickAll;                 // --click-all <файл>: нажать все кнопки «Системных настроек» в «песочнице»
     float uiScale = 0;                     // --ui-scale 1.25: масштаб «Системных настроек» поверх настроек (проверка)
     std::vector<std::wstring> elevated;    // --elevated <действие…>: одно действие с правами администратора (запрос UAC)
 };
@@ -92,6 +93,7 @@ Args parseArgs() {
         else if (s == L"--dump-pages" && i + 1 < argc) a.dumpPages = argv[++i];
         else if (s == L"--ui-scale" && i + 1 < argc) a.uiScale = (float)_wtof(argv[++i]);
         else if (s == L"--verify-writes" && i + 1 < argc) a.verifyWrites = argv[++i];
+        else if (s == L"--click-all" && i + 1 < argc) a.clickAll = argv[++i];
         else if (s == L"--elevated") {
             for (++i; i < argc; ++i) a.elevated.push_back(argv[i]);
         }
@@ -339,6 +341,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         o.dumpPages = args.dumpPages;
         o.uiScale = args.uiScale;
         o.verifyWrites = args.verifyWrites;
+        o.clickAll = args.clickAll;
         return prefs::runSettingsApp(o);
     }
     // Снимок монитора как у «Ножниц» — с окнами DirectComposition (src/app/ScreenGrab.cpp)

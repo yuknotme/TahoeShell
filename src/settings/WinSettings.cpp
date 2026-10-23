@@ -8,6 +8,18 @@
 
 namespace tahoe::win {
 
+namespace {
+std::function<void(const std::wstring&)> g_sandbox;
+} // namespace
+
+void setSandbox(std::function<void(const std::wstring&)> log) { g_sandbox = std::move(log); }
+
+bool sandboxBlocks(const std::wstring& what) {
+    if (!g_sandbox) return false;
+    g_sandbox(what);
+    return true;
+}
+
 DWORD regDword(HKEY root, const wchar_t* path, const wchar_t* name, DWORD def) {
     DWORD v = 0, size = sizeof(v);
     if (RegGetValueW(root, path, name, RRF_RT_REG_DWORD, nullptr, &v, &size) == ERROR_SUCCESS) return v;
@@ -15,6 +27,7 @@ DWORD regDword(HKEY root, const wchar_t* path, const wchar_t* name, DWORD def) {
 }
 
 bool setRegDword(HKEY root, const wchar_t* path, const wchar_t* name, DWORD value) {
+    if (sandboxBlocks(std::wstring(L"реестр: ") + path + L"\\" + name + L" = " + std::to_wstring(value))) return true;
     HKEY k = nullptr;
     if (RegCreateKeyExW(root, path, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &k, nullptr) != ERROR_SUCCESS) return false;
     const bool ok = RegSetValueExW(k, name, 0, REG_DWORD, (const BYTE*)&value, sizeof(value)) == ERROR_SUCCESS;
@@ -32,6 +45,7 @@ std::wstring regString(HKEY root, const wchar_t* path, const wchar_t* name, cons
 }
 
 bool setRegString(HKEY root, const wchar_t* path, const wchar_t* name, const std::wstring& value) {
+    if (sandboxBlocks(std::wstring(L"реестр: ") + path + L"\\" + name + L" = " + value)) return true;
     HKEY k = nullptr;
     if (RegCreateKeyExW(root, path, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &k, nullptr) != ERROR_SUCCESS) return false;
     const bool ok = RegSetValueExW(k, name, 0, REG_SZ, (const BYTE*)value.c_str(), (DWORD)((value.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
@@ -87,6 +101,7 @@ bool spiBool(UINT action) {
 }
 
 bool setSpi(UINT action, UINT uiParam, void* pv) {
+    if (sandboxBlocks(L"SystemParametersInfo " + std::to_wstring(action))) return true;
     return SystemParametersInfoW(action, uiParam, pv, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) != FALSE;
 }
 
@@ -400,6 +415,7 @@ bool isAdmin() {
 }
 
 bool runElevated(const std::wstring& args) {
+    if (sandboxBlocks(L"права администратора: " + args)) return false;
     wchar_t exe[MAX_PATH * 2];
     GetModuleFileNameW(nullptr, exe, (DWORD)std::size(exe));
     SHELLEXECUTEINFOW sei{sizeof(sei)};

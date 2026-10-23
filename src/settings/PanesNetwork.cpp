@@ -314,9 +314,14 @@ void registerNetworkPanes(Registry& r) {
                 return false;
             };
             std::vector<Row> known, other;
+            // Windows отдаёт сеть с профилем двумя записями (с именем профиля и без): подключённая — только в первой
+            // группе (обе её записи), остальные — по одной строке
             std::set<std::wstring> seen;
+            for (const WifiNetwork& n : nets)
+                if (n.connected) seen.insert(n.ssid);
+            if (!st.ssid.empty()) seen.insert(st.ssid);
             for (const WifiNetwork& n : nets) {
-                if (n.ssid.empty() || n.connected || !seen.insert(n.ssid).second) continue;
+                if (n.ssid.empty() || !seen.insert(n.ssid).second) continue;
                 Row row;
                 row.kind = Kind::Nav;
                 row.id = "wifi.net." + narrow(n.ssid);
@@ -326,17 +331,20 @@ void registerNetworkPanes(Registry& r) {
                 if (n.secured) row.trailing.push_back("lock.fill");
                 row.trailing.push_back(n.signal > 66 ? "tahoe.wifi3" : n.signal > 33 ? "tahoe.wifi2" : "tahoe.wifi1");
                 const bool knownNet = isKnown(n);
+                // Подключение — по профилю Windows: у записи без имени профиля это сохранённый профиль с именем сети
+                WifiNetwork viaProfile = n;
+                if (knownNet && viaProfile.profile.empty()) viaProfile.profile = n.ssid;
                 if (knownNet) {
                     // «⋯» — меню сети, как у Mac: подключиться, забыть
                     row.info = true;
                     row.infoSymbol = "ellipsis.circle";
-                    const std::wstring prof = n.profile.empty() ? n.ssid : n.profile;
-                    row.infoAction = [c, n, prof, iface] {
+                    const std::wstring prof = viaProfile.profile;
+                    row.infoAction = [c, n = viaProfile, prof, iface] {
                         POINT at;
                         GetCursorPos(&at);
                         c.win->popupMenu({opt("connect", L"Подключиться"), opt("forget", L"Удалить из списка…", true)}, "",
                                          [c, n, prof, iface](const std::string& k) {
-                                             if (k == "connect") c.devices().connectWifi(n);
+                                             if (k == "connect" && !win::sandboxBlocks(L"подключение к Wi-Fi: " + n.ssid)) c.devices().connectWifi(n);
                                              if (k == "forget")
                                                  c.alert(L"Удалить сеть «" + n.ssid + L"» из списка?", L"Компьютер больше не будет подключаться к ней сам.",
                                                          {{L"Отменить", {}, false, true}, {L"Удалить", [prof, iface] {
@@ -351,10 +359,10 @@ void registerNetworkPanes(Registry& r) {
                                          at);
                     };
                 }
-                row.action = [c, n] {
+                row.action = [c, n = viaProfile] {
                     if (n.connected) return;
                     if (!n.profile.empty() || !n.secured) {
-                        c.devices().connectWifi(n);
+                        if (!win::sandboxBlocks(L"подключение к Wi-Fi: " + n.ssid)) c.devices().connectWifi(n);
                         return;
                     }
                     // Защищённая сеть без профиля — лист с паролем
@@ -449,6 +457,20 @@ void registerNetworkPanes(Registry& r) {
                 row.statusColor = d.connected ? c.win->C().statusOn : Color{0, 0, 0, 0};
                 row.info = true;
                 row.action = [c] { c.openWindows(L"ms-settings:bluetooth"); };
+                // «ⓘ» — сведения об устройстве. Подключение, отключение и удаление пары — в «Параметрах» Windows
+                // (у Windows нет открытого способа подключить любое устройство из другой программы)
+                row.infoAction = [c, d] {
+                    Sheet s;
+                    s.title = d.name;
+                    std::vector<Row> rows2{info("bt.i.kind", L"Тип", d.kind), info("bt.i.state", L"Состояние", d.connected ? L"Подключено" : L"Не подключено"),
+                                           info("bt.i.addr", L"Адрес", d.address)};
+                    if (!d.lastUsed.empty()) rows2.push_back(info("bt.i.used", L"Последнее подключение", d.lastUsed));
+                    s.groups.push_back(group(rows2));
+                    s.groups.push_back(group({button("bt.i.manage", L"Подключение и удаление", L"Открыть в Параметрах Windows…",
+                                                     [c] { c.openWindows(L"ms-settings:bluetooth"); })}));
+                    s.buttons.push_back({L"Готово", {}, true, true});
+                    c.sheet(std::move(s));
+                };
                 rows.push_back(row);
             }
             if (rows.empty()) rows.push_back(text("bt.nodev", L"Нет сопряжённых устройств."));

@@ -59,4 +59,10 @@ bool isAdmin();
 // Запустить себя с правами администратора для одного действия (запрос UAC, как замок на Mac); true — выполнено
 bool runElevated(const std::wstring& args);
 
+// «Песочница» для обхода всех кнопок (--click-all): пока она включена, запись в реестр, системные параметры, запуск
+// программ, команды оболочке, запись user.json, права администратора и подключение к сетям не выполняются, а только
+// пишутся в журнал. sandboxBlocks(что) — true: действие заблокировано (и записано)
+void setSandbox(std::function<void(const std::wstring&)> log);   // пусто — выключить
+bool sandboxBlocks(const std::wstring& what);
+
 } // namespace tahoe::win

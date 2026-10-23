@@ -1,4 +1,5 @@
 #include "settings/PrefsApp.h"
+#include "settings/WinSettings.h"
 #include "render/SettingsIcon.h"
 #include "core/Log.h"
 #include "core/Paths.h"
@@ -18,7 +19,7 @@ constexpr wchar_t kAppClass[] = L"TahoeShell.SettingsApp";
 constexpr ULONG_PTR kOpenPane = 0x50414E45;   // 'PANE' — второй запуск передаёт страницу первому
 constexpr ULONG_PTR kShellCmd = 0x54534853;   // 'TSHS' — команда основной оболочке
 constexpr UINT_PTR kTimerSelfTest = 1, kTimerSnapshot = 2, kTimerQuit = 3, kTimerUser = 4, kTimerConfig = 5, kTimerTool = 6,
-                   kTimerUserApply = 7;
+                   kTimerUserApply = 7; // 8 — обход всех кнопок (ClickAll::kTimer)
 PrefsApp* g_app = nullptr;
 
 std::wstring lowerW(std::wstring s) {
@@ -68,12 +69,13 @@ std::string pageForUri(const std::wstring& uri0) {
 // ───────────────────────────── Ctx ─────────────────────────────
 
 void Ctx::setUser(const std::string& path, Json value) const {
+    if (win::sandboxBlocks(L"user.json: " + widen(path))) return;
     cfg->setUser(path, std::move(value));
     app->userChanged(path);
 }
 
 void Ctx::setUsers(std::vector<std::pair<std::string, Json>> values) const {
-    if (values.empty()) return;
+    if (values.empty() || win::sandboxBlocks(L"user.json: " + widen(values.front().first) + L" …")) return;
     for (auto& [path, v] : values) cfg->setUser(path, std::move(v));
     app->userChanged(values.front().first);
 }
@@ -81,6 +83,7 @@ void Ctx::setUsers(std::vector<std::pair<std::string, Json>> values) const {
 bool Ctx::shellRunning() const { return FindWindowW(L"TahoeShell.App", nullptr) != nullptr; }
 
 bool Ctx::shell(const std::string& json) const {
+    if (win::sandboxBlocks(L"команда оболочке: " + widen(json))) return true;
     HWND h = FindWindowW(L"TahoeShell.App", nullptr);
     if (!h) return false;
     COPYDATASTRUCT cd{kShellCmd, (DWORD)json.size(), (PVOID)json.data()};
@@ -105,10 +108,12 @@ void Ctx::alert(std::wstring title, std::wstring message, std::vector<Sheet::But
 
 void Ctx::openWindows(const std::wstring& uri) const {
     // Прямо в «Параметры» Windows, минуя перехват ms-settings (здесь — именно Windows)
+    if (win::sandboxBlocks(L"Параметры Windows: " + uri)) return;
     ShellExecuteW(nullptr, L"open", uri.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
 void Ctx::open(const std::wstring& target, const std::wstring& args) const {
+    if (win::sandboxBlocks(L"запуск: " + target + (args.empty() ? L"" : L" " + args))) return;
     ShellExecuteW(nullptr, L"open", target.c_str(), args.empty() ? nullptr : args.c_str(), nullptr, SW_SHOWNORMAL);
 }
 
@@ -126,7 +131,8 @@ std::wstring Ctx::exePath() const {
 // ───────────────────────────── запуск ─────────────────────────────
 
 int runSettingsApp(const LaunchOptions& opts) {
-    const bool tool = !opts.snapshot.empty() || !opts.selfTest.empty() || !opts.dumpPages.empty() || !opts.verifyWrites.empty();
+    const bool tool = !opts.snapshot.empty() || !opts.selfTest.empty() || !opts.dumpPages.empty() || !opts.verifyWrites.empty() ||
+                      !opts.clickAll.empty();
     HANDLE mutex = nullptr;
     if (!tool) {
         mutex = CreateMutexW(nullptr, TRUE, L"Local\\TahoeShell.Settings");
@@ -380,6 +386,7 @@ bool PrefsApp::init() {
     if (!opts_.snapshot.empty()) SetTimer(wnd_, kTimerSnapshot, 1500, nullptr);
     if (!opts_.selfTest.empty()) startSelfTest();
     if (!opts_.dumpPages.empty() || !opts_.verifyWrites.empty()) SetTimer(wnd_, kTimerTool, 1500, nullptr);
+    if (!opts_.clickAll.empty()) startClickAll();
     TLOG("settings: started (%s), page %s", narrow(mon.device).c_str(), page.c_str());
     return true;
 }
@@ -682,6 +689,9 @@ LRESULT PrefsApp::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         } else if (wp == kTimerUserApply) {
             KillTimer(wnd_, kTimerUserApply);
             applyUserChange();
+        } else if (wp == ClickAll::kTimer) {
+            KillTimer(wnd_, ClickAll::kTimer);
+            clickAllStep();
         } else if (wp == kTimerUser) {
             KillTimer(wnd_, kTimerUser);
             static FILETIME last{};
