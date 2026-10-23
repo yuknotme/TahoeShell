@@ -175,6 +175,7 @@ private:
     void drawEdgeBlur(ID2D1DeviceContext* d2d, ID2D1Bitmap1* layer, RectF dst, float bandTop, float bandBottom, Color fadeColor,
                       float fadeTop, float fadeAlpha);
     void renderShadow();
+    void drawShadow(ID2D1DeviceContext* d2d, ID2D1Image* target, D2D1_SIZE_U size); // тень и контур окна в target
     void saveSnapshot(ID3D11Texture2D* windowTex);
 
     // Мышь и клавиатура

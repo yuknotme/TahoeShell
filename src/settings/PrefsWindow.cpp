@@ -910,10 +910,32 @@ void PrefsWindow::saveSnapshot(ID3D11Texture2D* windowTex) {
     UINT bw = 0, bh = 0, sw = 0, shh = 0, ww = 0, wh = 0;
     ID3D11Texture2D* bgTex = backdrop_ && regions_.count(backdrop_) ? backdrop_->regionTexture(regions_[backdrop_]) : nullptr;
     readTex(*env_.dev, bgTex, bg, bw, bh);
-    ComPtr<IDXGISurface> ss;
-    ComPtr<ID3D11Texture2D> shadowTex;
-    if (shadowSurface_.d2dTarget() && SUCCEEDED(shadowSurface_.d2dTarget()->GetSurface(&ss))) ss.As(&shadowTex);
-    readTex(*env_.dev, shadowTex.Get(), sh, sw, shh);
+    // Тень — заново в свою картинку: буфер окна-спутника после показа на экране прочитать нельзя
+    {
+        const int mm = (int)shadowMargin_;
+        const D2D1_SIZE_U ssz = D2D1::SizeU((UINT)std::ceil(width_) + 2 * mm, (UINT)std::ceil(height_) + 2 * mm);
+        auto* d2d = env_.dev->d2d.Get();
+        ComPtr<ID2D1Bitmap1> tgt, cpu;
+        D2D1_BITMAP_PROPERTIES1 tp = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+        D2D1_BITMAP_PROPERTIES1 cp = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+                                                             D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+        ComPtr<ID2D1Image> prevTarget;
+        d2d->GetTarget(&prevTarget);
+        if (SUCCEEDED(d2d->CreateBitmap(ssz, nullptr, 0, &tp, &tgt)) && SUCCEEDED(d2d->CreateBitmap(ssz, nullptr, 0, &cp, &cpu))) {
+            drawShadow(d2d, tgt.Get(), ssz);
+            if (SUCCEEDED(cpu->CopyFromBitmap(nullptr, tgt.Get(), nullptr))) {
+                D2D1_MAPPED_RECT mr{};
+                if (SUCCEEDED(cpu->Map(D2D1_MAP_OPTIONS_READ, &mr))) {
+                    sw = ssz.width;
+                    shh = ssz.height;
+                    sh.resize((size_t)sw * shh * 4);
+                    for (UINT y = 0; y < shh; ++y) memcpy(sh.data() + (size_t)y * sw * 4, mr.bits + (size_t)y * mr.pitch, (size_t)sw * 4);
+                    cpu->Unmap();
+                }
+            }
+        }
+        d2d->SetTarget(prevTarget.Get());
+    }
     readTex(*env_.dev, windowTex, win, ww, wh);
     const int m = (int)shadowMargin_;
     const UINT W = ww + 2 * m, H = wh + 2 * m;
@@ -962,10 +984,15 @@ void PrefsWindow::renderShadow() {
         return;
     }
     shadowActive_ = active_;
-    const auto& t = T();
     auto* d2d = env_.dev->d2d.Get();
     shadowSurface_.beginFrame();
-    d2d->SetTarget(shadowSurface_.d2dTarget());
+    drawShadow(d2d, shadowSurface_.d2dTarget(), shadowSurface_.d2dTarget()->GetPixelSize());
+    shadowSurface_.present();
+}
+
+void PrefsWindow::drawShadow(ID2D1DeviceContext* d2d, ID2D1Image* target, D2D1_SIZE_U sz) {
+    const auto& t = T();
+    d2d->SetTarget(target);
     d2d->BeginDraw();
     d2d->Clear(D2D1::ColorF(0, 0, 0, 0));
     const float m = shadowMargin_;
@@ -978,12 +1005,11 @@ void PrefsWindow::renderShadow() {
     ComPtr<ID2D1Bitmap1> mask;
     D2D1_BITMAP_PROPERTIES1 props =
         D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
-    const D2D1_SIZE_U sz = shadowSurface_.d2dTarget()->GetPixelSize();
     if (shape && SUCCEEDED(d2d->CreateBitmap(sz, nullptr, 0, &props, &mask))) {
         d2d->SetTarget(mask.Get());
         d2d->Clear(D2D1::ColorF(0, 0, 0, 0));
         d2d->FillGeometry(shape.Get(), brush(Color{0, 0, 0, 1}));
-        d2d->SetTarget(shadowSurface_.d2dTarget());
+        d2d->SetTarget(target);
         ComPtr<ID2D1Effect> sh;
         if (SUCCEEDED(d2d->CreateEffect(CLSID_D2D1Shadow, &sh))) {
             sh->SetInput(0, mask.Get());
@@ -991,8 +1017,13 @@ void PrefsWindow::renderShadow() {
             sh->SetValue(D2D1_SHADOW_PROP_COLOR, D2D1::Vector4F(0, 0, 0, opacity));
             d2d->DrawImage(sh.Get(), D2D1::Point2F(0, dy));
         }
-        // Тонкий контур снаружи окна [M]: на краю окна фон темнее на ~20 %
-        d2d->DrawGeometry(shape.Get(), brush(C().windowRimColor.r > 0.5f ? Color{0, 0, 0, 0.18f} : C().windowRimColor), std::max(1.0f, pt(1)));
+        // Контур 1 px целиком снаружи окна [M] s3, s7, s8: в светлом — фон темнее на ~20 %, в тёмном — чёрная линия
+        {
+            const float px = std::max(1.0f, std::round(pt(1)));
+            if (auto outer = makeContinuousRect(env_.dev->d2dFactory.Get(), D2D1::RectF(wr.left - px / 2, wr.top - px / 2, wr.right + px / 2, wr.bottom + px / 2),
+                                                pt(t.windowRadius) + px / 2, env_.cfg->theme().cornerExponent))
+                d2d->DrawGeometry(outer.Get(), brush(C().windowOutline), px);
+        }
         // Внутри фигуры — пусто: прозрачные углы окна показывают тень только снаружи
         d2d->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_COPY);
         d2d->FillGeometry(shape.Get(), brush(Color{0, 0, 0, 0}));
@@ -1000,7 +1031,6 @@ void PrefsWindow::renderShadow() {
     }
     d2d->EndDraw();
     d2d->SetTarget(nullptr);
-    shadowSurface_.present();
 }
 
 void PrefsWindow::drawEdgeBlur(ID2D1DeviceContext* d2d, ID2D1Bitmap1* layer, RectF dst, float bandTop, float bandBottom, Color fadeColor,
