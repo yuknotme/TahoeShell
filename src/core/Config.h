@@ -608,7 +608,7 @@ struct Motion {
         SpringParams hover{0.15, 1.0}, press{0.08, 1.0};           // подсветка под курсором и нажатие
         SpringParams segment{0.28, 0.86};                          // плашка выбранного сегмента едет к новому
         SpringParams check{0.12, 1.0};                             // флажок и радиокнопка
-        SpringParams windowOpen{0.18, 1.0};                        // окно появляется
+        SpringParams switchKnob{0.07, 1.0}, switchColor{0.12, 1.0}; // переключатель: «таблетка» и цвет дорожки
         SpringParams edge{0.20, 1.0};                              // заголовок панели инструментов и край прокрутки
         double spinnerPeriod = 1.0;                                // оборот индикатора ожидания, с
         double searchDelay = 0.0;                                  // поиск отвечает сразу

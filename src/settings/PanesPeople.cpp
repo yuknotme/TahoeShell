@@ -129,24 +129,36 @@ void registerPeoplePanes(Registry& r) {
         Page p;
         const std::wstring name = win::userName();
         const std::wstring email = win::userEmail();
-        p.title = name.empty() ? L"Пользователь" : name;
-        p.subtitle = email.empty() ? L"Локальная учётная запись" : L"Учётная запись Microsoft";
+        // [M] s2: в панели инструментов — «Аккаунт Apple» (одной строкой, всегда); шапка — аватар 100, имя, почта
+        p.title = email.empty() ? L"Локальная учётная запись" : L"Учётная запись Microsoft";
         p.toolbarTitleAlways = true;
         p.helpUri = L"ms-settings:yourinfo";
-        Row hdr = header(p.title, Icon{}, email.empty() ? L"Локальная учётная запись" : email);
+        Row hdr;
+        hdr.kind = Kind::Profile;
+        hdr.id = "acc.header";
+        hdr.title = name.empty() ? L"Пользователь" : name;
+        hdr.value = email.empty() ? (win::isAdmin() ? L"Администратор" : L"Стандартная учётная запись") : email;
         hdr.icon.type = Icon::Type::Avatar;
         hdr.icon.image = win::userPicture();
         hdr.icon.text = initials(name);
+        hdr.keywords = {"учётная запись", "аккаунт", "пользователь"};
         p.groups.push_back(group({hdr}));
         p.groups.back().plain = true;
-        p.groups.push_back(group({info("acc.type", L"Тип учётной записи", win::isAdmin() ? L"Администратор" : L"Стандартная"),
-                                  action("acc.info", L"Ваши данные", icon("person.crop.square", tint::gray, 0.6f),
-                                         [c] { c.openWindows(L"ms-settings:yourinfo"); }),
-                                  nav("acc.signin", L"Вход и безопасность", icon("lock.shield.fill", tint::gray, 0.6f), "password")}));
-        p.groups.push_back(group({nav("acc.onedrive", L"OneDrive", Icon::sym("cloud.fill", tint::white, Color{0.0f, 0.47f, 0.84f, 1}, 0.6f), "onedrive"),
-                                  action("acc.family", L"Семья", icon("person.2.fill", tint::blue, 0.56f), [c] { c.openWindows(L"ms-settings:family-group"); }),
-                                  action("acc.store", L"Покупки и подписки", icon("bag.fill", tint::blue, 0.6f),
-                                         [c] { c.open(L"https://account.microsoft.com/services"); })}));
+        // [M] s2: «Личная информация», «Вход и безопасность», «Оплата и доставка» | «iCloud», «Семья», «Контент и покупки»;
+        // строки 42
+        Group g1 = group({action("acc.info", L"Личная информация", icon("person.text.rectangle", tint::gray, 0.58f),
+                                 [c] { c.openWindows(L"ms-settings:yourinfo"); }),
+                          nav("acc.signin", L"Вход и безопасность", icon("lock.shield.fill", tint::gray, 0.6f), "password"),
+                          action("acc.pay", L"Оплата и доставка", icon("creditcard", tint::gray, 0.56f),
+                                 [c] { c.open(L"https://account.microsoft.com/billing/payments"); })});
+        g1.rowHeight = 42;
+        p.groups.push_back(std::move(g1));
+        Group g2 = group({nav("acc.onedrive", L"OneDrive", Icon::sym("cloud.fill", tint::white, Color{0.0f, 0.47f, 0.84f, 1}, 0.6f), "onedrive"),
+                          action("acc.family", L"Семья", icon("person.2.fill", tint::blue, 0.56f), [c] { c.openWindows(L"ms-settings:family-group"); }),
+                          action("acc.store", L"Контент и покупки", icon("bag.fill", tint::blue, 0.6f),
+                                 [c] { c.open(L"https://account.microsoft.com/services"); })});
+        g2.rowHeight = 42;
+        p.groups.push_back(std::move(g2));
         Row pc = nav("acc.device", win::computerName(), icon("desktopcomputer", tint::gray, 0.58f), "general/about");
         pc.subtitle = L"Этот компьютер — " + win::modelName();
         p.groups.push_back(group({pc}, L"Устройства"));

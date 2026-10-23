@@ -36,6 +36,10 @@ uint64_t memoryBytes();
 std::wstring formatBytes(uint64_t bytes);   // «16 ГБ», «186,82 ГБ»
 std::wstring biosSerial();                   // серийный номер (WMI Win32_BIOS), может быть пусто
 std::wstring modelName();                    // производитель и модель
+std::wstring productName();                  // как «MacBook Pro» в «Описании»: модель или «Настольный компьютер» у самосборного
+std::wstring boardName();                    // системная плата (производитель и модель)
+std::wstring currentWallpaper();             // картинка рабочего стола; пусто — сплошной цвет
+COLORREF desktopColor();                     // цвет рабочего стола (вокруг картинки или без неё)
 std::wstring userName();                     // отображаемое имя пользователя
 std::wstring userDisplayName();              // имя из учётной записи Microsoft / «Полное имя» (WinUser.cpp); пусто — нет
 // Формат региона пользователя (HKCU\Control Panel\International → regName), иначе — значение языка по умолчанию.

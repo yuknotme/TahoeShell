@@ -112,6 +112,7 @@ public:
     void testReveal(const std::string& rowId) { scrollToRow(rowId); } // прокрутить к строке (она может быть ниже окна)
     // Где ссылка справа в заголовке раздела (pt, координаты окна); пусто — нет такой
     bool testTitleLink(const std::string& groupId, float& xPt, float& yPt, std::wstring& text);
+    bool popupOpenFor(const std::string& rowId) const { return !rowId.empty() && rowId == popupRowId_; }
     double testAnim(const std::string& key) const {                    // где сейчас пружина элемента (-1 — нет такой)
         auto it = anims_.find(key);
         return it == anims_.end() ? -1.0 : it->second.value();
@@ -153,6 +154,9 @@ private:
     void ensureLayers();
     void applyQuery();
     void openPopup(const Row& r, RectF control);
+    void revealSideItem();                      // выбранный раздел — в видимую часть боковой панели
+    // Свои символы значков (tahoe.flower, tahoe.accessibility, tahoe.lockscreen, tahoe.ethernet): s — сторона значка
+    void drawTahoeGlyph(ID2D1DeviceContext* d2d, const std::string& name, ID2D1Brush* b, float cx, float cy, float s);
     void scrollToRow(const std::string& rowId);
 
     // Рисование
@@ -237,6 +241,7 @@ private:
     std::string highlightRow_;   // найденная поиском строка — подсвечена
     double highlightT_ = 0;
     std::string focusRow_;
+    std::string popupRowId_;     // строка, чьё меню выбора сейчас открыто (кнопка выбора — нажатой)
 
     // Ввод
     enum class Drag { None, Window, Resize, Slider, Slider2, ScrollContent, ScrollSide };
@@ -309,8 +314,9 @@ public:
     RectF sliderTrack(const Row& r, RectF row, bool second);
 
     // Общие элементы
-    void drawSwitch(ID2D1DeviceContext* d2d, RectF c, float t, bool pressed, bool enabled);
-    void drawPopupButton(ID2D1DeviceContext* d2d, RectF c, const std::wstring& value, const Icon& icon, bool pressed, bool enabled);
+    void drawSwitch(ID2D1DeviceContext* d2d, RectF c, float t, float tColor, bool pressed, bool enabled);
+    void drawPopupButton(ID2D1DeviceContext* d2d, RectF c, const std::wstring& value, const Icon& icon, bool pressed, bool enabled,
+                         bool hot = false);
     void drawButton(ID2D1DeviceContext* d2d, RectF c, const std::wstring& title, bool pressed, bool enabled, bool primary = false,
                     bool hover = false);
     void drawHelp(ID2D1DeviceContext* d2d, RectF c, bool pressed);

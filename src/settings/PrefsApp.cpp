@@ -424,11 +424,13 @@ std::vector<PrefsWindow::SideItem> PrefsApp::sideItems() {
         it.group = p.group;
         if (p.id == "account") {
             it.style = PrefsWindow::SideItem::Style::Account;
-            // Подпись карточки — тип учётной записи (строится страницей «account»)
+            // Карточка: имя из шапки страницы «account», подпись — тип учётной записи (заголовок страницы, как «Аккаунт Apple»)
             Page acc = build("account");
-            it.title = acc.title;
-            it.subtitle = acc.subtitle;
-            if (!acc.groups.empty() && !acc.groups.front().rows.empty()) it.icon = acc.groups.front().rows.front().icon;
+            it.subtitle = acc.title;
+            if (!acc.groups.empty() && !acc.groups.front().rows.empty()) {
+                it.title = acc.groups.front().rows.front().title;
+                it.icon = acc.groups.front().rows.front().icon;
+            }
         } else if (p.id == "suggestion") {
             it.style = PrefsWindow::SideItem::Style::Suggestion;
             it.badge = L"1";

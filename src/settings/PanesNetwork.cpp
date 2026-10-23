@@ -113,7 +113,7 @@ bool virtualAdapter(const Adapter& a) {
 
 Icon adapterIcon(const Adapter& a) {
     if (a.type == IF_TYPE_IEEE80211) return icon("wifi", tint::blue, 0.58f);
-    return Icon::sym("cable.connector", Color{0.56f, 0.56f, 0.58f, 1}, Color{1, 1, 1, 1}, 0.56f);
+    return Icon::sym("tahoe.ethernet", Color{0.56f, 0.56f, 0.58f, 1}, Color{1, 1, 1, 1}, 0.56f); // «‹···›» [M] s2
 }
 
 std::wstring speedText(uint64_t bps) {
@@ -304,16 +304,53 @@ void registerNetworkPanes(Registry& r) {
                 asked = GetTickCount64();
                 dl.request(DeviceLists::WiFi);
             }
+            // Известные — сохранённые профили Windows (по имени профиля или сети); подключённая — уже в первой группе
+            GUID iface{};
+            const std::vector<std::wstring> saved = savedProfiles(iface);
+            auto isKnown = [&saved](const WifiNetwork& n) {
+                if (!n.profile.empty()) return true;
+                for (const std::wstring& s : saved)
+                    if (s == n.ssid) return true;
+                return false;
+            };
             std::vector<Row> known, other;
+            std::set<std::wstring> seen;
             for (const WifiNetwork& n : nets) {
-                if (n.ssid.empty()) continue;
+                if (n.ssid.empty() || n.connected || !seen.insert(n.ssid).second) continue;
                 Row row;
                 row.kind = Kind::Nav;
                 row.id = "wifi.net." + narrow(n.ssid);
                 row.title = n.ssid;
                 row.chevron = false;
-                row.value = (n.secured ? L"🔒  " : L"") + std::wstring(n.signal > 66 ? L"▂▄▆" : n.signal > 33 ? L"▂▄" : L"▂");
-                row.icon = Icon::plain(n.connected ? "checkmark" : "wifi", n.connected ? c.win->C().checkOn : Color{0, 0, 0, 0});
+                // [M] справа — замок (если защищена) и веер Wi-Fi по силе сигнала
+                if (n.secured) row.trailing.push_back("lock.fill");
+                row.trailing.push_back(n.signal > 66 ? "tahoe.wifi3" : n.signal > 33 ? "tahoe.wifi2" : "tahoe.wifi1");
+                const bool knownNet = isKnown(n);
+                if (knownNet) {
+                    // «⋯» — меню сети, как у Mac: подключиться, забыть
+                    row.info = true;
+                    row.infoSymbol = "ellipsis.circle";
+                    const std::wstring prof = n.profile.empty() ? n.ssid : n.profile;
+                    row.infoAction = [c, n, prof, iface] {
+                        POINT at;
+                        GetCursorPos(&at);
+                        c.win->popupMenu({opt("connect", L"Подключиться"), opt("forget", L"Удалить из списка…", true)}, "",
+                                         [c, n, prof, iface](const std::string& k) {
+                                             if (k == "connect") c.devices().connectWifi(n);
+                                             if (k == "forget")
+                                                 c.alert(L"Удалить сеть «" + n.ssid + L"» из списка?", L"Компьютер больше не будет подключаться к ней сам.",
+                                                         {{L"Отменить", {}, false, true}, {L"Удалить", [prof, iface] {
+                                                               HANDLE h = nullptr;
+                                                               DWORD ver = 0;
+                                                               if (WlanOpenHandle(2, nullptr, &ver, &h) == ERROR_SUCCESS) {
+                                                                   WlanDeleteProfile(h, &iface, prof.c_str(), nullptr);
+                                                                   WlanCloseHandle(h, nullptr);
+                                                               }
+                                                           }, true}});
+                                         },
+                                         at);
+                    };
+                }
                 row.action = [c, n] {
                     if (n.connected) return;
                     if (!n.profile.empty() || !n.secured) {
@@ -338,7 +375,7 @@ void registerNetworkPanes(Registry& r) {
                                   }, true}};
                     c.sheet(std::move(s));
                 };
-                (n.profile.empty() ? other : known).push_back(row);
+                (knownNet ? known : other).push_back(row);
             }
             if (!known.empty()) p.groups.push_back(group(known, L"Известные сети"));
             if (!other.empty()) p.groups.push_back(group(other, L"Другие сети"));
@@ -442,7 +479,7 @@ void registerNetworkPanes(Registry& r) {
         }
         for (Row& row : main) p.groups.push_back(group({row}));
         const Firewall fw = firewall();
-        Row fwRow = nav("net.firewall", L"Брандмауэр", icon("flame.fill", tint::orange, 0.58f), "network/firewall");
+        Row fwRow = nav("net.firewall", L"Брандмауэр", icon("firewall.fill", tint::orange, 0.6f), "network/firewall");
         fwRow.subtitle = firewallActive(fw) ? L"Активно" : L"Выключен";
         fwRow.statusColor = firewallActive(fw) ? c.win->C().statusOn : c.win->C().statusOff;
         p.groups.push_back(group({fwRow}));

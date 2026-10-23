@@ -149,6 +149,7 @@ void PrefsWindow::testKey(UINT msg, WPARAM wp) { onKey(msg, wp); }
 
 void PrefsWindow::openPopup(const Row& r, RectF control) {
     if (!env_.menus || r.options.empty()) return;
+    popupRowId_ = r.id;
     const auto& mt = env_.cfg->theme().menu;
     const std::string cur = r.choice ? r.choice() : "";
     std::vector<MenuItem> items;

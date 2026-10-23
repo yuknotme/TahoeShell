@@ -312,13 +312,13 @@ void registerSystemPanes(Registry& r) {
                                          L"поблизости.")}));
         p.groups.push_back(group({nav("about", L"Описание", icon(sys::powerState().hasBattery ? "laptopcomputer" : "desktopcomputer", tint::gray, 0.6f),
                                       "general/about"),
-                                  nav("update", L"Обновление ПО", icon("gearshape.2.fill", tint::gray, 0.6f), "general/update"),
+                                  nav("update", L"Обновление ПО", icon("gearshape.arrow.triangle.2.circlepath", tint::gray, 0.62f), "general/update"),
                                   nav("storage", L"Хранилище", icon("internaldrive.fill", tint::gray, 0.6f), "general/storage")}));
         p.groups.push_back(group({nav("nearby", L"Обмен с устройствами поблизости",
                                       Icon::sym("dot.radiowaves.left.and.right", tint::white, Color{0.0f, 0.48f, 1.0f, 1}, 0.6f), "general/nearby")}));
         p.groups.push_back(group({nav("datetime", L"Дата и время", icon("calendar.badge.clock", tint::blue, 0.6f), "general/datetime"),
-                                  nav("sharing", L"Общий доступ", icon("square.and.arrow.up", tint::gray, 0.58f), "general/sharing"),
-                                  nav("login", L"Объекты входа", icon("list.bullet", tint::gray, 0.6f), "general/login"),
+                                  nav("sharing", L"Общий доступ", icon("figure.walk.diamond.fill", tint::gray, 0.62f), "general/sharing"),
+                                  nav("login", L"Объекты входа", icon("list.bullet.rectangle", tint::gray, 0.6f), "general/login"),
                                   nav("language", L"Язык и регион", icon("globe", tint::blue, 0.62f), "general/language"),
                                   nav("apps", L"Приложения", icon("square.grid.2x2.fill", tint::gray, 0.56f), "general/apps")}));
         p.groups.push_back(group({nav("reset", L"Перенос или сброс", icon("arrow.counterclockwise", tint::gray, 0.6f), "general/reset")}));
@@ -331,15 +331,38 @@ void registerSystemPanes(Registry& r) {
         Page p;
         p.title = L"Описание";
         p.helpUri = L"ms-settings:about";
-        Row hdr = header(win::modelName().empty() ? L"Компьютер" : win::modelName(),
-                         Icon::plain(sys::powerState().hasBattery ? "laptopcomputer" : "desktopcomputer", Color{0.35f, 0.36f, 0.4f, 1}), L"");
-        hdr.icon.glyphScale = 0.95f;
+        // [M] s3: картинка устройства с его экраном (у нас — монитор с обоями рабочего стола) и модель 24 pt
+        Row hdr;
+        hdr.kind = Kind::Profile;
+        hdr.wide = true;
+        hdr.id = "about.header";
+        hdr.title = win::productName();
+        hdr.icon.image = win::currentWallpaper();
+        {
+            const COLORREF back = win::desktopColor();
+            hdr.icon.tint = Color{GetRValue(back) / 255.0f, GetGValue(back) / 255.0f, GetBValue(back) / 255.0f, 1};
+        }
         p.groups.push_back(group({hdr}));
         p.groups.back().plain = true;
-        p.groups.push_back(group({info("about.name", L"Имя", win::computerName()), info("about.cpu", L"Процессор", win::cpuName()),
-                                  info("about.gpu", L"Графика", win::gpuName()), info("about.ram", L"Память", win::formatBytes(win::memoryBytes())),
-                                  info("about.serial", L"Серийный номер", win::biosSerial().empty() ? L"Нет данных" : win::biosSerial())}));
-        p.groups.push_back(group({info("about.os", L"Windows", win::windowsVersion())}, L"Windows"));
+        std::vector<Row> hw{info("about.name", L"Имя", win::computerName()), info("about.cpu", L"Процессор", win::cpuName()),
+                            info("about.gpu", L"Графика", win::gpuName()), info("about.ram", L"Память", win::formatBytes(win::memoryBytes()))};
+        if (hdr.title == L"Настольный компьютер" && !win::boardName().empty()) hw.push_back(info("about.board", L"Системная плата", win::boardName()));
+        hw.push_back(info("about.serial", L"Серийный номер", win::biosSerial().empty() ? L"Нет данных" : win::biosSerial()));
+        p.groups.push_back(group(hw));
+        {
+            // [M] s3 «macOS»: значок системы, «macOS Tahoe» и «Версия 26.7» справа
+            std::wstring os = win::windowsVersion(), ver;
+            if (const size_t paren = os.rfind(L" ("); paren != std::wstring::npos) {
+                const size_t sp = os.rfind(L' ', paren - 1);
+                if (sp != std::wstring::npos && sp > 0) {
+                    ver = L"Версия " + os.substr(sp + 1);
+                    os.resize(sp);
+                }
+            }
+            Row osRow = info("about.os", os, ver);
+            osRow.icon = Icon::plain("tahoe.windows", Color{0.0f, 0.47f, 0.84f, 1});
+            p.groups.push_back(group({osRow}, L"Windows"));
+        }
         {
             // TahoeShell — как «macOS Tahoe, версия» на Mac; здесь же — всё, что было в «О TahoeShell» прежнего окна настроек
             const std::wstring font = pickFontFamily(c.win->device()->dwrite.Get(), c.cfg->theme().typography.textFamilies);
@@ -472,9 +495,10 @@ void registerSystemPanes(Registry& r) {
             row.title = d.label;
             row.value = L"Используется: " + win::formatBytes(d.total - d.free) + L" из " + win::formatBytes(d.total);
             const double used = d.total ? double(d.total - d.free) / double(d.total) : 0;
-            row.segments = {{used, Color{0.5f, 0.5f, 0.52f, 1}}};
-            row.subtitle = win::formatBytes(d.free);
-            row.options = {colorOpt("used", L"Занято", Color{0.5f, 0.5f, 0.52f, 1}), colorOpt("free", L"Свободно", Color{0.85f, 0.85f, 0.86f, 1})};
+            const Color usedC = c.win->C().progressUsed;
+            row.segments = {{used, usedC}};
+            row.title2 = win::formatBytes(d.free); // подпись свободного места внутри полосы
+            row.options = {colorOpt("used", L"Занято", usedC), colorOpt("free", L"Свободно", Color{0.82f, 0.82f, 0.83f, 1})};
             p.groups.push_back(group({row}));
         }
         const wchar_t* ss = L"Software\\Microsoft\\Windows\\CurrentVersion\\StorageSense\\Parameters\\StoragePolicy";

@@ -78,6 +78,8 @@ enum class Kind {
     Status,     // кружок состояния и текст, справа — кнопка
     Progress,   // полоса заполнения (хранилище), сегменты
     Buttons,    // кнопки в ряд справа (шапка «Обоев» [M] s4: «Заставка…»): options — подписи, choose — нажатие
+    Profile,    // шапка по центру без подложки: аватар 100, имя, почта (учётная запись [M] s2) или монитор с обоями и модель
+                // («Описание» [M] s3, wide); value — строка под именем
     Custom,     // своё рисование
 };
 
@@ -100,6 +102,9 @@ struct Row {
     bool spinner = false;          // индикатор ожидания справа (вместо значения)
     bool info = false;             // кнопка «ⓘ» справа
     std::function<void()> infoAction;
+    std::string infoSymbol;        // символ кнопки справа вместо «ⓘ» («ellipsis.circle» у известных сетей Wi-Fi)
+    std::vector<std::string> trailing; // символы перед кнопкой/«›» серым (замок и сила сигнала у сетей Wi-Fi [M]);
+                                   // «tahoe.wifi1…3» — веер Wi-Fi с заполненными дугами по силе сигнала
     std::string accessory;         // Popup: символ-кнопка справа от неё («play.circle» — прослушать), нажатие — infoAction
     std::wstring checkTitle;       // Slider: флажок под ползунком справа («Выключить звук») [M] s6
     std::function<bool()> checkGet;
@@ -156,6 +161,8 @@ struct Group {
     std::function<void()> titleLinkAction;
     std::string titleSymbol;       // символ перед заголовком (папка в «Обоях» [M] s4)
     bool flush = false;            // заголовок вровень с содержимым, без отступа строки (галерея «Обоев» [M] s4)
+    float rowHeight = 0;           // высота строк со значком, pt (0 — обычная; учётная запись [M] s2 — 42)
+    bool bleed = false;            // во всю ширину колонки — от боковой панели до края окна (полоса «Дисплеев» [M] s4)
     // Слева от группы — своя картинка (превью обоев в шапке [M] s4): размер в pt, группа сдвигается вправо
     float leadingWidth = 0, leadingHeight = 0;
     std::function<void(DrawCtx&)> leadingDraw;

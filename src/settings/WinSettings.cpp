@@ -2,6 +2,7 @@
 #include "core/Log.h"
 
 #include <sddl.h>
+#include <shobjidl_core.h>
 #define SECURITY_WIN32
 #include <security.h>
 
@@ -260,6 +261,52 @@ std::wstring biosSerial() {
         if (type == 127) break;
     }
     return L"";
+}
+
+// Картинка на рабочем столе; пусто — сплошной цвет. Значение WallPaper в реестре после выбора «Сплошной цвет» остаётся
+// прежним — ему не верим (как и Backdrop): только IDesktopWallpaper и SPI_GETDESKWALLPAPER
+std::wstring currentWallpaper() {
+    ComPtr<IDesktopWallpaper> dw;
+    if (SUCCEEDED(CoCreateInstance(CLSID_DesktopWallpaper, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&dw)))) {
+        LPWSTR path = nullptr;
+        if (SUCCEEDED(dw->GetWallpaper(nullptr, &path)) && path) {
+            std::wstring s = path;
+            CoTaskMemFree(path);
+            if (!s.empty()) return s;
+        }
+    }
+    wchar_t buf[MAX_PATH * 2] = {};
+    SystemParametersInfoW(SPI_GETDESKWALLPAPER, (UINT)std::size(buf), buf, 0);
+    return buf;
+}
+
+COLORREF desktopColor() {
+    ComPtr<IDesktopWallpaper> dw;
+    COLORREF c = GetSysColor(COLOR_DESKTOP);
+    if (SUCCEEDED(CoCreateInstance(CLSID_DesktopWallpaper, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&dw)))) dw->GetBackgroundColor(&c);
+    return c;
+}
+
+std::wstring productName() {
+    const wchar_t* key = L"HARDWARE\\DESCRIPTION\\System\\BIOS";
+    const std::wstring maker = regString(HKEY_LOCAL_MACHINE, key, L"SystemManufacturer");
+    const std::wstring model = regString(HKEY_LOCAL_MACHINE, key, L"SystemProductName");
+    auto junk = [](const std::wstring& s) {
+        return s.empty() || s.find(L"To be filled") != std::wstring::npos || s.find(L"System Product") != std::wstring::npos ||
+               s.find(L"O.E.M") != std::wstring::npos || s.find(L"Default") != std::wstring::npos;
+    };
+    if (junk(model)) return L"Настольный компьютер";
+    if (junk(maker) || model.find(maker) == 0) return model;
+    return maker + L" " + model;
+}
+
+std::wstring boardName() {
+    const wchar_t* key = L"HARDWARE\\DESCRIPTION\\System\\BIOS";
+    std::wstring maker = regString(HKEY_LOCAL_MACHINE, key, L"BaseBoardManufacturer");
+    const std::wstring model = regString(HKEY_LOCAL_MACHINE, key, L"BaseBoardProduct");
+    if (maker.find(L"ASUSTeK") == 0) maker = L"ASUS";
+    if (model.empty()) return maker;
+    return maker.empty() || model.find(maker) == 0 ? model : maker + L" " + model;
 }
 
 std::wstring modelName() {

@@ -69,7 +69,7 @@ PrefsTheme::PrefsTheme() {
     l.scrollKnob = {0.44f, 0.44f, 0.44f, 1};
     l.scrollTrack = {0, 0, 0, 0};
     l.sheetBackground = {1, 1, 1, 1};
-    l.sheetVeil = {1, 1, 1, 0.55f};
+    l.sheetVeil = {0.67f, 0.67f, 0.67f, 0.667f}; // [M] s2: белое 255 → 199, группа 246 → 196
     l.listSelection = {0, 0, 0, 0.075f};
     l.listHeader = {0, 0, 0, 0.5f};
     l.segmentFill = {0, 0, 0, 0.085f};
@@ -94,6 +94,9 @@ PrefsTheme::PrefsTheme() {
     l.wallTileFill = {0, 0, 0, 0.05f};  // «Добавить фото…» 242
     l.wallAddGlyph = {0, 0, 0, 0.29f};  // значок в ней 172
     l.wallTileEdge = {0, 0, 0, 0.035f}; // кромка картинки: 227 по краю у 235 внутри
+    l.rowPressed = {0, 0, 0, 0.037f};   // [M] s3: нажатая строка-переход 237 на 246
+    l.progressUsed = {0.59f, 0.59f, 0.6f, 1};  // [M] s3: полоса хранилища — занято 150
+    l.progressFree = {0, 0, 0, 0.155f};        // свободно 208 на 246
 
     PrefsColors& d = dark;
     d = l;
@@ -140,7 +143,7 @@ PrefsTheme::PrefsTheme() {
     d.link = {0.35f, 0.62f, 1.0f, 1};
     d.scrollKnob = {0.6f, 0.61f, 0.62f, 1};
     d.sheetBackground = {0.16f, 0.17f, 0.18f, 1};
-    d.sheetVeil = {0, 0, 0, 0.35f};
+    d.sheetVeil = {0, 0, 0, 0.45f};
     d.listSelection = {1, 1, 1, 0.10f};
     d.listHeader = {1, 1, 1, 0.55f};
     d.segmentFill = {1, 1, 1, 0.10f};
@@ -158,6 +161,9 @@ PrefsTheme::PrefsTheme() {
     d.wallTileFill = {1, 1, 1, 0.04f};   // 38/42/48
     d.wallAddGlyph = {1, 1, 1, 0.23f};   // 87/91/95
     d.wallTileEdge = {0, 0, 0, 0.02f};   // 228 по краю у 232 внутри
+    d.rowPressed = {1, 1, 1, 0.05f};
+    d.progressUsed = {0.55f, 0.55f, 0.57f, 1};
+    d.progressFree = {1, 1, 1, 0.14f};
 }
 
 void PrefsTheme::read(const Json& j) {

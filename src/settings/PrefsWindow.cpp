@@ -290,9 +290,11 @@ void PrefsWindow::navigate(const std::string& pageId, bool remember, const std::
         scroll_.jumpTo(0);
         pressRow_ = hoverRow_ = -1;
         focusRow_.clear();
-        titleShown_.snap(pageData_.toolbarTitleAlways ? 1 : 0);
+        // [M] s3: у подстраниц («Описание», «Обновление ПО») заголовок в панели инструментов виден сразу
+        titleShown_.snap(pageData_.toolbarTitleAlways || pageId_.find('/') != std::string::npos ? 1 : 0);
     }
     layoutPage();
+    revealSideItem();
     if (!rowId.empty()) scrollToRow(rowId);
     if (onPageShown) onPageShown(pageId);
     invalidate();
@@ -326,6 +328,21 @@ void PrefsWindow::refresh() {
     scroll_.jumpTo(std::min(y, scroll_.max()));
     for (auto& s : sheets_) layoutSheet(*s);
     invalidate();
+}
+
+void PrefsWindow::revealSideItem() {
+    // Раздел открыли поиском, ссылкой или из другой программы — боковая панель докручивается до него (как у Mac)
+    const std::string cur = sideOf ? sideOf(pageId_) : pageId_;
+    const auto& t = T();
+    const float view = height_ - pt(t.sidebarInset) * 2;
+    for (const SideRow& sr : sideRows_) {
+        const SideItem& it = side_[sr.item];
+        if (it.id != cur || it.style == SideItem::Style::Suggestion) continue;
+        const float top = sideScroll_.target() + pt(t.listTop), bottom = sideScroll_.target() + view - pt(t.itemInset);
+        if (sr.rect.y < top) sideScroll_.jumpTo(std::max(0.0f, sr.rect.y - pt(t.listTop)));
+        else if (sr.rect.bottom() > bottom) sideScroll_.jumpTo(std::min(sideScroll_.max(), sr.rect.bottom() - view + pt(t.itemInset)));
+        return;
+    }
 }
 
 void PrefsWindow::scrollToRow(const std::string& rowId) {
@@ -424,6 +441,10 @@ void PrefsWindow::layoutPage() {
         const Group& grp = pageData_.groups[g];
         const bool pin = (int)g < pinned, afterHero = pinned > 0 && (int)g == pinned;
         float gl = left, gr = right;
+        if (grp.bleed) {
+            gl = pt(t.sidebarInset + t.sidebarWidth);
+            gr = width_;
+        }
         if (pin) {
             gl = pt(t.sidebarInset + t.sidebarWidth + t.heroInset);
             gr = width_ - pt(t.heroInset);
@@ -445,7 +466,7 @@ void PrefsWindow::layoutPage() {
             lg.titleRect = RectF{gl, y, gr - gl, th};
             y += th + pt(t.sectionToGroup);
         } else if (g > 0 && !afterHero) {
-            y += pt(t.groupGap);
+            y += pt(t.groupGap) + (pageData_.groups[g - 1].bleed ? pt(t.bleedGap) : 0);
         }
         y = std::round(y);
         // Своя картинка слева (превью обоев) — группа справа от неё
@@ -457,7 +478,8 @@ void PrefsWindow::layoutPage() {
         const float top = y;
         for (size_t r = 0; r < grp.rows.size(); ++r) {
             const Row& row = grp.rows[r];
-            const float h = std::round(rp.height(row, gw));
+            float h = std::round(rp.height(row, gw));
+            if (grp.rowHeight > 0 && row.kind == Kind::Nav && row.subtitle.empty() && row.desc.empty()) h = std::round(pt(grp.rowHeight));
             LaidRow lr;
             lr.group = (int)g;
             lr.row = (int)r;
@@ -513,6 +535,40 @@ void PrefsWindow::fillRound(ID2D1DeviceContext* d2d, RectF r, float radius, Colo
     if (geo) d2d->FillGeometry(geo.Get(), brush(c));
 }
 
+void PrefsWindow::drawTahoeGlyph(ID2D1DeviceContext* d2d, const std::string& name, ID2D1Brush* b, float cx, float cy, float s) {
+    const float sw = std::max(1.0f, s * 0.06f);
+    if (name == "tahoe.flower") {
+        // «Обои» [M] s3: восемь кружков-лепестков контуром вокруг середины
+        const float pr = s * 0.105f, dist = s * 0.2f;
+        for (int i = 0; i < 8; ++i) {
+            const float a = (float)(kPi * 2 * i / 8);
+            d2d->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx + std::cos(a) * dist, cy + std::sin(a) * dist), pr, pr), b, sw);
+        }
+        d2d->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), pr * 0.9f, pr * 0.9f), b, sw);
+    } else if (name == "tahoe.accessibility") {
+        // «Универсальный доступ» [M] s3: человечек с раскинутыми руками в круге
+        const float rr = s * 0.32f;
+        d2d->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rr, rr), b, std::max(1.0f, s * 0.07f));
+        design().drawSymbol(d2d, "figure.arms.open", D2D1::Point2F(cx, cy + s * 0.01f), s * 0.38f, b, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    } else if (name == "tahoe.lockscreen") {
+        // «Экран блокировки» [M] s6: замок над четырьмя точками пароля
+        design().drawSymbol(d2d, "lock.fill", D2D1::Point2F(cx, cy - s * 0.09f), s * 0.34f, b, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        const float dr = std::max(0.8f, s * 0.035f), step = s * 0.11f, y = cy + s * 0.22f;
+        for (int i = 0; i < 4; ++i) d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx + (i - 1.5f) * step, y), dr, dr), b);
+    } else if (name == "tahoe.windows") {
+        // Значок Windows — четыре окна (как значок macOS в «Описании» [M] s3)
+        const float g = s * 0.06f, q = (s * 0.84f - g) / 2, x0 = cx - s * 0.42f, y0 = cy - s * 0.42f;
+        for (int i = 0; i < 4; ++i)
+            d2d->FillRectangle(D2D1::RectF(x0 + (i % 2) * (q + g), y0 + (i / 2) * (q + g), x0 + (i % 2) * (q + g) + q, y0 + (i / 2) * (q + g) + q), b);
+    } else if (name == "tahoe.ethernet") {
+        // Ethernet [M] s2: «‹···›»
+        design().drawSymbol(d2d, "chevron.left", D2D1::Point2F(cx - s * 0.24f, cy), s * 0.36f, b, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        design().drawSymbol(d2d, "chevron.right", D2D1::Point2F(cx + s * 0.24f, cy), s * 0.36f, b, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        const float dr = std::max(0.8f, s * 0.04f);
+        for (int i = -1; i <= 1; ++i) d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx + i * s * 0.1f, cy), dr, dr), b);
+    }
+}
+
 void PrefsWindow::drawIcon(ID2D1DeviceContext* d2d, const Icon& icon, RectF r, float alpha) {
     switch (icon.type) {
     case Icon::Type::None: return;
@@ -520,7 +576,8 @@ void PrefsWindow::drawIcon(ID2D1DeviceContext* d2d, const Icon& icon, RectF r, f
         d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(r.cx(), r.cy()), r.w * 0.5f, r.h * 0.5f), brush(icon.tint, alpha));
         return;
     case Icon::Type::Plain:
-        design().drawSymbol(d2d, icon.symbol, D2D1::Point2F(r.cx(), r.cy()), r.h * icon.glyphScale, brush(icon.glyph, alpha));
+        if (icon.symbol.rfind("tahoe.", 0) == 0) drawTahoeGlyph(d2d, icon.symbol, brush(icon.glyph, alpha), r.cx(), r.cy(), r.h);
+        else design().drawSymbol(d2d, icon.symbol, D2D1::Point2F(r.cx(), r.cy()), r.h * icon.glyphScale, brush(icon.glyph, alpha));
         return;
     case Icon::Type::Image:
     case Icon::Type::Avatar: {
@@ -584,6 +641,8 @@ void PrefsWindow::drawIcon(ID2D1DeviceContext* d2d, const Icon& icon, RectF r, f
             drawBluetoothRune(d2d, env_.dev->d2dFactory.Get(), brush(icon.glyph, alpha), r.cx(), r.cy(), r.h * 0.62f);
         else if (icon.symbol == "tahoe.gear")
             drawSettingsGear(d2d, env_.dev->d2dFactory.Get(), brush(icon.glyph, alpha), r.cx(), r.cy(), r.h);
+        else if (icon.symbol.rfind("tahoe.", 0) == 0)
+            drawTahoeGlyph(d2d, icon.symbol, brush(icon.glyph, alpha), r.cx(), r.cy(), r.h);
         else
             design().drawSymbol(d2d, icon.symbol, D2D1::Point2F(r.cx(), r.cy()), r.h * icon.glyphScale, brush(icon.glyph, alpha),
                                 DWRITE_FONT_WEIGHT_MEDIUM);
@@ -670,7 +729,7 @@ void PrefsWindow::imageArrived(const std::wstring& path, std::vector<uint8_t> bg
 void PrefsWindow::ensureLayers() {
     auto* d2d = env_.dev->d2d.Get();
     const auto& t = T();
-    const UINT cw = (UINT)std::max(1.0f, std::ceil(width_ - pt(t.sidebarInset * 2 + t.sidebarWidth)));
+    const UINT cw = (UINT)std::max(1.0f, std::ceil(width_ - pt(t.sidebarInset + t.sidebarWidth)));
     const UINT ch = (UINT)std::max(1.0f, std::ceil(height_));
     D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(
         D2D1_BITMAP_OPTIONS_TARGET, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
@@ -949,8 +1008,8 @@ void PrefsWindow::drawEdgeBlur(ID2D1DeviceContext* d2d, ID2D1Bitmap1* layer, Rec
 void PrefsWindow::drawChrome(ID2D1DeviceContext* d2d) {
     const auto& t = T();
     const PrefsColors& c = C();
-    // Содержимое (слой) с эффектом края под панелью инструментов
-    const float colW = pt(t.sidebarInset * 2 + t.sidebarWidth);
+    // Содержимое (слой) с эффектом края под панелью инструментов; слой — от края боковой панели
+    const float colW = pt(t.sidebarInset + t.sidebarWidth);
     const RectF contentDst{colW, 0, width_ - colW, height_};
     {
         auto clip = makeContinuousRect(env_.dev->d2dFactory.Get(), D2D1::RectF(0, 0, width_, height_), pt(t.windowRadius),
@@ -1216,10 +1275,10 @@ void PrefsWindow::drawScrollbar(ID2D1DeviceContext* d2d, RectF track, float scro
 }
 
 void PrefsWindow::drawContent(ID2D1DeviceContext* d2d) {
-    // Рисуется в слой содержимого: x — от левого края области содержимого (правее колонки), y — от верха окна
+    // Рисуется в слой содержимого: x — от края боковой панели, y — от верха окна
     const auto& t = T();
     const PrefsColors& c = C();
-    const float colW = pt(t.sidebarInset * 2 + t.sidebarWidth);
+    const float colW = pt(t.sidebarInset + t.sidebarWidth);
     const float off = -std::round(scroll_.value());
     const int pinned = pinnedCount();
     RowPainter rp(*this);
@@ -1273,6 +1332,17 @@ void PrefsWindow::drawContent(ID2D1DeviceContext* d2d) {
             if (r.id == highlightRow_ && !r.id.empty()) {
                 const float k = (float)clamp01(anim("highlight", 0).value());
                 if (k > 0.01f) fillRound(d2d, lr.rect, pt(t.groupRadius) * 0.6f, withA(c.focusRing, k * 0.5f));
+            }
+            if (r.kind == Kind::Nav && r.enabled && (int)i == pressRow_ && hoverRow_ == pressRow_ && (r.action || !r.target.empty()) &&
+                !grp.plain) {
+                const LaidGroup& lg = groups_[lr.group];
+                if (auto geo = makeContinuousRect(env_.dev->d2dFactory.Get(), toD2D(lg.rect), pt(t.groupRadius), env_.cfg->theme().cornerExponent)) {
+                    ComPtr<ID2D1Layer> pl;
+                    d2d->CreateLayer(&pl);
+                    d2d->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), geo.Get()), pl.Get());
+                    d2d->FillRectangle(toD2D(lr.rect), brush(c.rowPressed));
+                    d2d->PopLayer();
+                }
             }
             ComPtr<ID2D1Layer> clipLayer;
             if (fullList && !grp.plain) {
@@ -1336,7 +1406,9 @@ void PrefsWindow::showSheet(Sheet s) {
     auto st = std::make_unique<SheetState>();
     st->sheet = std::move(s);
     st->appear.setEpsilon(0.002);
-    st->appear.setTarget(1, env_.cfg->motion().prefs.sheetOpen);
+    // [M] s2: лист и вуаль появляются сразу (response 0), иначе — пружиной
+    if (env_.cfg->motion().prefs.sheetOpen.response <= 0.001) st->appear.snap(1);
+    else st->appear.setTarget(1, env_.cfg->motion().prefs.sheetOpen);
     layoutSheet(*st);
     sheets_.push_back(std::move(st));
     searchFocused_ = false;
@@ -1430,15 +1502,14 @@ void PrefsWindow::drawSheets(ID2D1DeviceContext* d2d) {
         SheetState& s = *sheets_[si];
         const float a = (float)clamp01(s.appear.value());
         if (a <= 0.002f) continue;
-        // Окно бледнеет (белая вуаль в светлом, тёмная — в тёмном) [M] s2
+        // Окно под листом — под серой вуалью (в тёмном — тёмной) [M] s2
         if (si == 0) {
             auto clip = makeContinuousRect(env_.dev->d2dFactory.Get(), D2D1::RectF(0, 0, width_, height_), pt(t.windowRadius),
                                            env_.cfg->theme().cornerExponent);
             if (clip) d2d->FillGeometry(clip.Get(), brush(c.sheetVeil, a));
         }
-        // Лист «вырастает» из чуть меньшего размера
-        const float k = 0.96f + 0.04f * a;
-        D2D1_MATRIX_3X2_F m = D2D1::Matrix3x2F::Scale(k, k, D2D1::Point2F(s.rect.cx(), s.rect.cy()));
+        // [M] s2: лист без масштаба — появляется сразу, уходит растворением
+        D2D1_MATRIX_3X2_F m = D2D1::Matrix3x2F::Identity();
         d2d->SetTransform(m);
         for (int i = 4; i >= 1; --i) {
             const float e = pt(t.sheetShadowRadius) * i / 4.0f;
@@ -1512,13 +1583,18 @@ bool PrefsWindow::tick(double dt) {
     if (!pageData_.groups.empty() && !pageData_.groups.front().rows.empty() &&
         pageData_.groups.front().rows.front().kind == Kind::Header && !rows_.empty())
         headerBottom = rows_.front().rect.y + pt(t.headerIconTop + t.headerIcon + t.headerTitleGap + t.headerTitleLine);
-    const bool titleWanted = pageData_.toolbarTitleAlways || scroll_.value() + pt(t.toolbarHeight) > headerBottom - pt(4) ||
+    const bool titleWanted = pageData_.toolbarTitleAlways || pageId_.find('/') != std::string::npos ||
+                             scroll_.value() + pt(t.toolbarHeight) > headerBottom - pt(4) ||
                              pageData_.groups.empty() || pageData_.groups.front().rows.empty() ||
                              pageData_.groups.front().rows.front().kind != Kind::Header;
     if (titleShown_.target() != (titleWanted ? 1 : 0)) titleShown_.setTarget(titleWanted ? 1 : 0, env_.cfg->motion().prefs.edge);
     if (edgeShown_.target() != (scrolled ? 1 : 0)) edgeShown_.setTarget(scrolled ? 1 : 0, env_.cfg->motion().prefs.edge);
     const bool sideScrolled = sideScroll_.value() > pt(1);
     if (sideEdge_.target() != (sideScrolled ? 1 : 0)) sideEdge_.setTarget(sideScrolled ? 1 : 0, env_.cfg->motion().prefs.edge);
+    if (!popupRowId_.empty() && (!env_.menus || env_.menus->depth() == 0)) {
+        popupRowId_.clear();
+        invalidate();
+    }
     anim |= titleShown_.step(dt);
     anim |= edgeShown_.step(dt);
     anim |= sideEdge_.step(dt);

@@ -95,22 +95,8 @@ void applyMode(const Ctx& c, const std::wstring& dev, DEVMODEW next) {
 
 // ───────────────────────────── обои ─────────────────────────────
 
-// Картинка на рабочем столе; пусто — сплошной цвет. Значение WallPaper в реестре после выбора «Сплошной цвет» остаётся
-// прежним — ему не верим (как и Backdrop): только IDesktopWallpaper и SPI_GETDESKWALLPAPER
-std::wstring currentWallpaper() {
-    ComPtr<IDesktopWallpaper> dw;
-    if (SUCCEEDED(CoCreateInstance(CLSID_DesktopWallpaper, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&dw)))) {
-        LPWSTR path = nullptr;
-        if (SUCCEEDED(dw->GetWallpaper(nullptr, &path)) && path) {
-            std::wstring s = path;
-            CoTaskMemFree(path);
-            if (!s.empty()) return s;
-        }
-    }
-    wchar_t buf[MAX_PATH * 2] = {};
-    SystemParametersInfoW(SPI_GETDESKWALLPAPER, (UINT)std::size(buf), buf, 0);
-    return buf;
-}
+using win::currentWallpaper;
+using win::desktopColor;
 
 void setWallpaper(const std::wstring& path) {
     ComPtr<IDesktopWallpaper> dw;
@@ -161,13 +147,6 @@ std::map<std::string, bool> g_expanded; // «Показать все» по ра
 
 // Рабочий стол — сплошной цвет (картинки нет)
 bool solidColorDesktop() { return currentWallpaper().empty(); }
-
-COLORREF desktopColor() {
-    ComPtr<IDesktopWallpaper> dw;
-    COLORREF c = GetSysColor(COLOR_DESKTOP);
-    if (SUCCEEDED(CoCreateInstance(CLSID_DesktopWallpaper, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&dw)))) dw->GetBackgroundColor(&c);
-    return c;
-}
 
 Color colorOf(COLORREF c) { return Color{GetRValue(c) / 255.0f, GetGValue(c) / 255.0f, GetBValue(c) / 255.0f, 1}; }
 
@@ -711,7 +690,7 @@ void registerMediaPanes(Registry& r) {
                 PrefsWindow& w = *d.win;
                 const float s = d.scale;
                 d.d2d->FillRectangle(toD2D(d.rect), w.brush(w.C().groupBackground, 1.4f));
-                d.d2d->FillRectangle(D2D1::RectF(d.rect.x, d.rect.bottom() - std::max(1.0f, s), d.rect.right(), d.rect.bottom()), w.brush(w.C().groupSeparator, 1.5f));
+                d.d2d->FillRectangle(D2D1::RectF(d.rect.x, d.rect.bottom() - std::max(1.0f, s), d.rect.right(), d.rect.bottom()), w.brush(w.C().groupSeparator, 3.0f));
                 if (mons.empty()) return;
                 RECT all = mons.front().rect;
                 for (const MonitorInfo& m : mons) UnionRect(&all, &all, &m.rect);
@@ -751,6 +730,7 @@ void registerMediaPanes(Registry& r) {
             };
             Group g = group({band});
             g.plain = true;
+            g.bleed = true; // [M] s4: полоса во всю ширину колонки
             g.id = "displays.band";
             p.groups.push_back(g);
         }
@@ -1118,7 +1098,10 @@ void registerMediaPanes(Registry& r) {
             o.color = a.c;
             sw.options.push_back(o);
         }
-        sw.choice = [c] { return c.cfg->user("theme.accent").str("multicolor"); };
+        sw.choice = [c] {
+            const std::string v = c.cfg->user("theme.accent").str("");
+            return v.empty() ? std::string("multicolor") : v;
+        };
         sw.choose = [c](const std::string& v) {
             for (const Accent& a : kAccents)
                 if (v == a.key) setWindowsAccent(a);

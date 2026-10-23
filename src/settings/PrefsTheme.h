@@ -62,7 +62,12 @@ namespace tahoe {
     X(wallTilePitch, 117.5f) X(wallTileRadius, 4) X(wallTileTop, 0) X(wallLabelSize, 11) X(wallLabelLine, 13)           \
     X(wallLabelTop, 4.5f) X(wallLabelArea, 20) X(wallRowGap, 14) X(wallSelInset, 3.5f) X(wallSelRing, 2.5f)              \
     X(wallColorSize, 48) X(wallColorPitch, 58.75f) X(wallAddIcon, 21) X(wallAddIconY, 24.5f) X(wallAddTextY, 55.5f)       \
-    X(titleSymbolSize, 13) X(titleSymbolX, 9.5f) X(titleSymbolGap, 25)                                                    \
+    X(titleSymbolSize, 13) X(titleSymbolX, 9.5f) X(titleSymbolGap, 25) X(popupHotPadL, 14) X(popupHotPadR, 3) X(popupHotHeight, 24) \
+    X(popupHotRadius, 6) X(profileAvatar, 100) X(profileAvatarTop, 10) X(profileNameSize, 17) X(profileNameY, 127)          \
+    X(profileSubSize, 14) X(profileSubY, 149) X(profileHeight, 170) X(deviceTop, 50) X(deviceWidth, 100) X(deviceHeight, 62)       \
+    X(deviceTitleSize, 24) X(deviceTitleY, 155.5f) X(deviceRowHeight, 181) X(progressTitleY, 20) X(progressBarY, 38)            \
+    X(progressBarHeight, 20) X(progressLegendY, 73) X(progressHeight, 85) X(progressRadius, 4) X(bleedGap, 10)                     \
+    X(infoRowHeight, 38) X(trailingSize, 15) X(trailingGap, 10)                                                    \
     /* листы и предупреждения */                                                                                              \
     X(sheetWidth, 476) X(sheetRadius, 26) X(sheetPad, 20) X(sheetTitleSize, 13) X(sheetButtonsHeight, 52)                    \
     X(sheetShadowRadius, 30) X(sheetShadowOpacity, 0.25f) X(alertWidth, 260) X(alertIcon, 64) X(alertTitleSize, 13)          \
@@ -80,7 +85,7 @@ namespace tahoe {
     X(listSelection) X(listHeader) X(segmentFill) X(segmentSelected) X(segmentSelectedText) X(badge) X(badgeText)             \
     X(statusOn) X(statusOff) X(statusWarn) X(trafficInactive) X(focusRing) X(chevron) X(fieldFill) X(fieldBorder)           \
     X(avatarTop) X(avatarBottom) X(avatarText) X(listBackground) X(heroSeparator) X(wallSelection) X(wallTileFill)          \
-    X(wallAddGlyph) X(wallTileEdge)
+    X(wallAddGlyph) X(wallTileEdge) X(rowPressed) X(progressUsed) X(progressFree)
 
 struct PrefsColors {
 #define PREFS_DECL_COLOR(name) Color name{0, 0, 0, 1};

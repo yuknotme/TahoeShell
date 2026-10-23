@@ -16,7 +16,7 @@ Color mixC(Color a, Color b, float t) {
     return Color{a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t};
 }
 
-bool hasIcon(const Row& r) { return !r.icon.empty() && r.kind != Kind::Header && r.kind != Kind::HeaderRow; }
+bool hasIcon(const Row& r) { return !r.icon.empty() && r.kind != Kind::Header && r.kind != Kind::HeaderRow && r.kind != Kind::Profile; }
 
 } // namespace
 
@@ -94,6 +94,9 @@ float RowPainter::height(const Row& r, float width) {
     case Kind::Nav:
         if (!r.subtitle.empty()) return P(t.rowPadV) * 2 + P(16) + P(16) + descBlock;
         return std::max(hasIcon(r) ? P(t.iconRowHeight) : P(t.rowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
+    case Kind::Info:
+        // [M] s3: строка со значением и «ⓘ» («Автообновление — Выкл. ⓘ») — 38
+        return std::max(r.info ? P(t.infoRowHeight) : P(t.rowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
     case Kind::Popup: return std::max(P(t.popupRowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
     case Kind::Slider:
         if (r.wide) return P(t.sliderRowHeight) + descBlock;
@@ -116,8 +119,9 @@ float RowPainter::height(const Row& r, float width) {
         return P(t.rowPadV) + P(t.listRowHeight) * (float)r.options.size() + P(t.rowPadV) * 0.6f;
     }
     case Kind::Status: return std::max(P(t.iconRowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
-    case Kind::Progress: return P(t.rowPadV) * 2 + P(16) + P(8) + P(20) + P(8) + P(14);
+    case Kind::Progress: return P(t.progressHeight);
     case Kind::Buttons: return P(t.buttonHeight);
+    case Kind::Profile: return P(r.wide ? t.deviceRowHeight : t.profileHeight);
     case Kind::Custom: return r.height ? r.height(width) : P(t.rowHeight);
     default: return std::max(P(t.rowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
     }
@@ -217,11 +221,12 @@ double RowPainter::sliderValue(const Row& r, RectF row, float x, bool second) {
 
 // ───────────────────────────── элементы ─────────────────────────────
 
-void RowPainter::drawSwitch(ID2D1DeviceContext* d2d, RectF c, float t, bool pressed, bool enabled) {
+void RowPainter::drawSwitch(ID2D1DeviceContext* d2d, RectF c, float t, float tColor, bool pressed, bool enabled) {
     const auto& T = w_.T();
     const PrefsColors& C = w_.C();
     const float a = enabled ? 1.0f : 0.45f;
-    const float tc = std::clamp(t, 0.0f, 1.0f);
+    // [M] s4: «таблетка» перескакивает почти сразу, дорожка перекрашивается следом (своя пружина)
+    const float tc = std::clamp(tColor, 0.0f, 1.0f);
     // Дорожка — капсула: серая → синяя; «таблетка» — белая, чуть вытягивается, пока нажата [M] s5: 36 × 16, таблетка 21 × 13.5
     w_.fillRound(d2d, c, c.h / 2, withA(mixC(C.switchOff, C.switchOn, tc), a));
     const float in = w_.pt(T.switchKnobInset);
@@ -290,7 +295,8 @@ void RowPainter::drawHelp(ID2D1DeviceContext* d2d, RectF c, bool pressed) {
     design().drawSymbol(d2d, "questionmark", D2D1::Point2F(c.cx(), c.cy()), c.h * 0.5f, w_.brush(C.buttonText), DWRITE_FONT_WEIGHT_SEMI_BOLD);
 }
 
-void RowPainter::drawPopupButton(ID2D1DeviceContext* d2d, RectF c, const std::wstring& value, const Icon& icon, bool pressed, bool enabled) {
+void RowPainter::drawPopupButton(ID2D1DeviceContext* d2d, RectF c, const std::wstring& value, const Icon& icon, bool pressed, bool enabled,
+                                 bool hot) {
     const auto& T = w_.T();
     const PrefsColors& C = w_.C();
     const float a = enabled ? 1.0f : 0.45f;
@@ -298,6 +304,14 @@ void RowPainter::drawPopupButton(ID2D1DeviceContext* d2d, RectF c, const std::ws
     const float cx = c.right() - d / 2;
     const float textRight = cx - d / 2 - w_.pt(T.popupTextGap);
     const Font f = w_.font(T.textSize, DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Trailing);
+    if (hot && enabled) {
+        // [M] s5: под курсором и с открытым меню — плашка цвета кнопки под текстом и стрелками, кружка нет
+        float left = textRight - design().measure(w_.font(T.textSize), value);
+        if (icon.type == Icon::Type::Dot) left -= w_.pt(6) + w_.pt(13);
+        const float h = w_.pt(T.popupHotHeight);
+        w_.fillRound(d2d, RectF{left - w_.pt(T.popupHotPadL), c.cy() - h / 2, c.right() + w_.pt(T.popupHotPadR) - left + w_.pt(T.popupHotPadL), h},
+                     w_.pt(T.popupHotRadius), pressed ? C.buttonPressed : C.button);
+    }
     design().drawText(d2d, f, value, D2D1::RectF(c.x - w_.pt(4), c.cy() - w_.pt(10), textRight, c.cy() + w_.pt(10)), w_.brush(C.label, a));
     if (icon.type == Icon::Type::Dot) {
         const float tw = design().measure(w_.font(T.textSize), value);
@@ -305,7 +319,8 @@ void RowPainter::drawPopupButton(ID2D1DeviceContext* d2d, RectF c, const std::ws
         const float dx = textRight - tw - w_.pt(6) - dr;
         d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(dx, c.cy()), dr, dr), w_.brush(icon.tint, a));
     }
-    d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, c.cy()), d / 2, d / 2), w_.brush(pressed ? C.buttonPressed : C.popupCircle, a));
+    if (!(hot && enabled))
+        d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, c.cy()), d / 2, d / 2), w_.brush(pressed ? C.buttonPressed : C.popupCircle, a));
     design().drawSymbol(d2d, "chevron.up.chevron.down", D2D1::Point2F(cx, c.cy()), w_.pt(T.popupGlyph), w_.brush(C.popupGlyph, a),
                         DWRITE_FONT_WEIGHT_SEMI_BOLD);
 }
@@ -435,6 +450,48 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
         }
         return;
     }
+    case Kind::Profile: {
+        // Шапка по центру [M] s2 (учётная запись), s3 («Описание»)
+        if (!r.wide) {
+            const float as = P(t.profileAvatar);
+            w_.drawIcon(d2d, r.icon, RectF{row.cx() - as / 2, row.y + P(t.profileAvatarTop), as, as});
+            const float ny = row.y + P(t.profileNameY), sy = row.y + P(t.profileSubY);
+            design().drawText(d2d, w_.font(t.profileNameSize, DWRITE_FONT_WEIGHT_BOLD, TextAlign::Center), r.title,
+                              D2D1::RectF(row.x, ny - P(12), row.right(), ny + P(12)), w_.brush(C.label));
+            design().drawText(d2d, w_.font(t.profileSubSize, DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Center), r.value,
+                              D2D1::RectF(row.x, sy - P(11), row.right(), sy + P(11)), w_.brush(C.label));
+        } else {
+            // Монитор с обоями рабочего стола (у Mac — картинка устройства с его экраном)
+            const float mw = P(t.deviceWidth), mh = P(t.deviceHeight) - P(9);
+            const RectF bez{row.cx() - mw / 2, row.y + P(t.deviceTop), mw, mh};
+            w_.fillRound(d2d, bez, P(4), Color{0.08f, 0.08f, 0.09f, 1});
+            const RectF scr{bez.x + P(3), bez.y + P(3), bez.w - P(6), bez.h - P(6)};
+            ID2D1Bitmap* bmp = r.icon.image.empty() ? nullptr : w_.imageFor(r.icon.image);
+            if (!bmp && !r.icon.image.empty()) w_.requestImage(r.icon.image);
+            if (bmp) {
+                ComPtr<ID2D1RectangleGeometry> clip;
+                w_.device()->d2dFactory->CreateRectangleGeometry(toD2D(scr), &clip);
+                ComPtr<ID2D1Layer> layer;
+                d2d->CreateLayer(&layer);
+                d2d->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), clip.Get()), layer.Get());
+                const D2D1_SIZE_F bs = bmp->GetSize();
+                const float k = std::max(scr.w / std::max(1.0f, bs.width), scr.h / std::max(1.0f, bs.height));
+                const D2D1_RECT_F dst = D2D1::RectF(scr.cx() - bs.width * k / 2, scr.cy() - bs.height * k / 2, scr.cx() + bs.width * k / 2,
+                                                    scr.cy() + bs.height * k / 2);
+                d2d->DrawBitmap(bmp, &dst, 1, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, nullptr);
+                d2d->PopLayer();
+            } else {
+                d2d->FillRectangle(toD2D(scr), w_.brush(r.icon.tint));
+            }
+            // Ножка и подставка — серебристые
+            d2d->FillRectangle(D2D1::RectF(row.cx() - P(7), bez.bottom(), row.cx() + P(7), bez.bottom() + P(6)), w_.brush(Color{0.66f, 0.67f, 0.69f, 1}));
+            w_.fillRound(d2d, RectF{row.cx() - P(20), bez.bottom() + P(6), P(40), P(3)}, P(1.5f), Color{0.76f, 0.77f, 0.79f, 1});
+            const float ty = row.y + P(t.deviceTitleY);
+            design().drawText(d2d, w_.font(t.deviceTitleSize, DWRITE_FONT_WEIGHT_BOLD, TextAlign::Center), r.title,
+                              D2D1::RectF(row.x, ty - P(16), row.right(), ty + P(16)), w_.brush(C.label), true);
+        }
+        return;
+    }
     case Kind::HeaderRow: {
         // Строка-шапка Wi-Fi / Bluetooth [M] s2: значок 30, название, описание со ссылкой, переключатель справа
         const float is = P(t.headerRowIcon);
@@ -443,8 +500,10 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
         RectF area{row.x + P(50), row.y, (r.set ? c.x - P(t.controlGap) : row.right() - P(t.rowInset)) - row.x - P(50), row.h};
         drawText(d2d, tr, area, row.y + P(t.rowPadV));
         if (r.set) {
-            const float k = (float)w_.animTo(r.id + "#sw", r.get && r.get() ? 1.0 : 0.0, w_.config()->motion().switchKnob);
-            drawSwitch(d2d, c, k, pressPart == 0, r.enabled);
+            const double on = r.get && r.get() ? 1.0 : 0.0;
+            const float k = (float)w_.animTo(r.id + "#sw", on, w_.config()->motion().prefs.switchKnob);
+            const float kc = (float)w_.animTo(r.id + "#swc", on, w_.config()->motion().prefs.switchColor);
+            drawSwitch(d2d, c, k, kc, pressPart == 0, r.enabled);
         }
         return;
     }
@@ -494,15 +553,17 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
                 lay->SetDrawingEffect(link.Get(), DWRITE_TEXT_RANGE{(UINT32)(r.desc.size() + 1), (UINT32)r.link.size()});
             d2d->DrawTextLayout(D2D1::Point2F(row.x + P(t.rowInset), row.y + P(t.rowPadV)), lay.Get(), w_.brush(C.secondaryLabel, a));
         }
-    } else if (r.kind != Kind::SliderPair && r.kind != Kind::Radio && !(r.kind == Kind::Segmented && r.wide) &&
+    } else if (r.kind != Kind::SliderPair && r.kind != Kind::Radio && r.kind != Kind::Progress && !(r.kind == Kind::Segmented && r.wide) &&
                !(r.kind == Kind::List && (r.title.empty() || r.wide))) {
         drawText(d2d, r, RectF{textLeft, row.y, textRight - textLeft, row.h}, textTop);
     }
 
     switch (r.kind) {
     case Kind::Switch: {
-        const float k = (float)w_.animTo(r.id + "#sw", r.get && r.get() ? 1.0 : 0.0, w_.config()->motion().switchKnob);
-        drawSwitch(d2d, c, k, pressPart == 0, r.enabled);
+        const double on = r.get && r.get() ? 1.0 : 0.0;
+        const float k = (float)w_.animTo(r.id + "#sw", on, w_.config()->motion().prefs.switchKnob);
+        const float kc = (float)w_.animTo(r.id + "#swc", on, w_.config()->motion().prefs.switchColor);
+        drawSwitch(d2d, c, k, kc, pressPart == 0, r.enabled);
         break;
     }
     case Kind::Popup: {
@@ -514,7 +575,7 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
                 value = o.title;
                 if (o.color.a > 0) icon = Icon::dot(o.color);
             }
-        drawPopupButton(d2d, c, value, icon, pressPart == 0, r.enabled);
+        drawPopupButton(d2d, c, value, icon, pressPart == 0, r.enabled, hoverPart == 0 || pressPart == 0 || w_.popupOpenFor(r.id));
         if (!r.accessory.empty()) {
             const float s = P(t.accessorySize);
             design().drawSymbol(d2d, r.accessory, D2D1::Point2F(row.right() - P(t.accessoryRight) - s / 2, c.cy()), s,
@@ -541,6 +602,46 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
         const float chevX = row.right() - P(t.chevronRight);
         const float cy = oneLine ? row.cy() : row.y + P(t.rowPadV) + (r.subtitle.empty() ? P(8) : P(16));
         if (r.chevron) drawChevron(d2d, chevX, cy, C.chevron);
+        // Кнопка справа «ⓘ» / «⋯» (у строки без «›»), перед ней — значки (замок, сила сигнала Wi-Fi)
+        float tx = row.right() - P(t.rowInset);
+        if (r.info && !r.chevron) {
+            const float s = P(t.infoSize);
+            design().drawSymbol(d2d, r.infoSymbol.empty() ? "info.circle" : r.infoSymbol, D2D1::Point2F(tx - s / 2, cy), s,
+                                w_.brush(C.secondaryLabel, hoverPart == 101 ? 1.0f : 0.8f));
+            tx -= s + P(t.trailingGap);
+        } else if (r.chevron) {
+            tx = chevX - P(14);
+        }
+        for (int k = (int)r.trailing.size() - 1; k >= 0; --k) {
+            const std::string& sym = r.trailing[k];
+            const float s = P(t.trailingSize);
+            const D2D1_POINT_2F at = D2D1::Point2F(tx - s / 2, cy);
+            if (sym.rfind("tahoe.wifi", 0) == 0) {
+                // Веер Wi-Fi: точка и две дуги; заполнено по силе сигнала (1…3), остальное — бледно
+                const int level = std::clamp(sym.back() - '0', 1, 3);
+                const float bx = at.x, by = at.y + s * 0.34f;
+                ComPtr<ID2D1StrokeStyle> st;
+                w_.device()->d2dFactory->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND), nullptr, 0, &st);
+                d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(bx, by - s * 0.02f), s * 0.1f, s * 0.1f), w_.brush(C.secondaryLabel, a));
+                for (int arc = 1; arc <= 2; ++arc) {
+                    const float rr = s * (arc == 1 ? 0.36f : 0.62f);
+                    ComPtr<ID2D1PathGeometry> geo;
+                    w_.device()->d2dFactory->CreatePathGeometry(&geo);
+                    ComPtr<ID2D1GeometrySink> sink;
+                    if (!geo || FAILED(geo->Open(&sink))) continue;
+                    const float a0 = (float)(-kPi * 0.75), a1 = (float)(-kPi * 0.25);
+                    sink->BeginFigure(D2D1::Point2F(bx + std::cos(a0) * rr, by + std::sin(a0) * rr), D2D1_FIGURE_BEGIN_HOLLOW);
+                    sink->AddArc(D2D1::ArcSegment(D2D1::Point2F(bx + std::cos(a1) * rr, by + std::sin(a1) * rr), D2D1::SizeF(rr, rr), 0,
+                                                  D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_SMALL));
+                    sink->EndFigure(D2D1_FIGURE_END_OPEN);
+                    sink->Close();
+                    d2d->DrawGeometry(geo.Get(), w_.brush(arc < level ? C.secondaryLabel : C.tertiaryLabel, a), s * 0.15f, st.Get());
+                }
+            } else {
+                design().drawSymbol(d2d, sym, at, s * 0.8f, w_.brush(C.secondaryLabel, a));
+            }
+            tx -= s + P(t.trailingGap) * 0.6f;
+        }
         if (r.spinner) drawSpinner(d2d, chevX - P(14) - P(t.spinnerSize) / 2, cy, P(t.spinnerSize));
         else if (!r.value.empty())
             design().drawText(d2d, w_.font(t.textSize, DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Trailing), r.value,
@@ -767,17 +868,17 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
     }
     case Kind::Progress: {
         // Полоса хранилища [M] s3: заголовок, справа «Используется: …», полоса 20 из сегментов, ниже — легенда
-        const float y = row.y + P(t.rowPadV) + P(16) + P(8);
-        const RectF bar{row.x + P(t.rowInset), y, row.w - P(t.rowInset) * 2, P(20)};
+        const float ty = row.y + P(t.progressTitleY);
+        design().drawText(d2d, w_.font(t.textSize), r.title, D2D1::RectF(row.x + P(t.rowInset), ty - P(8), row.cx(), ty + P(8)), w_.brush(C.label, a));
         design().drawText(d2d, w_.font(t.textSize, DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Trailing), r.value,
-                          D2D1::RectF(row.cx() - P(80), row.y + P(t.rowPadV), row.right() - P(t.rowInset), row.y + P(t.rowPadV) + P(16)),
-                          w_.brush(C.secondaryLabel, a));
+                          D2D1::RectF(row.cx() - P(80), ty - P(8), row.right() - P(t.rowInset), ty + P(8)), w_.brush(C.secondaryLabel, a));
+        const RectF bar{row.x + P(t.rowInset), row.y + P(t.progressBarY), row.w - P(t.rowInset) * 2, P(t.progressBarHeight)};
         ComPtr<ID2D1RoundedRectangleGeometry> clip;
-        w_.device()->d2dFactory->CreateRoundedRectangleGeometry(D2D1::RoundedRect(toD2D(bar), P(4), P(4)), &clip);
+        w_.device()->d2dFactory->CreateRoundedRectangleGeometry(D2D1::RoundedRect(toD2D(bar), P(t.progressRadius), P(t.progressRadius)), &clip);
         ComPtr<ID2D1Layer> layer;
         d2d->CreateLayer(&layer);
         d2d->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), clip.Get()), layer.Get());
-        d2d->FillRectangle(toD2D(bar), w_.brush(C.segmentFill, 2.5f));
+        d2d->FillRectangle(toD2D(bar), w_.brush(C.progressFree));
         float x = bar.x;
         for (const auto& [frac, col] : r.segments) {
             const float wseg = bar.w * (float)std::clamp(frac, 0.0, 1.0);
@@ -786,12 +887,13 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
             if (wseg > P(1)) d2d->FillRectangle(D2D1::RectF(x - P(1), bar.y, x, bar.bottom()), w_.brush(C.windowBackground, 0.8f));
         }
         d2d->PopLayer();
-        if (!r.subtitle.empty())
-            design().drawText(d2d, w_.font(t.descSize, DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Center), r.subtitle, D2D1::RectF(x, bar.y, bar.right(), bar.bottom()),
+        // Свободное место — подписью внутри светлой части, если влезает
+        if (!r.title2.empty() && design().measure(w_.font(t.descSize), r.title2) + P(12) < bar.right() - x)
+            design().drawText(d2d, w_.font(t.descSize, DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Center), r.title2, D2D1::RectF(x, bar.y, bar.right(), bar.bottom()),
                               w_.brush(C.label, a));
         // Легенда
         float lx = bar.x;
-        const float ly = bar.bottom() + P(8);
+        const float ly = row.y + P(t.progressLegendY) - P(7);
         for (const Option& o : r.options) {
             const float d = P(t.dotSize);
             d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(lx + d / 2, ly + P(7)), d / 2, d / 2), w_.brush(o.color, a));
@@ -930,7 +1032,9 @@ int RowPainter::hit(const Row& r, RectF row, float x, float y) {
     case Kind::Stepper:
         if (!grow(c, P(3)).contains(x, y)) return -1;
         return y < c.cy() ? 1 : 2;
-    case Kind::Nav: return 0;
+    case Kind::Nav:
+        if (r.info && !r.chevron && x > row.right() - P(t.rowInset) - P(t.infoSize) - P(6)) return 101;
+        return 0;
     case Kind::Buttons: {
         float bx = row.right();
         for (int i = (int)r.options.size() - 1; i >= 0; --i) {

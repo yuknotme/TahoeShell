@@ -35,13 +35,13 @@ void registerSidebar(Registry& r) {
 
     add("general", L"Основные", icon("tahoe.gear", tint::gray), 2, {L"обновление", L"хранилище", L"о компьютере", L"дата", L"язык"});
     add("displays", L"Дисплеи", icon("sun.max.fill", tint::blue, 0.66f), 2, {L"монитор", L"экран", L"разрешение", L"яркость", L"частота", L"hdr"});
-    add("wallpaper", L"Обои", icon("camera.macro", tint::cyan, 0.62f), 2, {L"фон", L"рабочий стол", L"заставка", L"wallpaper"});
+    add("wallpaper", L"Обои", icon("tahoe.flower", tint::cyan, 0.62f), 2, {L"фон", L"рабочий стол", L"заставка", L"wallpaper"});
     add("appearance", L"Оформление", icon("circle.lefthalf.filled", tint::black, 0.62f), 2,
         {L"тёмное", L"светлое", L"тема", L"акцент", L"цвет", L"прозрачность", L"dark", L"liquid glass"});
     add("dock", L"Рабочий стол и Dock", icon("menubar.dock.rectangle", tint::black, 0.58f), 2,
         {L"dock", L"док", L"значки рабочего стола", L"браузер", L"плитки", L"snap", L"окна"});
     add("menubar", L"Строка меню", icon("switch.2", tint::gray, 0.6f), 2, {L"пункт управления", L"трей", L"значки", L"часы", L"control center"});
-    add("accessibility", L"Универсальный доступ", icon("figure.arms.open", tint::blue, 0.66f), 2,
+    add("accessibility", L"Универсальный доступ", icon("tahoe.accessibility", tint::blue, 0.66f), 2,
         {L"специальные возможности", L"лупа", L"диктор", L"контраст", L"движение", L"прозрачность", L"залипание"});
     add("spotlight", L"Spotlight", icon("magnifyingglass", tint::blue, 0.62f), 2, {L"поиск", L"search", L"буфер обмена"});
 
@@ -49,7 +49,7 @@ void registerSidebar(Registry& r) {
     add("sound", L"Звук", icon("speaker.wave.3.fill", tint::pink, 0.56f), 3, {L"громкость", L"динамики", L"микрофон", L"наушники", L"audio"});
     add("focus", L"Фокусирование", icon("moon.fill", tint::indigo, 0.6f), 3, {L"не беспокоить", L"фокус", L"focus"});
 
-    add("lockscreen", L"Экран блокировки", icon("lock.fill", tint::black, 0.58f), 4, {L"заставка", L"блокировка", L"пароль после сна"});
+    add("lockscreen", L"Экран блокировки", icon("tahoe.lockscreen", tint::black, 0.58f), 4, {L"заставка", L"блокировка", L"пароль после сна"});
     add("privacy", L"Конфиденциальность и безопасность", icon("hand.raised.fill", tint::blue, 0.6f), 4,
         {L"камера", L"микрофон", L"геопозиция", L"защитник", L"антивирус", L"брандмауэр", L"bitlocker", L"безопасность"});
     add("password", L"Пароль для входа", icon("lock.fill", tint::gray, 0.58f), 4, {L"windows hello", L"пин", L"вход", L"пароль"});
