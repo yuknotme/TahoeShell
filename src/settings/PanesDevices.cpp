@@ -1,6 +1,7 @@
 // Клавиатура, Мышь, Трекпад, Автозапуск (вместо «CD и DVD»), Принтеры и сканеры, Игровые контроллеры, Игры
 // (вместо Game Center). На записях Mac этих панелей нет — строки по macOS Tahoe [≈], содержимое — настройки Windows
 #include "core/Log.h"
+#include "settings/AudioEndpoints.h"
 #include "settings/PrefsBuild.h"
 #include "settings/WinSettings.h"
 
@@ -152,7 +153,19 @@ void registerDevicePanes(Registry& r) {
                                             L"в любом поле ввода.");
             dict.icon = Icon::plain("mic.fill", Color{0.56f, 0.56f, 0.58f, 1});
             Row langs = button("kb.dict.lang", L"Языки", L"Изменить…", [c] { c.openWindows(L"ms-settings:speech"); });
-            Row mic = button("kb.dict.mic", L"Микрофон", L"Настроить…", [c] { c.navigate("sound"); });
+            // [M] s8 (кадр 29250): «Микрофон — Автоматически (Микрофон) ⌃⌄» — у Windows: устройство ввода по умолчанию
+            std::vector<Option> mics;
+            std::string curMic;
+            for (const AudioEndpoint& e : audioEndpoints(true)) {
+                mics.push_back(opt(narrow(e.id), e.name));
+                if (e.isDefault) curMic = narrow(e.id);
+            }
+            Row mic = mics.empty() ? info("kb.dict.mic", L"Микрофон", L"Нет")
+                                   : popup("kb.dict.mic", L"Микрофон", mics, [curMic] { return curMic; }, [c](const std::string& id) {
+                                         setDefaultAudioEndpoint(widen(id));
+                                         c.refresh();
+                                     });
+            mic.keywords = {"микрофон", "вход", "запись"};
             p.groups.push_back(group({dict, langs, mic}, L"Диктовка"));
         }
         p.buttons.push_back(footer(L"Настроить клавиатуру…", [c] { c.openWindows(L"ms-settings:bluetooth"); }));

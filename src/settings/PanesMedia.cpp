@@ -4,6 +4,7 @@
 #include "design/Design.h"
 #include "platform/Monitors.h"
 #include "render/Draw2D.h"
+#include "settings/AudioEndpoints.h"
 #include "settings/PrefsBuild.h"
 #include "settings/WinSettings.h"
 
@@ -1514,6 +1515,16 @@ void registerMediaPanes(Registry& r) {
         p.buttons.push_back(footer(L"Микшер громкости…", [c] { c.openWindows(L"ms-settings:apps-volume"); }));
         return p;
     });
+}
+
+std::vector<AudioEndpoint> audioEndpoints(bool capture) {
+    std::vector<AudioEndpoint> out;
+    for (const Endpoint& e : endpoints(capture ? eCapture : eRender)) out.push_back({e.id, e.name, e.type, e.isDefault});
+    return out;
+}
+
+void setDefaultAudioEndpoint(const std::wstring& id) {
+    if (!win::sandboxBlocks(L"звук: устройство по умолчанию " + id)) setDefaultEndpoint(id);
 }
 
 } // namespace tahoe::prefs
