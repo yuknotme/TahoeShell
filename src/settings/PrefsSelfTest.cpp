@@ -395,6 +395,45 @@ void PrefsApp::startSelfTest() {
     step(600, shot("dark-wifi"));
     step(100, [this] { win_.navigate("dock"); });
     step(600, shot("dark-dock"));
+    // Странные случаи: поиск с эмодзи и строкой в 500 знаков — без падения, «Нет результатов»; окно минимальной высоты —
+    // длинная страница прокручивается, полоса прокрутки на месте; смена оформления при открытом листе
+    step(100, [this] {
+        win_.setQuery(L"\U0001F600\U0001F680 ☃");
+        check(win_.sideCount() == 0, "weird search: emoji find nothing and do not crash");
+        win_.setQuery(std::wstring(500, L'ж'));
+        check(win_.sideCount() == 0, "weird search: a 500-character query finds nothing");
+        win_.setQuery(L"");
+        check(win_.sideCount() >= 20, "weird search: clearing brings the panes back");
+    });
+    step(100, [this] {
+        win_.setHeight((int)std::lround(cfg_.theme().prefs.windowMinHeight * win_.scale()));
+        win_.navigate("dock");
+    });
+    step(400, [this] {
+        const RectF tr = win_.testScrollTrack(false);
+        check(win_.testMaxScroll() > 0 && tr.h > 20 && tr.bottom() <= win_.testHeight(), "minimum height: the page scrolls, the track fits the window");
+        win_.testScrollTo(100000);
+        check(win_.testScroll() <= win_.testMaxScroll() + 0.5f, "minimum height: scrolling stops at the end");
+    });
+    step(400, shot("min-height-end"));
+    step(100, [this] {
+        win_.setHeight((int)std::lround(cfg_.theme().prefs.windowHeight * win_.scale()));
+        win_.navigate("test/gallery"); // лист — из тестовой страницы (кнопки настоящих страниц открывают окна Windows)
+        const Page& pg = win_.currentPage();
+        if (!pg.buttons.empty() && pg.buttons.front().action) pg.buttons.front().action();
+    });
+    step(300, [this] {
+        const bool open = win_.sheetOpen();
+        cfg_.forceAppearance("light");
+        win_.invalidate();
+        check(open, "a sheet is open before switching the appearance");
+    });
+    step(400, [this] {
+        check(win_.sheetOpen(), "switching the appearance keeps the sheet");
+        win_.testKey(WM_KEYDOWN, VK_ESCAPE);
+        cfg_.forceAppearance("dark");
+    });
+    step(500, shot("after-weird"));
     step(500, [this, dir] {
         char tail[160];
         snprintf(tail, sizeof(tail), "settings self-test: %d passed, %d failed\n", testPass_, testFail_);
