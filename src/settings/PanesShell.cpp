@@ -667,11 +667,18 @@ void registerShellPanes(Registry& r) {
             }
             p.groups.push_back(group(rows));
         }
-        p.groups.push_back(group({button("cc.reset", L"Пункт управления", L"Вернуть стандартный набор", [c] {
-            Json arr = Json::array();
-            for (const ModuleSlot& s : ControlCenterTheme{}.modules) arr.push(Json(s.id));
-            c.setUser("theme.controlCenter.modules", std::move(arr));
-        })}));
+        // [M] s8 (кадры 19350…19500): «Сбросить Пункт управления…» — кнопкой внизу страницы; предупреждение «В результате будут
+        // восстановлены заводские настройки Пункта управления.» с «Отменить» и красной «Сбросить»
+        p.buttons.push_back(footer(L"Сбросить Пункт управления…", [c] {
+            c.alert(L"Сбросить Пункт управления", L"В результате будут восстановлены заводские настройки Пункта управления.",
+                    {{L"Отменить", {}, false, true},
+                     {L"Сбросить", [c] {
+                          Json arr = Json::array();
+                          for (const ModuleSlot& s : ControlCenterTheme{}.modules) arr.push(Json(s.id));
+                          c.setUser("theme.controlCenter.modules", std::move(arr));
+                      },
+                      true, false, true}});
+        }));
 
         // [M] s5: «Разрешить в строке меню» — значки программ (трей Windows) с переключателями
         {
