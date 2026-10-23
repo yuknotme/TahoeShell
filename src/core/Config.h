@@ -568,6 +568,9 @@ struct Theme {
     // активные углы — левый верхний, правый верхний, левый нижний, правый нижний ("" — ничего)
     std::string titleDoubleClick = "zoom";
     bool revealDesktopOnClick = false;
+    // «Звук» (Системные настройки): «Звуковые эффекты интерфейса» и «Подавать звуковой сигнал при изменении громкости»
+    bool uiSounds = true;
+    bool volumeFeedback = false;
     std::array<std::string, 4> hotCorners;
     // «Сочетания клавиш…» Mission Control: для Mission Control, окон приложения и рабочего стола — клавиша ("f11",
     // "ctrl+up", "rshift"…) и кнопка мыши ("right", "middle", "x1", "x2"); "" — нет

@@ -9,6 +9,7 @@
 #include "render/SettingsIcon.h"
 #include "platform/CaptureVisibility.h"
 #include "platform/InputHooks.h"
+#include "platform/UiSounds.h"
 #include "ui/MenuActions.h"
 #include "platform/Monitors.h"
 
@@ -218,6 +219,7 @@ bool App::init() {
     if (!opts_.appearance.empty()) cfg_.forceAppearance(opts_.appearance == L"light" ? "light" : "dark");
     if (!opts_.backdropImage.empty()) Backdrop::setWallpaperOverride(opts_.backdropImage);
     if (!cfg_.load(opts_.configDir)) TLOG("app: config incomplete, using defaults where missing");
+    uisound::setEnabled(cfg_.theme().uiSounds, cfg_.theme().volumeFeedback);
     // Снимок (--snapshot) показывает Dock: автоскрытие из личных настроек спрятало бы его. Только в памяти — user.json не трогаем
     if (!opts_.snapshotPath.empty()) cfg_.setAutohideForTest(false);
     capture::setVisible(cfg_.theme().captureVisible);
@@ -635,6 +637,7 @@ void App::reloadConfig() {
     const bool wasVisible = capture::visible();
     cfg_.load(opts_.configDir);
     design().reload();
+    uisound::setEnabled(cfg_.theme().uiSounds, cfg_.theme().volumeFeedback);
     if (cfg_.theme().captureVisible != wasVisible) {
         // Видимость на скриншотах сменилась — меняем и окна, и источник фона для стекла
         capture::setVisible(cfg_.theme().captureVisible);
@@ -1291,7 +1294,11 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_APP_AUDIO:
         if (wp == 2) audio_.attachDefault();
-        else if (wp == 0 && !cc_.isOpen()) showVolumeHud(); // громкость меняли клавишами или другой программой
+        else if (wp == 0 && !cc_.isOpen()) {
+            showVolumeHud(); // громкость меняли клавишами или другой программой
+            // Сигнал громкости — только на клавиши (как у Mac), не на изменения из других программ
+            if ((GetAsyncKeyState(VK_VOLUME_UP) | GetAsyncKeyState(VK_VOLUME_DOWN)) & 0x8000) uisound::volumeFeedback();
+        }
         cc_.invalidate();
         for (auto& b : bars_) b->controlsChanged(); // «Звук» в строке меню — символ по громкости
         gallery_.refresh();

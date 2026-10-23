@@ -1,5 +1,6 @@
 #include "platform/ShellOps.h"
 #include "core/Log.h"
+#include "platform/UiSounds.h"
 #include "platform/Zip.h"
 
 #include <shlwapi.h>
@@ -387,7 +388,12 @@ bool zipFoldersEnabled() {
     return SUCCEEDED(AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_PROGID, L".zip", nullptr, progId, &n)) && _wcsicmp(progId, L"CompressedFolder") == 0;
 }
 
-void emptyRecycleBin(HWND owner) { SHEmptyRecycleBinW(owner, nullptr, 0); }
+bool emptyRecycleBin(HWND owner) {
+    // Свой звук вместо звука схемы Windows — по «Звуковым эффектам интерфейса» (у Windows 11 звук очистки обычно пуст)
+    const bool ok = SHEmptyRecycleBinW(owner, nullptr, SHERB_NOSOUND) == S_OK;
+    if (ok) uisound::trash();
+    return ok;
+}
 
 bool isImage(const std::wstring& path) {
     PERCEIVED type = PERCEIVED_TYPE_UNSPECIFIED;

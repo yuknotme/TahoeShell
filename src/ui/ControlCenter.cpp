@@ -3,6 +3,7 @@
 #include "design/Design.h"
 #include "platform/Launcher.h"
 #include "platform/SystemControls.h"
+#include "platform/UiSounds.h"
 #include "render/Draw2D.h"
 #include "ui/MenuActions.h"
 
@@ -1261,6 +1262,7 @@ void ControlCenter::detailMouse(UINT msg, POINT p) {
         if (detailSliderDrag_) {
             detailSliderDrag_ = false;
             detailKnobGlass_.setTarget(0.0, env_.cfg->motion().controlCenter.press);
+            if (detail_ == Id::Sound && !testMode()) uisound::volumeFeedback();
             invalidate();
             return;
         }
@@ -1424,6 +1426,7 @@ void ControlCenter::onMouse(UINT msg, POINT p) {
             dragging_ = false;
             for (auto& m : modules_)
                 if (m.id == dragSlider_) m.knobGlass.setTarget(0.0, mo.press);
+            if (dragSlider_ == Id::Sound && !testMode()) uisound::volumeFeedback(); // отпустили ползунок громкости
         } else if (idx >= 0 && idx == pressed_) {
             activate(modules_[idx], p);
         }
@@ -1433,7 +1436,10 @@ void ControlCenter::onMouse(UINT msg, POINT p) {
         break;
     case WM_MOUSEWHEEL: {
         // Колесо над Пунктом управления — громкость (дельта приходит в x)
-        if (svc_.audio) svc_.audio->setVolume(svc_.audio->volume() + (p.x > 0 ? 0.04f : -0.04f));
+        if (svc_.audio) {
+            svc_.audio->setVolume(svc_.audio->volume() + (p.x > 0 ? 0.04f : -0.04f));
+            if (!testMode()) uisound::volumeFeedback(); // шаг колесом — как шаг клавишей
+        }
         invalidate();
         break;
     }

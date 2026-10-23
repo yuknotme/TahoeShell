@@ -1340,10 +1340,39 @@ void registerMediaPanes(Registry& r) {
                                          c.alert(L"Не удалось изменить", L"Для этого нужны права администратора.", {{L"OK", {}, true, true}});
                                      c.refresh();
                                  });
+            // [M] s8 (кадр 22320): «Воспроизведение звуковых эффектов — Выбранное выходное устройство». У Windows системные
+            // звуки идут на устройство вывода по умолчанию; своё устройство для них выбирается в микшере громкости Windows
+            Row through = popup("sound.effectsDevice", L"Воспроизведение звуковых эффектов",
+                                {opt("default", L"Выбранное выходное устройство"), opt("mixer", L"Микшер громкости Windows…")},
+                                [] { return std::string("default"); },
+                                [c](const std::string& v) {
+                                    if (v == "mixer") c.openWindows(L"ms-settings:apps-volume");
+                                });
+            // [M] s8: «Звуковые эффекты интерфейса» — у TahoeShell хлопок, когда значок убран из Dock, и звук очищенной
+            // Корзины; у Проводника — его звуки интерфейса (выключение запоминает их в user.json, включение возвращает)
+            Row uiSounds = toggle("sound.ui", L"Звуковые эффекты интерфейса", [c] { return c.theme().uiSounds; }, [c](bool on) {
+                static const wchar_t* kEvents[] = {L"ActivatingDocument", L"BlockedPopup", L"EmptyRecycleBin", L"FeedDiscovered",
+                                                   L"MoveMenuItem", L"Navigating", L"SecurityBand"};
+                for (const wchar_t* e : kEvents) {
+                    const std::wstring key = std::wstring(L"AppEvents\\Schemes\\Apps\\Explorer\\") + e + L"\\.Current";
+                    const std::string saved = "theme.uiSoundsSaved." + narrow(e);
+                    if (!on) {
+                        const std::wstring cur = win::regString(HKEY_CURRENT_USER, key.c_str(), nullptr);
+                        if (!cur.empty()) {
+                            c.setUser(saved, Json(narrow(cur)));
+                            win::setRegString(HKEY_CURRENT_USER, key.c_str(), nullptr, L"");
+                        }
+                    } else {
+                        const std::string back = c.cfg->user(saved).str("");
+                        if (!back.empty()) win::setRegString(HKEY_CURRENT_USER, key.c_str(), nullptr, widen(back));
+                    }
+                }
+                c.setUser("theme.uiSounds", Json(on));
+            });
             Row feedback = toggle("sound.feedback", L"Подавать звуковой сигнал при изменении громкости",
-                                  [c] { return c.cfg->user("theme.volumeFeedback").boolean(false); },
+                                  [c] { return c.theme().volumeFeedback; },
                                   [c](bool on) { c.setUser("theme.volumeFeedback", Json(on)); });
-            p.groups.push_back(group({alert, vol, startup, feedback}, L"Звуковые эффекты"));
+            p.groups.push_back(group({alert, through, vol, startup, uiSounds, feedback}, L"Звуковые эффекты"));
         }
         // Выход и вход [M] s6: сегменты, таблица устройств «Имя | Тип», громкость, баланс
         {

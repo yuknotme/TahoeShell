@@ -300,6 +300,8 @@ bool Config::load(const std::wstring& dir) {
             }
         }
         readB(t["revealDesktopOnClick"], th.revealDesktopOnClick);
+        readB(t["uiSounds"], th.uiSounds);
+        readB(t["volumeFeedback"], th.volumeFeedback);
         if (t["hotCorners"].isArray()) {
             size_t i = 0;
             for (auto& c : t["hotCorners"].items())

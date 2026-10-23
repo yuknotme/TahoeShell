@@ -5,6 +5,8 @@
 #include "core/Stats.h"
 #include "core/Paths.h"
 #include "platform/Launcher.h"
+#include "platform/ShellOps.h"
+#include "platform/UiSounds.h"
 #include "platform/WindowCapture.h"
 #include "render/Draw2D.h"
 #include "render/Snapshot.h"
@@ -1625,6 +1627,7 @@ void Dock::endDrag(POINT p) {
         ghost_.end();
     } else {
         ghost_.poof(screen);
+        uisound::poof();
         it->pinned = false;
         if (it->running()) {
             // Запущенное приложение остаётся в Dock до закрытия — в конце списка приложений
@@ -1744,7 +1747,7 @@ void Dock::showContextMenu(int index, POINT screen) {
         add(L"Открыть", [] { openShellPath(L"shell:RecycleBinFolder"); });
         menu.push_back(MenuItem::sep());
         HWND owner = env_.appWindow;
-        add(L"Очистить Корзину…", [owner] { SHEmptyRecycleBinW(owner, nullptr, 0); }); // Windows сама спросит подтверждение
+        add(L"Очистить Корзину…", [owner] { shellops::emptyRecycleBin(owner); }); // Windows сама спросит подтверждение
     } else {
         // Как в macOS: сверху окна приложения, затем «Параметры», затем действия
         HWND fg = env_.tracker->foreground();

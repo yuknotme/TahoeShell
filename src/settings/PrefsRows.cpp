@@ -133,7 +133,7 @@ float RowPainter::heightOneLine(const Row& r, float width) {
     case Kind::Info:
         // [M] s3: строка со значением и «ⓘ» («Автообновление — Выкл. ⓘ») — 38
         return std::max(r.info ? P(t.infoRowHeight) : P(t.rowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
-    case Kind::Popup: return std::max(P(t.popupRowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
+    case Kind::Popup: return std::max(P(r.accessory.empty() ? t.popupRowHeight : t.accessoryRowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
     case Kind::Check:
         // [M] s5 «Строка меню»: строка флажка со значком — 44 (шаг 45)
         return std::max(!r.icon.empty() ? P(t.iconRowHeight) : P(t.rowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
@@ -145,7 +145,7 @@ float RowPainter::heightOneLine(const Row& r, float width) {
         if (r.wide) return P(t.sliderRowHeight) + descBlock;
         if (!r.checkTitle.empty()) return P(t.rowPadV) * 2 + P(8) + P(t.sliderCheckGap) + P(t.checkSize) / 2 + descBlock;
         if (!r.minLabel.empty() || !r.maxLabel.empty()) return std::max(P(t.sliderLabeledRowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
-        return std::max(P(t.rowHeight) + (r.ticks > 0 ? P(4) : 0), P(t.rowPadV) * 2 + P(16) + descBlock);
+        return std::max(P(t.rowHeight) + (r.ticks > 0 ? P(t.sliderTicksExtra) : 0), P(t.rowPadV) * 2 + P(16) + descBlock);
     case Kind::SliderPair: return P(t.sliderRowHeight);
     case Kind::Segmented: return r.wide ? P(t.segmentHeight) + P(t.rowPadV) * 2 : std::max(P(t.popupRowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
     case Kind::Radio: {

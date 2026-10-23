@@ -44,7 +44,7 @@ void terminal(const std::wstring& folder, bool newTab);
 bool setWallpaper(const std::wstring& image);   // обои на всех мониторах
 void runAsAdmin(const std::wstring& path);
 void showOriginal(const std::wstring& linkPath); // у ярлыка: папка с оригиналом, оригинал выделен
-void emptyRecycleBin(HWND owner);                // с подтверждением и ходом Windows
+bool emptyRecycleBin(HWND owner);                // с подтверждением и ходом Windows; очищена — звук Корзины (uisound)
 // ZIP открывает «Сжатая ZIP-папка» Windows (а не WinRAR, 7-Zip…): тогда у ZIP-файла в меню Windows есть «Извлечь все…»
 bool zipFoldersEnabled();
 

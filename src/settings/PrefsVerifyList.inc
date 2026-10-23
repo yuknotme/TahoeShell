@@ -79,6 +79,7 @@
 {"sound", "sound.alert"},
 {"sound", "sound.alertVolume"},
 {"sound", "sound.feedback"},
+{"sound", "sound.ui"},
 {"sound", "sound.volume"},
 {"sound", "sound.balance"},
 {"spotlight", "spotlight.hotkey"},
