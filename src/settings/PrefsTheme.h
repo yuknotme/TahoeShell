@@ -88,7 +88,7 @@ namespace tahoe {
     X(listSelection) X(listHeader) X(segmentFill) X(segmentSelected) X(segmentSelectedText) X(badge) X(badgeText)             \
     X(statusOn) X(statusOff) X(statusWarn) X(trafficInactive) X(focusRing) X(chevron) X(fieldFill) X(fieldBorder)           \
     X(avatarTop) X(avatarBottom) X(avatarText) X(listBackground) X(heroSeparator) X(wallSelection) X(wallTileFill)          \
-    X(wallAddGlyph) X(wallTileEdge) X(rowPressed) X(progressUsed) X(progressFree) X(sheetSeparator) X(sheetRimOuter) X(sheetRimInner) X(windowOutline)
+    X(wallAddGlyph) X(wallTileEdge) X(rowPressed) X(progressUsed) X(progressFree) X(sheetSeparator) X(sheetRimOuter) X(sheetRimInner) X(windowOutline) X(sidebarSheetFade)
 
 struct PrefsColors {
 #define PREFS_DECL_COLOR(name) Color name{0, 0, 0, 1};

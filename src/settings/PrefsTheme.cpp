@@ -100,6 +100,7 @@ PrefsTheme::PrefsTheme() {
     l.sheetSeparator = {0, 0, 0, 0.11f};       // [M] s2: линия над кнопками листа 227 на 255
     l.sheetRimOuter = {0, 0, 0, 0};
     l.windowOutline = {0, 0, 0, 0.22f}; // [M] s3: 1 px снаружи окна — фон темнее на 17–25 %
+    l.sidebarSheetFade = {0, 0, 0, 0.65f}; // [M] s8: под листом пункты боковой панели бледнеют (текст 2 → 165)
     l.sheetRimInner = {0, 0, 0, 0};
 
     PrefsColors& d = dark;
@@ -171,6 +172,7 @@ PrefsTheme::PrefsTheme() {
     d.sheetSeparator = {1, 1, 1, 0.10f};
     d.sheetRimOuter = {0, 0, 0, 1};        // [M] s8: тёмный лист — чёрная линия снаружи
     d.windowOutline = {0, 0, 0, 0.95f};    // [M] s7, s8: тёмное окно — чёрная линия 1 px снаружи светлой кромки
+    d.sidebarSheetFade = {0, 0, 0, 0.6f};
     d.sheetRimInner = {1, 1, 1, 0.18f};    // и светлая 73 внутри
 }
 

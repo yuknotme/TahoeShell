@@ -1,4 +1,5 @@
 #include "settings/PrefsApp.h"
+#include "render/SettingsIcon.h"
 #include "core/Log.h"
 #include "core/Paths.h"
 #include "design/Design.h"
@@ -90,7 +91,8 @@ void Ctx::alert(std::wstring title, std::wstring message, std::vector<Sheet::But
     s.title = std::move(title);
     s.message = std::move(message);
     s.buttons = std::move(buttons);
-    s.icon = icon.empty() ? Icon::img(exePath()) : icon;
+    // Значок предупреждения — значок приложения «Системные настройки» (шестерёнка), как у Mac
+    s.icon = icon.empty() ? Icon::img(settingsAppIconPath(*win->device())) : icon;
     win->showSheet(std::move(s));
 }
 

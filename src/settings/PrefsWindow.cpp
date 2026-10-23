@@ -1173,17 +1173,18 @@ void PrefsWindow::drawSidebar(ID2D1DeviceContext* d2d) {
 
     // Поиск: капсула на стекле, лупа, подсказка или текст, курсор ввода; в фокусе — кольцо цвета акцента
     const RectF sr{sb.x + pt(t.searchInset), sb.y + pt(t.searchTop), sb.w - pt(t.searchInset) * 2, pt(t.searchHeight)};
-    fillRound(d2d, sr, sr.h / 2, c.searchFill);
+    const float sf = 1.0f - c.sidebarSheetFade.a * sheetShown();
+    fillRound(d2d, sr, sr.h / 2, withA(c.searchFill, sf));
     if (searchFocused_ && active_) {
         const float e = pt(t.searchFocusRing) * 0.5f;
         const RectF fr{sr.x - e, sr.y - e, sr.w + e * 2, sr.h + e * 2};
         d2d->DrawRoundedRectangle(D2D1::RoundedRect(toD2D(fr), fr.h / 2, fr.h / 2), brush(c.focusRing), pt(t.searchFocusRing));
     }
-    design().drawSymbol(d2d, "magnifyingglass", D2D1::Point2F(sr.x + pt(t.searchIconX), sr.cy()), pt(t.searchIcon), brush(c.searchText),
+    design().drawSymbol(d2d, "magnifyingglass", D2D1::Point2F(sr.x + pt(t.searchIconX), sr.cy()), pt(t.searchIcon), brush(c.searchText, sf),
                         DWRITE_FONT_WEIGHT_MEDIUM);
     const Font body = font(t.itemTextSize);
     const float tx = sr.x + pt(t.searchTextX), tr = sr.right() - pt(24);
-    if (query_.empty()) design().drawText(d2d, body, L"Поиск", D2D1::RectF(tx, sr.y, tr, sr.bottom()), brush(c.searchText));
+    if (query_.empty()) design().drawText(d2d, body, L"Поиск", D2D1::RectF(tx, sr.y, tr, sr.bottom()), brush(c.searchText, sf));
     else design().drawText(d2d, body, query_, D2D1::RectF(tx, sr.y, tr, sr.bottom()), brush(c.label));
     if (searchFocused_ && active_ && caretOn_) {
         const float x = tx + (query_.empty() ? -pt(1) : std::min(design().measure(body, query_), tr - tx)) + pt(1);
@@ -1211,6 +1212,7 @@ void PrefsWindow::drawSidebarList(ID2D1DeviceContext* d2d) {
     const float right = pt(t.sidebarWidth) - (scrollbar ? pt(t.scrollbarInset + t.scrollbarWidth + 13) : pt(t.itemInset));
     const std::string curSide = sideOf ? sideOf(pageId_) : pageId_;
     const bool emphasized = active_ && !searchFocused_ && sheets_.empty();
+    const float sheetFade = 1.0f - c.sidebarSheetFade.a * sheetShown();
     for (const SideRow& sr : sideRows_) {
         const SideItem& it = side_[sr.item];
         RectF r{pt(t.itemInset), sr.rect.y + off, right - pt(t.itemInset), sr.rect.h};
@@ -1218,11 +1220,12 @@ void PrefsWindow::drawSidebarList(ID2D1DeviceContext* d2d) {
         const bool sel = it.id == curSide && it.style != SideItem::Style::Suggestion;
         if (sel) fillRound(d2d, r, pt(t.itemRadius), emphasized ? c.sidebarSelection : c.sidebarInactiveSelection);
         else if (pressSide_ == sr.item) fillRound(d2d, r, pt(t.itemRadius), withA(c.sidebarInactiveSelection, 0.7f));
-        const Color text = sel && emphasized ? c.sidebarSelectionText : c.sidebarText;
-        const Color sub = sel && emphasized ? withA(c.sidebarSelectionText, 0.75f) : c.sidebarSecondary;
+        const float ia = sel ? 1.0f : sheetFade; // выбранный раздел под листом не бледнеет [M] s8
+        const Color text = withA(sel && emphasized ? c.sidebarSelectionText : c.sidebarText, ia);
+        const Color sub = withA(sel && emphasized ? withA(c.sidebarSelectionText, 0.75f) : c.sidebarSecondary, ia);
         if (it.style == SideItem::Style::Account) {
             const float a = pt(t.accountAvatar);
-            drawIcon(d2d, it.icon, RectF{pt(t.itemIconX) - pt(1), r.cy() - a / 2, a, a});
+            drawIcon(d2d, it.icon, RectF{pt(t.itemIconX) - pt(1), r.cy() - a / 2, a, a}, ia);
             const Font name = font(t.accountNameSize, DWRITE_FONT_WEIGHT_SEMI_BOLD), subFont = font(t.accountSubSize);
             const float x = pt(t.accountTextX);
             design().drawText(d2d, name, it.title, D2D1::RectF(x, r.cy() - pt(17), r.right() - pt(6), r.cy() + pt(1)), brush(text));
@@ -1246,7 +1249,7 @@ void PrefsWindow::drawSidebarList(ID2D1DeviceContext* d2d) {
             continue;
         }
         const float ic = pt(t.itemIcon);
-        drawIcon(d2d, it.icon, RectF{pt(t.itemIconX), r.cy() - ic / 2, ic, ic});
+        drawIcon(d2d, it.icon, RectF{pt(t.itemIconX), r.cy() - ic / 2, ic, ic}, ia);
         const Font f = font(t.itemTextSize);
         const float x = pt(t.itemTextX), w = r.right() - x - pt(4);
         if (design().measure(f, it.title) > w + pt(2)) {
@@ -1577,6 +1580,12 @@ void PrefsWindow::layoutSheet(SheetState& s) {
     s.rect = RectF{std::round((width_ - w) / 2), std::round(std::max(pt(20), (height_ - h) * 0.5f)), w, h};
 }
 
+float PrefsWindow::sheetShown() const {
+    float a = 0;
+    for (const auto& s : sheets_) a = std::max(a, (float)clamp01(s->appear.value()));
+    return a;
+}
+
 void PrefsWindow::drawSheets(ID2D1DeviceContext* d2d) {
     const auto& t = T();
     const PrefsColors& c = C();
@@ -1587,9 +1596,21 @@ void PrefsWindow::drawSheets(ID2D1DeviceContext* d2d) {
         if (a <= 0.002f) continue;
         // Окно под листом — под серой вуалью (в тёмном — тёмной) [M] s2
         if (si == 0) {
+            // [M] s8: боковая панель под вуаль не попадает — её пункты сами бледнеют (sidebarSheetFade)
             auto clip = makeContinuousRect(env_.dev->d2dFactory.Get(), D2D1::RectF(0, 0, width_, height_), pt(t.windowRadius),
                                            env_.cfg->theme().cornerExponent);
-            if (clip) d2d->FillGeometry(clip.Get(), brush(c.sheetVeil, a));
+            auto side = makeContinuousRect(env_.dev->d2dFactory.Get(),
+                                           D2D1::RectF(pt(t.sidebarInset), pt(t.sidebarInset), pt(t.sidebarInset + t.sidebarWidth), height_ - pt(t.sidebarInset)),
+                                           pt(t.sidebarRadius), env_.cfg->theme().cornerExponent);
+            ComPtr<ID2D1PathGeometry> veil;
+            ComPtr<ID2D1GeometrySink> sink;
+            if (clip && side && SUCCEEDED(env_.dev->d2dFactory->CreatePathGeometry(&veil)) && SUCCEEDED(veil->Open(&sink))) {
+                clip->CombineWithGeometry(side.Get(), D2D1_COMBINE_MODE_EXCLUDE, nullptr, sink.Get());
+                sink->Close();
+                d2d->FillGeometry(veil.Get(), brush(c.sheetVeil, a));
+            } else if (clip) {
+                d2d->FillGeometry(clip.Get(), brush(c.sheetVeil, a));
+            }
         }
         // [M] s2: лист без масштаба — появляется сразу, уходит растворением
         D2D1_MATRIX_3X2_F m = D2D1::Matrix3x2F::Identity();

@@ -172,6 +172,7 @@ private:
     void drawContent(ID2D1DeviceContext* d2d);
     void drawScrollbar(ID2D1DeviceContext* d2d, RectF track, float scroll, float maxScroll, float view, bool hover);
     void drawSheets(ID2D1DeviceContext* d2d);
+    float sheetShown() const;   // насколько показан лист (0…1): боковая панель под ним бледнеет [M] s8
     void drawEdgeBlur(ID2D1DeviceContext* d2d, ID2D1Bitmap1* layer, RectF dst, float bandTop, float bandBottom, Color fadeColor,
                       float fadeTop, float fadeAlpha);
     void renderShadow();
