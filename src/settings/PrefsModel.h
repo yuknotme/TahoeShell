@@ -128,6 +128,7 @@ struct Row {
     std::function<void(double value, bool final)> setNumber;
     double min = 0, max = 1, step = 0;
     int ticks = 0;
+    bool fill = true;              // Slider: синяя заливка до ручки (у «Баланса» [M] s6 её нет — дорожка серая)
     std::wstring minLabel, maxLabel;
     std::string minIcon, maxIcon;
     std::function<std::wstring(double)> format;            // Stepper/Slider: текст значения

@@ -324,7 +324,7 @@ public:
     void drawHelp(ID2D1DeviceContext* d2d, RectF c, bool pressed);
     void drawCheck(ID2D1DeviceContext* d2d, RectF c, float t, bool pressed, bool enabled);
     void drawRadio(ID2D1DeviceContext* d2d, RectF c, float t, bool pressed, bool enabled);
-    void drawSlider(ID2D1DeviceContext* d2d, RectF track, float t, int ticks, bool pressed, bool enabled);
+    void drawSlider(ID2D1DeviceContext* d2d, RectF track, float t, int ticks, bool pressed, bool enabled, bool fill = true);
     void drawSpinner(ID2D1DeviceContext* d2d, float cx, float cy, float size);
     void drawChevron(ID2D1DeviceContext* d2d, float cx, float cy, Color c);
     float buttonWidth(const std::wstring& title);

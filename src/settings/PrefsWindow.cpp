@@ -1493,9 +1493,20 @@ void PrefsWindow::layoutSheet(SheetState& s) {
     // Кнопки: справа (лист) или во всю ширину столбиком (предупреждение)
     s.buttons.clear();
     if (s.sheet.alert) {
-        for (size_t i = 0; i < s.sheet.buttons.size(); ++i) {
-            s.buttons.push_back(RectF{pad, y, w - pad * 2, pt(t.alertButtonHeight)});
+        // Предупреждение Tahoe [A]: две кнопки — рядом, поровну (отмена слева, основная справа); одна или три и больше —
+        // столбиком во всю ширину
+        if (s.sheet.buttons.size() == 2) {
+            const float gap = pt(8), bw = (w - pad * 2 - gap) / 2;
+            const RectF left{pad, y, bw, pt(t.alertButtonHeight)}, right{pad + bw + gap, y, bw, pt(t.alertButtonHeight)};
+            const bool primaryFirst = s.sheet.buttons[0].primary && !s.sheet.buttons[1].primary;
+            s.buttons.push_back(primaryFirst ? right : left);
+            s.buttons.push_back(primaryFirst ? left : right);
             y += pt(t.alertButtonHeight) + pt(8);
+        } else {
+            for (size_t i = 0; i < s.sheet.buttons.size(); ++i) {
+                s.buttons.push_back(RectF{pad, y, w - pad * 2, pt(t.alertButtonHeight)});
+                y += pt(t.alertButtonHeight) + pt(8);
+            }
         }
         y += pad - pt(8);
     } else if (!s.sheet.buttons.empty()) {

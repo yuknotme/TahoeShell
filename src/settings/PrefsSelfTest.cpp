@@ -270,6 +270,22 @@ void PrefsApp::startSelfTest() {
         check(true, "Esc closes the sheet");
     });
     step(500, [this] { check(!win_.sheetOpen(), "sheet is gone after Esc"); });
+    // Предупреждение с двумя кнопками («Выйти из TahoeShell?»): кнопки рядом, Esc — отмена
+    step(100, [this] {
+        win_.navigate("general/about");
+        win_.testReveal("about.quit");
+    });
+    step(300, [this] {
+        RectF r;
+        if (win_.testFind("about.quit", r)) win_.testClick(r.x + r.w - 40, r.y + r.h / 2);
+        check(win_.sheetOpen(), "alert opens from a button row");
+    });
+    step(500, shot("alert"));
+    step(100, [this] { win_.testKey(WM_KEYDOWN, VK_ESCAPE); });
+    step(500, [this] {
+        check(!win_.sheetOpen(), "Esc cancels the alert");
+        win_.navigate("test/gallery");
+    });
     // Поиск: «яркость» → «Дисплеи»; Esc очищает
     step(100, [this] {
         win_.setQuery(L"яркост");

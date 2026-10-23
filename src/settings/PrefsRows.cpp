@@ -327,7 +327,7 @@ void RowPainter::drawPopupButton(ID2D1DeviceContext* d2d, RectF c, const std::ws
                         DWRITE_FONT_WEIGHT_SEMI_BOLD);
 }
 
-void RowPainter::drawSlider(ID2D1DeviceContext* d2d, RectF track, float t, int ticks, bool pressed, bool enabled) {
+void RowPainter::drawSlider(ID2D1DeviceContext* d2d, RectF track, float t, int ticks, bool pressed, bool enabled, bool fill) {
     const auto& T = w_.T();
     const PrefsColors& C = w_.C();
     const float a = enabled ? 1.0f : 0.45f;
@@ -335,7 +335,7 @@ void RowPainter::drawSlider(ID2D1DeviceContext* d2d, RectF track, float t, int t
     const float cy = track.cy();
     const float kx = track.x + kw / 2 + (track.w - kw) * std::clamp(t, 0.0f, 1.0f);
     w_.fillRound(d2d, RectF{track.x, cy - th / 2, track.w, th}, th / 2, withA(C.sliderTrack, a));
-    w_.fillRound(d2d, RectF{track.x, cy - th / 2, kx - track.x, th}, th / 2, withA(C.sliderFill, a));
+    if (fill) w_.fillRound(d2d, RectF{track.x, cy - th / 2, kx - track.x, th}, th / 2, withA(C.sliderFill, a));
     // Деления под дорожкой [M] s5 (размер Dock), s6 (громкость)
     if (ticks > 1)
         for (int i = 0; i < ticks; ++i) {
@@ -660,7 +660,7 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
         const RectF tr = sliderTrack(r, row, false);
         const double v = r.number ? r.number() : r.min;
         const float k = (float)std::clamp((v - r.min) / std::max(1e-9, r.max - r.min), 0.0, 1.0);
-        drawSlider(d2d, tr, k, r.ticks, pressPart == 0, r.enabled);
+        drawSlider(d2d, tr, k, r.ticks, pressPart == 0, r.enabled, r.fill);
         if (!r.minIcon.empty())
             design().drawSymbol(d2d, r.minIcon, D2D1::Point2F(tr.x - P(t.sliderIconGap) - P(t.sliderIcon) / 2, tr.cy()), P(t.sliderIcon) * 0.85f,
                                 w_.brush(C.secondaryLabel, a));

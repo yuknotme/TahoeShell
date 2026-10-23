@@ -1291,6 +1291,7 @@ void registerMediaPanes(Registry& r) {
                 bal.minLabel = L"Левый";
                 bal.maxLabel = L"Правый";
                 bal.ticks = 3;
+                bal.fill = false; // [M] s6: у «Баланса» дорожка без заливки
                 p.groups.push_back(group({v, bal}));
             } else {
                 Row v = slider("sound.inVolume", L"Громкость на входе", 0, 1,
