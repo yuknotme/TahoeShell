@@ -465,9 +465,9 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
 
     // Значок слева (строки-переходы, строки приложений); у строки-флажка значок — после флажка
     if (hasIcon(r) && r.kind != Kind::Check) {
-        const bool big = !r.subtitle.empty() && r.iconSize <= 0;
+        const bool big = (!r.subtitle.empty() && r.iconSize <= 0) || r.iconSize >= 28;
         const float s = P(r.iconSize > 0 ? r.iconSize : big ? 30 : t.rowIcon);
-        const float cy = oneLine ? row.cy() : row.y + P(t.rowPadV) + (r.subtitle.empty() ? P(8) : P(16));
+        const float cy = oneLine || r.iconSize >= 28 ? row.cy() : row.y + P(t.rowPadV) + (r.subtitle.empty() ? P(8) : P(16));
         w_.drawIcon(d2d, r.icon, RectF{row.x + P(t.rowIconX) - s / 2, cy - s / 2, s, s}, a);
         textLeft = row.x + P(big ? 50 : t.rowTextX);
     }

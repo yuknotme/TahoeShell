@@ -33,7 +33,7 @@ std::wstring statePath() { return appDataDir() + L"\\settings-state.json"; }
 
 std::string pageForUri(const std::wstring& uri0) {
     std::wstring uri = lowerW(uri0);
-    if (uri.rfind(L"ms-settings:", 0) != 0) return narrow(uri);
+    if (uri.rfind(L"ms-settings:", 0) != 0) return narrow(uri0); // своя страница — как есть (у параметров важен регистр)
     uri = uri.substr(12);
     if (const size_t q = uri.find(L'?'); q != std::wstring::npos) uri = uri.substr(0, q);
     static const std::pair<const wchar_t*, const char*> map[] = {
@@ -322,7 +322,7 @@ bool PrefsApp::init() {
         if (ok) pane = widen(st["page"].str(""));
     }
     std::string page = pane.empty() ? "general" : pageForUri(pane);
-    if (page.empty() || !reg_.pages.count(page)) page = "general";
+    if (page.empty() || !reg_.pages.count(page.substr(0, page.find(':')))) page = "general";
     win_.navigate(page, false, narrow(opts_.row));
     if (!opts_.at.empty()) {
         int x = 0, y = 0, h = 0;
@@ -512,7 +512,7 @@ std::vector<PrefsWindow::SearchHit> PrefsApp::search(const std::wstring& q0) {
 
 void PrefsApp::openPage(const std::wstring& pane, const std::wstring& row) {
     std::string page = pane.empty() ? win_.page() : pageForUri(pane);
-    if (page.empty() || !reg_.pages.count(page)) page = win_.page().empty() ? "general" : win_.page();
+    if (page.empty() || !reg_.pages.count(page.substr(0, page.find(':')))) page = win_.page().empty() ? "general" : win_.page();
     win_.showWindow();
     if (page != win_.page() || !row.empty()) win_.navigate(page, true, narrow(row));
 }

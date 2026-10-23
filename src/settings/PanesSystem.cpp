@@ -1292,20 +1292,95 @@ void registerSystemPanes(Registry& r) {
                                           win::setRegDword(HKEY_CURRENT_USER, (std::wstring(kNotif) + L"\\" + i).c_str(), value, on ? 1 : 0);
                                   }));
         };
+        // [M] s8: «Допуск уведомлений» со значком программы и её именем; ниже — три картинки (Рабочий стол, Центр
+        // уведомлений, Экран блокировки) с флажками под ними; звук; при выключенном допуске всё ниже недоступно
         auto [allowGet, allowSet] = flag(L"Enabled");
-        Row allow = toggle("napp.allow", L"Разрешить уведомления", allowGet, allowSet);
+        Row allow = toggle("napp.allow", L"Допуск уведомлений", allowGet, [allowSet = allowSet, c](bool on) {
+            allowSet(on);
+            c.refresh();
+        }, p.title);
         allow.icon = app.icon;
+        allow.iconSize = 30;
         p.groups.push_back(group({allow}));
+        const bool allowed = allowGet();
         auto [bannerGet, bannerSet] = flag(L"ShowBanner");
         auto [centerGet, centerSet] = flag(L"ShowInActionCenter");
         auto [lockGet, lockSet] = flag(L"AllowContentAboveLock");
         auto [soundGet, soundSet] = flag(L"SoundFile");
-        p.groups.push_back(group({
-            toggle("napp.banner", L"Показывать баннеры", bannerGet, bannerSet),
-            toggle("napp.center", L"Показывать в центре уведомлений", centerGet, centerSet),
-            toggle("napp.lock", L"Показывать на экране блокировки", lockGet, lockSet),
-            toggle("napp.sound", L"Воспроизводить звук уведомлений", soundGet, soundSet),
-        }));
+        {
+            struct Place {
+                const wchar_t* title;
+                std::function<bool()> get;
+                std::function<void(bool)> set;
+            };
+            auto places = std::make_shared<std::vector<Place>>(std::vector<Place>{
+                {L"Рабочий стол", bannerGet, bannerSet}, {L"Центр уведомлений", centerGet, centerSet}, {L"Экран блокировки", lockGet, lockSet}});
+            Row tiles;
+            tiles.kind = Kind::Custom;
+            tiles.id = "napp.places";
+            tiles.enabled = allowed;
+            tiles.keywords = {"баннеры", "центр уведомлений", "экран блокировки"};
+            PrefsWindow* win = c.win;
+            // [M] s8: картинки 88 × 58 через 56, по центру группы; подпись 13 pt в 13 под картинкой, флажок под ней; строка 136
+            auto cell = [win](RectF row, int i) {
+                const float w = win->pt(88), h = win->pt(58), gap = win->pt(56);
+                const float x0 = row.cx() - (w * 3 + gap * 2) / 2;
+                return RectF{x0 + (w + gap) * (float)i, row.y + win->pt(16), w, h};
+            };
+            tiles.height = [win](float) { return win->pt(136); };
+            tiles.draw = [places, cell, allowed](DrawCtx& d) {
+                PrefsWindow& w = *d.win;
+                RowPainter rp(w);
+                const PrefsColors& C = w.C();
+                const float a = allowed ? 1.0f : 0.45f;
+                for (int i = 0; i < 3; ++i) {
+                    const RectF r = cell(d.rect, i);
+                    // Экран — лиловый градиент, как обои на картинках Apple
+                    D2D1_GRADIENT_STOP stops[2] = {{0, D2D1::ColorF(0.45f, 0.62f, 0.86f, a)}, {1, D2D1::ColorF(0.55f, 0.42f, 0.72f, a)}};
+                    ComPtr<ID2D1GradientStopCollection> coll;
+                    ComPtr<ID2D1LinearGradientBrush> grad;
+                    if (SUCCEEDED(d.d2d->CreateGradientStopCollection(stops, 2, &coll)) &&
+                        SUCCEEDED(d.d2d->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, r.y), D2D1::Point2F(0, r.bottom())),
+                                                                   coll.Get(), &grad)))
+                        d.d2d->FillRoundedRectangle(D2D1::RoundedRect(toD2D(r), w.pt(4), w.pt(4)), grad.Get());
+                    ID2D1SolidColorBrush* white = w.brush(Color{1, 1, 1, 0.92f * a});
+                    if (i == 0) {
+                        d.d2d->FillRectangle(D2D1::RectF(r.x, r.y, r.right(), r.y + w.pt(2.5f)), w.brush(Color{1, 1, 1, 0.5f * a}));
+                        w.fillRound(d.d2d, RectF{r.right() - w.pt(26), r.y + w.pt(5), w.pt(22), w.pt(7)}, w.pt(2), Color{1, 1, 1, 0.92f * a});
+                        w.fillRound(d.d2d, RectF{r.cx() - w.pt(15), r.bottom() - w.pt(5), w.pt(30), w.pt(3)}, w.pt(1.5f), Color{1, 1, 1, 0.6f * a});
+                    } else if (i == 1) {
+                        d.d2d->FillRectangle(D2D1::RectF(r.x, r.y, r.right(), r.y + w.pt(2.5f)), w.brush(Color{1, 1, 1, 0.5f * a}));
+                        for (int k = 0; k < 6; ++k)
+                            w.fillRound(d.d2d, RectF{r.right() - w.pt(26), r.y + w.pt(5) + k * w.pt(7.5f), w.pt(22), w.pt(6)}, w.pt(2), Color{1, 1, 1, 0.92f * a});
+                    } else {
+                        design().drawText(d.d2d, w.font(8, DWRITE_FONT_WEIGHT_SEMI_BOLD, TextAlign::Center), L"9:41",
+                                          D2D1::RectF(r.x, r.y + w.pt(5), r.right(), r.y + w.pt(16)), white);
+                        w.fillRound(d.d2d, RectF{r.right() - w.pt(26), r.y + w.pt(5), w.pt(22), w.pt(7)}, w.pt(2), Color{1, 1, 1, 0.92f * a});
+                        d.d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(r.cx(), r.bottom() - w.pt(9)), w.pt(2.5f), w.pt(2.5f)), white);
+                    }
+                    design().drawText(d.d2d, w.font(13, DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Center), (*places)[i].title,
+                                      D2D1::RectF(r.x - w.pt(30), r.bottom() + w.pt(5), r.right() + w.pt(30), r.bottom() + w.pt(23)), w.brush(C.label, a));
+                    const float cs = w.pt(16);
+                    const bool on = (*places)[i].get();
+                    rp.drawCheck(d.d2d, RectF{r.cx() - cs / 2, r.bottom() + w.pt(28), cs, cs}, on ? 1.0f : 0.0f, false, allowed);
+                }
+            };
+            tiles.mouse = [places, cell, win, allowed](UINT msg, float x, float y) {
+                if (msg != WM_LBUTTONUP || !allowed) return false;
+                for (int i = 0; i < 3; ++i) {
+                    const RectF r = cell(RectF{0, 0, win->T().windowWidth * win->scale() - win->pt(win->T().contentLeft + win->T().contentRight), 0}, i);
+                    if (x >= r.x - win->pt(20) && x < r.right() + win->pt(20) && y >= r.y && y < r.bottom() + win->pt(46)) {
+                        (*places)[i].set(!(*places)[i].get());
+                        return true;
+                    }
+                }
+                return false;
+            };
+            Row sound = toggle("napp.sound", L"Воспроизводить звук при получении уведомлений", soundGet, soundSet);
+            sound.enabled = allowed;
+            p.groups.push_back(group({tiles}));
+            p.groups.push_back(group({sound}));
+        }
         return p;
     }, "notifications");
 
