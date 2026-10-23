@@ -832,7 +832,7 @@
     // 2 px с серединой в 2.5 от кружка, подпись — сразу под ним; строка 62, название — на первой строке.
     // Плитки «Оформление» [M] s5: 69 × 46 через 16, в 13 от верха строки и 12 от правого края, подпись по центру
     // в 10 под плиткой (центр), снизу 9 — строка 86; у выбранной — синее кольцо 2.5 через 1 px от плитки
-    "swatchSize": 24, "swatchGap": 12, "swatchRing": 2.5, "swatchRingWidth": 2, "swatchLabelGap": 0.5, "swatchRowHeight": 62,
+    "swatchSize": 24, "swatchGap": 12, "swatchRing": 3, "swatchRingWidth": 2, "swatchLabelGap": 4.5, "swatchRowHeight": 62,
     "swatchRim": 0.25, "tileWidth": 69, "tileHeight": 46, "tileRadius": 7, "tileGap": 16, "tileTop": 13, "tileRight": 12,
     "tileBottom": 9, "tileRingGap": 1, "tileRingWidth": 2.5, "tileLabelSize": 11, "listRowHeight": 24, "listHeaderHeight": 28, "listRadius": 6, "dotSize": 8, "linkSize": 13,
     "statusDotSize": 10, "statusDotX": 7.5, "statusTextX": 19.5,   // [M] s2: строка «● Сеть Wi-Fi выключена»
@@ -859,7 +859,15 @@
     "titleSymbolGap": 25,
     // Листы и предупреждения [M] s2: лист 476 по центру окна, угол 26, кнопки справа внизу; предупреждение 260 [≈]
     "sheetWidth": 476, "sheetRadius": 26, "sheetPad": 20, "sheetTitleSize": 13, "sheetButtonsHeight": 52,
-    "sheetShadowRadius": 30, "sheetShadowOpacity": 0.25, "alertWidth": 260, "alertIcon": 64, "alertTitleSize": 13,
+    // [M] s2 (лист iCloud+): 476 по центру окна (и по высоте); тень — размытый лист, сдвинутый вниз на 19: σ 20.5, у края
+    // 28 % (справа у края 13 %, снизу 21 %, сверху 4.5 %); над кнопками линия 1 px (sheetSeparator); кнопки 28 высотой,
+    // не уже 90, через 19, в 21 от правого края, 19 под линией и 24 над низом листа
+    "sheetShadowRadius": 20.5, "sheetShadowOpacity": 0.28, "sheetShadowOffsetY": 19, "sheetButtonHeight": 28, "sheetButtonGap": 19,
+    "sheetButtonRight": 21, "sheetButtonTop": 19, "sheetButtonBottom": 24, "sheetButtonMin": 90,
+    // Карточка «Элементы управления строкой меню» [M] s5: 78 высотой; описание 11 pt (центр первой строки в 18.5, шириной
+    // до 330), под ним в 45 кнопка «Добавить элементы управления…» слева; справа рисунок — полоса строки меню 10 по верху
+    // (растворяется влево) и плитки Пункта управления (серые, 17 / 37), правый край в 7 от края карточки
+    "cardHeight": 78, "cardTextY": 18.5, "cardTextWidth": 330, "cardButtonY": 45, "cardArtRight": 7, "cardStrip": 10, "alertWidth": 260, "alertIcon": 64, "alertTitleSize": 13,
     "alertTextSize": 11, "alertButtonHeight": 28,
     // Цвета [M]: фон окна белый (тёмный — 29/31/35 с долей обоев 5 %), группа — фон темнее на 3.5 %, линия — на 5.3 %;
     // выделение пункта — синий акцент (запись видео темнит — взят по ярким кадрам); кнопка — темнее фона на 8.6 %
@@ -893,7 +901,8 @@
       "heroSeparator": [0, 0, 0, 0.11], "wallSelection": [0, 0, 0, 0.17], "wallTileFill": [0, 0, 0, 0.05], "wallAddGlyph": [0, 0, 0, 0.29],
       "wallTileEdge": [0, 0, 0, 0.035],  // кромка 1 px внутри картинки: 227 по краю у 235 внутри — белая не сливается с окном
       "rowPressed": [0, 0, 0, 0.037],   // [M] s3: нажатая строка-переход («Описание ›») — 237 на 246 группы, во всю строку
-      "progressUsed": [0.59, 0.59, 0.6, 1], "progressFree": [0, 0, 0, 0.155]   // [M] s3: полоса хранилища 150 / 208 на 246
+      "progressUsed": [0.59, 0.59, 0.6, 1], "progressFree": [0, 0, 0, 0.155],  // [M] s3: полоса хранилища 150 / 208 на 246
+      "sheetSeparator": [0, 0, 0, 0.11]                                       // [M] s2: линия над кнопками листа
     },
     "dark": {
       "windowBackground": [0.114, 0.122, 0.137, 1], "windowRimColor": [1, 1, 1, 0.20],
@@ -927,7 +936,8 @@
       "heroSeparator": [1, 1, 1, 0.085], "wallSelection": [1, 1, 1, 0.13], "wallTileFill": [1, 1, 1, 0.04], "wallAddGlyph": [1, 1, 1, 0.23],
       "wallTileEdge": [0, 0, 0, 0.02],   // 228 по краю у 232 внутри
       "rowPressed": [1, 1, 1, 0.05],    // [≈]
-      "progressUsed": [0.55, 0.55, 0.57, 1], "progressFree": [1, 1, 1, 0.14]
+      "progressUsed": [0.55, 0.55, 0.57, 1], "progressFree": [1, 1, 1, 0.14],
+      "sheetSeparator": [1, 1, 1, 0.10]
     }
   },
   // [M] Галерея «Изменить элементы управления» — Mac пользователя (rec13/rec14, 1080p, 1 px = 1 pt). Окно 736 × 900,

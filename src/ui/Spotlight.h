@@ -45,6 +45,7 @@ private:
     };
     void setQuery(std::wstring q);
     void rebuild();
+    bool wanted(const SearchItem& it) const; // результат этого вида включён в настройках Spotlight
     void launch(int index);
     RectF panelRect(float appear) const; // текущая форма (px, координаты содержимого)
     float targetHeightPt() const;

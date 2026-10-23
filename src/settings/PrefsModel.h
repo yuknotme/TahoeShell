@@ -107,6 +107,8 @@ struct Row {
                                    // «tahoe.wifi1…3» — веер Wi-Fi с заполненными дугами по силе сигнала
     std::string accessory;         // Popup: символ-кнопка справа от неё («play.circle» — прослушать), нажатие — infoAction
     std::wstring checkTitle;       // Slider: флажок под ползунком справа («Выключить звук») [M] s6
+    bool checkHidden = false;      // Check: место флажка пустое (строка «Часы» в списке с флажками [M] s5); value — кнопка
+                                   // справа, action — её нажатие
     std::function<bool()> checkGet;
     std::function<void(bool)> checkSet;
     Color statusColor{0, 0, 0, 0}; // Status/Nav: кружок состояния перед подзаголовком

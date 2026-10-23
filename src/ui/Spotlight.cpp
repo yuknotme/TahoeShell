@@ -46,11 +46,26 @@ void Spotlight::testType(const std::wstring& text) {
     for (wchar_t c : text) onKeyMsg(WM_CHAR, c);
 }
 
+bool Spotlight::wanted(const SearchItem& it) const {
+    // «Системные результаты» из настроек Spotlight
+    const auto& r = env_.cfg->theme().spotlightResults;
+    switch (it.kind) {
+    case SearchItem::Kind::App: return r.apps;
+    case SearchItem::Kind::Setting: return r.settings;
+    case SearchItem::Kind::Action: return r.actions;
+    case SearchItem::Kind::Folder: return r.folders;
+    case SearchItem::Kind::File: return r.files;
+    case SearchItem::Kind::Calc: return r.calc;
+    }
+    return true;
+}
+
 void Spotlight::setQuery(std::wstring q) {
     query_ = std::move(q);
     caret_ = 0;
     caretOn_ = true;
     quick_ = search_ ? search_->quick(query_) : std::vector<SearchItem>{};
+    std::erase_if(quick_, [this](const SearchItem& it) { return !wanted(it); });
     files_.clear();
     if (search_) fileGen_ = search_->requestFiles(query_);
     rebuild();
@@ -59,6 +74,7 @@ void Spotlight::setQuery(std::wstring q) {
 void Spotlight::filesReady(uint64_t generation) {
     if (!search_ || generation != fileGen_) return;
     files_ = search_->takeFiles(generation);
+    std::erase_if(files_, [this](const SearchItem& it) { return !wanted(it); });
     rebuild();
 }
 

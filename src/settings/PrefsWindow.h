@@ -128,6 +128,8 @@ public:
     Font font(float sizePt, DWRITE_FONT_WEIGHT w = DWRITE_FONT_WEIGHT_REGULAR, TextAlign a = TextAlign::Leading);
     ComPtr<IDWriteTextLayout> wrapped(const Font& f, const std::wstring& text, float width, float lineHeightPx);
     void fillRound(ID2D1DeviceContext* d2d, RectF r, float radius, Color c);
+    // Размытая тень фигуры (как гауссово размытие): сдвиг вниз dy, σ — px, peak — непрозрачность глубоко под фигурой
+    void drawSoftShadow(ID2D1DeviceContext* d2d, RectF r, float radius, float sigma, float peak, float dy);
     void drawIcon(ID2D1DeviceContext* d2d, const Icon& icon, RectF r, float alpha = 1);
     ID2D1Bitmap* imageFor(const std::wstring& path);   // картинки (значки приложений, аватар), кэш
     void requestImage(const std::wstring& path);       // загрузить в фоне

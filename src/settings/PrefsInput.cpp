@@ -623,6 +623,10 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
             if (part == 0 && r.set && r.get) r.set(!r.get());
             break;
         case Kind::Check:
+            if (part == 1) {
+                if (r.action) r.action();
+                return;
+            }
             if (r.set && r.get) r.set(!r.get());
             break;
         case Kind::Checks:

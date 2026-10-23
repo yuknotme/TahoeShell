@@ -520,6 +520,25 @@ ComPtr<IDWriteTextLayout> PrefsWindow::wrapped(const Font& f, const std::wstring
     return lay;
 }
 
+void PrefsWindow::drawSoftShadow(ID2D1DeviceContext* d2d, RectF r, float radius, float sigma, float peak, float dy) {
+    // Кольца-«ступеньки» от 3σ снаружи до 2.5σ внутри: в каждом — доля, чтобы сумма слоёв повторяла
+    // peak · ½·erfc(d / (σ√2)) от края сдвинутой фигуры
+    if (sigma <= 0.5f || peak <= 0) return;
+    r.y += dy;
+    constexpr int kSteps = 22;
+    const float e0 = 3.0f * sigma, e1 = -std::min(2.5f * sigma, std::min(r.w, r.h) * 0.5f - 1.0f);
+    auto f = [&](float d) { return peak * 0.5f * (float)std::erfc(d / (sigma * 1.41421356f)); };
+    float prev = 0;
+    for (int i = 0; i <= kSteps; ++i) {
+        const float e = e0 + (e1 - e0) * (float)i / kSteps;
+        const float target = f(e + (e1 - e0) * 0.5f / kSteps); // середина ступеньки
+        const float a = prev >= 0.999f ? 0 : std::clamp(1.0f - (1.0f - target) / (1.0f - prev), 0.0f, 1.0f);
+        prev = target;
+        if (a <= 0.0005f) continue;
+        fillRound(d2d, RectF{r.x - e, r.y - e, r.w + e * 2, r.h + e * 2}, std::max(0.0f, radius + e), Color{0, 0, 0, a});
+    }
+}
+
 void PrefsWindow::fillRound(ID2D1DeviceContext* d2d, RectF r, float radius, Color c) {
     if (c.a <= 0.001f || r.w <= 0 || r.h <= 0) return;
     if (radius <= 0.01f) {
@@ -1480,18 +1499,20 @@ void PrefsWindow::layoutSheet(SheetState& s) {
         }
         y += pad - pt(8);
     } else if (!s.sheet.buttons.empty()) {
-        y += pt(1); // линия над кнопками
-        const float by = y + (pt(t.sheetButtonsHeight) - pt(t.buttonHeight)) / 2;
-        float x = w - pad;
+        // [M] s2: линия, под ней 19, кнопки 28 через 19 в 21 от правого края, снизу 24
+        y = std::round(y) + std::max(1.0f, std::round(pt(1)));
+        const float by = y + pt(t.sheetButtonTop);
+        float x = w - pt(t.sheetButtonRight);
         for (int i = (int)s.sheet.buttons.size() - 1; i >= 0; --i) {
-            const float bw = std::max(rp.buttonWidth(s.sheet.buttons[i].title) + pt(10), pt(80));
-            s.buttons.insert(s.buttons.begin(), RectF{x - bw, by, bw, pt(t.buttonHeight)});
-            x -= bw + pt(t.footerGap);
+            const float bw = std::max(rp.buttonWidth(s.sheet.buttons[i].title) + pt(10), pt(t.sheetButtonMin));
+            s.buttons.insert(s.buttons.begin(), RectF{x - bw, by, bw, pt(t.sheetButtonHeight)});
+            x -= bw + pt(t.sheetButtonGap);
         }
-        y += pt(t.sheetButtonsHeight);
+        y = by + pt(t.sheetButtonHeight) + pt(t.sheetButtonBottom);
     }
     const float h = std::min(y, height_ - pt(40));
-    s.rect = RectF{(width_ - w) / 2 + pt(t.sidebarWidth) * 0.0f, std::max(pt(40), (height_ - h) * 0.42f), w, h};
+    // [M] s2: лист — по центру окна и по ширине, и по высоте
+    s.rect = RectF{std::round((width_ - w) / 2), std::round(std::max(pt(20), (height_ - h) * 0.5f)), w, h};
 }
 
 void PrefsWindow::drawSheets(ID2D1DeviceContext* d2d) {
@@ -1511,10 +1532,14 @@ void PrefsWindow::drawSheets(ID2D1DeviceContext* d2d) {
         // [M] s2: лист без масштаба — появляется сразу, уходит растворением
         D2D1_MATRIX_3X2_F m = D2D1::Matrix3x2F::Identity();
         d2d->SetTransform(m);
-        for (int i = 4; i >= 1; --i) {
-            const float e = pt(t.sheetShadowRadius) * i / 4.0f;
-            fillRound(d2d, RectF{s.rect.x - e * 0.5f, s.rect.y - e * 0.2f + e * 0.3f, s.rect.w + e, s.rect.h + e}, pt(t.sheetRadius) + e * 0.5f,
-                      Color{0, 0, 0, t.sheetShadowOpacity / 4.0f * a});
+        // Тень [M] s2: размытая, сдвинута вниз — снизу темнее, сверху почти нет
+        {
+            ComPtr<ID2D1Layer> sl;
+            d2d->CreateLayer(&sl);
+            d2d->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), a),
+                           sl.Get());
+            drawSoftShadow(d2d, s.rect, pt(t.sheetRadius), pt(t.sheetShadowRadius), t.sheetShadowOpacity, pt(t.sheetShadowOffsetY));
+            d2d->PopLayer();
         }
         fillRound(d2d, s.rect, pt(t.sheetRadius), withA(c.sheetBackground, a));
         D2D1_MATRIX_3X2_F inner = D2D1::Matrix3x2F::Translation(s.rect.x, s.rect.y) * m;
@@ -1556,10 +1581,11 @@ void PrefsWindow::drawSheets(ID2D1DeviceContext* d2d) {
                                    brush(c.groupSeparator, a));
             rp.draw(d2d, r, lr.rect, -1, -1, false);
         }
-        if (!s.sheet.alert && !s.sheet.buttons.empty() && !s.buttons.empty())
-            d2d->FillRectangle(D2D1::RectF(0, s.buttons.front().y - (pt(t.sheetButtonsHeight) - pt(t.buttonHeight)) / 2 - pt(1), w,
-                                           s.buttons.front().y - (pt(t.sheetButtonsHeight) - pt(t.buttonHeight)) / 2),
-                               brush(c.groupSeparator, a));
+        if (!s.sheet.alert && !s.sheet.buttons.empty() && !s.buttons.empty()) {
+            // Линия над кнопками [M] s2 — во всю ширину листа
+            const float ly = s.buttons.front().y - pt(t.sheetButtonTop);
+            d2d->FillRectangle(D2D1::RectF(0, ly - std::max(1.0f, std::round(pt(1))), w, ly), brush(c.sheetSeparator, a));
+        }
         for (size_t i = 0; i < s.buttons.size() && i < s.sheet.buttons.size(); ++i) {
             const auto& b = s.sheet.buttons[i];
             const bool top = si + 1 == sheets_.size();

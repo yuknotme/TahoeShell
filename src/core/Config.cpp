@@ -566,6 +566,13 @@ bool Config::load(const std::wstring& dir) {
             readF(sp[key], *ptr);
         readI(sp["maxRows"], s.maxRows);
         if (sp["hotkey"].isString()) th.spotlightHotkey = widen(sp["hotkey"].str());
+        {
+            const Json& res = sp["results"];
+            auto& r = th.spotlightResults;
+            for (auto [key, ptr] : std::initializer_list<std::pair<const char*, bool*>>{
+                     {"apps", &r.apps}, {"settings", &r.settings}, {"actions", &r.actions}, {"folders", &r.folders}, {"files", &r.files}, {"calc", &r.calc}})
+                if (!res[key].isNull()) *ptr = res[key].boolean(*ptr);
+        }
         s.maxRows = std::clamp(s.maxRows, 1, 20);
 
         const Json& tp = t["trayPopup"];

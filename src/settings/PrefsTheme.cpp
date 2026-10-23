@@ -97,6 +97,7 @@ PrefsTheme::PrefsTheme() {
     l.rowPressed = {0, 0, 0, 0.037f};   // [M] s3: нажатая строка-переход 237 на 246
     l.progressUsed = {0.59f, 0.59f, 0.6f, 1};  // [M] s3: полоса хранилища — занято 150
     l.progressFree = {0, 0, 0, 0.155f};        // свободно 208 на 246
+    l.sheetSeparator = {0, 0, 0, 0.11f};       // [M] s2: линия над кнопками листа 227 на 255
 
     PrefsColors& d = dark;
     d = l;
@@ -164,6 +165,7 @@ PrefsTheme::PrefsTheme() {
     d.rowPressed = {1, 1, 1, 0.05f};
     d.progressUsed = {0.55f, 0.55f, 0.57f, 1};
     d.progressFree = {1, 1, 1, 0.14f};
+    d.sheetSeparator = {1, 1, 1, 0.10f};
 }
 
 void PrefsTheme::read(const Json& j) {

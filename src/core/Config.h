@@ -526,6 +526,10 @@ struct Theme {
         return v;
     }();
     std::wstring spotlightHotkey = L"Alt+Space";
+    // Что Spotlight показывает в результатах (user.json → theme.spotlight.results): «Системные результаты» Mac
+    struct {
+        bool apps = true, settings = true, actions = true, folders = true, files = true, calc = true;
+    } spotlightResults;
     bool captureVisible = true; // панели видны на скриншотах и демонстрации экрана (фон стекла — рабочий стол + окна под панелями)
     int desktopMaxFps = 30;     // живые обои (Wallpaper Engine и т.п.) под стеклом — не чаще стольких кадров в секунду
     TooltipGlass tooltipGlass;

@@ -50,7 +50,7 @@ namespace tahoe {
     X(sliderLabelSize, 10) X(sliderIcon, 13) X(sliderIconGap, 8) X(checkSize, 16) X(checkRadius, 4.5f) X(checkGap, 7)       \
     X(radioSize, 16) X(radioDot, 6) X(radioRowHeight, 22) X(segmentHeight, 24) X(segmentRadius, 7) X(segmentInset, 2)       \
     X(stepperWidth, 19) X(stepperHeight, 24) X(fieldHeight, 24) X(fieldRadius, 6) X(infoSize, 15) X(spinnerSize, 14)       \
-    X(swatchSize, 24) X(swatchGap, 12) X(swatchRing, 2.5f) X(swatchRingWidth, 2) X(swatchLabelGap, 0.5f) X(swatchRowHeight, 62)   \
+    X(swatchSize, 24) X(swatchGap, 12) X(swatchRing, 3) X(swatchRingWidth, 2) X(swatchLabelGap, 4.5f) X(swatchRowHeight, 62)   \
     X(swatchRim, 0.25f) X(tileWidth, 69) X(tileHeight, 46) X(tileRadius, 7) X(tileGap, 16) X(tileTop, 13) X(tileRight, 12)       \
     X(tileBottom, 9) X(tileRingGap, 1) X(tileRingWidth, 2.5f) X(tileLabelSize, 11)                                             \
     X(listRowHeight, 24) X(listHeaderHeight, 28) X(listRadius, 6) X(dotSize, 8) X(statusDotSize, 10) X(statusDotX, 7.5f) X(statusTextX, 19.5f)                                               \
@@ -70,7 +70,10 @@ namespace tahoe {
     X(infoRowHeight, 38) X(trailingSize, 15) X(trailingGap, 10)                                                    \
     /* листы и предупреждения */                                                                                              \
     X(sheetWidth, 476) X(sheetRadius, 26) X(sheetPad, 20) X(sheetTitleSize, 13) X(sheetButtonsHeight, 52)                    \
-    X(sheetShadowRadius, 30) X(sheetShadowOpacity, 0.25f) X(alertWidth, 260) X(alertIcon, 64) X(alertTitleSize, 13)          \
+    X(sheetShadowRadius, 20.5f) X(sheetShadowOpacity, 0.28f) X(sheetShadowOffsetY, 19) X(sheetButtonHeight, 28)              \
+    X(sheetButtonGap, 19) X(sheetButtonRight, 21) X(sheetButtonTop, 19) X(sheetButtonBottom, 24) X(sheetButtonMin, 90) X(cardHeight, 78) X(cardTextY, 18.5f)                              \
+    X(cardTextWidth, 330) X(cardButtonY, 45) X(cardArtRight, 7) X(cardStrip, 10)        \
+    X(alertWidth, 260) X(alertIcon, 64) X(alertTitleSize, 13)          \
     X(alertTextSize, 11) X(alertButtonHeight, 28)
 
 // Цвета — свои для светлого и тёмного оформления (theme.json → prefs.light / prefs.dark)
@@ -85,7 +88,7 @@ namespace tahoe {
     X(listSelection) X(listHeader) X(segmentFill) X(segmentSelected) X(segmentSelectedText) X(badge) X(badgeText)             \
     X(statusOn) X(statusOff) X(statusWarn) X(trafficInactive) X(focusRing) X(chevron) X(fieldFill) X(fieldBorder)           \
     X(avatarTop) X(avatarBottom) X(avatarText) X(listBackground) X(heroSeparator) X(wallSelection) X(wallTileFill)          \
-    X(wallAddGlyph) X(wallTileEdge) X(rowPressed) X(progressUsed) X(progressFree)
+    X(wallAddGlyph) X(wallTileEdge) X(rowPressed) X(progressUsed) X(progressFree) X(sheetSeparator)
 
 struct PrefsColors {
 #define PREFS_DECL_COLOR(name) Color name{0, 0, 0, 1};

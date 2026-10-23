@@ -143,7 +143,9 @@ RectF RowPainter::control(const Row& r, RectF row) {
         return RectF{row.right() - P(t.popupRight) - acc - w, lineCy - P(t.popupCircle) / 2, w, P(t.popupCircle)};
     }
     case Kind::Button:
-    case Kind::Status: {
+    case Kind::Status:
+    case Kind::Check: {
+        if (r.kind == Kind::Check && r.value.empty()) return RectF{right, row.cy(), 0, 0};
         const float w = buttonWidth(r.value);
         return RectF{right - w, lineCy - P(t.buttonHeight) / 2, w, P(t.buttonHeight)};
     }
@@ -528,8 +530,14 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
         const float cs = P(t.checkSize);
         const float bx = row.x + P(t.rowInset) + P((float)r.indent * 30);
         const RectF box{bx, textTop + P(8) - cs / 2, cs, cs};
-        const float k = (float)w_.animTo(r.id + "#ck", r.get && r.get() ? 1.0 : 0.0, w_.config()->motion().prefs.check);
-        drawCheck(d2d, box, k, pressPart >= 0, r.enabled);
+        if (!r.checkHidden) {
+            const float k = (float)w_.animTo(r.id + "#ck", r.get && r.get() ? 1.0 : 0.0, w_.config()->motion().prefs.check);
+            drawCheck(d2d, box, k, pressPart == 0, r.enabled);
+        }
+        if (!r.value.empty()) {
+            textRight = c.x - P(t.controlGap);
+            drawButton(d2d, c, r.value, pressPart == 1, r.enabled);
+        }
         textLeft = box.right() + P(t.checkGap);
         if (!r.icon.empty()) {
             const float is = P(20);
@@ -553,7 +561,7 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
                 lay->SetDrawingEffect(link.Get(), DWRITE_TEXT_RANGE{(UINT32)(r.desc.size() + 1), (UINT32)r.link.size()});
             d2d->DrawTextLayout(D2D1::Point2F(row.x + P(t.rowInset), row.y + P(t.rowPadV)), lay.Get(), w_.brush(C.secondaryLabel, a));
         }
-    } else if (r.kind != Kind::SliderPair && r.kind != Kind::Radio && r.kind != Kind::Progress && !(r.kind == Kind::Segmented && r.wide) &&
+    } else if (r.kind != Kind::SliderPair && r.kind != Kind::Radio && r.kind != Kind::Progress && !(r.kind == Kind::Custom && r.draw) && !(r.kind == Kind::Segmented && r.wide) &&
                !(r.kind == Kind::List && (r.title.empty() || r.wide))) {
         drawText(d2d, r, RectF{textLeft, row.y, textRight - textLeft, row.h}, textTop);
     }
@@ -785,21 +793,28 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
             const Option& o = r.options[i];
             const float cx = x + d / 2;
             if (o.key == "multicolor") {
-                // «Многоцветный» — круг-радуга
-                const Color rainbow[6] = {{1, 0.23f, 0.19f, 1}, {1, 0.6f, 0, 1}, {1, 0.8f, 0, 1}, {0.2f, 0.78f, 0.35f, 1}, {0, 0.48f, 1, 1}, {0.69f, 0.32f, 0.87f, 1}};
-                for (int s = 0; s < 6; ++s) {
+                // «Многоцветный» [M] s5 — плавная радуга по кругу (конический градиент): узкие секторы с цветом между
+                // опорными, чтобы не было ступенек
+                const Color rainbow[7] = {{1, 0.23f, 0.19f, 1}, {1, 0.6f, 0, 1}, {1, 0.8f, 0, 1}, {0.2f, 0.78f, 0.35f, 1},
+                                          {0, 0.48f, 1, 1},     {0.69f, 0.32f, 0.87f, 1}, {1, 0.23f, 0.19f, 1}};
+                constexpr int kSlices = 72;
+                for (int s = 0; s < kSlices; ++s) {
                     ComPtr<ID2D1PathGeometry> geo;
                     w_.device()->d2dFactory->CreatePathGeometry(&geo);
                     ComPtr<ID2D1GeometrySink> sink;
                     if (!geo || FAILED(geo->Open(&sink))) continue;
-                    const float a0 = (float)(2 * kPi * s / 6 - kPi / 2), a1 = (float)(2 * kPi * (s + 1) / 6 - kPi / 2);
+                    // Срез чуть шире своего угла — без щелей между соседями
+                    const float a0 = (float)(2 * kPi * s / kSlices - kPi / 2 - 0.01), a1 = (float)(2 * kPi * (s + 1) / kSlices - kPi / 2 + 0.01);
+                    const float u = (float)(s + 0.5f) / kSlices * 6.0f;
+                    const int k = std::min(5, (int)u);
+                    const Color sliceC = mixC(rainbow[k], rainbow[k + 1], u - (float)k);
                     sink->BeginFigure(D2D1::Point2F(cx, cy), D2D1_FIGURE_BEGIN_FILLED);
                     sink->AddLine(D2D1::Point2F(cx + std::cos(a0) * d / 2, cy + std::sin(a0) * d / 2));
                     sink->AddArc(D2D1::ArcSegment(D2D1::Point2F(cx + std::cos(a1) * d / 2, cy + std::sin(a1) * d / 2), D2D1::SizeF(d / 2, d / 2), 0,
                                                   D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_SMALL));
                     sink->EndFigure(D2D1_FIGURE_END_CLOSED);
                     sink->Close();
-                    d2d->FillGeometry(geo.Get(), w_.brush(rainbow[s], a));
+                    d2d->FillGeometry(geo.Get(), w_.brush(sliceC, a));
                 }
             } else {
                 d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), d / 2, d / 2), w_.brush(o.color, a));
@@ -967,7 +982,9 @@ int RowPainter::hit(const Row& r, RectF row, float x, float y) {
     case Kind::Button:
     case Kind::Status:
     case Kind::Field: return grow(c, P(4)).contains(x, y) ? 0 : -1;
-    case Kind::Check: return 0; // флажок — по всей строке, как у Mac
+    case Kind::Check:
+        if (!r.value.empty() && grow(c, P(4)).contains(x, y)) return 1;
+        return r.checkHidden ? -1 : 0; // флажок — по всей строке, как у Mac
     case Kind::Info:
         if (r.info && x > row.right() - P(t.rowInset) - P(t.infoSize) - P(6)) return 101;
         return -1;

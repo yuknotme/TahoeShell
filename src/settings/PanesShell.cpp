@@ -3,6 +3,7 @@
 #include "core/Log.h"
 #include "core/Paths.h"
 #include "platform/Autostart.h"
+#include "render/Draw2D.h"
 #include "settings/PrefsBuild.h"
 #include "settings/WinSettings.h"
 #include "ui/Controls.h"
@@ -240,21 +241,103 @@ void registerShellPanes(Registry& r) {
                   [c](const std::string& v) { c.setUser("theme.menu.shortcutStyle", Json(v)); }),
         }));
 
-        // [M] s5: «Элементы управления строкой меню» — карточка с кнопкой «Добавить элементы управления…»
-        Row card = text("controls.card", L"Элементы управления системой и приложениями можно отображать и в Пункте управления, и в строке меню.");
-        Row add = button("controls.add", L"", L"Добавить элементы управления…", [c] {
-            if (!c.shell("{\"cmd\":\"editControls\"}"))
-                c.alert(L"TahoeShell не запущен", L"Элементы управления меняются в Пункте управления TahoeShell. Запустите TahoeShell и повторите.",
-                        {{L"OK", {}, true, true}});
-        });
-        add.kind = Kind::Button;
-        Group cg = group({card, add}, L"Элементы управления строкой меню");
-        p.groups.push_back(cg);
+        // [M] s5: «Элементы управления строкой меню» — карточка: описание, под ним кнопка слева, справа рисунок
+        {
+            Row card;
+            card.kind = Kind::Custom;
+            card.id = "controls.add";
+            card.title = L"Добавить элементы управления…";
+            card.desc = L"Элементы управления системой и приложениями можно отображать и в Пункте управления, и в строке меню.";
+            card.keywords = {"пункт управления", "элементы управления"};
+            PrefsWindow* win = c.win;
+            card.height = [win](float) { return win->pt(win->T().cardHeight); };
+            auto buttonRect = [win](RectF row) {
+                const auto& t = win->T();
+                const float w = std::ceil(design().measure(win->font(t.buttonTextSize), L"Добавить элементы управления…")) + win->pt(t.buttonPadH) * 2;
+                return RectF{row.x + win->pt(t.rowInset), row.y + win->pt(t.cardButtonY), w, win->pt(t.buttonHeight)};
+            };
+            card.draw = [buttonRect](DrawCtx& d) {
+                PrefsWindow& w = *d.win;
+                const auto& t = w.T();
+                const PrefsColors& C = w.C();
+                auto P = [&](float v) { return w.pt(v); };
+                const RectF r = d.rect;
+                // Рисунок справа — внутри скругления карточки
+                if (auto geo = makeContinuousRect(w.device()->d2dFactory.Get(), toD2D(r), P(t.groupRadius), w.config()->theme().cornerExponent)) {
+                    ComPtr<ID2D1Layer> layer;
+                    d.d2d->CreateLayer(&layer);
+                    d.d2d->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), geo.Get()), layer.Get());
+                    const Color tile{C.label.r, C.label.g, C.label.b, C.label.a * 0.105f}; // 218 на 246
+                    const Color white{C.windowBackground.r, C.windowBackground.g, C.windowBackground.b, 1};
+                    const float right = r.right() - P(t.cardArtRight);
+                    // Полоса строки меню: растворяется влево
+                    {
+                        const float x0 = r.right() - P(200), x1 = r.right() - P(150);
+                        D2D1_GRADIENT_STOP stops[2] = {{0, toD2D(Color{tile.r, tile.g, tile.b, 0})}, {1, toD2D(tile)}};
+                        ComPtr<ID2D1GradientStopCollection> coll;
+                        ComPtr<ID2D1LinearGradientBrush> grad;
+                        if (SUCCEEDED(d.d2d->CreateGradientStopCollection(stops, 2, &coll)) &&
+                            SUCCEEDED(d.d2d->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(x0, 0), D2D1::Point2F(x1, 0)),
+                                                                       coll.Get(), &grad)))
+                            d.d2d->FillRectangle(D2D1::RectF(x0, r.y, r.right(), r.y + P(t.cardStrip)), grad.Get());
+                        for (int i = 0; i < 7; ++i)
+                            d.d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(right - P(84) + i * P(8.6f), r.y + P(5)), P(2.4f), P(2.4f)), w.brush(white));
+                        w.fillRound(d.d2d, RectF{right - P(28), r.y + P(3.5f), P(28), P(3)}, P(1.5f), white);
+                    }
+                    // Плитки Пункта управления: столбцы по 17 через 3, крупная плитка 37 × 37
+                    const float u = P(17), g = P(3), x0 = right - u * 4 - g * 3, y0 = r.y + P(13);
+                    auto pill = [&](float x, float y) {
+                        w.fillRound(d.d2d, RectF{x, y, u * 2 + g, u}, u / 2, tile);
+                        d.d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x + u / 2, y + u / 2), u * 0.3f, u * 0.3f), w.brush(white));
+                        w.fillRound(d.d2d, RectF{x + u * 0.95f, y + u * 0.36f, u * 0.6f, P(1.6f)}, P(0.8f), white);
+                        w.fillRound(d.d2d, RectF{x + u * 0.95f, y + u * 0.58f, u * 0.75f, P(1.6f)}, P(0.8f), white);
+                    };
+                    auto dot = [&](float x, float y) { d.d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x + u / 2, y + u / 2), u / 2, u / 2), w.brush(tile)); };
+                    pill(x0, y0);
+                    {
+                        const RectF big{x0 + (u + g) * 2, y0, u * 2 + g, u * 2 + g};
+                        w.fillRound(d.d2d, big, P(8), tile);
+                        w.fillRound(d.d2d, RectF{big.x + P(4), big.y + P(4), P(13), P(13)}, P(3.5f), white);
+                        for (int k = 0; k < 3; ++k) w.fillRound(d.d2d, RectF{big.x + P(20), big.y + P(6) + k * P(4), P(12), P(1.6f)}, P(0.8f), white);
+                    }
+                    dot(x0, y0 + u + g);
+                    dot(x0 + u + g, y0 + u + g);
+                    pill(x0, y0 + (u + g) * 2);
+                    dot(x0 + (u + g) * 2, y0 + (u + g) * 2);
+                    dot(x0 + (u + g) * 3, y0 + (u + g) * 2);
+                    w.fillRound(d.d2d, RectF{x0, y0 + (u + g) * 3, u * 4 + g * 3, u}, u / 2, tile);
+                    d.d2d->PopLayer();
+                }
+                // Описание и кнопка
+                const std::wstring text =
+                    L"Элементы управления системой и приложениями можно отображать и в Пункте управления, и в строке меню.";
+                if (auto lay = w.wrapped(w.font(t.descSize), text, P(t.cardTextWidth), P(t.descLine))) {
+                    d.d2d->DrawTextLayout(D2D1::Point2F(r.x + P(t.rowInset), r.y + P(t.cardTextY) - P(t.descLine) / 2), lay.Get(), w.brush(C.secondaryLabel));
+                }
+                const RectF b = buttonRect(r);
+                w.fillRound(d.d2d, b, b.h / 2, d.pressed ? C.buttonPressed : C.button);
+                design().drawText(d.d2d, w.font(t.buttonTextSize, DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Center), L"Добавить элементы управления…", toD2D(b),
+                                  w.brush(C.buttonText));
+            };
+            card.mouse = [buttonRect, win, c](UINT msg, float x, float y) {
+                if (msg != WM_LBUTTONUP) return false;
+                const RectF b = buttonRect(RectF{0, 0, 0, 0});
+                if (!RectF{b.x - win->pt(4), b.y - win->pt(4), b.w + win->pt(8), b.h + win->pt(8)}.contains(x, y)) return false;
+                if (!c.shell("{\"cmd\":\"editControls\"}"))
+                    c.alert(L"TahoeShell не запущен", L"Элементы управления меняются в Пункте управления TahoeShell. Запустите TahoeShell и повторите.",
+                            {{L"OK", {}, true, true}});
+                return true;
+            };
+            p.groups.push_back(group({card}, L"Элементы управления строкой меню"));
+        }
 
         // Список элементов с флажками: флажок — элемент в строке меню (справа от значков трея)
         {
             std::vector<Row> rows;
-            Row clock = button("clock", L"Часы", L"Настройки часов…", [c] {
+            Row clock = check("clock", L"Часы", {}, {}, Icon::sym("clock.fill", Color{0.97f, 0.97f, 0.98f, 1}, Color{0.25f, 0.25f, 0.27f, 1}, 0.72f));
+            clock.checkHidden = true; // [M] s5: часы всегда в строке меню — без флажка, «Настройки часов…» справа
+            clock.value = L"Настройки часов…";
+            clock.action = [c] {
                 // [M] s5: «Настройки часов…» — лист с параметрами часов строки меню
                 Sheet s;
                 s.title = L"Часы";
@@ -287,7 +370,7 @@ void registerShellPanes(Registry& r) {
                 s.groups.push_back(group(rows2));
                 s.buttons.push_back({L"Готово", {}, true, true});
                 c.sheet(std::move(s));
-            });
+            };
             clock.keywords = {"часы", "дата", "время", "clock"};
             rows.push_back(clock);
             const auto& list = th.menuBar.controls;
@@ -400,6 +483,32 @@ void registerShellPanes(Registry& r) {
                                          },
                                          L"Журнал буфера обмена Windows хранит последние скопированные объекты — его открывает Win+V. "
                                          L"В нём может оказаться личная и конфиденциальная информация.")}));
+        // [M] s5 «Системные результаты» — что Spotlight показывает (значок, название, переключатель)
+        {
+            struct Kind2 {
+                const char* key;
+                const wchar_t* title;
+                Icon ic;
+                bool on;
+            };
+            const auto& r = th.spotlightResults;
+            const Kind2 kinds[] = {{"apps", L"Приложения", icon("square.grid.2x2.fill", tint::blue, 0.56f), r.apps},
+                                   {"settings", L"Системные настройки", icon("tahoe.gear", tint::gray), r.settings},
+                                   {"actions", L"Действия", icon("bolt.fill", tint::orange, 0.58f), r.actions},
+                                   {"folders", L"Папки", icon("folder.fill", tint::cyan, 0.58f), r.folders},
+                                   {"files", L"Файлы", icon("doc.fill", tint::gray, 0.58f), r.files},
+                                   {"calc", L"Калькулятор", icon("plus.forwardslash.minus", tint::orange, 0.58f), r.calc}};
+            std::vector<Row> rows;
+            for (const Kind2& k : kinds) {
+                const std::string key = k.key;
+                const bool on = k.on;
+                Row row = toggle("spotlight.res." + key, k.title, [on] { return on; },
+                                 [c, key](bool v) { c.setUser("theme.spotlight.results." + key, Json(v)); });
+                row.icon = k.ic;
+                rows.push_back(row);
+            }
+            p.groups.push_back(group(rows, L"Системные результаты", L"Выберите, что Spotlight показывает в результатах поиска."));
+        }
         return p;
     });
 }
