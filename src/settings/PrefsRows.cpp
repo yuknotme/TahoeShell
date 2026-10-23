@@ -498,11 +498,13 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
 
     // Значок слева (строки-переходы, строки приложений); у строки-флажка значок — после флажка
     if (hasIcon(r) && r.kind != Kind::Check) {
-        const bool big = (!r.subtitle.empty() && r.iconSize <= 0) || r.iconSize >= 28;
-        const float s = P(r.iconSize > 0 ? r.iconSize : big ? 30 : t.rowIcon);
-        const float cy = oneLine || r.iconSize >= 28 ? row.cy() : row.y + P(t.rowPadV) + (r.subtitle.empty() ? P(8) : P(16));
-        w_.drawIcon(d2d, r.icon, RectF{row.x + P(t.rowIconX) - s / 2, cy - s / 2, s, s}, a);
-        textLeft = row.x + P(big ? 50 : t.rowTextX);
+        // Крупный значок (строка с подзаголовком) [M] s2, s6: виден 26 с центром в 25 от края группы, подпись — с 50
+        const bool big = (!r.subtitle.empty() && r.iconSize <= 0) || r.iconSize >= 26;
+        const float s = P(r.iconSize > 0 ? r.iconSize : big ? t.bigIconSize : t.rowIcon);
+        const float cy = oneLine || r.iconSize >= 26 ? row.cy() : row.y + P(t.rowPadV) + (r.subtitle.empty() ? P(8) : P(16));
+        const float ix = r.iconX > 0 ? r.iconX : big ? t.bigIconX : t.rowIconX;
+        w_.drawIcon(d2d, r.icon, RectF{row.x + P(ix) - s / 2, cy - s / 2, s, s}, a);
+        textLeft = row.x + P(r.textX > 0 ? r.textX : big ? 50 : t.rowTextX);
     }
 
     switch (r.kind) {
@@ -573,7 +575,7 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
     case Kind::HeaderRow: {
         // Строка-шапка Wi-Fi / Bluetooth [M] s2: значок 30, название, описание со ссылкой, переключатель справа
         const float is = P(t.headerRowIcon);
-        w_.drawIcon(d2d, r.icon, RectF{row.x + P(t.headerRowIconX) - is / 2, row.y + P(t.rowPadV) + P(2), is, is}, a);
+        w_.drawIcon(d2d, r.icon, RectF{row.x + P(t.headerRowIconX) - is / 2, row.y + P(t.rowPadV) + P(t.headerRowIconTop), is, is}, a);
         Row tr = r;
         RectF area{row.x + P(50), row.y, (r.set ? c.x - P(t.controlGap) : row.right() - P(t.rowInset)) - row.x - P(50), row.h};
         drawText(d2d, tr, area, row.y + P(t.rowPadV));

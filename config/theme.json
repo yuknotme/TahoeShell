@@ -828,7 +828,7 @@
     "headerIcon": 52, "headerIconTop": 24, "headerTitleSize": 22, "headerTitleWeight": 900, "headerTitleTracking": -0.4,
     "headerTitleLine": 24, "headerTitleGap": 11,
     "headerDescGap": -1, "headerDescSize": 13, "headerDescLine": 17, "headerDescInset": 30, "headerPadBottom": 20,
-    "headerRowIcon": 30, "headerRowIconX": 25,
+    "headerRowIcon": 27, "headerRowIconX": 25,
     // Значки разделов [M] s3: у верхнего края подложка смешана с белым на 27 %, к 3/4 высоты — свой цвет (синий 73/153/235 →
     // 17/121/247, серый «Основные» 162 → 130); iconBottomDark — затемнение низа к чёрному; монограмма аватара (нет
     // фото) — инициалы 0.42 от круга [≈]
@@ -858,6 +858,9 @@
     // в 8.5 за флажком, подпись в 6.5 за значком; строка со значком — 44
     "checkRowInset": 14, "checkRowIcon": 22, "checkIconGap": 8.5, "checkTextGap": 6.5,
     "switchIconRowHeight": 43,    // [M] s5 Spotlight: строка переключателя со значком (шаг 44)
+    // Крупный значок строки с подзаголовком [M] s2 «Сеть», s5 «Уведомления»: виден 26 с центром в 25 от края группы
+    // (было 30 с центром в 21 — на 4 левее и крупнее Mac); значок строки-шапки (Wi-Fi) — 27, верх в 12 от строки
+    "bigIconSize": 26, "bigIconX": 25, "headerRowIconTop": 2,
     // Кнопка выбора под курсором [M] s5 («Внизу ⌃⌄»): серая плашка цвета кнопки 24 высотой, угол 6, от 14 левее текста
     // до 3 правее кружка (кружка не видно) — так же, пока открыто её меню
     "popupHotPadL": 14, "popupHotPadR": 3, "popupHotHeight": 24, "popupHotRadius": 6,

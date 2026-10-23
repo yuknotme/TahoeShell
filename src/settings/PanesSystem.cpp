@@ -375,7 +375,13 @@ void registerSystemPanes(Registry& r) {
             }
             Row osRow = info("about.os", os, ver);
             osRow.icon = Icon::plain("tahoe.windows", Color{0.0f, 0.47f, 0.84f, 1});
-            p.groups.push_back(group({osRow}, L"Windows"));
+            // [M] s3: значок системы 28 с центром в 25.5 от края группы, подпись с 53, строка 51
+            osRow.iconSize = 28;
+            osRow.iconX = 25.5f;
+            osRow.textX = 53;
+            Group og = group({osRow}, L"Windows");
+            og.rowHeight = 51;
+            p.groups.push_back(std::move(og));
         }
         {
             // TahoeShell — как «macOS Tahoe, версия» на Mac; здесь же — всё, что было в «О TahoeShell» прежнего окна настроек
@@ -1395,8 +1401,14 @@ void registerSystemPanes(Registry& r) {
         Row dnd = nav("focus.dnd", L"Не беспокоить", icon("moon.fill", tint::indigo, 0.6f), "focus/dnd", dndOn ? L"Вкл." : L"");
         dnd.subtitle.clear();
         Row session = action("focus.session", L"Сеанс фокусировки", icon("timer", tint::orange, 0.58f), [c] { c.open(L"ms-clock:"); });
+        // [M] s6 (кадр 330, по «чернилам»): значок 26 с центром в 26 от края группы, подпись с 52, строка 52
+        for (Row* r : {&dnd, &session}) {
+            r->iconSize = 26;
+            r->iconX = 26;
+            r->textX = 52;
+        }
         Group modes = group({dnd, session});
-        modes.rowHeight = 51;
+        modes.rowHeight = 52;
         p.groups.push_back(std::move(modes));
         p.groups.push_back(group({text("focus.note",
                                        L"Свои режимы и расписания фокусирования Windows закрыты для других программ — их настраивают в «Параметрах Windows».",
