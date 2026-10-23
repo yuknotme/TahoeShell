@@ -1,4 +1,5 @@
 #include "ui/ControlPainter.h"
+#include "ui/Slider.h"
 #include "design/Design.h"
 #include "platform/AudioService.h"
 #include "platform/BrightnessService.h"
@@ -188,13 +189,11 @@ void ControlPainter::sliderTrack(float x0, float x1, float y, float th, float v,
     // [M] Ручка под курсором — белая «таблетка» у конца заливки: на 100 % её правый край совпадает с концом полосы
     const float kx = x0 + knobW / 2 + (x1 - x0 - knobW) * t;
     const float g = std::clamp(glass, 0.0f, 1.0f);
-    // [M] Зажатый ползунок: таблетка вырастает в стеклянный скруглённый прямоугольник (центр тот же) — ровно светлее
-    // плитки, с подсветкой боков (сверху и снизу подсветки нет: свет ловят только левая и правая грани); белая заливка
-    // полосы под ним приглушена (стекло «впитывает» её). Размеры и силы — theme.controlCenter.knobPress*
+    // [M] Зажатый ползунок: таблетка вырастает в стекло того же центра — общее для всех ползунков оболочки (ui/Slider.h):
+    // размеры — theme.controlCenter.knobPress*, цвета — colors.*.knobGlass*; белая заливка полосы под ним приглушена
     const auto& c = env_.cfg->theme().controlCenter;
-    GlassKnobStyle st;
-    st.width = pt(c.knobPressWidth), st.height = pt(c.knobPressHeight), st.radius = pt(c.knobPressRadius);
-    st.fill = c.knobPressFill, st.edge = c.knobPressEdge;
+    const GlassKnobStyle st = sliderGlassStyle(env_.cfg->palette(), pt(c.knobPressWidth), pt(c.knobPressHeight), pt(c.knobPressRadius),
+                                               pt(c.knobGlowDy));
     const D2D1_POINT_2F at = D2D1::Point2F(kx, y);
     if (g > 0.001f) {
         // Белая заливка полосы под стеклом чуть приглушается (250 → 238)
@@ -409,7 +408,7 @@ void ControlPainter::slider(const View& v, RectF r, float a, float s) {
     const auto& c = env_.cfg->theme().controlCenter;
     auto P = [&](float x) { return pt(x) * s; };
     const bool display = v.id == ControlId::Display;
-    const float val = sliderValue(v.id);
+    const float val = v.value >= 0 ? v.value : sliderValue(v.id);
     const bool enabled = env_.controls->available(v.id);
     const D2D1_COLOR_F text = withAlpha(V_.label, a), dim = withAlpha(V_.tertiary, a), glyph = withAlpha(V_.glyph, a);
     const D2D1_COLOR_F tc = enabled ? text : dim, ic = enabled ? glyph : dim;
@@ -463,7 +462,7 @@ void ControlPainter::compactSlider(const View& v, RectF r, float a, float s) {
     } else {
         symbol("sun.min.fill", r.x + P(c.compactIconX), ty, P(c.sliderIconSmall) * endL, ic);
     }
-    sliderTrack(r.x + P(c.compactTrackStart), r.right() - P(c.compactTrackEndInset), ty, P(c.trackHeight), sliderValue(v.id), enabled, a,
+    sliderTrack(r.x + P(c.compactTrackStart), r.right() - P(c.compactTrackEndInset), ty, P(c.trackHeight), v.value >= 0 ? v.value : sliderValue(v.id), enabled, a,
                 v.knob ? 1.0f : 0.0f, P(c.knobWidth), P(c.knobHeight), std::clamp(v.knobGlass, 0.0f, 1.0f));
 }
 

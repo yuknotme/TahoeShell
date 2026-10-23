@@ -119,11 +119,6 @@ PrefsTheme::PrefsTheme() {
     l.windowOutline = {0, 0, 0, 0.146f}; // [M] 1 px снаружи окна — фон темнее на 15 %
     l.windowOutlineInactive = {0, 0, 0, 0.131f};
     l.sidebarSheetFade = {0, 0, 0, 0.65f}; // [M] s8: под листом пункты боковой панели бледнеют (текст 2 → 165)
-    l.knobGlassFill = {1, 1, 1, 0.30f};    // [≈] стеклянная ручка ползунка в светлом
-    l.knobGlassRimLight = {1, 1, 1, 0.90f};
-    l.knobGlassRimSide = {1, 1, 1, 0.60f};
-    l.knobGlassRimShade = {0, 0, 0, 0.16f};
-    l.knobGlassGlow = {0, 0, 0, 0.05f};
     l.sliderFillPressed = {0.141f, 0.478f, 0.965f, 1};
     l.sheetRimInner = {0, 0, 0, 0};
 
@@ -216,11 +211,6 @@ PrefsTheme::PrefsTheme() {
     d.windowOutline = {0, 0, 0, 0.95f};    // [M] s7, s8: тёмное окно — чёрная линия 1 px снаружи светлой кромки
     d.windowOutlineInactive = {0, 0, 0, 0.84f};
     d.sidebarSheetFade = {0, 0, 0, 0.6f};
-    d.knobGlassFill = {1, 1, 1, 0.085f};   // [M] s8: стеклянная ручка ползунка
-    d.knobGlassRimLight = {1, 1, 1, 0.16f};
-    d.knobGlassRimSide = {1, 1, 1, 0.15f};
-    d.knobGlassRimShade = {0, 0, 0, 0.05f};
-    d.knobGlassGlow = {1, 1, 1, 0.05f};
     d.sliderFillPressed = {0.235f, 0.486f, 0.973f, 1};
     d.sheetRimInner = {1, 1, 1, 0.18f};    // и светлая 73 внутри
 }

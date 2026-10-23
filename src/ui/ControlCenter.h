@@ -7,6 +7,7 @@
 #include "ui/ControlPainter.h"
 #include "ui/Controls.h"
 #include "ui/GlassPopup.h"
+#include "ui/Slider.h"
 
 namespace tahoe {
 
@@ -68,6 +69,13 @@ public:
     // Самопроверка
     void testOpenDetail(Id id);
     void testDetailSlider(UINT msg, float t); // самопроверка: мышь на ползунке подробной панели в доле t его длины
+    // Самопроверка ползунков: ход центра ручки плитки (pt содержимого) и высота полосы; где ручка нарисована (0…1)
+    // и сколько в ней стекла (0…1); то же у подробной панели
+    bool testSliderTrack(Id id, float& x0, float& x1, float& y) const;
+    float testSliderShown(Id id) const;
+    float testSliderGlass(Id id) const;
+    float testDetailSliderShown() const;
+    float testDetailSliderGlass() const { return (float)detailKnobGlass_.value(); }
     bool detailOpen() const { return detail_ != Id::None; }
     // Свой набор модулей вместо theme.controlCenter.modules (без записи в user.json); nullopt — как в настройках
     void testSetModules(std::optional<std::vector<ModuleSlot>> modules);
@@ -104,6 +112,7 @@ private:
         Spring on{0};       // включённость: белый круг/цвет значка появляются плавно
         Spring hover{0};    // наведение: стекло ровно светлеет, проявляется «›»
         Spring knobGlass{0}; // ползунок зажат: таблетка → стеклянный прямоугольник (плитка не «вдавливается»)
+        SliderDrag drag;     // ручка ползунка — общая логика ui/Slider.h (за ручку — без прыжка, пока держат — под курсором)
         // Подскок значка на конце ползунка [M]: side — какой конец (−1 слева, +1 справа), phase 1 — рост, 2 — возврат
         Spring endScale{0};
         int endPhase = 0, endSide = 0;
@@ -148,8 +157,10 @@ private:
     void setHover(int idx, POINT p);
     GlassGlow glowFor(const Module& m) const;
     void activate(Module& m, POINT p);
-    void setSlider(Module& m, POINT p);
+    void setSlider(Module& m, POINT p, bool press); // нажатие или перетаскивание ползунка плитки
     void sliderSpan(const Module& m, float& x0, float& x1) const;
+    float systemValue(Id id) const;           // громкость или яркость сейчас (0…1)
+    void applySlider(Id id, float v);         // записать системе (в самопроверке — нет)
     void syncOn(bool snap);
     void decodeArtwork();
     void drawModules(ControlPainter& P, float a, float gridA);
@@ -224,7 +235,7 @@ private:
     int hover_ = -1;                   // модуль под курсором
     int rowHover_ = -1;
     std::optional<std::vector<ModuleSlot>> testModules_;
-    bool detailSliderDrag_ = false;
+    SliderDrag detailDrag_;            // ползунок подробной панели (общая логика ui/Slider.h)
     int detailSliderHover_ = -1;       // строка-ползунок под курсором в подробной панели (ручка показывается сразу)
     Spring detailKnobGlass_{0};        // зажатый ползунок подробной панели: таблетка → стекло
     Spring detailEndScale_{0};         // подскок значка на конце ползунка подробной панели

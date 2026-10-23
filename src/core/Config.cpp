@@ -177,6 +177,12 @@ void readPalette(const Json& j, Palette& p) {
     readColor(j["groupSeparator"], p.groupSeparator);
     readColor(j["toolbarButton"], p.toolbarButton);
     readColor(j["trafficInactive"], p.trafficInactive);
+    readColor(j["knobGlassFill"], p.knobGlassFill);
+    readColor(j["knobGlassEdge"], p.knobGlassEdge);
+    readColor(j["knobGlassRimLight"], p.knobGlassRimLight);
+    readColor(j["knobGlassRimSide"], p.knobGlassRimSide);
+    readColor(j["knobGlassRimShade"], p.knobGlassRimShade);
+    readColor(j["knobGlassGlow"], p.knobGlassGlow);
     const Json& l = j["labels"];
     readColor(l["label"], p.label);
     readColor(l["secondary"], p.secondaryLabel);
@@ -280,6 +286,7 @@ bool Config::load(const std::wstring& dir) {
     if (okT) {
         Theme th;
         th.appearance = t["appearance"].str("auto");
+        readF(t["slider"]["grabSlop"], th.slider.grabSlop);
         // uiScale: множитель к масштабу Windows, 1 — как на Mac (прежнее "auto" — тоже 1)
         if (!t["uiScale"].isString()) readF(t["uiScale"], th.uiScale);
         th.uiScale = std::clamp(th.uiScale, 0.5f, 3.0f);
@@ -426,7 +433,9 @@ bool Config::load(const std::wstring& dir) {
                      {"itemSymbol", &d.itemSymbol}, {"itemTextSize", &d.itemTextSize}, {"itemTextX", &d.itemTextX},
                      {"itemBaseline", &d.itemBaseline}, {"footerHeight", &d.footerHeight}, {"footerBaseline", &d.footerBaseline},
                      {"separatorHeight", &d.separatorHeight}, {"sliderHeight", &d.sliderHeight},
-                     {"highlightInset", &d.highlightInset}, {"highlightRadius", &d.highlightRadius}})
+                     {"highlightInset", &d.highlightInset}, {"highlightRadius", &d.highlightRadius},
+                     {"sliderTrackStart", &d.sliderTrackStart}, {"sliderTrackEndInset", &d.sliderTrackEndInset},
+                     {"sliderIconX", &d.sliderIconX}, {"sliderIconRightX", &d.sliderIconRightX}})
                 readF(dj[key], *ptr);
             readI(dj["maxItems"], d.maxItems);
         }
@@ -469,8 +478,7 @@ bool Config::load(const std::wstring& dir) {
         readF(cc["knobPressWidth"], c.knobPressWidth);
         readF(cc["knobPressHeight"], c.knobPressHeight);
         readF(cc["knobPressRadius"], c.knobPressRadius);
-        readF(cc["knobPressFill"], c.knobPressFill);
-        readF(cc["knobPressEdge"], c.knobPressEdge);
+        readF(cc["knobGlowDy"], c.knobGlowDy);
         readF(cc["knobPressDim"], c.knobPressDim);
         readF(cc["hudRadius"], c.hudRadius);
         readF(cc["hudTitleSize"], c.hudTitleSize);
@@ -575,6 +583,8 @@ bool Config::load(const std::wstring& dir) {
                      {"viewTextSize", &dw.viewTextSize}, {"viewPopupRow", &dw.viewPopupRow}, {"viewSliderRow", &dw.viewSliderRow},
                      {"viewCheckRow", &dw.viewCheckRow}, {"viewPopupX", &dw.viewPopupX}, {"viewSliderLeft", &dw.viewSliderLeft},
                      {"viewSliderRight", &dw.viewSliderRight}, {"viewKnobWidth", &dw.viewKnobWidth}, {"viewKnobHeight", &dw.viewKnobHeight},
+                     {"viewKnobPressWidth", &dw.viewKnobPressWidth}, {"viewKnobPressHeight", &dw.viewKnobPressHeight},
+                     {"viewKnobPressRadius", &dw.viewKnobPressRadius}, {"viewKnobGlowDy", &dw.viewKnobGlowDy},
                      {"viewTicks", &dw.viewTicks}, {"viewTickOffset", &dw.viewTickOffset}, {"viewSmallDoc", &dw.viewSmallDoc},
                      {"viewSmallDocX", &dw.viewSmallDocX}, {"viewBigDoc", &dw.viewBigDoc}, {"viewBigDocRight", &dw.viewBigDocRight},
                      {"quickLook", &dw.quickLook}, {"quickLookScreen", &dw.quickLookScreen}})
@@ -804,6 +814,7 @@ bool Config::load(const std::wstring& dir) {
         mo.caretBlink = std::clamp(mo.caretBlink, 0.1, 2.0);
         readSpring(m.at("settings.switch"), mo.switchKnob);
         readSpring(m.at("scroll.wheel"), mo.scroll);
+        readSpring(m.at("slider.knobGlass"), mo.slider.knobGlass);
         {
             const Json& p = m["prefs"];
             auto& mp = mo.prefs;
@@ -815,7 +826,6 @@ bool Config::load(const std::wstring& dir) {
             readSpring(p["check"], mp.check);
             readSpring(p["switchKnob"], mp.switchKnob);
             readSpring(p["switchColor"], mp.switchColor);
-            readSpring(p["knobGlass"], mp.knobGlass);
             readSpring(p["edge"], mp.edge);
             readSpring(p["scrollbarShow"], mp.scrollbarShow);
             readSpring(p["scrollbarHide"], mp.scrollbarHide);
@@ -927,8 +937,10 @@ const Json& Config::user(const std::string& path) const { return user_.at(path);
 
 void Config::refreshAppearance() {
     if (!forcedAppearance_.empty()) { dark_ = forcedAppearance_ == "dark"; return; }
-    if (theme_.appearance == "dark") { dark_ = true; return; }
-    if (theme_.appearance == "light") { dark_ = false; return; }
+    // Одна настройка, как на Mac: оформление TahoeShell — всегда тема Windows. «Светлое» и «Тёмное» в Системных
+    // настройках и «Тёмный режим» в Пункте управления меняют саму тему Windows (theme.appearance помнит лишь выбор
+    // плитки «Автоматически»); закреплённое отдельно от Windows оформление не давало переключателю в Пункте управления
+    // и в Параметрах Windows сменить оболочку
     DWORD value = 0, size = sizeof(value);
     // Dock и Menu Bar — системные поверхности → «режим Windows», а не «режим приложений»
     if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",

@@ -300,6 +300,8 @@ void ControlCenter::open(POINT anchorCenterTop, const MonitorInfo& monitor, Back
     if (controls_) controls_->refresh();
     pressed_ = -1;
     dragging_ = false;
+    for (Module& m : modules_) m.drag.release();
+    detailDrag_.release();
     // Текст белый над тёмным фоном и чёрный над светлым — по средней яркости под панелью
     float lum = backdropLuminance();
     lightText_ = lum < 0 || lum < 0.62f;
@@ -656,9 +658,11 @@ void ControlCenter::drawModules(ControlPainter& P, float a0, float gridA) {
         v.size = m.size;
         v.on = (float)std::clamp(m.on.value(), 0.0, 1.0);
         v.hover = editing_ ? 0.0f : (float)std::clamp(m.hover.value(), 0.0, 1.0);
-        // Ручка — сразу, пока курсор над модулем или тянут ползунок; зажатая — стеклянный кружок (пружина press)
-        v.knob = !editing_ && inList && (idx == hover_ || (dragging_ && dragSlider_ == m.id));
+        // Ручка — сразу, пока курсор над модулем или тянут ползунок; зажатая — стекло (общий ползунок ui/Slider.h);
+        // пока держат — там, куда тянут, а не по значению, которое вернула система
+        v.knob = !editing_ && inList && (idx == hover_ || m.drag.held());
         v.knobGlass = (float)std::clamp(m.knobGlass.value(), 0.0, 1.0);
+        if (m.drag.held()) v.value = m.drag.shown(0);
         v.endK = (float)m.endScale.value();
         v.endSide = m.endSide;
         P.module(v, r, a, s);
@@ -745,7 +749,7 @@ void ControlCenter::closeDetail() {
     rowPressed_ = -1;
     rowHover_ = -1;
     detailSliderHover_ = -1;
-    detailSliderDrag_ = false;
+    detailDrag_.release();
     detailKnobGlass_.snap(0);
     invalidate();
 }
@@ -795,7 +799,7 @@ void ControlCenter::testDetailSlider(UINT msg, float t) {
     const RectF r = detailRect();
     for (auto& row : rows_) {
         if (row.type != Row::Type::Slider) continue;
-        const float x0 = r.x + pt(d.padX) + pt(18), x1 = r.right() - pt(d.padX) - pt(22);
+        const float x0 = r.x + pt(d.padX) + pt(d.sliderTrackStart), x1 = r.right() - pt(d.padX) - pt(d.sliderTrackEndInset);
         POINT p{(LONG)std::round(x0 + (x1 - x0) * t), (LONG)std::round(r.y + pt(row.y + row.h * 0.5f))};
         testMode_ = true;
         onMouse(msg, p);
@@ -928,8 +932,8 @@ void ControlCenter::buildRows() {
     case Id::Display: {
         header(L"Дисплей", false, false, nullptr);
         if (svc_.brightness && svc_.brightness->supported()) add(Row{Row::Type::Slider});
-        item(L"Тёмный режим", "circle.lefthalf.filled", systemDarkMode(), [refreshRows] {
-            setSystemDarkMode(!systemDarkMode());
+        item(L"Тёмный режим", "circle.lefthalf.filled", controls_ && controls_->isOn(Id::Appearance), [this, refreshRows] {
+            if (controls_ && !testMode()) controls_->perform(Id::Appearance);
             refreshRows();
         });
         item(L"Ночной свет", "moon.fill", false, openSettings(L"ms-settings:nightlight"));
@@ -1130,8 +1134,10 @@ void ControlCenter::drawDetail(ControlPainter& P, float a0, float t) {
             break;
         case Row::Type::Slider: {
             const bool sound = detailShown_ == Id::Sound;
-            const float v = P.sliderValue(sound ? Id::Sound : Id::Display);
-            float ty = y + h * 0.5f, sx0 = x0 + Pt(18), sx1 = x1 - Pt(22), ixL = x0 + Pt(5), ixR = x1 - Pt(7);
+            // Пока держат — ручка там, куда тянут (общий ползунок ui/Slider.h), а не по значению системы
+            const float v = detailDrag_.held() ? detailDrag_.shown(0) : P.sliderValue(sound ? Id::Sound : Id::Display);
+            float ty = y + h * 0.5f, sx0 = x0 + Pt(d.sliderTrackStart), sx1 = x1 - Pt(d.sliderTrackEndInset);
+            float ixL = x0 + Pt(d.sliderIconX), ixR = x1 - Pt(d.sliderIconRightX);
             if (!sliderDone && srcSlider) { // полоса панели ↔ полоса плитки (у «Звука» справа ещё кнопка выхода)
                 sliderDone = true;
                 ty = mix(shape.y + Pt(c.trackY), ty);
@@ -1145,7 +1151,7 @@ void ControlCenter::drawDetail(ControlPainter& P, float a0, float t) {
             P.symbol(sound ? "speaker.fill" : "sun.min.fill", ixL, ty, Pt(sound ? c.speakerSmall : c.sliderIconSmall) * endL, glyph);
             P.symbol(sound ? "speaker.wave.3.fill" : "sun.max.fill", ixR, ty, Pt(sound ? c.speakerBig : c.sliderIconBig) * endR, glyph);
             // [M] как у ползунков сетки: таблетка под курсором, стеклянный прямоугольник пока зажат
-            const bool knob = detailSliderHover_ == (int)i || detailSliderDrag_;
+            const bool knob = detailSliderHover_ == (int)i || detailDrag_.held();
             P.sliderTrack(sx0, sx1, ty, Pt(c.trackHeight), v, true, ca, knob ? 1.0f : 0.0f, Pt(c.knobWidth), Pt(c.knobHeight),
                           (float)std::clamp(detailKnobGlass_.value(), 0.0, 1.0));
             break;
@@ -1189,20 +1195,58 @@ void ControlCenter::sliderSpan(const Module& m, float& x0, float& x1) const {
     x1 = m.rect.right() - pt(m.id == Id::Display ? c.trackEndInset : c.soundTrackEndInset);
 }
 
-void ControlCenter::setSlider(Module& m, POINT p) {
+// Ползунок плитки — общая логика ui/Slider.h: значение — по центру ручки (таблетка стоит с отступом в полширины от
+// концов полосы), за ручку — без прыжка, по полосе — ручка встаёт под курсор; пока держат, ручка рисуется там, куда
+// тянут, а система получает значение следом
+void ControlCenter::setSlider(Module& m, POINT p, bool press) {
     const auto& c = env_.cfg->theme().controlCenter;
     float tx0 = 0, tx1 = 0;
     sliderSpan(m, tx0, tx1);
-    // [M] Ручка идёт ровно под курсором: таблетка стоит с отступом в полширины от концов полосы, поэтому значение
-    // считается от её центра, а не от края полосы (иначе ручка совпадает с курсором только в середине)
-    const float kw = pt(c.knobWidth);
-    float v = std::clamp((p.x - tx0 - kw / 2) / std::max(1.0f, tx1 - tx0 - kw), 0.0f, 1.0f);
+    const SliderTrack track{tx0, tx1, pt(c.knobWidth)};
+    const float v = press ? m.drag.press(track, (float)p.x, systemValue(m.id), pt(env_.cfg->theme().slider.grabSlop))
+                          : m.drag.drag(track, (float)p.x);
     endBounceOnValue(m.endScale, m.endPhase, m.endSide, m.lastV, v, dragging_);
     invalidate();
-    if (testMode()) return; // самопроверка: яркость и громкость системы не трогаем
-    if (m.id == Id::Display && svc_.brightness && svc_.brightness->supported()) svc_.brightness->setBrightness(v);
-    if (m.id == Id::Sound && svc_.audio) svc_.audio->setVolume(v);
+    applySlider(m.id, v);
 }
+
+float ControlCenter::systemValue(Id id) const {
+    if (id == Id::Display) return svc_.brightness ? svc_.brightness->brightness() : 0.5f;
+    return svc_.audio ? (svc_.audio->muted() ? 0.0f : svc_.audio->volume()) : 0.5f;
+}
+
+void ControlCenter::applySlider(Id id, float v) {
+    if (testMode()) return; // самопроверка: яркость и громкость системы не трогаем
+    if (id == Id::Display && svc_.brightness && svc_.brightness->supported()) svc_.brightness->setBrightness(v);
+    if (id == Id::Sound && svc_.audio) svc_.audio->setVolume(v);
+}
+
+bool ControlCenter::testSliderTrack(Id id, float& x0, float& x1, float& y) const {
+    for (const Module& m : modules_)
+        if (m.id == id && m.kind == Kind::Slider) {
+            const auto& c = env_.cfg->theme().controlCenter;
+            sliderSpan(m, x0, x1);
+            const SliderTrack tr{x0, x1, pt(c.knobWidth)};
+            x0 = tr.knobX(0) / scale(), x1 = tr.knobX(1) / scale();
+            y = (m.rect.y + pt(c.trackY)) / scale();
+            return true;
+        }
+    return false;
+}
+
+float ControlCenter::testSliderShown(Id id) const {
+    for (const Module& m : modules_)
+        if (m.id == id) return m.drag.shown(systemValue(id));
+    return -1;
+}
+
+float ControlCenter::testSliderGlass(Id id) const {
+    for (const Module& m : modules_)
+        if (m.id == id) return (float)m.knobGlass.value();
+    return -1;
+}
+
+float ControlCenter::testDetailSliderShown() const { return detailDrag_.shown(systemValue(detail_ == Id::Display ? Id::Display : Id::Sound)); }
 
 void ControlCenter::detailMouse(UINT msg, POINT p) {
     const auto& d = env_.cfg->theme().controlCenter.detail;
@@ -1213,17 +1257,14 @@ void ControlCenter::detailMouse(UINT msg, POINT p) {
             if (p.y >= r.y + pt(rows_[i].y) && p.y < r.y + pt(rows_[i].y + rows_[i].h)) return (int)i;
         return -2; // внутри панели, но не на строке
     };
-    auto sliderValue = [&](float x) {
-        const float x0 = r.x + pt(d.padX) + pt(18), x1 = r.right() - pt(d.padX) - pt(22);
-        const float kw = pt(env_.cfg->theme().controlCenter.knobWidth);
-        float v = std::clamp((x - x0 - kw / 2) / std::max(1.0f, x1 - x0 - kw), 0.0f, 1.0f); // [M] ручка ровно под курсором
-        endBounceOnValue(detailEndScale_, detailEndPhase_, detailEndSide_, detailLastV_, v, detailSliderDrag_);
-        if (testMode()) {
-            invalidate();
-            return;
-        }
-        if (detail_ == Id::Sound && svc_.audio) svc_.audio->setVolume(v);
-        if (detail_ == Id::Display && svc_.brightness && svc_.brightness->supported()) svc_.brightness->setBrightness(v);
+    // Общий ползунок ui/Slider.h: за ручку — без прыжка, по полосе — ручка под курсор, пока держат — там, куда тянут
+    auto sliderValue = [&](float x, bool press) {
+        const SliderTrack track{r.x + pt(d.padX) + pt(d.sliderTrackStart), r.right() - pt(d.padX) - pt(d.sliderTrackEndInset),
+                                pt(env_.cfg->theme().controlCenter.knobWidth)};
+        const Id id = detail_ == Id::Display ? Id::Display : Id::Sound;
+        const float v = press ? detailDrag_.press(track, x, systemValue(id), pt(env_.cfg->theme().slider.grabSlop)) : detailDrag_.drag(track, x);
+        endBounceOnValue(detailEndScale_, detailEndPhase_, detailEndSide_, detailLastV_, v, detailDrag_.held());
+        applySlider(id, v);
         invalidate();
     };
     switch (msg) {
@@ -1234,9 +1275,8 @@ void ControlCenter::detailMouse(UINT msg, POINT p) {
             return;
         }
         if (i >= 0 && rows_[i].type == Row::Type::Slider) {
-            detailSliderDrag_ = true;
-            detailKnobGlass_.setTarget(1.0, env_.cfg->motion().controlCenter.press); // [M] ручка становится стеклянной
-            sliderValue((float)p.x);
+            detailKnobGlass_.setTarget(1.0, env_.cfg->motion().slider.knobGlass); // [M] ручка становится стеклянной
+            sliderValue((float)p.x, true);
             return;
         }
         rowPressed_ = i >= 0 && rows_[i].action ? i : -1;
@@ -1244,8 +1284,8 @@ void ControlCenter::detailMouse(UINT msg, POINT p) {
         break;
     }
     case WM_MOUSEMOVE: {
-        if (detailSliderDrag_) {
-            sliderValue((float)p.x);
+        if (detailDrag_.held()) {
+            sliderValue((float)p.x, false);
             break;
         }
         const int i = rowAt();
@@ -1259,9 +1299,9 @@ void ControlCenter::detailMouse(UINT msg, POINT p) {
         break;
     }
     case WM_LBUTTONUP: {
-        if (detailSliderDrag_) {
-            detailSliderDrag_ = false;
-            detailKnobGlass_.setTarget(0.0, env_.cfg->motion().controlCenter.press);
+        if (detailDrag_.held()) {
+            detailDrag_.release();
+            detailKnobGlass_.setTarget(0.0, env_.cfg->motion().slider.knobGlass);
             if (detail_ == Id::Sound && !testMode()) uisound::volumeFeedback();
             invalidate();
             return;
@@ -1409,8 +1449,8 @@ void ControlCenter::onMouse(UINT msg, POINT p) {
                 dragging_ = true;
                 dragSlider_ = modules_[idx].id;
                 pressed_ = -1;
-                modules_[idx].knobGlass.setTarget(1.0, mo.press); // [M] ручка становится стеклянной, плитка — нет
-                setSlider(modules_[idx], p);
+                modules_[idx].knobGlass.setTarget(1.0, env_.cfg->motion().slider.knobGlass); // [M] ручка — стекло, плитка — нет
+                setSlider(modules_[idx], p, true);
             }
         }
         if (pressed_ >= 0 && modules_[pressed_].kind != Kind::Slider) modules_[pressed_].press.setTarget(1.0, mo.press);
@@ -1419,13 +1459,16 @@ void ControlCenter::onMouse(UINT msg, POINT p) {
     case WM_MOUSEMOVE:
         if (dragging_)
             for (Module& m : modules_)
-                if (m.id == dragSlider_) setSlider(m, p);
+                if (m.id == dragSlider_) setSlider(m, p, false);
         break;
     case WM_LBUTTONUP:
         if (dragging_) {
             dragging_ = false;
             for (auto& m : modules_)
-                if (m.id == dragSlider_) m.knobGlass.setTarget(0.0, mo.press);
+                if (m.id == dragSlider_) {
+                    m.drag.release();
+                    m.knobGlass.setTarget(0.0, env_.cfg->motion().slider.knobGlass);
+                }
             if (dragSlider_ == Id::Sound && !testMode()) uisound::volumeFeedback(); // отпустили ползунок громкости
         } else if (idx >= 0 && idx == pressed_) {
             activate(modules_[idx], p);

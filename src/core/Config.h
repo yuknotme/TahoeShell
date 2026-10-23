@@ -102,6 +102,11 @@ struct Palette {
     Color groupSeparator{1, 1, 1, 0.07f};           // линия между строками группы
     Color toolbarButton{0.22f, 0.22f, 0.235f, 1};   // кнопки панели инструментов окна («назад / вперёд»)
     Color trafficInactive{0.30f, 0.30f, 0.31f, 1};  // светофор окна не в фокусе
+    // Стеклянная (зажатая) ручка ползунка — одна на всю оболочку (ui/Slider.h): белая середина и бока (edge — с мягким
+    // спадом внутрь), кромка 1 px внутри по низу (rimLight) и справа (rimSide), снаружи по верху (rimShade), свечение
+    // или тень под стеклом (glow). Значения по умолчанию — тёмного оформления [M] s8 #462
+    Color knobGlassFill{1, 1, 1, 0.085f}, knobGlassEdge{1, 1, 1, 0.28f}, knobGlassRimLight{1, 1, 1, 0.22f};
+    Color knobGlassRimSide{1, 1, 1, 0}, knobGlassRimShade{0, 0, 0, 0.05f}, knobGlassGlow{1, 1, 1, 0.05f};
     // Системные цвета macOS 26 (NSColor.system*) и иерархия подписей (labelColor …)
     Color label{0, 0, 0, 0.85f}, secondaryLabel{0, 0, 0, 0.5f}, tertiaryLabel{0, 0, 0, 0.25f}, quaternaryLabel{0, 0, 0, 0.1f};
     Color blue{0, 0.533f, 1, 1}, red{1, 0.22f, 0.235f, 1}, orange{1, 0.553f, 0.157f, 1}, yellow{1, 0.8f, 0, 1};
@@ -309,6 +314,9 @@ struct ControlCenterTheme {
         float itemHeight = 32, itemCircle = 24, itemSymbol = 11.5f, itemTextSize = 13, itemTextX = 46, itemBaseline = 20.5f;
         float footerHeight = 28, footerBaseline = 18.5f, separatorHeight = 11, sliderHeight = 34;
         float highlightInset = 6, highlightRadius = 8;
+        // Ползунок панелей «Дисплей» и «Звук»: полоса от sliderTrackStart до правого края − sliderTrackEndInset (от
+        // внутренних полей padX), значки на концах — в sliderIconX и sliderIconRightX от них
+        float sliderTrackStart = 18, sliderTrackEndInset = 22, sliderIconX = 5, sliderIconRightX = 7;
         int maxItems = 8;
     } detail;
     float trackHeight = 4;    // полоса слайдера
@@ -321,12 +329,11 @@ struct ControlCenterTheme {
     float hoverGlow = 0.05f, pressGlow = 0.10f;
     float chevronSize = 12, chevronRightX = 19;         // chevron.right: кегль и центр от правого края модуля
     float knobWidth = 18, knobHeight = 14;              // ручка ползунка
-    // [M] Mac пользователя (несжатый кроп 2×): пока ползунок зажат, белая таблетка становится стеклянным скруглённым
-    // прямоугольником ≈ 26 × 20 (угол ≈ 8): внутри ровно светлее плитки на ~15/255, левый и правый бока ярко подсвечены
-    // (+30…70) и гаснут внутрь за ~6 px, сверху и снизу подсветки почти нет; белая заливка полосы под ним лишь чуть
-    // приглушена (250 → 238). Центр — тот же, что у таблетки. Плитка при этом не меняется
-    float knobPressWidth = 26, knobPressHeight = 20, knobPressRadius = 8;
-    float knobPressFill = 0.15f, knobPressEdge = 0.45f, knobPressDim = 0.08f;
+    // [M] rec8 (1:1, четыре кадра): пока ползунок зажат, белая таблетка становится стеклом 23 × 18 с углом 7 того же
+    // центра; под ним тень, сдвинутая вниз на knobGlowDy; белая заливка полосы под стеклом чуть приглушена (250 → 238).
+    // Цвета стекла — общие для всех ползунков (colors.*.knobGlass*). Плитка при этом не меняется
+    float knobPressWidth = 23, knobPressHeight = 18, knobPressRadius = 7, knobGlowDy = 2;
+    float knobPressDim = 0.08f;
     // Размеры элементов [M] галерея Mac пользователя (rec13): средняя кнопка 2×1 — значок без круга с центром в 31 pt
     // от левого края, название полужирным 13.5 pt с 55 pt (до трёх строк, по центру по высоте); большая 2×2 — значок
     // в (31, 32.5), название снизу слева с 13 pt, нижняя базовая линия в 121 pt; компактный ползунок 2×1 — название
@@ -393,6 +400,8 @@ struct DesktopWindowsTheme {
     // Ползунок с делениями [M] rec17: дорожка от 43 pt слева до 59 pt справа, ручка — вертикальная «таблетка» 10×18,
     // 9 делений через 5.5 pt под дорожкой; значки документа 14 (центр в 26 pt от левого края) и 28 (35 pt от правого)
     float viewSliderLeft = 43, viewSliderRight = 59, viewKnobWidth = 10, viewKnobHeight = 18, viewTicks = 9, viewTickOffset = 5.5f;
+    // [≈] зажатая ручка — стекло, как у всех ползунков (ui/Slider.h): больше «таблетки» на 5 и 4, угол 7
+    float viewKnobPressWidth = 15, viewKnobPressHeight = 22, viewKnobPressRadius = 7, viewKnobGlowDy = 2;
     float viewSmallDoc = 14, viewSmallDocX = 26, viewBigDoc = 28, viewBigDocRight = 35;
     // «Быстрый просмотр»: картинка до 512 pt, окно не больше 0.7 рабочей области
     float quickLook = 512, quickLookScreen = 0.7f;
@@ -496,6 +505,11 @@ struct TooltipGlass {
     float refraction = 8;
 };
 
+// Ползунок — общий для всей оболочки (ui/Slider.h)
+struct SliderTheme {
+    float grabSlop = 2; // нажатие ближе стольких pt к ручке берёт ручку (она не прыгает к курсору), дальше — ставит под курсор
+};
+
 struct Theme {
     std::string appearance = "auto";
     // [M] Множитель к масштабу Windows. 1 — как на Mac: Mac пользователя на том же мониторе 1920×1080 рисует
@@ -515,6 +529,7 @@ struct Theme {
     GlassStyle editSlotGlassDark, editSlotGlassLight;           // пустые ячейки Пункта управления в режиме правки
     GlassStyle editBadgeGlassDark, editBadgeGlassLight;         // кружки «−» у модулей в режиме правки
     ControlCenterTheme controlCenter;
+    SliderTheme slider;
     GalleryTheme gallery;
     DesktopWindowsTheme desktopWindows;
     SpotlightTheme spotlight;
@@ -653,6 +668,10 @@ struct Motion {
     struct {
         double tooltipDelay = 0.6;  // подсказка значка в полосе скрытых значков, с
     } trayPopup;
+    // Ползунок — один на всю оболочку (ui/Slider.h): зажатая ручка становится стеклом и обратно
+    struct {
+        SpringParams knobGlass{0.12, 1.0};
+    } slider;
     // «Системные настройки» (src/settings, docs/motion-spec.md → «Системные настройки»)
     struct {
         SpringParams sheetOpen{0.30, 0.90}, sheetClose{0.22, 1.0}; // лист и предупреждение: появление и уход
@@ -660,7 +679,6 @@ struct Motion {
         SpringParams segment{0.28, 0.86};                          // плашка выбранного сегмента едет к новому
         SpringParams check{0.12, 1.0};                             // флажок и радиокнопка
         SpringParams switchKnob{0.07, 1.0}, switchColor{0.12, 1.0}; // переключатель: «таблетка» и цвет дорожки
-        SpringParams knobGlass{0.12, 1.0};                         // зажатая ручка ползунка становится стеклом
         SpringParams edge{0.20, 1.0};                              // заголовок панели инструментов и край прокрутки
         SpringParams scrollbarShow{0.10, 1.0}, scrollbarHide{0.30, 1.0}; // полоса прокрутки «При прокручивании»: появление и угасание
         double scrollbarHideDelay = 1.0;                           // гаснет после прокрутки через, с
@@ -678,7 +696,7 @@ public:
     const Motion& motion() const { return motion_; }
     const std::wstring& dir() const { return dir_; }
 
-    // Тёмное ли оформление сейчас (с учётом appearance = auto → настройка Windows).
+    // Тёмное ли оформление сейчас: тема Windows (или --appearance).
     // Значение кэшируется; refreshAppearance() — при WM_SETTINGCHANGE и после load().
     bool isDark() const { return dark_; }
     // Оформление поверх настроек (--appearance): не пишется в user.json, переживает перечитывание конфига

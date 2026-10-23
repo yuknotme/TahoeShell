@@ -10,9 +10,9 @@ ComPtr<ID2D1PathGeometry> makeSquircle(ID2D1Factory1* factory, float size, float
 // corners — какие углы скруглять: 1 — левый верхний, 2 — правый верхний, 4 — правый нижний, 8 — левый нижний
 ComPtr<ID2D1PathGeometry> makeContinuousRect(ID2D1Factory1* factory, D2D1_RECT_F r, float radius, float exponent, int corners = 15);
 
-// Зажатая ручка ползунка [M]: белая «таблетка» (knobW × knobH) вырастает в стеклянный скруглённый прямоугольник
-// того же центра; g — 0 (таблетка) … 1 (стекло), переход — плавный рост формы и перекрёстное растворение.
-// Одна на весь проект: Пункт управления (theme.controlCenter.knobPress*) и Системные настройки (theme.prefs.knobPress*)
+// Зажатая ручка ползунка [M]: белая «таблетка» (knobW × knobH, может быть и вертикальной) вырастает в стеклянный
+// скруглённый прямоугольник того же центра; g — 0 (таблетка) … 1 (стекло), переход — плавный рост формы и перекрёстное
+// растворение. Одна на весь проект (ui/Slider.h): Пункт управления, Системные настройки, «Параметры вида»
 struct GlassKnobStyle {
     float width = 0, height = 0, radius = 0;   // форма зажатой ручки, px
     float fill = 0;                            // белая заливка середины

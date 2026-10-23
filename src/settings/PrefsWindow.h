@@ -9,6 +9,7 @@
 #include "render/Surface.h"
 #include "settings/PrefsModel.h"
 #include "ui/MenuController.h"
+#include "ui/Slider.h"
 #include "ui/SmoothScroll.h"
 
 #include <map>
@@ -121,6 +122,7 @@ public:
     void testScrollTo(float yPt) { scroll_.jumpTo(std::clamp(pt(yPt), 0.0f, std::max(0.0f, scroll_.max()))); invalidate(); }
     bool testFind(const std::string& rowId, RectF& out);  // где строка (pt, координаты окна, с учётом прокрутки)
     bool testFindControl(const std::string& rowId, RectF& out); // где элемент строки (переключатель, кнопка выбора)
+    bool testSliderTrack(const std::string& rowId, float& x0, float& x1, float& cy); // ход центра ручки ползунка (pt)
     void testReveal(const std::string& rowId) { scrollToRow(rowId); } // прокрутить к строке (она может быть ниже окна)
     // Где ссылка справа в заголовке раздела (pt, координаты окна); пусто — нет такой
     bool testTitleLink(const std::string& groupId, float& xPt, float& yPt, std::wstring& text);
@@ -179,7 +181,7 @@ public:
     // Перетаскиваемый ползунок: ручка рисуется там, где её держат (k — 0…1), а не по записанному значению
     bool sliderDragK(const std::string& id, bool second, float& k) const {
         if ((drag_ != Drag::Slider && drag_ != Drag::Slider2) || id != sliderDragId_ || second != (drag_ == Drag::Slider2)) return false;
-        k = sliderDragK_;
+        k = sliderDrag_.shown(k);
         return true;
     }
 
@@ -319,8 +321,7 @@ private:
     bool forceInactive_ = false;
     bool sideFocus_ = true;   // фокус в списке боковой панели (выделение синее), а не в содержимом (серое)
     std::string sliderDragId_;   // ползунок, который держат: его ручка — под курсором
-    float sliderDragK_ = 0;      // где ручка (0…1)
-    float sliderGrab_ = 0;       // взяли за ручку — смещение курсора от её центра (ручка не прыгает под курсор)
+    SliderDrag sliderDrag_;      // общая логика ползунков (ui/Slider.h): за ручку — без прыжка, пока держат — под курсором
     void sliderDragTo(const Row& r, RectF row, float x, bool second, bool final);
     float dragGrab_ = 0;
     int pressRow_ = -1, hoverRow_ = -1, pressPart_ = -1, hoverPart_ = -1;
@@ -387,7 +388,8 @@ public:
     // Часть строки под курсором: 0 — элемент управления, 1..n — флажок/сегмент/плитка/вариант, 100 — ссылка, 101 — «ⓘ», −1 — мимо
     int hit(const Row& r, RectF row, float x, float y);
     // Значение ползунка по x (Slider), second — второй ползунок пары
-    double sliderValue(const Row& r, RectF row, float x, bool second);
+    double sliderValue(const Row& r, RectF row, float x, bool second); // x — где центр ручки
+    SliderTrack knobTrack(const Row& r, RectF row, bool second);       // ход центра ручки (общая логика ui/Slider.h)
     RectF sliderTrack(const Row& r, RectF row, bool second);
 
     // Общие элементы

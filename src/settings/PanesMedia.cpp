@@ -1217,9 +1217,11 @@ void registerMediaPanes(Registry& r) {
         mode.id = "appearance.mode";
         mode.title = L"Оформление";
         mode.options = {opt("auto", L"Автоматически"), opt("light", L"Светлое"), opt("dark", L"Темное")};
-        mode.choice = [&th] { return th.appearance; };
+        // Одна настройка, как на Mac: оболочка всегда в теме Windows; «Светлое»/«Тёмное» меняют её, а выбранной видна
+        // та, что у Windows сейчас (её переключает и «Тёмный режим» Пункта управления, и Параметры Windows)
+        mode.choice = [&th] { return th.appearance == "auto" ? std::string("auto") : std::string(win::windowsDark() ? "dark" : "light"); };
         mode.choose = [c](const std::string& v) {
-            // Светлое/тёмное — и TahoeShell, и Windows; «Автоматически» — TahoeShell следует за Windows
+            // Светлое/тёмное — тема Windows (за ней идёт TahoeShell); «Автоматически» — TahoeShell следует за Windows
             c.setUser("theme.appearance", Json(v));
             if (v == "light") win::setWindowsDark(false);
             if (v == "dark") win::setWindowsDark(true);

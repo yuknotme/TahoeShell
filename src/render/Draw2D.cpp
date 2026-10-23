@@ -65,7 +65,8 @@ ComPtr<ID2D1PathGeometry> makeContinuousRect(ID2D1Factory1* factory, D2D1_RECT_F
 D2D1_ROUNDED_RECT glassKnobShape(D2D1_POINT_2F c, float knobW, float knobH, float g, const GlassKnobStyle& s) {
     g = std::clamp(g, 0.0f, 1.0f);
     const float w = knobW + (s.width - knobW) * g, h = knobH + (s.height - knobH) * g;
-    const float r = knobH / 2 + (s.radius - knobH / 2) * g;
+    const float r0 = std::min(knobW, knobH) / 2; // таблетка — капсула (и вертикальная тоже)
+    const float r = r0 + (s.radius - r0) * g;
     return D2D1::RoundedRect(D2D1::RectF(c.x - w / 2, c.y - h / 2, c.x + w / 2, c.y + h / 2), r, r);
 }
 

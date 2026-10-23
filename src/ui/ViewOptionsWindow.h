@@ -1,7 +1,9 @@
 #pragma once
 #include "platform/DesktopShell.h"
 #include "platform/IconLoader.h"
+#include "core/Spring.h"
 #include "ui/MenuModel.h"
+#include "ui/Slider.h"
 #include "ui/TahoeWindow.h"
 
 namespace tahoe {
@@ -26,6 +28,10 @@ public:
 
     void openNear(const MonitorInfo& monitor, POINT at);
     void setInfo(const desk::ViewInfo& vi); // текущие настройки рабочего стола
+    // Самопроверка ползунка «Размер значка»: полоса (pt содержимого), размер значка и стекло ручки
+    RectF testSlider() const { return RectF{slider_.x / scale(), slider_.y / scale(), slider_.w / scale(), slider_.h / scale()}; }
+    int testIconSize() const { return iconSize_; }
+    float testKnobGlass() const { return (float)knobGlass_.value(); }
 
 protected:
     void drawBody(ID2D1DeviceContext* d2d, float a) override;
@@ -34,11 +40,13 @@ protected:
 
 private:
     void layout();
-    int sizeAt(float x) const;
+    SliderTrack knobTrack() const; // центр ручки ходит по всей полосе (деления — под ним)
+    void dragSlider(float x, bool press);
     desk::ViewInfo info_;
     int iconSize_ = 48;
     RectF sortBox_, slider_, snapBox_, iconsBox_;
-    bool dragging_ = false;
+    SliderDrag drag_;           // общая логика ползунков (ui/Slider.h): за ручку — без прыжка, пока держат — под курсором
+    Spring knobGlass_{0};       // зажатая ручка — стекло (motion.slider.knobGlass)
     int pressed_ = -1;          // 0 — «Сортировать», 2 — «сетка», 3 — «значки»
     double sendWait_ = 0;       // ползунок: размер уходит рабочему столу не чаще 10 раз в секунду
     bool sendPending_ = false;

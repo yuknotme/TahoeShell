@@ -2,6 +2,7 @@
 // управления. Размеры — theme.json → prefs ([M] замеры по записям Mac пользователя, docs/settings-app.md)
 #include "settings/PrefsWindow.h"
 #include "render/Draw2D.h"
+#include "ui/Slider.h"
 
 namespace tahoe::prefs {
 
@@ -305,6 +306,11 @@ RectF RowPainter::sliderTrack(const Row& r, RectF row, bool second) {
     return c;
 }
 
+SliderTrack RowPainter::knobTrack(const Row& r, RectF row, bool second) {
+    const RectF tr = sliderTrack(r, row, second);
+    return SliderTrack{tr.x, tr.right(), w_.pt(w_.T().sliderKnobWidth)};
+}
+
 RectF RowPainter::checkUnderSlider(const Row& r, RectF row) {
     const auto& t = w_.T();
     auto P = [&](float v) { return w_.pt(v); };
@@ -315,10 +321,7 @@ RectF RowPainter::checkUnderSlider(const Row& r, RectF row) {
 }
 
 double RowPainter::sliderValue(const Row& r, RectF row, float x, bool second) {
-    const auto& t = w_.T();
-    const RectF tr = sliderTrack(r, row, second);
-    const float kw = w_.pt(t.sliderKnobWidth);
-    const double k = std::clamp((x - tr.x - kw / 2) / std::max(1.0f, tr.w - kw), 0.0f, 1.0f);
+    const double k = knobTrack(r, row, second).fraction(x);
     const double mn = second ? r.min2 : r.min, mx = second ? r.max2 : r.max;
     double v = mn + k * (mx - mn);
     if (r.step > 0) v = mn + std::round((v - mn) / r.step) * r.step;
@@ -462,14 +465,9 @@ void RowPainter::drawSlider(ID2D1DeviceContext* d2d, RectF track, float t, int t
             w_.fillRound(d2d, RectF{knob.x - e, knob.y - e + w_.pt(1), knob.w + e * 2, knob.h + e * 2}, kh / 2 + e,
                          withA(C.sliderKnobShadow, a * (1.0f - g) / 3.0f));
         }
-    GlassKnobStyle st;
-    st.width = w_.pt(T.knobPressWidth), st.height = w_.pt(T.knobPressHeight), st.radius = w_.pt(T.knobPressRadius);
-    st.fill = st.edge = C.knobGlassFill.a;
-    st.rimLight = D2D1::ColorF(C.knobGlassRimLight.r, C.knobGlassRimLight.g, C.knobGlassRimLight.b, C.knobGlassRimLight.a);
-    st.rimSide = D2D1::ColorF(C.knobGlassRimSide.r, C.knobGlassRimSide.g, C.knobGlassRimSide.b, C.knobGlassRimSide.a);
-    st.rimShade = D2D1::ColorF(C.knobGlassRimShade.r, C.knobGlassRimShade.g, C.knobGlassRimShade.b, C.knobGlassRimShade.a);
-    st.glow = D2D1::ColorF(C.knobGlassGlow.r, C.knobGlassGlow.g, C.knobGlassGlow.b, C.knobGlassGlow.a);
-    st.glowDy = w_.pt(T.knobGlowDy);
+    // Стекло — общее для всех ползунков оболочки (ui/Slider.h): размеры свои, цвета — colors.*.knobGlass*
+    const GlassKnobStyle st = sliderGlassStyle(w_.config()->palette(), w_.pt(T.knobPressWidth), w_.pt(T.knobPressHeight),
+                                               w_.pt(T.knobPressRadius), w_.pt(T.knobGlowDy));
     drawGlassKnob(d2d, D2D1::Point2F(kx, cy), kw, kh, g, a, st, D2D1::ColorF(C.sliderKnob.r, C.sliderKnob.g, C.sliderKnob.b, C.sliderKnob.a),
                   w_.brush(Color{1, 1, 1, 1}));
 }
@@ -820,7 +818,7 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
         const double v = r.number ? r.number() : r.min;
         float k = (float)std::clamp((v - r.min) / std::max(1e-9, r.max - r.min), 0.0, 1.0);
         w_.sliderDragK(r.id, false, k); // перетаскиваемая ручка — под курсором, а не по записанному значению
-        const float g = (float)w_.animTo(r.id + "#kg", pressPart == 0 ? 1.0 : 0.0, w_.config()->motion().prefs.knobGlass);
+        const float g = (float)w_.animTo(r.id + "#kg", pressPart == 0 ? 1.0 : 0.0, w_.config()->motion().slider.knobGlass);
         drawSlider(d2d, tr, k, r.ticks, g, r.enabled, r.fill);
         if (!r.minIcon.empty())
             design().drawSymbol(d2d, r.minIcon, D2D1::Point2F(tr.x - P(t.sliderIconGap) - P(t.sliderIcon) / 2, tr.cy()), P(t.sliderIcon) * 0.85f,
@@ -858,7 +856,7 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
             float k = (float)std::clamp((v - mn) / std::max(1e-9, mx - mn), 0.0, 1.0);
             w_.sliderDragK(r.id, s == 1, k);
             const float g = (float)w_.animTo(r.id + (s == 0 ? "#kg" : "#kg2"), pressPart == (s == 0 ? 0 : 2) ? 1.0 : 0.0,
-                                             w_.config()->motion().prefs.knobGlass);
+                                             w_.config()->motion().slider.knobGlass);
             drawSlider(d2d, tr, k, s == 0 ? r.ticks : r.ticks2, g, r.enabled);
             const Font lf = w_.font(t.sliderLabelSize);
             const float ly = tr.bottom() + P(t.sliderLabelGap);

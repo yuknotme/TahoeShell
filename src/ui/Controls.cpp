@@ -210,7 +210,7 @@ bool Controls::isOn(ControlId id) const {
     switch (id) {
     case ControlId::WiFi: return net.hasWifi ? net.wifiOn : net.online; // без Wi-Fi-модуля плитка «Сеть» горит при наличии интернета
     case ControlId::Bluetooth: return net.bluetoothOn;
-    case ControlId::Appearance: return systemDarkMode();
+    case ControlId::Appearance: return svc_.cfg ? svc_.cfg->isDark() : systemDarkMode(); // как выглядит оболочка
     case ControlId::Focus: return doNotDisturbOn();
     case ControlId::AutohideDock: return svc_.cfg && svc_.cfg->motion().dock.autohide;
     case ControlId::Magnifier: refreshStates(); return magnifier_;
@@ -342,7 +342,14 @@ bool Controls::perform(ControlId id) {
         if (!net.hasBluetooth) openShellPath(L"ms-settings:bluetooth");
         else if (svc_.net) svc_.net->setBluetooth(!net.bluetoothOn);
         return true;
-    case ControlId::Appearance: setSystemDarkMode(!systemDarkMode()); return true;
+    case ControlId::Appearance: {
+        // [M] «Тёмный режим» — та же настройка, что «Оформление» в Системных настройках: тема Windows (за ней идёт вся
+        // оболочка); выбранная там плитка «Светлое»/«Тёмное» меняется вместе с ним, «Автоматически» остаётся
+        const bool dark = !isOn(ControlId::Appearance);
+        setSystemDarkMode(dark);
+        if (svc_.setUser && svc_.cfg && svc_.cfg->theme().appearance != "auto") svc_.setUser("theme.appearance", Json(dark ? "dark" : "light"));
+        return true;
+    }
     case ControlId::Focus: setDoNotDisturbOn(!doNotDisturbOn()); return true;
     case ControlId::AutohideDock:
         if (svc_.setUser && svc_.cfg) svc_.setUser("motion.dock.autohide.enabled", Json(!svc_.cfg->motion().dock.autohide));

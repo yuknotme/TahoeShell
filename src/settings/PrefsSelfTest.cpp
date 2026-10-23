@@ -382,6 +382,43 @@ void PrefsApp::startSelfTest() {
         check(buttons, "login items: the table has + and − buttons");
     });
     step(200, shot("login-items"));
+    // Ползунок — общая логика ui/Slider.h [M] s8: взятая не за середину ручка не прыгает к курсору и идёт за ним с тем же
+    // смещением; зажатая — стекло; нажатие на полосу ставит ручку под курсор
+    step(100, [this] {
+        win_.navigate("test/gallery");
+        win_.testReveal("g.slider");
+    });
+    step(200, [this] {
+        float x0 = 0, x1 = 0, cy = 0;
+        if (!win_.testSliderTrack("g.slider", x0, x1, cy)) {
+            check(false, "gallery: slider found");
+            return;
+        }
+        const float t0 = (float)g_gallery.slider, kx = x0 + (x1 - x0) * t0;
+        win_.testMouse(WM_MOUSEMOVE, kx + 4, cy);
+        win_.testMouse(WM_LBUTTONDOWN, kx + 4, cy);
+        check(std::abs(g_gallery.slider - t0) < 0.01, "slider: the knob taken off-centre does not jump to the pointer");
+        win_.testMouse(WM_MOUSEMOVE, kx + 4 - 30, cy);
+        check(std::abs(g_gallery.slider - (t0 - 30 / (x1 - x0))) < 0.01, "slider: the held knob follows the pointer with the same offset");
+    });
+    step(300, [this] { check(win_.testAnim("g.slider#kg") > 0.95, "slider: the held knob turns into glass"); });
+    step(100, shot("gallery-slider-glass"));
+    step(100, [this] {
+        float x0 = 0, x1 = 0, cy = 0;
+        win_.testSliderTrack("g.slider", x0, x1, cy);
+        win_.testMouse(WM_LBUTTONUP, x0, cy);
+    });
+    step(400, [this] {
+        check(win_.testAnim("g.slider#kg") < 0.05, "slider: the released knob is a pill again");
+        float x0 = 0, x1 = 0, cy = 0;
+        win_.testSliderTrack("g.slider", x0, x1, cy);
+        const float x = x0 + (x1 - x0) * 0.9f;
+        win_.testMouse(WM_MOUSEMOVE, x, cy);
+        win_.testMouse(WM_LBUTTONDOWN, x, cy);
+        check(std::abs(g_gallery.slider - 0.9) < 0.01, "slider: pressing the track puts the knob under the pointer");
+        win_.testMouse(WM_LBUTTONUP, x, cy);
+        g_gallery.slider = 0.6;
+    });
     // «Экран блокировки» [M] s8 (кадр 26550): подпись в две строки — строка 52, кнопка выбора напротив первой строки (а не
     // по центру); переключатель «Показывать имя пользователя и фото» — перед «Показывать сообщение…»
     step(100, [this] { win_.navigate("lockscreen"); });

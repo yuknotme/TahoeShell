@@ -1998,6 +1998,19 @@ bool PrefsWindow::testFind(const std::string& rowId, RectF& out) {
     return false;
 }
 
+bool PrefsWindow::testSliderTrack(const std::string& rowId, float& x0, float& x1, float& cy) {
+    for (const LaidRow& lr : rows_) {
+        const Row& r = pageData_.groups[lr.group].rows[lr.row];
+        if (r.id != rowId) continue;
+        RowPainter rp(*this);
+        const SliderTrack tr = rp.knobTrack(r, lr.rect, false);
+        x0 = tr.knobX(0) / scale_, x1 = tr.knobX(1) / scale_;
+        cy = (lr.control.cy() - rowScroll(lr.group)) / scale_;
+        return true;
+    }
+    return false;
+}
+
 bool PrefsWindow::testFindControl(const std::string& rowId, RectF& out) {
     for (const LaidRow& lr : rows_) {
         const Row& r = pageData_.groups[lr.group].rows[lr.row];

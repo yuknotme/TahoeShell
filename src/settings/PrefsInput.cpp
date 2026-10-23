@@ -236,9 +236,10 @@ void PrefsWindow::popupMenu(const std::vector<Option>& options, const std::strin
 
 void PrefsWindow::sliderDragTo(const Row& r, RectF row, float x, bool second, bool final) {
     RowPainter rp(*this);
-    const double v = rp.sliderValue(r, row, x + sliderGrab_, second);
+    const SliderTrack track = rp.knobTrack(r, row, second);
+    const double v = rp.sliderValue(r, row, track.knobX(sliderDrag_.drag(track, x)), second);
     const double mn = second ? r.min2 : r.min, mx = second ? r.max2 : r.max;
-    sliderDragK_ = (float)std::clamp((v - mn) / std::max(1e-9, mx - mn), 0.0, 1.0);
+    sliderDrag_.show((float)std::clamp((v - mn) / std::max(1e-9, mx - mn), 0.0, 1.0)); // с шагом — ручка на шаге
     // Действие держим копией: запись настройки перестраивает страницу посреди вызова
     auto set = second ? r.setNumber2 : r.setNumber;
     if (set) set(v, final);
@@ -481,14 +482,12 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
                     drag_ = part == 2 ? Drag::Slider2 : Drag::Slider;
                     dragRow_ = (int)i;
                     sliderDragId_ = r.id;
-                    // [M] Взяли за ручку — она не прыгает к курсору; нажали на полосу — ручка встаёт под курсор
+                    // [M] Взяли за ручку — она не прыгает к курсору; нажали на полосу — ручка встаёт под курсор (ui/Slider.h)
                     const RectF rr = rows_[i].rect;
-                    const RectF tr = rp.sliderTrack(r, rr, part == 2);
                     const double cur = part == 2 ? (r.number2 ? r.number2() : r.min2) : (r.number ? r.number() : r.min);
                     const double mn = part == 2 ? r.min2 : r.min, mx = part == 2 ? r.max2 : r.max;
-                    const float kw = pt(T().sliderKnobWidth);
-                    const float kx = tr.x + kw / 2 + (tr.w - kw) * (float)std::clamp((cur - mn) / std::max(1e-9, mx - mn), 0.0, 1.0);
-                    sliderGrab_ = std::abs(x - kx) <= kw / 2 + pt(2) ? kx - x : 0.0f;
+                    sliderDrag_.press(rp.knobTrack(r, rr, part == 2), x, (float)std::clamp((cur - mn) / std::max(1e-9, mx - mn), 0.0, 1.0),
+                                      pt(env_.cfg->theme().slider.grabSlop));
                     sliderDragTo(r, rr, x, part == 2, false);
                 } else if (r.kind == Kind::Field) {
                     focusRow_ = r.id;
@@ -547,6 +546,7 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
                 sliderDragTo(r, lr.rect, x, was == Drag::Slider2, true);
                 drag_ = Drag::None;
             }
+            sliderDrag_.release();
             dragRow_ = -1;
             sliderDragId_.clear();
             pressRow_ = -1;

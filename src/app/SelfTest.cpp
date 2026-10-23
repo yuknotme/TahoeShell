@@ -10,6 +10,7 @@
 #include "render/SettingsIcon.h"
 #include "platform/Launcher.h"
 
+#include <array>
 #include <filesystem>
 #include <thread>
 
@@ -263,34 +264,55 @@ void App::startSelfTest() {
         cc_.requestSnapshot(dir + L"cc-hover.png", nullptr);
         requestFrame();
     }});
-    // Ползунок под курсором: ручка у конца заливки и «›» у заголовка
+    // Ползунок «Звука» — общая логика ui/Slider.h [M] (в самопроверке громкость системы не трогается): под курсором —
+    // ручка у конца заливки и «›»; взятая за ручку не своей серединой — не прыгает к курсору и идёт за ним с тем же
+    // смещением, рисуется там, куда тянут (а не по громкости системы); зажатая — стекло, плитка не «вдавливается»;
+    // отпущенная — снова таблетка; нажатие на полосу вдали от ручки ставит её центром под курсор
+    auto sl = std::make_shared<std::array<float, 4>>(); // ход центра ручки x0, x1 (pt), высота полосы, громкость сейчас
     S.push_back({100, [=]() mutable {
-        const auto& c = cfg_.theme().controlCenter;
-        cc_.testMouse(WM_MOUSEMOVE, c.cell * 2.0f, 4 * (c.cell + c.gap) + c.cell * 0.3f);
+        auto& [x0, x1, y, t0] = *sl;
+        check(cc_.testSliderTrack(ControlCenter::Id::Sound, x0, x1, y), "Control Center has the Sound slider");
+        t0 = cc_.testSliderShown(ControlCenter::Id::Sound);
+        cc_.testMouse(WM_MOUSEMOVE, x0 + (x1 - x0) * t0, y - 8);
     }});
     S.push_back({450, [=]() mutable {
         cc_.requestSnapshot(dir + L"cc-hover-slider.png", nullptr);
         requestFrame();
     }});
-    // Зажатый ползунок: таблетка становится стеклянным прямоугольником, плитка не «вдавливается» [M]
-    // (в режиме самопроверки яркость и громкость системы не трогаются)
     S.push_back({100, [=]() mutable {
-        const auto& c = cfg_.theme().controlCenter;
-        const float x = c.cell * 2.0f, y = 4 * (c.cell + c.gap) + c.trackY;
-        cc_.testMouse(WM_MOUSEMOVE, x, y);
-        cc_.testMouse(WM_LBUTTONDOWN, x, y);
+        const auto& [x0, x1, y, t0] = *sl;
+        const float kx = x0 + (x1 - x0) * t0, dx = t0 > 0.5f ? -20.0f : 20.0f;
+        cc_.testMouse(WM_MOUSEMOVE, kx + 4, y);
+        cc_.testMouse(WM_LBUTTONDOWN, kx + 4, y); // за ручку, правее её середины на 4 pt
+        check(std::abs(cc_.testSliderShown(ControlCenter::Id::Sound) - t0) < 0.01f, "slider: the knob taken off-centre does not jump to the pointer");
+        cc_.testMouse(WM_MOUSEMOVE, kx + 4 + dx, y);
+        const float want = std::clamp(t0 + dx / std::max(1.0f, x1 - x0), 0.0f, 1.0f);
+        check(std::abs(cc_.testSliderShown(ControlCenter::Id::Sound) - want) < 0.01f,
+              "slider: the held knob follows the pointer with the same offset (drawn where dragged, not at the system value)");
     }});
     S.push_back({300, [=]() mutable {
+        check(cc_.testSliderGlass(ControlCenter::Id::Sound) > 0.95f, "slider: the held knob turns into glass");
         cc_.requestSnapshot(dir + L"cc-press-slider.png", nullptr);
         requestFrame();
     }});
     S.push_back({100, [=]() mutable {
-        const auto& c = cfg_.theme().controlCenter;
-        cc_.testMouse(WM_LBUTTONUP, c.cell * 2.0f, 4 * (c.cell + c.gap) + c.trackY);
+        const auto& [x0, x1, y, t0] = *sl;
+        cc_.testMouse(WM_LBUTTONUP, x0 + (x1 - x0) * t0, y);
     }});
-    S.push_back({350, [=]() mutable {
+    S.push_back({400, [=]() mutable {
+        check(cc_.testSliderGlass(ControlCenter::Id::Sound) < 0.05f, "slider: the released knob is a pill again");
+        check(std::abs(cc_.testSliderShown(ControlCenter::Id::Sound) - (*sl)[3]) < 0.01f, "slider: the released knob shows the system value again");
         cc_.requestSnapshot(dir + L"cc-release-slider.png", nullptr);
         requestFrame();
+    }});
+    S.push_back({100, [=]() mutable {
+        const auto& [x0, x1, y, t0] = *sl;
+        const float t = t0 > 0.5f ? 0.2f : 0.8f, x = x0 + (x1 - x0) * t;
+        cc_.testMouse(WM_MOUSEMOVE, x, y);
+        cc_.testMouse(WM_LBUTTONDOWN, x, y);
+        check(std::abs(cc_.testSliderShown(ControlCenter::Id::Sound) - t) < 0.01f, "slider: pressing the track puts the knob under the pointer");
+        cc_.testMouse(WM_LBUTTONUP, x, y);
+        cc_.testMouse(WM_MOUSELEAVE, -40, -40);
     }});
     S.push_back({200, [=]() mutable {
         const auto& c = cfg_.theme().controlCenter;
@@ -339,19 +361,29 @@ void App::startSelfTest() {
         cc_.testMouse(WM_LBUTTONUP, 4 * (c.cell + c.gap) - 10, 4 * (c.cell + c.gap) + c.trackY);
         cc_.testMouse(WM_MOUSELEAVE, -40, -40);
     }});
-    // Ползунок подробной панели: таблетка под курсором, стекло при зажатии [M]
-    S.push_back({300, [=]() mutable { cc_.testOpenDetail(ControlCenter::Id::Display); }});
+    // Ползунок подробной панели «Звук» — та же общая логика: таблетка под курсором, стекло при зажатии, ручка идёт за
+    // курсором (рисуется там, куда тянут) [M]
+    auto dsl = std::make_shared<float>(0);
+    S.push_back({300, [=]() mutable { cc_.testOpenDetail(ControlCenter::Id::Sound); }});
     S.push_back({900, [=]() mutable { cc_.testDetailSlider(WM_MOUSEMOVE, 0.6f); }});
     S.push_back({300, [=]() mutable {
         cc_.requestSnapshot(dir + L"cc-detail-slider-hover.png", nullptr);
         requestFrame();
     }});
-    S.push_back({100, [=]() mutable { cc_.testDetailSlider(WM_LBUTTONDOWN, 0.6f); }});
+    S.push_back({100, [=]() mutable {
+        cc_.testDetailSlider(WM_LBUTTONDOWN, 0.6f);
+        *dsl = cc_.testDetailSliderShown();
+        cc_.testDetailSlider(WM_MOUSEMOVE, 0.3f);
+        const float d = cc_.testDetailSliderShown() - *dsl; // ход ручки чуть больше хода курсора (полоса длиннее хода центра)
+        check(d < -0.29f && d > -0.36f, "detail slider: the held knob follows the pointer (" + std::to_string(d) + ")");
+    }});
     S.push_back({300, [=]() mutable {
+        check(cc_.testDetailSliderGlass() > 0.95f, "detail slider: the held knob turns into glass");
         cc_.requestSnapshot(dir + L"cc-detail-slider-press.png", nullptr);
         requestFrame();
     }});
-    S.push_back({100, [=]() mutable { cc_.testDetailSlider(WM_LBUTTONUP, 0.6f); }});
+    S.push_back({100, [=]() mutable { cc_.testDetailSlider(WM_LBUTTONUP, 0.3f); }});
+    S.push_back({400, [=]() mutable { check(cc_.testDetailSliderGlass() < 0.05f, "detail slider: the released knob is a pill again"); }});
     // Значок Пункта управления из подробной панели возвращает к сетке, а не закрывает [M]
     S.push_back({300, [=]() mutable {
         check(cc_.detailOpen(), "detail is open before pressing the Control Center icon");
@@ -1148,6 +1180,26 @@ void App::startSelfTest() {
         viewOptions_.requestSnapshot(dir + L"view-options.png", nullptr);
         requestFrame();
     }});
+    // Ползунок «Размер значка» — общая логика ui/Slider.h: взятая не за середину ручка не прыгает, идёт за курсором
+    // (размер — шагами по 4), зажатая — стекло (рабочий стол самопроверка не трогает)
+    S.push_back({100, [=]() mutable {
+        const RectF s = viewOptions_.testSlider();
+        const float kx = s.x + s.w * (48.0f - 16) / (256 - 16);
+        viewOptions_.testMouse(WM_LBUTTONDOWN, kx + 3, s.cy());
+        check(viewOptions_.testIconSize() == 48, "view options: the knob taken off-centre does not jump");
+        viewOptions_.testMouse(WM_MOUSEMOVE, kx + 3 + s.w * 0.25f, s.cy());
+        check(viewOptions_.testIconSize() == 108, "view options: the held knob follows the pointer (" + std::to_string(viewOptions_.testIconSize()) + ")");
+    }});
+    S.push_back({300, [=]() mutable {
+        check(viewOptions_.testKnobGlass() > 0.95f, "view options: the held knob turns into glass");
+        viewOptions_.requestSnapshot(dir + L"view-options-slider-glass.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({100, [=]() mutable {
+        const RectF s = viewOptions_.testSlider();
+        viewOptions_.testMouse(WM_LBUTTONUP, s.x + s.w * 0.4f, s.cy());
+    }});
+    S.push_back({400, [=]() mutable { check(viewOptions_.testKnobGlass() < 0.05f, "view options: the released knob is a pill again"); }});
     S.push_back({300, [=]() mutable {
         viewOptions_.hide(false);
         if (!bars_.empty()) quickLook_.openFor({tmp + L"\\картинка.png", tmp + L"\\файл.txt"}, bars_.front()->monitor());

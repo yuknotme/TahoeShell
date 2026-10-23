@@ -316,7 +316,9 @@
       "sectionHeight": 24, "sectionTitleSize": 11, "sectionBaseline": 17,
       "itemHeight": 32, "itemCircle": 24, "itemSymbol": 11.5, "itemTextSize": 13, "itemTextX": 46, "itemBaseline": 20.5,
       "footerHeight": 28, "footerBaseline": 18.5, "separatorHeight": 11, "sliderHeight": 34,
-      "highlightInset": 6, "highlightRadius": 8, "maxItems": 8
+      "highlightInset": 6, "highlightRadius": 8, "maxItems": 8,
+      // ползунок «Дисплея» и «Звука»: полоса от 18 до правого края − 22, значки в 5 и 7 от полей
+      "sliderTrackStart": 18, "sliderTrackEndInset": 22, "sliderIconX": 5, "sliderIconRightX": 7
     },
     "trackHeight": 4,             // [M] 4 px
     // [M] Индикатор громкости — это модуль «Звук» Пункта управления без кнопки выхода (292 × 64, как на Mac):
@@ -337,10 +339,10 @@
     // [≈] нажатие: свет вдвое сильнее
     "hoverGlow": 0.05, "pressGlow": 0.10,
     "chevronSize": 12, "chevronRightX": 19, "knobWidth": 18, "knobHeight": 14,
-    // [M] зажатый ползунок (несжатый кроп Mac пользователя): вместо белой таблетки — стеклянный скруглённый прямоугольник
-    // 26 × 20, угол 8: внутри белым 0.15, бока белым 0.45 с мягким спадом внутрь, сверху и снизу без подсветки; белая
-    // заливка полосы под ним приглушена лишь на 0.08; центр тот же, что у таблетки; сама плитка не меняется
-    "knobPressWidth": 26, "knobPressHeight": 20, "knobPressRadius": 8, "knobPressFill": 0.15, "knobPressEdge": 0.45, "knobPressDim": 0.08
+    // [M] rec8 (1:1, четыре кадра): зажатая ручка — стекло 23 × 18 с углом 7 (края 499…521 и 407…424 при таблетке 18 × 14)
+    // того же центра; под ним тень (knobGlowDy); белая заливка полосы под стеклом приглушена на 0.08 (250 → 238); сама
+    // плитка не меняется. Цвета стекла — общие для всех ползунков: colors.light/dark.knobGlass*
+    "knobPressWidth": 23, "knobPressHeight": 18, "knobPressRadius": 7, "knobGlowDy": 2, "knobPressDim": 0.08
   },
 
   // [≈] Скрытые значки строки меню — стеклянная полоса под шевроном. В macOS своего окна нет, ближайшее — Ice /
@@ -913,7 +915,7 @@
     // ползунка в строке — первый 239 от края, второй с 277 до края. Ширина одиночного ползунка 240 [≈]; флажки 16 [≈]
     // [M] s8 #462 (Dock, тёмное): зажатая ручка 20 × 16 → стекло 25 × 19 почти капсулой (угол 9: край по строкам — 5.5,
     // 4.5, 2.5, 1.5, 0.7 px от верха), центр тот же; под ним свечение, сдвинутое вниз на 2 (knobGlowDy); заливка полосы,
-    // пока ручку держат, светлее (sliderFillPressed); цвета — prefs.light/dark.knobGlass*
+    // пока ручку держат, светлее (sliderFillPressed); цвета стекла — общие для всех ползунков (colors.*.knobGlass*)
     "knobPressWidth": 25, "knobPressHeight": 19, "knobPressRadius": 9, "knobGlowDy": 2,
     "sliderTrack": 6, "sliderKnobWidth": 20, "sliderKnobHeight": 16, "sliderWidth": 240, "sliderTicks": 2, "sliderTickGap": 4,
     "sliderTitleGap": 1.5, "sliderLabelGap": 3, "sliderRowHeight": 69, "sliderPairWidth1": 239, "sliderPairX2": 277,
@@ -1037,9 +1039,6 @@
       // на 13.6 % (прежние 22 % — со сжатого видео)
       "windowOutline": [0, 0, 0, 0.146], "windowOutlineInactive": [0, 0, 0, 0.131],
       "sidebarSheetFade": [0, 0, 0, 0.65], // [M] s8: под листом боковую панель не накрывает вуаль — её пункты бледнеют на столько (альфа)
-      // Стеклянная ручка ползунка [≈] (светлое не записано): середина, свет снизу справа, тень сверху слева
-      "knobGlassFill": [1, 1, 1, 0.30], "knobGlassRimLight": [1, 1, 1, 0.90], "knobGlassRimSide": [1, 1, 1, 0.60],
-      "knobGlassRimShade": [0, 0, 0, 0.16], "knobGlassGlow": [0, 0, 0, 0.05],
       "sliderFillPressed": [0.141, 0.478, 0.965, 1]  // [≈] как в тёмном: заливка светлеет, пока ручку держат
     },
     "dark": {
@@ -1107,11 +1106,6 @@
       // у окна не в фокусе бледнее — на 84 %
       "windowOutline": [0, 0, 0, 0.95], "windowOutlineInactive": [0, 0, 0, 0.84],
       "sidebarSheetFade": [0, 0, 0, 0.6],
-      // [M] s8 #90, #462 (knobcmp.py — яркость минус фон по столбцу и строкам рядом с кадром Mac): середина стекла +18
-      // к фону и +36 над полосой (белый 8.5 %); внутри по низу кромка +47, справа +60 на полосе; снаружи по верху линия −2;
-      // под стеклом свечение +9 на 3–4 px
-      "knobGlassFill": [1, 1, 1, 0.085], "knobGlassRimLight": [1, 1, 1, 0.16], "knobGlassRimSide": [1, 1, 1, 0.15],
-      "knobGlassRimShade": [0, 0, 0, 0.05], "knobGlassGlow": [1, 1, 1, 0.05],
       // [M] s8 #74 → #462: пока ручку держат, вся заливка светлее — 27/110/246 → 57/113/248 (красный +30)
       "sliderFillPressed": [0.235, 0.486, 0.973, 1]
     }
@@ -1131,6 +1125,10 @@
   // у панели «Параметры вида» — только «закрыть» и заголовок 11 pt. «Свойства»: ширина 276, шапка 50 (значок 32,
   // имя и размер 13 полужирным), разделы 26 с треугольником (13 полужирным), подписи справа до колонки 108,
   // текст 12 через 17, превью до 150. «Параметры вида»: ширина 377, отступ 20, строки с выбором 28, ползунки 50
+  // Ползунок — один на всю оболочку (Пункт управления, Системные настройки, «Параметры вида»; ui/Slider.h).
+  // [M] s8: нажатие на ручку (и в 2 pt от неё) берёт ручку — она не прыгает к курсору; нажатие на полосу ставит ручку
+  // центром под курсор. Цвета стекла — colors.light/dark.knobGlass*, пружина — motion.slider.knobGlass
+  "slider": { "grabSlop": 2 },
   "desktopWindows": {
     "titleHeight": 28, "traffic": 13.5, "trafficPitch": 23, "trafficX": 14.5, "titleSize": 13, "radius": 16,
     "panelTitleHeight": 22, "panelTitleSize": 11,
@@ -1139,6 +1137,8 @@
     "viewWidth": 377, "viewPad": 20, "viewTextSize": 13, "viewPopupRow": 28, "viewSliderRow": 50, "viewCheckRow": 21,
     "viewPopupX": 150,
     "viewSliderLeft": 43, "viewSliderRight": 59, "viewKnobWidth": 10, "viewKnobHeight": 18, "viewTicks": 9, "viewTickOffset": 5.5,
+    // [≈] зажатая ручка — стекло, как у всех ползунков: больше «таблетки» на 5 и 4, угол 7 (у Mac не снято)
+    "viewKnobPressWidth": 15, "viewKnobPressHeight": 22, "viewKnobPressRadius": 7, "viewKnobGlowDy": 2,
     "viewSmallDoc": 14, "viewSmallDocX": 26, "viewBigDoc": 28, "viewBigDocRight": 35,
     "quickLook": 512, "quickLookScreen": 0.7
   },
@@ -1217,6 +1217,11 @@
       "groupSeparator": [1.0, 1.0, 1.0, 0.07],
       "toolbarButton": [0.22, 0.22, 0.235, 1.0],
       "trafficInactive": [0.30, 0.30, 0.31, 1.0],
+      // Стеклянная (зажатая) ручка ползунка — одна на всю оболочку (ui/Slider.h). [M] s8 #90, #462 (knobcmp.py) и s8
+      // 15720/15750 (окно настроек): середина +18 к фону (белый 8.5 %), бока +35…70 слева и +30…45 справа (edge — с мягким
+      // спадом внутрь), внутри по низу кромка +47…60, снаружи по верху линия −2, под стеклом свечение +9 на 3–4 px
+      "knobGlassFill": [1, 1, 1, 0.085], "knobGlassEdge": [1, 1, 1, 0.28], "knobGlassRimLight": [1, 1, 1, 0.22],
+      "knobGlassRimSide": [1, 1, 1, 0.0], "knobGlassRimShade": [0, 0, 0, 0.05], "knobGlassGlow": [1, 1, 1, 0.05],
       "labels": { "label": [1, 1, 1, 0.85], "secondary": [1, 1, 1, 0.55], "tertiary": [1, 1, 1, 0.25], "quaternary": [1, 1, 1, 0.10] },
       // [A] системные цвета macOS 26 (тёмное оформление), /255
       "system": {
@@ -1251,6 +1256,12 @@
       "groupSeparator": [0.0, 0.0, 0.0, 0.045],
       "toolbarButton": [1.0, 1.0, 1.0, 1.0],          // [M] капсула «назад / вперёд» 254–255 на фоне 251
       "trafficInactive": [0.85, 0.85, 0.85, 1.0],
+      // Стеклянная ручка ползунка. [M] Пункт управления (несжатый кроп; rec8 1:1, плитка 133): середина +15…18 (белый
+      // 0.15), бока +30…75 с мягким спадом внутрь (0.45), по низу кромка +30…52 (над серединой ещё 0.22), сверху почти как
+      // середина, под стеклом тень −5 на 2 px. Сверено с нашим снимком (самопроверка, светлое): середина 0.14, бока 0.36,
+      // низ 0.19…0.28 → кромка 0.22 (у Mac 0.25…0.43), тень −4…6, стекло 24 × 18
+      "knobGlassFill": [1, 1, 1, 0.15], "knobGlassEdge": [1, 1, 1, 0.45], "knobGlassRimLight": [1, 1, 1, 0.22],
+      "knobGlassRimSide": [1, 1, 1, 0.0], "knobGlassRimShade": [0, 0, 0, 0.0], "knobGlassGlow": [0, 0, 0, 0.05],
       "labels": { "label": [0, 0, 0, 0.85], "secondary": [0, 0, 0, 0.50], "tertiary": [0, 0, 0, 0.25], "quaternary": [0, 0, 0, 0.10] },
       // [A] системные цвета macOS 26 (светлое оформление), /255
       "system": {

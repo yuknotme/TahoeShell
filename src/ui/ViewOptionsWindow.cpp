@@ -2,6 +2,7 @@
 #include "design/Design.h"
 #include "platform/ShellOps.h"
 #include "render/Draw2D.h"
+#include "ui/Slider.h"
 
 #include <propkey.h>
 
@@ -29,7 +30,7 @@ void ViewOptionsWindow::openNear(const MonitorInfo& monitor, POINT at) {
 
 void ViewOptionsWindow::setInfo(const desk::ViewInfo& vi) {
     info_ = vi;
-    if (!dragging_) iconSize_ = vi.iconSize;
+    if (!drag_.held()) iconSize_ = vi.iconSize;
     invalidate();
 }
 
@@ -50,10 +51,24 @@ void ViewOptionsWindow::layout() {
     setHeightPt(y / scale());
 }
 
-int ViewOptionsWindow::sizeAt(float x) const {
-    const float t = std::clamp((x - slider_.x) / std::max(1.0f, slider_.w), 0.0f, 1.0f);
-    const int v = kMinIcon + (int)std::lround(t * (kMaxIcon - kMinIcon) / 4.0f) * 4;
-    return std::clamp(v, kMinIcon, kMaxIcon);
+SliderTrack ViewOptionsWindow::knobTrack() const {
+    const float kw = pt(env_.cfg->theme().desktopWindows.viewKnobWidth);
+    return SliderTrack{slider_.x - kw / 2, slider_.right() + kw / 2, kw};
+}
+
+// Общий ползунок (ui/Slider.h): за ручку — без прыжка, по полосе — ручка под курсор; размер — шагами по 4 px, ручка
+// встаёт на шаг
+void ViewOptionsWindow::dragSlider(float x, bool press) {
+    const SliderTrack tr = knobTrack();
+    const float t0 = (float)(iconSize_ - kMinIcon) / (kMaxIcon - kMinIcon);
+    const float t = press ? drag_.press(tr, x, t0, pt(env_.cfg->theme().slider.grabSlop)) : drag_.drag(tr, x);
+    const int v = std::clamp(kMinIcon + (int)std::lround(t * (kMaxIcon - kMinIcon) / 4.0f) * 4, kMinIcon, kMaxIcon);
+    drag_.show((float)(v - kMinIcon) / (kMaxIcon - kMinIcon));
+    if (v != iconSize_ || press) {
+        iconSize_ = v;
+        sendPending_ = true;
+        invalidate();
+    }
 }
 
 void ViewOptionsWindow::drawBody(ID2D1DeviceContext* d2d, float a) {
@@ -94,13 +109,18 @@ void ViewOptionsWindow::drawBody(ID2D1DeviceContext* d2d, float a) {
                          col(dark ? Color{1, 1, 1, 0.26f} : Color{0, 0, 0, 0.25f}, a));
     }
     const float t = (float)(iconSize_ - kMinIcon) / (kMaxIcon - kMinIcon);
-    const float kx = slider_.x + slider_.w * t;
+    const float kx = knobTrack().knobX(drag_.shown(t));
     d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(slider_.x, ty - th / 2, kx, ty + th / 2), th / 2, th / 2), col(trackOn, a));
+    // Ручка — вертикальная «таблетка» с тенью; зажатая — стекло, общее для всех ползунков оболочки (ui/Slider.h), тень
+    // уходит вместе с таблеткой
     const float kw = P(d.viewKnobWidth), kh = P(d.viewKnobHeight), sh = P(0.5f);
-    d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(kx - kw / 2 - sh, ty - kh / 2, kx + kw / 2 + sh, ty + kh / 2 + sh * 2), kw / 2 + sh, kw / 2 + sh),
-                              col(Color{0, 0, 0, dark ? 0.35f : 0.16f}, a)); // тень
-    d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(kx - kw / 2, ty - kh / 2, kx + kw / 2, ty + kh / 2), kw / 2, kw / 2),
-                              col(dark ? Color{0.86f, 0.855f, 0.87f, 1} : Color{1, 1, 1, 1}, a));
+    const float g = (float)std::clamp(knobGlass_.value(), 0.0, 1.0);
+    if (g < 0.999f)
+        d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(kx - kw / 2 - sh, ty - kh / 2, kx + kw / 2 + sh, ty + kh / 2 + sh * 2), kw / 2 + sh, kw / 2 + sh),
+                                  col(Color{0, 0, 0, dark ? 0.35f : 0.16f}, a * (1.0f - g))); // тень
+    const Color knob = dark ? Color{0.86f, 0.855f, 0.87f, 1} : Color{1, 1, 1, 1};
+    const GlassKnobStyle st = sliderGlassStyle(pal, P(d.viewKnobPressWidth), P(d.viewKnobPressHeight), P(d.viewKnobPressRadius), P(d.viewKnobGlowDy));
+    drawGlassKnob(d2d, D2D1::Point2F(kx, ty), kw, kh, g, a, st, D2D1::ColorF(knob.r, knob.g, knob.b, knob.a), col(Color{1, 1, 1, 1}, 1));
     lineY = slider_.bottom() + P(12);
     d2d->FillRectangle(D2D1::RectF(0, lineY, width_, lineY + std::max(1.0f, P(0.5f))), col(sep, a));
 
@@ -127,30 +147,25 @@ bool ViewOptionsWindow::bodyMouse(UINT msg, POINT p) {
     switch (msg) {
     case WM_LBUTTONDOWN:
         if (sliderHit.contains(fx, fy)) {
-            dragging_ = true;
-            iconSize_ = sizeAt(fx);
-            sendPending_ = true;
-            invalidate();
+            knobGlass_.setTarget(1.0, env_.cfg->motion().slider.knobGlass); // [M] зажатая ручка — стекло, как у всех ползунков
+            dragSlider(fx, true);
             return true;
         }
         pressed_ = sortBox_.contains(fx, fy) ? 0 : snapBox_.contains(fx, fy) ? 2 : iconsBox_.contains(fx, fy) ? 3 : -1;
         invalidate();
         return pressed_ >= 0;
     case WM_MOUSEMOVE:
-        if (dragging_) {
-            const int v = sizeAt(fx);
-            if (v != iconSize_) {
-                iconSize_ = v;
-                sendPending_ = true;
-                invalidate();
-            }
+        if (drag_.held()) {
+            dragSlider(fx, false);
             return true;
         }
         return false;
     case WM_LBUTTONUP: {
-        if (dragging_) {
-            dragging_ = false;
-            if (onIconSize) onIconSize(iconSize_);
+        if (drag_.held()) {
+            drag_.release();
+            knobGlass_.setTarget(0.0, env_.cfg->motion().slider.knobGlass);
+            invalidate();
+            if (onIconSize && !testMode()) onIconSize(iconSize_); // самопроверка рабочий стол не трогает
             sendPending_ = false;
             info_.iconSize = iconSize_;
             return true;
@@ -189,13 +204,14 @@ bool ViewOptionsWindow::bodyMouse(UINT msg, POINT p) {
 }
 
 bool ViewOptionsWindow::bodyTick(double dt) {
-    if (!sendPending_ || !dragging_) return false;
+    const bool glass = knobGlass_.step(dt); // зажатая ручка становится стеклом и обратно
+    if (!sendPending_ || !drag_.held()) return glass;
     // Пока тянут — размер уходит рабочему столу не чаще 10 раз в секунду (Проводник перестраивает все значки)
     sendWait_ -= dt;
     if (sendWait_ <= 0) {
         sendWait_ = 0.1;
         sendPending_ = false;
-        if (onIconSize) onIconSize(iconSize_);
+        if (onIconSize && !testMode()) onIconSize(iconSize_);
     }
     return true;
 }
