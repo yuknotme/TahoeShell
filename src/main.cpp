@@ -55,6 +55,7 @@ struct Args {
     std::wstring pane, row;                // --pane <страница>, --row <строка>: что открыть в нём
     std::wstring at;                       // --at x,y: где окно «Системных настроек» (снимки для сравнения с Mac)
     float scroll = 0;                      // --scroll pt: прокрутка содержимого (снимки прокрученной страницы)
+    float sideScroll = 0;                  // --side-scroll pt: прокрутка списка боковой панели (снимки)
     std::wstring hold;                     // --hold x,y: зажать кнопку мыши в точке окна настроек (снимки)
     std::wstring click;                    // --click x,y: нажать и отпустить в точке окна настроек (снимки листов)
     bool inactive = false;                 // --inactive: снимок окна настроек не в фокусе
@@ -93,6 +94,7 @@ Args parseArgs() {
         else if (s == L"--row" && i + 1 < argc) a.row = argv[++i];
         else if (s == L"--at" && i + 1 < argc) a.at = argv[++i];
         else if (s == L"--scroll" && i + 1 < argc) a.scroll = (float)_wtof(argv[++i]);
+        else if (s == L"--side-scroll" && i + 1 < argc) a.sideScroll = (float)_wtof(argv[++i]);
         else if (s == L"--hold" && i + 1 < argc) a.hold = argv[++i];
         else if (s == L"--click" && i + 1 < argc) a.click = argv[++i];
         else if (s == L"--inactive") a.inactive = true;
@@ -438,6 +440,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         o.exitAfter = args.exitAfter;
         o.at = args.at;
         o.scroll = args.scroll;
+        o.sideScroll = args.sideScroll;
         o.hold = args.hold;
         o.click = args.click;
         o.inactive = args.inactive;

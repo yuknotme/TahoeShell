@@ -27,6 +27,7 @@ struct LaunchOptions {
     std::wstring selfTest;
     std::wstring at;            // --at x,y[,высота]: левый верхний угол окна и высота (снимки для сравнения с кадрами Mac)
     float scroll = 0;           // --scroll pt: прокрутка содержимого (снимки)
+    float sideScroll = 0;       // --side-scroll pt: прокрутка списка боковой панели (снимки)
     std::wstring hold;          // --hold x,y: нажать и держать кнопку мыши в этой точке окна, pt (снимок зажатой ручки)
     std::wstring click;         // --click x,y: нажать и отпустить (снимок листа или меню, которые открывает кнопка)
     bool inactive = false;      // --inactive: снимок окна не в фокусе

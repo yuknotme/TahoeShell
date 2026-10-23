@@ -25,7 +25,7 @@ namespace tahoe {
     X(navX, 8) X(navY, 8) X(navWidth, 73) X(navHeight, 36) X(navChevron, 16) X(navBackX, 18.25f) X(navForwardX, 54.25f)     \
     X(navSeparatorInset, 8) X(navShadowRadius, 40) X(navShadowOpacity, 0.0475f) X(navShadowOpacityDark, 0.026f)         \
     X(navShadowOffsetY, 8) X(navShadowSpread, 7.5f)                                                                       \
-    X(titleX, 12) X(titleSize, 15) X(subtitleSize, 11) X(toolbarHeight, 52) X(edgeBlur, 8) X(edgeFade, 26)                   \
+    X(titleX, 12) X(titleSize, 15) X(subtitleSize, 11) X(toolbarHeight, 52) X(edgeBlur, 1.5) X(edgeCenter, 0) X(edgeScale, 5) X(edgeBlurLight, 1.5) X(edgeCenterLight, -4) X(edgeScaleLight, 7) X(sideEdgeBlur, 8) X(columnFadeOffset, 5.5) X(columnFadeSigma, 14) X(columnTracksWindow, 1)                   \
     /* содержимое */                                                                                                         \
     X(contentLeft, 280) X(contentRight, 20) X(contentTop, 52) X(contentBottom, 20) X(groupRadius, 15.5f) X(groupGap, 10)        \
     X(sectionGap, 40) X(sectionTitleSize, 13) X(sectionToGroup, 10) X(sectionLine, 16) X(rowHeight, 36) X(rowPadV, 10)      \
@@ -93,7 +93,7 @@ namespace tahoe {
     X(listSelection) X(listHeader) X(listLine) X(listButton) X(listButtonOff) X(listDivider) X(segmentFill) X(segmentSelected) X(segmentSelectedText) X(badge) X(badgeText)             \
     X(statusOn) X(statusOff) X(statusWarn) X(trafficInactive) X(trafficInactiveRim) X(controlInactive) X(wallSelectionFocus) X(focusRing) X(chevron) X(fieldFill) X(fieldBorder)           \
     X(avatarTop) X(avatarBottom) X(avatarText) X(listBackground) X(heroSeparator) X(wallSelection) X(wallSelectionGap) X(wallTileFill)          \
-    X(wallAddGlyph) X(wallTileEdge) X(rowPressed) X(progressUsed) X(progressFree) X(sheetSeparator) X(sheetRimOuter) X(sheetRimInner) X(windowOutline) X(windowOutlineInactive) X(sidebarSheetFade) X(sliderFillPressed)
+    X(wallAddGlyph) X(wallTileEdge) X(rowPressed) X(progressUsed) X(progressFree) X(sheetSeparator) X(sheetRimOuter) X(sheetRimInner) X(windowOutline) X(windowOutlineInactive) X(sidebarSheetFade) X(sliderFillPressed) X(edgeTail) X(sideEdgeTail)
 
 struct PrefsColors {
 #define PREFS_DECL_COLOR(name) Color name{0, 0, 0, 1};

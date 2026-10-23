@@ -120,6 +120,8 @@ PrefsTheme::PrefsTheme() {
     l.windowOutlineInactive = {0, 0, 0, 0.131f};
     l.sidebarSheetFade = {0, 0, 0, 0.65f}; // [M] s8: под листом пункты боковой панели бледнеют (текст 2 → 165)
     l.sliderFillPressed = {0.141f, 0.478f, 0.965f, 1};
+    l.edgeTail = {0, 0, 0, 0.15f}; // [M] s8 33030: под панелью инструментов содержимое видно на ~15 % до самого верха
+    l.sideEdgeTail = {0, 0, 0, 0.07f}; // [≈] как в тёмном
     l.sheetRimInner = {0, 0, 0, 0};
 
     PrefsColors& d = dark;
@@ -212,6 +214,8 @@ PrefsTheme::PrefsTheme() {
     d.windowOutlineInactive = {0, 0, 0, 0.84f};
     d.sidebarSheetFade = {0, 0, 0, 0.6f};
     d.sliderFillPressed = {0.235f, 0.486f, 0.973f, 1};
+    d.edgeTail = {0, 0, 0, 0};     // [M] s8 10230/24930: выше середины эффекта края содержимое исчезает совсем
+    d.sideEdgeTail = {0, 0, 0, 0.07f}; // [M] s8 26520: «призрак» списка над полем поиска — ~7 %
     d.sheetRimInner = {1, 1, 1, 0.18f};    // и светлая 73 внутри
 }
 

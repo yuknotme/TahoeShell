@@ -793,11 +793,24 @@ void PrefsWindow::ensureColorManagement() {
         TLOG("settings: color management for %s", narrow(monitor_.device).c_str());
 }
 
+namespace {
+// Светлота CIELAB цвета sRGB — как toLab в шейдере стекла
+float labLightness(const Color& c) {
+    auto lin = [](float v) { return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); };
+    const float y = 0.2126f * lin(c.r) + 0.7152f * lin(c.g) + 0.0722f * lin(c.b);
+    const float f = y > 0.008856f ? std::cbrt(y) : y * 7.787f + 16.0f / 116.0f;
+    return 116.0f * f - 16.0f;
+}
+} // namespace
+
 void PrefsWindow::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg) {
     const auto& t = T();
-    auto shape = [&](const GlassStyle& style, RectF r, float radius, const RectF* clip, float exponent, RectF edgeRect = {}) {
+    auto shape = [&](const GlassStyle& style, RectF r, float radius, const RectF* clip, float exponent, RectF edgeRect = {}, float fadeX = 0,
+                     float fadeSigma = 0) {
         GlassShape s;
         s.edgeRect = edgeRect;
+        s.fadeX = fadeX;
+        s.fadeSigma = fadeSigma;
         s.rect = r;
         s.radius = radius;
         s.cornerExponent = exponent;
@@ -815,13 +828,15 @@ void PrefsWindow::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const B
     win.tint = C().windowGlass;
     win.tint.a = 1;
     const float k = t.windowTintOn > 0.5f ? C().windowTint.a : 0.0f;
-    if (k > 0 && backdrop_ && regions_.count(backdrop_)) {
+    float avg[3] = {0, 0, 0};
+    bool haveAvg = false;
+    if (backdrop_ && regions_.count(backdrop_)) {
         // Окно внутри области фона — со сдвигом на поле под тень; часть за краем монитора не считается
         RECT on = rect_;
         IntersectRect(&on, &on, &monitor_.rect);
         OffsetRect(&on, -rect_.left + (LONG)shadowMargin_, -rect_.top + (LONG)shadowMargin_);
-        float avg[3];
-        if (!IsRectEmpty(&on) && backdrop_->regionAverage(regions_[backdrop_], on, avg, 64)) {
+        haveAvg = !IsRectEmpty(&on) && backdrop_->regionAverage(regions_[backdrop_], on, avg, 64);
+        if (haveAvg && k > 0) {
             win.tint.r += (avg[0] - win.tint.r) * k;
             win.tint.g += (avg[1] - win.tint.g) * k;
             win.tint.b += (avg[2] - win.tint.b) * k;
@@ -836,19 +851,30 @@ void PrefsWindow::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const B
     // 2) Колонка под боковой панелью — материал окна Tahoe: размытые обои и окна под окном, сжатые в светлый/тёмный тон
     // [M] s3/s7: справа от панели уже фон окна (белый, в тёмном — тёмный) с мягкой тенью панели, стекло видно только
     // слева, сверху и снизу от неё
+    // [M] несжатые c-00.24.53/24.43 (окно над красными обоями): справа колонка не обрезана по краю панели, а гаснет по
+    // гауссу — над панелью и под ней тон обоев сходит на нет от −14 до +30 px от её края (середина в columnFadeOffset
+    // правее, σ = columnFadeSigma); резкий срез давал «ступеньку» у верхнего и нижнего края окна
     const float colW = pt(t.sidebarInset + t.sidebarWidth);
     GlassStyle col = env_.cfg->prefsColumnGlass(active_);
     col.shadowOpacity = 0;
-    const RectF colClip{0, 0, colW, height_};
-    shape(col, RectF{0, 0, width_, height_}, pt(t.windowRadius), &colClip, n, RectF{0, 0, width_, height_});
+    // [M] тёмное: колонка у Mac — тона фона окна над любыми обоями (над тестовыми 44 и 44, над обоями пользователя 31 и
+    // 32), а фон окна идёт за средним цветом обоев (windowTint). Светлота колонки сдвигается так, чтобы при средней
+    // светлоте обоев под окном она была светлотой фона окна; местные отличия и оттенок обоев остаются. Без этого над
+    // тёмными обоями поле вокруг панели было светлее фона справа на 8–10 из 255
+    if (env_.cfg->isDark() && t.columnTracksWindow > 0.5f && haveAvg && col.labScale > 0)
+        col.labOffset = labLightness(win.tint) - col.labScale * labLightness(Color{avg[0], avg[1], avg[2], 1});
+    const float fadeX = colW + pt(t.columnFadeOffset), fadeSigma = pt(t.columnFadeSigma);
+    const RectF colClip{0, 0, fadeX + fadeSigma * 3.5f, height_};
+    shape(col, RectF{0, 0, width_, height_}, pt(t.windowRadius), &colClip, n, RectF{0, 0, width_, height_}, fadeX, fadeSigma);
     // 3) Плавающая боковая панель — своё стекло с тенью
     const RectF sb{pt(t.sidebarInset), pt(t.sidebarInset), pt(t.sidebarWidth), height_ - pt(t.sidebarInset) * 2};
     GlassStyle side = env_.cfg->prefsSidebarGlass(active_);
-    // [M] несжатые снимки: тень панели падает только на содержимое справа от неё (на колонку слева — нет): тень рисуется
-    // отдельно, обрезанная правым краем панели, а сама панель — без тени
+    // [M] несжатые c-00.24.53/23.30: тень панели видна только под ней — полоса под панелью темнее поля слева на 12 у панели
+    // и на 6 у края окна; справа от панели затемнение даёт мягкий край колонки (отдельная тень там делала край вдвое
+    // темнее Mac). Тень рисуется отдельно, под панелью, и гаснет вправо так же, как колонка; сама панель — без тени
     if (side.shadowOpacity > 0) {
-        const RectF right{sb.right(), 0, width_ - sb.right(), height_};
-        shape(side, sb, pt(t.sidebarRadius), &right, n, RectF{0, 0, width_, height_});
+        const RectF below{0, sb.bottom(), width_, height_ - sb.bottom()};
+        shape(side, sb, pt(t.sidebarRadius), &below, n, RectF{0, 0, width_, height_}, fadeX, fadeSigma);
     }
     side.shadowOpacity = 0;
     shape(side, sb, pt(t.sidebarRadius), nullptr, n, RectF{0, 0, width_, height_});
@@ -1069,45 +1095,60 @@ void PrefsWindow::drawShadow(ID2D1DeviceContext* d2d, ID2D1Image* target, D2D1_S
     d2d->SetTarget(nullptr);
 }
 
-void PrefsWindow::drawEdgeBlur(ID2D1DeviceContext* d2d, ID2D1Bitmap1* layer, RectF dst, float bandTop, float bandBottom, Color fadeColor,
-                               float fadeTop, float fadeAlpha) {
-    // Слой целиком (резко) — ниже полосы; в полосе — размытая копия, к верху растворяется в цвете фона [M] эффект края Tahoe
-    const float blend = pt(10);
-    d2d->PushAxisAlignedClip(D2D1::RectF(dst.x, dst.y + bandBottom - blend, dst.right(), dst.bottom()), D2D1_ANTIALIAS_MODE_ALIASED);
+// Эффект края под панелью инструментов [M] s8 (тёмное — кадры 10230, 20250, 24930: яркость текста и края группы по
+// строкам; светлое — 33030): содержимое у края почти не размывается, а растворяется в фоне окна. Видимость
+// V(y) = tail + (1 − tail)·L((y − center) / scale), L — логистика (тёмное: 50 % у низа панели, 15 % и 85 % — в 9 pt выше
+// и ниже, выше — ничего; светлое мягче, выше остаётся ~15 %). Чем меньше видно, тем больше в смеси размытого (edgeBlur).
+// Гаснет само содержимое (маска прозрачности) — под ним настоящий фон окна, без подмешанного цвета, поэтому полосы с
+// краем нет. amount — насколько эффект проявился (0 — содержимое под панель не ушло, слой рисуется как есть)
+void PrefsWindow::drawEdgeFade(ID2D1DeviceContext* d2d, ID2D1Bitmap1* layer, RectF dst, float center, float scale, float tail, float sigma,
+                                float amount) {
+    scale = std::max(0.1f, scale);
+    const float yc = dst.y + center, y0 = yc - scale * 4, y1 = yc + scale * 4; // выше y0 — хвост, ниже y1 — как есть
+    if (amount <= 0.001f) {
+        d2d->DrawBitmap(layer, toD2D(dst), 1, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+        return;
+    }
+    d2d->PushAxisAlignedClip(D2D1::RectF(dst.x, y1, dst.right(), dst.bottom()), D2D1_ANTIALIAS_MODE_ALIASED);
     d2d->DrawBitmap(layer, toD2D(dst), 1, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
     d2d->PopAxisAlignedClip();
-    if (blur_ && crop_ && bandBottom > bandTop) {
-        crop_->SetInput(0, layer);
-        crop_->SetValue(D2D1_CROP_PROP_RECT, D2D1::Vector4F(0, 0, dst.w, bandBottom + pt(T().edgeBlur) * 3));
-        blur_->SetInputEffect(0, crop_.Get());
-        blur_->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, pt(T().edgeBlur));
-        // Размытое — над резким с плавным переходом вниз
-        D2D1_GRADIENT_STOP stops[2] = {{0, D2D1::ColorF(0, 0, 0, 1)}, {1, D2D1::ColorF(0, 0, 0, 0)}};
+    // Выше y1: резкое с долей V·(1 − w) / (1 − V·w), поверх него размытое с долей V·w — вместе V содержимого (резкого
+    // (1 − w), размытого w), остальное — фон окна
+    constexpr int kStops = 9;
+    D2D1_GRADIENT_STOP sharpStops[kStops], blurStops[kStops];
+    for (int i = 0; i < kStops; ++i) {
+        const float f = (float)i / (kStops - 1);
+        const float l = 1.0f / (1.0f + std::exp(-(y0 + (y1 - y0) * f - yc) / scale));
+        const float v = 1.0f - amount * (1.0f - (tail + (1.0f - tail) * l));
+        const float w = amount * (1.0f - l);
+        const float a2 = v * w, a1 = a2 < 0.999f ? v * (1.0f - w) / (1.0f - a2) : 0.0f;
+        sharpStops[i] = {f, D2D1::ColorF(0, 0, 0, std::clamp(a1, 0.0f, 1.0f))};
+        blurStops[i] = {f, D2D1::ColorF(0, 0, 0, std::clamp(a2, 0.0f, 1.0f))};
+    }
+    auto masked = [&](const D2D1_GRADIENT_STOP* stops, auto draw) {
         ComPtr<ID2D1GradientStopCollection> coll;
         ComPtr<ID2D1LinearGradientBrush> mask;
-        if (SUCCEEDED(d2d->CreateGradientStopCollection(stops, 2, &coll)) &&
-            SUCCEEDED(d2d->CreateLinearGradientBrush(
-                D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, dst.y + bandBottom - blend), D2D1::Point2F(0, dst.y + bandBottom)),
-                coll.Get(), &mask))) {
-            ComPtr<ID2D1Layer> lay;
-            d2d->CreateLayer(&lay);
-            d2d->PushLayer(D2D1::LayerParameters(D2D1::RectF(dst.x, dst.y + bandTop, dst.right(), dst.y + bandBottom), nullptr,
-                                                 D2D1_ANTIALIAS_MODE_ALIASED, D2D1::IdentityMatrix(), 1.0f, mask.Get()),
-                           lay.Get());
+        if (FAILED(d2d->CreateGradientStopCollection(stops, kStops, &coll)) ||
+            FAILED(d2d->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, y0), D2D1::Point2F(0, y1)), coll.Get(),
+                                                  &mask)))
+            return;
+        ComPtr<ID2D1Layer> lay;
+        d2d->CreateLayer(&lay);
+        d2d->PushLayer(D2D1::LayerParameters(D2D1::RectF(dst.x, dst.y, dst.right(), y1), nullptr, D2D1_ANTIALIAS_MODE_ALIASED,
+                                             D2D1::IdentityMatrix(), 1.0f, mask.Get()),
+                       lay.Get());
+        draw();
+        d2d->PopLayer();
+    };
+    masked(sharpStops, [&] { d2d->DrawBitmap(layer, toD2D(dst), 1, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR); });
+    if (blur_ && crop_ && sigma > 0.1f)
+        masked(blurStops, [&] {
+            crop_->SetInput(0, layer);
+            crop_->SetValue(D2D1_CROP_PROP_RECT, D2D1::Vector4F(0, 0, dst.w, y1 - dst.y + sigma * 3));
+            blur_->SetInputEffect(0, crop_.Get());
+            blur_->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, sigma);
             d2d->DrawImage(blur_.Get(), D2D1::Point2F(dst.x, dst.y));
-            d2d->PopLayer();
-        }
-    }
-    if (fadeAlpha > 0.001f) {
-        D2D1_GRADIENT_STOP stops[2] = {{0, toD2D(withA(fadeColor, fadeAlpha))}, {1, toD2D(withA(fadeColor, 0))}};
-        ComPtr<ID2D1GradientStopCollection> coll;
-        ComPtr<ID2D1LinearGradientBrush> grad;
-        if (SUCCEEDED(d2d->CreateGradientStopCollection(stops, 2, &coll)) &&
-            SUCCEEDED(d2d->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, dst.y + fadeTop),
-                                                                                         D2D1::Point2F(0, dst.y + bandBottom)),
-                                                     coll.Get(), &grad)))
-            d2d->FillRectangle(D2D1::RectF(dst.x, dst.y + bandTop, dst.right(), dst.y + bandBottom), grad.Get());
-    }
+        });
 }
 
 void PrefsWindow::drawChrome(ID2D1DeviceContext* d2d) {
@@ -1122,8 +1163,10 @@ void PrefsWindow::drawChrome(ID2D1DeviceContext* d2d) {
         ComPtr<ID2D1Layer> layer;
         d2d->CreateLayer(&layer);
         d2d->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), clip.Get()), layer.Get());
-        const float edge = (float)edgeShown_.value();
-        drawEdgeBlur(d2d, contentLayer_.Get(), contentDst, 0, pt(t.toolbarHeight), c.windowBackground, 0, edge * 0.82f);
+        // [M] светлое растворяет мягче и с меньшим размытием (s8 33030), чем тёмное (10230) — свои значения
+        const bool dark = env_.cfg->isDark();
+        drawEdgeFade(d2d, contentLayer_.Get(), contentDst, pt(t.toolbarHeight + (dark ? t.edgeCenter : t.edgeCenterLight)),
+                     pt(dark ? t.edgeScale : t.edgeScaleLight), c.edgeTail.a, pt(dark ? t.edgeBlur : t.edgeBlurLight), (float)edgeShown_.value());
         // Линия под неподвижной шапкой [M] «Обои» s4: 1 px во всю ширину колонки
         if (heroLine_ >= 0)
             d2d->FillRectangle(D2D1::RectF(pt(t.sidebarInset + t.sidebarWidth), heroLine_, width_, heroLine_ + std::max(1.0f, std::round(pt(1)))),
@@ -1175,10 +1218,12 @@ void PrefsWindow::drawSidebar(ID2D1DeviceContext* d2d) {
         ComPtr<ID2D1Layer> layer;
         d2d->CreateLayer(&layer);
         d2d->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), listClip ? (ID2D1Geometry*)listClip.Get() : clip.Get()), layer.Get());
-        const float edge = (float)sideEdge_.value();
-        // Цвет растворения — средний тон самой панели (стекло): светлое — почти белое с розовым, тёмное — тёмное
-        const Color fade = env_.cfg->isDark() ? Color{0.10f, 0.11f, 0.15f, 1} : Color{0.99f, 0.95f, 1.0f, 1};
-        drawEdgeBlur(d2d, sideLayer_.Get(), sb, 0, pt(t.searchTop + t.searchHeight + 1), fade, 0, edge * 0.85f);
+        // [M] s8 26520/26550/27300 (список прокручен): над полем поиска от строк остаётся лишь размытый «призрак» (+9 к фону
+        // там, где у нас без поправки было +19), под полем строки резкие и срезаны его краем. Растворяется сам список — под
+        // ним настоящее стекло панели, без подмешанного цвета (над другими обоями заданный цвет давал полосу)
+        // Переход — целиком под полем (его середина), чтобы над полем не было резкой полоски строк
+        drawEdgeFade(d2d, sideLayer_.Get(), sb, pt(t.searchTop + t.searchHeight / 2), pt(1), c.sideEdgeTail.a, pt(t.sideEdgeBlur),
+                     (float)sideEdge_.value());
         d2d->PopLayer();
     }
     // Кромка панели — светлая линия 1 px; у окна не в фокусе её нет [M] c-00.24.38/24.59 (панель — ровная серая)

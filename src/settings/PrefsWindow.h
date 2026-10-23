@@ -120,6 +120,7 @@ public:
         return RectF{r.x / scale_, r.y / scale_, r.w / scale_, r.h / scale_};
     }
     void testScrollTo(float yPt) { scroll_.jumpTo(std::clamp(pt(yPt), 0.0f, std::max(0.0f, scroll_.max()))); invalidate(); }
+    void testSideScrollTo(float yPt) { sideScroll_.jumpTo(std::clamp(pt(yPt), 0.0f, std::max(0.0f, sideScroll_.max()))); invalidate(); }
     bool testFind(const std::string& rowId, RectF& out);  // где строка (pt, координаты окна, с учётом прокрутки)
     bool testFindControl(const std::string& rowId, RectF& out); // где элемент строки (переключатель, кнопка выбора)
     bool testSliderTrack(const std::string& rowId, float& x0, float& x1, float& cy); // ход центра ручки ползунка (pt)
@@ -230,8 +231,7 @@ private:
     bool pressScrollTrack(bool side, float x, float y);
     void drawSheets(ID2D1DeviceContext* d2d);
     float sheetShown() const;   // насколько показан лист (0…1): боковая панель под ним бледнеет [M] s8
-    void drawEdgeBlur(ID2D1DeviceContext* d2d, ID2D1Bitmap1* layer, RectF dst, float bandTop, float bandBottom, Color fadeColor,
-                      float fadeTop, float fadeAlpha);
+    void drawEdgeFade(ID2D1DeviceContext* d2d, ID2D1Bitmap1* layer, RectF dst, float center, float scale, float tail, float sigma, float amount);
     void renderShadow();
     void drawShadow(ID2D1DeviceContext* d2d, ID2D1Image* target, D2D1_SIZE_U size); // тень и контур окна в target
     void saveSnapshot(ID3D11Texture2D* windowTex);

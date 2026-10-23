@@ -34,7 +34,8 @@ cbuffer Glass : register(b0)
     float4 labA;            // материал окна в CIELAB: светлота L' = x·L + y, хрома ×z; w > 0 — включено
     float4 labB;            // оттенок материала: сдвиг a, сдвиг b; z — прибавка светлоты на единицу хромы фона
     float4 extra3;          // x — мягкий край (px): форма растворяется внутрь на x (слой размытия за Пунктом управления);
-                            // y — порог угла (px): угол меньше — линза по мягкому минимуму (lensDepth); z, w — свободны
+                            // y — порог угла (px): угол меньше — линза по мягкому минимуму (lensDepth);
+                            // z, w — мягкий правый край: середина и σ (px; 0 — нет), форма гаснет вправо по гауссу
     float4 edge;            // край окна: σ (px; 0 — выкл.), «сердцевина» стекла L, a, b (CIELAB)
     float4 edgeRect;        // окно: левый, верхний, правый, нижний край (px поверхности)
     float4 lut[16];         // d(x)/maxDisplacement для x = 0..1, 64 значения
@@ -183,12 +184,15 @@ float4 PSMain(VSOut input) : SV_Target
     float ds = sdShape(p - float2(0, extra.w));
     float sh = saturate(1.0 - ds / shadowRadius);
     float shadowA = extra.z * sh * sh * opacity;
+    // Мягкий правый край [M] (колонка под боковой панелью Системных настроек и тень панели под ней): гаснет вправо по гауссу
+    float fadeR = extra3.w > 0.0 ? normalCdf((extra3.z - p.x) / extra3.w) : 1.0;
+    shadowA *= fadeR;
 
     // --- контур сразу за краем (у Tahoe — едва заметная тёмная «тень касания» 1–2 px) ---
     float ow = max(adapt.z, 1.0);
     float outlineA = outline.a * saturate(1.0 - abs(d - ow * 0.5) / (ow * 0.5 + 0.5)) * opacity;
 
-    float coverage = extra3.x > 0.0 ? smoothstep(0.0, 1.0, saturate(-d / extra3.x)) : saturate(0.5 - d);
+    float coverage = (extra3.x > 0.0 ? smoothstep(0.0, 1.0, saturate(-d / extra3.x)) : saturate(0.5 - d)) * fadeR;
     if (coverage <= 0.0)
     {
         float4 o = float4(outline.rgb * outlineA, outlineA);

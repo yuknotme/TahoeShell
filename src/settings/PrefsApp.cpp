@@ -364,6 +364,7 @@ bool PrefsApp::init() {
         if (n == 3) win_.setHeight(h); // --at x,y,высота
     }
     if (opts_.scroll > 0) win_.testScrollTo(opts_.scroll);
+    if (opts_.sideScroll > 0) win_.testSideScrollTo(opts_.sideScroll);
     if (!opts_.click.empty() || !opts_.hold.empty()) win_.ignoreRealMouse(true);
     if (opts_.inactive) win_.forceInactive(true);
     if (!opts_.click.empty()) {
