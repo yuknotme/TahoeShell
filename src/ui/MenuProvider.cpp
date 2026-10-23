@@ -1,4 +1,5 @@
 #include "ui/MenuProvider.h"
+#include "core/Lang.h"
 #include "core/Log.h"
 #include "platform/Launcher.h"
 #include "platform/WindowTracker.h"
@@ -99,6 +100,8 @@ std::wstring MenuProvider::profileName(const AppIdentity& app) const {
 }
 
 std::wstring MenuProvider::substitute(std::wstring s, const AppContext& ctx) const {
+    // Шаблон переводим до подстановки: «О программе «@app»» → «About @app» (готовую строку таблица уже не узнает)
+    if (s.find(L'@') != std::wstring::npos) s = lang::tr(s);
     s = replaceAll(std::move(s), L"@app", ctx.name);
     return replaceAll(std::move(s), L"@user", userName());
 }
@@ -192,7 +195,9 @@ std::vector<MenuItem> MenuProvider::buildItems(const Json& items, const AppConte
         }
         if (!j.isObject()) continue;
         MenuItem m;
-        m.title = substitute(widen(j["title"].str("")), ctx);
+        // Пункты меню из config/menus — переводом «меню|…»: «Отменить» в меню — Undo, а не Cancel. Где одна строка в разных
+        // меню по-английски разная («Увеличить»: в «Виде» — Zoom In, в «Окне» — Zoom), у пункта свой "en"
+        m.title = substitute(lang::en() && j["en"].isString() ? widen(j["en"].str()) : lang::trc(L"меню", widen(j["title"].str(""))), ctx);
         m.enabled = j["enabled"].boolean(true);
         if (j["icon"].isString()) {
             m.icon = j["icon"].str();
@@ -242,7 +247,7 @@ MenuTitle MenuProvider::makeTitle(const Json& menu, const AppContext& ctx) const
         t.bold = true;
         t.title = ctx.name;
     } else {
-        t.title = substitute(title, ctx);
+        t.title = substitute(lang::trc(L"меню", title), ctx);
     }
     Json items = menu["items"];
     t.build = [this, items, ctx] { return buildItems(items, ctx); };

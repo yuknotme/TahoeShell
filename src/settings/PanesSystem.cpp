@@ -10,6 +10,7 @@
 #include "platform/Monitors.h"
 #include "platform/SystemControls.h"
 #include "settings/PrefsBuild.h"
+#include "core/Lang.h"
 #include "settings/WinSettings.h"
 
 #include <map>
@@ -111,8 +112,8 @@ const GUID kWakeTimers = {0xbd3b718a, 0x0680, 0x4d9d, {0x8a, 0xb2, 0xe1, 0xd2, 0
 std::vector<Option> timeoutOptions(bool withNever = true) {
     std::vector<Option> o;
     // [M] s8: «2 минуты», «15 минут» — словами, как у Mac
-    for (int m : {1, 2, 3, 5, 10, 15, 20, 25, 30, 45}) o.push_back(opt(std::to_string(m * 60), ruCount(m, L"минута", L"минуты", L"минут")));
-    for (int h : {1, 2, 3, 4, 5}) o.push_back(opt(std::to_string(h * 3600), ruCount(h, L"час", L"часа", L"часов")));
+    for (int m : {1, 2, 3, 5, 10, 15, 20, 25, 30, 45}) o.push_back(opt(std::to_string(m * 60), forCount(m, L"минута", L"минуты", L"минут", L"minute", L"minutes")));
+    for (int h : {1, 2, 3, 4, 5}) o.push_back(opt(std::to_string(h * 3600), forCount(h, L"час", L"часа", L"часов", L"hour", L"hours")));
     if (withNever) o.push_back(opt("0", L"Никогда", true));
     return o;
 }
@@ -259,10 +260,11 @@ bool addLoginObject(HWND owner) {
     if (win::sandboxBlocks(L"диалог: добавить объект входа")) return false;
     ComPtr<IFileOpenDialog> dlg;
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&dlg)))) return false;
-    COMDLG_FILTERSPEC spec[] = {{L"Программы", L"*.exe;*.lnk;*.bat;*.cmd"}, {L"Все файлы", L"*.*"}};
+    const std::wstring programs = lang::tr(L"Программы"), all = lang::tr(L"Все файлы");
+    COMDLG_FILTERSPEC spec[] = {{programs.c_str(), L"*.exe;*.lnk;*.bat;*.cmd"}, {all.c_str(), L"*.*"}};
     dlg->SetFileTypes(2, spec);
-    dlg->SetTitle(L"Открывать при входе");
-    dlg->SetOkButtonLabel(L"Добавить");
+    dlg->SetTitle(lang::tr(L"Открывать при входе").c_str());
+    dlg->SetOkButtonLabel(lang::tr(L"Добавить").c_str());
     ComPtr<IShellItem> item;
     LPWSTR path = nullptr;
     if (FAILED(dlg->Show(owner)) || FAILED(dlg->GetResult(&item)) || FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) || !path) return false;
@@ -478,7 +480,7 @@ std::vector<Drive> drives() {
         GetVolumeInformationW(root.c_str(), label, MAX_PATH, nullptr, nullptr, nullptr, nullptr, 0);
         Drive d;
         d.root = root;
-        d.label = (label[0] ? std::wstring(label) : std::wstring(L"Локальный диск")) + L" (" + root.substr(0, 2) + L")";
+        d.label = (label[0] ? std::wstring(label) : lang::tr(L"Локальный диск")) + L" (" + root.substr(0, 2) + L")";
         d.total = total.QuadPart;
         d.free = freeAll.QuadPart;
         out.push_back(d);
@@ -559,7 +561,7 @@ void registerSystemPanes(Registry& r) {
     r.page("general", [](const Ctx& c) {
         Page p;
         p.title = L"Основные";
-        p.helpUri = L"https://support.apple.com/ru-ru/guide/mac-help/welcome/mac";
+        p.helpUri = appleHelp(L"welcome");
         p.groups.push_back(group({header(L"Основные", icon("tahoe.gear", tint::gray),
                                          L"Настройте основные параметры компьютера, такие как обновление ПО, язык устройства и обмен с устройствами "
                                          L"поблизости.")}));
@@ -621,7 +623,7 @@ void registerSystemPanes(Registry& r) {
             if (const size_t paren = os.rfind(L" ("); paren != std::wstring::npos) {
                 const size_t sp = os.rfind(L' ', paren - 1);
                 if (sp != std::wstring::npos && sp > 0) {
-                    ver = L"Версия " + os.substr(sp + 1);
+                    ver = lang::trf(L"Версия {0}", {os.substr(sp + 1)});
                     os.resize(sp);
                 }
             }
@@ -664,7 +666,7 @@ void registerSystemPanes(Registry& r) {
                 if (EnumDisplayDevicesW(m.device.c_str(), 0, &dd, 0)) name = dd.DeviceString;
                 Row row = info("about.display", name,
                                std::to_wstring(m.rect.right - m.rect.left) + L" × " + std::to_wstring(m.rect.bottom - m.rect.top) + L", " +
-                                   std::to_wstring(m.refreshHz) + L" Гц");
+                                   lang::trf(L"{0} Гц", {std::to_wstring(m.refreshHz)}));
                 row.icon = Icon::plain("display", Color{0.35f, 0.36f, 0.4f, 1});
                 rows.push_back(row);
             }
@@ -676,7 +678,7 @@ void registerSystemPanes(Registry& r) {
         {
             std::vector<Row> rows;
             for (const auto& d : drives()) {
-                Row row = info("about.disk", d.label, L"Свободно " + win::formatBytes(d.free) + L" из " + win::formatBytes(d.total));
+                Row row = info("about.disk", d.label, lang::trf(L"Свободно {0} из {1}", {win::formatBytes(d.free), win::formatBytes(d.total)}));
                 row.icon = Icon::plain("internaldrive.fill", Color{0.45f, 0.46f, 0.5f, 1});
                 rows.push_back(row);
             }
@@ -799,7 +801,7 @@ void registerSystemPanes(Registry& r) {
             row.kind = Kind::Progress;
             row.id = "storage." + narrow(d.root.substr(0, 1));
             row.title = d.label;
-            row.value = L"Используется: " + win::formatBytes(d.total - d.free) + L" из " + win::formatBytes(d.total);
+            row.value = lang::trf(L"Используется: {0} из {1}", {win::formatBytes(d.total - d.free), win::formatBytes(d.total)});
             const double used = d.total ? double(d.total - d.free) / double(d.total) : 0;
             const Color usedC = c.win->C().progressUsed;
             row.segments = {{used, usedC}};
@@ -917,12 +919,14 @@ void registerSystemPanes(Registry& r) {
         SYSTEMTIME st;
         GetLocalTime(&st);
         wchar_t d[64] = {}, t[32] = {};
-        // [M] s8: «22 окт. 2026 г., 23:12:38» — дата на языке интерфейса (theme.menuBar.dateLocale), время — как в Windows
+        // [M] s8: «22 окт. 2026 г., 23:12:38» — дата на языке интерфейса (theme.menuBar.dateLocale), время — как в Windows;
+        // по-английски — как у Mac: «Oct 22, 2026 at 11:12:38 PM»
         const std::wstring& loc = c.theme().menuBar.dateLocale;
+        const bool en = loc == L"auto" ? lang::en() : loc.rfind(L"en", 0) == 0;
         if (loc.empty()) GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE, &st, nullptr, d, 64, nullptr);
-        else wcsncpy_s(d, formatDate(st, L"d MMM yyyy 'г.'", loc).c_str(), _TRUNCATE);
+        else wcsncpy_s(d, formatDate(st, en ? L"MMM d, yyyy" : L"d MMM yyyy 'г.'", loc).c_str(), _TRUNCATE);
         GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, 0, &st, nullptr, t, 32);
-        Row now = info("time.now", L"Дата и время", std::wstring(d) + L", " + t);
+        Row now = info("time.now", L"Дата и время", std::wstring(d) + (en && !loc.empty() ? L" at " : L", ") + t);
         // Часовой пояс: менять может любой пользователь (право «Изменение часового пояса»)
         std::vector<Option> zones;
         DYNAMIC_TIME_ZONE_INFORMATION z{};
@@ -1072,7 +1076,7 @@ void registerSystemPanes(Registry& r) {
             }
             const bool common = it.source != L"run-hkcu";
             std::wstring sub = publisher.empty() ? L"Издатель неизвестен" : publisher;
-            if (common) sub += L" · для всех пользователей";
+            if (common) sub += L" · " + lang::tr(L"для всех пользователей");
             const std::string id = (it.source == L"run-hklm32" ? "login.all32." : common ? "login.all." : "login.") + narrow(it.name);
             Row row = toggle(id, title, [e = it.enabled] { return e; }, [c, it](bool on) {
                 setLoginEnabled(it, on);
@@ -1118,12 +1122,14 @@ void registerSystemPanes(Registry& r) {
                     if (name.empty()) name = buf;
                     if (!nat.empty()) CharUpperBuffW(&nat[0], 1);
                 }
-                // «(Соединенные Штаты)» у Mac — «(США)», «(Соединенное Королевство)» — «(Великобритания)»
+                // «(Соединенные Штаты)» у Mac — «(США)», «(Соединенное Королевство)» — «(Великобритания)»;
+                // у английского — «English (US)», «English (UK)»
                 for (const auto& [from, to] : {std::pair<const wchar_t*, const wchar_t*>{L"Соединенные Штаты", L"США"},
-                                               {L"Соединенное Королевство", L"Великобритания"}})
+                                               {L"Соединенное Королевство", L"Великобритания"},
+                                               {L"United States", L"US"}, {L"United Kingdom", L"UK"}})
                     if (const size_t at = name.find(from); at != std::wstring::npos) name.replace(at, wcslen(from), to);
                 Option o = opt(narrow(langs[i]), nat.empty() ? langs[i] : nat);
-                o.detail = name + (i == 0 ? L" — основной" : L"");
+                o.detail = name + (i == 0 ? L" — " + lang::tr(L"основной") : std::wstring());
                 found |= o.key == selected;
                 opts.push_back(o);
             }
@@ -1172,10 +1178,12 @@ void registerSystemPanes(Registry& r) {
             wchar_t gmt[24];
             if (bias % 60) swprintf_s(gmt, L"GMT%+d:%02d", (int)(bias / 60), (int)std::abs(bias % 60));
             else swprintf_s(gmt, L"GMT%+d", (int)(bias / 60));
-            // Связка даты и времени — на языке формата («в» у русского, иначе запятая): слова даты пишет сама Windows
+            // Связка даты и времени — на языке формата («в» у русского, «at» у английского, как у Mac; иначе запятая):
+            // слова даты пишет сама Windows
             wchar_t lang[16] = {};
             GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_SISO639LANGNAME, lang, 16);
-            const std::wstring line1 = std::wstring(ld) + (_wcsicmp(lang, L"ru") == 0 ? L" в " : L", ") + tm + L" " + gmt;
+            const wchar_t* join = _wcsicmp(lang, L"ru") == 0 ? L" в " : _wcsicmp(lang, L"en") == 0 ? L" at " : L", ";
+            const std::wstring line1 = std::wstring(ld) + join + tm + L" " + gmt;
             const std::wstring line2 = std::wstring(sd) + L", " + st2 + L"     " + money + L"     " + num;
             Row sample;
             sample.kind = Kind::Custom;
@@ -1201,7 +1209,7 @@ void registerSystemPanes(Registry& r) {
                 return TRUE;
             }, (LPARAM)&regions);
             std::sort(regions.begin(), regions.end(), [](const Option& a, const Option& b) {
-                return CompareStringEx(L"ru-RU", NORM_IGNORECASE, a.title.c_str(), -1, b.title.c_str(), -1, nullptr, nullptr, 0) == CSTR_LESS_THAN;
+                return CompareStringEx(lang::localeName(), NORM_IGNORECASE, a.title.c_str(), -1, b.title.c_str(), -1, nullptr, nullptr, 0) == CSTR_LESS_THAN;
             });
             wchar_t geo[16] = {};
             GetUserDefaultGeoName(geo, 16);
@@ -1304,6 +1312,19 @@ void registerSystemPanes(Registry& r) {
             }));
             p.groups.push_back(group(rows));
         }
+        // [M] «Приложения» у Mac — язык отдельной программы; здесь — язык самого TahoeShell (theme.language).
+        // «Как в системе» — язык интерфейса Windows: русский — русский, любой другой — английский
+        {
+            Row app = popup("lang.tahoe", L"TahoeShell", {opt("auto", L"Как в системе"), opt("en", L"English", true), opt("ru", L"Русский")},
+                            [c] {
+                                const std::string& v = c.theme().language;
+                                return v == "en" || v == "ru" ? v : std::string("auto");
+                            },
+                            [c](const std::string& v) { c.setUser("theme.language", Json(v)); });
+            app.desc = L"Язык меню, Настроек и окон TahoeShell. «Как в системе» — язык интерфейса Windows.";
+            app.keywords = {"язык интерфейса", "language", "english", "русский"};
+            p.groups.push_back(group({app}, L"Приложения"));
+        }
         p.buttons.push_back(footer(L"Форматы…", [c] { c.open(L"intl.cpl"); }));
         return p;
     }, "general");
@@ -1347,8 +1368,8 @@ void registerSystemPanes(Registry& r) {
         std::vector<Row> rows;
         for (const App& a : apps) {
             Row row = button("app." + narrow(a.name), a.name, L"Удалить…", [c, a] {
-                c.alert(L"Удалить «" + a.name + L"»?", L"Откроется программа удаления «" + a.name + L"».",
-                        {{L"Отменить", {}, false, true}, {L"Удалить", [a] {
+                c.alert(lang::trf(L"Удалить {0}?", {lang::quoted(a.name)}), lang::trf(L"Откроется программа удаления {0}.", {lang::quoted(a.name)}),
+                        {{L"Отменить", {}, false, true}, {lang::trc(L"программа", L"Удалить"), [a] {
                               // Команда удаления программы — как в «Параметрах» (её собственная программа удаления)
                               STARTUPINFOW si{sizeof(si)};
                               PROCESS_INFORMATION pi{};
@@ -1447,7 +1468,8 @@ void registerSystemPanes(Registry& r) {
         p.helpUri = L"ms-settings:powersleep";
         if (ps.hasBattery) {
             // [M] s2: заголовок в две строки — «Аккумулятор / 🔋 Полностью заряжен»
-            p.subtitle = ps.percent >= 100 ? L"Полностью заряжен" : std::to_wstring(ps.percent) + L" %" + (ps.charging ? L", заряжается" : L"");
+            p.subtitle = ps.percent >= 100 ? lang::tr(L"Полностью заряжен")
+                                           : lang::percent(ps.percent) + (ps.charging ? L", " + lang::tr(L"заряжается") : std::wstring());
             p.subtitleIcon = "battery.100";
             p.toolbarTitleAlways = true;
             p.groups.push_back(group({popup("energy.saver", L"Режим энергосбережения",
@@ -1541,7 +1563,7 @@ void registerSystemPanes(Registry& r) {
         const wchar_t* pol = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System";
         auto failed = [c] { c.alert(L"Настройка не изменена", L"Для этого нужны права администратора.", {{L"OK", {}, true, true}}); };
         auto setNotice = [c, failed](const std::wstring& text) {
-            if (!win::runElevated(text.empty() ? L"legalnotice off" : L"legalnotice " + hexName(L"Сообщение") + L" " + hexName(text))) failed();
+            if (!win::runElevated(text.empty() ? L"legalnotice off" : L"legalnotice " + hexName(lang::tr(L"Сообщение")) + L" " + hexName(text))) failed();
             c.refresh();
         };
         auto editNotice = [c, pol, setNotice] {
@@ -1854,7 +1876,7 @@ void registerSystemPanes(Registry& r) {
             for (const std::wstring& i : entry.second) ids += (ids.empty() ? L"" : L"|") + i;
             Row row = nav("notif.app." + narrow(id), name, entry.first.icon, "notifications/app:" + narrow(ids));
             std::wstring sub;
-            auto add = [&sub](const wchar_t* s) { sub += (sub.empty() ? L"" : L", ") + std::wstring(s); };
+            auto add = [&sub](const wchar_t* s) { sub += (sub.empty() ? L"" : L", ") + lang::tr(s); }; // части — каждая со своим переводом
             if (banner) add(L"Баннеры");
             if (center) add(L"Центр уведомлений");
             if (sound) add(L"Звуки");

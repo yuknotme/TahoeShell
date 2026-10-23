@@ -1,10 +1,13 @@
 #include "ui/ControlPainter.h"
 #include "ui/Slider.h"
 #include "design/Design.h"
+#include "core/Lang.h"
 #include "platform/AudioService.h"
 #include "platform/BrightnessService.h"
 #include "platform/MediaService.h"
 #include "render/Draw2D.h"
+
+#include <algorithm>
 
 namespace tahoe {
 
@@ -16,17 +19,68 @@ D2D1_COLOR_F mixColor(D2D1_COLOR_F a, D2D1_COLOR_F b, float t) {
     return D2D1::ColorF(lerpf(a.r, b.r, t), lerpf(a.g, b.g, t), lerpf(a.b, b.b, t), lerpf(a.a, b.a, t));
 }
 
+// Английское слово (Tahoe переносит и его — по словарю). Только надёжные места: перед суффиксом («Accessibil-ity»,
+// «Notifica-tions», «Bright-ness», «Record-ing») и между двумя согласными между гласными («Ac-cess», «Mag-nification»,
+// «Stop-watch»), кроме пар, с которых начинается слог («Mi-crophone», «Micro-phone»); согласные прямо перед суффиксом
+// не разделяем («Record-ing», а не «Recor-ding»). Одиночную согласную и стечения из трёх («Hot-spot», «Trans-port») не
+// трогаем: по написанию их слог не угадать. Слева не меньше двух букв, справа — трёх
+std::vector<size_t> englishHyphenPoints(const std::wstring& word) {
+    const size_t n = word.size();
+    if (n < 6) return {};
+    std::wstring w(word);
+    for (wchar_t& c : w) c = (wchar_t)towlower(c);
+    auto vowel = [&](size_t i) { return wcschr(L"aeiou", w[i]) != nullptr || (w[i] == L'y' && i > 0); };
+    auto onset = [&](size_t i) {
+        static const wchar_t* kOnsets[] = {L"bl", L"br", L"ch", L"cl", L"cr", L"dr", L"fl", L"fr", L"gl",
+                                           L"gr", L"ph", L"pl", L"pr", L"sh", L"th", L"tr", L"wh", L"wr"};
+        for (const wchar_t* o : kOnsets)
+            if (w.compare(i, 2, o) == 0) return true;
+        return false;
+    };
+    std::vector<size_t> pts;
+    size_t suffix = n;
+    static const wchar_t* kSuffixes[] = {L"tions", L"tion", L"sions", L"sion", L"ments", L"ment", L"ness", L"ities", L"ity", L"ing",
+                                         L"able", L"ible", L"less", L"ful"};
+    for (const wchar_t* sfx : kSuffixes) {
+        const size_t len = wcslen(sfx);
+        if (n > len + 2 && w.compare(n - len, len, sfx) == 0) {
+            suffix = n - len;
+            pts.push_back(suffix);
+            break;
+        }
+    }
+    for (size_t i = 1; i < n; ++i) {
+        if (!vowel(i - 1) || vowel(i)) continue;
+        size_t j = i;
+        while (j < n && !vowel(j)) ++j;
+        if (j >= n) break;
+        if (j - i == 2) {
+            const size_t q = onset(i) ? i : i + 1;
+            bool intoSuffix = q < suffix;
+            for (size_t k = q; k < suffix && intoSuffix; ++k) intoSuffix = !vowel(k);
+            if (!intoSuffix) pts.push_back(q);
+        }
+        i = j;
+    }
+    std::sort(pts.begin(), pts.end());
+    pts.erase(std::unique(pts.begin(), pts.end()), pts.end());
+    std::vector<size_t> out;
+    for (size_t p : pts)
+        if (p >= 2 && n - p >= 3) out.push_back(p);
+    return out;
+}
+
 // Где в слове можно поставить перенос: [M] rec16 — Tahoe переносит длинные слова в названиях плиток («Заблоки-ровать
 // экран», «Фокусиро-вание»). Правила П. Христова для русского (вариант Д. Хмелёва): й/ъ/ь не отрываются от предыдущей
-// буквы, между гласными, «гласная+согласная | согласная+гласная» и т. п. Латинские слова («Bluetooth», «Mission») по
-// русским правилам рвались бы неверно — их не переносим (в названиях плиток они и так помещаются).
+// буквы, между гласными, «гласная+согласная | согласная+гласная» и т. п. Латинские слова по русским правилам рвались бы
+// неверно — для них свои правила (englishHyphenPoints).
 // Правила применяются по очереди, каждое — слева направо; уже поставленный перенос рвёт совпадение.
 // Возвращает позиции (перенос перед буквой с этим номером), по краям слова остаётся не меньше двух букв
 std::vector<size_t> hyphenPoints(const std::wstring& word) {
     std::string k(word.size(), '?');
     for (size_t i = 0; i < word.size(); ++i) {
         wchar_t c = word[i];
-        if ((c >= L'A' && c <= L'Z') || (c >= L'a' && c <= L'z')) return {};
+        if ((c >= L'A' && c <= L'Z') || (c >= L'a' && c <= L'z')) return englishHyphenPoints(word);
         if (c >= L'А' && c <= L'Я') c = (wchar_t)(c + 32);
         if (c == L'Ё') c = L'ё';
         if (wcschr(L"аеёиоуыэюя", c)) k[i] = 'g';
@@ -119,8 +173,10 @@ void ControlPainter::textAt(const std::wstring& s, float sizePt, DWRITE_FONT_WEI
     if (add) d2d_->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
 }
 
-std::vector<std::wstring> ControlPainter::wrap(const std::wstring& s, float sizePt, DWRITE_FONT_WEIGHT w, float maxW, float animScale,
+std::vector<std::wstring> ControlPainter::wrap(const std::wstring& text, float sizePt, DWRITE_FONT_WEIGHT w, float maxW, float animScale,
                                                int maxLines, bool hyphenate) const {
+    // Режем уже переведённую строку: куски русского названия в таблице перевода не найдутся
+    const std::wstring s = lang::tr(text);
     Font f = design().font(sizePt, scale_ * animScale, w);
     auto fits = [&](const std::wstring& t) { return design().measure(f, t) <= maxW; };
     std::vector<std::wstring> words;

@@ -1,4 +1,5 @@
 #include "design/Design.h"
+#include "core/Lang.h"
 #include "core/Config.h"
 #include "core/Json.h"
 #include "core/Log.h"
@@ -136,7 +137,9 @@ Font Design::font(float sizePt, float scale, DWRITE_FONT_WEIGHT weight, TextAlig
     f.size = sizePt * scale;
     f.lineHeight = std::ceil(sizePt * 1.2f) * scale;
     f.tracking = cfg_->theme().typography.tracking ? appleTracking(sizePt) * scale : 0.0f;
-    uint64_t key = ((uint64_t)(uint32_t)std::lround(f.size * 64) << 20) | ((uint64_t)weight << 4) | (uint64_t)align;
+    // Язык — в ключе: от него зависят перенос строк и подбор начертаний DirectWrite
+    uint64_t key = ((uint64_t)(uint32_t)std::lround(f.size * 64) << 20) | ((uint64_t)weight << 4) | (uint64_t)align |
+                   ((uint64_t)(lang::en() ? 1 : 0) << 62);
     auto it = formats_.find(key);
     if (it == formats_.end()) {
         ComPtr<IDWriteTextFormat> fmt;
@@ -150,14 +153,14 @@ Font Design::font(float sizePt, float scale, DWRITE_FONT_WEIGHT weight, TextAlig
             ComPtr<IDWriteTextFormat3> fmt3;
             ComPtr<IDWriteFactory6> dw6;
             if (SUCCEEDED(dev_->dwrite.As(&dw6)) &&
-                SUCCEEDED(dw6->CreateTextFormat(variableFamily_.c_str(), nullptr, axes, (UINT32)std::size(axes), f.size, L"ru-ru",
-                                                &fmt3)))
+                SUCCEEDED(dw6->CreateTextFormat(variableFamily_.c_str(), nullptr, axes, (UINT32)std::size(axes), f.size,
+                                                lang::localeName(), &fmt3)))
                 fmt = fmt3;
         }
         std::wstring fam = family(sizePt);
         if (!fmt)
             dev_->dwrite->CreateTextFormat(fam.c_str(), nullptr, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, f.size,
-                                           L"ru-ru", &fmt);
+                                           lang::localeName(), &fmt);
         if (fmt) {
             fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
             fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
@@ -182,6 +185,15 @@ Font Design::font(TextStyle style, float scale, DWRITE_FONT_WEIGHT weight, TextA
 }
 
 ComPtr<IDWriteTextLayout> Design::layout(const Font& f, std::wstring_view text, float maxWidth, float height) {
+    // Строки интерфейса — на языке TahoeShell: есть в таблице перевода — выходят по-английски (core/Lang.h)
+    if (lang::en()) {
+        const std::wstring t = lang::tr(text);
+        return layoutRaw(f, t, maxWidth, height);
+    }
+    return layoutRaw(f, text, maxWidth, height);
+}
+
+ComPtr<IDWriteTextLayout> Design::layoutRaw(const Font& f, std::wstring_view text, float maxWidth, float height) {
     ComPtr<IDWriteTextLayout> lay;
     if (!f.format) return lay;
     dev_->dwrite->CreateTextLayout(text.data(), (UINT32)text.size(), f.format.Get(), std::max(1.0f, maxWidth),
@@ -195,6 +207,15 @@ ComPtr<IDWriteTextLayout> Design::layout(const Font& f, std::wstring_view text, 
 
 float Design::measure(const Font& f, std::wstring_view text) {
     auto lay = layout(f, text, 100000, f.lineHeight);
+    if (!lay) return 0;
+    DWRITE_TEXT_METRICS m{};
+    lay->GetMetrics(&m);
+    // Хвостовой трекинг после последней буквы не считаем — у Apple он не входит в ширину строки
+    return m.widthIncludingTrailingWhitespace - f.tracking;
+}
+
+float Design::measureRaw(const Font& f, std::wstring_view text) {
+    auto lay = layoutRaw(f, text, 100000, f.lineHeight);
     if (!lay) return 0;
     DWRITE_TEXT_METRICS m{};
     lay->GetMetrics(&m);
@@ -231,11 +252,21 @@ float Design::capCenter(const Font& f, float boxHeight) {
 
 void Design::drawText(ID2D1DeviceContext* d2d, const Font& f, std::wstring_view text, D2D1_RECT_F rect, ID2D1Brush* brush,
                       bool ellipsis) {
+    drawTextAs(d2d, f, text, rect, brush, ellipsis, false);
+}
+
+void Design::drawTextRaw(ID2D1DeviceContext* d2d, const Font& f, std::wstring_view text, D2D1_RECT_F rect, ID2D1Brush* brush,
+                         bool ellipsis) {
+    drawTextAs(d2d, f, text, rect, brush, ellipsis, true);
+}
+
+void Design::drawTextAs(ID2D1DeviceContext* d2d, const Font& f, std::wstring_view text, D2D1_RECT_F rect, ID2D1Brush* brush,
+                        bool ellipsis, bool raw) {
     if (text.empty()) return;
     float w = rect.right - rect.left, h = rect.bottom - rect.top;
     // Хвостовой трекинг смещал бы центр/правый край — расширяем рамку на него
     if (f.format && f.format->GetTextAlignment() != DWRITE_TEXT_ALIGNMENT_LEADING) w += f.tracking;
-    auto lay = layout(f, text, w, h);
+    auto lay = raw ? layoutRaw(f, text, w, h) : layout(f, text, w, h);
     if (!lay) return;
     if (ellipsis) {
         ComPtr<IDWriteInlineObject> dots;

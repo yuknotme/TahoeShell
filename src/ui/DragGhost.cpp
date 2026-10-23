@@ -1,4 +1,5 @@
 #include "platform/CaptureVisibility.h"
+#include "core/Lang.h"
 #include "ui/DragGhost.h"
 #include "render/Draw2D.h"
 
@@ -136,14 +137,14 @@ void DragGhost::render() {
                             D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, nullptr);
         float la = (float)clamp01(labelA_.value());
         if (la > 0.01f && labelFormat_) {
-            const wchar_t text[] = L"Убрать";
+            const std::wstring text = lang::tr(L"Убрать");
             float w = 64 * scale_, h = 22 * scale_;
             float top = c - tilePx_ / 2 - h - 6 * scale_;
             brush_->SetColor(D2D1::ColorF(0.12f, 0.12f, 0.13f, 0.78f * la));
             d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(c - w / 2, top, c + w / 2, top + h), h / 2, h / 2), brush_.Get());
             brush_->SetColor(D2D1::ColorF(1, 1, 1, 0.95f * la));
             labelFormat_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            d2d->DrawTextW(text, (UINT32)wcslen(text), labelFormat_.Get(), D2D1::RectF(c - w / 2, top, c + w / 2, top + h), brush_.Get());
+            d2d->DrawTextW(text.c_str(), (UINT32)text.size(), labelFormat_.Get(), D2D1::RectF(c - w / 2, top, c + w / 2, top + h), brush_.Get());
         }
     } else {
         // «Пуф»: облачко из нескольких мягких клубов разлетается и тает

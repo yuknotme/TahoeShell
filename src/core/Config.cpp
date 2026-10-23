@@ -1,4 +1,5 @@
 #include "core/Config.h"
+#include "core/Lang.h"
 #include "core/Log.h"
 #include "core/Paths.h"
 
@@ -286,6 +287,7 @@ bool Config::load(const std::wstring& dir) {
     if (okT) {
         Theme th;
         th.appearance = t["appearance"].str("auto");
+        th.language = t["language"].str("auto");
         readF(t["slider"]["grabSlop"], th.slider.grabSlop);
         // uiScale: множитель к масштабу Windows, 1 — как на Mac (прежнее "auto" — тоже 1)
         if (!t["uiScale"].isString()) readF(t["uiScale"], th.uiScale);
@@ -922,7 +924,8 @@ bool Config::load(const std::wstring& dir) {
         motion_ = mo;
     }
     refreshAppearance();
-    TLOG("config: loaded theme=%d motion=%d dark=%d", okT, okM, dark_);
+    lang::configure(dir, theme_.language);
+    TLOG("config: loaded theme=%d motion=%d dark=%d lang=%s", okT, okM, dark_, lang::en() ? "en" : "ru");
     return okT && okM;
 }
 

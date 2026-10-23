@@ -1,4 +1,5 @@
 #include "settings/PrefsApp.h"
+#include "core/Lang.h"
 #include "settings/WinSettings.h"
 #include "render/SettingsIcon.h"
 #include "core/Log.h"
@@ -220,6 +221,12 @@ void PrefsApp::userChanged(const std::string& path) {
     }
 }
 
+void PrefsApp::applyLanguage() {
+    if (langGen_ == lang::generation()) return;
+    langGen_ = lang::generation();
+    if (win_.hwnd()) SetWindowTextW(win_.hwnd(), lang::tr(L"Системные настройки").c_str());
+}
+
 void PrefsApp::applyUserChange() {
     userPending_ = false;
     if (designPending_) {
@@ -227,6 +234,7 @@ void PrefsApp::applyUserChange() {
         design().reload();
         applyTextRendering();
     }
+    applyLanguage();
     // Оболочка перечитывает настройки сразу (а не по наблюдению за файлом)
     ctx_.shell("{\"cmd\":\"reload\"}");
     win_.refresh();
@@ -254,6 +262,11 @@ bool PrefsApp::init() {
     configDir_ = opts_.configDir;
     shaderDir_ = opts_.shaderDir;
     if (!opts_.appearance.empty()) cfg_.forceAppearance(opts_.appearance == L"light" ? "light" : "dark");
+    // Язык: --lang; у снимков и проверок без него — русский (их сверяют с записями русского Mac и русскими строками)
+    if (!opts_.lang.empty()) lang::force(narrow(opts_.lang));
+    else if (!opts_.snapshot.empty() || !opts_.selfTest.empty() || !opts_.dumpPages.empty() || !opts_.verifyWrites.empty() ||
+             !opts_.clickAll.empty())
+        lang::force("ru");
     if (opts_.uiScale > 0) cfg_.forceUiScale(opts_.uiScale);
     if (!opts_.backdrop.empty()) Backdrop::setWallpaperOverride(opts_.backdrop);
     if (!cfg_.load(configDir_)) TLOG("settings: config incomplete");
@@ -513,6 +526,12 @@ Page PrefsApp::build(const std::string& id) {
 
 void PrefsApp::buildSearchIndex() {
     index_.clear();
+    indexLang_ = lang::generation();
+    // Ищем и по русской строке, и по её переводу (английский интерфейс — английские слова)
+    auto both = [](const std::wstring& s) {
+        const std::wstring t = lang::tr(s);
+        return t == s ? s : s + L" " + t;
+    };
     std::map<std::string, std::wstring> titles;
     for (const PaneDef& p : reg_.panes) titles[p.id] = p.title;
     for (const auto& [id, fn] : reg_.pages) {
@@ -525,7 +544,7 @@ void PrefsApp::buildSearchIndex() {
         pe.page = id;
         pe.title = p.title;
         pe.where = where;
-        pe.text = lowerW(p.title);
+        pe.text = lowerW(both(p.title));
         index_.push_back(pe);
         for (const Group& g : p.groups)
             for (const Row& r : g.rows) {
@@ -535,9 +554,9 @@ void PrefsApp::buildSearchIndex() {
                 e.row = r.id;
                 e.title = r.title.empty() ? r.desc.substr(0, 60) : r.title;
                 e.where = where;
-                std::wstring text = r.title + L" " + r.desc + L" " + g.title;
-                for (const Option& o : r.options) text += L" " + o.title;
-                for (const std::string& k : r.keywords) text += L" " + widen(k);
+                std::wstring text = both(r.title) + L" " + both(r.desc) + L" " + both(g.title);
+                for (const Option& o : r.options) text += L" " + both(o.title);
+                for (const std::string& k : r.keywords) text += L" " + widen(k); // синонимы — свои у каждого языка
                 e.text = lowerW(text);
                 index_.push_back(std::move(e));
             }
@@ -546,13 +565,14 @@ void PrefsApp::buildSearchIndex() {
 }
 
 std::vector<PrefsWindow::SearchHit> PrefsApp::search(const std::wstring& q0) {
-    if (!indexed_) buildSearchIndex();
+    if (!indexed_ || indexLang_ != lang::generation()) buildSearchIndex();
     const std::wstring q = lowerW(q0);
     std::vector<PrefsWindow::SearchHit> out;
     std::set<std::string> seen;
     for (const PaneDef& p : reg_.panes)
         for (const std::wstring& k : p.keywords)
-            if (lowerW(k).find(q) != std::wstring::npos && seen.insert(p.id + "#").second) out.push_back({p.id, {}, p.title, p.title});
+            if ((lowerW(k).find(q) != std::wstring::npos || lowerW(lang::tr(k)).find(q) != std::wstring::npos) && seen.insert(p.id + "#").second)
+                out.push_back({p.id, {}, p.title, p.title});
     for (const IndexEntry& e : index_)
         if (e.text.find(q) != std::wstring::npos && seen.insert(e.page + "#" + e.row).second) out.push_back({e.page, e.row, e.title, e.where});
     return out;
@@ -684,6 +704,7 @@ LRESULT PrefsApp::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             cfg_.load(configDir_);
             design().reload();
             applyTextRendering();
+            applyLanguage();
             win_.refresh();
             win_.invalidate();
             TLOG("settings: config reloaded");
@@ -703,6 +724,7 @@ LRESULT PrefsApp::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
                 cfg_.load(configDir_);
                 design().reload();
                 applyTextRendering();
+                applyLanguage();
                 win_.refresh();
             }
         }

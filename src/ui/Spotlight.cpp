@@ -174,11 +174,13 @@ void Spotlight::drawContent(ID2D1DeviceContext* d2d, float a) {
     const Palette& pal = env_.cfg->palette();
     const RectF r = panelRect(a);
     const float barH = pt(t.barHeight);
+    // raw — набранное пользователем: не переводится (core/Lang.h)
     auto text = [&](const std::wstring& s, float size, DWRITE_FONT_WEIGHT w, float x, float baseline, float maxW, D2D1_COLOR_F c,
-                    TextAlign align = TextAlign::Leading) {
+                    TextAlign align = TextAlign::Leading, bool raw = false) {
         if (s.empty()) return 0.0f;
         Font f = design().font(size, scale(), w, align);
-        auto lay = design().layout(f, s, std::max(1.0f, maxW), f.lineHeight * 2);
+        auto lay = raw ? design().layoutRaw(f, s, std::max(1.0f, maxW), f.lineHeight * 2)
+                       : design().layout(f, s, std::max(1.0f, maxW), f.lineHeight * 2);
         if (!lay) return 0.0f;
         ComPtr<IDWriteInlineObject> dots;
         env_.dev->dwrite->CreateEllipsisTrimmingSign(f.format.Get(), &dots);
@@ -217,7 +219,7 @@ void Spotlight::drawContent(ID2D1DeviceContext* d2d, float a) {
     const float maxText = r.right() - pt(20) - tx;
     float typed = 0;
     if (query_.empty()) text(L"Поиск Spotlight", t.fontSize, DWRITE_FONT_WEIGHT_REGULAR, tx, baseline, maxText, col(pal.tertiaryLabel, a));
-    else typed = text(query_, t.fontSize, DWRITE_FONT_WEIGHT_REGULAR, tx, baseline, maxText, col(pal.label, a));
+    else typed = text(query_, t.fontSize, DWRITE_FONT_WEIGHT_REGULAR, tx, baseline, maxText, col(pal.label, a), TextAlign::Leading, true);
     if (caretOn_ && isOpen()) {
         // Пустое поле — курсор перед подсказкой, чтобы не наезжать на первую букву
         const float cxp = query_.empty() ? tx - pt(3) : tx + typed + pt(1);

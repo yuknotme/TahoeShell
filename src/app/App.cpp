@@ -1,4 +1,5 @@
 #include "app/App.h"
+#include "core/Lang.h"
 #include "core/Log.h"
 #include "core/Stats.h"
 #include "core/Paths.h"
@@ -217,6 +218,9 @@ bool App::init() {
     QueryPerformanceCounter(&lastTick_);
 
     if (!opts_.appearance.empty()) cfg_.forceAppearance(opts_.appearance == L"light" ? "light" : "dark");
+    // Язык: --lang; самопроверка и снимки без него — по-русски (их сверяют с русскими строками и записями русского Mac)
+    if (!opts_.lang.empty()) lang::force(narrow(opts_.lang));
+    else if (!opts_.selfTestDir.empty() || !opts_.snapshotPath.empty()) lang::force("ru");
     if (!opts_.backdropImage.empty()) Backdrop::setWallpaperOverride(opts_.backdropImage);
     if (!cfg_.load(opts_.configDir)) TLOG("app: config incomplete, using defaults where missing");
     uisound::setEnabled(cfg_.theme().uiSounds, cfg_.theme().volumeFeedback);
@@ -239,7 +243,7 @@ bool App::init() {
     InputHooks::get().start(wnd_);
 
     if (!dev_.create()) {
-        MessageBoxW(nullptr, L"Не удалось инициализировать Direct3D 11.", L"TahoeShell", MB_ICONERROR);
+        MessageBoxW(nullptr, lang::tr(L"Не удалось инициализировать Direct3D 11.").c_str(), L"TahoeShell", MB_ICONERROR);
         return false;
     }
     design().init(&dev_, &cfg_);
@@ -697,7 +701,7 @@ void App::showAppMenu() {
     items.push_back(MenuItem::sep());
     items.push_back(check(L"Автоматически показывать и скрывать Dock", autohide,
                           [this, autohide] { setUserFlag("motion.dock.autohide.enabled", !autohide); }));
-    items.push_back(check(L"Увеличение", magnify, [this, magnify] { setUserFlag("theme.dock.magnification", !magnify); }));
+    items.push_back(check(lang::trc(L"Dock", L"Увеличение"), magnify, [this, magnify] { setUserFlag("theme.dock.magnification", !magnify); }));
     items.push_back(MenuItem::sep());
     items.push_back(item(L"Открыть папку настроек…", [this] {
         ShellExecuteW(nullptr, L"open", opts_.configDir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
@@ -1376,8 +1380,8 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
                 c.desktopPath = desk::desktopPath();
                 if (std::wstring(kind) == L"folder") {
                     desk::Item it;
-                    it.name = L"Новая папка";
-                    it.path = it.parsing = c.desktopPath + L"\\Новая папка";
+                    it.name = lang::trc(L"имя", L"Новая папка");
+                    it.path = it.parsing = c.desktopPath + L"\\" + it.name;
                     it.folder = it.fileSystem = true;
                     c.items = {it};
                 }

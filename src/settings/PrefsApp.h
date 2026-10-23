@@ -24,6 +24,7 @@ struct LaunchOptions {
     int snapshotDelay = 1500;   // мс до снимка
     std::wstring backdrop;
     std::wstring appearance;
+    std::wstring lang;          // --lang ru|en (снимки и проверки без него — по-русски, как записи Mac)
     std::wstring selfTest;
     std::wstring at;            // --at x,y[,высота]: левый верхний угол окна и высота (снимки для сравнения с кадрами Mac)
     float scroll = 0;           // --scroll pt: прокрутка содержимого (снимки)
@@ -153,6 +154,8 @@ private:
     void verifyWrites(const std::wstring& path);
 
     void applyUserChange();
+    void applyLanguage();          // язык интерфейса сменился (theme.language, таблица перевода) — заголовок окна, страница
+    uint64_t langGen_ = 0;
     bool userPending_ = false, designPending_ = false;
     FILETIME userTime_{};          // наша последняя запись user.json — наблюдатель за файлом её пропускает
 
@@ -180,6 +183,7 @@ private:
     };
     std::vector<IndexEntry> index_;
     bool indexed_ = false;
+    uint64_t indexLang_ = 0; // lang::generation() индекса: сменился язык — перестроить
     LARGE_INTEGER freq_{}, lastTick_{};
     bool quitting_ = false;
     int snapshotWaits_ = 0;           // снимок ждёт загрузки картинок (по 150 мс)

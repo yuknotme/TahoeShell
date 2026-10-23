@@ -1,4 +1,5 @@
 #include "ui/Controls.h"
+#include "core/Lang.h"
 #include "platform/AudioService.h"
 #include "platform/BrightnessService.h"
 #include "platform/ConnectivityService.h"
@@ -283,7 +284,7 @@ std::wstring Controls::subtitle(ControlId id) const {
     case ControlId::Battery: {
         const sys::PowerState p = sys::powerState();
         if (!p.hasBattery) return L"От сети";
-        return std::to_wstring(p.percent) + L" %";
+        return lang::percent(p.percent);
     }
     default: break;
     }

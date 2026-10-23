@@ -1,4 +1,5 @@
 #include "settings/PrefsWindow.h"
+#include "core/Lang.h"
 #include "core/Log.h"
 #include "platform/CaptureVisibility.h"
 #include "render/Draw2D.h"
@@ -78,7 +79,7 @@ bool PrefsWindow::create(const Env& env, const MonitorInfo& monitor) {
     const int x = (monitor.work.left + monitor.work.right) / 2 - w / 2;
     const int y = monitor.work.top + std::max(0, (workH - h) * 2 / 5);
     rect_ = RECT{x, y, x + w, y + h};
-    hwnd_ = CreateWindowExW(WS_EX_APPWINDOW | WS_EX_NOREDIRECTIONBITMAP, kClass, L"Системные настройки",
+    hwnd_ = CreateWindowExW(WS_EX_APPWINDOW | WS_EX_NOREDIRECTIONBITMAP, kClass, lang::tr(L"Системные настройки").c_str(),
                             WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU, x, y, w, h, nullptr, nullptr, inst, this);
     if (!hwnd_) return false;
     // Своё приложение в Dock и Alt+Tab (не TahoeShell): AppUserModelID окна и команда перезапуска
@@ -1303,9 +1304,9 @@ void PrefsWindow::drawSidebar(ID2D1DeviceContext* d2d) {
     const Font body = font(t.itemTextSize);
     const float tx = sr.x + pt(t.searchTextX), tr = sr.right() - pt(24);
     if (query_.empty()) design().drawText(d2d, body, L"Поиск", D2D1::RectF(tx, sr.y, tr, sr.bottom()), brush(c.searchText, sf));
-    else design().drawText(d2d, body, query_, D2D1::RectF(tx, sr.y, tr, sr.bottom()), brush(c.label));
+    else design().drawTextRaw(d2d, body, query_, D2D1::RectF(tx, sr.y, tr, sr.bottom()), brush(c.label));
     if (searchFocused_ && active_ && caretOn_) {
-        const float x = tx + (query_.empty() ? -pt(1) : std::min(design().measure(body, query_), tr - tx)) + pt(1);
+        const float x = tx + (query_.empty() ? -pt(1) : std::min(design().measureRaw(body, query_), tr - tx)) + pt(1);
         const float ch = pt(15);
         d2d->FillRectangle(D2D1::RectF(x, sr.cy() - ch / 2, x + std::max(1.0f, pt(1.5f)), sr.cy() + ch / 2), brush(c.focusRing, 2.0f));
     }

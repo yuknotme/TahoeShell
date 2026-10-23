@@ -3,6 +3,7 @@
 #include "core/Log.h"
 #include "platform/AppIdentity.h"
 #include "settings/PrefsBuild.h"
+#include "core/Lang.h"
 #include "settings/WinSettings.h"
 
 #include <lm.h>
@@ -61,11 +62,11 @@ int consentCount(const std::wstring& key) {
     return n;
 }
 
-// Порядок как у Mac: сначала по-русски по алфавиту, латиница — после
+// Порядок как у Mac: сначала по алфавиту языка интерфейса (по-русски — кириллица, латиница после; по-английски — наоборот)
 bool ruFirstLess(const std::wstring& a, const std::wstring& b) {
     const bool la = !a.empty() && a[0] < 0x400, lb = !b.empty() && b[0] < 0x400;
-    if (la != lb) return lb;
-    return CompareStringEx(L"ru-RU", NORM_IGNORECASE, a.c_str(), -1, b.c_str(), -1, nullptr, nullptr, 0) == CSTR_LESS_THAN;
+    if (la != lb) return lang::en() ? la : lb;
+    return CompareStringEx(lang::localeName(), NORM_IGNORECASE, a.c_str(), -1, b.c_str(), -1, nullptr, nullptr, 0) == CSTR_LESS_THAN;
 }
 
 bool consentAllowed(const std::wstring& key) {
@@ -203,11 +204,11 @@ void registerPeoplePanes(Registry& r) {
         g2.rowHeight = 42;
         p.groups.push_back(std::move(g2));
         Row pc = nav("acc.device", win::computerName(), icon("desktopcomputer", tint::gray, 0.58f), "general/about");
-        pc.subtitle = L"Этот компьютер — " + win::modelName();
+        pc.subtitle = lang::trf(L"Этот компьютер — {0}", {win::modelName()});
         p.groups.push_back(group({pc}, L"Устройства"));
-        p.buttons.push_back(footer(L"Выйти…", [c] {
+        p.buttons.push_back(footer(lang::trc(L"сеанс", L"Выйти…"), [c] {
             c.alert(L"Завершить сеанс?", L"Все программы будут закрыты. Несохранённые данные могут быть потеряны.",
-                    {{L"Отменить", {}, false, true}, {L"Выйти", [] { ExitWindowsEx(EWX_LOGOFF, SHTDN_REASON_MAJOR_OTHER | SHTDN_REASON_FLAG_PLANNED); }, true}});
+                    {{L"Отменить", {}, false, true}, {lang::trc(L"сеанс", L"Выйти"), [] { ExitWindowsEx(EWX_LOGOFF, SHTDN_REASON_MAJOR_OTHER | SHTDN_REASON_FLAG_PLANNED); }, true}});
         }));
         return p;
     });
@@ -229,7 +230,7 @@ void registerPeoplePanes(Registry& r) {
             const bool on = consentAllowed(key);
             const int n = consentCount(key);
             Row row = nav(std::string("priv.") + cap.id, cap.title, icon(cap.symbol, cap.tint, 0.58f), std::string("privacy/cap:") + cap.id);
-            if (cap.kind == 1) row.subtitle = !on ? L"Выкл." : n ? std::to_wstring(n) + L" приложен." : L"Нет";
+            if (cap.kind == 1) row.subtitle = !on ? lang::tr(L"Выкл.") : n ? lang::plural(n, L"приложен.", L"приложен.", L"приложен.", L"app", L"apps") : lang::tr(L"Нет");
             else row.value = on ? std::to_wstring(n) : L"Выкл.";
             row.iconSize = 22; // [M] s8: значок 22 и у строки с подзаголовком
             row.keywords = {"доступ", "разрешения", narrow(cap.what)};
@@ -301,7 +302,7 @@ void registerPeoplePanes(Registry& r) {
         const bool deviceDenied = toLower(win::regString(HKEY_LOCAL_MACHINE, key.c_str(), L"Value", L"Allow")) == L"deny";
         // [M] s8: «Службы геолокации» — переключатель с описанием «Разрешить этим приложениям и службам …»
         Row master = toggle("cap.master", cap->title, [key] { return consentAllowed(key); }, [key](bool on) { setConsent(key, on); },
-                            std::wstring(L"Разрешить этим приложениям ") + cap->what + L".");
+                            lang::trf(L"Разрешить этим приложениям {0}.", {lang::tr(cap->what)}));
         if (deviceDenied) {
             master.enabled = false;
             master.desc = L"Доступ выключен для всего компьютера администратором.";

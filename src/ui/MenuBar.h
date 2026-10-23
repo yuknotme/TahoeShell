@@ -65,6 +65,7 @@ public:
     // Для MenuController
     int titleAt(POINT screen) const;
     int titleCount() const { return (int)titles_.size(); }
+    const std::wstring& testClockText() const { return clockText_; } // самопроверка: часы на языке интерфейса
     RECT titleScreenRect(int index) const;
     LONG screenBottom() const { return monitor_.rect.top + (LONG)height_; }
     std::vector<MenuItem> buildMenu(int index);

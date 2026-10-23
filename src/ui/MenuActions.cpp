@@ -1,4 +1,5 @@
 #include "ui/MenuActions.h"
+#include "core/Lang.h"
 #include "core/Log.h"
 #include "platform/Launcher.h"
 #include "platform/WindowTracker.h"
@@ -62,7 +63,7 @@ bool enableShutdownPrivilege() {
 }
 
 bool confirm(const wchar_t* text) {
-    return MessageBoxW(nullptr, text, L"TahoeShell", MB_YESNO | MB_ICONQUESTION | MB_TOPMOST | MB_SETFOREGROUND) == IDYES;
+    return MessageBoxW(nullptr, lang::tr(text).c_str(), L"TahoeShell", MB_YESNO | MB_ICONQUESTION | MB_TOPMOST | MB_SETFOREGROUND) == IDYES;
 }
 
 std::wstring userName() {
@@ -204,7 +205,7 @@ bool runBuiltinAction(const std::string& name, HWND fg, WindowTracker* tracker) 
         if (confirm(L"Вы действительно хотите выключить компьютер?") && enableShutdownPrivilege())
             ExitWindowsEx(EWX_POWEROFF, SHTDN_REASON_MAJOR_OTHER | SHTDN_REASON_FLAG_PLANNED);
     } else if (name == "logout") {
-        std::wstring q = L"Вы действительно хотите завершить сеанс «" + userName() + L"»?";
+        std::wstring q = lang::trf(L"Вы действительно хотите завершить сеанс {0}?", {lang::quoted(userName())});
         if (confirm(q.c_str())) ExitWindowsEx(EWX_LOGOFF, 0);
     } else {
         TLOG("menu: unknown action %s", name.c_str());

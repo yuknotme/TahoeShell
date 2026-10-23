@@ -1,4 +1,5 @@
 #include "settings/WinSettings.h"
+#include "core/Lang.h"
 #include "core/Log.h"
 
 #include <sddl.h>
@@ -238,17 +239,15 @@ uint64_t memoryBytes() {
 std::wstring formatBytes(uint64_t b) {
     // Как в macOS: десятичные гигабайты с двумя знаками («186,82 ГБ»), целые — без дробной части
     const double gb = b / 1e9;
-    wchar_t buf[64];
-    if (b >= 1000000000000ull) swprintf_s(buf, L"%.2f ТБ", b / 1e12);
-    else if (b >= 1000000000ull) {
-        if (std::abs(gb - std::round(gb)) < 0.005 || b % (1ull << 30) == 0) swprintf_s(buf, L"%.0f ГБ", b % (1ull << 30) == 0 ? b / double(1ull << 30) : gb);
-        else swprintf_s(buf, L"%.2f ГБ", gb);
-    } else if (b >= 1000000ull) swprintf_s(buf, L"%.1f МБ", b / 1e6);
-    else swprintf_s(buf, L"%.0f КБ", b / 1e3);
-    std::wstring s = buf;
-    for (wchar_t& c : s)
-        if (c == L'.') c = L',';
-    return s;
+    // Число — с разделителем языка («186,82 ГБ» / «186.82 GB»), единицы — на языке интерфейса
+    if (b >= 1000000000000ull) return lang::number(b / 1e12, 2) + L" " + lang::tr(L"ТБ");
+    if (b >= 1000000000ull) {
+        if (std::abs(gb - std::round(gb)) < 0.005 || b % (1ull << 30) == 0)
+            return lang::number(b % (1ull << 30) == 0 ? b / double(1ull << 30) : gb, 0) + L" " + lang::tr(L"ГБ");
+        return lang::number(gb, 2) + L" " + lang::tr(L"ГБ");
+    }
+    if (b >= 1000000ull) return lang::number(b / 1e6, 1) + L" " + lang::tr(L"МБ");
+    return lang::number(b / 1e3, 0) + L" " + lang::tr(L"КБ");
 }
 
 std::wstring biosSerial() {

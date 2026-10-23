@@ -1,5 +1,6 @@
 #pragma once
 #include "settings/PrefsApp.h"
+#include "core/Lang.h"
 
 // Короткие конструкторы строк для описаний панелей (Panes*.cpp)
 namespace tahoe::prefs::b {
@@ -60,11 +61,16 @@ inline Row headerCard(std::string id, std::wstring title, Icon ic, std::wstring 
     return r;
 }
 
-// Число и слово в нужной форме: 1 минута, 2 минуты, 5 минут
-inline std::wstring ruCount(long long n, const wchar_t* one, const wchar_t* few, const wchar_t* many) {
-    const long long m10 = n % 10, m100 = n % 100;
-    const wchar_t* w = (m10 == 1 && m100 != 11) ? one : (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) ? few : many;
-    return std::to_wstring(n) + L" " + w;
+// Справка «?» — руководство пользователя Mac на языке интерфейса
+inline std::wstring appleHelp(const wchar_t* topic) {
+    return std::wstring(L"https://support.apple.com/") + (lang::en() ? L"en-us" : L"ru-ru") + L"/guide/mac-help/" + topic + L"/mac";
+}
+
+// Срок в меню: «1 минута», «2 минуты», «5 минут» — у английского Mac «For 1 minute», «For 2 minutes»
+inline std::wstring forCount(long long n, const wchar_t* one, const wchar_t* few, const wchar_t* many, const wchar_t* enOne,
+                             const wchar_t* enMany) {
+    const std::wstring s = lang::plural(n, one, few, many, enOne, enMany);
+    return lang::en() ? L"For " + s : s;
 }
 
 inline Row nav(std::string id, std::wstring title, Icon ic, std::string target, std::wstring value = {}) {

@@ -1,4 +1,5 @@
 #include "ui/ViewOptionsWindow.h"
+#include "core/Lang.h"
 #include "design/Design.h"
 #include "platform/ShellOps.h"
 #include "render/Draw2D.h"
@@ -94,7 +95,7 @@ void ViewOptionsWindow::drawBody(ID2D1DeviceContext* d2d, float a) {
     // «Размер значка: 48 × 48» и ползунок с делениями, как в Tahoe [M] rec17: ручка — вертикальная «таблетка», дорожка
     // слева от неё светлее (в активном окне — цвет акцента), точки-деления сразу под дорожкой
     const bool dark = env_.cfg->isDark();
-    const std::wstring label = L"Размер значка:  " + std::to_wstring(iconSize_) + L" × " + std::to_wstring(iconSize_);
+    const std::wstring label = lang::trf(L"Размер значка:  {0} × {0}", {std::to_wstring(iconSize_)});
     design().drawText(d2d, bold, label, D2D1::RectF(x0, slider_.y - P(24), right, slider_.y - P(4)), col(pal.label, a));
     design().drawSymbol(d2d, "doc.fill", D2D1::Point2F(P(d.viewSmallDocX), slider_.cy()), P(d.viewSmallDoc), col(pal.secondaryLabel, a));
     design().drawSymbol(d2d, "doc.fill", D2D1::Point2F(width_ - P(d.viewBigDocRight), slider_.cy()), P(d.viewBigDoc), col(pal.secondaryLabel, a));
@@ -241,7 +242,7 @@ void QuickLookWindow::load() {
     const std::wstring p = items_[index_];
     const size_t slash = p.find_last_of(L"\\/");
     title_ = (slash == std::wstring::npos ? p : p.substr(slash + 1)) +
-             (items_.size() > 1 ? L"  (" + std::to_wstring(index_ + 1) + L" из " + std::to_wstring(items_.size()) + L")" : L"");
+             (items_.size() > 1 ? L"  (" + lang::trf(L"{0} из {1}", {std::to_wstring(index_ + 1), std::to_wstring(items_.size())}) + L")" : std::wstring());
     image_.Reset();
     info_.clear();
     invalidate();
@@ -264,12 +265,10 @@ void QuickLookWindow::load() {
             }
             ULONGLONG size = 0;
             if (SUCCEEDED(si->GetUInt64(PKEY_Size, &size)) && size) {
-                wchar_t buf[48]{};
+                // «135,8 КБ» / «135.8 KB» — число и единицы на языке интерфейса
                 const double v = size >= 1000000000 ? size / 1e9 : size >= 1000000 ? size / 1e6 : size / 1e3;
-                swprintf(buf, 48, L"%.1f %s", v, size >= 1000000000 ? L"ГБ" : size >= 1000000 ? L"МБ" : L"КБ");
-                for (wchar_t* c = buf; *c; ++c)
-                    if (*c == L'.') *c = L',';
-                info += (info.empty() ? L"" : L" — ") + std::wstring(buf);
+                const std::wstring unit = lang::tr(size >= 1000000000 ? L"ГБ" : size >= 1000000 ? L"МБ" : L"КБ");
+                info += (info.empty() ? L"" : L" — ") + lang::number(v, 1) + L" " + unit;
             }
         }
         postUi([this, gen, img, info, name] {
@@ -277,7 +276,7 @@ void QuickLookWindow::load() {
             image_ = makeBitmap(img);
             info_ = info;
             if (!name.empty())
-                title_ = name + (items_.size() > 1 ? L"  (" + std::to_wstring(index_ + 1) + L" из " + std::to_wstring(items_.size()) + L")" : L"");
+                title_ = name + (items_.size() > 1 ? L"  (" + lang::trf(L"{0} из {1}", {std::to_wstring(index_ + 1), std::to_wstring(items_.size())}) + L")" : std::wstring());
             invalidate();
         });
         CoUninitialize();

@@ -9,6 +9,7 @@
 
 #include "app/App.h"
 #include "core/Log.h"
+#include "core/Lang.h"
 
 #include <dbghelp.h>
 #include <setupapi.h>
@@ -43,6 +44,7 @@ struct Args {
     bool exitAfter = false;
     std::wstring selfTest;
     std::wstring appearance; // --appearance light|dark: оформление поверх настроек (только в памяти — для проверок)
+    std::wstring lang;       // --lang ru|en: язык интерфейса поверх настроек (снимки и проверки по умолчанию — русский)
     std::wstring backdrop;   // --backdrop <png>: стекло видит эту картинку вместо рабочего стола (сравнение с кадрами Mac)
     std::wstring specimen;
     std::wstring autostart;  // --autostart on|off: включить/выключить запуск при входе (задача планировщика + Run)
@@ -82,6 +84,7 @@ Args parseArgs() {
         else if (s == L"--exit-after") a.exitAfter = true;
         else if (s == L"--self-test" && i + 1 < argc) a.selfTest = argv[++i];
         else if (s == L"--appearance" && i + 1 < argc) a.appearance = argv[++i];
+        else if (s == L"--lang" && i + 1 < argc) a.lang = argv[++i];
         else if (s == L"--backdrop" && i + 1 < argc) a.backdrop = argv[++i];
         else if (s == L"--specimen" && i + 1 < argc) a.specimen = argv[++i];
         else if (s == L"--autostart" && i + 1 < argc) a.autostart = argv[++i];
@@ -245,9 +248,13 @@ int runWatchdog(const Args& args) {
         crashes.push_back(now);
         crashes.erase(std::remove_if(crashes.begin(), crashes.end(), [&](ULONGLONG t) { return now - t > 60000; }), crashes.end());
         if (crashes.size() >= 3) {
+            // Язык сообщения — из настроек TahoeShell (сторож их иначе не читает)
+            Config langCfg;
+            langCfg.load(args.configDir);
             MessageBoxW(nullptr,
-                        L"TahoeShell несколько раз завершился с ошибкой и остановлен.\n"
-                        L"Панель задач Windows возвращена. Подробности — в %LOCALAPPDATA%\\TahoeShell\\log-crash.txt",
+                        lang::tr(L"TahoeShell несколько раз завершился с ошибкой и остановлен.\n"
+                                 L"Панель задач Windows возвращена. Подробности — в %LOCALAPPDATA%\\TahoeShell\\log-crash.txt")
+                            .c_str(),
                         L"TahoeShell", MB_ICONWARNING);
             break;
         }
@@ -436,6 +443,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         o.snapshotDelay = args.snapshotDelay;
         o.backdrop = args.backdrop;
         o.appearance = args.appearance;
+        o.lang = args.lang;
         o.selfTest = args.selfTest;
         o.exitAfter = args.exitAfter;
         o.at = args.at;
@@ -477,7 +485,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     // OLE (а не только COM) — для перетаскивания файлов из Проводника на Dock
     if (FAILED(OleInitialize(nullptr))) return 3;
     AppOptions opts{args.configDir, args.shaderDir, args.snapshot, args.hover, args.openMenu, args.exitAfter, args.selfTest, args.appearance,
-                    args.backdrop, args.desktopMenu, args.openCc};
+                    args.backdrop, args.desktopMenu, args.openCc, args.lang};
     int code = 0;
     {
         App app;

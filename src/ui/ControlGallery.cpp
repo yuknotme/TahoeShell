@@ -400,13 +400,13 @@ void ControlGallery::drawSidebar(ID2D1DeviceContext* d2d, float a) {
         design().drawText(d2d, body, L"Поиск", D2D1::RectF(tx, sr.y, tr, sr.bottom()), brush_.Get());
     } else {
         brush_->SetColor(withAlpha(dark ? pal.label : Color{0, 0, 0, 0.85f}, a));
-        design().drawText(d2d, body, query_, D2D1::RectF(tx, sr.y, tr, sr.bottom()), brush_.Get());
+        design().drawTextRaw(d2d, body, query_, D2D1::RectF(tx, sr.y, tr, sr.bottom()), brush_.Get());
         const RectF cr = clearRect();
         brush_->SetColor(withAlpha(dark ? pal.tertiaryLabel : Color{0, 0, 0, 0.5f}, a));
         design().drawSymbol(d2d, "xmark.circle.fill", D2D1::Point2F(cr.cx(), cr.cy()), P(13), brush_.Get());
     }
     if (searchFocused_ && active_ && caretOn_) {
-        const float x = tx + (query_.empty() ? -P(1) : std::min(design().measure(body, query_), tr - tx)) + P(1);
+        const float x = tx + (query_.empty() ? -P(1) : std::min(design().measureRaw(body, query_), tr - tx)) + P(1);
         const float ch = P(15);
         brush_->SetColor(withAlpha(pal.accent, a));
         d2d->FillRectangle(D2D1::RectF(x, sr.cy() - ch / 2, x + std::max(1.0f, P(1.5f)), sr.cy() + ch / 2), brush_.Get());

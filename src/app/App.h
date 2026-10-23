@@ -52,6 +52,7 @@ struct AppOptions {
     // --open-cc [wifi|sound|display|bluetooth]: перед снимком открыть Пункт управления (и подробную панель);
     // снимок — <снимок>-cc.png, место окна на экране — <снимок>-cc.txt
     std::wstring openCc;
+    std::wstring lang; // --lang ru|en: язык интерфейса поверх настроек; самопроверка и снимки без него — русский
 };
 
 class App {

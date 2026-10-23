@@ -1,4 +1,5 @@
 #include "ui/DesktopMenu.h"
+#include "core/Lang.h"
 #include "core/Log.h"
 #include "platform/Launcher.h"
 #include "platform/ShellOps.h"
@@ -15,11 +16,7 @@ namespace tahoe {
 namespace {
 
 // «3 объекта», «5 объектов»
-std::wstring objects(size_t n) {
-    const size_t m10 = n % 10, m100 = n % 100;
-    const wchar_t* w = (m10 == 1 && m100 != 11) ? L"объект" : (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) ? L"объекта" : L"объектов";
-    return std::to_wstring(n) + L" " + w;
-}
+std::wstring objects(size_t n) { return lang::plural((long long)n, L"объект", L"объекта", L"объектов", L"Item", L"Items"); }
 
 bool widgetsInstalled() {
     UINT32 count = 0, len = 0;
@@ -310,7 +307,7 @@ std::vector<MenuItem> DesktopMenu::build(const Context& c) {
                 const auto list = shellops::openWithApps(p);
                 for (size_t i = 0; i < list.size(); ++i) {
                     MenuItem a;
-                    a.title = list[i].name + (list[i].isDefault ? L" (по умолчанию)" : L"");
+                    a.title = list[i].name + (list[i].isDefault ? L" " + lang::tr(L"(по умолчанию)") : std::wstring());
                     a.action = [this, p, i] { runOp([p, i] { shellops::openWith(p, (int)i); }); };
                     if (list[i].isDefault) apps.insert(apps.begin(), a);
                     else apps.push_back(a);
@@ -334,7 +331,7 @@ std::vector<MenuItem> DesktopMenu::build(const Context& c) {
         }));
         if (!multi && allFs) m.push_back(item(L"Переименовать", "pencil", [this, idx = f.index] { rename(idx); }));
         if (allFs) {
-            const std::wstring zipTitle = multi ? L"Сжать " + objects(c.items.size()) : L"Сжать файл «" + f.name + L"»";
+            const std::wstring zipTitle = multi ? lang::trf(L"Сжать {0}", {objects(c.items.size())}) : lang::trf(L"Сжать файл {0}", {lang::quoted(f.name)});
             m.push_back(item(zipTitle, "doc.zipper", [this, paths] {
                 runOp([this, paths] {
                     const std::wstring zip = shellops::compress(paths);
@@ -354,12 +351,12 @@ std::vector<MenuItem> DesktopMenu::build(const Context& c) {
                 });
             }));
         }
-        m.push_back(item(multi ? L"Быстрый просмотр (" + std::to_wstring(c.items.size()) + L")" : L"Быстрый просмотр", "eye", [this, parsing] {
+        m.push_back(item(multi ? lang::trf(L"Быстрый просмотр ({0})", {std::to_wstring(c.items.size())}) : lang::tr(L"Быстрый просмотр"), "eye", [this, parsing] {
             if (onQuickLook) onQuickLook(parsing);
         }));
         m.push_back(MenuItem::sep());
         if (allFs) {
-            m.push_back(item(multi ? L"Скопировать " + objects(c.items.size()) : L"Скопировать", "doc.on.doc",
+            m.push_back(item(multi ? lang::trf(L"Скопировать {0}", {objects(c.items.size())}) : lang::tr(L"Скопировать"), "doc.on.doc",
                              [this, paths] { runOp([paths] { shellops::copyToClipboard(paths, false); }); }));
             // В Finder вырезать нельзя (перемещают вставкой с ⌥) — в Windows это привычное действие, оставляем
             m.push_back(item(L"Вырезать", "scissors", [this, paths] { runOp([paths] { shellops::copyToClipboard(paths, true); }); }));

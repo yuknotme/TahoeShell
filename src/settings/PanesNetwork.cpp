@@ -1,6 +1,7 @@
 // Wi-Fi, Bluetooth, Сеть — по Mac пользователя [M] s2, s7; всё — настоящие настройки Windows
 #include "core/Log.h"
 #include "settings/PrefsBuild.h"
+#include "core/Lang.h"
 #include "settings/WinSettings.h"
 
 #include <winsock2.h>
@@ -118,8 +119,8 @@ Icon adapterIcon(const Adapter& a) {
 
 std::wstring speedText(uint64_t bps) {
     if (!bps || bps == (uint64_t)-1) return L"";
-    if (bps >= 1000000000ull) return std::to_wstring(bps / 1000000000ull) + L" Гбит/с";
-    return std::to_wstring(bps / 1000000ull) + L" Мбит/с";
+    if (bps >= 1000000000ull) return lang::trf(L"{0} Гбит/с", {std::to_wstring(bps / 1000000000ull)});
+    return lang::trf(L"{0} Мбит/с", {std::to_wstring(bps / 1000000ull)});
 }
 
 // ───────────────────────────── брандмауэр ─────────────────────────────
@@ -288,7 +289,7 @@ void registerNetworkPanes(Registry& r) {
                     if (a.type == IF_TYPE_IEEE80211) adapterSheet(c, a);
             }));
         } else if (!st.ssid.empty()) {
-            top.push_back(status("wifi.on", st.ssid + L" — подключено", c.win->C().statusOn, L"Подробнее…", [c] {
+            top.push_back(status("wifi.on", lang::trf(L"{0} — подключено", {st.ssid}), c.win->C().statusOn, L"Подробнее…", [c] {
                 for (const Adapter& a : adapters())
                     if (a.type == IF_TYPE_IEEE80211) adapterSheet(c, a);
             }));
@@ -346,7 +347,7 @@ void registerNetworkPanes(Registry& r) {
                                          [c, n, prof, iface](const std::string& k) {
                                              if (k == "connect" && !win::sandboxBlocks(L"подключение к Wi-Fi: " + n.ssid)) c.devices().connectWifi(n);
                                              if (k == "forget")
-                                                 c.alert(L"Удалить сеть «" + n.ssid + L"» из списка?", L"Компьютер больше не будет подключаться к ней сам.",
+                                                 c.alert(lang::trf(L"Удалить сеть {0} из списка?", {lang::quoted(n.ssid)}), L"Компьютер больше не будет подключаться к ней сам.",
                                                          {{L"Отменить", {}, false, true}, {L"Удалить", [prof, iface] {
                                                                HANDLE h = nullptr;
                                                                DWORD ver = 0;
@@ -368,7 +369,7 @@ void registerNetworkPanes(Registry& r) {
                     // Защищённая сеть без профиля — лист с паролем
                     auto pass = std::make_shared<std::wstring>();
                     Sheet s;
-                    s.title = L"Сеть Wi-Fi «" + n.ssid + L"» требует пароль WPA2";
+                    s.title = lang::trf(L"Сеть Wi-Fi {0} требует пароль WPA2", {lang::quoted(n.ssid)});
                     Row f;
                     f.kind = Kind::Field;
                     f.id = "wifi.password";
@@ -397,7 +398,7 @@ void registerNetworkPanes(Registry& r) {
             std::vector<Row> rows;
             for (const std::wstring& pr : profiles) {
                 rows.push_back(button("wifi.known." + narrow(pr), pr, L"Забыть…", [c, pr, iface] {
-                    c.alert(L"Забыть сеть «" + pr + L"»?", L"Компьютер больше не будет подключаться к ней сам.",
+                    c.alert(lang::trf(L"Забыть сеть {0}?", {lang::quoted(pr)}), L"Компьютер больше не будет подключаться к ней сам.",
                             {{L"Отменить", {}, false, true}, {L"Забыть", [pr, iface] {
                                   HANDLE h = nullptr;
                                   DWORD ver = 0;

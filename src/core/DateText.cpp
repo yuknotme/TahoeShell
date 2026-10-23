@@ -1,8 +1,10 @@
 #include "core/DateText.h"
+#include "core/Lang.h"
 
 namespace tahoe {
 
-std::wstring formatDate(const SYSTEMTIME& st, const std::wstring& format, const std::wstring& locale) {
+std::wstring formatDate(const SYSTEMTIME& st, const std::wstring& format, const std::wstring& localeSetting) {
+    const std::wstring locale = localeSetting == L"auto" ? std::wstring(lang::localeName()) : localeSetting;
     std::wstring fmt = format;
     // Русский сокращённый месяц (родительный падеж, как после числа) — по ICU, как у Mac: подставляем литералом
     if (locale.rfind(L"ru", 0) == 0 && st.wMonth >= 1 && st.wMonth <= 12) {
@@ -23,6 +25,13 @@ std::wstring formatDate(const SYSTEMTIME& st, const std::wstring& format, const 
     if (!GetDateFormatEx(locale.empty() ? LOCALE_NAME_USER_DEFAULT : locale.c_str(), 0, &st, fmt.c_str(), out, (int)std::size(out), nullptr))
         GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, 0, &st, format.c_str(), out, (int)std::size(out), nullptr);
     return out;
+}
+
+std::wstring menuBarDateFormat(const std::wstring& format) {
+    if (!lang::en()) return format;
+    if (format == L"ddd, d MMM") return L"ddd MMM d";
+    if (format == L"d MMM") return L"MMM d";
+    return format;
 }
 
 } // namespace tahoe

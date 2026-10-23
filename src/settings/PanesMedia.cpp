@@ -6,6 +6,7 @@
 #include "render/Draw2D.h"
 #include "settings/AudioEndpoints.h"
 #include "settings/PrefsBuild.h"
+#include "core/Lang.h"
 #include "settings/WinSettings.h"
 
 #include <endpointvolume.h>
@@ -82,7 +83,7 @@ void applyMode(const Ctx& c, const std::wstring& dev, DEVMODEW next) {
     s.title = L"Сохранить эти параметры дисплея?";
     s.message = L"Если не ответить, через 15 с вернутся прежние.";
     s.icon = icon("display", tint::blue, 0.6f);
-    s.buttons = {{L"Сохранить", {}, true, false}, {L"Вернуть", revert, false, true}};
+    s.buttons = {{lang::trc(L"дисплей", L"Сохранить"), {}, true, false}, {L"Вернуть", revert, false, true}};
     PrefsWindow* w = c.win;
     s.tick = [left, revert, w](double dt) mutable {
         const int before = (int)std::ceil(*left);
@@ -496,7 +497,7 @@ Group stripGroup(const Ctx& c, std::string id, std::wstring title, std::vector<W
     g.flush = true;
     g.id = id;
     if (n > fit) {
-        g.titleLink = g_expanded[id] ? L"Показать меньше" : L"Показать все (" + std::to_wstring(count) + L")";
+        g.titleLink = g_expanded[id] ? lang::tr(L"Показать меньше") : lang::trf(L"Показать все ({0})", {std::to_wstring(count)});
         g.titleLinkAction = [c, id] {
             g_expanded[id] = !g_expanded[id];
             c.refresh();
@@ -853,7 +854,7 @@ void registerMediaPanes(Registry& r) {
             const bool sameAspect = maxH && std::abs((double)m.w / m.h - (double)maxW / maxH) < 0.02;
             if (!g_allModes && (!sameAspect || res.size() >= 4)) continue;
             Option o = opt(std::to_string(m.w) + "x" + std::to_string(m.h),
-                           std::to_wstring(m.w) + L" × " + std::to_wstring(m.h) + (m.w == maxW && m.h == maxH ? L" (по умолчанию)" : L""));
+                           std::to_wstring(m.w) + L" × " + std::to_wstring(m.h) + (m.w == maxW && m.h == maxH ? L" " + lang::tr(L"(по умолчанию)") : std::wstring()));
             res.push_back(o);
         }
         Row list;
@@ -886,7 +887,7 @@ void registerMediaPanes(Registry& r) {
             std::vector<Option> rates;
             std::set<DWORD> hz;
             for (const Mode& m : modes)
-                if (m.w == cur.dmPelsWidth && m.h == cur.dmPelsHeight && hz.insert(m.hz).second) rates.push_back(opt(std::to_string(m.hz), std::to_wstring(m.hz) + L" Гц"));
+                if (m.w == cur.dmPelsWidth && m.h == cur.dmPelsHeight && hz.insert(m.hz).second) rates.push_back(opt(std::to_string(m.hz), lang::trf(L"{0} Гц", {std::to_wstring(m.hz)})));
             std::sort(rates.begin(), rates.end(), [](const Option& a, const Option& b) { return std::stoul(a.key) > std::stoul(b.key); });
             monRows.push_back(popup("displays.refresh", L"Частота обновления", rates, [cur] { return std::to_string(cur.dmDisplayFrequency); },
                                     [c, dev, cur](const std::string& v) {
@@ -913,7 +914,7 @@ void registerMediaPanes(Registry& r) {
             const DWORD orient = cur.dmDisplayOrientation;
             UINT dx = 96, dy = 96;
             GetDpiForMonitor(sel.handle, MDT_EFFECTIVE_DPI, &dx, &dy);
-            Row scale = info("displays.scale", L"Масштаб", std::to_wstring(dx * 100 / 96) + L" %");
+            Row scale = info("displays.scale", L"Масштаб", lang::percent(dx * 100 / 96));
             scale.info = true;
             scale.infoAction = [c] {
                 c.alert(L"Масштаб", L"У Windows нет открытого способа менять масштаб из других программ — это делается в «Параметрах Windows».",
@@ -1066,9 +1067,10 @@ void registerMediaPanes(Registry& r) {
                 if (i == 0) {
                     ComPtr<IFileOpenDialog> dlg;
                     if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&dlg)))) {
-                        COMDLG_FILTERSPEC spec[] = {{L"Изображения", L"*.jpg;*.jpeg;*.png;*.bmp;*.webp"}};
+                        const std::wstring images = lang::tr(L"Изображения");
+                        COMDLG_FILTERSPEC spec[] = {{images.c_str(), L"*.jpg;*.jpeg;*.png;*.bmp;*.webp"}};
                         dlg->SetFileTypes(1, spec);
-                        dlg->SetTitle(L"Выберите фото для обоев");
+                        dlg->SetTitle(lang::tr(L"Выберите фото для обоев").c_str());
                         if (SUCCEEDED(dlg->Show(c.win->hwnd()))) {
                             ComPtr<IShellItem> it;
                             LPWSTR path = nullptr;
@@ -1180,7 +1182,7 @@ void registerMediaPanes(Registry& r) {
         p.groups.push_back(group({list}));
         {
             std::vector<Option> to;
-            for (int m : {1, 2, 3, 5, 10, 15, 20, 30}) to.push_back(opt(std::to_string(m * 60), ruCount(m, L"минута", L"минуты", L"минут")));
+            for (int m : {1, 2, 3, 5, 10, 15, 20, 30}) to.push_back(opt(std::to_string(m * 60), forCount(m, L"минута", L"минуты", L"минут", L"minute", L"minutes")));
             to.push_back(opt("3600", L"1 час"));
             to.push_back(opt("0", L"Никогда", true));
             Row when = popup("lock.saver", L"Запускать заставку при бездействии", to,

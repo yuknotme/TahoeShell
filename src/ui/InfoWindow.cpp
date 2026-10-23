@@ -1,4 +1,5 @@
 #include "ui/InfoWindow.h"
+#include "core/Lang.h"
 #include "core/Log.h"
 #include "design/Design.h"
 #include "platform/ShellOps.h"
@@ -14,10 +15,14 @@ namespace tahoe {
 
 namespace {
 
-// Русские сокращения месяцев и полные названия — как в Finder («3 сент. 2026 г.», «21 октября 2026 г.»)
+// Сокращения месяцев и полные названия — как в Finder («3 сент. 2026 г.», «21 октября 2026 г.»; по-английски
+// «Sep 3, 2026», «October 21, 2026»)
 const wchar_t* kMonthShort[12] = {L"янв.", L"февр.", L"мар.", L"апр.", L"мая", L"июн.", L"июл.", L"авг.", L"сент.", L"окт.", L"нояб.", L"дек."};
 const wchar_t* kMonthLong[12] = {L"января", L"февраля", L"марта", L"апреля", L"мая", L"июня",
                                  L"июля", L"августа", L"сентября", L"октября", L"ноября", L"декабря"};
+const wchar_t* kMonthShortEn[12] = {L"Jan", L"Feb", L"Mar", L"Apr", L"May", L"Jun", L"Jul", L"Aug", L"Sep", L"Oct", L"Nov", L"Dec"};
+const wchar_t* kMonthLongEn[12] = {L"January", L"February", L"March", L"April", L"May", L"June",
+                                   L"July", L"August", L"September", L"October", L"November", L"December"};
 
 bool localTime(FILETIME ft, SYSTEMTIME& st) {
     if (ft.dwHighDateTime == 0 && ft.dwLowDateTime == 0) return false;
@@ -34,12 +39,16 @@ std::wstring timeOf(const SYSTEMTIME& st) {
 std::wstring dateShort(FILETIME ft) {
     SYSTEMTIME st{};
     if (!localTime(ft, st)) return L"—";
+    if (lang::en()) // «Oct 23, 2026 at 10:36 AM»
+        return std::wstring(kMonthShortEn[st.wMonth - 1]) + L" " + std::to_wstring(st.wDay) + L", " + std::to_wstring(st.wYear) + L" at " + timeOf(st);
     return std::to_wstring(st.wDay) + L" " + kMonthShort[st.wMonth - 1] + L" " + std::to_wstring(st.wYear) + L" г., " + timeOf(st);
 }
 
 std::wstring dateLong(FILETIME ft) {
     SYSTEMTIME st{};
     if (!localTime(ft, st)) return L"—";
+    if (lang::en()) // «October 23, 2026 at 10:36 AM»
+        return std::wstring(kMonthLongEn[st.wMonth - 1]) + L" " + std::to_wstring(st.wDay) + L", " + std::to_wstring(st.wYear) + L" at " + timeOf(st);
     return std::to_wstring(st.wDay) + L" " + kMonthLong[st.wMonth - 1] + L" " + std::to_wstring(st.wYear) + L" г. в " + timeOf(st);
 }
 
@@ -56,16 +65,16 @@ std::wstring dateRelative(FILETIME ft) {
         return (((uint64_t)f.dwHighDateTime << 32) | f.dwLowDateTime) / 864000000000ull;
     };
     const uint64_t a = dayNo(st), b = dayNo(now);
-    if (a == b) return L"Сегодня, " + timeOf(st);
-    if (a + 1 == b) return L"Вчера, " + timeOf(st);
+    if (a == b) return lang::trf(L"Сегодня, {0}", {timeOf(st)});
+    if (a + 1 == b) return lang::trf(L"Вчера, {0}", {timeOf(st)});
     return dateShort(ft);
 }
 
-// Разряды через узкий неразрывный пробел: «545 209 997»
+// Разряды через узкий неразрывный пробел: «545 209 997»; по-английски — запятые: «545,209,997»
 std::wstring groupDigits(uint64_t v) {
     std::wstring s = std::to_wstring(v), out;
     for (size_t i = 0; i < s.size(); ++i) {
-        if (i && (s.size() - i) % 3 == 0) out += L' ';
+        if (i && (s.size() - i) % 3 == 0) out += lang::en() ? L',' : L' ';
         out += s[i];
     }
     return out;
@@ -73,20 +82,15 @@ std::wstring groupDigits(uint64_t v) {
 
 // Как Finder — десятичные единицы: «12 КБ», «545,2 МБ», «1,23 ГБ»
 std::wstring human(uint64_t b) {
-    if (b < 1000) return std::to_wstring(b) + L" байт";
-    const wchar_t* units[] = {L"КБ", L"МБ", L"ГБ", L"ТБ"};
+    if (b < 1000) return lang::trf(L"{0} байт", {std::to_wstring(b)});
+    const std::wstring units[] = {lang::tr(L"КБ"), lang::tr(L"МБ"), lang::tr(L"ГБ"), lang::tr(L"ТБ")};
     double v = b / 1000.0;
     int u = 0;
     while (v >= 1000 && u < 3) {
         v /= 1000;
         ++u;
     }
-    wchar_t buf[48]{};
-    if (u == 0) swprintf(buf, 48, L"%.0f %s", v, units[u]);
-    else swprintf(buf, 48, u == 1 ? L"%.1f %s" : L"%.2f %s", v, units[u]);
-    for (wchar_t* c = buf; *c; ++c)
-        if (*c == L'.') *c = L',';
-    return buf;
+    return lang::number(v, u == 0 ? 0 : u == 1 ? 1 : 2) + L" " + units[u];
 }
 
 std::wstring takeStr(PWSTR s) {
@@ -173,7 +177,7 @@ void readAccess(const std::wstring& path, InfoWindow::Data& d) {
         }
         a.group = use == SidTypeGroup || use == SidTypeWellKnownGroup || use == SidTypeAlias;
         a.me = mySid && EqualSid(mySid, (PSID)e.sid.data());
-        if (a.me) a.name += L" (я)";
+        if (a.me) a.name += L" " + lang::tr(L"(я)");
         a.rights = rightsText(e.allow, e.deny);
         d.access.push_back(std::move(a));
     }
@@ -239,7 +243,7 @@ void InfoWindow::openFor(const std::wstring& parsing, const MonitorInfo& monitor
     icon_.Reset();
     preview_.Reset();
     titleIcon_.Reset();
-    title_ = data_.name + L" — свойства";
+    title_ = lang::trf(L"{0} — свойства", {data_.name});
     windowTitle = title_;
     for (Section& s : sections_) s.open = true;
     const auto& d = env_.cfg->theme().desktopWindows;
@@ -414,16 +418,16 @@ void InfoWindow::apply(Data d, uint64_t gen) {
     icon_ = makeBitmap(data_.icon);
     preview_ = makeBitmap(data_.preview);
     titleIcon_ = icon_;
-    title_ = data_.name + L" — свойства";
+    title_ = lang::trf(L"{0} — свойства", {data_.name});
     relayout();
     invalidate();
 }
 
 std::wstring InfoWindow::sizeLine() const {
     if (!data_.sizeKnown) return data_.folder ? L"Подсчёт…" : L"—";
-    std::wstring s = groupDigits(data_.bytes) + L" Б";
-    if (data_.onDisk) s += L" (" + human(data_.onDisk) + L" на диске)";
-    if (data_.folder) s += L", объекты (" + groupDigits(data_.objects) + (data_.sizeDone ? L")" : L"…)");
+    std::wstring s = lang::trf(L"{0} Б", {groupDigits(data_.bytes)});
+    if (data_.onDisk) s += L" " + lang::trf(L"({0} на диске)", {human(data_.onDisk)});
+    if (data_.folder) s += lang::trf(L", объекты ({0})", {groupDigits(data_.objects) + (data_.sizeDone ? L"" : L"\u2026")});
     return s;
 }
 
@@ -476,7 +480,7 @@ void InfoWindow::relayout() {
         }
     };
     general_.clear();
-    general_.push_back({L"Тип:", data_.kind.empty() ? (data_.folder ? L"Папка" : L"Файл") : data_.kind});
+    general_.push_back({L"Тип:", data_.kind.empty() ? lang::tr(data_.folder ? L"Папка" : L"Файл") : data_.kind});
     if (data_.fileSystem) general_.push_back({L"Размер:", sizeLine()});
     if (!data_.where.empty()) general_.push_back({L"Где:", data_.where});
     general_.push_back({L"Дата создания:", dateShort(data_.created)});
@@ -544,9 +548,9 @@ void InfoWindow::drawBody(ID2D1DeviceContext* d2d, float a) {
     const std::wstring size = headerSize();
     const float sw = design().measure(bold, size);
     const float tx = x0 + ic + P(8);
-    design().drawText(d2d, bold, data_.name, D2D1::RectF(tx, top + P(8), right - sw - P(8), top + P(26)), col(pal.label, a));
+    design().drawTextRaw(d2d, bold, data_.name, D2D1::RectF(tx, top + P(8), right - sw - P(8), top + P(26)), col(pal.label, a));
     design().drawText(d2d, bold, size, D2D1::RectF(right - sw, top + P(8), right + P(2), top + P(26)), col(pal.label, a));
-    design().drawText(d2d, smallFont, L"Изменен: " + dateRelative(data_.modified), D2D1::RectF(tx, top + P(26), right, top + P(42)),
+    design().drawText(d2d, smallFont, lang::trf(L"Изменен: {0}", {dateRelative(data_.modified)}), D2D1::RectF(tx, top + P(26), right, top + P(42)),
                       col(pal.secondaryLabel, a));
 
     auto line = [&](float y) { d2d->FillRectangle(D2D1::RectF(x0 - P(4), y, right + P(4), y + std::max(1.0f, P(0.5f))), col(sep, a)); };
@@ -555,7 +559,7 @@ void InfoWindow::drawBody(ID2D1DeviceContext* d2d, float a) {
     auto drawRows = [&](const std::vector<Line>& rows) {
         for (const Line& l : rows) {
             // Подпись — по правому краю колонки, без переноса и многоточия (шире колонки — заходит в поле слева)
-            if (auto lab = wrapped(textR, l.label, P(d.infoLabelColumn) - x0)) {
+            if (auto lab = wrapped(textR, lang::tr(l.label), P(d.infoLabelColumn) - x0)) {
                 lab->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
                 d2d->DrawTextLayout(D2D1::Point2F(x0, l.y), lab.Get(), col(pal.label, a));
             }

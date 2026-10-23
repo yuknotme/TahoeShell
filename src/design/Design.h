@@ -39,14 +39,20 @@ public:
     Font font(TextStyle style, float scale, DWRITE_FONT_WEIGHT weight, TextAlign align = TextAlign::Leading);
 
     // Раскладка строки с трекингом Apple (одна строка, без переноса, по центру по вертикали)
+    // Строка интерфейса: переводится на язык TahoeShell (core/Lang.h). Введённое пользователем (поиск, поля) — *Raw
     ComPtr<IDWriteTextLayout> layout(const Font& f, std::wstring_view text, float maxWidth, float height);
+    ComPtr<IDWriteTextLayout> layoutRaw(const Font& f, std::wstring_view text, float maxWidth, float height);
     float measure(const Font& f, std::wstring_view text);
+    float measureRaw(const Font& f, std::wstring_view text);
     // Где у строки, отцентрованной в рамке высотой boxHeight, середина заглавных букв (px от верха рамки).
     // По ней выравниваются символы рядом с текстом — как в строке меню macOS.
     float capCenter(const Font& f, float boxHeight);
     // Строка в прямоугольнике; обрезка многоточием, если не помещается
     void drawText(ID2D1DeviceContext* d2d, const Font& f, std::wstring_view text, D2D1_RECT_F rect, ID2D1Brush* brush,
                   bool ellipsis = true);
+    // То же без перевода: набранное пользователем, имена файлов и сетей — как есть
+    void drawTextRaw(ID2D1DeviceContext* d2d, const Font& f, std::wstring_view text, D2D1_RECT_F rect, ID2D1Brush* brush,
+                     bool ellipsis = true);
 
     // SF Symbols: код по имени ("wifi", "speaker.wave.2.fill"); 0 — нет такого
     UINT32 symbolCode(std::string_view name) const;
@@ -63,6 +69,8 @@ public:
     static float appleTracking(float sizePt);
 
 private:
+    void drawTextAs(ID2D1DeviceContext* d2d, const Font& f, std::wstring_view text, D2D1_RECT_F rect, ID2D1Brush* brush,
+                    bool ellipsis, bool raw);
     struct Glyph {
         UINT16 index = 0;
         float advance = 0;                    // в долях кегля

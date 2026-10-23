@@ -1,4 +1,5 @@
 #include "platform/Zip.h"
+#include "core/Lang.h"
 
 #include <cstring>
 
@@ -596,7 +597,7 @@ bool walk(const std::wstring& dir, const std::wstring& rel, const std::wstring& 
     HANDLE f = FindFirstFileExW(extended(dir + L"\\*").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
     if (f == INVALID_HANDLE_VALUE) {
         if (GetLastError() == ERROR_FILE_NOT_FOUND) return true;
-        error = L"нет доступа к папке «" + nameOf(dir) + L"».";
+        error = lang::trf(L"нет доступа к папке {0}.", {lang::quoted(nameOf(dir))});
         return false;
     }
     bool ok = true;
@@ -663,7 +664,7 @@ bool writeData(Output& out, Entry& e, Deflater& deflater, std::vector<uint8_t>& 
     HANDLE f = CreateFileW(extended(e.path).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                            OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (f == INVALID_HANDLE_VALUE) {
-        error = L"нет доступа к файлу «" + e.shown + L"».";
+        error = lang::trf(L"нет доступа к файлу {0}.", {lang::quoted(e.shown)});
         return false;
     }
     if (e.method == 8) deflater.start([&](const uint8_t* p, size_t n) {
@@ -674,7 +675,7 @@ bool writeData(Output& out, Entry& e, Deflater& deflater, std::vector<uint8_t>& 
     for (;;) {
         DWORD got = 0;
         if (!ReadFile(f, buf.data(), (DWORD)buf.size(), &got, nullptr)) {
-            error = L"не удалось прочитать файл «" + e.shown + L"».";
+            error = lang::trf(L"не удалось прочитать файл {0}.", {lang::quoted(e.shown)});
             ok = false;
             break;
         }
@@ -697,7 +698,7 @@ bool writeData(Output& out, Entry& e, Deflater& deflater, std::vector<uint8_t>& 
     if (ok && e.method == 8) ok = deflater.finish();
     // Без ZIP64 в заголовке файла размеры обязаны уместиться в 4 байта (файл вырос, пока сжимали)
     if (ok && !e.zip64Local && (e.usize >= 0xFFFFFFFF || e.csize >= 0xFFFFFFFF)) {
-        error = L"файл «" + e.shown + L"» изменился во время сжатия.";
+        error = lang::trf(L"файл {0} изменился во время сжатия.", {lang::quoted(e.shown)});
         ok = false;
     }
     return ok;
@@ -740,7 +741,7 @@ bool create(const std::wstring& zipPath, const std::vector<std::wstring>& paths,
     for (const std::wstring& p : paths) {
         WIN32_FILE_ATTRIBUTE_DATA a{};
         if (!GetFileAttributesExW(extended(p).c_str(), GetFileExInfoStandard, &a)) {
-            error = L"не найден объект «" + nameOf(p) + L"».";
+            error = lang::trf(L"не найден объект {0}.", {lang::quoted(nameOf(p))});
             return false;
         }
         Entry e;
@@ -763,7 +764,7 @@ bool create(const std::wstring& zipPath, const std::vector<std::wstring>& paths,
     }
     for (const Entry& e : entries)
         if (e.name.size() > 0xFFFF) {
-            error = L"слишком длинный путь у «" + e.shown + L"».";
+            error = lang::trf(L"слишком длинный путь у {0}.", {lang::quoted(e.shown)});
             return false;
         }
 
@@ -771,7 +772,7 @@ bool create(const std::wstring& zipPath, const std::vector<std::wstring>& paths,
     HANDLE h = CreateFileW(extended(zipPath).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN,
                            nullptr);
     if (h == INVALID_HANDLE_VALUE) {
-        error = L"не удалось создать архив «" + nameOf(zipPath) + L"».";
+        error = lang::trf(L"не удалось создать архив {0}.", {lang::quoted(nameOf(zipPath))});
         return false;
     }
     Output out(h);
@@ -879,7 +880,7 @@ bool create(const std::wstring& zipPath, const std::vector<std::wstring>& paths,
     CloseHandle(h);
     if (!ok) {
         DeleteFileW(extended(zipPath).c_str());
-        if (error.empty() && !rep.cancelled()) error = L"не удалось записать архив (нет места на диске?).";
+        if (error.empty() && !rep.cancelled()) error = lang::tr(L"не удалось записать архив (нет места на диске?).");
         return false;
     }
     if (progress.update) progress.update(rep.total, rep.total, L"");

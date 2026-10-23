@@ -175,6 +175,7 @@ void MenuBar::applyConfig() {
     lumaStaging_.Reset();
     positionWindow();
     measureBackground();
+    updateClock(); // формат даты и язык часов могли смениться
     layoutDirty_ = true;
     markDirty();
 }
@@ -253,7 +254,7 @@ void MenuBar::updateClock() {
     GetLocalTime(&st);
     wchar_t time[32] = {};
     const auto& mb = env_.cfg->theme().menuBar;
-    const std::wstring date = mb.dateFormat.empty() ? std::wstring{} : formatDate(st, mb.dateFormat, mb.dateLocale);
+    const std::wstring date = mb.dateFormat.empty() ? std::wstring{} : formatDate(st, menuBarDateFormat(mb.dateFormat), mb.dateLocale);
     GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, &st, nullptr, time, (int)std::size(time));
     std::wstring text = date.empty() ? std::wstring(time) : date + L"  " + time;
     if (!text.empty()) text[0] = towupper(text[0]);

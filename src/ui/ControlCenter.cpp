@@ -1,4 +1,5 @@
 #include "ui/ControlCenter.h"
+#include "core/Lang.h"
 #include "core/Log.h"
 #include "design/Design.h"
 #include "platform/Launcher.h"
@@ -955,8 +956,8 @@ void ControlCenter::buildRows() {
         // Как меню аккумулятора macOS: заряд справа в заголовке, ниже — режимы питания. У Windows это схемы
         // электропитания («Сбалансированная», «Высокая производительность»…), у ПК без батареи — то же без заряда
         const sys::PowerState ps = sys::powerState();
-        std::wstring value = ps.hasBattery ? std::to_wstring(ps.percent) + L" %" : L"От сети";
-        if (ps.hasBattery && ps.charging) value = L"Заряжается, " + value;
+        std::wstring value = ps.hasBattery ? lang::percent(ps.percent) : lang::tr(L"От сети");
+        if (ps.hasBattery && ps.charging) value = lang::trf(L"Заряжается, {0}", {value});
         header(ps.hasBattery ? L"Аккумулятор" : L"Электропитание", false, false, nullptr, value);
         const auto plans = sys::powerPlans();
         if (!plans.empty()) section(L"Схема электропитания");

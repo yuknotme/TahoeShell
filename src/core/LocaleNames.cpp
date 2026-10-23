@@ -1,4 +1,5 @@
 #include "core/LocaleNames.h"
+#include "core/Lang.h"
 
 namespace tahoe::localeNames {
 
@@ -19,6 +20,7 @@ std::string icuTag(const std::wstring& tag) {
 }
 
 std::wstring call(const char* name, const std::string& loc, const char* in) {
+    if (!in) in = lang::en() ? "en" : "ru";
     DisplayFn f = fn(name);
     if (!f || loc.empty()) return {};
     wchar_t buf[256] = {};

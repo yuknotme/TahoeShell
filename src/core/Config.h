@@ -170,9 +170,9 @@ struct MenuBarTheme {
     float lightTextBelow = 0.66f;
     float textToneJump = 0.12f;        // скачок яркости фона больше этого (смена обоев, окно) — решаем заново по середине
     std::wstring dateFormat = L"ddd, d MMM";
-    // Язык названий дней и месяцев (как у Mac — язык системы, у нас — язык интерфейса TahoeShell); "" — регион Windows.
+    // Язык названий дней и месяцев: "auto" — как у Mac, язык интерфейса (у нас — TahoeShell); "" — регион Windows.
     // 12- или 24-часовое время — всегда как в Windows
-    std::wstring dateLocale = L"ru-RU";
+    std::wstring dateLocale = L"auto";
     bool allMonitors = true;
     // «Автоматически скрывать и показывать строку меню» (как у macOS): "always" — всегда (место под строку не
     // резервируется), "desktop" — когда активен рабочий стол, "fullscreen" — в полноэкранной программе, "never" — никогда
@@ -512,6 +512,8 @@ struct SliderTheme {
 
 struct Theme {
     std::string appearance = "auto";
+    // Язык интерфейса TahoeShell: "auto" — как у Windows, "ru", "en" (core/Lang.h)
+    std::string language = "auto";
     // [M] Множитель к масштабу Windows. 1 — как на Mac: Mac пользователя на том же мониторе 1920×1080 рисует
     // 1 pt = 1 px (строка меню 13 px, ячейка Пункта управления 64 px) и не подгоняет интерфейс под размер экрана
     float uiScale = 1.0f;

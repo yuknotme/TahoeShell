@@ -2,6 +2,7 @@
 // Все разделы открываются, снимки каждой страницы (светлое и тёмное), галерея элементов управления со всеми
 // состояниями, поиск, «назад/вперёд», лист. Журнал — <папка>\settings-selftest.log (итог — последней строкой)
 #include "core/Log.h"
+#include "core/Lang.h"
 #include "core/Paths.h"
 #include "settings/PrefsApp.h"
 #include "settings/PrefsBuild.h"
@@ -240,10 +241,11 @@ void PrefsApp::startSelfTest() {
         float x = 0, y = 0;
         std::wstring before;
         const bool found = win_.testTitleLink("wall.windows", x, y, before);
-        check(found && before.rfind(L"Показать все", 0) == 0, "wallpaper: section title has «Показать все (N)» on the right");
+        check(found && before.rfind(lang::tr(L"Показать все"), 0) == 0, "wallpaper: section title has «Показать все (N)» on the right");
         if (found) win_.testClick(x, y);
         std::wstring after;
-        check(found && win_.testTitleLink("wall.windows", x, y, after) && after == L"Показать меньше", "wallpaper: «Показать все» expands the section");
+        check(found && win_.testTitleLink("wall.windows", x, y, after) && after == lang::tr(L"Показать меньше"),
+              "wallpaper: «Показать все» expands the section");
         if (found) win_.testClick(x, y); // как было
     });
     // Шапка «Обоев» [M] s4 (превью, название, «Заставка…») не прокручивается, галерея уходит под её линию
@@ -425,7 +427,8 @@ void PrefsApp::startSelfTest() {
     step(300, [this] {
         RectF row, ctl, info, msg;
         const bool ok = win_.testFind("pw.away", row) && win_.testFindControl("pw.away", ctl);
-        check(ok && std::abs(row.h - 52) < 0.5f, "lock screen: a popup row with a two-line title is 52 tall");
+        // По-английски подпись короче и умещается в одну строку — замер русского Mac проверяем на русском
+        if (!lang::en()) check(ok && std::abs(row.h - 52) < 0.5f, "lock screen: a popup row with a two-line title is 52 tall");
         check(ok && std::abs(ctl.cy() - (row.y + 18)) < 1.0f, "lock screen: the popup stands at the first line of a two-line title");
         check(win_.testFind("lock.userinfo", info) && win_.testFind("lock.message", msg) && info.y < msg.y,
               "lock screen: «show user name and photo» comes before the message switch");
@@ -482,12 +485,40 @@ void PrefsApp::startSelfTest() {
         win_.testKey(WM_KEYDOWN, VK_ESCAPE);
         cfg_.forceAppearance("dark");
     });
+    // Язык на лету (theme.language): английский — заголовок окна, страница и поиск сразу по-английски; потом обратно
+    step(100, [this] {
+        lang::force("en");
+        applyLanguage();
+        win_.navigate("general");
+        win_.refresh();
+        wchar_t title[64] = {};
+        GetWindowTextW(win_.hwnd(), title, 64);
+        check(std::wstring(title) == L"System Settings", "language: English renames the window without a restart");
+        win_.setQuery(L"Displays");
+        check(win_.sideCount() > 0, "language: English search finds the Displays pane");
+        win_.setQuery(L"");
+    });
+    step(500, shot("lang-en"));
+    step(100, [this] {
+        lang::force(opts_.lang.empty() ? "ru" : narrow(opts_.lang));
+        applyLanguage();
+        win_.refresh();
+        wchar_t title[64] = {};
+        GetWindowTextW(win_.hwnd(), title, 64);
+        check(lang::en() || std::wstring(title) == L"Системные настройки", "language: back to Russian renames the window again");
+    });
     step(500, shot("after-weird"));
     step(500, [this, dir] {
         char tail[160];
         snprintf(tail, sizeof(tail), "settings self-test: %d passed, %d failed\n", testPass_, testFail_);
         testLog_ += tail;
         writeFileUtf8(dir + L"\\settings-selftest.log", testLog_);
+        if (lang::en()) {
+            // Английская самопроверка: строки без перевода (кириллица, которой нет в config/lang/en.json)
+            std::string text;
+            for (const std::wstring& s : lang::missing()) text += narrow(s) + "\n";
+            writeFileUtf8(dir + L"\\lang-missing.txt", text);
+        }
         PostMessageW(wnd_, WM_CLOSE, 0, 0);
     });
     testIndex_ = 0;

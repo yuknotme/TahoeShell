@@ -3,6 +3,7 @@
 #include "core/Log.h"
 #include "settings/AudioEndpoints.h"
 #include "settings/PrefsBuild.h"
+#include "core/Lang.h"
 #include "settings/WinSettings.h"
 
 #include <winspool.h>
@@ -127,7 +128,7 @@ void registerDevicePanes(Registry& r) {
                 if (std::find(seen.begin(), seen.end(), nm) != seen.end()) continue;
                 seen.push_back(nm);
             }
-            for (size_t i = 0; i < seen.size(); ++i) names += (i == 0 ? L"" : i + 1 == seen.size() ? L" и " : L", ") + seen[i];
+            for (size_t i = 0; i < seen.size(); ++i) names += (i == 0 ? std::wstring() : i + 1 == seen.size() ? L" " + lang::tr(L"и") + L" " : std::wstring(L", ")) + lang::tr(seen[i]);
             const wchar_t* toggleKey = L"Keyboard Layout\\Toggle";
             Row sw = popup("kb.switch", L"Переключать раскладку",
                            {opt("1", L"Alt + Shift"), opt("2", L"Ctrl + Shift"), opt("4", L"Ё (`)"), opt("3", L"Не назначено")},
@@ -327,11 +328,11 @@ void registerDevicePanes(Registry& r) {
         std::vector<Row> rows;
         for (const Printer& pr : printers()) {
             Row row = nav("printer." + narrow(pr.name), pr.name, icon("printer.fill", tint::gray, 0.58f), {});
-            row.subtitle = pr.isDefault ? L"По умолчанию" : (pr.jobs ? std::to_wstring(pr.jobs) + L" в очереди" : L"Готов");
+            row.subtitle = pr.isDefault ? lang::tr(L"По умолчанию") : (pr.jobs ? lang::trf(L"{0} в очереди", {std::to_wstring(pr.jobs)}) : lang::tr(L"Готов"));
             row.chevron = false;
             row.value = pr.isDefault ? L"" : L"";
             row.action = [c, name = pr.name] {
-                c.alert(L"Принтер «" + name + L"»", L"",
+                c.alert(lang::trf(L"Принтер {0}", {lang::quoted(name)}), L"",
                         {{L"Очередь печати…", [c, name] { c.open(L"rundll32.exe", L"printui.dll,PrintUIEntry /o /n \"" + name + L"\""); }},
                          {L"Сделать принтером по умолчанию", [c, name] {
                               SetDefaultPrinterW(name.c_str());
@@ -372,7 +373,7 @@ void registerDevicePanes(Registry& r) {
             if (XInputGetBatteryInformation(i, BATTERY_DEVTYPE_GAMEPAD, &bat) == ERROR_SUCCESS && bat.BatteryType != BATTERY_TYPE_WIRED &&
                 bat.BatteryType != BATTERY_TYPE_DISCONNECTED)
                 b = bat.BatteryLevel == BATTERY_LEVEL_FULL ? L"Заряд: полный" : bat.BatteryLevel == BATTERY_LEVEL_MEDIUM ? L"Заряд: средний" : L"Заряд: низкий";
-            Row row = info("ctrl.x" + std::to_string(i), L"Геймпад Xbox " + std::to_wstring(i + 1), b.empty() ? L"Подключен" : b);
+            Row row = info("ctrl.x" + std::to_string(i), lang::trf(L"Геймпад Xbox {0}", {std::to_wstring(i + 1)}), b.empty() ? L"Подключен" : b);
             row.icon = icon("gamecontroller.fill", tint::gray, 0.56f);
             rows.push_back(row);
         }

@@ -1,4 +1,5 @@
 #include "app/Tray.h"
+#include "core/Lang.h"
 
 namespace tahoe {
 
@@ -81,16 +82,16 @@ UINT Tray::showMenu(bool fpsOn, int glassDebug) {
     HMENU glass = CreatePopupMenu();
     const wchar_t* modes[] = {L"Выключена", L"Маска формы", L"Нормали края", L"Смещение (линза)", L"Только блик"};
     for (int i = 0; i < 5; ++i)
-        AppendMenuW(glass, MF_STRING | (glassDebug == i ? MF_CHECKED : 0), kGlassOff + i, modes[i]);
+        AppendMenuW(glass, MF_STRING | (glassDebug == i ? MF_CHECKED : 0), kGlassOff + i, lang::tr(modes[i]).c_str());
     AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, L"TahoeShell");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, kReload, L"Перечитать настройки");
-    AppendMenuW(menu, MF_STRING, kOpenConfig, L"Открыть папку настроек");
-    AppendMenuW(menu, MF_STRING | (fpsOn ? MF_CHECKED : 0), kFps, L"Показывать FPS");
-    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(glass), L"Отладка стекла");
-    AppendMenuW(menu, MF_STRING, kSnapshot, L"Сохранить снимок Dock");
+    AppendMenuW(menu, MF_STRING, kReload, lang::tr(L"Перечитать настройки").c_str());
+    AppendMenuW(menu, MF_STRING, kOpenConfig, lang::tr(L"Открыть папку настроек").c_str());
+    AppendMenuW(menu, MF_STRING | (fpsOn ? MF_CHECKED : 0), kFps, lang::tr(L"Показывать FPS").c_str());
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(glass), lang::tr(L"Отладка стекла").c_str());
+    AppendMenuW(menu, MF_STRING, kSnapshot, lang::tr(L"Сохранить снимок Dock").c_str());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(menu, MF_STRING, kQuit, L"Выйти (вернуть панель задач)");
+    AppendMenuW(menu, MF_STRING, kQuit, lang::tr(L"Выйти (вернуть панель задач)").c_str());
     POINT p;
     GetCursorPos(&p);
     SetForegroundWindow(owner_);

@@ -1,4 +1,5 @@
 #include "render/Draw2D.h"
+#include "core/Lang.h"
 
 namespace tahoe {
 
@@ -241,7 +242,7 @@ ComPtr<IDWriteTextFormat> makeTextFormat(IDWriteFactory* dw, const std::vector<s
     ComPtr<IDWriteTextFormat> fmt;
     std::wstring family = pickFontFamily(dw, families);
     dw->CreateTextFormat(family.c_str(), nullptr, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, sizePx,
-                         L"ru-ru", &fmt);
+                         lang::localeName(), &fmt);
     if (fmt) {
         fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
         fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);

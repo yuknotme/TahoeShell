@@ -4,6 +4,7 @@
 
 #include "app/App.h"
 #include "core/Log.h"
+#include "core/Lang.h"
 #include "platform/InputHooks.h"
 #include "platform/ShellOps.h"
 #include "render/Snapshot.h"
@@ -647,6 +648,7 @@ void App::startSelfTest() {
         CreateDirectoryW(sdir.c_str(), nullptr);
         DeleteFileW((sdir + L"\\settings-selftest.log").c_str());
         std::wstring cmd = L"\"" + settingsAppExe() + L"\" " + settingsAppArgs() + L" --self-test \"" + sdir + L"\"";
+        if (lang::en()) cmd += L" --lang en"; // английская самопроверка — и у приложения Настроек
         STARTUPINFOW si{sizeof(si)};
         PROCESS_INFORMATION pi{};
         prefsTest_ = nullptr;
@@ -1022,7 +1024,7 @@ void App::startSelfTest() {
             if (!it.separator) out.push_back(it.title);
         return out;
     };
-    auto has = [](const std::vector<std::wstring>& list, const wchar_t* t) { return std::find(list.begin(), list.end(), t) != list.end(); };
+    auto has = [](const std::vector<std::wstring>& list, std::wstring_view t) { return std::find(list.begin(), list.end(), t) != list.end(); };
     auto testItem = [tmp](const wchar_t* name, bool folder) {
         desk::Item it;
         it.index = 0;
@@ -1074,8 +1076,11 @@ void App::startSelfTest() {
         DesktopMenu::Context folder = bg;
         folder.items = {testItem(L"Папка", true)};
         const auto tf = menuTitles(desktopMenu_.build(folder));
-        check(has(tf, L"Открыть") && has(tf, L"Переместить в Корзину") && has(tf, L"Переименовать") && has(tf, L"Сжать файл «Папка»") &&
-                  has(tf, L"Дублировать") && has(tf, L"Создать псевдоним") && has(tf, L"Быстрый просмотр") && has(tf, L"Скопировать") &&
+        // Составные пункты код собирает уже на языке интерфейса — с ним и сравниваем
+        auto items2 = [](int n) { return lang::plural(n, L"объект", L"объекта", L"объектов", L"Item", L"Items"); };
+        check(has(tf, L"Открыть") && has(tf, L"Переместить в Корзину") && has(tf, L"Переименовать") &&
+                  has(tf, lang::trf(L"Сжать файл {0}", {lang::quoted(L"Папка")})) && has(tf, L"Дублировать") && has(tf, L"Создать псевдоним") &&
+                  has(tf, lang::tr(L"Быстрый просмотр")) && has(tf, lang::tr(L"Скопировать")) &&
                   has(tf, L"Настроить папку…") && has(tf, L"Быстрые действия") && has(tf, L"Новая вкладка терминала по адресу папки") &&
                   has(tf, L"Новый терминал по адресу папки") && !has(tf, L"Открыть в программе"),
               "folder menu: Open · Move to Trash · Rename · Compress · Duplicate · Make Alias · Quick Look · Copy · Customize Folder · "
@@ -1089,8 +1094,9 @@ void App::startSelfTest() {
         DesktopMenu::Context two = bg;
         two.items = {testItem(L"файл.txt", false), testItem(L"картинка.png", false)};
         const auto t2 = menuTitles(desktopMenu_.build(two));
-        check(has(t2, L"Сжать 2 объекта") && has(t2, L"Создать псевдонимы") && has(t2, L"Быстрый просмотр (2)") &&
-                  has(t2, L"Скопировать 2 объекта") && !has(t2, L"Переименовать"),
+        check(has(t2, lang::trf(L"Сжать {0}", {items2(2)})) && has(t2, L"Создать псевдонимы") &&
+                  has(t2, lang::trf(L"Быстрый просмотр ({0})", {L"2"})) && has(t2, lang::trf(L"Скопировать {0}", {items2(2)})) &&
+                  !has(t2, L"Переименовать"),
               "two items: «Сжать 2 объекта», «Быстрый просмотр (2)», no Rename");
         if (MenuBar* bar = barAt(bg.point)) menus_.openAt(desktopMenu_.build(bg), bg.point, bar->monitor(), bar->backdrop(), false, bg.point.x);
     }});
@@ -1218,15 +1224,18 @@ void App::startSelfTest() {
         note(buf);
         check(ops->done, "file actions finish in a few seconds");
         if (ops->done) {
-            check(ops->dup.size() == 1 && fs::exists(tmp + L"\\файл копия.txt"), "«Duplicate» makes «файл копия.txt» next to it");
-            check(ops->alias.size() == 1 && fs::exists(tmp + L"\\Папка псевдоним.lnk"), "«Make Alias» makes the shortcut «Папка псевдоним»");
+            // Имена копий, псевдонимов, архивов и новых папок — на языке интерфейса, как у Finder («файл copy.txt»)
+            check(ops->dup.size() == 1 && fs::exists(tmp + L"\\файл " + lang::tr(L"копия") + L".txt"), "«Duplicate» makes «файл копия.txt» next to it");
+            check(ops->alias.size() == 1 && fs::exists(tmp + L"\\Папка " + lang::tr(L"псевдоним") + L".lnk"),
+                  "«Make Alias» makes the shortcut «Папка псевдоним»");
             std::error_code ec;
             check(!ops->zip.empty() && fs::file_size(tmp + L"\\файл.txt.zip", ec) > 22, "«Compress» one file makes «файл.txt.zip»");
             const std::string original = readAll(tmp + L"\\текст.txt");
-            check(fs::path(ops->zip2).filename() == L"Архив.zip" && ops->unzipped && readAll(tmp + L"\\извлечено\\текст.txt") == original &&
+            check(fs::path(ops->zip2).filename() == lang::tr(L"Архив") + L".zip" && ops->unzipped && readAll(tmp + L"\\извлечено\\текст.txt") == original &&
                       fs::file_size(ops->zip2, ec) < original.size() / 2,
                   "«Compress» two items makes «Архив.zip», smaller by half; Windows' own ZIP reads it back byte for byte");
-            check(fs::path(ops->folder1).filename() == L"Новая папка" && fs::path(ops->folder2).filename() == L"Новая папка 2" &&
+            const std::wstring untitled = lang::trc(L"имя", L"Новая папка");
+            check(fs::path(ops->folder1).filename() == untitled && fs::path(ops->folder2).filename() == untitled + L" 2" &&
                       fs::is_directory(ops->folder2),
                   "«New Folder» names: «Новая папка», then «Новая папка 2»");
         }
@@ -1498,7 +1507,8 @@ void App::startSelfTest() {
     S.push_back({100, [=]() mutable {
         MenuBar* b = bars_.empty() ? nullptr : bars_.front().get();
         std::vector<MenuItem> logo = b ? b->buildMenu(0) : std::vector<MenuItem>{};
-        auto it = std::find_if(logo.begin(), logo.end(), [](const MenuItem& m) { return m.title == L"Недавние объекты"; });
+        // Пункты меню из config/menus приходят уже переведёнными («меню|…», core/Lang.h)
+        auto it = std::find_if(logo.begin(), logo.end(), [](const MenuItem& m) { return m.title == lang::trc(L"меню", L"Недавние объекты"); });
         check(it != logo.end() && it->populateAsync, "logo menu has a live «Недавние объекты» submenu");
         if (it != logo.end() && it->populateAsync)
             it->populateAsync([recent, recentArrived](std::vector<MenuItem> items) {
@@ -1641,12 +1651,40 @@ void App::startSelfTest() {
         cfg_.load(opts_.configDir); // свои настройки пользователя — обратно
         applyWindowPrefs();
     }});
+    // Язык на лету (как после смены в Настройках): строка меню перечитывает настройки — часы сразу на другом языке
+    S.push_back({300, [=]() mutable {
+        lang::force(lang::en() ? "ru" : "en");
+        reloadConfig();
+    }});
+    S.push_back({300, [=]() mutable {
+        auto cyrillic = [](const std::wstring& s) {
+            for (wchar_t ch : s)
+                if (ch >= 0x400 && ch <= 0x4FF) return true;
+            return false;
+        };
+        if (!bars_.empty()) {
+            const std::wstring clock = bars_.front()->testClockText();
+            if (!cfg_.theme().menuBar.dateFormat.empty()) // без даты в часах — только цифры
+                check(lang::en() ? !cyrillic(clock) : cyrillic(clock), "language: the menu bar clock switches language without a restart");
+            bars_.front()->requestSnapshot(dir + L"lang-switch-bar.png", nullptr);
+        }
+    }});
+    S.push_back({400, [=]() mutable {
+        lang::force(opts_.lang.empty() ? "ru" : narrow(opts_.lang));
+        reloadConfig();
+    }});
     // Итог
     S.push_back({300, [=]() mutable {
         char buf[96];
         snprintf(buf, sizeof(buf), "\nИТОГ: пройдено %d, не пройдено %d\n", testPass_, testFail_);
         testLog_ += buf;
         writeFileUtf8(opts_.selfTestDir + L"\\selftest.log", testLog_);
+        if (lang::en()) {
+            // Английская самопроверка: строки без перевода (кириллица, которой нет в config/lang/en.json)
+            std::string text;
+            for (const std::wstring& s : lang::missing()) text += narrow(s) + "\n";
+            writeFileUtf8(opts_.selfTestDir + L"\\lang-missing.txt", text);
+        }
         PostMessageW(wnd_, WM_CLOSE, 0, 0);
     }});
 

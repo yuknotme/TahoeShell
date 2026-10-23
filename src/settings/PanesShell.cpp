@@ -5,6 +5,7 @@
 #include "platform/Autostart.h"
 #include "render/Draw2D.h"
 #include "settings/PrefsBuild.h"
+#include "core/Lang.h"
 #include "settings/WinSettings.h"
 #include "ui/Controls.h"
 
@@ -251,7 +252,7 @@ void registerShellPanes(Registry& r) {
         Page p;
         p.title = L"Рабочий стол и Dock";
         p.toolbarTitleAlways = true;
-        p.helpUri = L"https://support.apple.com/ru-ru/guide/mac-help/mchlp1119/mac";
+        p.helpUri = appleHelp(L"mchlp1119");
 
         // Пока ползунок тянут, Dock меняется сразу — в памяти оболочки (команда dockLive); в файл — когда отпустили
         auto dockLive = [c](double icon, bool mag, double magSize) {
@@ -458,7 +459,7 @@ void registerShellPanes(Registry& r) {
         Page p;
         p.title = L"Строка меню";
         p.toolbarTitleAlways = true;
-        p.helpUri = L"https://support.apple.com/ru-ru/guide/mac-help/mchlad96d366/mac";
+        p.helpUri = appleHelp(L"mchlad96d366");
         p.groups.push_back(group({
             // [M] s7: первой строкой — автоскрытие (Всегда / На Рабочем столе / Только в режиме полного экрана / Никогда)
             popup("menubar.autohide", L"Автоматически скрывать и показывать строку меню",
@@ -735,7 +736,7 @@ void registerShellPanes(Registry& r) {
         const Theme& th = c.theme();
         Page p;
         p.title = L"Spotlight";
-        p.helpUri = L"https://support.apple.com/ru-ru/guide/mac-help/mchlp1008/mac";
+        p.helpUri = appleHelp(L"mchlp1008");
         p.groups.push_back(group({[&] {
             Row h;
             h.kind = Kind::HeaderRow;

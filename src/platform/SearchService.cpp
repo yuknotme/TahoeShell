@@ -1,4 +1,5 @@
 #include "platform/SearchService.h"
+#include "core/Lang.h"
 #include "core/Log.h"
 
 #include <shlobj.h>
@@ -136,8 +137,9 @@ std::wstring formatNumber(double v) {
     if (std::abs(v - std::round(v)) < 1e-9 && std::abs(v) < 1e15) swprintf_s(buf, L"%.0f", v);
     else swprintf_s(buf, L"%.10g", v);
     std::wstring s = buf;
-    for (auto& c : s)
-        if (c == L'.') c = L',';
+    if (!lang::en())
+        for (auto& c : s)
+            if (c == L'.') c = L',';
     return s;
 }
 
@@ -232,7 +234,8 @@ std::vector<SearchItem> SearchService::quick(const std::wstring& query) const {
         }
     }
     for (auto& a : actions_) {
-        double s = std::max(match(a.title, q), match(a.subtitle, q) * 0.8);
+        // По названию на языке интерфейса тоже: «System Settings» находится и по-английски
+        double s = std::max({match(a.title, q), match(lang::tr(a.title), q), match(a.subtitle, q) * 0.8});
         if (s > 0) {
             SearchItem it = a;
             it.subtitle.clear();

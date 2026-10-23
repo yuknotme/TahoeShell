@@ -1,6 +1,7 @@
 // Строки страницы «Системных настроек»: высота, раскладка, рисование и попадания всех видов строк и элементов
 // управления. Размеры — theme.json → prefs ([M] замеры по записям Mac пользователя, docs/settings-app.md)
 #include "settings/PrefsWindow.h"
+#include "core/Lang.h"
 #include "render/Draw2D.h"
 #include "ui/Slider.h"
 
@@ -19,6 +20,26 @@ Color mixC(Color a, Color b, float t) {
 
 bool hasIcon(const Row& r) { return !r.icon.empty() && r.kind != Kind::Header && r.kind != Kind::HeaderRow && r.kind != Kind::Profile; }
 
+// Описание и ссылка «Подробнее…» одной строкой для переноса. Части переводятся по отдельности (склеенной строки в таблице
+// перевода нет); ссылка в тексте — переводом «ссылка|…» (у английского Mac «Learn More…», на кнопке — «Details…»);
+// linkStart/linkLen — где в строке ссылка
+struct DescText {
+    std::wstring text;
+    UINT32 linkStart = 0, linkLen = 0;
+};
+DescText descText(const Row& r) {
+    DescText d;
+    d.text = lang::tr(r.desc);
+    const std::wstring link = lang::trc(L"ссылка", r.link);
+    if (!link.empty()) {
+        if (!d.text.empty()) d.text += L" ";
+        d.linkStart = (UINT32)d.text.size();
+        d.linkLen = (UINT32)link.size();
+        d.text += link;
+    }
+    return d;
+}
+
 } // namespace
 
 // ───────────────────────────── размеры ─────────────────────────────
@@ -26,9 +47,7 @@ bool hasIcon(const Row& r) { return !r.icon.empty() && r.kind != Kind::Header &&
 float RowPainter::descHeight(const Row& r, float width) {
     if (r.desc.empty() && r.link.empty()) return 0;
     const auto& t = w_.T();
-    std::wstring text = r.desc;
-    if (!r.link.empty()) text += (text.empty() ? L"" : L" ") + r.link;
-    auto lay = w_.wrapped(w_.font(t.descSize), text, std::max(1.0f, width), w_.pt(t.descLine));
+    auto lay = w_.wrapped(w_.font(t.descSize), descText(r).text, std::max(1.0f, width), w_.pt(t.descLine));
     DWRITE_TEXT_METRICS m{};
     if (lay) lay->GetMetrics(&m);
     return std::ceil(m.height);
@@ -153,8 +172,7 @@ float RowPainter::heightOneLine(const Row& r, float width) {
     switch (r.kind) {
     case Kind::Header: {
         // Шапка: значок, название, описание по центру
-        std::wstring text = r.desc;
-        if (!r.link.empty()) text += (text.empty() ? L"" : L" ") + r.link;
+        const std::wstring text = descText(r).text;
         auto lay = w_.wrapped(w_.font(t.headerDescSize), text, width - P(t.headerDescInset * 2), P(t.headerDescLine));
         DWRITE_TEXT_METRICS m{};
         if (lay && !text.empty()) lay->GetMetrics(&m);
@@ -523,14 +541,12 @@ void RowPainter::drawText(ID2D1DeviceContext* d2d, const Row& r, RectF area, flo
     }
     if (!r.desc.empty() || !r.link.empty()) {
         y += w_.pt(t.descGap);
-        std::wstring text = r.desc;
-        const UINT32 linkStart = (UINT32)(text.empty() ? 0 : text.size() + 1);
-        if (!r.link.empty()) text += (text.empty() ? L"" : L" ") + r.link;
-        auto lay = w_.wrapped(w_.font(t.descSize), text, area.w, w_.pt(t.descLine));
+        const DescText dt = descText(r);
+        auto lay = w_.wrapped(w_.font(t.descSize), dt.text, area.w, w_.pt(t.descLine));
         if (!lay) return;
         ComPtr<ID2D1SolidColorBrush> link;
-        if (!r.link.empty() && SUCCEEDED(d2d->CreateSolidColorBrush(toD2D(withA(C.link, a)), &link)))
-            lay->SetDrawingEffect(link.Get(), DWRITE_TEXT_RANGE{linkStart, (UINT32)r.link.size()});
+        if (dt.linkLen && SUCCEEDED(d2d->CreateSolidColorBrush(toD2D(withA(C.link, a)), &link)))
+            lay->SetDrawingEffect(link.Get(), DWRITE_TEXT_RANGE{dt.linkStart, dt.linkLen});
         d2d->DrawTextLayout(D2D1::Point2F(area.x, y), lay.Get(), w_.brush(C.secondaryLabel, a));
     }
 }
@@ -574,14 +590,12 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
         tf.tracking = P(t.headerTitleTracking);
         design().drawText(d2d, tf, r.title, D2D1::RectF(row.x, y, row.right(), y + P(t.headerTitleLine)), w_.brush(C.label));
         y += P(t.headerTitleLine + t.headerDescGap);
-        std::wstring text = r.desc;
-        const UINT32 linkStart = (UINT32)(text.empty() ? 0 : text.size() + 1);
-        if (!r.link.empty()) text += (text.empty() ? L"" : L" ") + r.link;
-        if (auto lay = w_.wrapped(w_.font(t.headerDescSize), text, row.w - P(t.headerDescInset * 2), P(t.headerDescLine))) {
+        const DescText dt = descText(r);
+        if (auto lay = w_.wrapped(w_.font(t.headerDescSize), dt.text, row.w - P(t.headerDescInset * 2), P(t.headerDescLine))) {
             lay->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
             ComPtr<ID2D1SolidColorBrush> link;
-            if (!r.link.empty() && SUCCEEDED(d2d->CreateSolidColorBrush(toD2D(C.link), &link)))
-                lay->SetDrawingEffect(link.Get(), DWRITE_TEXT_RANGE{linkStart, (UINT32)r.link.size()});
+            if (dt.linkLen && SUCCEEDED(d2d->CreateSolidColorBrush(toD2D(C.link), &link)))
+                lay->SetDrawingEffect(link.Get(), DWRITE_TEXT_RANGE{dt.linkStart, dt.linkLen});
             d2d->DrawTextLayout(D2D1::Point2F(row.x + P(t.headerDescInset), y), lay.Get(), w_.brush(C.secondaryLabel));
         }
         return;
@@ -689,10 +703,11 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
     } else if (r.kind == Kind::Text) {
         Row tr = r;
         // Текст со значком слева («Диктовка» [M] s8) — правее значка
-        if (auto lay = w_.wrapped(w_.font(t.descSize), r.desc + (r.link.empty() ? L"" : L" " + r.link), row.right() - P(t.rowInset) - textLeft, P(t.descLine))) {
+        const DescText dt = descText(r);
+        if (auto lay = w_.wrapped(w_.font(t.descSize), dt.text, row.right() - P(t.rowInset) - textLeft, P(t.descLine))) {
             ComPtr<ID2D1SolidColorBrush> link;
-            if (!r.link.empty() && SUCCEEDED(d2d->CreateSolidColorBrush(toD2D(C.link), &link)))
-                lay->SetDrawingEffect(link.Get(), DWRITE_TEXT_RANGE{(UINT32)(r.desc.size() + 1), (UINT32)r.link.size()});
+            if (dt.linkLen && SUCCEEDED(d2d->CreateSolidColorBrush(toD2D(C.link), &link)))
+                lay->SetDrawingEffect(link.Get(), DWRITE_TEXT_RANGE{dt.linkStart, dt.linkLen});
             d2d->DrawTextLayout(D2D1::Point2F(textLeft, row.y + P(t.rowPadV)), lay.Get(), w_.brush(C.secondaryLabel, a));
         }
     } else if (r.kind != Kind::SliderPair && r.kind != Kind::Radio && r.kind != Kind::Progress && !(r.kind == Kind::Custom && r.draw) && !(r.kind == Kind::Segmented && r.wide) &&
@@ -1090,8 +1105,12 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
         d2d->DrawRoundedRectangle(D2D1::RoundedRect(toD2D(c), P(t.fieldRadius), P(t.fieldRadius)),
                                   w_.brush(w_.focusedRow(r.id) ? C.focusRing : C.fieldBorder), w_.focusedRow(r.id) ? P(2.5f) : P(1));
         const std::wstring text = r.text ? r.text() : L"";
-        design().drawText(d2d, w_.font(t.textSize), text.empty() ? r.placeholder : text, D2D1::RectF(c.x + P(7), c.y, c.right() - P(7), c.bottom()),
-                          w_.brush(text.empty() ? C.tertiaryLabel : C.label, a));
+        // Набранное — как есть, подсказка — на языке интерфейса
+        if (text.empty())
+            design().drawText(d2d, w_.font(t.textSize), r.placeholder, D2D1::RectF(c.x + P(7), c.y, c.right() - P(7), c.bottom()),
+                              w_.brush(C.tertiaryLabel, a));
+        else
+            design().drawTextRaw(d2d, w_.font(t.textSize), text, D2D1::RectF(c.x + P(7), c.y, c.right() - P(7), c.bottom()), w_.brush(C.label, a));
         break;
     }
     case Kind::Progress: {
@@ -1162,9 +1181,7 @@ int RowPainter::hit(const Row& r, RectF row, float x, float y) {
     // Ссылка «Подробнее…» в описании
     if (!r.link.empty() && r.linkAction) {
         const bool header = r.kind == Kind::Header;
-        std::wstring text = r.desc;
-        const UINT32 linkStart = (UINT32)(text.empty() ? 0 : text.size() + 1);
-        if (!r.link.empty()) text += (text.empty() ? L"" : L" ") + r.link;
+        const DescText dt = descText(r);
         float ax = row.x + P(t.rowInset), ay = row.y + P(t.rowPadV) + P(16) + P(t.descGap), aw = row.w - P(t.rowInset) * 2;
         if (header) {
             ax = row.x + P(t.headerDescInset);
@@ -1180,11 +1197,11 @@ int RowPainter::hit(const Row& r, RectF row, float x, float y) {
                 aw = row.right() - P(t.rowInset) - ax;
             }
         }
-        if (auto lay = w_.wrapped(w_.font(header ? t.headerDescSize : t.descSize), text, aw, P(header ? t.headerDescLine : t.descLine))) {
+        if (auto lay = w_.wrapped(w_.font(header ? t.headerDescSize : t.descSize), dt.text, aw, P(header ? t.headerDescLine : t.descLine))) {
             if (header) lay->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
             DWRITE_HIT_TEST_METRICS hm[8];
             UINT32 n = 0;
-            if (SUCCEEDED(lay->HitTestTextRange(linkStart, (UINT32)r.link.size(), ax, ay, hm, 8, &n)))
+            if (SUCCEEDED(lay->HitTestTextRange(dt.linkStart, dt.linkLen, ax, ay, hm, 8, &n)))
                 for (UINT32 i = 0; i < n; ++i)
                     if (x >= hm[i].left && x < hm[i].left + hm[i].width && y >= hm[i].top && y < hm[i].top + hm[i].height) return 100;
         }

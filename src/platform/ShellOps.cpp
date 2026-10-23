@@ -1,4 +1,5 @@
 #include "platform/ShellOps.h"
+#include "core/Lang.h"
 #include "core/Log.h"
 #include "platform/UiSounds.h"
 #include "platform/Zip.h"
@@ -131,7 +132,7 @@ std::vector<std::wstring> duplicate(const std::vector<std::wstring>& paths, HWND
         if (!src || !dst) continue;
         std::wstring stem, ext;
         splitName(p, stem, ext);
-        const std::wstring name = uniqueName(parentOf(p), stem, L" копия", ext);
+        const std::wstring name = uniqueName(parentOf(p), stem, L" " + lang::tr(L"копия"), ext);
         if (SUCCEEDED(op->CopyItem(src.Get(), dst.Get(), name.c_str(), nullptr))) out.push_back(parentOf(p) + L"\\" + name);
     }
     if (out.empty() || FAILED(op->PerformOperations())) out.clear();
@@ -149,7 +150,7 @@ std::vector<std::wstring> makeAliases(const std::vector<std::wstring>& paths) {
         CoTaskMemFree(pidl);
         link->SetWorkingDirectory(parentOf(p).c_str());
         // Подпись — всё имя, как его видно («отчёт.pdf псевдоним»); .lnk Windows не показывает
-        const std::wstring name = uniqueName(parentOf(p), nameOf(p), L" псевдоним", L".lnk");
+        const std::wstring name = uniqueName(parentOf(p), nameOf(p), L" " + lang::tr(L"псевдоним"), L".lnk");
         const std::wstring lnk = parentOf(p) + L"\\" + name;
         ComPtr<IPersistFile> file;
         if (SUCCEEDED(link.As(&file)) && SUCCEEDED(file->Save(lnk.c_str(), TRUE))) {
@@ -163,7 +164,7 @@ std::vector<std::wstring> makeAliases(const std::vector<std::wstring>& paths) {
 std::wstring compress(const std::vector<std::wstring>& paths) {
     if (paths.empty()) return {};
     // Finder: один объект — «Имя.zip» (у файла — с его расширением: «отчёт.pdf.zip»), несколько — «Архив.zip»
-    const std::wstring base = paths.size() == 1 ? nameOf(paths.front()) : std::wstring(L"Архив");
+    const std::wstring base = paths.size() == 1 ? nameOf(paths.front()) : lang::tr(L"Архив");
     // Рядом с первым объектом. Значки «общего» рабочего стола (для всех пользователей) лежат там, куда пишет только
     // администратор, — тогда архив на свой рабочий стол
     std::vector<std::wstring> dirs{parentOf(paths.front())};
@@ -180,7 +181,7 @@ std::wstring compress(const std::vector<std::wstring>& paths) {
         break;
     }
     if (zipPath.empty()) {
-        MessageBoxW(nullptr, (L"Не удалось создать архив рядом с «" + nameOf(paths.front()) + L"».").c_str(), L"Сжатие",
+        MessageBoxW(nullptr, lang::trf(L"Не удалось создать архив рядом с {0}.", {lang::quoted(nameOf(paths.front()))}).c_str(), lang::tr(L"Сжатие").c_str(),
                     MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
         return {};
     }
@@ -192,8 +193,8 @@ std::wstring compress(const std::vector<std::wstring>& paths) {
     progress.update = [&](uint64_t done, uint64_t total, const std::wstring& name) {
         if (!dlg && GetTickCount64() - start > 1000 &&
             SUCCEEDED(CoCreateInstance(CLSID_ProgressDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) {
-            dlg->SetTitle(L"Сжатие");
-            dlg->SetLine(1, (L"Сжатие в «" + nameOf(zipPath) + L"»").c_str(), FALSE, nullptr);
+            dlg->SetTitle(lang::tr(L"Сжатие").c_str());
+            dlg->SetLine(1, lang::trf(L"Сжатие в {0}", {lang::quoted(nameOf(zipPath))}).c_str(), FALSE, nullptr);
             dlg->StartProgressDialog(nullptr, nullptr, PROGDLG_NORMAL | PROGDLG_AUTOTIME | PROGDLG_NOMINIMIZE, nullptr);
         }
         if (!dlg) return;
@@ -208,7 +209,7 @@ std::wstring compress(const std::vector<std::wstring>& paths) {
         DeleteFileW(zipPath.c_str());
         TLOG("compress: %s", error.empty() ? "cancelled" : narrow(error).c_str());
         if (!error.empty())
-            MessageBoxW(nullptr, (L"Не удалось сжать: " + error).c_str(), L"Сжатие", MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
+            MessageBoxW(nullptr, lang::trf(L"Не удалось сжать: {0}", {error}).c_str(), lang::tr(L"Сжатие").c_str(), MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
         return {};
     }
     SHChangeNotify(SHCNE_CREATE, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, zipPath.c_str(), nullptr);
@@ -216,7 +217,7 @@ std::wstring compress(const std::vector<std::wstring>& paths) {
 }
 
 std::wstring newFolder(const std::wstring& parent) {
-    const std::wstring name = uniqueName(parent, L"Новая папка", L"", L"");
+    const std::wstring name = uniqueName(parent, lang::trc(L"имя", L"Новая папка"), L"", L"");
     const std::wstring path = parent + L"\\" + name;
     if (!CreateDirectoryW(path.c_str(), nullptr)) return {};
     // Сразу сообщить Проводнику — значок появится на рабочем столе без задержки
