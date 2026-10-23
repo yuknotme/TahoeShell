@@ -229,11 +229,10 @@ void drawCover(DrawCtx& d, const std::wstring& file, RectF r, float radius) {
         d.d2d->DrawBitmap(bmp, &dst, 1, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, nullptr);
     }
     d.d2d->PopLayer();
-    // Кромка 1 px внутри [M] s4: белая картинка не сливается с белым окном
-    const float e = std::max(1.0f, std::round(w.pt(1)));
-    d.d2d->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(r.x + e / 2, r.y + e / 2, r.right() - e / 2, r.bottom() - e / 2),
-                                                  std::max(0.0f, radius - e / 2), std::max(0.0f, radius - e / 2)),
-                                w.brush(w.C().wallTileEdge), e);
+    // Кромка [M] несжатые снимки c-00.24.43, c-00.24.53: 2 px по краю картинки — 1 px снаружи, 1 px поверх неё
+    // (в тёмном белая 4 %: фон 45 → 53, в светлом чёрная 4 %: 255 → 245) — картинка не сливается с окном
+    const float e = 2 * std::max(1.0f, std::round(w.pt(1)));
+    d.d2d->DrawRoundedRectangle(D2D1::RoundedRect(toD2D(r), radius, radius), w.brush(w.C().wallTileEdge), e);
 }
 
 // Подпись под картинкой [M] s4: по центру, до двух строк; что не влезло во вторую — многоточием в середине
@@ -324,8 +323,12 @@ Row wallpaperStrip(const Ctx& c, std::string id, std::vector<WallItem> items, bo
         const Geo g = geo();
         for (size_t i = 0; i < cs.size() && i < items.size(); ++i) {
             const WallItem& it = items[i];
-            const RectF cr{d.rect.x + cs[i].x, d.rect.y + cs[i].y, cs[i].w, cs[i].h};
-            const float in = it.selected ? w.pt(T.wallSelInset) : 0;
+            // Края — по пикселям [M] c-00.24.43: шаг 117.5 у Mac округляется (280, 398, 515, 633, 750) — иначе каждая
+            // вторая картинка с кромкой и рамкой размыта на полпикселя
+            const float x0 = std::round(d.rect.x + cs[i].x), y0 = std::round(d.rect.y + cs[i].y);
+            const RectF cr{x0, y0, std::round(d.rect.x + cs[i].x + cs[i].w) - x0, std::round(d.rect.y + cs[i].y + cs[i].h) - y0};
+            // Кружок цвета: кольцо с зазором; плитка — рамка прямо по краю картинки (ниже)
+            const float in = it.selected && circles ? w.pt(T.wallSelInset) : 0;
             const RectF ir{cr.x + in, cr.y + in, cr.w - in * 2, cr.h - in * 2};
             if (circles) {
                 const D2D1_ELLIPSE e = D2D1::Ellipse(D2D1::Point2F(ir.cx(), ir.cy()), ir.w / 2, ir.h / 2);
@@ -356,14 +359,24 @@ Row wallpaperStrip(const Ctx& c, std::string id, std::vector<WallItem> items, bo
                 drawCover(d, it.file, ir, std::max(w.pt(1), w.pt(T.wallTileRadius) - in * 0.5f));
             }
             if (it.selected) {
-                const float e = w.pt(T.wallSelRing);
-                const RectF rr{cr.x + e / 2, cr.y + e / 2, cr.w - e, cr.h - e};
-                if (circles)
-                    d.d2d->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(rr.cx(), rr.cy()), rr.w / 2, rr.h / 2),
-                                       w.brush(w.contentFocused() ? C.wallSelectionFocus : C.wallSelection), e);
-                else
-                    d.d2d->DrawRoundedRectangle(D2D1::RoundedRect(toD2D(rr), w.pt(T.wallTileRadius) + w.pt(1), w.pt(T.wallTileRadius) + w.pt(1)),
-                                                w.brush(w.contentFocused() ? C.wallSelectionFocus : C.wallSelection), e);
+                const float e = w.pt(circles ? T.wallColorSelRing : T.wallSelRing);
+                const Color ring = w.contentFocused() ? C.wallSelectionFocus : C.wallSelection;
+                if (circles) {
+                    const RectF rr{cr.x + e / 2, cr.y + e / 2, cr.w - e, cr.h - e};
+                    d.d2d->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(rr.cx(), rr.cy()), rr.w / 2, rr.h / 2), w.brush(ring), e);
+                } else {
+                    // [M] c-00.24.38…24.59: рамка 2 px по краю картинки (как кромка — 1 px снаружи, 1 px поверх), под ней
+                    // внутрь — линия 1 px (в тёмном чёрная 75 %, в светлом белая 75 %): у Mac между рамкой и картинкой
+                    // нет полосы цвета окна
+                    const float rad = w.pt(T.wallTileRadius);
+                    d.d2d->DrawRoundedRectangle(D2D1::RoundedRect(toD2D(cr), rad, rad), w.brush(ring), e);
+                    const float g = std::max(1.0f, std::round(w.pt(1)));
+                    const float gi = e / 2 + g / 2;
+                    d.d2d->DrawRoundedRectangle(
+                        D2D1::RoundedRect(D2D1::RectF(cr.x + gi, cr.y + gi, cr.right() - gi, cr.bottom() - gi), std::max(0.0f, rad - gi),
+                                          std::max(0.0f, rad - gi)),
+                        w.brush(C.wallSelectionGap), g);
+                }
             }
             if (!it.label.empty()) drawTileLabel(d, it.label, cr.cx(), cr.bottom() + w.pt(T.wallLabelTop), g.pitch - w.pt(4));
         }

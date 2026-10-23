@@ -1424,7 +1424,7 @@ void PrefsWindow::drawContent(ID2D1DeviceContext* d2d) {
                                             pt(t.titleSymbolSize), brush(c.label));
                         tx += pt(t.titleSymbolGap);
                     }
-                    design().drawText(d2d, font(t.sectionTitleSize, DWRITE_FONT_WEIGHT_BOLD), grp.title,
+                    design().drawText(d2d, font(t.sectionTitleSize, DWRITE_FONT_WEIGHT_SEMI_BOLD), grp.title,
                                       D2D1::RectF(tx, y, lg.titleRect.right(), y + pt(t.sectionLine)), brush(c.label));
                     if (const RectF lr = titleLinkRect(g); lr.w > 0)
                         design().drawText(d2d, font(t.descSize, DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Trailing), grp.titleLink,
@@ -1731,7 +1731,7 @@ void PrefsWindow::drawSheets(ID2D1DeviceContext* d2d) {
         for (size_t g = 0; g < s.groups.size(); ++g) {
             const Group& grp = s.sheet.groups[g];
             if (!grp.title.empty())
-                design().drawText(d2d, font(t.sectionTitleSize, DWRITE_FONT_WEIGHT_BOLD), grp.title, toD2D(s.groups[g].titleRect), brush(c.label, a));
+                design().drawText(d2d, font(t.sectionTitleSize, DWRITE_FONT_WEIGHT_SEMI_BOLD), grp.title, toD2D(s.groups[g].titleRect), brush(c.label, a));
             if (!grp.plain) fillRound(d2d, s.groups[g].rect, pt(t.groupRadius), withA(c.groupBackground, a));
         }
         for (const LaidRow& lr : s.rows) {

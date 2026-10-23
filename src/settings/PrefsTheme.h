@@ -58,9 +58,9 @@ namespace tahoe {
     X(linkSize, 13) X(buttonsGap, 8)                                                                                                           \
     /* неподвижная шапка («Обои»): превью слева, группа справа, линия снизу; галерея обоев */                             \
     X(heroInset, 16) X(heroGap, 10) X(heroPadBottom, 16) X(heroScrollTop, 19.5f) X(heroPreviewWidth, 160)                  \
-    X(heroPreviewHeight, 100) X(heroPreviewRadius, 5.5f) X(wallTileWidth, 108) X(wallTileHeight, 70)                       \
+    X(heroPreviewHeight, 100) X(heroPreviewRadius, 5.5f) X(wallTileWidth, 108) X(wallTileHeight, 71)                       \
     X(wallTilePitch, 117.5f) X(wallTileRadius, 4) X(wallTileTop, 0) X(wallLabelSize, 11) X(wallLabelLine, 13)           \
-    X(wallLabelTop, 4.5f) X(wallLabelArea, 20) X(wallRowGap, 14) X(wallSelInset, 3.5f) X(wallSelRing, 2.5f)              \
+    X(wallLabelTop, 4.5f) X(wallLabelArea, 20) X(wallRowGap, 14) X(wallSelInset, 3.5f) X(wallSelRing, 2) X(wallColorSelRing, 2.5f)              \
     X(wallColorSize, 48) X(wallColorPitch, 58.75f) X(wallAddIcon, 21) X(wallAddIconY, 24.5f) X(wallAddTextY, 55.5f)       \
     X(titleSymbolSize, 13) X(titleSymbolX, 9.5f) X(titleSymbolGap, 25) X(popupHotPadL, 14) X(popupHotPadR, 3) X(popupHotHeight, 24) \
     X(popupHotRadius, 6) X(profileAvatar, 100) X(profileAvatarTop, 10) X(profileNameSize, 17) X(profileNameY, 127)          \
@@ -89,7 +89,7 @@ namespace tahoe {
     X(sliderTick) X(checkOff) X(checkOn) X(checkMark) X(link) X(scrollKnob) X(scrollTrack) X(sheetBackground) X(sheetVeil)    \
     X(listSelection) X(listHeader) X(segmentFill) X(segmentSelected) X(segmentSelectedText) X(badge) X(badgeText)             \
     X(statusOn) X(statusOff) X(statusWarn) X(trafficInactive) X(trafficInactiveRim) X(controlInactive) X(wallSelectionFocus) X(focusRing) X(chevron) X(fieldFill) X(fieldBorder)           \
-    X(avatarTop) X(avatarBottom) X(avatarText) X(listBackground) X(heroSeparator) X(wallSelection) X(wallTileFill)          \
+    X(avatarTop) X(avatarBottom) X(avatarText) X(listBackground) X(heroSeparator) X(wallSelection) X(wallSelectionGap) X(wallTileFill)          \
     X(wallAddGlyph) X(wallTileEdge) X(rowPressed) X(progressUsed) X(progressFree) X(sheetSeparator) X(sheetRimOuter) X(sheetRimInner) X(windowOutline) X(sidebarSheetFade) X(knobGlassFill) X(knobGlassRimLight) X(knobGlassRimSide) X(knobGlassRimShade) X(knobGlassGlow) X(sliderFillPressed)
 
 struct PrefsColors {

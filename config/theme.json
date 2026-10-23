@@ -900,9 +900,9 @@
     // 58.75; выбранная — картинка меньше на 3.5 с каждой стороны в серой рамке 2.5. «Добавить фото…» — значок фото
     // с плюсом в 24.5 от верха плитки, подпись 11 pt в 55.5; папка — символ 13 перед заголовком (центр в 9.5), текст с 25
     "heroInset": 16, "heroGap": 10, "heroPadBottom": 16, "heroScrollTop": 19.5, "heroPreviewWidth": 160,
-    "heroPreviewHeight": 100, "heroPreviewRadius": 5.5, "wallTileWidth": 108, "wallTileHeight": 70, "wallTilePitch": 117.5,
+    "heroPreviewHeight": 100, "heroPreviewRadius": 5.5, "wallTileWidth": 108, "wallTileHeight": 71, "wallTilePitch": 117.5,
     "wallTileRadius": 4, "wallTileTop": 0, "wallLabelSize": 11, "wallLabelLine": 13, "wallLabelTop": 4.5, "wallLabelArea": 20,
-    "wallRowGap": 14, "wallSelInset": 3.5, "wallSelRing": 2.5, "wallColorSize": 48, "wallColorPitch": 58.75,
+    "wallRowGap": 14, "wallSelInset": 3.5, "wallSelRing": 2, "wallColorSelRing": 2.5, "wallColorSize": 48, "wallColorPitch": 58.75,
     "wallAddIcon": 21, "wallAddIconY": 24.5, "wallAddTextY": 55.5, "titleSymbolSize": 13, "titleSymbolX": 9.5,
     "titleSymbolGap": 25,
     // Листы и предупреждения [M] s2: лист 476 по центру окна, угол 32.5, кнопки справа внизу; предупреждение 260 [≈]
@@ -957,8 +957,11 @@
       "avatarTop": [0.66, 0.67, 0.70, 1], "avatarBottom": [0.53, 0.54, 0.57, 1], "avatarText": [1, 1, 1, 1],  // монограмма [≈]
       "listBackground": [0, 0, 0, 0.037],
       // [M] s4 «Обои»: линия под шапкой 227 на 255, рамка выбранной картинки 207–223, «Добавить фото…» 242, значок в ней 172
-      "heroSeparator": [0, 0, 0, 0.11], "wallSelection": [0, 0, 0, 0.17], "wallTileFill": [0, 0, 0, 0.05], "wallAddGlyph": [0, 0, 0, 0.29],
-      "wallTileEdge": [0, 0, 0, 0.035],  // кромка 1 px внутри картинки: 227 по краю у 235 внутри — белая не сливается с окном
+      "heroSeparator": [0, 0, 0, 0.098], "wallSelection": [0.863, 0.863, 0.863, 1], "wallSelectionGap": [1, 1, 1, 0.75], "wallTileFill": [0, 0, 0, 0.047], "wallAddGlyph": [0, 0, 0, 0.29],
+      // [M] c-00.24.53/24.59: кромка 2 px по краю картинки (1 px снаружи — 245 на белом, 1 px поверх); рамка выбранной
+      // картинки — по тому же краю, непрозрачная (фокус не в содержимом — 219 на мониторе, sRGB 220), под ней линия 1 px
+      // белая 75 %; «Добавить фото…» 243
+      "wallTileEdge": [0, 0, 0, 0.04],
       "rowPressed": [0, 0, 0, 0.037],   // [M] s3: нажатая строка-переход («Описание ›») — 237 на 246 группы, во всю строку
       "progressUsed": [0.59, 0.59, 0.6, 1], "progressFree": [0, 0, 0, 0.155],  // [M] s3: полоса хранилища 150 / 208 на 246
       "sheetSeparator": [0, 0, 0, 0.11],                                      // [M] s2: линия над кнопками листа
@@ -1011,8 +1014,11 @@
       "avatarTop": [0.55, 0.56, 0.59, 1], "avatarBottom": [0.42, 0.43, 0.46, 1], "avatarText": [1, 1, 1, 1],
       "listBackground": [1, 1, 1, 0.03],
       // [M] s7: линия 48/52/58 на 29/33/39, рамка выбранной 57–62, «Добавить фото…» 38/42/48, значок 87/91/95
-      "heroSeparator": [1, 1, 1, 0.085], "wallSelection": [1, 1, 1, 0.13], "wallTileFill": [1, 1, 1, 0.04], "wallAddGlyph": [1, 1, 1, 0.23],
-      "wallTileEdge": [0, 0, 0, 0.02],   // 228 по краю у 232 внутри
+      "heroSeparator": [1, 1, 1, 0.10], "wallSelection": [0.275, 0.275, 0.275, 1], "wallSelectionGap": [0, 0, 0, 0.75], "wallTileFill": [1, 1, 1, 0.048], "wallAddGlyph": [1, 1, 1, 0.23],
+      // [M] c-00.24.43/24.38: кромка белая 4 % (53 на фоне 45), рамка не в фокусе 72 и над фоном, и над картинкой
+      // (непрозрачная, sRGB 70), линия под ней чёрная 75 %,
+      // «Добавить фото…» 55
+      "wallTileEdge": [1, 1, 1, 0.04],
       "rowPressed": [1, 1, 1, 0.05],    // [≈]
       "progressUsed": [0.55, 0.55, 0.57, 1], "progressFree": [1, 1, 1, 0.14],
       "sheetSeparator": [1, 1, 1, 0.10],
