@@ -120,6 +120,7 @@ public:
     }
     void testScrollTo(float yPt) { scroll_.jumpTo(std::clamp(pt(yPt), 0.0f, std::max(0.0f, scroll_.max()))); invalidate(); }
     bool testFind(const std::string& rowId, RectF& out);  // где строка (pt, координаты окна, с учётом прокрутки)
+    bool testFindControl(const std::string& rowId, RectF& out); // где элемент строки (переключатель, кнопка выбора)
     void testReveal(const std::string& rowId) { scrollToRow(rowId); } // прокрутить к строке (она может быть ниже окна)
     // Где ссылка справа в заголовке раздела (pt, координаты окна); пусто — нет такой
     bool testTitleLink(const std::string& groupId, float& xPt, float& yPt, std::wstring& text);
@@ -412,6 +413,12 @@ private:
     // питания»): сколько строк займёт подпись строки шириной width
     int titleLines(const Row& r, float width);
     float heightOneLine(const Row& r, float width);
+    // Края текста строки — одни и те же для высоты (перенос подписи и описания) и для рисования: иначе подпись на границе
+    // ширины при рисовании переносится, а места под вторую строку нет. textLeftIn — от левого края строки
+    float textLeftIn(const Row& r);
+    float textRightIn(const Row& r, RectF row);
+    // Элемент строки с центром по высоте lineCy (control() выбирает её сам; по горизонтали от неё ничего не зависит)
+    RectF controlAt(const Row& r, RectF row, float lineCy);
     void drawText(ID2D1DeviceContext* d2d, const Row& r, RectF textArea, float topY);
     PrefsWindow& w_;
 };

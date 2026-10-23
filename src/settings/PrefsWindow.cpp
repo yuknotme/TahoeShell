@@ -1998,4 +1998,15 @@ bool PrefsWindow::testFind(const std::string& rowId, RectF& out) {
     return false;
 }
 
+bool PrefsWindow::testFindControl(const std::string& rowId, RectF& out) {
+    for (const LaidRow& lr : rows_) {
+        const Row& r = pageData_.groups[lr.group].rows[lr.row];
+        if (r.id == rowId) {
+            out = RectF{lr.control.x / scale_, (lr.control.y - rowScroll(lr.group)) / scale_, lr.control.w / scale_, lr.control.h / scale_};
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace tahoe::prefs

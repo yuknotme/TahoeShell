@@ -66,26 +66,62 @@ bool topAligned(const Row& r) {
 }
 } // namespace
 
+float RowPainter::textLeftIn(const Row& r) {
+    const auto& t = w_.T();
+    auto P = [&](float v) { return w_.pt(v); };
+    if (r.kind == Kind::Check) { // флажок, за ним значок и подпись (как в draw)
+        const float boxRight = P(t.checkRowInset) + P((float)r.indent * 30) + P(t.checkSize);
+        return r.icon.empty() ? boxRight + P(t.checkGap) : boxRight + P(t.checkIconGap) + P(t.checkRowIcon) + P(t.checkTextGap);
+    }
+    if (hasIcon(r)) {
+        const bool big = (!r.subtitle.empty() && r.iconSize <= 0) || r.iconSize >= 26;
+        return P(r.textX > 0 ? r.textX : big ? 50 : t.rowTextX);
+    }
+    return P(t.rowInset) + P((float)r.indent * 30);
+}
+
+float RowPainter::textRightIn(const Row& r, RectF row) {
+    const auto& t = w_.T();
+    auto P = [&](float v) { return w_.pt(v); };
+    switch (r.kind) {
+    case Kind::Switch: {
+        // Кнопка-символ (лупа «Объектов входа») — слева от переключателя: текст кончается перед ней
+        const float x = controlAt(r, row, row.cy()).x - P(t.controlGap);
+        return r.accessory.empty() ? x : x - P(t.accessorySize) - P(t.accessoryGap);
+    }
+    case Kind::Button: {
+        const float x = controlAt(r, row, row.cy()).x - P(t.controlGap);
+        return r.note.empty() ? x : x - design().measure(w_.font(t.textSize), r.note) - P(t.valueGap); // пояснение перед кнопкой
+    }
+    case Kind::Popup:
+    case Kind::Status:
+    case Kind::Stepper:
+    case Kind::Field: return controlAt(r, row, row.cy()).x - P(t.controlGap);
+    case Kind::Check: return r.value.empty() && r.options.empty() ? row.right() - P(t.rowInset) : controlAt(r, row, row.cy()).x - P(t.controlGap);
+    case Kind::Nav: return row.right() - P(t.chevronRight) - P(14);
+    // Строка сведений: значение — с середины; без значения (заголовок с пояснением в группе [M] s5 «Результаты из
+    // приложений») — текст во всю ширину
+    case Kind::Info: return r.value.empty() && !r.info && !r.spinner ? row.right() - P(t.rowInset) : row.cx();
+    default: return row.right() - P(t.rowInset);
+    }
+}
+
 int RowPainter::titleLines(const Row& r, float width) {
     if (r.title.empty() || r.subtitle.size()) return 1;
     const auto& t = w_.T();
     auto P = [&](float v) { return w_.pt(v); };
-    float controlW = 0;
     switch (r.kind) {
     case Kind::Switch:
-        controlW = P(t.switchWidth) + P(t.controlGap) + (r.accessory.empty() ? 0 : P(t.accessorySize) + P(t.accessoryGap)) +
-                   (r.value.empty() ? 0 : buttonWidth(r.value) + P(t.controlGap));
-        break;
-    case Kind::Popup: controlW = popupWidth(r) + P(t.controlGap) + (r.accessory.empty() ? 0 : P(t.accessorySize) + P(t.accessoryGap)); break;
+    case Kind::Popup:
     case Kind::Button:
-        controlW = buttonWidth(r.value) + P(t.controlGap);
-        if (!r.note.empty()) controlW += design().measure(w_.font(t.textSize), r.note) + P(t.valueGap);
-        break;
-    case Kind::Info: controlW = width / 2; break;
+    case Kind::Info:
+    case Kind::Nav:
+    case Kind::Check:
+    case Kind::Stepper:
+    case Kind::Field: break;
     default: return 1;
     }
-    const float textLeft = hasIcon(r) ? P(t.rowTextX) : P(t.rowInset) + P((float)r.indent * 30);
-    const float tw = width - textLeft - P(t.rowInset) - controlW;
+    const float tw = textRightIn(r, RectF{0, 0, width, P(t.rowHeight)}) - textLeftIn(r);
     const Font f = w_.font(t.textSize, r.bold ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_REGULAR);
     if (tw <= P(40) || design().measure(f, r.title) <= tw + 0.5f) return 1;
     auto lay = w_.wrapped(f, r.title, tw, P(16));
@@ -95,30 +131,23 @@ int RowPainter::titleLines(const Row& r, float width) {
 }
 
 float RowPainter::height(const Row& r, float width) {
-    const float extra = w_.pt(16) * (float)(titleLines(r, width) - 1);
-    return heightOneLine(r, width) + extra;
+    const float h = heightOneLine(r, width);
+    const int lines = titleLines(r, width);
+    if (lines <= 1) return h;
+    // [M] s8 «Экран блокировки» (кадр 26550): строка с подписью в две строки — 52: поля rowPadV и строки текста по 16
+    // (а не высота однострочной плюс строка — у строки выбора вышло бы 53)
+    const auto& t = w_.T();
+    const float desc = descHeight(r, textRightIn(r, RectF{0, 0, width, w_.pt(t.rowHeight)}) - textLeftIn(r));
+    return std::max(h, w_.pt(t.rowPadV) * 2 + w_.pt(16) * (float)lines + (desc > 0 ? w_.pt(t.descGap) + desc : 0));
 }
 
 float RowPainter::heightOneLine(const Row& r, float width) {
     const auto& t = w_.T();
     auto P = [&](float v) { return w_.pt(v); };
-    const float textLeft = hasIcon(r) ? P(t.rowTextX) : P(t.rowInset) + P((float)r.indent * 30);
-    // Описание переносится в ширину строки минус элемент справа
-    float controlW = 0;
-    switch (r.kind) {
-    case Kind::Switch:
-        controlW = P(t.switchWidth) + P(t.controlGap) + (r.accessory.empty() ? 0 : P(t.accessorySize) + P(t.accessoryGap)) +
-                   (r.value.empty() ? 0 : buttonWidth(r.value) + P(t.controlGap));
-        break;
-    case Kind::Popup:
-        controlW = popupWidth(r) + P(t.controlGap) + (r.accessory.empty() ? 0 : P(t.accessorySize) + P(t.accessoryGap));
-        break;
-    case Kind::Button: controlW = buttonWidth(r.value) + P(t.controlGap); break;
-    case Kind::HeaderRow: controlW = r.set ? P(t.switchWidth) + P(t.controlGap) : 0; break;
-    default: break;
-    }
-    const float descW = width - textLeft - P(t.rowInset) - controlW;
-    const float desc = descHeight(r, r.kind == Kind::HeaderRow ? width - P(50) - P(t.rowInset) - controlW : descW);
+    // Описание переносится в ширину текста строки — те же края, что при рисовании
+    const float descW = textRightIn(r, RectF{0, 0, width, P(t.rowHeight)}) - textLeftIn(r);
+    const float headerW = width - P(50) - P(t.rowInset) - (r.set ? P(t.switchWidth) + P(t.controlGap) : 0);
+    const float desc = descHeight(r, r.kind == Kind::HeaderRow ? headerW : descW);
     const float descBlock = desc > 0 ? P(t.descGap) + desc : 0;
     switch (r.kind) {
     case Kind::Header: {
@@ -190,9 +219,16 @@ float RowPainter::heightOneLine(const Row& r, float width) {
 
 RectF RowPainter::control(const Row& r, RectF row) {
     const auto& t = w_.T();
+    // Элемент — напротив первой строки текста, если под ней что-то есть (описание, подзаголовок) или подпись переносится
+    // [M] s8 «Экран блокировки»: «2 минуты ⌃⌄» — на высоте первой строки «Выключать дисплей… при работе / от аккумулятора»
+    const bool top = !r.desc.empty() || !r.link.empty() || !r.subtitle.empty() || topAligned(r) || titleLines(r, row.w) > 1;
+    return controlAt(r, row, top ? row.y + w_.pt(t.rowPadV) + w_.pt(8) : row.cy());
+}
+
+RectF RowPainter::controlAt(const Row& r, RectF row, float lineCy) {
+    const auto& t = w_.T();
     auto P = [&](float v) { return w_.pt(v); };
     const float right = row.right() - P(t.rowInset);
-    const float lineCy = (r.desc.empty() && r.link.empty() && r.subtitle.empty() && !topAligned(r)) ? row.cy() : row.y + P(t.rowPadV) + P(8);
     switch (r.kind) {
     case Kind::Switch: {
         // [M] s8 «Экран блокировки»: с кнопкой («Задать…») переключатель левее, кнопка — у правого края
@@ -515,7 +551,7 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
     // [M] s3 «Обновление ПО»: строка со значением и «ⓘ» выше обычной (38), но подпись и «ⓘ» стоят, как в обычной (36)
     const float midY = r.kind == Kind::Info && r.info && lines == 1 ? row.y + P(t.rowHeight) * 0.5f : row.cy();
     const float textTop = oneLine ? midY - P(8) * (float)lines : row.y + P(t.rowPadV);
-    float textLeft = row.x + P(t.rowInset) + P((float)r.indent * 30);
+    float textLeft = row.x + textLeftIn(r);
     (void)rowHover;
     (void)hoverPart;
 
@@ -527,7 +563,6 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
         const float cy = oneLine || r.iconSize >= 26 ? row.cy() : row.y + P(t.rowPadV) + (r.subtitle.empty() ? P(8) : P(16));
         const float ix = r.iconX > 0 ? r.iconX : big ? t.bigIconX : t.rowIconX;
         w_.drawIcon(d2d, r.icon, RectF{row.x + P(ix) - s / 2, cy - s / 2, s, s}, a);
-        textLeft = row.x + P(r.textX > 0 ? r.textX : big ? 50 : t.rowTextX);
     }
 
     switch (r.kind) {
@@ -614,18 +649,7 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
     }
 
     // Подпись, подзаголовок, описание
-    float textRight = row.right() - P(t.rowInset);
-    switch (r.kind) {
-    case Kind::Switch:
-    case Kind::Popup:
-    case Kind::Button:
-    case Kind::Status:
-    case Kind::Stepper:
-    case Kind::Field: textRight = c.x - P(t.controlGap); break;
-    case Kind::Nav: textRight = row.right() - P(t.chevronRight) - P(14); break;
-    case Kind::Info: textRight = row.cx(); break;
-    default: break;
-    }
+    float textRight = textRightIn(r, row);
     if (r.kind == Kind::Check) {
         // Флажок слева, за ним значок (если есть) и подпись [M] s5 «Строка меню» (кадр 870, по «чернилам»): флажок
         // 14…30 от края группы, значок 22 с 38.5, подпись с 67 — флажок отступает от края больше, чем текст строк

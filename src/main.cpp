@@ -329,6 +329,13 @@ int runElevatedAction(const std::vector<std::wstring>& a) {
         const wchar_t* key = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System";
         if (a[1] == L"namefields") return setDword(HKEY_LOCAL_MACHINE, key, L"dontdisplaylastusername", on ? 1 : 0) ? 0 : 1;
         if (a[1] == L"shutdown") return setDword(HKEY_LOCAL_MACHINE, key, L"shutdownwithoutlogon", on ? 1 : 0) ? 0 : 1;
+        // «Показывать сведения о пользователе, если сеанс заблокирован»: 3 — не показывать; включение — как по умолчанию
+        // у Windows (значения нет)
+        if (a[1] == L"lockeduser") {
+            if (!on) return setDword(HKEY_LOCAL_MACHINE, key, L"DontDisplayLockedUserId", 3) ? 0 : 1;
+            const LSTATUS s = RegDeleteKeyValueW(HKEY_LOCAL_MACHINE, key, L"DontDisplayLockedUserId");
+            return s == ERROR_SUCCESS || s == ERROR_FILE_NOT_FOUND ? 0 : 1;
+        }
         return 2;
     }
     if (what == L"legalnotice" && a.size() >= 2) {

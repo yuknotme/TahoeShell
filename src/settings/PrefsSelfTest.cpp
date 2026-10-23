@@ -382,6 +382,18 @@ void PrefsApp::startSelfTest() {
         check(buttons, "login items: the table has + and − buttons");
     });
     step(200, shot("login-items"));
+    // «Экран блокировки» [M] s8 (кадр 26550): подпись в две строки — строка 52, кнопка выбора напротив первой строки (а не
+    // по центру); переключатель «Показывать имя пользователя и фото» — перед «Показывать сообщение…»
+    step(100, [this] { win_.navigate("lockscreen"); });
+    step(300, [this] {
+        RectF row, ctl, info, msg;
+        const bool ok = win_.testFind("pw.away", row) && win_.testFindControl("pw.away", ctl);
+        check(ok && std::abs(row.h - 52) < 0.5f, "lock screen: a popup row with a two-line title is 52 tall");
+        check(ok && std::abs(ctl.cy() - (row.y + 18)) < 1.0f, "lock screen: the popup stands at the first line of a two-line title");
+        check(win_.testFind("lock.userinfo", info) && win_.testFind("lock.message", msg) && info.y < msg.y,
+              "lock screen: «show user name and photo» comes before the message switch");
+    });
+    step(200, shot("lockscreen-two-line"));
     // Тёмное оформление
     step(200, [this] {
         cfg_.forceAppearance("dark");

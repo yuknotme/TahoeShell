@@ -1567,7 +1567,16 @@ void registerSystemPanes(Registry& r) {
                              });
         message.value = L"Задать\u2026";
         message.action = editNotice;
-        p.groups.push_back(group({message}));
+        // [M] s8: «Показывать имя пользователя и фото» — у Windows политика «Показывать сведения о пользователе, если
+        // сеанс заблокирован» (3 — не показывать)
+        Row userInfo = toggle("lock.userinfo", L"Показывать имя пользователя и фото",
+                              [pol] { return win::regDword(HKEY_LOCAL_MACHINE, pol, L"DontDisplayLockedUserId", 1) != 3; },
+                              [c, failed](bool on) {
+                                  if (!win::runElevated(std::wstring(L"loginpolicy lockeduser ") + (on ? L"on" : L"off"))) failed();
+                                  c.refresh();
+                              });
+        userInfo.keywords = {"имя", "фото", "аватар", "сведения о пользователе"};
+        p.groups.push_back(group({userInfo, message}));
         Row loginList;
         loginList.kind = Kind::Radio;
         loginList.id = "lock.loginlist";
