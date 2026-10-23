@@ -15,6 +15,7 @@
 #include <mmsystem.h>
 #include <shellscalingapi.h>
 #include <shlwapi.h>
+#include <wincodec.h>
 
 namespace tahoe::prefs {
 
@@ -231,6 +232,71 @@ void drawCover(DrawCtx& d, const std::wstring& file, RectF r, float radius) {
     d.d2d->PopLayer();
     // Кромка [M] несжатые снимки c-00.24.43, c-00.24.53: 2 px по краю картинки — 1 px снаружи, 1 px поверх неё
     // (в тёмном белая 4 %: фон 45 → 53, в светлом чёрная 4 %: 255 → 245) — картинка не сливается с окном
+    const float e = 2 * std::max(1.0f, std::round(w.pt(1)));
+    d.d2d->DrawRoundedRectangle(D2D1::RoundedRect(toD2D(r), radius, radius), w.brush(w.C().wallTileEdge), e);
+}
+
+// Размер картинки в пикселях (заголовок файла, без декодирования); {0, 0} — не удалось
+SIZE imagePixelSize(const std::wstring& file) {
+    SIZE s{0, 0};
+    ComPtr<IWICImagingFactory> wic;
+    ComPtr<IWICBitmapDecoder> dec;
+    ComPtr<IWICBitmapFrameDecode> frame;
+    UINT w = 0, h = 0;
+    if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic))) &&
+        SUCCEEDED(wic->CreateDecoderFromFilename(file.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec)) &&
+        SUCCEEDED(dec->GetFrame(0, &frame)) && SUCCEEDED(frame->GetSize(&w, &h)))
+        s = SIZE{(LONG)w, (LONG)h};
+    return s;
+}
+
+// Превью в шапке «Обоев» [M] c-00.24.53 (попиксельно): у Mac это уменьшенный экран целиком — обои разложены по форме
+// монитора так, как выбрано в размещении, и картинка экрана сжата в плитку 160 × 100 неравномерно (экран 16:9 →
+// плитка 16:10: масштаб 0.0833 по ширине и 0.0926 по высоте — клетки тестовых обоев 41.5/30 и 37.5/28 px, как у Mac).
+// Галерея ниже — обычная обрезка по плитке (drawCover). Поля «вписать» и «по центру» — цветом рабочего стола
+void drawScreenPreview(DrawCtx& d, const std::wstring& file, SIZE imagePx, int pos, COLORREF back, RectF r, float radius) {
+    PrefsWindow& w = *d.win;
+    ID2D1Bitmap* bmp = file.empty() ? nullptr : w.imageFor(file);
+    if (!bmp && !file.empty()) w.requestImage(file);
+    MONITORINFO mi{sizeof(mi)};
+    GetMonitorInfoW(MonitorFromWindow(w.hwnd(), MONITOR_DEFAULTTOPRIMARY), &mi);
+    const float mw = (float)std::max<LONG>(1, mi.rcMonitor.right - mi.rcMonitor.left);
+    const float mh = (float)std::max<LONG>(1, mi.rcMonitor.bottom - mi.rcMonitor.top);
+    ComPtr<ID2D1RoundedRectangleGeometry> clip;
+    w.device()->d2dFactory->CreateRoundedRectangleGeometry(D2D1::RoundedRect(toD2D(r), radius, radius), &clip);
+    ComPtr<ID2D1Layer> layer;
+    d.d2d->CreateLayer(&layer);
+    d.d2d->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), clip.Get()), layer.Get());
+    d.d2d->FillRectangle(toD2D(r), w.brush(bmp ? colorOf(back) : w.C().wallTileFill));
+    if (bmp) {
+        const D2D1_SIZE_F bs = bmp->GetSize();
+        // Картинка на экране — в пикселях монитора (миниатюра меньше подлинника: размер — из файла)
+        const float iw = imagePx.cx > 0 ? (float)imagePx.cx : bs.width, ih = imagePx.cy > 0 ? (float)imagePx.cy : bs.height;
+        const float sx = r.w / mw, sy = r.h / mh; // экран → плитка
+        auto toTile = [&](float x0, float y0, float x1, float y1) {
+            return D2D1::RectF(r.x + x0 * sx, r.y + y0 * sy, r.x + x1 * sx, r.y + y1 * sy);
+        };
+        if (pos == DWPOS_TILE) {
+            // Мозаика: подлинный размер от левого верхнего угла экрана, повтор
+            ComPtr<ID2D1BitmapBrush> tile;
+            if (SUCCEEDED(d.d2d->CreateBitmapBrush(bmp, D2D1::BitmapBrushProperties(D2D1_EXTEND_MODE_WRAP, D2D1_EXTEND_MODE_WRAP,
+                                                                                     D2D1_BITMAP_INTERPOLATION_MODE_LINEAR),
+                                                   &tile))) {
+                tile->SetTransform(D2D1::Matrix3x2F::Scale(iw / std::max(1.0f, bs.width) * sx, ih / std::max(1.0f, bs.height) * sy) *
+                                   D2D1::Matrix3x2F::Translation(r.x, r.y));
+                d.d2d->FillRectangle(toD2D(r), tile.Get());
+            }
+        } else {
+            float k = 1, dw = mw, dh = mh;
+            if (pos == DWPOS_FIT) k = std::min(mw / iw, mh / ih);
+            else if (pos == DWPOS_CENTER) k = 1;
+            else if (pos != DWPOS_STRETCH) k = std::max(mw / iw, mh / ih); // заполнить (и «на все мониторы»)
+            if (pos != DWPOS_STRETCH) dw = iw * k, dh = ih * k;
+            const D2D1_RECT_F dst = toTile((mw - dw) / 2, (mh - dh) / 2, (mw + dw) / 2, (mh + dh) / 2);
+            d.d2d->DrawBitmap(bmp, &dst, 1, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, nullptr);
+        }
+    }
+    d.d2d->PopLayer();
     const float e = 2 * std::max(1.0f, std::round(w.pt(1)));
     d.d2d->DrawRoundedRectangle(D2D1::RoundedRect(toD2D(r), radius, radius), w.brush(w.C().wallTileEdge), e);
 }
@@ -893,10 +959,19 @@ void registerMediaPanes(Registry& r) {
             hero.id = "wall.hero";
             hero.leadingWidth = t.heroPreviewWidth;
             hero.leadingHeight = t.heroPreviewHeight;
-            hero.leadingDraw = [cur, solid, back](DrawCtx& d) {
+            // Размещение и подлинный размер картинки — для превью «экрана» (как у Mac)
+            int fitPos = DWPOS_FILL;
+            if (!solid) {
+                ComPtr<IDesktopWallpaper> dw;
+                DESKTOP_WALLPAPER_POSITION pos = DWPOS_FILL;
+                if (SUCCEEDED(CoCreateInstance(CLSID_DesktopWallpaper, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&dw))) && SUCCEEDED(dw->GetPosition(&pos)))
+                    fitPos = (int)pos;
+            }
+            const SIZE curPx = solid ? SIZE{0, 0} : imagePixelSize(cur);
+            hero.leadingDraw = [cur, solid, back, fitPos, curPx](DrawCtx& d) {
                 PrefsWindow& w = *d.win;
                 if (solid) w.fillRound(d.d2d, d.rect, w.pt(w.T().heroPreviewRadius), colorOf(back));
-                else drawCover(d, cur, d.rect, w.pt(w.T().heroPreviewRadius));
+                else drawScreenPreview(d, cur, curPx, fitPos, back, d.rect, w.pt(w.T().heroPreviewRadius));
             };
             p.groups.push_back(std::move(hero));
             Row buttons;
