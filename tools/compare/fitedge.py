@@ -23,7 +23,10 @@ CASES = [  # снимок, окно (без контура): x, y, высота;
 cfg = sys.argv[1]
 mode = sys.argv[2] if len(sys.argv) > 2 else "fit"
 PART = sys.argv[3] if len(sys.argv) > 3 else "side"
-XS = {"side": range(110, 246, 15), "col": [3, 4], "content": range(300, 836, 24)}[PART]
+XS = {"side": range(110, 246, 15), "col": [3, 4], "content": range(300, 836, 24), "column": [3, 4, 266, 270]}[PART]
+# «column» — стекло под всем окном: полоса у левого края, левое поле правой колонки (фон и у Mac, и у нас) и полоса
+# панели инструментов над содержимым (y 30–58, x 420–820)
+TOOLBAR = [(dx, dy) for dx in range(420, 821, 20) for dy in (30, 38, 46, 54)] if PART == "column" else []
 ours_path = lambda n: os.path.join(S, "ours", "edge-" + n + ".png")
 
 if mode == "snap":
@@ -46,11 +49,20 @@ pts = {}
 for name, bx, by, h, app, act in CASES:
     mac = np.asarray(Image.open(os.path.join(PNG, name + ".png")).convert("RGB")).astype(float)
     ours = np.asarray(Image.open(ours_path(name)).convert("RGB")).astype(float)
-    mg = 86
+    mg = 86  # поле тени вокруг окна на нашем снимке — из .txt рядом со снимком
+    for line in open(ours_path(name)[:-4] + ".txt"):
+        if line.startswith("margin"):
+            mg = int(float(line.split()[1]))
+    for dx, dy in TOOLBAR:
+        m = mac[by + dy - 2:by + dy + 3, bx + dx - 2:bx + dx + 3].reshape(-1, 3)
+        o = ours[mg + dy - 2:mg + dy + 3, mg + dx - 2:mg + dx + 3].reshape(-1, 3)
+        if m.std(0).max() <= 2.5 and o.std(0).max() <= 2.5:
+            pts.setdefault(app, []).append((bx + dx, by + dy, (bx, by, bx + W, by + h), np.median(o, 0), np.median(m, 0)))
     for part, xs in ((PART, XS),):
         for dx in xs:
             col = []
-            for dy in range(14 if PART != "col" else 40, h - (14 if PART != "col" else 40), 8):
+            edge = PART == "col" or (PART == "column" and dx < 10)
+            for dy in range(40 if edge else 14, h - (40 if edge else 14), 8):
                 m = mac[by + dy - 2:by + dy + 3, bx + dx - 2:bx + dx + 3].reshape(-1, 3)
                 o = ours[mg + dy - 2:mg + dy + 3, mg + dx - 2:mg + dx + 3].reshape(-1, 3)
                 if m.std(0).max() > 2.5 or o.std(0).max() > 2.5:

@@ -26,6 +26,7 @@ PrefsTheme::PrefsTheme() {
     l.windowRimColor = {0, 0, 0, 0.22f};
     l.windowRimTop = {1, 1, 1, 0.35f};
     l.windowTint = {0, 0, 0, 0};
+    l.windowGlass = {1, 1, 1, 1};
     l.groupBackground = {0, 0, 0, 0.035f};
     l.groupSeparator = {0, 0, 0, 0.053f};
     l.label = {0, 0, 0, 0.85f};
@@ -115,10 +116,11 @@ PrefsTheme::PrefsTheme() {
 
     PrefsColors& d = dark;
     d = l;
-    d.windowBackground = {0.176f, 0.176f, 0.176f, 1}; // [M] несжатые снимки: 45/45/45 (видео давало 29/31/35)
+    d.windowBackground = {0.161f, 0.161f, 0.161f, 1}; // sRGB: через профиль монитора — 45/45/45, как фон окна у Mac
+    d.windowGlass = {0.1358f, 0.1358f, 0.1358f, 1};   // основа фона окна в цветах монитора (стекло не пересчитывается)
     d.windowRimColor = {1, 1, 1, 0.20f};
     d.windowRimTop = {1, 1, 1, 0.28f};
-    d.windowTint = {0, 0, 0, 0.025f}; // доля обоев в фоне окна («Оттенять фон окон цветом обоев»)
+    d.windowTint = {0, 0, 0, 0.0993f}; // доля среднего цвета обоев под окном («Оттенять фон окон цветом обоев»)
     d.groupBackground = {1, 1, 1, 0.035f};
     d.groupSeparator = {1, 1, 1, 0.045f};
     d.label = {1, 1, 1, 0.85f};

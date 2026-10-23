@@ -63,6 +63,9 @@ public:
     float regionLuminance(int region) const;
     // Средняя яркость части области (координаты области), < 0 — нет данных
     float regionLuminance(int region, const RECT& sub) const;
+    // Средний цвет части области (координаты области), rgb 0..1 как в текстуре (без пересчёта цвета); false — нет данных.
+    // detail — сколько точек mip по большей стороне участка: 8 — быстро и грубо (края участка ± 1/8), больше — точнее
+    bool regionAverage(int region, const RECT& sub, float rgb[3], int detail = 8) const;
 
     // Из UI-потока по WM_APP_BACKDROP (и при смене областей). Возвращает маску изменившихся областей
     // и вызывает их onChanged.

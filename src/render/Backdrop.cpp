@@ -717,16 +717,22 @@ float Backdrop::regionLuminance(int region) const {
 }
 
 float Backdrop::regionLuminance(int region, const RECT& sub) const {
+    float c[3];
+    if (!regionAverage(region, sub, c)) return -1;
+    return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
+}
+
+bool Backdrop::regionAverage(int region, const RECT& sub, float rgb[3], int detail) const {
     auto& r = impl_->regions[region];
-    if (!r.hasContent || !r.tex) return -1;
+    if (!r.hasContent || !r.tex) return false;
     RECT s{std::clamp<LONG>(sub.left, 0, (LONG)r.w), std::clamp<LONG>(sub.top, 0, (LONG)r.h),
            std::clamp<LONG>(sub.right, 0, (LONG)r.w), std::clamp<LONG>(sub.bottom, 0, (LONG)r.h)};
-    if (s.right <= s.left || s.bottom <= s.top) return -1;
+    if (s.right <= s.left || s.bottom <= s.top) return false;
     D3D11_TEXTURE2D_DESC d{};
     r.tex->GetDesc(&d);
-    // Уровень mip, на котором участок — не больше ~8 px по большей стороне
+    // Уровень mip, на котором участок — не больше detail px по большей стороне
     UINT level = 0;
-    while (level + 1 < d.MipLevels && (std::max(s.right - s.left, s.bottom - s.top) >> level) > 8) ++level;
+    while (level + 1 < d.MipLevels && (std::max(s.right - s.left, s.bottom - s.top) >> level) > std::max(1, detail)) ++level;
     D3D11_BOX box{(UINT)s.left >> level, (UINT)s.top >> level, 0, std::max((UINT)s.left >> level, (UINT)s.right >> level),
                   std::max((UINT)s.top >> level, (UINT)s.bottom >> level), 1};
     if (box.right <= box.left) box.right = box.left + 1;
@@ -743,17 +749,22 @@ float Backdrop::regionLuminance(int region, const RECT& sub) const {
     sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
     ComPtr<ID3D11Texture2D> staging;
     auto* dev = impl_->dev;
-    if (FAILED(dev->d3d->CreateTexture2D(&sd, nullptr, &staging))) return -1;
+    if (FAILED(dev->d3d->CreateTexture2D(&sd, nullptr, &staging))) return false;
     dev->ctx->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, r.tex.Get(), level, &box);
     D3D11_MAPPED_SUBRESOURCE m{};
-    if (FAILED(dev->ctx->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m))) return -1;
-    double sum = 0;
+    if (FAILED(dev->ctx->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m))) return false;
+    double sum[3] = {};
     for (UINT y = 0; y < sd.Height; ++y) {
         const uint8_t* px = static_cast<const uint8_t*>(m.pData) + (size_t)y * m.RowPitch;
-        for (UINT x = 0; x < sd.Width; ++x, px += 4) sum += 0.0722 * px[0] + 0.7152 * px[1] + 0.2126 * px[2];
+        for (UINT x = 0; x < sd.Width; ++x, px += 4) {
+            sum[0] += px[2]; // BGRA
+            sum[1] += px[1];
+            sum[2] += px[0];
+        }
     }
     dev->ctx->Unmap(staging.Get(), 0);
-    return (float)(sum / (255.0 * sd.Width * sd.Height));
+    for (int i = 0; i < 3; ++i) rgb[i] = (float)(sum[i] / (255.0 * sd.Width * sd.Height));
+    return true;
 }
 
 void Backdrop::setRegionWatch(int region, const RECT& watch) {

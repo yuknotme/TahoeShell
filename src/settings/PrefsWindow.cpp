@@ -806,9 +806,24 @@ void PrefsWindow::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const B
     const float n = env_.cfg->theme().cornerExponent;
     // 1) Само окно: непрозрачный фон окна (стиль окна без линзы и тени), «непрерывные» углы
     GlassStyle win = env_.cfg->prefsColumnGlass(active_);
-    win.tint = C().windowBackground;
-    // «Оттенять фон окон цветом обоев» [M] s7: в тёмном фон окна чуть окрашен обоями (29/33/37 над зелёно-синими)
-    win.tint.a = t.windowTintOn > 0.5f ? 1.0f - C().windowTint.a : 1.0f;
+    // «Оттенять фон окон цветом обоев» [M] 4 несжатых снимка тёмного окна в разных местах экрана: фон окна внутри
+    // однородный — (1 − k)·основа + k·средний цвет обоев под всем окном (над красными обоями 49/44/44, над синими
+    // 44/45/45; ошибка модели 0.2 из 255). Прежняя примесь размытых обоев в каждой точке давала разный тон внутри окна
+    win.tint = C().windowGlass;
+    win.tint.a = 1;
+    const float k = t.windowTintOn > 0.5f ? C().windowTint.a : 0.0f;
+    if (k > 0 && backdrop_ && regions_.count(backdrop_)) {
+        // Окно внутри области фона — со сдвигом на поле под тень; часть за краем монитора не считается
+        RECT on = rect_;
+        IntersectRect(&on, &on, &monitor_.rect);
+        OffsetRect(&on, -rect_.left + (LONG)shadowMargin_, -rect_.top + (LONG)shadowMargin_);
+        float avg[3];
+        if (!IsRectEmpty(&on) && backdrop_->regionAverage(regions_[backdrop_], on, avg, 64)) {
+            win.tint.r += (avg[0] - win.tint.r) * k;
+            win.tint.g += (avg[1] - win.tint.g) * k;
+            win.tint.b += (avg[2] - win.tint.b) * k;
+        }
+    }
     win.labScale = 0;
     win.refraction = 0;
     win.rim = win.specular = 0;
