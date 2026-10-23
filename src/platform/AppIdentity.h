@@ -18,6 +18,8 @@ AppIdentity identifyWindow(HWND hwnd);
 std::wstring exePathForPid(DWORD pid);
 // Человеческое имя: FileDescription из ресурса версии, иначе имя файла
 std::wstring displayNameForExe(const std::wstring& exePath);
+// Поле ресурса версии («CompanyName», «FileDescription»…); пусто — нет
+std::wstring exeVersionField(const std::wstring& exePath, const wchar_t* field);
 std::wstring displayNameForAumid(const std::wstring& aumid);
 
 } // namespace tahoe

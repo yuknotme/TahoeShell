@@ -297,6 +297,26 @@ int runElevatedAction(const std::vector<std::wstring>& a) {
                         L"DisableStartupSound", on ? 0 : 1)
                    ? 0
                    : 1;
+    // «Объекты входа»: включить/выключить общую (для всех пользователей) программу автозагрузки — как «Диспетчер задач»:
+    // 02 — включено, 03 + время — выключено. Имя — шестнадцатеричной строкой (UTF-16)
+    if (what == L"loginapprove" && a.size() >= 4) {
+        std::wstring name;
+        for (size_t i = 0; i + 4 <= a[2].size(); i += 4) name.push_back((wchar_t)std::wcstoul(a[2].substr(i, 4).c_str(), nullptr, 16));
+        const std::wstring key = std::wstring(L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\") +
+                                 (a[1] == L"run32" ? L"Run32" : L"Run");
+        uint8_t v[12] = {};
+        v[0] = on ? 2 : 3;
+        if (!on) {
+            FILETIME ft;
+            GetSystemTimeAsFileTime(&ft);
+            memcpy(v + 4, &ft, 8);
+        }
+        HKEY k = nullptr;
+        if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, key.c_str(), 0, nullptr, 0, KEY_SET_VALUE, nullptr, &k, nullptr) != ERROR_SUCCESS) return 1;
+        const bool ok = RegSetValueExW(k, name.c_str(), 0, REG_BINARY, v, sizeof(v)) == ERROR_SUCCESS;
+        RegCloseKey(k);
+        return ok ? 0 : 1;
+    }
     if (what == L"firewall" && a.size() >= 3) {
         const std::wstring profile = a[1] == L"domain" ? L"domainprofile" : a[1] == L"private" ? L"privateprofile" : L"publicprofile";
         return run(L"netsh.exe advfirewall set " + profile + L" state " + (on ? L"on" : L"off")) ? 0 : 1;

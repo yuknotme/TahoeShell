@@ -156,6 +156,11 @@ struct Row {
     std::function<float(float width)> height;
     std::function<void(DrawCtx&)> draw;
     std::function<bool(UINT msg, float x, float y)> mouse;
+    // List с шапкой — таблица с кнопками «+ −» внизу [M] s8 «Объекты входа»: add — «+», remove — «−» (по выбранной строке,
+    // choice); split — где второй столбец (доля ширины; 0 — 0.64, как у «Имя | Тип» в «Звуке»)
+    std::function<void()> add;
+    std::function<void()> remove;
+    float split = 0;
 };
 
 struct Group {

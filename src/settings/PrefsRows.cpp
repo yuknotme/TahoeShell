@@ -72,7 +72,9 @@ int RowPainter::titleLines(const Row& r, float width) {
     auto P = [&](float v) { return w_.pt(v); };
     float controlW = 0;
     switch (r.kind) {
-    case Kind::Switch: controlW = P(t.switchWidth) + P(t.controlGap); break;
+    case Kind::Switch:
+        controlW = P(t.switchWidth) + P(t.controlGap) + (r.accessory.empty() ? 0 : P(t.accessorySize) + P(t.accessoryGap));
+        break;
     case Kind::Popup: controlW = popupWidth(r) + P(t.controlGap) + (r.accessory.empty() ? 0 : P(t.accessorySize) + P(t.accessoryGap)); break;
     case Kind::Button:
         controlW = buttonWidth(r.value) + P(t.controlGap);
@@ -103,7 +105,9 @@ float RowPainter::heightOneLine(const Row& r, float width) {
     // Описание переносится в ширину строки минус элемент справа
     float controlW = 0;
     switch (r.kind) {
-    case Kind::Switch: controlW = P(t.switchWidth) + P(t.controlGap); break;
+    case Kind::Switch:
+        controlW = P(t.switchWidth) + P(t.controlGap) + (r.accessory.empty() ? 0 : P(t.accessorySize) + P(t.accessoryGap));
+        break;
     case Kind::Popup:
         controlW = popupWidth(r) + P(t.controlGap) + (r.accessory.empty() ? 0 : P(t.accessorySize) + P(t.accessoryGap));
         break;
@@ -138,7 +142,9 @@ float RowPainter::heightOneLine(const Row& r, float width) {
         // [M] s5 «Строка меню»: строка флажка со значком — 44 (шаг 45)
         return std::max(!r.icon.empty() ? P(t.iconRowHeight) : P(t.rowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
     case Kind::Switch:
-        // [M] s5 Spotlight «Результаты из приложений»: строка переключателя со значком — 43 (шаг 44)
+        // [M] s5 Spotlight «Результаты из приложений»: строка переключателя со значком — 43 (шаг 44); с подзаголовком
+        // [M] s8 «Объекты входа» — 52, как строка-переход с подзаголовком
+        if (!r.subtitle.empty()) return P(t.rowPadV) * 2 + P(16) + P(16) + descBlock;
         if (!r.icon.empty()) return std::max(P(t.switchIconRowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
         return std::max(P(t.rowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
     case Kind::Slider:
@@ -157,8 +163,14 @@ float RowPainter::heightOneLine(const Row& r, float width) {
     case Kind::Swatches: return P(t.swatchRowHeight);
     case Kind::List: {
         const bool header = !r.title.empty() && r.wide;
-        // [M] s6: таблица с шапкой — во всю ширину группы, без полей: шапка 28, строки 24 (+1 снизу)
-        if (header) return P(t.listHeaderHeight) + P(t.listRowHeight) * (float)r.options.size() + P(1);
+        // [M] s6: таблица с шапкой — во всю ширину группы, без полей: шапка 28, строки 24 (+1 снизу); с «+ −» [M] s8 —
+        // тело не меньше listMinBody, под ним линия и полоса кнопок
+        if (header) {
+            const bool buttons = r.add || r.remove;
+            float body = P(t.listRowHeight) * (float)r.options.size();
+            if (buttons) body = std::max(body, P(t.listMinBody));
+            return P(t.listHeaderHeight) + body + P(1) + (buttons ? P(t.listFooterHeight) : 0);
+        }
         // [M] s4 «Дисплеи»: строки — в listPadTop от верха группы, следующая строка (переключатель) — без линии,
         // её середина — в 18 под концом списка минус listPadBottom
         return P(t.listPadTop) + P(t.listRowHeight) * (float)r.options.size() + P(t.listPadBottom);
@@ -652,6 +664,12 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
         const float k = (float)w_.animTo(r.id + "#sw", on, w_.config()->motion().prefs.switchKnob);
         const float kc = (float)w_.animTo(r.id + "#swc", on, w_.config()->motion().prefs.switchColor);
         drawSwitch(d2d, c, k, kc, pressPart == 0, r.enabled);
+        // [M] s8 «Объекты входа»: кнопка-символ слева от переключателя (лупа — «Показать в Проводнике»), в accessoryGap
+        if (!r.accessory.empty()) {
+            const float s = P(t.accessorySize);
+            design().drawSymbol(d2d, r.accessory, D2D1::Point2F(c.x - P(t.accessoryGap) - s / 2, c.cy()), s,
+                                w_.brush(pressPart == 101 ? C.label : C.secondaryLabel, a));
+        }
         break;
     }
     case Kind::Popup: {
@@ -931,11 +949,35 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
         // Таблица с выбором [M] s4 (разрешения), s6 (устройства звука): строки 24, выбранная — серая плашка
         const std::string cur = r.choice ? r.choice() : "";
         const bool header = !r.title.empty() && r.wide;
+        const bool buttons = header && (r.add || r.remove);
         float y = header ? row.y : row.y + P(t.listPadTop);
-        const float col2 = row.x + row.w * 0.64f;
-        if (header) {
+        const float col2 = row.x + row.w * (r.split > 0 ? r.split : 0.64f);
+        if (buttons) {
+            // [M] s8 «Объекты входа»: шапка и полоса кнопок светлее группы, тело — цвета группы; линии под шапкой и над
+            // кнопками; «+» и «−» (без выбранной строки — бледный), между ними черта
+            const float fy = row.bottom() - P(t.listFooterHeight);
+            d2d->FillRectangle(D2D1::RectF(row.x, row.y, row.right(), row.y + P(t.listHeaderHeight)), w_.brush(C.listBackground, a));
+            d2d->FillRectangle(D2D1::RectF(row.x, fy, row.right(), row.bottom()), w_.brush(C.listBackground, a));
+            const float hair = std::max(1.0f, std::round(P(1)));
+            d2d->FillRectangle(D2D1::RectF(row.x, row.y + P(t.listHeaderHeight) - hair, row.right(), row.y + P(t.listHeaderHeight)), w_.brush(C.listLine, a));
+            d2d->FillRectangle(D2D1::RectF(row.x, fy - hair, row.right(), fy), w_.brush(C.listLine, a));
+            const float cy = fy + P(t.listFooterHeight) / 2, g = P(t.listFooterGlyph) / 2, sw = std::max(1.0f, std::round(P(1)));
+            const float px = row.x + P(t.listFooterPlusX), mx = row.x + P(t.listFooterMinusX);
+            ID2D1SolidColorBrush* plus = w_.brush(r.add ? C.listButton : C.listButtonOff, a);
+            ID2D1SolidColorBrush* minus = w_.brush(r.remove && !cur.empty() ? C.listButton : C.listButtonOff, a);
+            if (pressPart == 1001) plus = w_.brush(C.label, a);
+            if (pressPart == 1002 && !cur.empty()) minus = w_.brush(C.label, a);
+            d2d->FillRectangle(D2D1::RectF(px - g, cy - sw / 2, px + g, cy + sw / 2), plus);
+            d2d->FillRectangle(D2D1::RectF(px - sw / 2, cy - g, px + sw / 2, cy + g), plus);
+            d2d->FillRectangle(D2D1::RectF(mx - g, cy - sw / 2, mx + g, cy + sw / 2), minus);
+            const float dx = row.x + P(t.listFooterDividerX), dh = P(t.listFooterDividerHeight) / 2;
+            d2d->FillRectangle(D2D1::RectF(dx, cy - dh, dx + sw, cy + dh), w_.brush(C.listDivider, a));
+            design().drawText(d2d, w_.font(t.descSize), r.title, D2D1::RectF(row.x + P(t.listHeaderInset), y, col2, y + P(t.listHeaderHeight)), w_.brush(C.listHeader));
+            design().drawText(d2d, w_.font(t.descSize), r.title2, D2D1::RectF(col2, y, row.right(), y + P(t.listHeaderHeight)), w_.brush(C.listHeader));
+            y += P(t.listHeaderHeight);
+        } else if (header) {
             d2d->FillRectangle(toD2D(row), w_.brush(C.listBackground, a));
-            design().drawText(d2d, w_.font(t.descSize), r.title, D2D1::RectF(row.x + P(t.rowInset), y, col2, y + P(t.listHeaderHeight)), w_.brush(C.listHeader));
+            design().drawText(d2d, w_.font(t.descSize), r.title, D2D1::RectF(row.x + P(t.listHeaderInset), y, col2, y + P(t.listHeaderHeight)), w_.brush(C.listHeader));
             design().drawText(d2d, w_.font(t.descSize), r.title2, D2D1::RectF(col2, y, row.right(), y + P(t.listHeaderHeight)), w_.brush(C.listHeader));
             y += P(t.listHeaderHeight);
         }
@@ -1068,6 +1110,10 @@ int RowPainter::hit(const Row& r, RectF row, float x, float y) {
     }
     switch (r.kind) {
     case Kind::Switch:
+        if (!r.accessory.empty() && std::abs(x - (c.x - P(t.accessoryGap) - P(t.accessorySize) / 2)) <= P(t.accessorySize) / 2 + P(3) &&
+            std::abs(y - c.cy()) < P(t.accessorySize))
+            return 101;
+        [[fallthrough]];
     case Kind::HeaderRow: return grow(c, P(6)).contains(x, y) ? 0 : -1;
     case Kind::Popup:
         if (!r.accessory.empty() && x > row.right() - P(t.accessoryRight) - P(t.accessorySize) - P(4) && std::abs(y - c.cy()) < P(t.accessorySize))
@@ -1133,7 +1179,13 @@ int RowPainter::hit(const Row& r, RectF row, float x, float y) {
         return -1;
     }
     case Kind::List: {
-        float ly = row.y + P(t.rowPadV) * 0.5f + (!r.title.empty() && r.wide ? P(t.listHeaderHeight) : 0);
+        const bool header = !r.title.empty() && r.wide;
+        if (header && (r.add || r.remove) && y >= row.bottom() - P(t.listFooterHeight)) {
+            if (std::abs(x - (row.x + P(t.listFooterPlusX))) <= P(t.listFooterDividerX) / 2) return 1001;
+            if (std::abs(x - (row.x + P(t.listFooterMinusX))) <= P(t.listFooterDividerX) / 2) return 1002;
+            return -1;
+        }
+        float ly = header ? row.y + P(t.listHeaderHeight) : row.y + P(t.listPadTop);
         for (size_t i = 0; i < r.options.size(); ++i) {
             if (y >= ly && y < ly + P(t.listRowHeight)) return (int)i + 1;
             ly += P(t.listRowHeight);

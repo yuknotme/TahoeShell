@@ -101,6 +101,10 @@ PrefsTheme::PrefsTheme() {
     l.avatarBottom = {0.53f, 0.54f, 0.57f, 1};
     l.avatarText = {1, 1, 1, 1};
     l.listBackground = {0, 0, 0, 0.037f};
+    l.listLine = {0, 0, 0, 0.08f};      // [≈] как тёмное (светлой записи таблицы с «+ −» нет)
+    l.listButton = {0, 0, 0, 0.6f};
+    l.listButtonOff = {0, 0, 0, 0.3f};
+    l.listDivider = {0, 0, 0, 0.12f};
     l.heroSeparator = {0, 0, 0, 0.098f}; // [M] c-00.24.53: линия под шапкой 230 на 255
     l.wallSelection = {0.863f, 0.863f, 0.863f, 1}; // рамка выбранной картинки (фокус не в содержимом): 219, непрозрачная
     l.wallSelectionGap = {1, 1, 1, 0.75f}; // линия между рамкой и картинкой
@@ -194,6 +198,10 @@ PrefsTheme::PrefsTheme() {
     d.avatarTop = {0.55f, 0.56f, 0.59f, 1};
     d.avatarBottom = {0.42f, 0.43f, 0.46f, 1};
     d.listBackground = {1, 1, 1, 0.03f};
+    d.listLine = {1, 1, 1, 0.08f};      // [M] s8 «Объекты входа»: линии под шапкой и над «+ −» 57 на 38
+    d.listButton = {1, 1, 1, 0.6f};     // «+» 175 на 49
+    d.listButtonOff = {1, 1, 1, 0.3f};  // «−» без выбора 115
+    d.listDivider = {1, 1, 1, 0.12f};   // черта между ними 74
     d.heroSeparator = {1, 1, 1, 0.10f};  // [M] c-00.24.43: 66 на фоне 45
     d.wallSelection = {0.275f, 0.275f, 0.275f, 1}; // 72 и над фоном, и над картинкой
     d.wallSelectionGap = {0, 0, 0, 0.75f};

@@ -923,7 +923,12 @@
     // в 10 под плиткой (центр), снизу 9 — строка 86; у выбранной — синее кольцо 2.5 через 1 px от плитки
     "swatchSize": 24, "swatchGap": 12, "swatchRing": 3, "swatchRingWidth": 2, "swatchLabelGap": 4.5, "swatchRowHeight": 62,
     "swatchRim": 0.25, "tileWidth": 69, "tileHeight": 46, "tileRadius": 7, "tileGap": 16, "tileTop": 13, "tileRight": 12,
-    "tileBottom": 9, "tileRingGap": 1, "tileRingWidth": 2.5, "tileLabelSize": 11, "listRowHeight": 24, "listHeaderHeight": 28, "listRadius": 6, "dotSize": 8, "linkSize": 13,
+    "tileBottom": 9, "tileRingGap": 1, "tileRingWidth": 2.5, "tileLabelSize": 11, "listRowHeight": 24, "listHeaderHeight": 28, "listRadius": 6,
+    // Таблица с «+ −» [M] s8 кадр 10140: пустое тело — 68, полоса кнопок 23 под линией; «+» и «−» 9 × 9 с центрами в 11 и 36
+    // от края группы, между ними черта 16 в 24
+    "listHeaderInset": 8,  // [M] s8 кадры 10140 и 22320: подписи шапки («Объект», «Имя») — в 8 от края группы (строки — в 10)
+    "listMinBody": 68, "listFooterHeight": 23, "listFooterPlusX": 11, "listFooterMinusX": 36, "listFooterDividerX": 24,
+    "listFooterDividerHeight": 16, "listFooterGlyph": 9, "dotSize": 8, "linkSize": 13,
     "statusDotSize": 10, "statusDotX": 7.5, "statusTextX": 19.5,   // [M] s2: строка «● Сеть Wi-Fi выключена»
     // [M] s6 «Звук»: «▶» — кружок 17 справа от кнопки выбора (центр в 12.5 + 8.5 от края строки, в 11.5 от неё);
     // флажок «Выключить звук» — под ползунком справа (центр в 24 ниже строки подписи), строка 60; ползунок с подписями
@@ -1008,6 +1013,7 @@
       "fieldFill": [1, 1, 1, 1], "fieldBorder": [0, 0, 0, 0.12],
       "avatarTop": [0.66, 0.67, 0.70, 1], "avatarBottom": [0.53, 0.54, 0.57, 1], "avatarText": [1, 1, 1, 1],  // монограмма [≈]
       "listBackground": [0, 0, 0, 0.037],
+      "listLine": [0, 0, 0, 0.08], "listButton": [0, 0, 0, 0.6], "listButtonOff": [0, 0, 0, 0.3], "listDivider": [0, 0, 0, 0.12],  // [≈] как тёмное
       // [M] s4 «Обои»: линия под шапкой 227 на 255, рамка выбранной картинки 207–223, «Добавить фото…» 242, значок в ней 172
       "heroSeparator": [0, 0, 0, 0.098], "wallSelection": [0.863, 0.863, 0.863, 1], "wallSelectionGap": [1, 1, 1, 0.75], "wallTileFill": [0, 0, 0, 0.047], "wallAddGlyph": [0, 0, 0, 0.29],
       // [M] c-00.24.53/24.59: кромка 2 px по краю картинки (1 px снаружи — 245 на белом, 1 px поверх); рамка выбранной
@@ -1075,6 +1081,9 @@
       "fieldFill": [1, 1, 1, 0.06], "fieldBorder": [1, 1, 1, 0.12],
       "avatarTop": [0.55, 0.56, 0.59, 1], "avatarBottom": [0.42, 0.43, 0.46, 1], "avatarText": [1, 1, 1, 1],
       "listBackground": [1, 1, 1, 0.03],
+      // [M] s8 (кадр 10140, «Объекты входа»): линии под шапкой таблицы и над «+ −» — 57 на 38; «+» 175 на 49, «−» без
+      // выбранной строки 115, черта между ними 74
+      "listLine": [1, 1, 1, 0.08], "listButton": [1, 1, 1, 0.6], "listButtonOff": [1, 1, 1, 0.3], "listDivider": [1, 1, 1, 0.12],
       // [M] s7: линия 48/52/58 на 29/33/39, рамка выбранной 57–62, «Добавить фото…» 38/42/48, значок 87/91/95
       "heroSeparator": [1, 1, 1, 0.10], "wallSelection": [0.275, 0.275, 0.275, 1], "wallSelectionGap": [0, 0, 0, 0.75], "wallTileFill": [1, 1, 1, 0.048], "wallAddGlyph": [1, 1, 1, 0.23],
       // [M] c-00.24.43/24.38: кромка белая 4 % (53 на фоне 45), рамка не в фокусе 72 и над фоном, и над картинкой

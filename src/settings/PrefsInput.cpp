@@ -671,11 +671,21 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
                 openPopup(r, c);
             }
             return;
+        case Kind::List:
+            // «+ −» таблицы: добавить, убрать выбранную строку
+            if (part == 1001 && r.add) {
+                r.add();
+                break;
+            }
+            if (part == 1002 && r.remove && r.choice && !r.choice().empty()) {
+                r.remove();
+                break;
+            }
+            [[fallthrough]];
         case Kind::Segmented:
         case Kind::Radio:
         case Kind::Tiles:
         case Kind::Swatches:
-        case Kind::List:
         case Kind::Buttons:
             if (part >= 1 && part <= (int)r.options.size() && r.options[part - 1].enabled && r.choose) r.choose(r.options[part - 1].key);
             break;

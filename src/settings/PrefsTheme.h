@@ -54,7 +54,8 @@ namespace tahoe {
     X(swatchSize, 24) X(swatchGap, 12) X(swatchRing, 3) X(swatchRingWidth, 2) X(swatchLabelGap, 4.5f) X(swatchRowHeight, 62)   \
     X(swatchRim, 0.25f) X(tileWidth, 69) X(tileHeight, 46) X(tileRadius, 7) X(tileGap, 16) X(tileTop, 13) X(tileRight, 12)       \
     X(tileBottom, 9) X(tileRingGap, 1) X(tileRingWidth, 2.5f) X(tileLabelSize, 11)                                             \
-    X(listRowHeight, 24) X(listHeaderHeight, 28) X(listRadius, 6) X(dotSize, 8) X(statusDotSize, 10) X(statusDotX, 7.5f) X(statusTextX, 19.5f)                                               \
+    X(listRowHeight, 24) X(listHeaderHeight, 28) X(listHeaderInset, 8) X(listMinBody, 68) X(listFooterHeight, 23) X(listFooterPlusX, 11) X(listFooterMinusX, 36) \
+    X(listFooterDividerX, 24) X(listFooterDividerHeight, 16) X(listFooterGlyph, 9) X(listRadius, 6) X(dotSize, 8) X(statusDotSize, 10) X(statusDotX, 7.5f) X(statusTextX, 19.5f)                                               \
     X(accessorySize, 17) X(accessoryRowHeight, 41) X(sliderTicksExtra, 3) X(accessoryRight, 12.5f) X(accessoryGap, 11.5f) X(sliderCheckGap, 24) X(sliderLabeledRowHeight, 50) \
     X(linkSize, 13) X(buttonsGap, 8)                                                                                                           \
     /* неподвижная шапка («Обои»): превью слева, группа справа, линия снизу; галерея обоев */                             \
@@ -89,7 +90,7 @@ namespace tahoe {
     X(button) X(buttonPressed) X(buttonText) X(buttonDefault) X(buttonDefaultText) X(popupCircle) X(popupGlyph)               \
     X(switchOff) X(switchOn) X(switchKnob) X(switchKnobShadow) X(sliderTrack) X(sliderFill) X(sliderKnob) X(sliderKnobShadow) \
     X(sliderTick) X(checkOff) X(checkOn) X(checkMark) X(link) X(scrollKnob) X(scrollTrack) X(sheetBackground) X(sheetVeil)    \
-    X(listSelection) X(listHeader) X(segmentFill) X(segmentSelected) X(segmentSelectedText) X(badge) X(badgeText)             \
+    X(listSelection) X(listHeader) X(listLine) X(listButton) X(listButtonOff) X(listDivider) X(segmentFill) X(segmentSelected) X(segmentSelectedText) X(badge) X(badgeText)             \
     X(statusOn) X(statusOff) X(statusWarn) X(trafficInactive) X(trafficInactiveRim) X(controlInactive) X(wallSelectionFocus) X(focusRing) X(chevron) X(fieldFill) X(fieldBorder)           \
     X(avatarTop) X(avatarBottom) X(avatarText) X(listBackground) X(heroSeparator) X(wallSelection) X(wallSelectionGap) X(wallTileFill)          \
     X(wallAddGlyph) X(wallTileEdge) X(rowPressed) X(progressUsed) X(progressFree) X(sheetSeparator) X(sheetRimOuter) X(sheetRimInner) X(windowOutline) X(windowOutlineInactive) X(sidebarSheetFade) X(knobGlassFill) X(knobGlassRimLight) X(knobGlassRimSide) X(knobGlassRimShade) X(knobGlassGlow) X(sliderFillPressed)

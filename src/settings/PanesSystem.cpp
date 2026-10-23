@@ -141,19 +141,28 @@ std::vector<LoginItem> loginItems() {
     const wchar_t* runKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
     const wchar_t* apprRun = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
     const wchar_t* apprFolder = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\StartupFolder";
-    for (HKEY root : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}) {
+    // Свои (HKCU), общие (HKLM) и общие 32-разрядные (HKLM WOW6432Node — одобрение в StartupApproved\Run32), как у
+    // «Диспетчера задач». Общие переключаются с запросом прав администратора (UAC) на это действие
+    struct Src {
+        HKEY root;
+        const wchar_t *run, *appr, *name;
+    };
+    const Src srcs[] = {{HKEY_CURRENT_USER, runKey, apprRun, L"run-hkcu"},
+                        {HKEY_LOCAL_MACHINE, runKey, apprRun, L"run-hklm"},
+                        {HKEY_LOCAL_MACHINE, L"Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run",
+                         L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run32", L"run-hklm32"}};
+    for (const Src& src : srcs) {
         HKEY k = nullptr;
-        if (RegOpenKeyExW(root, runKey, 0, KEY_READ, &k) != ERROR_SUCCESS) continue;
+        if (RegOpenKeyExW(src.root, src.run, 0, KEY_READ, &k) != ERROR_SUCCESS) continue;
         wchar_t name[512];
         for (DWORD i = 0;; ++i) {
             DWORD len = (DWORD)std::size(name), type = 0;
             if (RegEnumValueW(k, i, name, &len, nullptr, &type, nullptr, nullptr) != ERROR_SUCCESS) break;
             LoginItem it;
             it.name = std::wstring(name, len);
-            it.command = win::regString(root, runKey, it.name.c_str());
-            it.source = root == HKEY_CURRENT_USER ? L"run-hkcu" : L"run-hklm";
-            it.enabled = approved(root, apprRun, it.name);
-            it.canToggle = root == HKEY_CURRENT_USER; // у общих для всех — только с правами администратора
+            it.command = win::regString(src.root, src.run, it.name.c_str());
+            it.source = src.name;
+            it.enabled = approved(src.root, src.appr, it.name);
             out.push_back(it);
         }
         RegCloseKey(k);
@@ -182,7 +191,21 @@ std::vector<LoginItem> loginItems() {
     return out;
 }
 
-void setLoginEnabled(const LoginItem& it, bool on) {
+// Имя значения реестра — шестнадцатеричной строкой (в командной строке для UAC пробелы и кавычки не мешают)
+std::wstring hexName(const std::wstring& n) {
+    std::wstring h;
+    wchar_t b[8];
+    for (wchar_t ch : n) {
+        swprintf_s(b, L"%04x", (unsigned)ch);
+        h += b;
+    }
+    return h;
+}
+
+bool setLoginEnabled(const LoginItem& it, bool on) {
+    if (it.source == L"run-hklm" || it.source == L"run-hklm32")
+        return win::runElevated(std::wstring(L"loginapprove ") + (it.source == L"run-hklm32" ? L"run32 " : L"run ") + hexName(it.name) +
+                                (on ? L" on" : L" off"));
     const wchar_t* key = it.source == L"folder" ? L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\StartupFolder"
                                                 : L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
     const std::wstring name = it.source == L"folder" ? it.file.substr(it.file.find_last_of(L'\\') + 1) : it.name;
@@ -193,11 +216,77 @@ void setLoginEnabled(const LoginItem& it, bool on) {
         GetSystemTimeAsFileTime(&ft);
         memcpy(v + 4, &ft, 8);
     }
+    if (win::sandboxBlocks(L"реестр: StartupApproved " + name)) return false;
     HKEY k = nullptr;
+    bool ok = false;
     if (RegCreateKeyExW(HKEY_CURRENT_USER, key, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &k, nullptr) == ERROR_SUCCESS) {
-        RegSetValueExW(k, name.c_str(), 0, REG_BINARY, v, sizeof(v));
+        ok = RegSetValueExW(k, name.c_str(), 0, REG_BINARY, v, sizeof(v)) == ERROR_SUCCESS;
         RegCloseKey(k);
     }
+    return ok;
+}
+
+// Что за объект в папке автозагрузки — по цели ярлыка: «Программа», «Папка», «Документ»
+std::wstring loginTarget(const std::wstring& file) {
+    if (file.size() > 4 && _wcsicmp(file.c_str() + file.size() - 4, L".lnk") == 0) {
+        ComPtr<IShellLinkW> link;
+        ComPtr<IPersistFile> pf;
+        wchar_t target[MAX_PATH * 2] = {};
+        if (SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link))) && SUCCEEDED(link.As(&pf)) &&
+            SUCCEEDED(pf->Load(file.c_str(), STGM_READ)) && SUCCEEDED(link->GetPath(target, (int)std::size(target), nullptr, 0)) && target[0])
+            return target;
+    }
+    return file;
+}
+
+std::wstring loginKind(const std::wstring& target) {
+    const DWORD a = GetFileAttributesW(target.c_str());
+    if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY)) return L"Папка";
+    const std::wstring low = toLower(target);
+    for (const wchar_t* ext : {L".exe", L".com", L".bat", L".cmd", L".ps1", L".msc"})
+        if (low.size() > wcslen(ext) && low.compare(low.size() - wcslen(ext), wcslen(ext), ext) == 0) return L"Программа";
+    return L"Документ";
+}
+
+// «+»: выбрать программу или документ — ярлык в папку автозагрузки (как «Открывать при входе» у Mac)
+bool addLoginObject(HWND owner) {
+    if (win::sandboxBlocks(L"диалог: добавить объект входа")) return false;
+    ComPtr<IFileOpenDialog> dlg;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&dlg)))) return false;
+    COMDLG_FILTERSPEC spec[] = {{L"Программы", L"*.exe;*.lnk;*.bat;*.cmd"}, {L"Все файлы", L"*.*"}};
+    dlg->SetFileTypes(2, spec);
+    dlg->SetTitle(L"Открывать при входе");
+    dlg->SetOkButtonLabel(L"Добавить");
+    ComPtr<IShellItem> item;
+    LPWSTR path = nullptr;
+    if (FAILED(dlg->Show(owner)) || FAILED(dlg->GetResult(&item)) || FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) || !path) return false;
+    std::wstring target = path;
+    CoTaskMemFree(path);
+    wchar_t dir[MAX_PATH];
+    if (SHGetFolderPathW(nullptr, CSIDL_STARTUP, nullptr, 0, dir) != S_OK) return false;
+    std::wstring stem = target.substr(target.find_last_of(L"\\/") + 1);
+    if (const size_t dot = stem.find_last_of(L'.'); dot != std::wstring::npos && dot > 0) stem.resize(dot);
+    std::wstring lnk = std::wstring(dir) + L"\\" + stem + L".lnk";
+    for (int n = 2; GetFileAttributesW(lnk.c_str()) != INVALID_FILE_ATTRIBUTES && n < 100; ++n)
+        lnk = std::wstring(dir) + L"\\" + stem + L" (" + std::to_wstring(n) + L").lnk";
+    ComPtr<IShellLinkW> link;
+    ComPtr<IPersistFile> pf;
+    if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link))) || FAILED(link.As(&pf))) return false;
+    link->SetPath(target.c_str());
+    link->SetWorkingDirectory(target.substr(0, target.find_last_of(L"\\/")).c_str());
+    return SUCCEEDED(pf->Save(lnk.c_str(), TRUE));
+}
+
+// «−»: убрать выбранный объект — файл из папки автозагрузки в Корзину (можно вернуть)
+bool removeLoginObject(const std::wstring& file) {
+    if (file.empty() || win::sandboxBlocks(L"в Корзину: " + file)) return false;
+    std::wstring from = file;
+    from.push_back(L'\0'); // двойной ноль в конце списка
+    SHFILEOPSTRUCTW op{};
+    op.wFunc = FO_DELETE;
+    op.pFrom = from.c_str();
+    op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI;
+    return SHFileOperationW(&op) == 0 && !op.fAnyOperationsAborted;
 }
 
 std::wstring exeFromCommand(std::wstring cmd) {
@@ -674,52 +763,99 @@ void registerSystemPanes(Registry& r) {
         return p;
     }, "general");
 
-    // Объекты входа [M] s3 — автозагрузка Windows и сам TahoeShell
+    // Объекты входа [M] s8 (кадры 10140…10320, «Объекты входа и расширения»): «Открывать при входе» — таблица «Объект | Тип» с
+    // «+ −» (у Windows — папка автозагрузки); «Фоновая активность приложений» — программы автозагрузки из реестра,
+    // переключатели с подписью и лупой «Показать в Проводнике»; сам TahoeShell — первым. «Расширений» у Windows нет
     r.page("general/login", [](const Ctx& c) {
+        static std::string selected; // выбранная строка таблицы — только в окне
         Page p;
         p.title = L"Объекты входа";
         p.helpUri = L"ms-settings:startupapps";
+        const std::vector<LoginItem> items = loginItems();
+        std::vector<Option> objs;
+        bool selectedFound = false;
+        for (const LoginItem& it : items) {
+            if (it.source != L"folder") continue;
+            Option o = opt(narrow(it.file), it.name);
+            o.detail = loginKind(loginTarget(it.file));
+            o.enabled = it.enabled; // выключенный в «Диспетчере задач» — бледным
+            selectedFound |= o.key == selected;
+            objs.push_back(o);
+        }
+        if (!selectedFound) selected.clear();
+        Row table;
+        table.kind = Kind::List;
+        table.id = "login.open";
+        table.wide = true;
+        table.title = L"Объект";
+        table.title2 = L"Тип";
+        table.split = 0.522f; // [M] «Тип» — в 285 из 545
+        table.options = objs;
+        table.choice = [] { return selected; };
+        table.choose = [c](const std::string& k) {
+            selected = k;
+            c.refresh();
+        };
+        table.add = [c] {
+            if (addLoginObject(c.win->hwnd())) c.refresh();
+        };
+        table.remove = [c] {
+            if (removeLoginObject(widen(selected))) selected.clear();
+            c.refresh();
+        };
+        table.keywords = {"автозапуск", "при входе", "автозагрузка", "папка автозагрузки"};
+        p.groups.push_back(group({table}, L"Открывать при входе", L"Эти объекты будут открываться автоматически при входе."));
+
+        std::vector<Row> rows;
         Row ts = toggle("login.tahoe", L"TahoeShell", [] { return autostartEnabled(); }, [c](bool on) {
             wchar_t exe[MAX_PATH * 2];
             GetModuleFileNameW(nullptr, exe, (DWORD)std::size(exe));
             std::wstring cmd = L"\"" + std::wstring(exe) + L"\" --config \"" + c.app->configDir_ + L"\"";
             if (!c.app->shaderDir_.empty()) cmd += L" --shaders \"" + c.app->shaderDir_ + L"\"";
             setAutostart(on, cmd);
-        }, L"Dock, строка меню и Пункт управления — сразу после входа в систему.");
+        });
+        ts.subtitle = L"Dock, строка меню и Пункт управления";
         ts.icon = icon("menubar.dock.rectangle", tint::black, 0.58f); // значок Dock — у TahoeShell нет своего значка программы
+        ts.textX = 52; // [M] s8 кадр 10140: значок 26 с центром в 25.5, подпись с 52, строка 52
         ts.keywords = {"автозапуск", "при входе", "автозагрузка"};
-        p.groups.push_back(group({ts}, L"Открывать при входе"));
-        std::vector<Row> rows;
-        for (const LoginItem& it : loginItems()) {
-            if (it.command.find(L"TahoeShell") != std::wstring::npos) continue;
+        rows.push_back(ts);
+        std::vector<Row> apps;
+        for (const LoginItem& it : items) {
+            if (it.source == L"folder" || it.command.find(L"TahoeShell") != std::wstring::npos) continue;
             // Имя — как у программы (описание файла: «Microsoft Edge», а не «MicrosoftEdgeAutoLaunch_C436…»); если описания
-            // нет — имя записи автозагрузки
+            // нет — имя записи автозагрузки. Подпись — издатель (у Mac — разработчик), у общих — «для всех пользователей»
             const std::wstring exe = exeFromCommand(it.command);
-            std::wstring title = it.name;
+            std::wstring title = it.name, publisher;
             if (!exe.empty() && GetFileAttributesW(exe.c_str()) != INVALID_FILE_ATTRIBUTES) {
                 const std::wstring desc = displayNameForExe(toLower(exe));
                 std::wstring stem = exe.substr(exe.find_last_of(L"\\/") + 1);
                 if (stem.size() > 4) stem.resize(stem.size() - 4);
                 const bool fileName = desc.size() > 4 && _wcsicmp(desc.substr(desc.size() - 4).c_str(), L".exe") == 0;
                 if (!desc.empty() && !fileName && _wcsicmp(desc.c_str(), stem.c_str()) != 0) title = desc;
+                publisher = exeVersionField(exe, L"CompanyName");
             }
-            const std::string id = it.source == L"run-hklm" ? "login.all." + narrow(it.name)
-                                   : it.source == L"folder" ? "login.folder." + narrow(it.name)
-                                                            : "login." + narrow(it.name);
+            const bool common = it.source != L"run-hkcu";
+            std::wstring sub = publisher.empty() ? L"Издатель неизвестен" : publisher;
+            if (common) sub += L" · для всех пользователей";
+            const std::string id = (it.source == L"run-hklm32" ? "login.all32." : common ? "login.all." : "login.") + narrow(it.name);
             Row row = toggle(id, title, [e = it.enabled] { return e; }, [c, it](bool on) {
                 setLoginEnabled(it, on);
                 c.refresh();
             });
-            row.subtitle = it.source == L"run-hklm" ? L"Для всех пользователей" : it.source == L"folder" ? L"Папка автозагрузки" : L"";
-            row.enabled = it.canToggle;
+            row.subtitle = sub;
             row.icon = Icon::img(exe.empty() ? it.command : exe);
-            row.iconSize = 22; // [M] s8: значок 22 и у строки с подписью
-            rows.push_back(row);
+            row.textX = 52;
+            if (!exe.empty()) {
+                row.accessory = "magnifyingglass.circle"; // [M] s8: лупа слева от переключателя — показать, где лежит
+                row.infoAction = [c, exe] { c.open(L"explorer.exe", L"/select,\"" + exe + L"\""); };
+            }
+            apps.push_back(row);
         }
-        std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return _wcsicmp(a.title.c_str(), b.title.c_str()) < 0; });
-        if (rows.empty()) rows.push_back(text("login.none", L"Нет программ, открывающихся при входе."));
-        p.groups.push_back(group(rows, L"Программы", L"Эти программы открываются автоматически при входе в систему."));
-        p.buttons.push_back(footer(L"Папка автозагрузки…", [c] { c.open(L"shell:startup"); }));
+        std::sort(apps.begin(), apps.end(), [](const Row& a, const Row& b) { return _wcsicmp(a.title.c_str(), b.title.c_str()) < 0; });
+        rows.insert(rows.end(), apps.begin(), apps.end());
+        p.groups.push_back(group(rows, L"Фоновая активность приложений",
+                                 L"Эти программы запускаются при входе и работают в фоновом режиме — например, проверяют наличие обновлений "
+                                 L"или синхронизируют файлы. Выключенные не запускаются, пока Вы снова их не включите."));
         return p;
     }, "general");
 

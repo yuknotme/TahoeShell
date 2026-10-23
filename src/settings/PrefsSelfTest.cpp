@@ -367,6 +367,21 @@ void PrefsApp::startSelfTest() {
         win_.goForward();
         check(win_.page() == "general/about", "forward goes again");
     });
+    // «Объекты входа» [M] s8: таблица «Объект | Тип» с «+ −», под ней — фоновые программы, TahoeShell первым (строка 52)
+    step(100, [this] { win_.navigate("general/login"); });
+    step(300, [this] {
+        RectF t, ts;
+        const bool ok = win_.testFind("login.open", t) && win_.testFind("login.tahoe", ts);
+        check(ok && ts.y > t.bottom(), "login items: the table comes first, background apps below");
+        check(ok && std::abs(ts.h - 52) < 0.5f, "login items: a background app row with a subtitle is 52 tall");
+        const Page& pg = win_.currentPage();
+        bool buttons = false;
+        for (const Group& g : pg.groups)
+            for (const Row& r : g.rows)
+                if (r.id == "login.open") buttons = r.add && r.remove && r.kind == Kind::List && r.wide;
+        check(buttons, "login items: the table has + and − buttons");
+    });
+    step(200, shot("login-items"));
     // Тёмное оформление
     step(200, [this] {
         cfg_.forceAppearance("dark");

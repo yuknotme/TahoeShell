@@ -94,7 +94,7 @@ AppIdentity identifyWindow(HWND hwnd) {
     return id;
 }
 
-std::wstring displayNameForExe(const std::wstring& exePath) {
+std::wstring exeVersionField(const std::wstring& exePath, const wchar_t* field) {
     DWORD handle = 0;
     DWORD size = GetFileVersionInfoSizeW(exePath.c_str(), &handle);
     if (size > 0) {
@@ -103,18 +103,23 @@ std::wstring displayNameForExe(const std::wstring& exePath) {
             struct LangCp { WORD lang, cp; } *tr = nullptr;
             UINT trLen = 0;
             if (VerQueryValueW(data.data(), L"\\VarFileInfo\\Translation", (void**)&tr, &trLen) && trLen >= sizeof(LangCp)) {
-                wchar_t key[96];
-                swprintf_s(key, L"\\StringFileInfo\\%04x%04x\\FileDescription", tr[0].lang, tr[0].cp);
+                wchar_t key[128];
+                swprintf_s(key, L"\\StringFileInfo\\%04x%04x\\%s", tr[0].lang, tr[0].cp, field);
                 wchar_t* desc = nullptr;
                 UINT descLen = 0;
                 if (VerQueryValueW(data.data(), key, (void**)&desc, &descLen) && desc && descLen > 1) {
                     std::wstring s(desc);
                     while (!s.empty() && iswspace(s.back())) s.pop_back();
-                    if (!s.empty()) return s;
+                    return s;
                 }
             }
         }
     }
+    return {};
+}
+
+std::wstring displayNameForExe(const std::wstring& exePath) {
+    if (std::wstring s = exeVersionField(exePath, L"FileDescription"); !s.empty()) return s;
     size_t slash = exePath.find_last_of(L"\\/");
     std::wstring name = slash == std::wstring::npos ? exePath : exePath.substr(slash + 1);
     size_t dot = name.find_last_of(L'.');
