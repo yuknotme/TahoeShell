@@ -110,6 +110,14 @@ public:
     void testKey(UINT msg, WPARAM wp);
     void testWheel(float xPt, float yPt, int delta);
     float testScroll() const { return scroll_.target() / scale_; }
+    float testMaxScroll() const { return scroll_.max() / scale_; }
+    float testHeight() const { return height_ / scale_; }
+    float testScrollbarShown(bool side) const { return (float)(side ? sideBar_ : contentBar_).shown.value(); }
+    float testScrollbarWide(bool side) const { return (float)(side ? sideBar_ : contentBar_).wide.value(); }
+    RectF testScrollTrack(bool side) const {                           // дорожка полосы прокрутки (pt, координаты окна)
+        const RectF r = side ? sideScrollTrack() : contentScrollTrack();
+        return RectF{r.x / scale_, r.y / scale_, r.w / scale_, r.h / scale_};
+    }
     void testScrollTo(float yPt) { scroll_.jumpTo(std::clamp(pt(yPt), 0.0f, std::max(0.0f, scroll_.max()))); invalidate(); }
     bool testFind(const std::string& rowId, RectF& out);  // где строка (pt, координаты окна, с учётом прокрутки)
     void testReveal(const std::string& rowId) { scrollToRow(rowId); } // прокрутить к строке (она может быть ниже окна)
@@ -198,7 +206,25 @@ private:
     void drawSidebarList(ID2D1DeviceContext* d2d);
     void drawToolbar(ID2D1DeviceContext* d2d);
     void drawContent(ID2D1DeviceContext* d2d);
-    void drawScrollbar(ID2D1DeviceContext* d2d, RectF track, float scroll, float maxScroll, float view, bool hover);
+    // Полосы прокрутки — по настройке «Показывать полосы прокрутки» [M]: «Всегда» (и «Автоматически» с мышью) — дорожка
+    // и ползунок во всю ширину; «При прокручивании» — тонкий ползунок появляется при прокрутке и гаснет, под курсором
+    // (и пока его тянут) — во всю ширину, с дорожкой
+    struct ScrollbarState {
+        Spring shown{0}, wide{0};
+        float lastValue = -1;
+        double lastActive = -1e9;
+        bool hover = false;
+    };
+    bool overlayScrollbars() const;
+    RectF sideScrollTrack() const;    // в координатах окна
+    RectF contentScrollTrack() const; // в координатах окна
+    bool stepScrollbar(ScrollbarState& st, float value, bool can, bool dragging, double dt);
+    static constexpr UINT_PTR kScrollbarTimer = 1; // будильник угасания полосы (таймер своего окна)
+    bool updateScrollbarHover();      // курсор над дорожкой изменился — true
+    void drawScrollbar(ID2D1DeviceContext* d2d, RectF track, float scroll, float maxScroll, float view, const ScrollbarState& st);
+    // Нажатие в дорожку мимо ползунка: «Пролистывание страниц» — на страницу к месту нажатия, «Переход к месту нажатия» —
+    // ползунок под курсор (Alt — наоборот, как Option у Mac). true — нажатие было в дорожке
+    bool pressScrollTrack(bool side, float x, float y);
     void drawSheets(ID2D1DeviceContext* d2d);
     float sheetShown() const;   // насколько показан лист (0…1): боковая панель под ним бледнеет [M] s8
     void drawEdgeBlur(ID2D1DeviceContext* d2d, ID2D1Bitmap1* layer, RectF dst, float bandTop, float bandBottom, Color fadeColor,
@@ -305,6 +331,8 @@ private:
     int pressTitleLink_ = -1;             // нажата ссылка в заголовке раздела («Показать все»)
     int pressSheetButton_ = -1, hoverSheetButton_ = -1;
     bool trackingLeave_ = false;
+    float mouseX_ = -1, mouseY_ = -1;     // курсор над окном (−1 — ушёл)
+    ScrollbarState sideBar_, contentBar_;
     bool zoomed_ = false;
     RECT unzoomed_{};
 

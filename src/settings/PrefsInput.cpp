@@ -6,6 +6,13 @@ namespace tahoe::prefs {
 
 LRESULT PrefsWindow::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
+    case WM_TIMER:
+        if (wp == kScrollbarTimer) {
+            KillTimer(hwnd_, kScrollbarTimer);
+            invalidate(); // полосе прокрутки пора гаснуть
+            return 0;
+        }
+        break;
     case WM_CLOSE:
         ShowWindow(hwnd_, SW_HIDE);
         if (shadow_) ShowWindow(shadow_, SW_HIDE);
@@ -64,6 +71,8 @@ LRESULT PrefsWindow::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         break;
     case WM_MOUSELEAVE:
         trackingLeave_ = false;
+        mouseX_ = mouseY_ = -1;
+        if (updateScrollbarHover()) invalidate();
         if (GetCapture() != hwnd_) {
             hoverRow_ = hoverPart_ = hoverSide_ = -1;
             hoverNav_ = 0;
@@ -81,6 +90,11 @@ LRESULT PrefsWindow::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         if (msg == WM_MOUSEMOVE && !trackingLeave_) {
             TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, hwnd_, 0};
             trackingLeave_ = TrackMouseEvent(&tme) != FALSE;
+        }
+        if (msg == WM_MOUSEMOVE) {
+            mouseX_ = (float)GET_X_LPARAM(lp);
+            mouseY_ = (float)GET_Y_LPARAM(lp);
+            if (updateScrollbarHover()) invalidate();
         }
         if (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK) SetCapture(hwnd_);
         onMouse(msg, (float)GET_X_LPARAM(lp), (float)GET_Y_LPARAM(lp), wp);
@@ -421,24 +435,12 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
             searchFocused_ = false;
             invalidate();
         }
-        // Полосы прокрутки
-        if (x >= width_ - pt(t.scrollbarInset + t.scrollbarWidth + 2) && y > (heroLine_ >= 0 ? heroLine_ : pt(t.toolbarHeight)) &&
-            scroll_.max() > 0) {
-            drag_ = Drag::ScrollContent;
-            GetCursorPos(&dragStart_);
-            dragGrab_ = scroll_.target();
+        // Полосы прокрутки: ползунок тянется, нажатие в дорожку — по настройке «При нажатии полосы прокрутки выполнять»
+        if (pressScrollTrack(false, x, y) || pressScrollTrack(true, x, y)) {
             invalidate();
             return;
         }
         const float sbRight = pt(t.sidebarInset + t.sidebarWidth);
-        if (x >= sbRight - pt(t.scrollbarInset + t.scrollbarWidth + 2) && x < sbRight && y > pt(t.sidebarInset + t.sidebarScrollbarTop) &&
-            sideScroll_.max() > 0) {
-            drag_ = Drag::ScrollSide;
-            GetCursorPos(&dragStart_);
-            dragGrab_ = sideScroll_.target();
-            invalidate();
-            return;
-        }
         // Фокус [M] несжатые снимки: выделение в боковой панели синее, пока фокус в её списке; нажатие в содержимом окна
         // уводит фокус туда — выделение серое
         const bool inContent = x >= sbRight && y > pt(t.toolbarHeight);

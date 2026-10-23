@@ -289,6 +289,7 @@ void PrefsWindow::navigate(const std::string& pageId, bool remember, const std::
     if (!same) {
         // [M] Переход — без анимации: новое содержимое сразу, прокрутка — к началу
         scroll_.jumpTo(0);
+        contentBar_.lastActive = clock_; // «При прокручивании»: полоса мелькает, как у Mac при показе содержимого
         pressRow_ = hoverRow_ = -1;
         focusRow_.clear();
         // [M] s3: у подстраниц («Описание», «Обновление ПО») заголовок в панели инструментов виден сразу
@@ -1055,7 +1056,7 @@ void PrefsWindow::drawShadow(ID2D1DeviceContext* d2d, ID2D1Image* target, D2D1_S
             const float px = std::max(1.0f, std::round(pt(1)));
             if (auto outer = makeContinuousRect(env_.dev->d2dFactory.Get(), D2D1::RectF(wr.left - px / 2, wr.top - px / 2, wr.right + px / 2, wr.bottom + px / 2),
                                                 pt(t.windowRadius) + px / 2, env_.cfg->theme().cornerExponent))
-                d2d->DrawGeometry(outer.Get(), brush(C().windowOutline), px);
+                d2d->DrawGeometry(outer.Get(), brush(active_ ? C().windowOutline : C().windowOutlineInactive), px);
         }
         // Внутри фигуры — пусто: прозрачные углы окна показывают тень только снаружи
         d2d->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_COPY);
@@ -1178,8 +1179,8 @@ void PrefsWindow::drawSidebar(ID2D1DeviceContext* d2d) {
         drawEdgeBlur(d2d, sideLayer_.Get(), sb, 0, pt(t.searchTop + t.searchHeight + 1), fade, 0, edge * 0.85f);
         d2d->PopLayer();
     }
-    // Кромка панели — светлая линия 1 px
-    if (auto rim = makeContinuousRect(env_.dev->d2dFactory.Get(),
+    // Кромка панели — светлая линия 1 px; у окна не в фокусе её нет [M] c-00.24.38/24.59 (панель — ровная серая)
+    if (auto rim = !active_ ? nullptr : makeContinuousRect(env_.dev->d2dFactory.Get(),
                                       D2D1::RectF(sb.x + pt(0.5f), sb.y + pt(0.5f), sb.right() - pt(0.5f), sb.bottom() - pt(0.5f)),
                                       pt(t.sidebarRadius) - pt(0.5f), env_.cfg->theme().cornerExponent))
         d2d->DrawGeometry(rim.Get(), brush(c.sidebarRim), std::max(1.0f, pt(1)));
@@ -1261,12 +1262,7 @@ void PrefsWindow::drawSidebar(ID2D1DeviceContext* d2d) {
         design().drawSymbol(d2d, "xmark.circle.fill", D2D1::Point2F(sr.right() - pt(13), sr.cy()), pt(13), brush(c.searchText));
 
     // Полоса прокрутки списка
-    const float view = sb.h;
-    if (sideContentH_ > view + 1) {
-        const RectF track{sb.right() - pt(t.scrollbarInset + t.scrollbarWidth), sb.y + pt(t.sidebarScrollbarTop), pt(t.scrollbarWidth),
-                          sb.h - pt(t.sidebarScrollbarTop) - pt(t.scrollbarInset)};
-        drawScrollbar(d2d, track, sideScroll_.value(), sideScroll_.max(), view, drag_ == Drag::ScrollSide);
-    }
+    if (sideContentH_ > sb.h + 1) drawScrollbar(d2d, sideScrollTrack(), sideScroll_.value(), sideScroll_.max(), sb.h, sideBar_);
 }
 
 void PrefsWindow::drawSidebarList(ID2D1DeviceContext* d2d) {
@@ -1279,6 +1275,10 @@ void PrefsWindow::drawSidebarList(ID2D1DeviceContext* d2d) {
     const std::string curSide = sideOf ? sideOf(pageId_) : pageId_;
     const bool emphasized = active_ && sideFocus_ && !searchFocused_ && sheets_.empty();
     const float sheetFade = 1.0f - c.sidebarSheetFade.a * sheetShown();
+    // [M] c-00.24.38/24.59: окно не в фокусе — все подписи (имя, подпись, выбранный пункт) одного бледного цвета,
+    // значки и аватар вполовину прозрачнее, кружок с числом серый
+    const bool dim = !active_;
+    const float iconA = dim ? t.inactiveIconAlpha : 1.0f;
     for (const SideRow& sr : sideRows_) {
         const SideItem& it = side_[sr.item];
         RectF r{pt(t.itemInset), sr.rect.y + off, right - pt(t.itemInset), sr.rect.h};
@@ -1287,11 +1287,11 @@ void PrefsWindow::drawSidebarList(ID2D1DeviceContext* d2d) {
         if (sel) fillRound(d2d, r, pt(t.itemRadius), emphasized ? c.sidebarSelection : c.sidebarInactiveSelection);
         else if (pressSide_ == sr.item) fillRound(d2d, r, pt(t.itemRadius), withA(c.sidebarInactiveSelection, 0.7f));
         const float ia = sel ? 1.0f : sheetFade; // выбранный раздел под листом не бледнеет [M] s8
-        const Color text = withA(sel && emphasized ? c.sidebarSelectionText : c.sidebarText, ia);
-        const Color sub = withA(sel && emphasized ? withA(c.sidebarSelectionText, 0.75f) : c.sidebarSecondary, ia);
+        const Color text = withA(dim ? c.sidebarTextInactive : sel && emphasized ? c.sidebarSelectionText : c.sidebarText, ia);
+        const Color sub = withA(dim ? c.sidebarTextInactive : sel && emphasized ? withA(c.sidebarSelectionText, 0.75f) : c.sidebarSecondary, ia);
         if (it.style == SideItem::Style::Account) {
             const float a = pt(t.accountAvatar);
-            drawIcon(d2d, it.icon, RectF{pt(t.itemIconX) - pt(1), r.cy() - a / 2, a, a}, ia);
+            drawIcon(d2d, it.icon, RectF{pt(t.itemIconX) - pt(1), r.cy() - a / 2, a, a}, ia * iconA);
             const Font name = font(t.accountNameSize, DWRITE_FONT_WEIGHT_SEMI_BOLD), subFont = font(t.accountSubSize);
             const float x = pt(t.accountTextX);
             design().drawText(d2d, name, it.title, D2D1::RectF(x, r.cy() - pt(17), r.right() - pt(6), r.cy() + pt(1)), brush(text));
@@ -1310,13 +1310,14 @@ void PrefsWindow::drawSidebarList(ID2D1DeviceContext* d2d) {
             if (!it.badge.empty()) {
                 const float bs = pt(t.badgeSize);
                 const RectF b{r.right() - pt(6) - bs, r.cy() - bs / 2, bs, bs};
-                d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(b.cx(), b.cy()), bs / 2, bs / 2), brush(c.badge));
-                design().drawText(d2d, font(t.badgeTextSize, DWRITE_FONT_WEIGHT_SEMI_BOLD, TextAlign::Center), it.badge, toD2D(b), brush(c.badgeText));
+                d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(b.cx(), b.cy()), bs / 2, bs / 2), brush(dim ? c.badgeInactive : c.badge));
+                design().drawText(d2d, font(t.badgeTextSize, DWRITE_FONT_WEIGHT_SEMI_BOLD, TextAlign::Center), it.badge, toD2D(b),
+                                  brush(dim ? c.sidebarTextInactive : c.badgeText));
             }
             continue;
         }
         const float ic = pt(t.itemIcon);
-        drawIcon(d2d, it.icon, RectF{pt(t.itemIconX), r.cy() - ic / 2, ic, ic}, ia);
+        drawIcon(d2d, it.icon, RectF{pt(t.itemIconX), r.cy() - ic / 2, ic, ic}, ia * iconA);
         const Font f = font(t.itemTextSize);
         const float x = pt(t.itemTextX), w = r.right() - x - pt(4);
         if (design().measure(f, it.title) > w + pt(2)) {
@@ -1345,20 +1346,25 @@ void PrefsWindow::drawToolbar(ID2D1DeviceContext* d2d) {
     const auto& t = T();
     const PrefsColors& c = C();
     const RectF nav = navRect();
-    // Капсула «‹ ›» — кнопка-стекло панели инструментов. Тень [M] s3: широкая и едва заметная (у края 3.5 %, сходит на нет
-    // к ~26 pt), снизу чуть сильнее; спадает как (1 − d/R)² — кольцами, каждое добавляет свою долю
-    {
-        constexpr int kRings = 8;
-        const float R = pt(t.navShadowRadius), A = t.navShadowOpacity * (env_.cfg->isDark() ? 2.0f : 1.0f);
-        auto f = [&](float d) { const float u = std::max(0.0f, 1.0f - d / R); return A * u * u; };
-        for (int k = kRings; k >= 1; --k) {
-            const float e0 = R * (k - 1) / kRings, e1 = R * k / kRings;
-            const RectF s{nav.x - e1, nav.y - e1 + pt(t.navShadowOffsetY), nav.w + e1 * 2, nav.h + e1 * 2};
-            fillRound(d2d, s, s.h / 2, Color{0, 0, 0, f(e0) - f(e1)});
+    // Капсула «‹ ›» — кнопка-стекло панели инструментов. Тень [M] несжатые снимки: широкая и едва заметная, от
+    // прямоугольника меньше капсулы на spread, сдвинутого вниз; спадает как A·(1 − d/R)². Рисуется вложенными кольцами
+    // ровно по одному уровню яркости фона (тоньше — округлится в ноль): граница кольца — где тень набирает пол-уровня.
+    // Окно не в фокусе [M] c-00.24.38/24.59: капсула плоская — без тени и кромки
+    if (active_) {
+        const float R = pt(t.navShadowRadius), A = env_.cfg->isDark() ? t.navShadowOpacityDark : t.navShadowOpacity;
+        const float spread = pt(t.navShadowSpread);
+        const Color& bg = c.windowBackground;
+        const float level = 1.0f / (255.0f * std::max(0.05f, bg.r * 0.2126f + bg.g * 0.7152f + bg.b * 0.0722f));
+        const int rings = std::max(1, (int)std::lround(A / level));
+        const float a = A / rings;
+        for (int j = 1; j <= rings; ++j) {
+            const float g = R * (1.0f - std::sqrt((j - 0.5f) * a / A)) - spread;
+            const RectF s{nav.x - g, nav.y - g + pt(t.navShadowOffsetY), nav.w + g * 2, nav.h + g * 2};
+            if (s.w > 0 && s.h > 0) fillRound(d2d, s, s.h / 2, Color{0, 0, 0, a});
         }
     }
-    fillRound(d2d, nav, nav.h / 2, c.navFill);
-    if (c.navRim.a > 0.001f) {
+    fillRound(d2d, nav, nav.h / 2, active_ ? c.navFill : c.navFillInactive);
+    if (active_ && c.navRim.a > 0.001f) {
         // Кромка 1 px внутри капсулы (в тёмном оформлении [M] s7 — светлая)
         const float in = std::max(1.0f, pt(0.5f)) * 0.5f;
         const RectF rr{nav.x + in, nav.y + in, nav.w - in * 2, nav.h - in * 2};
@@ -1375,7 +1381,8 @@ void PrefsWindow::drawToolbar(ID2D1DeviceContext* d2d) {
             d2d->FillEllipse(D2D1::Ellipse(at, dd / 2, dd / 2), brush(pressNav_ == dir ? c.navPress : c.navHover));
         }
         design().drawSymbol(d2d, dir < 0 ? "chevron.left" : "chevron.right", at, pt(t.navChevron),
-                            brush(can ? c.navChevron : c.navChevronOff), DWRITE_FONT_WEIGHT_MEDIUM);
+                            brush(active_ ? (can ? c.navChevron : c.navChevronOff) : (can ? c.navChevronInactive : c.navChevronOffInactive)),
+                            DWRITE_FONT_WEIGHT_MEDIUM);
     }
     // Разделитель [M] s3: 1 px, в 8 от верха и низа капсулы
     d2d->FillRectangle(D2D1::RectF(nav.cx() - pt(0.5f), nav.y + pt(t.navSeparatorInset), nav.cx() + pt(0.5f),
@@ -1386,32 +1393,126 @@ void PrefsWindow::drawToolbar(ID2D1DeviceContext* d2d) {
     if (a > 0.01f && !pageData_.title.empty()) {
         const float x = nav.right() + pt(t.titleX);
         const Font title = font(t.titleSize, DWRITE_FONT_WEIGHT_BOLD);
+        // Свой цвет заголовка [M] (светлее подписей содержимого); в окне не в фокусе бледнеет, как боковая панель —
+        // и подзаголовок с ним (не снят — тем же цветом [≈])
+        const Color titleC = active_ ? c.toolbarTitle : c.toolbarTitleInactive;
+        const Color subC = active_ ? c.secondaryLabel : c.toolbarTitleInactive;
         if (pageData_.subtitle.empty()) {
-            design().drawText(d2d, title, pageData_.title, D2D1::RectF(x, nav.y, width_ - pt(t.contentRight), nav.bottom()), brush(c.label, a));
+            design().drawText(d2d, title, pageData_.title, D2D1::RectF(x, nav.y, width_ - pt(t.contentRight), nav.bottom()), brush(titleC, a));
         } else {
             // Заголовок в две строки [M] «Аккумулятор / 🔋 Полностью заряжен»
             design().drawText(d2d, title, pageData_.title, D2D1::RectF(x, nav.y - pt(1), width_ - pt(t.contentRight), nav.cy() + pt(2)),
-                              brush(c.label, a));
+                              brush(titleC, a));
             float sx = x;
             if (!pageData_.subtitleIcon.empty()) {
-                design().drawSymbol(d2d, pageData_.subtitleIcon, D2D1::Point2F(sx + pt(8), nav.cy() + pt(9)), pt(10), brush(c.secondaryLabel, a));
+                design().drawSymbol(d2d, pageData_.subtitleIcon, D2D1::Point2F(sx + pt(8), nav.cy() + pt(9)), pt(10), brush(subC, a));
                 sx += pt(19);
             }
             design().drawText(d2d, font(t.subtitleSize), pageData_.subtitle, D2D1::RectF(sx, nav.cy() + pt(2), width_ - pt(t.contentRight), nav.cy() + pt(16)),
-                              brush(c.secondaryLabel, a));
+                              brush(subC, a));
         }
     }
 }
 
-void PrefsWindow::drawScrollbar(ID2D1DeviceContext* d2d, RectF track, float scroll, float maxScroll, float view, bool hover) {
+bool PrefsWindow::overlayScrollbars() const {
+    // «Автоматически» у Mac — по устройству: с мышью полосы видны всегда, с одним трекпадом — при прокручивании.
+    // На ПК мышь есть почти всегда — как «Всегда»; без мыши (планшет) — как «При прокручивании»
+    const std::string m = env_.cfg->user("theme.prefs.scrollbars").str("auto");
+    return m == "scrolling" || (m == "auto" && !GetSystemMetrics(SM_MOUSEPRESENT));
+}
+
+RectF PrefsWindow::sideScrollTrack() const {
+    const auto& t = T();
+    const RectF sb{pt(t.sidebarInset), pt(t.sidebarInset), pt(t.sidebarWidth), height_ - pt(t.sidebarInset) * 2};
+    return RectF{sb.right() - pt(t.scrollbarInset + t.scrollbarWidth), sb.y + pt(t.sidebarScrollbarTop), pt(t.scrollbarWidth),
+                 sb.h - pt(t.sidebarScrollbarTop + t.sidebarScrollbarBottom)};
+}
+
+RectF PrefsWindow::contentScrollTrack() const {
+    const auto& t = T();
+    const float top = heroLine_ >= 0 ? heroLine_ + pt(t.heroScrollbarGap) : pt(t.toolbarHeight + 8);
+    return RectF{width_ - pt(t.scrollbarInset + t.scrollbarWidth), top, pt(t.scrollbarWidth), height_ - top - pt(t.scrollbarInset + 4)};
+}
+
+bool PrefsWindow::updateScrollbarHover() {
+    const auto& t = T();
+    auto over = [&](RectF r, bool can) {
+        return can && mouseX_ >= r.x - pt(2) && mouseX_ < r.right() + pt(t.scrollbarInset) && mouseY_ >= r.y && mouseY_ < r.bottom();
+    };
+    const bool s = over(sideScrollTrack(), sideScroll_.max() > 0) && sheets_.empty();
+    const bool c = over(contentScrollTrack(), scroll_.max() > 0) && sheets_.empty();
+    const bool changed = s != sideBar_.hover || c != contentBar_.hover;
+    sideBar_.hover = s;
+    contentBar_.hover = c;
+    return changed;
+}
+
+bool PrefsWindow::stepScrollbar(ScrollbarState& st, float value, bool can, bool dragging, double dt) {
+    if (!overlayScrollbars()) {
+        // Всегда видна и во всю ширину — без анимаций
+        if (st.shown.target() != 1 || !st.shown.resting()) st.shown.snap(1);
+        if (st.wide.target() != 1 || !st.wide.resting()) st.wide.snap(1);
+        st.lastValue = value;
+        return false;
+    }
+    const auto& mo = env_.cfg->motion().prefs;
+    if (st.lastValue >= 0 && std::abs(value - st.lastValue) > 0.5f) st.lastActive = clock_;
+    st.lastValue = value;
+    if (st.hover || dragging) st.lastActive = clock_;
+    const double left = mo.scrollbarHideDelay - (clock_ - st.lastActive);
+    const bool want = can && left > 0;
+    const bool wide = st.hover || dragging;
+    if (st.shown.target() != (want ? 1 : 0)) st.shown.setTarget(want ? 1 : 0, want ? mo.scrollbarShow : mo.scrollbarHide);
+    if (st.wide.target() != (wide ? 1 : 0)) st.wide.setTarget(wide ? 1 : 0, mo.scrollbarShow);
+    bool anim = st.shown.step(dt);
+    anim |= st.wide.step(dt);
+    // Пора гаснуть — будильник, а не кадры вхолостую
+    if (want && hwnd_) SetTimer(hwnd_, kScrollbarTimer, (UINT)std::ceil(left * 1000.0) + 15, nullptr);
+    return anim;
+}
+
+void PrefsWindow::drawScrollbar(ID2D1DeviceContext* d2d, RectF track, float scroll, float maxScroll, float view, const ScrollbarState& st) {
     if (maxScroll <= 0.5f || track.h <= 0) return;
     const auto& t = T();
+    const PrefsColors& c = C();
+    const float shown = (float)clamp01(st.shown.value()), wide = (float)clamp01(st.wide.value());
+    if (shown < 0.005f) return;
+    // Ширина: тонкий ползунок ↔ во всю дорожку; дорожка видна, пока полоса широкая [M]
+    const float kw = std::min(track.w, pt(t.scrollbarThin) + (track.w - pt(t.scrollbarThin)) * wide);
+    const float x = track.cx() - kw / 2;
+    if (wide > 0.005f) fillRound(d2d, RectF{x, track.y, kw, track.h}, kw / 2, withA(c.scrollTrack, wide * shown));
     const float total = maxScroll + view;
     const float kh = std::max(pt(t.scrollbarMinKnob), track.h * view / total);
     const float ky = track.y + (track.h - kh) * std::clamp(scroll / maxScroll, 0.0f, 1.0f);
-    const float kw = track.w * (hover ? 1.0f : 0.8f);
-    const RectF k{track.right() - kw - (track.w - kw) * 0.5f, ky, kw, kh};
-    fillRound(d2d, k, kw / 2, C().scrollKnob);
+    fillRound(d2d, RectF{x, ky, kw, kh}, kw / 2, withA(c.scrollKnob, shown));
+}
+
+bool PrefsWindow::pressScrollTrack(bool side, float x, float y) {
+    const auto& t = T();
+    const RectF track = side ? sideScrollTrack() : contentScrollTrack();
+    SmoothScroll& s = side ? sideScroll_ : scroll_;
+    if (s.max() <= 0 || x < track.x - pt(2) || x >= track.right() + pt(t.scrollbarInset) || y < track.y || y >= track.bottom()) return false;
+    const float view = side ? height_ - pt(t.sidebarInset) * 2 : height_;
+    const float total = s.max() + view;
+    const float kh = std::max(pt(t.scrollbarMinKnob), track.h * view / total);
+    const float ky = track.y + (track.h - kh) * std::clamp(s.value() / s.max(), 0.0f, 1.0f);
+    if (y < ky || y >= ky + kh) {
+        // Мимо ползунка: «Пролистывание страниц» — на страницу (видимая высота без двух строк) к месту нажатия,
+        // «Переход к месту нажатия» — центр ползунка под курсор. Alt меняет одно на другое (у Mac — Option)
+        bool jump = env_.cfg->user("theme.prefs.scrollClick").str("page") == "jump";
+        if (GetKeyState(VK_MENU) < 0) jump = !jump;
+        if (!jump) {
+            const float page = std::max(pt(40), view - pt(env_.cfg->theme().scrollLine) * 2);
+            s.scrollBy(y < ky ? -page : page, env_.cfg->motion().scroll);
+            return true; // страница — без перетаскивания
+        }
+        const float k = std::clamp((y - track.y - kh / 2) / std::max(1.0f, track.h - kh), 0.0f, 1.0f);
+        s.jumpTo(k * s.max());
+    }
+    drag_ = side ? Drag::ScrollSide : Drag::ScrollContent;
+    GetCursorPos(&dragStart_);
+    dragGrab_ = s.target();
+    return true;
 }
 
 void PrefsWindow::drawContent(ID2D1DeviceContext* d2d) {
@@ -1541,11 +1642,11 @@ void PrefsWindow::drawContent(ID2D1DeviceContext* d2d) {
     }
     if (pinned > 0) d2d->PopAxisAlignedClip();
     d2d->SetTransform(D2D1::Matrix3x2F::Identity());
-    // Полоса прокрутки содержимого — справа, во всю высоту под панелью инструментов (у страницы с шапкой — под линией)
-    const float trackTop = heroLine_ >= 0 ? heroLine_ + pt(8) : pt(t.toolbarHeight + 8);
-    const RectF track{width_ - colW - pt(t.scrollbarInset + t.scrollbarWidth), trackTop, pt(t.scrollbarWidth),
-                      height_ - trackTop - pt(t.scrollbarInset + 4)};
-    drawScrollbar(d2d, track, scroll_.value(), scroll_.max(), height_, drag_ == Drag::ScrollContent);
+    // Полоса прокрутки содержимого — справа, во всю высоту под панелью инструментов (у страницы с шапкой — под линией).
+    // Слой содержимого начинается у края боковой панели
+    RectF track = contentScrollTrack();
+    track.x -= colW;
+    drawScrollbar(d2d, track, scroll_.value(), scroll_.max(), height_, contentBar_);
 }
 
 void PrefsWindow::requestSnapshot(std::wstring path, std::function<void()> done) {
@@ -1812,6 +1913,8 @@ bool PrefsWindow::tick(double dt) {
     anim |= titleShown_.step(dt);
     anim |= edgeShown_.step(dt);
     anim |= sideEdge_.step(dt);
+    anim |= stepScrollbar(sideBar_, sideScroll_.value(), sideScroll_.max() > 0, drag_ == Drag::ScrollSide, dt);
+    anim |= stepScrollbar(contentBar_, scroll_.value(), scroll_.max() > 0, drag_ == Drag::ScrollContent, dt);
     for (auto& [k, s] : anims_) anim |= s.step(dt);
     for (auto it = sheets_.begin(); it != sheets_.end();) {
         anim |= (*it)->appear.step(dt);

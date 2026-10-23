@@ -811,6 +811,9 @@ bool Config::load(const std::wstring& dir) {
             readSpring(p["switchColor"], mp.switchColor);
             readSpring(p["knobGlass"], mp.knobGlass);
             readSpring(p["edge"], mp.edge);
+            readSpring(p["scrollbarShow"], mp.scrollbarShow);
+            readSpring(p["scrollbarHide"], mp.scrollbarHide);
+            readD(p["scrollbarHideDelay"], mp.scrollbarHideDelay);
             readD(p["spinnerPeriod"], mp.spinnerPeriod);
             readD(p["searchDelay"], mp.searchDelay);
             readD(p["displayRevert"], mp.displayRevert);

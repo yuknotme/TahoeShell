@@ -655,6 +655,8 @@ struct Motion {
         SpringParams switchKnob{0.07, 1.0}, switchColor{0.12, 1.0}; // переключатель: «таблетка» и цвет дорожки
         SpringParams knobGlass{0.12, 1.0};                         // зажатая ручка ползунка становится стеклом
         SpringParams edge{0.20, 1.0};                              // заголовок панели инструментов и край прокрутки
+        SpringParams scrollbarShow{0.10, 1.0}, scrollbarHide{0.30, 1.0}; // полоса прокрутки «При прокручивании»: появление и угасание
+        double scrollbarHideDelay = 1.0;                           // гаснет после прокрутки через, с
         double spinnerPeriod = 1.0;                                // оборот индикатора ожидания, с
         double searchDelay = 0.0;                                  // поиск отвечает сразу
         double displayRevert = 15.0;                               // разрешение экрана вернётся через, с
@@ -702,6 +704,7 @@ public:
     void setAutohideForTest(bool on) { motion_.dock.autohide = on; }
     void setMenuBarAutohideForTest(std::string mode) { theme_.menuBar.autohide = std::move(mode); }
     void setShowRecentsForTest(bool on) { theme_.dock.showRecents = on; }
+    void setUserForTest(const std::string& path, Json v) { user_.setPath(path, std::move(v)); } // только в памяти
     void setMissionShortcutsForTest(std::array<Theme::MissionShortcut, 3> s) { theme_.missionShortcuts = std::move(s); }
     // Самопроверка «Рабочего стола и Dock» (только в памяти)
     void setWindowPrefsForTest(std::string title, bool reveal, std::array<std::string, 4> corners) {

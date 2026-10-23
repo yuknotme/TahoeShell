@@ -19,11 +19,12 @@ namespace tahoe {
     X(searchFocusRing, 3.5f) X(listTop, 88) X(listFade, 22) X(itemHeight, 32) X(itemInset, 10) X(itemRadius, 10.25f)           \
     X(itemIcon, 20) X(itemIconX, 17) X(itemTextX, 43) X(itemTextSize, 13) X(itemGroupGap, 13) X(itemLine, 16)               \
     X(accountHeight, 48) X(accountAvatar, 38) X(accountTextX, 62) X(accountNameSize, 13) X(accountSubSize, 11)              \
-    X(accountGap, 13) X(suggestionHeight, 45) X(badgeSize, 17) X(badgeTextSize, 11) X(scrollbarWidth, 10) X(scrollbarInset, 3) \
-    X(scrollbarMinKnob, 28) X(sidebarScrollbarTop, 92)                                                                        \
+    X(accountGap, 13) X(suggestionHeight, 45) X(badgeSize, 17) X(badgeTextSize, 11) X(inactiveIconAlpha, 0.5f) X(scrollbarWidth, 11) X(scrollbarInset, 3) \
+    X(scrollbarMinKnob, 28) X(scrollbarThin, 7) X(sidebarScrollbarTop, 93) X(sidebarScrollbarBottom, 12) X(heroScrollbarGap, 4) \
     /* панель инструментов */                                                                                                \
     X(navX, 8) X(navY, 8) X(navWidth, 73) X(navHeight, 36) X(navChevron, 16) X(navBackX, 18.25f) X(navForwardX, 54.25f)     \
-    X(navSeparatorInset, 8) X(navShadowRadius, 26) X(navShadowOpacity, 0.038f) X(navShadowOffsetY, 2)                       \
+    X(navSeparatorInset, 8) X(navShadowRadius, 40) X(navShadowOpacity, 0.0475f) X(navShadowOpacityDark, 0.026f)         \
+    X(navShadowOffsetY, 8) X(navShadowSpread, 7.5f)                                                                       \
     X(titleX, 12) X(titleSize, 15) X(subtitleSize, 11) X(toolbarHeight, 52) X(edgeBlur, 8) X(edgeFade, 26)                   \
     /* содержимое */                                                                                                         \
     X(contentLeft, 280) X(contentRight, 20) X(contentTop, 52) X(contentBottom, 20) X(groupRadius, 15.5f) X(groupGap, 10)        \
@@ -83,14 +84,15 @@ namespace tahoe {
     X(windowBackground) X(windowGlass) X(windowRimColor) X(windowRimTop) X(windowTint) X(groupBackground) X(groupSeparator) X(label) X(secondaryLabel)      \
     X(tertiaryLabel) X(sidebarText) X(sidebarSecondary) X(sidebarSelection) X(sidebarSelectionText) X(sidebarInactiveSelection) \
     X(searchFill) X(searchText) X(sidebarRim) X(columnRim) X(navFill) X(navRim) X(navHover) X(navPress) X(navChevron)      \
-    X(navChevronOff) X(navSeparator)       \
+    X(navChevronOff) X(navSeparator) X(sidebarTextInactive) X(badgeInactive) X(navFillInactive) X(navChevronInactive)       \
+    X(navChevronOffInactive) X(toolbarTitle) X(toolbarTitleInactive)       \
     X(button) X(buttonPressed) X(buttonText) X(buttonDefault) X(buttonDefaultText) X(popupCircle) X(popupGlyph)               \
     X(switchOff) X(switchOn) X(switchKnob) X(switchKnobShadow) X(sliderTrack) X(sliderFill) X(sliderKnob) X(sliderKnobShadow) \
     X(sliderTick) X(checkOff) X(checkOn) X(checkMark) X(link) X(scrollKnob) X(scrollTrack) X(sheetBackground) X(sheetVeil)    \
     X(listSelection) X(listHeader) X(segmentFill) X(segmentSelected) X(segmentSelectedText) X(badge) X(badgeText)             \
     X(statusOn) X(statusOff) X(statusWarn) X(trafficInactive) X(trafficInactiveRim) X(controlInactive) X(wallSelectionFocus) X(focusRing) X(chevron) X(fieldFill) X(fieldBorder)           \
     X(avatarTop) X(avatarBottom) X(avatarText) X(listBackground) X(heroSeparator) X(wallSelection) X(wallSelectionGap) X(wallTileFill)          \
-    X(wallAddGlyph) X(wallTileEdge) X(rowPressed) X(progressUsed) X(progressFree) X(sheetSeparator) X(sheetRimOuter) X(sheetRimInner) X(windowOutline) X(sidebarSheetFade) X(knobGlassFill) X(knobGlassRimLight) X(knobGlassRimSide) X(knobGlassRimShade) X(knobGlassGlow) X(sliderFillPressed)
+    X(wallAddGlyph) X(wallTileEdge) X(rowPressed) X(progressUsed) X(progressFree) X(sheetSeparator) X(sheetRimOuter) X(sheetRimInner) X(windowOutline) X(windowOutlineInactive) X(sidebarSheetFade) X(knobGlassFill) X(knobGlassRimLight) X(knobGlassRimSide) X(knobGlassRimShade) X(knobGlassGlow) X(sliderFillPressed)
 
 struct PrefsColors {
 #define PREFS_DECL_COLOR(name) Color name{0, 0, 0, 1};

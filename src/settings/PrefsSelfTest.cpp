@@ -272,6 +272,55 @@ void PrefsApp::startSelfTest() {
         check(win_.testScroll() > 0, "wheel scrolls the page");
     });
     step(600, shot("gallery-scrolled"));
+    // Полосы прокрутки по настройке [M]: «Всегда» — дорожка и ползунок во всю ширину; «При прокручивании» — в покое не
+    // видны, при прокрутке — тонкий ползунок, потом гаснет; нажатие в дорожку — страница или переход к месту нажатия
+    {
+        auto saved = std::make_shared<std::pair<Json, Json>>(cfg_.user("theme.prefs.scrollbars"), cfg_.user("theme.prefs.scrollClick"));
+        step(100, [this] {
+            cfg_.setUserForTest("theme.prefs.scrollbars", Json("always"));
+            win_.invalidate();
+        });
+        step(200, [this] {
+            check(win_.testScrollbarShown(false) > 0.99f && win_.testScrollbarWide(false) > 0.99f,
+                  "scrollbars «always»: knob and track at full width at rest");
+            cfg_.setUserForTest("theme.prefs.scrollbars", Json("scrolling"));
+            win_.invalidate();
+        });
+        step(2000, [this] {
+            check(win_.testScrollbarShown(false) < 0.01f, "scrollbars «when scrolling»: hidden at rest");
+            win_.testWheel(500, 400, WHEEL_DELTA);
+        });
+        step(250, [this] {
+            check(win_.testScrollbarShown(false) > 0.5f && win_.testScrollbarWide(false) < 0.5f,
+                  "scrollbars «when scrolling»: a thin knob appears while scrolling");
+        });
+        step(2200, [this] {
+            check(win_.testScrollbarShown(false) < 0.01f, "scrollbars «when scrolling»: the knob fades after scrolling stops");
+            cfg_.setUserForTest("theme.prefs.scrollbars", Json("always"));
+            cfg_.setUserForTest("theme.prefs.scrollClick", Json("page"));
+            win_.testScrollTo(0);
+        });
+        auto before = std::make_shared<float>(0.0f);
+        step(300, [this, before] {
+            *before = win_.testScroll();
+            const RectF tr = win_.testScrollTrack(false);
+            win_.testClick(tr.x + tr.w / 2, tr.y + tr.h - 4);
+        });
+        step(700, [this, before] {
+            const float d = win_.testScroll() - *before;
+            const float want = std::min(win_.testHeight() * 0.5f, win_.testMaxScroll() - *before);
+            check(d >= want - 2 && d <= win_.testHeight(), "click in the scroll track pages toward it by about a screen");
+            cfg_.setUserForTest("theme.prefs.scrollClick", Json("jump"));
+            const RectF tr = win_.testScrollTrack(false);
+            win_.testClick(tr.x + tr.w / 2, tr.y + tr.h - 2);
+        });
+        step(300, [this, saved] {
+            check(win_.testScroll() > win_.testMaxScroll() - 2, "«jump to the spot»: click at the track bottom scrolls to the end");
+            cfg_.setUserForTest("theme.prefs.scrollbars", saved->first);
+            cfg_.setUserForTest("theme.prefs.scrollClick", saved->second);
+            win_.testScrollTo(0);
+        });
+    }
     step(100, [this] {
         RectF r;
         // Лист: кнопка внизу «Лист…» — открыть через описание страницы
