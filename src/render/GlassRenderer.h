@@ -19,6 +19,8 @@ struct GlassShape {
     float glowX = 0, glowY = 0, glowRadius = 0, glow = 0;
     // Обрезка прямоугольником, px поверхности (плитки в прокручиваемой части окна); пустой — без обрезки
     RECT clip{};
+    // Окно, за краем которого стекло видит обои (GlassStyle::edgeSigma), px поверхности; пустой — без края
+    RectF edgeRect{};
 };
 
 // Свечение изнутри для GlassPopup::glassShape — в координатах содержимого, px

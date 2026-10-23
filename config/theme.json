@@ -635,27 +635,34 @@
       "dark":  { "lab": [0.05, 72.3, 0.49, -6.5, 0], "blur": 12, "saturation": 1.0, "clarity": 0.0, "adaptAmount": 0.0, "adaptAmountDark": 0.0,
                  "tint": [1, 1, 1, 0], "shadowRadius": 4, "shadowOpacity": 0.25, "shadowOffsetY": 1, "bezel": 4, "thickness": 4 }
     },
-    // [M] «Системные настройки» Mac пользователя (s2/s3 светлое над розово-синими обоями, s7 тёмное над зелёно-синими;
-    // tools: material.py — Lab стекла против размытых обоев под ним). Колонка окна под боковой панелью: почти белая
-    // лаванда L ≈ 96 (у края панели темнее — её тень), хрома фона ×0.1; тёмная — L ≈ 12.6, хрома ×0.15
+    // [M] «Системные настройки» — несжатые снимки Mac пользователя c-00.22.47…25.42 (окно над обоями settings-corners в
+    // разных углах: светлое и тёмное, в фокусе и нет; подбор tools: fitglass.py, fitedge.py — Lab стекла против нашего
+    // размытого фона в тех же точках). Колонка окна (полоса у края, слева и сверху от боковой панели): L' = kL·L + L0 +
+    // kC·C, хрома ×s, сдвиг оттенка — ошибка 1.2 (тёмное) и 1.0 (светлое) из 255. Окно не в фокусе — ровный цвет: обои
+    // больше не просвечивают (тёмное 47/44/43, светлое 255). Прежние числа из сжатого видео были темнее и бледнее
     "prefsColumn": {
-      "light": { "lab": [0.05, 93.8, 0.10, 1.6, -2.9], "blur": 140, "tint": [1, 1, 1, 0], "saturation": 1.0, "clarity": 0.0, "bezel": 2,
-                 "thickness": 0, "refraction": 0, "specular": 0, "rim": 0, "adaptAmount": 0.0, "adaptAmountDark": 0.0, "outline": [0, 0, 0, 0],
-                 "shadowOpacity": 0 },
-      "dark":  { "lab": [0.05, 12.9, 0.15, -1.06, -1.75], "blur": 140, "tint": [0, 0, 0, 0], "saturation": 1.0, "clarity": 0.0, "bezel": 2,
-                 "thickness": 0, "refraction": 0, "specular": 0, "rim": 0, "adaptAmount": 0.0, "adaptAmountDark": 0.0, "outline": [0, 0, 0, 0],
-                 "shadowOpacity": 0 }
+      "light": { "lab": [0.028, 93.2, 0.172, -0.22, -1.09, -0.027], "tint": [1, 1, 1, 0], "blur": 140, "saturation": 1.0, "clarity": 0.0, "bezel": 2, "thickness": 0, "refraction": 0, "specular": 0, "rim": 0,
+                 "adaptAmount": 0.0, "adaptAmountDark": 0.0, "outline": [0, 0, 0, 0], "brightness": 0, "lift": 0, "innerGlow": 0, "chroma": 0, "shadowOpacity": 0 },
+      "dark":  { "lab": [0.005, 18.2, 0.159, 1.12, 0.17, -0.017], "tint": [0, 0, 0, 0], "blur": 140, "saturation": 1.0, "clarity": 0.0, "bezel": 2, "thickness": 0, "refraction": 0, "specular": 0, "rim": 0,
+                 "adaptAmount": 0.0, "adaptAmountDark": 0.0, "outline": [0, 0, 0, 0], "brightness": 0, "lift": 0, "innerGlow": 0, "chroma": 0, "shadowOpacity": 0 },
+      "lightInactive": { "lab": [0.001, 100.0, 0, 0, 0, 0] },
+      "darkInactive":  { "lab": [0.001, 18.6, 0, 1.2, 1.1, 0] }
     },
-    // [M] Плавающая боковая панель: светлая — почти белая с розовым (L 97–98, a +2…+7, b −3…−5 над фоном L 40, a 25, b −58),
-    // тёмная — L ≈ 10, синеватая. Тень широкая и слабая [M] s3: справа от панели белый фон окна темнее на 12 у края, на 9
-    // через 7 pt, на 5 через 17 → 0.05·(1 − d/46)²; в тёмном [M] s7 фон 29 → 25 у края, 27 через 10 → 0.16·(1 − d/40)²
+    // Плавающая боковая панель — с краем окна (fitedge.py, 2851 и 1255 точек): обои окрашивают её только «из-за края»
+    // окна — доля гауссова пятна σ за окном (тёмное σ 130, светлое 150), внутри — «сердцевина» (тёмное Lab 13.4/1/−0.5 ≈
+    // 35/33/35, светлое 98/2.5/−0.6 ≈ 253/247/250); над красными обоями у верхнего края 77/23/23, к середине почти серая.
+    // Ошибка 2.2 из 255 (без края — 3.4 и 4.2). Окно не в фокусе: тёмное 45/45/43, светлое 247.
+    // Тень [M] несжатые снимки: только справа, на содержимое — в светлом белый фон темнее на 17 у края, на 14, 12, 10, 8, 6
+    // через 4…16 px → 0.07·(1 − d/38)²; на колонку слева не падает; в тёмном тени нет (только линия 1 px)
     "prefsSidebar": {
-      "light": { "lab": [0.05, 94.1, 0.08, 5.07, -1.92], "blur": 140, "tint": [1, 1, 1, 0], "saturation": 1.0, "clarity": 0.0, "bezel": 2,
-                 "thickness": 0, "refraction": 0, "specular": 0, "rim": 0, "adaptAmount": 0.0, "adaptAmountDark": 0.0, "outline": [0, 0, 0, 0],
-                 "shadowRadius": 46, "shadowOpacity": 0.05, "shadowOffsetY": 3 },
-      "dark":  { "lab": [0.05, 8.1, 0.15, -1.0, -0.34], "blur": 140, "tint": [0, 0, 0, 0], "saturation": 1.0, "clarity": 0.0, "bezel": 2,
-                 "thickness": 0, "refraction": 0, "specular": 0, "rim": 0, "adaptAmount": 0.0, "adaptAmountDark": 0.0, "outline": [0, 0, 0, 0],
-                 "shadowRadius": 40, "shadowOpacity": 0.16, "shadowOffsetY": 3 }
+      "light": { "lab": [0.371, 78.1, 0.578, -17.80, -4.92, -0.068], "edge": [150, 98.0, 2.5, -0.6], "tint": [1, 1, 1, 0], "blur": 140, "saturation": 1.0, "clarity": 0.0, "bezel": 2, "thickness": 0, "refraction": 0, "specular": 0, "rim": 0,
+                 "adaptAmount": 0.0, "adaptAmountDark": 0.0, "outline": [0, 0, 0, 0], "brightness": 0, "lift": 0, "innerGlow": 0, "chroma": 0,
+                 "shadowRadius": 38, "shadowOpacity": 0.07, "shadowOffsetY": 0 },
+      "dark":  { "lab": [0.207, 10.2, 0.932, -1.74, -2.15, 0.003], "edge": [130, 13.4, 1.0, -0.5], "tint": [0, 0, 0, 0], "blur": 140, "saturation": 1.0, "clarity": 0.0, "bezel": 2, "thickness": 0, "refraction": 0, "specular": 0, "rim": 0,
+                 "adaptAmount": 0.0, "adaptAmountDark": 0.0, "outline": [0, 0, 0, 0], "brightness": 0, "lift": 0, "innerGlow": 0, "chroma": 0,
+                 "shadowRadius": 40, "shadowOpacity": 0.0, "shadowOffsetY": 0 },
+      "lightInactive": { "lab": [0.001, 97.2, 0, 0, 0, 0], "edge": [0, 0, 0, 0] },
+      "darkInactive":  { "lab": [0.001, 18.5, 0, 0.46, 0.90, 0], "edge": [0, 0, 0, 0] }
     },
     // Меню: «толстое» матовое стекло (крупный элемент → сильнее рассеивание) [A]; светлая панель
     // почти белая, с тонким тёмным контуром [M]. Линза — как у Dock (общая, glass.light) [M] три меню Mac на тестовых
@@ -937,8 +944,10 @@
       "sliderFillPressed": [0.12, 0.49, 1.0, 1]  // [≈] как в тёмном: заливка светлеет, пока ручку держат
     },
     "dark": {
-      "windowBackground": [0.114, 0.122, 0.137, 1], "windowRimColor": [1, 1, 1, 0.20],
-      "windowTint": [0, 0, 0, 0.05],   // доля обоев в фоне окна (альфа), цвет берётся из обоев
+      // [M] несжатые снимки c-00.22.47…25.42: фон окна 45/45/45, над красными обоями 49/44/44 (доля обоев ~2.5 %);
+      // прежние 29/31/35 были из сжатого видео (оно темнит средние тона на ~14)
+      "windowBackground": [0.176, 0.176, 0.176, 1], "windowRimColor": [1, 1, 1, 0.20],
+      "windowTint": [0, 0, 0, 0.025],   // доля обоев в фоне окна (альфа), цвет берётся из обоев
       "groupBackground": [1, 1, 1, 0.035], "groupSeparator": [1, 1, 1, 0.045],
       "label": [1, 1, 1, 0.85], "secondaryLabel": [1, 1, 1, 0.55], "tertiaryLabel": [1, 1, 1, 0.25],
       "sidebarText": [1, 1, 1, 0.95], "sidebarSecondary": [1, 1, 1, 0.55], "sidebarSelection": [0.075, 0.36, 0.81, 1],

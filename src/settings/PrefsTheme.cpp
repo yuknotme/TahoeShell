@@ -112,9 +112,9 @@ PrefsTheme::PrefsTheme() {
 
     PrefsColors& d = dark;
     d = l;
-    d.windowBackground = {0.114f, 0.122f, 0.137f, 1};
+    d.windowBackground = {0.176f, 0.176f, 0.176f, 1}; // [M] несжатые снимки: 45/45/45 (видео давало 29/31/35)
     d.windowRimColor = {1, 1, 1, 0.20f};
-    d.windowTint = {0, 0, 0, 0.05f}; // доля обоев в фоне окна («Оттенять фон окон цветом обоев»)
+    d.windowTint = {0, 0, 0, 0.025f}; // доля обоев в фоне окна («Оттенять фон окон цветом обоев»)
     d.groupBackground = {1, 1, 1, 0.035f};
     d.groupSeparator = {1, 1, 1, 0.045f};
     d.label = {1, 1, 1, 0.85f};

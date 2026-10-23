@@ -116,6 +116,13 @@ void readGlass(const Json& j, GlassStyle& g) {
         g.labTintB = lab.size() > 4 ? (float)lab[4].num() : 0.0f;
         g.labChromaLight = lab.size() > 5 ? (float)lab[5].num() : 0.0f;
     }
+    // "edge": [σ (pt), L, a, b] — край окна (GlassStyle::edgeSigma)
+    if (const Json& e = j["edge"]; e.isArray() && e.size() >= 4) {
+        g.edgeSigma = (float)e[0].num();
+        g.edgeL = (float)e[1].num();
+        g.edgeA = (float)e[2].num();
+        g.edgeB = (float)e[3].num();
+    }
 }
 
 } // namespace
@@ -642,6 +649,14 @@ bool Config::load(const std::wstring& dir) {
         th.prefsSidebarGlassLight = th.windowSidebarGlassLight;
         readGlass(t.at("glass.prefsSidebar.dark"), th.prefsSidebarGlassDark);
         readGlass(t.at("glass.prefsSidebar.light"), th.prefsSidebarGlassLight);
+        th.prefsColumnGlassDarkInactive = th.prefsColumnGlassDark;
+        th.prefsColumnGlassLightInactive = th.prefsColumnGlassLight;
+        th.prefsSidebarGlassDarkInactive = th.prefsSidebarGlassDark;
+        th.prefsSidebarGlassLightInactive = th.prefsSidebarGlassLight;
+        readGlass(t.at("glass.prefsColumn.darkInactive"), th.prefsColumnGlassDarkInactive);
+        readGlass(t.at("glass.prefsColumn.lightInactive"), th.prefsColumnGlassLightInactive);
+        readGlass(t.at("glass.prefsSidebar.darkInactive"), th.prefsSidebarGlassDarkInactive);
+        readGlass(t.at("glass.prefsSidebar.lightInactive"), th.prefsSidebarGlassLightInactive);
 
         const Json& st = t["stack"];
         auto& sk = th.stack;

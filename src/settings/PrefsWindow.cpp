@@ -786,8 +786,9 @@ void PrefsWindow::ensureLayers() {
 
 void PrefsWindow::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg) {
     const auto& t = T();
-    auto shape = [&](const GlassStyle& style, RectF r, float radius, const RectF* clip, float exponent) {
+    auto shape = [&](const GlassStyle& style, RectF r, float radius, const RectF* clip, float exponent, RectF edgeRect = {}) {
         GlassShape s;
+        s.edgeRect = edgeRect;
         s.rect = r;
         s.radius = radius;
         s.cornerExponent = exponent;
@@ -798,7 +799,7 @@ void PrefsWindow::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const B
     };
     const float n = env_.cfg->theme().cornerExponent;
     // 1) Само окно: непрозрачный фон окна (стиль окна без линзы и тени), «непрерывные» углы
-    GlassStyle win = env_.cfg->prefsColumnGlass();
+    GlassStyle win = env_.cfg->prefsColumnGlass(active_);
     win.tint = C().windowBackground;
     // «Оттенять фон окон цветом обоев» [M] s7: в тёмном фон окна чуть окрашен обоями (29/33/37 над зелёно-синими)
     win.tint.a = t.windowTintOn > 0.5f ? 1.0f - C().windowTint.a : 1.0f;
@@ -812,14 +813,21 @@ void PrefsWindow::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const B
     // [M] s3/s7: справа от панели уже фон окна (белый, в тёмном — тёмный) с мягкой тенью панели, стекло видно только
     // слева, сверху и снизу от неё
     const float colW = pt(t.sidebarInset + t.sidebarWidth);
-    GlassStyle col = env_.cfg->prefsColumnGlass();
+    GlassStyle col = env_.cfg->prefsColumnGlass(active_);
     col.shadowOpacity = 0;
     const RectF colClip{0, 0, colW, height_};
-    shape(col, RectF{0, 0, width_, height_}, pt(t.windowRadius), &colClip, n);
+    shape(col, RectF{0, 0, width_, height_}, pt(t.windowRadius), &colClip, n, RectF{0, 0, width_, height_});
     // 3) Плавающая боковая панель — своё стекло с тенью
     const RectF sb{pt(t.sidebarInset), pt(t.sidebarInset), pt(t.sidebarWidth), height_ - pt(t.sidebarInset) * 2};
-    GlassStyle side = env_.cfg->prefsSidebarGlass();
-    shape(side, sb, pt(t.sidebarRadius), nullptr, n);
+    GlassStyle side = env_.cfg->prefsSidebarGlass(active_);
+    // [M] несжатые снимки: тень панели падает только на содержимое справа от неё (на колонку слева — нет): тень рисуется
+    // отдельно, обрезанная правым краем панели, а сама панель — без тени
+    if (side.shadowOpacity > 0) {
+        const RectF right{sb.right(), 0, width_ - sb.right(), height_};
+        shape(side, sb, pt(t.sidebarRadius), &right, n, RectF{0, 0, width_, height_});
+    }
+    side.shadowOpacity = 0;
+    shape(side, sb, pt(t.sidebarRadius), nullptr, n, RectF{0, 0, width_, height_});
 }
 
 void PrefsWindow::render() {

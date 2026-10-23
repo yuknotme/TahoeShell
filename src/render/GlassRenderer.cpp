@@ -28,6 +28,8 @@ struct alignas(16) GlassCB {
     float labA[4];     // материал окна: светлота ×, +, хрома ×, включено
     float labB[4];     // оттенок материала: a, b; светлота от хромы фона
     float extra3[4];   // мягкий край (px), —, —, —
+    float edge[4];     // край окна: σ (px), «сердцевина» L, a, b
+    float edgeRect[4]; // окно: левый, верхний, правый, нижний край (px поверхности)
     float lut[64];
 };
 static_assert(sizeof(GlassCB) % 16 == 0);
@@ -273,6 +275,16 @@ void GlassRenderer::draw(ID3D11RenderTargetView* rtv, UINT surfaceW, UINT surfac
     cb.labB[2] = style.labChromaLight;
     cb.extra3[0] = std::max(0.0f, s.feather);
     cb.extra3[1] = style.lensCorner > 0 ? style.lensCorner * bezelPx : 0.0f;
+    if (style.edgeSigma > 0 && s.edgeRect.w > 0 && s.edgeRect.h > 0) {
+        cb.edge[0] = style.edgeSigma * scale;
+        cb.edge[1] = style.edgeL;
+        cb.edge[2] = style.edgeA;
+        cb.edge[3] = style.edgeB;
+        cb.edgeRect[0] = s.edgeRect.x;
+        cb.edgeRect[1] = s.edgeRect.y;
+        cb.edgeRect[2] = s.edgeRect.right();
+        cb.edgeRect[3] = s.edgeRect.bottom();
+    }
 
     D3D11_MAPPED_SUBRESOURCE m{};
     if (FAILED(ctx->Map(cb_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;

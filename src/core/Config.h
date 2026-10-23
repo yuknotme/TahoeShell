@@ -74,6 +74,10 @@ struct GlassStyle {
     float labScale = 0.0f, labOffset = 0.0f, labChroma = 1.0f, labTintA = 0.0f, labTintB = 0.0f;
     // [M] тёмное меню Tahoe (rec17–19): насыщенный фон просвечивает ярче — L' += labChromaLight·C (C — хрома фона)
     float labChromaLight = 0.0f;
+    // Край окна [M] (несжатые снимки «Системных настроек» c-00.22.47…25.42): обои окрашивают стекло окна только «из-за
+    // края» — доля гауссова пятна edgeSigma (pt) вокруг точки, попавшая за окно (GlassShape::edgeRect); внутри стекло
+    // сходится к цвету «сердцевины» edgeL/edgeA/edgeB (CIELAB). edgeSigma ≤ 0 — выкл.
+    float edgeSigma = 0.0f, edgeL = 0.0f, edgeA = 0.0f, edgeB = 0.0f;
 };
 
 struct Palette {
@@ -502,6 +506,8 @@ struct Theme {
     PrefsTheme prefs;                                           // приложение «Системные настройки» (src/settings)
     GlassStyle prefsColumnGlassDark, prefsColumnGlassLight;     // его колонка окна под боковой панелью
     GlassStyle prefsSidebarGlassDark, prefsSidebarGlassLight;   // и плавающая боковая панель
+    // Окно не в фокусе [M]: стекло не просвечивает — ровный цвет (обои больше не видны)
+    GlassStyle prefsColumnGlassDarkInactive, prefsColumnGlassLightInactive, prefsSidebarGlassDarkInactive, prefsSidebarGlassLightInactive;
     // Светлое содержимое (над тёмным стеклом): подписи «светятся» поверх стекла
     VibrantColors vibrantLight = [] {
         VibrantColors v;
@@ -698,8 +704,14 @@ public:
     const GlassStyle& galleryTileGlass() const { return isDark() ? theme_.galleryTileGlassDark : theme_.galleryTileGlassLight; }
     const GlassStyle& editSlotGlass() const { return isDark() ? theme_.editSlotGlassDark : theme_.editSlotGlassLight; }
     const GlassStyle& editBadgeGlass() const { return isDark() ? theme_.editBadgeGlassDark : theme_.editBadgeGlassLight; }
-    const GlassStyle& prefsColumnGlass() const { return isDark() ? theme_.prefsColumnGlassDark : theme_.prefsColumnGlassLight; }
-    const GlassStyle& prefsSidebarGlass() const { return isDark() ? theme_.prefsSidebarGlassDark : theme_.prefsSidebarGlassLight; }
+    const GlassStyle& prefsColumnGlass(bool active = true) const {
+        if (!active) return isDark() ? theme_.prefsColumnGlassDarkInactive : theme_.prefsColumnGlassLightInactive;
+        return isDark() ? theme_.prefsColumnGlassDark : theme_.prefsColumnGlassLight;
+    }
+    const GlassStyle& prefsSidebarGlass(bool active = true) const {
+        if (!active) return isDark() ? theme_.prefsSidebarGlassDarkInactive : theme_.prefsSidebarGlassLightInactive;
+        return isDark() ? theme_.prefsSidebarGlassDark : theme_.prefsSidebarGlassLight;
+    }
     const PrefsColors& prefsColors() const { return isDark() ? theme_.prefs.dark : theme_.prefs.light; }
 
 private:

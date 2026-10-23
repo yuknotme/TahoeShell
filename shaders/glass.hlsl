@@ -35,6 +35,8 @@ cbuffer Glass : register(b0)
     float4 labB;            // оттенок материала: сдвиг a, сдвиг b; z — прибавка светлоты на единицу хромы фона
     float4 extra3;          // x — мягкий край (px): форма растворяется внутрь на x (слой размытия за Пунктом управления);
                             // y — порог угла (px): угол меньше — линза по мягкому минимуму (lensDepth); z, w — свободны
+    float4 edge;            // край окна: σ (px; 0 — выкл.), «сердцевина» стекла L, a, b (CIELAB)
+    float4 edgeRect;        // окно: левый, верхний, правый, нижний край (px поверхности)
     float4 lut[16];         // d(x)/maxDisplacement для x = 0..1, 64 значения
 };
 
@@ -111,6 +113,16 @@ float3 linearToSrgb(float3 c)
 {
     c = saturate(c);
     return c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1.0 / 2.4) - 0.055;
+}
+
+// Нормальное распределение: Φ(z) через erf (приближение Винницкого, ошибка ~1e-4)
+float normalCdf(float z)
+{
+    float x = z * 0.70710678;
+    float x2 = x * x;
+    const float a = 0.147;
+    float e = sqrt(1.0 - exp(-x2 * (1.2732395 + a * x2) / (1.0 + a * x2)));
+    return 0.5 * (1.0 + (x < 0.0 ? -e : e));
 }
 
 float3 labF(float3 t)
@@ -248,6 +260,16 @@ float4 PSMain(VSOut input) : SV_Target
         float3 lab = toLab(c);
         // labB.z [M] тёмное меню Tahoe: насыщенный фон просвечивает ярче — светлота растёт с хромой фона
         lab = float3(lab.x * labA.x + labA.y + labB.z * length(lab.yz), lab.y * labA.z + labB.x, lab.z * labA.z + labB.y);
+        // Край окна [M] (несжатые снимки «Системных настроек»): обои окрашивают стекло только «из-за края» окна — доля
+        // гауссова пятна σ вокруг точки за окном; внутри стекло сходится к «сердцевине» (у Mac над красными обоями
+        // боковая панель красная у верхнего края и почти серая к середине)
+        if (edge.x > 0.0)
+        {
+            float es = edge.x;
+            float inside = (normalCdf((edgeRect.z - p.x) / es) - normalCdf((edgeRect.x - p.x) / es)) *
+                           (normalCdf((edgeRect.w - p.y) / es) - normalCdf((edgeRect.y - p.y) / es));
+            lab = lerp(edge.yzw, lab, saturate(1.0 - inside));
+        }
         c = fromLab(lab);
     }
 
