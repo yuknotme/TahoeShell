@@ -156,6 +156,7 @@ float RowPainter::heightOneLine(const Row& r, float width) {
     case Kind::SliderPair: return P(t.sliderRowHeight);
     case Kind::Segmented: return r.wide ? P(t.segmentHeight) + P(t.rowPadV) * 2 : std::max(P(t.popupRowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
     case Kind::Radio: {
+        if (r.inlineOptions) return std::max(P(t.rowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
         float h = P(t.rowPadV) + (r.title.empty() ? 0 : P(16) + P(6)) + P(t.radioRowHeight) * (float)r.options.size() + P(4);
         return h + descBlock;
     }
@@ -166,11 +167,11 @@ float RowPainter::heightOneLine(const Row& r, float width) {
         const bool header = !r.title.empty() && r.wide;
         // [M] s6: таблица с шапкой — во всю ширину группы, без полей: шапка 28, строки 24 (+1 снизу); с «+ −» [M] s8 —
         // тело не меньше listMinBody, под ним линия и полоса кнопок
-        if (header) {
-            const bool buttons = r.add || r.remove;
+        const bool buttons = r.wide && (r.add || r.remove);
+        if (header || buttons) {
             float body = P(t.listRowHeight) * (float)r.options.size();
-            if (buttons) body = std::max(body, P(t.listMinBody));
-            return P(t.listHeaderHeight) + body + P(1) + (buttons ? P(t.listFooterHeight) : 0);
+            if (buttons) body = r.options.empty() ? std::max(body, P(t.listMinBody)) : body + P(t.listBodyPad);
+            return (header ? P(t.listHeaderHeight) : 0) + body + P(1) + (buttons ? P(t.listFooterHeight) : 0);
         }
         // [M] s4 «Дисплеи»: строки — в listPadTop от верха группы, следующая строка (переключатель) — без линии,
         // её середина — в 18 под концом списка минус listPadBottom
@@ -849,6 +850,23 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
         break;
     }
     case Kind::Radio: {
+        if (r.inlineOptions) {
+            const std::string cur = r.choice ? r.choice() : "";
+            const float cs = P(t.radioSize), cy = row.cy();
+            design().drawText(d2d, w_.font(t.textSize), r.title, D2D1::RectF(row.x + P(t.rowInset), cy - P(8), row.cx(), cy + P(8)), w_.brush(C.label, a));
+            float x = row.right() - P(t.rowInset);
+            for (size_t i = r.options.size(); i-- > 0;) {
+                const float tw = design().measure(w_.font(t.textSize), r.options[i].title);
+                x -= tw;
+                design().drawText(d2d, w_.font(t.textSize), r.options[i].title, D2D1::RectF(x, cy - P(8), x + tw + P(2), cy + P(8)),
+                                  w_.brush(C.label, r.options[i].enabled ? a : 0.45f));
+                x -= P(t.checkGap) + cs;
+                const float k = (float)w_.animTo(r.id + "#r" + r.options[i].key, r.options[i].key == cur ? 1.0 : 0.0, w_.config()->motion().prefs.check);
+                drawRadio(d2d, RectF{x, cy - cs / 2, cs, cs}, k, pressPart == (int)i + 1, r.enabled && r.options[i].enabled);
+                x -= P(t.radioInlineGap);
+            }
+            break;
+        }
         float y = row.y + P(t.rowPadV);
         if (!r.title.empty()) {
             design().drawText(d2d, w_.font(t.textSize), r.title, D2D1::RectF(row.x + P(t.rowInset), y, row.right(), y + P(16)), w_.brush(C.label, a));
@@ -956,18 +974,23 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
         // Таблица с выбором [M] s4 (разрешения), s6 (устройства звука): строки 24, выбранная — серая плашка
         const std::string cur = r.choice ? r.choice() : "";
         const bool header = !r.title.empty() && r.wide;
-        const bool buttons = header && (r.add || r.remove);
-        float y = header ? row.y : row.y + P(t.listPadTop);
+        const bool buttons = r.wide && (r.add || r.remove);
+        const bool table = header || buttons; // во всю ширину группы, строки без скругления
+        float y = table ? row.y : row.y + P(t.listPadTop);
         const float col2 = row.x + row.w * (r.split > 0 ? r.split : 0.64f);
         if (buttons) {
-            // [M] s8 «Объекты входа»: шапка и полоса кнопок светлее группы, тело — цвета группы; линии под шапкой и над
-            // кнопками; «+» и «−» (без выбранной строки — бледный), между ними черта
+            // [M] s8 «Объекты входа», «Язык и регион»: шапка (если есть) и полоса кнопок светлее группы, тело — цвета группы,
+            // строки «зеброй»; линии под шапкой и над кнопками; «+» и «−» (без выбранной строки — бледный), между ними черта
             const float fy = row.bottom() - P(t.listFooterHeight);
-            d2d->FillRectangle(D2D1::RectF(row.x, row.y, row.right(), row.y + P(t.listHeaderHeight)), w_.brush(C.listBackground, a));
-            d2d->FillRectangle(D2D1::RectF(row.x, fy, row.right(), row.bottom()), w_.brush(C.listBackground, a));
             const float hair = std::max(1.0f, std::round(P(1)));
-            d2d->FillRectangle(D2D1::RectF(row.x, row.y + P(t.listHeaderHeight) - hair, row.right(), row.y + P(t.listHeaderHeight)), w_.brush(C.listLine, a));
+            if (header) {
+                d2d->FillRectangle(D2D1::RectF(row.x, row.y, row.right(), row.y + P(t.listHeaderHeight)), w_.brush(C.listBackground, a));
+                d2d->FillRectangle(D2D1::RectF(row.x, row.y + P(t.listHeaderHeight) - hair, row.right(), row.y + P(t.listHeaderHeight)), w_.brush(C.listLine, a));
+            }
+            d2d->FillRectangle(D2D1::RectF(row.x, fy, row.right(), row.bottom()), w_.brush(C.listBackground, a));
             d2d->FillRectangle(D2D1::RectF(row.x, fy - hair, row.right(), fy), w_.brush(C.listLine, a));
+            // Без шапки (под заголовком внутри группы) — верхняя граница во всю ширину, в промежутке между строками
+            if (!header) d2d->FillRectangle(D2D1::RectF(row.x, row.y - hair, row.right(), row.y), w_.brush(C.listLine, a));
             const float cy = fy + P(t.listFooterHeight) / 2, g = P(t.listFooterGlyph) / 2, sw = std::max(1.0f, std::round(P(1)));
             const float px = row.x + P(t.listFooterPlusX), mx = row.x + P(t.listFooterMinusX);
             ID2D1SolidColorBrush* plus = w_.brush(r.add ? C.listButton : C.listButtonOff, a);
@@ -979,9 +1002,14 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
             d2d->FillRectangle(D2D1::RectF(mx - g, cy - sw / 2, mx + g, cy + sw / 2), minus);
             const float dx = row.x + P(t.listFooterDividerX), dh = P(t.listFooterDividerHeight) / 2;
             d2d->FillRectangle(D2D1::RectF(dx, cy - dh, dx + sw, cy + dh), w_.brush(C.listDivider, a));
-            design().drawText(d2d, w_.font(t.descSize), r.title, D2D1::RectF(row.x + P(t.listHeaderInset), y, col2, y + P(t.listHeaderHeight)), w_.brush(C.listHeader));
-            design().drawText(d2d, w_.font(t.descSize), r.title2, D2D1::RectF(col2, y, row.right(), y + P(t.listHeaderHeight)), w_.brush(C.listHeader));
-            y += P(t.listHeaderHeight);
+            if (header) {
+                design().drawText(d2d, w_.font(t.descSize), r.title, D2D1::RectF(row.x + P(t.listHeaderInset), y, col2, y + P(t.listHeaderHeight)), w_.brush(C.listHeader));
+                design().drawText(d2d, w_.font(t.descSize), r.title2, D2D1::RectF(col2, y, row.right(), y + P(t.listHeaderHeight)), w_.brush(C.listHeader));
+                y += P(t.listHeaderHeight);
+            }
+            for (size_t i = 1; i < r.options.size(); i += 2) // «зебра» [M] s8: вторая строка светлее
+                d2d->FillRectangle(D2D1::RectF(row.x, y + P(t.listRowHeight) * (float)i, row.right(), y + P(t.listRowHeight) * (float)(i + 1)),
+                                   w_.brush(C.listBackground, a));
         } else if (header) {
             d2d->FillRectangle(toD2D(row), w_.brush(C.listBackground, a));
             design().drawText(d2d, w_.font(t.descSize), r.title, D2D1::RectF(row.x + P(t.listHeaderInset), y, col2, y + P(t.listHeaderHeight)), w_.brush(C.listHeader));
@@ -990,13 +1018,13 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
         }
         for (size_t i = 0; i < r.options.size(); ++i) {
             const Option& o = r.options[i];
-            const RectF lr{row.x + P(t.rowInset) * (header ? 0.0f : 1.0f), y, row.w - P(t.rowInset) * (header ? 0.0f : 2.0f), P(t.listRowHeight)};
-            if (o.key == cur) w_.fillRound(d2d, lr, header ? 0 : P(t.listRadius), C.listSelection);
-            else if (pressPart == (int)i + 1) w_.fillRound(d2d, lr, header ? 0 : P(t.listRadius), withA(C.listSelection, 0.5f));
-            design().drawText(d2d, w_.font(t.textSize), o.title, D2D1::RectF(lr.x + P(t.rowInset), y, header ? col2 - P(8) : lr.right(), y + P(t.listRowHeight)),
+            const RectF lr{row.x + P(t.rowInset) * (table ? 0.0f : 1.0f), y, row.w - P(t.rowInset) * (table ? 0.0f : 2.0f), P(t.listRowHeight)};
+            if (o.key == cur) w_.fillRound(d2d, lr, table ? 0 : P(t.listRadius), C.listSelection);
+            else if (pressPart == (int)i + 1) w_.fillRound(d2d, lr, table ? 0 : P(t.listRadius), withA(C.listSelection, 0.5f));
+            design().drawText(d2d, w_.font(t.textSize), o.title, D2D1::RectF(lr.x + P(t.rowInset), y, table ? col2 - P(8) : lr.right(), y + P(t.listRowHeight)),
                               w_.brush(C.label, o.enabled ? a : 0.45f));
             if (!o.detail.empty())
-                design().drawText(d2d, w_.font(t.textSize), o.detail, D2D1::RectF(header ? col2 : lr.cx(), y, lr.right() - P(t.rowInset), y + P(t.listRowHeight)),
+                design().drawText(d2d, w_.font(t.textSize), o.detail, D2D1::RectF(table ? col2 : lr.cx(), y, lr.right() - P(t.rowInset), y + P(t.listRowHeight)),
                                   w_.brush(header ? C.label : C.secondaryLabel, a));
             y += P(t.listRowHeight);
         }
@@ -1157,6 +1185,15 @@ int RowPainter::hit(const Row& r, RectF row, float x, float y) {
         return -1;
     }
     case Kind::Radio: {
+        if (r.inlineOptions) {
+            float rx = row.right() - P(t.rowInset);
+            for (size_t i = r.options.size(); i-- > 0;) {
+                const float left = rx - design().measure(w_.font(t.textSize), r.options[i].title) - P(t.checkGap) - P(t.radioSize);
+                if (x >= left - P(3) && x < rx + P(3) && std::abs(y - row.cy()) < P(12)) return (int)i + 1;
+                rx = left - P(t.radioInlineGap);
+            }
+            return -1;
+        }
         float ry = row.y + P(t.rowPadV) + (r.title.empty() ? 0 : P(16) + P(6));
         for (size_t i = 0; i < r.options.size(); ++i) {
             if (y >= ry && y < ry + P(t.radioRowHeight) && x < row.x + P(t.rowInset) + P(t.radioSize) + P(t.checkGap) +
@@ -1187,12 +1224,13 @@ int RowPainter::hit(const Row& r, RectF row, float x, float y) {
     }
     case Kind::List: {
         const bool header = !r.title.empty() && r.wide;
-        if (header && (r.add || r.remove) && y >= row.bottom() - P(t.listFooterHeight)) {
+        const bool buttons = r.wide && (r.add || r.remove);
+        if (buttons && y >= row.bottom() - P(t.listFooterHeight)) {
             if (std::abs(x - (row.x + P(t.listFooterPlusX))) <= P(t.listFooterDividerX) / 2) return 1001;
             if (std::abs(x - (row.x + P(t.listFooterMinusX))) <= P(t.listFooterDividerX) / 2) return 1002;
             return -1;
         }
-        float ly = header ? row.y + P(t.listHeaderHeight) : row.y + P(t.listPadTop);
+        float ly = header ? row.y + P(t.listHeaderHeight) : buttons ? row.y : row.y + P(t.listPadTop);
         for (size_t i = 0; i < r.options.size(); ++i) {
             if (y >= ly && y < ly + P(t.listRowHeight)) return (int)i + 1;
             ly += P(t.listRowHeight);

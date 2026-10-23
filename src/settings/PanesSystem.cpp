@@ -1,6 +1,7 @@
 ﻿// «Основные» и подстраницы, «Энергия/Аккумулятор», «Экран блокировки», «Универсальный доступ», «Уведомления»,
 // «Фокусирование». Строки — по Mac пользователя [M] s1, s3, s5, s6; содержимое — настоящие настройки Windows
 #include "core/DateText.h"
+#include "core/LocaleNames.h"
 #include "core/Log.h"
 #include "core/Paths.h"
 #include "render/Draw2D.h"
@@ -15,6 +16,9 @@
 #include <powrprof.h>
 #include <shlwapi.h>
 #include <wuapi.h>
+
+#include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.System.UserProfile.h>
 
 namespace tahoe::prefs {
 
@@ -397,6 +401,63 @@ void scanStorage(HWND notify) {
         }
         PostMessageW(notify, WM_APP_RADIO, 0, 0);
     }).detach();
+}
+
+// Языки пользователя по порядку (как «Язык» в «Параметрах Windows»): HKCU\Control Panel\International\User Profile
+std::vector<std::wstring> userLanguages() {
+    std::vector<std::wstring> out;
+    HKEY k = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Control Panel\\International\\User Profile", 0, KEY_READ, &k) == ERROR_SUCCESS) {
+        DWORD type = 0, size = 0;
+        if (RegQueryValueExW(k, L"Languages", nullptr, &type, nullptr, &size) == ERROR_SUCCESS && type == REG_MULTI_SZ && size) {
+            std::wstring buf(size / sizeof(wchar_t) + 1, L'\0');
+            if (RegQueryValueExW(k, L"Languages", nullptr, nullptr, reinterpret_cast<BYTE*>(buf.data()), &size) == ERROR_SUCCESS)
+                for (const wchar_t* p = buf.c_str(); *p; p += wcslen(p) + 1) out.emplace_back(p);
+        }
+        RegCloseKey(k);
+    }
+    if (out.empty()) {
+        ULONG n = 0, len = 0;
+        GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &n, nullptr, &len);
+        std::wstring buf(len, L'\0');
+        if (len && GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &n, buf.data(), &len))
+            for (const wchar_t* p = buf.c_str(); *p; p += wcslen(p) + 1) out.emplace_back(p);
+    }
+    return out;
+}
+
+// «−» в «Предпочитаемых языках»: список без языка — как «Удалить» в «Параметрах Windows» (WinRT GlobalizationPreferences)
+bool removeUserLanguage(const std::wstring& tag) {
+    if (win::sandboxBlocks(L"язык: убрать " + tag)) return false;
+    std::vector<winrt::hstring> keep;
+    for (const std::wstring& l : userLanguages())
+        if (_wcsicmp(l.c_str(), tag.c_str()) != 0) keep.emplace_back(l);
+    if (keep.empty()) return false;
+    try {
+        return winrt::Windows::System::UserProfile::GlobalizationPreferences::TrySetLanguages(winrt::single_threaded_vector(std::move(keep)));
+    } catch (...) {
+        return false;
+    }
+}
+
+// Календари Windows (CAL_*) по-русски — у Windows названия на языке системы
+const wchar_t* calendarName(CALID id) {
+    switch (id) {
+    case CAL_GREGORIAN: return L"Григорианский";
+    case CAL_GREGORIAN_US: return L"Григорианский (английский, США)";
+    case CAL_JAPAN: return L"Японский";
+    case CAL_TAIWAN: return L"Тайваньский";
+    case CAL_KOREA: return L"Корейский";
+    case CAL_HIJRI: return L"Хиджры";
+    case CAL_THAI: return L"Буддийский";
+    case CAL_HEBREW: return L"Еврейский";
+    case CAL_GREGORIAN_ME_FRENCH: return L"Григорианский (французский, Ближний Восток)";
+    case CAL_GREGORIAN_ARABIC: return L"Григорианский (арабский)";
+    case CAL_GREGORIAN_XLIT_ENGLISH: return L"Григорианский (английский транслит)";
+    case CAL_GREGORIAN_XLIT_FRENCH: return L"Григорианский (французский транслит)";
+    case CAL_UMALQURA: return L"Умм аль-Кура";
+    default: return nullptr;
+    }
 }
 
 struct Drive {
@@ -1034,68 +1095,215 @@ void registerSystemPanes(Registry& r) {
         return p;
     }, "general");
 
-    // Язык и регион
+    // Язык и регион [M] s8 (кадры 10650…11700): «Предпочитаемые языки» — заголовок внутри группы и таблица «язык | название»
+    // с «+ −»; ниже — образец форматов (дата, время, деньги, числа) и «Регион, Календарь, Система измерений (радио в строку),
+    // Первый день недели, Формат даты, Формат чисел». Названия — по-русски из ICU (у Windows — на языке системы). Нет у
+    // Windows: «Температура», «Порядок сортировки», «Сканер текста», языки приложений, «Языки перевода…»
     r.page("general/language", [](const Ctx& c) {
+        static std::string selected; // выбранный язык в таблице — только в окне
         Page p;
         p.title = L"Язык и регион";
         p.helpUri = L"ms-settings:regionlanguage";
-        std::vector<Row> langs;
-        ULONG n = 0, len = 0;
-        GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &n, nullptr, &len);
-        std::wstring buf(len, L'\0');
-        if (len && GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &n, buf.data(), &len)) {
-            for (const wchar_t* s = buf.c_str(); *s; s += wcslen(s) + 1) {
-                wchar_t name[128] = {};
-                GetLocaleInfoEx(s, LOCALE_SLOCALIZEDDISPLAYNAME, name, 128);
-                Row row = info("lang." + narrow(s), name[0] ? name : s, langs.empty() ? L"Основной" : L"");
-                langs.push_back(row);
+        {
+            const std::vector<std::wstring> langs = userLanguages();
+            std::vector<Option> opts;
+            bool found = false;
+            for (size_t i = 0; i < langs.size(); ++i) {
+                std::wstring nat = localeNames::native(langs[i]), name = localeNames::display(langs[i]);
+                if (nat.empty() || name.empty()) {
+                    wchar_t buf[128] = {};
+                    GetLocaleInfoEx(langs[i].c_str(), LOCALE_SNATIVELANGUAGENAME, buf, 128);
+                    if (nat.empty()) nat = buf;
+                    GetLocaleInfoEx(langs[i].c_str(), LOCALE_SLOCALIZEDDISPLAYNAME, buf, 128);
+                    if (name.empty()) name = buf;
+                    if (!nat.empty()) CharUpperBuffW(&nat[0], 1);
+                }
+                // «(Соединенные Штаты)» у Mac — «(США)», «(Соединенное Королевство)» — «(Великобритания)»
+                for (const auto& [from, to] : {std::pair<const wchar_t*, const wchar_t*>{L"Соединенные Штаты", L"США"},
+                                               {L"Соединенное Королевство", L"Великобритания"}})
+                    if (const size_t at = name.find(from); at != std::wstring::npos) name.replace(at, wcslen(from), to);
+                Option o = opt(narrow(langs[i]), nat.empty() ? langs[i] : nat);
+                o.detail = name + (i == 0 ? L" — основной" : L"");
+                found |= o.key == selected;
+                opts.push_back(o);
             }
+            if (!found) selected.clear();
+            Row title = info("lang.title", L"Предпочитаемые языки", L"");
+            title.bold = true;
+            Row table;
+            table.kind = Kind::List;
+            table.id = "lang.list";
+            table.wide = true;
+            table.split = 0.31f; // [M] название — в 169 из 545
+            table.options = opts;
+            table.choice = [] { return selected; };
+            table.choose = [c](const std::string& k) {
+                selected = k;
+                c.refresh();
+            };
+            table.add = [c] { c.openWindows(L"ms-settings:regionlanguage"); }; // язык ставится с загрузкой — это делает Windows
+            table.remove = [c] {
+                const std::wstring tag = widen(selected);
+                const std::vector<std::wstring> langs = userLanguages();
+                if (langs.size() < 2) {
+                    c.alert(L"Нельзя убрать единственный язык", L"Добавьте другой язык, затем уберите этот.", {{L"OK", {}, true, true}});
+                    return;
+                }
+                if (removeUserLanguage(tag)) selected.clear();
+                c.refresh();
+            };
+            table.keywords = {"язык", "языки", "language"};
+            p.groups.push_back(group({title, table}));
         }
-        langs.push_back(button("lang.edit", L"", L"Изменить языки…", [c] { c.openWindows(L"ms-settings:regionlanguage"); }));
-        p.groups.push_back(group(langs, L"Предпочитаемые языки", L"Приложения и сайты будут использовать первый язык из этого списка, если он поддерживается."));
-        // Регион — SetUserGeoName (документировано), первый день недели и система мер — формат пользователя
-        std::vector<Option> regions;
-        EnumSystemGeoNames(GEOCLASS_NATION, [](PWSTR geo, LPARAM lp) -> BOOL {
-            auto* v = reinterpret_cast<std::vector<Option>*>(lp);
-            wchar_t name[128] = {};
-            if (GetGeoInfoEx(geo, GEO_FRIENDLYNAME, name, 128)) v->push_back(opt(narrow(geo), name));
-            return TRUE;
-        }, (LPARAM)&regions);
-        std::sort(regions.begin(), regions.end(), [](const Option& a, const Option& b) {
-            return CompareStringEx(LOCALE_NAME_USER_DEFAULT, NORM_IGNORECASE, a.title.c_str(), -1, b.title.c_str(), -1, nullptr, nullptr, 0) == CSTR_LESS_THAN;
-        });
-        wchar_t geo[16] = {};
-        GetUserDefaultGeoName(geo, 16);
-        const std::string curGeo = narrow(geo);
-        const std::wstring fdow = win::intlValue(LOCALE_IFIRSTDAYOFWEEK, L"iFirstDayOfWeek");
-        const std::wstring meas = win::intlValue(LOCALE_IMEASURE, L"iMeasure");
-        SYSTEMTIME st;
-        GetLocalTime(&st);
-        wchar_t dfmt[64] = {};
-        GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE, &st, nullptr, dfmt, 64, nullptr);
-        wchar_t num[64] = {};
-        GetNumberFormatEx(LOCALE_NAME_USER_DEFAULT, 0, L"1234567.89", nullptr, num, 64);
-        p.groups.push_back(group({
-            popup("region", L"Регион", regions, [curGeo] { return curGeo; }, [](const std::string& g) {
-                SetUserGeoName(widen(g).data());
-                win::broadcastSetting(L"intl");
-            }),
-            popup("weekstart", L"Первый день недели",
-                  {opt("0", L"Понедельник"), opt("1", L"Вторник"), opt("2", L"Среда"), opt("3", L"Четверг"), opt("4", L"Пятница"), opt("5", L"Суббота"),
-                   opt("6", L"Воскресенье")},
-                  [f = narrow(fdow)] { return f; },
-                  [](const std::string& v) {
-                      SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_IFIRSTDAYOFWEEK, widen(v).c_str());
-                      win::broadcastSetting(L"intl");
-                  }),
-            info("dateformat", L"Формат даты", dfmt),
-            info("numberformat", L"Формат чисел", num),
-            popup("measure", L"Система мер", {opt("0", L"Метрическая"), opt("1", L"Американская")}, [m = narrow(meas)] { return m; },
-                  [](const std::string& v) {
-                      SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_IMEASURE, widen(v).c_str());
-                      win::broadcastSetting(L"intl");
-                  }),
-        }));
+        // Образец форматов [M]: две строки по центру — длинная дата со временем и поясом; короткая дата, деньги, число
+        {
+            SYSTEMTIME st;
+            GetLocalTime(&st);
+            wchar_t ld[96] = {}, tm[48] = {}, sd[48] = {}, st2[48] = {}, money[48] = {}, num[48] = {};
+            GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_LONGDATE, &st, nullptr, ld, 96, nullptr);
+            GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, 0, &st, nullptr, tm, 48);
+            GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE, &st, nullptr, sd, 48, nullptr);
+            GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, &st, nullptr, st2, 48);
+            GetCurrencyFormatEx(LOCALE_NAME_USER_DEFAULT, 0, L"12345.67", nullptr, money, 48);
+            GetNumberFormatEx(LOCALE_NAME_USER_DEFAULT, 0, L"4567.89", nullptr, num, 48);
+            TIME_ZONE_INFORMATION tz{};
+            const DWORD tzr = GetTimeZoneInformation(&tz);
+            const LONG bias = -(tz.Bias + (tzr == TIME_ZONE_ID_DAYLIGHT ? tz.DaylightBias : 0));
+            wchar_t gmt[24];
+            if (bias % 60) swprintf_s(gmt, L"GMT%+d:%02d", (int)(bias / 60), (int)std::abs(bias % 60));
+            else swprintf_s(gmt, L"GMT%+d", (int)(bias / 60));
+            // Связка даты и времени — на языке формата («в» у русского, иначе запятая): слова даты пишет сама Windows
+            wchar_t lang[16] = {};
+            GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_SISO639LANGNAME, lang, 16);
+            const std::wstring line1 = std::wstring(ld) + (_wcsicmp(lang, L"ru") == 0 ? L" в " : L", ") + tm + L" " + gmt;
+            const std::wstring line2 = std::wstring(sd) + L", " + st2 + L"     " + money + L"     " + num;
+            Row sample;
+            sample.kind = Kind::Custom;
+            sample.id = "lang.sample";
+            sample.height = [c](float) { return c.win->pt(c.win->T().langSampleHeight); };
+            sample.draw = [line1, line2](DrawCtx& d) {
+                PrefsWindow& w = *d.win;
+                const Font f = w.font(w.T().descSize, DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Center);
+                const float cy = d.rect.cy(), lh = w.pt(w.T().descLine);
+                design().drawText(d.d2d, f, line1, D2D1::RectF(d.rect.x, cy - lh, d.rect.right(), cy), w.brush(w.C().secondaryLabel));
+                design().drawText(d.d2d, f, line2, D2D1::RectF(d.rect.x, cy, d.rect.right(), cy + lh), w.brush(w.C().secondaryLabel));
+            };
+            // Регион — SetUserGeoName (документировано); названия — по-русски
+            std::vector<Option> regions;
+            EnumSystemGeoNames(GEOCLASS_NATION, [](PWSTR geo, LPARAM lp) -> BOOL {
+                auto* v = reinterpret_cast<std::vector<Option>*>(lp);
+                std::wstring name = localeNames::country(geo);
+                if (name.empty()) {
+                    wchar_t buf[128] = {};
+                    if (GetGeoInfoEx(geo, GEO_FRIENDLYNAME, buf, 128)) name = buf;
+                }
+                if (!name.empty()) v->push_back(opt(narrow(geo), name));
+                return TRUE;
+            }, (LPARAM)&regions);
+            std::sort(regions.begin(), regions.end(), [](const Option& a, const Option& b) {
+                return CompareStringEx(L"ru-RU", NORM_IGNORECASE, a.title.c_str(), -1, b.title.c_str(), -1, nullptr, nullptr, 0) == CSTR_LESS_THAN;
+            });
+            wchar_t geo[16] = {};
+            GetUserDefaultGeoName(geo, 16);
+            const std::string curGeo = narrow(geo);
+            // Календарь — какие есть у формата пользователя (CAL_*), выбранный — LOCALE_ICALENDARTYPE
+            std::vector<Option> cals;
+            EnumCalendarInfoExEx([](LPWSTR, CALID id, LPWSTR, LPARAM lp) -> BOOL {
+                auto* v = reinterpret_cast<std::vector<Option>*>(lp);
+                if (const wchar_t* n = calendarName(id))
+                    if (std::none_of(v->begin(), v->end(), [id](const Option& o) { return o.key == std::to_string(id); })) v->push_back(opt(std::to_string(id), n));
+                return TRUE;
+            }, LOCALE_NAME_USER_DEFAULT, ENUM_ALL_CALENDARS, nullptr, CAL_SCALNAME, (LPARAM)&cals);
+            const std::wstring calType = win::intlValue(LOCALE_ICALENDARTYPE, L"iCalendarType");
+            const std::wstring fdow = win::intlValue(LOCALE_IFIRSTDAYOFWEEK, L"iFirstDayOfWeek");
+            const std::wstring meas = win::intlValue(LOCALE_IMEASURE, L"iMeasure");
+            // Формат даты — краткие форматы, которые предлагает Windows для этого формата, в виде сегодняшней даты
+            std::vector<Option> dates;
+            {
+                std::vector<std::wstring> pats;
+                EnumDateFormatsExEx([](LPWSTR f, CALID, LPARAM lp) -> BOOL {
+                    reinterpret_cast<std::vector<std::wstring>*>(lp)->emplace_back(f);
+                    return TRUE;
+                }, LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE, (LPARAM)&pats);
+                const std::wstring cur = win::intlValue(LOCALE_SSHORTDATE, L"sShortDate");
+                if (std::find(pats.begin(), pats.end(), cur) == pats.end() && !cur.empty()) pats.insert(pats.begin(), cur);
+                for (const std::wstring& f : pats) {
+                    wchar_t buf[64] = {};
+                    GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, 0, &st, f.c_str(), buf, 64, nullptr);
+                    if (std::none_of(dates.begin(), dates.end(), [&](const Option& o) { return o.title == buf; })) dates.push_back(opt(narrow(f), buf));
+                }
+            }
+            const std::string curDate = narrow(win::intlValue(LOCALE_SSHORTDATE, L"sShortDate"));
+            // Формат чисел — разделители групп и дробной части
+            struct NumFmt {
+                const char* key;
+                const wchar_t *group, *dec;
+            };
+            static const NumFmt kNums[] = {{"comma", L",", L"."}, {"space", L" ", L","}, {"dot", L".", L","}, {"apos", L"'", L"."}};
+            std::vector<Option> nums;
+            for (const NumFmt& f : kNums) nums.push_back(opt(f.key, std::wstring(L"1") + f.group + L"234" + f.group + L"567" + f.dec + L"89"));
+            const std::wstring curGroup = win::intlValue(LOCALE_STHOUSAND, L"sThousand"), curDec = win::intlValue(LOCALE_SDECIMAL, L"sDecimal");
+            std::string curNum;
+            for (const NumFmt& f : kNums)
+                if ((curGroup == f.group || (curGroup == L" " && f.group[0] == L' ')) && curDec == f.dec) curNum = f.key;
+            if (curNum.empty()) {
+                nums.insert(nums.begin(), opt("custom", std::wstring(L"1") + curGroup + L"234" + curGroup + L"567" + curDec + L"89"));
+                curNum = "custom";
+            }
+            Row measure;
+            measure.kind = Kind::Radio;
+            measure.id = "measure";
+            measure.title = L"Система измерений";
+            measure.inlineOptions = true;
+            measure.options = {opt("0", L"Метрическая"), opt("1", L"Американская")};
+            measure.choice = [m = narrow(meas)] { return m; };
+            measure.choose = [c](const std::string& v) {
+                if (!win::sandboxBlocks(L"формат: система мер")) {
+                    SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_IMEASURE, widen(v).c_str());
+                    win::broadcastSetting(L"intl");
+                }
+                c.refresh();
+            };
+            std::vector<Row> rows{sample,
+                                  popup("region", L"Регион", regions, [curGeo] { return curGeo; }, [](const std::string& g) {
+                                      SetUserGeoName(widen(g).data());
+                                      win::broadcastSetting(L"intl");
+                                  })};
+            if (!cals.empty())
+                rows.push_back(popup("calendar", L"Календарь", cals, [k = narrow(calType)] { return k; }, [c](const std::string& v) {
+                    if (!win::sandboxBlocks(L"формат: календарь")) {
+                        SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_ICALENDARTYPE, widen(v).c_str());
+                        win::broadcastSetting(L"intl");
+                    }
+                    c.refresh();
+                }));
+            rows.push_back(measure);
+            rows.push_back(popup("weekstart", L"Первый день недели",
+                                 {opt("0", L"Понедельник"), opt("1", L"Вторник"), opt("2", L"Среда"), opt("3", L"Четверг"), opt("4", L"Пятница"),
+                                  opt("5", L"Суббота"), opt("6", L"Воскресенье")},
+                                 [f = narrow(fdow)] { return f; },
+                                 [](const std::string& v) {
+                                     SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_IFIRSTDAYOFWEEK, widen(v).c_str());
+                                     win::broadcastSetting(L"intl");
+                                 }));
+            rows.push_back(popup("dateformat", L"Формат даты", dates, [curDate] { return curDate; }, [c](const std::string& v) {
+                if (!win::sandboxBlocks(L"формат: дата")) {
+                    SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SSHORTDATE, widen(v).c_str());
+                    win::broadcastSetting(L"intl");
+                }
+                c.refresh();
+            }));
+            rows.push_back(popup("numberformat", L"Формат чисел", nums, [curNum] { return curNum; }, [c](const std::string& v) {
+                for (const NumFmt& f : kNums)
+                    if (v == f.key && !win::sandboxBlocks(L"формат: числа")) {
+                        SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_STHOUSAND, f.group);
+                        SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SDECIMAL, f.dec);
+                        win::broadcastSetting(L"intl");
+                    }
+                c.refresh();
+            }));
+            p.groups.push_back(group(rows));
+        }
         p.buttons.push_back(footer(L"Форматы…", [c] { c.open(L"intl.cpl"); }));
         return p;
     }, "general");

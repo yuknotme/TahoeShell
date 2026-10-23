@@ -161,6 +161,7 @@ struct Row {
     std::function<void()> add;
     std::function<void()> remove;
     float split = 0;
+    bool inlineOptions = false;    // Radio: варианты в строку справа, подпись слева [M] s8 «Язык и регион»
 };
 
 struct Group {

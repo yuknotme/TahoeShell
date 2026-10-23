@@ -1569,7 +1569,8 @@ void PrefsWindow::drawContent(ID2D1DeviceContext* d2d) {
             if (lr.rect.bottom() < viewTop - pt(2) || lr.rect.y > viewBottom) continue;
             const Group& grp = pageData_.groups[lr.group];
             const Row& r = grp.rows[lr.row];
-            const bool fullList = r.kind == Kind::List && r.wide && !r.title.empty(); // [M] s6: таблица прямо под сегментами
+            // [M] s6: таблица прямо под сегментами; [M] s8: таблица с «+ −» — тоже во всю ширину (её граница — своя)
+            const bool fullList = r.kind == Kind::List && r.wide && (!r.title.empty() || r.add || r.remove);
             // [M] s4: строка сразу под списком («Показать все разрешения») — без линии
             const bool afterList = lr.row > 0 && grp.rows[lr.row - 1].kind == Kind::List && !(grp.rows[lr.row - 1].wide && !grp.rows[lr.row - 1].title.empty());
             if (!lr.first && !grp.plain && r.kind != Kind::Header && !fullList && !afterList) {

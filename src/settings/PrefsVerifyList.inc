@@ -47,6 +47,8 @@
 {"general/datetime", "time.24"},
 {"general/language", "weekstart"},
 {"general/language", "measure"},
+{"general/language", "dateformat"},
+{"general/language", "numberformat"},
 {"general/login", "login.RazerAppEngine"},   // запись HKCU — id без «all.»
 {"general/nearby", "nearby.who"},
 {"general/storage", "storage.sense"},

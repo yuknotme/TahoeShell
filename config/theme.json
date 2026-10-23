@@ -927,6 +927,10 @@
     // Таблица с «+ −» [M] s8 кадр 10140: пустое тело — 68, полоса кнопок 23 под линией; «+» и «−» 9 × 9 с центрами в 11 и 36
     // от края группы, между ними черта 16 в 24
     "listHeaderInset": 8,  // [M] s8 кадры 10140 и 22320: подписи шапки («Объект», «Имя») — в 8 от края группы (строки — в 10)
+    // [M] s8 «Язык и регион»: таблица с «+ −» без шапки — строки, под ними 8, линия и полоса кнопок; радио в строку —
+    // между вариантами 18
+    "listBodyPad": 8, "radioInlineGap": 18,
+    "langSampleHeight": 50,  // [M] s8 «Язык и регион»: образец форматов — две строки по центру, строка 50
     "listMinBody": 68, "listFooterHeight": 23, "listFooterPlusX": 11, "listFooterMinusX": 36, "listFooterDividerX": 24,
     "listFooterDividerHeight": 16, "listFooterGlyph": 9, "dotSize": 8, "linkSize": 13,
     "statusDotSize": 10, "statusDotX": 7.5, "statusTextX": 19.5,   // [M] s2: строка «● Сеть Wi-Fi выключена»
