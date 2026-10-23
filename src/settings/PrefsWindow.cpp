@@ -1156,13 +1156,26 @@ void PrefsWindow::drawSidebar(ID2D1DeviceContext* d2d) {
     // Список разделов (слой) — уезжает под поиск и светофор с размытием и растворением
     {
         auto clip = makeContinuousRect(env_.dev->d2dFactory.Get(), toD2D(sb), pt(t.sidebarRadius), env_.cfg->theme().cornerExponent);
+        // [M] s8 (кадр 26520): под полем поиска прокрученного списка не видно вовсе — поле такое же, как без прокрутки,
+        // а резкие строки начинаются сразу под ним. Список не рисуется в капсуле поиска, размытие кончается по её низу
+        const RectF sr{sb.x + pt(t.searchInset), sb.y + pt(t.searchTop), sb.w - pt(t.searchInset) * 2, pt(t.searchHeight)};
+        ComPtr<ID2D1RoundedRectangleGeometry> field;
+        env_.dev->d2dFactory->CreateRoundedRectangleGeometry(D2D1::RoundedRect(toD2D(sr), sr.h / 2, sr.h / 2), &field);
+        ComPtr<ID2D1PathGeometry> listClip;
+        if (clip && field && SUCCEEDED(env_.dev->d2dFactory->CreatePathGeometry(&listClip))) {
+            ComPtr<ID2D1GeometrySink> sink;
+            if (SUCCEEDED(listClip->Open(&sink))) {
+                clip->CombineWithGeometry(field.Get(), D2D1_COMBINE_MODE_EXCLUDE, nullptr, sink.Get());
+                sink->Close();
+            }
+        }
         ComPtr<ID2D1Layer> layer;
         d2d->CreateLayer(&layer);
-        d2d->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), clip.Get()), layer.Get());
+        d2d->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), listClip ? (ID2D1Geometry*)listClip.Get() : clip.Get()), layer.Get());
         const float edge = (float)sideEdge_.value();
         // Цвет растворения — средний тон самой панели (стекло): светлое — почти белое с розовым, тёмное — тёмное
         const Color fade = env_.cfg->isDark() ? Color{0.10f, 0.11f, 0.15f, 1} : Color{0.99f, 0.95f, 1.0f, 1};
-        drawEdgeBlur(d2d, sideLayer_.Get(), sb, 0, pt(t.listTop - 4), fade, 0, edge * 0.85f);
+        drawEdgeBlur(d2d, sideLayer_.Get(), sb, 0, pt(t.searchTop + t.searchHeight + 1), fade, 0, edge * 0.85f);
         d2d->PopLayer();
     }
     // Кромка панели — светлая линия 1 px
