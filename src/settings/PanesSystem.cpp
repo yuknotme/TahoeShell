@@ -1534,6 +1534,58 @@ void registerSystemPanes(Registry& r) {
         away.keywords = {"пароль", "блокировка", "отошли"};
         rows.push_back(away);
         p.groups.push_back(group(rows));
+        // [M] s8 (кадр 26550): «Показывать сообщение на заблокированном экране» с «Задать…»; «При смене пользователя» —
+        // «Показывать в окне входа: список пользователей / поля имени и пароля» и кнопки «Режим сна», «Перезагрузить»,
+        // «Выключить». У Windows это политики входа (HKLM, права администратора — запрос UAC на само действие); сообщение
+        // Windows показывает перед входом, отдельным окном (у Mac — на экране блокировки)
+        const wchar_t* pol = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System";
+        auto failed = [c] { c.alert(L"Настройка не изменена", L"Для этого нужны права администратора.", {{L"OK", {}, true, true}}); };
+        auto setNotice = [c, failed](const std::wstring& text) {
+            if (!win::runElevated(text.empty() ? L"legalnotice off" : L"legalnotice " + hexName(L"Сообщение") + L" " + hexName(text))) failed();
+            c.refresh();
+        };
+        auto editNotice = [c, pol, setNotice] {
+            auto text = std::make_shared<std::wstring>(win::regString(HKEY_LOCAL_MACHINE, pol, L"legalnoticetext"));
+            Sheet s;
+            s.title = L"Сообщение на экране входа";
+            Row f;
+            f.kind = Kind::Field;
+            f.id = "lock.message.text";
+            f.title = L"Сообщение";
+            f.placeholder = L"Например: «Если нашли этот компьютер, позвоните…»";
+            f.text = [text] { return *text; };
+            f.setText = [text](const std::wstring& v) { *text = v; };
+            s.groups.push_back(group({f}));
+            s.buttons = {{L"Отменить", {}, false, true}, {L"Готово", [text, setNotice] { setNotice(*text); }, true, false}};
+            c.sheet(std::move(s));
+        };
+        Row message = toggle("lock.message", L"Показывать сообщение на заблокированном экране",
+                             [pol] { return !win::regString(HKEY_LOCAL_MACHINE, pol, L"legalnoticetext").empty(); },
+                             [setNotice, editNotice](bool on) {
+                                 if (on) editNotice();
+                                 else setNotice(L"");
+                             });
+        message.value = L"Задать\u2026";
+        message.action = editNotice;
+        p.groups.push_back(group({message}));
+        Row loginList;
+        loginList.kind = Kind::Radio;
+        loginList.id = "lock.loginlist";
+        loginList.title = L"Показывать в окне входа";
+        loginList.inlineOptions = true;
+        loginList.options = {opt("list", L"список пользователей"), opt("fields", L"поля имени и пароля")};
+        loginList.choice = [pol] { return std::string(win::regDword(HKEY_LOCAL_MACHINE, pol, L"dontdisplaylastusername", 0) ? "fields" : "list"); };
+        loginList.choose = [c, failed](const std::string& v) {
+            if (!win::runElevated(std::wstring(L"loginpolicy namefields ") + (v == "fields" ? L"on" : L"off"))) failed();
+            c.refresh();
+        };
+        Row shutdown = toggle("lock.shutdown", L"Показывать кнопки «Режим сна», «Перезагрузить», «Выключить»",
+                              [pol] { return win::regDword(HKEY_LOCAL_MACHINE, pol, L"shutdownwithoutlogon", 1) != 0; },
+                              [c, failed](bool on) {
+                                  if (!win::runElevated(std::wstring(L"loginpolicy shutdown ") + (on ? L"on" : L"off"))) failed();
+                                  c.refresh();
+                              });
+        p.groups.push_back(group({loginList, shutdown}, L"При смене пользователя"));
         const wchar_t* cdm = L"Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager";
         p.groups.push_back(group({toggle("lock.tips", L"Показывать советы и интересные факты на экране блокировки",
                                          [cdm] { return win::regDword(HKEY_CURRENT_USER, cdm, L"RotatingLockScreenOverlayEnabled", 1) != 0; },

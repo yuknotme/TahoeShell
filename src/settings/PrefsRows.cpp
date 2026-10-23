@@ -73,7 +73,8 @@ int RowPainter::titleLines(const Row& r, float width) {
     float controlW = 0;
     switch (r.kind) {
     case Kind::Switch:
-        controlW = P(t.switchWidth) + P(t.controlGap) + (r.accessory.empty() ? 0 : P(t.accessorySize) + P(t.accessoryGap));
+        controlW = P(t.switchWidth) + P(t.controlGap) + (r.accessory.empty() ? 0 : P(t.accessorySize) + P(t.accessoryGap)) +
+                   (r.value.empty() ? 0 : buttonWidth(r.value) + P(t.controlGap));
         break;
     case Kind::Popup: controlW = popupWidth(r) + P(t.controlGap) + (r.accessory.empty() ? 0 : P(t.accessorySize) + P(t.accessoryGap)); break;
     case Kind::Button:
@@ -106,7 +107,8 @@ float RowPainter::heightOneLine(const Row& r, float width) {
     float controlW = 0;
     switch (r.kind) {
     case Kind::Switch:
-        controlW = P(t.switchWidth) + P(t.controlGap) + (r.accessory.empty() ? 0 : P(t.accessorySize) + P(t.accessoryGap));
+        controlW = P(t.switchWidth) + P(t.controlGap) + (r.accessory.empty() ? 0 : P(t.accessorySize) + P(t.accessoryGap)) +
+                   (r.value.empty() ? 0 : buttonWidth(r.value) + P(t.controlGap));
         break;
     case Kind::Popup:
         controlW = popupWidth(r) + P(t.controlGap) + (r.accessory.empty() ? 0 : P(t.accessorySize) + P(t.accessoryGap));
@@ -192,8 +194,11 @@ RectF RowPainter::control(const Row& r, RectF row) {
     const float right = row.right() - P(t.rowInset);
     const float lineCy = (r.desc.empty() && r.link.empty() && r.subtitle.empty() && !topAligned(r)) ? row.cy() : row.y + P(t.rowPadV) + P(8);
     switch (r.kind) {
-    case Kind::Switch:
-        return RectF{right - P(t.switchWidth), lineCy - P(t.switchHeight) / 2, P(t.switchWidth), P(t.switchHeight)};
+    case Kind::Switch: {
+        // [M] s8 «Экран блокировки»: с кнопкой («Задать…») переключатель левее, кнопка — у правого края
+        const float shift = r.value.empty() ? 0 : buttonWidth(r.value) + P(t.controlGap);
+        return RectF{right - shift - P(t.switchWidth), lineCy - P(t.switchHeight) / 2, P(t.switchWidth), P(t.switchHeight)};
+    }
     case Kind::HeaderRow:
         return RectF{right - P(t.switchWidth), row.y + P(t.rowPadV) + P(8) - P(t.switchHeight) / 2, P(t.switchWidth), P(t.switchHeight)};
     case Kind::Popup: {
@@ -679,6 +684,12 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
         const float k = (float)w_.animTo(r.id + "#sw", on, w_.config()->motion().prefs.switchKnob);
         const float kc = (float)w_.animTo(r.id + "#swc", on, w_.config()->motion().prefs.switchColor);
         drawSwitch(d2d, c, k, kc, pressPart == 0, r.enabled);
+        // [M] s8 «Экран блокировки»: кнопка справа от переключателя («Задать…»), при выключенном — бледная
+        if (!r.value.empty()) {
+            const float bw = buttonWidth(r.value);
+            drawButton(d2d, RectF{c.right() + P(t.controlGap), c.cy() - P(t.buttonHeight) / 2, bw, P(t.buttonHeight)}, r.value, pressPart == 1,
+                       r.enabled && on > 0.5);
+        }
         // [M] s8 «Объекты входа»: кнопка-символ слева от переключателя (лупа — «Показать в Проводнике»), в accessoryGap
         if (!r.accessory.empty()) {
             const float s = P(t.accessorySize);
@@ -1161,6 +1172,10 @@ int RowPainter::hit(const Row& r, RectF row, float x, float y) {
         if (!r.accessory.empty() && std::abs(x - (c.x - P(t.accessoryGap) - P(t.accessorySize) / 2)) <= P(t.accessorySize) / 2 + P(3) &&
             std::abs(y - c.cy()) < P(t.accessorySize))
             return 101;
+        if (!r.value.empty()) {
+            const float bw = buttonWidth(r.value);
+            if (grow(RectF{c.right() + P(t.controlGap), c.cy() - P(t.buttonHeight) / 2, bw, P(t.buttonHeight)}, P(3)).contains(x, y)) return 1;
+        }
         [[fallthrough]];
     case Kind::HeaderRow: return grow(c, P(6)).contains(x, y) ? 0 : -1;
     case Kind::Popup:

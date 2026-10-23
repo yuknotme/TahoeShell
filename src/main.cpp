@@ -319,6 +319,30 @@ int runElevatedAction(const std::vector<std::wstring>& a) {
         RegCloseKey(k);
         return ok ? 0 : 1;
     }
+    // «Экран блокировки»: политики входа Windows (HKLM …\Policies\System) — список пользователей или поля имени и пароля,
+    // кнопки выключения на экране входа, сообщение перед входом (заголовок и текст — шестнадцатеричной строкой UTF-16)
+    if (what == L"loginpolicy" && a.size() >= 3) {
+        const wchar_t* key = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System";
+        if (a[1] == L"namefields") return setDword(HKEY_LOCAL_MACHINE, key, L"dontdisplaylastusername", on ? 1 : 0) ? 0 : 1;
+        if (a[1] == L"shutdown") return setDword(HKEY_LOCAL_MACHINE, key, L"shutdownwithoutlogon", on ? 1 : 0) ? 0 : 1;
+        return 2;
+    }
+    if (what == L"legalnotice" && a.size() >= 2) {
+        auto unhex = [](const std::wstring& h) {
+            std::wstring s;
+            for (size_t i = 0; i + 4 <= h.size(); i += 4) s.push_back((wchar_t)std::wcstoul(h.substr(i, 4).c_str(), nullptr, 16));
+            return s;
+        };
+        const std::wstring caption = a[1] == L"off" ? L"" : unhex(a[1]), text = a[1] == L"off" || a.size() < 3 ? L"" : unhex(a[2]);
+        HKEY k = nullptr;
+        if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", 0, nullptr, 0,
+                            KEY_SET_VALUE, nullptr, &k, nullptr) != ERROR_SUCCESS)
+            return 1;
+        bool ok = RegSetValueExW(k, L"legalnoticecaption", 0, REG_SZ, (const BYTE*)caption.c_str(), (DWORD)((caption.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
+        ok &= RegSetValueExW(k, L"legalnoticetext", 0, REG_SZ, (const BYTE*)text.c_str(), (DWORD)((text.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
+        RegCloseKey(k);
+        return ok ? 0 : 1;
+    }
     if (what == L"firewall" && a.size() >= 3) {
         const std::wstring profile = a[1] == L"domain" ? L"domainprofile" : a[1] == L"private" ? L"privateprofile" : L"publicprofile";
         return run(L"netsh.exe advfirewall set " + profile + L" state " + (on ? L"on" : L"off")) ? 0 : 1;

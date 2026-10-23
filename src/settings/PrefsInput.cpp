@@ -652,6 +652,7 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
         case Kind::Switch:
         case Kind::HeaderRow:
             if (part == 0 && r.set && r.get) r.set(!r.get());
+            if (part == 1 && r.action && (!r.get || r.get())) r.action(); // кнопка слева от переключателя — при включённом
             break;
         case Kind::Check:
             if (part == 1) {
