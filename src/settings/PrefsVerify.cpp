@@ -90,10 +90,20 @@ void PrefsApp::dumpPages(const std::wstring& path) {
                 if (settable(r)) out += " ✎";
                 if (!r.enabled) out += " (недоступно)";
                 if (r.kind == Kind::Nav && !r.target.empty()) out += " → " + r.target;
+                // Заглушки: выглядит нажимаемым, но ничего не делает
+                const bool dead = (r.kind == Kind::Nav && r.target.empty() && !r.action) ||
+                                  ((r.kind == Kind::Button || r.kind == Kind::Status) && !r.action) ||
+                                  ((r.kind == Kind::Switch || r.kind == Kind::Check || r.kind == Kind::HeaderRow) && !r.set) ||
+                                  ((r.kind == Kind::Popup || r.kind == Kind::Segmented || r.kind == Kind::Radio || r.kind == Kind::Tiles ||
+                                    r.kind == Kind::Buttons) && !r.choose) ||
+                                  ((r.kind == Kind::Slider || r.kind == Kind::Stepper || r.kind == Kind::SliderPair) && !r.setNumber);
+                if (dead && r.enabled) out += " ⚠ нет действия";
+                if (!r.link.empty() && !r.linkAction) out += " ⚠ ссылка без действия";
                 out += "\n";
             }
         }
-        for (const FooterButton& b : p.buttons) out += "    [кнопка] «" + narrow(b.title) + "»\n";
+        for (const FooterButton& b : p.buttons)
+            out += "    [кнопка] «" + narrow(b.title) + "»" + (!b.action && b.menu.empty() ? " ⚠ нет действия" : "") + "\n";
     }
     writeFileUtf8(path, out);
     TLOG("settings: pages dumped to %s", narrow(path).c_str());
@@ -163,6 +173,8 @@ std::vector<RegValue> backupFor(const std::string& row) {
                saveReg(cu, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", L"EnableSnapAssistFlyout"),
                saveReg(cu, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", L"EnableSnapBar"),
                saveReg(cu, L"Control Panel\\Desktop", L"WindowArrangementActive")};
+    else if (row == "mc.switch")
+        out = {saveReg(cu, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", L"VirtualDesktopAltTabFilter")};
     else if (row == "pw.away")
         out = {saveReg(cu, L"Control Panel\\Desktop", L"DelayLockInterval")};
     else if (row == "saver.list" || row == "lock.saver" || row == "lock.password")
