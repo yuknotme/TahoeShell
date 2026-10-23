@@ -15,7 +15,7 @@ namespace tahoe {
     /* боковая панель: плавающее стекло */                                                                                    \
     X(sidebarInset, 8) X(sidebarWidth, 252) X(sidebarRadius, 22)                                                              \
     X(trafficSize, 14) X(trafficPitch, 23) X(trafficX, 18) X(trafficY, 18)                                                    \
-    X(searchTop, 53) X(searchHeight, 28) X(searchInset, 10) X(searchIconX, 15) X(searchTextX, 29) X(searchIcon, 13)         \
+    X(searchTop, 53) X(searchHeight, 28) X(searchInset, 10) X(searchIconX, 15) X(searchTextX, 29) X(searchIcon, 13) X(searchIconDy, 1) X(accountSubDy, 2)         \
     X(searchFocusRing, 3.5f) X(listTop, 88) X(listFade, 22) X(itemHeight, 32) X(itemInset, 10) X(itemRadius, 10.25f)           \
     X(itemIcon, 20) X(itemIconX, 17) X(itemTextX, 43) X(itemTextSize, 13) X(itemGroupGap, 13) X(itemLine, 16)               \
     X(accountHeight, 48) X(accountAvatar, 38) X(accountTextX, 62) X(accountNameSize, 13) X(accountSubSize, 11)              \

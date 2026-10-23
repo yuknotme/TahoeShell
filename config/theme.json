@@ -791,6 +791,7 @@
     "sidebarInset": 8, "sidebarWidth": 252, "sidebarRadius": 22,   // тень панели — у её стекла (glass.prefsSidebar)
     "trafficSize": 14, "trafficPitch": 23, "trafficX": 18, "trafficY": 18,
     "searchTop": 53, "searchHeight": 28, "searchInset": 10, "searchIconX": 15, "searchTextX": 29, "searchIcon": 13,
+    "searchIconDy": 1, "accountSubDy": 2,  // [M] несжатые снимки: лупа на 1 ниже середины поля, подпись учётной записи на 2 ниже
     "searchFocusRing": 3.5,            // кольцо фокуса вокруг поля поиска [≈]
     "listTop": 88, "listFade": 22,     // список пунктов и растворение под полем поиска при прокрутке
     "itemHeight": 32, "itemInset": 10, "itemRadius": 10.25, "itemIcon": 20, "itemIconX": 17, "itemTextX": 43,

@@ -1261,7 +1261,7 @@ void PrefsWindow::drawSidebar(ID2D1DeviceContext* d2d) {
         const RectF fr{sr.x - e, sr.y - e, sr.w + e * 2, sr.h + e * 2};
         d2d->DrawRoundedRectangle(D2D1::RoundedRect(toD2D(fr), fr.h / 2, fr.h / 2), brush(c.focusRing), pt(t.searchFocusRing));
     }
-    design().drawSymbol(d2d, "magnifyingglass", D2D1::Point2F(sr.x + pt(t.searchIconX), sr.cy()), pt(t.searchIcon), brush(c.searchText, sf),
+    design().drawSymbol(d2d, "magnifyingglass", D2D1::Point2F(sr.x + pt(t.searchIconX), sr.cy() + pt(t.searchIconDy)), pt(t.searchIcon), brush(c.searchText, sf),
                         DWRITE_FONT_WEIGHT_MEDIUM);
     const Font body = font(t.itemTextSize);
     const float tx = sr.x + pt(t.searchTextX), tr = sr.right() - pt(24);
@@ -1310,7 +1310,8 @@ void PrefsWindow::drawSidebarList(ID2D1DeviceContext* d2d) {
             const Font name = font(t.accountNameSize, DWRITE_FONT_WEIGHT_SEMI_BOLD), subFont = font(t.accountSubSize);
             const float x = pt(t.accountTextX);
             design().drawText(d2d, name, it.title, D2D1::RectF(x, r.cy() - pt(17), r.right() - pt(6), r.cy() + pt(1)), brush(text));
-            design().drawText(d2d, subFont, it.subtitle, D2D1::RectF(x, r.cy() + pt(1), r.right() - pt(6), r.cy() + pt(16)), brush(sub));
+            design().drawText(d2d, subFont, it.subtitle, D2D1::RectF(x, r.cy() + pt(1 + t.accountSubDy), r.right() - pt(6), r.cy() + pt(16 + t.accountSubDy)),
+                              brush(sub));
             continue;
         }
         if (it.style == SideItem::Style::Suggestion) {
