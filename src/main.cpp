@@ -11,6 +11,10 @@
 #include "core/Log.h"
 
 #include <dbghelp.h>
+#include <setupapi.h>
+#include <devguid.h>
+
+#pragma comment(lib, "setupapi.lib")
 #include "core/Paths.h"
 #include "platform/Taskbar.h"
 #include "platform/Autostart.h"
@@ -341,6 +345,51 @@ int runElevatedAction(const std::vector<std::wstring>& a) {
         bool ok = RegSetValueExW(k, L"legalnoticecaption", 0, REG_SZ, (const BYTE*)caption.c_str(), (DWORD)((caption.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
         ok &= RegSetValueExW(k, L"legalnoticetext", 0, REG_SZ, (const BYTE*)text.c_str(), (DWORD)((text.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
         RegCloseKey(k);
+        return ok ? 0 : 1;
+    }
+    // «Мышь → Естественная прокрутка»: направление колеса у всех мышей (FlipFlopWheel и FlipFlopHScroll в параметрах
+    // каждого HID-устройства — их читает драйвер мыши при запуске), затем мыши перезапускаются, чтобы не переподключать
+    if (what == L"naturalscroll") {
+        bool ok = false;
+        HKEY hid = nullptr;
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Enum\\HID", 0, KEY_READ, &hid) == ERROR_SUCCESS) {
+            wchar_t dev[256], inst[256];
+            for (DWORD i = 0;; ++i) {
+                DWORD n = (DWORD)std::size(dev);
+                if (RegEnumKeyExW(hid, i, dev, &n, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
+                HKEY dk = nullptr;
+                if (RegOpenKeyExW(hid, dev, 0, KEY_READ, &dk) != ERROR_SUCCESS) continue;
+                for (DWORD j = 0;; ++j) {
+                    DWORD m = (DWORD)std::size(inst);
+                    if (RegEnumKeyExW(dk, j, inst, &m, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
+                    const std::wstring params = std::wstring(L"SYSTEM\\CurrentControlSet\\Enum\\HID\\") + dev + L"\\" + inst + L"\\Device Parameters";
+                    HKEY pk = nullptr;
+                    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, params.c_str(), 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &pk) != ERROR_SUCCESS) continue;
+                    if (RegQueryValueExW(pk, L"FlipFlopWheel", nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS) { // только мыши с колесом
+                        const DWORD v = on ? 1 : 0;
+                        ok |= RegSetValueExW(pk, L"FlipFlopWheel", 0, REG_DWORD, (const BYTE*)&v, sizeof(v)) == ERROR_SUCCESS;
+                        RegSetValueExW(pk, L"FlipFlopHScroll", 0, REG_DWORD, (const BYTE*)&v, sizeof(v));
+                    }
+                    RegCloseKey(pk);
+                }
+                RegCloseKey(dk);
+            }
+            RegCloseKey(hid);
+        }
+        // Перезапуск подключённых мышей (как «Отключить/Включить» в Диспетчере устройств, но одним «изменением свойств»)
+        HDEVINFO set = SetupDiGetClassDevsW(&GUID_DEVCLASS_MOUSE, nullptr, nullptr, DIGCF_PRESENT);
+        if (set != INVALID_HANDLE_VALUE) {
+            SP_DEVINFO_DATA d{sizeof(d)};
+            for (DWORD i = 0; SetupDiEnumDeviceInfo(set, i, &d); ++i) {
+                SP_PROPCHANGE_PARAMS pc{};
+                pc.ClassInstallHeader.cbSize = sizeof(SP_CLASSINSTALL_HEADER);
+                pc.ClassInstallHeader.InstallFunction = DIF_PROPERTYCHANGE;
+                pc.StateChange = DICS_PROPCHANGE;
+                pc.Scope = DICS_FLAG_GLOBAL;
+                if (SetupDiSetClassInstallParamsW(set, &d, &pc.ClassInstallHeader, sizeof(pc))) SetupDiCallClassInstaller(DIF_PROPERTYCHANGE, set, &d);
+            }
+            SetupDiDestroyDeviceInfoList(set);
+        }
         return ok ? 0 : 1;
     }
     if (what == L"firewall" && a.size() >= 3) {

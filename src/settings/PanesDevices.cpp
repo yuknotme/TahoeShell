@@ -174,6 +174,28 @@ void registerDevicePanes(Registry& r) {
 
     // ───────────── Мышь [M] s8 ─────────────
     r.page("mouse", [](const Ctx& c) {
+        // Естественная прокрутка включена, если у какой-нибудь мыши колесо развёрнуто (FlipFlopWheel = 1)
+        auto naturalScrollOn = [] {
+            bool on = false;
+            HKEY hid = nullptr;
+            if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Enum\\HID", 0, KEY_READ, &hid) != ERROR_SUCCESS) return false;
+            wchar_t dev[256], inst[256];
+            for (DWORD i = 0; !on; ++i) {
+                DWORD n = (DWORD)std::size(dev);
+                if (RegEnumKeyExW(hid, i, dev, &n, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
+                HKEY dk = nullptr;
+                if (RegOpenKeyExW(hid, dev, 0, KEY_READ, &dk) != ERROR_SUCCESS) continue;
+                for (DWORD j = 0; !on; ++j) {
+                    DWORD m = (DWORD)std::size(inst);
+                    if (RegEnumKeyExW(dk, j, inst, &m, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
+                    const std::wstring params = std::wstring(L"SYSTEM\\CurrentControlSet\\Enum\\HID\\") + dev + L"\\" + inst + L"\\Device Parameters";
+                    on = win::regDword(HKEY_LOCAL_MACHINE, params.c_str(), L"FlipFlopWheel", 0) == 1;
+                }
+                RegCloseKey(dk);
+            }
+            RegCloseKey(hid);
+            return on;
+        };
         Page p;
         p.title = L"Мышь";
         p.toolbarTitleAlways = true;
@@ -212,7 +234,15 @@ void registerDevicePanes(Registry& r) {
                                    }),
                             8);
         wheel.step = 1;
-        p.groups.push_back(group({speed, secondary, dbl, wheel}));
+        // [M] s8 (кадр 31800): «Естественная прокрутка — Контент следует за пальцем» — у Windows направление колеса мыши
+        // (FlipFlopWheel драйвера каждой мыши); меняется с правами администратора (запрос UAC), мыши перезапускаются
+        Row natural = toggle("mouse.natural", L"Естественная прокрутка", [naturalScrollOn] { return naturalScrollOn(); }, [c](bool on) {
+            if (!win::runElevated(on ? L"naturalscroll on" : L"naturalscroll off"))
+                c.alert(L"Настройка не изменена", L"Для этого нужны права администратора.", {{L"OK", {}, true, true}});
+            c.refresh();
+        }, L"Контент следует за пальцем");
+        natural.keywords = {"направление прокрутки", "колесо", "инвертировать"};
+        p.groups.push_back(group({speed, natural, secondary, dbl, wheel}));
         p.groups.push_back(group({
             toggle("mouse.precision", L"Повышенная точность указателя",
                    [] {
