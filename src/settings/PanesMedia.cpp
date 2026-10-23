@@ -770,10 +770,15 @@ void registerMediaPanes(Registry& r) {
             next.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
             if (next.dmPelsWidth != cur.dmPelsWidth || next.dmPelsHeight != cur.dmPelsHeight) applyMode(c, dev, next);
         };
-        p.groups.push_back(group({list, toggle("displays.all", L"Показать все разрешения", [] { return g_allModes; }, [c](bool on) {
-                                      g_allModes = on;
-                                      c.refresh();
-                                  })}));
+        // [M] s8: под списком — «Показать все разрешения», при включённом — сноска про масштабированные разрешения
+        std::vector<Row> resRows{list, toggle("displays.all", L"Показать все разрешения", [] { return g_allModes; }, [c](bool on) {
+                                     g_allModes = on;
+                                     c.refresh();
+                                 })};
+        if (g_allModes) resRows.push_back(text("displays.allNote", L"Разрешения не по пропорциям монитора искажают картинку."));
+        p.groups.push_back(group(resRows));
+        // [M] s4, s8: «Яркость» и остальное — одной группой
+        std::vector<Row> monRows;
         // Частота обновления текущего разрешения
         {
             std::vector<Option> rates;
@@ -781,13 +786,13 @@ void registerMediaPanes(Registry& r) {
             for (const Mode& m : modes)
                 if (m.w == cur.dmPelsWidth && m.h == cur.dmPelsHeight && hz.insert(m.hz).second) rates.push_back(opt(std::to_string(m.hz), std::to_wstring(m.hz) + L" Гц"));
             std::sort(rates.begin(), rates.end(), [](const Option& a, const Option& b) { return std::stoul(a.key) > std::stoul(b.key); });
-            p.groups.push_back(group({popup("displays.refresh", L"Частота обновления", rates, [cur] { return std::to_string(cur.dmDisplayFrequency); },
-                                            [c, dev, cur](const std::string& v) {
-                                                DEVMODEW next = cur;
-                                                next.dmDisplayFrequency = (DWORD)std::stoul(v);
-                                                next.dmFields = DM_DISPLAYFREQUENCY;
-                                                if (next.dmDisplayFrequency != cur.dmDisplayFrequency) applyMode(c, dev, next);
-                                            })}));
+            monRows.push_back(popup("displays.refresh", L"Частота обновления", rates, [cur] { return std::to_string(cur.dmDisplayFrequency); },
+                                    [c, dev, cur](const std::string& v) {
+                                        DEVMODEW next = cur;
+                                        next.dmDisplayFrequency = (DWORD)std::stoul(v);
+                                        next.dmFields = DM_DISPLAYFREQUENCY;
+                                        if (next.dmDisplayFrequency != cur.dmDisplayFrequency) applyMode(c, dev, next);
+                                    }));
         }
         // Яркость (DDC/CI): ползунок с солнцами [M] s4
         {
@@ -798,7 +803,7 @@ void registerMediaPanes(Registry& r) {
                 b0.minIcon = "sun.min.fill";
                 b0.maxIcon = "sun.max.fill";
                 b0.keywords = {"яркость", "brightness"};
-                p.groups.push_back(group({b0}));
+                monRows.insert(monRows.begin(), b0);
             }
         }
         // Ориентация и масштаб
@@ -812,7 +817,7 @@ void registerMediaPanes(Registry& r) {
                 c.alert(L"Масштаб", L"У Windows нет открытого способа менять масштаб из других программ — это делается в «Параметрах Windows».",
                         {{L"Открыть в Параметрах Windows…", [c] { c.openWindows(L"ms-settings:display"); }}, {L"OK", {}, true, true}});
             };
-            p.groups.push_back(group({popup("displays.rotation", L"Поворот",
+            monRows.push_back(popup("displays.rotation", L"Поворот",
                                             {opt("0", L"Стандартный"), opt("1", L"90°"), opt("2", L"180°"), opt("3", L"270°")},
                                             [orient] { return std::to_string(orient); },
                                             [c, dev, cur](const std::string& v) {
@@ -822,9 +827,10 @@ void registerMediaPanes(Registry& r) {
                                                 next.dmDisplayOrientation = o;
                                                 next.dmFields = DM_DISPLAYORIENTATION | DM_PELSWIDTH | DM_PELSHEIGHT;
                                                 if (o != cur.dmDisplayOrientation) applyMode(c, dev, next);
-                                            }),
-                                      scale}));
+                                            }));
+            monRows.push_back(scale);
         }
+        p.groups.push_back(group(monRows));
         p.buttons.push_back(footer(L"Дополнительно…", [c] { c.openWindows(L"ms-settings:display-advanced"); }));
         p.buttons.push_back(footer(L"Ночной свет…", [c] { c.openWindows(L"ms-settings:nightlight"); }));
         return p;

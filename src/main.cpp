@@ -49,6 +49,7 @@ struct Args {
     std::wstring app;                      // --app settings: приложение «Системные настройки» (src/settings)
     std::wstring pane, row;                // --pane <страница>, --row <строка>: что открыть в нём
     std::wstring at;                       // --at x,y: где окно «Системных настроек» (снимки для сравнения с Mac)
+    float scroll = 0;                      // --scroll pt: прокрутка содержимого (снимки прокрученной страницы)
     std::wstring dumpPages, verifyWrites;  // --dump-pages / --verify-writes <файл>: проверки «Системных настроек»
     float uiScale = 0;                     // --ui-scale 1.25: масштаб «Системных настроек» поверх настроек (проверка)
     std::vector<std::wstring> elevated;    // --elevated <действие…>: одно действие с правами администратора (запрос UAC)
@@ -81,6 +82,7 @@ Args parseArgs() {
         else if (s == L"--pane" && i + 1 < argc) a.pane = argv[++i];
         else if (s == L"--row" && i + 1 < argc) a.row = argv[++i];
         else if (s == L"--at" && i + 1 < argc) a.at = argv[++i];
+        else if (s == L"--scroll" && i + 1 < argc) a.scroll = (float)_wtof(argv[++i]);
         else if (s == L"--dump-pages" && i + 1 < argc) a.dumpPages = argv[++i];
         else if (s == L"--ui-scale" && i + 1 < argc) a.uiScale = (float)_wtof(argv[++i]);
         else if (s == L"--verify-writes" && i + 1 < argc) a.verifyWrites = argv[++i];
@@ -319,6 +321,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         o.selfTest = args.selfTest;
         o.exitAfter = args.exitAfter;
         o.at = args.at;
+        o.scroll = args.scroll;
         o.dumpPages = args.dumpPages;
         o.uiScale = args.uiScale;
         o.verifyWrites = args.verifyWrites;

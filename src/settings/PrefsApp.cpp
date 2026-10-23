@@ -328,6 +328,7 @@ bool PrefsApp::init() {
         if (n >= 2) win_.moveTo(x, y);
         if (n == 3) win_.setHeight(h); // --at x,y,высота
     }
+    if (opts_.scroll > 0) win_.testScrollTo(opts_.scroll);
     win_.showWindow();
     updateLayers();
     // Чужие изменения user.json (меню Dock, галерея Пункта управления) — страница обновляется

@@ -354,7 +354,14 @@ void registerSystemPanes(Registry& r) {
         std::vector<Row> hw{info("about.name", L"Имя", win::computerName()), info("about.cpu", L"Процессор", win::cpuName()),
                             info("about.gpu", L"Графика", win::gpuName()), info("about.ram", L"Память", win::formatBytes(win::memoryBytes()))};
         if (hdr.title == L"Настольный компьютер" && !win::boardName().empty()) hw.push_back(info("about.board", L"Системная плата", win::boardName()));
-        hw.push_back(info("about.serial", L"Серийный номер", win::biosSerial().empty() ? L"Нет данных" : win::biosSerial()));
+        {
+            // Серийный номер — если плата его знает (у самосборных часто «System Serial Number» / «To be filled by O.E.M.»)
+            const std::wstring sn = win::biosSerial();
+            const std::wstring low = toLower(sn);
+            const bool junk = sn.empty() || low.find(L"serial number") != std::wstring::npos || low.find(L"to be filled") != std::wstring::npos ||
+                              low.find(L"default string") != std::wstring::npos || low.find(L"o.e.m") != std::wstring::npos;
+            if (!junk) hw.push_back(info("about.serial", L"Серийный номер", sn));
+        }
         p.groups.push_back(group(hw));
         {
             // [M] s3 «macOS»: значок системы, «macOS Tahoe» и «Версия 26.7» справа
@@ -669,7 +676,7 @@ void registerSystemPanes(Registry& r) {
             if (!c.app->shaderDir_.empty()) cmd += L" --shaders \"" + c.app->shaderDir_ + L"\"";
             setAutostart(on, cmd);
         }, L"Dock, строка меню и Пункт управления — сразу после входа в систему.");
-        ts.icon = Icon::img(c.exePath());
+        ts.icon = icon("menubar.dock.rectangle", tint::black, 0.58f); // значок Dock — у TahoeShell нет своего значка программы
         ts.keywords = {"автозапуск", "при входе", "автозагрузка"};
         p.groups.push_back(group({ts}, L"Открывать при входе"));
         std::vector<Row> rows;
@@ -696,6 +703,7 @@ void registerSystemPanes(Registry& r) {
             row.subtitle = it.source == L"run-hklm" ? L"Для всех пользователей" : it.source == L"folder" ? L"Папка автозагрузки" : L"";
             row.enabled = it.canToggle;
             row.icon = Icon::img(exe.empty() ? it.command : exe);
+            row.iconSize = 22; // [M] s8: значок 22 и у строки с подписью
             rows.push_back(row);
         }
         std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return _wcsicmp(a.title.c_str(), b.title.c_str()) < 0; });

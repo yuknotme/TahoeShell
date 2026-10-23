@@ -109,6 +109,7 @@ public:
     void testKey(UINT msg, WPARAM wp);
     void testWheel(float xPt, float yPt, int delta);
     float testScroll() const { return scroll_.target() / scale_; }
+    void testScrollTo(float yPt) { scroll_.jumpTo(std::clamp(pt(yPt), 0.0f, std::max(0.0f, scroll_.max()))); invalidate(); }
     bool testFind(const std::string& rowId, RectF& out);  // где строка (pt, координаты окна, с учётом прокрутки)
     void testReveal(const std::string& rowId) { scrollToRow(rowId); } // прокрутить к строке (она может быть ниже окна)
     // Где ссылка справа в заголовке раздела (pt, координаты окна); пусто — нет такой

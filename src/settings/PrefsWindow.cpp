@@ -574,6 +574,13 @@ void PrefsWindow::drawTahoeGlyph(ID2D1DeviceContext* d2d, const std::string& nam
         design().drawSymbol(d2d, "lock.fill", D2D1::Point2F(cx, cy - s * 0.09f), s * 0.34f, b, DWRITE_FONT_WEIGHT_SEMI_BOLD);
         const float dr = std::max(0.8f, s * 0.035f), step = s * 0.11f, y = cy + s * 0.22f;
         for (int i = 0; i < 4; ++i) d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx + (i - 1.5f) * step, y), dr, dr), b);
+    } else if (name == "tahoe.mslogo") {
+        // Учётная запись Microsoft — четыре цветных квадрата (как значок Google у Mac в «Учетных записях интернета» [M] s8)
+        const Color cols[4] = {{0.95f, 0.31f, 0.13f, 1}, {0.50f, 0.73f, 0.0f, 1}, {0.0f, 0.64f, 0.94f, 1}, {1.0f, 0.73f, 0.0f, 1}};
+        const float g = s * 0.035f, q = (s * 0.5f - g) / 2, x0 = cx - s * 0.25f, y0 = cy - s * 0.25f;
+        for (int i = 0; i < 4; ++i)
+            d2d->FillRectangle(D2D1::RectF(x0 + (i % 2) * (q + g), y0 + (i / 2) * (q + g), x0 + (i % 2) * (q + g) + q, y0 + (i / 2) * (q + g) + q),
+                               brush(cols[i]));
     } else if (name == "tahoe.windows") {
         // Значок Windows — четыре окна (как значок macOS в «Описании» [M] s3)
         const float g = s * 0.06f, q = (s * 0.84f - g) / 2, x0 = cx - s * 0.42f, y0 = cy - s * 0.42f;
@@ -620,7 +627,14 @@ void PrefsWindow::drawIcon(ID2D1DeviceContext* d2d, const Icon& icon, RectF r, f
                 design().drawSymbol(d2d, "person.fill", D2D1::Point2F(r.cx(), r.cy() + r.h * 0.06f), r.h * 0.6f, brush(c.avatarText, alpha));
             return;
         }
-        if (!bmp) return;
+        if (!bmp) {
+            // Картинка не загрузилась (файла нет, у программы нет значка) — серый значок приложения, а не пустое место
+            if (images_.count(icon.image) && !icon.image.empty()) {
+                Icon fb = Icon::sym("macwindow", Color{0.56f, 0.56f, 0.58f, 1}, Color{1, 1, 1, 1}, 0.56f);
+                drawIcon(d2d, fb, r, alpha);
+            }
+            return;
+        }
         if (icon.type == Icon::Type::Avatar) {
             ComPtr<ID2D1EllipseGeometry> circle;
             env_.dev->d2dFactory->CreateEllipseGeometry(D2D1::Ellipse(D2D1::Point2F(r.cx(), r.cy()), r.w * 0.5f, r.h * 0.5f), &circle);

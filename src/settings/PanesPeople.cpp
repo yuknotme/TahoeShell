@@ -426,9 +426,19 @@ void registerPeoplePanes(Registry& r) {
         p.title = L"Учетные записи интернета";
         p.toolbarTitleAlways = true;
         p.helpUri = L"ms-settings:emailandaccounts";
-        p.groups.push_back(group({text("inet.note",
-                                       L"Учётные записи почты, календарей и контактов Windows хранит сама и не даёт другим программам их менять.",
-                                       L"Открыть в Параметрах Windows…", [c] { c.openWindows(L"ms-settings:emailandaccounts"); })}));
+        // [M] s8: список учётных записей — значок 30, название, под ним — что с ней связано; «Добавить учетную запись…»
+        std::vector<Row> rows;
+        for (const std::wstring& mail : win::regSubkeys(HKEY_CURRENT_USER, L"Software\\Microsoft\\IdentityCRL\\UserExtendedProperties")) {
+            Row row = action("inet." + narrow(mail), mail, Icon::sym("tahoe.mslogo", tint::white, Color{1, 1, 1, 1}, 0.6f),
+                             [c] { c.openWindows(L"ms-settings:emailandaccounts"); });
+            row.subtitle = mail == win::userEmail() ? L"Вход в Windows, OneDrive, Microsoft Store" : L"Учётная запись Microsoft";
+            rows.push_back(row);
+        }
+        if (rows.empty())
+            rows.push_back(text("inet.none", L"Учётные записи почты, календарей и контактов Windows хранит сама.",
+                                L"Открыть в Параметрах Windows…", [c] { c.openWindows(L"ms-settings:emailandaccounts"); }));
+        p.groups.push_back(group(rows));
+        p.buttons.push_back(footer(L"Добавить учетную запись…", [c] { c.openWindows(L"ms-settings:emailandaccounts"); }));
         return p;
     });
 
