@@ -21,6 +21,7 @@ struct LaunchOptions {
     std::wstring pane;          // страница: wifi, general/about, … (или ms-settings:… — переводится)
     std::wstring row;           // строка на странице (подсветить)
     std::wstring snapshot;
+    int snapshotDelay = 1500;   // мс до снимка
     std::wstring backdrop;
     std::wstring appearance;
     std::wstring selfTest;

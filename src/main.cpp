@@ -33,6 +33,7 @@ struct Args {
     bool restoreTaskbar = false;
     std::wstring configDir, shaderDir;
     std::wstring snapshot;
+    int snapshotDelay = 1500; // --snapshot-delay: через сколько мс снимать (фоновые подсчёты, например «Хранилище»)
     float hover = -1;
     int openMenu = -1;
     bool exitAfter = false;
@@ -70,6 +71,7 @@ Args parseArgs() {
         else if (s == L"--config" && i + 1 < argc) a.configDir = argv[++i];
         else if (s == L"--shaders" && i + 1 < argc) a.shaderDir = argv[++i];
         else if (s == L"--snapshot" && i + 1 < argc) a.snapshot = argv[++i];
+        else if (s == L"--snapshot-delay" && i + 1 < argc) a.snapshotDelay = _wtoi(argv[++i]);
         else if (s == L"--hover" && i + 1 < argc) a.hover = (float)_wtof(argv[++i]);
         else if (s == L"--open-menu" && i + 1 < argc) a.openMenu = _wtoi(argv[++i]);
         else if (s == L"--exit-after") a.exitAfter = true;
@@ -349,6 +351,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         o.pane = args.pane;
         o.row = args.row;
         o.snapshot = args.snapshot;
+        o.snapshotDelay = args.snapshotDelay;
         o.backdrop = args.backdrop;
         o.appearance = args.appearance;
         o.selfTest = args.selfTest;

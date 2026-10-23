@@ -135,7 +135,8 @@ float RowPainter::heightOneLine(const Row& r, float width) {
         if (!r.subtitle.empty()) return P(t.rowPadV) * 2 + P(16) + P(16) + descBlock;
         return std::max(hasIcon(r) ? P(t.iconRowHeight) : P(t.rowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
     case Kind::Info:
-        // [M] s3: строка со значением и «ⓘ» («Автообновление — Выкл. ⓘ») — 38
+        // [M] s3: строка со значением и «ⓘ» («Автообновление — Выкл. ⓘ») — 38; со значком [M] s8 «Хранилище» — 44 (шаг 45)
+        if (hasIcon(r)) return std::max(P(t.iconRowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
         return std::max(r.info ? P(t.infoRowHeight) : P(t.rowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
     case Kind::Popup: return std::max(P(r.accessory.empty() ? t.popupRowHeight : t.accessoryRowHeight), P(t.rowPadV) * 2 + P(16) + descBlock);
     case Kind::Check:
@@ -698,17 +699,23 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
     case Kind::Status:
         if (!r.value.empty()) drawButton(d2d, c, r.value, pressPart == 0, r.enabled);
         break;
-    case Kind::Info:
-        if (r.spinner) drawSpinner(d2d, row.right() - P(t.rowInset) - P(t.spinnerSize) / 2, row.y + (oneLine ? row.h / 2 : P(t.rowPadV + 8)), P(t.spinnerSize));
-        else
-            design().drawText(d2d, w_.font(t.textSize, DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Trailing), r.value,
-                              D2D1::RectF(row.cx() - P(40), textTop, row.right() - P(t.rowInset) - (r.info ? P(t.infoSize + t.infoGap) : 0), textTop + P(16)),
-                              w_.brush(C.secondaryLabel, a));
+    case Kind::Info: {
+        // [M] s8 «Хранилище»: пока считается — индикатор ожидания слева от «Вычисление…»; без текста — индикатор на месте значения
+        const float valueRight = row.right() - P(t.rowInset) - (r.info ? P(t.infoSize + t.infoGap) : 0);
+        if (r.spinner && r.value.empty()) {
+            drawSpinner(d2d, row.right() - P(t.rowInset) - P(t.spinnerSize) / 2, row.y + (oneLine ? row.h / 2 : P(t.rowPadV + 8)), P(t.spinnerSize));
+        } else {
+            const Font vf = w_.font(t.textSize, DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Trailing);
+            design().drawText(d2d, vf, r.value, D2D1::RectF(row.cx() - P(40), textTop, valueRight, textTop + P(16)), w_.brush(C.secondaryLabel, a));
+            if (r.spinner)
+                drawSpinner(d2d, valueRight - design().measure(vf, r.value) - P(t.valueGap) - P(t.spinnerSize) / 2, textTop + P(8), P(t.spinnerSize));
+        }
         if (r.info) {
             const float s = P(t.infoSize), cx = row.right() - P(t.rowInset) - s / 2, cy = textTop + P(8);
             design().drawSymbol(d2d, "info.circle", D2D1::Point2F(cx, cy), s, w_.brush(C.secondaryLabel, hoverPart == 101 ? 1.0f : 0.8f));
         }
         break;
+    }
     case Kind::Nav: {
         const float chevX = row.right() - P(t.chevronRight);
         const float cy = oneLine ? row.cy() : row.y + P(t.rowPadV) + (r.subtitle.empty() ? P(8) : P(16));

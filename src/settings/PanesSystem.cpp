@@ -29,7 +29,9 @@ struct UpdateState {
     bool searching = false, done = false, failed = false;
     std::vector<std::wstring> titles;
     ULONGLONG at = 0;
-} g_updates;
+};
+// Не разрушается при выходе: фоновый поток может ещё работать, когда программа закрывается
+UpdateState& g_updates = *new UpdateState;
 
 void searchUpdates(HWND notify) {
     {
@@ -297,6 +299,105 @@ std::wstring exeFromCommand(std::wstring cmd) {
 }
 
 // ───────────────────────────── хранилище ─────────────────────────────
+
+// Категории хранилища [M] s8 (кадры 7650…7950): у Mac под рекомендациями — список «Документы, Книги, Корзина, Музыка…»
+// с размерами, которые считаются в фоне («Вычисление…»). У Windows — папки пользователя, Корзина, установленные программы
+// (их собственная оценка размера) и временные файлы; считаются в фоновом потоке по очереди, страница обновляется по мере
+struct StorageScan {
+    std::mutex m;
+    bool running = false;
+    ULONGLONG at = 0;                      // когда закончен последний подсчёт
+    std::map<std::string, uint64_t> sizes; // посчитанные категории
+};
+StorageScan& g_storage = *new StorageScan; // не разрушается при выходе — поток подсчёта может ещё работать
+
+// Размер папки со всеми вложенными (логический размер файлов; облачные «заглушки» без данных на диске не считаются)
+uint64_t folderSize(const std::wstring& root) {
+    uint64_t total = 0;
+    std::vector<std::wstring> stack{root};
+    while (!stack.empty()) {
+        const std::wstring dir = std::move(stack.back());
+        stack.pop_back();
+        WIN32_FIND_DATAW fd;
+        HANDLE f = FindFirstFileExW((dir + L"\\*").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
+        if (f == INVALID_HANDLE_VALUE) continue;
+        do {
+            if (fd.cFileName[0] == L'.' && (!fd.cFileName[1] || (fd.cFileName[1] == L'.' && !fd.cFileName[2]))) continue;
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue; // ссылки и точки подключения — не наши байты
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+                stack.push_back(dir + L"\\" + fd.cFileName);
+            } else if (!(fd.dwFileAttributes & (FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_OFFLINE))) {
+                total += ((uint64_t)fd.nFileSizeHigh << 32) | fd.nFileSizeLow;
+            }
+        } while (FindNextFileW(f, &fd));
+        FindClose(f);
+    }
+    return total;
+}
+
+std::wstring knownFolder(REFKNOWNFOLDERID id) {
+    PWSTR p = nullptr;
+    std::wstring s;
+    if (SUCCEEDED(SHGetKnownFolderPath(id, KF_FLAG_DONT_VERIFY, nullptr, &p)) && p) s = p;
+    CoTaskMemFree(p);
+    return s;
+}
+
+// Установленные программы — сумма их оценок размера (EstimatedSize, КБ) в списке «Программы и компоненты»
+uint64_t installedAppsSize() {
+    uint64_t total = 0;
+    const std::pair<HKEY, const wchar_t*> keys[] = {{HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall"},
+                                                    {HKEY_LOCAL_MACHINE, L"SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall"},
+                                                    {HKEY_CURRENT_USER, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall"}};
+    for (const auto& [root, path] : keys) {
+        HKEY k = nullptr;
+        if (RegOpenKeyExW(root, path, 0, KEY_READ, &k) != ERROR_SUCCESS) continue;
+        wchar_t name[256];
+        for (DWORD i = 0;; ++i) {
+            DWORD len = (DWORD)std::size(name);
+            if (RegEnumKeyExW(k, i, name, &len, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
+            total += (uint64_t)win::regDword(root, (std::wstring(path) + L"\\" + name).c_str(), L"EstimatedSize", 0) * 1024;
+        }
+        RegCloseKey(k);
+    }
+    return total;
+}
+
+void scanStorage(HWND notify) {
+    {
+        std::lock_guard<std::mutex> l(g_storage.m);
+        if (g_storage.running || (g_storage.at && GetTickCount64() - g_storage.at < 5 * 60 * 1000)) return; // свежий — не пересчитываем
+        g_storage.running = true;
+        g_storage.sizes.clear();
+    }
+    std::thread([notify] {
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        auto done = [notify](const char* id, uint64_t bytes) {
+            {
+                std::lock_guard<std::mutex> l(g_storage.m);
+                g_storage.sizes[id] = bytes;
+            }
+            PostMessageW(notify, WM_APP_RADIO, 0, 0); // страница перестроится с новым размером
+        };
+        SHQUERYRBINFO rb{sizeof(rb)};
+        done("trash", SUCCEEDED(SHQueryRecycleBinW(nullptr, &rb)) ? (uint64_t)rb.i64Size : 0);
+        done("apps", installedAppsSize());
+        wchar_t tmp[MAX_PATH] = {};
+        GetTempPathW(MAX_PATH, tmp);
+        done("temp", folderSize(std::wstring(tmp).substr(0, wcslen(tmp) - (tmp[0] && tmp[wcslen(tmp) - 1] == L'\\' ? 1 : 0))));
+        const std::pair<const char*, const KNOWNFOLDERID*> folders[] = {{"desktop", &FOLDERID_Desktop}, {"docs", &FOLDERID_Documents},
+                                                                        {"downloads", &FOLDERID_Downloads}, {"pictures", &FOLDERID_Pictures},
+                                                                        {"music", &FOLDERID_Music}, {"videos", &FOLDERID_Videos}};
+        for (const auto& [id, kf] : folders) done(id, folderSize(knownFolder(*kf)));
+        CoUninitialize();
+        {
+            std::lock_guard<std::mutex> l(g_storage.m);
+            g_storage.running = false;
+            g_storage.at = GetTickCount64();
+        }
+        PostMessageW(notify, WM_APP_RADIO, 0, 0);
+    }).detach();
+}
 
 struct Drive {
     std::wstring root, label;
@@ -598,6 +699,37 @@ void registerSystemPanes(Registry& r) {
         Page p;
         p.title = L"Хранилище";
         p.helpUri = L"ms-settings:storagesense";
+        // Категории (считаются в фоне — scanStorage): что уже посчитано и закончен ли подсчёт
+        scanStorage(FindWindowW(L"TahoeShell.SettingsApp", nullptr));
+        std::map<std::string, uint64_t> sizes;
+        bool scanning = false;
+        {
+            std::lock_guard<std::mutex> l(g_storage.m);
+            sizes = g_storage.sizes;
+            scanning = g_storage.running;
+        }
+        struct Cat {
+            const char* id;
+            const wchar_t* title;
+            Color tint;
+            Icon ic;
+            std::function<void()> open;
+        };
+        auto folder = [c](REFKNOWNFOLDERID kf) { return [c, path = knownFolder(kf)] { c.open(path); }; };
+        const Cat cats[] = {
+            {"videos", L"Видео", tint::purple, icon("film.fill", tint::purple, 0.6f), folder(FOLDERID_Videos)},
+            {"temp", L"Временные файлы", tint::gray, icon("clock.fill", tint::gray, 0.6f), [c] { c.openWindows(L"ms-settings:storagepolicies"); }},
+            {"docs", L"Документы", tint::teal, icon("doc.fill", tint::gray, 0.6f), folder(FOLDERID_Documents)},
+            {"downloads", L"Загрузки", tint::cyan, icon("arrow.down.circle.fill", tint::blue, 0.6f), folder(FOLDERID_Downloads)},
+            {"pictures", L"Изображения", tint::orange, icon("photo.fill", tint::orange, 0.6f), folder(FOLDERID_Pictures)},
+            {"trash", L"Корзина", tint::gray, icon("trash.fill", tint::gray, 0.6f), [c] { c.open(L"shell:RecycleBinFolder"); }},
+            {"music", L"Музыка", tint::red, icon("music.note", tint::red, 0.6f), folder(FOLDERID_Music)},
+            {"apps", L"Приложения", tint::blue, icon("square.grid.2x2.fill", tint::blue, 0.6f), [c] { c.openWindows(L"ms-settings:appsfeatures"); }},
+            {"desktop", L"Рабочий стол", tint::yellow, icon("menubar.dock.rectangle", tint::gray, 0.6f), folder(FOLDERID_Desktop)},
+        };
+        const std::wstring profile = knownFolder(FOLDERID_Profile);
+        uint64_t known = 0;
+        for (const auto& [k, v] : sizes) known += v;
         for (const Drive& d : drives()) {
             Row row;
             row.kind = Kind::Progress;
@@ -609,6 +741,23 @@ void registerSystemPanes(Registry& r) {
             row.segments = {{used, usedC}};
             row.title2 = win::formatBytes(d.free); // подпись свободного места внутри полосы
             row.options = {colorOpt("used", L"Занято", usedC), colorOpt("free", L"Свободно", Color{0.82f, 0.82f, 0.83f, 1})};
+            // [M] s8 кадр 7800: на диске с папкой пользователя полоса — по категориям их цветом, в легенде — крупные и, пока
+            // считается, «Вычисление…»; остаток занятого — «Системные данные»
+            if (d.total && !profile.empty() && towupper(profile[0]) == towupper(d.root[0]) && !sizes.empty()) {
+                std::vector<std::pair<uint64_t, const Cat*>> big;
+                for (const Cat& k : cats)
+                    if (auto it = sizes.find(k.id); it != sizes.end() && it->second > d.total / 200) big.push_back({it->second, &k});
+                std::sort(big.begin(), big.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+                row.segments.clear();
+                row.options.clear();
+                for (const auto& [bytes, k] : big) {
+                    row.segments.push_back({double(bytes) / double(d.total), k->tint});
+                    if (row.options.size() < 4) row.options.push_back(colorOpt(k->id, k->title, k->tint));
+                }
+                const uint64_t usedBytes = d.total - d.free;
+                if (!scanning && usedBytes > known) row.segments.push_back({double(usedBytes - known) / double(d.total), usedC});
+                row.options.push_back(scanning ? colorOpt("busy", L"Вычисление\u2026", usedC) : colorOpt("system", L"Системные данные", usedC));
+            }
             p.groups.push_back(group({row}));
         }
         const wchar_t* ss = L"Software\\Microsoft\\Windows\\CurrentVersion\\StorageSense\\Parameters\\StoragePolicy";
@@ -624,6 +773,29 @@ void registerSystemPanes(Registry& r) {
                           L"Для экономии места на диске автоматически удаляйте объекты, находящиеся в Корзине дольше этого срока.");
         trash.icon = icon("trash.fill", tint::gray, 0.6f);
         p.groups.push_back(group({sense, trash}, L"Рекомендации"));
+        // Категории — по алфавиту, как у Mac; пока считается — индикатор и «Вычисление…», потом размер и «ⓘ» (открыть)
+        {
+            std::vector<Row> rows;
+            for (const Cat& k : cats) {
+                const auto it = sizes.find(k.id);
+                Row r = info(std::string("storage.cat.") + k.id, k.title, it == sizes.end() ? L"Вычисление\u2026" : win::formatBytes(it->second));
+                r.icon = k.ic;
+                r.spinner = it == sizes.end();
+                r.info = it != sizes.end();
+                r.infoAction = k.open;
+                r.keywords = {"размер", "место", "категории"};
+                rows.push_back(r);
+            }
+            p.groups.push_back(group(rows));
+            // Остаток занятого на диске с папкой пользователя — система, программы вне списка, файлы подкачки
+            uint64_t sysUsed = 0;
+            for (const Drive& d : drives())
+                if (!profile.empty() && towupper(profile[0]) == towupper(d.root[0])) sysUsed = d.total - d.free;
+            Row sys = info("storage.cat.system", L"Системные данные", scanning ? L"Вычисление\u2026" : win::formatBytes(sysUsed > known ? sysUsed - known : 0));
+            sys.icon = icon("ellipsis", tint::gray, 0.6f);
+            sys.spinner = scanning;
+            p.groups.push_back(group({sys}));
+        }
         p.buttons.push_back(footer(L"Очистка диска…", [c] { c.open(L"cleanmgr.exe"); }));
         return p;
     }, "general");

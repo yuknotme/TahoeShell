@@ -383,7 +383,7 @@ bool PrefsApp::init() {
     userWatch_ = FindFirstChangeNotificationW(appDataDir().c_str(), FALSE, FILE_NOTIFY_CHANGE_LAST_WRITE);
     // theme.json / motion.json перечитываются на лету при сохранении — так подбираются числа (как в оболочке)
     configWatch_ = FindFirstChangeNotificationW(configDir_.c_str(), TRUE, FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME);
-    if (!opts_.snapshot.empty()) SetTimer(wnd_, kTimerSnapshot, 1500, nullptr);
+    if (!opts_.snapshot.empty()) SetTimer(wnd_, kTimerSnapshot, (UINT)std::max(100, opts_.snapshotDelay), nullptr);
     if (!opts_.selfTest.empty()) startSelfTest();
     if (!opts_.dumpPages.empty() || !opts_.verifyWrites.empty()) SetTimer(wnd_, kTimerTool, 1500, nullptr);
     if (!opts_.clickAll.empty()) startClickAll();
