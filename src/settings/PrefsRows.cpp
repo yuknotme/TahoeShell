@@ -482,7 +482,9 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
     // [M] s2: у строки состояния («● Сеть Wi-Fi выключена» + «Подробнее…») текст — на первой строке, кнопка — по центру
     const bool oneLine = !topAligned(r) && r.kind != Kind::Status && r.desc.empty() && r.link.empty() && r.subtitle.empty();
     const int lines = titleLines(r, row.w);
-    const float textTop = oneLine ? row.cy() - P(8) * (float)lines : row.y + P(t.rowPadV);
+    // [M] s3 «Обновление ПО»: строка со значением и «ⓘ» выше обычной (38), но подпись и «ⓘ» стоят, как в обычной (36)
+    const float midY = r.kind == Kind::Info && r.info && lines == 1 ? row.y + P(t.rowHeight) * 0.5f : row.cy();
+    const float textTop = oneLine ? midY - P(8) * (float)lines : row.y + P(t.rowPadV);
     float textLeft = row.x + P(t.rowInset) + P((float)r.indent * 30);
     (void)rowHover;
     (void)hoverPart;
@@ -672,7 +674,7 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
         if (r.spinner) drawSpinner(d2d, row.right() - P(t.rowInset) - P(t.spinnerSize) / 2, row.y + (oneLine ? row.h / 2 : P(t.rowPadV + 8)), P(t.spinnerSize));
         else
             design().drawText(d2d, w_.font(t.textSize, DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Trailing), r.value,
-                              D2D1::RectF(row.cx() - P(40), textTop, row.right() - P(t.rowInset) - (r.info ? P(t.infoSize + 8) : 0), textTop + P(16)),
+                              D2D1::RectF(row.cx() - P(40), textTop, row.right() - P(t.rowInset) - (r.info ? P(t.infoSize + t.infoGap) : 0), textTop + P(16)),
                               w_.brush(C.secondaryLabel, a));
         if (r.info) {
             const float s = P(t.infoSize), cx = row.right() - P(t.rowInset) - s / 2, cy = textTop + P(8);

@@ -49,7 +49,7 @@ namespace tahoe {
     X(sliderTitleGap, 1.5f) X(sliderLabelGap, 3) X(sliderRowHeight, 69) X(sliderPairWidth1, 239) X(sliderPairX2, 277)          \
     X(sliderLabelSize, 10) X(sliderIcon, 13) X(sliderIconGap, 8) X(checkSize, 16) X(checkRadius, 4.5f) X(checkGap, 7)       \
     X(radioSize, 16) X(radioDot, 6) X(radioRowHeight, 22) X(segmentHeight, 24) X(segmentRadius, 7) X(segmentInset, 2)       \
-    X(stepperWidth, 19) X(stepperHeight, 24) X(fieldHeight, 24) X(fieldRadius, 6) X(infoSize, 15) X(spinnerSize, 14)       \
+    X(stepperWidth, 19) X(stepperHeight, 24) X(fieldHeight, 24) X(fieldRadius, 6) X(infoSize, 17) X(infoGap, 12) X(spinnerSize, 14)       \
     X(swatchSize, 24) X(swatchGap, 12) X(swatchRing, 3) X(swatchRingWidth, 2) X(swatchLabelGap, 4.5f) X(swatchRowHeight, 62)   \
     X(swatchRim, 0.25f) X(tileWidth, 69) X(tileHeight, 46) X(tileRadius, 7) X(tileGap, 16) X(tileTop, 13) X(tileRight, 12)       \
     X(tileBottom, 9) X(tileRingGap, 1) X(tileRingWidth, 2.5f) X(tileLabelSize, 11)                                             \

@@ -882,7 +882,8 @@
     "sliderLabelSize": 10, "sliderIcon": 13, "sliderIconGap": 8,
     "checkSize": 16, "checkRadius": 4.5, "checkGap": 7, "radioSize": 16, "radioDot": 6, "radioRowHeight": 22,
     "segmentHeight": 24, "segmentRadius": 7, "segmentInset": 2, "stepperWidth": 19, "stepperHeight": 24,
-    "fieldHeight": 24, "fieldRadius": 6, "infoSize": 15, "spinnerSize": 14,
+    // «ⓘ» [M] s3 «Обновление ПО»: кружок 17, значение — в 12 левее него
+    "fieldHeight": 24, "fieldRadius": 6, "infoSize": 17, "infoGap": 12, "spinnerSize": 14,
     // Образцы цвета «Цвет» [M] s5: кружки 24 (с кромкой 1 px, темнее заливки на 25 %) через 36, у выбранного — кольцо
     // 2 px с серединой в 3 от кружка (внешний край — 32), подпись — в 4.5 под кружком; строка 62, название — на первой строке.
     // Плитки «Оформление» [M] s5: 69 × 46 через 16, в 13 от верха строки и 12 от правого края, подпись по центру
