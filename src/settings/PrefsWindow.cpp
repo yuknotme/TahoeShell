@@ -1157,11 +1157,24 @@ void PrefsWindow::drawChrome(ID2D1DeviceContext* d2d) {
     }
     drawToolbar(d2d);
     drawSidebar(d2d);
-    // Кромка окна: светлая линия 1 px внутри (в тёмном — заметная, в светлом — едва)
+    // Кромка окна: светлая линия 1 px внутри (в тёмном — заметная, в светлом — едва). [M] несжатые снимки: по верху она
+    // ярче (тёмное: 104 по верху, 86–89 по бокам и низу на фоне 45) — к концу верхних углов сходит к боковой
     if (auto rim = makeContinuousRect(env_.dev->d2dFactory.Get(),
                                       D2D1::RectF(pt(0.5f), pt(0.5f), width_ - pt(0.5f), height_ - pt(0.5f)), pt(t.windowRadius) - pt(0.5f),
-                                      env_.cfg->theme().cornerExponent))
-        d2d->DrawGeometry(rim.Get(), brush(c.windowRimColor.r > 0.5f ? c.windowRimColor : Color{1, 1, 1, 0.35f}), std::max(1.0f, pt(t.windowRim)));
+                                      env_.cfg->theme().cornerExponent)) {
+        const Color side = c.windowRimColor.r > 0.5f ? c.windowRimColor : c.windowRimTop;
+        const D2D1_GRADIENT_STOP st[3] = {{0.0f, toD2D(c.windowRimTop)},
+                                          {std::min(0.5f, pt(t.windowRadius) / std::max(1.0f, height_)), toD2D(side)},
+                                          {1.0f, toD2D(side)}};
+        ComPtr<ID2D1GradientStopCollection> coll;
+        ComPtr<ID2D1LinearGradientBrush> gb;
+        if (SUCCEEDED(d2d->CreateGradientStopCollection(st, 3, &coll)) &&
+            SUCCEEDED(d2d->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, 0), D2D1::Point2F(0, height_)),
+                                                     coll.Get(), &gb)))
+            d2d->DrawGeometry(rim.Get(), gb.Get(), std::max(1.0f, pt(t.windowRim)));
+        else
+            d2d->DrawGeometry(rim.Get(), brush(side), std::max(1.0f, pt(t.windowRim)));
+    }
 }
 
 void PrefsWindow::drawSidebar(ID2D1DeviceContext* d2d) {

@@ -80,7 +80,7 @@ namespace tahoe {
 
 // Цвета — свои для светлого и тёмного оформления (theme.json → prefs.light / prefs.dark)
 #define PREFS_COLOR_FIELDS(X)                                                                                                 \
-    X(windowBackground) X(windowRimColor) X(windowTint) X(groupBackground) X(groupSeparator) X(label) X(secondaryLabel)      \
+    X(windowBackground) X(windowRimColor) X(windowRimTop) X(windowTint) X(groupBackground) X(groupSeparator) X(label) X(secondaryLabel)      \
     X(tertiaryLabel) X(sidebarText) X(sidebarSecondary) X(sidebarSelection) X(sidebarSelectionText) X(sidebarInactiveSelection) \
     X(searchFill) X(searchText) X(sidebarRim) X(columnRim) X(navFill) X(navRim) X(navHover) X(navPress) X(navChevron)      \
     X(navChevronOff) X(navSeparator)       \
