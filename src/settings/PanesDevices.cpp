@@ -16,6 +16,15 @@ namespace {
 
 std::wstring layoutName(HKL hkl) {
     const LANGID lang = LOWORD((UINT_PTR)hkl);
+    // [M] s8: названия раскладок — как у Mac на русском («США и Русская»), а не языком Windows («English and Russian»)
+    static const std::pair<LANGID, const wchar_t*> kMac[] = {
+        {0x0409, L"США"}, {0x0809, L"Британская"}, {0x0419, L"Русская"}, {0x0422, L"Украинская"}, {0x0423, L"Белорусская"},
+        {0x043F, L"Казахская"}, {0x0407, L"Немецкая"}, {0x040C, L"Французская"}, {0x0410, L"Итальянская"}, {0x0C0A, L"Испанская"},
+        {0x040A, L"Испанская"}, {0x0415, L"Польская"}, {0x0405, L"Чешская"}, {0x041F, L"Турецкая"}, {0x0411, L"Японская"},
+        {0x0412, L"Корейская"}, {0x0804, L"Китайская (упрощённая)"}, {0x0404, L"Китайская (традиционная)"}, {0x0437, L"Грузинская"},
+        {0x042B, L"Армянская"}, {0x042C, L"Азербайджанская"}, {0x0443, L"Узбекская"}};
+    for (const auto& [id, mac] : kMac)
+        if (id == lang) return mac;
     wchar_t name[128] = {};
     wchar_t locale[LOCALE_NAME_MAX_LENGTH] = {};
     LCIDToLocaleName(MAKELCID(lang, SORT_DEFAULT), locale, LOCALE_NAME_MAX_LENGTH, 0);
