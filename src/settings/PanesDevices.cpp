@@ -55,101 +55,143 @@ std::vector<Printer> printers() {
 } // namespace
 
 void registerDevicePanes(Registry& r) {
-    // ───────────── Клавиатура ─────────────
+    // ───────────── Клавиатура [M] s8 ─────────────
     r.page("keyboard", [](const Ctx& c) {
         Page p;
         p.title = L"Клавиатура";
         p.toolbarTitleAlways = true;
         p.helpUri = L"ms-settings:keyboard";
-        // [≈] macOS: «Частота повтора» и «Задержка до повтора» — ползунки с подписями у краёв
-        Row speed = slider("kb.repeat", L"Частота повтора клавиш", 0, 31, [] { return (double)win::spiUint(SPI_GETKEYBOARDSPEED); },
-                           [](double v, bool final) {
-                               if (final) win::setSpi(SPI_SETKEYBOARDSPEED, (UINT)std::lround(v));
+        // [M] s8: «Частота автоповтора клавиши» и «Задержка до начала автоповтора» — два ползунка рядом
+        Row rep;
+        rep.kind = Kind::SliderPair;
+        rep.id = "kb.repeat";
+        rep.title = L"Частота автоповтора клавиши";
+        rep.minLabel = L"Выкл.  Медленно";
+        rep.maxLabel = L"Быстро";
+        rep.min = 0;
+        rep.max = 31;
+        rep.number = [] { return (double)win::spiUint(SPI_GETKEYBOARDSPEED); };
+        rep.setNumber = [](double v, bool final) {
+            if (final) win::setSpi(SPI_SETKEYBOARDSPEED, (UINT)std::lround(v));
+        };
+        rep.title2 = L"Задержка до начала автоповтора";
+        rep.minLabel2 = L"Длинная";
+        rep.maxLabel2 = L"Короткая";
+        rep.min2 = 0;
+        rep.max2 = 3;
+        rep.number2 = [] { return 3.0 - win::spiUint(SPI_GETKEYBOARDDELAY); };
+        rep.setNumber2 = [](double v, bool final) {
+            if (final) win::setSpi(SPI_SETKEYBOARDDELAY, (UINT)(3 - std::lround(v)));
+        };
+        rep.keywords = {"повтор", "задержка", "автоповтор"};
+        p.groups.push_back(group({rep}));
+        // [M] s8: «Клавиатурная навигация» (Windows: подчёркивание клавиш доступа, Tab между элементами) и «Сочетания клавиш…»
+        Row nav = toggle("kb.cues", L"Клавиатурная навигация", [] { return win::spiBool(SPI_GETKEYBOARDCUES); },
+                         [](bool on) { win::setSpi(SPI_SETKEYBOARDCUES, 0, (void*)(uintptr_t)(on ? 1 : 0)); },
+                         L"Клавиатурная навигация для перемещения между элементами: буквы для быстрого доступа в меню и кнопках Windows "
+                         L"подчёркнуты всегда. Клавиша Tab перемещает фокус вперёд, сочетание Shift-Tab — назад.");
+        Row keys = button("kb.shortcuts", L"", L"Сочетания клавиш…", [c] {
+            Sheet s;
+            s.title = L"Сочетания клавиш";
+            const Theme& th = c.theme();
+            s.groups.push_back(group({info("sc.spotlight", L"Spotlight", th.spotlightHotkey), info("sc.cc", L"Пункт управления", L"Win + A"),
+                                      info("sc.notif", L"Центр уведомлений", L"Win + N"), info("sc.lang", L"Сменить раскладку", L"Win + Пробел"),
+                                      info("sc.shot", L"Снимок экрана", L"Win + Shift + S"), info("sc.lock", L"Заблокировать экран", L"Win + L"),
+                                      info("sc.quit", L"Выйти из TahoeShell", L"Ctrl + Alt + Shift + Q")}));
+            s.groups.push_back(group({button("sc.spotlight.set", L"Сочетание Spotlight", L"Изменить…", [c] {
+                c.win->closeSheet();
+                c.navigate("spotlight");
+            })}));
+            s.buttons.push_back({L"Готово", {}, true, true});
+            c.sheet(std::move(s));
+        });
+        p.groups.push_back(group({nav, keys}));
+        // [M] s8 «Ввод текста»: «Источники ввода — США и Русская  Изменить…», «Замены текста…»
+        {
+            std::wstring names;
+            HKL list[32];
+            const int n = GetKeyboardLayoutList(32, list);
+            std::vector<std::wstring> seen;
+            for (int i = 0; i < n; ++i) {
+                const std::wstring nm = layoutName(list[i]);
+                if (std::find(seen.begin(), seen.end(), nm) != seen.end()) continue;
+                seen.push_back(nm);
+            }
+            for (size_t i = 0; i < seen.size(); ++i) names += (i == 0 ? L"" : i + 1 == seen.size() ? L" и " : L", ") + seen[i];
+            const wchar_t* toggleKey = L"Keyboard Layout\\Toggle";
+            Row sw = popup("kb.switch", L"Переключать раскладку",
+                           {opt("1", L"Alt + Shift"), opt("2", L"Ctrl + Shift"), opt("4", L"Ё (`)"), opt("3", L"Не назначено")},
+                           [toggleKey] {
+                               std::wstring v = win::regString(HKEY_CURRENT_USER, toggleKey, L"Hotkey", L"1");
+                               return narrow(v.empty() ? L"1" : v);
+                           },
+                           [toggleKey](const std::string& v) {
+                               win::setRegString(HKEY_CURRENT_USER, toggleKey, L"Hotkey", widen(v));
+                               win::setRegString(HKEY_CURRENT_USER, toggleKey, L"Language Hotkey", widen(v));
+                               win::setSpi(SPI_SETLANGTOGGLE, 0);
                            });
-        speed.step = 1;
-        speed.minLabel = L"Выкл. медленно";
-        speed.maxLabel = L"быстро";
-        speed.wide = true;
-        speed.ticks = 8;
-        Row delay = slider("kb.delay", L"Задержка до начала повтора", 0, 3, [] { return 3.0 - win::spiUint(SPI_GETKEYBOARDDELAY); },
-                           [](double v, bool final) {
-                               if (final) win::setSpi(SPI_SETKEYBOARDDELAY, (UINT)(3 - std::lround(v)));
-                           });
-        delay.step = 1;
-        delay.minLabel = L"долго";
-        delay.maxLabel = L"коротко";
-        delay.wide = true;
-        delay.ticks = 4;
-        p.groups.push_back(group({speed, delay}));
-        // Источники ввода: раскладки Windows
-        std::vector<Row> langs;
-        HKL list[32];
-        const int n = GetKeyboardLayoutList(32, list);
-        for (int i = 0; i < n; ++i) {
-            Row row = info("kb.layout." + std::to_string(i), layoutName(list[i]), L"");
-            row.icon = icon("keyboard.fill", tint::gray, 0.58f);
-            langs.push_back(row);
+            // Строка как у Mac: подпись слева, раскладки серым и кнопка «Изменить…» справа
+            Row sources = button("kb.layouts.edit", L"Источники ввода", L"Изменить…", [c] { c.openWindows(L"ms-settings:keyboard"); });
+            sources.note = names;
+            sources.keywords = {"раскладка", "язык ввода", narrow(names)};
+            Row repl = button("kb.replace", L"", L"Замены текста…", [c] { c.openWindows(L"ms-settings:typing"); });
+            p.groups.push_back(group({sources, sw, repl}, L"Ввод текста"));
         }
-        langs.push_back(button("kb.layouts.edit", L"", L"Изменить…", [c] { c.openWindows(L"ms-settings:keyboard"); }));
-        p.groups.push_back(group(langs, L"Источники ввода"));
-        const wchar_t* toggleKey = L"Keyboard Layout\\Toggle";
-        p.groups.push_back(group({popup("kb.switch", L"Переключать раскладку",
-                                        {opt("1", L"Alt + Shift"), opt("2", L"Ctrl + Shift"), opt("4", L"Ё (`)"), opt("3", L"Не назначено")},
-                                        [toggleKey] {
-                                            std::wstring v = win::regString(HKEY_CURRENT_USER, toggleKey, L"Hotkey", L"1");
-                                            return narrow(v.empty() ? L"1" : v);
-                                        },
-                                        [toggleKey](const std::string& v) {
-                                            win::setRegString(HKEY_CURRENT_USER, toggleKey, L"Hotkey", widen(v));
-                                            win::setRegString(HKEY_CURRENT_USER, toggleKey, L"Language Hotkey", widen(v));
-                                            win::setSpi(SPI_SETLANGTOGGLE, 0);
-                                        })}));
-        p.buttons.push_back(footer(L"Сочетания клавиш…", [c] { c.navigate("spotlight"); }));
+        // [M] s8 «Диктовка» — голосовой ввод Windows (Win + H)
+        {
+            Row dict = text("kb.dictation", L"Используйте голосовой ввод, когда хотите набрать текст. Чтобы начать диктовать, нажмите Win + H "
+                                            L"в любом поле ввода.");
+            dict.icon = Icon::plain("mic.fill", Color{0.56f, 0.56f, 0.58f, 1});
+            Row langs = button("kb.dict.lang", L"Языки", L"Изменить…", [c] { c.openWindows(L"ms-settings:speech"); });
+            Row mic = button("kb.dict.mic", L"Микрофон", L"Настроить…", [c] { c.navigate("sound"); });
+            p.groups.push_back(group({dict, langs, mic}, L"Диктовка"));
+        }
+        p.buttons.push_back(footer(L"Настроить клавиатуру…", [c] { c.openWindows(L"ms-settings:bluetooth"); }));
         return p;
     });
 
-    // ───────────── Мышь ─────────────
+    // ───────────── Мышь [M] s8 ─────────────
     r.page("mouse", [](const Ctx& c) {
         Page p;
         p.title = L"Мышь";
         p.toolbarTitleAlways = true;
         p.helpUri = L"ms-settings:mousetouchpad";
-        Row speed = slider("mouse.speed", L"Скорость перемещения", 1, 20, [] { return (double)win::spiUint(SPI_GETMOUSESPEED, 10); },
-                           [](double v, bool) { win::setSpi(SPI_SETMOUSESPEED, 0, (void*)(uintptr_t)std::lround(v)); });
+        // [M] s8: ползунки справа с подписями «Медленно … Быстро» под дорожкой и делениями
+        auto labeled = [](Row r, int ticks) {
+            r.minLabel = L"Медленно";
+            r.maxLabel = L"Быстро";
+            r.ticks = ticks;
+            return r;
+        };
+        Row speed = labeled(slider("mouse.speed", L"Скорость перемещения", 1, 20, [] { return (double)win::spiUint(SPI_GETMOUSESPEED, 10); },
+                                   [](double v, bool) { win::setSpi(SPI_SETMOUSESPEED, 0, (void*)(uintptr_t)std::lround(v)); }),
+                            10);
         speed.step = 1;
-        speed.minLabel = L"медленно";
-        speed.maxLabel = L"быстро";
-        speed.wide = true;
-        speed.ticks = 10;
-        Row dbl = slider("mouse.double", L"Скорость двойного нажатия", 0, 1,
-                         [] { return 1.0 - std::clamp((GetDoubleClickTime() - 200.0) / 700.0, 0.0, 1.0); },
-                         [](double v, bool final) {
-                             if (!final) return;
-                             const UINT ms = (UINT)std::lround(200 + (1.0 - v) * 700);
-                             SetDoubleClickTime(ms);
-                             win::setRegString(HKEY_CURRENT_USER, L"Control Panel\\Mouse", L"DoubleClickSpeed", std::to_wstring(ms));
-                         });
-        dbl.minLabel = L"медленно";
-        dbl.maxLabel = L"быстро";
-        dbl.wide = true;
-        dbl.ticks = 8;
-        Row wheel = slider("mouse.wheel", L"Скорость прокрутки", 1, 20, [] { return (double)win::spiUint(SPI_GETWHEELSCROLLLINES, 3); },
-                           [](double v, bool final) {
-                               if (final) win::setSpi(SPI_SETWHEELSCROLLLINES, (UINT)std::lround(v));
-                           });
+        // «Вспомогательное нажатие» Mac — то же, что основная кнопка мыши Windows
+        Row secondary = popup("mouse.primary", L"Вспомогательное нажатие", {opt("left", L"Нажатие справа"), opt("right", L"Нажатие слева")},
+                              [] { return std::string(GetSystemMetrics(SM_SWAPBUTTON) ? "right" : "left"); },
+                              [](const std::string& v) {
+                                  SwapMouseButton(v == "right");
+                                  win::setRegString(HKEY_CURRENT_USER, L"Control Panel\\Mouse", L"SwapMouseButtons", v == "right" ? L"1" : L"0");
+                              });
+        secondary.keywords = {"основная кнопка", "правая кнопка", "левша"};
+        Row dbl = labeled(slider("mouse.double", L"Скорость двойного нажатия", 0, 1,
+                                 [] { return 1.0 - std::clamp((GetDoubleClickTime() - 200.0) / 700.0, 0.0, 1.0); },
+                                 [](double v, bool final) {
+                                     if (!final) return;
+                                     const UINT ms = (UINT)std::lround(200 + (1.0 - v) * 700);
+                                     SetDoubleClickTime(ms);
+                                     win::setRegString(HKEY_CURRENT_USER, L"Control Panel\\Mouse", L"DoubleClickSpeed", std::to_wstring(ms));
+                                 }),
+                          11);
+        Row wheel = labeled(slider("mouse.wheel", L"Скорость прокрутки", 1, 20, [] { return (double)win::spiUint(SPI_GETWHEELSCROLLLINES, 3); },
+                                   [](double v, bool final) {
+                                       if (final) win::setSpi(SPI_SETWHEELSCROLLLINES, (UINT)std::lround(v));
+                                   }),
+                            8);
         wheel.step = 1;
-        wheel.minLabel = L"медленно";
-        wheel.maxLabel = L"быстро";
-        wheel.wide = true;
-        wheel.ticks = 8;
-        p.groups.push_back(group({speed, dbl, wheel}));
+        p.groups.push_back(group({speed, secondary, dbl, wheel}));
         p.groups.push_back(group({
-            popup("mouse.primary", L"Основная кнопка мыши", {opt("left", L"Левая"), opt("right", L"Правая")},
-                  [] { return std::string(GetSystemMetrics(SM_SWAPBUTTON) ? "right" : "left"); },
-                  [](const std::string& v) {
-                      SwapMouseButton(v == "right");
-                      win::setRegString(HKEY_CURRENT_USER, L"Control Panel\\Mouse", L"SwapMouseButtons", v == "right" ? L"1" : L"0");
-                  }),
             toggle("mouse.precision", L"Повышенная точность указателя",
                    [] {
                        int acc[3] = {};
@@ -165,7 +207,8 @@ void registerDevicePanes(Registry& r) {
                    [] { return win::regDword(HKEY_CURRENT_USER, L"Control Panel\\Desktop", L"MouseWheelRouting", 2) == 2; },
                    [](bool on) { win::setRegDword(HKEY_CURRENT_USER, L"Control Panel\\Desktop", L"MouseWheelRouting", on ? 2 : 0); }),
         }));
-        p.buttons.push_back(footer(L"Указатели…", [c] { c.open(L"control.exe", L"main.cpl,,1"); }));
+        p.buttons.push_back(footer(L"Дополнительно…", [c] { c.open(L"control.exe", L"main.cpl"); }));
+        p.buttons.push_back(footer(L"Настроить мышь Bluetooth…", [c] { c.navigate("bluetooth"); }));
         return p;
     });
 

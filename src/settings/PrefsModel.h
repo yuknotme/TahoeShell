@@ -94,6 +94,8 @@ struct Row {
     std::wstring link;             // «Подробнее…» в конце описания
     std::function<void()> linkAction;
     std::wstring value;            // значение справа (Info, Nav), подпись кнопки (Button)
+    std::wstring note;             // Button: серый текст перед кнопкой («США и Русская  Изменить…» [M] s8)
+    float iconSize = 0;            // сторона значка слева, pt (0 — 22, а у строки с подзаголовком — 30)
     Icon icon;
     bool enabled = true;
     bool bold = false;             // подпись полужирным (заголовок раздела внутри группы)

@@ -101,6 +101,7 @@ public:
     RECT screenRect() const { return rect_; }
     float shadowMargin() const { return shadowMargin_; }
     void moveTo(int x, int y);                 // левый верхний угол окна на экране
+    void setHeight(int h);                     // высота окна в px (снимки: окно той же высоты, что на записи Mac)
 
     // Самопроверка
     void testClick(float xPt, float yPt);                 // нажать и отпустить в точке окна (pt)
@@ -332,6 +333,10 @@ public:
 
 private:
     float descHeight(const Row& r, float width);
+    // Длинная подпись переносится, а не обрезается [M] s8 («Выключать дисплей в неактивном режиме при работе / от сети
+    // питания»): сколько строк займёт подпись строки шириной width
+    int titleLines(const Row& r, float width);
+    float heightOneLine(const Row& r, float width);
     void drawText(ID2D1DeviceContext* d2d, const Row& r, RectF textArea, float topY);
     PrefsWindow& w_;
 };

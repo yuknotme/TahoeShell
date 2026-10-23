@@ -1047,6 +1047,26 @@ void registerMediaPanes(Registry& r) {
             }
         };
         p.groups.push_back(group({list}));
+        {
+            std::vector<Option> to;
+            for (int m : {1, 2, 3, 5, 10, 15, 20, 30}) to.push_back(opt(std::to_string(m * 60), ruCount(m, L"минута", L"минуты", L"минут")));
+            to.push_back(opt("3600", L"1 час"));
+            to.push_back(opt("0", L"Никогда", true));
+            Row when = popup("lock.saver", L"Запускать заставку при бездействии", to,
+                             [] {
+                                 if (!win::screenSaverActive()) return std::string("0");
+                                 const UINT t = win::screenSaverTimeout();
+                                 UINT best = 60;
+                                 for (UINT s : {60u, 120u, 180u, 300u, 600u, 900u, 1200u, 1800u, 3600u})
+                                     if ((t > s ? t - s : s - t) < (t > best ? t - best : best - t)) best = s;
+                                 return std::to_string(best);
+                             },
+                             [c](const std::string& v) {
+                                 win::setScreenSaver((UINT)std::stoul(v));
+                                 c.refresh();
+                             });
+            p.groups.push_back(group({when}));
+        }
         if (!cur.empty()) {
             p.buttons.push_back(footer(L"Параметры…", [c, cur] { c.open(cur, L"/c"); }));
             p.buttons.push_back(footer(L"Просмотр", [c, cur] { c.open(cur, L"/s"); }));

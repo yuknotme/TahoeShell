@@ -56,11 +56,42 @@ namespace {
 // образцы цвета, ползунок с флажком или подписями под ним
 bool topAligned(const Row& r) {
     if (r.kind == Kind::Tiles || r.kind == Kind::Swatches) return true;
-    return r.kind == Kind::Slider && !r.wide && (!r.checkTitle.empty() || !r.minLabel.empty() || !r.maxLabel.empty());
+    if (r.kind == Kind::Slider && r.wide) return true;
+    return r.kind == Kind::Slider && (!r.checkTitle.empty() || !r.minLabel.empty() || !r.maxLabel.empty());
 }
 } // namespace
 
+int RowPainter::titleLines(const Row& r, float width) {
+    if (r.title.empty() || r.subtitle.size()) return 1;
+    const auto& t = w_.T();
+    auto P = [&](float v) { return w_.pt(v); };
+    float controlW = 0;
+    switch (r.kind) {
+    case Kind::Switch: controlW = P(t.switchWidth) + P(t.controlGap); break;
+    case Kind::Popup: controlW = popupWidth(r) + P(t.controlGap) + (r.accessory.empty() ? 0 : P(t.accessorySize) + P(t.accessoryGap)); break;
+    case Kind::Button:
+        controlW = buttonWidth(r.value) + P(t.controlGap);
+        if (!r.note.empty()) controlW += design().measure(w_.font(t.textSize), r.note) + P(t.valueGap);
+        break;
+    case Kind::Info: controlW = width / 2; break;
+    default: return 1;
+    }
+    const float textLeft = hasIcon(r) ? P(t.rowTextX) : P(t.rowInset) + P((float)r.indent * 30);
+    const float tw = width - textLeft - P(t.rowInset) - controlW;
+    const Font f = w_.font(t.textSize, r.bold ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_REGULAR);
+    if (tw <= P(40) || design().measure(f, r.title) <= tw + 0.5f) return 1;
+    auto lay = w_.wrapped(f, r.title, tw, P(16));
+    DWRITE_TEXT_METRICS m{};
+    if (!lay || FAILED(lay->GetMetrics(&m))) return 1;
+    return std::max(1, (int)m.lineCount);
+}
+
 float RowPainter::height(const Row& r, float width) {
+    const float extra = w_.pt(16) * (float)(titleLines(r, width) - 1);
+    return heightOneLine(r, width) + extra;
+}
+
+float RowPainter::heightOneLine(const Row& r, float width) {
     const auto& t = w_.T();
     auto P = [&](float v) { return w_.pt(v); };
     const float textLeft = hasIcon(r) ? P(t.rowTextX) : P(t.rowInset) + P((float)r.indent * 30);
@@ -380,8 +411,18 @@ void RowPainter::drawText(ID2D1DeviceContext* d2d, const Row& r, RectF area, flo
     const PrefsColors& C = w_.C();
     const float a = r.enabled ? 1.0f : 0.45f;
     const Font f = w_.font(t.textSize, r.bold ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_REGULAR);
-    design().drawText(d2d, f, r.title, D2D1::RectF(area.x, topY, area.right(), topY + w_.pt(16)), w_.brush(C.label, a));
     float y = topY + w_.pt(16);
+    if (!r.title.empty() && r.subtitle.empty() && design().measure(f, r.title) > area.w + 0.5f && area.w > w_.pt(40)) {
+        // Не влезает — переносится на следующие строки (как у Mac), а не обрезается
+        if (auto lay = w_.wrapped(f, r.title, area.w, w_.pt(16))) {
+            DWRITE_TEXT_METRICS m{};
+            lay->GetMetrics(&m);
+            d2d->DrawTextLayout(D2D1::Point2F(area.x, topY), lay.Get(), w_.brush(C.label, a));
+            y = topY + w_.pt(16) * (float)std::max<UINT32>(1, m.lineCount);
+        }
+    } else {
+        design().drawText(d2d, f, r.title, D2D1::RectF(area.x, topY, area.right(), topY + w_.pt(16)), w_.brush(C.label, a));
+    }
     if (!r.subtitle.empty()) {
         float x = area.x;
         if (r.statusColor.a > 0) {
@@ -416,17 +457,19 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
     const RectF c = control(r, row);
     // [M] s2: у строки состояния («● Сеть Wi-Fi выключена» + «Подробнее…») текст — на первой строке, кнопка — по центру
     const bool oneLine = !topAligned(r) && r.kind != Kind::Status && r.desc.empty() && r.link.empty() && r.subtitle.empty();
-    const float textTop = oneLine ? row.cy() - P(8) : row.y + P(t.rowPadV);
+    const int lines = titleLines(r, row.w);
+    const float textTop = oneLine ? row.cy() - P(8) * (float)lines : row.y + P(t.rowPadV);
     float textLeft = row.x + P(t.rowInset) + P((float)r.indent * 30);
     (void)rowHover;
     (void)hoverPart;
 
     // Значок слева (строки-переходы, строки приложений); у строки-флажка значок — после флажка
     if (hasIcon(r) && r.kind != Kind::Check) {
-        const float s = P(r.subtitle.empty() ? t.rowIcon : 30);
+        const bool big = !r.subtitle.empty() && r.iconSize <= 0;
+        const float s = P(r.iconSize > 0 ? r.iconSize : big ? 30 : t.rowIcon);
         const float cy = oneLine ? row.cy() : row.y + P(t.rowPadV) + (r.subtitle.empty() ? P(8) : P(16));
         w_.drawIcon(d2d, r.icon, RectF{row.x + P(t.rowIconX) - s / 2, cy - s / 2, s, s}, a);
-        textLeft = row.x + P(r.subtitle.empty() ? t.rowTextX : 50);
+        textLeft = row.x + P(big ? 50 : t.rowTextX);
     }
 
     switch (r.kind) {
@@ -555,11 +598,12 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
                           w_.brush(C.secondaryLabel, a));
     } else if (r.kind == Kind::Text) {
         Row tr = r;
-        if (auto lay = w_.wrapped(w_.font(t.descSize), r.desc + (r.link.empty() ? L"" : L" " + r.link), row.w - P(t.rowInset) * 2, P(t.descLine))) {
+        // Текст со значком слева («Диктовка» [M] s8) — правее значка
+        if (auto lay = w_.wrapped(w_.font(t.descSize), r.desc + (r.link.empty() ? L"" : L" " + r.link), row.right() - P(t.rowInset) - textLeft, P(t.descLine))) {
             ComPtr<ID2D1SolidColorBrush> link;
             if (!r.link.empty() && SUCCEEDED(d2d->CreateSolidColorBrush(toD2D(C.link), &link)))
                 lay->SetDrawingEffect(link.Get(), DWRITE_TEXT_RANGE{(UINT32)(r.desc.size() + 1), (UINT32)r.link.size()});
-            d2d->DrawTextLayout(D2D1::Point2F(row.x + P(t.rowInset), row.y + P(t.rowPadV)), lay.Get(), w_.brush(C.secondaryLabel, a));
+            d2d->DrawTextLayout(D2D1::Point2F(textLeft, row.y + P(t.rowPadV)), lay.Get(), w_.brush(C.secondaryLabel, a));
         }
     } else if (r.kind != Kind::SliderPair && r.kind != Kind::Radio && r.kind != Kind::Progress && !(r.kind == Kind::Custom && r.draw) && !(r.kind == Kind::Segmented && r.wide) &&
                !(r.kind == Kind::List && (r.title.empty() || r.wide))) {
@@ -591,7 +635,12 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
         }
         break;
     }
-    case Kind::Button: drawButton(d2d, c, r.value, pressPart == 0, r.enabled); break;
+    case Kind::Button:
+        if (!r.note.empty())
+            design().drawText(d2d, w_.font(t.textSize, DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Trailing), r.note,
+                              D2D1::RectF(row.cx() - P(80), c.cy() - P(8), c.x - P(t.valueGap), c.cy() + P(8)), w_.brush(C.secondaryLabel, a), true);
+        drawButton(d2d, c, r.value, pressPart == 0, r.enabled);
+        break;
     case Kind::Status:
         if (!r.value.empty()) drawButton(d2d, c, r.value, pressPart == 0, r.enabled);
         break;
@@ -962,6 +1011,10 @@ int RowPainter::hit(const Row& r, RectF row, float x, float y) {
             aw = (r.set ? c.x - P(t.controlGap) : row.right() - P(t.rowInset)) - ax;
         } else if (r.kind == Kind::Text) {
             ay = row.y + P(t.rowPadV);
+            if (hasIcon(r)) {
+                ax = row.x + P(t.rowTextX);
+                aw = row.right() - P(t.rowInset) - ax;
+            }
         }
         if (auto lay = w_.wrapped(w_.font(header ? t.headerDescSize : t.descSize), text, aw, P(header ? t.headerDescLine : t.descLine))) {
             if (header) lay->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);

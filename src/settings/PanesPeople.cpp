@@ -23,19 +23,50 @@ struct Capability {
     const char* symbol;
     Color tint;
     const wchar_t* what;
+    int kind;
 };
 
 const Capability kCaps[] = {
-    {"location", L"location", L"Службы геолокации", "location.fill", {0.0f, 0.48f, 1.0f, 1}, L"определять ваше местоположение"},
-    {"camera", L"webcam", L"Камера", "camera.fill", {0.56f, 0.56f, 0.58f, 1}, L"пользоваться камерой"},
-    {"microphone", L"microphone", L"Микрофон", "mic.fill", {1.0f, 0.58f, 0.0f, 1}, L"пользоваться микрофоном"},
-    {"contacts", L"contacts", L"Контакты", "person.crop.circle.fill", {0.56f, 0.56f, 0.58f, 1}, L"читать ваши контакты"},
-    {"calendars", L"appointments", L"Календари", "calendar", {1.0f, 0.23f, 0.19f, 1}, L"читать ваш календарь"},
-    {"pictures", L"picturesLibrary", L"Фото", "photo.fill", {0.2f, 0.68f, 0.9f, 1}, L"открывать папку «Изображения»"},
-    {"documents", L"documentsLibrary", L"Документы", "doc.fill", {0.0f, 0.48f, 1.0f, 1}, L"открывать папку «Документы»"},
-    {"files", L"broadFileSystemAccess", L"Файлы и папки", "folder.fill", {0.0f, 0.48f, 1.0f, 1}, L"открывать все файлы"},
-    {"screenshots", L"graphicsCaptureProgrammatic", L"Запись экрана", "rectangle.dashed.badge.record", {1.0f, 0.23f, 0.19f, 1}, L"записывать экран"},
+    {"location", L"location", L"Службы геолокации", "location.fill", {0.0f, 0.48f, 1.0f, 1}, L"определять вашу геопозицию", 0},
+    {"contacts", L"contacts", L"Контакты", "person.crop.circle.fill", {0.56f, 0.56f, 0.58f, 1}, L"читать ваши контакты", 1},
+    {"calendars", L"appointments", L"Календари", "calendar", {1.0f, 0.23f, 0.19f, 1}, L"читать ваш календарь", 1},
+    {"email", L"email", L"Электронная почта", "envelope.fill", {0.0f, 0.48f, 1.0f, 1}, L"читать и отправлять почту", 1},
+    {"tasks", L"userDataTasks", L"Задачи", "checklist", {1.0f, 0.58f, 0.0f, 1}, L"читать ваши задачи", 1},
+    {"calls", L"phoneCallHistory", L"Журнал вызовов", "phone.fill", {0.2f, 0.78f, 0.35f, 1}, L"читать журнал вызовов", 1},
+    {"messages", L"chat", L"Сообщения", "message.fill", {0.2f, 0.78f, 0.35f, 1}, L"читать и отправлять сообщения", 1},
+    {"documents", L"documentsLibrary", L"Документы", "doc.fill", {0.0f, 0.48f, 1.0f, 1}, L"открывать папку «Документы»", 1},
+    {"files", L"broadFileSystemAccess", L"Файлы и папки", "folder.fill", {0.0f, 0.48f, 1.0f, 1}, L"открывать все файлы", 1},
+    {"music", L"musicLibrary", L"Музыка", "music.note", {0.98f, 0.24f, 0.33f, 1}, L"открывать папку «Музыка»", 1},
+    {"pictures", L"picturesLibrary", L"Фото", "photo.fill", {0.2f, 0.68f, 0.9f, 1}, L"открывать папку «Изображения»", 1},
+    {"videos", L"videosLibrary", L"Видео", "film.fill", {0.37f, 0.36f, 0.9f, 1}, L"открывать папку «Видео»", 1},
+    {"camera", L"webcam", L"Камера", "camera.fill", {0.56f, 0.56f, 0.58f, 1}, L"пользоваться камерой", 2},
+    {"microphone", L"microphone", L"Микрофон", "mic.fill", {1.0f, 0.58f, 0.0f, 1}, L"пользоваться микрофоном", 2},
+    {"screenshots", L"graphicsCaptureProgrammatic", L"Запись экрана", "record.circle", {1.0f, 0.23f, 0.19f, 1}, L"записывать экран", 2},
+    {"notifications", L"userNotificationListener", L"Уведомления", "bell.badge.fill", {1.0f, 0.23f, 0.19f, 1}, L"читать ваши уведомления", 2},
+    {"account", L"userAccountInformation", L"Сведения об учётной записи", "person.text.rectangle", {0.56f, 0.56f, 0.58f, 1},
+     L"читать имя и фото учётной записи", 2},
+    {"radios", L"radios", L"Радиомодули", "antenna.radiowaves.left.and.right", {0.56f, 0.56f, 0.58f, 1}, L"включать Bluetooth и Wi‑Fi", 2},
+    {"bluetooth", L"bluetoothSync", L"Bluetooth", "dot.radiowaves.left.and.right", {0.0f, 0.48f, 1.0f, 1}, L"связываться с устройствами Bluetooth", 2},
 };
+
+// Сколько приложений получили доступ (значение «Allow» у упакованных и у классических программ)
+int consentCount(const std::wstring& key) {
+    int n = 0;
+    auto allowed = [](const std::wstring& k) { return toLower(win::regString(HKEY_CURRENT_USER, k.c_str(), L"Value", L"")) == L"allow"; };
+    for (const std::wstring& sub : win::regSubkeys(HKEY_CURRENT_USER, key.c_str()))
+        if (sub != L"NonPackaged" && allowed(key + L"\\" + sub)) ++n;
+    const std::wstring np = key + L"\\NonPackaged";
+    for (const std::wstring& sub : win::regSubkeys(HKEY_CURRENT_USER, np.c_str()))
+        if (allowed(np + L"\\" + sub)) ++n;
+    return n;
+}
+
+// Порядок как у Mac: сначала по-русски по алфавиту, латиница — после
+bool ruFirstLess(const std::wstring& a, const std::wstring& b) {
+    const bool la = !a.empty() && a[0] < 0x400, lb = !b.empty() && b[0] < 0x400;
+    if (la != lb) return lb;
+    return CompareStringEx(L"ru-RU", NORM_IGNORECASE, a.c_str(), -1, b.c_str(), -1, nullptr, nullptr, 0) == CSTR_LESS_THAN;
+}
 
 bool consentAllowed(const std::wstring& key) {
     return toLower(win::regString(HKEY_CURRENT_USER, key.c_str(), L"Value", L"Allow")) != L"deny";
@@ -75,8 +106,19 @@ std::wstring bitlockerState() {
 
 struct User {
     std::wstring name, full;
-    bool admin = false, disabled = false, current = false;
+    bool admin = false, disabled = false, current = false, guest = false;
 };
+
+// Встроенная учётная запись «Гость» — RID 501 (имя у неё на языке Windows)
+bool isGuest(const std::wstring& name) {
+    BYTE sid[SECURITY_MAX_SID_SIZE];
+    DWORD sidLen = sizeof(sid), domLen = 256;
+    wchar_t dom[256];
+    SID_NAME_USE use;
+    if (!LookupAccountNameW(nullptr, name.c_str(), sid, &sidLen, dom, &domLen, &use)) return false;
+    const UCHAR n = *GetSidSubAuthorityCount(sid);
+    return n > 0 && *GetSidSubAuthority(sid, n - 1) == DOMAIN_USER_RID_GUEST;
+}
 
 std::vector<User> localUsers() {
     std::vector<User> out;
@@ -94,6 +136,7 @@ std::vector<User> localUsers() {
             x.admin = u[i].usri2_priv == USER_PRIV_ADMIN;
             x.disabled = (u[i].usri2_flags & UF_ACCOUNTDISABLE) != 0;
             x.current = _wcsicmp(x.name.c_str(), me) == 0;
+            x.guest = isGuest(x.name);
             out.push_back(x);
         }
         NetApiBufferFree(buf);
@@ -175,32 +218,75 @@ void registerPeoplePanes(Registry& r) {
         p.title = L"Конфиденциальность и безопасность";
         p.toolbarTitleAlways = true;
         p.helpUri = L"ms-settings:privacy";
-        std::vector<Row> rows;
+        p.groups.push_back(group({headerCard("priv.header", L"Конфиденциальность", icon("hand.raised.fill", tint::blue, 0.6f),
+                                             L"Вы можете управлять доступом приложений к данным, геопозиции, камере, микрофону и настройкам "
+                                             L"безопасности.",
+                                             L"Подробнее…", [c] { c.open(L"https://support.microsoft.com/windows/windows-privacy-faq"); })}));
+        std::vector<Row> loc, data, devices;
         for (const Capability& cap : kCaps) {
             const std::wstring key = std::wstring(kConsent) + L"\\" + cap.key;
             if (!win::regExists(HKEY_CURRENT_USER, key.c_str()) && !win::regExists(HKEY_LOCAL_MACHINE, key.c_str())) continue;
+            const bool on = consentAllowed(key);
+            const int n = consentCount(key);
             Row row = nav(std::string("priv.") + cap.id, cap.title, icon(cap.symbol, cap.tint, 0.58f), std::string("privacy/cap:") + cap.id);
-            row.value = consentAllowed(key) ? L"" : L"Выкл.";
-            rows.push_back(row);
+            if (cap.kind == 1) row.subtitle = !on ? L"Выкл." : n ? std::to_wstring(n) + L" приложен." : L"Нет";
+            else row.value = on ? std::to_wstring(n) : L"Выкл.";
+            row.iconSize = 22; // [M] s8: значок 22 и у строки с подзаголовком
+            row.keywords = {"доступ", "разрешения", narrow(cap.what)};
+            (cap.kind == 0 ? loc : cap.kind == 1 ? data : devices).push_back(row);
         }
-        p.groups.push_back(group(rows, L"Конфиденциальность"));
-        // Безопасность: Защитник, брандмауэр, BitLocker, безопасная загрузка, контроль учётных записей (как FileVault и Gatekeeper)
+        auto byTitle = [](const Row& a, const Row& b) { return ruFirstLess(a.title, b.title); };
+        std::sort(data.begin(), data.end(), byTitle);
+        std::sort(devices.begin(), devices.end(), byTitle);
+        if (!loc.empty()) p.groups.push_back(group(loc));
+        if (!data.empty()) p.groups.push_back(group(data));
+        if (!devices.empty()) p.groups.push_back(group(devices));
+        // [M] s8: «Аналитика и улучшения», «Реклама от Apple» — диагностика и реклама Windows
+        p.groups.push_back(group({action("priv.diag", L"Диагностика и отзывы", icon("chart.bar.fill", tint::blue, 0.56f),
+                                         [c] { c.openWindows(L"ms-settings:privacy-feedback"); }),
+                                  nav("priv.ads", L"Реклама и рекомендации", icon("megaphone.fill", tint::blue, 0.56f), "privacy/ads")}));
+        // Безопасность [M] s8: «Разрешить использование приложений из:», FileVault (у нас BitLocker), прочее Windows
         const bool secureBoot =
             win::regDword(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\SecureBoot\\State", L"UEFISecureBootEnabled", 0) != 0;
         const DWORD uac = win::regDword(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", L"ConsentPromptBehaviorAdmin", 5);
         const bool uacOn = win::regDword(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", L"EnableLUA", 1) != 0;
+        const std::wstring aic = toLower(win::regString(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer", L"AicEnabled", L"Anywhere"));
+        Row from = info("sec.from", L"Разрешить использование приложений из:",
+                        aic == L"storeonly" ? L"Только Microsoft Store" : aic == L"recommendations" || aic == L"prefersstore" ? L"Microsoft Store и предупреждать о других"
+                                                                                                                                : L"Из любого места");
+        from.info = true;
+        from.infoAction = [c] { c.openWindows(L"ms-settings:appsfeatures-app"); };
+        Row bl = nav("sec.bitlocker", L"Шифрование диска BitLocker", icon("lock.fill", tint::gray, 0.58f), {}, bitlockerState());
+        bl.action = [c] { c.open(L"control.exe", L"/name Microsoft.BitLockerDriveEncryption"); };
         Row av = action("sec.av", L"Защита от вирусов и угроз", icon("checkmark.shield.fill", tint::green, 0.58f), [c] { c.open(L"windowsdefender://threat"); },
                         wscState(WSC_SECURITY_PROVIDER_ANTIVIRUS));
-        Row fw = action("sec.fw", L"Брандмауэр", icon("flame.fill", tint::orange, 0.58f), [c] { c.navigate("network/firewall"); },
+        Row fw = action("sec.fw", L"Брандмауэр", icon("firewall.fill", tint::orange, 0.6f), [c] { c.navigate("network/firewall"); },
                         wscState(WSC_SECURITY_PROVIDER_FIREWALL));
-        Row bl = action("sec.bitlocker", L"Шифрование диска BitLocker", icon("lock.fill", tint::gray, 0.58f),
-                        [c] { c.open(L"control.exe", L"/name Microsoft.BitLockerDriveEncryption"); }, bitlockerState());
         Row sb = info("sec.secureboot", L"Безопасная загрузка", secureBoot ? L"Включена" : L"Выключена");
         Row ua = info("sec.uac", L"Контроль учётных записей", !uacOn ? L"Выключен" : uac == 0 ? L"Не уведомлять" : uac == 2 ? L"Всегда уведомлять" : L"Уведомлять");
-        p.groups.push_back(group({av, fw, bl, sb, ua}, L"Безопасность"));
+        p.groups.push_back(group({from, bl, av, fw, sb, ua}, L"Безопасность"));
         p.buttons.push_back(footer(L"Безопасность Windows…", [c] { c.open(L"windowsdefender:"); }));
         return p;
     });
+    // Реклама и рекомендации — на месте «Рекламы от Apple» [M] s8
+    r.page("privacy/ads", [](const Ctx& c) {
+        Page p;
+        p.title = L"Реклама и рекомендации";
+        p.helpUri = L"ms-settings:privacy-general";
+        (void)c;
+        const wchar_t* adv = L"Software\\Microsoft\\Windows\\CurrentVersion\\AdvertisingInfo";
+        const wchar_t* exp = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced";
+        const wchar_t* intl = L"Control Panel\\International\\User Profile";
+        p.groups.push_back(group(
+            {toggle("ads.id", L"Персонализированная реклама", [adv] { return win::regDword(HKEY_CURRENT_USER, adv, L"Enabled", 1) != 0; },
+                    [adv](bool on) { win::setRegDword(HKEY_CURRENT_USER, adv, L"Enabled", on ? 1 : 0); },
+                    L"Приложения могут показывать рекламу с учётом ваших интересов по рекламному идентификатору."),
+             toggle("ads.lang", L"Учитывать мой список языков на сайтах", [intl] { return win::regDword(HKEY_CURRENT_USER, intl, L"HttpAcceptLanguageOptOut", 0) == 0; },
+                    [intl](bool on) { win::setRegDword(HKEY_CURRENT_USER, intl, L"HttpAcceptLanguageOptOut", on ? 0 : 1); }),
+             toggle("ads.track", L"Учитывать запуски приложений в «Пуске» и поиске", [exp] { return win::regDword(HKEY_CURRENT_USER, exp, L"Start_TrackProgs", 1) != 0; },
+                    [exp](bool on) { win::setRegDword(HKEY_CURRENT_USER, exp, L"Start_TrackProgs", on ? 1 : 0); })}));
+        return p;
+    }, "privacy");
     r.page("privacy/cap", [](const Ctx& c) {
         const std::string id = c.param();
         const Capability* cap = nullptr;
@@ -213,14 +299,13 @@ void registerPeoplePanes(Registry& r) {
         p.title = cap->title;
         const std::wstring key = std::wstring(kConsent) + L"\\" + cap->key;
         const bool deviceDenied = toLower(win::regString(HKEY_LOCAL_MACHINE, key.c_str(), L"Value", L"Allow")) == L"deny";
+        // [M] s8: «Службы геолокации» — переключатель с описанием «Разрешить этим приложениям и службам …»
         Row master = toggle("cap.master", cap->title, [key] { return consentAllowed(key); }, [key](bool on) { setConsent(key, on); },
-                            std::wstring(L"Разрешить приложениям ") + cap->what + L".");
-        master.icon = icon(cap->symbol, cap->tint, 0.58f);
+                            std::wstring(L"Разрешить этим приложениям ") + cap->what + L".");
         if (deviceDenied) {
             master.enabled = false;
             master.desc = L"Доступ выключен для всего компьютера администратором.";
         }
-        p.groups.push_back(group({master}));
         // Приложения: упакованные (подразделы) и классические (NonPackaged)
         std::vector<Row> apps;
         auto addApps = [&](const std::wstring& base, bool packaged) {
@@ -241,8 +326,8 @@ void registerPeoplePanes(Registry& r) {
                     for (wchar_t& ch : exe)
                         if (ch == L'#') ch = L'\\';
                     row.icon = Icon::img(exe);
-                    const ULONGLONG used = 0;
-                    (void)used;
+                } else {
+                    row.icon = Icon::img(L"shell:AppsFolder\\" + sub + L"!App");
                 }
                 row.enabled = consentAllowed(key) && !deviceDenied;
                 apps.push_back(row);
@@ -250,8 +335,10 @@ void registerPeoplePanes(Registry& r) {
         };
         addApps(key, true);
         addApps(key + L"\\NonPackaged", false);
-        std::sort(apps.begin(), apps.end(), [](const Row& a, const Row& b) { return _wcsicmp(a.title.c_str(), b.title.c_str()) < 0; });
-        if (!apps.empty()) p.groups.push_back(group(apps, L"Приложения", std::wstring(L"Приложения, которые запрашивали доступ: ") + cap->what + L"."));
+        std::sort(apps.begin(), apps.end(), [](const Row& a, const Row& b) { return ruFirstLess(a.title, b.title); });
+        std::vector<Row> rows{master};
+        for (Row& a : apps) rows.push_back(std::move(a));
+        p.groups.push_back(group(rows));
         return p;
     }, "privacy");
 
@@ -261,16 +348,11 @@ void registerPeoplePanes(Registry& r) {
         p.title = L"Пароль для входа";
         p.toolbarTitleAlways = true;
         p.helpUri = L"ms-settings:signinoptions";
-        p.groups.push_back(group({button("pw.change", L"Пароль для входа", L"Изменить…", [c] { c.openWindows(L"ms-settings:signinoptions"); },
-                                         L"Пароль меняют в «Параметрах Windows» или сочетанием Ctrl+Alt+Del → «Изменить пароль».")}));
+        // [M] s8: одна строка «Для этого пользователя задан пароль входа.  Изменить…»
+        p.groups.push_back(group({button("pw.change", L"Для этого пользователя задан пароль входа.", L"Изменить…",
+                                         [c] { c.openWindows(L"ms-settings:signinoptions"); })}));
         p.groups.push_back(group({button("pw.hello", L"Windows Hello", L"Настроить…", [c] { c.openWindows(L"ms-settings:signinoptions"); },
-                                         L"Вход по лицу, отпечатку пальца или ПИН-коду.")}));
-        const wchar_t* desk = L"Control Panel\\Desktop";
-        p.groups.push_back(group({popup("pw.away", L"Требовать вход, если вы отошли",
-                                        {opt("0", L"Каждый раз"), opt("60", L"Через 1 мин"), opt("180", L"Через 3 мин"), opt("300", L"Через 5 мин"),
-                                         opt("900", L"Через 15 мин"), opt("4294967295", L"Никогда")},
-                                        [desk] { return std::to_string(win::regDword(HKEY_CURRENT_USER, desk, L"DelayLockInterval", 0)); },
-                                        [desk](const std::string& v) { win::setRegDword(HKEY_CURRENT_USER, desk, L"DelayLockInterval", (DWORD)std::stoul(v)); }),
+                                         L"Вход по лицу, отпечатку пальца или ПИН-коду."),
                                   toggle("pw.dynamic", L"Динамическая блокировка",
                                          [] { return win::regDword(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon", L"EnableGoodbye", 0) != 0; },
                                          [](bool on) { win::setRegDword(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon", L"EnableGoodbye", on ? 1 : 0); },
@@ -284,17 +366,57 @@ void registerPeoplePanes(Registry& r) {
         p.title = L"Пользователи и группы";
         p.toolbarTitleAlways = true;
         p.helpUri = L"ms-settings:otherusers";
+        // [M] s8: аватар, имя, под ним — тип; «ⓘ» справа. Сначала вы, потом администраторы, потом остальные, «Гость» — последним
+        std::vector<User> users = localUsers();
+        std::stable_sort(users.begin(), users.end(), [](const User& a, const User& b) {
+            if (a.current != b.current) return a.current;
+            if (a.guest != b.guest) return !a.guest;
+            return a.admin && !b.admin;
+        });
         std::vector<Row> rows;
-        for (const User& u : localUsers()) {
-            if (u.disabled && !u.current) continue;
-            Row row = info("user." + narrow(u.name), u.full.empty() ? u.name : u.full, u.admin ? L"Администратор" : L"Стандартная");
-            row.icon = u.current ? Icon{Icon::Type::Avatar, "", {}, {}, win::userPicture(), initials(win::userName())}
-                                 : icon("person.fill", tint::gray, 0.6f);
-            if (u.current) row.subtitle = L"Вы";
+        for (const User& u : users) {
+            if (u.disabled && !u.current && !u.guest) continue;
+            const std::wstring shown = u.guest ? L"Гость" : u.current ? win::userName() : (u.full.empty() ? u.name : u.full);
+            Row row = nav("user." + narrow(u.name), shown, Icon{}, {});
+            row.icon.type = Icon::Type::Avatar;
+            if (!u.guest) row.icon.text = initials(shown); // у «Гостя» — серый силуэт [M] s8
+            if (u.current) row.icon.image = win::userPicture();
+            row.subtitle = u.guest ? (u.disabled ? L"Выкл." : L"Вкл.") : u.admin ? L"Администратор" : L"Стандартная";
+            row.chevron = false;
+            row.info = true;
+            row.infoAction = [c, u, shown] {
+                Sheet s;
+                s.title = shown;
+                std::vector<Row> rows2{info("u.name", L"Имя учётной записи", u.name),
+                                       info("u.type", L"Тип", u.guest ? L"Гость" : u.admin ? L"Администратор" : L"Стандартная")};
+                if (!u.full.empty() && u.full != shown) rows2.insert(rows2.begin(), info("u.full", L"Полное имя", u.full));
+                s.groups.push_back(group(rows2));
+                if (u.current) s.groups.push_back(group({button("u.photo", L"Фото", L"Изменить…", [c] { c.openWindows(L"ms-settings:yourinfo"); })}));
+                else s.groups.push_back(group({button("u.change", L"Тип и удаление", L"Изменить…", [c] { c.openWindows(L"ms-settings:otherusers"); })}));
+                s.buttons.push_back({L"Готово", {}, true, true});
+                c.sheet(std::move(s));
+            };
             rows.push_back(row);
         }
         p.groups.push_back(group(rows));
-        p.buttons.push_back(footer(L"Добавить пользователя…", [c] { c.openWindows(L"ms-settings:otherusers"); }));
+        Row add;
+        add.kind = Kind::Buttons;
+        add.id = "users.add";
+        add.options = {opt("group", L"Добавить группу…"), opt("user", L"Добавить пользователя…")};
+        add.choose = [c](const std::string& k) {
+            if (k == "group") c.open(L"lusrmgr.msc");
+            else c.openWindows(L"ms-settings:otherusers");
+        };
+        Group ag = group({add});
+        ag.plain = true;
+        p.groups.push_back(ag);
+        const wchar_t* wl = L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon";
+        const bool autoLogon = win::regString(HKEY_LOCAL_MACHINE, wl, L"AutoAdminLogon", L"0") == L"1";
+        Row al = info("users.autologin", L"Автоматически входить как", autoLogon ? win::regString(HKEY_LOCAL_MACHINE, wl, L"DefaultUserName") : L"Выкл.");
+        al.info = true;
+        al.infoAction = [c] { c.open(L"netplwiz.exe"); };
+        p.groups.push_back(group({al, button("users.server", L"Сервер сетевых учетных записей", L"Изменить…",
+                                             [c] { c.openWindows(L"ms-settings:workplace"); })}));
         return p;
     });
 

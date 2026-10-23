@@ -264,6 +264,19 @@ int runElevatedAction(const std::vector<std::wstring>& a) {
     const std::wstring& what = a[0];
     const bool on = a.size() > 1 && a.back() == L"on";
     if (what == L"timesync") return run(L"w32tm.exe /resync /force") ? 0 : 1;
+    // «Устанавливать дату и время автоматически» (как «Параметры» Windows: тип синхронизации службы времени)
+    if (what == L"autotime") {
+        HKEY k = nullptr;
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\W32Time\\Parameters", 0, KEY_SET_VALUE, &k) != ERROR_SUCCESS) return 1;
+        const wchar_t* type = on ? L"NTP" : L"NoSync";
+        const bool ok = RegSetValueExW(k, L"Type", 0, REG_SZ, (const BYTE*)type, (DWORD)((wcslen(type) + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
+        RegCloseKey(k);
+        run(L"w32tm.exe /config /update");
+        if (on) run(L"w32tm.exe /resync /nowait");
+        return ok ? 0 : 1;
+    }
+    // «Автоматически устанавливать часовой пояс» — служба tzautoupdate: 3 — вручную (работает), 4 — отключена
+    if (what == L"autotz") return setDword(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\tzautoupdate", L"Start", on ? 3 : 4) ? 0 : 1;
     if (what == L"rdp")
         return setDword(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\Terminal Server", L"fDenyTSConnections", on ? 0 : 1) ? 0 : 1;
     if (what == L"startupsound")

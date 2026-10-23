@@ -43,6 +43,27 @@ inline Row header(std::wstring title, Icon ic, std::wstring desc, std::wstring l
     return r;
 }
 
+// Карточка-шапка панели [M] s5, s8 («Конфиденциальность», «Универсальный доступ», Spotlight): значок 30, название,
+// описание со ссылкой; без переключателя
+inline Row headerCard(std::string id, std::wstring title, Icon ic, std::wstring desc, std::wstring link = {}, std::function<void()> act = {}) {
+    Row r;
+    r.kind = Kind::HeaderRow;
+    r.id = std::move(id);
+    r.title = std::move(title);
+    r.icon = std::move(ic);
+    r.desc = std::move(desc);
+    r.link = std::move(link);
+    r.linkAction = std::move(act);
+    return r;
+}
+
+// Число и слово в нужной форме: 1 минута, 2 минуты, 5 минут
+inline std::wstring ruCount(long long n, const wchar_t* one, const wchar_t* few, const wchar_t* many) {
+    const long long m10 = n % 10, m100 = n % 100;
+    const wchar_t* w = (m10 == 1 && m100 != 11) ? one : (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) ? few : many;
+    return std::to_wstring(n) + L" " + w;
+}
+
 inline Row nav(std::string id, std::wstring title, Icon ic, std::string target, std::wstring value = {}) {
     Row r;
     r.kind = Kind::Nav;

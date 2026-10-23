@@ -103,8 +103,9 @@ const GUID kWakeTimers = {0xbd3b718a, 0x0680, 0x4d9d, {0x8a, 0xb2, 0xe1, 0xd2, 0
 
 std::vector<Option> timeoutOptions(bool withNever = true) {
     std::vector<Option> o;
-    for (int m : {1, 2, 3, 5, 10, 15, 20, 25, 30, 45}) o.push_back(opt(std::to_string(m * 60), std::to_wstring(m) + L" мин"));
-    for (int h : {1, 2, 3, 4, 5}) o.push_back(opt(std::to_string(h * 3600), std::to_wstring(h) + L" ч"));
+    // [M] s8: «2 минуты», «15 минут» — словами, как у Mac
+    for (int m : {1, 2, 3, 5, 10, 15, 20, 25, 30, 45}) o.push_back(opt(std::to_string(m * 60), ruCount(m, L"минута", L"минуты", L"минут")));
+    for (int h : {1, 2, 3, 4, 5}) o.push_back(opt(std::to_string(h * 3600), ruCount(h, L"час", L"часа", L"часов")));
     if (withNever) o.push_back(opt("0", L"Никогда", true));
     return o;
 }
@@ -555,15 +556,31 @@ void registerSystemPanes(Registry& r) {
         Page p;
         p.title = L"Дата и время";
         p.helpUri = L"ms-settings:dateandtime";
-        const std::wstring svc = win::regString(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\W32Time\\Parameters", L"Type");
-        Row autoTime = info("time.auto", L"Устанавливать время автоматически", svc == L"NoSync" ? L"Выкл." : L"Вкл.");
-        autoTime.desc = L"Время сверяется с сервером " + win::regString(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\W32Time\\Parameters", L"NtpServer", L"time.windows.com").substr(0, 40);
+        // [M] s8: «Устанавливать дату и время автоматически» + «Источник — … Установить…»; «Дата и время», «24-часовой формат»;
+        // «Автоматически устанавливать часовой пояс…», «Часовой пояс». Служба времени Windows — с правами администратора (UAC)
+        const wchar_t* w32 = L"SYSTEM\\CurrentControlSet\\Services\\W32Time\\Parameters";
+        Row autoTime = toggle("time.auto", L"Устанавливать дату и время автоматически",
+                              [w32] { return win::regString(HKEY_LOCAL_MACHINE, w32, L"Type", L"NTP") != L"NoSync"; },
+                              [c](bool on) {
+                                  if (!win::runElevated(std::wstring(L"autotime ") + (on ? L"on" : L"off")))
+                                      c.alert(L"Настройка не изменена", L"Для этого нужны права администратора.", {{L"OK", {}, true, true}});
+                                  c.refresh();
+                              });
+        std::wstring server = win::regString(HKEY_LOCAL_MACHINE, w32, L"NtpServer", L"time.windows.com");
+        if (const size_t comma = server.find(L','); comma != std::wstring::npos) server.resize(comma);
+        if (const size_t sp = server.find(L' '); sp != std::wstring::npos) server.resize(sp);
+        Row source = button("time.source", L"Источник", L"Синхронизировать", [c] {
+            if (!win::runElevated(L"timesync"))
+                c.alert(L"Время не синхронизировано", L"Синхронизация требует прав администратора.", {{L"OK", {}, true, true}});
+        });
+        source.note = server;
+        p.groups.push_back(group({autoTime, source}));
         SYSTEMTIME st;
         GetLocalTime(&st);
         wchar_t d[64] = {}, t[32] = {};
-        GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_LONGDATE, &st, nullptr, d, 64, nullptr);
-        GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, &st, nullptr, t, 32);
-        p.groups.push_back(group({autoTime, info("time.now", L"Дата и время", std::wstring(d) + L", " + t)}));
+        GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE, &st, nullptr, d, 64, nullptr);
+        GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, 0, &st, nullptr, t, 32);
+        Row now = info("time.now", L"Дата и время", std::wstring(d) + L", " + t);
         // Часовой пояс: менять может любой пользователь (право «Изменение часового пояса»)
         std::vector<Option> zones;
         DYNAMIC_TIME_ZONE_INFORMATION z{};
@@ -597,8 +614,15 @@ void registerSystemPanes(Registry& r) {
                 }
         });
         tz.keywords = {"часовой пояс", "timezone"};
-        p.groups.push_back(group({tz}));
-        p.groups.push_back(group({toggle("time.24", L"24-часовой формат времени",
+        Row autoTz = toggle("time.autotz", L"Автоматически устанавливать часовой пояс в зависимости от текущей геопозиции",
+                            [] { return win::regDword(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\tzautoupdate", L"Start", 4) != 4; },
+                            [c](bool on) {
+                                if (!win::runElevated(std::wstring(L"autotz ") + (on ? L"on" : L"off")))
+                                    c.alert(L"Настройка не изменена", L"Для этого нужны права администратора.", {{L"OK", {}, true, true}});
+                                c.refresh();
+                            });
+        tz.enabled = win::regDword(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\tzautoupdate", L"Start", 4) == 4;
+        p.groups.push_back(group({now, toggle("time.24", L"24-часовой формат",
                                          [] {
                                              return win::intlValue(LOCALE_SSHORTTIME, L"sShortTime").find(L'H') != std::wstring::npos;
                                          },
@@ -607,10 +631,7 @@ void registerSystemPanes(Registry& r) {
                                              SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_STIMEFORMAT, on ? L"HH:mm:ss" : L"h:mm:ss tt");
                                              win::broadcastSetting(L"intl");
                                          })}));
-        p.buttons.push_back(footer(L"Синхронизировать сейчас", [c] {
-            if (!win::runElevated(L"timesync"))
-                c.alert(L"Время не синхронизировано", L"Синхронизация требует прав администратора.", {{L"OK", {}, true, true}});
-        }));
+        p.groups.push_back(group({autoTz, tz}));
         return p;
     }, "general");
 
@@ -948,33 +969,40 @@ void registerSystemPanes(Registry& r) {
         p.title = L"Экран блокировки";
         p.toolbarTitleAlways = true;
         p.helpUri = L"ms-settings:lockscreen";
-        const bool hasSaver = !win::regString(HKEY_CURRENT_USER, L"Control Panel\\Desktop", L"SCRNSAVE.EXE").empty();
-        std::vector<Option> saverOpts = timeoutOptions();
-        Row saver = popup("lock.saver", L"Запускать заставку при бездействии", saverOpts,
-                          [] { return win::screenSaverActive() ? nearestTimeout(win::screenSaverTimeout()) : std::string("0"); },
-                          [c](const std::string& v) {
-                              win::setScreenSaver((UINT)std::stoul(v));
-                              c.refresh();
-                          });
-        if (!hasSaver) saver.desc = L"Заставка не выбрана — будет «Пустой экран»; другую можно выбрать в «Обои → Заставка…».";
-        Row secure = toggle("lock.password", L"Запрашивать пароль после включения заставки", [] { return win::screenSaverSecure(); },
-                            [](bool on) { win::setScreenSaverSecure(on); });
-        // Без заставки пароль после неё не спрашивается — как пункт Mac без заставки
-        secure.enabled = win::screenSaverActive();
-        p.groups.push_back(group({
-            saver,
-            popup("lock.display", L"Выключать дисплей при бездействии", timeoutOptions(),
-                  [] { return nearestTimeout(powerValue(GUID_VIDEO_SUBGROUP, GUID_VIDEO_POWERDOWN_TIMEOUT, false)); },
-                  [](const std::string& v) { setPowerValue(GUID_VIDEO_SUBGROUP, GUID_VIDEO_POWERDOWN_TIMEOUT, (DWORD)std::stoul(v), false); }),
-            secure,
-        }));
+        // [M] s8: выключение дисплея (от аккумулятора и от сети) и пароль после заставки или выключения дисплея
+        std::vector<Row> rows;
+        if (sys::powerState().hasBattery)
+            rows.push_back(popup("lock.displayDc", L"Выключать дисплей в неактивном режиме при работе от аккумулятора", timeoutOptions(),
+                                 [] { return nearestTimeout(powerValue(GUID_VIDEO_SUBGROUP, GUID_VIDEO_POWERDOWN_TIMEOUT, true)); },
+                                 [](const std::string& v) { setPowerValue(GUID_VIDEO_SUBGROUP, GUID_VIDEO_POWERDOWN_TIMEOUT, (DWORD)std::stoul(v), true); }));
+        rows.push_back(popup("lock.display", L"Выключать дисплей в неактивном режиме при работе от сети питания", timeoutOptions(),
+                             [] { return nearestTimeout(powerValue(GUID_VIDEO_SUBGROUP, GUID_VIDEO_POWERDOWN_TIMEOUT, false)); },
+                             [](const std::string& v) { setPowerValue(GUID_VIDEO_SUBGROUP, GUID_VIDEO_POWERDOWN_TIMEOUT, (DWORD)std::stoul(v), false); }));
+        // Windows: «Если вы отошли, когда Windows должна снова потребовать вход» (DelayLockInterval) и пароль заставки
+        const wchar_t* desk = L"Control Panel\\Desktop";
+        Row away = popup("pw.away", L"Запрашивать пароль при появлении заставки или выключении дисплея",
+                         {opt("0", L"сразу"), opt("60", L"1 минута"), opt("180", L"3 минуты"), opt("300", L"5 минут"), opt("900", L"15 минут"),
+                          opt("4294967295", L"никогда", true)},
+                         [desk] {
+                             const DWORD v = win::regDword(HKEY_CURRENT_USER, desk, L"DelayLockInterval", 0);
+                             for (DWORD s : {0u, 60u, 180u, 300u, 900u})
+                                 if (v == s) return std::to_string(v);
+                             return std::string(v > 900 ? "4294967295" : "0");
+                         },
+                         [desk](const std::string& v) {
+                             win::setRegDword(HKEY_CURRENT_USER, desk, L"DelayLockInterval", (DWORD)std::stoul(v));
+                             // Заставка с паролем — тоже (как одна настройка Mac)
+                             win::setScreenSaverSecure(v != "4294967295");
+                         });
+        away.keywords = {"пароль", "блокировка", "отошли"};
+        rows.push_back(away);
+        p.groups.push_back(group(rows));
         const wchar_t* cdm = L"Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager";
         p.groups.push_back(group({toggle("lock.tips", L"Показывать советы и интересные факты на экране блокировки",
                                          [cdm] { return win::regDword(HKEY_CURRENT_USER, cdm, L"RotatingLockScreenOverlayEnabled", 1) != 0; },
                                          [cdm](bool on) { win::setRegDword(HKEY_CURRENT_USER, cdm, L"RotatingLockScreenOverlayEnabled", on ? 1 : 0); }),
-                                  action("lock.picture", L"Картинка экрана блокировки", icon("photo.fill", tint::cyan, 0.6f),
-                                         [c] { c.openWindows(L"ms-settings:lockscreen"); })}));
-        p.buttons.push_back(footer(L"Заставка…", [c] { c.navigate("wallpaper/saver"); }));
+                                  button("lock.picture", L"Картинка экрана блокировки", L"Выбрать…", [c] { c.openWindows(L"ms-settings:lockscreen"); })}));
+        p.buttons.push_back(footer(L"Параметры Универсального доступа…", [c] { c.navigate("accessibility"); }));
         return p;
     });
 
@@ -982,50 +1010,105 @@ void registerSystemPanes(Registry& r) {
     r.page("accessibility", [](const Ctx& c) {
         Page p;
         p.title = L"Универсальный доступ";
+        p.toolbarTitleAlways = true;
         p.helpUri = L"ms-settings:easeofaccess";
-        p.groups.push_back(group({header(L"Универсальный доступ", icon("figure.arms.open", tint::blue, 0.7f),
-                                         L"Настройте компьютер под свои потребности: зрение, слух, моторика.")}));
+        p.groups.push_back(group({headerCard("acc.header", L"Универсальный доступ", icon("tahoe.accessibility", tint::blue, 0.7f),
+                                             L"На компьютере можно настроить функции Универсального доступа для пользователей с особыми "
+                                             L"потребностями, связанными со зрением, слухом, подвижностью, речью и когнитивными навыками.",
+                                             L"Подробнее…", [c] { c.open(L"https://support.microsoft.com/accessibility/windows"); })}));
+        // Значки — как у Mac: чёрные с белым символом, «Дисплей» и «Управление голосом» — синие, «Движение» и RTT — зелёные
+        p.groups.push_back(group({nav("acc.narrator", L"Экранный диктор", icon("person.wave.2.fill", tint::black, 0.58f), "accessibility/narrator"),
+                                  nav("acc.zoom", L"Увеличение", icon("plus.magnifyingglass", tint::black, 0.6f), "accessibility/zoom"),
+                                  nav("acc.display", L"Дисплей", icon("display", tint::blue, 0.58f), "accessibility/display"),
+                                  nav("acc.motion", L"Движение", icon("circle.dotted", tint::green, 0.6f), "accessibility/motion")},
+                                 L"Зрение"));
+        p.groups.push_back(group({nav("acc.audio", L"Звук", icon("speaker.wave.3.fill", tint::red, 0.56f), "accessibility/audio"),
+                                  nav("acc.captions", L"Сопроводительный текст", icon("captions.bubble.fill", tint::black, 0.56f), "accessibility/captions")},
+                                 L"Слух"));
+        p.groups.push_back(group({action("acc.voice", L"Управление голосом", icon("waveform.and.mic", tint::blue, 0.58f),
+                                         [c] { c.openWindows(L"ms-settings:easeofaccess-speechrecognition"); }),
+                                  nav("acc.keyboard", L"Клавиатура", icon("keyboard.fill", tint::gray, 0.56f), "accessibility/keyboard"),
+                                  nav("acc.pointer", L"Управление указателем", icon("cursorarrow.rays", tint::gray, 0.58f), "accessibility/pointer")},
+                                 L"Моторика"));
+        p.groups.push_back(group({nav("acc.shortcut", L"Сочетание клавиш", icon("command", tint::blue, 0.56f), "accessibility/shortcut")}, L"Основные"));
+        return p;
+    });
+    r.page("accessibility/narrator", [](const Ctx& c) {
+        Page p;
+        p.title = L"Экранный диктор";
+        p.helpUri = L"ms-settings:easeofaccess-narrator";
+        Row t = toggle("acc.narrator.on", L"Экранный диктор", [] { return sys::narratorOn(); }, [c](bool) {
+            sys::toggleNarrator();
+            c.refresh();
+        }, L"Экранный диктор озвучивает текст и элементы на экране, чтобы с компьютером можно было работать без мыши. Включается и "
+           L"выключается сочетанием Win + Ctrl + Enter.");
+        p.groups.push_back(group({t, button("acc.narrator.more", L"Голос, скорость и подробности", L"Настроить…",
+                                            [c] { c.openWindows(L"ms-settings:easeofaccess-narrator"); })}));
+        return p;
+    }, "accessibility");
+    r.page("accessibility/zoom", [](const Ctx& c) {
+        Page p;
+        p.title = L"Увеличение";
+        p.helpUri = L"ms-settings:easeofaccess-magnifier";
+        p.groups.push_back(group({toggle("acc.magnifier", L"Экранная лупа", [] { return sys::magnifierOn(); }, [](bool on) { sys::setMagnifier(on); },
+                                         L"Win + «+» увеличивает, Win + «−» уменьшает, Win + Esc закрывает лупу."),
+                                  button("acc.magnifier.more", L"Вид и шаг увеличения", L"Настроить…",
+                                         [c] { c.openWindows(L"ms-settings:easeofaccess-magnifier"); })}));
+        return p;
+    }, "accessibility");
+    r.page("accessibility/display", [](const Ctx& c) {
+        Page p;
+        p.title = L"Дисплей";
+        p.helpUri = L"ms-settings:easeofaccess-display";
         const wchar_t* acc = L"Software\\Microsoft\\Accessibility";
-        p.groups.push_back(group(
-            {toggle("acc.narrator", L"Экранный диктор", [] { return sys::narratorOn(); }, [c](bool) {
-                 sys::toggleNarrator();
-                 c.refresh();
-             }),
-             toggle("acc.magnifier", L"Увеличение", [] { return sys::magnifierOn(); }, [](bool on) { sys::setMagnifier(on); },
-                    L"Экранная лупа: Win + «+» увеличивает, Win + Esc — выход."),
-             toggle("acc.motion", L"Уменьшить движение", [] { return !win::spiBool(SPI_GETCLIENTAREAANIMATION); },
-                    [](bool on) {
-                        BOOL v = on ? FALSE : TRUE;
-                        win::setSpi(SPI_SETCLIENTAREAANIMATION, 0, (void*)(uintptr_t)v);
-                    }),
-             toggle("acc.transparency", L"Уменьшить прозрачность", [] { return !win::transparencyOn(); },
-                    [](bool on) { win::setTransparency(!on); }),
-             [&] {
-                 Row ts = slider("acc.textsize", L"Размер текста", 100, 225,
-                                 [acc] { return (double)win::regDword(HKEY_CURRENT_USER, acc, L"TextScaleFactor", 100); },
-                                 [acc](double v, bool final) {
-                                     if (!final) return;
-                                     win::setRegDword(HKEY_CURRENT_USER, acc, L"TextScaleFactor", (DWORD)std::lround(v));
-                                     win::broadcastSetting(L"WindowMetrics");
-                                 });
-                 ts.step = 5;
-                 ts.minIcon = "textformat.size.smaller";
-                 ts.maxIcon = "textformat.size.larger";
-                 return ts;
-             }(),
-             toggle("acc.filters", L"Светофильтры", [] { return sys::colorFiltersOn(); }, [c](bool) {
-                 if (!sys::toggleColorFilters()) c.openWindows(L"ms-settings:easeofaccess-colorfilter");
-                 c.refresh();
-             })},
-            L"Зрение"));
+        Row ts = slider("acc.textsize", L"Размер текста", 100, 225, [acc] { return (double)win::regDword(HKEY_CURRENT_USER, acc, L"TextScaleFactor", 100); },
+                        [acc](double v, bool final) {
+                            if (!final) return;
+                            win::setRegDword(HKEY_CURRENT_USER, acc, L"TextScaleFactor", (DWORD)std::lround(v));
+                            win::broadcastSetting(L"WindowMetrics");
+                        });
+        ts.step = 5;
+        ts.minIcon = "textformat.size.smaller";
+        ts.maxIcon = "textformat.size.larger";
+        p.groups.push_back(group({toggle("acc.transparency", L"Уменьшить прозрачность", [] { return !win::transparencyOn(); },
+                                         [](bool on) { win::setTransparency(!on); }),
+                                  ts},
+                                 L"Дисплей"));
+        p.groups.push_back(group({toggle("acc.filters", L"Светофильтры", [] { return sys::colorFiltersOn(); },
+                                         [c](bool) {
+                                             if (!sys::toggleColorFilters()) c.openWindows(L"ms-settings:easeofaccess-colorfilter");
+                                             c.refresh();
+                                         },
+                                         L"Помогают различать цвета при дальтонизме или делают экран оттенками серого. Сочетание Win + Ctrl + C."),
+                                  button("acc.contrast", L"Контрастные темы", L"Выбрать…", [c] { c.openWindows(L"ms-settings:easeofaccess-highcontrast"); }),
+                                  button("acc.pointerSize", L"Размер и цвет указателя", L"Настроить…",
+                                         [c] { c.openWindows(L"ms-settings:easeofaccess-mousepointer"); })},
+                                 L"Цвет"));
+        return p;
+    }, "accessibility");
+    r.page("accessibility/motion", [](const Ctx& c) {
+        Page p;
+        p.title = L"Движение";
+        p.helpUri = L"ms-settings:easeofaccess-visualeffects";
+        (void)c;
+        p.groups.push_back(group({toggle("acc.motion.reduce", L"Уменьшить движение", [] { return !win::spiBool(SPI_GETCLIENTAREAANIMATION); },
+                                         [](bool on) {
+                                             BOOL v = on ? FALSE : TRUE;
+                                             win::setSpi(SPI_SETCLIENTAREAANIMATION, 0, (void*)(uintptr_t)v);
+                                         },
+                                         L"Окна Windows и TahoeShell появляются и сворачиваются без анимации.")}));
+        return p;
+    }, "accessibility");
+    r.page("accessibility/audio", [](const Ctx& c) {
+        Page p;
+        p.title = L"Звук";
+        p.helpUri = L"ms-settings:easeofaccess-audio";
+        (void)c;
         p.groups.push_back(group(
             {toggle("acc.mono", L"Монофонический звук",
                     [] { return win::regDword(HKEY_CURRENT_USER, L"Software\\Microsoft\\Multimedia\\Audio", L"AccessibilityMonoMixState", 0) != 0; },
-                    [](bool on) { win::setRegDword(HKEY_CURRENT_USER, L"Software\\Microsoft\\Multimedia\\Audio", L"AccessibilityMonoMixState", on ? 1 : 0); }),
-             toggle("acc.captions", L"Живые субтитры", [] { return sys::liveCaptionsOn(); }, [c](bool) {
-                 sys::toggleLiveCaptions();
-                 c.refresh();
-             }),
+                    [](bool on) { win::setRegDword(HKEY_CURRENT_USER, L"Software\\Microsoft\\Multimedia\\Audio", L"AccessibilityMonoMixState", on ? 1 : 0); },
+                    L"Левый и правый каналы объединяются, чтобы звук был одинаковым в обоих ушах."),
              toggle("acc.flash", L"Мигать экраном при звуковых уведомлениях",
                     [] {
                         SOUNDSENTRYW s{sizeof(s)};
@@ -1038,8 +1121,28 @@ void registerSystemPanes(Registry& r) {
                         s.dwFlags = on ? (s.dwFlags | SSF_SOUNDSENTRYON) : (s.dwFlags & ~SSF_SOUNDSENTRYON);
                         if (on && !s.iWindowsEffect) s.iWindowsEffect = SSWF_DISPLAY;
                         SystemParametersInfoW(SPI_SETSOUNDSENTRY, sizeof(s), &s, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
-                    })},
-            L"Слух"));
+                    })}));
+        return p;
+    }, "accessibility");
+    r.page("accessibility/captions", [](const Ctx& c) {
+        Page p;
+        p.title = L"Сопроводительный текст";
+        p.helpUri = L"ms-settings:easeofaccess-closedcaptioning";
+        p.groups.push_back(group({toggle("acc.captions.live", L"Живые субтитры", [] { return sys::liveCaptionsOn(); },
+                                         [c](bool) {
+                                             sys::toggleLiveCaptions();
+                                             c.refresh();
+                                         },
+                                         L"Субтитры к любому звуку на компьютере — речь из видео, звонков и программ. Сочетание Win + Ctrl + L."),
+                                  button("acc.captions.style", L"Стиль субтитров", L"Настроить…",
+                                         [c] { c.openWindows(L"ms-settings:easeofaccess-closedcaptioning"); })}));
+        return p;
+    }, "accessibility");
+    r.page("accessibility/keyboard", [](const Ctx& c) {
+        Page p;
+        p.title = L"Клавиатура";
+        p.helpUri = L"ms-settings:easeofaccess-keyboard";
+        (void)c;
         p.groups.push_back(group(
             {toggle("acc.sticky", L"Залипание клавиш", [] { return sys::stickyKeysOn(); }, [](bool on) { sys::setStickyKeys(on); },
                     L"Сочетания клавиш можно нажимать по одной клавише."),
@@ -1056,8 +1159,15 @@ void registerSystemPanes(Registry& r) {
                         SystemParametersInfoW(SPI_SETFILTERKEYS, sizeof(f), &f, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
                     },
                     L"Короткие и повторные нажатия не учитываются."),
-             toggle("acc.osk", L"Экранная клавиатура", [] { return sys::onscreenKeyboardOn(); }, [](bool on) { sys::setOnscreenKeyboard(on); }),
-             toggle("acc.mousekeys", L"Управление указателем с клавиатуры",
+             toggle("acc.osk", L"Экранная клавиатура", [] { return sys::onscreenKeyboardOn(); }, [](bool on) { sys::setOnscreenKeyboard(on); })}));
+        return p;
+    }, "accessibility");
+    r.page("accessibility/pointer", [](const Ctx& c) {
+        Page p;
+        p.title = L"Управление указателем";
+        p.helpUri = L"ms-settings:easeofaccess-mouse";
+        p.groups.push_back(group(
+            {toggle("acc.mousekeys", L"Управление указателем с клавиатуры",
                     [] {
                         MOUSEKEYS m{sizeof(m)};
                         SystemParametersInfoW(SPI_GETMOUSEKEYS, sizeof(m), &m, 0);
@@ -1069,11 +1179,21 @@ void registerSystemPanes(Registry& r) {
                         m.dwFlags = on ? (m.dwFlags | MKF_MOUSEKEYSON) : (m.dwFlags & ~MKF_MOUSEKEYSON);
                         SystemParametersInfoW(SPI_SETMOUSEKEYS, sizeof(m), &m, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
                     },
-                    L"Указатель двигается клавишами цифровой клавиатуры.")},
-            L"Моторика"));
-        p.buttons.push_back(footer(L"Контрастные темы…", [c] { c.openWindows(L"ms-settings:easeofaccess-highcontrast"); }));
+                    L"Указатель двигается клавишами цифровой клавиатуры."),
+             button("acc.pointer.mouse", L"Скорость и кнопки мыши", L"Настроить…", [c] { c.navigate("mouse"); })}));
         return p;
-    });
+    }, "accessibility");
+    r.page("accessibility/shortcut", [](const Ctx& c) {
+        Page p;
+        p.title = L"Сочетание клавиш";
+        p.helpUri = L"ms-settings:easeofaccess";
+        (void)c;
+        p.groups.push_back(group({info("acc.sc.narrator", L"Экранный диктор", L"Win + Ctrl + Enter"), info("acc.sc.zoom", L"Экранная лупа", L"Win + «+»"),
+                                  info("acc.sc.filters", L"Светофильтры", L"Win + Ctrl + C"), info("acc.sc.captions", L"Живые субтитры", L"Win + Ctrl + L"),
+                                  info("acc.sc.osk", L"Экранная клавиатура", L"Win + Ctrl + O"), info("acc.sc.voice", L"Голосовой доступ", L"Win + Ctrl + S")},
+                                 L"Быстро включить", L"Функции Универсального доступа включаются и выключаются этими сочетаниями в любой программе."));
+        return p;
+    }, "accessibility");
 
     // ───────────── Уведомления [M] s5, s6 ─────────────
     r.page("notifications", [](const Ctx& c) {
@@ -1187,16 +1307,33 @@ void registerSystemPanes(Registry& r) {
         p.title = L"Фокусирование";
         p.toolbarTitleAlways = true;
         p.helpUri = L"ms-settings:quiethours";
-        Row dnd = toggle("focus.dnd", L"Не беспокоить", [] { return win::regDword(HKEY_CURRENT_USER, kPush, L"ToastEnabled", 1) == 0; },
-                         [](bool on) { win::setRegDword(HKEY_CURRENT_USER, kPush, L"ToastEnabled", on ? 0 : 1); },
-                         L"Пока включено, уведомления Windows не показываются.");
-        dnd.icon = icon("moon.fill", tint::indigo, 0.6f);
-        p.groups.push_back(group({dnd}));
+        // [M] s6, s8: список режимов — значок 30 в цветном квадрате, «›»
+        const bool dndOn = win::regDword(HKEY_CURRENT_USER, kPush, L"ToastEnabled", 1) == 0;
+        Row dnd = nav("focus.dnd", L"Не беспокоить", icon("moon.fill", tint::indigo, 0.6f), "focus/dnd", dndOn ? L"Вкл." : L"");
+        dnd.subtitle.clear();
+        Row session = action("focus.session", L"Сеанс фокусировки", icon("timer", tint::orange, 0.58f), [c] { c.open(L"ms-clock:"); });
+        Group modes = group({dnd, session});
+        modes.rowHeight = 51;
+        p.groups.push_back(std::move(modes));
         p.groups.push_back(group({text("focus.note",
-                                       L"Режимы и расписания фокусирования Windows закрыты для сторонних программ — их настраивают в «Параметрах Windows».",
+                                       L"Свои режимы и расписания фокусирования Windows закрыты для других программ — их настраивают в «Параметрах Windows».",
                                        L"Открыть…", [c] { c.openWindows(L"ms-settings:quiethours"); })}));
         return p;
     });
+    r.page("focus/dnd", [](const Ctx& c) {
+        Page p;
+        p.title = L"Не беспокоить";
+        p.helpUri = L"ms-settings:quiethours";
+        Row dnd = toggle("focus.dnd.on", L"Не беспокоить", [] { return win::regDword(HKEY_CURRENT_USER, kPush, L"ToastEnabled", 1) == 0; },
+                         [](bool on) { win::setRegDword(HKEY_CURRENT_USER, kPush, L"ToastEnabled", on ? 0 : 1); },
+                         L"Пока включено, уведомления Windows не показываются — они не тревожат, но и не копятся в центре уведомлений.");
+        dnd.icon = icon("moon.fill", tint::indigo, 0.6f);
+        p.groups.push_back(group({dnd}));
+        p.groups.push_back(group({nav("focus.dnd.apps", L"Уведомления от приложений", icon("app.badge.fill", tint::red, 0.58f), "notifications")},
+                                 L"Разрешённые уведомления"));
+        (void)c;
+        return p;
+    }, "focus");
 }
 
 } // namespace tahoe::prefs

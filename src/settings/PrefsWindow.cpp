@@ -929,6 +929,12 @@ void PrefsWindow::saveSnapshot(ID3D11Texture2D* windowTex) {
     writePngFile(*env_.dev, out, W, H, snapshotPath_);
 }
 
+void PrefsWindow::setHeight(int h) {
+    RECT r = rect_;
+    r.bottom = r.top + std::max(h, (int)std::ceil(T().windowMinHeight * scale_));
+    setRect(r);
+}
+
 void PrefsWindow::moveTo(int x, int y) {
     RECT r = rect_;
     OffsetRect(&r, x - r.left, y - r.top);
@@ -1082,8 +1088,9 @@ void PrefsWindow::drawSidebar(ID2D1DeviceContext* d2d) {
     const bool sheet = !sheets_.empty();
     for (int i = 0; i < 3; ++i) {
         const float cx = sb.x + pt(t.trafficX) + i * pt(t.trafficPitch), cy = sb.y + pt(t.trafficY);
-        Color col = (active_ || trafficHover_) && !(sheet && i > 0) ? lights[i] : c.trafficInactive;
-        if (sheet && i == 0 && !trafficHover_) col = c.trafficInactive;
+        // [M] s8: с открытым листом закрыть окно нельзя — красная серая, жёлтая и зелёная работают
+        Color col = active_ || trafficHover_ ? lights[i] : c.trafficInactive;
+        if (sheet && i == 0) col = c.trafficInactive;
         if (pressTraffic_ == i) col = mixC(col, Color{0, 0, 0, 1}, 0.2f);
         d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), d / 2, d / 2), brush(col));
         if (col.a >= 0.99f) {
@@ -1092,7 +1099,7 @@ void PrefsWindow::drawSidebar(ID2D1DeviceContext* d2d) {
             d2d->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), d / 2 - rw / 2, d / 2 - rw / 2),
                              brush(mixC(col, Color{0, 0, 0, 1}, env_.cfg->theme().settings.trafficRim)), rw);
         }
-        if (!trafficHover_ || (sheet && i > 0)) continue;
+        if (!trafficHover_ || (sheet && i == 0)) continue;
         ID2D1SolidColorBrush* g = brush(Color{0, 0, 0, 0.55f});
         const float k = d * 0.21f, sw = std::max(1.0f, pt(1.1f));
         if (i == 0) {
@@ -1553,6 +1560,19 @@ void PrefsWindow::drawSheets(ID2D1DeviceContext* d2d) {
             d2d->PopLayer();
         }
         fillRound(d2d, s.rect, pt(t.sheetRadius), withA(c.sheetBackground, a));
+        // Кромка тёмного листа [M] s8: 1 px чёрная снаружи, 1 px светлая внутри
+        {
+            const float px = std::max(1.0f, std::round(pt(1)));
+            const auto edge = [&](float inset, Color col) {
+                if (col.a <= 0.001f) return;
+                if (auto g = makeContinuousRect(env_.dev->d2dFactory.Get(),
+                                                D2D1::RectF(s.rect.x + inset, s.rect.y + inset, s.rect.right() - inset, s.rect.bottom() - inset),
+                                                pt(t.sheetRadius) - inset, env_.cfg->theme().cornerExponent))
+                    d2d->DrawGeometry(g.Get(), brush(col, a), px);
+            };
+            edge(-px * 0.5f, c.sheetRimOuter);
+            edge(px * 0.5f, c.sheetRimInner);
+        }
         D2D1_MATRIX_3X2_F inner = D2D1::Matrix3x2F::Translation(s.rect.x, s.rect.y) * m;
         d2d->SetTransform(inner);
         const float w = s.rect.w, pad = pt(t.sheetPad);

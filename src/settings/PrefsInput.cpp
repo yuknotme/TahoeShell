@@ -272,8 +272,10 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
         }
     }
 
-    // Листы перехватывают ввод
-    if (!sheets_.empty()) {
+    // Листы перехватывают ввод — кроме жёлтой и зелёной кнопок светофора (свернуть и развернуть окно можно и с листом [M] s8)
+    const bool trafficFree = trafficAt(x, y) > 0 || pressTraffic_ > 0 ||
+                             (msg == WM_MOUSEMOVE && (trafficHover_ || trafficAt(x, y) >= 0));
+    if (!sheets_.empty() && !trafficFree) {
         SheetState& s = *sheets_.back();
         const float lx = x - s.rect.x, ly = y - s.rect.y;
         int hb = -1;

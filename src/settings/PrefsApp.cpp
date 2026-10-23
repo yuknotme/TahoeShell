@@ -323,8 +323,10 @@ bool PrefsApp::init() {
     if (page.empty() || !reg_.pages.count(page)) page = "general";
     win_.navigate(page, false, narrow(opts_.row));
     if (!opts_.at.empty()) {
-        int x = 0, y = 0;
-        if (swscanf_s(opts_.at.c_str(), L"%d,%d", &x, &y) == 2) win_.moveTo(x, y);
+        int x = 0, y = 0, h = 0;
+        const int n = swscanf_s(opts_.at.c_str(), L"%d,%d,%d", &x, &y, &h);
+        if (n >= 2) win_.moveTo(x, y);
+        if (n == 3) win_.setHeight(h); // --at x,y,высота
     }
     win_.showWindow();
     updateLayers();

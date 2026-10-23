@@ -98,6 +98,8 @@ PrefsTheme::PrefsTheme() {
     l.progressUsed = {0.59f, 0.59f, 0.6f, 1};  // [M] s3: полоса хранилища — занято 150
     l.progressFree = {0, 0, 0, 0.155f};        // свободно 208 на 246
     l.sheetSeparator = {0, 0, 0, 0.11f};       // [M] s2: линия над кнопками листа 227 на 255
+    l.sheetRimOuter = {0, 0, 0, 0};
+    l.sheetRimInner = {0, 0, 0, 0};
 
     PrefsColors& d = dark;
     d = l;
@@ -143,8 +145,8 @@ PrefsTheme::PrefsTheme() {
     d.checkOn = {0.04f, 0.52f, 1.0f, 1};
     d.link = {0.35f, 0.62f, 1.0f, 1};
     d.scrollKnob = {0.6f, 0.61f, 0.62f, 1};
-    d.sheetBackground = {0.16f, 0.17f, 0.18f, 1};
-    d.sheetVeil = {0, 0, 0, 0.45f};
+    d.sheetBackground = {0.122f, 0.129f, 0.137f, 1}; // [M] s8: 31/33/35
+    d.sheetVeil = {0.048f, 0.048f, 0.048f, 0.43f}; // [M] s8: окно 31 → 23, группа 38 → 27
     d.listSelection = {1, 1, 1, 0.10f};
     d.listHeader = {1, 1, 1, 0.55f};
     d.segmentFill = {1, 1, 1, 0.10f};
@@ -166,6 +168,8 @@ PrefsTheme::PrefsTheme() {
     d.progressUsed = {0.55f, 0.55f, 0.57f, 1};
     d.progressFree = {1, 1, 1, 0.14f};
     d.sheetSeparator = {1, 1, 1, 0.10f};
+    d.sheetRimOuter = {0, 0, 0, 1};        // [M] s8: тёмный лист — чёрная линия снаружи
+    d.sheetRimInner = {1, 1, 1, 0.18f};    // и светлая 73 внутри
 }
 
 void PrefsTheme::read(const Json& j) {
