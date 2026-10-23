@@ -439,9 +439,17 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
             invalidate();
             return;
         }
+        // Фокус [M] несжатые снимки: выделение в боковой панели синее, пока фокус в её списке; нажатие в содержимом окна
+        // уводит фокус туда — выделение серое
+        const bool inContent = x >= sbRight && y > pt(t.toolbarHeight);
+        if (inContent && sideFocus_) {
+            sideFocus_ = false;
+            invalidate();
+        }
         // Разделы боковой панели
         if (int si = sideItemAt(x, y); si >= 0) {
             pressSide_ = si;
+            sideFocus_ = true;
             // [M] s2: выделение переходит сразу при нажатии, содержимое — следом
             const std::string id = side_[si].id;
             if (!id.empty()) navigate(id);

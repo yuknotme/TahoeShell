@@ -272,6 +272,7 @@ private:
     int dragRow_ = -1;
     bool ignoreRealMouse_ = false;
     bool forceInactive_ = false;
+    bool sideFocus_ = true;   // фокус в списке боковой панели (выделение синее), а не в содержимом (серое)
     std::string sliderDragId_;   // ползунок, который держат: его ручка — под курсором
     float sliderDragK_ = 0;      // где ручка (0…1)
     float sliderGrab_ = 0;       // взяли за ручку — смещение курсора от её центра (ручка не прыгает под курсор)

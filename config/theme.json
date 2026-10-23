@@ -907,7 +907,8 @@
       "groupBackground": [0, 0, 0, 0.035], "groupSeparator": [0, 0, 0, 0.053],
       "label": [0, 0, 0, 0.85], "secondaryLabel": [0, 0, 0, 0.5], "tertiaryLabel": [0, 0, 0, 0.25],
       "sidebarText": [0, 0, 0, 1.0], "sidebarSecondary": [0, 0, 0, 0.5], "sidebarSelection": [0.04, 0.40, 0.88, 1],
-      "sidebarSelectionText": [1, 1, 1, 1], "sidebarInactiveSelection": [0, 0, 0, 0.10],
+      "sidebarSelectionText": [1, 1, 1, 1],
+      "sidebarInactiveSelection": [0.859, 0.859, 0.859, 1],  // [M] c-00.24.53/24.59: серая плашка 219 — непрозрачная (под ней 251 и 247)
       "searchFill": [0, 0, 0, 0.075], "searchText": [0, 0, 0, 0.45], "sidebarRim": [1, 1, 1, 0.9], "columnRim": [1, 1, 1, 0.5],
       "navFill": [1, 1, 1, 1], "navRim": [0, 0, 0, 0], "navHover": [0, 0, 0, 0.06], "navPress": [0, 0, 0, 0.12],
       "navChevron": [0, 0, 0, 0.74], "navChevronOff": [0, 0, 0, 0.28], "navSeparator": [0, 0, 0, 0.055],
@@ -951,7 +952,8 @@
       "groupBackground": [1, 1, 1, 0.035], "groupSeparator": [1, 1, 1, 0.045],
       "label": [1, 1, 1, 0.85], "secondaryLabel": [1, 1, 1, 0.55], "tertiaryLabel": [1, 1, 1, 0.25],
       "sidebarText": [1, 1, 1, 0.95], "sidebarSecondary": [1, 1, 1, 0.55], "sidebarSelection": [0.075, 0.36, 0.81, 1],
-      "sidebarSelectionText": [1, 1, 1, 1], "sidebarInactiveSelection": [1, 1, 1, 0.10],
+      "sidebarSelectionText": [1, 1, 1, 1],
+      "sidebarInactiveSelection": [0.282, 0.282, 0.282, 1],  // [M] c-00.24.43/24.38: серая плашка 72 — непрозрачная (под ней 37 и 45)
       "searchFill": [1, 1, 1, 0.06], "searchText": [1, 1, 1, 0.45], "sidebarRim": [1, 1, 1, 0.12], "columnRim": [1, 1, 1, 0.06],
       "navFill": [1, 1, 1, 0.025], "navRim": [1, 1, 1, 0.11], "navHover": [1, 1, 1, 0.08], "navPress": [1, 1, 1, 0.16],
       "navChevron": [1, 1, 1, 0.80], "navChevronOff": [1, 1, 1, 0.30], "navSeparator": [1, 1, 1, 0.12],

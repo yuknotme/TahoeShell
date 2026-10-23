@@ -34,7 +34,7 @@ PrefsTheme::PrefsTheme() {
     l.sidebarSecondary = {0, 0, 0, 0.5f};
     l.sidebarSelection = {0.04f, 0.40f, 0.88f, 1};
     l.sidebarSelectionText = {1, 1, 1, 1};
-    l.sidebarInactiveSelection = {0, 0, 0, 0.10f};
+    l.sidebarInactiveSelection = {0.859f, 0.859f, 0.859f, 1}; // [M] серая плашка 219, непрозрачная
     l.searchFill = {0, 0, 0, 0.075f};
     l.searchText = {0, 0, 0, 0.45f};
     l.sidebarRim = {1, 1, 1, 0.9f};
@@ -123,7 +123,7 @@ PrefsTheme::PrefsTheme() {
     d.sidebarText = {1, 1, 1, 0.95f};
     d.sidebarSecondary = {1, 1, 1, 0.55f};
     d.sidebarSelection = {0.075f, 0.36f, 0.81f, 1};
-    d.sidebarInactiveSelection = {1, 1, 1, 0.10f};
+    d.sidebarInactiveSelection = {0.282f, 0.282f, 0.282f, 1}; // [M] серая плашка 72, непрозрачная
     d.searchFill = {1, 1, 1, 0.06f};
     d.searchText = {1, 1, 1, 0.45f};
     d.sidebarRim = {1, 1, 1, 0.12f};

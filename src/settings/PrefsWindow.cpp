@@ -1228,7 +1228,7 @@ void PrefsWindow::drawSidebarList(ID2D1DeviceContext* d2d) {
     const bool scrollbar = sideContentH_ > height_ - pt(t.sidebarInset) * 2 + 1;
     const float right = pt(t.sidebarWidth) - (scrollbar ? pt(t.scrollbarInset + t.scrollbarWidth + 13) : pt(t.itemInset));
     const std::string curSide = sideOf ? sideOf(pageId_) : pageId_;
-    const bool emphasized = active_ && !searchFocused_ && sheets_.empty();
+    const bool emphasized = active_ && sideFocus_ && !searchFocused_ && sheets_.empty();
     const float sheetFade = 1.0f - c.sidebarSheetFade.a * sheetShown();
     for (const SideRow& sr : sideRows_) {
         const SideItem& it = side_[sr.item];
