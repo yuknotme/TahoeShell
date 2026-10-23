@@ -803,7 +803,7 @@
     // панели; поиск — капсула 28 в 53 от верха панели и 10 от краёв; список с 88: учётная запись 48, пункты 32,
     // разрыв групп 13, значок 20 с центром в 17, текст 13 pt с 43; выделение — плашка в 10 от краёв, угол 10.25
     "sidebarInset": 8, "sidebarWidth": 252, "sidebarRadius": 22,   // тень панели — у её стекла (glass.prefsSidebar)
-    "trafficSize": 14, "trafficPitch": 23, "trafficX": 18, "trafficY": 18,
+    "trafficSize": 14.25, "trafficPitch": 23, "trafficX": 18, "trafficY": 18,  // [M] попиксельно: 14.25 ближе к Mac, чем 14 (3.4 → 2.4)
     "searchTop": 53, "searchHeight": 28, "searchInset": 10, "searchIconX": 15, "searchTextX": 29, "searchIcon": 13,
     "searchIconDy": 1, "accountSubDy": 2,  // [M] несжатые снимки: лупа на 1 ниже середины поля, подпись учётной записи на 2 ниже
     "searchFocusRing": 3.5,            // кольцо фокуса вокруг поля поиска [≈]

@@ -1206,9 +1206,13 @@ void PrefsWindow::drawSidebar(ID2D1DeviceContext* d2d) {
         if (useLayer) d2d->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
                                                            D2D1::IdentityMatrix(), la), layer.Get());
         const float ka = useLayer ? 1.0f / la : 1.0f;
-        d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), d / 2, d / 2), brush(Color{col.r, col.g, col.b, std::min(1.0f, col.a * ka)}));
-        d2d->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), d / 2 - rw / 2, d / 2 - rw / 2),
-                         brush(Color{rim.r, rim.g, rim.b, std::min(1.0f, rim.a * ka)}), rw);
+        // [M] несжатые снимки (попиксельно): крайний ряд пикселей кнопки — сплошная кромка (у красной зелёный канал 0, а
+        // не смесь с серединой, как у штриха поверх неё): круг цвета кромки, поверх — середина на rw меньше, замещением
+        // (у полупрозрачной серой середина не ложится на кромку, а сменяет её; край между ними сглажен без шва)
+        d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), d / 2, d / 2), brush(Color{rim.r, rim.g, rim.b, std::min(1.0f, rim.a * ka)}));
+        d2d->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_COPY);
+        d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), d / 2 - rw, d / 2 - rw), brush(Color{col.r, col.g, col.b, std::min(1.0f, col.a * ka)}));
+        d2d->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
         if (useLayer) d2d->PopLayer();
         if (!trafficHover_ || (sheet && i == 0)) continue;
         ID2D1SolidColorBrush* g = brush(Color{0, 0, 0, 0.55f});
