@@ -16,6 +16,9 @@
 #include <shellscalingapi.h>
 #include <shlwapi.h>
 #include <wincodec.h>
+#include <icm.h>
+
+#pragma comment(lib, "mscms.lib")
 
 namespace tahoe::prefs {
 
@@ -234,6 +237,23 @@ void drawCover(DrawCtx& d, const std::wstring& file, RectF r, float radius) {
     // (в тёмном белая 4 %: фон 45 → 53, в светлом чёрная 4 %: 255 → 245) — картинка не сливается с окном
     const float e = 2 * std::max(1.0f, std::round(w.pt(1)));
     d.d2d->DrawRoundedRectangle(D2D1::RoundedRect(toD2D(r), radius, radius), w.brush(w.C().wallTileEdge), e);
+}
+
+// Цветовой профиль монитора по умолчанию («Управление цветом» Windows: свой у пользователя или общий) — имя файла
+// без расширения; пусто — профиля нет (Windows считает монитор sRGB)
+std::wstring displayProfileName(const std::wstring& adapterDevice) {
+    DISPLAY_DEVICEW dd{sizeof(dd)};
+    if (adapterDevice.empty() || !EnumDisplayDevicesW(adapterDevice.c_str(), 0, &dd, EDD_GET_DEVICE_INTERFACE_NAME) || !dd.DeviceID[0]) return {};
+    BOOL perUser = FALSE;
+    WcsGetUsePerUserProfiles(dd.DeviceID, CLASS_MONITOR, &perUser);
+    const WCS_PROFILE_MANAGEMENT_SCOPE scope = perUser ? WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER : WCS_PROFILE_MANAGEMENT_SCOPE_SYSTEM_WIDE;
+    DWORD size = 0;
+    if (!WcsGetDefaultColorProfileSize(scope, dd.DeviceID, CPT_ICC, CPST_NONE, 0, &size) || size < sizeof(wchar_t) * 2) return {};
+    std::wstring buf(size / sizeof(wchar_t), L'\0');
+    if (!WcsGetDefaultColorProfile(scope, dd.DeviceID, CPT_ICC, CPST_NONE, 0, size, buf.data())) return {};
+    buf.resize(wcslen(buf.c_str()));
+    if (const size_t dot = buf.find_last_of(L'.'); dot != std::wstring::npos && dot > 0) buf.resize(dot);
+    return buf;
 }
 
 // Размер картинки в пикселях (заголовок файла, без декодирования); {0, 0} — не удалось
@@ -850,12 +870,13 @@ void registerMediaPanes(Registry& r) {
             next.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
             if (next.dmPelsWidth != cur.dmPelsWidth || next.dmPelsHeight != cur.dmPelsHeight) applyMode(c, dev, next);
         };
-        // [M] s8: под списком — «Показать все разрешения», при включённом — сноска про масштабированные разрешения
+        // [M] s8 (кадры 11790…12240): под списком — «Показать все разрешения» и сноска — всегда, и при выключенном. У Mac
+        // «…может влиять на производительность» (масштаб HiDPI); у Windows разрешение не по умолчанию теряет в чёткости
         std::vector<Row> resRows{list, toggle("displays.all", L"Показать все разрешения", [] { return g_allModes; }, [c](bool on) {
                                      g_allModes = on;
                                      c.refresh();
                                  })};
-        if (g_allModes) resRows.push_back(text("displays.allNote", L"Разрешения не по пропорциям монитора искажают картинку."));
+        resRows.push_back(text("displays.allNote", L"Масштабированное разрешение может влиять на чёткость изображения."));
         p.groups.push_back(group(resRows));
         // [M] s4, s8: «Яркость» и остальное — одной группой
         std::vector<Row> monRows;
@@ -911,6 +932,18 @@ void registerMediaPanes(Registry& r) {
             monRows.push_back(scale);
         }
         p.groups.push_back(group(monRows));
+        // Цветовой профиль [M] s8 кадр 11940: кнопка выбора с профилем монитора и «Настроить…» внизу меню. У Windows профиль
+        // монитора — в «Управлении цветом»: показываем его, «Настроить…» открывает его (у Mac — «Настройка ColorSync»)
+        {
+            const std::wstring prof = displayProfileName(dev);
+            Row profile = popup("displays.profile", L"Цветовой профиль",
+                                {opt("current", prof.empty() ? L"sRGB (по умолчанию)" : prof), opt("configure", L"Настроить\u2026")},
+                                [] { return std::string("current"); }, [c](const std::string& v) {
+                                    if (v == "configure") c.open(L"colorcpl.exe");
+                                });
+            profile.keywords = {"цвет", "профиль", "icc", "калибровка"};
+            p.groups.push_back(group({profile}));
+        }
         p.buttons.push_back(footer(L"Дополнительно…", [c] { c.openWindows(L"ms-settings:display-advanced"); }));
         p.buttons.push_back(footer(L"Ночной свет…", [c] { c.openWindows(L"ms-settings:nightlight"); }));
         return p;
