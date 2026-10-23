@@ -222,6 +222,10 @@ struct DockTheme {
     float separatorSlot = 0.58f;
     float plateContent = 0.71f;
     bool showDots = true;
+    // «Показывать предложенные и недавние приложения в Dock» [M]: справа от закреплённых, за своим разделителем —
+    // незакреплённые запущенные и до recentCount недавно закрытых программ
+    bool showRecents = false;
+    int recentCount = 3;
 
     float slot() const { return iconSize * (1 + gapRatio); }               // шаг иконок
     float paddingV() const { return std::min(paddingVRatio * iconSize, paddingVMax); }
@@ -676,6 +680,7 @@ public:
         theme_.dock.magnifiedSize = iconSize * k;
     }
     void setAutohideForTest(bool on) { motion_.dock.autohide = on; }
+    void setShowRecentsForTest(bool on) { theme_.dock.showRecents = on; }
     // Самопроверка «Рабочего стола и Dock» (только в памяти)
     void setWindowPrefsForTest(std::string title, bool reveal, std::array<std::string, 4> corners) {
         theme_.titleDoubleClick = std::move(title);

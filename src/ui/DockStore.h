@@ -20,6 +20,9 @@ class DockStore {
 public:
     std::vector<PinnedEntry> load();
     void save(const std::vector<PinnedEntry>& entries);
+    // Недавние приложения (последнее закрытое — первое): dock-recents.json рядом с dock.json
+    std::vector<PinnedEntry> loadRecents();
+    void saveRecents(const std::vector<PinnedEntry>& entries);
 
     static std::vector<PinnedEntry> importMyDockFinder();
     static std::vector<PinnedEntry> defaults();

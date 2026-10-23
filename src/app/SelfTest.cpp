@@ -1333,6 +1333,35 @@ void App::startSelfTest() {
     }});
     S.push_back({400, [=]() mutable { check(menus_.depth() == 0, "Esc closes all menus"); }});
 
+    // Раздел недавних приложений Dock: включили — разделитель и недавняя программа справа от закреплённых; выключили —
+    // исчезают (список недавних — подменный, только в памяти)
+    S.push_back({300, [=]() mutable {
+        PinnedEntry e;
+        e.name = L"Недавняя программа";
+        e.launch = L"C:\\Windows\\System32\\notepad.exe";
+        e.exe = L"c:\\windows\\system32\\notepad.exe";
+        cfg_.setShowRecentsForTest(true);
+        dock_.testSetRecents({e});
+    }});
+    S.push_back({900, [=]() mutable {
+        const auto names = dock_.testInfo().names;
+        int seps = 0, rec = -1, lastSep = -1;
+        for (size_t i = 0; i < names.size(); ++i) {
+            if (names[i] == L"|") seps++, lastSep = (int)i;
+            if (names[i] == L"Недавняя программа") rec = (int)i;
+        }
+        check(rec >= 0 && seps >= 2, "recent apps section appears with its own separator");
+        check(rec >= 0 && rec < lastSep, "recent app sits before the stacks separator");
+        cfg_.setShowRecentsForTest(false);
+        dock_.applyConfig();
+    }});
+    S.push_back({1200, [=]() mutable {
+        check(!dock_.testHasItem(L"Недавняя программа"), "turning recents off removes the section");
+        int seps = 0;
+        for (const auto& n : dock_.testInfo().names) seps += n == L"|";
+        check(seps == 1, "only the stacks separator stays");
+    }});
+
     // «Рабочий стол и Dock» (WindowActions.cpp): двойное нажатие на строку заголовка окна, активные углы, щелчок по обоям.
     // Хук мыши — его же логикой (InputHooks::testMouse), действия с окном — по-настоящему на тестовом окне
     auto capPt = std::make_shared<POINT>();

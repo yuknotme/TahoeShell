@@ -284,6 +284,8 @@ void registerShellPanes(Registry& r) {
                    [c](bool on) { c.setUser("motion.dock.launchBounce.enabled", Json(on)); }),
             toggle("dock.dots", L"Показывать индикаторы открытых программ", [&th] { return th.dock.showDots; },
                    [c](bool on) { c.setUser("theme.dock.showDots", Json(on)); }),
+            toggle("dock.recents", L"Показывать предложенные и недавние приложения в Dock", [&th] { return th.dock.showRecents; },
+                   [c](bool on) { c.setUser("theme.dock.showRecents", Json(on)); }),
         }));
         // Только Windows: значки программ Windows (разной формы) и место под Dock для развёрнутых окон
         {

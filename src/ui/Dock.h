@@ -41,6 +41,8 @@ struct DockItem {
     Spring press{0};                   // затемнение при нажатии
     Spring restX{0};                   // центр слота в «покое» (без увеличения), px — соседи разъезжаются плавно
     bool placed = false;
+    bool recentSep = false;            // разделитель раздела недавних (не сохраняется)
+    bool wasRunning = false;           // было запущено при прошлом разборе окон (закрылось — в недавние)
     bool dragging = false;             // иконку сейчас тащат
     bool removing = false;
 
@@ -130,6 +132,12 @@ public:
     void testMouse(UINT msg, float fractionX, float dyPt = 0); // dyPt — выше центра плашки на столько pt
     void testEdge(bool touching);                               // курсор у нижней кромки (автоскрытие)
     void setTestMode(bool on) { testMode_ = on; }
+    // Самопроверка раздела недавних: свой список вместо сохранённого (только в памяти)
+    void testSetRecents(std::vector<PinnedEntry> r) {
+        recents_ = std::move(r);
+        syncRecents();
+        markDirty();
+    }
     void render(const std::wstring& fpsText);
 
     HWND visualWindow() const { return visual_; }
@@ -180,7 +188,14 @@ private:
     RECT screenRectOf(const DockItem& it) const;
     void togglePin(int index);
     DockItem* findItemForApp(const AppIdentity& app);
-    int separatorIndex() const;
+    int separatorIndex() const;      // разделитель перед стопками и Корзиной
+    int recentSepIndex() const;      // разделитель раздела недавних (−1 — его нет)
+    int pinnedEnd() const;           // где кончаются закреплённые приложения
+    // Раздел недавних [M]: показать или убрать по настройке, досоздать значки недавно закрытых
+    void syncRecents();
+    bool isRecent(const DockItem& it) const;     // в списке недавних (первые recentCount)
+    void rememberRecent(const DockItem& it);     // приложение закрылось — первым в недавние
+    std::vector<PinnedEntry> recents_;
     void startBounce(DockItem& item, DockItem::Bounce kind);
     void requestBounceStop(DockItem& item);
     double bounceCycle(const DockItem& item) const;

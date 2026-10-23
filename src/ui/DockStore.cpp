@@ -187,6 +187,41 @@ void DockStore::ensureDownloadsStack(std::vector<PinnedEntry>& entries) {
     writeFileUtf8(flag, "1");
 }
 
+std::vector<PinnedEntry> DockStore::loadRecents() {
+    std::vector<PinnedEntry> out;
+    bool ok = false;
+    const std::string text = readFileUtf8(appDataDir() + L"\\dock-recents.json", &ok);
+    if (!ok) return out;
+    for (auto& j : Json::parse(text)["items"].items()) {
+        PinnedEntry e;
+        e.name = widen(j["name"].str(""));
+        e.launch = widen(j["launch"].str(""));
+        e.args = widen(j["args"].str(""));
+        e.exe = toLower(widen(j["exe"].str("")));
+        e.aumid = toLower(widen(j["aumid"].str("")));
+        e.icon = widen(j["icon"].str(""));
+        if (!e.launch.empty()) out.push_back(std::move(e));
+    }
+    return out;
+}
+
+void DockStore::saveRecents(const std::vector<PinnedEntry>& entries) {
+    Json items = Json::array();
+    for (auto& e : entries) {
+        Json j = Json::object();
+        j.set("name", narrow(e.name));
+        j.set("launch", narrow(e.launch));
+        if (!e.args.empty()) j.set("args", narrow(e.args));
+        if (!e.exe.empty()) j.set("exe", narrow(e.exe));
+        if (!e.aumid.empty()) j.set("aumid", narrow(e.aumid));
+        if (!e.icon.empty()) j.set("icon", narrow(e.icon));
+        items.push(std::move(j));
+    }
+    Json root = Json::object();
+    root.set("items", std::move(items));
+    writeFileUtf8(appDataDir() + L"\\dock-recents.json", root.dump(2));
+}
+
 void DockStore::save(const std::vector<PinnedEntry>& entries) {
     Json root = Json::object();
     Json items = Json::array();

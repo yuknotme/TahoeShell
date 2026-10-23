@@ -328,6 +328,9 @@ bool Config::load(const std::wstring& dir) {
         readF(d["separatorSlot"], dt.separatorSlot);
         readF(d["plateContent"], dt.plateContent);
         readB(d["showDots"], dt.showDots);
+        readB(d["showRecents"], dt.showRecents);
+        readI(d["recentCount"], dt.recentCount);
+        dt.recentCount = std::clamp(dt.recentCount, 0, 10);
         readF(d["tooltipGap"], dt.tooltipGap);
         readF(d["tooltipFontSize"], dt.tooltipFontSize);
         readF(d["tooltipPaddingH"], dt.tooltipPaddingH);

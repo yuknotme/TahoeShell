@@ -279,6 +279,7 @@ void Dock::applyConfig() {
         it->press.setEpsilon(0.002);
     }
     (void)eps;
+    syncRecents();
     positionWindows();
     rebuildAllTiles();
     markDirty();
@@ -303,6 +304,8 @@ void Dock::loadPinned() {
         items_.push_back(std::move(sep));
     }
     for (auto& it : items_) requestIcon(*it);
+    recents_ = store_.loadRecents();
+    syncRecents();
 }
 
 void Dock::savePinned() {
@@ -319,8 +322,112 @@ void Dock::savePinned() {
 
 int Dock::separatorIndex() const {
     for (size_t i = 0; i < items_.size(); ++i)
-        if (items_[i]->kind == PinnedEntry::Kind::Separator) return (int)i;
+        if (items_[i]->kind == PinnedEntry::Kind::Separator && !items_[i]->recentSep) return (int)i;
     return -1;
+}
+
+int Dock::recentSepIndex() const {
+    for (size_t i = 0; i < items_.size(); ++i)
+        if (items_[i]->recentSep) return (int)i;
+    return -1;
+}
+
+int Dock::pinnedEnd() const {
+    const int r = recentSepIndex();
+    if (r >= 0) return r;
+    const int s = separatorIndex();
+    return s >= 0 ? s : (int)items_.size();
+}
+
+namespace {
+bool sameApp(const PinnedEntry& a, const PinnedEntry& b) {
+    if (!a.aumid.empty() && a.aumid == b.aumid) return true;
+    if (!a.exe.empty() && a.exe == b.exe) return true;
+    return !a.launch.empty() && toLower(a.launch) == toLower(b.launch);
+}
+} // namespace
+
+bool Dock::isRecent(const DockItem& it) const {
+    const int n = std::min((int)recents_.size(), env_.cfg->theme().dock.recentCount);
+    for (int i = 0; i < n; ++i)
+        if (sameApp(recents_[(size_t)i], it.entry)) return true;
+    return false;
+}
+
+void Dock::rememberRecent(const DockItem& it) {
+    if (it.kind != PinnedEntry::Kind::App || it.entry.launch.empty()) return;
+    recents_.erase(std::remove_if(recents_.begin(), recents_.end(), [&](const PinnedEntry& e) { return sameApp(e, it.entry); }),
+                   recents_.end());
+    recents_.insert(recents_.begin(), it.entry);
+    if (recents_.size() > 10) recents_.resize(10);
+    if (!testMode_) store_.saveRecents(recents_);
+}
+
+void Dock::syncRecents() {
+    const auto& d = env_.cfg->theme().dock;
+    const auto& mo = env_.cfg->motion().dock;
+    int rs = recentSepIndex();
+    if (!d.showRecents) {
+        // Выключили: разделитель и закрытые недавние уходят; запущенные остаются — сразу за закреплёнными
+        for (auto& it : items_)
+            if (it->recentSep || (it->kind == PinnedEntry::Kind::App && !it->pinned && !it->running() && !it->removing)) {
+                it->removing = true;
+                it->slot.setTarget(0, mo.slot);
+            }
+        return;
+    }
+    if (rs < 0) {
+        // Разделитель — сразу за закреплёнными, перед незакреплёнными запущенными
+        int at = separatorIndex() >= 0 ? separatorIndex() : (int)items_.size();
+        for (int i = 0; i < at; ++i)
+            if (items_[(size_t)i]->kind == PinnedEntry::Kind::App && !items_[(size_t)i]->pinned) {
+                at = i;
+                break;
+            }
+        auto sep = std::make_unique<DockItem>();
+        sep->kind = PinnedEntry::Kind::Separator;
+        sep->recentSep = true;
+        sep->slot.setEpsilon(0.001);
+        sep->slot.snap(0);
+        items_.insert(items_.begin() + at, std::move(sep));
+        rs = at;
+    }
+    // Недавно закрытые, которых ещё нет в Dock, — в конец раздела
+    const int n = std::min((int)recents_.size(), d.recentCount);
+    for (int i = 0; i < n; ++i) {
+        const PinnedEntry& e = recents_[(size_t)i];
+        bool present = false;
+        for (auto& it : items_)
+            if (it->kind == PinnedEntry::Kind::App && !it->removing && sameApp(it->entry, e)) present = true;
+        if (present) continue;
+        auto item = std::make_unique<DockItem>();
+        item->kind = PinnedEntry::Kind::App;
+        item->entry = e;
+        item->slot.setEpsilon(0.001);
+        item->dot.setEpsilon(0.002);
+        item->press.setEpsilon(0.002);
+        item->slot.snap(0);
+        item->slot.setTarget(1, mo.slot);
+        requestIcon(*item);
+        const int at = separatorIndex() >= 0 ? separatorIndex() : (int)items_.size();
+        items_.insert(items_.begin() + at, std::move(item));
+    }
+    // Закрытые, что выпали из недавних, уходят; разделитель виден, только если в разделе что-то есть
+    rs = recentSepIndex();
+    const int end = separatorIndex() >= 0 ? separatorIndex() : (int)items_.size();
+    bool any = false;
+    for (int i = rs + 1; i < end; ++i) {
+        DockItem& it = *items_[(size_t)i];
+        if (it.kind != PinnedEntry::Kind::App || it.pinned) continue;
+        if (!it.running() && !it.removing && !isRecent(it)) {
+            it.removing = true;
+            it.slot.setTarget(0, mo.slot);
+        }
+        any |= !it.removing;
+    }
+    DockItem& sep = *items_[(size_t)rs];
+    sep.removing = false;
+    if (sep.slot.target() != (any ? 1.0 : 0.0)) sep.slot.setTarget(any ? 1.0 : 0.0, mo.slot);
 }
 
 DockItem* Dock::findItemForApp(const AppIdentity& app) {
@@ -383,15 +490,21 @@ void Dock::onWindowsChanged() {
     for (auto& it : items_) {
         if (it->kind != PinnedEntry::Kind::App) continue;
         it->dot.setTarget(it->running() ? 1 : 0, mo.dot);
+        const bool was = it->wasRunning;
+        it->wasRunning = it->running();
         if (!it->pinned && !it->running() && !it->removing) {
-            it->removing = true;
-            it->slot.setTarget(0, mo.slot);
+            if (was) rememberRecent(*it); // только что закрылось
+            if (!(env_.cfg->theme().dock.showRecents && isRecent(*it))) {
+                it->removing = true;
+                it->slot.setTarget(0, mo.slot);
+            }
         } else if (it->removing && it->running()) {
             it->removing = false;
             it->slot.setTarget(1, mo.slot);
         }
         if (it->running() && it->bounce == DockItem::Bounce::Launch) requestBounceStop(*it);
     }
+    syncRecents();
     markDirty();
 }
 
@@ -864,7 +977,9 @@ void Dock::render(const std::wstring& fpsText) {
         float cx = (it->slotLeft + it->slotRight) * 0.5f;
         float h = pt(t.iconSize) * t.separatorHeightFraction;
         float cy = platter_.cy();
-        brush_->SetColor(toD2D(pal.separator));
+        Color sc = pal.separator;
+        sc.a *= (float)std::clamp(it->slot.value(), 0.0, 1.0);
+        brush_->SetColor(toD2D(sc));
         d2d->FillRectangle(D2D1::RectF(cx - pt(t.separatorWidth) * 0.5f, cy - h * 0.5f, cx + pt(t.separatorWidth) * 0.5f, cy + h * 0.5f),
                            brush_.Get());
     }
@@ -1396,9 +1511,8 @@ DWORD Dock::externalDragOver(POINTL screen, const std::vector<std::wstring>& fil
         if (!exe.empty() && fileExists(exe)) launchApp(exe, args);
         else for (auto& f : files) openShellPath(f);
     } else {
-        // Закрепить: программы, ярлыки, папки — место между иконками
-        int sep = separatorIndex();
-        int end = sep >= 0 ? sep : (int)items_.size();
+        // Закрепить: программы, ярлыки, папки — место между иконками (среди закреплённых)
+        int end = pinnedEnd();
         int k = 0;
         for (int j = 0; j < end; ++j)
             if (items_[j]->restX.value() < p.x) k = j + 1;
@@ -1483,8 +1597,7 @@ void Dock::updateDrag(POINT p) {
         auto self = std::find_if(items_.begin(), items_.end(), [it](auto& u) { return u.get() == it; });
         std::unique_ptr<DockItem> moving = std::move(*self);
         items_.erase(self);
-        int sep = separatorIndex();
-        int end = sep >= 0 ? sep : (int)items_.size();
+        const int end = pinnedEnd(); // недавние справа — не место для закреплённых
         int k = 0;
         for (int j = 0; j < end; ++j)
             if (items_[j]->restX.value() < p.x) k = j + 1;
@@ -1567,6 +1680,12 @@ void Dock::togglePin(int index) {
     auto& it = *items_[index];
     if (it.kind != PinnedEntry::Kind::App) return;
     it.pinned = !it.pinned;
+    if (it.pinned && index > pinnedEnd()) {
+        // «Оставить в Dock» у недавнего — в конец закреплённых (как у Mac)
+        std::unique_ptr<DockItem> moving = std::move(items_[(size_t)index]);
+        items_.erase(items_.begin() + index);
+        items_.insert(items_.begin() + pinnedEnd(), std::move(moving));
+    }
     if (!it.pinned) {
         if (it.running()) {
             it.runKey = identifyWindow(it.windows.front()).key();
