@@ -38,6 +38,9 @@ public:
     // Активные углы (биты 1, 2, 4, 8 — левый верхний, правый верхний, левый нижний, правый нижний): курсор упёрся в угол
     // монитора — WM_APP_HOT_CORNER (wParam — угол, lParam — 1), ушёл от него — lParam 0; снова сработает, когда уйдёт
     void setHotCorners(unsigned mask);
+    // Верхний край монитора (автоскрытие строки меню): курсор упёрся в верх — WM_APP_TOP_EDGE (wParam 1, lParam — точка),
+    // ушёл ниже на 2 px — wParam 0
+    void setTopEdge(bool on);
     // Двойное нажатие на строку заголовка чужого окна — наше (WM_APP_TITLE_DBLCLK, lParam — окно), а не Windows
     void setTitleDoubleClick(bool on);
     // Щелчок по обоям без перетаскивания — WM_APP_WALLPAPER_CLICK (lParam — точка); значок ли там — решает поток
@@ -87,6 +90,8 @@ private:
     HHOOK mouse_ = nullptr, key_ = nullptr;
     std::atomic<bool> menu_{false}, popup_{false}, movePending_{false}, desktop_{false};
     std::atomic<unsigned> corners_{0};
+    std::atomic<bool> topEdge_{false};
+    bool topIn_ = false;
     std::mutex shortcutsMutex_;
     std::vector<Shortcut> shortcuts_;   // под shortcutsMutex_
     std::atomic<bool> keyShortcuts_{false}, mouseShortcuts_{false};

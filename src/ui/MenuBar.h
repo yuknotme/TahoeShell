@@ -52,6 +52,12 @@ public:
     void applyConfig();
     void setTitles(std::vector<MenuTitle> titles);
     void setFullscreenHidden(bool hidden);
+    // Автоскрытие (theme.menuBar.autohide): активен ли рабочий стол (режим "desktop"), курсор у верхнего края этого
+    // монитора (хук мыши), нужно ли сейчас прятать строку (тогда App включает хук верхнего края)
+    void setDesktopActive(bool on);
+    void edgeHover(bool on);
+    bool autohideWanted() const;
+    bool barShown() const { return hide_.value() < 0.01 && hide_.target() < 0.5; }
     void trayChanged();
     void controlsChanged();   // состояние элементов в строке меню сменилось (Wi-Fi, звук…) — перерисовать
     RECT controlScreenRect(ControlId id) const;
@@ -121,7 +127,13 @@ private:
     bool ccActive_ = false;
     bool trayMoreActive_ = false;
     bool isActive(Status kind) const { return (kind == Status::ControlCenter && ccActive_) || (kind == Status::TrayMore && trayMoreActive_); }
-    bool fullscreenHidden_ = false;
+    bool fullscreenHidden_ = false;   // на мониторе полноэкранная программа
+    // Автоскрытие: 0 — строка на месте, 1 — уехала вверх (окно спрятано)
+    Spring hide_{0};
+    bool desktopActive_ = false, edgeHover_ = false, hovering_ = false, trackingLeave_ = false;
+    double edgeTime_ = 0, leaveTime_ = 0;
+    float appliedOffset_ = 0;
+    void applyHide();
     bool layoutDirty_ = true;
     bool dirty_ = true;
 

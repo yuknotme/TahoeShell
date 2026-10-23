@@ -460,6 +460,11 @@ void registerShellPanes(Registry& r) {
         p.toolbarTitleAlways = true;
         p.helpUri = L"https://support.apple.com/ru-ru/guide/mac-help/mchlad96d366/mac";
         p.groups.push_back(group({
+            // [M] s7: первой строкой — автоскрытие (Всегда / На Рабочем столе / Только в режиме полного экрана / Никогда)
+            popup("menubar.autohide", L"Автоматически скрывать и показывать строку меню",
+                  {opt("always", L"Всегда"), opt("desktop", L"На Рабочем столе"), opt("fullscreen", L"Только в режиме полного экрана"),
+                   opt("never", L"Никогда")},
+                  [&th] { return th.menuBar.autohide; }, [c](const std::string& v) { c.setUser("theme.menuBar.autohide", Json(v)); }),
             toggle("menubar.background", L"Показывать фон строки меню", [&th] { return th.menuBar.glassBackground; },
                    [c](bool on) { c.setUser("theme.menuBar.background", Json(on ? "glass" : "transparent")); }),
             toggle("menubar.all", L"Строка меню на всех мониторах", [&th] { return th.menuBar.allMonitors; },

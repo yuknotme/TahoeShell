@@ -716,6 +716,10 @@ bool Config::load(const std::wstring& dir) {
         b.trayTemplateMono = mb["trayTemplateMono"].boolean(b.trayTemplateMono);
         if (mb["dateFormat"].isString()) b.dateFormat = widen(mb["dateFormat"].str());
         readB(mb["allMonitors"], b.allMonitors);
+        if (mb["autohide"].isString()) {
+            const std::string a = mb["autohide"].str();
+            if (a == "always" || a == "desktop" || a == "fullscreen" || a == "never") b.autohide = a;
+        }
         if (mb["controls"].isArray()) {
             b.controls.clear();
             for (auto& id : mb["controls"].items())
@@ -851,6 +855,11 @@ bool Config::load(const std::wstring& dir) {
         readD(m.at("trayPopup.tooltipDelay"), mo.trayPopup.tooltipDelay);
         mo.trayPopup.tooltipDelay = std::clamp(mo.trayPopup.tooltipDelay, 0.0, 5.0);
         readSpring(m.at("menuBar.textColor"), mo.menu.barTextColor);
+        readD(m.at("menuBar.autohide.showDelay"), mo.menu.barShowDelay);
+        readD(m.at("menuBar.autohide.hideDelay"), mo.menu.barHideDelay);
+        readSpring(m.at("menuBar.autohide.slide"), mo.menu.barSlide);
+        mo.menu.barShowDelay = std::clamp(mo.menu.barShowDelay, 0.0, 3.0);
+        mo.menu.barHideDelay = std::clamp(mo.menu.barHideDelay, 0.0, 3.0);
         readSpring(m.at("controlCenter.open"), mo.controlCenter.open);
         readSpring(m.at("controlCenter.close"), mo.controlCenter.close);
         readD(m.at("controlCenter.appearScale"), mo.controlCenter.appearScale);

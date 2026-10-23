@@ -166,6 +166,9 @@ struct MenuBarTheme {
     float textToneJump = 0.12f;        // скачок яркости фона больше этого (смена обоев, окно) — решаем заново по середине
     std::wstring dateFormat = L"ddd d MMM";
     bool allMonitors = true;
+    // «Автоматически скрывать и показывать строку меню» (как у macOS): "always" — всегда (место под строку не
+    // резервируется), "desktop" — когда активен рабочий стол, "fullscreen" — в полноэкранной программе, "never" — никогда
+    std::string autohide = "fullscreen";
     // Элементы управления в строке меню (галерея → «Добавить в строку меню»): id из ui/Controls.h, правый — первый
     std::vector<std::string> controls;
     float controlSymbol = 14;          // символ элемента в строке меню, кегль
@@ -604,6 +607,9 @@ struct Motion {
         double submenuDelay = 0.08;
         double asyncWait = 0.15; // подменю, чьи пункты приходят позже: дольше — сначала «Загрузка…»
         SpringParams barTextColor{0.35, 1.0};
+        // Автоскрытие строки меню: курсор у верхнего края дольше barShowDelay — выезжает; ушёл — уезжает через barHideDelay
+        double barShowDelay = 0.15, barHideDelay = 0.25;
+        SpringParams barSlide{0.30, 1.0};
     } menu;
     struct {
         SpringParams open{0.10, 1.0}, close{0.14, 1.0};
@@ -686,6 +692,7 @@ public:
         theme_.dock.magnifiedSize = iconSize * k;
     }
     void setAutohideForTest(bool on) { motion_.dock.autohide = on; }
+    void setMenuBarAutohideForTest(std::string mode) { theme_.menuBar.autohide = std::move(mode); }
     void setShowRecentsForTest(bool on) { theme_.dock.showRecents = on; }
     void setMissionShortcutsForTest(std::array<Theme::MissionShortcut, 3> s) { theme_.missionShortcuts = std::move(s); }
     // Самопроверка «Рабочего стола и Dock» (только в памяти)

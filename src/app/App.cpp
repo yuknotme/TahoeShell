@@ -183,6 +183,7 @@ void App::updateAppMenus(HWND foreground) {
     HWND root = foreground ? GetAncestor(foreground, GA_ROOTOWNER) : nullptr;
     if (!root) root = foreground;
     const bool desktop = isDesktopWindow(root);
+    for (auto& b : bars_) b->setDesktopActive(desktop); // автоскрытие строки меню «на рабочем столе»
     if (desktop) root = nullptr;
     if (root == menuWindow_ && !bars_.empty() && bars_.front()->titleCount() > 0) return;
     if (menus_.tracking()) menus_.closeAll(false);
@@ -560,6 +561,12 @@ void App::frame() {
     bool anim = trackLiveMove(); // до Dock: в этом же кадре он нарисует уже новое место окна
     anim |= dock_.tick(dt);
     for (auto& b : bars_) anim |= b->tick(dt);
+    // Хук верхнего края — только пока какая-то строка меню спрятана автоскрытием
+    {
+        bool edge = false;
+        for (auto& b : bars_) edge |= b->autohideWanted();
+        InputHooks::get().setTopEdge(edge);
+    }
     anim |= menus_.tick(dt);
     anim |= cc_.tick(dt);
     anim |= gallery_.tick(dt);
@@ -1238,6 +1245,12 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         InputHooks::get().acknowledge();
         hotCorner((int)wp, lp != 0);
         return 0;
+    case WM_APP_TOP_EDGE: {
+        InputHooks::get().acknowledge();
+        const POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        for (auto& b : bars_) b->edgeHover(wp != 0 && PtInRect(&b->monitor().rect, p));
+        return 0;
+    }
     case WM_APP_TITLE_DBLCLK:
         InputHooks::get().acknowledge();
         titleDoubleClick((HWND)lp);

@@ -21,6 +21,8 @@ public:
     void setColorManagement(ComPtr<ID2D1Effect> fx) { cm_ = std::move(fx); }
     void finish();
     void present();
+    // Сдвиг изображения окна (визуала DirectComposition) без перерисовки — выезд строки меню
+    void setOffset(float x, float y);
 
     UINT width() const { return width_; }
     UINT height() const { return height_; }

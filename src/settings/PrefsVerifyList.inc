@@ -58,6 +58,7 @@
 {"lockscreen", "lock.display"},
 {"lockscreen", "lock.password"},
 {"lockscreen", "lock.tips"},
+{"menubar", "menubar.autohide"},
 {"menubar", "menubar.background"},
 {"menubar", "menubar.shortcuts"},
 {"menubar", "mb.wifi"},

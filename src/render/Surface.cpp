@@ -95,6 +95,13 @@ ID3D11RenderTargetView* Surface::beginFrame() {
     return rtv_.Get();
 }
 
+void Surface::setOffset(float x, float y) {
+    if (!visual_ || !dev_) return;
+    visual_->SetOffsetX(x);
+    visual_->SetOffsetY(y);
+    dev_->dcomp->Commit();
+}
+
 void Surface::finish() {
     if (finished_ || !cm_) return;
     finished_ = true;

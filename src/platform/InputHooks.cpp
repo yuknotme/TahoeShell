@@ -58,6 +58,11 @@ void InputHooks::setHotCorners(unsigned mask) {
     if (threadId_) PostThreadMessageW(threadId_, kMsgUpdate, 0, 0);
 }
 
+void InputHooks::setTopEdge(bool on) {
+    if (topEdge_.exchange(on) == on) return;
+    if (threadId_) PostThreadMessageW(threadId_, kMsgUpdate, 0, 0);
+}
+
 void InputHooks::setTitleDoubleClick(bool on) {
     title_ = on;
     if (threadId_) PostThreadMessageW(threadId_, kMsgUpdate, 0, 0);
@@ -97,7 +102,7 @@ void InputHooks::threadMain() {
 void InputHooks::updateHooks() {
     HINSTANCE inst = GetModuleHandleW(nullptr);
     // Клавиатура: пока открыто меню, и всегда при своём меню рабочего стола (клавиша меню, Shift+F10)
-    const bool wantMouse = menu_ || popup_ || desktop_ || corners_ || title_ || wallpaper_ || mouseShortcuts_,
+    const bool wantMouse = menu_ || popup_ || desktop_ || corners_ || topEdge_ || title_ || wallpaper_ || mouseShortcuts_,
                wantKeys = menu_ || desktop_ || keyShortcuts_;
     if (wantMouse && !mouse_) {
         mouse_ = SetWindowsHookExW(WH_MOUSE_LL, mouseProc, inst, 0);
@@ -324,6 +329,20 @@ bool InputHooks::onMouse(WPARAM wp, const MSLLHOOKSTRUCT& m) {
                 cornerIn_ = c;
                 cornerPt_ = m.pt;
                 post(WM_APP_HOT_CORNER, (WPARAM)c, 1);
+            }
+        }
+        // Верхний край (автоскрытие строки меню): у самого верха монитора — «вошёл», на 2 px ниже — «вышел»
+        if (!injected && topEdge_.load()) {
+            HMONITOR mon = MonitorFromPoint(m.pt, MONITOR_DEFAULTTONULL);
+            MONITORINFO mi{sizeof(mi)};
+            if (mon && GetMonitorInfoW(mon, &mi)) {
+                if (!topIn_ && m.pt.y <= mi.rcMonitor.top) {
+                    topIn_ = true;
+                    post(WM_APP_TOP_EDGE, 1, pt);
+                } else if (topIn_ && m.pt.y > mi.rcMonitor.top + 2) {
+                    topIn_ = false;
+                    post(WM_APP_TOP_EDGE, 0, pt);
+                }
             }
         }
         if (rightDesktop_ && !rightDrag_ &&

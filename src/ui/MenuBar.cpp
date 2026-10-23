@@ -75,6 +75,22 @@ LRESULT MenuBar::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         // Отпускание — тому же значку трея (мышь захвачена при нажатии)
         if (trayPressUid_) trayUp(msg == WM_RBUTTONUP);
         return 0;
+    case WM_MOUSEMOVE:
+        // Курсор над строкой — выехавшая строка (автоскрытие) остаётся на месте
+        if (!trackingLeave_) {
+            TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, hwnd_, 0};
+            trackingLeave_ = TrackMouseEvent(&tme) != FALSE;
+        }
+        if (!hovering_) {
+            hovering_ = true;
+            markDirty();
+        }
+        return 0;
+    case WM_MOUSELEAVE:
+        trackingLeave_ = false;
+        hovering_ = false;
+        markDirty();
+        return 0;
     case WM_TIMER:
         if (wp == kTimerClock) {
             updateClock();
@@ -116,7 +132,8 @@ bool MenuBar::create(const Env& env, const MonitorInfo& monitor, Backdrop* backd
     applyConfig();
     updateClock();
     scheduleClock();
-    ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+    if (autohideWanted()) hide_.snap(1.0); // «всегда скрывать» — стартуем спрятанной
+    applyHide();
     return true;
 }
 
@@ -144,7 +161,8 @@ void MenuBar::positionWindow() {
         backdrop_->setRegionRect(region_, RECT{0, 0, monW, h});
         backdrop_->update();
     }
-    appBar_.reserve(ABE_TOP, monitor_.rect, h);
+    // «Всегда скрывать» — место под строку не занимается: окна доходят до верха, выехавшая строка ложится поверх
+    appBar_.reserve(ABE_TOP, monitor_.rect, env_.cfg->theme().menuBar.autohide == "always" ? 0 : h);
 }
 
 void MenuBar::applyConfig() {
@@ -163,8 +181,42 @@ void MenuBar::applyConfig() {
 void MenuBar::setFullscreenHidden(bool hidden) {
     if (hidden == fullscreenHidden_) return;
     fullscreenHidden_ = hidden;
-    ShowWindow(hwnd_, hidden ? SW_HIDE : SW_SHOWNOACTIVATE);
-    if (!hidden) markDirty();
+    markDirty(); // что делать — решает tick() по режиму автоскрытия
+}
+
+void MenuBar::setDesktopActive(bool on) {
+    if (on == desktopActive_) return;
+    desktopActive_ = on;
+    markDirty();
+}
+
+void MenuBar::edgeHover(bool on) {
+    if (on == edgeHover_) return;
+    edgeHover_ = on;
+    edgeTime_ = 0;
+    markDirty();
+}
+
+bool MenuBar::autohideWanted() const {
+    const std::string& m = env_.cfg->theme().menuBar.autohide;
+    if (m == "always") return true;
+    if (m == "desktop") return desktopActive_;
+    if (m == "fullscreen") return fullscreenHidden_;
+    return false;
+}
+
+void MenuBar::applyHide() {
+    const float off = std::round(-(float)hide_.value() * height_);
+    if (off != appliedOffset_) {
+        appliedOffset_ = off;
+        surface_.setOffset(0, off);
+    }
+    // Уехавшая строка не должна ловить клики у верхнего края — окно прячется целиком
+    const bool visible = hide_.value() < 0.995 || hide_.target() < 0.5;
+    if (hwnd_ && visible != (IsWindowVisible(hwnd_) != FALSE)) {
+        ShowWindow(hwnd_, visible ? SW_SHOWNOACTIVATE : SW_HIDE);
+        if (visible) dirty_ = true;
+    }
 }
 
 void MenuBar::markDirty() {
@@ -482,6 +534,39 @@ RECT MenuBar::titleScreenRect(int index) const {
 bool MenuBar::tick(double dt) {
     bool anim = textTone_.step(dt);
     if (anim) dirty_ = true;
+    // Автоскрытие [≈] macOS 26: упёрся в верхний край — через showDelay строка выезжает; пока курсор на ней, открыто её
+    // меню или окно от её значка — стоит; ушёл — через hideDelay уезжает
+    const auto& mo = env_.cfg->motion().menu;
+    bool showNow = true;
+    if (autohideWanted()) {
+        const bool menuOpen = env_.menus && env_.menus->tracking() && env_.menus->bar() == this;
+        if (hide_.target() > 0.5) {
+            showNow = false;
+            if (edgeHover_ || menuOpen) {
+                edgeTime_ += dt;
+                if (edgeTime_ >= mo.barShowDelay || menuOpen) showNow = true;
+                else anim = true;
+            }
+        } else {
+            POINT c{};
+            RECT wr{};
+            if (hovering_ && GetCursorPos(&c) && GetWindowRect(hwnd_, &wr) && !PtInRect(&wr, c)) hovering_ = false;
+            if (hovering_ || edgeHover_ || menuOpen || ccActive_ || trayMoreActive_) {
+                leaveTime_ = 0;
+            } else {
+                leaveTime_ += dt;
+                if (leaveTime_ >= mo.barHideDelay) showNow = false;
+                else anim = true;
+            }
+        }
+    }
+    const double target = showNow ? 0.0 : 1.0;
+    if (hide_.target() != target) {
+        hide_.setTarget(target, mo.barSlide);
+        edgeTime_ = leaveTime_ = 0;
+    }
+    if (hide_.step(dt)) anim = true;
+    applyHide();
     return anim;
 }
 
@@ -531,7 +616,7 @@ void MenuBar::drawStatusIcon(ID2D1DeviceContext* d2d, const StatusSlot& s, ID2D1
 }
 
 void MenuBar::render() {
-    if (!dirty_ || fullscreenHidden_ || !surface_.hwnd() || !content_) return;
+    if (!dirty_ || !surface_.hwnd() || !IsWindowVisible(hwnd_) || !content_) return;
     if (!surface_.ready()) return;
     dirty_ = false;
     ++g_stats.barRenders;

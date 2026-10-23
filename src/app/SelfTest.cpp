@@ -1420,6 +1420,42 @@ void App::startSelfTest() {
         *capPt = POINT{(r.left + r.right) / 2, r.top + 16};
         check(!dblClick(*capPt), "«Увеличить окно» leaves the double-click to Windows");
     }});
+    // Автоскрытие строки меню «Всегда» (только в памяти: место под строку не освобождается — окна не двигаются)
+    auto menuBarAutohide = std::make_shared<std::string>();
+    S.push_back({100, [=]() mutable {
+        *menuBarAutohide = cfg_.theme().menuBar.autohide;
+        cfg_.setMenuBarAutohideForTest("always");
+        requestFrame();
+    }});
+    S.push_back({900, [=]() mutable {
+        MenuBar* b = bars_.empty() ? nullptr : bars_.front().get();
+        check(b && !b->barShown() && !IsWindowVisible(b->window()), "menu bar autohide «always»: the bar slides away and its window hides");
+        const RECT& mr = b ? b->monitor().rect : dockMonitor_.rect;
+        auto& h = InputHooks::get();
+        h.testMouse(WM_MOUSEMOVE, POINT{mr.left + 300, mr.top + 300});
+        h.testMouse(WM_MOUSEMOVE, POINT{mr.left + 300, mr.top});
+    }});
+    S.push_back({800, [=]() mutable {
+        MenuBar* b = bars_.empty() ? nullptr : bars_.front().get();
+        check(b && b->barShown() && IsWindowVisible(b->window()), "menu bar autohide: the bar slides in when the cursor hits the top edge");
+        const RECT& mr = b ? b->monitor().rect : dockMonitor_.rect;
+        InputHooks::get().testMouse(WM_MOUSEMOVE, POINT{mr.left + 300, mr.top + 300});
+    }});
+    S.push_back({900, [=]() mutable {
+        MenuBar* b = bars_.empty() ? nullptr : bars_.front().get();
+        POINT cur{};
+        GetCursorPos(&cur);
+        RECT wr{};
+        if (b) GetWindowRect(b->window(), &wr);
+        if (b && PtInRect(&wr, cur)) note("menu bar autohide: the real cursor is over the bar — skipping the slide-away check");
+        else check(b && !b->barShown(), "menu bar autohide: the bar slides away when the cursor leaves");
+        cfg_.setMenuBarAutohideForTest(*menuBarAutohide);
+        requestFrame();
+    }});
+    S.push_back({900, [=]() mutable {
+        MenuBar* b = bars_.empty() ? nullptr : bars_.front().get();
+        check(b && b->barShown() && IsWindowVisible(b->window()), "menu bar returns when autohide is back to the user's mode");
+    }});
     S.push_back({600, [=]() mutable {
         if (IsZoomed(testWindow_)) ShowWindow(testWindow_, SW_RESTORE);
         // Активные углы: курсор упёрся в левый верхний угол — действие один раз; снова — когда ушёл и вернулся
