@@ -4,6 +4,7 @@
 #include "design/Design.h"
 #include "platform/Monitors.h"
 #include "render/Backdrop.h"
+#include "render/ColorProfile.h"
 #include "render/GlassRenderer.h"
 #include "render/Surface.h"
 #include "ui/MenuModel.h"
@@ -73,6 +74,7 @@ private:
     Env env_;
     HWND hwnd_ = nullptr;
     Surface surface_;
+    ColorLayer colorLayer_;   // содержимое (текст, значки, подсветка) — в цветах монитора, как у macOS
     Backdrop* backdrop_ = nullptr;
     std::map<Backdrop*, int> regions_;
     MonitorInfo monitor_;

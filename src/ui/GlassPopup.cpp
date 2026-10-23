@@ -174,6 +174,12 @@ void GlassPopup::show(const RECT& content, const MonitorInfo& monitor, Backdrop*
                      SWP_NOACTIVATE | SWP_NOOWNERZORDER | (windowMode ? SWP_NOZORDER : 0));
     if (!surface_.hwnd()) surface_.create(*env_.dev, visual_, w, h);
     else surface_.resize(w, h);
+    if (colorManaged && monitor.device != cmDevice_) {
+        cmDevice_ = monitor.device;
+        surface_.setColorManagement(makeColorManagement(*env_.dev, *env_.cfg, monitor.device));
+    } else if (!colorManaged) {
+        contentColor_.setMonitor(*env_.dev, *env_.cfg, monitor.device);
+    }
 
     if (backdrop_ && backdrop_ != backdrop && regions_.count(backdrop_)) backdrop_->setRegionRect(regions_[backdrop_], RECT{});
     backdrop_ = backdrop;
@@ -330,11 +336,10 @@ void GlassPopup::render() {
         bg = BackdropView{backdrop_->regionSrv(r), (UINT)s.cx, (UINT)s.cy, 0, 0};
     }
     drawGlass(rtv, W, H, bg, a);
-    d2d->SetTarget(surface_.d2dTarget());
-    d2d->BeginDraw();
+    contentColor_.begin(d2d, surface_.d2dTarget());
     d2d->SetTransform(D2D1::Matrix3x2F::Translation(margin_, margin_));
     drawContent(d2d, a);
-    d2d->EndDraw();
+    contentColor_.end(d2d, surface_.d2dTarget());
     d2d->SetTransform(D2D1::Matrix3x2F::Identity());
     d2d->SetTarget(nullptr);
     if (!snapshotPath_.empty()) {
@@ -343,6 +348,7 @@ void GlassPopup::render() {
         ComPtr<ID3D11Texture2D> tex;
         res.As(&tex);
         ID3D11Texture2D* bgTex = backdrop_ && regions_.count(backdrop_) ? backdrop_->regionTexture(regions_[backdrop_]) : nullptr;
+        surface_.finish(); // снимок — как на экране, с пересчётом цвета
         saveCompositePng(*env_.dev, tex.Get(), bgTex, snapshotPath_);
         snapshotPath_.clear();
         if (snapshotDone_) {

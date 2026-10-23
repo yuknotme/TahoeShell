@@ -210,6 +210,7 @@ bool Dock::create(const Env& env, const MonitorInfo& monitor) {
     env_ = env;
     monitor_ = monitor;
     scale_ = env.cfg->scaleFor(monitor.scale);
+    colorLayer_.setMonitor(*env.dev, *env.cfg, monitor.device);
     createWindows();
     backdrop_ = env.backdrop;
     if (backdrop_) backdropRegion_ = backdrop_->addRegion([this] { lumaDirty_ = true; markDirty(); });
@@ -253,7 +254,9 @@ void Dock::setMonitor(const MonitorInfo& monitor, Backdrop* backdrop) {
         backdrop_ = backdrop;
         backdropRegion_ = backdrop_ ? backdrop_->addRegion([this] { lumaDirty_ = true; markDirty(); }) : -1;
     }
+    const bool recolor = colorLayer_.setMonitor(*env_.dev, *env_.cfg, monitor.device);
     applyConfig();
+    if (recolor) rebuildAllTiles();
 }
 
 void Dock::setFullscreenHidden(bool hidden) {
@@ -668,7 +671,7 @@ void Dock::buildTile(DockItem& item) {
     d2d->DrawBitmap(content.Get());
     d2d->EndDraw();
     d2d->SetTarget(nullptr);
-    item.tile = tile;
+    item.tile = colorLayer_.convert(d2d, tile.Get());
 }
 
 // ───────────────────────────── подпрыгивание ─────────────────────────────

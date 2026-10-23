@@ -6,6 +6,7 @@
 #include "platform/Monitors.h"
 #include "platform/TrayHost.h"
 #include "render/Backdrop.h"
+#include "render/ColorProfile.h"
 #include "render/GlassRenderer.h"
 #include "render/Surface.h"
 #include "ui/Controls.h"
@@ -110,6 +111,7 @@ private:
     float scale_ = 1, height_ = 24;
     HWND hwnd_ = nullptr;
     Surface surface_;
+    ColorLayer colorLayer_;   // содержимое (значки трея, текст) — в цветах монитора, как у macOS
     AppBar appBar_;
     std::vector<MenuTitle> titles_;
     std::vector<Slot> slots_;

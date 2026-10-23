@@ -217,6 +217,8 @@ bool App::init() {
     if (!opts_.appearance.empty()) cfg_.forceAppearance(opts_.appearance == L"light" ? "light" : "dark");
     if (!opts_.backdropImage.empty()) Backdrop::setWallpaperOverride(opts_.backdropImage);
     if (!cfg_.load(opts_.configDir)) TLOG("app: config incomplete, using defaults where missing");
+    // Снимок (--snapshot) показывает Dock: автоскрытие из личных настроек спрятало бы его. Только в памяти — user.json не трогаем
+    if (!opts_.snapshotPath.empty()) cfg_.setAutohideForTest(false);
     capture::setVisible(cfg_.theme().captureVisible);
 
     HINSTANCE inst = GetModuleHandleW(nullptr);
@@ -274,6 +276,9 @@ bool App::init() {
     media_.start(wnd_);
     GlassPopup::Env popupEnv{&dev_, &cfg_, &glass_, [this] { requestFrame(); }};
     cc_.init(popupEnv);
+    // Пункт управления подбирали по несжатым снимкам Mac, пересчитывая наш кадр в профиль монитора, — значит, и на экране
+    // он должен идти через этот пересчёт (render/ColorProfile.h); остальные окна оболочки подбирались без него
+    cc_.colorManaged = true;
     search_.start(wnd_);
     spotlight_.init(popupEnv);
     spotlight_.setServices(&search_, &icons_);

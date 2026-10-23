@@ -16,6 +16,10 @@ public:
     // Начать кадр: очистить в прозрачный цвет и вернуть цели
     ID3D11RenderTargetView* beginFrame();
     ID2D1Bitmap1* d2dTarget() { return d2dTarget_.Get(); }
+    // Цветовое управление (render/ColorProfile.h): весь кадр перед показом пересчитывается этим эффектом в профиль
+    // монитора. finish() — применить сейчас (до снимка кадра); present() сделает это сам, если не сделано
+    void setColorManagement(ComPtr<ID2D1Effect> fx) { cm_ = std::move(fx); }
+    void finish();
     void present();
 
     UINT width() const { return width_; }
@@ -34,6 +38,10 @@ private:
     ComPtr<ID3D11RenderTargetView> rtv_;
     ComPtr<ID2D1Bitmap1> d2dTarget_;
     ComPtr<IDCompositionTarget> target_;
+    ComPtr<ID2D1Effect> cm_;
+    ComPtr<ID3D11Texture2D> cmTex_;     // копия кадра — вход эффекта
+    ComPtr<ID2D1Bitmap1> cmBitmap_;
+    bool finished_ = false;
     ComPtr<IDCompositionVisual> visual_;
 };
 

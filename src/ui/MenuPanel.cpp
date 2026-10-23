@@ -102,6 +102,7 @@ void MenuPanel::open(std::vector<MenuItem> items, POINT anchor, int flipRightX, 
     ensureWindow();
     items_ = std::move(items);
     monitor_ = monitor;
+    colorLayer_.setMonitor(*env_.dev, *env_.cfg, monitor.device);
     scale_ = env_.cfg->scaleFor(monitor.scale);
     highlight_ = -1;
     blinkDone_ = nullptr;
@@ -254,8 +255,7 @@ void MenuPanel::render() {
     shape.opacity = a;
     env_.glass->draw(rtv, W, H, bg, gs, shape, scale_, GlassDebug::Off);
 
-    d2d->SetTarget(surface_.d2dTarget());
-    d2d->BeginDraw();
+    colorLayer_.begin(d2d, surface_.d2dTarget());
     d2d->SetTransform(D2D1::Matrix3x2F::Translation(margin_, margin_));
     auto color = [&](Color c) {
         c.a *= a;
@@ -313,7 +313,7 @@ void MenuPanel::render() {
             d2d->DrawTextLayout(D2D1::Point2F(width_ - pt(mt.rightInset) - w, r.y), r.shortcut.Get(), color(secondary));
         }
     }
-    d2d->EndDraw();
+    colorLayer_.end(d2d, surface_.d2dTarget());
     d2d->SetTransform(D2D1::Matrix3x2F::Identity());
     d2d->SetTarget(nullptr);
     if (!snapshotPath_.empty()) {

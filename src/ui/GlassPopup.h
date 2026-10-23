@@ -3,6 +3,7 @@
 #include "core/Spring.h"
 #include "platform/Monitors.h"
 #include "render/Backdrop.h"
+#include "render/ColorProfile.h"
 #include "render/GlassRenderer.h"
 #include "render/Surface.h"
 
@@ -57,6 +58,10 @@ public:
     // Окну с фокусом — закрываться, когда фокус уходит (Spotlight). Галерея элементов управления остаётся:
     // её закрывают «Готово», Esc и щелчок мимо, а не уведомление или программа, перехватившая фокус
     bool hideOnDeactivate = true;
+    // Пересчитывать в профиль монитора всё окно вместе со стеклом (Пункт управления: его стекло подбирали в sRGB, сравнивая
+    // после того же пересчёта). Без этого пересчитывается только содержимое — стекло остальных окон подобрано прямо в
+    // цветах монитора (render/ColorProfile.h). Задать до первого show()
+    bool colorManaged = false;
     // Пружины появления/исчезновения; nullptr — как у Пункта управления
     const SpringParams* openSpring = nullptr;
     const SpringParams* closeSpring = nullptr;
@@ -116,6 +121,8 @@ bool testMode_ = false;
 
     HWND visual_ = nullptr, hit_ = nullptr;
     Surface surface_;
+    std::wstring cmDevice_;   // для какого монитора настроен пересчёт цвета всего окна (colorManaged)
+    ColorLayer contentColor_; // пересчёт цвета содержимого (без стекла) — у остальных окон
     Backdrop* backdrop_ = nullptr;
     std::map<Backdrop*, int> regions_;
     float scale_ = 1, margin_ = 0;

@@ -89,12 +89,55 @@ bool Surface::ready() {
 }
 
 ID3D11RenderTargetView* Surface::beginFrame() {
+    finished_ = false;
     const float clear[4] = {0, 0, 0, 0};
     dev_->ctx->ClearRenderTargetView(rtv_.Get(), clear);
     return rtv_.Get();
 }
 
+void Surface::finish() {
+    if (finished_ || !cm_) return;
+    finished_ = true;
+    // Копия кадра → эффект (sRGB → профиль монитора) → обратно в тот же буфер с заменой пикселей
+    ComPtr<ID3D11Texture2D> back;
+    if (FAILED(swap_->GetBuffer(0, IID_PPV_ARGS(&back)))) return;
+    D3D11_TEXTURE2D_DESC d{};
+    back->GetDesc(&d);
+    D3D11_TEXTURE2D_DESC cd{};
+    if (cmTex_) cmTex_->GetDesc(&cd);
+    if (!cmTex_ || cd.Width != d.Width || cd.Height != d.Height) {
+        cmTex_.Reset();
+        cmBitmap_.Reset();
+        D3D11_TEXTURE2D_DESC td = d;
+        td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+        td.MiscFlags = 0;
+        td.Usage = D3D11_USAGE_DEFAULT;
+        td.CPUAccessFlags = 0;
+        if (FAILED(dev_->d3d->CreateTexture2D(&td, nullptr, &cmTex_))) return;
+        ComPtr<IDXGISurface> surf;
+        cmTex_.As(&surf);
+        const D2D1_BITMAP_PROPERTIES1 props =
+            D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+        if (FAILED(dev_->d2d->CreateBitmapFromDxgiSurface(surf.Get(), &props, &cmBitmap_))) {
+            cmTex_.Reset();
+            return;
+        }
+    }
+    dev_->ctx->CopyResource(cmTex_.Get(), back.Get());
+    auto* d2d = dev_->d2d.Get();
+    d2d->SetTarget(d2dTarget_.Get());
+    d2d->BeginDraw();
+    d2d->SetTransform(D2D1::Matrix3x2F::Identity());
+    cm_->SetInput(0, cmBitmap_.Get());
+    d2d->DrawImage(cm_.Get(), D2D1::Point2F(0, 0), D2D1::RectF(0, 0, (float)d.Width, (float)d.Height), D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+                   D2D1_COMPOSITE_MODE_SOURCE_COPY);
+    d2d->EndDraw();
+    d2d->SetTarget(nullptr);
+    cm_->SetInput(0, nullptr);
+}
+
 void Surface::present() {
+    finish();
     // Present(0): не ждём vsync здесь — темп задаёт FrameClock (часы композитора).
     HRESULT hr = swap_->Present(0, 0);
     if (FAILED(hr)) TLOG("surface: Present failed 0x%08x", hr);

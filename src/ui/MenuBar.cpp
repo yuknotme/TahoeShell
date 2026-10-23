@@ -92,6 +92,7 @@ LRESULT MenuBar::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
 bool MenuBar::create(const Env& env, const MonitorInfo& monitor, Backdrop* backdrop) {
     env_ = env;
     monitor_ = monitor;
+    colorLayer_.setMonitor(*env.dev, *env.cfg, monitor.device);
     backdrop_ = backdrop;
     textTone_.setEpsilon(0.002);
     createWindow();
@@ -584,9 +585,8 @@ void MenuBar::render() {
     }
     if (HRESULT hrEnd = d2d->EndDraw(); FAILED(hrEnd)) TLOG("menubar: EndDraw #1 failed 0x%08x", (unsigned)hrEnd);
 
-    // 2) На экран: лёгкое затемнение сверху (Tahoe), подсветка открытого меню, тень, содержимое
-    d2d->SetTarget(surface_.d2dTarget());
-    d2d->BeginDraw();
+    // 2) На экран: лёгкое затемнение сверху (Tahoe), подсветка открытого меню, тень, содержимое (через пересчёт цвета)
+    colorLayer_.begin(d2d, surface_.d2dTarget());
     d2d->SetTransform(D2D1::Matrix3x2F::Identity());
     if (!mb.glassBackground && mb.topGradient > 0.001f) {
         D2D1_GRADIENT_STOP gs[2] = {{0, D2D1::ColorF(0, 0, 0, mb.topGradient)}, {1, D2D1::ColorF(0, 0, 0, 0)}};
@@ -626,7 +626,7 @@ void MenuBar::render() {
         d2d->DrawImage(shadow_.Get(), D2D1::Point2F(0, pt(0.5f)));
     }
     d2d->DrawBitmap(content_.Get());
-    if (HRESULT hrEnd = d2d->EndDraw(); FAILED(hrEnd)) TLOG("menubar: EndDraw #2 failed 0x%08x", (unsigned)hrEnd);
+    if (HRESULT hrEnd = colorLayer_.end(d2d, surface_.d2dTarget()); FAILED(hrEnd)) TLOG("menubar: EndDraw #2 failed 0x%08x", (unsigned)hrEnd);
     d2d->SetTarget(nullptr);
 
     if (!snapshotPath_.empty()) {

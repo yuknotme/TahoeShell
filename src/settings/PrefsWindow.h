@@ -4,6 +4,7 @@
 #include "design/Design.h"
 #include "platform/Monitors.h"
 #include "render/Backdrop.h"
+#include "render/ColorProfile.h"
 #include "render/GlassRenderer.h"
 #include "render/Surface.h"
 #include "settings/PrefsModel.h"
@@ -309,9 +310,7 @@ private:
     // Слои для эффекта края (содержимое и список боковой панели рисуются в них, верх — размыт)
     ComPtr<ID2D1Bitmap1> contentLayer_, sideLayer_;
     // Цветовое управление (theme.colorProfiles): всё, что рисует D2D поверх стекла, — в слой, и через профиль монитора
-    ComPtr<ID2D1Bitmap1> uiLayer_;
-    ComPtr<ID2D1Effect> colorManage_;
-    std::wstring colorProfileFor_;   // для какого монитора (код модели) построен эффект; "-" — профиля нет
+    ColorLayer colorLayer_;
     void ensureColorManagement();
     ComPtr<ID2D1Effect> blur_, crop_;
     ComPtr<ID2D1SolidColorBrush> brush_;

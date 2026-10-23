@@ -7,6 +7,7 @@
 #include "platform/Monitors.h"
 #include "platform/WindowTracker.h"
 #include "render/Backdrop.h"
+#include "render/ColorProfile.h"
 #include "render/GlassRenderer.h"
 #include "render/Surface.h"
 #include "ui/DockStore.h"
@@ -206,6 +207,9 @@ private:
     float scale_ = 1.0f;
     HWND visual_ = nullptr, hit_ = nullptr;
     Surface surface_;
+    // Значки — в цветах монитора, как у macOS: пересчёт один раз, когда строится плитка (миниатюры окон — нет:
+    // само окно Windows показывает без пересчёта)
+    ColorLayer colorLayer_;
     Backdrop* backdrop_ = nullptr;
     int backdropRegion_ = -1;
     AppBar appBar_;
