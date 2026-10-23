@@ -652,16 +652,22 @@ struct Accent {
     const wchar_t* title;
     Color c;
 };
-// [M] s4: «Многоцветный» и 8 цветов Tahoe (синий, лиловый, розовый, красный, оранжевый, жёлтый, зелёный, графит)
-// [M] s5: цвета кружков «Цвет» на Mac пользователя — 16/110/248, 140/70/140, 247/84/149, 219/53/55, 247/121/59,
-// 254/194/59, 87/178/61, 142/142/142 («Многоцветный» — системный синий)
-const Accent kAccents[] = {
+// [M] s4: «Многоцветный» и 8 цветов Tahoe (синий, лиловый, розовый, красный, оранжевый, жёлтый, зелёный, графит);
+// цвета — theme.json → accents (здесь — на случай, если их там нет)
+Accent kAccents[] = {
     {"multicolor", L"Многоцветный", {0.0f, 0.48f, 1.0f, 1}},      {"blue", L"Синий", {0.063f, 0.431f, 0.973f, 1}},
     {"purple", L"Лиловый", {0.549f, 0.275f, 0.549f, 1}},          {"pink", L"Розовый", {0.969f, 0.329f, 0.584f, 1}},
     {"red", L"Красный", {0.859f, 0.208f, 0.216f, 1}},             {"orange", L"Оранжевый", {0.969f, 0.475f, 0.231f, 1}},
     {"yellow", L"Желтый", {0.996f, 0.761f, 0.231f, 1}},           {"green", L"Зеленый", {0.341f, 0.698f, 0.239f, 1}},
     {"graphite", L"Графит", {0.557f, 0.557f, 0.557f, 1}},
 };
+
+// Цвета кружков — из темы (theme.json → accents)
+void syncAccents(const Theme& th) {
+    for (Accent& a : kAccents)
+        for (const AccentSwatch& s : th.accents)
+            if (s.key == a.key) a.c = s.color;
+}
 
 DWORD abgr(Color c, float k = 0) {
     auto ch = [k](float v) { return (DWORD)std::clamp((int)std::lround((k >= 0 ? v + (1 - v) * k : v * (1 + k)) * 255), 0, 255); };
@@ -1244,6 +1250,7 @@ void registerMediaPanes(Registry& r) {
         glassRow.draw = [](DrawCtx& d) { drawGlassTile(d, d.index == 1); };
         p.groups.push_back(group({mode, glassRow}));
 
+        syncAccents(c.theme());
         Row sw;
         sw.kind = Kind::Swatches;
         sw.id = "appearance.accent";
@@ -1263,7 +1270,11 @@ void registerMediaPanes(Registry& r) {
             c.setUser("theme.accent", Json(v));
         };
         sw.keywords = {"акцент", "accent", "цвет выделения"};
-        std::vector<Option> hl{colorOpt("auto", L"Автоматически", Color{0.0f, 0.47f, 0.84f, 1})};
+        // «Автоматически» — цвета акцента, как у Mac
+        Color autoHl = kAccents[0].c;
+        for (const Accent& a : kAccents)
+            if (c.theme().accent == a.key) autoHl = a.c;
+        std::vector<Option> hl{colorOpt("auto", L"Автоматически", autoHl)};
         for (size_t i = 1; i < std::size(kAccents); ++i) hl.push_back(colorOpt(kAccents[i].key, kAccents[i].title, kAccents[i].c, i == 1));
         Row hilite = popup("appearance.highlight", L"Цвет выделенного текста", hl, [c] { return c.cfg->user("theme.highlightColor").str("auto"); },
                            [c](const std::string& v) {

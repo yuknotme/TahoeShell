@@ -274,7 +274,7 @@ D2D1_COLOR_F ControlPainter::accentFor(ControlId id, float a) const {
     case ControlId::Focus: return withAlpha(light.indigo, a);
     case ControlId::Appearance: return withAlpha(light.label, a);
     case ControlId::AutohideDock: return withAlpha(light.label, a);
-    default: return withAlpha(light.blue, a);
+    default: return withAlpha(light.tint, a); // синий — цветом акцента
     }
 }
 

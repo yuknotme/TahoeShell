@@ -264,6 +264,7 @@ bool PrefsApp::init() {
     if (!opts_.appearance.empty()) cfg_.forceAppearance(opts_.appearance == L"light" ? "light" : "dark");
     // Язык: --lang; у снимков и проверок без него — русский (их сверяют с записями русского Mac и русскими строками)
     if (!opts_.lang.empty()) lang::force(narrow(opts_.lang));
+    if (!opts_.accent.empty()) cfg_.forceAccent(narrow(opts_.accent));
     else if (!opts_.snapshot.empty() || !opts_.selfTest.empty() || !opts_.dumpPages.empty() || !opts_.verifyWrites.empty() ||
              !opts_.clickAll.empty())
         lang::force("ru");

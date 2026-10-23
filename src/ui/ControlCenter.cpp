@@ -1102,7 +1102,7 @@ void ControlCenter::drawDetail(ControlPainter& P, float a0, float t) {
                 // Переключатель как в macOS: синяя капсула и белый «кружок»
                 const float sw = Pt(d.switchWidth), sh = Pt(d.switchHeight);
                 const float sx = x1 - sw, sy = y + (h - sh) * 0.5f;
-                brush_->SetColor(r.on ? withAlpha(light.blue, ca) : faint);
+                brush_->SetColor(r.on ? withAlpha(light.tint, ca) : faint);
                 d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(sx, sy, sx + sw, sy + sh), sh / 2, sh / 2), brush_.Get());
                 const float kk = sh - Pt(3);
                 const float kx = r.on ? sx + sw - Pt(1.5f) - kk : sx + Pt(1.5f);
@@ -1122,7 +1122,7 @@ void ControlCenter::drawDetail(ControlPainter& P, float a0, float t) {
         case Row::Type::Item: {
             const float cd = Pt(d.itemCircle);
             const float cx = x0 + cd * 0.5f, cy = y + h * 0.5f;
-            brush_->SetColor(r.on ? withAlpha(light.blue, ca) : faint);
+            brush_->SetColor(r.on ? withAlpha(light.tint, ca) : faint);
             d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), cd / 2, cd / 2), brush_.Get());
             P.symbol(r.symbol.c_str(), cx, cy, Pt(d.itemSymbol), r.on ? D2D1::ColorF(1, 1, 1, ca) : glyph, DWRITE_FONT_WEIGHT_MEDIUM);
             const float tx = x0 + Pt(d.itemTextX - d.padX);

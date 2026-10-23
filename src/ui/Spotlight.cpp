@@ -224,7 +224,7 @@ void Spotlight::drawContent(ID2D1DeviceContext* d2d, float a) {
         // Пустое поле — курсор перед подсказкой, чтобы не наезжать на первую букву
         const float cxp = query_.empty() ? tx - pt(3) : tx + typed + pt(1);
         const float ch = pt(t.fontSize) * 0.95f;
-        brush_->SetColor(col(pal.blue, a));
+        brush_->SetColor(col(pal.tint, a)); // курсор ввода — цветом акцента, как у Mac
         d2d->FillRectangle(D2D1::RectF(cxp, capY - ch * 0.5f, cxp + std::max(1.0f, pt(2)), capY + ch * 0.5f), brush_.Get());
     }
 

@@ -53,6 +53,7 @@ struct AppOptions {
     // снимок — <снимок>-cc.png, место окна на экране — <снимок>-cc.txt
     std::wstring openCc;
     std::wstring lang; // --lang ru|en: язык интерфейса поверх настроек; самопроверка и снимки без него — русский
+    std::wstring accent; // --accent: цвет акцента поверх настроек (только в памяти)
 };
 
 class App {

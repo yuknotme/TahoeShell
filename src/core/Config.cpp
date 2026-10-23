@@ -203,6 +203,42 @@ void readPalette(const Json& j, Palette& p) {
     readColor(s["pink"], p.pink);
     readColor(s["brown"], p.brown);
     readColor(s["gray"], p.gray);
+    p.tint = p.blue;
+}
+
+// Цвет элемента, замеренный при синем акценте, — для другого акцента. У Apple цвета элементов (controlAccentColor,
+// selectedContentBackgroundColor, keyboardFocusIndicatorColor…) выведены из цвета акцента: тот же сдвиг тона, та же
+// доля насыщенности и яркости. Поэтому переносим отношения «элемент / синий» на выбранный цвет (в HSB); прозрачность
+// — как была. Графит (без насыщенности) даёт серые той же яркости
+Color accentize(Color measured, Color blue, Color target) {
+    auto hsv = [](Color c, float& h, float& s, float& v) {
+        const float mx = std::max({c.r, c.g, c.b}), mn = std::min({c.r, c.g, c.b}), d = mx - mn;
+        v = mx;
+        s = mx > 0 ? d / mx : 0;
+        if (d <= 0) h = 0;
+        else if (mx == c.r) h = std::fmod((c.g - c.b) / d + 6.0f, 6.0f) / 6.0f;
+        else if (mx == c.g) h = ((c.b - c.r) / d + 2.0f) / 6.0f;
+        else h = ((c.r - c.g) / d + 4.0f) / 6.0f;
+    };
+    float hm, sm, vm, hb, sb, vb, ht, st, vt;
+    hsv(measured, hm, sm, vm);
+    hsv(blue, hb, sb, vb);
+    hsv(target, ht, st, vt);
+    const float h = std::fmod(ht + (hm - hb) + 1.0f, 1.0f);
+    const float s = std::clamp(sb > 0 ? st * sm / sb : 0.0f, 0.0f, 1.0f);
+    const float v = std::clamp(vb > 0 ? vt * vm / vb : vm, 0.0f, 1.0f);
+    const float f = h * 6.0f, x = f - std::floor(f);
+    const float p = v * (1 - s), q = v * (1 - s * x), u = v * (1 - s * (1 - x));
+    Color o{0, 0, 0, measured.a};
+    switch ((int)std::floor(f) % 6) {
+    case 0: o.r = v, o.g = u, o.b = p; break;
+    case 1: o.r = q, o.g = v, o.b = p; break;
+    case 2: o.r = p, o.g = v, o.b = u; break;
+    case 3: o.r = p, o.g = q, o.b = v; break;
+    case 4: o.r = u, o.g = p, o.b = v; break;
+    default: o.r = v, o.g = p, o.b = q; break;
+    }
+    return o;
 }
 
 void readFamilies(const Json& j, std::vector<std::wstring>& out) {
@@ -793,6 +829,33 @@ bool Config::load(const std::wstring& dir) {
                 readF(pn[key], *ptr);
         }
         readPalette(t.at("colors.light"), th.light);
+
+        // Акцент: цвета элементов, замеренные при синем, — в выбранный цвет (Палитра оболочки и «Системные настройки»)
+        th.accent = forcedAccent_.empty() ? t["accent"].str("multicolor") : forcedAccent_;
+        th.accents = {{"multicolor", {0.0f, 0.48f, 1.0f, 1}}, {"blue", {0.063f, 0.431f, 0.973f, 1}}, {"purple", {0.549f, 0.275f, 0.549f, 1}},
+                      {"pink", {0.969f, 0.329f, 0.584f, 1}}, {"red", {0.859f, 0.208f, 0.216f, 1}}, {"orange", {0.969f, 0.475f, 0.231f, 1}},
+                      {"yellow", {0.996f, 0.761f, 0.231f, 1}}, {"green", {0.341f, 0.698f, 0.239f, 1}},
+                      {"graphite", {0.557f, 0.557f, 0.557f, 1}}};
+        for (AccentSwatch& a : th.accents) readColor(t["accents"][a.key], a.color);
+        {
+            const Color* blue = nullptr;
+            const Color* target = nullptr;
+            for (const AccentSwatch& a : th.accents) {
+                if (a.key == "blue") blue = &a.color;
+                if (a.key == th.accent) target = &a.color;
+            }
+            if (blue && target && th.accent != "blue" && th.accent != "multicolor") {
+                for (Palette* p : {&th.dark, &th.light}) {
+                    p->accent = accentize(p->accent, *blue, *target);
+                    p->menuHighlight = accentize(p->menuHighlight, *blue, *target);
+                    p->tint = accentize(p->tint, *blue, *target);
+                }
+                for (PrefsColors* c : {&th.prefs.light, &th.prefs.dark})
+                    for (Color* x : {&c->sidebarSelection, &c->wallSelectionFocus, &c->buttonDefault, &c->switchOn, &c->sliderFill,
+                                     &c->sliderFillPressed, &c->checkOn, &c->link, &c->segmentSelected, &c->focusRing})
+                        *x = accentize(*x, *blue, *target);
+            }
+        }
 
         readB(t.at("debug.fpsOverlay"), th.fpsOverlay);
         readB(t.at("debug.statsLog"), th.statsLog);

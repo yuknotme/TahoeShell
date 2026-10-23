@@ -94,6 +94,9 @@ struct Palette {
     Color menuHighlight{0.086f, 0.365f, 0.73f, 1}; // выбранный пункт меню [M] rec19 (тёмное) — приглушённее акцента
     Color accent{0.04f, 0.52f, 1.0f, 1};
     Color accentText{1, 1, 1, 1};
+    // Системный синий в роли акцента — «включено» в Пункте управления, курсор ввода: при другом акценте — его цвет
+    // (blue ниже остаётся настоящим синим — для значков)
+    Color tint{0, 0.533f, 1, 1};
     Color windowBackground{0.12f, 0.12f, 0.13f, 1};
     Color sidebar{0.17f, 0.17f, 0.18f, 1};
     Color group{0.17f, 0.17f, 0.18f, 1};
@@ -510,8 +513,18 @@ struct SliderTheme {
     float grabSlop = 2; // нажатие ближе стольких pt к ручке берёт ручку (она не прыгает к курсору), дальше — ставит под курсор
 };
 
+// Акцент (Оформление → Тема → Цвет): ключ и цвет кружка [M] s5
+struct AccentSwatch {
+    std::string key;
+    Color color;
+};
+
 struct Theme {
     std::string appearance = "auto";
+    // Акцент: "multicolor" (как у Mac — системный синий), "blue", "purple", "pink", "red", "orange", "yellow", "green",
+    // "graphite". Цвета, замеренные при синем акценте, для другого пересчитываются (Config.cpp → accentize)
+    std::string accent = "multicolor";
+    std::vector<AccentSwatch> accents;
     // Язык интерфейса TahoeShell: "auto" — как у Windows, "ru", "en" (core/Lang.h)
     std::string language = "auto";
     // [M] Множитель к масштабу Windows. 1 — как на Mac: Mac пользователя на том же мониторе 1920×1080 рисует
@@ -707,6 +720,8 @@ public:
         refreshAppearance();
     }
     void refreshAppearance();
+    // Акцент поверх настроек (--accent): только в памяти, для снимков и проверок
+    void forceAccent(std::string a) { forcedAccent_ = std::move(a); }
 
     // Переключатели отладки из меню трея (живут до следующей перезагрузки конфига)
     void setFpsOverlay(bool on) { theme_.fpsOverlay = on; }
@@ -781,6 +796,7 @@ private:
     Motion motion_;
     bool dark_ = true;
     std::string forcedAppearance_; // --appearance: light | dark поверх настроек
+    std::string forcedAccent_;     // --accent: ключ акцента поверх настроек
     float forcedUiScale_ = 0;      // --ui-scale: масштаб поверх настроек (0 — нет)
     Json user_;
 };

@@ -45,6 +45,7 @@ struct Args {
     std::wstring selfTest;
     std::wstring appearance; // --appearance light|dark: оформление поверх настроек (только в памяти — для проверок)
     std::wstring lang;       // --lang ru|en: язык интерфейса поверх настроек (снимки и проверки по умолчанию — русский)
+    std::wstring accent;     // --accent purple|red|…: цвет акцента поверх настроек (только в памяти — для проверок)
     std::wstring backdrop;   // --backdrop <png>: стекло видит эту картинку вместо рабочего стола (сравнение с кадрами Mac)
     std::wstring specimen;
     std::wstring autostart;  // --autostart on|off: включить/выключить запуск при входе (задача планировщика + Run)
@@ -85,6 +86,7 @@ Args parseArgs() {
         else if (s == L"--self-test" && i + 1 < argc) a.selfTest = argv[++i];
         else if (s == L"--appearance" && i + 1 < argc) a.appearance = argv[++i];
         else if (s == L"--lang" && i + 1 < argc) a.lang = argv[++i];
+        else if (s == L"--accent" && i + 1 < argc) a.accent = argv[++i];
         else if (s == L"--backdrop" && i + 1 < argc) a.backdrop = argv[++i];
         else if (s == L"--specimen" && i + 1 < argc) a.specimen = argv[++i];
         else if (s == L"--autostart" && i + 1 < argc) a.autostart = argv[++i];
@@ -444,6 +446,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         o.backdrop = args.backdrop;
         o.appearance = args.appearance;
         o.lang = args.lang;
+        o.accent = args.accent;
         o.selfTest = args.selfTest;
         o.exitAfter = args.exitAfter;
         o.at = args.at;
@@ -485,7 +488,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     // OLE (а не только COM) — для перетаскивания файлов из Проводника на Dock
     if (FAILED(OleInitialize(nullptr))) return 3;
     AppOptions opts{args.configDir, args.shaderDir, args.snapshot, args.hover, args.openMenu, args.exitAfter, args.selfTest, args.appearance,
-                    args.backdrop, args.desktopMenu, args.openCc, args.lang};
+                    args.backdrop, args.desktopMenu, args.openCc, args.lang, args.accent};
     int code = 0;
     {
         App app;

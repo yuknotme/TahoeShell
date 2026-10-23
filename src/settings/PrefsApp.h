@@ -25,6 +25,7 @@ struct LaunchOptions {
     std::wstring backdrop;
     std::wstring appearance;
     std::wstring lang;          // --lang ru|en (снимки и проверки без него — по-русски, как записи Mac)
+    std::wstring accent;        // --accent: цвет акцента поверх настроек (только в памяти)
     std::wstring selfTest;
     std::wstring at;            // --at x,y[,высота]: левый верхний угол окна и высота (снимки для сравнения с кадрами Mac)
     float scroll = 0;           // --scroll pt: прокрутка содержимого (снимки)
