@@ -287,6 +287,8 @@ bool Config::load(const std::wstring& dir) {
         th.cornerExponent = std::clamp(th.cornerExponent, 2.0f, 5.0f);
         readF(t["scrollLine"], th.scrollLine);
         readB(t["desktopMenu"], th.desktopMenu);
+        for (const auto& [model, file] : t["colorProfiles"].fields())
+            if (file.isString() && !file.str().empty()) th.colorProfiles.emplace_back(widen(model), widen(file.str()));
         th.titleDoubleClick = t["titleDoubleClick"].str("zoom");
         readB(t["revealDesktopOnClick"], th.revealDesktopOnClick);
         if (t["hotCorners"].isArray()) {

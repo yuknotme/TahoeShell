@@ -35,6 +35,8 @@ PrefsTheme::PrefsTheme() {
     l.sidebarSelection = {0.04f, 0.40f, 0.88f, 1};
     l.sidebarSelectionText = {1, 1, 1, 1};
     l.sidebarInactiveSelection = {0.859f, 0.859f, 0.859f, 1}; // [M] серая плашка 219, непрозрачная
+    l.controlInactive = {0, 0, 0, 0.14f};             // [M] окно не в фокусе: включённое — серое
+    l.wallSelectionFocus = {0.039f, 0.431f, 0.882f, 1};
     l.searchFill = {0, 0, 0, 0.075f};
     l.searchText = {0, 0, 0, 0.45f};
     l.sidebarRim = {1, 1, 1, 0.9f};
@@ -49,21 +51,21 @@ PrefsTheme::PrefsTheme() {
     l.button = {0, 0, 0, 0.086f};
     l.buttonPressed = {0, 0, 0, 0.17f};
     l.buttonText = {0, 0, 0, 0.85f};
-    l.buttonDefault = {0.0f, 0.48f, 1.0f, 1};
+    l.buttonDefault = {0.024f, 0.467f, 0.957f, 1};
     l.buttonDefaultText = {1, 1, 1, 1};
     l.popupCircle = {0, 0, 0, 0.08f};
     l.popupGlyph = {0, 0, 0, 0.85f};
     l.switchOff = {0, 0, 0, 0.12f};
-    l.switchOn = {0.0f, 0.48f, 1.0f, 1};
+    l.switchOn = {0.024f, 0.467f, 0.957f, 1};
     l.switchKnob = {1, 1, 1, 1};
     l.switchKnobShadow = {0, 0, 0, 0.14f};
     l.sliderTrack = {0, 0, 0, 0.10f};
-    l.sliderFill = {0.0f, 0.48f, 1.0f, 1};
+    l.sliderFill = {0.024f, 0.467f, 0.957f, 1};
     l.sliderKnob = {1, 1, 1, 1};
     l.sliderKnobShadow = {0, 0, 0, 0.075f};
     l.sliderTick = {0, 0, 0, 0.25f};
     l.checkOff = {0, 0, 0, 0.11f};
-    l.checkOn = {0.0f, 0.48f, 1.0f, 1};
+    l.checkOn = {0.024f, 0.467f, 0.957f, 1};
     l.checkMark = {1, 1, 1, 1};
     l.link = {0.05f, 0.38f, 0.85f, 1};
     l.scrollKnob = {0.44f, 0.44f, 0.44f, 1};
@@ -73,7 +75,7 @@ PrefsTheme::PrefsTheme() {
     l.listSelection = {0, 0, 0, 0.075f};
     l.listHeader = {0, 0, 0, 0.5f};
     l.segmentFill = {0, 0, 0, 0.085f};
-    l.segmentSelected = {0.0f, 0.48f, 1.0f, 1};
+    l.segmentSelected = {0.024f, 0.467f, 0.957f, 1};
     l.segmentSelectedText = {1, 1, 1, 1};
     l.badge = {1, 0.23f, 0.19f, 1};
     l.badgeText = {1, 1, 1, 1};
@@ -82,7 +84,7 @@ PrefsTheme::PrefsTheme() {
     l.statusWarn = {1, 0.8f, 0, 1};
     l.trafficInactive = {0, 0, 0, 0.146f};    // [M] c-00.23.36: 211 на 247
     l.trafficInactiveRim = {0, 0, 0, 0.162f}; // край 207
-    l.focusRing = {0.0f, 0.48f, 1.0f, 0.5f};
+    l.focusRing = {0.024f, 0.467f, 0.957f, 0.5f};
     l.chevron = {0, 0, 0, 0.3f};
     l.fieldFill = {1, 1, 1, 1};
     l.fieldBorder = {0, 0, 0, 0.12f};
@@ -107,7 +109,7 @@ PrefsTheme::PrefsTheme() {
     l.knobGlassRimSide = {1, 1, 1, 0.60f};
     l.knobGlassRimShade = {0, 0, 0, 0.16f};
     l.knobGlassGlow = {0, 0, 0, 0.05f};
-    l.sliderFillPressed = {0.12f, 0.49f, 1.0f, 1}; // [≈] заливка светлеет, пока ручку держат
+    l.sliderFillPressed = {0.141f, 0.478f, 0.965f, 1};
     l.sheetRimInner = {0, 0, 0, 0};
 
     PrefsColors& d = dark;
@@ -124,6 +126,8 @@ PrefsTheme::PrefsTheme() {
     d.sidebarSecondary = {1, 1, 1, 0.55f};
     d.sidebarSelection = {0.075f, 0.36f, 0.81f, 1};
     d.sidebarInactiveSelection = {0.282f, 0.282f, 0.282f, 1}; // [M] серая плашка 72, непрозрачная
+    d.controlInactive = {1, 1, 1, 0.14f};
+    d.wallSelectionFocus = {0.051f, 0.40f, 0.82f, 1};
     d.searchFill = {1, 1, 1, 0.06f};
     d.searchText = {1, 1, 1, 0.45f};
     d.sidebarRim = {1, 1, 1, 0.12f};
@@ -138,20 +142,20 @@ PrefsTheme::PrefsTheme() {
     d.button = {1, 1, 1, 0.12f};
     d.buttonPressed = {1, 1, 1, 0.22f};
     d.buttonText = {1, 1, 1, 0.85f};
-    d.buttonDefault = {0.04f, 0.52f, 1.0f, 1};
+    d.buttonDefault = {0.118f, 0.475f, 0.965f, 1};
     d.popupCircle = {1, 1, 1, 0.10f};
     d.popupGlyph = {1, 1, 1, 0.75f};
     d.switchOff = {1, 1, 1, 0.15f};
-    d.switchOn = {0.04f, 0.52f, 1.0f, 1};
-    d.switchKnob = {0.92f, 0.92f, 0.93f, 1};
+    d.switchOn = {0.118f, 0.475f, 0.965f, 1};
+    d.switchKnob = {1, 1, 1, 0.85f};
     d.switchKnobShadow = {0, 0, 0, 0.35f};
     d.sliderTrack = {1, 1, 1, 0.095f}; // [M] s8 #74, #462: полоса 55–57 на группе 37–38 (+18…20)
-    d.sliderFill = {0.04f, 0.52f, 1.0f, 1};
+    d.sliderFill = {0.118f, 0.475f, 0.965f, 1};
     d.sliderKnob = {0.92f, 0.92f, 0.93f, 1};
     d.sliderKnobShadow = {0, 0, 0, 0.4f};
     d.sliderTick = {1, 1, 1, 0.25f};
     d.checkOff = {1, 1, 1, 0.15f};
-    d.checkOn = {0.04f, 0.52f, 1.0f, 1};
+    d.checkOn = {0.118f, 0.475f, 0.965f, 1};
     d.link = {0.35f, 0.62f, 1.0f, 1};
     d.scrollKnob = {0.6f, 0.61f, 0.62f, 1};
     d.sheetBackground = {0.122f, 0.129f, 0.137f, 1}; // [M] s8: 31/33/35
@@ -159,10 +163,10 @@ PrefsTheme::PrefsTheme() {
     d.listSelection = {1, 1, 1, 0.10f};
     d.listHeader = {1, 1, 1, 0.55f};
     d.segmentFill = {1, 1, 1, 0.10f};
-    d.segmentSelected = {0.04f, 0.52f, 1.0f, 1};
+    d.segmentSelected = {0.118f, 0.475f, 0.965f, 1};
     d.trafficInactive = {1, 1, 1, 0.19f};     // [M] c-00.23.18, 24.38: 85 на 45 (белый поверх боковой панели)
     d.trafficInactiveRim = {1, 1, 1, 0.215f}; // край 90
-    d.focusRing = {0.04f, 0.52f, 1.0f, 0.5f};
+    d.focusRing = {0.118f, 0.475f, 0.965f, 0.5f};
     d.chevron = {1, 1, 1, 0.3f};
     d.fieldFill = {1, 1, 1, 0.06f};
     d.fieldBorder = {1, 1, 1, 0.12f};
@@ -186,7 +190,7 @@ PrefsTheme::PrefsTheme() {
     d.knobGlassRimSide = {1, 1, 1, 0.15f};
     d.knobGlassRimShade = {0, 0, 0, 0.05f};
     d.knobGlassGlow = {1, 1, 1, 0.05f};
-    d.sliderFillPressed = {0.16f, 0.53f, 1.0f, 1}; // [M] s8 #74 → #462: 27/110/246 → 57/113/248
+    d.sliderFillPressed = {0.235f, 0.486f, 0.973f, 1};
     d.sheetRimInner = {1, 1, 1, 0.18f};    // и светлая 73 внутри
 }
 

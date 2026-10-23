@@ -261,7 +261,7 @@ void RowPainter::drawSwitch(ID2D1DeviceContext* d2d, RectF c, float t, float tCo
     // [M] s4: «таблетка» перескакивает почти сразу, дорожка перекрашивается следом (своя пружина)
     const float tc = std::clamp(tColor, 0.0f, 1.0f);
     // Дорожка — капсула: серая → синяя; «таблетка» — белая, чуть вытягивается, пока нажата [M] s5: 36 × 16, таблетка 21 × 13.5
-    w_.fillRound(d2d, c, c.h / 2, withA(mixC(C.switchOff, C.switchOn, tc), a));
+    w_.fillRound(d2d, c, c.h / 2, withA(mixC(C.switchOff, w_.accent(C.switchOn), tc), a));
     const float in = w_.pt(T.switchKnobInset);
     float kw = w_.pt(T.switchKnobWidth) * (pressed ? 1.0f + T.switchPressStretch : 1.0f);
     const float kh = w_.pt(T.switchKnobHeight);
@@ -275,7 +275,7 @@ void RowPainter::drawCheck(ID2D1DeviceContext* d2d, RectF c, float t, bool press
     const auto& T = w_.T();
     const PrefsColors& C = w_.C();
     const float a = enabled ? 1.0f : 0.45f;
-    Color fill = mixC(C.checkOff, C.checkOn, t);
+    Color fill = mixC(C.checkOff, w_.accent(C.checkOn), t);
     if (pressed) fill = mixC(fill, Color{0, 0, 0, fill.a}, 0.15f);
     w_.fillRound(d2d, c, w_.pt(T.checkRadius), withA(fill, a));
     if (t > 0.02f) {
@@ -300,7 +300,7 @@ void RowPainter::drawRadio(ID2D1DeviceContext* d2d, RectF c, float t, bool press
     const auto& T = w_.T();
     const PrefsColors& C = w_.C();
     const float a = enabled ? 1.0f : 0.45f;
-    Color fill = mixC(C.checkOff, C.checkOn, t);
+    Color fill = mixC(C.checkOff, w_.accent(C.checkOn), t);
     if (pressed) fill = mixC(fill, Color{0, 0, 0, fill.a}, 0.15f);
     d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(c.cx(), c.cy()), c.w / 2, c.h / 2), w_.brush(fill, a));
     if (t > 0.02f) {
@@ -313,6 +313,8 @@ void RowPainter::drawButton(ID2D1DeviceContext* d2d, RectF c, const std::wstring
     const auto& T = w_.T();
     const PrefsColors& C = w_.C();
     const float a = enabled ? 1.0f : 0.45f;
+    // Окно не в фокусе: основная кнопка — как обычная (без синего) [M]
+    if (!w_.isActive()) primary = false;
     Color fill = primary ? C.buttonDefault : (pressed ? C.buttonPressed : C.button);
     if (primary && pressed) fill = mixC(fill, Color{0, 0, 0, 1}, 0.15f);
     (void)hover;
@@ -371,7 +373,7 @@ void RowPainter::drawSlider(ID2D1DeviceContext* d2d, RectF track, float t, int t
     const float kx = track.x + kw / 2 + (track.w - kw) * std::clamp(t, 0.0f, 1.0f);
     w_.fillRound(d2d, RectF{track.x, cy - th / 2, track.w, th}, th / 2, withA(C.sliderTrack, a));
     // [M] s8: пока ручку держат, заливка светлее (вместе со стеклом ручки)
-    if (fill) w_.fillRound(d2d, RectF{track.x, cy - th / 2, kx - track.x, th}, th / 2, withA(mixC(C.sliderFill, C.sliderFillPressed, std::clamp(glass, 0.0f, 1.0f)), a));
+    if (fill) w_.fillRound(d2d, RectF{track.x, cy - th / 2, kx - track.x, th}, th / 2, withA(w_.accent(mixC(C.sliderFill, C.sliderFillPressed, std::clamp(glass, 0.0f, 1.0f))), a));
     // Деления под дорожкой [M] s5 (размер Dock), s6 (громкость)
     if (ticks > 1)
         for (int i = 0; i < ticks; ++i) {
@@ -780,7 +782,7 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
         for (size_t i = 0; i < r.options.size(); ++i) {
             const RectF s{c.x + sw * (float)i, c.y, sw, c.h};
             const bool sel = r.options[i].key == cur;
-            if (sel) w_.fillRound(d2d, RectF{s.x + P(t.segmentInset) * 0, s.y, s.w, s.h}, P(t.segmentRadius), withA(C.segmentSelected, a));
+            if (sel) w_.fillRound(d2d, RectF{s.x + P(t.segmentInset) * 0, s.y, s.w, s.h}, P(t.segmentRadius), withA(w_.accent(C.segmentSelected), a));
             design().drawText(d2d, w_.font(t.textSize, DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Center), r.options[i].title, toD2D(s),
                               w_.brush(sel ? C.segmentSelectedText : C.label, a));
         }

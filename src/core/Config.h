@@ -554,6 +554,9 @@ struct Theme {
     std::string titleDoubleClick = "zoom";
     bool revealDesktopOnClick = false;
     std::array<std::string, 4> hotCorners;
+    // Цветовые профили мониторов (как у macOS): код модели → файл ICC в папке config. Содержимое окон пересчитывается
+    // из sRGB в профиль монитора; без профиля — цвета уходят на монитор как есть
+    std::vector<std::pair<std::wstring, std::wstring>> colorProfiles;
 };
 
 struct Motion {

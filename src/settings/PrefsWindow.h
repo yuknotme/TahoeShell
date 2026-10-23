@@ -145,6 +145,9 @@ public:
     // Значение пружины, которая идёт к target: новая — сразу в нём, при смене цели — плавно с параметрами p
     float animTo(const std::string& key, double target, const SpringParams& p);
     bool focusedRow(const std::string& id) const { return focusRow_ == id; }
+    bool contentFocused() const { return active_ && !sideFocus_; } // фокус в содержимом окна (не в боковой панели)
+    // Синее (акцент) — у окна не в фокусе серое [M] c-00.24.38/24.59
+    Color accent(Color c) const { return active_ ? c : C().controlInactive; }
     // Снимки с --hold/--click: настоящая мышь (курсор над окном) не мешает нажатию «понарошку»
     void ignoreRealMouse(bool on) { ignoreRealMouse_ = on; }
     // Снимок окна не в фокусе (--inactive): серый светофор и прочее неактивное
@@ -305,6 +308,11 @@ private:
 
     // Слои для эффекта края (содержимое и список боковой панели рисуются в них, верх — размыт)
     ComPtr<ID2D1Bitmap1> contentLayer_, sideLayer_;
+    // Цветовое управление (theme.colorProfiles): всё, что рисует D2D поверх стекла, — в слой, и через профиль монитора
+    ComPtr<ID2D1Bitmap1> uiLayer_;
+    ComPtr<ID2D1Effect> colorManage_;
+    std::wstring colorProfileFor_;   // для какого монитора (код модели) построен эффект; "-" — профиля нет
+    void ensureColorManagement();
     ComPtr<ID2D1Effect> blur_, crop_;
     ComPtr<ID2D1SolidColorBrush> brush_;
     std::map<std::string, Spring> anims_;

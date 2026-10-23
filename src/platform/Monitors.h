@@ -15,6 +15,8 @@ struct MonitorInfo {
 };
 
 std::vector<MonitorInfo> enumerateMonitors();
+// Код модели монитора (PnP: «WAM2700») по имени устройства («\\.\DISPLAY1»); пусто — не узнали
+std::wstring monitorPnpId(const std::wstring& device);
 MonitorInfo primaryMonitor();
 
 } // namespace tahoe

@@ -359,10 +359,11 @@ Row wallpaperStrip(const Ctx& c, std::string id, std::vector<WallItem> items, bo
                 const float e = w.pt(T.wallSelRing);
                 const RectF rr{cr.x + e / 2, cr.y + e / 2, cr.w - e, cr.h - e};
                 if (circles)
-                    d.d2d->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(rr.cx(), rr.cy()), rr.w / 2, rr.h / 2), w.brush(C.wallSelection), e);
+                    d.d2d->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(rr.cx(), rr.cy()), rr.w / 2, rr.h / 2),
+                                       w.brush(w.contentFocused() ? C.wallSelectionFocus : C.wallSelection), e);
                 else
                     d.d2d->DrawRoundedRectangle(D2D1::RoundedRect(toD2D(rr), w.pt(T.wallTileRadius) + w.pt(1), w.pt(T.wallTileRadius) + w.pt(1)),
-                                                w.brush(C.wallSelection), e);
+                                                w.brush(w.contentFocused() ? C.wallSelectionFocus : C.wallSelection), e);
             }
             if (!it.label.empty()) drawTileLabel(d, it.label, cr.cx(), cr.bottom() + w.pt(T.wallLabelTop), g.pitch - w.pt(4));
         }

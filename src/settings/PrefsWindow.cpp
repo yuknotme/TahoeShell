@@ -777,11 +777,49 @@ void PrefsWindow::ensureLayers() {
         sideLayer_.Reset();
         d2d->CreateBitmap(D2D1::SizeU(sw, sh), nullptr, 0, &props, &sideLayer_);
     }
+    if (colorManage_) {
+        const UINT W = surface_.width(), H = surface_.height();
+        if (!uiLayer_ || uiLayer_->GetPixelSize().width != W || uiLayer_->GetPixelSize().height != H) {
+            uiLayer_.Reset();
+            d2d->CreateBitmap(D2D1::SizeU(std::max(1u, W), std::max(1u, H)), nullptr, 0, &props, &uiLayer_);
+        }
+    }
     if (!blur_) {
         d2d->CreateEffect(CLSID_D2D1GaussianBlur, &blur_);
         d2d->CreateEffect(CLSID_D2D1Crop, &crop_);
         if (blur_) blur_->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_HARD);
     }
+}
+
+void PrefsWindow::ensureColorManagement() {
+    // Профиль монитора, на котором окно (theme.colorProfiles: код модели → файл ICC в папке config)
+    const std::wstring model = monitorPnpId(monitor_.device);
+    const std::wstring key = model.empty() ? L"-" : model;
+    if (key == colorProfileFor_) return;
+    colorProfileFor_ = key;
+    colorManage_.Reset();
+    uiLayer_.Reset();
+    std::wstring file;
+    for (const auto& [m, f] : env_.cfg->theme().colorProfiles)
+        if (_wcsicmp(m.c_str(), model.c_str()) == 0) file = f;
+    if (file.empty()) return;
+    if (file.find(L':') == std::wstring::npos) file = env_.cfg->dir() + L"\\" + file;
+    bool ok = false;
+    const std::string icc = readFileUtf8(file, &ok); // как есть, байты профиля
+    auto* d2d = env_.dev->d2d.Get();
+    ComPtr<ID2D1ColorContext> src, dst;
+    if (!ok || icc.empty() || FAILED(d2d->CreateColorContext(D2D1_COLOR_SPACE_SRGB, nullptr, 0, &src)) ||
+        FAILED(d2d->CreateColorContext(D2D1_COLOR_SPACE_CUSTOM, (const BYTE*)icc.data(), (UINT32)icc.size(), &dst)) ||
+        FAILED(d2d->CreateEffect(CLSID_D2D1ColorManagement, &colorManage_))) {
+        TLOG("settings: color profile for %s not loaded", narrow(model).c_str());
+        colorManage_.Reset();
+        return;
+    }
+    colorManage_->SetValue(D2D1_COLORMANAGEMENT_PROP_SOURCE_COLOR_CONTEXT, src.Get());
+    colorManage_->SetValue(D2D1_COLORMANAGEMENT_PROP_DESTINATION_COLOR_CONTEXT, dst.Get());
+    colorManage_->SetValue(D2D1_COLORMANAGEMENT_PROP_ALPHA_MODE, D2D1_COLORMANAGEMENT_ALPHA_MODE_PREMULTIPLIED);
+    colorManage_->SetValue(D2D1_COLORMANAGEMENT_PROP_QUALITY, D2D1_COLORMANAGEMENT_QUALITY_BEST);
+    TLOG("settings: color profile %s for monitor %s", narrow(file).c_str(), narrow(model).c_str());
 }
 
 void PrefsWindow::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg) {
@@ -839,6 +877,7 @@ void PrefsWindow::render() {
     }
     if (!surface_.ready()) return;
     dirty_ = false;
+    ensureColorManagement();
     ensureLayers();
     auto* d2d = env_.dev->d2d.Get();
     const UINT W = surface_.width(), H = surface_.height();
@@ -863,12 +902,23 @@ void PrefsWindow::render() {
     drawSidebarList(d2d);
     d2d->EndDraw();
 
-    d2d->SetTarget(surface_.d2dTarget());
+    // Всё нарисованное D2D — сразу поверх стекла или (с профилем монитора) в свой слой и через пересчёт цвета, как у macOS
+    const bool managed = colorManage_ && uiLayer_;
+    d2d->SetTarget(managed ? uiLayer_.Get() : surface_.d2dTarget());
     d2d->BeginDraw();
     d2d->SetTransform(D2D1::Matrix3x2F::Identity());
+    if (managed) d2d->Clear(D2D1::ColorF(0, 0, 0, 0));
     drawChrome(d2d);
     drawSheets(d2d);
     d2d->EndDraw();
+    if (managed) {
+        d2d->SetTarget(surface_.d2dTarget());
+        d2d->BeginDraw();
+        d2d->SetTransform(D2D1::Matrix3x2F::Identity());
+        colorManage_->SetInput(0, uiLayer_.Get());
+        d2d->DrawImage(colorManage_.Get());
+        d2d->EndDraw();
+    }
     d2d->SetTarget(nullptr);
     if (!snapshotPath_.empty()) {
         ComPtr<ID3D11Resource> res;
