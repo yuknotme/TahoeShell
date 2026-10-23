@@ -585,13 +585,13 @@ void registerShellPanes(Registry& r) {
                                       [df] { return std::string(df.empty() ? "never" : "always"); },
                                       [c](const std::string& v) {
                                           const bool wd = c.theme().menuBar.dateFormat.find(L"ddd") != std::wstring::npos;
-                                          c.setUser("theme.menuBar.dateFormat", Json(v == "never" ? (wd ? "ddd" : "") : (wd ? "ddd d MMM" : "d MMM")));
+                                          c.setUser("theme.menuBar.dateFormat", Json(v == "never" ? (wd ? "ddd" : "") : (wd ? "ddd, d MMM" : "d MMM")));
                                       }));
                 rows2.push_back(toggle("clock.weekday", L"Показывать день недели",
                                        [c] { return c.theme().menuBar.dateFormat.find(L"ddd") != std::wstring::npos; },
                                        [c](bool on) {
                                            const bool date = c.theme().menuBar.dateFormat.find(L"MMM") != std::wstring::npos;
-                                           c.setUser("theme.menuBar.dateFormat", Json(on ? (date ? "ddd d MMM" : "ddd") : (date ? "d MMM" : "")));
+                                           c.setUser("theme.menuBar.dateFormat", Json(on ? (date ? "ddd, d MMM" : "ddd") : (date ? "d MMM" : "")));
                                        }));
                 rows2.push_back(toggle("clock.24", L"24-часовой формат времени",
                                        [] {

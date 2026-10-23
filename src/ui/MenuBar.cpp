@@ -1,5 +1,6 @@
 #include "platform/CaptureVisibility.h"
 #include "ui/MenuBar.h"
+#include "core/DateText.h"
 #include <cmath>
 #include "core/Log.h"
 #include "core/Stats.h"
@@ -250,10 +251,11 @@ void MenuBar::setOpenIndex(int index) {
 void MenuBar::updateClock() {
     SYSTEMTIME st;
     GetLocalTime(&st);
-    wchar_t date[64] = {}, time[32] = {};
-    GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, 0, &st, env_.cfg->theme().menuBar.dateFormat.c_str(), date, (int)std::size(date), nullptr);
+    wchar_t time[32] = {};
+    const auto& mb = env_.cfg->theme().menuBar;
+    const std::wstring date = mb.dateFormat.empty() ? std::wstring{} : formatDate(st, mb.dateFormat, mb.dateLocale);
     GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, &st, nullptr, time, (int)std::size(time));
-    std::wstring text = std::wstring(date) + L"  " + time;
+    std::wstring text = date.empty() ? std::wstring(time) : date + L"  " + time;
     if (!text.empty()) text[0] = towupper(text[0]);
     if (text != clockText_) {
         clockText_ = text;

@@ -164,7 +164,10 @@ struct MenuBarTheme {
     float darkTextAbove = 0.78f;       // [M] оранжевые обои Mac пользователя (яркость 0.61) — белый текст; линейка 0.88 — чёрный
     float lightTextBelow = 0.66f;
     float textToneJump = 0.12f;        // скачок яркости фона больше этого (смена обоев, окно) — решаем заново по середине
-    std::wstring dateFormat = L"ddd d MMM";
+    std::wstring dateFormat = L"ddd, d MMM";
+    // Язык названий дней и месяцев (как у Mac — язык системы, у нас — язык интерфейса TahoeShell); "" — регион Windows.
+    // 12- или 24-часовое время — всегда как в Windows
+    std::wstring dateLocale = L"ru-RU";
     bool allMonitors = true;
     // «Автоматически скрывать и показывать строку меню» (как у macOS): "always" — всегда (место под строку не
     // резервируется), "desktop" — когда активен рабочий стол, "fullscreen" — в полноэкранной программе, "never" — никогда

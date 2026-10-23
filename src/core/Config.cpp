@@ -715,6 +715,7 @@ bool Config::load(const std::wstring& dir) {
         readF(mb["textToneJump"], b.textToneJump);
         b.trayTemplateMono = mb["trayTemplateMono"].boolean(b.trayTemplateMono);
         if (mb["dateFormat"].isString()) b.dateFormat = widen(mb["dateFormat"].str());
+        if (mb["dateLocale"].isString()) b.dateLocale = widen(mb["dateLocale"].str());
         readB(mb["allMonitors"], b.allMonitors);
         if (mb["recentItems"].isNumber()) b.recentItems = std::clamp((int)mb["recentItems"].num(), 0, 50);
         if (mb["recentClearedAt"].isNumber()) b.recentClearedAt = mb["recentClearedAt"].num();

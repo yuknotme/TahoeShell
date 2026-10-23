@@ -1,5 +1,6 @@
 ﻿// «Основные» и подстраницы, «Энергия/Аккумулятор», «Экран блокировки», «Универсальный доступ», «Уведомления»,
 // «Фокусирование». Строки — по Mac пользователя [M] s1, s3, s5, s6; содержимое — настоящие настройки Windows
+#include "core/DateText.h"
 #include "core/Log.h"
 #include "core/Paths.h"
 #include "render/Draw2D.h"
@@ -591,7 +592,10 @@ void registerSystemPanes(Registry& r) {
         SYSTEMTIME st;
         GetLocalTime(&st);
         wchar_t d[64] = {}, t[32] = {};
-        GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE, &st, nullptr, d, 64, nullptr);
+        // [M] s8: «22 окт. 2026 г., 23:12:38» — дата на языке интерфейса (theme.menuBar.dateLocale), время — как в Windows
+        const std::wstring& loc = c.theme().menuBar.dateLocale;
+        if (loc.empty()) GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE, &st, nullptr, d, 64, nullptr);
+        else wcsncpy_s(d, formatDate(st, L"d MMM yyyy 'г.'", loc).c_str(), _TRUNCATE);
         GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, 0, &st, nullptr, t, 32);
         Row now = info("time.now", L"Дата и время", std::wstring(d) + L", " + t);
         // Часовой пояс: менять может любой пользователь (право «Изменение часового пояса»)
