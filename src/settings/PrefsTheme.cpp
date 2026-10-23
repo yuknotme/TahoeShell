@@ -80,7 +80,8 @@ PrefsTheme::PrefsTheme() {
     l.statusOn = {0.2f, 0.78f, 0.35f, 1};
     l.statusOff = {0.988f, 0.231f, 0.243f, 1}; // [M] s2: «● Сеть Wi-Fi выключена» 252/59/62
     l.statusWarn = {1, 0.8f, 0, 1};
-    l.trafficInactive = {0, 0, 0, 0.12f};
+    l.trafficInactive = {0, 0, 0, 0.146f};    // [M] c-00.23.36: 211 на 247
+    l.trafficInactiveRim = {0, 0, 0, 0.162f}; // край 207
     l.focusRing = {0.0f, 0.48f, 1.0f, 0.5f};
     l.chevron = {0, 0, 0, 0.3f};
     l.fieldFill = {1, 1, 1, 1};
@@ -159,7 +160,8 @@ PrefsTheme::PrefsTheme() {
     d.listHeader = {1, 1, 1, 0.55f};
     d.segmentFill = {1, 1, 1, 0.10f};
     d.segmentSelected = {0.04f, 0.52f, 1.0f, 1};
-    d.trafficInactive = {1, 1, 1, 0.15f};
+    d.trafficInactive = {1, 1, 1, 0.19f};     // [M] c-00.23.18, 24.38: 85 на 45 (белый поверх боковой панели)
+    d.trafficInactiveRim = {1, 1, 1, 0.215f}; // край 90
     d.focusRing = {0.04f, 0.52f, 1.0f, 0.5f};
     d.chevron = {1, 1, 1, 0.3f};
     d.fieldFill = {1, 1, 1, 0.06f};

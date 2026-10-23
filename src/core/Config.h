@@ -447,8 +447,9 @@ struct SettingsTheme {
     float popupCircle = 17, popupGap = 12;
     float segmentHeight = 22, segmentPadH = 12;
     float sliderWidth = 200, sliderTrack = 4, sliderKnobW = 20, sliderKnobH = 13;
-    Color trafficRed{0.984f, 0.314f, 0.325f, 1}, trafficYellow{0.976f, 0.765f, 0.224f, 1}, trafficGreen{0.259f, 0.753f, 0.31f, 1};
-    float trafficRim = 0.35f; // кромка кнопки светофора: её цвет, затемнённый на эту долю
+    // [M] снимки Mac c-00.22.47…25.42 (без сжатия, светлое и тёмное одинаково): середина и кромка 1 px по краю — насыщеннее
+    Color trafficRed{1.0f, 0.251f, 0.275f, 1}, trafficYellow{0.961f, 0.859f, 0.0f, 1}, trafficGreen{0.0f, 0.871f, 0.357f, 1};
+    Color trafficRedRim{1.0f, 0.0f, 0.024f, 1}, trafficYellowRim{0.949f, 0.808f, 0.0f, 1}, trafficGreenRim{0.0f, 0.824f, 0.133f, 1};
 };
 
 // Окно трея под кнопкой-шевроном в строке меню (значки, которые не закреплены в строке)

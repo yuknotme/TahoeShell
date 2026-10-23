@@ -1128,23 +1128,30 @@ void PrefsWindow::drawSidebar(ID2D1DeviceContext* d2d) {
         d2d->DrawGeometry(rim.Get(), brush(c.sidebarRim), std::max(1.0f, pt(1)));
 
     // Светофор: серый, пока окно не в фокусе; × − + — при наведении на любую из кнопок
-    const Color lights[3] = {env_.cfg->theme().settings.trafficRed, env_.cfg->theme().settings.trafficYellow,
-                             env_.cfg->theme().settings.trafficGreen};
+    const auto& S = env_.cfg->theme().settings;
+    const Color lights[3] = {S.trafficRed, S.trafficYellow, S.trafficGreen};
+    const Color rims[3] = {S.trafficRedRim, S.trafficYellowRim, S.trafficGreenRim};
     const float d = pt(t.trafficSize);
     const bool sheet = !sheets_.empty();
     for (int i = 0; i < 3; ++i) {
         const float cx = sb.x + pt(t.trafficX) + i * pt(t.trafficPitch), cy = sb.y + pt(t.trafficY);
         // [M] s8: с открытым листом закрыть окно нельзя — красная серая, жёлтая и зелёная работают
-        Color col = active_ || trafficHover_ ? lights[i] : c.trafficInactive;
-        if (sheet && i == 0) col = c.trafficInactive;
-        if (pressTraffic_ == i) col = mixC(col, Color{0, 0, 0, 1}, 0.2f);
-        d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), d / 2, d / 2), brush(col));
-        if (col.a >= 0.99f) {
-            // Кромка [M] s3: 1 px темнее заливки по самому краю кнопки
-            const float rw = std::max(1.0f, pt(0.75f));
-            d2d->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), d / 2 - rw / 2, d / 2 - rw / 2),
-                             brush(mixC(col, Color{0, 0, 0, 1}, env_.cfg->theme().settings.trafficRim)), rw);
-        }
+        const bool lit = (active_ || trafficHover_) && !(sheet && i == 0);
+        Color col = lit ? lights[i] : c.trafficInactive, rim = lit ? rims[i] : c.trafficInactiveRim;
+        if (pressTraffic_ == i) col = mixC(col, Color{0, 0, 0, 1}, 0.2f), rim = mixC(rim, Color{0, 0, 0, 1}, 0.2f);
+        // [M] снимки Mac: кромка 1 px по самому краю — насыщеннее середины; у серой (окно не в фокусе) — полупрозрачная, как
+        // и середина: обе рисуются в слое с прозрачностью кромки, чтобы кромка не ложилась поверх середины дважды
+        const float rw = std::max(1.0f, pt(1.0f));
+        const float la = std::max(col.a, rim.a);
+        ComPtr<ID2D1Layer> layer;
+        const bool useLayer = la < 0.999f && SUCCEEDED(d2d->CreateLayer(&layer));
+        if (useLayer) d2d->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                                                           D2D1::IdentityMatrix(), la), layer.Get());
+        const float ka = useLayer ? 1.0f / la : 1.0f;
+        d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), d / 2, d / 2), brush(Color{col.r, col.g, col.b, std::min(1.0f, col.a * ka)}));
+        d2d->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), d / 2 - rw / 2, d / 2 - rw / 2),
+                         brush(Color{rim.r, rim.g, rim.b, std::min(1.0f, rim.a * ka)}), rw);
+        if (useLayer) d2d->PopLayer();
         if (!trafficHover_ || (sheet && i == 0)) continue;
         ID2D1SolidColorBrush* g = brush(Color{0, 0, 0, 0.55f});
         const float k = d * 0.21f, sw = std::max(1.0f, pt(1.1f));

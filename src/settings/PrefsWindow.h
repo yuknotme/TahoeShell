@@ -147,6 +147,8 @@ public:
     bool focusedRow(const std::string& id) const { return focusRow_ == id; }
     // Снимки с --hold/--click: настоящая мышь (курсор над окном) не мешает нажатию «понарошку»
     void ignoreRealMouse(bool on) { ignoreRealMouse_ = on; }
+    // Снимок окна не в фокусе (--inactive): серый светофор и прочее неактивное
+    void forceInactive(bool on) { forceInactive_ = on; active_ = active_ && !on; invalidate(); }
     // Перетаскиваемый ползунок: ручка рисуется там, где её держат (k — 0…1), а не по записанному значению
     bool sliderDragK(const std::string& id, bool second, float& k) const {
         if ((drag_ != Drag::Slider && drag_ != Drag::Slider2) || id != sliderDragId_ || second != (drag_ == Drag::Slider2)) return false;
@@ -269,6 +271,7 @@ private:
     int dragEdge_ = 0;
     int dragRow_ = -1;
     bool ignoreRealMouse_ = false;
+    bool forceInactive_ = false;
     std::string sliderDragId_;   // ползунок, который держат: его ручка — под курсором
     float sliderDragK_ = 0;      // где ручка (0…1)
     float sliderGrab_ = 0;       // взяли за ручку — смещение курсора от её центра (ручка не прыгает под курсор)

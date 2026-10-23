@@ -359,6 +359,7 @@ bool PrefsApp::init() {
     }
     if (opts_.scroll > 0) win_.testScrollTo(opts_.scroll);
     if (!opts_.click.empty() || !opts_.hold.empty()) win_.ignoreRealMouse(true);
+    if (opts_.inactive) win_.forceInactive(true);
     if (!opts_.click.empty()) {
         float cx = 0, cy = 0;
         if (swscanf_s(opts_.click.c_str(), L"%f,%f", &cx, &cy) == 2) win_.testClick(cx, cy);

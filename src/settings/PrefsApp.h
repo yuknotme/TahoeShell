@@ -28,6 +28,7 @@ struct LaunchOptions {
     float scroll = 0;           // --scroll pt: прокрутка содержимого (снимки)
     std::wstring hold;          // --hold x,y: нажать и держать кнопку мыши в этой точке окна, pt (снимок зажатой ручки)
     std::wstring click;         // --click x,y: нажать и отпустить (снимок листа или меню, которые открывает кнопка)
+    bool inactive = false;      // --inactive: снимок окна не в фокусе
     std::wstring dumpPages;     // --dump-pages <файл>: все страницы и строки с текущими значениями
     float uiScale = 0;          // --ui-scale 1.25: масштаб поверх настроек (проверка 125/150 %)
     std::wstring verifyWrites;  // --verify-writes <файл>: запись настроек «туда и обратно» (PrefsVerify.cpp)

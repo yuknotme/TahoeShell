@@ -78,19 +78,21 @@ void TahoeWindow::drawContent(ID2D1DeviceContext* d2d, float a) {
     drawBody(d2d, a);
     // Светофор: серый, пока окно не в фокусе; × и − при наведении. У панели — только «закрыть»
     const Color lights[3] = {S.trafficRed, S.trafficYellow, S.trafficGreen};
+    const Color rims[3] = {S.trafficRedRim, S.trafficYellowRim, S.trafficGreenRim};
     const float dia = P(d.traffic), cy = titleHeight() / 2;
     const int count = panel_ ? 1 : 3;
     for (int i = 0; i < count; ++i) {
         const float cx = P(d.trafficX) + i * P(d.trafficPitch);
         // Зелёная («во весь экран») у этих окон недоступна — как у окон, которые нельзя развернуть
         const bool disabled = i == 2;
-        Color c = (active_ || trafficHover_) && !disabled ? lights[i] : pal.trafficInactive;
-        if (trafficPress_ == i) c = mixC(c, Color{0, 0, 0, 1}, 0.18f);
+        const bool lit = (active_ || trafficHover_) && !disabled;
+        Color c = lit ? lights[i] : pal.trafficInactive;
+        // Кромка 1 px [M] (снимки Mac): у цветной — насыщеннее середины, у серой — чуть светлее в тёмном и темнее в светлом
+        Color r = lit ? rims[i] : mixC(c, env_.cfg->isDark() ? Color{1, 1, 1, 1} : Color{0, 0, 0, 1}, 0.03f);
+        if (trafficPress_ == i) c = mixC(c, Color{0, 0, 0, 1}, 0.18f), r = mixC(r, Color{0, 0, 0, 1}, 0.18f);
         d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), dia / 2, dia / 2), col(c, a));
-        // Кромка [M] (Mac пользователя): 1 px темнее заливки по самому краю кнопки
-        const float rw = std::max(1.0f, P(0.75f));
-        d2d->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), dia / 2 - rw / 2, dia / 2 - rw / 2),
-                         col(mixC(c, Color{0, 0, 0, 1}, S.trafficRim), a), rw);
+        const float rw = std::max(1.0f, P(1.0f));
+        d2d->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), dia / 2 - rw / 2, dia / 2 - rw / 2), col(r, a), rw);
         if (!trafficHover_ || disabled) continue;
         ID2D1SolidColorBrush* g = col(Color{0, 0, 0, 0.55f}, a);
         const float k = dia * 0.22f, sw = std::max(1.0f, P(1.1f));
