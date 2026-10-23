@@ -192,6 +192,21 @@ void PrefsApp::startSelfTest() {
         }
     });
     step(600, shot("gallery-switch-animated"));
+    // Состояния под курсором [M] s3, s5: кнопка выбора — серая плашка; нажатая строка-переход — темнее во всю ширину
+    step(100, [this] {
+        RectF r;
+        if (win_.testFind("g.popup", r)) win_.testMouse(WM_MOUSEMOVE, r.right() - 40, r.y + r.h / 2);
+        RectF n;
+        win_.testReveal("g.nav");
+        if (win_.testFind("g.nav", n)) win_.testMouse(WM_LBUTTONDOWN, n.x + 80, n.y + n.h / 2);
+    });
+    step(300, shot("gallery-hover-press"));
+    step(100, [this] {
+        // Отпустили мимо строки — перехода нет
+        win_.testMouse(WM_LBUTTONUP, 400, 30);
+        check(win_.page() == "test/gallery", "gallery: releasing outside a pressed row does not navigate");
+        win_.testReveal("g.sw1");
+    });
     step(50, [this] {
         // «Таблетка» доехала до нового положения (пружина получила новую цель после щелчка)
         const double k = win_.testAnim("g.sw1#sw");
