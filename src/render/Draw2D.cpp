@@ -62,6 +62,59 @@ ComPtr<ID2D1PathGeometry> makeContinuousRect(ID2D1Factory1* factory, D2D1_RECT_F
     return geo;
 }
 
+D2D1_ROUNDED_RECT glassKnobShape(D2D1_POINT_2F c, float knobW, float knobH, float g, const GlassKnobStyle& s) {
+    g = std::clamp(g, 0.0f, 1.0f);
+    const float w = knobW + (s.width - knobW) * g, h = knobH + (s.height - knobH) * g;
+    const float r = knobH / 2 + (s.radius - knobH / 2) * g;
+    return D2D1::RoundedRect(D2D1::RectF(c.x - w / 2, c.y - h / 2, c.x + w / 2, c.y + h / 2), r, r);
+}
+
+void drawGlassKnob(ID2D1DeviceContext* d2d, D2D1_POINT_2F c, float knobW, float knobH, float g, float a, const GlassKnobStyle& s,
+                   D2D1_COLOR_F knob, ID2D1SolidColorBrush* brush) {
+    g = std::clamp(g, 0.0f, 1.0f);
+    const D2D1_ROUNDED_RECT shape = glassKnobShape(c, knobW, knobH, g, s);
+    const float gw = shape.rect.right - shape.rect.left;
+    if (g > 0.001f) {
+        // Стекло: одна заливка горизонтальным градиентом — бока ярче (edge), мягко гаснут внутрь к ровной середине (fill)
+        const float fill = a * g * s.fill, edgeA = a * g * std::max(s.edge, s.fill);
+        const float fade = std::clamp(3.0f / std::max(gw, 1.0f), 0.05f, 0.45f); // спад ~3 px
+        const D2D1_GRADIENT_STOP gs[4] = {{0.0f, D2D1::ColorF(1, 1, 1, edgeA)}, {fade, D2D1::ColorF(1, 1, 1, fill)},
+                                           {1.0f - fade, D2D1::ColorF(1, 1, 1, fill)}, {1.0f, D2D1::ColorF(1, 1, 1, edgeA)}};
+        ComPtr<ID2D1GradientStopCollection> stops;
+        ComPtr<ID2D1LinearGradientBrush> glass;
+        if (SUCCEEDED(d2d->CreateGradientStopCollection(gs, 4, &stops)))
+            d2d->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(shape.rect.left, c.y), D2D1::Point2F(shape.rect.right, c.y)),
+                                           stops.Get(), &glass);
+        if (glass) d2d->FillRoundedRectangle(shape, glass.Get());
+        else {
+            brush->SetColor(D2D1::ColorF(1, 1, 1, fill));
+            d2d->FillRoundedRectangle(shape, brush);
+        }
+        // Кромка 1 px: по диагонали от тени (сверху слева) к свету (снизу справа)
+        if (s.rimLight.a > 0 || s.rimShade.a > 0) {
+            const D2D1_COLOR_F sh{s.rimShade.r, s.rimShade.g, s.rimShade.b, s.rimShade.a * a * g};
+            const D2D1_COLOR_F li{s.rimLight.r, s.rimLight.g, s.rimLight.b, s.rimLight.a * a * g};
+            const D2D1_GRADIENT_STOP rs[3] = {{0.0f, sh}, {0.5f, D2D1::ColorF(sh.r, sh.g, sh.b, 0)}, {1.0f, li}};
+            ComPtr<ID2D1GradientStopCollection> rstops;
+            ComPtr<ID2D1LinearGradientBrush> rim;
+            if (SUCCEEDED(d2d->CreateGradientStopCollection(rs, 3, &rstops)))
+                d2d->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(shape.rect.left, shape.rect.top),
+                                                                                   D2D1::Point2F(shape.rect.right, shape.rect.bottom)),
+                                               rstops.Get(), &rim);
+            if (rim) {
+                D2D1_ROUNDED_RECT in = shape;
+                in.rect.left += 0.5f, in.rect.top += 0.5f, in.rect.right -= 0.5f, in.rect.bottom -= 0.5f;
+                in.radiusX = in.radiusY = std::max(0.0f, shape.radiusX - 0.5f);
+                d2d->DrawRoundedRectangle(in, rim.Get(), 1.0f);
+            }
+        }
+    }
+    if (g < 0.999f) {
+        brush->SetColor(D2D1::ColorF(knob.r, knob.g, knob.b, knob.a * a * (1.0f - g)));
+        d2d->FillRoundedRectangle(shape, brush);
+    }
+}
+
 void drawBluetoothRune(ID2D1DeviceContext* d2d, ID2D1Factory1* factory, ID2D1Brush* brush, float cx, float cy, float sizePx) {
     const float h = sizePx * 0.92f, w = h * 0.5f, sw = sizePx * 0.105f;
     const float t = cy - h / 2, b = cy + h / 2, l = cx - w / 2, r = cx + w / 2;

@@ -189,39 +189,22 @@ void ControlPainter::sliderTrack(float x0, float x1, float y, float th, float v,
     const float kx = x0 + knobW / 2 + (x1 - x0 - knobW) * t;
     const float g = std::clamp(glass, 0.0f, 1.0f);
     // [M] Зажатый ползунок: таблетка вырастает в стеклянный скруглённый прямоугольник (центр тот же) — ровно светлее
-    // плитки, с подсветкой боков; белая заливка полосы под ним приглушена (стекло «впитывает» её).
-    // Размеры и силы — theme.controlCenter.knobPress*. Переход — плавный рост формы и перекрёстное растворение
+    // плитки, с подсветкой боков (сверху и снизу подсветки нет: свет ловят только левая и правая грани); белая заливка
+    // полосы под ним приглушена (стекло «впитывает» её). Размеры и силы — theme.controlCenter.knobPress*
     const auto& c = env_.cfg->theme().controlCenter;
-    const float gw = knobW + (pt(c.knobPressWidth) - knobW) * g, gh = knobH + (pt(c.knobPressHeight) - knobH) * g;
-    const float gr = knobH / 2 + (pt(c.knobPressRadius) - knobH / 2) * g;
-    const D2D1_ROUNDED_RECT shape = D2D1::RoundedRect(D2D1::RectF(kx - gw / 2, y - gh / 2, kx + gw / 2, y + gh / 2), gr, gr);
+    GlassKnobStyle st;
+    st.width = pt(c.knobPressWidth), st.height = pt(c.knobPressHeight), st.radius = pt(c.knobPressRadius);
+    st.fill = c.knobPressFill, st.edge = c.knobPressEdge;
+    const D2D1_POINT_2F at = D2D1::Point2F(kx, y);
     if (g > 0.001f) {
         // Белая заливка полосы под стеклом чуть приглушается (250 → 238)
-        d2d_->PushAxisAlignedClip(D2D1::RectF(kx - gw / 2, y - th / 2, kx + gw / 2, y + th / 2), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        const D2D1_ROUNDED_RECT shape = glassKnobShape(at, knobW, knobH, g, st);
+        d2d_->PushAxisAlignedClip(D2D1::RectF(shape.rect.left, y - th / 2, shape.rect.right, y + th / 2), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         brush_->SetColor(withAlpha(V.track, a * g * c.knobPressDim));
         d2d_->FillRoundedRectangle(shape, brush_);
         d2d_->PopAxisAlignedClip();
-        // Само стекло: одна заливка горизонтальным градиентом — яркие бока, мягко гаснущие внутрь, ровная середина;
-        // сверху и снизу подсветки нет (как у Mac: свет ловят только левая и правая грани)
-        ComPtr<ID2D1GradientStopCollection> stops;
-        const float fill = a * g * c.knobPressFill, edgeA = a * g * c.knobPressEdge;
-        const float fade = std::clamp(pt(3.0f) / std::max(gw, 1.0f), 0.05f, 0.45f); // ширина спада ~3 pt
-        const D2D1_GRADIENT_STOP gs[4] = {{0.0f, D2D1::ColorF(1, 1, 1, edgeA)}, {fade, D2D1::ColorF(1, 1, 1, fill)},
-                                           {1.0f - fade, D2D1::ColorF(1, 1, 1, fill)}, {1.0f, D2D1::ColorF(1, 1, 1, edgeA)}};
-        d2d_->CreateGradientStopCollection(gs, 4, &stops);
-        ComPtr<ID2D1LinearGradientBrush> glassBrush;
-        d2d_->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(kx - gw / 2, y), D2D1::Point2F(kx + gw / 2, y)),
-                                        stops.Get(), &glassBrush);
-        if (glassBrush) d2d_->FillRoundedRectangle(shape, glassBrush.Get());
-        else {
-            brush_->SetColor(withAlpha(Color{1, 1, 1, 1}, fill));
-            d2d_->FillRoundedRectangle(shape, brush_);
-        }
     }
-    if (g < 0.999f) {
-        brush_->SetColor(withAlpha(V.knob, a * knob * (1.0f - g)));
-        d2d_->FillRoundedRectangle(shape, brush_);
-    }
+    drawGlassKnob(d2d_, at, knobW, knobH, g, a, st, withAlpha(V.knob, knob), brush_);
 }
 
 float ControlPainter::sliderValue(ControlId id) const {

@@ -10,6 +10,19 @@ ComPtr<ID2D1PathGeometry> makeSquircle(ID2D1Factory1* factory, float size, float
 // corners — какие углы скруглять: 1 — левый верхний, 2 — правый верхний, 4 — правый нижний, 8 — левый нижний
 ComPtr<ID2D1PathGeometry> makeContinuousRect(ID2D1Factory1* factory, D2D1_RECT_F r, float radius, float exponent, int corners = 15);
 
+// Зажатая ручка ползунка [M]: белая «таблетка» (knobW × knobH) вырастает в стеклянный скруглённый прямоугольник
+// того же центра; g — 0 (таблетка) … 1 (стекло), переход — плавный рост формы и перекрёстное растворение.
+// Одна на весь проект: Пункт управления (theme.controlCenter.knobPress*) и Системные настройки (theme.prefs.knobPress*)
+struct GlassKnobStyle {
+    float width = 0, height = 0, radius = 0;   // форма зажатой ручки, px
+    float fill = 0;                            // белая заливка середины
+    float edge = 0;                            // белая подсветка левой и правой граней (свет ловят бока)
+    D2D1_COLOR_F rimLight{}, rimShade{};       // кромка 1 px: свет снизу справа, тень сверху слева (альфа 0 — нет)
+};
+D2D1_ROUNDED_RECT glassKnobShape(D2D1_POINT_2F c, float knobW, float knobH, float g, const GlassKnobStyle& s);
+void drawGlassKnob(ID2D1DeviceContext* d2d, D2D1_POINT_2F c, float knobW, float knobH, float g, float a, const GlassKnobStyle& s,
+                   D2D1_COLOR_F knob, ID2D1SolidColorBrush* brush);
+
 // Руна Bluetooth линиями толщины символов SF (в SF Symbols нет публичного значка Bluetooth)
 void drawBluetoothRune(ID2D1DeviceContext* d2d, ID2D1Factory1* factory, ID2D1Brush* brush, float cx, float cy, float sizePx);
 

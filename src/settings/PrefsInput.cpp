@@ -219,6 +219,16 @@ void PrefsWindow::popupMenu(const std::vector<Option>& options, const std::strin
     env_.menus->openAt(std::move(items), screen, monitor_, env_.backdropFor ? env_.backdropFor(monitor_.handle) : nullptr);
 }
 
+void PrefsWindow::sliderDragTo(const Row& r, RectF row, float x, bool second, bool final) {
+    RowPainter rp(*this);
+    const double v = rp.sliderValue(r, row, x + sliderGrab_, second);
+    const double mn = second ? r.min2 : r.min, mx = second ? r.max2 : r.max;
+    sliderDragK_ = (float)std::clamp((v - mn) / std::max(1e-9, mx - mn), 0.0, 1.0);
+    // Действие держим копией: запись настройки перестраивает страницу посреди вызова
+    auto set = second ? r.setNumber2 : r.setNumber;
+    if (set) set(v, final);
+}
+
 void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
     const auto& t = T();
     const float colW = pt(t.sidebarInset * 2 + t.sidebarWidth);
@@ -251,9 +261,7 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
             const Row& r = pageData_.groups[lr.group].rows[lr.row];
             RectF rr = lr.rect;
             rr.y -= rowScroll(lr.group);
-            const double v = rp.sliderValue(r, rr, x - colW + colW, drag_ == Drag::Slider2);
-            auto& set = drag_ == Drag::Slider2 ? r.setNumber2 : r.setNumber;
-            if (set) set(v, false);
+            sliderDragTo(r, rr, x, drag_ == Drag::Slider2, false);
             invalidate();
             return;
         }
@@ -458,10 +466,16 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
                 if ((r.kind == Kind::Slider || r.kind == Kind::SliderPair) && (part == 0 || part == 2)) {
                     drag_ = part == 2 ? Drag::Slider2 : Drag::Slider;
                     dragRow_ = (int)i;
-                    RectF rr = rows_[i].rect;
-                    const double v = rp.sliderValue(r, rr, x, part == 2);
-                    auto& set = part == 2 ? r.setNumber2 : r.setNumber;
-                    if (set) set(v, false);
+                    sliderDragId_ = r.id;
+                    // [M] Взяли за ручку — она не прыгает к курсору; нажали на полосу — ручка встаёт под курсор
+                    const RectF rr = rows_[i].rect;
+                    const RectF tr = rp.sliderTrack(r, rr, part == 2);
+                    const double cur = part == 2 ? (r.number2 ? r.number2() : r.min2) : (r.number ? r.number() : r.min);
+                    const double mn = part == 2 ? r.min2 : r.min, mx = part == 2 ? r.max2 : r.max;
+                    const float kw = pt(T().sliderKnobWidth);
+                    const float kx = tr.x + kw / 2 + (tr.w - kw) * (float)std::clamp((cur - mn) / std::max(1e-9, mx - mn), 0.0, 1.0);
+                    sliderGrab_ = std::abs(x - kx) <= kw / 2 + pt(2) ? kx - x : 0.0f;
+                    sliderDragTo(r, rr, x, part == 2, false);
                 } else if (r.kind == Kind::Field) {
                     focusRow_ = r.id;
                 }
@@ -515,11 +529,12 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
             if (dragRow_ >= 0 && dragRow_ < (int)rows_.size()) {
                 const LaidRow& lr = rows_[dragRow_];
                 const Row& r = pageData_.groups[lr.group].rows[lr.row];
-                const double v = rp.sliderValue(r, lr.rect, x, was == Drag::Slider2);
-                auto& set = was == Drag::Slider2 ? r.setNumber2 : r.setNumber;
-                if (set) set(v, true);
+                drag_ = was; // ручка ещё под курсором, пока значение записывается
+                sliderDragTo(r, lr.rect, x, was == Drag::Slider2, true);
+                drag_ = Drag::None;
             }
             dragRow_ = -1;
+            sliderDragId_.clear();
             pressRow_ = -1;
             refresh();
             return;

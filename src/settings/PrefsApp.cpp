@@ -331,6 +331,13 @@ bool PrefsApp::init() {
         if (n == 3) win_.setHeight(h); // --at x,y,высота
     }
     if (opts_.scroll > 0) win_.testScrollTo(opts_.scroll);
+    if (!opts_.hold.empty()) {
+        float hx = 0, hy = 0;
+        if (swscanf_s(opts_.hold.c_str(), L"%f,%f", &hx, &hy) == 2) {
+            win_.testMouse(WM_MOUSEMOVE, hx, hy);
+            win_.testMouse(WM_LBUTTONDOWN, hx, hy);
+        }
+    }
     win_.showWindow();
     updateLayers();
     // Чужие изменения user.json (меню Dock, галерея Пункта управления) — страница обновляется

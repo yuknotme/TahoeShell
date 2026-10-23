@@ -50,6 +50,7 @@ struct Args {
     std::wstring pane, row;                // --pane <страница>, --row <строка>: что открыть в нём
     std::wstring at;                       // --at x,y: где окно «Системных настроек» (снимки для сравнения с Mac)
     float scroll = 0;                      // --scroll pt: прокрутка содержимого (снимки прокрученной страницы)
+    std::wstring hold;                     // --hold x,y: зажать кнопку мыши в точке окна настроек (снимки)
     std::wstring dumpPages, verifyWrites;  // --dump-pages / --verify-writes <файл>: проверки «Системных настроек»
     float uiScale = 0;                     // --ui-scale 1.25: масштаб «Системных настроек» поверх настроек (проверка)
     std::vector<std::wstring> elevated;    // --elevated <действие…>: одно действие с правами администратора (запрос UAC)
@@ -83,6 +84,7 @@ Args parseArgs() {
         else if (s == L"--row" && i + 1 < argc) a.row = argv[++i];
         else if (s == L"--at" && i + 1 < argc) a.at = argv[++i];
         else if (s == L"--scroll" && i + 1 < argc) a.scroll = (float)_wtof(argv[++i]);
+        else if (s == L"--hold" && i + 1 < argc) a.hold = argv[++i];
         else if (s == L"--dump-pages" && i + 1 < argc) a.dumpPages = argv[++i];
         else if (s == L"--ui-scale" && i + 1 < argc) a.uiScale = (float)_wtof(argv[++i]);
         else if (s == L"--verify-writes" && i + 1 < argc) a.verifyWrites = argv[++i];
@@ -100,9 +102,12 @@ Args parseArgs() {
 
 std::wstring quote(const std::wstring& s) { return L"\"" + s + L"\""; }
 
+// Чьё падение пишем: оболочка (crash-log.txt, возвращает панель задач) или «Системные настройки» (settings-crash-log.txt)
+const wchar_t* g_crashPrefix = L"";
+
 LONG WINAPI crashFilter(EXCEPTION_POINTERS* ep) {
-    // Последний шанс вернуть панель задач; watchdog сделает то же самое ещё раз.
-    Taskbar::restoreFromDisk();
+    // Последний шанс вернуть панель задач; watchdog сделает то же самое ещё раз. Настройки панель задач не трогают
+    if (!*g_crashPrefix) Taskbar::restoreFromDisk();
     // Что случилось — в отдельный файл (log.txt перезапишет перезапущенный экземпляр) и дамп для отладчика
     if (ep && ep->ExceptionRecord) {
         const auto* r = ep->ExceptionRecord;
@@ -119,7 +124,7 @@ LONG WINAPI crashFilter(EXCEPTION_POINTERS* ep) {
         swprintf_s(line, L"[%04u-%02u-%02u %02u:%02u:%02u] exception 0x%08lx at %ls+0x%llx (thread %lu)\r\n", st.wYear, st.wMonth,
                    st.wDay, st.wHour, st.wMinute, st.wSecond, r->ExceptionCode, base ? base + 1 : L"?", (unsigned long long)rva,
                    GetCurrentThreadId());
-        if (HANDLE f = CreateFileW((appDataDir() + L"\\crash-log.txt").c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr,
+        if (HANDLE f = CreateFileW((appDataDir() + L"\\" + g_crashPrefix + L"crash-log.txt").c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr,
                                    OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
             f != INVALID_HANDLE_VALUE) {
             std::string u8 = narrow(line);
@@ -127,7 +132,7 @@ LONG WINAPI crashFilter(EXCEPTION_POINTERS* ep) {
             WriteFile(f, u8.data(), (DWORD)u8.size(), &written, nullptr);
             CloseHandle(f);
         }
-        if (HANDLE d = CreateFileW((appDataDir() + L"\\crash.dmp").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+        if (HANDLE d = CreateFileW((appDataDir() + L"\\" + g_crashPrefix + L"crash.dmp").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
                                    FILE_ATTRIBUTE_NORMAL, nullptr);
             d != INVALID_HANDLE_VALUE) {
             MINIDUMP_EXCEPTION_INFORMATION mei{GetCurrentThreadId(), ep, FALSE};
@@ -310,6 +315,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     if (!args.desktopProbe.empty()) return desk::runProbe(args.desktopProbe);
     if (args.app == L"settings") {
         // «Системные настройки» — свой процесс того же exe: своё окно и значок в Dock, падение не роняет оболочку
+        g_crashPrefix = L"settings-";
+        SetUnhandledExceptionFilter(crashFilter);
         prefs::LaunchOptions o;
         o.configDir = args.configDir;
         o.shaderDir = args.shaderDir;
@@ -322,6 +329,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         o.exitAfter = args.exitAfter;
         o.at = args.at;
         o.scroll = args.scroll;
+        o.hold = args.hold;
         o.dumpPages = args.dumpPages;
         o.uiScale = args.uiScale;
         o.verifyWrites = args.verifyWrites;

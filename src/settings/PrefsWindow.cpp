@@ -284,6 +284,7 @@ void PrefsWindow::navigate(const std::string& pageId, bool remember, const std::
     }
     const bool same = pageId == pageId_;
     pageId_ = pageId;
+    retirePage();
     pageData_ = buildPage(pageId);
     if (!same) {
         // [M] Переход — без анимации: новое содержимое сразу, прокрутка — к началу
@@ -323,6 +324,7 @@ void PrefsWindow::goForward() {
 void PrefsWindow::refresh() {
     if (pageId_.empty() || !buildPage) return;
     const float y = scroll_.target();
+    retirePage();
     pageData_ = buildPage(pageId_);
     layoutPage();
     scroll_.jumpTo(std::min(y, scroll_.max()));
@@ -1695,6 +1697,7 @@ void PrefsWindow::drawSheets(ID2D1DeviceContext* d2d) {
 
 bool PrefsWindow::tick(double dt) {
     clock_ += dt;
+    retiredPages_.clear(); // кадр идёт из главного цикла — ни одна кнопка сейчас не выполняется
     bool anim = scroll_.step(dt);
     anim |= sideScroll_.step(dt);
     // Заголовок панели инструментов и эффект края — по прокрутке

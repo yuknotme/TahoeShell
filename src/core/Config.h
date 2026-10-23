@@ -613,6 +613,7 @@ struct Motion {
         SpringParams segment{0.28, 0.86};                          // плашка выбранного сегмента едет к новому
         SpringParams check{0.12, 1.0};                             // флажок и радиокнопка
         SpringParams switchKnob{0.07, 1.0}, switchColor{0.12, 1.0}; // переключатель: «таблетка» и цвет дорожки
+        SpringParams knobGlass{0.12, 1.0};                         // зажатая ручка ползунка становится стеклом
         SpringParams edge{0.20, 1.0};                              // заголовок панели инструментов и край прокрутки
         double spinnerPeriod = 1.0;                                // оборот индикатора ожидания, с
         double searchDelay = 0.0;                                  // поиск отвечает сразу

@@ -358,7 +358,7 @@ void RowPainter::drawPopupButton(ID2D1DeviceContext* d2d, RectF c, const std::ws
                         DWRITE_FONT_WEIGHT_SEMI_BOLD);
 }
 
-void RowPainter::drawSlider(ID2D1DeviceContext* d2d, RectF track, float t, int ticks, bool pressed, bool enabled, bool fill) {
+void RowPainter::drawSlider(ID2D1DeviceContext* d2d, RectF track, float t, int ticks, float glass, bool enabled, bool fill) {
     const auto& T = w_.T();
     const PrefsColors& C = w_.C();
     const float a = enabled ? 1.0f : 0.45f;
@@ -373,15 +373,22 @@ void RowPainter::drawSlider(ID2D1DeviceContext* d2d, RectF track, float t, int t
             const float x = track.x + kw / 2 + (track.w - kw) * (float)i / (float)(ticks - 1);
             d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x, cy + th / 2 + w_.pt(T.sliderTickGap)), w_.pt(1), w_.pt(1)), w_.brush(C.sliderTick, a));
         }
-    // Ручка — белая «таблетка» с тенью (зажатая — чуть шире)
-    const float k = pressed ? 1.08f : 1.0f;
-    const RectF knob{kx - kw * k / 2, cy - kh / 2, kw * k, kh};
-    for (int i = 1; i <= 3; ++i) {
-        const float e = w_.pt(0.5f) * (float)i;
-        w_.fillRound(d2d, RectF{knob.x - e, knob.y - e + w_.pt(1), knob.w + e * 2, knob.h + e * 2}, kh / 2 + e,
-                     withA(C.sliderKnobShadow, a / 3.0f));
-    }
-    w_.fillRound(d2d, knob, kh / 2, withA(C.sliderKnob, a));
+    // Ручка — белая «таблетка» с тенью; зажатая [M] s8 вырастает в стекло 24 × 20 того же центра (тень уходит с ней)
+    const float g = std::clamp(glass, 0.0f, 1.0f);
+    const RectF knob{kx - kw / 2, cy - kh / 2, kw, kh};
+    if (g < 0.999f)
+        for (int i = 1; i <= 3; ++i) {
+            const float e = w_.pt(0.5f) * (float)i;
+            w_.fillRound(d2d, RectF{knob.x - e, knob.y - e + w_.pt(1), knob.w + e * 2, knob.h + e * 2}, kh / 2 + e,
+                         withA(C.sliderKnobShadow, a * (1.0f - g) / 3.0f));
+        }
+    GlassKnobStyle st;
+    st.width = w_.pt(T.knobPressWidth), st.height = w_.pt(T.knobPressHeight), st.radius = w_.pt(T.knobPressRadius);
+    st.fill = st.edge = C.knobGlassFill.a;
+    st.rimLight = D2D1::ColorF(C.knobGlassRimLight.r, C.knobGlassRimLight.g, C.knobGlassRimLight.b, C.knobGlassRimLight.a);
+    st.rimShade = D2D1::ColorF(C.knobGlassRimShade.r, C.knobGlassRimShade.g, C.knobGlassRimShade.b, C.knobGlassRimShade.a);
+    drawGlassKnob(d2d, D2D1::Point2F(kx, cy), kw, kh, g, a, st, D2D1::ColorF(C.sliderKnob.r, C.sliderKnob.g, C.sliderKnob.b, C.sliderKnob.a),
+                  w_.brush(Color{1, 1, 1, 1}));
 }
 
 void RowPainter::drawSpinner(ID2D1DeviceContext* d2d, float cx, float cy, float size) {
@@ -708,8 +715,10 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
     case Kind::Slider: {
         const RectF tr = sliderTrack(r, row, false);
         const double v = r.number ? r.number() : r.min;
-        const float k = (float)std::clamp((v - r.min) / std::max(1e-9, r.max - r.min), 0.0, 1.0);
-        drawSlider(d2d, tr, k, r.ticks, pressPart == 0, r.enabled, r.fill);
+        float k = (float)std::clamp((v - r.min) / std::max(1e-9, r.max - r.min), 0.0, 1.0);
+        w_.sliderDragK(r.id, false, k); // перетаскиваемая ручка — под курсором, а не по записанному значению
+        const float g = (float)w_.animTo(r.id + "#kg", pressPart == 0 ? 1.0 : 0.0, w_.config()->motion().prefs.knobGlass);
+        drawSlider(d2d, tr, k, r.ticks, g, r.enabled, r.fill);
         if (!r.minIcon.empty())
             design().drawSymbol(d2d, r.minIcon, D2D1::Point2F(tr.x - P(t.sliderIconGap) - P(t.sliderIcon) / 2, tr.cy()), P(t.sliderIcon) * 0.85f,
                                 w_.brush(C.secondaryLabel, a));
@@ -743,8 +752,11 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
                               w_.brush(C.label, a));
             const double v = s == 0 ? (r.number ? r.number() : r.min) : (r.number2 ? r.number2() : r.min2);
             const double mn = s == 0 ? r.min : r.min2, mx = s == 0 ? r.max : r.max2;
-            const float k = (float)std::clamp((v - mn) / std::max(1e-9, mx - mn), 0.0, 1.0);
-            drawSlider(d2d, tr, k, s == 0 ? r.ticks : r.ticks2, pressPart == (s == 0 ? 0 : 2), r.enabled);
+            float k = (float)std::clamp((v - mn) / std::max(1e-9, mx - mn), 0.0, 1.0);
+            w_.sliderDragK(r.id, s == 1, k);
+            const float g = (float)w_.animTo(r.id + (s == 0 ? "#kg" : "#kg2"), pressPart == (s == 0 ? 0 : 2) ? 1.0 : 0.0,
+                                             w_.config()->motion().prefs.knobGlass);
+            drawSlider(d2d, tr, k, s == 0 ? r.ticks : r.ticks2, g, r.enabled);
             const Font lf = w_.font(t.sliderLabelSize);
             const float ly = tr.bottom() + P(t.sliderLabelGap);
             design().drawText(d2d, lf, s == 0 ? r.minLabel : r.minLabel2, D2D1::RectF(tr.x, ly, tr.cx(), ly + P(13)), w_.brush(C.secondaryLabel, a));

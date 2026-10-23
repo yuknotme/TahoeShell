@@ -9,14 +9,14 @@ namespace tahoe {
 // Mac пользователя [M]»); здесь — только значения по умолчанию, совпадающие с конфигом.
 #define PREFS_THEME_FIELDS(X)                                                                                                 \
     /* окно */                                                                                                               \
-    X(windowWidth, 845) X(windowHeight, 676) X(windowMinHeight, 420) X(windowRadius, 26) X(windowRim, 1)                   \
+    X(windowWidth, 845) X(windowHeight, 676) X(windowMinHeight, 420) X(windowRadius, 32.5f) X(windowRim, 1)                   \
     X(shadowRadius, 34) X(shadowOpacity, 0.30f) X(shadowOffsetY, 14) X(shadowInactiveRadius, 20)                             \
     X(shadowInactiveOpacity, 0.18f) X(shadowInactiveOffsetY, 6) X(resizeBorder, 6) X(windowTintOn, 1)                        \
     /* боковая панель: плавающее стекло */                                                                                    \
-    X(sidebarInset, 8) X(sidebarWidth, 252) X(sidebarRadius, 18)                                                              \
+    X(sidebarInset, 8) X(sidebarWidth, 252) X(sidebarRadius, 22)                                                              \
     X(trafficSize, 14) X(trafficPitch, 23) X(trafficX, 18) X(trafficY, 18)                                                    \
     X(searchTop, 53) X(searchHeight, 28) X(searchInset, 10) X(searchIconX, 15) X(searchTextX, 29) X(searchIcon, 13)         \
-    X(searchFocusRing, 3.5f) X(listTop, 88) X(listFade, 22) X(itemHeight, 32) X(itemInset, 10) X(itemRadius, 9)             \
+    X(searchFocusRing, 3.5f) X(listTop, 88) X(listFade, 22) X(itemHeight, 32) X(itemInset, 10) X(itemRadius, 10.25f)           \
     X(itemIcon, 20) X(itemIconX, 17) X(itemTextX, 43) X(itemTextSize, 13) X(itemGroupGap, 13) X(itemLine, 16)               \
     X(accountHeight, 48) X(accountAvatar, 38) X(accountTextX, 62) X(accountNameSize, 13) X(accountSubSize, 11)              \
     X(accountGap, 13) X(suggestionHeight, 45) X(badgeSize, 17) X(badgeTextSize, 11) X(scrollbarWidth, 10) X(scrollbarInset, 3) \
@@ -26,7 +26,7 @@ namespace tahoe {
     X(navSeparatorInset, 8) X(navShadowRadius, 26) X(navShadowOpacity, 0.038f) X(navShadowOffsetY, 2)                       \
     X(titleX, 14) X(titleSize, 15) X(subtitleSize, 11) X(toolbarHeight, 52) X(edgeBlur, 8) X(edgeFade, 26)                   \
     /* содержимое */                                                                                                         \
-    X(contentLeft, 280) X(contentRight, 20) X(contentTop, 52) X(contentBottom, 20) X(groupRadius, 12) X(groupGap, 10)        \
+    X(contentLeft, 280) X(contentRight, 20) X(contentTop, 52) X(contentBottom, 20) X(groupRadius, 15.5f) X(groupGap, 10)        \
     X(sectionGap, 40) X(sectionTitleSize, 13) X(sectionToGroup, 10) X(sectionLine, 16) X(rowHeight, 36) X(rowPadV, 10)      \
     X(popupRowHeight, 37) X(iconRowHeight, 44) X(rowInset, 10) X(rowIcon, 22) X(rowIconX, 21) X(rowTextX, 42)               \
     X(textSize, 13) X(descSize, 11) X(descLine, 14) X(descGap, 2) X(separatorInset, 10) X(chevronRight, 12.5f)              \
@@ -69,7 +69,7 @@ namespace tahoe {
     X(progressBarHeight, 20) X(progressLegendY, 73) X(progressHeight, 85) X(progressRadius, 4) X(bleedGap, 10)                     \
     X(infoRowHeight, 38) X(trailingSize, 15) X(trailingGap, 10)                                                    \
     /* листы и предупреждения */                                                                                              \
-    X(sheetWidth, 476) X(sheetRadius, 26) X(sheetPad, 20) X(sheetTitleSize, 13) X(sheetButtonsHeight, 52)                    \
+    X(knobPressWidth, 24) X(knobPressHeight, 20) X(knobPressRadius, 8) X(sheetWidth, 476) X(sheetRadius, 32.5f) X(sheetPad, 20) X(sheetTitleSize, 13) X(sheetButtonsHeight, 52)                    \
     X(sheetShadowRadius, 20.5f) X(sheetShadowOpacity, 0.28f) X(sheetShadowOffsetY, 19) X(sheetButtonHeight, 28)              \
     X(sheetButtonGap, 19) X(sheetButtonRight, 21) X(sheetButtonTop, 19) X(sheetButtonBottom, 24) X(sheetButtonMin, 90) X(cardHeight, 78) X(cardTextY, 18.5f)                              \
     X(cardTextWidth, 330) X(cardButtonY, 45) X(cardArtRight, 7) X(cardStrip, 10)        \
@@ -88,7 +88,7 @@ namespace tahoe {
     X(listSelection) X(listHeader) X(segmentFill) X(segmentSelected) X(segmentSelectedText) X(badge) X(badgeText)             \
     X(statusOn) X(statusOff) X(statusWarn) X(trafficInactive) X(focusRing) X(chevron) X(fieldFill) X(fieldBorder)           \
     X(avatarTop) X(avatarBottom) X(avatarText) X(listBackground) X(heroSeparator) X(wallSelection) X(wallTileFill)          \
-    X(wallAddGlyph) X(wallTileEdge) X(rowPressed) X(progressUsed) X(progressFree) X(sheetSeparator) X(sheetRimOuter) X(sheetRimInner) X(windowOutline) X(sidebarSheetFade)
+    X(wallAddGlyph) X(wallTileEdge) X(rowPressed) X(progressUsed) X(progressFree) X(sheetSeparator) X(sheetRimOuter) X(sheetRimInner) X(windowOutline) X(sidebarSheetFade) X(knobGlassFill) X(knobGlassRimLight) X(knobGlassRimShade)
 
 struct PrefsColors {
 #define PREFS_DECL_COLOR(name) Color name{0, 0, 0, 1};

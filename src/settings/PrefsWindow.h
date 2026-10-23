@@ -145,6 +145,12 @@ public:
     // Значение пружины, которая идёт к target: новая — сразу в нём, при смене цели — плавно с параметрами p
     float animTo(const std::string& key, double target, const SpringParams& p);
     bool focusedRow(const std::string& id) const { return focusRow_ == id; }
+    // Перетаскиваемый ползунок: ручка рисуется там, где её держат (k — 0…1), а не по записанному значению
+    bool sliderDragK(const std::string& id, bool second, float& k) const {
+        if ((drag_ != Drag::Slider && drag_ != Drag::Slider2) || id != sliderDragId_ || second != (drag_ == Drag::Slider2)) return false;
+        k = sliderDragK_;
+        return true;
+    }
 
 private:
     friend class RowPainter;
@@ -238,6 +244,10 @@ private:
     // Страница
     std::string pageId_;
     Page pageData_;
+    // Прежние страницы живут до следующего кадра: их кнопки могли перестроить страницу посреди своего же вызова
+    // (запись настройки → refresh), и код кнопки ещё работает со своими данными
+    std::vector<std::unique_ptr<Page>> retiredPages_;
+    void retirePage() { retiredPages_.push_back(std::make_unique<Page>(std::move(pageData_))); }
     std::vector<LaidGroup> groups_;
     std::vector<LaidRow> rows_;
     float contentH_ = 0;
@@ -256,6 +266,10 @@ private:
     RECT dragRect_{};
     int dragEdge_ = 0;
     int dragRow_ = -1;
+    std::string sliderDragId_;   // ползунок, который держат: его ручка — под курсором
+    float sliderDragK_ = 0;      // где ручка (0…1)
+    float sliderGrab_ = 0;       // взяли за ручку — смещение курсора от её центра (ручка не прыгает под курсор)
+    void sliderDragTo(const Row& r, RectF row, float x, bool second, bool final);
     float dragGrab_ = 0;
     int pressRow_ = -1, hoverRow_ = -1, pressPart_ = -1, hoverPart_ = -1;
     int pressSide_ = -1, hoverSide_ = -1;
@@ -328,7 +342,8 @@ public:
     void drawHelp(ID2D1DeviceContext* d2d, RectF c, bool pressed);
     void drawCheck(ID2D1DeviceContext* d2d, RectF c, float t, bool pressed, bool enabled);
     void drawRadio(ID2D1DeviceContext* d2d, RectF c, float t, bool pressed, bool enabled);
-    void drawSlider(ID2D1DeviceContext* d2d, RectF track, float t, int ticks, bool pressed, bool enabled, bool fill = true);
+    // glass — 0…1: зажатая ручка становится стеклом (общая drawGlassKnob, как в Пункте управления)
+    void drawSlider(ID2D1DeviceContext* d2d, RectF track, float t, int ticks, float glass, bool enabled, bool fill = true);
     void drawSpinner(ID2D1DeviceContext* d2d, float cx, float cy, float size);
     void drawChevron(ID2D1DeviceContext* d2d, float cx, float cy, Color c);
     float buttonWidth(const std::wstring& title);

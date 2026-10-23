@@ -763,6 +763,7 @@ bool Config::load(const std::wstring& dir) {
             readSpring(p["check"], mp.check);
             readSpring(p["switchKnob"], mp.switchKnob);
             readSpring(p["switchColor"], mp.switchColor);
+            readSpring(p["knobGlass"], mp.knobGlass);
             readSpring(p["edge"], mp.edge);
             readD(p["spinnerPeriod"], mp.spinnerPeriod);
             readD(p["searchDelay"], mp.searchDelay);

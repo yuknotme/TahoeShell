@@ -742,21 +742,24 @@
   // замеры — docs/tahoe-reference.md → «Системные настройки — Mac пользователя», описание — docs/motion-spec.md.
   // Стекло боковой панели и колонки окна — glass.prefsSidebar / glass.prefsColumn
   "prefs": {
-    // Окно 845 × 676 [M] s2–s7, угол 26 [≈]; тень — отдельное окно-спутник (у неактивного окна меньше и светлее [≈])
-    "windowWidth": 845, "windowHeight": 676, "windowMinHeight": 420, "windowRadius": 26, "windowRim": 1,
+    // Окно 845 × 676 [M] s2–s7; тень — отдельное окно-спутник (у неактивного окна меньше и светлее [≈]).
+    // Углы окна, листа, боковой панели, групп и выделения [M] (снимки c-00.24.43, s8 #17760) — тот же «непрерывный» угол,
+    // что у Dock и меню (суперэллипс cornerExponent 2.6), но радиус в нём больше «паспортного» Apple примерно в 1.25 раза:
+    // окно 32.5 (Apple 26), лист 32.5, боковая панель 22 (18), группа 15.5 (12), выделение в боковой панели 10.25 (9)
+    "windowWidth": 845, "windowHeight": 676, "windowMinHeight": 420, "windowRadius": 32.5, "windowRim": 1,
     "shadowRadius": 34, "shadowOpacity": 0.30, "shadowOffsetY": 14,
     "shadowInactiveRadius": 20, "shadowInactiveOpacity": 0.18, "shadowInactiveOffsetY": 6,
     "resizeBorder": 6,                 // за столько pt от края окна тянется размер
     "windowTintOn": 1,                 // 1 — фон окна оттеняется обоями («Оттенять фон окон цветом обоев»)
-    // Боковая панель [M]: в 8 от краёв окна, ширина 252, угол 18; светофор Ø14 через 23, центр первого — 18/18 от угла
+    // Боковая панель [M]: в 8 от краёв окна, ширина 252, угол 22; светофор Ø14 через 23, центр первого — 18/18 от угла
     // панели; поиск — капсула 28 в 53 от верха панели и 10 от краёв; список с 88: учётная запись 48, пункты 32,
-    // разрыв групп 13, значок 20 с центром в 17, текст 13 pt с 43; выделение — плашка в 10 от краёв, угол 9
-    "sidebarInset": 8, "sidebarWidth": 252, "sidebarRadius": 18,   // тень панели — у её стекла (glass.prefsSidebar)
+    // разрыв групп 13, значок 20 с центром в 17, текст 13 pt с 43; выделение — плашка в 10 от краёв, угол 10.25
+    "sidebarInset": 8, "sidebarWidth": 252, "sidebarRadius": 22,   // тень панели — у её стекла (glass.prefsSidebar)
     "trafficSize": 14, "trafficPitch": 23, "trafficX": 18, "trafficY": 18,
     "searchTop": 53, "searchHeight": 28, "searchInset": 10, "searchIconX": 15, "searchTextX": 29, "searchIcon": 13,
     "searchFocusRing": 3.5,            // кольцо фокуса вокруг поля поиска [≈]
     "listTop": 88, "listFade": 22,     // список пунктов и растворение под полем поиска при прокрутке
-    "itemHeight": 32, "itemInset": 10, "itemRadius": 9, "itemIcon": 20, "itemIconX": 17, "itemTextX": 43,
+    "itemHeight": 32, "itemInset": 10, "itemRadius": 10.25, "itemIcon": 20, "itemIconX": 17, "itemTextX": 43,
     "itemTextSize": 13, "itemGroupGap": 13, "itemLine": 16,
     "accountHeight": 48, "accountAvatar": 38, "accountTextX": 62, "accountNameSize": 13, "accountSubSize": 11, "accountGap": 13,
     "suggestionHeight": 45, "badgeSize": 17, "badgeTextSize": 11,
@@ -768,12 +771,12 @@
     "navX": 8, "navY": 8, "navWidth": 73, "navHeight": 36, "navChevron": 16, "navBackX": 18.25, "navForwardX": 54.25,
     "navSeparatorInset": 8, "navShadowRadius": 26, "navShadowOpacity": 0.038, "navShadowOffsetY": 2,
     "titleX": 14, "titleSize": 15, "subtitleSize": 11, "toolbarHeight": 52, "edgeBlur": 8, "edgeFade": 26,
-    // Содержимое [M]: группы с 280 до 20 от правого края, первая — в 52 от верха; угол группы 12, между группами 10;
+    // Содержимое [M]: группы с 280 до 20 от правого края, первая — в 52 от верха; угол группы 15.5, между группами 10;
     // группа с заголовком раздела [M] s5 («Тема», «Окна», «Рабочий стол и Постановщик»): от низа прежней группы до строки
     // заголовка (16) — 30 (sectionGap − groupGap), от неё до группы — 10, всего 56; у первой группы — 4 от 52.
     // Строки: 36 (переключатель), 37 (кнопка выбора), 44 (со значком 22 с центром в 21, текст с 42); подпись 13 pt,
     // описание 11 pt через 14; линия между строками — 1 px в 10 от краёв; «›» в 12.5 от края
-    "contentLeft": 280, "contentRight": 20, "contentTop": 52, "contentBottom": 20, "groupRadius": 12, "groupGap": 10,
+    "contentLeft": 280, "contentRight": 20, "contentTop": 52, "contentBottom": 20, "groupRadius": 15.5, "groupGap": 10,
     "sectionGap": 40, "sectionTitleSize": 13, "sectionToGroup": 10, "sectionLine": 16,
     "rowHeight": 36, "rowPadV": 10, "popupRowHeight": 37, "iconRowHeight": 44, "rowInset": 10,
     "rowIcon": 22, "rowIconX": 21, "rowTextX": 42, "textSize": 13, "descSize": 11, "descLine": 14, "descGap": 2,
@@ -822,6 +825,8 @@
     // Ползунок [M] s5 (Панель Dock): дорожка 6, ручка 20 × 16, деления — точки 2 × 2 в 4 под дорожкой; строка с подписью
     // над ползунком и «малый … большой» под ним — 69: дорожка в 1.5 под строкой подписи, подписи в 3 под ручкой; два
     // ползунка в строке — первый 239 от края, второй с 277 до края. Ширина одиночного ползунка 240 [≈]; флажки 16 [≈]
+    // [M] s8 (Dock, тёмное): зажатая ручка 20 × 16 → стекло 24 × 20, угол 8, центр тот же; кромка — prefs.light/dark.knobGlass*
+    "knobPressWidth": 24, "knobPressHeight": 20, "knobPressRadius": 8,
     "sliderTrack": 6, "sliderKnobWidth": 20, "sliderKnobHeight": 16, "sliderWidth": 240, "sliderTicks": 2, "sliderTickGap": 4,
     "sliderTitleGap": 1.5, "sliderLabelGap": 3, "sliderRowHeight": 69, "sliderPairWidth1": 239, "sliderPairX2": 277,
     "sliderLabelSize": 10, "sliderIcon": 13, "sliderIconGap": 8,
@@ -857,8 +862,8 @@
     "wallRowGap": 14, "wallSelInset": 3.5, "wallSelRing": 2.5, "wallColorSize": 48, "wallColorPitch": 58.75,
     "wallAddIcon": 21, "wallAddIconY": 24.5, "wallAddTextY": 55.5, "titleSymbolSize": 13, "titleSymbolX": 9.5,
     "titleSymbolGap": 25,
-    // Листы и предупреждения [M] s2: лист 476 по центру окна, угол 26, кнопки справа внизу; предупреждение 260 [≈]
-    "sheetWidth": 476, "sheetRadius": 26, "sheetPad": 20, "sheetTitleSize": 13, "sheetButtonsHeight": 52,
+    // Листы и предупреждения [M] s2: лист 476 по центру окна, угол 32.5, кнопки справа внизу; предупреждение 260 [≈]
+    "sheetWidth": 476, "sheetRadius": 32.5, "sheetPad": 20, "sheetTitleSize": 13, "sheetButtonsHeight": 52,
     // [M] s2 (лист iCloud+): 476 по центру окна (и по высоте); тень — размытый лист, сдвинутый вниз на 19: σ 20.5, у края
     // 28 % (справа у края 13 %, снизу 21 %, сверху 4.5 %); над кнопками линия 1 px (sheetSeparator); кнопки 28 высотой,
     // не уже 90, через 19, в 21 от правого края, 19 под линией и 24 над низом листа
@@ -905,7 +910,9 @@
       "sheetSeparator": [0, 0, 0, 0.11],                                      // [M] s2: линия над кнопками листа
       "sheetRimOuter": [0, 0, 0, 0], "sheetRimInner": [0, 0, 0, 0],
       "windowOutline": [0, 0, 0, 0.22],  // [M] s3: линия 1 px снаружи окна — фон за ней темнее на 17–25 %
-      "sidebarSheetFade": [0, 0, 0, 0.65]  // [M] s8: под листом боковую панель не накрывает вуаль — её пункты бледнеют на столько (альфа)
+      "sidebarSheetFade": [0, 0, 0, 0.65], // [M] s8: под листом боковую панель не накрывает вуаль — её пункты бледнеют на столько (альфа)
+      // Стеклянная ручка ползунка [≈] (светлое не записано): середина, свет снизу справа, тень сверху слева
+      "knobGlassFill": [1, 1, 1, 0.30], "knobGlassRimLight": [1, 1, 1, 0.90], "knobGlassRimShade": [0, 0, 0, 0.16]
     },
     "dark": {
       "windowBackground": [0.114, 0.122, 0.137, 1], "windowRimColor": [1, 1, 1, 0.20],
@@ -943,7 +950,10 @@
       "sheetSeparator": [1, 1, 1, 0.10],
       "sheetRimOuter": [0, 0, 0, 1], "sheetRimInner": [1, 1, 1, 0.18],  // [M] s8: лист — чёрная линия снаружи и светлая 73 внутри
       "windowOutline": [0, 0, 0, 0.95],  // [M] s7, s8: тёмное окно — чёрная линия 1 px снаружи светлой кромки
-      "sidebarSheetFade": [0, 0, 0, 0.6]
+      "sidebarSheetFade": [0, 0, 0, 0.6],
+      // [M] s8 #80–96: середина стекла 56 над фоном 38 и 71 над полосой 55 (белый 8 %), снизу и справа кромка 90 (белый
+      // ~20–25 %), сверху и слева 27–30 (чёрный ~25 %)
+      "knobGlassFill": [1, 1, 1, 0.08], "knobGlassRimLight": [1, 1, 1, 0.24], "knobGlassRimShade": [0, 0, 0, 0.28]
     }
   },
   // [M] Галерея «Изменить элементы управления» — Mac пользователя (rec13/rec14, 1080p, 1 px = 1 pt). Окно 736 × 900,
