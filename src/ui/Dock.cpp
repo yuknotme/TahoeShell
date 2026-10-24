@@ -25,28 +25,8 @@ constexpr UINT_PTR kTimerHoverCheck = 7;
 constexpr UINT_PTR kTimerTrash = 8;
 constexpr UINT kTrashSettleMs = 250; // уведомления об удалении идут пачкой — состояние Корзины читаем, когда утихнут
 
-// «Цвет папок»: «Автоматически» — цветом акцента; многоцветный и синий — синие папки Mac (как их рисует Finder)
-std::string appleFolderColor(const Config& cfg) {
-    const Theme& th = cfg.theme();
-    const std::string c = th.folderColor == "auto" ? th.accent : th.folderColor;
-    return c == "multicolor" || c == "blue" || c == "auto" ? std::string() : c;
-}
-
-// Папка стопки → значок Apple: «Загрузки», «Документы», «Рабочий стол», домашняя, остальные — обычная папка
-std::string appleFolderKind(const std::wstring& path) {
-    static const std::pair<const KNOWNFOLDERID*, const char*> kKnown[] = {
-        {&FOLDERID_Downloads, "downloads"}, {&FOLDERID_Documents, "documents"}, {&FOLDERID_Desktop, "desktop"}, {&FOLDERID_Profile, "home"}};
-    std::wstring p = path;
-    while (p.size() > 3 && (p.back() == L'\\' || p.back() == L'/')) p.pop_back();
-    for (const auto& [id, kind] : kKnown) {
-        PWSTR known = nullptr;
-        if (FAILED(SHGetKnownFolderPath(*id, 0, nullptr, &known))) continue;
-        const bool same = _wcsicmp(known, p.c_str()) == 0;
-        CoTaskMemFree(known);
-        if (same) return kind;
-    }
-    return "folder";
-}
+// «Цвет папок» (Оформление): «Автоматически» — цветом акцента
+std::string appleFolderColor(const Config& cfg) { return appleicons::folderColor(cfg.theme().folderColor, cfg.theme().accent); }
 
 
 // Иконка «во всю плитку» (квадрат/скруглённый квадрат) → обрезаем сквирклом; иначе — на подложку.
@@ -587,7 +567,7 @@ void Dock::requestIcon(DockItem& item) {
         if (item.kind == PinnedEntry::Kind::Trash) {
             apple = appleicons::trash(trashFull_ > 0, style, 256);
         } else if (item.kind == PinnedEntry::Kind::Stack) {
-            apple = appleicons::folder(appleFolderKind(item.entry.launch), appleFolderColor(*env_.cfg), 256);
+            apple = appleicons::folder(appleicons::folderKind(item.entry.launch), appleFolderColor(*env_.cfg), 256);
         } else if (item.kind == PinnedEntry::Kind::App) {
             apple = appleicons::forWindowsApp(item.entry.name, item.entry.exe, item.entry.aumid, style, 256);
         }

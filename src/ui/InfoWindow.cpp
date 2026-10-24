@@ -2,6 +2,7 @@
 #include "core/Lang.h"
 #include "core/Log.h"
 #include "design/Design.h"
+#include "platform/AppleIcons.h"
 #include "platform/ShellOps.h"
 #include "render/Draw2D.h"
 
@@ -258,7 +259,10 @@ void InfoWindow::load() {
     const std::wstring parsing = parsing_;
     const int previewPx = (int)std::ceil(env_.cfg->theme().desktopWindows.infoPreview * scale() * 2);
     auto cancel = cancel_;
-    std::thread([this, gen, parsing, previewPx, cancel] {
+    // Значки Apple из выгрузки — как в Dock: стиль и цвет папок
+    const appleicons::Style style = appleicons::styleFrom(env_.cfg->theme().iconAppearance, env_.cfg->isDark());
+    const std::string folderColor = appleicons::folderColor(env_.cfg->theme().folderColor, env_.cfg->theme().accent);
+    std::thread([this, gen, parsing, previewPx, cancel, style, folderColor] {
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         Data d;
         ComPtr<IShellItem2> si;
@@ -349,8 +353,17 @@ void InfoWindow::load() {
             }
             readAccess(d.path, d);
         }
-        d.icon = IconLoader::loadNow(parsing, 64, {});
-        d.preview = IconLoader::loadNow(L"thumb:" + parsing, previewPx, {});
+        // Папка и программа (exe, ярлык) с двойником на Mac — значок Apple, как в Dock
+        std::wstring apple;
+        if (d.folder && d.fileSystem && !d.path.empty()) {
+            apple = appleicons::folder(appleicons::folderKind(d.path), folderColor, 256);
+        } else if (!d.path.empty()) {
+            std::wstring ext = d.path.substr(d.path.find_last_of(L'.') == std::wstring::npos ? d.path.size() : d.path.find_last_of(L'.'));
+            for (wchar_t& ch : ext) ch = (wchar_t)towlower(ch);
+            if (ext == L".exe" || ext == L".lnk") apple = appleicons::forWindowsApp(d.name, ext == L".exe" ? d.path : std::wstring(), L"", style, 256);
+        }
+        d.icon = IconLoader::loadNow(apple.empty() ? parsing : apple, 64, {});
+        d.preview = apple.empty() ? IconLoader::loadNow(L"thumb:" + parsing, previewPx, {}) : IconLoader::loadNow(apple, previewPx, {});
         if (!d.preview.valid()) d.preview = IconLoader::loadNow(parsing, previewPx, {});
         if (!d.folder && d.fileSystem && !d.path.empty() && d.sizeKnown) {
             // Место на диске — по кластерам тома

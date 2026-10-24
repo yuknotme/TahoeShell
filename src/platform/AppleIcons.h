@@ -44,6 +44,11 @@ std::wstring settingsIcon(const std::wstring& bundle, Style style, int visiblePx
 // Папка: folder | downloads | documents | desktop | home | applications; цветом color (ключ акцента; пусто — как у Mac
 // по умолчанию). Стили папкам не нужны: их цвет — «Цвет папок»
 std::wstring folder(const std::string& kind, const std::string& color, int px);
+// Вид папки Mac для папки Windows: «Загрузки», «Документы», «Рабочий стол», домашняя, остальные — folder
+std::string folderKind(const std::wstring& path);
+// Цвет папок для folder(): «Цвет папок» (theme.folderColor), «auto» — цветом акцента; синий и многоцветный — пусто
+// (синие папки Mac, как их рисует Finder)
+std::string folderColor(const std::string& setting, const std::string& accent);
 // Корзина Dock, пустая или полная (CoreTypes: TrashIcon / FullTrashIcon — полупрозрачное «стекло», как в Dock Tahoe)
 std::wstring trash(bool full, Style style, int px);
 // Картинка каталога Assets.car пакета Mac из выгрузки: assets\<пакет>\<файл> («Appearance.appex», «GlassClear@2x.png»);

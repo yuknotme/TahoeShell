@@ -3,6 +3,7 @@
 #include "core/Log.h"
 #include "core/Paths.h"
 
+#include <shlobj.h>
 #include <wincodec.h>
 
 #include <algorithm>
@@ -419,6 +420,26 @@ std::wstring asset(const std::wstring& bundle, const std::wstring& file) {
     if (!g_styles[0].present) return {};
     const std::wstring p = g_root + L"\\assets\\" + bundle + L"\\" + file;
     return fileExists(p) ? p : std::wstring();
+}
+
+std::string folderKind(const std::wstring& path) {
+    static const std::pair<const KNOWNFOLDERID*, const char*> kKnown[] = {
+        {&FOLDERID_Downloads, "downloads"}, {&FOLDERID_Documents, "documents"}, {&FOLDERID_Desktop, "desktop"}, {&FOLDERID_Profile, "home"}};
+    std::wstring p = path;
+    while (p.size() > 3 && (p.back() == L'\\' || p.back() == L'/')) p.pop_back();
+    for (const auto& [id, kind] : kKnown) {
+        PWSTR known = nullptr;
+        if (FAILED(SHGetKnownFolderPath(*id, 0, nullptr, &known))) continue;
+        const bool same = _wcsicmp(known, p.c_str()) == 0;
+        CoTaskMemFree(known);
+        if (same) return kind;
+    }
+    return "folder";
+}
+
+std::string folderColor(const std::string& setting, const std::string& accent) {
+    const std::string c = setting == "auto" || setting.empty() ? accent : setting;
+    return c == "multicolor" || c == "blue" || c == "auto" ? std::string() : c;
 }
 
 std::wstring folder(const std::string& kind, const std::string& color, int px) {
