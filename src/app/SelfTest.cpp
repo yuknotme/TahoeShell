@@ -906,7 +906,7 @@ void App::startSelfTest() {
             AppIdentity ws;
             ws.aumid = L"windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";
             ws.exePath = L"c:\\windows\\immersivecontrolpanel\\systemsettings.exe";
-            check(dock_.appNameFor(ws) == L"Системные настройки", "Windows Settings windows belong to System Settings in the Dock");
+            check(dock_.appNameFor(ws) == lang::tr(L"Системные настройки"), "Windows Settings windows belong to System Settings in the Dock");
             AppIdentity other;
             other.exePath = L"c:\\test\\tahoe-test-7d1f.exe";
             check(dock_.appNameFor(other).empty(), "other apps are not taken into System Settings");

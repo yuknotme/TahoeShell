@@ -1,6 +1,7 @@
 #include "platform/CaptureVisibility.h"
 #include "ui/Dock.h"
 #include "design/Design.h"
+#include "core/Lang.h"
 #include "core/Log.h"
 #include "core/Stats.h"
 #include "core/Paths.h"
@@ -633,7 +634,10 @@ void Dock::onWindowsChanged() {
 
 std::wstring Dock::appNameFor(const AppIdentity& app) {
     DockItem* it = findItemForApp(app);
-    if (!it && isWindowsSettings(app.aumid, app.exePath)) return L"Системные настройки"; // значок ещё не появился
+    // «Системные настройки» — наше приложение: имя на языке интерфейса (строка меню рисует имена программ как есть).
+    // Без значка в Dock — окна «Параметров» Windows, которые тоже его
+    if ((it && it->entry.aumid == L"tahoeshell.settings") || (!it && isWindowsSettings(app.aumid, app.exePath)))
+        return lang::tr(L"Системные настройки");
     return it ? it->name() : std::wstring{};
 }
 
