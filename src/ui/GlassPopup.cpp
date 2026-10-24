@@ -178,6 +178,7 @@ void GlassPopup::show(const RECT& content, const MonitorInfo& monitor, Backdrop*
     if (colorManaged && monitor.device != cmDevice_) {
         cmDevice_ = monitor.device;
         surface_.setColorManagement(makeColorManagement(*env_.dev, *env_.cfg, monitor.device));
+        cmInverse_ = makeColorManagement(*env_.dev, *env_.cfg, monitor.device, true);
     } else if (!colorManaged) {
         contentColor_.setMonitor(*env_.dev, *env_.cfg, monitor.device);
     }
@@ -335,6 +336,7 @@ void GlassPopup::render() {
         int r = regions_[backdrop_];
         SIZE s = backdrop_->regionSize(r);
         bg = BackdropView{backdrop_->regionSrv(r), (UINT)s.cx, (UINT)s.cy, 0, 0};
+        if (cmInverse_) bg = inverseBackdrop(backdrop_->regionTexture(r), bg);
     }
     drawGlass(rtv, W, H, bg, a);
     contentColor_.begin(d2d, surface_.d2dTarget());
@@ -359,6 +361,57 @@ void GlassPopup::render() {
         }
     }
     surface_.present();
+}
+
+// Фон для стекла окна, которое целиком идёт через пересчёт в профиль монитора (Пункт управления): обои — обратно в sRGB.
+// Тогда там, где стекло прозрачно, пересчёт окна возвращает ровно цвет обоев вокруг, а материал стекла работает в sRGB —
+// как у macOS (обои → материал → профиль монитора) и как его подбирали. Не вышло — фон как есть
+BackdropView GlassPopup::inverseBackdrop(ID3D11Texture2D* region, BackdropView bg) {
+    if (!region || !bg.srv) return bg;
+    Device& dev = *env_.dev;
+    D3D11_TEXTURE2D_DESC rd{};
+    region->GetDesc(&rd);
+    D3D11_TEXTURE2D_DESC cd{};
+    if (bgMip_) bgMip_->GetDesc(&cd);
+    if (!bgMip_ || cd.Width != rd.Width || cd.Height != rd.Height) {
+        bgFlat_.Reset();
+        bgOut_.Reset();
+        bgMip_.Reset();
+        bgFlatBitmap_.Reset();
+        bgOutBitmap_.Reset();
+        bgMipSrv_.Reset();
+        // D2D работает с текстурами без mip: копия фона (mip 0) → пересчёт → в нулевой mip своей текстуры с цепочкой
+        D3D11_TEXTURE2D_DESC td = rd;
+        td.MipLevels = 1;
+        td.MiscFlags = 0;
+        td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+        auto bitmap = [&](ID3D11Texture2D* t, D2D1_BITMAP_OPTIONS o, ComPtr<ID2D1Bitmap1>& out) {
+            ComPtr<IDXGISurface> s;
+            const D2D1_BITMAP_PROPERTIES1 p = D2D1::BitmapProperties1(o, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+            return SUCCEEDED(t->QueryInterface(IID_PPV_ARGS(&s))) && SUCCEEDED(dev.d2d->CreateBitmapFromDxgiSurface(s.Get(), &p, &out));
+        };
+        if (FAILED(dev.d3d->CreateTexture2D(&td, nullptr, &bgFlat_)) || FAILED(dev.d3d->CreateTexture2D(&td, nullptr, &bgOut_)) ||
+            !bitmap(bgFlat_.Get(), D2D1_BITMAP_OPTIONS_NONE, bgFlatBitmap_) || !bitmap(bgOut_.Get(), D2D1_BITMAP_OPTIONS_TARGET, bgOutBitmap_) ||
+            FAILED(dev.d3d->CreateTexture2D(&rd, nullptr, &bgMip_)) || FAILED(dev.d3d->CreateShaderResourceView(bgMip_.Get(), nullptr, &bgMipSrv_))) {
+            bgMip_.Reset();
+            return bg;
+        }
+    }
+    dev.ctx->CopySubresourceRegion(bgFlat_.Get(), 0, 0, 0, 0, region, 0, nullptr);
+    ID2D1DeviceContext* d2d = dev.d2d.Get();
+    d2d->SetTarget(bgOutBitmap_.Get());
+    d2d->BeginDraw();
+    d2d->SetTransform(D2D1::Matrix3x2F::Identity());
+    cmInverse_->SetInput(0, bgFlatBitmap_.Get());
+    d2d->DrawImage(cmInverse_.Get(), D2D1::Point2F(0, 0), D2D1::RectF(0, 0, (float)rd.Width, (float)rd.Height), D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+                   D2D1_COMPOSITE_MODE_SOURCE_COPY);
+    d2d->EndDraw();
+    d2d->SetTarget(nullptr);
+    cmInverse_->SetInput(0, nullptr);
+    dev.ctx->CopySubresourceRegion(bgMip_.Get(), 0, 0, 0, 0, bgOut_.Get(), 0, nullptr);
+    dev.ctx->GenerateMips(bgMipSrv_.Get());
+    bg.srv = bgMipSrv_.Get();
+    return bg;
 }
 
 float GlassPopup::backdropLuminance() const {

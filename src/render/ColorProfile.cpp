@@ -7,7 +7,7 @@
 
 namespace tahoe {
 
-ComPtr<ID2D1Effect> makeColorManagement(Device& dev, const Config& cfg, const std::wstring& monitorDevice) {
+ComPtr<ID2D1Effect> makeColorManagement(Device& dev, const Config& cfg, const std::wstring& monitorDevice, bool inverse) {
     const std::wstring model = monitorPnpId(monitorDevice);
     if (model.empty()) return {};
     std::wstring file;
@@ -26,8 +26,8 @@ ComPtr<ID2D1Effect> makeColorManagement(Device& dev, const Config& cfg, const st
         TLOG("color: profile for monitor %s not loaded (%s)", narrow(model).c_str(), narrow(file).c_str());
         return {};
     }
-    fx->SetValue(D2D1_COLORMANAGEMENT_PROP_SOURCE_COLOR_CONTEXT, src.Get());
-    fx->SetValue(D2D1_COLORMANAGEMENT_PROP_DESTINATION_COLOR_CONTEXT, dst.Get());
+    fx->SetValue(D2D1_COLORMANAGEMENT_PROP_SOURCE_COLOR_CONTEXT, inverse ? dst.Get() : src.Get());
+    fx->SetValue(D2D1_COLORMANAGEMENT_PROP_DESTINATION_COLOR_CONTEXT, inverse ? src.Get() : dst.Get());
     fx->SetValue(D2D1_COLORMANAGEMENT_PROP_ALPHA_MODE, D2D1_COLORMANAGEMENT_ALPHA_MODE_PREMULTIPLIED);
     fx->SetValue(D2D1_COLORMANAGEMENT_PROP_QUALITY, D2D1_COLORMANAGEMENT_QUALITY_BEST);
     return fx;

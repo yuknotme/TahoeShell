@@ -59,8 +59,9 @@ public:
     // её закрывают «Готово», Esc и щелчок мимо, а не уведомление или программа, перехватившая фокус
     bool hideOnDeactivate = true;
     // Пересчитывать в профиль монитора всё окно вместе со стеклом (Пункт управления: его стекло подбирали в sRGB, сравнивая
-    // после того же пересчёта). Без этого пересчитывается только содержимое — стекло остальных окон подобрано прямо в
-    // цветах монитора (render/ColorProfile.h). Задать до первого show()
+    // после того же пересчёта, а текст ложится на стекло «осветлением» — в отдельном слое так нельзя). Фон под стеклом
+    // тогда сначала — обратно в sRGB (inverseBackdrop). Без этого пересчитывается только содержимое — стекло остальных
+    // окон подобрано прямо в цветах монитора (render/ColorProfile.h). Задать до первого show()
     bool colorManaged = false;
     // Пружины появления/исчезновения; nullptr — как у Пункта управления
     const SpringParams* openSpring = nullptr;
@@ -122,6 +123,13 @@ bool testMode_ = false;
     HWND visual_ = nullptr, hit_ = nullptr;
     Surface surface_;
     std::wstring cmDevice_;   // для какого монитора настроен пересчёт цвета всего окна (colorManaged)
+    // Окно пересчитывается целиком — фон под стеклом сначала обратно в sRGB: Windows обои не пересчитывает, они на экране
+    // уже в цветах монитора, и без этого пересчитывались бы дважды (синие обои под стеклом уходили в фиолетовый)
+    ComPtr<ID2D1Effect> cmInverse_;
+    ComPtr<ID3D11Texture2D> bgFlat_, bgOut_, bgMip_;   // копия фона, его пересчёт и он же с цепочкой mip для стекла
+    ComPtr<ID2D1Bitmap1> bgFlatBitmap_, bgOutBitmap_;
+    ComPtr<ID3D11ShaderResourceView> bgMipSrv_;
+    BackdropView inverseBackdrop(ID3D11Texture2D* region, BackdropView bg);
     ColorLayer contentColor_; // пересчёт цвета содержимого (без стекла) — у остальных окон
     Backdrop* backdrop_ = nullptr;
     std::map<Backdrop*, int> regions_;

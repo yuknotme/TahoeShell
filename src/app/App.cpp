@@ -295,7 +295,8 @@ bool App::init() {
     GlassPopup::Env popupEnv{&dev_, &cfg_, &glass_, [this] { requestFrame(); }};
     cc_.init(popupEnv);
     // Пункт управления подбирали по несжатым снимкам Mac, пересчитывая наш кадр в профиль монитора, — значит, и на экране
-    // он должен идти через этот пересчёт (render/ColorProfile.h); остальные окна оболочки подбирались без него
+    // он должен идти через этот пересчёт (render/ColorProfile.h), а фон под его стеклом — обратно в sRGB
+    // (GlassPopup::inverseBackdrop); остальные окна оболочки подбирались без него
     cc_.colorManaged = true;
     search_.start(wnd_);
     syncAppStoreIcons();

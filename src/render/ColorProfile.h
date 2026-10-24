@@ -9,8 +9,9 @@ class Config;
 
 // Цветовое управление, как у macOS: macOS рисует в sRGB и пересчитывает всё в профиль монитора, Windows отдаёт цвета
 // программ на монитор как есть. Эффект D2D ColorManagement sRGB → профиль монитора с этим именем устройства
-// («\\.\DISPLAY1»): код модели монитора (PnP, «WAM2700») ищется в theme.colorProfiles. Нет профиля — пусто
-ComPtr<ID2D1Effect> makeColorManagement(Device& dev, const Config& cfg, const std::wstring& monitorDevice);
+// («\\.\DISPLAY1»): код модели монитора (PnP, «WAM2700») ищется в theme.colorProfiles. Нет профиля — пусто.
+// inverse — обратно: из цветов монитора в sRGB (фон с экрана Windows — для стекла окна, которое пересчитывается целиком)
+ComPtr<ID2D1Effect> makeColorManagement(Device& dev, const Config& cfg, const std::wstring& monitorDevice, bool inverse = false);
 
 // Содержимое окна (текст, значки, подсветки — всё, что рисует D2D поверх стекла) в цветах монитора: D2D рисует в слой,
 // а на поверхность слой ложится через пересчёт. Стекло (шейдер) сюда не входит — оно подобрано прямо по снимкам экрана
