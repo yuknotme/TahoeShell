@@ -40,7 +40,16 @@ struct Backdrop::Impl {
         std::vector<uint8_t> signature;
         // Часть области, изменения в которой важны (координаты области). Пусто — вся область.
         RECT watch{};
+        HWND owner = nullptr; // окно, чьё это стекло: оно и слои над ним области не видны (setRegionOwner)
     };
+
+    // Сколько верхних слоёв область не видит: её окно-владелец и всё, что над ним (слои — верхний первым)
+    static size_t hiddenTop(const Region& r, const std::vector<BackdropLayer>& layers) {
+        if (!r.owner) return 0;
+        for (size_t k = 0; k < layers.size(); ++k)
+            if (layers[k].hwnd == r.owner) return k + 1;
+        return 0;
+    }
 
     Device* dev = nullptr;
     HWND notify = nullptr;
@@ -499,12 +508,12 @@ uint32_t Backdrop::Impl::updateComposite() {
         if (IsRectEmpty(&r.rect)) continue;
         RECT rs = r.rect;
         OffsetRect(&rs, monitorRect.left, monitorRect.top);
-        // Рабочий стол и окна под областью, снизу вверх
+        // Рабочий стол и окна под областью, снизу вверх (без окна-владельца области и того, что над ним)
         std::vector<const BackdropLayer*> hit;
         if (desktopLayer.hwnd) hit.push_back(&desktopLayer);
-        for (auto it = layers.rbegin(); it != layers.rend(); ++it) {
+        for (size_t k = layers.size(), top = hiddenTop(r, layers); k-- > top;) {
             RECT tmp;
-            if (IntersectRect(&tmp, &it->frame, &rs)) hit.push_back(&*it);
+            if (IntersectRect(&tmp, &layers[k].frame, &rs)) hit.push_back(&layers[k]);
         }
         // Что важно в области: её «окно наблюдения» (например, плашка Dock) или вся область
         RECT interest = rs;
@@ -594,7 +603,8 @@ std::vector<HWND> Backdrop::neededWindows() const {
         if (s.desktop && out.empty()) out.push_back(s.desktop);
         RECT rs = r.rect;
         OffsetRect(&rs, s.monitorRect.left, s.monitorRect.top);
-        for (auto& l : s.layers) {
+        for (size_t k = Impl::hiddenTop(r, s.layers); k < s.layers.size(); ++k) {
+            const BackdropLayer& l = s.layers[k];
             RECT tmp;
             if (IntersectRect(&tmp, &l.frame, &rs) && std::find(out.begin(), out.end(), l.hwnd) == out.end()) out.push_back(l.hwnd);
         }
@@ -847,6 +857,13 @@ bool Backdrop::regionAverage(int region, const RECT& sub, float rgb[3], int deta
 
 void Backdrop::setRegionWatch(int region, const RECT& watch) {
     impl_->regions[region].watch = watch;
+}
+
+void Backdrop::setRegionOwner(int region, HWND owner) {
+    auto& r = impl_->regions[region];
+    if (r.owner == owner) return;
+    r.owner = owner;
+    r.rectChanged = true; // видимые слои сменились — собрать заново
 }
 
 SIZE Backdrop::regionSize(int region) const {

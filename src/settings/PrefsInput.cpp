@@ -502,6 +502,8 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
                     sliderDragTo(r, rr, x, part == 2, false);
                 } else if (r.kind == Kind::Field) {
                     focusRow_ = r.id;
+                } else if (r.kind == Kind::Popup && part == 0 && env_.menuSoon) {
+                    env_.menuSoon(); // меню откроется на отпускании — его стеклу нужен снимок окна
                 }
                 invalidate();
                 return;
@@ -510,6 +512,8 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
         // Кнопки внизу
         if (hoverFooter_ >= 0) {
             pressFooter_ = hoverFooter_;
+            if (hoverFooter_ < (int)pageData_.buttons.size() && !pageData_.buttons[hoverFooter_].menu.empty() && env_.menuSoon)
+                env_.menuSoon();
             invalidate();
             return;
         }

@@ -15,6 +15,10 @@ public:
     // Где меню может стоять на мониторе (как visibleFrame у Mac): рабочая область на момент открытия и выше Dock, пока
     // он виден. Без него — рабочая область из MonitorInfo
     std::function<RECT(const MonitorInfo&)> workArea;
+    // Перед открытием меню: обновить то, что видит его стекло (окна под меню, своё окно на новом месте)
+    std::function<void()> beforeOpen;
+    // Меню закрылись (все уровни)
+    std::function<void()> afterClose;
 
     void openFromBar(MenuBar* bar, int titleIndex);
     // Открыть произвольное меню у точки (контекстные меню Dock и т.п.). flipRightX ≥ 0 — не влезает вправо: правый край

@@ -64,7 +64,7 @@ struct Args {
     float scroll = 0;                      // --scroll pt: прокрутка содержимого (снимки прокрученной страницы)
     float sideScroll = 0;                  // --side-scroll pt: прокрутка списка боковой панели (снимки)
     std::wstring hold;                     // --hold x,y: зажать кнопку мыши в точке окна настроек (снимки)
-    std::wstring click;                    // --click x,y: нажать и отпустить в точке окна настроек (снимки листов)
+    std::wstring click;                    // --click x,y или row:<строка>: нажать и отпустить в окне настроек (листы, меню)
     bool inactive = false;                 // --inactive: снимок окна настроек не в фокусе
     std::wstring dumpPages, verifyWrites;  // --dump-pages / --verify-writes <файл>: проверки «Системных настроек»
     std::wstring clickAll;                 // --click-all <файл>: нажать все кнопки «Системных настроек» в «песочнице»

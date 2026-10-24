@@ -22,7 +22,8 @@ constexpr wchar_t kAppClass[] = L"TahoeShell.SettingsApp";
 constexpr ULONG_PTR kOpenPane = 0x50414E45;   // 'PANE' — второй запуск передаёт страницу первому
 constexpr ULONG_PTR kShellCmd = 0x54534853;   // 'TSHS' — команда основной оболочке
 constexpr UINT_PTR kTimerSelfTest = 1, kTimerSnapshot = 2, kTimerQuit = 3, kTimerUser = 4, kTimerConfig = 5, kTimerTool = 6,
-                   kTimerUserApply = 7; // 8 — обход всех кнопок (ClickAll::kTimer)
+                   kTimerUserApply = 7, // 8 — обход всех кнопок (ClickAll::kTimer)
+                   kTimerLayers = 9;    // меню закрылись: снимок своего окна больше не нужен — остановить после запаса
 PrefsApp* g_app = nullptr;
 
 std::wstring lowerW(std::wstring s) {
@@ -345,6 +346,10 @@ bool PrefsApp::init() {
     env.menus = &menus_;
     env.requestFrame = [this] { requestFrame(); };
     env.backdropFor = [this](HMONITOR m) { return backdropFor(m); };
+    env.menuSoon = [this] {
+        captures_.want(win_.hwnd(), 0);
+        SetTimer(wnd_, kTimerLayers, (UINT)WindowCaptures::kGraceMs + 100, nullptr); // меню так и не открылось — остановить
+    };
     // Окно — на мониторе под курсором (как у Mac — на активном экране)
     POINT cur;
     GetCursorPos(&cur);
@@ -354,6 +359,10 @@ bool PrefsApp::init() {
         if (m.handle == hm) mon = m;
     if (!opts_.snapshot.empty() || !opts_.selfTest.empty()) mon = primaryMonitor();
     if (!win_.create(env, mon)) return false;
+    // Своё окно — слой фона меню: перед открытием меню — на его нынешнем месте (о своих перемещениях события не приходят).
+    // Меню закрылись — его снимок больше не нужен: захват остановится, когда пройдёт запас (WindowCaptures::kGraceMs)
+    menus_.beforeOpen = [this] { updateLayers(); };
+    menus_.afterClose = [this] { SetTimer(wnd_, kTimerLayers, (UINT)WindowCaptures::kGraceMs + 100, nullptr); };
     menus_.workArea = [](const MonitorInfo& m) {
         MONITORINFO mi{sizeof(mi)};
         RECT w = m.work;
@@ -392,8 +401,15 @@ bool PrefsApp::init() {
     if (!opts_.click.empty() || !opts_.hold.empty()) win_.ignoreRealMouse(true);
     if (opts_.inactive) win_.forceInactive(true);
     if (!opts_.click.empty()) {
+        // --click row:<строка> — по элементу строки (меню выбора, кнопка); иначе точка x,y окна в pt
         float cx = 0, cy = 0;
-        if (swscanf_s(opts_.click.c_str(), L"%f,%f", &cx, &cy) == 2) win_.testClick(cx, cy);
+        RectF ctl;
+        if (opts_.click.rfind(L"row:", 0) == 0) {
+            if (win_.testFindControl(narrow(opts_.click.substr(4)), ctl)) win_.testClick(ctl.cx(), ctl.cy());
+            else TLOG("settings: --click: no row %s", narrow(opts_.click.substr(4)).c_str());
+        } else if (swscanf_s(opts_.click.c_str(), L"%f,%f", &cx, &cy) == 2) {
+            win_.testClick(cx, cy);
+        }
     }
     if (!opts_.hold.empty()) {
         float hx = 0, hy = 0;
@@ -461,13 +477,19 @@ Backdrop* PrefsApp::backdropFor(HMONITOR monitor) {
 void PrefsApp::updateLayers() {
     if (updatingLayers_) return;
     updatingLayers_ = true;
-    // Окна под нашим окном (в z-порядке, верхнее первым) — их видит стекло боковой панели
+    // Окна под нашим окном (в z-порядке, верхнее первым) — их видит стекло боковой панели. Само окно — верхний слой:
+    // его видят меню и всплывающие окна над ним (как у Mac), а стекло самого окна его пропускает (setRegionOwner)
     std::vector<BackdropLayer> layers;
     bool below = false;
     const DWORD self = GetCurrentProcessId();
     for (HWND h = GetTopWindow(nullptr); h; h = GetWindow(h, GW_HWNDNEXT)) {
         if (h == win_.hwnd()) {
             below = true;
+            BackdropLayer own{h};
+            if (IsWindowVisible(h) && !IsIconic(h) && GetWindowRect(h, &own.rect)) {
+                own.frame = own.rect;
+                layers.push_back(own);
+            }
             continue;
         }
         if (!below || !IsWindowVisible(h) || IsIconic(h)) continue;
@@ -731,6 +753,9 @@ LRESULT PrefsApp::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             win_.refresh();
             win_.invalidate();
             TLOG("settings: config reloaded");
+        } else if (wp == kTimerLayers) {
+            KillTimer(wnd_, kTimerLayers);
+            if (!menus_.tracking()) updateLayers(); // ненужные захваты (своё окно) — на остановку
         } else if (wp == kTimerUserApply) {
             KillTimer(wnd_, kTimerUserApply);
             applyUserChange();

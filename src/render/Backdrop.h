@@ -56,6 +56,9 @@ public:
     void setRegionRect(int region, const RECT& rc);
     // Где внутри области изменения фона действительно важны (координаты области); пусто — везде
     void setRegionWatch(int region, const RECT& watch);
+    // Окно, чьё это стекло: область видит только окна ниже него в списке слоёв — не себя и не то, что над ним. Так
+    // стекло окна настроек не видит само окно, а меню поверх окна — видят (своё окно — тоже слой). nullptr — все слои
+    void setRegionOwner(int region, HWND owner);
     ID3D11ShaderResourceView* regionSrv(int region) const;
     ID3D11Texture2D* regionTexture(int region) const;
     SIZE regionSize(int region) const;

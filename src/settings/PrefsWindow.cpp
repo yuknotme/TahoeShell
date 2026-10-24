@@ -230,7 +230,10 @@ void PrefsWindow::updateBackdrop() {
     if (backdrop_ && backdrop_ != b && regions_.count(backdrop_)) backdrop_->setRegionRect(regions_[backdrop_], RECT{});
     backdrop_ = b;
     if (!backdrop_) return;
-    if (!regions_.count(backdrop_)) regions_[backdrop_] = backdrop_->addRegion([this] { invalidate(); });
+    if (!regions_.count(backdrop_)) {
+        regions_[backdrop_] = backdrop_->addRegion([this] { invalidate(); });
+        backdrop_->setRegionOwner(regions_[backdrop_], hwnd_); // само окно — слой для меню над ним, но не для себя
+    }
     // Область фона — окно с полем под тень: снимок окна с тенью видит и фон вокруг (стекло берёт его со сдвигом)
     RECT rel = rect_;
     InflateRect(&rel, (int)shadowMargin_, (int)shadowMargin_);

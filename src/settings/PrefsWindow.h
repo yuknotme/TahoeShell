@@ -43,6 +43,8 @@ public:
         MenuController* menus = nullptr;
         std::function<void()> requestFrame;
         std::function<Backdrop*(HMONITOR)> backdropFor; // фон монитора, на котором окно
+        // Нажали на кнопку, которая откроет меню: стеклу меню понадобится снимок самого окна — начать его заранее
+        std::function<void()> menuSoon;
     };
     // Раздел боковой панели
     struct SideItem {

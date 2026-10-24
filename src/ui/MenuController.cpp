@@ -68,6 +68,7 @@ void MenuController::truncate(int level) {
 void MenuController::openRoot(std::vector<MenuItem> items, POINT anchor, const MonitorInfo& monitor, Backdrop* backdrop, bool above,
                               int flipRightX) {
     truncate(0);
+    if (beforeOpen) beforeOpen();
     monitor_ = monitor;
     if (workArea) monitor_.work = workArea(monitor); // и для подменю
     backdrop_ = backdrop;
@@ -153,6 +154,7 @@ void MenuController::asyncArrived(uint64_t token, std::vector<MenuItem> items) {
 }
 
 void MenuController::closeAll(bool animated) {
+    const bool wasOpen = depth_ > 0;
     for (int l = 0; l < depth_; ++l) panel(l).close(animated);
     depth_ = 0;
     pendingLevel_ = pendingIndex_ = -1;
@@ -161,6 +163,7 @@ void MenuController::closeAll(bool animated) {
     bar_ = nullptr;
     barIndex_ = -1;
     stopTracking();
+    if (wasOpen && afterClose) afterClose();
 }
 
 void MenuController::activate(int level, int index) {
