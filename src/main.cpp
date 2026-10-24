@@ -68,6 +68,7 @@ struct Args {
     bool inactive = false;                 // --inactive: снимок окна настроек не в фокусе
     std::wstring dumpPages, verifyWrites;  // --dump-pages / --verify-writes <файл>: проверки «Системных настроек»
     std::wstring clickAll;                 // --click-all <файл>: нажать все кнопки «Системных настроек» в «песочнице»
+    std::wstring bench;                    // --bench <файл>: замер плавности «Системных настроек» (прокрутка, размер окна)
     float uiScale = 0;                     // --ui-scale 1.25: масштаб «Системных настроек» поверх настроек (проверка)
     std::vector<std::wstring> elevated;    // --elevated <действие…>: одно действие с правами администратора (запрос UAC)
     std::wstring macIconsScript;           // --mac-icons-script <файл>: скрипт для Mac со списком программ этого ПК
@@ -116,6 +117,7 @@ Args parseArgs() {
         else if (s == L"--ui-scale" && i + 1 < argc) a.uiScale = (float)_wtof(argv[++i]);
         else if (s == L"--verify-writes" && i + 1 < argc) a.verifyWrites = argv[++i];
         else if (s == L"--click-all" && i + 1 < argc) a.clickAll = argv[++i];
+        else if (s == L"--bench" && i + 1 < argc) a.bench = argv[++i];
         else if (s == L"--mac-icons-script" && i + 1 < argc) a.macIconsScript = argv[++i];
         else if (s == L"--import-mac-icons" && i + 1 < argc) {
             a.importMacIcons = argv[++i];
@@ -475,6 +477,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         o.uiScale = args.uiScale;
         o.verifyWrites = args.verifyWrites;
         o.clickAll = args.clickAll;
+        o.bench = args.bench;
         return prefs::runSettingsApp(o);
     }
     // Снимок монитора как у «Ножниц» — с окнами DirectComposition (src/app/ScreenGrab.cpp)

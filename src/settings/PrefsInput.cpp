@@ -103,6 +103,7 @@ LRESULT PrefsWindow::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_CAPTURECHANGED:
         if (drag_ != Drag::None && (HWND)lp != hwnd_) {
+            if (drag_ == Drag::Resize) reserveForResize(false);
             drag_ = Drag::None;
             pressRow_ = pressSide_ = pressTraffic_ = pressFooter_ = pressSheetButton_ = -1;
             pressNav_ = 0;
@@ -119,6 +120,11 @@ LRESULT PrefsWindow::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SYSKEYDOWN:
     case WM_CHAR:
         if (onKey(msg, wp)) return 0;
+        break;
+    case WM_SYSCOMMAND:
+        // Alt или F10 сами по себе (lParam 0) — вход в строку меню Windows. Меню у окна нет: режим был бы невидимым и
+        // съел бы следующий щелчок. Alt+пробел (меню окна) — как обычно
+        if ((wp & 0xFFF0) == SC_KEYMENU && lp == 0) return 0;
         break;
     case WM_ERASEBKGND:
         return 1;
@@ -258,7 +264,9 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
         case Drag::Window: {
             RECT r = dragRect_;
             OffsetRect(&r, now.x - dragStart_.x, now.y - dragStart_.y);
-            setRect(r);
+            pendingRect_ = r; // применится в кадре (render), раз в кадр
+            pendingRectSet_ = true;
+            invalidate();
             return;
         }
         case Drag::Resize: {
@@ -267,7 +275,9 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
             const LONG minH = (LONG)std::ceil(t.windowMinHeight * scale_);
             if (dragEdge_ > 0) r.bottom = std::max(r.top + minH, std::min<LONG>(monitor_.work.bottom, dragRect_.bottom + dy));
             else r.top = std::min(r.bottom - minH, std::max<LONG>(monitor_.work.top, dragRect_.top + dy));
-            setRect(r);
+            pendingRect_ = r;
+            pendingRectSet_ = true;
+            invalidate();
             return;
         }
         case Drag::Slider:
@@ -412,6 +422,7 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
             dragEdge_ = e;
             GetCursorPos(&dragStart_);
             dragRect_ = rect_;
+            reserveForResize(true);
             return;
         }
         // «‹ ›»
@@ -538,6 +549,7 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
         }
         const Drag was = drag_;
         drag_ = Drag::None;
+        if (was == Drag::Resize) reserveForResize(false);
         if (was == Drag::Slider || was == Drag::Slider2) {
             if (dragRow_ >= 0 && dragRow_ < (int)rows_.size()) {
                 const LaidRow& lr = rows_[dragRow_];

@@ -24,6 +24,10 @@ bool routeToSettings(const std::wstring& target) {
 }
 
 void shellExecuteAsync(std::wstring file, std::wstring args) {
+    // Запускаем по щелчку (Dock, меню, Spotlight): право выйти на передний план есть у нас (щелчок получили мы), а не у
+    // нового процесса — Windows открыла бы его окно неактивным, и первый щелчок в нём только активировал бы окно.
+    // Передаём право сейчас, пока оно наше (в отдельном потоке запуск может начаться позже)
+    AllowSetForegroundWindow(ASFW_ANY);
     std::thread([file = std::move(file), args = std::move(args)] {
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         SHELLEXECUTEINFOW sei{sizeof(sei)};
@@ -51,8 +55,7 @@ bool openSettingsApp(const std::wstring& pane) {
     if (g_settingsExe.empty()) return false;
     std::wstring args = g_settingsArgs;
     if (!pane.empty()) args += L" --pane \"" + pane + L"\"";
-    // Уже открытое окно приложение поднимет само (второй запуск передаёт ему страницу) — разрешаем ему выйти вперёд
-    AllowSetForegroundWindow(ASFW_ANY);
+    // Уже открытое окно приложение поднимет само (второй запуск передаёт ему страницу и право выйти вперёд)
     shellExecuteAsync(g_settingsExe, args);
     return true;
 }

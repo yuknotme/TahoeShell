@@ -143,9 +143,30 @@ void PrefsWindow::showWindow() {
 void PrefsWindow::activate() {
     if (!hwnd_) return;
     if (IsIconic(hwnd_)) ShowWindow(hwnd_, SW_RESTORE);
-    // Повторный запуск из другого процесса: окно вперёд (система разрешает — нас запустил активный процесс)
-    SetForegroundWindow(hwnd_);
+    // [M] Открытое приложение сразу активно: первый же щелчок в окне работает. Право выйти вперёд нам обычно передаёт
+    // запустивший процесс (оболочка, повторный запуск), но Windows отбирает его при любом вводе пользователя за время
+    // запуска. Без права — известный обход (как у рабочего стола в DesktopMenu): Alt зажат на время SetForegroundWindow,
+    // система при Alt разрешает смену окна; отпускание приходит уже нам (меню по Alt у окна нет — WM_SYSCOMMAND)
+    if (GetForegroundWindow() != hwnd_ && !AllowSetForegroundWindow(GetCurrentProcessId())) {
+        INPUT in[2]{};
+        in[0].type = in[1].type = INPUT_KEYBOARD;
+        in[0].ki.wVk = in[1].ki.wVk = VK_MENU;
+        in[1].ki.dwFlags = KEYEVENTF_KEYUP;
+        SendInput(1, &in[0], sizeof(INPUT));
+        SetForegroundWindow(hwnd_);
+        SendInput(1, &in[1], sizeof(INPUT));
+    } else {
+        SetForegroundWindow(hwnd_);
+    }
     BringWindowToTop(hwnd_);
+}
+
+void PrefsWindow::profAdd(int slot, LARGE_INTEGER since) const {
+    if (!prof_) return;
+    LARGE_INTEGER now, f;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&f);
+    prof_[slot] += double(now.QuadPart - since.QuadPart) * 1000.0 / double(f.QuadPart);
 }
 
 void PrefsWindow::setRect(RECT r, bool moveShadow) {
@@ -153,22 +174,33 @@ void PrefsWindow::setRect(RECT r, bool moveShadow) {
     rect_ = r;
     const int w = r.right - r.left, h = r.bottom - r.top;
     const int m = (int)shadowMargin_;
+    LARGE_INTEGER t;
+    QueryPerformanceCounter(&t);
     HDWP dwp = BeginDeferWindowPos(2);
     dwp = DeferWindowPos(dwp, hwnd_, nullptr, r.left, r.top, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
     if (shadow_ && moveShadow) dwp = DeferWindowPos(dwp, shadow_, nullptr, r.left - m, r.top - m, w + 2 * m, h + 2 * m,
                                                    SWP_NOZORDER | SWP_NOACTIVATE);
     EndDeferWindowPos(dwp);
+    profAdd(0, t);
     if (resized) {
         width_ = (float)w;
         height_ = (float)h;
+        QueryPerformanceCounter(&t);
         surface_.resize(w, h);
+        profAdd(1, t);
+        QueryPerformanceCounter(&t);
         if (shadow_) shadowSurface_.resize(w + 2 * m, h + 2 * m);
+        profAdd(2, t);
         shadowDirty_ = true;
+        QueryPerformanceCounter(&t);
         layoutSidebar();
         layoutPage();
         for (auto& s : sheets_) layoutSheet(*s);
+        profAdd(3, t);
     }
+    QueryPerformanceCounter(&t);
     updateBackdrop();
+    profAdd(4, t);
     invalidate();
 }
 
@@ -912,8 +944,26 @@ void PrefsWindow::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const B
     shape(side, sb, pt(t.sidebarRadius), nullptr, n, RectF{0, 0, width_, height_});
 }
 
+// Перетаскивание края: буферы окна и тени — сразу на всю высоту рабочей области (пересоздавать их на каждом шаге —
+// около 2 мс); после — снова ровно по окну
+void PrefsWindow::reserveForResize(bool on) {
+    const int m = (int)shadowMargin_;
+    const UINT w = (UINT)(rect_.right - rect_.left), h = (UINT)std::max<LONG>(0, monitor_.work.bottom - monitor_.work.top);
+    surface_.reserve(on ? w : 0, on ? h : 0);
+    if (shadow_) shadowSurface_.reserve(on ? w + 2 * m : 0, on ? h + 2 * m : 0);
+    shadowDirty_ = true; // буферы новые — тень и окно рисуются заново
+    invalidate();
+}
+
 void PrefsWindow::render() {
+    LARGE_INTEGER t;
+    if (pendingRectSet_) {
+        pendingRectSet_ = false;
+        setRect(pendingRect_);
+    }
+    QueryPerformanceCounter(&t);
     if (shadowDirty_) renderShadow();
+    profAdd(5, t);
     if (!dirty_) return;
     if (!hwnd_ || !surface_.hwnd() || IsIconic(hwnd_)) {
         dirty_ = false;
@@ -932,9 +982,12 @@ void PrefsWindow::render() {
         const SIZE s = backdrop_->regionSize(r);
         bg = BackdropView{backdrop_->regionSrv(r), (UINT)s.cx, (UINT)s.cy, shadowMargin_, shadowMargin_};
     }
+    QueryPerformanceCounter(&t);
     drawGlass(rtv, W, H, bg);
+    profAdd(6, t);
 
     // Слои эффекта края: содержимое и список боковой панели
+    QueryPerformanceCounter(&t);
     d2d->SetTarget(contentLayer_.Get());
     d2d->BeginDraw();
     d2d->Clear(D2D1::ColorF(0, 0, 0, 0));
@@ -945,13 +998,16 @@ void PrefsWindow::render() {
     d2d->Clear(D2D1::ColorF(0, 0, 0, 0));
     drawSidebarList(d2d);
     d2d->EndDraw();
+    profAdd(7, t);
 
     // Всё нарисованное D2D — сразу поверх стекла или (с профилем монитора) в свой слой и через пересчёт цвета, как у macOS
+    QueryPerformanceCounter(&t);
     colorLayer_.begin(d2d, surface_.d2dTarget());
     d2d->SetTransform(D2D1::Matrix3x2F::Identity());
     drawChrome(d2d);
     drawSheets(d2d);
     colorLayer_.end(d2d, surface_.d2dTarget());
+    profAdd(8, t);
     d2d->SetTarget(nullptr);
     if (!snapshotPath_.empty()) {
         ComPtr<ID3D11Resource> res;
@@ -966,7 +1022,96 @@ void PrefsWindow::render() {
             done();
         }
     }
+    QueryPerformanceCounter(&t);
     surface_.present();
+    profAdd(9, t);
+}
+
+std::string PrefsWindow::bench() {
+    LARGE_INTEGER f;
+    QueryPerformanceFrequency(&f);
+    auto now = [&] {
+        LARGE_INTEGER t;
+        QueryPerformanceCounter(&t);
+        return double(t.QuadPart) * 1000.0 / double(f.QuadPart);
+    };
+    // Нарисовать кадр, дождавшись места в очереди показа (render() сам берёт сигнал очереди — второй раз его не взять):
+    // ожидание — это и работа видеокарты над прошлым кадром, и синхронизация с экраном
+    auto draw = [&] {
+        dirty_ = true;
+        for (int i = 0; i < 1000 && dirty_; ++i) {
+            render();
+            if (dirty_) Sleep(1);
+        }
+    };
+    static const char* kParts[12] = {"window pos", "surface resize", "shadow resize", "layout", "backdrop",
+                                     "shadow (all)", "glass", "content layers", "chrome+color", "present", "  shadow d2d", "  shadow present"};
+    auto report = [&](const char* title, const std::vector<double>& work, const std::vector<double>& frame, const double* parts) {
+        char buf[256];
+        std::string out = std::string("== ") + title + "\n";
+        auto stats = [&](const char* name, std::vector<double> v) {
+            std::sort(v.begin(), v.end());
+            double sum = 0;
+            for (double x : v) sum += x;
+            snprintf(buf, sizeof(buf), "  %-14s avg %6.2f ms   p95 %6.2f   max %6.2f\n", name, sum / v.size(), v[v.size() * 95 / 100], v.back());
+            out += buf;
+        };
+        stats("change", work);
+        stats("frame", frame);
+        for (int i = 0; i < 12; ++i)
+            if (parts[i] > 0.0005) {
+                snprintf(buf, sizeof(buf), "    %-14s %6.2f ms/step\n", kParts[i], parts[i] / work.size());
+                out += buf;
+            }
+        return out;
+    };
+    std::string out;
+    DEVMODEW dm{};
+    dm.dmSize = sizeof(dm);
+    if (EnumDisplaySettingsW(monitor_.device.c_str(), ENUM_CURRENT_SETTINGS, &dm))
+        out += "display " + std::to_string(dm.dmDisplayFrequency) + " Hz, window " + std::to_string((int)width_) + " x " +
+               std::to_string((int)height_) + ", page " + pageId_ + "\n";
+    double parts[12] = {};
+    prof_ = parts;
+    // 1. Прокрутка страницы до конца и обратно, 120 кадров
+    {
+        std::vector<double> work, frame;
+        scroll_.setMax(contentH_ - height_);
+        const float maxS = std::max(0.0f, scroll_.max());
+        for (int i = 0; i < 120; ++i) {
+            const double t0 = now();
+            scroll_.jumpTo(maxS * (0.5f - 0.5f * std::cos(i / 120.0f * 2 * 3.14159265f)));
+            const double t1 = now();
+            draw();
+            work.push_back(t1 - t0);
+            frame.push_back(now() - t0);
+        }
+        out += report("scroll", work, frame, parts);
+    }
+    std::fill(parts, parts + 12, 0.0);
+    // 2. Высота окна: +6 px за шаг, 60 шагов вниз и обратно
+    {
+        std::vector<double> work, frame;
+        const RECT base = rect_;
+        reserveForResize(true);
+        draw();
+        for (int i = 0; i < 120; ++i) {
+            const double t0 = now();
+            RECT r = base;
+            r.bottom += (i < 60 ? i : 120 - i) * 6;
+            setRect(r);
+            const double t1 = now();
+            draw();
+            work.push_back(t1 - t0);
+            frame.push_back(now() - t0);
+        }
+        out += report("resize", work, frame, parts);
+        setRect(base);
+        reserveForResize(false);
+    }
+    prof_ = nullptr;
+    invalidate();
+    return out;
 }
 
 namespace {
@@ -1078,9 +1223,14 @@ void PrefsWindow::renderShadow() {
     }
     shadowActive_ = active_;
     auto* d2d = env_.dev->d2d.Get();
+    LARGE_INTEGER t;
+    QueryPerformanceCounter(&t);
     shadowSurface_.beginFrame();
     drawShadow(d2d, shadowSurface_.d2dTarget(), shadowSurface_.d2dTarget()->GetPixelSize());
+    profAdd(10, t);
+    QueryPerformanceCounter(&t);
     shadowSurface_.present();
+    profAdd(11, t);
 }
 
 void PrefsWindow::drawShadow(ID2D1DeviceContext* d2d, ID2D1Image* target, D2D1_SIZE_U sz) {
@@ -1095,11 +1245,13 @@ void PrefsWindow::drawShadow(ID2D1DeviceContext* d2d, ID2D1Image* target, D2D1_S
     const float dy = pt(active_ ? t.shadowOffsetY : t.shadowInactiveOffsetY);
     const D2D1_RECT_F wr = D2D1::RectF(m, m, m + width_, m + height_);
     auto shape = makeContinuousRect(env_.dev->d2dFactory.Get(), wr, pt(t.windowRadius), env_.cfg->theme().cornerExponent);
-    // Мягкая тень: фигура окна, размытая эффектом «Тень» D2D, со сдвигом вниз; плюс тонкий тёмный контур у края
+    // Мягкая тень: фигура окна, размытая эффектом «Тень» D2D, со сдвигом вниз; плюс тонкий тёмный контур у края.
+    // Маска — по окну с полем, а не по всей поверхности: у перетаскивания края поверхность с запасом, размытие — по маске
     ComPtr<ID2D1Bitmap1> mask;
     D2D1_BITMAP_PROPERTIES1 props =
         D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
-    if (shape && SUCCEEDED(d2d->CreateBitmap(sz, nullptr, 0, &props, &mask))) {
+    const D2D1_SIZE_U maskSize = D2D1::SizeU(std::min(sz.width, (UINT)std::ceil(width_ + 2 * m)), std::min(sz.height, (UINT)std::ceil(height_ + 2 * m)));
+    if (shape && SUCCEEDED(d2d->CreateBitmap(maskSize, nullptr, 0, &props, &mask))) {
         d2d->SetTarget(mask.Get());
         d2d->Clear(D2D1::ColorF(0, 0, 0, 0));
         d2d->FillGeometry(shape.Get(), brush(Color{0, 0, 0, 1}));

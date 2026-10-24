@@ -74,20 +74,26 @@ AppIdentity identifyWindow(HWND hwnd) {
         DWORD child = uwpChildPid(hwnd, id.pid);
         if (!child) {
             // Свёрнутое/приостановленное UWP-приложение: его CoreWindow отсоединяется от рамки и живёт
-            // отдельным окном верхнего уровня с тем же заголовком
+            // отдельным окном верхнего уровня с тем же заголовком. Пустой заголовок ничего не говорит: поиск без него
+            // находил любой CoreWindow — так служебная пустая рамка Проводника становилась «Параметрами» Windows в Dock
             wchar_t title[256] = {};
             GetWindowTextW(hwnd, title, (int)std::size(title));
             HWND core = nullptr;
-            while ((core = FindWindowExW(nullptr, core, L"Windows.UI.Core.CoreWindow", title[0] ? title : nullptr)) != nullptr) {
+            while (title[0] && (core = FindWindowExW(nullptr, core, L"Windows.UI.Core.CoreWindow", title)) != nullptr) {
                 DWORD pid = 0;
                 GetWindowThreadProcessId(core, &pid);
                 if (pid && pid != id.pid) { child = pid; break; }
             }
         }
-        if (child) {
-            id.pid = child;
-            if (id.aumid.empty()) id.aumid = aumidForPid(child);
+        if (!child) {
+            // Приложение в рамку ещё не загрузилось, но рамка уже знает его AppUserModelID — узнаём по нему (exe — не
+            // ApplicationFrameHost: так «Параметры» Windows попадали в Dock «Application Frame Host» с запуском рамки).
+            // Пустая служебная рамка без AUMID — не окно приложения
+            if (id.aumid.empty()) return {};
+            return id;
         }
+        id.pid = child;
+        if (id.aumid.empty()) id.aumid = aumidForPid(child);
     }
     id.exePath = exePathForPid(id.pid);
     if (id.aumid.empty()) id.aumid = aumidForPid(id.pid);

@@ -10,6 +10,9 @@ public:
     bool create(Device& dev, HWND hwnd, UINT width, UINT height);
     void destroy();
     bool resize(UINT width, UINT height);
+    // Запас буферов (перетаскивание края окна): пока он задан, буферы не меньше него и не пересоздаются на каждом шаге —
+    // окно показывает свою часть, остальное прозрачно и обрезано окном. 0, 0 — снова ровно по окну
+    bool reserve(UINT width, UINT height);
 
     // Можно ли рисовать новый кадр (очередь swapchain не переполнена). Не блокирует.
     bool ready();
@@ -31,6 +34,9 @@ public:
 private:
     bool createTargets();
     void releaseTargets();
+    bool applySize();
+    UINT wantW_ = 0, wantH_ = 0;       // размер окна (resize)
+    UINT reserveW_ = 0, reserveH_ = 0; // запас (reserve)
 
     Device* dev_ = nullptr;
     HWND hwnd_ = nullptr;

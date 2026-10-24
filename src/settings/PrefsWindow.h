@@ -121,6 +121,8 @@ public:
     }
     void testScrollTo(float yPt) { scroll_.jumpTo(std::clamp(pt(yPt), 0.0f, std::max(0.0f, scroll_.max()))); invalidate(); }
     void testSideScrollTo(float yPt) { sideScroll_.jumpTo(std::clamp(pt(yPt), 0.0f, std::max(0.0f, sideScroll_.max()))); invalidate(); }
+    // Замер плавности (--bench): прокрутка страницы и изменение высоты окна без мыши — время шагов по частям
+    std::string bench();
     bool testFind(const std::string& rowId, RectF& out);  // где строка (pt, координаты окна, с учётом прокрутки)
     bool testFindControl(const std::string& rowId, RectF& out); // где элемент строки (переключатель, кнопка выбора)
     bool testSliderTrack(const std::string& rowId, float& x0, float& x1, float& cy); // ход центра ручки ползунка (pt)
@@ -278,6 +280,14 @@ private:
     Backdrop* backdrop_ = nullptr;
     std::map<Backdrop*, int> regions_;
     bool dirty_ = false, shadowDirty_ = true;
+    // Замер (bench): сюда складывается время частей setRect и render, мс; nullptr — не замеряем
+    double* prof_ = nullptr;
+    // Перетаскивание окна и его края: мышь присылает движения чаще кадров (до 1000 в секунду) — новое место окна
+    // запоминается и применяется раз в кадр, прямо перед его рисованием (окно и картинка меняются вместе)
+    RECT pendingRect_{};
+    bool pendingRectSet_ = false;
+    void reserveForResize(bool on);
+    void profAdd(int slot, LARGE_INTEGER since) const;
     bool active_ = true, shadowActive_ = true;
     double clock_ = 0;
 

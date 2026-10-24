@@ -204,10 +204,15 @@ void App::updateAppMenus(HWND foreground) {
         ctx.app.aumid = L"Microsoft.Windows.Explorer";
     } else {
         ctx.app = identifyWindow(root);
+        if (ctx.app.empty() && root) {
+            // Рамка UWP, в которую приложение ещё не загрузилось, — пока по её собственному процессу
+            GetWindowThreadProcessId(root, &ctx.app.pid);
+            ctx.app.exePath = exePathForPid(ctx.app.pid);
+        }
     }
     ctx.name = dock_.appNameFor(ctx.app);
     if (ctx.name.empty()) ctx.name = provider_.profileName(ctx.app);
-    if (ctx.name.empty() && !ctx.app.aumid.empty() && ctx.app.exePath.find(L"\\windowsapps\\") != std::wstring::npos)
+    if (ctx.name.empty() && !ctx.app.aumid.empty() && (ctx.app.exePath.empty() || ctx.app.exePath.find(L"\\windowsapps\\") != std::wstring::npos))
         ctx.name = displayNameForAumid(ctx.app.aumid);
     if (ctx.name.empty()) ctx.name = displayNameForExe(ctx.app.exePath);
     auto titles = provider_.build(ctx);

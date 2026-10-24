@@ -48,6 +48,14 @@ std::unordered_set<std::wstring> g_placeholders;
 std::unordered_map<std::wstring, std::vector<std::wstring>> g_windows;
 int g_extra = 0, g_store = 0, g_mac = 0; // программ из архива с Mac и из App Store (index-extra.json), из выгрузки Mac
 bool g_appStore = false;    // значки из App Store включены (theme.appStoreIcons)
+// Найденные значки: описание, стиль и размер → картинка и холст. Значки рисуются в каждом кадре (боковая панель Настроек,
+// галерея, Spotlight), а поиск картинки — проверки файлов на диске (около 30 мкс каждая): 60 значков по 5 размеров —
+// 10 мс на кадр, прокрутка при 240 Гц не успевала. Сбрасывается, когда меняется выгрузка или цвет «Однотонного»
+struct FoundIcon {
+    std::wstring path;
+    float canvas = 0;
+};
+std::unordered_map<std::wstring, FoundIcon> g_found;
 std::wstring g_configDir;   // для перечитывания из setAppStore
 
 std::string readFile(const std::wstring& path) {
@@ -396,6 +404,7 @@ void load(const std::wstring& configDir) {
     }
     if (sig == g_signature) return;
     g_signature = sig;
+    g_found.clear();
     ++g_generation;
     g_root = root;
     int found = 0;
@@ -523,12 +532,15 @@ bool hasStyle(Style style) {
 
 void setTint(float r, float g, float b) {
     std::lock_guard<std::mutex> l(g_mutex);
-    g_tint[0] = std::clamp(r, 0.0f, 1.0f);
-    g_tint[1] = std::clamp(g, 0.0f, 1.0f);
-    g_tint[2] = std::clamp(b, 0.0f, 1.0f);
+    const float t[3] = {std::clamp(r, 0.0f, 1.0f), std::clamp(g, 0.0f, 1.0f), std::clamp(b, 0.0f, 1.0f)};
+    if (t[0] == g_tint[0] && t[1] == g_tint[1] && t[2] == g_tint[2]) return;
+    std::copy(t, t + 3, g_tint);
+    g_found.clear(); // перекрашенные значки — другие файлы
 }
 
-std::wstring icon(const std::wstring& spec, Style style, int visiblePx, float* canvasPx) {
+namespace {
+
+std::wstring findIcon(const std::wstring& spec, Style style, int visiblePx, float* canvasPx) {
     size_t start = 0;
     while (start <= spec.size()) {
         size_t bar = spec.find(L'|', start);
@@ -557,6 +569,25 @@ std::wstring icon(const std::wstring& spec, Style style, int visiblePx, float* c
         if (!p.empty()) return p;
     }
     return {};
+}
+
+} // namespace
+
+std::wstring icon(const std::wstring& spec, Style style, int visiblePx, float* canvasPx) {
+    const std::wstring key = spec + L'\x1f' + std::to_wstring((int)style) + L'\x1f' + std::to_wstring(visiblePx);
+    {
+        std::lock_guard<std::mutex> l(g_mutex);
+        if (auto it = g_found.find(key); it != g_found.end()) {
+            if (canvasPx && !it->second.path.empty()) *canvasPx = it->second.canvas;
+            return it->second.path;
+        }
+    }
+    float canvas = 0;
+    const std::wstring p = findIcon(spec, style, visiblePx, &canvas);
+    std::lock_guard<std::mutex> l(g_mutex);
+    g_found[key] = FoundIcon{p, canvas};
+    if (canvasPx && !p.empty()) *canvasPx = canvas;
+    return p;
 }
 
 std::wstring app(const std::wstring& macName, Style style, int px) { return lookup(Apps, macName, style, px); }

@@ -312,6 +312,36 @@ void Dock::applyConfig() {
 
 // ───────────────────────────── модель ─────────────────────────────
 
+namespace {
+
+bool endsWith(const std::wstring& s, const std::wstring& tail) {
+    return s.size() >= tail.size() && s.compare(s.size() - tail.size(), tail.size(), tail) == 0;
+}
+
+// «Параметры» Windows — часть «Системных настроек»: наше приложение открывает в них то, чего не умеет само. [M] У Mac одно
+// приложение настроек — их окна идут под тот же значок Dock, а не вторым «Настройки» рядом
+bool isWindowsSettings(const std::wstring& aumid, const std::wstring& exe) {
+    return !settingsAppExe().empty() &&
+           (toLower(aumid).rfind(L"windows.immersivecontrolpanel_", 0) == 0 || endsWith(toLower(exe), L"\\systemsettings.exe"));
+}
+
+AppIdentity dockIdentity(const AppIdentity& app) {
+    if (!isWindowsSettings(app.aumid, app.exePath)) return app;
+    AppIdentity s = app;
+    s.aumid = L"TahoeShell.Settings"; // AppUserModelID окна «Системных настроек» (src/settings)
+    s.exePath = toLower(settingsAppExe());
+    return s;
+}
+
+// Окно нашего приложения «Системные настройки» (а не «Параметров» Windows под тем же значком)
+bool isOwnSettingsWindow(HWND hwnd) {
+    wchar_t cls[64] = {};
+    GetClassNameW(hwnd, cls, (int)std::size(cls));
+    return wcscmp(cls, L"TahoeShell.Settings") == 0;
+}
+
+} // namespace
+
 void Dock::loadPinned() {
     items_.clear();
     for (auto& e : store_.load()) {
@@ -330,6 +360,16 @@ void Dock::loadPinned() {
     }
     for (auto& it : items_) requestIcon(*it);
     recents_ = store_.loadRecents();
+    // Записи прежних версий: «Параметры» Windows отдельным приложением (теперь их окна — у «Системных настроек») и
+    // приложения UWP, запомненные по рамке («Application Frame Host» — запуск рамки ничего не открывает). Это и был
+    // второй значок настроек в недавних
+    const size_t was = recents_.size();
+    recents_.erase(std::remove_if(recents_.begin(), recents_.end(),
+                                  [](const PinnedEntry& e) {
+                                      return isWindowsSettings(e.aumid, e.exe) || endsWith(e.exe, L"\\applicationframehost.exe");
+                                  }),
+                   recents_.end());
+    if (recents_.size() != was && !testMode_) store_.saveRecents(recents_);
     syncRecents();
 }
 
@@ -455,7 +495,8 @@ void Dock::syncRecents() {
     if (sep.slot.target() != (any ? 1.0 : 0.0)) sep.slot.setTarget(any ? 1.0 : 0.0, mo.slot);
 }
 
-DockItem* Dock::findItemForApp(const AppIdentity& app) {
+DockItem* Dock::findItemForApp(const AppIdentity& identity) {
+    const AppIdentity app = dockIdentity(identity);
     std::wstring aumid = toLower(app.aumid);
     for (auto& it : items_) {
         if (it->kind != PinnedEntry::Kind::App || (it->removing && it->pinned)) continue;
@@ -472,15 +513,16 @@ void Dock::onWindowsChanged() {
     for (auto& w : windows) {
         DockItem* it = findItemForApp(w.app);
         if (!it) {
+            const AppIdentity app = dockIdentity(w.app);
             auto item = std::make_unique<DockItem>();
             item->kind = PinnedEntry::Kind::App;
-            item->runKey = w.app.key();
-            item->entry.exe = w.app.exePath;
-            item->entry.aumid = toLower(w.app.aumid);
-            bool packaged = !w.app.aumid.empty() && (w.app.exePath.empty() || isPackagedExe(w.app.exePath));
-            item->entry.launch = packaged ? L"aumid:" + w.app.aumid : w.app.exePath;
-            item->entry.name = packaged ? displayNameForAumid(w.app.aumid) : L"";
-            if (item->entry.name.empty()) item->entry.name = displayNameForExe(w.app.exePath);
+            item->runKey = app.key();
+            item->entry.exe = app.exePath;
+            item->entry.aumid = toLower(app.aumid);
+            bool packaged = !app.aumid.empty() && (app.exePath.empty() || isPackagedExe(app.exePath));
+            item->entry.launch = packaged ? L"aumid:" + app.aumid : app.exePath;
+            item->entry.name = packaged ? displayNameForAumid(app.aumid) : L"";
+            if (item->entry.name.empty()) item->entry.name = displayNameForExe(app.exePath);
             // «Системные настройки» — процесс того же exe (--app settings): своё имя, значок и запуск, а не «TahoeShell»
             if (item->entry.aumid == L"tahoeshell.settings") {
                 item->entry.name = L"Системные настройки";
@@ -535,6 +577,7 @@ void Dock::onWindowsChanged() {
 
 std::wstring Dock::appNameFor(const AppIdentity& app) {
     DockItem* it = findItemForApp(app);
+    if (!it && isWindowsSettings(app.aumid, app.exePath)) return L"Системные настройки"; // значок ещё не появился
     return it ? it->name() : std::wstring{};
 }
 
@@ -1725,7 +1768,7 @@ void Dock::endDrag(POINT p) {
         it->pinned = false;
         if (it->running()) {
             // Запущенное приложение остаётся в Dock до закрытия — в конце списка приложений
-            it->runKey = identifyWindow(it->windows.front()).key();
+            it->runKey = dockIdentity(identifyWindow(it->windows.front())).key();
             auto self = std::find_if(items_.begin(), items_.end(), [it](auto& u) { return u.get() == it; });
             std::unique_ptr<DockItem> moving = std::move(*self);
             items_.erase(self);
@@ -1761,7 +1804,10 @@ void Dock::clickItem(int index) {
         return;
     }
     if (it.kind != PinnedEntry::Kind::App) return;
-    if (!it.running()) {
+    // У «Системных настроек» открыты только «Параметры» Windows (окна под тем же значком) — щелчок открывает само приложение
+    const bool onlyWindowsSettings = it.entry.aumid == L"tahoeshell.settings" && it.running() &&
+                                     std::none_of(it.windows.begin(), it.windows.end(), isOwnSettingsWindow);
+    if (!it.running() || onlyWindowsSettings) {
         launchApp(it.entry.launch, it.entry.args);
         if (env_.cfg->motion().dock.launchBounce) startBounce(it, DockItem::Bounce::Launch);
         return;
@@ -1788,7 +1834,7 @@ void Dock::togglePin(int index) {
     }
     if (!it.pinned) {
         if (it.running()) {
-            it.runKey = identifyWindow(it.windows.front()).key();
+            it.runKey = dockIdentity(identifyWindow(it.windows.front())).key();
         } else {
             it.removing = true;
             it.slot.setTarget(0, env_.cfg->motion().dock.slot);

@@ -6,8 +6,8 @@ namespace tahoe {
 bool Surface::create(Device& dev, HWND hwnd, UINT width, UINT height) {
     dev_ = &dev;
     hwnd_ = hwnd;
-    width_ = std::max(1u, width);
-    height_ = std::max(1u, height);
+    width_ = wantW_ = std::max(1u, width);
+    height_ = wantH_ = std::max(1u, height);
 
     DXGI_SWAP_CHAIN_DESC1 desc{};
     desc.Width = width_;
@@ -69,8 +69,19 @@ void Surface::releaseTargets() {
 }
 
 bool Surface::resize(UINT width, UINT height) {
-    width = std::max(1u, width);
-    height = std::max(1u, height);
+    wantW_ = std::max(1u, width);
+    wantH_ = std::max(1u, height);
+    return applySize();
+}
+
+bool Surface::reserve(UINT width, UINT height) {
+    reserveW_ = width;
+    reserveH_ = height;
+    return wantW_ ? applySize() : true;
+}
+
+bool Surface::applySize() {
+    const UINT width = std::max(wantW_, reserveW_), height = std::max(wantH_, reserveH_);
     if (width == width_ && height == height_) return true;
     releaseTargets();
     width_ = width;

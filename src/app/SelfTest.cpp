@@ -13,8 +13,10 @@
 #include "platform/ShellOps.h"
 #include "render/Snapshot.h"
 #include "render/SettingsIcon.h"
+#include "platform/AppIdentity.h"
 #include "platform/Launcher.h"
 
+#include <propvarutil.h>
 #include <array>
 #include <filesystem>
 #include <fstream>
@@ -649,6 +651,41 @@ void App::startSelfTest() {
         check(prefs::pageForUri(L"ms-settings:holographic").empty(), "pages we do not have stay with Windows Settings");
         check(settingsAppArgs().find(L"--app settings") != std::wstring::npos, "System Settings have a launch command");
         check(!settingsAppIconPath(dev_).empty(), "System Settings icon is drawn for the Dock");
+        // «Параметры» Windows — окна тех же «Системных настроек»: один значок в Dock и одно имя в строке меню (как у Mac)
+        {
+            AppIdentity ws;
+            ws.aumid = L"windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";
+            ws.exePath = L"c:\\windows\\immersivecontrolpanel\\systemsettings.exe";
+            check(dock_.appNameFor(ws) == L"Системные настройки", "Windows Settings windows belong to System Settings in the Dock");
+            AppIdentity other;
+            other.exePath = L"c:\\test\\tahoe-test-7d1f.exe";
+            check(dock_.appNameFor(other).empty(), "other apps are not taken into System Settings");
+        }
+        // Рамки UWP (ApplicationFrameWindow): пустая служебная — не окно приложения (раньше её опознавал любой CoreWindow —
+        // так в Dock появлялись «Параметры»); рамка, куда приложение ещё не загрузилось, — по своему AUMID, без exe рамки
+        {
+            HINSTANCE inst = GetModuleHandleW(nullptr);
+            WNDCLASSW wc{};
+            wc.lpfnWndProc = DefWindowProcW;
+            wc.hInstance = inst;
+            wc.lpszClassName = L"ApplicationFrameWindow";
+            RegisterClassW(&wc);
+            if (HWND f = CreateWindowExW(0, wc.lpszClassName, L"", WS_POPUP, 0, 0, 8, 8, nullptr, nullptr, inst, nullptr)) {
+                check(identifyWindow(f).empty(), "UWP frames: an empty frame is not an app window");
+                ComPtr<IPropertyStore> store;
+                PROPVARIANT pv;
+                if (SUCCEEDED(SHGetPropertyStoreForWindow(f, IID_PPV_ARGS(&store))) && SUCCEEDED(InitPropVariantFromString(L"TahoeShell.TestFrame", &pv))) {
+                    store->SetValue(PKEY_AppUserModel_ID, pv);
+                    PropVariantClear(&pv);
+                    const AppIdentity id = identifyWindow(f);
+                    check(id.aumid == L"TahoeShell.TestFrame" && id.exePath.empty(), "UWP frames: a frame still loading its app is known by its AUMID");
+                    PropVariantInit(&pv);
+                    store->SetValue(PKEY_AppUserModel_ID, pv); // убрать свойство до уничтожения окна
+                }
+                DestroyWindow(f);
+            }
+            UnregisterClassW(wc.lpszClassName, inst);
+        }
         // Значки Apple из выгрузки с Mac (если она есть на этом компьютере): Проводник — Finder, Корзина, программа без
         // двойника на Mac — со своим значком, значок Настроек 20 pt — холст 24 px, как рисует Mac
         if (appleicons::available()) {

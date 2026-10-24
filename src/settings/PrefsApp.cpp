@@ -139,7 +139,7 @@ std::wstring Ctx::exePath() const {
 
 int runSettingsApp(const LaunchOptions& opts) {
     const bool tool = !opts.snapshot.empty() || !opts.selfTest.empty() || !opts.dumpPages.empty() || !opts.verifyWrites.empty() ||
-                      !opts.clickAll.empty();
+                      !opts.clickAll.empty() || !opts.bench.empty();
     HANDLE mutex = nullptr;
     if (!tool) {
         mutex = CreateMutexW(nullptr, TRUE, L"Local\\TahoeShell.Settings");
@@ -274,7 +274,7 @@ bool PrefsApp::init() {
     if (!opts_.accent.empty()) cfg_.forceAccent(narrow(opts_.accent));
     if (!opts_.iconStyle.empty()) cfg_.forceIconAppearance(narrow(opts_.iconStyle));
     else if (!opts_.snapshot.empty() || !opts_.selfTest.empty() || !opts_.dumpPages.empty() || !opts_.verifyWrites.empty() ||
-             !opts_.clickAll.empty())
+             !opts_.clickAll.empty() || !opts_.bench.empty())
         lang::force("ru");
     if (opts_.uiScale > 0) cfg_.forceUiScale(opts_.uiScale);
     if (!opts_.backdrop.empty()) Backdrop::setWallpaperOverride(opts_.backdrop);
@@ -404,13 +404,15 @@ bool PrefsApp::init() {
     }
     win_.showWindow();
     updateLayers();
-    // Чужие изменения user.json (меню Dock, галерея Пункта управления) — страница обновляется
+    // Чужие изменения user.json (меню Dock, галерея Пункта управления) — страница обновляется. Загруженный при запуске
+    // user.json — уже применён
+    userSeen_ = userTime_ = fileWriteTime(Config::userPath());
     userWatch_ = FindFirstChangeNotificationW(appDataDir().c_str(), FALSE, FILE_NOTIFY_CHANGE_LAST_WRITE);
     // theme.json / motion.json перечитываются на лету при сохранении — так подбираются числа (как в оболочке)
     configWatch_ = FindFirstChangeNotificationW(configDir_.c_str(), TRUE, FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME);
     if (!opts_.snapshot.empty()) SetTimer(wnd_, kTimerSnapshot, (UINT)std::max(100, opts_.snapshotDelay), nullptr);
     if (!opts_.selfTest.empty()) startSelfTest();
-    if (!opts_.dumpPages.empty() || !opts_.verifyWrites.empty()) SetTimer(wnd_, kTimerTool, 1500, nullptr);
+    if (!opts_.dumpPages.empty() || !opts_.verifyWrites.empty() || !opts_.bench.empty()) SetTimer(wnd_, kTimerTool, 1500, nullptr);
     if (!opts_.clickAll.empty()) startClickAll();
     TLOG("settings: started (%s), page %s", narrow(mon.device).c_str(), page.c_str());
     return true;
@@ -709,6 +711,14 @@ LRESULT PrefsApp::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             KillTimer(wnd_, kTimerTool);
             if (!opts_.dumpPages.empty()) dumpPages(opts_.dumpPages);
             if (!opts_.verifyWrites.empty()) verifyWrites(opts_.verifyWrites);
+            if (!opts_.bench.empty()) {
+                const std::string report = win_.bench();
+                FILE* f = nullptr;
+                if (_wfopen_s(&f, opts_.bench.c_str(), L"wb") == 0 && f) {
+                    fwrite(report.data(), 1, report.size(), f);
+                    fclose(f);
+                }
+            }
             PostMessageW(wnd_, WM_CLOSE, 0, 0);
         } else if (wp == kTimerConfig) {
             KillTimer(wnd_, kTimerConfig);
@@ -729,11 +739,12 @@ LRESULT PrefsApp::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             clickAllStep();
         } else if (wp == kTimerUser) {
             KillTimer(wnd_, kTimerUser);
-            static FILETIME last{};
             const FILETIME t = fileWriteTime(Config::userPath());
-            // Свою запись мы уже применили — чужая (меню Dock, галерея Пункта управления) перечитывается
-            if (CompareFileTime(&t, &last) != 0 && CompareFileTime(&t, &userTime_) != 0) {
-                last = t;
+            // Наблюдатель видит любую запись в папке (журнал, последняя открытая страница) — перечитываем, только если
+            // сменился сам user.json. Свою запись мы уже применили — чужая (меню Dock, галерея Пункта управления)
+            // перечитывается. (Раньше первая же запись в папку после запуска перечитывала всё: настройки, шрифты, страницу)
+            if (CompareFileTime(&t, &userSeen_) != 0 && CompareFileTime(&t, &userTime_) != 0) {
+                userSeen_ = t;
                 cfg_.load(configDir_);
                 applyAppleIconSettings(cfg_);
                 design().reload();

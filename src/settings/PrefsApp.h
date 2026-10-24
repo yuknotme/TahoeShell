@@ -38,6 +38,7 @@ struct LaunchOptions {
     float uiScale = 0;          // --ui-scale 1.25: масштаб поверх настроек (проверка 125/150 %)
     std::wstring verifyWrites;  // --verify-writes <файл>: запись настроек «туда и обратно» (PrefsVerify.cpp)
     std::wstring clickAll;      // --click-all <файл>: нажать все кнопки всех страниц в «песочнице» (PrefsClickAll.cpp)
+    std::wstring bench;         // --bench <файл>: замер плавности — прокрутка и изменение высоты окна (PrefsWindow::bench)
     bool exitAfter = false;
 };
 
@@ -160,6 +161,7 @@ private:
     uint64_t langGen_ = 0;
     bool userPending_ = false, designPending_ = false;
     FILETIME userTime_{};          // наша последняя запись user.json — наблюдатель за файлом её пропускает
+    FILETIME userSeen_{};          // время user.json, которое уже видел наблюдатель (с запуска — загруженное)
 
     LaunchOptions opts_;
     HWND wnd_ = nullptr;           // скрытое окно приложения: IPC, службы, захваты
