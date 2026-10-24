@@ -48,6 +48,7 @@ public:
     // Самопроверка: событие мыши в координатах содержимого (pt)
     void testMouse(UINT msg, float xPt, float yPt);
     bool testMode() const { return testMode_; } // самопроверка: ввод синтетический, систему не трогать
+    bool testEvent() const { return testEvent_; } // это событие мыши — от самопроверки (testMouse), а не от пользователя
 
     // Закрывать по клику мимо (окно-исключение — например, значок в строке меню, который сам переключает)
     bool dismissOnOutsideClick = true;
@@ -118,6 +119,7 @@ protected:
     Spring appear_{0};
 
 bool testMode_ = false;
+    bool testEvent_ = false;
     private:
     static LRESULT CALLBACK visualProc(HWND, UINT, WPARAM, LPARAM);
     static LRESULT CALLBACK hitProc(HWND, UINT, WPARAM, LPARAM);

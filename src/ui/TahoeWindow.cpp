@@ -105,12 +105,14 @@ void TahoeWindow::drawContent(ID2D1DeviceContext* d2d, float a) {
     }
     // Заголовок по центру: значок и текст (у панели — мельче и тусклее)
     Font f = design().font(panel_ ? d.panelTitleSize : d.titleSize, scale(), DWRITE_FONT_WEIGHT_SEMI_BOLD);
-    const float tw = design().measure(f, title_);
+    const float tw = titleRaw_ ? design().measureRaw(f, title_) : design().measure(f, title_);
     const float icon = titleIcon_ ? P(d.titleSize + 3) : 0, gap = titleIcon_ ? P(5) : 0;
     const float x0 = std::max(P(d.trafficX) + P(d.trafficPitch) * count, (width_ - tw - icon - gap) / 2);
     if (titleIcon_) d2d->DrawBitmap(titleIcon_.Get(), D2D1::RectF(x0, cy - icon / 2, x0 + icon, cy + icon / 2), a);
     const Color tc = panel_ || !active_ ? pal.tertiaryLabel : pal.secondaryLabel;
-    design().drawText(d2d, f, title_, D2D1::RectF(x0 + icon + gap, 0, width_ - P(8), titleHeight()), col(tc, a), true);
+    const D2D1_RECT_F tr = D2D1::RectF(x0 + icon + gap, 0, width_ - P(8), titleHeight());
+    if (titleRaw_) design().drawTextRaw(d2d, f, title_, tr, col(tc, a), true);
+    else design().drawText(d2d, f, title_, tr, col(tc, a), true);
 }
 
 std::vector<RECT> TahoeWindow::hitRects() { return {RECT{0, 0, (LONG)std::ceil(width_), (LONG)std::ceil(height_)}}; }

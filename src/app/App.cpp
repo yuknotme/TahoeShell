@@ -311,9 +311,29 @@ bool App::init() {
     cc_.colorManaged = true;
     search_.start(wnd_);
     syncAppStoreIcons();
+    clipboard_.start(wnd_);
     spotlight_.init(popupEnv);
-    spotlight_.setServices(&search_, &icons_);
+    spotlight_.setServices(&search_, &icons_, &clipboard_, wnd_);
     spotlight_.onAction = [this](const std::string& a) { runSpotlightAction(a); };
+    // «Действия»: включён ли переключатель Пункта управления (справа в строке — «Вкл.» / «Выкл.»)
+    spotlight_.actionState = [this](const std::wstring& target) {
+        if (target.rfind(L"control:", 0) != 0) return -1;
+        const ControlInfo* info = controlInfo(narrow(target.substr(8)));
+        if (!info || info->style != ControlStyle::Toggle) return -1;
+        return controls_.isOn(info->id) ? 1 : 0;
+    };
+    // Меню «···» панели режима — наше стеклянное меню; открыто нажатием — отпускание на пункте выбирает его
+    spotlight_.onMenu = [this](std::vector<MenuItem> items, POINT anchor, const MonitorInfo& monitor) {
+        menus_.openAt(std::move(items), anchor, monitor, backdropFor(monitor.handle));
+        POINT press;
+        if (GetKeyState(VK_LBUTTON) < 0 && GetCursorPos(&press)) menus_.armPressRelease(press);
+    };
+    spotlight_.setUser = [this](const std::string& path, Json value) {
+        if (!opts_.selfTestDir.empty()) return; // самопроверка user.json не трогает
+        cfg_.setUser(path, std::move(value));
+        reloadConfig();
+    };
+    spotlight_.setQuickKeys(cfg_.theme().spotlight.quickKeys);
     devices_.start(wnd_);
     {
         Controls::Services cs;
@@ -331,6 +351,32 @@ bool App::init() {
             reloadConfig();
         };
         controls_.setServices(cs);
+    }
+    // Элементы Пункта управления — ещё и действия Spotlight («Тёмный режим», «Не беспокоить», «Секундомер»…), как
+    // элементы управления у Mac: находятся поиском и лежат в «Действиях» разделами по программе. Совпавшие по названию
+    // со своими действиями («Заблокировать экран», «Снимок экрана») не дублируются
+    {
+        std::vector<SearchItem> acts;
+        std::vector<std::wstring> taken;
+        for (const SearchItem& a : search_.browseActions(L"")) taken.push_back(a.title);
+        for (const ControlInfo& c : controlCatalog()) {
+            if ((c.style != ControlStyle::Button && c.style != ControlStyle::Toggle) || c.id == ControlId::Edit || c.id == ControlId::None) continue;
+            if (std::find(taken.begin(), taken.end(), std::wstring(c.title)) != taken.end()) continue;
+            SearchItem it;
+            it.kind = SearchItem::Kind::Action;
+            it.title = c.title;
+            if (c.tileTitle) it.aliases.push_back(c.tileTitle);
+            it.target = L"control:" + widen(c.key);
+            it.symbol = c.symbol;
+            it.detail = L"Действие";
+            for (const ControlCategory& cat : controlCategories())
+                if (std::string_view(cat.key) == c.category) {
+                    it.subtitle = cat.title;
+                    if (cat.apple) it.apple = widen(cat.apple);
+                }
+            acts.push_back(std::move(it));
+        }
+        search_.addActions(std::move(acts));
     }
     cc_.setServices({&audio_, &brightness_, &net_, &media_, &devices_});
     cc_.setControls(&controls_);
@@ -543,6 +589,7 @@ void App::shutdown() {
     cc_.destroy();
     hud_.destroy();
     spotlight_.destroy();
+    clipboard_.stop();
     search_.stop();
     appstore::stop();
     devices_.stop();
@@ -688,6 +735,7 @@ void App::reloadConfig() {
     dock_.applyConfig();
     for (auto& b : bars_) b->applyConfig();
     cc_.layoutChanged(); // набор модулей могли сменить (настройки, user.json)
+    spotlight_.setQuickKeys(cfg_.theme().spotlight.quickKeys); // быстрые клавиши действий (могли поменять в user.json)
     gallery_.refresh();
     InputHooks::get().setDesktopMenu(cfg_.theme().desktopMenu);
     applyWindowPrefs();
@@ -963,6 +1011,15 @@ void App::toggleSpotlight() {
 }
 
 void App::runSpotlightAction(const std::string& action) {
+    if (action.rfind("control:", 0) == 0) {
+        // Элемент Пункта управления как действие Spotlight — то же, что щелчок по нему
+        if (const ControlInfo* info = controlInfo(std::string_view(action).substr(8))) {
+            controls_.perform(info->id);
+            controlsStateChanged();
+            SetTimer(wnd_, kTimerControls, 1200, nullptr);
+        }
+        return;
+    }
     if (action == "tahoe-settings") showSettings(L"dock");
     else if (action == "screenshot") sendKeys(parseKeys(L"Win+Shift+S"));
     else runBuiltinAction(action, GetForegroundWindow(), &tracker_);
@@ -1382,6 +1439,12 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_APP_SEARCH:
         spotlight_.filesReady((uint64_t)wp);
+        return 0;
+    case WM_APP_CLIPBOARD:
+        spotlight_.clipboardReady();
+        return 0;
+    case WM_APP_BROWSE:
+        spotlight_.recentReady(std::unique_ptr<SpotlightRecent>(reinterpret_cast<SpotlightRecent*>(lp)));
         return 0;
     case WM_APP_HOOK_KEY:
         InputHooks::get().acknowledge();

@@ -22,7 +22,8 @@ public:
 
     void start(HWND notifyWindow, std::wstring packDir);
     void stop();
-    // source: путь к exe/lnk или "aumid:<AUMID>"
+    // source: путь к exe/lnk, "aumid:<AUMID>", "thumb:<путь>" (превью файла, нет — его значок) или "ext:.txt" (значок
+    // типа файла по расширению)
     uint64_t request(const std::wstring& source, int size = 256);
     // Вызывать из UI-потока по WM_APP_ICON_READY
     void deliver(const Callback& cb);

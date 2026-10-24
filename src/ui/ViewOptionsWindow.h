@@ -57,7 +57,10 @@ private:
 // эскизов), иначе — крупный значок; под ним тип и размер. Esc, пробел, Ctrl+W — закрыть; «Открыть» — программой
 class QuickLookWindow : public TahoeWindow {
 public:
-    QuickLookWindow() { windowTitle = L"Быстрый просмотр"; }
+    QuickLookWindow() {
+        windowTitle = L"Быстрый просмотр";
+        titleRaw_ = true; // заголовок — имя файла
+    }
     void setAppWindow(HWND app) { app_ = app; }
     void openFor(std::vector<std::wstring> parsing, const MonitorInfo& monitor);
 

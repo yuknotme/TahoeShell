@@ -2033,6 +2033,7 @@ void Dock::showContextMenu(int index, POINT screen) {
             GetWindowTextW(w, title, (int)std::size(title));
             MenuItem m;
             m.title = title[0] ? title : item->name();
+            m.raw = true; // заголовок окна или имя программы
             m.checked = w == fg;
             m.action = [w] { activateWindow(w); };
             menu.push_back(std::move(m));

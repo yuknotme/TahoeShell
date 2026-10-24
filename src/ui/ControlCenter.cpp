@@ -822,10 +822,11 @@ void ControlCenter::buildRows() {
         }
         rows_.push_back(std::move(r));
     };
-    auto item = [&](std::wstring title, std::string sym, bool on, std::function<void()> act, bool lock = false) {
+    auto item = [&](std::wstring title, std::string sym, bool on, std::function<void()> act, bool lock = false, bool raw = false) {
         Row r{Row::Type::Item, std::move(title), std::move(sym), on};
         r.action = std::move(act);
         r.accessoryLock = lock;
+        r.raw = raw;
         add(std::move(r));
     };
     auto footer = [&](std::wstring title, std::function<void()> act) {
@@ -883,7 +884,7 @@ void ControlCenter::buildRows() {
                              openShellPath(L"ms-availablenetworks:");
                          }
                      },
-                     w.secured);
+                     w.secured, true);
                 ++n;
             }
             if (list.empty()) section(L"Поиск сетей…");
@@ -903,7 +904,7 @@ void ControlCenter::buildRows() {
             int n = 0;
             for (auto& b : list) {
                 if (n++ >= d.maxItems) break;
-                item(b.name, b.symbol, b.connected, openSettings(L"ms-settings:bluetooth"));
+                item(b.name, b.symbol, b.connected, openSettings(L"ms-settings:bluetooth"), false, true);
             }
         }
         sep();
@@ -919,11 +920,14 @@ void ControlCenter::buildRows() {
             int n = 0;
             for (auto& o : list) {
                 if (n++ >= d.maxItems) break;
-                item(o.name, "speaker.wave.2.fill", o.isDefault, [this, o] {
-                    if (svc_.devices) svc_.devices->setDefaultOutput(o.id);
-                    buildRows();
-                    invalidate();
-                });
+                item(
+                    o.name, "speaker.wave.2.fill", o.isDefault,
+                    [this, o] {
+                        if (svc_.devices) svc_.devices->setDefaultOutput(o.id);
+                        buildRows();
+                        invalidate();
+                    },
+                    false, true);
             }
         }
         sep();
@@ -1126,7 +1130,7 @@ void ControlCenter::drawDetail(ControlPainter& P, float a0, float t) {
             d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), cd / 2, cd / 2), brush_.Get());
             P.symbol(r.symbol.c_str(), cx, cy, Pt(d.itemSymbol), r.on ? D2D1::ColorF(1, 1, 1, ca) : glyph, DWRITE_FONT_WEIGHT_MEDIUM);
             const float tx = x0 + Pt(d.itemTextX - d.padX);
-            P.textAt(r.title, d.itemTextSize, DWRITE_FONT_WEIGHT_REGULAR, tx, y + Pt(d.itemBaseline), x1 - tx - Pt(18), text, s, add);
+            P.textAt(r.title, d.itemTextSize, DWRITE_FONT_WEIGHT_REGULAR, tx, y + Pt(d.itemBaseline), x1 - tx - Pt(18), text, s, add, r.raw);
             if (r.accessoryLock) P.symbol("lock.fill", x1 - Pt(5), cy, Pt(d.itemSymbol * 0.85f), sub, DWRITE_FONT_WEIGHT_MEDIUM, add);
             break;
         }

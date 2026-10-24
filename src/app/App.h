@@ -14,6 +14,7 @@
 #include "platform/ConnectivityService.h"
 #include "platform/MediaService.h"
 #include "platform/DeviceLists.h"
+#include "platform/ClipboardHistory.h"
 #include "platform/SearchService.h"
 #include "ui/ControlCenter.h"
 #include "ui/ControlGallery.h"
@@ -164,6 +165,7 @@ private:
     TrayPopup trayPopup_;
     Spotlight spotlight_;
     SearchService search_;
+    ClipboardHistory clipboard_;                         // журнал буфера обмена Windows — Spotlight → «Буфер обмена»
     DeviceLists devices_;
     std::vector<MonitorInfo> monitors_;
     std::vector<std::unique_ptr<Backdrop>> backdrops_;  // по одному захвату на монитор

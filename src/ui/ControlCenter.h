@@ -136,6 +136,7 @@ private:
         bool on = false;           // выбрано/включено (синий круг, галочка, переключатель)
         bool toggle = false;       // у заголовка — переключатель справа
         bool accessoryLock = false;
+        bool raw = false;          // название — имя сети или устройства: как есть, без перевода
         std::function<void()> action;
         std::wstring value;        // у заголовка — значение справа («75 %»)
         float y = 0, h = 0;        // pt от верха панели

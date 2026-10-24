@@ -2,6 +2,7 @@
 #include "platform/AppIdentity.h"
 
 #include <shlobj.h>
+#include <shlwapi.h>
 #include <shobjidl.h>
 
 #include <algorithm>
@@ -160,12 +161,25 @@ uint64_t fileTimeNow() {
     return toU64(ft);
 }
 
-RecentLists readRecentItems(size_t count, uint64_t clearedAt) {
+RecentLists readRecentItems(size_t count, uint64_t clearedAt) { return readRecentItems(count, count, clearedAt); }
+
+RecentLists readRecentItems(size_t apps, size_t docs, uint64_t clearedAt) {
     RecentLists r;
-    if (!count) return r;
-    r.apps = recentApps(count, clearedAt);
-    r.docs = recentDocs(count, clearedAt);
+    if (apps) r.apps = recentApps(apps, clearedAt);
+    if (docs) r.docs = recentDocs(docs, clearedAt);
     return r;
+}
+
+std::wstring defaultAppName(const std::wstring& path) {
+    const size_t dot = path.find_last_of(L'.');
+    const size_t slash = path.find_last_of(L"\\/");
+    if (dot == std::wstring::npos || (slash != std::wstring::npos && dot < slash)) return {};
+    wchar_t name[256] = {};
+    DWORD len = (DWORD)std::size(name);
+    if (FAILED(AssocQueryStringW(ASSOCF_INIT_IGNOREUNKNOWN | ASSOCF_NOTRUNCATE, ASSOCSTR_FRIENDLYAPPNAME, path.substr(dot).c_str(), nullptr,
+                                 name, &len)))
+        return {};
+    return name;
 }
 
 } // namespace tahoe

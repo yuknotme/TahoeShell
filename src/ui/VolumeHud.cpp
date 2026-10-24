@@ -1,4 +1,5 @@
 #include "ui/VolumeHud.h"
+#include "core/Lang.h"
 #include "design/Design.h"
 #include "render/Draw2D.h"
 
@@ -8,7 +9,7 @@ void VolumeHud::showVolume(POINT anchor, const MonitorInfo& monitor, Backdrop* b
                            const std::wstring& device) {
     volume_ = volume;
     muted_ = muted;
-    device_ = device.empty() ? L"Звук" : device;
+    device_ = device.empty() ? lang::tr(L"Звук") : device; // имя устройства — как есть (рисуется без перевода)
     shownFor_ = 0;
     if (!isOpen()) {
         const auto& c = env_.cfg->theme().controlCenter;
@@ -54,7 +55,7 @@ void VolumeHud::drawContent(ID2D1DeviceContext* d2d, float a) {
     // Название устройства — как заголовок модуля Пункта управления (полужирный, «светится» поверх стекла), по базовой линии
     Font f = design().font(cc.hudTitleSize, scale(), DWRITE_FONT_WEIGHT_SEMI_BOLD);
     float tx = pt(cc.hudTitleX);
-    if (auto lay = design().layout(f, device_, W - tx * 2, f.lineHeight * 2)) {
+    if (auto lay = design().layoutRaw(f, device_, W - tx * 2, f.lineHeight * 2)) {
         ComPtr<IDWriteInlineObject> dots;
         env_.dev->dwrite->CreateEllipsisTrimmingSign(f.format.Get(), &dots);
         DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};

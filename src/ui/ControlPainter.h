@@ -41,9 +41,9 @@ public:
     void symbol(const char* name, float cx, float cy, float sizePx, D2D1_COLOR_F c, DWRITE_FONT_WEIGHT w = DWRITE_FONT_WEIGHT_SEMI_BOLD,
                 bool add = false);
     void bluetoothRune(float cx, float cy, float sizePx, D2D1_COLOR_F c);
-    // Строка по базовой линии (px), обрезка многоточием по ширине
+    // Строка по базовой линии (px), обрезка многоточием по ширине; raw — имя сети, устройства (без перевода, core/Lang.h)
     void textAt(const std::wstring& s, float sizePt, DWRITE_FONT_WEIGHT w, float x, float baseline, float maxW, D2D1_COLOR_F c,
-                float animScale, bool add = false);
+                float animScale, bool add = false, bool raw = false);
     // Полоса ползунка: knob — ручка под курсором (0..1), glass — доля «стеклянной» зажатой ручки
     void sliderTrack(float x0, float x1, float y, float th, float v, bool enabled, float a, float knob = 0, float knobW = 0,
                      float knobH = 0, float glass = 0);

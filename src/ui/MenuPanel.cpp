@@ -90,8 +90,8 @@ void MenuPanel::layoutRows() {
         r.h = std::round(yExact) - r.y;
         if (it.separator) continue;
         const Font& f = it.header ? headerFont_ : font_;
-        r.title = design().layout(f, it.title, 4000, r.h);
-        maxTitle = std::max(maxTitle, design().measure(f, it.title));
+        r.title = it.raw ? design().layoutRaw(f, it.title, 4000, r.h) : design().layout(f, it.title, 4000, r.h);
+        maxTitle = std::max(maxTitle, it.raw ? design().measureRaw(f, it.title) : design().measure(f, it.title));
         if (!it.shortcut.empty()) {
             r.shortcut = design().layout(font_, it.shortcut, 4000, r.h);
             maxShortcut = std::max(maxShortcut, design().measure(font_, it.shortcut));
@@ -220,7 +220,7 @@ int MenuPanel::findPrefix(const std::wstring& prefix) const {
     if (prefix.empty()) return -1;
     for (int i = 0; i < (int)items_.size(); ++i) {
         if (!items_[i].selectable()) continue;
-        const std::wstring title = lang::tr(items_[i].title);
+        const std::wstring title = items_[i].raw ? items_[i].title : lang::tr(items_[i].title); // ищется то, что видно
         if (title.size() >= prefix.size() &&
             CompareStringEx(LOCALE_NAME_USER_DEFAULT, NORM_IGNORECASE, title.c_str(), (int)prefix.size(), prefix.c_str(), (int)prefix.size(),
                             nullptr, nullptr, 0) == CSTR_EQUAL)

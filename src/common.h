@@ -66,6 +66,8 @@ enum : UINT {
     WM_APP_TRASH,           // оболочка: файлы удалены, восстановлены, Корзину очистили (SHChangeNotifyRegister, Dock)
     WM_APP_TRASH_STATE,     // прочитано, пуста ли Корзина (wParam = 1 — в ней что-то есть)
     WM_APP_APPLEICONS,      // появились новые значки Apple (значки из App Store — platform/AppStoreIcons)
+    WM_APP_CLIPBOARD,       // прочитан журнал буфера обмена (platform/ClipboardHistory, Spotlight → «Буфер обмена»)
+    WM_APP_BROWSE,          // готовы недавние программы и документы для режимов Spotlight (lParam — new RecentLists)
 };
 
 struct RectF {

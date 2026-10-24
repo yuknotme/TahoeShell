@@ -2,11 +2,13 @@
 #include "core/Log.h"
 #include "core/Paths.h"
 
+#include <commoncontrols.h>
+
 namespace tahoe {
 
 namespace {
 
-IconImage fromHBitmap(HBITMAP hbm) {
+IconImage fromHBitmap(HBITMAP hbm, bool* hadAlpha = nullptr) {
     IconImage img;
     BITMAP bm{};
     if (!GetObjectW(hbm, sizeof(bm), &bm)) return img;
@@ -32,6 +34,7 @@ IconImage fromHBitmap(HBITMAP hbm) {
         if (a) anyAlpha = true;
         if (img.pixels[i] > a || img.pixels[i + 1] > a || img.pixels[i + 2] > a) notPremul = true;
     }
+    if (hadAlpha) *hadAlpha = anyAlpha;
     for (size_t i = 0; i < img.pixels.size(); i += 4) {
         if (!anyAlpha) {
             img.pixels[i + 3] = 255;
@@ -66,6 +69,82 @@ IconImage loadPng(const std::wstring& path) {
     return img;
 }
 
+// Значок (HICON) в BGRA с честной прозрачностью — и у старых значков с маской вместо альфы: рисуем его на чёрном и на
+// белом, разница даёт непрозрачность, а картинка на чёрном — это и есть цвет, умноженный на неё
+IconImage fromIconMasked(HICON icon, int size) {
+    IconImage img;
+    BITMAPINFO bi{};
+    bi.bmiHeader = {sizeof(BITMAPINFOHEADER), size, -size, 1, 32, BI_RGB};
+    auto render = [&](uint32_t background, std::vector<uint8_t>& out) {
+        void* bits = nullptr;
+        HDC dc = CreateCompatibleDC(nullptr);
+        HBITMAP dib = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+        if (!dib || !bits) {
+            if (dib) DeleteObject(dib);
+            DeleteDC(dc);
+            return false;
+        }
+        HGDIOBJ old = SelectObject(dc, dib);
+        std::fill_n(static_cast<uint32_t*>(bits), (size_t)size * size, background);
+        DrawIconEx(dc, 0, 0, icon, size, size, 0, nullptr, DI_NORMAL);
+        GdiFlush();
+        out.assign(static_cast<uint8_t*>(bits), static_cast<uint8_t*>(bits) + (size_t)size * size * 4);
+        SelectObject(dc, old);
+        DeleteObject(dib);
+        DeleteDC(dc);
+        return true;
+    };
+    std::vector<uint8_t> onBlack, onWhite;
+    if (!render(0xFF000000, onBlack) || !render(0xFFFFFFFF, onWhite)) return img;
+    img.width = img.height = size;
+    img.pixels.resize((size_t)size * size * 4);
+    bool any = false;
+    for (size_t i = 0; i < (size_t)size * size; ++i) {
+        const int a = std::clamp(255 - ((int)onWhite[i * 4 + 1] - (int)onBlack[i * 4 + 1]), 0, 255);
+        any |= a > 0;
+        for (int c = 0; c < 3; ++c) img.pixels[i * 4 + c] = (uint8_t)std::min<int>(onBlack[i * 4 + c], a);
+        img.pixels[i * 4 + 3] = (uint8_t)a;
+    }
+    return any ? img : IconImage{};
+}
+
+// Старый значок — только маленькие картинки (часто с маской вместо альфы): оболочка отдаёт его крошечным в тонкой
+// рамке посреди прозрачного холста или чёрным квадратом. Такой узнаётся по системному
+// списку: в большом (256 px) у него — маленькая картинка в левом верхнем углу пустого поля (7-Zip: 2,7–45,40, а у
+// Telegram — 13,13–242,243). Тогда берём сам значок (48 px) с прозрачностью по маске.
+// force — у картинки оболочки нет альфы вовсе: значок из списка берётся в любом случае
+IconImage legacyShellIcon(IShellItem* item, bool force) {
+    IconImage img;
+    PIDLIST_ABSOLUTE pidl = nullptr;
+    if (!item || FAILED(SHGetIDListFromObject(item, &pidl)) || !pidl) return img;
+    SHFILEINFOW sfi{};
+    const bool found = SHGetFileInfoW(reinterpret_cast<LPCWSTR>(pidl), 0, &sfi, sizeof(sfi), SHGFI_PIDL | SHGFI_SYSICONINDEX) != 0;
+    CoTaskMemFree(pidl);
+    if (!found) return img;
+    auto listIcon = [&](int which) {
+        IconImage out;
+        ComPtr<IImageList> list;
+        if (FAILED(SHGetImageList(which, IID_PPV_ARGS(&list)))) return out;
+        HICON icon = nullptr;
+        if (FAILED(list->GetIcon(sfi.iIcon, ILD_TRANSPARENT, &icon)) || !icon) return out;
+        int cx = 0, cy = 0;
+        list->GetIconSize(&cx, &cy);
+        if (cx > 0 && cy > 0) out = fromIconMasked(icon, std::min(cx, cy));
+        DestroyIcon(icon);
+        return out;
+    };
+    IconImage jumbo = listIcon(SHIL_JUMBO);
+    int right = -1, bottom = -1;
+    for (int y = 0; y < jumbo.height; ++y)
+        for (int x = 0; x < jumbo.width; ++x)
+            if (jumbo.pixels[((size_t)y * jumbo.width + x) * 4 + 3] > 16) {
+                right = std::max(right, x);
+                bottom = std::max(bottom, y);
+            }
+    if (jumbo.valid() && right < 64 && bottom < 64) return listIcon(SHIL_EXTRALARGE);
+    return force ? jumbo : IconImage{};
+}
+
 std::wstring sanitize(std::wstring s) {
     for (auto& c : s)
         if (c == L'\\' || c == L'/' || c == L':' || c == L'*' || c == L'?' || c == L'"' || c == L'<' || c == L'>' || c == L'|') c = L'_';
@@ -75,6 +154,23 @@ std::wstring sanitize(std::wstring s) {
 } // namespace
 
 IconImage IconLoader::loadNow(const std::wstring& source, int size, const std::wstring& packDir) {
+    // Значок типа файла по расширению («ext:.txt» — текст из буфера обмена): файла нет, поэтому простой PIDL —
+    // оболочка берёт значок по расширению, на диск не обращаясь
+    if (source.rfind(L"ext:", 0) == 0) {
+        IconImage img;
+        if (PIDLIST_ABSOLUTE pidl = SHSimpleIDListFromPath((L"C:\\TahoeShell" + source.substr(4)).c_str())) {
+            ComPtr<IShellItemImageFactory> f;
+            if (SUCCEEDED(SHCreateItemFromIDList(pidl, IID_PPV_ARGS(&f)))) {
+                HBITMAP hbm = nullptr;
+                if (SUCCEEDED(f->GetImage(SIZE{size, size}, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK, &hbm)) && hbm) {
+                    img = fromHBitmap(hbm);
+                    DeleteObject(hbm);
+                }
+            }
+            CoTaskMemFree(pidl);
+        }
+        return img;
+    }
     if (source.rfind(L"thumb:", 0) == 0) {
         IconImage img;
         ComPtr<IShellItemImageFactory> f;
@@ -122,8 +218,14 @@ IconImage IconLoader::loadNow(const std::wstring& source, int size, const std::w
     }
     HBITMAP hbm = nullptr;
     if (SUCCEEDED(factory->GetImage(SIZE{size, size}, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK, &hbm)) && hbm) {
-        img = fromHBitmap(hbm);
+        bool alpha = true;
+        img = fromHBitmap(hbm, &alpha);
         DeleteObject(hbm);
+        // Старый значок (только маленькие картинки): оболочка рисует его крошечным в тонкой рамке посреди пустого холста
+        // или чёрным квадратом — тогда берём сам значок; решает системный список значков (legacyShellIcon)
+        ComPtr<IShellItem> item;
+        if (SUCCEEDED(factory.As(&item)))
+            if (IconImage legacy = legacyShellIcon(item.Get(), !alpha); legacy.valid()) img = std::move(legacy);
     }
     return img;
 }

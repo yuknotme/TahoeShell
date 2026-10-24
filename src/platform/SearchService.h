@@ -21,6 +21,9 @@ struct SearchItem {
     // Другие имена, по которым тоже находится: английское (имя ярлыка «Пуска», описание программы, перевод), имя exe,
     // синонимы. В интерфейсе не показываются
     std::vector<std::wstring> aliases;
+    // Название — из Windows (программа «Пуска», файл): показывается как есть, без перевода. Свои (действия, разделы
+    // настроек, «Проводник») — строки интерфейса, переводятся
+    bool system = false;
     double score = 0;
 };
 
@@ -38,6 +41,10 @@ public:
 
     // Приложения, действия, настройки, калькулятор — сразу
     std::vector<SearchItem> quick(const std::wstring& query) const;
+    // Режимы Spotlight (⌘1 «Программы», ⌘3 «Действия»): программы по алфавиту, действия — в порядке добавления, а с
+    // набранным — подходящее по релевантности
+    std::vector<SearchItem> browseApps(const std::wstring& filter) const;
+    std::vector<SearchItem> browseActions(const std::wstring& filter) const;
     // Файлы — асинхронно; более новый запрос отменяет старый. По WM_APP_SEARCH — takeFiles(generation)
     uint64_t requestFiles(const std::wstring& query);
     std::vector<SearchItem> takeFiles(uint64_t generation);
@@ -45,6 +52,14 @@ public:
     void refreshApps();
     // Открыли результат — он поднимается в следующих поисках
     void noteLaunch(const SearchItem& item);
+    // Насколько часто и недавно открывали (0 — не открывали): «Предложения» в «Действиях»
+    double usage(const std::wstring& target) const;
+    // Ещё действия (элементы Пункта управления — «control:<ключ>»): находятся и в поиске, и в «Действиях»
+    void addActions(std::vector<SearchItem> items);
+    // Быстрые клавиши действий (Spotlight → «Действия» → «Добавить быстрые клавиши», как у Mac): набрали их ровно —
+    // действие первым (выше калькулятора), начало — заметно выше. Ключ — цель действия, клавиши — в нижнем регистре
+    void setQuickKeys(const std::vector<std::pair<std::wstring, std::wstring>>& keys);
+    static std::wstring normalizeQuickKeys(const std::wstring& keys); // без пробелов по краям, нижний регистр, «ё» = «е»
     bool appsReady() const;
 
     static double match(const std::wstring& text, const std::wstring& query, bool typos = true); // 0 — не подходит
@@ -57,10 +72,19 @@ private:
         int count = 0;
         double last = 0; // секунды с 1970
     };
+    // Набранное и его варианты (другая раскладка, транслитерация) — считаются один раз на запрос
+    struct Query {
+        std::wstring q, alt;
+        std::vector<std::wstring> latin;
+    };
+    static Query prepare(const std::wstring& query);
+    static double relevance(const SearchItem& a, const Query& q); // 0 — не подходит
+    std::vector<SearchItem> browse(const std::wstring& filter, bool apps) const;
     void worker();
     std::vector<SearchItem> enumerateApps();
     std::vector<SearchItem> searchFiles(const std::wstring& query, uint64_t generation);
     double usageBoost(const std::wstring& target) const; // под mutex_
+    double quickBonus(const std::wstring& target, const std::wstring& folded) const; // под mutex_
     void loadUsage();
     void saveUsage() const; // под mutex_
 
@@ -74,6 +98,7 @@ private:
     std::vector<SearchItem> panes_;   // разделы «Системных настроек»
     std::vector<SearchItem> actions_;
     std::unordered_map<std::wstring, Usage> usage_;
+    std::unordered_map<std::wstring, std::wstring> quickKeys_; // действие → быстрые клавиши
     std::wstring fileQuery_;
     std::atomic<uint64_t> fileGen_{0};
     uint64_t doneGen_ = 0;

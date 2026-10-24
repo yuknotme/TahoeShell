@@ -508,10 +508,11 @@ void MenuBar::layout() {
     for (size_t i = 0; i < titles_.size(); ++i) {
         auto& t = titles_[i];
         const Font& f = t.bold ? bold_ : regular_;
-        auto l = design().layout(f, t.title, 2000, H);
+        // Заголовки уже на нужном языке: имя программы, переведённые меню (MenuProvider, lang::trc), меню самой программы
+        auto l = design().layoutRaw(f, t.title, 2000, H);
         if (!l) continue;
         float content = t.logo && design().hasSymbols() ? design().symbolSize("apple.logo", pt(mb.logoFontSize)).width
-                                                       : design().measure(f, t.title);
+                                                       : design().measureRaw(f, t.title);
         float w = content + pad * 2;
         if (x + w > right - pt(16)) break;
         slots_[i].x = x;

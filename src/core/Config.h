@@ -430,6 +430,29 @@ struct SpotlightTheme {
     float listPad = 8, separatorInset = 18;
     float selectionInset = 8, selectionRadius = 14, selectionAlpha = 0.09f;
     int maxRows = 8;
+    // Режимы Tahoe (⌘1…⌘4): кнопки справа от строки и панель режима (theme.json → spotlight)
+    float buttonSize = 53, buttonGap = 10, buttonIcon = 20;
+    float keycapSize = 11, keycapBox = 16.5f, keycapGap = 5.5f, keycapRight = 18.5f, keycapRadius = 4, keycapAlpha = 0.06f;
+    float browseHeight = 546, browseInset = 20, modeIconSize = 23, modeIconX = 31.5f;
+    float menuButton = 21, menuButtonRight = 33, contentTop = 13;
+    float chipHeight = 23.5f, chipTop = 11.5f, chipSize = 14.5f, chipPadH = 8.5f, chipGap = 8.5f, chipRadius = 7.5f, chipMinWidth = 104;
+    float chipAlpha = 0.28f, chipAlphaDark = 0.1f;
+    float sectionSize = 13, sectionHeight = 34;
+    int gridColumns = 5;
+    float gridInset = 16;
+    float appIcon = 61, appRow = 104.5f, appIconY = 39, appLabelY = 86, appLabelSize = 13, appSepAbove = 6, appSepBelow = 11.5f;
+    float appSepInset = 0;
+    float thumbSize = 70, fileRow = 129, thumbY = 36, fileLabelY = 90.5f, fileLabelLine = 18, fileLabelSize = 13;
+    float thumbRadius = 3.5f, thumbShadow = 0.16f;
+    float fileSepAbove = 4, fileSepBelow = 3.5f;
+    float listRow = 56, listIcon = 30, listIconX = 35.5f, listTextX = 71, listTitleSize = 17, listSubtitleSize = 14.5f;
+    float listTitleY = -9.5f, listSubtitleY = 11, listHeader = 35, listHeaderY = 21.5f;
+    float copyButton = 26, copyButtonRight = 31, copyIcon = 13, copyAlpha = 0.11f;
+    float quickKeysHeight = 17, quickKeysSize = 12, quickKeysPadH = 6.5f, quickKeysRadius = 4.5f, quickKeysAlpha = 0.07f;
+    int quickKeysMax = 12;
+    bool appsList = false, filesList = false; // вид «Программ» и «Файлов»: список вместо значков (меню «···»)
+    // Быстрые клавиши действий (user.json → theme.spotlight.quickKeys: {"<цель действия>": "<клавиши>"})
+    std::vector<std::pair<std::wstring, std::wstring>> quickKeys;
 };
 
 // Цвета содержимого на стекле, которое подстраивается под фон (Пункт управления, индикатор громкости,
@@ -695,6 +718,8 @@ struct Motion {
     struct {
         SpringParams show{0.10, 1.0}, hide{0.12, 1.0}, expand{0.27, 0.70}, collapse{0.36, 1.0};
         double expandWidth = 1.09;
+        SpringParams buttons{0.32, 0.78}; // кнопки режимов выплывают из строки и уходят обратно
+        double buttonsStagger = 0.08;
     } spotlight;
     struct {
         double tooltipDelay = 0.6;  // подсказка значка в полосе скрытых значков, с

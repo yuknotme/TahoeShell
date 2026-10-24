@@ -332,12 +332,14 @@ std::vector<MenuItem> DesktopMenu::build(const Context& c) {
         if (!multi && allFs) m.push_back(item(L"Переименовать", "pencil", [this, idx = f.index] { rename(idx); }));
         if (allFs) {
             const std::wstring zipTitle = multi ? lang::trf(L"Сжать {0}", {objects(c.items.size())}) : lang::trf(L"Сжать файл {0}", {lang::quoted(f.name)});
-            m.push_back(item(zipTitle, "doc.zipper", [this, paths] {
+            MenuItem zip = item(zipTitle, "doc.zipper", [this, paths] {
                 runOp([this, paths] {
                     const std::wstring zip = shellops::compress(paths);
                     if (!zip.empty()) postUi([this, zip] { selectAfter({zip}); });
                 });
-            }));
+            });
+            zip.raw = true; // уже переведено, внутри — имя файла
+            m.push_back(std::move(zip));
             m.push_back(item(L"Дублировать", "plus.square.on.square", [this, paths, owner] {
                 runOp([this, paths, owner] {
                     auto out = shellops::duplicate(paths, owner);

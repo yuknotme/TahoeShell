@@ -642,7 +642,7 @@ void InfoWindow::drawBody(ID2D1DeviceContext* d2d, float a) {
                     d2d->FillRectangle(D2D1::RectF(x0, y, right, y + std::max(1.0f, P(0.5f))), col(sep, a));
                     design().drawSymbol(d2d, acc.group ? "person.2.fill" : "person.crop.circle", D2D1::Point2F(x0 + P(14), y + rowH / 2), P(10),
                                         col(pal.secondaryLabel, a));
-                    design().drawText(d2d, smallFont, acc.name, D2D1::RectF(x0 + P(24), y, split - P(4), y + rowH), col(pal.label, a));
+                    design().drawTextRaw(d2d, smallFont, acc.name, D2D1::RectF(x0 + P(24), y, split - P(4), y + rowH), col(pal.label, a));
                     design().drawText(d2d, smallFont, acc.rights, D2D1::RectF(split + P(8), y, right - P(4), y + rowH), col(pal.label, a));
                 }
                 y += rowH + P(8);

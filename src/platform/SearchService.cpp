@@ -517,24 +517,8 @@ std::vector<SearchItem> SearchService::quick(const std::wstring& query) const {
         it.score = 1000;
         out.push_back(it);
     }
-    // Набрано не в той раскладке — ищем и так: чуть ниже, чтобы набранное как есть было выше. Английское название
-    // русскими буквами («дискорд», «телеграм») — латиницей, ещё ниже
-    const std::wstring alt = otherLayout(q);
-    const std::vector<std::wstring> latin = transliterate(q);
-    auto best = [&](const SearchItem& a, const std::wstring& query, bool typos) {
-        // По названию, по названию на языке интерфейса (у разделов и действий «System Settings» находится и
-        // по-английски) и по другим именам — немного ниже
-        double s = std::max(match(a.title, query, typos), match(lang::tr(a.title), query, typos));
-        for (const std::wstring& name : a.aliases) s = std::max(s, match(name, query, typos) * 0.9);
-        return s;
-    };
-    // Опечатки — только в набранном как есть: в другой раскладке и в транслитерации их допуск находил бы случайное
-    auto score = [&](const SearchItem& a) {
-        double s = best(a, q, true);
-        if (!alt.empty()) s = std::max(s, best(a, alt, false) * 0.95);
-        for (const std::wstring& l : latin) s = std::max(s, best(a, l, false) * 0.85);
-        return s;
-    };
+    const Query prepared = prepare(q);
+    auto score = [&](const SearchItem& a) { return relevance(a, prepared); };
     std::lock_guard lock(mutex_);
     auto take = [&](const std::vector<SearchItem>& list, double bonus) {
         for (const SearchItem& a : list) {
@@ -548,15 +532,81 @@ std::vector<SearchItem> SearchService::quick(const std::wstring& query) const {
     };
     take(apps_, 10);
     take(panes_, 3);
+    const std::wstring folded = fold(prepared.q);
     for (const SearchItem& a : actions_) {
         const double s = score(a);
-        if (s <= 0) continue;
+        const double quick = quickBonus(a.target, folded);
+        if (s <= 0 && quick <= 0) continue;
         SearchItem it = a;
         it.aliases.clear();
-        it.score = s + (a.kind == SearchItem::Kind::Setting ? 3 : a.kind == SearchItem::Kind::App ? 10 : 5) + usageBoost(a.target);
+        it.score = std::max(0.0, s) + (a.kind == SearchItem::Kind::Setting ? 3 : a.kind == SearchItem::Kind::App ? 10 : 5) + usageBoost(a.target) + quick;
         out.push_back(std::move(it));
     }
     std::stable_sort(out.begin(), out.end(), [](const SearchItem& a, const SearchItem& b) { return a.score > b.score; });
+    return out;
+}
+
+SearchService::Query SearchService::prepare(const std::wstring& query) {
+    Query r;
+    r.q = query;
+    while (!r.q.empty() && r.q.back() == L' ') r.q.pop_back();
+    while (!r.q.empty() && r.q.front() == L' ') r.q.erase(r.q.begin());
+    // Набрано не в той раскладке — ищем и так: чуть ниже, чтобы набранное как есть было выше. Английское название
+    // русскими буквами («дискорд», «телеграм») — латиницей, ещё ниже
+    r.alt = otherLayout(r.q);
+    r.latin = transliterate(r.q);
+    return r;
+}
+
+double SearchService::relevance(const SearchItem& a, const Query& q) {
+    auto best = [&](const std::wstring& query, bool typos) {
+        // По названию, по названию на языке интерфейса (у разделов и действий «System Settings» находится и
+        // по-английски) и по другим именам — немного ниже
+        // Название программы Windows не переводится — переводить только свои строки
+        double s = match(a.title, query, typos);
+        if (!a.system) s = std::max(s, match(lang::tr(a.title), query, typos));
+        for (const std::wstring& name : a.aliases) s = std::max(s, match(name, query, typos) * 0.9);
+        return s;
+    };
+    // Опечатки — только в набранном как есть: в другой раскладке и в транслитерации их допуск находил бы случайное
+    double s = best(q.q, true);
+    if (!q.alt.empty()) s = std::max(s, best(q.alt, false) * 0.95);
+    for (const std::wstring& l : q.latin) s = std::max(s, best(l, false) * 0.85);
+    return s;
+}
+
+std::vector<SearchItem> SearchService::browseApps(const std::wstring& filter) const { return browse(filter, true); }
+std::vector<SearchItem> SearchService::browseActions(const std::wstring& filter) const { return browse(filter, false); }
+
+std::vector<SearchItem> SearchService::browse(const std::wstring& filter, bool apps) const {
+    const Query q = prepare(filter);
+    std::vector<SearchItem> out;
+    {
+        std::lock_guard lock(mutex_);
+        const std::wstring folded = fold(q.q);
+        auto add = [&](const SearchItem& a) {
+            if (apps ? a.kind != SearchItem::Kind::App : a.kind != SearchItem::Kind::Action) return;
+            SearchItem it = a;
+            it.score = q.q.empty() ? 0 : relevance(a, q) + quickBonus(a.target, folded);
+            if (!q.q.empty() && it.score <= 0) return;
+            it.score += usageBoost(a.target) * 0.01; // равные по совпадению — чаще открываемое выше
+            out.push_back(std::move(it)); // другие имена остаются: по ним «Программы» узнают недавние программы журнала
+        };
+        if (apps)
+            for (const SearchItem& a : apps_) add(a);
+        for (const SearchItem& a : actions_) add(a); // свои программы (Системные настройки, Проводник) и действия
+    }
+    // Без набранного программы — по алфавиту, как у Mac, а действия — в своём порядке (разделами: система, элементы
+    // Пункта управления по каталогу); с набранным — по релевантности
+    if (q.q.empty() && !apps) return out;
+    if (q.q.empty())
+        std::stable_sort(out.begin(), out.end(), [](const SearchItem& a, const SearchItem& b) {
+            const std::wstring x = a.system ? a.title : lang::tr(a.title), y = b.system ? b.title : lang::tr(b.title);
+            return CompareStringEx(LOCALE_NAME_USER_DEFAULT, LINGUISTIC_IGNORECASE | SORT_DIGITSASNUMBERS, x.c_str(), (int)x.size(), y.c_str(),
+                                   (int)y.size(), nullptr, nullptr, 0) == CSTR_LESS_THAN;
+        });
+    else
+        std::stable_sort(out.begin(), out.end(), [](const SearchItem& a, const SearchItem& b) { return a.score > b.score; });
     return out;
 }
 
@@ -568,6 +618,39 @@ double SearchService::usageBoost(const std::wstring& target) const {
     const double age = nowSeconds() - it->second.last;
     if (age >= 0 && age < 7 * 86400.0) b += 3.0 * (1.0 - age / (7 * 86400.0));
     return b;
+}
+
+std::wstring SearchService::normalizeQuickKeys(const std::wstring& keys) {
+    std::wstring k = keys;
+    while (!k.empty() && iswspace(k.back())) k.pop_back();
+    while (!k.empty() && iswspace(k.front())) k.erase(k.begin());
+    return fold(k);
+}
+
+void SearchService::setQuickKeys(const std::vector<std::pair<std::wstring, std::wstring>>& keys) {
+    std::lock_guard lock(mutex_);
+    quickKeys_.clear();
+    for (const auto& [target, k] : keys)
+        if (const std::wstring n = normalizeQuickKeys(k); !n.empty()) quickKeys_[target] = n;
+}
+
+double SearchService::quickBonus(const std::wstring& target, const std::wstring& folded) const {
+    if (folded.empty()) return 0;
+    auto it = quickKeys_.find(target);
+    if (it == quickKeys_.end()) return 0;
+    if (it->second == folded) return 2000;             // набраны ровно быстрые клавиши — первым, выше калькулятора
+    if (it->second.rfind(folded, 0) == 0) return 40;   // начало быстрых клавиш — заметно выше
+    return 0;
+}
+
+double SearchService::usage(const std::wstring& target) const {
+    std::lock_guard lock(mutex_);
+    return usageBoost(target);
+}
+
+void SearchService::addActions(std::vector<SearchItem> items) {
+    std::lock_guard lock(mutex_);
+    for (SearchItem& it : items) actions_.push_back(std::move(it));
 }
 
 void SearchService::noteLaunch(const SearchItem& item) {
@@ -710,6 +793,7 @@ std::vector<SearchItem> SearchService::enumerateApps() {
                 SearchItem it;
                 it.kind = SearchItem::Kind::App;
                 it.title = n;
+                it.system = true;
                 it.target = L"aumid:" + pn;
                 it.icon = it.target;
                 it.detail = L"Приложение";
@@ -795,6 +879,7 @@ std::vector<SearchItem> SearchService::searchFiles(const std::wstring& query, ui
             SearchItem it;
             it.kind = (attrs & SFGAO_FOLDER) ? SearchItem::Kind::Folder : SearchItem::Kind::File;
             it.title = name;
+            it.system = true;
             std::wstring p = path;
             it.target = p;
             it.icon = p;

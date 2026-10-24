@@ -21,6 +21,7 @@ public:
 
 protected:
     std::wstring title_;
+    bool titleRaw_ = false;         // заголовок — имя файла (или уже собранная строка с ним): без перевода
     ComPtr<ID2D1Bitmap> titleIcon_; // значок слева от заголовка
     bool panel_ = false;            // панель: только «закрыть», мелкий серый заголовок («Параметры вида»)
     float width_ = 0, height_ = 0;  // px

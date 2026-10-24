@@ -12,7 +12,10 @@ namespace tahoe {
 // доступа» (кто и что может — из ACL; «Изменить…» — вкладка «Безопасность» Windows). Внизу — «Свойства Windows…»
 class InfoWindow : public TahoeWindow {
 public:
-    InfoWindow() { windowTitle = L"Свойства"; }
+    InfoWindow() {
+        windowTitle = L"Свойства";
+        titleRaw_ = true; // «<имя> — свойства»: шаблон переведён, внутри — имя файла
+    }
     void setAppWindow(HWND app) { app_ = app; }
     // Открыть (или вывести вперёд, если уже открыто для этого объекта) у точки at
     void openFor(const std::wstring& parsing, const MonitorInfo& monitor, POINT at);

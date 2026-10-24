@@ -650,9 +650,37 @@ bool Config::load(const std::wstring& dir) {
                  {"titleBaseline", &s.titleBaseline}, {"subtitleBaseline", &s.subtitleBaseline},
                  {"singleBaseline", &s.singleBaseline}, {"listPad", &s.listPad}, {"separatorInset", &s.separatorInset},
                  {"selectionInset", &s.selectionInset}, {"selectionRadius", &s.selectionRadius},
-                 {"selectionAlpha", &s.selectionAlpha}})
+                 {"selectionAlpha", &s.selectionAlpha}, {"buttonSize", &s.buttonSize}, {"buttonGap", &s.buttonGap},
+                 {"buttonIcon", &s.buttonIcon}, {"keycapSize", &s.keycapSize}, {"keycapBox", &s.keycapBox},
+                 {"keycapGap", &s.keycapGap}, {"keycapRight", &s.keycapRight}, {"keycapRadius", &s.keycapRadius},
+                 {"keycapAlpha", &s.keycapAlpha}, {"browseHeight", &s.browseHeight}, {"browseInset", &s.browseInset},
+                 {"modeIconSize", &s.modeIconSize}, {"modeIconX", &s.modeIconX}, {"menuButton", &s.menuButton},
+                 {"menuButtonRight", &s.menuButtonRight}, {"contentTop", &s.contentTop}, {"chipHeight", &s.chipHeight},
+                 {"chipTop", &s.chipTop}, {"chipSize", &s.chipSize}, {"chipPadH", &s.chipPadH}, {"chipGap", &s.chipGap},
+                 {"chipRadius", &s.chipRadius}, {"chipMinWidth", &s.chipMinWidth}, {"chipAlpha", &s.chipAlpha}, {"chipAlphaDark", &s.chipAlphaDark},
+                 {"sectionSize", &s.sectionSize}, {"sectionHeight", &s.sectionHeight}, {"gridInset", &s.gridInset},
+                 {"appIcon", &s.appIcon}, {"appRow", &s.appRow}, {"appIconY", &s.appIconY}, {"appLabelY", &s.appLabelY},
+                 {"appLabelSize", &s.appLabelSize}, {"appSepAbove", &s.appSepAbove}, {"appSepBelow", &s.appSepBelow}, {"appSepInset", &s.appSepInset},
+                 {"thumbSize", &s.thumbSize}, {"fileRow", &s.fileRow}, {"thumbY", &s.thumbY}, {"fileLabelY", &s.fileLabelY},
+                 {"fileLabelLine", &s.fileLabelLine}, {"fileLabelSize", &s.fileLabelSize}, {"thumbRadius", &s.thumbRadius}, {"thumbShadow", &s.thumbShadow}, {"fileSepAbove", &s.fileSepAbove},
+                 {"fileSepBelow", &s.fileSepBelow}, {"listRow", &s.listRow}, {"listIcon", &s.listIcon},
+                 {"listIconX", &s.listIconX}, {"listTextX", &s.listTextX}, {"listTitleSize", &s.listTitleSize},
+                 {"listSubtitleSize", &s.listSubtitleSize}, {"listTitleY", &s.listTitleY}, {"listSubtitleY", &s.listSubtitleY},
+                 {"listHeader", &s.listHeader}, {"listHeaderY", &s.listHeaderY}, {"copyButton", &s.copyButton},
+                 {"copyButtonRight", &s.copyButtonRight}, {"copyIcon", &s.copyIcon}, {"copyAlpha", &s.copyAlpha},
+                 {"quickKeysHeight", &s.quickKeysHeight}, {"quickKeysSize", &s.quickKeysSize}, {"quickKeysPadH", &s.quickKeysPadH},
+                 {"quickKeysRadius", &s.quickKeysRadius}, {"quickKeysAlpha", &s.quickKeysAlpha}})
             readF(sp[key], *ptr);
         readI(sp["maxRows"], s.maxRows);
+        readI(sp["gridColumns"], s.gridColumns);
+        s.gridColumns = std::clamp(s.gridColumns, 2, 8);
+        s.appsList = sp["appsView"].str("icons") == "list";
+        s.filesList = sp["filesView"].str("icons") == "list";
+        readI(sp["quickKeysMax"], s.quickKeysMax);
+        s.quickKeysMax = std::clamp(s.quickKeysMax, 1, 32);
+        s.quickKeys.clear();
+        for (const auto& [target, keys] : sp["quickKeys"].fields())
+            if (keys.isString() && !keys.str().empty()) s.quickKeys.push_back({widen(target), widen(keys.str())});
         if (sp["hotkey"].isString()) th.spotlightHotkey = widen(sp["hotkey"].str());
         {
             const Json& res = sp["results"];
@@ -997,6 +1025,9 @@ bool Config::load(const std::wstring& dir) {
         readSpring(m.at("spotlight.expand"), mo.spotlight.expand);
         readSpring(m.at("spotlight.collapse"), mo.spotlight.collapse);
         readD(m.at("spotlight.expandWidth"), mo.spotlight.expandWidth);
+        readSpring(m.at("spotlight.buttons"), mo.spotlight.buttons);
+        readD(m.at("spotlight.buttonsStagger"), mo.spotlight.buttonsStagger);
+        mo.spotlight.buttonsStagger = std::clamp(mo.spotlight.buttonsStagger, 0.0, 0.3);
         md.launchPeriod = std::max(0.1, md.launchPeriod);
         md.attentionPeriod = std::max(0.1, md.attentionPeriod);
         motion_ = mo;

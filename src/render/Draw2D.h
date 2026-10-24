@@ -29,6 +29,10 @@ void drawGlassKnob(ID2D1DeviceContext* d2d, D2D1_POINT_2F c, float knobW, float 
 // Руна Bluetooth линиями толщины символов SF (в SF Symbols нет публичного значка Bluetooth)
 void drawBluetoothRune(ID2D1DeviceContext* d2d, ID2D1Factory1* factory, ID2D1Brush* brush, float cx, float cy, float sizePx);
 
+// Значок «Программ» Spotlight — «A» из трёх палочек, как у App Store (в публичных SF Symbols его нет); heightPx — высота
+// значка (у Mac ≈ кегль символов рядом)
+void drawAppsGlyph(ID2D1DeviceContext* d2d, ID2D1Factory1* factory, ID2D1Brush* brush, float cx, float cy, float heightPx);
+
 // Шестерёнка «Основные» Системных настроек macOS: зубчатое кольцо (18 зубцов), втулка и три спицы
 // sizePx — сторона значка, под которым она рисуется [M] s3
 void drawSettingsGear(ID2D1RenderTarget* d2d, ID2D1Factory1* factory, ID2D1Brush* brush, float cx, float cy, float sizePx);

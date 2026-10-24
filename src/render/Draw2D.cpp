@@ -167,6 +167,26 @@ void drawBluetoothRune(ID2D1DeviceContext* d2d, ID2D1Factory1* factory, ID2D1Bru
     d2d->DrawGeometry(geo.Get(), brush, sw, style.Get());
 }
 
+void drawAppsGlyph(ID2D1DeviceContext* d2d, ID2D1Factory1* factory, ID2D1Brush* brush, float cx, float cy, float heightPx) {
+    // [≈] ms-spotlight-apps (×12): штрихи — в долях высоты значка от его центра; правая палочка проходит поверх
+    // перекладины, левая — поверх правой (там, где одна под другой, — разрывы), под перекладиной — кончик левой
+    struct Stroke { float x0, y0, x1, y1; };
+    static constexpr Stroke kStrokes[] = {
+        {0.082f, -0.422f, -0.196f, 0.167f},   // левая палочка — до перекладины
+        {-0.346f, 0.339f, -0.396f, 0.422f},   // её кончик под перекладиной
+        {-0.101f, -0.422f, -0.024f, -0.278f}, // правая — верх, до левой
+        {0.0625f, -0.161f, 0.404f, 0.444f},   // правая — низ
+        {-0.501f, 0.2f, 0.071f, 0.2f},        // перекладина — слева от правой палочки
+        {0.326f, 0.2f, 0.507f, 0.2f},         // и справа
+    };
+    ComPtr<ID2D1StrokeStyle> style;
+    factory->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND),
+                               nullptr, 0, &style);
+    const float h = heightPx;
+    for (const Stroke& s : kStrokes)
+        d2d->DrawLine(D2D1::Point2F(cx + s.x0 * h, cy + s.y0 * h), D2D1::Point2F(cx + s.x1 * h, cy + s.y1 * h), brush, 0.098f * h, style.Get());
+}
+
 void drawSettingsGear(ID2D1RenderTarget* d2d, ID2D1Factory1* factory, ID2D1Brush* brush, float cx, float cy, float sizePx) {
     // [M] s3, значок 52: кольцо 13.4–16.7 px от центра, 18 зубцов до 19.2, втулка — кольцо 2.0–4.25, спицы ~2 px под
     // углами 2°, 123°, 233° (почти прямые). Доли — от стороны значка

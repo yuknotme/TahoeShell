@@ -132,6 +132,7 @@ std::function<void(std::function<void(std::vector<MenuItem>)>)> MenuProvider::re
                 for (const RecentItem& r : list) {
                     MenuItem m;
                     m.title = r.name;
+                    m.raw = true; // имя программы или документа
                     // Программа с двойником на Mac — значок Apple из выгрузки, как в Dock
                     std::wstring apple;
                     if (!docs) {
@@ -192,6 +193,7 @@ std::vector<MenuItem> MenuProvider::buildItems(const Json& items, const AppConte
                     GetWindowTextW(w.hwnd, title, (int)std::size(title));
                     MenuItem m;
                     m.title = title[0] ? title : ctx.name;
+                    m.raw = true; // заголовок окна
                     m.checked = w.hwnd == ctx.hwnd;
                     HWND target = w.hwnd;
                     m.action = [target] { activateWindow(target); };
@@ -206,6 +208,7 @@ std::vector<MenuItem> MenuProvider::buildItems(const Json& items, const AppConte
         // Пункты меню из config/menus — переводом «меню|…»: «Отменить» в меню — Undo, а не Cancel. Где одна строка в разных
         // меню по-английски разная («Увеличить»: в «Виде» — Zoom In, в «Окне» — Zoom), у пункта свой "en"
         m.title = substitute(lang::en() && j["en"].isString() ? widen(j["en"].str()) : lang::trc(L"меню", widen(j["title"].str(""))), ctx);
+        m.raw = true; // уже переведено (trc), имя программы подставлено — второй раз через таблицу не нужно
         m.enabled = j["enabled"].boolean(true);
         if (j["icon"].isString()) {
             m.icon = j["icon"].str();
@@ -283,6 +286,7 @@ std::vector<MenuItem> readNativeMenu(HWND hwnd, HMENU menu, int index, bool mac)
         MenuItem m;
         std::wstring keyText;
         splitNativeTitle(text, m.title, keyText);
+        m.raw = true; // меню самой программы — на её языке
         KeyCombo combo = parseKeys(keyText);
         m.shortcut = combo.valid() ? formatShortcut(combo, mac) : keyText;
         m.enabled = !(mii.fState & (MFS_DISABLED | MFS_GRAYED));

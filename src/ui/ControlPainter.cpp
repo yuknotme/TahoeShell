@@ -152,10 +152,10 @@ void ControlPainter::bluetoothRune(float cx, float cy, float sizePx, D2D1_COLOR_
 }
 
 void ControlPainter::textAt(const std::wstring& s, float sizePt, DWRITE_FONT_WEIGHT w, float x, float baseline, float maxW, D2D1_COLOR_F c,
-                            float animScale, bool add) {
+                            float animScale, bool add, bool raw) {
     if (s.empty()) return;
     Font f = design().font(sizePt, scale_ * animScale, w);
-    auto lay = design().layout(f, s, std::max(1.0f, maxW), f.lineHeight * 2);
+    auto lay = raw ? design().layoutRaw(f, s, std::max(1.0f, maxW), f.lineHeight * 2) : design().layout(f, s, std::max(1.0f, maxW), f.lineHeight * 2);
     if (!lay) return;
     ComPtr<IDWriteInlineObject> dots;
     env_.dev->dwrite->CreateEllipsisTrimmingSign(f.format.Get(), &dots);

@@ -1760,6 +1760,183 @@ void App::startSelfTest() {
     }});
     S.push_back({300, [=]() mutable { spotlight_.testType(L"\x1b\x1b"); }});
     S.push_back({400, [=]() mutable { check(!spotlight_.isOpen(), "…and Esc still clears and closes"); }});
+    // Режимы Spotlight Tahoe: курсор над строкой — кнопки выплывают; кнопка и Ctrl+1…4 — панели. Снимки «Файлов» и
+    // «Буфера обмена» — со своими тестовыми записями: личные файлы и содержимое буфера на снимки не попадают
+    S.push_back({100, [=]() mutable { toggleSpotlight(); }});
+    S.push_back({400, [=]() mutable {
+        check(spotlight_.isOpen() && spotlight_.buttonsShown() < 0.01f, "Spotlight: no mode buttons until the pointer is over the bar");
+        const POINT b = spotlight_.testBarPoint();
+        spotlight_.testMouse(WM_MOUSEMOVE, (float)b.x, (float)b.y);
+    }});
+    S.push_back({700, [=]() mutable {
+        check(spotlight_.buttonsShown() > 0.95f, "Spotlight: the pointer over the bar brings out the four mode buttons (as on the Mac)");
+        {
+            const auto& st = cfg_.theme().spotlight;
+            bool even = true;
+            for (int i = 0; i < 3; ++i)
+                even &= std::abs((float)(spotlight_.testButtonPoint(i + 1).x - spotlight_.testButtonPoint(i).x) - (st.buttonSize + st.buttonGap)) <= 1.5f;
+            check(even, "…evenly, a button and a gap apart (none overlap)");
+        }
+        const POINT p = spotlight_.testButtonPoint(1);
+        spotlight_.testMouse(WM_MOUSEMOVE, (float)p.x, (float)p.y);
+        check(spotlight_.hoveredButton() == 1 && spotlight_.placeholderText() == L"Файлы", "…the button under the pointer names its mode in the field");
+        spotlight_.requestSnapshot(dir + L"spotlight-buttons.png", nullptr);
+    }});
+    S.push_back({300, [=]() mutable {
+        const POINT p = spotlight_.testButtonPoint(0);
+        spotlight_.testMouse(WM_MOUSEMOVE, (float)p.x, (float)p.y);
+        spotlight_.testMouse(WM_LBUTTONDOWN, (float)p.x, (float)p.y);
+        spotlight_.testMouse(WM_LBUTTONUP, (float)p.x, (float)p.y);
+        check(spotlight_.mode() == Spotlight::Mode::Apps, "…a click on «Программы» opens the apps panel");
+    }});
+    S.push_back({1000, [=]() mutable {
+        note("spotlight apps: " + std::to_string(spotlight_.browseCount()) + " cells in " + std::to_string(spotlight_.browseSections()) +
+             " sections, recent " + (spotlight_.recentArrived() ? "arrived" : "not yet"));
+        check(!search_.appsReady() || spotlight_.browseCount() >= 3, "Spotlight «Программы»: all apps in a grid");
+        check(spotlight_.buttonsShown() < 0.05f, "…the mode buttons went back into the bar");
+        spotlight_.requestSnapshot(dir + L"spotlight-apps.png", nullptr);
+    }});
+    S.push_back({200, [=]() mutable {
+        spotlight_.testKey(VK_RIGHT); // ничего не выбрано — первый
+        spotlight_.testKey(VK_RIGHT);
+        const int one = spotlight_.browseSelection();
+        spotlight_.testKey(VK_DOWN);
+        const int down = spotlight_.browseSelection();
+        check(spotlight_.browseCount() < 3 || (one == 1 && down > one), "Spotlight «Программы»: arrows move through the grid (→ by one, ↓ by a row)");
+        spotlight_.testType(L"zqxzqx");
+    }});
+    S.push_back({300, [=]() mutable {
+        check(spotlight_.browseCount() == 0, "…typing filters the apps");
+        spotlight_.testType(L"\x1b");
+        check(spotlight_.mode() == Spotlight::Mode::Apps && spotlight_.testEdit().text().empty(), "…Esc clears the filter first, the panel stays");
+        spotlight_.testSetList(true);
+    }});
+    S.push_back({300, [=]() mutable { spotlight_.requestSnapshot(dir + L"spotlight-apps-list.png", nullptr); }});
+    S.push_back({300, [=]() mutable {
+        spotlight_.testSetList(false);
+        const POINT m = spotlight_.testMenuButtonPoint();
+        spotlight_.testMouse(WM_LBUTTONDOWN, (float)m.x, (float)m.y);
+        spotlight_.testMouse(WM_LBUTTONUP, (float)m.x, (float)m.y);
+        check(menus_.depth() == 1, "Spotlight «Программы»: «···» opens the view menu (icons / list)");
+    }});
+    S.push_back({300, [=]() mutable {
+        menus_.closeAll(false);
+        spotlight_.testKey('2', TextEdit::kCtrl);
+        check(spotlight_.mode() == Spotlight::Mode::Files, "Spotlight: Ctrl+2 — «Файлы» (⌘2 on the Mac)");
+    }});
+    S.push_back({1200, [=]() mutable {
+        // Настоящие недавние документы — только счёт; на снимок — файлы самого TahoeShell
+        note("spotlight files: " + std::to_string(spotlight_.browseCount()) + " recent documents, " + std::to_string(spotlight_.chipCount()) + " app chips");
+        check(spotlight_.recentArrived(), "Spotlight «Файлы»: recent documents arrive from the background thread");
+        auto r = std::make_unique<SpotlightRecent>();
+        const std::wstring repo = opts_.configDir.substr(0, opts_.configDir.find_last_of(L"\\/"));
+        const wchar_t* files[] = {L"reference\\tahoe-2025\\ms-spotlight-files.png", L"reference\\macstories\\finder-tahoe-2x.png", L"docs\\architecture.md",
+                                  L"reference\\macstories\\dock-2x.png", L"config\\theme.json", L"reference\\tahoe-2025\\ms-spotlight-apps.png",
+                                  L"docs\\motion-spec.md", L"reference\\macstories\\purple-2x.png", L"docs\\design-system.md",
+                                  L"reference\\macstories\\menubar-wallpapers.png", L"README.md", L"config\\motion.json"};
+        for (const wchar_t* f : files) {
+            const std::wstring path = repo + L"\\" + f;
+            if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+            const size_t slash = path.find_last_of(L'\\');
+            r->lists.docs.push_back(RecentItem{path.substr(slash + 1), path, fileTimeNow()});
+            r->docApps.push_back(defaultAppName(path));
+        }
+        const size_t fake = r->lists.docs.size();
+        spotlight_.testSetRecent(std::move(r));
+        check(fake == 0 || spotlight_.browseCount() == (int)fake, "…they show in a grid, newest first");
+    }});
+    S.push_back({700, [=]() mutable { spotlight_.requestSnapshot(dir + L"spotlight-files.png", nullptr); }});
+    S.push_back({300, [=]() mutable {
+        spotlight_.testKey('3', TextEdit::kCtrl);
+        note("spotlight actions: " + std::to_string(spotlight_.browseCount()) + " in " + std::to_string(spotlight_.browseSections()) + " sections");
+        check(spotlight_.mode() == Spotlight::Mode::Actions && spotlight_.browseCount() >= 10 && spotlight_.browseSections() >= 3,
+              "Spotlight «Действия»: actions in sections — suggestions, system, Control Center items by app");
+    }});
+    S.push_back({700, [=]() mutable { spotlight_.requestSnapshot(dir + L"spotlight-actions.png", nullptr); }});
+    S.push_back({300, [=]() mutable { spotlight_.testType(L"тёмн"); }});
+    S.push_back({300, [=]() mutable {
+        check(spotlight_.browseCount() >= 1 && spotlight_.browseTitle(0) == L"Тёмный режим",
+              "…search finds Control Center items as actions («тёмн» → Тёмный режим)");
+        // Быстрые клавиши (как «Add quick keys» у Mac): плашка справа в строке, набор, ↩ (в нижний регистр)
+        spotlight_.testQuickKeys(0, L"ТМ");
+        check(spotlight_.quickKeysOf(L"control:appearance") == L"тм", "Spotlight «Действия»: quick keys are set right in the row (Тёмный режим → «тм»)");
+    }});
+    S.push_back({300, [=]() mutable { spotlight_.requestSnapshot(dir + L"spotlight-quickkeys.png", nullptr); }});
+    S.push_back({300, [=]() mutable {
+        spotlight_.testType(L"\x1b");
+        spotlight_.testKey('4', TextEdit::kCtrl);
+        check(spotlight_.mode() == Spotlight::Mode::Clipboard, "Spotlight: Ctrl+4 — «Буфер обмена»");
+    }});
+    S.push_back({1500, [=]() mutable {
+        // Настоящий журнал — только ответил ли он и сколько записей; на снимок — свои записи
+        note(std::string("spotlight clipboard: ") + (spotlight_.clipboardArrived() ? "answered" : "no answer") + ", " +
+             std::to_string(spotlight_.browseCount()) + " items");
+        check(spotlight_.clipboardArrived(), "Spotlight «Буфер обмена»: the Windows clipboard history answers (or says why not)");
+        const std::wstring repo = opts_.configDir.substr(0, opts_.configDir.find_last_of(L"\\/"));
+        const uint64_t now = fileTimeNow(), minute = 600000000ull;
+        std::vector<ClipItem> clips;
+        ClipItem a;
+        a.kind = ClipItem::Kind::Text;
+        a.id = L"t1";
+        a.text = L"Spotlight в Tahoe — четыре режима: программы, файлы, действия и буфер обмена";
+        a.time = now - 2 * minute;
+        clips.push_back(a);
+        ClipItem l;
+        l.kind = ClipItem::Kind::Link;
+        l.id = L"t2";
+        l.text = L"https://www.apple.com/macos/macos-tahoe-26/";
+        l.time = now - 5 * minute;
+        clips.push_back(l);
+        ClipItem im;
+        im.kind = ClipItem::Kind::Image;
+        im.id = L"t3";
+        im.format = L"PNG";
+        im.time = now - 9 * minute;
+        const IconImage pic = IconLoader::loadNow(L"thumb:" + repo + L"\\reference\\macstories\\purple-2x.png", 128, {});
+        if (pic.valid()) {
+            im.thumbW = pic.width;
+            im.thumbH = pic.height;
+            im.thumb = pic.pixels;
+        }
+        clips.push_back(im);
+        ClipItem f;
+        f.kind = ClipItem::Kind::Files;
+        f.id = L"t4";
+        f.text = L"architecture.md";
+        f.path = repo + L"\\docs\\architecture.md";
+        f.files = 1;
+        f.time = now - 30 * minute;
+        clips.push_back(f);
+        ClipItem code;
+        code.kind = ClipItem::Kind::Text;
+        code.id = L"t5";
+        code.text = L"  .\\build.ps1\r\n  .\\run.ps1";
+        code.time = now - 26 * 60 * minute;
+        clips.push_back(code);
+        spotlight_.testSetClips(std::move(clips), ClipboardHistory::Status::Ok);
+        check(spotlight_.browseCount() == 5 && spotlight_.browseTitle(4) == L".\\build.ps1",
+              "…entries show as rows: the first line of text, links, pictures, files");
+    }});
+    S.push_back({500, [=]() mutable { spotlight_.requestSnapshot(dir + L"spotlight-clipboard.png", nullptr); }});
+    S.push_back({300, [=]() mutable { spotlight_.testType(L"tahoe"); }});
+    S.push_back({300, [=]() mutable {
+        check(spotlight_.browseCount() == 2, "…typing filters the clipboard history");
+        spotlight_.testType(L"\x1b");
+        spotlight_.testSetClips({}, ClipboardHistory::Status::Disabled);
+    }});
+    S.push_back({300, [=]() mutable { spotlight_.requestSnapshot(dir + L"spotlight-clipboard-off.png", nullptr); }});
+    S.push_back({300, [=]() mutable {
+        spotlight_.testType(L"\b");
+        check(spotlight_.mode() == Spotlight::Mode::Search, "Spotlight: Backspace in an empty mode field — back to the search bar");
+        spotlight_.testKey('3', TextEdit::kCtrl);
+        spotlight_.testType(L"\x1b");
+        check(spotlight_.mode() == Spotlight::Mode::Search && spotlight_.isOpen(), "…Esc in an empty mode — back to the bar too");
+        spotlight_.testType(L"тм");
+        check(spotlight_.resultCount() >= 1 && spotlight_.resultTitle(0) == L"Тёмный режим", "Spotlight: typing the quick keys «тм» puts the action first");
+        spotlight_.setQuickKeys({});
+        spotlight_.testType(L"\x1b\x1b");
+    }});
+    S.push_back({400, [=]() mutable { check(!spotlight_.isOpen(), "…and Esc on the empty bar closes Spotlight"); }});
     // Поиск Spotlight глубже названия: английское имя программы (имя ярлыка «Пуска»), неверная раскладка, опечатка,
     // разделы «Системных настроек» по-русски и по-английски, Проводник (его нет в списке приложений Windows)
     S.push_back({100, [=]() mutable {

@@ -19,6 +19,10 @@ struct RecentLists {
 
 // count — сколько показать в каждом разделе; clearedAt — FILETIME «Очистить меню»: что раньше — не показываем
 RecentLists readRecentItems(size_t count, uint64_t clearedAt);
+// То же с разным числом программ и документов (Spotlight: пять недавних программ и все недавние документы)
+RecentLists readRecentItems(size_t apps, size_t docs, uint64_t clearedAt);
+// Программа, которая открывает файл по двойному щелчку («Фотографии», «Блокнот»); пусто — не назначена
+std::wstring defaultAppName(const std::wstring& path);
 uint64_t fileTimeNow();
 
 } // namespace tahoe
