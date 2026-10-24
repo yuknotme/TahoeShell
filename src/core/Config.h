@@ -659,6 +659,7 @@ struct Motion {
         double blink = 0.065;
         double submenuDelay = 0.08;
         double asyncWait = 0.15; // подменю, чьи пункты приходят позже: дольше — сначала «Загрузка…»
+        double clickToOpen = 0.30; // меню на нажатии: отпустили быстрее, не сдвинув мышь, — щелчок, меню остаётся открытым
         SpringParams barTextColor{0.35, 1.0};
         // Автоскрытие строки меню: курсор у верхнего края дольше barShowDelay — выезжает; ушёл — уезжает через barHideDelay
         double barShowDelay = 0.15, barHideDelay = 0.25;

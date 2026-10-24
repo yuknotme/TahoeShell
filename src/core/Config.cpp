@@ -944,6 +944,8 @@ bool Config::load(const std::wstring& dir) {
         readD(m.at("menu.submenuDelay"), mo.menu.submenuDelay);
         readD(m.at("menu.asyncWait"), mo.menu.asyncWait);
         mo.menu.asyncWait = std::clamp(mo.menu.asyncWait, 0.0, 2.0);
+        readD(m.at("menu.clickToOpen"), mo.menu.clickToOpen);
+        mo.menu.clickToOpen = std::clamp(mo.menu.clickToOpen, 0.0, 2.0);
         readD(m.at("trayPopup.tooltipDelay"), mo.trayPopup.tooltipDelay);
         mo.trayPopup.tooltipDelay = std::clamp(mo.trayPopup.tooltipDelay, 0.0, 5.0);
         readSpring(m.at("menuBar.textColor"), mo.menu.barTextColor);

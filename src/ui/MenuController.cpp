@@ -92,6 +92,13 @@ void MenuController::openFromBar(MenuBar* bar, int titleIndex) {
     openRoot(bar->buildMenu(titleIndex), anchor, bar->monitor(), bar->backdrop());
 }
 
+void MenuController::armPressRelease(POINT press) {
+    if (depth_ == 0) return;
+    pressArmed_ = true;
+    pressPt_ = press;
+    pressAt_ = GetTickCount64();
+}
+
 void MenuController::openAt(std::vector<MenuItem> items, POINT anchor, const MonitorInfo& monitor, Backdrop* backdrop, bool above,
                             int flipRightX) {
     if (bar_) bar_->setOpenIndex(-1);
@@ -157,6 +164,7 @@ void MenuController::closeAll(bool animated) {
     const bool wasOpen = depth_ > 0;
     for (int l = 0; l < depth_; ++l) panel(l).close(animated);
     depth_ = 0;
+    pressArmed_ = false;
     pendingLevel_ = pendingIndex_ = -1;
     async_ = {};
     if (bar_) bar_->setOpenIndex(-1);
@@ -222,6 +230,7 @@ bool MenuController::onMouse(WPARAM msg, POINT pt) {
     }
     case WM_LBUTTONDOWN:
     case WM_RBUTTONDOWN:
+        pressArmed_ = false; // новое нажатие — прежний щелчок, открывший меню, позади
         mouseDownInside_ = level >= 0;
         if (level >= 0) return true;
         if (bar_) {
@@ -236,6 +245,17 @@ bool MenuController::onMouse(WPARAM msg, POINT pt) {
         return true;
     case WM_LBUTTONUP:
     case WM_RBUTTONUP:
+        if (pressArmed_) {
+            // Отпускание нажатия, которое открыло меню (кнопка выбора)
+            pressArmed_ = false;
+            const bool click = GetTickCount64() - pressAt_ < (ULONGLONG)(env_.cfg->motion().menu.clickToOpen * 1000) &&
+                               std::abs(pt.x - pressPt_.x) <= GetSystemMetrics(SM_CXDRAG) && std::abs(pt.y - pressPt_.y) <= GetSystemMetrics(SM_CYDRAG);
+            if (click) return true; // щелчок — меню остаётся открытым
+            if (level < 0) {
+                closeAll(true); // подержали и отпустили мимо меню — без выбора
+                return true;
+            }
+        }
         if (level >= 0) {
             int idx = panel(level).itemAt(pt);
             if (idx >= 0) activate(level, idx);

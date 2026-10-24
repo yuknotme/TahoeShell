@@ -203,6 +203,8 @@ private:
     void ensureLayers();
     void applyQuery();
     void openPopup(const Row& r, RectF control);
+    void openFooterMenu(const FooterButton& fb);
+    void armMenuPress();
     void revealSideItem();                      // выбранный раздел — в видимую часть боковой панели
     // Свои символы значков (tahoe.flower, tahoe.accessibility, tahoe.lockscreen, tahoe.ethernet): s — сторона значка
     void drawTahoeGlyph(ID2D1DeviceContext* d2d, const std::string& name, ID2D1Brush* b, float cx, float cy, float s);

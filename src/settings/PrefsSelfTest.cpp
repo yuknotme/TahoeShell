@@ -4,6 +4,7 @@
 #include "core/Log.h"
 #include "core/Lang.h"
 #include "core/Paths.h"
+#include "platform/InputHooks.h"
 #include "settings/PrefsApp.h"
 #include "settings/PrefsBuild.h"
 
@@ -234,6 +235,44 @@ void PrefsApp::startSelfTest() {
             win_.testClick(r.x + 18, r.y + 10 + 16 + 6 + 22 * 2 + 11);
             check(g_gallery.radio == "c", "gallery: clicking a radio option selects it");
         }
+    });
+    // Кнопка выбора [M] (NSPopUpButton): меню открывается на нажатии; быстрый щелчок оставляет его открытым, а «нажал —
+    // подержал — отпустил на пункте» выбирает пункт. Отпускание меню получает из хука мыши — здесь как от пользователя
+    step(100, [this] {
+        RectF r;
+        win_.testReveal("g.popup");
+        const bool found = win_.testFindControl("g.popup", r);
+        check(found, "gallery: popup button is laid out");
+        if (!found) return;
+        win_.testMouse(WM_LBUTTONDOWN, r.x + r.w / 2, r.y + r.h / 2);
+        check(menus_.depth() == 1, "popup button: the menu opens on press, not on release");
+        POINT at;
+        GetCursorPos(&at);
+        InputHooks::get().testMouse(WM_LBUTTONUP, at);
+        win_.testMouse(WM_LBUTTONUP, r.x + r.w / 2, r.y + r.h / 2);
+    });
+    step(250, [this] {
+        check(menus_.depth() == 1, "popup button: a quick click leaves the menu open");
+        menus_.closeAll(false);
+    });
+    step(250, [this] {
+        RectF r;
+        if (win_.testFindControl("g.popup", r)) win_.testMouse(WM_LBUTTONDOWN, r.x + r.w / 2, r.y + r.h / 2);
+    });
+    step(500, [this] {
+        // Держали дольше щелчка — отпускание на «Первый» выбирает его
+        MenuPanel* p = menus_.panelAt(0);
+        check(p != nullptr, "popup button: the menu stays open while the button is held");
+        if (!p) return;
+        const RECT ir = p->itemScreenRect(0);
+        InputHooks::get().testMouse(WM_LBUTTONUP, POINT{(ir.left + ir.right) / 2, (ir.top + ir.bottom) / 2});
+    });
+    step(700, [this] {
+        check(g_gallery.popup == "a", "popup button: press, hold and release on an item chooses it");
+        check(menus_.depth() == 0, "popup button: the menu closes after the choice");
+        menus_.closeAll(false);
+        g_gallery.popup = "b";
+        win_.refresh();
     });
     // «Показать все (N)» — серой ссылкой справа в заголовке раздела «Обоев» [M] s4/s7: раскрывает раздел
     step(100, [this] { win_.navigate("wallpaper"); });

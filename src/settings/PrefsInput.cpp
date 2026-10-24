@@ -4,6 +4,16 @@
 
 namespace tahoe::prefs {
 
+namespace {
+
+// Часть строки — кнопка выбора, которая открывает меню на нажатии: у строки «Кнопка выбора» и справа у отмеченного флажка
+bool opensMenuOnPress(const Row& r, int part) {
+    if (r.kind == Kind::Popup) return part == 0;
+    return r.kind == Kind::Check && part == 103 && (!r.get || r.get());
+}
+
+} // namespace
+
 LRESULT PrefsWindow::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_TIMER:
@@ -219,6 +229,36 @@ void PrefsWindow::openPopup(const Row& r, RectF control) {
     env_.menus->openAt(std::move(items), at, monitor_, b);
 }
 
+// Меню кнопки внизу страницы («…», «Добавить») — у курсора
+void PrefsWindow::openFooterMenu(const FooterButton& fb) {
+    if (!env_.menus) return;
+    std::vector<MenuItem> items;
+    for (const Option& o : fb.menu) {
+        if (o.separatorBefore) items.push_back(MenuItem::sep());
+        MenuItem m;
+        m.title = o.title;
+        m.enabled = o.enabled;
+        auto choose = fb.choose;
+        const std::string key = o.key;
+        m.action = [this, choose, key] {
+            if (choose) choose(key);
+            refresh();
+        };
+        items.push_back(std::move(m));
+    }
+    POINT at;
+    GetCursorPos(&at);
+    env_.menus->openAt(std::move(items), at, monitor_, env_.backdropFor ? env_.backdropFor(monitor_.handle) : nullptr);
+}
+
+// Меню открыто нажатием: отпускание решит, щелчок это (меню остаётся) или «нажал — повёл — отпустил» (MenuController)
+void PrefsWindow::armMenuPress() {
+    if (!env_.menus) return;
+    POINT p;
+    GetCursorPos(&p);
+    env_.menus->armPressRelease(p);
+}
+
 void PrefsWindow::popupMenu(const std::vector<Option>& options, const std::string& current, std::function<void(const std::string&)> choose,
                             POINT screen) {
     if (!env_.menus) return;
@@ -339,6 +379,7 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
                     c.x += s.rect.x;
                     c.y += s.rect.y + scroll_.value();
                     openPopup(r, c);
+                    armMenuPress();
                 } else if (r.kind == Kind::Custom && r.mouse) {
                     auto mouse = r.mouse; // может перестроить лист
                     mouse(WM_LBUTTONDOWN, lx - lr.rect.x, ly - lr.rect.y);
@@ -404,6 +445,12 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
         }
         changed |= hf != hoverFooter_;
         hoverFooter_ = hf;
+        // Курсор на кнопке, которая откроет меню (на нажатии), — снимок окна для стекла меню начинается заранее
+        if (changed && env_.menuSoon) {
+            bool menuAhead = hf >= 0 && hf < (int)pageData_.buttons.size() && !pageData_.buttons[hf].menu.empty();
+            if (hr >= 0) menuAhead |= opensMenuOnPress(pageData_.groups[rows_[hr].group].rows[rows_[hr].row], hp);
+            if (menuAhead) env_.menuSoon();
+        }
         if (changed) invalidate();
         return;
     }
@@ -502,18 +549,27 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
                     sliderDragTo(r, rr, x, part == 2, false);
                 } else if (r.kind == Kind::Field) {
                     focusRow_ = r.id;
-                } else if (r.kind == Kind::Popup && part == 0 && env_.menuSoon) {
-                    env_.menuSoon(); // меню откроется на отпускании — его стеклу нужен снимок окна
+                } else if (opensMenuOnPress(r, part)) {
+                    // [M] Кнопка выбора открывает меню сразу, на нажатии (NSPopUpButton): щелчок оставляет его открытым,
+                    // «нажал — повёл — отпустил» выбирает пункт
+                    pressRow_ = -1;
+                    RectF c = rows_[i].control;
+                    if (rows_[i].group < pinnedCount()) c.y += scroll_.value(); // строка шапки не прокручивается
+                    openPopup(r, c);
+                    armMenuPress();
                 }
                 invalidate();
                 return;
             }
         }
-        // Кнопки внизу
+        // Кнопки внизу; кнопка с меню (как «…» Mac) открывает его на нажатии
         if (hoverFooter_ >= 0) {
+            if (hoverFooter_ < (int)pageData_.buttons.size() && !pageData_.buttons[hoverFooter_].menu.empty()) {
+                openFooterMenu(pageData_.buttons[hoverFooter_]);
+                armMenuPress();
+                return;
+            }
             pressFooter_ = hoverFooter_;
-            if (hoverFooter_ < (int)pageData_.buttons.size() && !pageData_.buttons[hoverFooter_].menu.empty() && env_.menuSoon)
-                env_.menuSoon();
             invalidate();
             return;
         }
@@ -616,27 +672,7 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
             }
             if (was2 < (int)pageData_.buttons.size()) {
                 const FooterButton& fb = pageData_.buttons[was2];
-                if (!fb.menu.empty() && env_.menus) {
-                    std::vector<MenuItem> items;
-                    for (const Option& o : fb.menu) {
-                        if (o.separatorBefore) items.push_back(MenuItem::sep());
-                        MenuItem m;
-                        m.title = o.title;
-                        m.enabled = o.enabled;
-                        auto choose = fb.choose;
-                        const std::string key = o.key;
-                        m.action = [this, choose, key] {
-                            if (choose) choose(key);
-                            refresh();
-                        };
-                        items.push_back(std::move(m));
-                    }
-                    POINT at;
-                    GetCursorPos(&at);
-                    env_.menus->openAt(std::move(items), at, monitor_, env_.backdropFor ? env_.backdropFor(monitor_.handle) : nullptr);
-                } else if (fb.action) {
-                    fb.action();
-                }
+                if (fb.menu.empty() && fb.action) fb.action(); // кнопка с меню открыла его ещё на нажатии
             }
             return;
         }
@@ -675,27 +711,14 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
                 if (r.action) r.action();
                 return;
             }
-            if (part == 103) { // кнопка выбора справа — только у отмеченного
-                if (!r.get || r.get()) {
-                    RectF c = lr.control;
-                    if (lr.group < pinnedCount()) c.y += scroll_.value();
-                    openPopup(r, c);
-                }
-                return;
-            }
+            if (part == 103) return; // кнопка выбора справа (у отмеченного) открыла меню ещё на нажатии
             if (r.set && r.get) r.set(!r.get());
             break;
         case Kind::Checks:
             if (part >= 1 && part <= (int)r.checksSet.size() && r.checksSet[part - 1] && r.checksGet[part - 1])
                 r.checksSet[part - 1](!r.checksGet[part - 1]());
             break;
-        case Kind::Popup:
-            if (part == 0) {
-                RectF c = lr.control;
-                if (lr.group < pinnedCount()) c.y += scroll_.value(); // строка шапки не прокручивается
-                openPopup(r, c);
-            }
-            return;
+        case Kind::Popup: return; // меню открылось ещё на нажатии
         case Kind::List:
             // «+ −» таблицы: добавить, убрать выбранную строку
             if (part == 1001 && r.add) {

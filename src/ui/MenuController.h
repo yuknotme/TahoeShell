@@ -25,6 +25,10 @@ public:
     // меню встаёт сюда (контекстное меню у курсора — по другую сторону курсора, как в macOS)
     void openAt(std::vector<MenuItem> items, POINT anchor, const MonitorInfo& monitor, Backdrop* backdrop, bool above = false,
                 int flipRightX = -1);
+    // Меню только что открыто нажатием кнопки мыши в точке press (кнопка выбора, как NSPopUpButton [M]): отпустили быстро,
+    // не сдвинув мышь, — щелчок, меню остаётся открытым; повели или подержали — отпускание выбирает пункт под курсором,
+    // а мимо пунктов закрывает меню без выбора
+    void armPressRelease(POINT press);
     // Самопроверка: клавиша как от пользователя; глубина открытых панелей
     void testKey(DWORD vk) { if (depth_ > 0) onKey(vk); }
     int depth() const { return depth_; }
@@ -70,6 +74,10 @@ private:
     POINT downPt_{};
     double openedAt_ = 0, now_ = 0;
     bool mouseDownInside_ = false;
+    // Меню открыто нажатием (armPressRelease): где и когда нажали — до отпускания
+    bool pressArmed_ = false;
+    POINT pressPt_{};
+    ULONGLONG pressAt_ = 0;
     // Отложенное открытие подменю при наведении
     int pendingLevel_ = -1, pendingIndex_ = -1;
     double pendingTime_ = 0;
