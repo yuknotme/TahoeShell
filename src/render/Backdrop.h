@@ -18,7 +18,10 @@ struct BackdropLayer {
 // Живой захват: наши окна исключены из захвата (WDA_EXCLUDEFROMCAPTURE), поэтому в кадре — то, что под ними.
 // Режим обоев (startWallpaper): панели видны на скриншотах, а фоном служит картинка обоев монитора.
 // Кадры приходят только когда экран меняется; если включены DirtyRegions (Windows 11 24H2+),
-// область перекопируется, только если изменилось именно то, что под ней.
+// область перекопируется, только если изменилось именно то, что под ней. Кадр рабочего стола (живые обои отдают
+// весь экран каждый кадр) и кадр живого захвата монитора будят потребителей, только если уменьшенная копия области
+// («отпечаток») заметно изменилась — сверка без остановки GPU, по сигналу готовности (WM_APP_BACKDROP окну
+// notifyWindow). Кадр окна под стеклом будит сразу.
 // Один захват на монитор — общий для Dock, Menu Bar и выпадающих меню.
 class Backdrop {
 public:
@@ -31,11 +34,15 @@ public:
     bool startWallpaper(Device& dev, HMONITOR monitor, const RECT& monitorRect);
     // Режим «составной»: обои + захваты окон, лежащих под панелями (в z-порядке). Панели видны на
     // скриншотах, а стекло всё равно показывает то, что под ним. Захваты окон создаются по требованию.
-    // desktopMaxFps — не чаще скольких кадров в секунду брать сам рабочий стол (живые обои отдают 60)
-    bool startComposite(Device& dev, HMONITOR monitor, const RECT& monitorRect, WindowCaptures* captures, int desktopMaxFps);
+    // desktopMaxFps — не чаще скольких кадров в секунду брать сам рабочий стол (живые обои отдают 60).
+    // notifyWindow/tag — куда слать WM_APP_BACKDROP, когда сверка отпечатков готова (без окна — сверка с ожиданием GPU)
+    bool startComposite(Device& dev, HMONITOR monitor, const RECT& monitorRect, WindowCaptures* captures, int desktopMaxFps,
+                        HWND notifyWindow = nullptr, WPARAM tag = 0);
     // Самопроверка (--backdrop): вместо обоев Windows — эта картинка (кадр с Mac), чтобы стекло видело то же, что на Mac
     static void setWallpaperOverride(std::wstring path);
     static bool wallpaperOverridden();
+    // Самопроверка: кадры этого окна сверяются, как кадры рабочего стола (nullptr — снова как обычные окна)
+    static void setAmbientWindowForTest(HWND hwnd);
     void setLayers(const std::vector<BackdropLayer>& layers); // все окна экрана, верхнее первым
     std::vector<HWND> neededWindows() const;                  // окна под областями стекла — их захваты нужны
     bool compositeMode() const;

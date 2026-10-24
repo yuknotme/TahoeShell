@@ -102,7 +102,7 @@ void App::createDisplays() {
         } else if (capture::visible()) {
             // Панели видны на скриншотах — захват экрана видел бы и сами панели. Фон собираем сами:
             // обои + захваты окон, лежащих под панелями
-            if (!b->startComposite(dev_, monitors_[i].handle, monitors_[i].rect, &captures_, cfg_.theme().desktopMaxFps))
+            if (!b->startComposite(dev_, monitors_[i].handle, monitors_[i].rect, &captures_, cfg_.theme().desktopMaxFps, wnd_, (WPARAM)i))
                 b->startWallpaper(dev_, monitors_[i].handle, monitors_[i].rect);
         } else {
             // Там, где нет Dock, фон нужен только для цвета текста строки меню — хватит 10 кадров в секунду

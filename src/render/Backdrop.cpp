@@ -24,6 +24,10 @@ namespace tahoe {
 namespace wgc = winrt::Windows::Graphics::Capture;
 namespace wdx = winrt::Windows::Graphics::DirectX;
 
+namespace {
+HWND g_ambientForTest = nullptr; // самопроверка: окно, чьи кадры сверяются, как кадры рабочего стола
+}
+
 struct Backdrop::Impl {
     struct Region {
         RECT rect{};
@@ -35,9 +39,15 @@ struct Backdrop::Impl {
         UINT w = 0, h = 0;
         std::vector<std::pair<HWND, uint64_t>> composed; // из каких кадров окон собрана область
         std::function<void()> onChanged;
-        // «Отпечаток» содержимого: уменьшенная копия (mip 2). Если не изменился — потребителей не будим.
+        // «Отпечаток» содержимого (см. kSigLevel) — тот, что потребители видели последним. sigPending — в sigStaging
+        // копия, ещё не сверенная; sigAnnounce — если она другая, разбудить потребителей (иначе их уже разбудили при
+        // сборке); sigRect — часть mip sigLevel, по которой снят отпечаток
         ComPtr<ID3D11Texture2D> sigStaging;
         std::vector<uint8_t> signature;
+        RECT sigRect{};
+        UINT sigLevel = 0;
+        UINT64 sigFence = 0; // отметка забора GPU, после которой копия готова (0 — ещё не отправлена)
+        bool sigPending = false, sigAnnounce = false;
         // Часть области, изменения в которой важны (координаты области). Пусто — вся область.
         RECT watch{};
         HWND owner = nullptr; // окно, чьё это стекло: оно и слои над ним области не видны (setRegionOwner)
@@ -82,6 +92,17 @@ struct Backdrop::Impl {
     int desktopIntervalMs = 0;
     // update() может войти сам в себя (обработчики областей рисуют, а те — снова просят фон)
     bool updating = false, updateAgain = false;
+    // Сверка отпечатков без остановки конвейера: копии уходят в staging, за ними — отметка забора GPU (ID3D11Fence).
+    // GPU прошёл её — событие sigEvent, ожидание в пуле потоков будит UI-поток сообщением WM_APP_BACKDROP, и копия
+    // читается сразу. [M] Map с D3D11_MAP_FLAG_DO_NOT_WAIT после такого сигнала ещё ~10 мс отвечал «рисуется»
+    // (драйвер узнаёт о готовности позже GPU) — поэтому готовность — по самому забору, а чтение — обычное
+    ComPtr<ID3D11Fence> fence;
+    ComPtr<ID3D11DeviceContext4> ctx4;
+    UINT64 fenceValue = 0;
+    HANDLE sigEvent = nullptr, sigWait = nullptr;
+    std::atomic<bool> sigPosted{false};
+    bool sigQueued = false; // в этом проходе отправлены копии отпечатков
+    ULONGLONG sigArmedAt = 0;
     ComPtr<ID3D11VertexShader> blitVs;
     ComPtr<ID3D11PixelShader> blitPs;
     ComPtr<ID3D11Buffer> blitCb;
@@ -126,13 +147,13 @@ struct Backdrop::Impl {
         return true;
     }
 
-    // Возвращает true, если содержимое области действительно изменилось
+    // Копия кадра в область + продолжение края + mip. false — область вне кадра
     bool copyRegion(Region& r) {
         if (!copyRegionRaw(r)) return false;
         extendEdges(r);
         dev->ctx->GenerateMips(r.srv.Get());
         r.hasContent = true;
-        return signatureChanged(r);
+        return true;
     }
 
     // Только копия кадра в область (без mip и сигнатуры)
@@ -152,9 +173,25 @@ struct Backdrop::Impl {
         return true;
     }
 
-    bool signatureChanged(Region& r) {
-        const UINT level = 2;
-        UINT w = std::max(1u, r.w >> level), h = std::max(1u, r.h >> level);
+    // «Отпечаток» области — её уменьшенная копия (mip 2: точка на 4×4 px). Окна сообщают, где изменились, но не
+    // насколько: живые обои отдают весь экран каждый кадр, даже если под стеклом ничего не сдвинулось (дождь в другом
+    // углу, шум видео). Такой кадр будит потребителей, только если отпечаток стал другим — иначе Dock перерисовывался
+    // 24 раза в секунду впустую (~2.3 мс процессора на кадр). Кадры окон будят сразу, как раньше: прокрутка и видео под
+    // стеклом — без лишней задержки. [M] шум живых обоев на mip 2 — до ±3 из 255 (две картинки экрана с интервалом
+    // 0.3 и 1 с), капли дождя — до 55
+    static constexpr UINT kSigLevel = 2;
+    static constexpr int kSigTolerance = 3;
+    static constexpr ULONGLONG kSigTimeoutMs = 250; // сигнал GPU так и не пришёл — читаем с ожиданием
+
+    // Кадры этого слоя будят потребителей только после сверки: рабочий стол (живые обои)
+    bool ambient(HWND h) const { return h == desktop || (g_ambientForTest && h == g_ambientForTest); }
+
+    // Копия отпечатка — в staging: прочитаем, когда GPU её закончит. false — не вышло (будить сразу, как без сверки)
+    bool queueSignature(Region& r, bool announce) {
+        D3D11_TEXTURE2D_DESC td{};
+        r.tex->GetDesc(&td);
+        const UINT level = std::min(kSigLevel, td.MipLevels - 1);
+        const UINT w = std::max(1u, r.w >> level), h = std::max(1u, r.h >> level);
         D3D11_TEXTURE2D_DESC sd{};
         if (r.sigStaging) r.sigStaging->GetDesc(&sd);
         if (!r.sigStaging || sd.Width != w || sd.Height != h) {
@@ -169,15 +206,29 @@ struct Backdrop::Impl {
             sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
             r.sigStaging.Reset();
             r.signature.clear();
-            if (FAILED(dev->d3d->CreateTexture2D(&sd, nullptr, &r.sigStaging))) return true;
+            r.sigPending = false;
+            if (FAILED(dev->d3d->CreateTexture2D(&sd, nullptr, &r.sigStaging))) return false;
         }
         dev->ctx->CopySubresourceRegion(r.sigStaging.Get(), 0, 0, 0, 0, r.tex.Get(), level, nullptr);
+        r.sigLevel = level;
+        r.sigFence = 0; // отметку поставит armSignatures
+        r.sigPending = true;
+        r.sigAnnounce = announce;
+        sigQueued = true;
+        return true;
+    }
+
+    // Сверить готовый отпечаток с тем, что видели потребители. true — изменился (или прочитать не вышло)
+    bool readSignature(Region& r) {
         D3D11_MAPPED_SUBRESOURCE m{};
         if (FAILED(dev->ctx->Map(r.sigStaging.Get(), 0, D3D11_MAP_READ, 0, &m))) return true;
+        D3D11_TEXTURE2D_DESC sd{};
+        r.sigStaging->GetDesc(&sd);
+        const UINT w = sd.Width, h = sd.Height, level = r.sigLevel;
         // Сравниваем только «важную» часть
-        RECT wr = IsRectEmpty(&r.watch) ? RECT{0, 0, (LONG)r.w, (LONG)r.h} : r.watch;
-        UINT x0 = std::min(w - 1, (UINT)std::max<LONG>(0, wr.left) >> level), x1 = std::min(w, ((UINT)std::max<LONG>(0, wr.right) >> level) + 1);
-        UINT y0 = std::min(h - 1, (UINT)std::max<LONG>(0, wr.top) >> level), y1 = std::min(h, ((UINT)std::max<LONG>(0, wr.bottom) >> level) + 1);
+        const RECT wr = IsRectEmpty(&r.watch) ? RECT{0, 0, (LONG)r.w, (LONG)r.h} : r.watch;
+        const UINT x0 = std::min(w - 1, (UINT)std::max<LONG>(0, wr.left) >> level), x1 = std::min(w, ((UINT)std::max<LONG>(0, wr.right) >> level) + 1);
+        const UINT y0 = std::min(h - 1, (UINT)std::max<LONG>(0, wr.top) >> level), y1 = std::min(h, ((UINT)std::max<LONG>(0, wr.bottom) >> level) + 1);
         std::vector<uint8_t> cur;
         cur.reserve((size_t)(x1 - x0) * (y1 - y0) * 4);
         for (UINT y = y0; y < y1; ++y) {
@@ -185,9 +236,79 @@ struct Backdrop::Impl {
             cur.insert(cur.end(), row + x0 * 4, row + x1 * 4);
         }
         dev->ctx->Unmap(r.sigStaging.Get(), 0);
-        bool changed = cur != r.signature;
-        r.signature.swap(cur);
+        const RECT sr{(LONG)x0, (LONG)y0, (LONG)x1, (LONG)y1};
+        bool changed = !EqualRect(&sr, &r.sigRect) || cur.size() != r.signature.size();
+        for (size_t k = 0; !changed && k < cur.size(); ++k) changed = std::abs((int)cur[k] - (int)r.signature[k]) > kSigTolerance;
+        // Образец — то, что видели потребители: их будили при сборке или разбудим сейчас. Иначе образец прежний, и
+        // медленный сдвиг (рассвет на обоях) копится, пока не станет заметен
+        if (changed || !r.sigAnnounce) {
+            r.signature.swap(cur);
+            r.sigRect = sr;
+        }
         return changed;
+    }
+
+    // Сверить отпечатки, которые GPU уже закончил (wait — все, с ожиданием). Маска областей, которые надо разбудить
+    uint32_t resolveSignatures(bool wait) {
+        sigPosted = false; // до чтения: сигнал о следующих копиях снова разбудит
+        const UINT64 done = fence ? fence->GetCompletedValue() : 0; // у потерянного устройства — UINT64_MAX
+        const bool late = GetTickCount64() - sigArmedAt > kSigTimeoutMs;
+        uint32_t changed = 0;
+        for (size_t i = 0; i < regions.size(); ++i) {
+            auto& r = regions[i];
+            if (!r.sigPending) continue;
+            if (IsRectEmpty(&r.rect) || !r.sigStaging) {
+                r.sigPending = false; // область выключили — будить некого
+                continue;
+            }
+            if (!wait && !late && !(r.sigFence && r.sigFence <= done)) continue; // не готова — сигнал придёт
+            r.sigPending = false;
+            if (readSignature(r) && r.sigAnnounce) changed |= 1u << i;
+        }
+        return changed;
+    }
+
+    // Копии отпечатков отправлены: за ними — отметка забора, событие — когда GPU её пройдёт. Нечем — читаем сразу
+    uint32_t armSignatures() {
+        sigQueued = false;
+        sigArmedAt = GetTickCount64();
+        if (sigEvent && fence) {
+            ++fenceValue;
+            for (auto& r : regions)
+                if (r.sigPending && !r.sigFence) r.sigFence = fenceValue;
+            if (SUCCEEDED(ctx4->Signal(fence.Get(), fenceValue)) && SUCCEEDED(fence->SetEventOnCompletion(fenceValue, sigEvent))) {
+                dev->ctx->Flush(); // иначе команды так и лежат в очереди, и GPU до отметки не дойдёт
+                return 0;
+            }
+        }
+        return resolveSignatures(true);
+    }
+
+    static void CALLBACK onSignatureReady(PVOID param, BOOLEAN) {
+        auto* s = static_cast<Impl*>(param);
+        if (!s->sigPosted.exchange(true)) PostMessageW(s->notify, WM_APP_BACKDROP, s->tag, 0);
+    }
+
+    // Нужно окно для WM_APP_BACKDROP (notify/tag) и забор GPU (D3D11.4); без них сверка — сразу, с ожиданием GPU
+    void initSignatures() {
+        if (sigEvent || !notify) return;
+        ComPtr<ID3D11Device5> d5;
+        if (SUCCEEDED(dev->d3d.As(&d5)) && SUCCEEDED(dev->ctx.As(&ctx4)) &&
+            SUCCEEDED(d5->CreateFence(0, D3D11_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)))) {
+            sigEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+            if (sigEvent && RegisterWaitForSingleObject(&sigWait, sigEvent, &Impl::onSignatureReady, this, INFINITE, WT_EXECUTEINWAITTHREAD))
+                return;
+        }
+        TLOG("backdrop: no GPU fence — signatures are read right away");
+        stopSignatures();
+    }
+
+    void stopSignatures() {
+        if (sigWait) UnregisterWaitEx(sigWait, INVALID_HANDLE_VALUE); // ждёт, пока обработчик закончит
+        fence.Reset(); // отметки больше не сработают
+        ctx4.Reset();
+        if (sigEvent) CloseHandle(sigEvent);
+        sigEvent = sigWait = nullptr;
     }
 };
 
@@ -196,6 +317,7 @@ std::wstring g_wallpaperOverride; // --backdrop: картинка вместо �
 }
 
 void Backdrop::setWallpaperOverride(std::wstring path) { g_wallpaperOverride = std::move(path); }
+void Backdrop::setAmbientWindowForTest(HWND hwnd) { g_ambientForTest = hwnd; }
 bool Backdrop::wallpaperOverridden() { return !g_wallpaperOverride.empty(); }
 
 // Картинка обоев монитора — так, как её раскладывает Windows (заполнить, вписать, растянуть, плитка, по центру)
@@ -496,7 +618,7 @@ void Backdrop::Impl::drawQuad(Region& r, const float cb[8], ID3D11ShaderResource
 }
 
 uint32_t Backdrop::Impl::updateComposite() {
-    uint32_t changed = 0;
+    uint32_t changed = resolveSignatures(false);
     if (!desktop || !IsWindow(desktop)) desktop = FindWindowW(L"Progman", nullptr);
     BackdropLayer desktopLayer{desktop};
     if (desktop && GetWindowRect(desktop, &desktopLayer.rect)) desktopLayer.frame = desktopLayer.rect;
@@ -521,29 +643,33 @@ uint32_t Backdrop::Impl::updateComposite() {
             interest = r.watch;
             OffsetRect(&interest, rs.left, rs.top);
         }
-        bool need = r.rectChanged || !r.hasContent || wallpaperChanged || layersChanged;
+        // Сдвинулась, впервые, сменились обои или окна, пришёл кадр окна — будим потребителей сразу. Кадры самого
+        // рабочего стола (now = false) — только если отпечаток области стал другим
+        const bool fresh = r.rectChanged || !r.hasContent || wallpaperChanged || layersChanged;
+        bool need = fresh, now = fresh;
         std::vector<std::pair<HWND, uint64_t>> frames;
         for (auto* l : hit) {
             if (captures) captures->want(l->hwnd, l->hwnd == desktop ? desktopIntervalMs : 0);
             WindowCapture* c = captures ? captures->get(l->hwnd) : nullptr;
             const uint64_t count = c ? c->frameCount() : 0;
             frames.push_back({l->hwnd, count});
-            if (need || !c) continue;
+            if (now || !c) continue;
             // Новые кадры этого окна с тех пор, как область собиралась: перерисовываем, только если
             // изменение попало в область (окно сообщает, что изменилось; иначе — на всякий случай)
             auto prev = std::find_if(r.composed.begin(), r.composed.end(), [&](auto& p) { return p.first == l->hwnd; });
             if (prev != r.composed.end() && prev->second == count) continue;
-            if (prev == r.composed.end() || c->allDirty() || c->dirty().empty()) {
-                need = true;
-                continue;
-            }
-            for (const RECT& d : c->dirty()) {
-                RECT tmp;
-                if (IntersectRect(&tmp, &d, &interest)) {
-                    need = true;
-                    break;
+            bool touched = prev == r.composed.end() || c->allDirty() || c->dirty().empty();
+            if (!touched)
+                for (const RECT& d : c->dirty()) {
+                    RECT tmp;
+                    if (IntersectRect(&tmp, &d, &interest)) {
+                        touched = true;
+                        break;
+                    }
                 }
-            }
+            if (!touched) continue;
+            need = true;
+            if (!ambient(l->hwnd)) now = true;
         }
         if (!need) {
             r.composed = std::move(frames); // кадры учтены: область они не задели
@@ -559,22 +685,26 @@ uint32_t Backdrop::Impl::updateComposite() {
         r.hasContent = true;
         r.composed = std::move(frames);
         ++g_stats.regionCopies;
-        // Сигнатура (чтение с GPU) тут не нужна: окна сами сообщают, что изменилось
-        changed |= 1u << i;
+        if (!queueSignature(r, !now) || now) changed |= 1u << i;
         r.rectChanged = false;
     }
     wallpaperChanged = false;
     layersChanged = false;
+    if (sigQueued) changed |= armSignatures();
     for (size_t i = 0; i < regions.size(); ++i)
         if ((changed & (1u << i)) && regions[i].onChanged) regions[i].onChanged();
     return changed;
 }
 
-bool Backdrop::startComposite(Device& dev, HMONITOR monitor, const RECT& monitorRect, WindowCaptures* captures, int desktopMaxFps) {
+bool Backdrop::startComposite(Device& dev, HMONITOR monitor, const RECT& monitorRect, WindowCaptures* captures, int desktopMaxFps,
+                              HWND notifyWindow, WPARAM tag) {
     if (!startWallpaper(dev, monitor, monitorRect)) return false;
     impl_->composite = impl_->initBlit();
     impl_->captures = captures;
     impl_->desktopIntervalMs = desktopMaxFps > 0 ? std::max(1, 1000 / desktopMaxFps) : 0;
+    impl_->notify = notifyWindow;
+    impl_->tag = tag;
+    impl_->initSignatures();
     TLOG("backdrop: composite mode %s", impl_->composite ? "on" : "unavailable (blit shader)");
     return impl_->composite;
 }
@@ -731,6 +861,7 @@ bool Backdrop::start(Device& dev, HMONITOR monitor, HWND notifyWindow, WPARAM ta
             if (!raw->pending.exchange(true)) PostMessageW(raw->notify, WM_APP_BACKDROP, raw->tag, 0);
         });
         s.session.StartCapture();
+        s.initSignatures();
         TLOG("backdrop: capture started %dx%d dirty=%d", s.size.Width, s.size.Height, s.dirtySupported);
         return true;
     } catch (const winrt::hresult_error& e) {
@@ -742,6 +873,7 @@ bool Backdrop::start(Device& dev, HMONITOR monitor, HWND notifyWindow, WPARAM ta
 
 void Backdrop::stop() {
     auto& s = *impl_;
+    s.stopSignatures();
     try {
         if (s.pool) s.pool.FrameArrived(s.frameToken);
         if (s.current) s.current.Close();
@@ -910,7 +1042,7 @@ uint32_t Backdrop::updateOnce() {
     if (!s.pool) return 0;
     s.pending = false;
     ++g_stats.backdropUpdates;
-    uint32_t changed = 0;
+    uint32_t changed = s.resolveSignatures(false);
     try {
         wgc::Direct3D11CaptureFrame latest{nullptr};
         while (auto f = s.pool.TryGetNextFrame()) {
@@ -962,15 +1094,21 @@ uint32_t Backdrop::updateOnce() {
                 }
             }
             if (need && s.currentTex) {
-                bool contentChanged = s.copyRegion(r);
+                // Сдвинулась или впервые — будим сразу; новый кадр на том же месте — только если отпечаток стал другим
+                const bool fresh = r.rectChanged || !r.hasContent;
+                if (s.copyRegion(r)) {
+                    if (!s.queueSignature(r, !fresh) || fresh) changed |= 1u << i;
+                } else if (r.rectChanged) {
+                    changed |= 1u << i;
+                }
                 ++g_stats.regionCopies;
-                if (contentChanged || r.rectChanged) changed |= 1u << i;
                 r.rectChanged = false;
             }
         }
     } catch (const winrt::hresult_error& e) {
         TLOG("backdrop: update failed 0x%08x", (unsigned)e.code());
     }
+    if (s.sigQueued) changed |= s.armSignatures();
     for (size_t i = 0; i < s.regions.size(); ++i)
         if ((changed & (1u << i)) && s.regions[i].onChanged) s.regions[i].onChanged();
     return changed;

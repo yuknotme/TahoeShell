@@ -459,10 +459,12 @@ void PrefsApp::shutdown() {
 void PrefsApp::createBackdrops() {
     backdrops_.clear();
     monitors_ = enumerateMonitors();
-    for (const MonitorInfo& m : monitors_) {
+    for (size_t i = 0; i < monitors_.size(); ++i) {
+        const MonitorInfo& m = monitors_[i];
         auto b = std::make_unique<Backdrop>();
         // Фон стекла — обои и окна под окном настроек (само окно видно на скриншотах, поэтому не живой захват экрана)
-        if (Backdrop::wallpaperOverridden() || !b->startComposite(dev_, m.handle, m.rect, &captures_, cfg_.theme().desktopMaxFps))
+        if (Backdrop::wallpaperOverridden() ||
+            !b->startComposite(dev_, m.handle, m.rect, &captures_, cfg_.theme().desktopMaxFps, wnd_, (WPARAM)i))
             b->startWallpaper(dev_, m.handle, m.rect);
         backdrops_.push_back(std::move(b));
     }
