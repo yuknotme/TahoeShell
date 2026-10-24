@@ -17,6 +17,7 @@
 #include "platform/Launcher.h"
 
 #include <propvarutil.h>
+#include <psapi.h>
 #include <array>
 #include <filesystem>
 #include <fstream>
@@ -2244,6 +2245,52 @@ void App::startSelfTest() {
         note("shortcuts: " + shortcutLog_);
         cfg_.load(opts_.configDir); // свои настройки пользователя — обратно
         applyWindowPrefs();
+    }});
+    // Утечки: Spotlight (с режимами), Пункт управления и меню много раз открываются и закрываются — дескрипторы, объекты
+    // GDI/USER и память не растут. Два первых круга — разогрев (кэши значков, шрифтов), замер — по шести следующим
+    struct Res {
+        DWORD handles = 0, gdi = 0, user = 0;
+        SIZE_T priv = 0;
+    };
+    auto res = [] {
+        Res r;
+        GetProcessHandleCount(GetCurrentProcess(), &r.handles);
+        r.gdi = GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS);
+        r.user = GetGuiResources(GetCurrentProcess(), GR_USEROBJECTS);
+        PROCESS_MEMORY_COUNTERS_EX pm{};
+        if (GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pm), sizeof(pm))) r.priv = pm.PrivateUsage;
+        return r;
+    };
+    auto leakBase = std::make_shared<Res>();
+    for (int round = 0; round < 8; ++round) {
+        if (round == 2) S.push_back({300, [=]() mutable { *leakBase = res(); }});
+        S.push_back({200, [=]() mutable { toggleSpotlight(); }});
+        S.push_back({350, [=]() mutable { spotlight_.testSetMode(Spotlight::Mode::Apps); }});
+        S.push_back({350, [=]() mutable { spotlight_.testSetMode(Spotlight::Mode::Files); }});
+        S.push_back({350, [=]() mutable { spotlight_.testSetMode(Spotlight::Mode::Actions); }});
+        S.push_back({350, [=]() mutable {
+            spotlight_.testType(L"\x1b\x1b");
+            if (spotlight_.isOpen()) toggleSpotlight();
+        }});
+        S.push_back({350, [=]() mutable {
+            if (!bars_.empty()) toggleControlCenter(bars_.front().get());
+        }});
+        S.push_back({450, [=]() mutable {
+            cc_.hide(false);
+            setCcActive(false);
+            if (!bars_.empty()) menus_.openFromBar(bars_.front().get(), 1);
+        }});
+        S.push_back({300, [=]() mutable { menus_.closeAll(false); }});
+    }
+    S.push_back({600, [=]() mutable {
+        const Res a = res(), b = *leakBase;
+        char buf[256];
+        snprintf(buf, sizeof(buf), "leaks over 6 rounds: handles %lu → %lu, GDI %lu → %lu, USER %lu → %lu, private %.1f → %.1f MB",
+                 b.handles, a.handles, b.gdi, a.gdi, b.user, a.user, b.priv / 1048576.0, a.priv / 1048576.0);
+        note(buf);
+        check(a.gdi <= b.gdi + 10 && a.user <= b.user + 10, "no GDI/USER object leaks over 6 rounds of Spotlight, Control Center, menus");
+        check(a.handles <= b.handles + 30, "no handle leaks over those rounds");
+        check(a.priv <= b.priv + (SIZE_T)32 * 1048576, "memory does not keep growing over those rounds (< 32 MB)");
     }});
     // Язык на лету (как после смены в Настройках): строка меню перечитывает настройки — часы сразу на другом языке
     S.push_back({300, [=]() mutable {
