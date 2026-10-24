@@ -1,12 +1,16 @@
 #include "render/SettingsIcon.h"
 #include "core/Log.h"
 #include "core/Paths.h"
+#include "platform/AppleIcons.h"
 #include "render/Draw2D.h"
 #include "render/Snapshot.h"
 
 namespace tahoe {
 
 std::wstring settingsAppIconPath(Device& dev) {
+    // Есть выгрузка значков Apple с Mac — настоящий значок «Системных настроек»
+    const std::wstring apple = appleicons::app(L"System Settings", appleicons::Style::Default, 256);
+    if (!apple.empty()) return apple;
     // Номер в имени — версия рисунка: поменяли рисунок — поменяли номер, и значок перерисуется
     const std::wstring path = appDataDir() + L"\\settings-app-icon-1.png";
     if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) return path;

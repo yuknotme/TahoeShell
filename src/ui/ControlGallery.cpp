@@ -323,6 +323,10 @@ void ControlGallery::drawCategoryIcon(ID2D1DeviceContext* d2d, int category, Rec
         return;
     }
     const ControlCategory& cat = controlCategories()[category];
+    // Значок Mac из выгрузки (программа, раздел Настроек, системный тип)
+    if (cat.apple && drawAppleIcon(d2d, appleIcons_, env_.dev->wic.Get(), widen(cat.apple),
+                                   appleicons::styleFrom(env_.cfg->theme().iconAppearance, env_.cfg->isDark()), r, a))
+        return;
     // Цветной сквиркл с белым символом — как значки разделов «Системных настроек»
     if (!squircle_) squircle_ = makeSquircle(env_.dev->d2dFactory.Get(), 1.0f);
     D2D1_MATRIX_3X2_F base;

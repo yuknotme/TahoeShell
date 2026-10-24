@@ -324,7 +324,7 @@ bool Config::load(const std::wstring& dir) {
         Theme th;
         th.appearance = t["appearance"].str("auto");
         th.language = t["language"].str("auto");
-        th.iconAppearance = t["iconAppearance"].str("default");
+        th.iconAppearance = forcedIconAppearance_.empty() ? t["iconAppearance"].str("default") : forcedIconAppearance_;
         th.folderColor = t["folderColor"].str("auto");
         readF(t["slider"]["grabSlop"], th.slider.grabSlop);
         // uiScale: множитель к масштабу Windows, 1 — как на Mac (прежнее "auto" — тоже 1)

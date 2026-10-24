@@ -113,8 +113,8 @@ bool virtualAdapter(const Adapter& a) {
 }
 
 Icon adapterIcon(const Adapter& a) {
-    if (a.type == IF_TYPE_IEEE80211) return icon("wifi", tint::blue, 0.58f);
-    return Icon::sym("tahoe.ethernet", Color{0.56f, 0.56f, 0.58f, 1}, Color{1, 1, 1, 1}, 0.56f); // «‹···›» [M] s2
+    if (a.type == IF_TYPE_IEEE80211) return apple("Wi-Fi.appex", icon("wifi", tint::blue, 0.58f));
+    return apple("type:com.apple.graphic-icon.ethernet", Icon::sym("tahoe.ethernet", Color{0.56f, 0.56f, 0.58f, 1}, Color{1, 1, 1, 1}, 0.56f)); // «‹···›» [M] s2
 }
 
 std::wstring speedText(uint64_t bps) {
@@ -503,12 +503,13 @@ void registerNetworkPanes(Registry& r) {
         }
         for (Row& row : main) p.groups.push_back(group({row}));
         const Firewall fw = firewall();
-        Row fwRow = nav("net.firewall", L"Брандмауэр", icon("firewall.fill", tint::orange, 0.6f), "network/firewall");
+        Row fwRow = nav("net.firewall", L"Брандмауэр", apple("type:com.apple.graphic-icon.network.firewall", icon("firewall.fill", tint::orange, 0.6f)),
+                        "network/firewall");
         fwRow.subtitle = firewallActive(fw) ? L"Активно" : L"Выключен";
         fwRow.statusColor = firewallActive(fw) ? c.win->C().statusOn : c.win->C().statusOff;
         p.groups.push_back(group({fwRow}));
         for (const Vpn& v : vpns()) {
-            Row row = nav("net.vpn." + narrow(v.name), v.name, icon("lock.shield.fill", tint::blue, 0.58f), {});
+            Row row = nav("net.vpn." + narrow(v.name), v.name, apple("VPN.appex", icon("lock.shield.fill", tint::blue, 0.58f)), {});
             row.subtitle = v.connected ? L"Подключено" : L"Не подключено";
             row.statusColor = v.connected ? c.win->C().statusOn : c.win->C().statusOff;
             row.action = [c, v] { c.open(L"rasphone.exe", L"-d \"" + v.name + L"\""); };

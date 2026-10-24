@@ -86,25 +86,28 @@ const std::vector<ControlInfo> kCatalog = {
 };
 
 // Разделы — в порядке боковой панели Tahoe (rec13): по алфавиту, «Универсальный доступ» — в конце
+// [M] gallery-full.png: у Mac значки разделов галереи — значки программ («Диктофон», «Заметки», «Часы», «Снимок экрана»),
+// пакетов Настроек («Блокировка экрана», «Звуки», «Связь», «Фокусирование»…) и системные типы («Аккумулятор»,
+// «Быстрое переключение пользователей»)
 const std::vector<ControlCategory> kCategories = {
-    {"battery", L"Аккумулятор", "battery.100", {0.204f, 0.78f, 0.349f, 1}},
-    {"lock", L"Блокировка экрана", "lock.fill", {0.11f, 0.11f, 0.12f, 1}},
-    {"users", L"Быстрое переключение пользователей", "person.crop.circle.fill", {0.557f, 0.557f, 0.576f, 1}},
-    {"voiceMemos", L"Диктофон", "waveform", {0.11f, 0.11f, 0.12f, 1}, {1.0f, 0.231f, 0.188f, 1}},
-    {"notes", L"Заметки", "note.text", {1.0f, 0.8f, 0.0f, 1}},
-    {"sound", L"Звуки", "speaker.wave.2.fill", {1.0f, 0.231f, 0.188f, 1}},
-    {"nowPlaying", L"Исполняется", "music.note", {1.0f, 0.176f, 0.333f, 1}},
-    {"desktop", L"Рабочий стол и Dock", "menubar.dock.rectangle", {0.11f, 0.11f, 0.12f, 1}},
-    {"connectivity", L"Связь", "wifi", {0.0f, 0.478f, 1.0f, 1}},
-    {"screenshot", L"Снимок экрана", "camera.viewfinder", {0.557f, 0.557f, 0.576f, 1}},
-    {"utilities", L"Утилиты", "wrench.and.screwdriver.fill", {0.557f, 0.557f, 0.576f, 1}},
-    {"focus", L"Фокусирование", "moon.fill", {0.38f, 0.333f, 0.961f, 1}},
-    {"clock", L"Часы", "clock.fill", {0.11f, 0.11f, 0.12f, 1}},
-    {"display", L"Экран и яркость", "sun.max.fill", {0.0f, 0.478f, 1.0f, 1}},
-    {"accessibility", L"Универсальный доступ", "figure.arms.open", {0.0f, 0.478f, 1.0f, 1}},
-    {"vision", L"Универсальный доступ: зрение", "eye.fill", {0.0f, 0.478f, 1.0f, 1}},
-    {"motor", L"Универсальный доступ: моторика", "hand.point.up.left.fill", {0.0f, 0.478f, 1.0f, 1}},
-    {"hearing", L"Универсальный доступ: слух", "ear.fill", {0.0f, 0.478f, 1.0f, 1}},
+    {"battery", L"Аккумулятор", "battery.100", {0.204f, 0.78f, 0.349f, 1}, {1, 1, 1, 1}, "type:com.apple.graphic-icon.battery"},
+    {"lock", L"Блокировка экрана", "lock.fill", {0.11f, 0.11f, 0.12f, 1}, {1, 1, 1, 1}, "LockScreen.appex"},
+    {"users", L"Быстрое переключение пользователей", "person.crop.circle.fill", {0.557f, 0.557f, 0.576f, 1}, {1, 1, 1, 1}, "type:com.apple.graphic-icon.account"},
+    {"voiceMemos", L"Диктофон", "waveform", {0.11f, 0.11f, 0.12f, 1}, {1.0f, 0.231f, 0.188f, 1}, "app:VoiceMemos"},
+    {"notes", L"Заметки", "note.text", {1.0f, 0.8f, 0.0f, 1}, {1, 1, 1, 1}, "app:Notes"},
+    {"sound", L"Звуки", "speaker.wave.2.fill", {1.0f, 0.231f, 0.188f, 1}, {1, 1, 1, 1}, "Sound.appex"},
+    {"nowPlaying", L"Исполняется", "music.note", {1.0f, 0.176f, 0.333f, 1}, {1, 1, 1, 1}, "bundle:NowPlaying|bundle:MediaControls"},
+    {"desktop", L"Рабочий стол и Dock", "menubar.dock.rectangle", {0.11f, 0.11f, 0.12f, 1}, {1, 1, 1, 1}, "DesktopSettings.appex"},
+    {"connectivity", L"Связь", "wifi", {0.0f, 0.478f, 1.0f, 1}, {1, 1, 1, 1}, "Wi-Fi.appex"},
+    {"screenshot", L"Снимок экрана", "camera.viewfinder", {0.557f, 0.557f, 0.576f, 1}, {1, 1, 1, 1}, "app:Screenshot"},
+    {"utilities", L"Утилиты", "wrench.and.screwdriver.fill", {0.557f, 0.557f, 0.576f, 1}, {1, 1, 1, 1}, "bundle:Utilities"},
+    {"focus", L"Фокусирование", "moon.fill", {0.38f, 0.333f, 0.961f, 1}, {1, 1, 1, 1}, "FocusSettingsExtension.appex"},
+    {"clock", L"Часы", "clock.fill", {0.11f, 0.11f, 0.12f, 1}, {1, 1, 1, 1}, "app:Clock"},
+    {"display", L"Экран и яркость", "sun.max.fill", {0.0f, 0.478f, 1.0f, 1}, {1, 1, 1, 1}, "DisplaysExt.appex"},
+    {"accessibility", L"Универсальный доступ", "figure.arms.open", {0.0f, 0.478f, 1.0f, 1}, {1, 1, 1, 1}, "AccessibilitySettingsExtension.appex"},
+    {"vision", L"Универсальный доступ: зрение", "eye.fill", {0.0f, 0.478f, 1.0f, 1}, {1, 1, 1, 1}, "AccessibilitySettingsExtension.appex"},
+    {"motor", L"Универсальный доступ: моторика", "hand.point.up.left.fill", {0.0f, 0.478f, 1.0f, 1}, {1, 1, 1, 1}, "AccessibilitySettingsExtension.appex"},
+    {"hearing", L"Универсальный доступ: слух", "ear.fill", {0.0f, 0.478f, 1.0f, 1}, {1, 1, 1, 1}, "AccessibilitySettingsExtension.appex"},
 };
 
 // «Предложения» — как в Tahoe: разные размеры вперемешку (то, чего ещё нет в Пункте управления, — первым)

@@ -727,6 +727,8 @@ public:
     void refreshAppearance();
     // Акцент поверх настроек (--accent): только в памяти, для снимков и проверок
     void forceAccent(std::string a) { forcedAccent_ = std::move(a); }
+    // Стиль значков поверх настроек (--icon-style): только в памяти, для снимков и проверок
+    void forceIconAppearance(std::string s) { forcedIconAppearance_ = std::move(s); }
 
     // Переключатели отладки из меню трея (живут до следующей перезагрузки конфига)
     void setFpsOverlay(bool on) { theme_.fpsOverlay = on; }
@@ -802,6 +804,7 @@ private:
     bool dark_ = true;
     std::string forcedAppearance_; // --appearance: light | dark поверх настроек
     std::string forcedAccent_;     // --accent: ключ акцента поверх настроек
+    std::string forcedIconAppearance_; // --icon-style: default | dark | clear | tinted поверх настроек
     float forcedUiScale_ = 0;      // --ui-scale: масштаб поверх настроек (0 — нет)
     Json user_;
 };

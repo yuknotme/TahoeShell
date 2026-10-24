@@ -15,7 +15,16 @@ namespace tahoe::appleicons {
 
 namespace {
 
-const wchar_t* kStyleDirs[4] = {L"Default", L"Dark", L"Clear", L"Tinted"};
+constexpr int kStyles = 6;
+const wchar_t* kStyleDirs[kStyles] = {L"Default", L"Dark", L"Clear", L"Tinted", L"ClearDark", L"TintedDark"};
+
+// Виды значков выгрузки: подпапка стиля, размеры картинок (icon@N.png), видимый размер значка в холсте N
+enum KindId { Apps, Settings, Types, Bundles, KindCount };
+const wchar_t* kKindDirs[KindCount] = {L"apps", L"settings", L"types", L"bundles"};
+struct Kind {
+    std::vector<int> sizes;             // по возрастанию
+    std::unordered_map<int, int> visible; // холст → видимый значок (сквиркл без полей; у мелких поля меньше: 20 → 16, 24 → 20)
+};
 
 struct StyleData {
     bool present = false;
@@ -27,14 +36,11 @@ std::mutex g_mutex;
 std::wstring g_root;
 std::string g_signature; // какие файлы прочитаны (путь, таблица, размеры и даты указателей)
 int g_generation = 0;
-StyleData g_styles[4];
+StyleData g_styles[kStyles];
+Kind g_kinds[KindCount];
+std::unordered_map<std::wstring, std::wstring> g_bundles; // ключ названия → папка графического пакета (types.json)
 // exe / AUMID / пакет Windows → программы Mac по порядку (первая, что есть в выгрузке); «-» — двойника нет
 std::unordered_map<std::wstring, std::vector<std::wstring>> g_windows;
-// Размеры картинок выгрузки (icon@N.png) у программ, пакетов Настроек и папок — по возрастанию
-std::vector<int> g_appSizes, g_settingsSizes, g_folderSizes;
-// Видимый значок пакета Настроек (сквиркл без полей сетки Apple) в холсте N px. Поля у мелких размеров меньше:
-// 20 → 16, 24 → 20, 64 → 52 — поэтому значок «20 pt» у Mac — это холст 24
-std::unordered_map<int, int> g_visible;
 
 std::string readFile(const std::wstring& path) {
     std::ifstream f(path, std::ios::binary);
@@ -52,7 +58,7 @@ std::wstring lower(std::wstring s) { return toLower(std::move(s)); }
 // («Telegram Desktop» = «Telegram», «Zen Browser» = «Zen»)
 std::wstring key(std::wstring s) {
     s = lower(std::move(s));
-    for (const wchar_t* ext : {L".appex", L".app", L".prefpane", L".exe"})
+    for (const wchar_t* ext : {L".appex", L".app", L".prefpane", L".exe", L".bundle"})
         if (s.size() > wcslen(ext) && s.compare(s.size() - wcslen(ext), wcslen(ext), ext) == 0) s.resize(s.size() - wcslen(ext));
     for (const wchar_t* tail : {L" desktop", L" browser", L" app"})
         if (s.size() > wcslen(tail) && s.compare(s.size() - wcslen(tail), wcslen(tail), tail) == 0) s.resize(s.size() - wcslen(tail));
@@ -60,6 +66,13 @@ std::wstring key(std::wstring s) {
     for (wchar_t c : s)
         if (iswalnum(c)) out += c;
     return out;
+}
+
+// Имя папки в выгрузке — как safe() в скриптах tools/mac
+std::wstring safeName(std::wstring s) {
+    for (wchar_t& c : s)
+        if (wcschr(L"/\\:*?\"<>|=,", c)) c = L'_';
+    return s;
 }
 
 std::wstring fileName(const std::wstring& path) {
@@ -131,6 +144,24 @@ int opaqueWidth(const std::wstring& path) {
     return maxX >= minX ? maxX - minX + 1 : 0;
 }
 
+// Размеры вида и видимый значок в каждом — по образцу (у всех значков вида сетка одна)
+void measure(Kind& k, const std::wstring& ref) {
+    k.sizes = sizesIn(ref);
+    k.visible.clear();
+    for (int s : k.sizes) k.visible[s] = opaqueWidth(ref + L"\\icon@" + std::to_wstring(s) + L".png");
+}
+
+// Стиль, затем его второй вариант (тёмное прозрачное — светлое), затем «По умолчанию»
+std::vector<Style> chain(Style s) {
+    std::vector<Style> c{s};
+    if (s == Style::ClearDark) c.push_back(Style::Clear);
+    if (s == Style::Clear) c.push_back(Style::ClearDark);
+    if (s == Style::TintedDark) c.push_back(Style::Tinted);
+    if (s == Style::Tinted) c.push_back(Style::TintedDark);
+    if (s != Style::Default) c.push_back(Style::Default);
+    return c;
+}
+
 // Файл значка ближайшего размера не меньше px (или самый большой)
 std::wstring sized(const std::wstring& dir, int px, const std::vector<int>& sizes) {
     std::wstring best;
@@ -143,30 +174,69 @@ std::wstring sized(const std::wstring& dir, int px, const std::vector<int>& size
     return best;
 }
 
-std::wstring lookup(bool settings, const std::wstring& name, Style style, int px) {
-    // Название («Калькулятор», «Calculator.app») или id пакета («com.apple.calculator»)
-    const std::wstring keys[2] = {key(name), lower(name)};
-    if (keys[0].empty() && keys[1].empty()) return {};
+// Папка значка вида в стиле: программы и пакеты Настроек — по указателю стиля, типы — по имени, графические пакеты —
+// по types.json
+std::wstring folderOf(KindId kind, const std::wstring& name, Style s) {
+    const StyleData& d = g_styles[(int)s];
+    if (!d.present) return {};
+    std::wstring sub;
+    if (kind == Apps || kind == Settings) {
+        const auto& map = kind == Apps ? d.apps : d.settings;
+        auto it = map.find(key(name));
+        if (it == map.end()) it = map.find(lower(name));
+        if (it == map.end()) return {};
+        sub = it->second;
+    } else if (kind == Types) {
+        sub = safeName(name);
+    } else {
+        auto it = g_bundles.find(key(name));
+        if (it == g_bundles.end()) it = g_bundles.find(lower(name));
+        if (it == g_bundles.end()) return {};
+        sub = it->second;
+    }
+    return g_root + L"\\" + kStyleDirs[(int)s] + L"\\" + kKindDirs[kind] + L"\\" + sub;
+}
+
+std::wstring lookup(KindId kind, const std::wstring& name, Style style, int px) {
+    if (name.empty()) return {};
     std::lock_guard<std::mutex> l(g_mutex);
-    for (Style s : {style, Style::Default}) {
-        const StyleData& d = g_styles[(int)s];
-        const auto& map = settings ? d.settings : d.apps;
-        auto it = map.find(keys[0]);
-        if (it == map.end()) it = map.find(keys[1]);
-        if (it == map.end()) continue;
-        const std::wstring dir = g_root + L"\\" + kStyleDirs[(int)s] + (settings ? L"\\settings\\" : L"\\apps\\") + it->second;
-        const std::wstring p = sized(dir, px, settings ? g_settingsSizes : g_appSizes);
+    for (Style s : chain(style)) {
+        const std::wstring dir = folderOf(kind, name, s);
+        if (dir.empty()) continue;
+        const std::wstring p = sized(dir, px, g_kinds[kind].sizes);
         if (!p.empty()) return p;
     }
     return {};
 }
 
+// Холст, в котором видимый значок ровно visiblePx; такого нет — ближайший больший (уменьшится при рисовании)
+int canvasFor(KindId kind, int visiblePx, int* visibleOut) {
+    std::lock_guard<std::mutex> l(g_mutex);
+    const Kind& k = g_kinds[kind];
+    for (int s : k.sizes)
+        if (k.visible.count(s) && k.visible.at(s) == visiblePx) return *visibleOut = visiblePx, s;
+    for (int s : k.sizes)
+        if (k.visible.count(s) && k.visible.at(s) > visiblePx) return *visibleOut = k.visible.at(s), s;
+    if (k.sizes.empty()) return *visibleOut = 0, 0;
+    *visibleOut = k.visible.count(k.sizes.back()) ? k.visible.at(k.sizes.back()) : 0;
+    return k.sizes.back();
+}
+
+std::wstring kindIcon(KindId kind, const std::wstring& name, Style style, int visiblePx, float* canvasPx) {
+    int vis = 0;
+    const int canvas = canvasFor(kind, visiblePx, &vis);
+    if (!canvas) return {};
+    const std::wstring p = lookup(kind, name, style, canvas);
+    if (!p.empty() && canvasPx) *canvasPx = vis > 0 ? canvas * (float)visiblePx / vis : visiblePx / 0.8047f;
+    return p;
+}
+
 } // namespace
 
-Style styleFrom(const std::string& s) {
+Style styleFrom(const std::string& s, bool darkMode) {
     if (s == "dark") return Style::Dark;
-    if (s == "clear") return Style::Clear;
-    if (s == "tinted") return Style::Tinted;
+    if (s == "clear") return darkMode ? Style::ClearDark : Style::Clear;
+    if (s == "tinted") return darkMode ? Style::TintedDark : Style::Tinted;
     return Style::Default;
 }
 
@@ -177,9 +247,12 @@ void load(const std::wstring& configDir) {
     if (!fileExists(root + L"\\index-Default.json") && dirExists(root + L"\\TahoeIcons")) root += L"\\TahoeIcons";
     // Те же файлы, что в прошлый раз (перечитали настройки) — ничего не делаем
     std::string sig = narrow(root) + "|" + readFile(configDir + L"\\apple-icons.json");
-    for (int i = 0; i < 4; ++i) {
+    std::vector<std::wstring> watched;
+    for (const wchar_t* d : kStyleDirs) watched.push_back(root + L"\\index-" + d + L".json");
+    watched.push_back(root + L"\\types.json");
+    for (const std::wstring& f : watched) {
         WIN32_FILE_ATTRIBUTE_DATA a{};
-        if (GetFileAttributesExW((root + L"\\index-" + kStyleDirs[i] + L".json").c_str(), GetFileExInfoStandard, &a))
+        if (GetFileAttributesExW(f.c_str(), GetFileExInfoStandard, &a))
             sig += "|" + std::to_string(a.nFileSizeLow) + ":" + std::to_string(a.ftLastWriteTime.dwLowDateTime);
         else
             sig += "|-";
@@ -189,7 +262,7 @@ void load(const std::wstring& configDir) {
     ++g_generation;
     g_root = root;
     int found = 0;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < kStyles; ++i) {
         g_styles[i] = StyleData{};
         const std::string text = readFile(g_root + L"\\index-" + kStyleDirs[i] + L".json");
         if (text.empty()) continue;
@@ -200,19 +273,24 @@ void load(const std::wstring& configDir) {
         g_styles[i].present = true;
         ++found;
     }
-    // Размеры — по выгрузке «По умолчанию»; видимый размер значков Настроек — по Wi-Fi (он есть на любом Mac)
-    g_appSizes.clear();
-    g_settingsSizes.clear();
-    g_folderSizes.clear();
-    g_visible.clear();
+    // Графические пакеты (элементы Пункта управления и т. п.) — из types.json третьей выгрузки
+    g_bundles.clear();
+    {
+        const Json t = Json::parse(readFile(g_root + L"\\types.json"));
+        for (const Json& b : t["bundles"].items()) addKeys(g_bundles, b);
+    }
+    // Размеры и видимый значок — по выгрузке «По умолчанию»: Finder, Wi-Fi (есть на любом Mac), тип Wi-Fi
+    for (Kind& k : g_kinds) k = Kind{};
     if (g_styles[0].present) {
         const std::wstring base = g_root + L"\\Default";
-        g_appSizes = sizesIn(firstDir(base + L"\\apps"));
-        g_folderSizes = sizesIn(firstDir(base + L"\\folders"));
-        std::wstring ref = base + L"\\settings\\Wi-Fi.appex";
-        if (!dirExists(ref)) ref = firstDir(base + L"\\settings");
-        g_settingsSizes = sizesIn(ref);
-        for (int s : g_settingsSizes) g_visible[s] = opaqueWidth(ref + L"\\icon@" + std::to_wstring(s) + L".png");
+        auto ref = [&](const wchar_t* sub, const wchar_t* preferred) {
+            const std::wstring p = base + L"\\" + sub + L"\\" + preferred;
+            return dirExists(p) ? p : firstDir(base + L"\\" + sub);
+        };
+        measure(g_kinds[Apps], ref(L"apps", L"Finder.app"));
+        measure(g_kinds[Settings], ref(L"settings", L"Wi-Fi.appex"));
+        measure(g_kinds[Types], ref(L"types", L"com.apple.graphic-icon.wifi"));
+        measure(g_kinds[Bundles], firstDir(base + L"\\bundles"));
     }
     g_windows.clear();
     const std::string map = readFile(configDir + L"\\apple-icons.json");
@@ -225,8 +303,8 @@ void load(const std::wstring& configDir) {
                 if (x.isString()) list.push_back(widen(x.str()));
         }
     }
-    TLOG("appleicons: %d styles at %s, %zu Windows mappings, %zu settings sizes", found, narrow(g_root).c_str(), g_windows.size(),
-         g_settingsSizes.size());
+    TLOG("appleicons: %d styles at %s, %zu Windows mappings, sizes apps %zu settings %zu types %zu", found, narrow(g_root).c_str(),
+         g_windows.size(), g_kinds[Apps].sizes.size(), g_kinds[Settings].sizes.size(), g_kinds[Types].sizes.size());
 }
 
 bool available() {
@@ -239,42 +317,54 @@ int generation() {
     return g_generation;
 }
 
-std::wstring app(const std::wstring& macName, Style style, int px) { return lookup(false, macName, style, px); }
-
-std::wstring settings(const std::wstring& bundle, Style style, int px) { return lookup(true, bundle, style, px); }
-
-std::wstring settingsIcon(const std::wstring& bundle, Style style, int visiblePx, float* canvasPx) {
-    // Холст, в котором сквиркл ровно visiblePx; такого нет — ближайший больший (уменьшится при рисовании)
-    int best = 0, bestVisible = 0;
-    {
-        std::lock_guard<std::mutex> l(g_mutex);
-        for (int s : g_settingsSizes) {
-            const int v = g_visible.count(s) ? g_visible.at(s) : 0;
-            if (v == visiblePx) {
-                best = s, bestVisible = v;
-                break;
-            }
-        }
-        if (!best)
-            for (int s : g_settingsSizes) {
-                const int v = g_visible.count(s) ? g_visible.at(s) : 0;
-                if (v > visiblePx) {
-                    best = s, bestVisible = v;
-                    break;
-                }
-            }
-        if (!best && !g_settingsSizes.empty()) {
-            best = g_settingsSizes.back();
-            bestVisible = g_visible.count(best) ? g_visible.at(best) : 0;
-        }
-    }
-    if (!best) return {};
-    const std::wstring p = lookup(true, bundle, style, best);
-    if (canvasPx) *canvasPx = bestVisible > 0 ? best * (float)visiblePx / bestVisible : visiblePx / 0.8047f;
-    return p;
+bool hasStyle(Style style) {
+    std::lock_guard<std::mutex> l(g_mutex);
+    auto present = [](Style s) { return g_styles[(int)s].present; };
+    if (style == Style::Clear || style == Style::ClearDark) return present(Style::Clear) || present(Style::ClearDark);
+    if (style == Style::Tinted || style == Style::TintedDark) return present(Style::Tinted) || present(Style::TintedDark);
+    return present(style);
 }
 
-std::wstring forWindowsApp(const std::wstring& name, const std::wstring& exe, const std::wstring& aumid, Style style, int px) {
+std::wstring icon(const std::wstring& spec, Style style, int visiblePx, float* canvasPx) {
+    size_t start = 0;
+    while (start <= spec.size()) {
+        size_t bar = spec.find(L'|', start);
+        if (bar == std::wstring::npos) bar = spec.size();
+        const std::wstring one = spec.substr(start, bar - start);
+        start = bar + 1;
+        const size_t colon = one.find(L':');
+        const std::wstring kind = colon == std::wstring::npos ? L"settings" : one.substr(0, colon);
+        const std::wstring name = colon == std::wstring::npos ? one : one.substr(colon + 1);
+        // Папки и Корзина — не сквирклы: холст сетки Apple, как у значков Dock
+        if (kind == L"folder" || kind == L"trash") {
+            const float canvas = visiblePx / 0.8047f;
+            const std::wstring p = kind == L"folder" ? folder(narrow(name), {}, (int)std::ceil(canvas))
+                                                     : trash(name == L"full", style, (int)std::ceil(canvas));
+            if (!p.empty()) {
+                if (canvasPx) *canvasPx = canvas;
+                return p;
+            }
+            continue;
+        }
+        KindId k = Settings;
+        if (kind == L"app") k = Apps;
+        else if (kind == L"type") k = Types;
+        else if (kind == L"bundle") k = Bundles;
+        const std::wstring p = kindIcon(k, name, style, visiblePx, canvasPx);
+        if (!p.empty()) return p;
+    }
+    return {};
+}
+
+std::wstring app(const std::wstring& macName, Style style, int px) { return lookup(Apps, macName, style, px); }
+
+std::wstring settings(const std::wstring& bundle, Style style, int px) { return lookup(Settings, bundle, style, px); }
+
+std::wstring settingsIcon(const std::wstring& bundle, Style style, int visiblePx, float* canvasPx) {
+    return kindIcon(Settings, bundle, style, visiblePx, canvasPx);
+}
+
+std::wstring macTwin(const std::wstring& name, const std::wstring& exe, const std::wstring& aumid) {
     if (!available()) return {};
     // 1) Таблица: имя exe, AUMID целиком или имя пакета (до «_»). У классических программ AUMID бывает путём
     // («{GUID}\Microsoft Office\…\WINWORD.EXE») — тогда имя exe берём из его конца
@@ -296,12 +386,17 @@ std::wstring forWindowsApp(const std::wstring& name, const std::wstring& exe, co
     }
     for (const std::wstring& m : mac) {
         if (m == L"-") return {}; // нарочно без двойника
-        std::wstring p = app(m, style, px);
-        if (!p.empty()) return p;
+        if (!app(m, Style::Default, 32).empty()) return m;
     }
     // 2) Та же программа на Mac — по названию; имя exe — только если названия нет (у пакетов оно бывает чужим:
     // Codex из Store запускается как chatgpt.exe)
-    return app(name.empty() ? exeName : name, style, px);
+    const std::wstring own = name.empty() ? exeName : name;
+    return !own.empty() && !app(own, Style::Default, 32).empty() ? own : std::wstring();
+}
+
+std::wstring forWindowsApp(const std::wstring& name, const std::wstring& exe, const std::wstring& aumid, Style style, int px) {
+    const std::wstring mac = macTwin(name, exe, aumid);
+    return mac.empty() ? std::wstring() : app(mac, style, px);
 }
 
 std::wstring trash(bool full, Style style, int px) {
@@ -326,16 +421,17 @@ std::wstring asset(const std::wstring& bundle, const std::wstring& file) {
     return fileExists(p) ? p : std::wstring();
 }
 
-bool hasStyle(Style style) {
+std::wstring folder(const std::string& kind, const std::string& color, int px) {
     std::lock_guard<std::mutex> l(g_mutex);
-    return g_styles[(int)style].present;
-}
-
-std::wstring folder(const std::string& kind, Style style, int px) {
-    std::lock_guard<std::mutex> l(g_mutex);
-    for (Style s : {style, Style::Default}) {
-        if (!g_styles[(int)s].present) continue;
-        const std::wstring p = sized(g_root + L"\\" + kStyleDirs[(int)s] + L"\\folders\\" + widen(kind), px, g_folderSizes);
+    if (!g_styles[0].present) return {};
+    // Третья выгрузка: folders\<цвет>\<вид> (цвета — через IconServices), folders\Default\<вид> — как рисует Finder
+    std::vector<std::wstring> dirs;
+    if (!color.empty()) dirs.push_back(g_root + L"\\folders\\" + widen(color) + L"\\" + widen(kind));
+    dirs.push_back(g_root + L"\\folders\\Default\\" + widen(kind));
+    // Первая выгрузка: Default\folders\<вид> («folder» там — «Библиотека», не обычная папка)
+    if (kind != "folder") dirs.push_back(g_root + L"\\Default\\folders\\" + widen(kind));
+    for (const std::wstring& d : dirs) {
+        const std::wstring p = sized(d, px, sizesIn(d));
         if (!p.empty()) return p;
     }
     return {};

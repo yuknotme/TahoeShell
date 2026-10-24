@@ -104,7 +104,11 @@ void Ctx::alert(std::wstring title, std::wstring message, std::vector<Sheet::But
     s.message = std::move(message);
     s.buttons = std::move(buttons);
     // Значок предупреждения — значок приложения «Системные настройки» (шестерёнка), как у Mac
-    s.icon = icon.empty() ? Icon::img(settingsAppIconPath(*win->device())) : icon;
+    s.icon = icon;
+    if (icon.empty()) {
+        s.icon = Icon::img(settingsAppIconPath(*win->device()));
+        s.icon.apple = L"app:System Settings"; // из выгрузки значков Apple, если она есть
+    }
     win->showSheet(std::move(s));
 }
 
@@ -266,6 +270,7 @@ bool PrefsApp::init() {
     // Язык: --lang; у снимков и проверок без него — русский (их сверяют с записями русского Mac и русскими строками)
     if (!opts_.lang.empty()) lang::force(narrow(opts_.lang));
     if (!opts_.accent.empty()) cfg_.forceAccent(narrow(opts_.accent));
+    if (!opts_.iconStyle.empty()) cfg_.forceIconAppearance(narrow(opts_.iconStyle));
     else if (!opts_.snapshot.empty() || !opts_.selfTest.empty() || !opts_.dumpPages.empty() || !opts_.verifyWrites.empty() ||
              !opts_.clickAll.empty())
         lang::force("ru");

@@ -27,7 +27,8 @@ C++/WinRT (из Windows SDK) для Windows.Graphics.Capture. Внешних з�
   Скриншоты удалённого управления и GDI окна TahoeShell (DirectComposition) не видят.
   При `screenCapture: "hidden"` обычные скриншоты наши окна не видят (WDA_EXCLUDEFROMCAPTURE).
 - Самопроверка: `TahoeShell.exe --child --config <папка> --shaders <папка> --self-test <папка>\` → selftest.log и снимки
-  всех окон. `--appearance light|dark` — оформление только в памяти (user.json не трогается).
+  всех окон. `--appearance light|dark` — оформление только в памяти (user.json не трогается); так же `--accent purple|…`
+  (цвет акцента) и `--icon-style dark|clear|tinted` (стиль значков Apple).
 - Язык: `--lang ru|en` — язык интерфейса только в памяти (снимки и самопроверка без него — русские). Английская
   самопроверка пишет непереведённые строки в `lang-missing.txt`. Строки — русские в коде, английские в
   `config/lang/en.json` (`docs/architecture.md` → «Язык интерфейса»); новые строки ищет `tools/i18n/strings.py`.

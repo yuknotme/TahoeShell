@@ -25,29 +25,35 @@ struct Capability {
     Color tint;
     const wchar_t* what;
     int kind;
+    const char* apple = nullptr; // значок Mac (platform/AppleIcons: программа или системный тип)
 };
 
 const Capability kCaps[] = {
-    {"location", L"location", L"Службы геолокации", "location.fill", {0.0f, 0.48f, 1.0f, 1}, L"определять вашу геопозицию", 0},
-    {"contacts", L"contacts", L"Контакты", "person.crop.circle.fill", {0.56f, 0.56f, 0.58f, 1}, L"читать ваши контакты", 1},
-    {"calendars", L"appointments", L"Календари", "calendar", {1.0f, 0.23f, 0.19f, 1}, L"читать ваш календарь", 1},
-    {"email", L"email", L"Электронная почта", "envelope.fill", {0.0f, 0.48f, 1.0f, 1}, L"читать и отправлять почту", 1},
-    {"tasks", L"userDataTasks", L"Задачи", "checklist", {1.0f, 0.58f, 0.0f, 1}, L"читать ваши задачи", 1},
-    {"calls", L"phoneCallHistory", L"Журнал вызовов", "phone.fill", {0.2f, 0.78f, 0.35f, 1}, L"читать журнал вызовов", 1},
-    {"messages", L"chat", L"Сообщения", "message.fill", {0.2f, 0.78f, 0.35f, 1}, L"читать и отправлять сообщения", 1},
+    {"location", L"location", L"Службы геолокации", "location.fill", {0.0f, 0.48f, 1.0f, 1}, L"определять вашу геопозицию", 0,
+     "type:com.apple.graphic-icon.location"},
+    {"contacts", L"contacts", L"Контакты", "person.crop.circle.fill", {0.56f, 0.56f, 0.58f, 1}, L"читать ваши контакты", 1, "app:Contacts"},
+    {"calendars", L"appointments", L"Календари", "calendar", {1.0f, 0.23f, 0.19f, 1}, L"читать ваш календарь", 1, "app:Calendar"},
+    {"email", L"email", L"Электронная почта", "envelope.fill", {0.0f, 0.48f, 1.0f, 1}, L"читать и отправлять почту", 1, "app:Mail"},
+    {"tasks", L"userDataTasks", L"Задачи", "checklist", {1.0f, 0.58f, 0.0f, 1}, L"читать ваши задачи", 1, "app:Reminders"},
+    {"calls", L"phoneCallHistory", L"Журнал вызовов", "phone.fill", {0.2f, 0.78f, 0.35f, 1}, L"читать журнал вызовов", 1, "app:Phone"},
+    {"messages", L"chat", L"Сообщения", "message.fill", {0.2f, 0.78f, 0.35f, 1}, L"читать и отправлять сообщения", 1, "app:Messages"},
     {"documents", L"documentsLibrary", L"Документы", "doc.fill", {0.0f, 0.48f, 1.0f, 1}, L"открывать папку «Документы»", 1},
     {"files", L"broadFileSystemAccess", L"Файлы и папки", "folder.fill", {0.0f, 0.48f, 1.0f, 1}, L"открывать все файлы", 1},
-    {"music", L"musicLibrary", L"Музыка", "music.note", {0.98f, 0.24f, 0.33f, 1}, L"открывать папку «Музыка»", 1},
-    {"pictures", L"picturesLibrary", L"Фото", "photo.fill", {0.2f, 0.68f, 0.9f, 1}, L"открывать папку «Изображения»", 1},
+    {"music", L"musicLibrary", L"Музыка", "music.note", {0.98f, 0.24f, 0.33f, 1}, L"открывать папку «Музыка»", 1, "app:Music"},
+    {"pictures", L"picturesLibrary", L"Фото", "photo.fill", {0.2f, 0.68f, 0.9f, 1}, L"открывать папку «Изображения»", 1, "app:Photos"},
     {"videos", L"videosLibrary", L"Видео", "film.fill", {0.37f, 0.36f, 0.9f, 1}, L"открывать папку «Видео»", 1},
-    {"camera", L"webcam", L"Камера", "camera.fill", {0.56f, 0.56f, 0.58f, 1}, L"пользоваться камерой", 2},
-    {"microphone", L"microphone", L"Микрофон", "mic.fill", {1.0f, 0.58f, 0.0f, 1}, L"пользоваться микрофоном", 2},
-    {"screenshots", L"graphicsCaptureProgrammatic", L"Запись экрана", "record.circle", {1.0f, 0.23f, 0.19f, 1}, L"записывать экран", 2},
-    {"notifications", L"userNotificationListener", L"Уведомления", "bell.badge.fill", {1.0f, 0.23f, 0.19f, 1}, L"читать ваши уведомления", 2},
+    {"camera", L"webcam", L"Камера", "camera.fill", {0.56f, 0.56f, 0.58f, 1}, L"пользоваться камерой", 2, "type:com.apple.graphic-icon.video-camera"},
+    {"microphone", L"microphone", L"Микрофон", "mic.fill", {1.0f, 0.58f, 0.0f, 1}, L"пользоваться микрофоном", 2,
+     "type:com.apple.graphic-icon.microphone"},
+    {"screenshots", L"graphicsCaptureProgrammatic", L"Запись экрана", "record.circle", {1.0f, 0.23f, 0.19f, 1}, L"записывать экран", 2,
+     "type:com.apple.graphic-icon.screen-recording"},
+    {"notifications", L"userNotificationListener", L"Уведомления", "bell.badge.fill", {1.0f, 0.23f, 0.19f, 1}, L"читать ваши уведомления", 2,
+     "NotificationsSettings.appex"},
     {"account", L"userAccountInformation", L"Сведения об учётной записи", "person.text.rectangle", {0.56f, 0.56f, 0.58f, 1},
-     L"читать имя и фото учётной записи", 2},
+     L"читать имя и фото учётной записи", 2, "type:com.apple.graphic-icon.account.info"},
     {"radios", L"radios", L"Радиомодули", "antenna.radiowaves.left.and.right", {0.56f, 0.56f, 0.58f, 1}, L"включать Bluetooth и Wi‑Fi", 2},
-    {"bluetooth", L"bluetoothSync", L"Bluetooth", "dot.radiowaves.left.and.right", {0.0f, 0.48f, 1.0f, 1}, L"связываться с устройствами Bluetooth", 2},
+    {"bluetooth", L"bluetoothSync", L"Bluetooth", "dot.radiowaves.left.and.right", {0.0f, 0.48f, 1.0f, 1}, L"связываться с устройствами Bluetooth", 2,
+     "Bluetooth.appex"},
 };
 
 // Сколько приложений получили доступ (значение «Allow» у упакованных и у классических программ)
@@ -190,16 +196,18 @@ void registerPeoplePanes(Registry& r) {
         p.groups.back().plain = true;
         // [M] s2: «Личная информация», «Вход и безопасность», «Оплата и доставка» | «iCloud», «Семья», «Контент и покупки»;
         // строки 42
-        Group g1 = group({action("acc.info", L"Личная информация", icon("person.text.rectangle", tint::gray, 0.58f),
+        Group g1 = group({action("acc.info", L"Личная информация", apple("type:com.apple.graphic-icon.account.info", icon("person.text.rectangle", tint::gray, 0.58f)),
                                  [c] { c.openWindows(L"ms-settings:yourinfo"); }),
-                          nav("acc.signin", L"Вход и безопасность", icon("lock.shield.fill", tint::gray, 0.6f), "password"),
-                          action("acc.pay", L"Оплата и доставка", icon("creditcard", tint::gray, 0.56f),
+                          nav("acc.signin", L"Вход и безопасность", apple("type:com.apple.graphic-icon.account.security", icon("lock.shield.fill", tint::gray, 0.6f)),
+                              "password"),
+                          action("acc.pay", L"Оплата и доставка", apple("type:com.apple.graphic-icon.account.payment", icon("creditcard", tint::gray, 0.56f)),
                                  [c] { c.open(L"https://account.microsoft.com/billing/payments"); })});
         g1.rowHeight = 42;
         p.groups.push_back(std::move(g1));
         Group g2 = group({nav("acc.onedrive", L"OneDrive", Icon::sym("cloud.fill", tint::white, Color{0.0f, 0.47f, 0.84f, 1}, 0.6f), "onedrive"),
-                          action("acc.family", L"Семья", icon("person.2.fill", tint::blue, 0.56f), [c] { c.openWindows(L"ms-settings:family-group"); }),
-                          action("acc.store", L"Контент и покупки", icon("bag.fill", tint::blue, 0.6f),
+                          action("acc.family", L"Семья", apple("FamilySettings.appex", icon("person.2.fill", tint::blue, 0.56f)),
+                                 [c] { c.openWindows(L"ms-settings:family-group"); }),
+                          action("acc.store", L"Контент и покупки", apple("type:com.apple.graphic-icon.account.subscriptions", icon("bag.fill", tint::blue, 0.6f)),
                                  [c] { c.open(L"https://account.microsoft.com/services"); })});
         g2.rowHeight = 42;
         p.groups.push_back(std::move(g2));
@@ -229,7 +237,8 @@ void registerPeoplePanes(Registry& r) {
             if (!win::regExists(HKEY_CURRENT_USER, key.c_str()) && !win::regExists(HKEY_LOCAL_MACHINE, key.c_str())) continue;
             const bool on = consentAllowed(key);
             const int n = consentCount(key);
-            Row row = nav(std::string("priv.") + cap.id, cap.title, icon(cap.symbol, cap.tint, 0.58f), std::string("privacy/cap:") + cap.id);
+            Row row = nav(std::string("priv.") + cap.id, cap.title,
+                          cap.apple ? apple(cap.apple, icon(cap.symbol, cap.tint, 0.58f)) : icon(cap.symbol, cap.tint, 0.58f), std::string("privacy/cap:") + cap.id);
             if (cap.kind == 1) row.subtitle = !on ? lang::tr(L"Выкл.") : n ? lang::plural(n, L"приложен.", L"приложен.", L"приложен.", L"app", L"apps") : lang::tr(L"Нет");
             else row.value = on ? std::to_wstring(n) : L"Выкл.";
             row.iconSize = 22; // [M] s8: значок 22 и у строки с подзаголовком
@@ -243,9 +252,11 @@ void registerPeoplePanes(Registry& r) {
         if (!data.empty()) p.groups.push_back(group(data));
         if (!devices.empty()) p.groups.push_back(group(devices));
         // [M] s8: «Аналитика и улучшения», «Реклама от Apple» — диагностика и реклама Windows
-        p.groups.push_back(group({action("priv.diag", L"Диагностика и отзывы", icon("chart.bar.fill", tint::blue, 0.56f),
+        p.groups.push_back(group({action("priv.diag", L"Диагностика и отзывы",
+                                         apple("type:com.apple.graphic-icon.analytics-and-improvements", icon("chart.bar.fill", tint::blue, 0.56f)),
                                          [c] { c.openWindows(L"ms-settings:privacy-feedback"); }),
-                                  nav("priv.ads", L"Реклама и рекомендации", icon("megaphone.fill", tint::blue, 0.56f), "privacy/ads")}));
+                                  nav("priv.ads", L"Реклама и рекомендации",
+                                      apple("type:com.apple.graphic-icon.apple-advertising", icon("megaphone.fill", tint::blue, 0.56f)), "privacy/ads")}));
         // Безопасность [M] s8: «Разрешить использование приложений из:», FileVault (у нас BitLocker), прочее Windows
         const bool secureBoot =
             win::regDword(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\SecureBoot\\State", L"UEFISecureBootEnabled", 0) != 0;
@@ -261,7 +272,8 @@ void registerPeoplePanes(Registry& r) {
         bl.action = [c] { c.open(L"control.exe", L"/name Microsoft.BitLockerDriveEncryption"); };
         Row av = action("sec.av", L"Защита от вирусов и угроз", icon("checkmark.shield.fill", tint::green, 0.58f), [c] { c.open(L"windowsdefender://threat"); },
                         wscState(WSC_SECURITY_PROVIDER_ANTIVIRUS));
-        Row fw = action("sec.fw", L"Брандмауэр", icon("firewall.fill", tint::orange, 0.6f), [c] { c.navigate("network/firewall"); },
+        Row fw = action("sec.fw", L"Брандмауэр", apple("type:com.apple.graphic-icon.network.firewall", icon("firewall.fill", tint::orange, 0.6f)),
+                        [c] { c.navigate("network/firewall"); },
                         wscState(WSC_SECURITY_PROVIDER_FIREWALL));
         Row sb = info("sec.secureboot", L"Безопасная загрузка", secureBoot ? L"Включена" : L"Выключена");
         Row ua = info("sec.uac", L"Контроль учётных записей", !uacOn ? L"Выключен" : uac == 0 ? L"Не уведомлять" : uac == 2 ? L"Всегда уведомлять" : L"Уведомлять");
@@ -326,9 +338,9 @@ void registerPeoplePanes(Registry& r) {
                     std::wstring exe = sub;
                     for (wchar_t& ch : exe)
                         if (ch == L'#') ch = L'\\';
-                    row.icon = Icon::img(exe);
+                    row.icon = appIcon(exe, title, exe);
                 } else {
-                    row.icon = Icon::img(L"shell:AppsFolder\\" + sub + L"!App");
+                    row.icon = appIcon(L"shell:AppsFolder\\" + sub + L"!App", title, {}, sub + L"!App");
                 }
                 row.enabled = consentAllowed(key) && !deviceDenied;
                 apps.push_back(row);

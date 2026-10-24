@@ -147,14 +147,21 @@ void Spotlight::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const Bac
 }
 
 ID2D1Bitmap* Spotlight::iconFor(const SearchItem& it) {
-    if (it.icon.empty() || !icons_) return nullptr;
+    if ((it.icon.empty() && it.apple.empty()) || !icons_) return nullptr;
     const int px = (int)std::ceil(pt(env_.cfg->theme().spotlight.rowIcon) * 2);
-    // Программа с двойником на Mac — значок Apple из выгрузки, как в Dock
+    // Раздел настроек, папка, действие — значок Mac из выгрузки (картинка с полями сетки, как значки программ)
     std::wstring src = it.icon;
+    if (src.empty()) {
+        float canvas = 0;
+        src = appleicons::icon(it.apple, appleicons::styleFrom(env_.cfg->theme().iconAppearance, env_.cfg->isDark()),
+                               (int)std::lround(px * 0.8047f), &canvas);
+        if (src.empty()) return nullptr;
+    }
+    // Программа с двойником на Mac — значок Apple из выгрузки, как в Dock
     if (it.kind == SearchItem::Kind::App && appleicons::available()) {
         const bool aumid = it.icon.rfind(L"aumid:", 0) == 0;
         const std::wstring apple = appleicons::forWindowsApp(it.title, aumid ? std::wstring() : it.icon, aumid ? it.icon : std::wstring(),
-                                                             appleicons::styleFrom(env_.cfg->theme().iconAppearance), px);
+                                                             appleicons::styleFrom(env_.cfg->theme().iconAppearance, env_.cfg->isDark()), px);
         if (!apple.empty()) src = apple;
     }
     auto found = iconCache_.find(src);

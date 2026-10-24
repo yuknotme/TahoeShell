@@ -390,7 +390,7 @@ void registerShellPanes(Registry& r) {
             std::vector<Option> opts;
             for (const auto& br : browsers()) {
                 Option o = opt(narrow(br.key), br.name);
-                if (!br.exe.empty()) o.icon = Icon::img(br.exe);
+                if (!br.exe.empty()) o.icon = appIcon(br.exe, br.name, br.exe);
                 opts.push_back(o);
             }
             Row browser = popup("browser", L"Веб-браузер по умолчанию", opts, [] { return defaultBrowserKey(); },
@@ -619,7 +619,7 @@ void registerShellPanes(Registry& r) {
             {
                 Row sp = check("mb.spotlight", L"Spotlight", [c] { return c.theme().menuBar.showSpotlight; },
                                [c](bool on) { c.setUser("theme.menuBar.showSpotlight", Json(on)); },
-                               Icon::sym("magnifyingglass", tint::white, tint::blue, 0.6f));
+                               apple("SpotlightPreferenceExtension.appex", Icon::sym("magnifyingglass", tint::white, tint::blue, 0.6f)));
                 sp.kind = Kind::Check;
                 rows.push_back(sp);
             }
@@ -631,7 +631,17 @@ void registerShellPanes(Registry& r) {
                     if (std::string(cat.key) == ci.category) {
                         ic.tint = cat.tint;
                         ic.glyph = cat.glyph;
+                        if (cat.apple) ic.apple = widen(cat.apple);
                     }
+                // Значки элементов у Mac [M] s8 (кадры 18750…19620): разделы Настроек и системные типы
+                static const std::pair<const char*, const char*> kMacIcons[] = {
+                    {"wifi", "Wi-Fi.appex"}, {"bluetooth", "Bluetooth.appex"}, {"battery", "type:com.apple.graphic-icon.battery"},
+                    {"focus", "FocusSettingsExtension.appex"}, {"project", "type:com.apple.graphic-icon.airplay-video"},
+                    {"display", "DisplaysExt.appex"}, {"sound", "Sound.appex"}, {"userSwitch", "type:com.apple.graphic-icon.account"},
+                    {"timer", "type:com.apple.graphic-icon.timer"}, {"airdrop", "AirDropHandoffExtension.appex"},
+                    {"keyboardBrightness", "type:com.apple.graphic-icon.keyboard-brightness"}};
+                for (const auto& [k, spec] : kMacIcons)
+                    if (key == k) ic.apple = widen(spec);
                 Row row = check("mb." + key, ci.title, [&list, key] { return std::find(list.begin(), list.end(), key) != list.end(); },
                                 [c, key](bool on) {
                                     std::vector<std::string> l = c.theme().menuBar.controls;
@@ -704,7 +714,7 @@ void registerShellPanes(Registry& r) {
                                          c.refresh();
                                      });
                     const std::wstring png = widen(i["png"].str(""));
-                    if (!png.empty()) row.icon = Icon::img(png);
+                    if (!png.empty()) row.icon = appIcon(png, name);
                     else row.icon = icon("app.fill", tint::gray);
                     rows.push_back(row);
                 }
@@ -769,12 +779,12 @@ void registerShellPanes(Registry& r) {
                 bool on;
             };
             const auto& r = th.spotlightResults;
-            const Kind2 kinds[] = {{"apps", L"Приложения", icon("square.grid.2x2.fill", tint::blue, 0.56f), r.apps},
-                                   {"settings", L"Системные настройки", icon("tahoe.gear", tint::gray), r.settings},
-                                   {"actions", L"Действия", icon("bolt.fill", tint::orange, 0.58f), r.actions},
-                                   {"folders", L"Папки", icon("folder.fill", tint::cyan, 0.58f), r.folders},
-                                   {"files", L"Файлы", icon("doc.fill", tint::gray, 0.58f), r.files},
-                                   {"calc", L"Калькулятор", icon("plus.forwardslash.minus", tint::orange, 0.58f), r.calc}};
+            const Kind2 kinds[] = {{"apps", L"Приложения", apple("app:Apps|app:Launchpad", icon("square.grid.2x2.fill", tint::blue, 0.56f)), r.apps},
+                                   {"settings", L"Системные настройки", apple("app:System Settings", icon("tahoe.gear", tint::gray)), r.settings},
+                                   {"actions", L"Действия", apple("app:Shortcuts", icon("bolt.fill", tint::orange, 0.58f)), r.actions},
+                                   {"folders", L"Папки", apple("type:com.apple.graphic-icon.file-sharing", icon("folder.fill", tint::cyan, 0.58f)), r.folders},
+                                   {"files", L"Файлы", apple("type:com.apple.storage.settings.doc.fill", icon("doc.fill", tint::gray, 0.58f)), r.files},
+                                   {"calc", L"Калькулятор", apple("app:Calculator", icon("plus.forwardslash.minus", tint::orange, 0.58f)), r.calc}};
             // [M] s5: заголовок и пояснение — первой строкой внутри группы, как «Результаты из приложений» у Mac
             Row head = info("spotlight.res", L"Результаты поиска", L"");
             head.desc = L"Выберите, что Spotlight показывает в результатах поиска.";

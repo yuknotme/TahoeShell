@@ -165,7 +165,7 @@ private:
     ULONG trashNotify_ = 0;
     int trashFull_ = -1;               // -1 — ещё не прочитано
     bool trashQuery_ = false, trashAgain_ = false;
-    std::string iconAppearance_;       // стиль значков Apple, с которым они загружены
+    std::string iconAppearance_;       // стиль значков Apple и цвет папок, с которыми они загружены
     int appleIconsGen_ = -1;           // поколение выгрузки значков Apple (appleicons::generation)
     void buildTile(DockItem& item);
     void rebuildAllTiles();

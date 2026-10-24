@@ -309,12 +309,12 @@ void registerDevicePanes(Registry& r) {
                                          [ap](bool on) { win::setRegDword(HKEY_CURRENT_USER, ap, L"DisableAutoplay", on ? 0 : 1); },
                                          L"Что делать, когда вставляют диск, флешку или карту памяти.")}));
         Row removable = popup("ap.removable", L"При вставке съёмного носителя", actions, handler(L"StorageOnArrival"), setHandler(L"StorageOnArrival"));
-        removable.icon = icon("externaldrive.fill", tint::gray, 0.6f);
+        removable.icon = apple("type:com.apple.graphic-icon.external-drive", icon("externaldrive.fill", tint::gray, 0.6f));
         Row card = popup("ap.card", L"При вставке карты памяти", actions, handler(L"CameraAlternate\\ShowPicturesOnArrival"),
                          setHandler(L"CameraAlternate\\ShowPicturesOnArrival"));
-        card.icon = icon("sdcard.fill", tint::gray, 0.6f);
+        card.icon = apple("type:com.apple.graphic-icon.sd-card", icon("sdcard.fill", tint::gray, 0.6f));
         Row disc = popup("ap.disc", L"При вставке DVD с видео", actions, handler(L"PlayDVDMovieOnArrival"), setHandler(L"PlayDVDMovieOnArrival"));
-        disc.icon = icon("opticaldisc.fill", tint::gray, 0.6f);
+        disc.icon = apple("CDs & DVDs Settings Extension.appex", icon("opticaldisc.fill", tint::gray, 0.6f));
         p.groups.push_back(group({removable, card, disc}));
         return p;
     });
@@ -327,7 +327,7 @@ void registerDevicePanes(Registry& r) {
         p.helpUri = L"ms-settings:printers";
         std::vector<Row> rows;
         for (const Printer& pr : printers()) {
-            Row row = nav("printer." + narrow(pr.name), pr.name, icon("printer.fill", tint::gray, 0.58f), {});
+            Row row = nav("printer." + narrow(pr.name), pr.name, apple("PrinterScannerSettings.appex", icon("printer.fill", tint::gray, 0.58f)), {});
             row.subtitle = pr.isDefault ? lang::tr(L"По умолчанию") : (pr.jobs ? lang::trf(L"{0} в очереди", {std::to_wstring(pr.jobs)}) : lang::tr(L"Готов"));
             row.chevron = false;
             row.value = pr.isDefault ? L"" : L"";
@@ -404,7 +404,7 @@ void registerDevicePanes(Registry& r) {
         Row mode = toggle("games.mode", L"Игровой режим", [gb] { return win::regDword(HKEY_CURRENT_USER, gb, L"AutoGameModeEnabled", 1) != 0; },
                           [gb](bool on) { win::setRegDword(HKEY_CURRENT_USER, gb, L"AutoGameModeEnabled", on ? 1 : 0); },
                           L"Windows отдаёт игре больше ресурсов и откладывает обновления, пока вы играете.");
-        mode.icon = icon("gamecontroller.fill", tint::green, 0.56f);
+        mode.icon = apple("GameCenterMacOSSettingsExtension.appex", icon("gamecontroller.fill", tint::green, 0.56f));
         p.groups.push_back(group({mode}));
         p.groups.push_back(group({
             toggle("games.bar", L"Открывать Game Bar кнопкой на геймпаде", [gb] { return win::regDword(HKEY_CURRENT_USER, gb, L"UseNexusForGameBarEnabled", 1) != 0; },

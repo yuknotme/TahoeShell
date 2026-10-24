@@ -506,7 +506,7 @@ NotifApp notifApp(const std::wstring& id) {
     // Программы из меню «Пуск» (ярлык с этим AppUserModelID) и Магазина
     a.name = displayNameForAumid(id);
     if (!a.name.empty()) {
-        a.icon = Icon::img(L"shell:AppsFolder\\" + id);
+        a.icon = appIcon(L"shell:AppsFolder\\" + id, a.name, {}, id);
         return a;
     }
     // Классические программы регистрируют имя и картинку для уведомлений сами
@@ -519,7 +519,7 @@ NotifApp notifApp(const std::wstring& id) {
     if (!name.empty()) {
         a.name = name;
         const std::wstring iconPath = win::regString(HKEY_CURRENT_USER, reg.c_str(), L"IconUri");
-        a.icon = !iconPath.empty() && GetFileAttributesW(iconPath.c_str()) != INVALID_FILE_ATTRIBUTES ? Icon::img(iconPath)
+        a.icon = !iconPath.empty() && GetFileAttributesW(iconPath.c_str()) != INVALID_FILE_ATTRIBUTES ? appIcon(iconPath, name, {}, id)
                                                                                                    : icon("app.badge.fill", tint::gray, 0.6f);
         return a;
     }
@@ -562,7 +562,7 @@ void registerSystemPanes(Registry& r) {
         Page p;
         p.title = L"Основные";
         p.helpUri = appleHelp(L"welcome");
-        p.groups.push_back(group({header(L"Основные", icon("tahoe.gear", tint::gray),
+        p.groups.push_back(group({header(L"Основные", apple("type:com.apple.graphic-icon.gear", icon("tahoe.gear", tint::gray)),
                                          L"Настройте основные параметры компьютера, такие как обновление ПО, язык устройства и обмен с устройствами "
                                          L"поблизости.")}));
         p.groups.push_back(group({nav("about", L"Описание", icon(sys::powerState().hasBattery ? "laptopcomputer" : "desktopcomputer", tint::gray, 0.6f),
@@ -575,7 +575,8 @@ void registerSystemPanes(Registry& r) {
                                       apple("AirDropHandoffExtension.appex",
                                             Icon::sym("dot.radiowaves.left.and.right", tint::white, Color{0.0f, 0.48f, 1.0f, 1}, 0.6f)),
                                       "general/nearby")}));
-        p.groups.push_back(group({nav("autofill", L"Автозаполнение и пароли", icon("rectangle.and.pencil.and.ellipsis", tint::gray, 0.6f),
+        p.groups.push_back(group({nav("autofill", L"Автозаполнение и пароли",
+                                      apple("type:com.apple.graphic-icon.autofill", icon("rectangle.and.pencil.and.ellipsis", tint::gray, 0.6f)),
                                       "general/autofill"),
                                   nav("datetime", L"Дата и время", apple("DateAndTime Extension.appex", icon("calendar.badge.clock", tint::blue, 0.6f)),
                                       "general/datetime"),
@@ -583,7 +584,8 @@ void registerSystemPanes(Registry& r) {
                                   nav("sharing", L"Общий доступ", apple("Sharing.appex", icon("figure.walk.diamond.fill", tint::gray, 0.62f)), "general/sharing"),
                                   nav("login", L"Объекты входа", apple("LoginItems.appex", icon("list.bullet.rectangle", tint::gray, 0.6f)), "general/login"),
                                   nav("language", L"Язык и регион", apple("Localization.appex", icon("globe", tint::blue, 0.62f)), "general/language"),
-                                  nav("apps", L"Приложения", icon("square.grid.2x2.fill", tint::gray, 0.56f), "general/apps"),
+                                  nav("apps", L"Приложения", apple("type:com.apple.graphic-icon.default-apps", icon("square.grid.2x2.fill", tint::gray, 0.56f)),
+                                      "general/apps"),
                                   nav("backup", L"Резервное копирование", apple("TimeMachineSettings.appex", icon("clock.arrow.circlepath", tint::gray, 0.6f)),
                                       "general/backup")}));
         p.groups.push_back(group({action("mdm", L"Управление устройством", apple("ProfilesSettingsExt.appex", icon("gearshape.fill", tint::gray, 0.6f)),
@@ -738,7 +740,8 @@ void registerSystemPanes(Registry& r) {
             std::vector<Row> rows;
             for (const std::wstring& t : titles) {
                 Row row = info("update.item", t, L"");
-                row.icon = icon("arrow.down.circle.fill", tint::blue, 0.6f);
+                row.icon = apple("type:com.apple.graphic-icon.software-update|SoftwareUpdateSettingsExtension.appex",
+                                 icon("arrow.down.circle.fill", tint::blue, 0.6f));
                 rows.push_back(row);
             }
             // Установка — силами Windows (у неё права и перезагрузка); Центр обновления откроется на кнопке «Установить»
@@ -790,14 +793,17 @@ void registerSystemPanes(Registry& r) {
         };
         auto folder = [c](REFKNOWNFOLDERID kf) { return [c, path = knownFolder(kf)] { c.open(path); }; };
         const Cat cats[] = {
-            {"videos", L"Видео", tint::purple, icon("film.fill", tint::purple, 0.6f), folder(FOLDERID_Videos)},
-            {"temp", L"Временные файлы", tint::gray, icon("clock.fill", tint::gray, 0.6f), [c] { c.openWindows(L"ms-settings:storagepolicies"); }},
-            {"docs", L"Документы", tint::teal, icon("doc.fill", tint::gray, 0.6f), folder(FOLDERID_Documents)},
+            {"videos", L"Видео", tint::purple, apple("app:TV", icon("film.fill", tint::purple, 0.6f)), folder(FOLDERID_Videos)},
+            {"temp", L"Временные файлы", tint::gray, apple("type:com.apple.storage.settings.ellipsis", icon("clock.fill", tint::gray, 0.6f)),
+         [c] { c.openWindows(L"ms-settings:storagepolicies"); }},
+            {"docs", L"Документы", tint::teal, apple("type:com.apple.storage.settings.doc.fill", icon("doc.fill", tint::gray, 0.6f)), folder(FOLDERID_Documents)},
             {"downloads", L"Загрузки", tint::cyan, icon("arrow.down.circle.fill", tint::blue, 0.6f), folder(FOLDERID_Downloads)},
-            {"pictures", L"Изображения", tint::orange, icon("photo.fill", tint::orange, 0.6f), folder(FOLDERID_Pictures)},
-            {"trash", L"Корзина", tint::gray, icon("trash.fill", tint::gray, 0.6f), [c] { c.open(L"shell:RecycleBinFolder"); }},
-            {"music", L"Музыка", tint::red, icon("music.note", tint::red, 0.6f), folder(FOLDERID_Music)},
-            {"apps", L"Приложения", tint::blue, icon("square.grid.2x2.fill", tint::blue, 0.6f), [c] { c.openWindows(L"ms-settings:appsfeatures"); }},
+            {"pictures", L"Изображения", tint::orange, apple("app:Photos", icon("photo.fill", tint::orange, 0.6f)), folder(FOLDERID_Pictures)},
+            {"trash", L"Корзина", tint::gray, apple("type:com.apple.storage.settings.trash.fill", icon("trash.fill", tint::gray, 0.6f)),
+         [c] { c.open(L"shell:RecycleBinFolder"); }},
+            {"music", L"Музыка", tint::red, apple("app:Music", icon("music.note", tint::red, 0.6f)), folder(FOLDERID_Music)},
+            {"apps", L"Приложения", tint::blue, apple("type:com.apple.storage.settings.appstore", icon("square.grid.2x2.fill", tint::blue, 0.6f)),
+         [c] { c.openWindows(L"ms-settings:appsfeatures"); }},
             {"desktop", L"Рабочий стол", tint::yellow, icon("menubar.dock.rectangle", tint::gray, 0.6f), folder(FOLDERID_Desktop)},
         };
         const std::wstring profile = knownFolder(FOLDERID_Profile);
@@ -837,14 +843,14 @@ void registerSystemPanes(Registry& r) {
         Row sense = toggle("storage.sense", L"Контроль памяти", [ss] { return win::regDword(HKEY_CURRENT_USER, ss, L"01", 0) != 0; },
                            [ss](bool on) { win::setRegDword(HKEY_CURRENT_USER, ss, L"01", on ? 1 : 0); },
                            L"Windows автоматически освобождает место: удаляет временные файлы и старое содержимое Корзины.");
-        sense.icon = icon("internaldrive.fill", tint::gray, 0.6f);
+        sense.icon = apple("type:com.apple.storage.settings.internaldrive.fill|Storage.appex", icon("internaldrive.fill", tint::gray, 0.6f));
         Row trash = popup("storage.trash", L"Автоматическая очистка Корзины",
                           {opt("0", L"Никогда"), opt("1", L"Через 1 день"), opt("14", L"Через 14 дней"), opt("30", L"Через 30 дней"),
                            opt("60", L"Через 60 дней")},
                           [ss] { return std::to_string(win::regDword(HKEY_CURRENT_USER, ss, L"256", 30)); },
                           [ss](const std::string& v) { win::setRegDword(HKEY_CURRENT_USER, ss, L"256", (DWORD)std::stoul(v)); },
                           L"Для экономии места на диске автоматически удаляйте объекты, находящиеся в Корзине дольше этого срока.");
-        trash.icon = icon("trash.fill", tint::gray, 0.6f);
+        trash.icon = apple("type:com.apple.storage.settings.trash.fill", icon("trash.fill", tint::gray, 0.6f));
         p.groups.push_back(group({sense, trash}, L"Рекомендации"));
         // Категории — по алфавиту, как у Mac; пока считается — индикатор и «Вычисление…», потом размер и «ⓘ» (открыть)
         {
@@ -865,7 +871,7 @@ void registerSystemPanes(Registry& r) {
             for (const Drive& d : drives())
                 if (!profile.empty() && towupper(profile[0]) == towupper(d.root[0])) sysUsed = d.total - d.free;
             Row sys = info("storage.cat.system", L"Системные данные", scanning ? L"Вычисление\u2026" : win::formatBytes(sysUsed > known ? sysUsed - known : 0));
-            sys.icon = icon("ellipsis", tint::gray, 0.6f);
+            sys.icon = apple("type:com.apple.storage.settings.ellipsis", icon("ellipsis", tint::gray, 0.6f));
             sys.spinner = scanning;
             p.groups.push_back(group({sys}));
         }
@@ -894,7 +900,7 @@ void registerSystemPanes(Registry& r) {
                                             win::setRegDword(HKEY_CURRENT_USER, cdp, L"NearShareChannelUserAuthzPolicy", d);
                                             win::setRegDword(HKEY_CURRENT_USER, cdp, L"CdpSessionUserAuthzPolicy", d ? 1 : 0);
                                         })}));
-        p.groups.push_back(group({action("nearby.phone", L"Связь с телефоном", icon("iphone", tint::blue, 0.6f),
+        p.groups.push_back(group({action("nearby.phone", L"Связь с телефоном", apple("app:iPhone Mirroring", icon("iphone", tint::blue, 0.6f)),
                                          [c] { c.open(L"ms-phone:"); })}));
         return p;
     }, "general");
@@ -1001,11 +1007,13 @@ void registerSystemPanes(Registry& r) {
                 c.alert(L"Не удалось изменить", L"Для этого нужны права администратора.", {{L"OK", {}, true, true}});
             c.refresh();
         }, L"Подключайтесь к этому компьютеру с другого устройства по протоколу RDP.");
-        remote.icon = icon("display", tint::gray, 0.6f);
+        remote.icon = apple("type:com.apple.graphic-icon.screen-sharing", icon("display", tint::gray, 0.6f));
         p.groups.push_back(group({remote}));
-        p.groups.push_back(group({action("share.files", L"Общий доступ к файлам и принтерам", icon("folder.fill", tint::blue, 0.6f),
+        p.groups.push_back(group({action("share.files", L"Общий доступ к файлам и принтерам",
+                                         apple("type:com.apple.graphic-icon.file-sharing", icon("folder.fill", tint::blue, 0.6f)),
                                          [c] { c.openWindows(L"ms-settings:network-advancedsharing"); }),
-                                  action("share.hotspot", L"Мобильный хот-спот", icon("personalhotspot", tint::green, 0.6f),
+                                  action("share.hotspot", L"Мобильный хот-спот",
+                                         apple("type:com.apple.graphic-icon.personal-hotspot", icon("personalhotspot", tint::green, 0.6f)),
                                          [c] { c.openWindows(L"ms-settings:network-mobilehotspot"); })}));
         return p;
     }, "general");
@@ -1090,7 +1098,7 @@ void registerSystemPanes(Registry& r) {
                 c.refresh();
             });
             row.subtitle = sub;
-            row.icon = Icon::img(exe.empty() ? it.command : exe);
+            row.icon = appIcon(exe.empty() ? it.command : exe, title, exe);
             row.textX = 52;
             if (!exe.empty()) {
                 row.accessory = "magnifyingglass.circle"; // [M] s8: лупа слева от переключателя — показать, где лежит
@@ -1341,9 +1349,11 @@ void registerSystemPanes(Registry& r) {
         Page p;
         p.title = L"Приложения";
         p.helpUri = L"ms-settings:appsfeatures";
-        p.groups.push_back(group({action("apps.defaults", L"Приложения по умолчанию", icon("checkmark.circle.fill", tint::blue, 0.6f),
+        p.groups.push_back(group({action("apps.defaults", L"Приложения по умолчанию",
+                                         apple("type:com.apple.graphic-icon.default-apps", icon("checkmark.circle.fill", tint::blue, 0.6f)),
                                          [c] { c.openWindows(L"ms-settings:defaultapps"); }),
-                                  action("apps.optional", L"Дополнительные компоненты", icon("puzzlepiece.extension.fill", tint::gray, 0.6f),
+                                  action("apps.optional", L"Дополнительные компоненты",
+                                         apple("type:com.apple.graphic-icon.app-installation", icon("puzzlepiece.extension.fill", tint::gray, 0.6f)),
                                          [c] { c.openWindows(L"ms-settings:optionalfeatures"); })}));
         struct App {
             std::wstring name, version, publisher, uninstall, icon;
@@ -1389,7 +1399,7 @@ void registerSystemPanes(Registry& r) {
             });
             row.subtitle = a.publisher + (a.version.empty() ? L"" : (a.publisher.empty() ? L"" : L" · ") + a.version) +
                            (a.size ? L" · " + win::formatBytes(a.size) : L"");
-            row.icon = a.icon.empty() ? icon("app.fill", tint::gray, 0.6f) : Icon::img(a.icon);
+            row.icon = a.icon.empty() ? icon("app.fill", tint::gray, 0.6f) : appIcon(a.icon, a.name, a.icon);
             row.enabled = !a.uninstall.empty();
             rows.push_back(row);
         }
@@ -1402,9 +1412,10 @@ void registerSystemPanes(Registry& r) {
         Page p;
         p.title = L"Автозаполнение и пароли";
         p.helpUri = L"ms-settings:savedpasskeys";
-        p.groups.push_back(group({action("autofill.passwords", L"Пароли", icon("key.fill", tint::gray, 0.58f),
+        p.groups.push_back(group({action("autofill.passwords", L"Пароли", apple("app:Passwords", icon("key.fill", tint::gray, 0.58f)),
                                          [c] { c.open(L"control.exe", L"/name Microsoft.CredentialManager"); }),
-                                  action("autofill.passkeys", L"Ключи доступа", icon("person.badge.key.fill", tint::blue, 0.58f),
+                                  action("autofill.passkeys", L"Ключи доступа",
+                                         apple("type:com.apple.graphic-icon.person-passkey", icon("person.badge.key.fill", tint::blue, 0.58f)),
                                          [c] { c.openWindows(L"ms-settings:savedpasskeys"); })}));
         p.groups.push_back(group({text("autofill.note", L"Пароли сайтов и программ Windows хранит в Диспетчере учётных данных, ключи "
                                                         L"доступа — в Windows Hello. Пароли браузеров — в настройках самих браузеров.")}));
@@ -1440,9 +1451,10 @@ void registerSystemPanes(Registry& r) {
         Page p;
         p.title = L"Резервное копирование";
         p.helpUri = L"ms-settings:backup";
-        p.groups.push_back(group({action("backup.windows", L"Архивация Windows", icon("arrow.triangle.2.circlepath", tint::blue, 0.56f),
+        p.groups.push_back(group({action("backup.windows", L"Архивация Windows",
+                                         apple("TimeMachineSettings.appex", icon("arrow.triangle.2.circlepath", tint::blue, 0.56f)),
                                          [c] { c.openWindows(L"ms-settings:backup"); }),
-                                  action("backup.history", L"История файлов", icon("clock.arrow.circlepath", tint::gray, 0.6f),
+                                  action("backup.history", L"История файлов", apple("app:Time Machine", icon("clock.arrow.circlepath", tint::gray, 0.6f)),
                                          [c] { c.open(L"control.exe", L"/name Microsoft.FileHistory"); }),
                                   nav("backup.onedrive", L"Резервное копирование папок в OneDrive", Icon::sym("cloud.fill", tint::white,
                                                                                                             Color{0.0f, 0.47f, 0.84f, 1}, 0.6f),
@@ -1462,7 +1474,8 @@ void registerSystemPanes(Registry& r) {
                     L"Windows переустановится. Можно сохранить личные файлы или удалить всё — выбор будет на следующем шаге.",
                     {{L"Отменить", {}, false, true}, {L"Продолжить…", [c] { c.open(L"systemreset.exe"); }, true}});
         }, L"Переустановка Windows с сохранением личных файлов или без него.")}));
-        p.groups.push_back(group({action("reset.recovery", L"Параметры восстановления", icon("arrow.counterclockwise", tint::gray, 0.6f),
+        p.groups.push_back(group({action("reset.recovery", L"Параметры восстановления",
+                                         apple("TransferResetExtension.appex", icon("arrow.counterclockwise", tint::gray, 0.6f)),
                                          [c] { c.openWindows(L"ms-settings:recovery"); })}));
         return p;
     }, "general");
@@ -2011,9 +2024,11 @@ void registerSystemPanes(Registry& r) {
         p.helpUri = L"ms-settings:quiethours";
         // [M] s6, s8: список режимов — значок 30 в цветном квадрате, «›»
         const bool dndOn = win::regDword(HKEY_CURRENT_USER, kPush, L"ToastEnabled", 1) == 0;
-        Row dnd = nav("focus.dnd", L"Не беспокоить", icon("moon.fill", tint::indigo, 0.6f), "focus/dnd", dndOn ? L"Вкл." : L"");
+        Row dnd = nav("focus.dnd", L"Не беспокоить", apple("type:com.apple.graphic-icon.focus|FocusSettingsExtension.appex", icon("moon.fill", tint::indigo, 0.6f)),
+                      "focus/dnd", dndOn ? L"Вкл." : L"");
         dnd.subtitle.clear();
-        Row session = action("focus.session", L"Сеанс фокусировки", icon("timer", tint::orange, 0.58f), [c] { c.open(L"ms-clock:"); });
+        Row session = action("focus.session", L"Сеанс фокусировки", apple("type:com.apple.graphic-icon.timer", icon("timer", tint::orange, 0.58f)),
+                             [c] { c.open(L"ms-clock:"); });
         // [M] s6 (кадр 330, по «чернилам»): значок 26 с центром в 26 от края группы, подпись с 52, строка 52
         for (Row* r : {&dnd, &session}) {
             r->iconSize = 26;
@@ -2035,9 +2050,10 @@ void registerSystemPanes(Registry& r) {
         Row dnd = toggle("focus.dnd.on", L"Не беспокоить", [] { return win::regDword(HKEY_CURRENT_USER, kPush, L"ToastEnabled", 1) == 0; },
                          [](bool on) { win::setRegDword(HKEY_CURRENT_USER, kPush, L"ToastEnabled", on ? 0 : 1); },
                          L"Пока включено, уведомления Windows не показываются — они не тревожат, но и не копятся в центре уведомлений.");
-        dnd.icon = icon("moon.fill", tint::indigo, 0.6f);
+        dnd.icon = apple("type:com.apple.graphic-icon.focus|FocusSettingsExtension.appex", icon("moon.fill", tint::indigo, 0.6f));
         p.groups.push_back(group({dnd}));
-        p.groups.push_back(group({nav("focus.dnd.apps", L"Уведомления от приложений", icon("app.badge.fill", tint::red, 0.58f), "notifications")},
+        p.groups.push_back(group({nav("focus.dnd.apps", L"Уведомления от приложений",
+                                      apple("NotificationsSettings.appex", icon("app.badge.fill", tint::red, 0.58f)), "notifications")},
                                  L"Разрешённые уведомления"));
         (void)c;
         return p;

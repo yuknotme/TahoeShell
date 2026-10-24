@@ -35,37 +35,38 @@ struct Builtin {
     const wchar_t* target;
     const char* symbol;
     const wchar_t* detail;
+    const wchar_t* apple = nullptr; // значок Mac: раздел «Системных настроек», программа, папка
 };
 const Builtin kBuiltins[] = {
-    {SearchItem::Kind::Setting, L"Системные настройки", L"settings параметры настройки windows", L"ms-settings:", "gearshape", L"Настройки"},
-    {SearchItem::Kind::Setting, L"Wi-Fi", L"wifi сеть интернет вайфай network", L"ms-settings:network-wifi", "wifi", L"Настройки"},
-    {SearchItem::Kind::Setting, L"Bluetooth", L"блютуз bluetooth устройства", L"ms-settings:bluetooth", "dot.radiowaves.left.and.right", L"Настройки"},
-    {SearchItem::Kind::Setting, L"Экран", L"дисплей монитор разрешение яркость display", L"ms-settings:display", "display", L"Настройки"},
-    {SearchItem::Kind::Setting, L"Звук", L"sound громкость аудио динамики микрофон", L"ms-settings:sound", "speaker.wave.2.fill", L"Настройки"},
-    {SearchItem::Kind::Setting, L"Обои", L"wallpaper фон рабочий стол персонализация", L"ms-settings:personalization-background", "photo", L"Настройки"},
-    {SearchItem::Kind::Setting, L"Оформление", L"тема тёмная светлая цвета appearance dark", L"ms-settings:colors", "circle.lefthalf.filled", L"Настройки"},
-    {SearchItem::Kind::Setting, L"Уведомления", L"notifications не беспокоить фокус", L"ms-settings:notifications", "bell", L"Настройки"},
-    {SearchItem::Kind::Setting, L"Приложения", L"apps программы удалить установленные", L"ms-settings:appsfeatures", "square.grid.2x2", L"Настройки"},
-    {SearchItem::Kind::Setting, L"Обновления Windows", L"update обновление windows update", L"ms-settings:windowsupdate", "arrow.triangle.2.circlepath", L"Настройки"},
-    {SearchItem::Kind::Setting, L"Питание и батарея", L"power battery сон питание батарея", L"ms-settings:powersleep", "battery.100", L"Настройки"},
-    {SearchItem::Kind::Setting, L"Мышь", L"mouse курсор указатель тачпад", L"ms-settings:mousetouchpad", "computermouse", L"Настройки"},
-    {SearchItem::Kind::Setting, L"Клавиатура", L"keyboard язык раскладка ввод", L"ms-settings:keyboard", "keyboard", L"Настройки"},
-    {SearchItem::Kind::Setting, L"Дата и время", L"date time часы время", L"ms-settings:dateandtime", "clock", L"Настройки"},
-    {SearchItem::Kind::Setting, L"Принтеры и сканеры", L"printers принтер печать сканер", L"ms-settings:printers", "printer", L"Настройки"},
-    {SearchItem::Kind::Setting, L"Учётная запись", L"account пользователь профиль аккаунт", L"ms-settings:yourinfo", "person.crop.circle", L"Настройки"},
-    {SearchItem::Kind::Setting, L"Хранилище", L"storage диск память место", L"ms-settings:storagesense", "internaldrive", L"Настройки"},
-    {SearchItem::Kind::Action, L"Заблокировать экран", L"lock блокировка замок", L"lock", "lock", L"Действие"},
+    {SearchItem::Kind::Setting, L"Системные настройки", L"settings параметры настройки windows", L"ms-settings:", "gearshape", L"Настройки", L"app:System Settings"},
+    {SearchItem::Kind::Setting, L"Wi-Fi", L"wifi сеть интернет вайфай network", L"ms-settings:network-wifi", "wifi", L"Настройки", L"Wi-Fi.appex"},
+    {SearchItem::Kind::Setting, L"Bluetooth", L"блютуз bluetooth устройства", L"ms-settings:bluetooth", "dot.radiowaves.left.and.right", L"Настройки", L"Bluetooth.appex"},
+    {SearchItem::Kind::Setting, L"Экран", L"дисплей монитор разрешение яркость display", L"ms-settings:display", "display", L"Настройки", L"DisplaysExt.appex"},
+    {SearchItem::Kind::Setting, L"Звук", L"sound громкость аудио динамики микрофон", L"ms-settings:sound", "speaker.wave.2.fill", L"Настройки", L"Sound.appex"},
+    {SearchItem::Kind::Setting, L"Обои", L"wallpaper фон рабочий стол персонализация", L"ms-settings:personalization-background", "photo", L"Настройки", L"Wallpaper.appex"},
+    {SearchItem::Kind::Setting, L"Оформление", L"тема тёмная светлая цвета appearance dark", L"ms-settings:colors", "circle.lefthalf.filled", L"Настройки", L"Appearance.appex"},
+    {SearchItem::Kind::Setting, L"Уведомления", L"notifications не беспокоить фокус", L"ms-settings:notifications", "bell", L"Настройки", L"NotificationsSettings.appex"},
+    {SearchItem::Kind::Setting, L"Приложения", L"apps программы удалить установленные", L"ms-settings:appsfeatures", "square.grid.2x2", L"Настройки", L"type:com.apple.graphic-icon.default-apps"},
+    {SearchItem::Kind::Setting, L"Обновления Windows", L"update обновление windows update", L"ms-settings:windowsupdate", "arrow.triangle.2.circlepath", L"Настройки", L"SoftwareUpdateSettingsExtension.appex"},
+    {SearchItem::Kind::Setting, L"Питание и батарея", L"power battery сон питание батарея", L"ms-settings:powersleep", "battery.100", L"Настройки", L"type:com.apple.graphic-icon.battery|type:com.apple.graphic-icon.energy"},
+    {SearchItem::Kind::Setting, L"Мышь", L"mouse курсор указатель тачпад", L"ms-settings:mousetouchpad", "computermouse", L"Настройки", L"MouseExtension.appex"},
+    {SearchItem::Kind::Setting, L"Клавиатура", L"keyboard язык раскладка ввод", L"ms-settings:keyboard", "keyboard", L"Настройки", L"KeyboardSettings.appex"},
+    {SearchItem::Kind::Setting, L"Дата и время", L"date time часы время", L"ms-settings:dateandtime", "clock", L"Настройки", L"DateAndTime Extension.appex"},
+    {SearchItem::Kind::Setting, L"Принтеры и сканеры", L"printers принтер печать сканер", L"ms-settings:printers", "printer", L"Настройки", L"PrinterScannerSettings.appex"},
+    {SearchItem::Kind::Setting, L"Учётная запись", L"account пользователь профиль аккаунт", L"ms-settings:yourinfo", "person.crop.circle", L"Настройки", L"type:com.apple.graphic-icon.account|UsersGroups.appex"},
+    {SearchItem::Kind::Setting, L"Хранилище", L"storage диск память место", L"ms-settings:storagesense", "internaldrive", L"Настройки", L"Storage.appex"},
+    {SearchItem::Kind::Action, L"Заблокировать экран", L"lock блокировка замок", L"lock", "lock", L"Действие", L"LockScreen.appex"},
     {SearchItem::Kind::Action, L"Режим сна", L"sleep сон", L"sleep", "moon", L"Действие"},
     {SearchItem::Kind::Action, L"Перезагрузить", L"restart reboot перезапуск", L"restart", "arrow.clockwise", L"Действие"},
     {SearchItem::Kind::Action, L"Выключить", L"shutdown power off выключение", L"shutdown", "power", L"Действие"},
     {SearchItem::Kind::Action, L"Завершить сеанс", L"logout sign out выйти из системы", L"logout", "rectangle.portrait.and.arrow.right", L"Действие"},
-    {SearchItem::Kind::Action, L"Настройки TahoeShell", L"tahoeshell tahoe dock док строка меню", L"tahoe-settings", "gearshape", L"TahoeShell"},
-    {SearchItem::Kind::Action, L"Снимок экрана", L"screenshot скриншот снимок", L"screenshot", "camera.viewfinder", L"Действие"},
-    {SearchItem::Kind::Folder, L"Загрузки", L"downloads", L"shell:Downloads", "arrow.down.circle", L"Папка"},
-    {SearchItem::Kind::Folder, L"Документы", L"documents", L"shell:Personal", "doc", L"Папка"},
-    {SearchItem::Kind::Folder, L"Рабочий стол", L"desktop", L"shell:Desktop", "menubar.dock.rectangle", L"Папка"},
+    {SearchItem::Kind::Action, L"Настройки TahoeShell", L"tahoeshell tahoe dock док строка меню", L"tahoe-settings", "gearshape", L"TahoeShell", L"app:System Settings"},
+    {SearchItem::Kind::Action, L"Снимок экрана", L"screenshot скриншот снимок", L"screenshot", "camera.viewfinder", L"Действие", L"app:Screenshot"},
+    {SearchItem::Kind::Folder, L"Загрузки", L"downloads", L"shell:Downloads", "arrow.down.circle", L"Папка", L"folder:downloads"},
+    {SearchItem::Kind::Folder, L"Документы", L"documents", L"shell:Personal", "doc", L"Папка", L"folder:documents"},
+    {SearchItem::Kind::Folder, L"Рабочий стол", L"desktop", L"shell:Desktop", "menubar.dock.rectangle", L"Папка", L"folder:desktop"},
     {SearchItem::Kind::Folder, L"Изображения", L"pictures фото картинки", L"shell:My Pictures", "photo", L"Папка"},
-    {SearchItem::Kind::Folder, L"Корзина", L"trash recycle bin", L"shell:RecycleBinFolder", "trash", L"Папка"},
+    {SearchItem::Kind::Folder, L"Корзина", L"trash recycle bin", L"shell:RecycleBinFolder", "trash", L"Папка", L"trash:empty"},
     {SearchItem::Kind::Folder, L"Этот компьютер", L"this pc computer диски", L"shell:MyComputerFolder", "desktopcomputer", L"Папка"},
 };
 
@@ -184,6 +185,7 @@ void SearchService::start(HWND notify) {
         it.target = b.target;
         it.symbol = b.symbol;
         it.detail = b.detail;
+        if (b.apple) it.apple = b.apple;
         actions_.push_back(it);
     }
     thread_ = std::thread([this] { worker(); });

@@ -1,4 +1,5 @@
 #pragma once
+#include "render/AppleIconDraw.h"
 #include "ui/ControlPainter.h"
 #include "ui/Controls.h"
 #include "ui/GlassPopup.h"
@@ -121,6 +122,7 @@ private:
     int scrollDrag_ = 0;                  // 1 — бегунок содержимого, 2 — боковой панели
     float scrollGrab_ = 0;
     ComPtr<ID2D1PathGeometry> squircle_;
+    PngCache appleIcons_; // значки Apple разделов (выгрузка с Mac)
 };
 
 } // namespace tahoe

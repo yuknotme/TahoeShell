@@ -25,8 +25,14 @@ constexpr UINT_PTR kTimerHoverCheck = 7;
 constexpr UINT_PTR kTimerTrash = 8;
 constexpr UINT kTrashSettleMs = 250; // уведомления об удалении идут пачкой — состояние Корзины читаем, когда утихнут
 
-// Папка стопки → значок Apple: «Загрузки», «Документы», «Рабочий стол», домашняя. Пусто — обычная папка: её значка
-// Tahoe в выгрузке пока нет (вместо неё там «Библиотека»), остаётся значок Windows
+// «Цвет папок»: «Автоматически» — цветом акцента; многоцветный и синий — синие папки Mac (как их рисует Finder)
+std::string appleFolderColor(const Config& cfg) {
+    const Theme& th = cfg.theme();
+    const std::string c = th.folderColor == "auto" ? th.accent : th.folderColor;
+    return c == "multicolor" || c == "blue" || c == "auto" ? std::string() : c;
+}
+
+// Папка стопки → значок Apple: «Загрузки», «Документы», «Рабочий стол», домашняя, остальные — обычная папка
 std::string appleFolderKind(const std::wstring& path) {
     static const std::pair<const KNOWNFOLDERID*, const char*> kKnown[] = {
         {&FOLDERID_Downloads, "downloads"}, {&FOLDERID_Documents, "documents"}, {&FOLDERID_Desktop, "desktop"}, {&FOLDERID_Profile, "home"}};
@@ -39,7 +45,7 @@ std::string appleFolderKind(const std::wstring& path) {
         CoTaskMemFree(known);
         if (same) return kind;
     }
-    return {};
+    return "folder";
 }
 
 
@@ -308,9 +314,12 @@ void Dock::applyConfig() {
     }
     (void)eps;
     // Сменили «Оформление значков» или выгрузку значков Apple — значки заново (при создании они только что запрошены)
-    if (env_.cfg->theme().iconAppearance != iconAppearance_ || appleicons::generation() != appleIconsGen_) {
+    // Ключ: стиль (у «Прозрачного» — ещё светлое/тёмное оформление) и цвет папок
+    const std::string look = std::to_string((int)appleicons::styleFrom(env_.cfg->theme().iconAppearance, env_.cfg->isDark())) + "|" +
+                             appleFolderColor(*env_.cfg);
+    if (look != iconAppearance_ || appleicons::generation() != appleIconsGen_) {
         const bool first = appleIconsGen_ < 0;
-        iconAppearance_ = env_.cfg->theme().iconAppearance;
+        iconAppearance_ = look;
         appleIconsGen_ = appleicons::generation();
         if (!first)
             for (auto& it : items_) requestIcon(*it);
@@ -573,13 +582,12 @@ void Dock::requestIcon(DockItem& item) {
     // Значок Apple из выгрузки с Mac пользователя: двойник программы на Mac, папка, Корзина. Нет — значок Windows
     item.appleIcon = false;
     if (appleicons::available()) {
-        const auto style = appleicons::styleFrom(env_.cfg->theme().iconAppearance);
+        const auto style = appleicons::styleFrom(env_.cfg->theme().iconAppearance, env_.cfg->isDark());
         std::wstring apple;
         if (item.kind == PinnedEntry::Kind::Trash) {
             apple = appleicons::trash(trashFull_ > 0, style, 256);
         } else if (item.kind == PinnedEntry::Kind::Stack) {
-            const std::string kind = appleFolderKind(item.entry.launch);
-            if (!kind.empty()) apple = appleicons::folder(kind, style, 256);
+            apple = appleicons::folder(appleFolderKind(item.entry.launch), appleFolderColor(*env_.cfg), 256);
         } else if (item.kind == PinnedEntry::Kind::App) {
             apple = appleicons::forWindowsApp(item.entry.name, item.entry.exe, item.entry.aumid, style, 256);
         }

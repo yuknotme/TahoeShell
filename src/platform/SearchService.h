@@ -16,6 +16,7 @@ struct SearchItem {
     std::wstring target;      // что открыть: "aumid:…", путь, "ms-settings:…", имя действия
     std::wstring icon;        // источник иконки для IconLoader ("aumid:…" или путь); пусто — символ SF
     std::string symbol;       // символ SF, если нет иконки
+    std::wstring apple;       // значок Mac из выгрузки (platform/AppleIcons: раздел Настроек, «app:…», «folder:…»); нет — symbol
     double score = 0;
 };
 

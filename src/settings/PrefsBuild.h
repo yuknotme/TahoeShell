@@ -1,6 +1,7 @@
 #pragma once
 #include "settings/PrefsApp.h"
 #include "core/Lang.h"
+#include "platform/AppleIcons.h"
 
 // Короткие конструкторы строк для описаний панелей (Panes*.cpp)
 namespace tahoe::prefs::b {
@@ -20,10 +21,17 @@ constexpr Color white{0.97f, 0.97f, 0.98f, 1};
 } // namespace tint
 
 inline Icon icon(const char* symbol, Color c, float scale = 0.62f) { return Icon::sym(symbol, c, Color{1, 1, 1, 1}, scale); }
-// Значок раздела Mac (пакет «Системных настроек» из выгрузки, platform/AppleIcons.h); без выгрузки — свой значок
-inline Icon apple(const char* bundle, Icon own) {
-    own.apple = widen(bundle);
+// Значок Mac из выгрузки (platform/AppleIcons.h: пакет «Системных настроек», «app:…», «type:…»); без выгрузки — свой
+inline Icon apple(const char* spec, Icon own) {
+    own.apple = widen(spec);
     return own;
+}
+// Значок программы Windows (картинка image): у программы с двойником на Mac — его значок Apple, как в Dock
+inline Icon appIcon(const std::wstring& image, const std::wstring& name, const std::wstring& exe = {}, const std::wstring& aumid = {}) {
+    Icon i = Icon::img(image);
+    const std::wstring twin = appleicons::macTwin(name, exe, aumid);
+    if (!twin.empty()) i.apple = L"app:" + twin;
+    return i;
 }
 
 inline Option opt(std::string key, std::wstring title, bool separatorBefore = false) {

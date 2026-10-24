@@ -52,6 +52,9 @@ struct ControlCategory {
     const char* symbol;
     Color tint;
     Color glyph{1, 1, 1, 1};
+    // Значок Mac [M] галерея (gallery-full.png): программа, пакет Настроек или системный тип (platform/AppleIcons);
+    // нет в выгрузке — сквиркл цвета tint с символом
+    const char* apple = nullptr;
 };
 
 const std::vector<ControlInfo>& controlCatalog();

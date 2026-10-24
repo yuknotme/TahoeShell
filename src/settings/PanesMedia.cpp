@@ -773,7 +773,8 @@ void drawAppearanceTile(DrawCtx& d, int mode) {
 // стиля ещё нет в выгрузке — значок «По умолчанию», бледно
 void drawIconStyleTile(DrawCtx& d) {
     static const char* kStyles[4] = {"default", "dark", "clear", "tinted"};
-    const appleicons::Style style = appleicons::styleFrom(kStyles[std::clamp(d.index, 0, 3)]);
+    // Плитки — светлые варианты, как у Mac и в тёмном оформлении
+    const appleicons::Style style = appleicons::styleFrom(kStyles[std::clamp(d.index, 0, 3)], false);
     const float canvas = d.rect.w / d.win->config()->theme().dock.appleIconFraction;
     const std::wstring path = appleicons::app(L"Weather", appleicons::hasStyle(style) ? style : appleicons::Style::Default, (int)std::ceil(canvas));
     ID2D1Bitmap* bmp = path.empty() ? nullptr : d.win->pngBitmap(path);
@@ -1340,7 +1341,7 @@ void registerMediaPanes(Registry& r) {
             st.id = "appearance.icons";
             st.title = L"Оформление значков и виджетов";
             st.options = {opt("default", L"По умолчанию"), opt("dark", L"Темное"), opt("clear", L"Прозрачное"), opt("tinted", L"Однотонное")};
-            for (Option& o : st.options) o.enabled = appleicons::hasStyle(appleicons::styleFrom(o.key));
+            for (Option& o : st.options) o.enabled = appleicons::hasStyle(appleicons::styleFrom(o.key, false));
             st.choice = [c] { return c.theme().iconAppearance; };
             st.choose = [c](const std::string& v) { c.setUser("theme.iconAppearance", Json(v)); };
             st.draw = [](DrawCtx& d) { drawIconStyleTile(d); };

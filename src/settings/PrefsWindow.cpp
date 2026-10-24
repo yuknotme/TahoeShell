@@ -607,8 +607,8 @@ void PrefsWindow::drawIcon(ID2D1DeviceContext* d2d, const Icon& icon, RectF r, f
         // Значок Apple из выгрузки с Mac: видимый сквиркл — во весь прямоугольник значка, как у Mac (20 pt — холст 24 px
         // с полями сетки). Есть картинка ровно такого холста — 1:1 на целых пикселях, иначе ближайшая большая, уменьшенная
         float canvas = 0;
-        const std::wstring path = appleicons::settingsIcon(icon.apple, appleicons::styleFrom(env_.cfg->theme().iconAppearance),
-                                                           (int)std::lround(std::max(r.w, r.h)), &canvas);
+        const std::wstring path = appleicons::icon(icon.apple, appleicons::styleFrom(env_.cfg->theme().iconAppearance, env_.cfg->isDark()),
+                                                   (int)std::lround(std::max(r.w, r.h)), &canvas);
         if (ID2D1Bitmap* bmp = path.empty() ? nullptr : pngBitmap(path)) {
             float x = r.cx() - canvas * 0.5f, y = r.cy() - canvas * 0.5f;
             if (std::fabs(canvas - (float)bmp->GetPixelSize().width) < 0.01f) x = std::round(x), y = std::round(y);

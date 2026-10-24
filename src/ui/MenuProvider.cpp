@@ -118,7 +118,7 @@ std::function<void(std::function<void(std::vector<MenuItem>)>)> MenuProvider::re
     const uint64_t cleared = (uint64_t)(cfg_->theme().menuBar.recentClearedAt * 1e7);
     const HWND ui = ui_;
     const auto setUser = setUser_;
-    const appleicons::Style style = appleicons::styleFrom(cfg_->theme().iconAppearance);
+    const appleicons::Style style = appleicons::styleFrom(cfg_->theme().iconAppearance, cfg_->isDark());
     return [count, cleared, ui, setUser, style](std::function<void(std::vector<MenuItem>)> deliver) {
         // Журнал запусков, ярлыки «Недавних» и значки — в своём потоке (оболочка отвечает не мгновенно)
         std::thread([count, cleared, ui, setUser, deliver, style] {

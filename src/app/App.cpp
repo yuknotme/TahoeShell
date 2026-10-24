@@ -222,6 +222,7 @@ bool App::init() {
     // Язык: --lang; самопроверка и снимки без него — по-русски (их сверяют с русскими строками и записями русского Mac)
     if (!opts_.lang.empty()) lang::force(narrow(opts_.lang));
     if (!opts_.accent.empty()) cfg_.forceAccent(narrow(opts_.accent));
+    if (!opts_.iconStyle.empty()) cfg_.forceIconAppearance(narrow(opts_.iconStyle));
     else if (!opts_.selfTestDir.empty() || !opts_.snapshotPath.empty()) lang::force("ru");
     if (!opts_.backdropImage.empty()) Backdrop::setWallpaperOverride(opts_.backdropImage);
     if (!cfg_.load(opts_.configDir)) TLOG("app: config incomplete, using defaults where missing");
