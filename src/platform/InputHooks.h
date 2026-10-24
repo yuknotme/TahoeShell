@@ -75,7 +75,8 @@ private:
     InputHooks() = default;
     static LRESULT CALLBACK mouseProc(int code, WPARAM wp, LPARAM lp);
     static LRESULT CALLBACK keyProc(int code, WPARAM wp, LPARAM lp);
-    bool onMouse(WPARAM wp, const MSLLHOOKSTRUCT& m); // true — проглотить
+    bool handleMouse(WPARAM wp, const MSLLHOOKSTRUCT& m); // true — проглотить; отпускание прошедшего нажатия — пропустить
+    bool onMouse(WPARAM wp, const MSLLHOOKSTRUCT& m);
     bool onKey(WPARAM wp, const KBDLLHOOKSTRUCT& k);
     bool desktopAt(POINT pt) const;
     bool desktopKeys() const;
@@ -109,6 +110,7 @@ private:
     // Только поток хуков: кнопки, чьё нажатие проглочено (биты kLeft…), — их отпускание тоже наше; где нажата правая
     // на рабочем столе и повели ли мышь (тогда отпускание над пунктом меню выбирает его); клавиша меню, ушедшая нам
     unsigned swallowed_ = 0;
+    unsigned passed_ = 0;       // кнопки, чьё нажатие ушло окну, — их отпускание тоже ему (handleMouse)
     bool rightDesktop_ = false; // правое нажатие — правый клик по рабочему столу (а не щелчок в меню или мимо него)
     POINT rightDown_{};
     bool rightDrag_ = false;

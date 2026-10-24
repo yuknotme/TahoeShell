@@ -1489,6 +1489,25 @@ void App::startSelfTest() {
         h.testDesktopKeys = nullptr;
         desktopMenu_.testContext = nullptr;
     }});
+    // Меню строки меню открывается на нажатии, и это нажатие уже ушло строке меню — его отпускание тоже ей, хоть меню
+    // и открыто. Проглоти хук отпускание — Windows считала бы кнопку зажатой над строкой меню и отдала бы ей следующий
+    // щелчок: первый щелчок в окне, открытом из меню, «не срабатывал»
+    S.push_back({200, [=]() mutable {
+        if (bars_.empty()) return;
+        InputHooks& h = InputHooks::get();
+        const RECT t = bars_.front()->titleScreenRect(0);
+        const POINT title{(t.left + t.right) / 2, (t.top + t.bottom) / 2};
+        check(!h.testMouse(WM_LBUTTONDOWN, title), "a press on a menu bar title goes to the menu bar");
+        menus_.openFromBar(bars_.front().get(), 0); // как сама строка меню на это нажатие
+        check(!h.testMouse(WM_LBUTTONUP, title), "…its release goes there too, though the menu is open now (no stuck button)");
+        const POINT away{(dockMonitor_.rect.left + dockMonitor_.rect.right) / 2, (dockMonitor_.rect.top + dockMonitor_.rect.bottom) / 2};
+        check(menus_.depth() == 1 && h.testMouse(WM_LBUTTONDOWN, away) && h.testMouse(WM_LBUTTONUP, away),
+              "…the menu stays open, and a click away from it is the menu's");
+    }});
+    S.push_back({300, [=]() mutable {
+        check(menus_.depth() == 0, "…which closes it");
+        menus_.closeAll(false);
+    }});
     // Spotlight: открытие, поиск приложений и калькулятор, Esc
     S.push_back({150, [=]() mutable { toggleSpotlight(); }});
     S.push_back({500, [=]() mutable {

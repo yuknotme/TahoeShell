@@ -6,6 +6,7 @@ namespace tahoe {
 
 namespace {
 constexpr UINT kMsgUpdate = WM_APP + 1; // потоку хуков: поставить/снять хуки по флагам
+unsigned heldButtons();
 }
 
 InputHooks& InputHooks::get() {
@@ -107,6 +108,7 @@ void InputHooks::updateHooks() {
     if (wantMouse && !mouse_) {
         mouse_ = SetWindowsHookExW(WH_MOUSE_LL, mouseProc, inst, 0);
         swallowed_ = 0; // без хука отпускания могли пройти мимо — старые отметки не в счёт
+        passed_ = heldButtons(); // зажатые до хука (меню открылось на нажатии) ушли окну — их отпускание тоже
         rightDesktop_ = rightDrag_ = false;
     }
     if (!wantMouse && mouse_) {
@@ -146,6 +148,21 @@ unsigned buttonBit(WPARAM wp) {
     case WM_XBUTTONDOWN: case WM_XBUTTONUP: return kExtra;
     default: return 0;
     }
+}
+
+bool buttonDown(WPARAM wp) { return wp == WM_LBUTTONDOWN || wp == WM_RBUTTONDOWN || wp == WM_MBUTTONDOWN || wp == WM_XBUTTONDOWN; }
+
+// Кнопки, зажатые сейчас (биты kLeft…). GetAsyncKeyState смотрит физические кнопки, а хук получает уже переставленные
+// (кнопки для левши)
+unsigned heldButtons() {
+    const bool swap = GetSystemMetrics(SM_SWAPBUTTON) != 0;
+    auto held = [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; };
+    unsigned b = 0;
+    if (held(swap ? VK_RBUTTON : VK_LBUTTON)) b |= kLeft;
+    if (held(swap ? VK_LBUTTON : VK_RBUTTON)) b |= kRight;
+    if (held(VK_MBUTTON)) b |= kMiddle;
+    if (held(VK_XBUTTON1) || held(VK_XBUTTON2)) b |= kExtra;
+    return b;
 }
 
 // Открытое меню Windows другой программы (окна «#32768», например меню значка в трее) закрылось бы от щелчка мимо,
@@ -190,8 +207,28 @@ bool InputHooks::desktopKeys() const {
 }
 
 LRESULT CALLBACK InputHooks::mouseProc(int code, WPARAM wp, LPARAM lp) {
-    if (code == HC_ACTION && get().onMouse(wp, *reinterpret_cast<MSLLHOOKSTRUCT*>(lp))) return 1;
+    if (code == HC_ACTION && get().handleMouse(wp, *reinterpret_cast<MSLLHOOKSTRUCT*>(lp))) return 1;
     return CallNextHookEx(nullptr, code, wp, lp);
+}
+
+// Нажатие ушло окну — его отпускание тоже ему, даже если между ними открылось меню (строка меню открывает его на
+// нажатии). Проглоти мы отпускание — Windows считала бы кнопку зажатой над тем окном и отдала бы ему следующий щелчок,
+// куда бы он ни пришёлся: первый щелчок в окне, открытом из меню, «не срабатывал». Меню отпускание всё равно видит
+// («нажал на заголовок — повёл — отпустил на пункте»)
+bool InputHooks::handleMouse(WPARAM wp, const MSLLHOOKSTRUCT& m) {
+    const bool injected = (m.flags & LLMHF_INJECTED) != 0;
+    const unsigned bit = buttonBit(wp);
+    if (!bit || injected) return onMouse(wp, m);
+    if (buttonDown(wp)) {
+        const bool swallowed = onMouse(wp, m);
+        if (swallowed) passed_ &= ~bit;
+        else passed_ |= bit;
+        return swallowed;
+    }
+    const bool pressPassed = (passed_ & bit) != 0;
+    passed_ &= ~bit;
+    const bool swallowed = onMouse(wp, m); // меню получает отпускание отсюда же (WM_APP_HOOK_MOUSE)
+    return swallowed && !pressPassed;
 }
 
 LRESULT CALLBACK InputHooks::keyProc(int code, WPARAM wp, LPARAM lp) {
@@ -203,7 +240,7 @@ bool InputHooks::testMouse(WPARAM wp, POINT pt) {
     MSLLHOOKSTRUCT m{};
     m.pt = pt;
     m.time = GetTickCount();
-    return onMouse(wp, m);
+    return handleMouse(wp, m);
 }
 
 bool InputHooks::testKey(WPARAM wp, DWORD vk) {
@@ -218,7 +255,7 @@ bool InputHooks::onMouse(WPARAM wp, const MSLLHOOKSTRUCT& m) {
     const bool injected = (m.flags & LLMHF_INJECTED) != 0;
     const LPARAM pt = MAKELPARAM((SHORT)m.pt.x, (SHORT)m.pt.y);
     const unsigned bit = buttonBit(wp);
-    const bool down = wp == WM_LBUTTONDOWN || wp == WM_RBUTTONDOWN || wp == WM_MBUTTONDOWN || wp == WM_XBUTTONDOWN;
+    const bool down = buttonDown(wp);
     if (menu_ && !stallBypass_ && stalled()) {
         // Интерфейс не отвечает — отпускаем мышь, чтобы не заблокировать всю систему
         stallBypass_ = true;
