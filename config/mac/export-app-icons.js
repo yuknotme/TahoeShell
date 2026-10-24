@@ -106,7 +106,8 @@ function indexCasks(list) {
         }
         if (!apps.length || !c.url) return;
         const e = {token: c.token, name: (c.name || [c.token])[0], app: apps[0].split('/').pop(), url: c.url, sha256: c.sha256,
-                   homepage: c.homepage || '', desc: c.desc || '', ids: bundleIds(c), deprecated: !!c.deprecated, pkg: pkg && !c.artifacts.some(function (a) {
+                   homepage: c.homepage || '', desc: c.desc || '', ids: bundleIds(c), deprecated: !!c.deprecated, variations: c.variations || {},
+                   pkg: pkg && !c.artifacts.some(function (a) {
                        return a && a.app;
                    })};
         // Как совпало: имя в каталоге (token) — точнее всего, затем название, затем имя программы
@@ -182,14 +183,15 @@ function match(w, byKey) {
 }
 
 // Какая из программ в установщике — нужная: имя из каталога, затем совпадение названия (в пакете Word есть и
-// Microsoft AutoUpdate, в пакете FL Studio — FL Cloud Plugins), затем ближе к корню
+// Microsoft AutoUpdate, в пакете FL Studio — FL Cloud Plugins), затем ближе к корню. У пакетов .pkg имя программы
+// угадано по тому, что каталог удаляет, — это только подсказка
 function pickApp(paths, c, w) {
     const want = key(c.app), names = [key(c.name), key(w.name)];
     let best = '', bestScore = -1;
     paths.forEach(function (p) {
         const k = key(p.split('/').pop());
         let score = 0;
-        if (k === want) score = 4;
+        if (k === want) score = c.pkg ? 1 : 4;
         if (names.indexOf(k) >= 0) score = Math.max(score, 3);
         else if (names.some(function (n) {
             return n && (k.indexOf(n) >= 0 || n.indexOf(k) >= 0);
@@ -199,6 +201,40 @@ function pickApp(paths, c, w) {
         if (score > bestScore) best = p, bestScore = score;
     });
     return best;
+}
+
+// Имена macOS в каталоге Homebrew по номеру версии
+const MACOS = {27: 'golden_gate', 26: 'tahoe', 15: 'sequoia', 14: 'sonoma', 13: 'ventura', 12: 'monterey', 11: 'big_sur', 10: 'catalina'};
+
+// Установщик для этого Mac. Основная ссылка каталога — для Apple Silicon на новейшей macOS; где для другого процессора или
+// macOS установщик другой, он в вариантах: «tahoe» — Intel на Tahoe, «arm64_sequoia» — Apple Silicon на Sequoia. Нет
+// варианта — подходит основной (часто он universal)
+function forMac(c, host, major) {
+    const name = MACOS[major];
+    const v = name ? (c.variations || {})[(host === 'arm64' ? 'arm64_' : '') + name] : null;
+    if (v && v.url) return {url: v.url, sha256: v.sha256 || 'no_check'};
+    return {url: c.url, sha256: c.sha256};
+}
+
+// Основной установщик не для этого процессора (Raycast: для Intel на Tahoe сборки нет) — новейший вариант для этого
+// процессора на macOS постарше; null — такого нет
+function olderForMac(c, host, major, tried) {
+    const v = c.variations || {};
+    for (let n = major - 1; n >= 10; --n) {
+        if (!MACOS[n]) continue;
+        const x = v[(host === 'arm64' ? 'arm64_' : '') + MACOS[n]];
+        if (x && x.url && x.url !== tried) return {url: x.url, sha256: x.sha256 || 'no_check'};
+    }
+    return null;
+}
+
+// Запустится ли программа на этом Mac: в её исполняемом файле (вывод `file`) есть процессор Mac; на Apple Silicon
+// годится и Intel (Rosetta). Иначе macOS рисует на значке перечёркнутый круг — такой значок не берём
+function archOk(fileOutput, host) {
+    const s = String(fileOutput || '');
+    if (!/Mach-O/.test(s)) return true; // не разобрали — пусть решает macOS
+    if (host === 'arm64') return /arm64|x86_64/.test(s);
+    return /x86_64/.test(s);
 }
 
 // MATCH-END
@@ -355,22 +391,28 @@ function sizeMB(url) {
     return n > 0 ? Math.round(n / 1048576) : 0;
 }
 
-// Скачать установщик и найти в нём программу (диск, zip, pkg, tar); путь к .app или ''
-function fetchApp(c, w, work) {
+// Скачать установщик (c.url — уже для этого Mac) и найти в нём программу: диск, zip, pkg, tar, а ещё pkg на диске
+// (FL Studio). {path} — нашлась и запустится на этом Mac; {why} — почему нет
+function fetchApp(c, w, work, host) {
     const file = work + '/download';
     note('    downloading ' + c.url.split('/').slice(0, 3).join('/') + '/...');
     sh('/usr/bin/curl -sL --fail --max-time 1800 -A ' + q('Mozilla/5.0 TahoeIcons') + ' -o ' + q(file) + ' ' + q(c.url));
-    if (!exists(file)) return '';
+    if (!exists(file)) return {why: 'download failed'};
     if (c.sha256 && c.sha256 !== 'no_check') {
         const got = sh('/usr/bin/shasum -a 256 ' + q(file)).split(' ')[0];
-        if (got !== c.sha256) {
-            note('    checksum differs, skipped');
-            return '';
-        }
+        if (got !== c.sha256) return {why: 'checksum differs'};
     }
     const kind = sh('/usr/bin/file -b ' + q(file));
     const x = work + '/x';
     mkdir(x);
+    const roots = [x];
+    let pkgs = 0;
+    // Пакет .pkg раскрывается во временную папку (ничего не устанавливая)
+    const expand = function (pkg) {
+        const dest = work + '/pkg' + (++pkgs);
+        sh('/usr/sbin/pkgutil --expand-full ' + q(pkg) + ' ' + q(dest) + ' > /dev/null 2>&1');
+        roots.push(dest);
+    };
     // Диск: только чтение, без окна Finder; лицензию (если есть) принимаем «y» — это только чтение значка
     const attach = function () {
         sh('/usr/bin/yes | PAGER=true /usr/bin/hdiutil attach -nobrowse -readonly -noautoopen -noverify -mountpoint ' + q(x) + ' ' + q(file) +
@@ -380,24 +422,35 @@ function fetchApp(c, w, work) {
     if (/Zip archive/i.test(kind)) {
         sh('/usr/bin/ditto -x -k ' + q(file) + ' ' + q(x));
     } else if (/xar archive/i.test(kind)) {
-        sh('/usr/sbin/pkgutil --expand-full ' + q(file) + ' ' + q(work + '/pkg') + ' && /bin/mv ' + q(work + '/pkg') + ' ' + q(x + '/pkg'));
+        expand(file);
     } else if (/POSIX tar|gzip compressed|XZ compressed|bzip2 compressed/i.test(kind) && !/\.dmg(\?|$)/i.test(c.url)) {
         sh('/usr/bin/tar -xf ' + q(file) + ' -C ' + q(x));
     } else {
         attach();
         tried = true;
     }
-    const find = function () {
-        const list = sh('/usr/bin/find ' + q(x) + ' -maxdepth 8 -type d -name "*.app" -prune 2>/dev/null').split('\n').filter(Boolean);
-        return pickApp(list, c, w);
+    const apps = function () {
+        let list = [];
+        roots.forEach(function (r) {
+            list = list.concat(sh('/usr/bin/find ' + q(r) + ' -maxdepth 8 -type d -name "*.app" -prune 2>/dev/null').split('\n').filter(Boolean));
+        });
+        return list;
     };
-    let found = find();
-    if (!found && !tried) {
+    let list = apps();
+    if (!list.length && !tried) {
         attach(); // тип не узнали по содержимому — вдруг это всё-таки диск
-        found = find();
+        list = apps();
     }
-    if (!found) note('    no app inside (' + kind.slice(0, 50) + ')');
-    return found;
+    if (!list.length) {
+        sh('/usr/bin/find ' + q(x) + ' -maxdepth 3 -name "*.pkg" 2>/dev/null').split('\n').filter(Boolean).slice(0, 3).forEach(expand);
+        list = apps();
+    }
+    const found = pickApp(list, c, w);
+    if (!found) return {why: 'no app inside (' + kind.slice(0, 40) + ')'};
+    const p = plist(found + '/Contents/Info.plist') || {};
+    if (p.CFBundleExecutable && !archOk(sh('/usr/bin/file -b ' + q(found + '/Contents/MacOS/' + p.CFBundleExecutable)), host))
+        return {why: 'only for ' + (host === 'arm64' ? 'Intel' : 'Apple Silicon') + ' Macs'};
+    return {path: found};
 }
 
 function cleanup(work) {
@@ -430,7 +483,10 @@ function run(argv) {
     const SELF = selfPath();
     mkdir(OUT);
     mkdir(TMP);
-    note('TahoeIcons4: ' + WANTED.length + ' programs. Reading the Homebrew catalog...');
+    // Этот Mac: процессор (у Intel и Apple Silicon установщики бывают разные) и версия macOS
+    const HOST = sh('/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/null').trim() === '1' ? 'arm64' : 'x86_64';
+    const MAJOR = parseInt(sh('/usr/bin/sw_vers -productVersion').split('.')[0], 10) || 26;
+    note('TahoeIcons4: ' + WANTED.length + ' programs, this Mac: ' + HOST + ', macOS ' + MAJOR + '. Reading the Homebrew catalog...');
     const byKey = casks();
     if (!byKey) return 'Cannot read the Homebrew catalog (no internet?)';
     const indexFile = OUT + '/apps.json';
@@ -438,15 +494,38 @@ function run(argv) {
     try {
         index = JSON.parse(readText(indexFile) || '[]');
     } catch (e) {}
+    // Снятое первой версией скрипта (без проверки процессора: значок мог выйти с перечёркнутым кругом) — заново
+    const V = 2;
     const done = {}, byToken = {};
     index.forEach(function (e) {
+        if ((e.v || 1) < V) return;
         done[e.windows] = true;
         if (e.token) byToken[e.token] = e;
     });
+    // Прежняя запись программы и её значки (если папка больше никому не нужна)
+    const dropOld = function (name) {
+        const old = index.filter(function (e) {
+            return e.windows === name;
+        });
+        if (!old.length) return;
+        index = index.filter(function (e) {
+            return e.windows !== name;
+        });
+        old.forEach(function (e) {
+            if (index.some(function (x) {
+                return x.folder === e.folder;
+            })) return;
+            STYLES.forEach(function (st) {
+                sh('/bin/rm -rf ' + q(OUT + '/' + st[0] + '/apps/' + e.folder));
+            });
+        });
+        writeText(indexFile, JSON.stringify(index, null, 1));
+    };
     const report = [];
     WANTED.forEach(function (w, i) {
         const label = (i + 1) + '/' + WANTED.length + ' ' + w.name;
         if (done[w.name]) return;
+        dropOld(w.name);
         const m = match(w, byKey);
         if (!m.c) {
             report.push(m.why + ': ' + w.name);
@@ -457,12 +536,13 @@ function run(argv) {
         const same = byToken[c.token];
         if (same) {
             index.push({windows: w.name, exe: w.exe || '', folder: same.folder, token: c.token, name: same.name, displayName: same.displayName,
-                        display: same.display, id: same.id});
+                        display: same.display, id: same.id, v: V, arch: HOST});
             writeText(indexFile, JSON.stringify(index, null, 1));
             report.push('ok: ' + w.name + ' -> ' + same.folder + ' (same as ' + same.windows + ')');
             return;
         }
-        const mb = sizeMB(c.url);
+        const dl = Object.assign({}, c, forMac(c, HOST, MAJOR));
+        const mb = sizeMB(dl.url);
         if (mb > MAX_MB) {
             report.push('too big (' + mb + ' MB): ' + w.name + ' (' + c.token + ')');
             return;
@@ -472,16 +552,24 @@ function run(argv) {
         cleanup(work);
         mkdir(work);
         try {
-            const appPath = fetchApp(c, w, work);
-            if (!appPath) {
-                report.push('not found in installer: ' + w.name + ' (' + c.token + ')');
+            let got = fetchApp(dl, w, work, HOST);
+            const older = !got.path && /^only for/.test(got.why) ? olderForMac(c, HOST, MAJOR, dl.url) : null;
+            if (older) {
+                note('    trying the build for an older macOS');
+                cleanup(work);
+                mkdir(work);
+                got = fetchApp(Object.assign({}, c, older), w, work, HOST);
+            }
+            if (!got.path) {
+                report.push(got.why + ': ' + w.name + ' (' + c.token + ')');
                 return;
             }
+            const appPath = got.path;
             const folder = safe(appPath.split('/').pop());
             const r = sh('/usr/bin/osascript -l JavaScript ' + q(SELF) + ' render ' + q(appPath) + ' ' + q(folder) + ' 2>&1 | /usr/bin/tail -1').trim();
             const e = info(appPath);
             const entry = {windows: w.name, exe: w.exe || '', folder: folder, token: c.token, name: e.name, displayName: e.displayName,
-                           display: e.display, id: e.id};
+                           display: e.display, id: e.id, v: V, arch: HOST};
             index.push(entry);
             byToken[c.token] = entry;
             writeText(indexFile, JSON.stringify(index, null, 1));

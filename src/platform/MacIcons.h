@@ -19,8 +19,9 @@ struct WantedApp {
     bool renamed = false;   // название в Dock дал сам пользователь (FL Studio → «Logic Pro»): верим названию, не издателю
 };
 
-// Программы Dock и меню «Пуск», у которых ещё нет значка Apple: по одной на название, сначала — из Dock
-std::vector<WantedApp> wantedApps();
+// Программы Dock и меню «Пуск», у которых ещё нет значка Apple: по одной на название, сначала — из Dock. upgradeAppStore —
+// и те, у кого значок пока из App Store (для скрипта: снятый на Mac есть во всех стилях, у App Store — только обычный)
+std::vector<WantedApp> wantedApps(bool upgradeAppStore = false);
 // Скрипт для Mac со вписанным списком — в папку «Загрузки»; путь к файлу (пусто — не вышло)
 std::wstring writeMacScript(const std::wstring& configDir, const std::vector<WantedApp>& apps, const std::wstring& outPath = {});
 // Принять архив с Mac (TahoeIcons4.zip): значки — в выгрузку (dest; пусто — appleicons::root()), программы — в

@@ -887,4 +887,321 @@ bool create(const std::wstring& zipPath, const std::vector<std::wstring>& paths,
     return true;
 }
 
+// ───────────────────────────── inflate (RFC 1951) ─────────────────────────────
+// Как puff из zlib: канонические коды Хаффмана декодируются побитно по числу кодов каждой длины — просто и проверяемо;
+// для архивов значков (PNG, в основном без сжатия) скорости хватает с запасом
+
+namespace {
+
+struct BitIn {
+    const uint8_t* p;
+    size_t n, pos = 0;
+    uint32_t buf = 0;
+    int cnt = 0;
+    bool err = false;
+    int bits(int need) {
+        uint32_t v = buf;
+        while (cnt < need) {
+            if (pos >= n) {
+                err = true;
+                return 0;
+            }
+            v |= (uint32_t)p[pos++] << cnt;
+            cnt += 8;
+        }
+        buf = need < 32 ? v >> need : 0;
+        cnt -= need;
+        return (int)(v & ((1u << need) - 1));
+    }
+};
+
+struct Huffman {
+    uint16_t count[kMaxBits + 1];
+    uint16_t symbol[kLCodes + 2];
+};
+
+// Код по длинам; < 0 — длин больше, чем кодов этой длины может быть (испорченный поток)
+int buildHuffman(Huffman& h, const uint8_t* lengths, int n) {
+    memset(h.count, 0, sizeof(h.count));
+    for (int i = 0; i < n; ++i) h.count[lengths[i]]++;
+    if (h.count[0] == n) return 0;
+    int left = 1;
+    for (int len = 1; len <= kMaxBits; ++len) {
+        left <<= 1;
+        left -= h.count[len];
+        if (left < 0) return -1;
+    }
+    uint16_t offs[kMaxBits + 1] = {};
+    for (int len = 1; len < kMaxBits; ++len) offs[len + 1] = offs[len] + h.count[len];
+    for (int i = 0; i < n; ++i)
+        if (lengths[i]) h.symbol[offs[lengths[i]]++] = (uint16_t)i;
+    return left;
+}
+
+int decodeSymbol(BitIn& s, const Huffman& h) {
+    int code = 0, first = 0, index = 0;
+    for (int len = 1; len <= kMaxBits; ++len) {
+        code |= s.bits(1);
+        if (s.err) return -1;
+        const int count = h.count[len];
+        if (code - count < first) return h.symbol[index + (code - first)];
+        index += count;
+        first = (first + count) << 1;
+        code <<= 1;
+    }
+    return -1;
+}
+
+bool inflateCodes(BitIn& s, std::vector<uint8_t>& out, const Huffman& lit, const Huffman& dist, size_t limit) {
+    for (;;) {
+        int sym = decodeSymbol(s, lit);
+        if (sym < 0) return false;
+        if (sym < 256) {
+            if (out.size() >= limit) return false;
+            out.push_back((uint8_t)sym);
+        } else if (sym == kEndBlock) {
+            return true;
+        } else {
+            sym -= 257;
+            if (sym >= 29) return false;
+            const size_t len = kBaseLength[sym] + s.bits(kExtraLBits[sym]);
+            const int ds = decodeSymbol(s, dist);
+            if (ds < 0 || ds >= 30) return false;
+            const size_t d = kBaseDist[ds] + s.bits(kExtraDBits[ds]);
+            if (s.err || d > out.size() || out.size() + len > limit) return false;
+            const size_t from = out.size() - d;
+            for (size_t i = 0; i < len; ++i) {
+                const uint8_t b = out[from + i];
+                out.push_back(b);
+            }
+        }
+    }
+}
+
+bool inflateDynamic(BitIn& s, std::vector<uint8_t>& out, size_t limit) {
+    const int nlen = s.bits(5) + 257, ndist = s.bits(5) + 1, ncode = s.bits(4) + 4;
+    if (s.err || nlen > kLCodes || ndist > kDCodes) return false;
+    uint8_t lengths[kLCodes + kDCodes] = {};
+    for (int i = 0; i < ncode; ++i) lengths[kBLOrder[i]] = (uint8_t)s.bits(3);
+    Huffman lencode, distcode;
+    if (s.err || buildHuffman(lencode, lengths, kBLCodes) != 0) return false;
+    for (int i = 0; i < nlen + ndist;) {
+        int sym = decodeSymbol(s, lencode);
+        if (sym < 0) return false;
+        if (sym < 16) {
+            lengths[i++] = (uint8_t)sym;
+            continue;
+        }
+        uint8_t len = 0;
+        int rep = 0;
+        if (sym == 16) {
+            if (i == 0) return false;
+            len = lengths[i - 1];
+            rep = 3 + s.bits(2);
+        } else if (sym == 17) {
+            rep = 3 + s.bits(3);
+        } else {
+            rep = 11 + s.bits(7);
+        }
+        if (s.err || i + rep > nlen + ndist) return false;
+        while (rep--) lengths[i++] = len;
+    }
+    if (lengths[kEndBlock] == 0) return false;
+    // Неполный код допустим только из одного символа (так пишут кодировщики для одного литерала или расстояния)
+    const int litLeft = buildHuffman(lencode, lengths, nlen);
+    if (litLeft < 0 || (litLeft > 0 && nlen - lencode.count[0] != 1)) return false;
+    const int distLeft = buildHuffman(distcode, lengths + nlen, ndist);
+    if (distLeft < 0 || (distLeft > 0 && ndist - distcode.count[0] != 1)) return false;
+    return inflateCodes(s, out, lencode, distcode, limit);
+}
+
+bool inflateFixed(BitIn& s, std::vector<uint8_t>& out, size_t limit) {
+    static const auto codes = [] {
+        std::pair<Huffman, Huffman> c;
+        uint8_t lengths[288];
+        int i = 0;
+        for (; i < 144; ++i) lengths[i] = 8;
+        for (; i < 256; ++i) lengths[i] = 9;
+        for (; i < 280; ++i) lengths[i] = 7;
+        for (; i < 288; ++i) lengths[i] = 8;
+        buildHuffman(c.first, lengths, 288);
+        for (i = 0; i < 30; ++i) lengths[i] = 5;
+        buildHuffman(c.second, lengths, 30);
+        return c;
+    }();
+    return inflateCodes(s, out, codes.first, codes.second, limit);
+}
+
+bool inflateStored(BitIn& s, std::vector<uint8_t>& out, size_t limit) {
+    s.buf = 0; // до границы байта
+    s.cnt = 0;
+    if (s.pos + 4 > s.n) return false;
+    const unsigned len = s.p[s.pos] | (s.p[s.pos + 1] << 8), nlen = s.p[s.pos + 2] | (s.p[s.pos + 3] << 8);
+    s.pos += 4;
+    if (len != (~nlen & 0xFFFF) || s.pos + len > s.n || out.size() + len > limit) return false;
+    out.insert(out.end(), s.p + s.pos, s.p + s.pos + len);
+    s.pos += len;
+    return true;
+}
+
+uint16_t le16(const uint8_t* p) { return (uint16_t)(p[0] | (p[1] << 8)); }
+uint32_t le32(const uint8_t* p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
+uint64_t le64(const uint8_t* p) { return (uint64_t)le32(p) | ((uint64_t)le32(p + 4) << 32); }
+
+bool readAt(HANDLE h, uint64_t offset, uint8_t* buf, size_t size) {
+    OVERLAPPED ov{};
+    ov.Offset = (DWORD)offset;
+    ov.OffsetHigh = (DWORD)(offset >> 32);
+    while (size) {
+        DWORD got = 0;
+        const DWORD part = (DWORD)std::min<size_t>(size, 1u << 30);
+        if (!ReadFile(h, buf, part, &got, &ov) || !got) return false;
+        buf += got;
+        size -= got;
+        offset += got;
+        ov.Offset = (DWORD)offset;
+        ov.OffsetHigh = (DWORD)(offset >> 32);
+    }
+    return true;
+}
+
+} // namespace
+
+bool inflate(const uint8_t* data, size_t size, std::vector<uint8_t>& out, size_t limit) {
+    BitIn s{data, size};
+    for (;;) {
+        const int last = s.bits(1), type = s.bits(2);
+        if (s.err) return false;
+        const bool ok = type == 0 ? inflateStored(s, out, limit) : type == 1 ? inflateFixed(s, out, limit)
+                      : type == 2 ? inflateDynamic(s, out, limit) : false;
+        if (!ok) return false;
+        if (last) return true;
+    }
+}
+
+// ───────────────────────────── чтение ZIP ─────────────────────────────
+
+Reader::~Reader() {
+    if (file_ != INVALID_HANDLE_VALUE) CloseHandle(file_);
+}
+
+bool Reader::open(const std::wstring& path, std::wstring& error) {
+    items_.clear();
+    file_ = CreateFileW(extended(path).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    LARGE_INTEGER size{};
+    if (file_ == INVALID_HANDLE_VALUE || !GetFileSizeEx(file_, &size)) {
+        error = lang::tr(L"не удалось открыть архив.");
+        return false;
+    }
+    const uint64_t fileSize = (uint64_t)size.QuadPart;
+    // Конец оглавления — в последних 22 байтах + комментарий (до 64 КБ); перед ним у ZIP64 — указатель на свой конец
+    const size_t tail = (size_t)std::min<uint64_t>(fileSize, 22 + 65535 + 20);
+    std::vector<uint8_t> t(tail);
+    if (!readAt(file_, fileSize - tail, t.data(), tail)) {
+        error = lang::tr(L"не удалось прочитать архив.");
+        return false;
+    }
+    size_t eocd = std::string::npos;
+    for (size_t i = tail >= 22 ? tail - 22 : 0; i != std::string::npos && tail >= 22; --i) {
+        if (le32(&t[i]) == 0x06054b50) {
+            eocd = i;
+            break;
+        }
+        if (i == 0) break;
+    }
+    if (eocd == std::string::npos) {
+        error = lang::tr(L"это не ZIP-архив.");
+        return false;
+    }
+    uint64_t count = le16(&t[eocd + 10]), cdSize = le32(&t[eocd + 12]), cdOffset = le32(&t[eocd + 16]);
+    if (count == 0xFFFF || cdSize == 0xFFFFFFFF || cdOffset == 0xFFFFFFFF) {
+        uint8_t z[56];
+        if (eocd < 20 || le32(&t[eocd - 20]) != 0x07064b50 || !readAt(file_, le64(&t[eocd - 12]), z, sizeof(z)) || le32(z) != 0x06064b50) {
+            error = lang::tr(L"архив повреждён.");
+            return false;
+        }
+        count = le64(z + 32);
+        cdSize = le64(z + 40);
+        cdOffset = le64(z + 48);
+    }
+    if (cdOffset + cdSize > fileSize || cdSize > (256u << 20)) {
+        error = lang::tr(L"архив повреждён.");
+        return false;
+    }
+    std::vector<uint8_t> cd((size_t)cdSize);
+    if (!readAt(file_, cdOffset, cd.data(), cd.size())) {
+        error = lang::tr(L"не удалось прочитать архив.");
+        return false;
+    }
+    for (size_t p = 0; p + 46 <= cd.size() && items_.size() < count;) {
+        const uint8_t* e = &cd[p];
+        if (le32(e) != 0x02014b50) break;
+        const uint16_t nameLen = le16(e + 28), extraLen = le16(e + 30), commentLen = le16(e + 32);
+        if (p + 46 + nameLen + extraLen + commentLen > cd.size()) break;
+        Item it;
+        it.method = le16(e + 10);
+        it.crc = le32(e + 16);
+        it.packed = le32(e + 20);
+        it.size = le32(e + 24);
+        it.offset = le32(e + 42);
+        it.encrypted = (le16(e + 8) & 1) != 0;
+        it.name.assign((const char*)e + 46, nameLen);
+        it.dir = !it.name.empty() && it.name.back() == '/';
+        // ZIP64: настоящие размеры и место — в дополнительном поле 0x0001 (только те, что не уместились)
+        for (size_t x = 46 + nameLen; x + 4 <= 46u + nameLen + extraLen;) {
+            const uint16_t id = le16(e + x), len = le16(e + x + 2);
+            if (x + 4 + len > 46u + nameLen + extraLen) break;
+            if (id == 0x0001) {
+                const uint8_t* v = e + x + 4;
+                size_t left = len;
+                auto take = [&](uint64_t& field) {
+                    if (field == 0xFFFFFFFF && left >= 8) {
+                        field = le64(v);
+                        v += 8;
+                        left -= 8;
+                    }
+                };
+                take(it.size);
+                take(it.packed);
+                take(it.offset);
+            }
+            x += 4 + len;
+        }
+        items_.push_back(std::move(it));
+        p += 46 + nameLen + extraLen + commentLen;
+    }
+    return true;
+}
+
+bool Reader::read(const Item& item, std::vector<uint8_t>& out, size_t maxSize, std::wstring& error) {
+    out.clear();
+    uint8_t local[30];
+    if (item.encrypted || (item.method != 0 && item.method != 8)) {
+        error = lang::tr(L"в архиве непонятное сжатие.");
+        return false;
+    }
+    if (item.size > maxSize || item.packed > maxSize + 1024 || !readAt(file_, item.offset, local, sizeof(local)) || le32(local) != 0x04034b50) {
+        error = lang::tr(L"архив повреждён.");
+        return false;
+    }
+    std::vector<uint8_t> packed((size_t)item.packed);
+    if (!readAt(file_, item.offset + 30 + le16(local + 26) + le16(local + 28), packed.data(), packed.size())) {
+        error = lang::tr(L"архив повреждён.");
+        return false;
+    }
+    if (item.method == 0) out = std::move(packed);
+    else {
+        out.reserve((size_t)item.size);
+        if (!inflate(packed.data(), packed.size(), out, (size_t)item.size)) {
+            error = lang::tr(L"архив повреждён.");
+            return false;
+        }
+    }
+    if (out.size() != item.size || crc32(0, out.data(), out.size()) != item.crc) {
+        error = lang::tr(L"архив повреждён.");
+        return false;
+    }
+    return true;
+}
+
 } // namespace tahoe::zip

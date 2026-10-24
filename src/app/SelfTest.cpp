@@ -9,6 +9,7 @@
 #include "platform/InputHooks.h"
 #include "platform/MacIcons.h"
 #include "platform/AppStoreIcons.h"
+#include "platform/Zip.h"
 #include "platform/ShellOps.h"
 #include "render/Snapshot.h"
 #include "render/SettingsIcon.h"
@@ -678,36 +679,45 @@ void App::startSelfTest() {
             const std::string body = readAll(script);
             check(made && body.find("TahoeShell Test 7d1f") != std::string::npos && body.find("/*TAHOESHELL_LIST*/") == std::string::npos,
                   "Mac icons: the Mac script gets this PC's list of apps");
+            // Распаковка deflate: сжатое своим же deflate (повторы, случайные байты, длинные совпадения) — обратно байт в байт
+            {
+                std::vector<uint8_t> raw(300000);
+                uint32_t seed = 12345;
+                for (size_t i = 0; i < raw.size(); ++i) {
+                    seed = seed * 1103515245u + 12345u;
+                    raw[i] = i % 7000 < 3000 ? (uint8_t)(seed >> 24) : (uint8_t)("TahoeShell "[i % 11]);
+                }
+                const std::vector<uint8_t> packed = zip::deflate(raw.data(), raw.size());
+                std::vector<uint8_t> back;
+                check(zip::inflate(packed.data(), packed.size(), back, raw.size()) && back == raw && !zip::inflate(packed.data(), packed.size() / 2, back, raw.size()),
+                      "zip: what deflate packs, inflate unpacks byte for byte; a cut stream is refused");
+            }
             std::error_code ec;
-            const fs::path src = fs::path(dir) / L"mac-icons-src", dest = fs::path(dir) / L"mac-icons-dest", zip = fs::path(dir) / L"mac-icons.zip";
+            // Архив — в папке с русскими буквами: tar.exe Windows такие пути не открывал
+            const fs::path src = fs::path(dir) / L"mac-icons-src", dest = fs::path(dir) / L"mac-icons-dest", archive = fs::path(dir) / L"значки с Mac.zip";
             fs::remove_all(src, ec);
             fs::remove_all(dest, ec);
-            fs::remove(zip, ec);
+            fs::remove(archive, ec);
+            std::string png("\x89PNG\r\n\x1a\n", 8);
+            for (int i = 0; i < 4000; ++i) png += (char)(i % 13 == 0 ? i * 7 : 'a' + i % 5);
             for (const wchar_t* style : {L"Default", L"Dark"}) {
                 fs::create_directories(src / L"TahoeIcons4" / style / L"apps" / L"TahoeTest.app", ec);
-                writeAll(src / L"TahoeIcons4" / style / L"apps" / L"TahoeTest.app" / L"icon@32.png", "png");
+                writeAll(src / L"TahoeIcons4" / style / L"apps" / L"TahoeTest.app" / L"icon@32.png", png);
+                writeAll(src / L"TahoeIcons4" / style / L"apps" / L"TahoeTest.app" / L"notes.txt", "not an icon");
             }
             writeAll(src / L"TahoeIcons4" / L"apps.json",
                      R"([{"windows": "TahoeShell Test 7d1f", "exe": "tahoe-test-7d1f.exe", "folder": "TahoeTest.app", "name": "TahoeTest"},)"
                      R"( {"windows": "Escape", "folder": "..", "name": "Escape"}])");
-            wchar_t sys[MAX_PATH];
-            GetSystemDirectoryW(sys, MAX_PATH);
-            std::wstring cmd = L"\"" + std::wstring(sys) + L"\\tar.exe\" -a -cf \"" + zip.wstring() + L"\" -C \"" + src.wstring() + L"\" TahoeIcons4";
-            STARTUPINFOW si{sizeof(si)};
-            PROCESS_INFORMATION pi{};
-            if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
-                WaitForSingleObject(pi.hProcess, 30000);
-                CloseHandle(pi.hThread);
-                CloseHandle(pi.hProcess);
-            }
             std::wstring error;
-            const int added = macicons::importArchive(zip.wstring(), &error, dest.wstring());
-            check(added == 1 && fs::exists(dest / L"Dark" / L"apps" / L"TahoeTest.app" / L"icon@32.png") &&
+            zip::create(archive.wstring(), {(src / L"TahoeIcons4").wstring()}, {}, error);
+            const int added = macicons::importArchive(archive.wstring(), &error, dest.wstring());
+            check(added == 1 && readAll(dest / L"Dark" / L"apps" / L"TahoeTest.app" / L"icon@32.png") == png &&
+                      !fs::exists(dest / L"Dark" / L"apps" / L"TahoeTest.app" / L"notes.txt") &&
                       readAll(dest / L"index-extra.json").find("TahoeShell Test 7d1f") != std::string::npos,
-                  "Mac icons: an archive from the Mac is taken in (" + std::to_string(added) + " apps " + narrow(error) + ")");
+                  "Mac icons: an archive from the Mac is taken in, only its PNG icons (" + std::to_string(added) + " apps " + narrow(error) + ")");
             fs::remove_all(src, ec);
             fs::remove_all(dest, ec);
-            fs::remove(zip, ec);
+            fs::remove(archive, ec);
             // Подбор Mac-версии: названия сравниваются без разрядности и версии, издатель — по идентификаторам (Valve —
             // com.valvesoftware.steam, у ByteDance — её марка Lemon); одноимённая чужая программа не подходит
             check(macicons::appKey(L"REAPER (x64)") == macicons::appKey(L"Reaper") &&

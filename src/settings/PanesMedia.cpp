@@ -855,7 +855,7 @@ std::vector<Row> macIconRows(const Ctx& c) {
     const int extra = appleicons::extraApps();
     Row script = button("appearance.macIcons", L"Значки программ этого ПК", L"Скрипт для Mac…", [c] {
         if (win::sandboxBlocks(L"файл: скрипт значков для Mac в «Загрузках»")) return;
-        const std::vector<macicons::WantedApp> apps = macicons::wantedApps();
+        const std::vector<macicons::WantedApp> apps = macicons::wantedApps(true);
         if (apps.empty()) {
             c.alert(L"У всех программ уже есть значки Apple", L"Новые программы попадут в скрипт, когда появятся в Dock или в меню «Пуск».",
                     {{L"OK", {}, true, true}});

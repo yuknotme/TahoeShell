@@ -19,5 +19,32 @@ bool create(const std::wstring& zipPath, const std::vector<std::wstring>& paths,
 // Сжать буфер в поток deflate (RFC 1951) — для проверки
 std::vector<uint8_t> deflate(const uint8_t* data, size_t size);
 uint32_t crc32(uint32_t crc, const uint8_t* data, size_t size);
+// Распаковать поток deflate; false — поток испорчен или длиннее limit
+bool inflate(const uint8_t* data, size_t size, std::vector<uint8_t>& out, size_t limit);
+
+// Чтение ZIP (архив значков с Mac): оглавление и содержимое нужных файлов — без сжатия и deflate, ZIP64. Свой, а не
+// tar.exe Windows: тот не открывает архив, если в пути есть буквы не из кодировки системы («D:\Игрушки\…»)
+class Reader {
+public:
+    struct Item {
+        std::string name;       // путь в архиве, «/» между папками (UTF-8 или латиница)
+        uint64_t size = 0;      // распакованный
+        uint64_t packed = 0;
+        uint64_t offset = 0;    // заголовок файла в архиве
+        uint32_t crc = 0;
+        uint16_t method = 0;    // 0 — без сжатия, 8 — deflate
+        bool dir = false;
+        bool encrypted = false;
+    };
+    ~Reader();
+    bool open(const std::wstring& path, std::wstring& error);
+    const std::vector<Item>& items() const { return items_; }
+    // Содержимое файла (не больше maxSize байт) с проверкой контрольной суммы
+    bool read(const Item& item, std::vector<uint8_t>& out, size_t maxSize, std::wstring& error);
+
+private:
+    HANDLE file_ = INVALID_HANDLE_VALUE;
+    std::vector<Item> items_;
+};
 
 } // namespace tahoe::zip

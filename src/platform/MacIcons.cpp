@@ -2,11 +2,13 @@
 #include "core/Log.h"
 #include "core/Paths.h"
 #include "platform/AppleIcons.h"
+#include "platform/Zip.h"
 
 #include <propkey.h>
 #include <shlobj.h>
 
-#include <filesystem>
+#include <cstring>
+#include <map>
 #include <fstream>
 #include <sstream>
 #include <unordered_map>
@@ -332,8 +334,13 @@ const std::vector<int>& iconSizes() {
     return sizes;
 }
 
-std::vector<WantedApp> wantedApps() {
+std::vector<WantedApp> wantedApps(bool upgradeAppStore) {
     const std::vector<StartApp> start = startApps();
+    // Программы со значком из App Store (по названию Windows) — для скрипта они ещё не готовы
+    std::unordered_set<std::wstring> fromStore;
+    if (upgradeAppStore)
+        for (const ExtraApp& a : extraList())
+            if (a.appStore && !a.off) fromStore.insert(a.windows);
     // Куда ведут ярлыки «Пуска»: exe по ключу программы (для значка Dock с общим запускающим exe — update.exe у Discord)
     // и названия ярлыков каждого exe (переименовал ли пользователь программу в Dock)
     std::unordered_map<std::wstring, std::wstring> startExe;
@@ -352,7 +359,7 @@ std::vector<WantedApp> wantedApps() {
         // Ярлык не на программу: документ, страница, консоль Windows (.msc), игра Steam (steam://)
         if (!exe.empty() && !endsWith(toLower(exe), L".exe")) return;
         seen.insert(k);
-        if (!appleicons::macTwin(name, exe, aumid).empty()) return; // значок Apple уже есть
+        if (!appleicons::macTwin(name, exe, aumid).empty() && !fromStore.count(name)) return; // значок Apple уже есть
         // Общие имена запускающих exe (update.exe у Discord) о программе ничего не говорят — берём exe из «Пуска»
         std::wstring stem = toLower(fileName(exe));
         if (endsWith(stem, L".exe")) stem.resize(stem.size() - 4);
@@ -407,63 +414,76 @@ std::wstring writeMacScript(const std::wstring& configDir, const std::vector<Wan
     return writeUtf8(path, text) ? path : std::wstring();
 }
 
-int importArchive(const std::wstring& zip, std::wstring* error, const std::wstring& dest) {
-    namespace fs = std::filesystem;
-    auto fail = [&](const wchar_t* why) {
+int importArchive(const std::wstring& zipPath, std::wstring* error, const std::wstring& dest) {
+    auto fail = [&](const std::wstring& why) {
         if (error) *error = why;
         return -1;
     };
-    // Распаковка — системным tar.exe (Windows 10+ понимает zip) в новую пустую папку
-    wchar_t tmp[MAX_PATH];
-    GetTempPathW(MAX_PATH, tmp);
-    const fs::path work = fs::path(tmp) / (L"TahoeShell-macicons-" + std::to_wstring(GetTickCount64()));
-    std::error_code ec;
-    fs::create_directories(work, ec);
-    wchar_t sys[MAX_PATH];
-    GetSystemDirectoryW(sys, MAX_PATH);
-    std::wstring cmd = L"\"" + std::wstring(sys) + L"\\tar.exe\" -xf \"" + zip + L"\" -C \"" + work.wstring() + L"\"";
-    STARTUPINFOW si{sizeof(si)};
-    PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
-        fs::remove_all(work, ec);
-        return fail(L"не удалось распаковать архив");
+    // Свой ZIP (platform/Zip): tar.exe Windows не открывает архив, если в пути есть буквы не из кодировки системы
+    zip::Reader zr;
+    std::wstring err;
+    if (!zr.open(zipPath, err)) return fail(err);
+    // Указатель apps.json — в корне архива или в его единственной папке (TahoeIcons4/)
+    const zip::Reader::Item* index = nullptr;
+    std::string prefix;
+    for (const zip::Reader::Item& it : zr.items()) {
+        const size_t slash = it.name.find('/');
+        if (it.dir || (it.name != "apps.json" && (slash == std::string::npos || it.name.substr(slash + 1) != "apps.json"))) continue;
+        index = &it;
+        prefix = it.name.substr(0, it.name.size() - 9);
+        break;
     }
-    WaitForSingleObject(pi.hProcess, 10 * 60 * 1000);
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    fs::path src = work / L"TahoeIcons4";
-    if (!fs::exists(src / L"apps.json")) src = work;
-    const Json list = Json::parse(readUtf8((src / L"apps.json").wstring()));
-    if (!list.isArray()) {
-        fs::remove_all(work, ec);
-        return fail(L"это не архив значков программ с Mac (TahoeIcons4.zip)");
+    std::vector<uint8_t> data;
+    if (!index || !zr.read(*index, data, 16u << 20, err)) return fail(index ? err : L"это не архив значков программ с Mac (TahoeIcons4.zip)");
+    const Json list = Json::parse(std::string(data.begin(), data.end()));
+    if (!list.isArray()) return fail(L"это не архив значков программ с Mac (TahoeIcons4.zip)");
+    // Значки: <стиль>/apps/<программа>.app/icon@N.png. Имена папок — только безопасные: сами пути на диске
+    // составляются здесь, из стиля, имени папки и размера
+    auto safeFolder = [](const std::string& f) {
+        return !f.empty() && f.find_first_of("/\\:") == std::string::npos && f.find("..") == std::string::npos;
+    };
+    std::map<std::pair<std::string, std::string>, std::vector<std::pair<int, const zip::Reader::Item*>>> files;
+    for (const zip::Reader::Item& it : zr.items()) {
+        if (it.dir || it.name.compare(0, prefix.size(), prefix) != 0) continue;
+        std::vector<std::string> parts;
+        std::string part;
+        for (char ch : it.name.substr(prefix.size()) + "/") {
+            if (ch == '/') parts.push_back(part), part.clear();
+            else part += ch;
+        }
+        if (parts.size() != 4 || parts[1] != "apps" || !safeFolder(parts[2])) continue;
+        if (parts[0] != "Default" && parts[0] != "Dark" && parts[0] != "Clear" && parts[0] != "ClearDark") continue;
+        int px = 0;
+        if (sscanf_s(parts[3].c_str(), "icon@%d.png", &px) != 1 || px <= 0 || px > 1024 || parts[3] != "icon@" + std::to_string(px) + ".png") continue;
+        files[{parts[0], parts[2]}].push_back({px, &it});
     }
-    const fs::path dst = dest.empty() ? appleicons::root() : dest;
-    // Значки: <стиль>\apps\<программа>.app\icon@N.png — только PNG и только безопасные имена папок
+    const std::wstring dst = dest.empty() ? appleicons::root() : dest;
     std::vector<Json> entries;
     for (const Json& e : list.items()) {
-        const std::wstring folder = widen(e["folder"].str(""));
-        const std::wstring windows = widen(e["windows"].str(""));
-        if (folder.empty() || windows.empty() || folder.find_first_of(L"\\/:") != std::wstring::npos || folder.find(L"..") != std::wstring::npos) continue;
+        const std::string folder = e["folder"].str("");
+        if (!safeFolder(folder) || e["windows"].str("").empty()) continue;
         bool any = false;
-        for (const wchar_t* style : {L"Default", L"Dark", L"Clear", L"ClearDark"}) {
-            const fs::path from = src / style / L"apps" / folder;
-            if (!fs::is_directory(from, ec)) continue;
-            const fs::path to = dst / style / L"apps" / folder;
-            fs::create_directories(to, ec);
-            for (const auto& f : fs::directory_iterator(from, ec)) {
-                const std::wstring n = f.path().filename().wstring();
-                if (f.is_regular_file() && n.size() > 4 && toLower(n.substr(n.size() - 4)) == L".png" && n.rfind(L"icon@", 0) == 0) {
-                    fs::copy_file(f.path(), to / n, fs::copy_options::overwrite_existing, ec);
-                    any = true;
-                }
+        for (const char* style : {"Default", "Dark", "Clear", "ClearDark"}) {
+            auto f = files.find({style, folder});
+            if (f == files.end()) continue;
+            const std::wstring dir = dst + L"\\" + widen(style) + L"\\apps\\" + widen(folder);
+            SHCreateDirectoryExW(nullptr, dir.c_str(), nullptr);
+            for (const auto& [px, item] : f->second) {
+                // Только PNG (сигнатура) — в выгрузку не попадает ничего другого
+                if (!zr.read(*item, data, 8u << 20, err) || data.size() < 8 || memcmp(data.data(), "\x89PNG\r\n", 6) != 0) continue;
+                const std::wstring file = dir + L"\\icon@" + std::to_wstring(px) + L".png";
+                HANDLE h = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+                if (h == INVALID_HANDLE_VALUE) continue;
+                DWORD written = 0;
+                const bool ok = WriteFile(h, data.data(), (DWORD)data.size(), &written, nullptr) && written == data.size();
+                CloseHandle(h);
+                any |= ok;
             }
         }
         if (any) entries.push_back(e);
     }
-    mergeIndex(dst.wstring(), entries);
-    fs::remove_all(work, ec);
-    TLOG("macicons: imported %zu apps from %s", entries.size(), narrow(zip).c_str());
+    mergeIndex(dst, entries);
+    TLOG("macicons: imported %zu apps from %s", entries.size(), narrow(zipPath).c_str());
     return (int)entries.size();
 }
 

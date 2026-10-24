@@ -71,7 +71,8 @@ struct Args {
     float uiScale = 0;                     // --ui-scale 1.25: масштаб «Системных настроек» поверх настроек (проверка)
     std::vector<std::wstring> elevated;    // --elevated <действие…>: одно действие с правами администратора (запрос UAC)
     std::wstring macIconsScript;           // --mac-icons-script <файл>: скрипт для Mac со списком программ этого ПК
-    std::wstring importMacIcons;           // --import-mac-icons <zip>: принять архив значков программ с Mac (TahoeIcons4.zip)
+    std::wstring importMacIcons;           // --import-mac-icons <zip> [папка]: принять архив значков программ с Mac (TahoeIcons4.zip) —
+    std::wstring importMacIconsTo;         //   в выгрузку значков Apple или в другую папку (проверка)
     std::wstring appStoreCheck;            // --appstore-check <папка>: поиск значков App Store на известных программах (сеть)
 };
 
@@ -116,7 +117,10 @@ Args parseArgs() {
         else if (s == L"--verify-writes" && i + 1 < argc) a.verifyWrites = argv[++i];
         else if (s == L"--click-all" && i + 1 < argc) a.clickAll = argv[++i];
         else if (s == L"--mac-icons-script" && i + 1 < argc) a.macIconsScript = argv[++i];
-        else if (s == L"--import-mac-icons" && i + 1 < argc) a.importMacIcons = argv[++i];
+        else if (s == L"--import-mac-icons" && i + 1 < argc) {
+            a.importMacIcons = argv[++i];
+            if (i + 1 < argc && argv[i + 1][0] != L'-') a.importMacIconsTo = argv[++i];
+        }
         else if (s == L"--appstore-check" && i + 1 < argc) a.appStoreCheck = argv[++i];
         else if (s == L"--elevated") {
             for (++i; i < argc; ++i) a.elevated.push_back(argv[i]);
@@ -515,12 +519,12 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         appleicons::load(args.configDir);
         int code = 0;
         if (!args.macIconsScript.empty()) {
-            const auto apps = macicons::wantedApps();
+            const auto apps = macicons::wantedApps(true);
             code = macicons::writeMacScript(args.configDir, apps, args.macIconsScript).empty() ? 1 : 0;
             TLOG("macicons: script with %zu apps -> %s", apps.size(), code ? "failed" : narrow(args.macIconsScript).c_str());
         } else {
             std::wstring error;
-            const int n = macicons::importArchive(args.importMacIcons, &error);
+            const int n = macicons::importArchive(args.importMacIcons, &error, args.importMacIconsTo);
             if (n < 0) TLOG("macicons: import failed: %s", narrow(error).c_str());
             code = n < 0 ? 1 : 0;
             // Работающая оболочка перечитывает значки (как после кнопки в Настройках)
