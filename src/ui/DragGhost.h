@@ -17,6 +17,11 @@ public:
     void setRemoveLabel(bool show);
     void end();                     // иконка вернулась в Dock
     void poof(POINT screenCenter);  // иконку выбросили
+    // Отпустили над Dock: иконка летит к своему месту (как у Mac); цель обновляют каждый кадр — место ещё едет
+    void flyTo(POINT screenCenter);
+    void retarget(POINT screenCenter);
+    bool landed() const { return flying_ && x_.resting() && y_.resting(); }
+    bool flying() const { return flying_; }
 
     bool active() const { return visible_; }
     bool tick(double dt);
@@ -40,6 +45,9 @@ private:
     ComPtr<IDWriteTextFormat> labelFormat_;
     bool visible_ = false;
     bool dragging_ = false;
+    bool flying_ = false;
+    POINT center_{};                // где сейчас середина окна (экран)
+    Spring x_{0}, y_{0};            // полёт на место
     bool label_ = false;
     Spring labelA_{0};
     double poofTime_ = -1;          // < 0 — облачка нет

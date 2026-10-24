@@ -970,6 +970,25 @@ bool Dock::tick(double dt) {
         pressIndex_ = -1;
     }
     anim |= tipOpacity_.step(dt);
+    // Отпущенная иконка летит туда, где её место сейчас (соседи ещё расходятся, Dock сжимается после увеличения)
+    if (landingItem_) {
+        const bool alive = std::any_of(items_.begin(), items_.end(), [this](const auto& u) { return u.get() == landingItem_; });
+        if (!alive || !ghost_.flying()) {
+            if (alive) landingItem_->landing = false;
+            landingItem_ = nullptr;
+            anim = true;
+        } else if (ghost_.landed()) {
+            ghost_.end();
+            landingItem_->landing = false;
+            landingItem_ = nullptr;
+            anim = true;
+        } else {
+            POINT home{(LONG)std::lround(landingItem_->iconRect.cx()), (LONG)std::lround(landingItem_->iconRect.cy())};
+            ClientToScreen(hit_, &home);
+            ghost_.retarget(home);
+            anim = true;
+        }
+    }
     if (anim) dirty_ = true;
     anim |= ghost_.tick(dt);
     anim |= genie_.tick(dt);
@@ -1183,7 +1202,7 @@ void Dock::render(const std::wstring& fpsText) {
     }
     // Иконки
     for (auto& it : items_) {
-        if (it->kind == PinnedEntry::Kind::Separator || !it->tile || it->dragging) continue;
+        if (it->kind == PinnedEntry::Kind::Separator || !it->tile || it->dragging || it->landing) continue;
         const RectF& r = it->iconRect;
         if (r.w < 0.5f) continue;
         d2d->DrawBitmap(it->tile.Get(), toD2D(r), 1.0f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, nullptr);
@@ -1198,7 +1217,7 @@ void Dock::render(const std::wstring& fpsText) {
     // Индикаторы запущенных приложений
     for (auto& it : items_) {
         float a = (float)it->dot.value();
-        if (a < 0.002f || it->dragging || !t.showDots) continue;
+        if (a < 0.002f || it->dragging || it->landing || !t.showDots) continue;
         Color c = darkDots_ ? pal.dotOnLight : pal.dot;
         c.a *= a;
         brush_->SetColor(toD2D(c));
@@ -1304,6 +1323,7 @@ Dock::TestInfo Dock::testInfo() {
     t.hoverIndex = hoverIndex_;
     t.iconSize = env_.cfg->theme().dock.iconSize;
     t.genie = genie_.active();
+    t.landing = landingItem_ != nullptr;
     for (auto& it : items_)
         if (it->kind == PinnedEntry::Kind::Window && !it->removing) ++t.windowItems;
     if (hoverIndex_ >= 0) t.hoverName = items_[hoverIndex_]->name();
@@ -1876,7 +1896,13 @@ void Dock::endDrag(POINT p) {
         it->pinned = true;
         it->removing = false;
         it->slot.setTarget(1.0, env_.cfg->motion().dock.slot);
-        ghost_.end();
+        // Как у Mac: иконка не появляется на месте сразу, а прилетает туда от точки, где её отпустили
+        if (landingItem_) landingItem_->landing = false;
+        landingItem_ = it;
+        it->landing = true;
+        POINT home{(LONG)std::lround(it->iconRect.cx()), (LONG)std::lround(it->iconRect.cy())};
+        ClientToScreen(hit_, &home);
+        ghost_.flyTo(home);
     } else {
         ghost_.poof(screen);
         uisound::poof();

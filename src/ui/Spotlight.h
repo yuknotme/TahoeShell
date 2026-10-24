@@ -51,6 +51,7 @@ public:
     std::function<void(const std::string& path, Json value)> setUser;
 
     void toggle(const MonitorInfo& monitor, Backdrop* backdrop);
+    void showMode(Mode m) { setMode(m); } // открытому Spotlight — режим (активный угол «Приложения»)
     // Быстрые клавиши действий из настроек (theme.spotlight.quickKeys) — и в поиск
     void setQuickKeys(const std::vector<std::pair<std::wstring, std::wstring>>& keys);
     void filesReady(uint64_t generation);

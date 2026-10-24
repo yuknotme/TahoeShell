@@ -116,6 +116,7 @@ private:
     RECT liveRect_{};
     bool updatingLayers_ = false, layersAgain_ = false;
     void toggleSpotlight();
+    void showSpotlightApps(); // Spotlight → «Программы» (как «Приложения» у Mac Tahoe вместо Launchpad)
     void runSpotlightAction(const std::string& action);
     void showVolumeHud();
     void setCcActive(bool active);                 // меню значка TahoeShell (стеклянное)

@@ -961,6 +961,7 @@ bool Config::load(const std::wstring& dir) {
         readD(d.at("autohide.hideDelay"), md.autohideHideDelay);
         readSpring(d.at("autohide.slide"), md.autohideSlide);
         readD(d.at("poof.duration"), md.poofDuration);
+        readSpring(d.at("flyBack"), md.flyBack);
         readB(d.at("genie.enabled"), md.genie.enabled);
         readD(d.at("genie.duration"), md.genie.duration);
         readD(d.at("genie.pullFraction"), md.genie.pullFraction);

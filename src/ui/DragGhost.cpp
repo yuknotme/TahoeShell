@@ -58,6 +58,7 @@ void DragGhost::destroy() {
 }
 
 void DragGhost::place(POINT c) {
+    center_ = c;
     SetWindowPos(hwnd_, HWND_TOPMOST, c.x - size_ / 2, c.y - size_ / 2, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
 }
 
@@ -70,6 +71,7 @@ void DragGhost::begin(ComPtr<ID2D1Bitmap1> tile, float tileSizePx, POINT center,
     ensureWindow((int)std::ceil(tilePx_ * 2.6f));
     visible_ = true;
     dragging_ = true;
+    flying_ = false;
     label_ = false;
     labelA_.snap(0);
     poofTime_ = -1;
@@ -93,12 +95,35 @@ void DragGhost::setRemoveLabel(bool show) {
 
 void DragGhost::end() {
     dragging_ = false;
+    flying_ = false;
     visible_ = false;
     if (hwnd_) ShowWindow(hwnd_, SW_HIDE);
 }
 
+void DragGhost::flyTo(POINT target) {
+    if (!visible_) return;
+    dragging_ = false;
+    flying_ = true;
+    x_.setEpsilon(0.5);
+    y_.setEpsilon(0.5);
+    x_.snap(center_.x);
+    y_.snap(center_.y);
+    // Подпись «Удалить» гаснет: иконку оставили
+    if (label_) setRemoveLabel(false);
+    retarget(target);
+}
+
+void DragGhost::retarget(POINT target) {
+    if (!flying_) return;
+    const auto& spring = cfg_->motion().dock.flyBack;
+    if (x_.target() != target.x || x_.params().response != spring.response) x_.setTarget(target.x, spring);
+    if (y_.target() != target.y || y_.params().response != spring.response) y_.setTarget(target.y, spring);
+    if (requestFrame_) requestFrame_();
+}
+
 void DragGhost::poof(POINT center) {
     dragging_ = false;
+    flying_ = false;
     poofTime_ = 0;
     place(center);
     dirty_ = true;
@@ -108,6 +133,11 @@ void DragGhost::poof(POINT center) {
 bool DragGhost::tick(double dt) {
     if (!visible_) return false;
     bool anim = labelA_.step(dt);
+    if (flying_) {
+        const bool moving = x_.step(dt) | y_.step(dt);
+        place(POINT{(LONG)std::lround(x_.value()), (LONG)std::lround(y_.value())});
+        anim |= moving;
+    }
     if (poofTime_ >= 0) {
         poofTime_ += dt;
         anim = true;

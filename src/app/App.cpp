@@ -1010,6 +1010,14 @@ void App::toggleSpotlight() {
     spotlight_.toggle(mi, backdropFor(mi.handle));
 }
 
+void App::showSpotlightApps() {
+    if (!spotlight_.isOpen()) toggleSpotlight();
+    if (!spotlight_.isOpen()) return;
+    spotlight_.showMode(Spotlight::Mode::Apps);
+    // Из активного угла (без нажатия клавиши или кнопки) Windows может не отдать окну фокус — берём его сами
+    activateWindow(spotlight_.inputWindow());
+}
+
 void App::runSpotlightAction(const std::string& action) {
     if (action.rfind("control:", 0) == 0) {
         // Элемент Пункта управления как действие Spotlight — то же, что щелчок по нему

@@ -46,6 +46,7 @@ struct DockItem {
     bool recentSep = false;            // разделитель раздела недавних (не сохраняется)
     bool wasRunning = false;           // было запущено при прошлом разборе окон (закрылось — в недавние)
     bool dragging = false;             // иконку сейчас тащат
+    bool landing = false;              // отпущенная над Dock иконка летит на своё место (рисует DragGhost)
     bool removing = false;
 
     enum class Bounce { None, Launch, Attention } bounce = Bounce::None;
@@ -133,6 +134,7 @@ public:
         int windowItems = 0;           // миниатюр свёрнутых окон
         float iconSize = 0;            // текущий размер иконки, pt
         bool genie = false;            // идёт анимация «Джинн»
+        bool landing = false;          // отпущенная иконка ещё летит на место
     };
     TestInfo testInfo();
     // fractionX — доля длины плашки вдоль Dock; msg — WM_MOUSEMOVE / WM_MOUSELEAVE / WM_RBUTTONUP / WM_LBUTTONDOWN …
@@ -255,6 +257,7 @@ private:
     int pressIndex_ = -1;
     POINT pressPt_{};
     DockItem* dragItem_ = nullptr;   // перетаскиваемая иконка
+    DockItem* landingItem_ = nullptr; // отпущенная над Dock иконка, которая летит на место
     POINT dragGrab_{};               // где за иконку «схватились»
     DragGhost ghost_;
     GenieEffect genie_;

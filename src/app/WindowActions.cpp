@@ -106,7 +106,7 @@ void App::hotCorner(int corner, bool enter) {
     if (a == "missionControl") pressKeys({VK_LWIN, VK_TAB});        // Представление задач
     else if (a == "desktop") pressKeys({VK_LWIN, 'D'});             // показать рабочий стол (повторно — вернуть окна)
     else if (a == "notifications") pressKeys({VK_LWIN, 'N'});       // центр уведомлений
-    else if (a == "apps") pressKeys({VK_LWIN});                     // меню «Пуск» — все программы
+    else if (a == "apps") showSpotlightApps();                      // как у Mac Tahoe: «Приложения» — программы в Spotlight
     else if (a == "screensaver") DefWindowProcW(wnd_, WM_SYSCOMMAND, SC_SCREENSAVE, 0);
     else if (a == "displaySleep") DefWindowProcW(wnd_, WM_SYSCOMMAND, SC_MONITORPOWER, 2);
     else if (a == "lock") LockWorkStation();

@@ -231,7 +231,7 @@ struct DockTheme {
     float appleIconFraction = 0.8047f; // то же у значков Apple из выгрузки с Mac (сетка 824/1024)
     bool magnification = true;
     float magnifiedSize = 80;
-    float influenceTiles = 3.0f;
+    float influenceTiles = 3.85f;
     // [M] Mac пользователя (три размера Dock): поля сверху/снизу и сбоку растут с иконкой только до предела —
     // при иконках 40, 51 и 57 поле сверху 16 px, сбоку 14 px; радиус угла плашки — четверть её высоты
     float gapRatio = 0.31f;
@@ -661,13 +661,13 @@ struct Motion {
     SpringParams switchKnob{0.24, 0.82}; // «таблетка» переключателя в настройках
     SpringParams scroll{0.30, 1.0};      // прокрутка колесом: видимое положение догоняет цель
     struct {
-        SpringParams magnifyEnter{0.18, 0.95}, magnifyExit{0.28, 1.0};
+        SpringParams magnifyEnter{0.18, 0.95}, magnifyExit{0.14, 1.0};
         bool launchBounce = true;   // «Анимировать открывающиеся программы»
         double launchHeightTiles = 0.55, launchPeriod = 0.62, launchTimeout = 12.0;
         double attentionHeightTiles = 0.9, attentionPeriod = 0.7, attentionPause = 0.35;
         int attentionMaxBounces = 10;
-        double pressDarken = 0.35;
-        SpringParams press{0.10, 1.0};
+        double pressDarken = 0.56;
+        SpringParams press{0.0, 1.0};
         SpringParams slot{0.38, 0.9};
         SpringParams tooltipFade{0.12, 1.0}, tooltipMove{0.12, 1.0};
         SpringParams dot{0.25, 1.0};
@@ -675,6 +675,7 @@ struct Motion {
         double autohideShowDelay = 0.5, autohideHideDelay = 0.35;
         SpringParams autohideSlide{0.45, 1.0};
         double poofDuration = 0.35;
+        SpringParams flyBack{0.36, 1.0}; // отпущенный над Dock значок летит на своё место
         UINT hoverCheckMs = 120; // как часто увеличенный Dock сверяет положение курсора
         // «Джинн» при сворачивании: длительность, доля времени на вытягивание воронки, начало втягивания,
         // форма горлышка, начало растворения

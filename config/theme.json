@@ -59,7 +59,8 @@
   "uiSounds": true,
   "volumeFeedback": false,
   // «Активные углы…»: левый верхний, правый верхний, левый нижний, правый нижний — "missionControl" (Представление задач),
-  // "desktop", "notifications", "apps" (Пуск), "screensaver", "noScreensaver", "displaySleep", "lock" или "" (ничего)
+  // "desktop", "notifications", "apps" (Spotlight → «Программы», как у Mac Tahoe), "screensaver", "noScreensaver",
+  // "displaySleep", "lock" или "" (ничего)
   "hotCorners": ["", "", "", ""],
   // «Сочетания клавиш…» (Рабочий стол и Dock): [клавиша, кнопка мыши] для Mission Control (Представление задач, Win+Tab)
   // и «Показать Рабочий стол» (Win+D). Клавиши: "ctrl+up", "ctrl+down", "f1"…"f12", "lshift"/"rshift", "lctrl"/"rctrl",
@@ -119,7 +120,10 @@
                                   // их холст растягивается так, чтобы сквиркл был ровно iconSize
     "magnification": true,
     "magnifiedSize": 80,          // видимый размер увеличенной иконки
-    "influenceTiles": 3.0,        // радиус влияния магнификации, в слотах
+    // [M] rec7 (Mac пользователя, два кадра — курсор над «Картами» и над App Store): соседи растут на 0.84 / 0.49 / 0.10
+    // прироста увеличенного значка (1-й / 2-й / 3-й), 4-й почти нет — cos² с радиусом 3.85 слота (прежние 3 давали
+    // 0.74 / 0.26 / 0.01: «горб» уже, чем у Mac)
+    "influenceTiles": 3.85,       // радиус влияния магнификации, в слотах
     // [M] Пропорции — по reference/apple-guide-26/dock-full.png (руководство Apple macOS 26, 21 иконка):
     // сквиркл 34 px, шаг 45.8 px, плашка 59.5 px, поле сбоку 13 px, разделитель 2×44 px в зазоре 31 px
     "gapRatio": 0.31,             // [M] промежуток между иконками / iconSize (Mac пользователя: 16 px при 51)

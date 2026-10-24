@@ -207,7 +207,9 @@ void App::startSelfTest() {
         dock_.testMouse(WM_MOUSEMOVE, 0.32f);
     }});
     S.push_back({300, [=]() mutable { dock_.testMouse(WM_LBUTTONUP, 0.32f); }});
+    S.push_back({60, [=]() mutable { check(dock_.testInfo().landing, "the released icon flies to its place (as on the Mac), not appears there"); }});
     S.push_back({500, [=]() mutable {
+        check(!dock_.testInfo().landing, "…and lands within half a second");
         auto t = info("after reorder");
         std::wstring moved = (*names)[2];
         int pos = -1;
