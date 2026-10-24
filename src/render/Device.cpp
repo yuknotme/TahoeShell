@@ -3,6 +3,13 @@
 
 namespace tahoe {
 
+void Device::reportLost(HRESULT hr) {
+    if (lost) return;
+    lost = true;
+    TLOG("device: lost 0x%08x, reason 0x%08x", (unsigned)hr, d3d ? (unsigned)d3d->GetDeviceRemovedReason() : 0u);
+    if (lostNotify) PostMessageW(lostNotify, WM_APP_DEVICELOST, 0, 0);
+}
+
 bool Device::create() {
     UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
 #ifdef _DEBUG

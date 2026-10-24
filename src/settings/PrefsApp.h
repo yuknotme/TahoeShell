@@ -190,6 +190,7 @@ private:
     uint64_t indexLang_ = 0; // lang::generation() индекса: сменился язык — перестроить
     LARGE_INTEGER freq_{}, lastTick_{};
     bool quitting_ = false;
+    int exitCode_ = 0;   // kExitDeviceLost — runSettingsApp запустит окно заново на той же странице
     int snapshotWaits_ = 0;           // снимок ждёт загрузки картинок (по 150 мс)
     HANDLE userWatch_ = INVALID_HANDLE_VALUE;
     HANDLE configWatch_ = INVALID_HANDLE_VALUE; // папка config: theme.json, motion.json

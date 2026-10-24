@@ -38,6 +38,11 @@ namespace tahoe {
 
 constexpr double kPi = 3.14159265358979323846;
 
+// Код выхода процесса, у которого пропало устройство D3D (сброс или обновление видеодрайвера, сбой в игре): на
+// старом устройстве уже ничего не нарисовать. Оболочку по нему сразу перезапускает watchdog, «Системные настройки»
+// перезапускают себя сами — на той же странице
+constexpr DWORD kExitDeviceLost = 0xCFFFFFFDu;
+
 // Собственные сообщения окна приложения
 enum : UINT {
     WM_APP_TRAY = WM_APP + 1,
@@ -68,6 +73,7 @@ enum : UINT {
     WM_APP_APPLEICONS,      // появились новые значки Apple (значки из App Store — platform/AppStoreIcons)
     WM_APP_CLIPBOARD,       // прочитан журнал буфера обмена (platform/ClipboardHistory, Spotlight → «Буфер обмена»)
     WM_APP_BROWSE,          // готовы недавние программы и документы для режимов Spotlight (lParam — new RecentLists)
+    WM_APP_DEVICELOST,      // устройство D3D потеряно (render/Device::reportLost) — перезапуститься
 };
 
 struct RectF {

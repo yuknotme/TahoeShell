@@ -16,8 +16,12 @@ struct Device {
     ComPtr<IDCompositionDevice> dcomp;
     ComPtr<IWICImagingFactory> wic;
     std::wstring adapterName;
+    HWND lostNotify = nullptr; // кому слать WM_APP_DEVICELOST
+    bool lost = false;
 
     bool create();
+    // Сброс или обновление видеодрайвера: Present вернул DEVICE_REMOVED/RESET — сообщить окну lostNotify (один раз)
+    void reportLost(HRESULT hr);
 };
 
 } // namespace tahoe

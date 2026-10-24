@@ -138,6 +138,10 @@ std::wstring Ctx::exePath() const {
 
 // ───────────────────────────── запуск ─────────────────────────────
 
+namespace {
+std::wstring g_relaunchPane; // устройство D3D пропало — с какой страницы запуститься заново
+}
+
 int runSettingsApp(const LaunchOptions& opts) {
     const bool tool = !opts.snapshot.empty() || !opts.selfTest.empty() || !opts.dumpPages.empty() || !opts.verifyWrites.empty() ||
                       !opts.clickAll.empty() || !opts.bench.empty();
@@ -166,6 +170,21 @@ int runSettingsApp(const LaunchOptions& opts) {
     }
     OleUninitialize();
     if (mutex) CloseHandle(mutex);
+    if ((DWORD)code == kExitDeviceLost) {
+        // Новый процесс — после того, как этот отпустил «одно окно на всех» (иначе он отдал бы страницу нам и вышел)
+        wchar_t exe[MAX_PATH * 2];
+        GetModuleFileNameW(nullptr, exe, (DWORD)std::size(exe));
+        std::wstring cmd = L"\"" + std::wstring(exe) + L"\" --app settings --config \"" + opts.configDir + L"\"";
+        if (!opts.shaderDir.empty()) cmd += L" --shaders \"" + opts.shaderDir + L"\"";
+        if (!g_relaunchPane.empty()) cmd += L" --pane \"" + g_relaunchPane + L"\"";
+        STARTUPINFOW si{sizeof(si)};
+        PROCESS_INFORMATION pi{};
+        if (CreateProcessW(exe, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+        }
+        return 0;
+    }
     return code;
 }
 
@@ -294,6 +313,7 @@ bool PrefsApp::init() {
     if (!wnd_) return false;
     InputHooks::get().start(wnd_);
     if (!dev_.create()) return false;
+    dev_.lostNotify = wnd_;
     design().init(&dev_, &cfg_);
     applyTextRendering();
     if (!glass_.init(dev_, shaderDir_)) TLOG("settings: glass shader failed");
@@ -781,6 +801,18 @@ LRESULT PrefsApp::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             }
         }
         return 0;
+    case WM_APP_DEVICELOST: {
+        // Видеодрайвер сбросился или обновился: окно на старом устройстве больше не рисуется — перезапуститься на той
+        // же странице (runSettingsApp). Инструменты (снимки, самопроверка) только пишут это в лог
+        const bool tool = !opts_.snapshot.empty() || !opts_.selfTest.empty() || !opts_.dumpPages.empty() || !opts_.verifyWrites.empty() ||
+                          !opts_.clickAll.empty() || !opts_.bench.empty();
+        if (tool) return 0;
+        g_relaunchPane = widen(win_.page());
+        exitCode_ = (int)kExitDeviceLost;
+        quitting_ = true;
+        PostQuitMessage(0);
+        return 0;
+    }
     case WM_CLOSE:
         quitting_ = true;
         PostQuitMessage(0);
@@ -823,7 +855,7 @@ int PrefsApp::run(const LaunchOptions& opts) {
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
             if (msg.message == WM_QUIT) {
                 shutdown();
-                return testFail_ > 0 ? 1 : 0;
+                return exitCode_ ? exitCode_ : testFail_ > 0 ? 1 : 0;
             }
             TranslateMessage(&msg);
             DispatchMessageW(&msg);

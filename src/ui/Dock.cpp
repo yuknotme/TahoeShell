@@ -1324,6 +1324,7 @@ Dock::TestInfo Dock::testInfo() {
     t.iconSize = env_.cfg->theme().dock.iconSize;
     t.genie = genie_.active();
     t.landing = landingItem_ != nullptr;
+    t.backdropRegion = backdropRegion_;
     for (auto& it : items_)
         if (it->kind == PinnedEntry::Kind::Window && !it->removing) ++t.windowItems;
     if (hoverIndex_ >= 0) t.hoverName = items_[hoverIndex_]->name();

@@ -265,8 +265,11 @@ int runWatchdog(const Args& args) {
         const DWORD code = waitChild(pi);
         CloseHandle(pi.hProcess);
         if (code == 0) break; // обычный выход
-        TLOG("watchdog: child exited with 0x%08lx%s", code, code == kExitHung ? " (hung, see hang-log.txt)" : "");
-        Taskbar::restoreFromDisk();
+        TLOG("watchdog: child exited with 0x%08lx%s", code,
+             code == kExitHung ? " (hung, see hang-log.txt)" : code == kExitDeviceLost ? " (GPU device lost, restarting)" : "");
+        // Только если рабочий процесс не вернул панель сам (упал, завершён, завис). Вернул — состояния на диске уже нет,
+        // и повторный возврат «по умолчанию» выключал пользователю автоскрытие панели задач (выход после потери устройства)
+        if (Taskbar::needsRestore()) Taskbar::restoreFromDisk();
         // Журнал упавшего экземпляра — рядом: перезапущенный начнёт log.txt заново
         CopyFileW((appDataDir() + L"\\log.txt").c_str(), (appDataDir() + L"\\log-crash.txt").c_str(), FALSE);
         // Перезапускаем только после настоящего падения (код исключения), не после «Снять задачу»

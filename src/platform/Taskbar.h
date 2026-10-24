@@ -17,6 +17,8 @@ public:
 
     // Вернуть панель по сохранённому на диске состоянию (для watchdog / аварийного режима).
     static void restoreFromDisk();
+    // Панель всё ещё спрятана нами: состояние на диске есть (рабочий процесс упал или его завершили, не дав вернуть)
+    static bool needsRestore();
 
 private:
     static std::wstring statePath();

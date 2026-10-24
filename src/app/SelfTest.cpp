@@ -32,8 +32,9 @@ std::string pageForUri(const std::wstring& uri); // settings/PrefsApp.cpp
 
 namespace {
 constexpr UINT_PTR kTimerSelfTest = 4;
-// Цвет рамки тестового окна: самопроверка перекрашивает его — так видно, замечает ли стекло Dock перемены под собой
-COLORREF g_testWindowColor = RGB(70, 130, 220);
+// Цвета тестового окна (рамка и середина): самопроверка перекрашивает его — так видно, замечает ли стекло Dock перемены
+// под собой
+COLORREF g_testWindowColor = RGB(70, 130, 220), g_testWindowInner = RGB(250, 250, 250);
 
 std::string readAll(const std::wstring& path) {
     std::string s;
@@ -668,20 +669,31 @@ void App::startSelfTest() {
             WNDCLASSEXW wc{sizeof(wc)};
             wc.lpfnWndProc = [](HWND h, UINT m, WPARAM w, LPARAM l) -> LRESULT {
                 if (m == WM_PAINT) {
+                    // Через картинку в памяти и одним BitBlt: иначе захват окна может взять кадр между заливками
+                    // (рамка уже залита, середина — ещё нет), и проверки стекла увидят «перемену», которой не было
                     PAINTSTRUCT ps;
                     HDC dc = BeginPaint(h, &ps);
                     RECT rc;
                     GetClientRect(h, &rc);
+                    HDC mem = CreateCompatibleDC(dc);
+                    HBITMAP bmp = CreateCompatibleBitmap(dc, std::max(1L, rc.right), std::max(1L, rc.bottom));
+                    HGDIOBJ old = SelectObject(mem, bmp);
                     HBRUSH b = CreateSolidBrush(g_testWindowColor);
-                    FillRect(dc, &rc, b);
+                    FillRect(mem, &rc, b);
                     DeleteObject(b);
-                    InflateRect(&rc, -40, -40);
-                    b = CreateSolidBrush(RGB(250, 250, 250));
-                    FillRect(dc, &rc, b);
+                    RECT inner = rc;
+                    InflateRect(&inner, -40, -40);
+                    b = CreateSolidBrush(g_testWindowInner);
+                    FillRect(mem, &inner, b);
                     DeleteObject(b);
+                    BitBlt(dc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
+                    SelectObject(mem, old);
+                    DeleteObject(bmp);
+                    DeleteDC(mem);
                     EndPaint(h, &ps);
                     return 0;
                 }
+                if (m == WM_ERASEBKGND) return 1; // всё закрашивает WM_PAINT
                 return DefWindowProcW(h, m, w, l);
             };
             wc.hInstance = inst;
@@ -706,9 +718,16 @@ void App::startSelfTest() {
     }});
     // Кадр окна под Dock будит стекло сразу (прокрутка и видео под ним — без задержки). Кадры рабочего стола (живые
     // обои отдают весь экран каждый кадр) будят его, только если под стеклом правда что-то изменилось: тестовое окно
-    // на время сверяется, как рабочий стол, — тот же рисунок стекло не перерисовывает, другой цвет — перерисовывает
+    // на время сверяется, как рабочий стол, — тот же рисунок стекло не будит, другой цвет — перерисовывает. Окно на это
+    // время — во всю ширину под Dock: под стеклом нет ни обоев, ни других окон, и отпечаток меняет только оно. Считаются
+    // сверки области Dock: перерисовки стекла от других окон (они тоже обновляются) на них не влияют
     const bool noCaptures = Backdrop::wallpaperOverridden();
-    auto dockRenders = std::make_shared<unsigned>(0), captureFrames = std::make_shared<unsigned>(0);
+    auto dockRenders = std::make_shared<unsigned>(0);
+    auto sig = std::make_shared<Backdrop::RegionStats>();
+    auto dockSig = [this] {
+        Backdrop* b = backdropFor(dockMonitor_.handle);
+        return b ? b->regionStats(dock_.testInfo().backdropRegion) : Backdrop::RegionStats{};
+    };
     S.push_back({300, [=]() mutable {
         *dockRenders = g_stats.dockRenders.load();
         RedrawWindow(testWindow_, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
@@ -716,29 +735,38 @@ void App::startSelfTest() {
     S.push_back({150, [=]() mutable {
         if (noCaptures) note("window frames under the Dock: skipped with --backdrop (no window captures)");
         else check(g_stats.dockRenders.load() > *dockRenders, "a new frame of a window under the Dock redraws the glass right away");
+        const RECT& mr = dockMonitor_.rect;
+        SetWindowPos(testWindow_, nullptr, mr.left - 40, mr.bottom - 330, mr.right - mr.left + 80, 420, SWP_NOZORDER | SWP_NOACTIVATE);
         Backdrop::setAmbientWindowForTest(testWindow_);
     }});
-    S.push_back({300, [=]() mutable {
-        *dockRenders = g_stats.dockRenders.load();
-        *captureFrames = g_stats.captureFrames.load();
+    // Захват окна нового размера отдаёт верный кадр только со следующей перерисовкой — она до точки отсчёта
+    S.push_back({300, [=]() mutable { RedrawWindow(testWindow_, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW); }});
+    S.push_back({400, [=]() mutable {
+        *sig = dockSig();
         RedrawWindow(testWindow_, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
     }});
     for (int k = 0; k < 3; ++k)
         S.push_back({120, [=]() mutable { RedrawWindow(testWindow_, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW); }});
     S.push_back({400, [=]() mutable {
-        const unsigned extra = g_stats.dockRenders.load() - *dockRenders, frames = g_stats.captureFrames.load() - *captureFrames;
-        note("4 desktop-like frames with the same picture under the Dock: " + std::to_string(frames) + " capture frames, " +
-             std::to_string(extra) + " Dock renders");
-        check(extra <= 1, "desktop frames that change nothing under the Dock (live wallpaper elsewhere) do not redraw the glass");
+        const Backdrop::RegionStats now = dockSig();
+        const unsigned checks = now.checks - sig->checks, changes = now.changes - sig->changes;
+        note("4 desktop-like repaints with the same picture under the Dock: " + std::to_string(checks) + " deferred checks, " +
+             std::to_string(changes) + " found a change");
+        if (noCaptures) note("desktop frames under the Dock: skipped with --backdrop");
+        else check(checks >= 2 && changes == 0, "desktop frames that change nothing under the Dock (live wallpaper elsewhere) do not wake the glass");
+        *sig = now;
         *dockRenders = g_stats.dockRenders.load();
-        g_testWindowColor = RGB(220, 70, 60);
+        g_testWindowInner = RGB(200, 205, 215);
         RedrawWindow(testWindow_, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
     }});
     S.push_back({200, [=]() mutable {
         if (noCaptures) note("desktop frames with a visible change: skipped with --backdrop");
-        else check(g_stats.dockRenders.load() > *dockRenders, "…a desktop frame with a visible change under the Dock does redraw it");
+        else check(dockSig().changes > sig->changes && g_stats.dockRenders.load() > *dockRenders,
+                   "…a desktop frame with a visible change under the Dock does redraw it");
         Backdrop::setAmbientWindowForTest(nullptr);
-        g_testWindowColor = RGB(70, 130, 220);
+        g_testWindowInner = RGB(250, 250, 250);
+        const RECT& mr = dockMonitor_.rect;
+        SetWindowPos(testWindow_, nullptr, (mr.left + mr.right) / 2 - 420, mr.bottom - 330, 640, 420, SWP_NOZORDER | SWP_NOACTIVATE);
         RedrawWindow(testWindow_, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
     }});
     S.push_back({400, [=]() mutable {

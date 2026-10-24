@@ -135,6 +135,7 @@ public:
         float iconSize = 0;            // текущий размер иконки, pt
         bool genie = false;            // идёт анимация «Джинн»
         bool landing = false;          // отпущенная иконка ещё летит на место
+        int backdropRegion = -1;       // область стекла Dock в Backdrop монитора
     };
     TestInfo testInfo();
     // fractionX — доля длины плашки вдоль Dock; msg — WM_MOUSEMOVE / WM_MOUSELEAVE / WM_RBUTTONUP / WM_LBUTTONDOWN …

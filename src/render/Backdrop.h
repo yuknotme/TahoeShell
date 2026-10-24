@@ -69,6 +69,11 @@ public:
     ID3D11ShaderResourceView* regionSrv(int region) const;
     ID3D11Texture2D* regionTexture(int region) const;
     SIZE regionSize(int region) const;
+    // Самопроверка: сколько сверок отпечатка области было по кадрам «рабочего стола» и сколько из них нашли перемену
+    struct RegionStats {
+        uint32_t checks = 0, changes = 0;
+    };
+    RegionStats regionStats(int region) const;
     // Средняя яркость области 0..1 (по самому мелкому mip; ждёт GPU — вызывать редко), < 0 — нет данных
     float regionLuminance(int region) const;
     // Средняя яркость части области (координаты области), < 0 — нет данных

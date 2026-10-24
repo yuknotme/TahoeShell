@@ -258,6 +258,7 @@ bool App::init() {
         MessageBoxW(nullptr, lang::tr(L"Не удалось инициализировать Direct3D 11.").c_str(), L"TahoeShell", MB_ICONERROR);
         return false;
     }
+    dev_.lostNotify = wnd_;
     design().init(&dev_, &cfg_);
     if (!glass_.init(dev_, opts_.shaderDir)) TLOG("app: glass shader failed");
     shaderTime_ = fileWriteTime(glass_.shaderPath());
@@ -1595,6 +1596,15 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_ENDSESSION:
         if (wp) taskbar_.restore();
         return 0;
+    case WM_APP_DEVICELOST:
+        // Видеодрайвер сбросился или обновился: Dock и строка меню на старом устройстве больше не рисуются. Выходим с
+        // особым кодом — watchdog сразу запустит заново, с новым устройством (панель задач Windows мелькнёт на миг).
+        // Самопроверка и снимки только пишут это в лог
+        if (!opts_.selfTestDir.empty() || !opts_.snapshotPath.empty()) return 0;
+        exitCode_ = (int)kExitDeviceLost;
+        quitting_ = true;
+        PostQuitMessage(0);
+        return 0;
     case WM_CLOSE:
         quitting_ = true;
         PostQuitMessage(0);
@@ -1628,7 +1638,7 @@ int App::run(const AppOptions& opts) {
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
             if (msg.message == WM_QUIT) {
                 shutdown();
-                return 0;
+                return exitCode_;
             }
             TranslateMessage(&msg);
             DispatchMessageW(&msg);

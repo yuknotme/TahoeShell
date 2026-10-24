@@ -62,6 +62,8 @@ void Taskbar::restore() {
     hidden_ = false;
 }
 
+bool Taskbar::needsRestore() { return fileExists(statePath()); }
+
 void Taskbar::restoreFromDisk() {
     bool ok = false;
     std::string saved = readFileUtf8(statePath(), &ok);

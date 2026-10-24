@@ -158,7 +158,8 @@ void Surface::present() {
     finish();
     // Present(0): не ждём vsync здесь — темп задаёт FrameClock (часы композитора).
     HRESULT hr = swap_->Present(0, 0);
-    if (FAILED(hr)) TLOG("surface: Present failed 0x%08x", hr);
+    if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) dev_->reportLost(hr);
+    else if (FAILED(hr)) TLOG("surface: Present failed 0x%08x", hr);
 }
 
 } // namespace tahoe

@@ -48,6 +48,7 @@ struct Backdrop::Impl {
         UINT sigLevel = 0;
         UINT64 sigFence = 0; // отметка забора GPU, после которой копия готова (0 — ещё не отправлена)
         bool sigPending = false, sigAnnounce = false;
+        uint32_t sigChecks = 0, sigChanges = 0; // самопроверка: сверки кадров «рабочего стола» и найденные перемены
         // Часть области, изменения в которой важны (координаты области). Пусто — вся область.
         RECT watch{};
         HWND owner = nullptr; // окно, чьё это стекло: оно и слои над ним области не видны (setRegionOwner)
@@ -263,7 +264,12 @@ struct Backdrop::Impl {
             }
             if (!wait && !late && !(r.sigFence && r.sigFence <= done)) continue; // не готова — сигнал придёт
             r.sigPending = false;
-            if (readSignature(r) && r.sigAnnounce) changed |= 1u << i;
+            const bool differs = readSignature(r);
+            if (!r.sigAnnounce) continue;
+            ++r.sigChecks;
+            if (!differs) continue;
+            ++r.sigChanges;
+            changed |= 1u << i;
         }
         return changed;
     }
@@ -996,6 +1002,12 @@ void Backdrop::setRegionOwner(int region, HWND owner) {
     if (r.owner == owner) return;
     r.owner = owner;
     r.rectChanged = true; // видимые слои сменились — собрать заново
+}
+
+Backdrop::RegionStats Backdrop::regionStats(int region) const {
+    if (region < 0 || region >= (int)impl_->regions.size()) return {};
+    const auto& r = impl_->regions[region];
+    return RegionStats{r.sigChecks, r.sigChanges};
 }
 
 SIZE Backdrop::regionSize(int region) const {

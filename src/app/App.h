@@ -189,6 +189,7 @@ private:
     double statTime_ = 0, statWork_ = 0, statWorkMax_ = 0;
     std::wstring fpsText_;
     bool quitting_ = false;
+    int exitCode_ = 0; // код выхода процесса (kExitDeviceLost — watchdog запустит заново)
     // Запуск закончен (Dock, строки меню и службы созданы). До этого системные уведомления о смене экранов
     // и настроек не обрабатываем: они приходят вложенно (SHAppBarMessage ждёт Explorer и прокачивает сообщения),
     // а Dock ещё не создан — так TahoeShell падал при запуске
