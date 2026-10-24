@@ -3,6 +3,7 @@
 #include "settings/WinSettings.h"
 #include "render/SettingsIcon.h"
 #include "platform/AppleIcons.h"
+#include "render/AppleIconDraw.h"
 #include "core/Log.h"
 #include "core/Paths.h"
 #include "design/Design.h"
@@ -211,6 +212,7 @@ void PrefsApp::applyTextRendering() {
 
 void PrefsApp::userChanged(const std::string& path) {
     cfg_.load(configDir_);
+    applyAppleIconTint(cfg_);
     userTime_ = fileWriteTime(Config::userPath());
     // Шрифты и цвета перечитываем, только если поменяли оформление: Dock, строка меню, движение их не трогают
     static const char* kNoDesign[] = {"theme.dock.", "motion.", "theme.menuBar.", "theme.spotlight", "theme.controlCenter.", "theme.trayPopup.",
@@ -278,6 +280,7 @@ bool PrefsApp::init() {
     if (!opts_.backdrop.empty()) Backdrop::setWallpaperOverride(opts_.backdrop);
     if (!cfg_.load(configDir_)) TLOG("settings: config incomplete");
     appleicons::load(configDir_); // значки Apple из выгрузки с Mac (если она есть)
+    applyAppleIconTint(cfg_);
     HINSTANCE inst = GetModuleHandleW(nullptr);
     WNDCLASSEXW wc{sizeof(wc)};
     wc.lpfnWndProc = wndProc;
@@ -710,6 +713,7 @@ LRESULT PrefsApp::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         } else if (wp == kTimerConfig) {
             KillTimer(wnd_, kTimerConfig);
             cfg_.load(configDir_);
+            applyAppleIconTint(cfg_);
             appleicons::load(configDir_);
             design().reload();
             applyTextRendering();
@@ -731,6 +735,7 @@ LRESULT PrefsApp::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             if (CompareFileTime(&t, &last) != 0 && CompareFileTime(&t, &userTime_) != 0) {
                 last = t;
                 cfg_.load(configDir_);
+                applyAppleIconTint(cfg_);
                 design().reload();
                 applyTextRendering();
                 applyLanguage();

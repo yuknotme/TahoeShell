@@ -1,5 +1,6 @@
 #pragma once
 #include "common.h"
+#include "core/Config.h"
 #include "platform/AppleIcons.h"
 
 #include <d2d1_3.h>
@@ -24,5 +25,11 @@ private:
 // (рисуйте свой)
 bool drawAppleIcon(ID2D1DeviceContext* dc, PngCache& cache, IWICImagingFactory* wic, const std::wstring& spec, appleicons::Style style, RectF r,
                    float alpha);
+
+// Цвет «Однотонного» значков Apple — цвет акцента (как у Mac; многоцветный — синий). Вызывать после загрузки настроек
+inline void applyAppleIconTint(const Config& cfg) {
+    for (const AccentSwatch& a : cfg.theme().accents)
+        if (a.key == cfg.theme().accent) appleicons::setTint(a.color.r, a.color.g, a.color.b);
+}
 
 } // namespace tahoe

@@ -11,6 +11,7 @@
 #include <mutex>
 #include <sstream>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace tahoe::appleicons {
 
@@ -40,6 +41,9 @@ int g_generation = 0;
 StyleData g_styles[kStyles];
 Kind g_kinds[KindCount];
 std::unordered_map<std::wstring, std::wstring> g_bundles; // ключ названия → папка графического пакета (types.json)
+// Типы, которые Mac не зарегистрировал для всей системы: NSWorkspace отдал за них одну и ту же заглушку (белый
+// документ) — таких значков в выгрузке нет
+std::unordered_set<std::wstring> g_placeholders;
 // exe / AUMID / пакет Windows → программы Mac по порядку (первая, что есть в выгрузке); «-» — двойника нет
 std::unordered_map<std::wstring, std::vector<std::wstring>> g_windows;
 
@@ -145,6 +149,31 @@ int opaqueWidth(const std::wstring& path) {
     return maxX >= minX ? maxX - minX + 1 : 0;
 }
 
+// Отпечаток файла (FNV-1a) — найти одинаковые картинки
+uint64_t fileHash(const std::wstring& path) {
+    const std::string s = readFile(path);
+    uint64_t h = 1469598103934665603ull;
+    for (unsigned char c : s) h = (h ^ c) * 1099511628211ull;
+    return s.empty() ? 0 : h;
+}
+
+// Заглушки среди типов: картинка, которая повторяется у многих типов сразу (у настоящих значков такого нет)
+void findPlaceholders(const std::wstring& typesDir) {
+    g_placeholders.clear();
+    std::unordered_map<uint64_t, std::vector<std::wstring>> byHash;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((typesDir + L"\\*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == L'.') continue;
+        if (const uint64_t x = fileHash(typesDir + L"\\" + fd.cFileName + L"\\icon@64.png")) byHash[x].push_back(fd.cFileName);
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    for (const auto& [x, names] : byHash)
+        if (names.size() >= 8)
+            for (const std::wstring& n : names) g_placeholders.insert(n);
+}
+
 // Размеры вида и видимый значок в каждом — по образцу (у всех значков вида сетка одна)
 void measure(Kind& k, const std::wstring& ref) {
     k.sizes = sizesIn(ref);
@@ -152,15 +181,111 @@ void measure(Kind& k, const std::wstring& ref) {
     for (int s : k.sizes) k.visible[s] = opaqueWidth(ref + L"\\icon@" + std::to_wstring(s) + L".png");
 }
 
-// Стиль, затем его второй вариант (тёмное прозрачное — светлое), затем «По умолчанию»
+// Стиль, затем его второй вариант (тёмное прозрачное — светлое), затем «По умолчанию». «Однотонное» — из прозрачного
 std::vector<Style> chain(Style s) {
+    if (s == Style::Tinted) s = Style::Clear;
+    if (s == Style::TintedDark) s = Style::ClearDark;
     std::vector<Style> c{s};
     if (s == Style::ClearDark) c.push_back(Style::Clear);
     if (s == Style::Clear) c.push_back(Style::ClearDark);
-    if (s == Style::TintedDark) c.push_back(Style::Tinted);
-    if (s == Style::Tinted) c.push_back(Style::TintedDark);
     if (s != Style::Default) c.push_back(Style::Default);
     return c;
+}
+
+// «Однотонное» у Mac — прозрачный значок, перекрашенный цветом оттенка (акцента): тон и насыщенность — оттенка,
+// светлота — значка (смешение «цвет»; сверено с плиткой «Однотонное» на Mac пользователя). Перекрашенная картинка —
+// в кэше рядом с выгрузкой (AppleIcons\cache\tint-RRGGBB\…), один раз на значок и цвет
+float g_tint[3] = {0.0f, 0.478f, 1.0f};
+
+void rgbToHls(float r, float g, float b, float& h, float& l, float& s) {
+    const float mx = std::max({r, g, b}), mn = std::min({r, g, b}), d = mx - mn;
+    l = (mx + mn) * 0.5f;
+    if (d <= 0) {
+        h = s = 0;
+        return;
+    }
+    s = l > 0.5f ? d / (2 - mx - mn) : d / (mx + mn);
+    if (mx == r) h = (g - b) / d + (g < b ? 6.0f : 0.0f);
+    else if (mx == g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h /= 6;
+}
+
+float hueToRgb(float p, float q, float t) {
+    if (t < 0) t += 1;
+    if (t > 1) t -= 1;
+    if (t < 1.0f / 6) return p + (q - p) * 6 * t;
+    if (t < 0.5f) return q;
+    if (t < 2.0f / 3) return p + (q - p) * (2.0f / 3 - t) * 6;
+    return p;
+}
+
+void hlsToRgb(float h, float l, float s, float& r, float& g, float& b) {
+    if (s <= 0) {
+        r = g = b = l;
+        return;
+    }
+    const float q = l < 0.5f ? l * (1 + s) : l + s - l * s, p = 2 * l - q;
+    r = hueToRgb(p, q, h + 1.0f / 3);
+    g = hueToRgb(p, q, h);
+    b = hueToRgb(p, q, h - 1.0f / 3);
+}
+
+// Перекрасить PNG src в dst (через временный файл — другой поток мог писать тот же)
+bool writeTinted(const std::wstring& src, const std::wstring& dst) {
+    ComPtr<IWICImagingFactory> wic;
+    ComPtr<IWICBitmapDecoder> dec;
+    ComPtr<IWICBitmapFrameDecode> frame;
+    ComPtr<IWICFormatConverter> conv;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic))) ||
+        FAILED(wic->CreateDecoderFromFilename(src.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec)) ||
+        FAILED(dec->GetFrame(0, &frame)) || FAILED(wic->CreateFormatConverter(&conv)) ||
+        FAILED(conv->Initialize(frame.Get(), GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)))
+        return false;
+    UINT w = 0, h = 0;
+    conv->GetSize(&w, &h);
+    std::vector<uint8_t> px((size_t)w * h * 4);
+    if (FAILED(conv->CopyPixels(nullptr, w * 4, (UINT)px.size(), px.data()))) return false;
+    float th, tl, ts;
+    rgbToHls(g_tint[0], g_tint[1], g_tint[2], th, tl, ts);
+    for (size_t i = 0; i + 3 < px.size(); i += 4) {
+        if (!px[i + 3]) continue;
+        float hh, l, s, r, g, b;
+        rgbToHls(px[i + 2] / 255.0f, px[i + 1] / 255.0f, px[i] / 255.0f, hh, l, s);
+        hlsToRgb(th, l, ts, r, g, b);
+        px[i + 2] = (uint8_t)std::lround(std::clamp(r, 0.0f, 1.0f) * 255);
+        px[i + 1] = (uint8_t)std::lround(std::clamp(g, 0.0f, 1.0f) * 255);
+        px[i] = (uint8_t)std::lround(std::clamp(b, 0.0f, 1.0f) * 255);
+    }
+    ComPtr<IWICBitmap> bmp;
+    ComPtr<IWICStream> stream;
+    ComPtr<IWICBitmapEncoder> enc;
+    ComPtr<IWICBitmapFrameEncode> out;
+    const std::wstring tmp = dst + L"." + std::to_wstring(GetCurrentThreadId()) + L".tmp";
+    WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGRA;
+    bool ok = SUCCEEDED(wic->CreateBitmapFromMemory(w, h, GUID_WICPixelFormat32bppBGRA, w * 4, (UINT)px.size(), px.data(), &bmp)) &&
+              SUCCEEDED(wic->CreateStream(&stream)) && SUCCEEDED(stream->InitializeFromFilename(tmp.c_str(), GENERIC_WRITE)) &&
+              SUCCEEDED(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &enc)) && SUCCEEDED(enc->Initialize(stream.Get(), WICBitmapEncoderNoCache)) &&
+              SUCCEEDED(enc->CreateNewFrame(&out, nullptr)) && SUCCEEDED(out->Initialize(nullptr)) && SUCCEEDED(out->SetSize(w, h)) &&
+              SUCCEEDED(out->SetPixelFormat(&fmt)) && SUCCEEDED(out->WriteSource(bmp.Get(), nullptr)) && SUCCEEDED(out->Commit()) &&
+              SUCCEEDED(enc->Commit());
+    out.Reset();
+    enc.Reset();
+    stream.Reset();
+    if (ok) ok = MoveFileExW(tmp.c_str(), dst.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
+    if (!ok) DeleteFileW(tmp.c_str());
+    return ok;
+}
+
+// Перекрашенная копия значка выгрузки (src — внутри g_root); не вышло — пусто
+std::wstring tinted(const std::wstring& src) {
+    if (src.size() <= g_root.size() || src.compare(0, g_root.size(), g_root) != 0) return {};
+    wchar_t hex[16];
+    swprintf_s(hex, L"%02x%02x%02x", (int)std::lround(g_tint[0] * 255), (int)std::lround(g_tint[1] * 255), (int)std::lround(g_tint[2] * 255));
+    const std::wstring dst = g_root + L"\\cache\\tint-" + hex + src.substr(g_root.size());
+    if (fileExists(dst)) return dst;
+    SHCreateDirectoryExW(nullptr, dst.substr(0, dst.find_last_of(L'\\')).c_str(), nullptr);
+    return writeTinted(src, dst) ? dst : std::wstring();
 }
 
 // Файл значка ближайшего размера не меньше px (или самый большой)
@@ -189,6 +314,7 @@ std::wstring folderOf(KindId kind, const std::wstring& name, Style s) {
         sub = it->second;
     } else if (kind == Types) {
         sub = safeName(name);
+        if (g_placeholders.count(sub)) return {};
     } else {
         auto it = g_bundles.find(key(name));
         if (it == g_bundles.end()) it = g_bundles.find(lower(name));
@@ -201,11 +327,16 @@ std::wstring folderOf(KindId kind, const std::wstring& name, Style s) {
 std::wstring lookup(KindId kind, const std::wstring& name, Style style, int px) {
     if (name.empty()) return {};
     std::lock_guard<std::mutex> l(g_mutex);
+    const bool tint = style == Style::Tinted || style == Style::TintedDark;
     for (Style s : chain(style)) {
         const std::wstring dir = folderOf(kind, name, s);
         if (dir.empty()) continue;
         const std::wstring p = sized(dir, px, g_kinds[kind].sizes);
-        if (!p.empty()) return p;
+        if (p.empty()) continue;
+        // «Однотонное» — прозрачный, перекрашенный цветом оттенка (не нашёлся прозрачный — «По умолчанию» как есть)
+        if (tint && s != Style::Default)
+            if (std::wstring t = tinted(p); !t.empty()) return t;
+        return p;
     }
     return {};
 }
@@ -292,6 +423,7 @@ void load(const std::wstring& configDir) {
         measure(g_kinds[Settings], ref(L"settings", L"Wi-Fi.appex"));
         measure(g_kinds[Types], ref(L"types", L"com.apple.graphic-icon.wifi"));
         measure(g_kinds[Bundles], firstDir(base + L"\\bundles"));
+        findPlaceholders(base + L"\\types");
     }
     g_windows.clear();
     const std::string map = readFile(configDir + L"\\apple-icons.json");
@@ -304,8 +436,9 @@ void load(const std::wstring& configDir) {
                 if (x.isString()) list.push_back(widen(x.str()));
         }
     }
-    TLOG("appleicons: %d styles at %s, %zu Windows mappings, sizes apps %zu settings %zu types %zu", found, narrow(g_root).c_str(),
-         g_windows.size(), g_kinds[Apps].sizes.size(), g_kinds[Settings].sizes.size(), g_kinds[Types].sizes.size());
+    TLOG("appleicons: %d styles at %s, %zu Windows mappings, sizes apps %zu settings %zu types %zu, %zu placeholder types", found,
+         narrow(g_root).c_str(), g_windows.size(), g_kinds[Apps].sizes.size(), g_kinds[Settings].sizes.size(), g_kinds[Types].sizes.size(),
+         g_placeholders.size());
 }
 
 bool available() {
@@ -322,8 +455,16 @@ bool hasStyle(Style style) {
     std::lock_guard<std::mutex> l(g_mutex);
     auto present = [](Style s) { return g_styles[(int)s].present; };
     if (style == Style::Clear || style == Style::ClearDark) return present(Style::Clear) || present(Style::ClearDark);
-    if (style == Style::Tinted || style == Style::TintedDark) return present(Style::Tinted) || present(Style::TintedDark);
+    // «Однотонное» — перекрашенное прозрачное
+    if (style == Style::Tinted || style == Style::TintedDark) return present(Style::Clear) || present(Style::ClearDark);
     return present(style);
+}
+
+void setTint(float r, float g, float b) {
+    std::lock_guard<std::mutex> l(g_mutex);
+    g_tint[0] = std::clamp(r, 0.0f, 1.0f);
+    g_tint[1] = std::clamp(g, 0.0f, 1.0f);
+    g_tint[2] = std::clamp(b, 0.0f, 1.0f);
 }
 
 std::wstring icon(const std::wstring& spec, Style style, int visiblePx, float* canvasPx) {

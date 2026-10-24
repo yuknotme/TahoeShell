@@ -5,6 +5,7 @@
 #include "core/Paths.h"
 #include "design/Design.h"
 #include "platform/AppleIcons.h"
+#include "render/AppleIconDraw.h"
 #include "platform/Autostart.h"
 #include "platform/DesktopShell.h"
 #include "platform/Launcher.h"
@@ -227,6 +228,7 @@ bool App::init() {
     if (!opts_.backdropImage.empty()) Backdrop::setWallpaperOverride(opts_.backdropImage);
     if (!cfg_.load(opts_.configDir)) TLOG("app: config incomplete, using defaults where missing");
     appleicons::load(opts_.configDir); // значки Apple из выгрузки с Mac (если она есть)
+    applyAppleIconTint(cfg_);
     uisound::setEnabled(cfg_.theme().uiSounds, cfg_.theme().volumeFeedback);
     // Снимок (--snapshot) показывает Dock: автоскрытие из личных настроек спрятало бы его. Только в памяти — user.json не трогаем
     if (!opts_.snapshotPath.empty()) cfg_.setAutohideForTest(false);
@@ -645,6 +647,7 @@ void App::reloadConfig() {
     const bool wasVisible = capture::visible();
     cfg_.load(opts_.configDir);
     appleicons::load(opts_.configDir); // заново — только если выгрузка или таблица соответствий поменялись
+    applyAppleIconTint(cfg_);
     design().reload();
     uisound::setEnabled(cfg_.theme().uiSounds, cfg_.theme().volumeFeedback);
     if (cfg_.theme().captureVisible != wasVisible) {

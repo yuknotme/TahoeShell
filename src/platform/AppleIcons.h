@@ -21,6 +21,8 @@ bool available();
 int generation();
 // Есть ли в выгрузке этот стиль (а не подмена стилем «По умолчанию»); для «Прозрачного» и «Однотонного» — любой вариант
 bool hasStyle(Style style);
+// Цвет «Однотонного» — у Mac это цвет акцента (многоцветный — синий): прозрачные значки перекрашиваются в него
+void setTint(float r, float g, float b);
 
 // Значок по описанию. «Wi-Fi.appex» или «settings:Wi-Fi.appex» — пакет «Системных настроек», «app:Calculator» —
 // программа Mac (имя пакета, название или id), «type:com.apple.graphic-icon.gear» — системный тип значка,

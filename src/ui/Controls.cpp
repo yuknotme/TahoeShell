@@ -96,18 +96,18 @@ const std::vector<ControlCategory> kCategories = {
     {"voiceMemos", L"Диктофон", "waveform", {0.11f, 0.11f, 0.12f, 1}, {1.0f, 0.231f, 0.188f, 1}, "app:VoiceMemos"},
     {"notes", L"Заметки", "note.text", {1.0f, 0.8f, 0.0f, 1}, {1, 1, 1, 1}, "app:Notes"},
     {"sound", L"Звуки", "speaker.wave.2.fill", {1.0f, 0.231f, 0.188f, 1}, {1, 1, 1, 1}, "Sound.appex"},
-    {"nowPlaying", L"Исполняется", "music.note", {1.0f, 0.176f, 0.333f, 1}, {1, 1, 1, 1}, "bundle:NowPlaying|bundle:MediaControls"},
+    {"nowPlaying", L"Исполняется", "music.note", {1.0f, 0.176f, 0.333f, 1}, {1, 1, 1, 1}, "type:com.apple.controlcenter.nowplaying"},
     {"desktop", L"Рабочий стол и Dock", "menubar.dock.rectangle", {0.11f, 0.11f, 0.12f, 1}, {1, 1, 1, 1}, "DesktopSettings.appex"},
     {"connectivity", L"Связь", "wifi", {0.0f, 0.478f, 1.0f, 1}, {1, 1, 1, 1}, "Wi-Fi.appex"},
     {"screenshot", L"Снимок экрана", "camera.viewfinder", {0.557f, 0.557f, 0.576f, 1}, {1, 1, 1, 1}, "app:Screenshot"},
-    {"utilities", L"Утилиты", "wrench.and.screwdriver.fill", {0.557f, 0.557f, 0.576f, 1}, {1, 1, 1, 1}, "bundle:Utilities"},
+    {"utilities", L"Утилиты", "wrench.and.screwdriver.fill", {0.557f, 0.557f, 0.576f, 1}, {1, 1, 1, 1}, "type:com.apple.controlcenter.utilities"},
     {"focus", L"Фокусирование", "moon.fill", {0.38f, 0.333f, 0.961f, 1}, {1, 1, 1, 1}, "FocusSettingsExtension.appex"},
     {"clock", L"Часы", "clock.fill", {0.11f, 0.11f, 0.12f, 1}, {1, 1, 1, 1}, "app:Clock"},
     {"display", L"Экран и яркость", "sun.max.fill", {0.0f, 0.478f, 1.0f, 1}, {1, 1, 1, 1}, "DisplaysExt.appex"},
     {"accessibility", L"Универсальный доступ", "figure.arms.open", {0.0f, 0.478f, 1.0f, 1}, {1, 1, 1, 1}, "AccessibilitySettingsExtension.appex"},
-    {"vision", L"Универсальный доступ: зрение", "eye.fill", {0.0f, 0.478f, 1.0f, 1}, {1, 1, 1, 1}, "AccessibilitySettingsExtension.appex"},
-    {"motor", L"Универсальный доступ: моторика", "hand.point.up.left.fill", {0.0f, 0.478f, 1.0f, 1}, {1, 1, 1, 1}, "AccessibilitySettingsExtension.appex"},
-    {"hearing", L"Универсальный доступ: слух", "ear.fill", {0.0f, 0.478f, 1.0f, 1}, {1, 1, 1, 1}, "AccessibilitySettingsExtension.appex"},
+    {"vision", L"Универсальный доступ: зрение", "eye.fill", {0.0f, 0.478f, 1.0f, 1}, {1, 1, 1, 1}, "type:com.apple.controlcenter.visionaccessibility"},
+    {"motor", L"Универсальный доступ: моторика", "hand.point.up.left.fill", {0.0f, 0.478f, 1.0f, 1}, {1, 1, 1, 1}, "type:com.apple.controlcenter.motoraccessibility"},
+    {"hearing", L"Универсальный доступ: слух", "ear.fill", {0.0f, 0.478f, 1.0f, 1}, {1, 1, 1, 1}, "type:com.apple.controlcenter.hearingaccessibility"},
 };
 
 // «Предложения» — как в Tahoe: разные размеры вперемешку (то, чего ещё нет в Пункте управления, — первым)

@@ -296,7 +296,7 @@ void Dock::applyConfig() {
     // Сменили «Оформление значков» или выгрузку значков Apple — значки заново (при создании они только что запрошены)
     // Ключ: стиль (у «Прозрачного» — ещё светлое/тёмное оформление) и цвет папок
     const std::string look = std::to_string((int)appleicons::styleFrom(env_.cfg->theme().iconAppearance, env_.cfg->isDark())) + "|" +
-                             appleFolderColor(*env_.cfg);
+                             appleFolderColor(*env_.cfg) + "|" + env_.cfg->theme().accent; // акцент — цвет «Однотонного»
     if (look != iconAppearance_ || appleicons::generation() != appleIconsGen_) {
         const bool first = appleIconsGen_ < 0;
         iconAppearance_ = look;

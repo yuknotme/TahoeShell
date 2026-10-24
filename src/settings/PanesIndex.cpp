@@ -36,7 +36,7 @@ void registerSidebar(Registry& r) {
         1,
         {L"питание", L"сон", L"батарея", L"электропитание", L"энергосбережение", L"power"});
 
-    add("general", L"Основные", apple("type:com.apple.graphic-icon.gear", icon("tahoe.gear", tint::gray)), 2, {L"обновление", L"хранилище", L"о компьютере", L"дата", L"язык"});
+    add("general", L"Основные", apple("type:com.apple.settings.section.icon.general|type:com.apple.graphic-icon.gear", icon("tahoe.gear", tint::gray)), 2, {L"обновление", L"хранилище", L"о компьютере", L"дата", L"язык"});
     add("displays", L"Дисплеи", apple("DisplaysExt.appex", icon("sun.max.fill", tint::blue, 0.66f)), 2, {L"монитор", L"экран", L"разрешение", L"яркость", L"частота", L"hdr"});
     add("wallpaper", L"Обои", apple("Wallpaper.appex", icon("tahoe.flower", tint::cyan, 0.62f)), 2, {L"фон", L"рабочий стол", L"заставка", L"wallpaper"});
     add("appearance", L"Оформление", apple("Appearance.appex", icon("circle.lefthalf.filled", tint::black, 0.62f)), 2,
@@ -55,7 +55,8 @@ void registerSidebar(Registry& r) {
     add("lockscreen", L"Экран блокировки", apple("LockScreen.appex", icon("tahoe.lockscreen", tint::black, 0.58f)), 4, {L"заставка", L"блокировка", L"пароль после сна"});
     add("privacy", L"Конфиденциальность и безопасность", apple("SecurityPrivacyExtension.appex", icon("hand.raised.fill", tint::blue, 0.6f)), 4,
         {L"камера", L"микрофон", L"геопозиция", L"защитник", L"антивирус", L"брандмауэр", L"bitlocker", L"безопасность"});
-    add("password", L"Пароль для входа", apple("Touch ID & Password.appex", icon("lock.fill", tint::gray, 0.58f)), 4, {L"windows hello", L"пин", L"вход", L"пароль"});
+    add("password", L"Пароль для входа",
+        apple("type:com.apple.Touch-ID-Settings.Sidebar-password", icon("lock.fill", tint::gray, 0.58f)), 4, {L"windows hello", L"пин", L"вход", L"пароль"});
     add("users", L"Пользователи и группы", apple("UsersGroups.appex", icon("person.2.fill", tint::blue, 0.56f)), 4, {L"пользователи", L"учётные записи", L"гость"});
 
     add("internet", L"Учетные записи интернета", apple("InternetAccountsSettingsExtension.appex", icon("at", tint::blue, 0.62f)), 5, {L"почта", L"учётные записи", L"email"});

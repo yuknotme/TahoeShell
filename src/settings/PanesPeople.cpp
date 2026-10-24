@@ -37,8 +37,10 @@ const Capability kCaps[] = {
     {"tasks", L"userDataTasks", L"Задачи", "checklist", {1.0f, 0.58f, 0.0f, 1}, L"читать ваши задачи", 1, "app:Reminders"},
     {"calls", L"phoneCallHistory", L"Журнал вызовов", "phone.fill", {0.2f, 0.78f, 0.35f, 1}, L"читать журнал вызовов", 1, "app:Phone"},
     {"messages", L"chat", L"Сообщения", "message.fill", {0.2f, 0.78f, 0.35f, 1}, L"читать и отправлять сообщения", 1, "app:Messages"},
-    {"documents", L"documentsLibrary", L"Документы", "doc.fill", {0.0f, 0.48f, 1.0f, 1}, L"открывать папку «Документы»", 1},
-    {"files", L"broadFileSystemAccess", L"Файлы и папки", "folder.fill", {0.0f, 0.48f, 1.0f, 1}, L"открывать все файлы", 1},
+    {"documents", L"documentsLibrary", L"Документы", "doc.fill", {0.0f, 0.48f, 1.0f, 1}, L"открывать папку «Документы»", 1,
+     "type:com.apple.settings.PrivacySecurity.extension.privacy-filesandfolders|type:com.apple.graphic-icon.file-sharing"},
+    {"files", L"broadFileSystemAccess", L"Файлы и папки", "folder.fill", {0.0f, 0.48f, 1.0f, 1}, L"открывать все файлы", 1,
+     "type:com.apple.settings.PrivacySecurity.extension.privacy-allfiles|type:com.apple.graphic-icon.internal-drive"},
     {"music", L"musicLibrary", L"Музыка", "music.note", {0.98f, 0.24f, 0.33f, 1}, L"открывать папку «Музыка»", 1, "app:Music"},
     {"pictures", L"picturesLibrary", L"Фото", "photo.fill", {0.2f, 0.68f, 0.9f, 1}, L"открывать папку «Изображения»", 1, "app:Photos"},
     {"videos", L"videosLibrary", L"Видео", "film.fill", {0.37f, 0.36f, 0.9f, 1}, L"открывать папку «Видео»", 1},
@@ -268,7 +270,8 @@ void registerPeoplePanes(Registry& r) {
                                                                                                                                 : L"Из любого места");
         from.info = true;
         from.infoAction = [c] { c.openWindows(L"ms-settings:appsfeatures-app"); };
-        Row bl = nav("sec.bitlocker", L"Шифрование диска BitLocker", icon("lock.fill", tint::gray, 0.58f), {}, bitlockerState());
+        Row bl = nav("sec.bitlocker", L"Шифрование диска BitLocker",
+                     apple("type:com.apple.settings.PrivacySecurity.extension.FileVault", icon("lock.fill", tint::gray, 0.58f)), {}, bitlockerState());
         bl.action = [c] { c.open(L"control.exe", L"/name Microsoft.BitLockerDriveEncryption"); };
         Row av = action("sec.av", L"Защита от вирусов и угроз", icon("checkmark.shield.fill", tint::green, 0.58f), [c] { c.open(L"windowsdefender://threat"); },
                         wscState(WSC_SECURITY_PROVIDER_ANTIVIRUS));

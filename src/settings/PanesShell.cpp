@@ -573,7 +573,9 @@ void registerShellPanes(Registry& r) {
         // Список элементов с флажками: флажок — элемент в строке меню (справа от значков трея)
         {
             std::vector<Row> rows;
-            Row clock = check("clock", L"Часы", {}, {}, Icon::sym("clock.fill", Color{0.97f, 0.97f, 0.98f, 1}, Color{0.25f, 0.25f, 0.27f, 1}, 0.72f));
+            Row clock = check("clock", L"Часы", {}, {},
+                              apple("type:com.apple.controlcenter.clock",
+                                    Icon::sym("clock.fill", Color{0.97f, 0.97f, 0.98f, 1}, Color{0.25f, 0.25f, 0.27f, 1}, 0.72f)));
             clock.checkHidden = true; // [M] s5: часы всегда в строке меню — без флажка, «Настройки часов…» справа
             clock.value = L"Настройки часов…";
             clock.action = [c] {
@@ -636,10 +638,11 @@ void registerShellPanes(Registry& r) {
                 // Значки элементов у Mac [M] s8 (кадры 18750…19620): разделы Настроек и системные типы
                 static const std::pair<const char*, const char*> kMacIcons[] = {
                     {"wifi", "Wi-Fi.appex"}, {"bluetooth", "Bluetooth.appex"}, {"battery", "type:com.apple.graphic-icon.battery"},
-                    {"focus", "FocusSettingsExtension.appex"}, {"project", "type:com.apple.graphic-icon.airplay-video"},
+                    {"focus", "FocusSettingsExtension.appex"}, {"project", "type:com.apple.controlcenter.screenmirroring"},
+                    {"nowPlaying", "type:com.apple.controlcenter.nowplaying"},
                     {"display", "DisplaysExt.appex"}, {"sound", "Sound.appex"}, {"userSwitch", "type:com.apple.graphic-icon.account"},
                     {"timer", "type:com.apple.graphic-icon.timer"}, {"airdrop", "AirDropHandoffExtension.appex"},
-                    {"keyboardBrightness", "type:com.apple.graphic-icon.keyboard-brightness"}};
+                    {"keyboardBrightness", "type:com.apple.controlcenter.keyboardbrightness"}};
                 for (const auto& [k, spec] : kMacIcons)
                     if (key == k) ic.apple = widen(spec);
                 Row row = check("mb." + key, ci.title, [&list, key] { return std::find(list.begin(), list.end(), key) != list.end(); },

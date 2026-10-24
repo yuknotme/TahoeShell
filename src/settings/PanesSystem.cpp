@@ -562,7 +562,7 @@ void registerSystemPanes(Registry& r) {
         Page p;
         p.title = L"Основные";
         p.helpUri = appleHelp(L"welcome");
-        p.groups.push_back(group({header(L"Основные", apple("type:com.apple.graphic-icon.gear", icon("tahoe.gear", tint::gray)),
+        p.groups.push_back(group({header(L"Основные", apple("type:com.apple.settings.section.icon.general|type:com.apple.graphic-icon.gear", icon("tahoe.gear", tint::gray)),
                                          L"Настройте основные параметры компьютера, такие как обновление ПО, язык устройства и обмен с устройствами "
                                          L"поблизости.")}));
         p.groups.push_back(group({nav("about", L"Описание", icon(sys::powerState().hasBattery ? "laptopcomputer" : "desktopcomputer", tint::gray, 0.6f),
@@ -1657,20 +1657,26 @@ void registerSystemPanes(Registry& r) {
                                              L"потребностями, связанными со зрением, слухом, подвижностью, речью и когнитивными навыками.",
                                              L"Подробнее…", [c] { c.open(L"https://support.microsoft.com/accessibility/windows"); })}));
         // Значки — как у Mac: чёрные с белым символом, «Дисплей» и «Управление голосом» — синие, «Движение» и RTT — зелёные
-        p.groups.push_back(group({nav("acc.narrator", L"Экранный диктор", icon("person.wave.2.fill", tint::black, 0.58f), "accessibility/narrator"),
-                                  nav("acc.zoom", L"Увеличение", icon("plus.magnifyingglass", tint::black, 0.6f), "accessibility/zoom"),
-                                  nav("acc.display", L"Дисплей", icon("display", tint::blue, 0.58f), "accessibility/display"),
-                                  nav("acc.motion", L"Движение", icon("circle.dotted", tint::green, 0.6f), "accessibility/motion")},
+        p.groups.push_back(group({nav("acc.narrator", L"Экранный диктор", apple("type:com.apple.accessibility-settings.icon.voiceover", icon("person.wave.2.fill", tint::black, 0.58f)),
+                                      "accessibility/narrator"),
+                                  nav("acc.zoom", L"Увеличение", apple("type:com.apple.accessibility-settings.icon.zoom", icon("plus.magnifyingglass", tint::black, 0.6f)), "accessibility/zoom"),
+                                  nav("acc.display", L"Дисплей", apple("type:com.apple.accessibility-settings.icon.display", icon("display", tint::blue, 0.58f)), "accessibility/display"),
+                                  nav("acc.motion", L"Движение", apple("type:com.apple.accessibility-settings.icon.motion", icon("circle.dotted", tint::green, 0.6f)), "accessibility/motion")},
                                  L"Зрение"));
-        p.groups.push_back(group({nav("acc.audio", L"Звук", icon("speaker.wave.3.fill", tint::red, 0.56f), "accessibility/audio"),
-                                  nav("acc.captions", L"Сопроводительный текст", icon("captions.bubble.fill", tint::black, 0.56f), "accessibility/captions")},
+        p.groups.push_back(group({nav("acc.audio", L"Звук", apple("type:com.apple.graphic-icon.sound|Sound.appex", icon("speaker.wave.3.fill", tint::red, 0.56f)),
+                                      "accessibility/audio"),
+                                  nav("acc.captions", L"Сопроводительный текст", apple("type:com.apple.accessibility-settings.icon.captions", icon("captions.bubble.fill", tint::black, 0.56f)),
+                                      "accessibility/captions")},
                                  L"Слух"));
-        p.groups.push_back(group({action("acc.voice", L"Управление голосом", icon("waveform.and.mic", tint::blue, 0.58f),
+        p.groups.push_back(group({action("acc.voice", L"Управление голосом", apple("type:com.apple.accessibility-settings.icon.voicecontrol", icon("waveform.and.mic", tint::blue, 0.58f)),
                                          [c] { c.openWindows(L"ms-settings:easeofaccess-speechrecognition"); }),
-                                  nav("acc.keyboard", L"Клавиатура", icon("keyboard.fill", tint::gray, 0.56f), "accessibility/keyboard"),
-                                  nav("acc.pointer", L"Управление указателем", icon("cursorarrow.rays", tint::gray, 0.58f), "accessibility/pointer")},
+                                  nav("acc.keyboard", L"Клавиатура", apple("type:com.apple.graphic-icon.keyboard|KeyboardSettings.appex", icon("keyboard.fill", tint::gray, 0.56f)),
+                                      "accessibility/keyboard"),
+                                  nav("acc.pointer", L"Управление указателем", apple("type:com.apple.accessibility-settings.icon.pointercontrol", icon("cursorarrow.rays", tint::gray, 0.58f)),
+                                      "accessibility/pointer")},
                                  L"Моторика"));
-        p.groups.push_back(group({nav("acc.shortcut", L"Сочетание клавиш", icon("command", tint::blue, 0.56f), "accessibility/shortcut")}, L"Основные"));
+        p.groups.push_back(group({nav("acc.shortcut", L"Сочетание клавиш", apple("type:com.apple.accessibility-settings.icon.shortcut", icon("command", tint::blue, 0.56f)), "accessibility/shortcut")},
+                                 L"Основные"));
         return p;
     });
     r.page("accessibility/narrator", [](const Ctx& c) {
