@@ -107,6 +107,7 @@ function indexCasks(list) {
         if (!apps.length || !c.url) return;
         const e = {token: c.token, name: (c.name || [c.token])[0], app: apps[0].split('/').pop(), url: c.url, sha256: c.sha256,
                    homepage: c.homepage || '', desc: c.desc || '', ids: bundleIds(c), deprecated: !!c.deprecated, variations: c.variations || {},
+                   specs: c.url_specs || {},
                    pkg: pkg && !c.artifacts.some(function (a) {
                        return a && a.app;
                    })};
@@ -384,9 +385,24 @@ function casks() {
     }
 }
 
+// Как просить установщик — как Homebrew: обычным curl, а браузером — только где каталог так велит (url_specs:
+// user_agent :fake / :browser), с его referer и cookies. Браузеру иные сайты отдают страницу вместо файла (VideoLAN —
+// выбор зеркала: «checksum differs» у VLC в первом запуске v2)
+const BROWSER_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15';
+function curlOpts(c, browser) {
+    const s = c.specs || {};
+    if (browser === undefined) browser = s.user_agent === ':fake' || s.user_agent === ':browser';
+    let o = browser ? ' -A ' + q(BROWSER_UA) : '';
+    if (typeof s.referer === 'string') o += ' -e ' + q(s.referer);
+    if (s.cookies && typeof s.cookies === 'object') o += ' -b ' + q(Object.keys(s.cookies).map(function (k) {
+        return k + '=' + s.cookies[k];
+    }).join('; '));
+    return o;
+}
+
 // Размер установщика в МБ (заголовки ответа; 0 — сервер не сказал)
-function sizeMB(url) {
-    const h = sh('/usr/bin/curl -sIL --max-time 60 -A ' + q('Mozilla/5.0 TahoeIcons') + ' ' + q(url) + ' | /usr/bin/grep -i "^content-length" | /usr/bin/tail -1');
+function sizeMB(c) {
+    const h = sh('/usr/bin/curl -sIL --max-time 60' + curlOpts(c) + ' ' + q(c.url) + ' | /usr/bin/grep -i "^content-length" | /usr/bin/tail -1');
     const n = parseInt((h.split(':')[1] || '').trim(), 10);
     return n > 0 ? Math.round(n / 1048576) : 0;
 }
@@ -396,7 +412,14 @@ function sizeMB(url) {
 function fetchApp(c, w, work, host) {
     const file = work + '/download';
     note('    downloading ' + c.url.split('/').slice(0, 3).join('/') + '/...');
-    sh('/usr/bin/curl -sL --fail --max-time 1800 -A ' + q('Mozilla/5.0 TahoeIcons') + ' -o ' + q(file) + ' ' + q(c.url));
+    const get = function (browser) {
+        sh('/bin/rm -f ' + q(file));
+        sh('/usr/bin/curl -sL --fail --max-time 1800' + curlOpts(c, browser) + ' -o ' + q(file) + ' ' + q(c.url));
+    };
+    const browser = (c.specs || {}).user_agent === ':fake' || (c.specs || {}).user_agent === ':browser';
+    get(browser);
+    // Пришла страница, а не файл — тот же адрес другим способом
+    if (exists(file) && /HTML|XML/i.test(sh('/usr/bin/file -b ' + q(file)))) get(!browser);
     if (!exists(file)) return {why: 'download failed'};
     if (c.sha256 && c.sha256 !== 'no_check') {
         const got = sh('/usr/bin/shasum -a 256 ' + q(file)).split(' ')[0];
@@ -542,7 +565,7 @@ function run(argv) {
             return;
         }
         const dl = Object.assign({}, c, forMac(c, HOST, MAJOR));
-        const mb = sizeMB(dl.url);
+        const mb = sizeMB(dl);
         if (mb > MAX_MB) {
             report.push('too big (' + mb + ' MB): ' + w.name + ' (' + c.token + ')');
             return;
