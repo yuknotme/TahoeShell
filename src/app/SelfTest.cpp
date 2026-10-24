@@ -1529,6 +1529,31 @@ void App::startSelfTest() {
     }});
     S.push_back({300, [=]() mutable { spotlight_.testType(L"\x1b\x1b"); }});
     S.push_back({400, [=]() mutable { check(!spotlight_.isOpen(), "Esc clears and closes Spotlight"); }});
+    // Поиск Spotlight глубже названия: английское имя программы (имя ярлыка «Пуска»), неверная раскладка, опечатка,
+    // разделы «Системных настроек» по-русски и по-английски, Проводник (его нет в списке приложений Windows)
+    S.push_back({100, [=]() mutable {
+        check(SearchService::otherLayout(L"Ефыл ьфтфпук") == L"Task manager" && SearchService::otherLayout(L"lbcgtnxth") == L"диспетчер",
+              "search: the other keyboard layout is understood (Ефыл ьфтфпук → Task manager)");
+        if (!search_.appsReady()) {
+            note("search: the apps list is not ready yet, app checks skipped");
+            return;
+        }
+        auto finds = [this](const std::wstring& q, std::initializer_list<const wchar_t*> wanted, int top) {
+            const auto r = search_.quick(q);
+            for (int i = 0; i < (int)r.size() && i < top; ++i)
+                for (const wchar_t* w : wanted)
+                    if (r[i].title == w || r[i].target == w) return true;
+            return false;
+        };
+        check(finds(L"Task manager", {L"Диспетчер задач", L"Task Manager"}, 3), "search: Task Manager by its English name");
+        check(finds(L"Ефыл ьфтфпук", {L"Диспетчер задач", L"Task Manager"}, 3), "search: …typed in the Russian layout");
+        check(finds(L"taks manager", {L"Диспетчер задач", L"Task Manager"}, 3), "search: …with a typo");
+        check(finds(L"dock", {L"pane:dock"}, 1), "search: «dock» — the Desktop & Dock pane first");
+        check(finds(L"вайфай", {L"pane:wifi"}, 1) && finds(L"night light", {L"pane:displays"}, 1) && finds(L"тёмная тема", {L"pane:appearance"}, 1),
+              "search: settings panes by Russian and English words (вайфай, night light, тёмная тема)");
+        check(finds(L"проводник", {L"explorer.exe"}, 1) && finds(L"explorer", {L"explorer.exe"}, 1), "search: File Explorer");
+        check(finds(L"settings", {L"pane:"}, 1), "search: «settings» — System Settings first (Windows Settings are its windows)");
+    }});
 
     // 5. Каждое меню строки меню
     int titles = bars_.empty() ? 0 : bars_.front()->titleCount();

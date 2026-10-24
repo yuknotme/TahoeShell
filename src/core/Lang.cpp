@@ -122,6 +122,12 @@ std::wstring tr(std::wstring_view ru) {
     return lookupLocked(ru);
 }
 
+std::wstring english(std::wstring_view ru) {
+    std::lock_guard<std::mutex> l(g_mutex);
+    auto it = g_en.find(ru);
+    return it != g_en.end() ? it->second : std::wstring();
+}
+
 std::wstring trc(std::wstring_view context, std::wstring_view ru) {
     if (!en() || ru.empty()) return std::wstring(ru);
     std::wstring key(context);

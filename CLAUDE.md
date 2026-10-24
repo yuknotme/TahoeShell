@@ -29,6 +29,8 @@ C++/WinRT (из Windows SDK) для Windows.Graphics.Capture. Внешних з�
 - Самопроверка: `TahoeShell.exe --child --config <папка> --shaders <папка> --self-test <папка>\` → selftest.log и снимки
   всех окон. `--appearance light|dark` — оформление только в памяти (user.json не трогается); так же `--accent purple|…`
   (цвет акцента) и `--icon-style dark|clear|tinted` (стиль значков Apple).
+- Выдача Spotlight: `TahoeShell.exe --config <папка> --search-check out.txt "запрос" …` → первые результаты с баллами
+  (`docs/architecture.md` → «Spotlight: поиск»).
 - Замер плавности «Системных настроек»: `TahoeShell.exe --app settings --config <папка> --shaders <папка> --bench out.txt`
   → время кадра прокрутки и изменения высоты окна, по частям кадра (`docs/architecture.md` → «Системные настройки»).
 - Язык: `--lang ru|en` — язык интерфейса только в памяти (снимки и самопроверка без него — русские). Английская
@@ -60,4 +62,5 @@ C++/WinRT (из Windows SDK) для Windows.Graphics.Capture. Внешних з�
   `--restore-taskbar`.
 
 ## Структура
-См. `docs/architecture.md`. Анимации — `docs/motion-spec.md`.
+См. `docs/architecture.md`. Анимации — `docs/motion-spec.md`. Новые окна, приложения (Finder) и элементы — по правилам
+`docs/design-system.md` (геометрия, стекло, текст, цвет, движение, готовые элементы, рецепт нового приложения).

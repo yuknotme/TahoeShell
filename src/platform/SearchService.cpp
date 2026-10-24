@@ -1,7 +1,14 @@
 #include "platform/SearchService.h"
+#include "core/Config.h"
+#include "core/Json.h"
 #include "core/Lang.h"
 #include "core/Log.h"
+#include "core/Paths.h"
+#include "platform/Launcher.h"
+#include "settings/PaneLinks.h"
 
+#include <filesystem>
+#include <propkey.h>
 #include <shlobj.h>
 #include <shobjidl.h>
 
@@ -12,6 +19,71 @@ namespace {
 std::wstring lower(std::wstring s) {
     if (!s.empty()) CharLowerBuffW(s.data(), (DWORD)s.size());
     return s;
+}
+
+// Для сравнения: нижний регистр и «ё» = «е» (по-русски «е» вместо «ё» пишут почти всегда)
+std::wstring fold(const std::wstring& s) {
+    std::wstring t = lower(s);
+    for (wchar_t& c : t)
+        if (c == L'ё') c = L'е';
+    return t;
+}
+
+bool letter(wchar_t c) { return iswalnum(c) != 0; }
+
+std::vector<std::wstring> words(const std::wstring& s) {
+    std::vector<std::wstring> out;
+    std::wstring cur;
+    for (wchar_t c : s) {
+        if (letter(c)) {
+            cur += c;
+        } else if (!cur.empty()) {
+            out.push_back(std::move(cur));
+            cur.clear();
+        }
+    }
+    if (!cur.empty()) out.push_back(std::move(cur));
+    return out;
+}
+
+// Строки различаются не больше чем на одну правку: буква лишняя, пропущена, другая или две соседние переставлены
+bool withinOneEdit(const std::wstring& a, const std::wstring& b) {
+    if (a == b) return true;
+    const size_t la = a.size(), lb = b.size();
+    if (la == lb) {
+        size_t first = la, diffs = 0;
+        for (size_t i = 0; i < la; ++i)
+            if (a[i] != b[i]) {
+                if (first == la) first = i;
+                ++diffs;
+            }
+        if (diffs == 1) return true;
+        return diffs == 2 && first + 1 < la && a[first] == b[first + 1] && a[first + 1] == b[first];
+    }
+    if (la + 1 != lb && lb + 1 != la) return false;
+    const std::wstring& lng = la > lb ? a : b;
+    const std::wstring& sht = la > lb ? b : a;
+    size_t i = 0;
+    while (i < sht.size() && sht[i] == lng[i]) ++i;
+    return sht.compare(i, std::wstring::npos, lng, i + 1, std::wstring::npos) == 0;
+}
+
+// Слово запроса — начало слова текста с одной опечаткой. Первая буква — та же (на ней почти не ошибаются); в слове
+// из 4 букв — только две соседние переставлены («taks»), иначе «dock» находил бы «lock», а «стим» — «сим…»
+bool nearPrefix(const std::wstring& word, const std::wstring& q) {
+    if (q.size() < 4 || word.empty() || word[0] != q[0]) return false;
+    if (q.size() == 4) {
+        if (word.size() < 4) return false;
+        const std::wstring w = word.substr(0, 4);
+        for (size_t i = 0; i + 1 < 4; ++i)
+            if (w[i] != q[i]) return w[i] == q[i + 1] && w[i + 1] == q[i] && w.compare(i + 2, 2, q, i + 2, 2) == 0;
+        return false;
+    }
+    for (size_t k = q.size() - 1; k <= q.size() + 1; ++k) {
+        if (k > word.size()) break;
+        if (withinOneEdit(word.substr(0, k), q)) return true;
+    }
+    return false;
 }
 
 std::wstring urlEncode(const std::wstring& s) {
@@ -27,7 +99,8 @@ std::wstring urlEncode(const std::wstring& s) {
     return out;
 }
 
-// Встроенные действия и разделы настроек Windows. keywords — синонимы для поиска (рус./англ.)
+// Встроенные действия и папки. keywords — синонимы для поиска (рус./англ.). Разделы настроек — из списка «Системных
+// настроек» (prefs::paneLinks), не отсюда
 struct Builtin {
     SearchItem::Kind kind;
     const wchar_t* title;
@@ -38,37 +111,205 @@ struct Builtin {
     const wchar_t* apple = nullptr; // значок Mac: раздел «Системных настроек», программа, папка
 };
 const Builtin kBuiltins[] = {
-    {SearchItem::Kind::Setting, L"Системные настройки", L"settings параметры настройки windows", L"ms-settings:", "gearshape", L"Настройки", L"app:System Settings"},
-    {SearchItem::Kind::Setting, L"Wi-Fi", L"wifi сеть интернет вайфай network", L"ms-settings:network-wifi", "wifi", L"Настройки", L"Wi-Fi.appex"},
-    {SearchItem::Kind::Setting, L"Bluetooth", L"блютуз bluetooth устройства", L"ms-settings:bluetooth", "dot.radiowaves.left.and.right", L"Настройки", L"Bluetooth.appex"},
-    {SearchItem::Kind::Setting, L"Экран", L"дисплей монитор разрешение яркость display", L"ms-settings:display", "display", L"Настройки", L"DisplaysExt.appex"},
-    {SearchItem::Kind::Setting, L"Звук", L"sound громкость аудио динамики микрофон", L"ms-settings:sound", "speaker.wave.2.fill", L"Настройки", L"Sound.appex"},
-    {SearchItem::Kind::Setting, L"Обои", L"wallpaper фон рабочий стол персонализация", L"ms-settings:personalization-background", "photo", L"Настройки", L"Wallpaper.appex"},
-    {SearchItem::Kind::Setting, L"Оформление", L"тема тёмная светлая цвета appearance dark", L"ms-settings:colors", "circle.lefthalf.filled", L"Настройки", L"Appearance.appex"},
-    {SearchItem::Kind::Setting, L"Уведомления", L"notifications не беспокоить фокус", L"ms-settings:notifications", "bell", L"Настройки", L"NotificationsSettings.appex"},
-    {SearchItem::Kind::Setting, L"Приложения", L"apps программы удалить установленные", L"ms-settings:appsfeatures", "square.grid.2x2", L"Настройки", L"type:com.apple.graphic-icon.default-apps"},
-    {SearchItem::Kind::Setting, L"Обновления Windows", L"update обновление windows update", L"ms-settings:windowsupdate", "arrow.triangle.2.circlepath", L"Настройки", L"SoftwareUpdateSettingsExtension.appex"},
-    {SearchItem::Kind::Setting, L"Питание и батарея", L"power battery сон питание батарея", L"ms-settings:powersleep", "battery.100", L"Настройки", L"type:com.apple.graphic-icon.battery|type:com.apple.graphic-icon.energy"},
-    {SearchItem::Kind::Setting, L"Мышь", L"mouse курсор указатель тачпад", L"ms-settings:mousetouchpad", "computermouse", L"Настройки", L"MouseExtension.appex"},
-    {SearchItem::Kind::Setting, L"Клавиатура", L"keyboard язык раскладка ввод", L"ms-settings:keyboard", "keyboard", L"Настройки", L"KeyboardSettings.appex"},
-    {SearchItem::Kind::Setting, L"Дата и время", L"date time часы время", L"ms-settings:dateandtime", "clock", L"Настройки", L"DateAndTime Extension.appex"},
-    {SearchItem::Kind::Setting, L"Принтеры и сканеры", L"printers принтер печать сканер", L"ms-settings:printers", "printer", L"Настройки", L"PrinterScannerSettings.appex"},
-    {SearchItem::Kind::Setting, L"Учётная запись", L"account пользователь профиль аккаунт", L"ms-settings:yourinfo", "person.crop.circle", L"Настройки", L"type:com.apple.graphic-icon.account|UsersGroups.appex"},
-    {SearchItem::Kind::Setting, L"Хранилище", L"storage диск память место", L"ms-settings:storagesense", "internaldrive", L"Настройки", L"Storage.appex"},
-    {SearchItem::Kind::Action, L"Заблокировать экран", L"lock блокировка замок", L"lock", "lock", L"Действие", L"LockScreen.appex"},
+    {SearchItem::Kind::App, L"Системные настройки", L"system settings settings preferences параметры настройки", L"pane:", "gearshape",
+     L"Приложение", L"app:System Settings"},
+    // Проводника нет в списке приложений Windows («Пуск» закрепляет его отдельно); в Dock он — Finder
+    {SearchItem::Kind::App, L"Проводник", L"file explorer explorer finder файлы", L"explorer.exe", "folder", L"Приложение", L"app:Finder"},
+    {SearchItem::Kind::Setting, L"Параметры Windows", L"windows settings settings параметры настройки windows", L"ms-settings:home", "gearshape",
+     L"Настройки"},
+    {SearchItem::Kind::Action, L"Заблокировать экран", L"lock screen блокировка замок", L"lock", "lock", L"Действие", L"LockScreen.appex"},
     {SearchItem::Kind::Action, L"Режим сна", L"sleep сон", L"sleep", "moon", L"Действие"},
     {SearchItem::Kind::Action, L"Перезагрузить", L"restart reboot перезапуск", L"restart", "arrow.clockwise", L"Действие"},
-    {SearchItem::Kind::Action, L"Выключить", L"shutdown power off выключение", L"shutdown", "power", L"Действие"},
-    {SearchItem::Kind::Action, L"Завершить сеанс", L"logout sign out выйти из системы", L"logout", "rectangle.portrait.and.arrow.right", L"Действие"},
-    {SearchItem::Kind::Action, L"Настройки TahoeShell", L"tahoeshell tahoe dock док строка меню", L"tahoe-settings", "gearshape", L"TahoeShell", L"app:System Settings"},
-    {SearchItem::Kind::Action, L"Снимок экрана", L"screenshot скриншот снимок", L"screenshot", "camera.viewfinder", L"Действие", L"app:Screenshot"},
+    {SearchItem::Kind::Action, L"Выключить", L"shutdown shut down power off выключение", L"shutdown", "power", L"Действие"},
+    {SearchItem::Kind::Action, L"Завершить сеанс", L"log out logout sign out выйти из системы", L"logout", "rectangle.portrait.and.arrow.right",
+     L"Действие"},
+    {SearchItem::Kind::Action, L"Настройки TahoeShell", L"tahoeshell tahoe", L"tahoe-settings", "gearshape", L"TahoeShell", L"app:System Settings"},
+    {SearchItem::Kind::Action, L"Снимок экрана", L"screenshot screen capture скриншот снимок", L"screenshot", "camera.viewfinder", L"Действие",
+     L"app:Screenshot"},
     {SearchItem::Kind::Folder, L"Загрузки", L"downloads", L"shell:Downloads", "arrow.down.circle", L"Папка", L"folder:downloads"},
     {SearchItem::Kind::Folder, L"Документы", L"documents", L"shell:Personal", "doc", L"Папка", L"folder:documents"},
     {SearchItem::Kind::Folder, L"Рабочий стол", L"desktop", L"shell:Desktop", "menubar.dock.rectangle", L"Папка", L"folder:desktop"},
-    {SearchItem::Kind::Folder, L"Изображения", L"pictures фото картинки", L"shell:My Pictures", "photo", L"Папка"},
+    {SearchItem::Kind::Folder, L"Изображения", L"pictures photos фото картинки", L"shell:My Pictures", "photo", L"Папка"},
     {SearchItem::Kind::Folder, L"Корзина", L"trash recycle bin", L"shell:RecycleBinFolder", "trash", L"Папка", L"trash:empty"},
-    {SearchItem::Kind::Folder, L"Этот компьютер", L"this pc computer диски", L"shell:MyComputerFolder", "desktopcomputer", L"Папка"},
+    {SearchItem::Kind::Folder, L"Этот компьютер", L"this pc computer my computer диски", L"shell:MyComputerFolder", "desktopcomputer", L"Папка"},
 };
+
+// Имена приложений Microsoft из Store на обоих языках: название приходит только на одном, языке Windows (имя пакета —
+// подсказка, но не то, что набирают: «ScreenSketch» — это «Ножницы»). Ключ — имя пакета без издателя, имена — через «|»
+const std::pair<const wchar_t*, const wchar_t*> kStoreNames[] = {
+    {L"microsoft.windowscalculator", L"Calculator|Калькулятор"},
+    {L"microsoft.screensketch", L"Snipping Tool|Ножницы|Скриншот"},
+    {L"microsoft.windowsnotepad", L"Notepad|Блокнот"},
+    {L"microsoft.paint", L"Paint|Пейнт"},
+    {L"microsoft.windowsterminal", L"Terminal|Терминал"},
+    {L"microsoft.windows.photos", L"Photos|Фотографии|Фото"},
+    {L"microsoft.windowscamera", L"Camera|Камера"},
+    {L"microsoft.windowsalarms", L"Clock|Alarms|Часы|Будильник"},
+    {L"microsoft.windowsstore", L"Microsoft Store|Store|Магазин"},
+    {L"microsoft.zunemusic", L"Media Player|Music|Медиаплеер|Музыка"},
+    {L"microsoft.zunevideo", L"Movies & TV|Films|Кино и ТВ"},
+    {L"microsoft.microsoftstickynotes", L"Sticky Notes|Записки"},
+    {L"microsoft.bingweather", L"Weather|Погода"},
+    {L"microsoft.windowsmaps", L"Maps|Карты"},
+    {L"microsoft.windowscommunicationsapps", L"Mail|Calendar|Почта|Календарь"},
+    {L"microsoft.yourphone", L"Phone Link|Связь с телефоном"},
+    {L"microsoft.gamingapp", L"Xbox"},
+    {L"microsoft.xboxapp", L"Xbox"},
+    {L"microsoft.todos", L"To Do|Задачи"},
+    {L"microsoft.outlookforwindows", L"Outlook"},
+    {L"microsoft.windowssoundrecorder", L"Sound Recorder|Voice Recorder|Звукозапись|Диктофон"},
+    {L"microsoft.gethelp", L"Get Help|Техническая поддержка"},
+    {L"microsoft.getstarted", L"Tips|Советы"},
+    {L"microsoft.windowsfeedbackhub", L"Feedback Hub|Центр отзывов"},
+    {L"microsoftcorporationii.quickassist", L"Quick Assist|Быстрая помощь"},
+    {L"microsoft.powerautomatedesktop", L"Power Automate"},
+    {L"microsoft.windows.devhome", L"Dev Home"},
+    {L"clipchamp.clipchamp", L"Clipchamp|Video Editor|Видеоредактор"},
+    {L"microsoft.bingnews", L"News|Новости"},
+    {L"microsoftwindows.client.webexperience", L"Widgets|Виджеты"},
+};
+
+// Программы-«хозяева»: ярлык с параметрами запускает через них что-то своё (консоли Visual Studio — это cmd.exe с
+// параметрами), и имя хозяина — не имя этой программы
+bool hostExe(const std::wstring& stemLower) {
+    static const wchar_t* kHosts[] = {L"cmd", L"powershell", L"pwsh", L"conhost", L"wt", L"python", L"pythonw", L"py", L"node",
+                                      L"msedge", L"chrome", L"firefox", L"brave", L"opera", L"vivaldi", L"steam", L"wscript"};
+    for (const wchar_t* h : kHosts)
+        if (stemLower == h) return true;
+    return false;
+}
+
+// Кириллица латиницей («дискорд» → «diskord» и «discord»): английские названия программ набирают и по-русски.
+// Два варианта: к → k и к → c, х → kh и х → h (Discord, Chrome)
+std::vector<std::wstring> transliterate(const std::wstring& q) {
+    static const std::pair<wchar_t, const wchar_t*> kMap[] = {
+        {L'а', L"a"},  {L'б', L"b"},  {L'в', L"v"},   {L'г', L"g"},  {L'д', L"d"},  {L'е', L"e"},   {L'ё', L"e"},  {L'ж', L"zh"},
+        {L'з', L"z"},  {L'и', L"i"},  {L'й', L"y"},   {L'к', L"k"},  {L'л', L"l"},  {L'м', L"m"},   {L'н', L"n"},  {L'о', L"o"},
+        {L'п', L"p"},  {L'р', L"r"},  {L'с', L"s"},   {L'т', L"t"},  {L'у', L"u"},  {L'ф', L"f"},   {L'х', L"kh"}, {L'ц', L"ts"},
+        {L'ч', L"ch"}, {L'ш', L"sh"}, {L'щ', L"sch"}, {L'ъ', L""},   {L'ы', L"y"},  {L'ь', L""},    {L'э', L"e"},  {L'ю', L"yu"},
+        {L'я', L"ya"},
+    };
+    bool cyr = false, latin = false;
+    for (wchar_t c : q) {
+        cyr |= c >= 0x0400 && c <= 0x04FF;
+        latin |= (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z');
+    }
+    if (!cyr || latin) return {};
+    const std::wstring low = fold(q);
+    std::wstring a, b;
+    for (wchar_t c : low) {
+        const wchar_t* t = nullptr;
+        for (const auto& [k, v] : kMap)
+            if (k == c) t = v;
+        if (!t) {
+            a += c;
+            b += c;
+            continue;
+        }
+        a += t;
+        b += c == L'к' ? L"c" : c == L'х' ? L"h" : t;
+    }
+    std::vector<std::wstring> out{a};
+    if (b != a) out.push_back(b);
+    return out;
+}
+
+// exe, по которым программу не ищут: заглушки запуска (Discord — Update.exe), установщики (Visual Studio Installer —
+// setup.exe: «set» находил его первым), проводник, обёртки веб-приложений, безликие имена
+bool genericExe(const std::wstring& stemLower) {
+    static const wchar_t* kGeneric[] = {L"update", L"updater", L"launcher", L"rundll32", L"explorer", L"msedge_proxy", L"chrome_proxy",
+                                        L"pwahelper", L"javaw", L"java", L"wscript", L"cscript", L"mshta", L"dllhost", L"electron",
+                                        L"squirrel", L"setup", L"install", L"installer", L"uninstall", L"uninst", L"unins000", L"start",
+                                        L"run", L"main", L"app", L"bootstrap", L"bootstrapper", L"helper", L"service", L"host", L"stub"};
+    for (const wchar_t* g : kGeneric)
+        if (stemLower == g) return true;
+    return false;
+}
+
+// Строка ресурса версии без перевода (FILE_VER_GET_NEUTRAL): у системных программ — английская («Task Manager»),
+// а не на языке Windows
+std::wstring neutralVersionString(const std::wstring& exe, const wchar_t* field) {
+    DWORD handle = 0;
+    const DWORD size = GetFileVersionInfoSizeExW(FILE_VER_GET_NEUTRAL, exe.c_str(), &handle);
+    if (!size) return {};
+    std::vector<BYTE> data(size);
+    if (!GetFileVersionInfoExW(FILE_VER_GET_NEUTRAL, exe.c_str(), 0, size, data.data())) return {};
+    struct LangCp {
+        WORD lang, cp;
+    }* tr = nullptr;
+    UINT trLen = 0;
+    if (!VerQueryValueW(data.data(), L"\\VarFileInfo\\Translation", (void**)&tr, &trLen) || trLen < sizeof(LangCp)) return {};
+    wchar_t key[128];
+    swprintf_s(key, L"\\StringFileInfo\\%04x%04x\\%s", tr[0].lang, tr[0].cp, field);
+    wchar_t* value = nullptr;
+    UINT len = 0;
+    if (!VerQueryValueW(data.data(), key, (void**)&value, &len) || !value || len <= 1) return {};
+    std::wstring s(value);
+    while (!s.empty() && iswspace(s.back())) s.pop_back();
+    return s;
+}
+
+// «WindowsCalculator» → «Windows Calculator»
+std::wstring splitCamel(const std::wstring& s) {
+    std::wstring out;
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (i > 0 && iswupper(s[i]) && iswlower(s[i - 1])) out += L' ';
+        out += s[i];
+    }
+    return out;
+}
+
+// Ярлыки «Пуска»: файл ярлыка назван по-английски («Task Manager.lnk»), а на языке Windows его показывает desktop.ini.
+// Имя файла — ещё одно имя программы. Ключи — «путь к exe|параметры» (у консолей Visual Studio exe один — cmd.exe,
+// различают их только параметры) и AppUserModelID ярлыка, в нижнем регистре
+struct StartMenuNames {
+    std::unordered_map<std::wstring, std::vector<std::wstring>> byTarget, byAumid;
+};
+
+std::wstring linkKey(const std::wstring& target, const std::wstring& args) { return lower(target) + L"|" + lower(args); }
+
+StartMenuNames startMenuNames() {
+    namespace fs = std::filesystem;
+    StartMenuNames out;
+    for (const KNOWNFOLDERID& id : {FOLDERID_CommonPrograms, FOLDERID_Programs}) {
+        PWSTR root = nullptr;
+        if (FAILED(SHGetKnownFolderPath(id, 0, nullptr, &root))) continue;
+        const fs::path base(root);
+        CoTaskMemFree(root);
+        std::error_code ec;
+        int seen = 0;
+        for (fs::recursive_directory_iterator it(base, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end && seen < 2000;
+             it.increment(ec), ++seen) {
+            if (!it->is_regular_file(ec) || lower(it->path().extension().wstring()) != L".lnk") continue;
+            const std::wstring name = it->path().stem().wstring();
+            ComPtr<IShellLinkW> link;
+            ComPtr<IPersistFile> file;
+            if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link))) || FAILED(link.As(&file)) ||
+                FAILED(file->Load(it->path().c_str(), STGM_READ)))
+                continue;
+            wchar_t target[MAX_PATH * 2] = {}, args[1024] = {};
+            if (FAILED(link->GetArguments(args, (int)std::size(args)))) args[0] = 0;
+            if (SUCCEEDED(link->GetPath(target, (int)std::size(target), nullptr, 0)) && target[0]) out.byTarget[linkKey(target, args)].push_back(name);
+            ComPtr<IPropertyStore> props;
+            if (SUCCEEDED(link.As(&props))) {
+                PROPVARIANT pv;
+                PropVariantInit(&pv);
+                if (SUCCEEDED(props->GetValue(PKEY_AppUserModel_ID, &pv)) && pv.vt == VT_LPWSTR && pv.pwszVal && *pv.pwszVal)
+                    out.byAumid[lower(pv.pwszVal)].push_back(name);
+                PropVariantClear(&pv);
+            }
+        }
+    }
+    return out;
+}
+
+void addAlias(SearchItem& it, std::wstring name) {
+    while (!name.empty() && iswspace(name.back())) name.pop_back();
+    if (name.empty() || fold(name) == fold(it.title)) return;
+    for (const std::wstring& a : it.aliases)
+        if (fold(a) == fold(name)) return;
+    it.aliases.push_back(std::move(name));
+}
 
 // Калькулятор: + − × ÷ ^ %, скобки, запятая или точка
 struct Calc {
@@ -144,6 +385,15 @@ std::wstring formatNumber(double v) {
     return s;
 }
 
+double nowSeconds() {
+    FILETIME ft;
+    GetSystemTimeAsFileTime(&ft);
+    const ULONGLONG t = ((ULONGLONG)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
+    return (double)(t / 10000000ULL) - 11644473600.0;
+}
+
+std::wstring usagePath() { return appDataDir() + L"\\spotlight-usage.json"; }
+
 } // namespace
 
 bool SearchService::calculate(const std::wstring& expr, double& result) {
@@ -159,20 +409,54 @@ bool SearchService::calculate(const std::wstring& expr, double& result) {
     return c.ok && *c.p == 0 && std::isfinite(result);
 }
 
-double SearchService::match(const std::wstring& textIn, const std::wstring& queryIn) {
+double SearchService::match(const std::wstring& textIn, const std::wstring& queryIn, bool typos) {
     if (queryIn.empty()) return 0;
-    const std::wstring text = lower(textIn), q = lower(queryIn);
+    const std::wstring text = fold(textIn), q = fold(queryIn);
+    if (q.empty() || text.empty()) return 0;
     if (text.rfind(q, 0) == 0) return 100 - std::min<size_t>(text.size() - q.size(), 30) * 0.3; // начало названия
     // Начало слова
     for (size_t i = 1; i < text.size(); ++i)
-        if (!iswalnum(text[i - 1]) && text.compare(i, q.size(), q) == 0) return 80;
+        if (!letter(text[i - 1]) && text.compare(i, q.size(), q) == 0) return 80;
+    const std::vector<std::wstring> qw = words(q), tw = words(text);
+    // Слова в любом порядке: каждое слово запроса — начало какого-то слова («manager task», «dock рабочий»)
+    auto everyWord = [&](bool typos) {
+        if (qw.empty()) return false;
+        for (const std::wstring& w : qw) {
+            bool found = false;
+            for (const std::wstring& t : tw) found |= t.rfind(w, 0) == 0 || (typos && nearPrefix(t, w));
+            if (!found) return false;
+        }
+        return true;
+    };
+    if (qw.size() >= 2 && everyWord(false)) return 72;
     // Первые буквы слов («ts» → TahoeShell Settings)
     std::wstring initials;
     for (size_t i = 0; i < text.size(); ++i)
-        if (iswalnum(text[i]) && (i == 0 || !iswalnum(text[i - 1]) || (iswupper(textIn[i]) && !iswupper(textIn[i - 1])))) initials += text[i];
-    if (q.size() >= 2 && initials.rfind(q, 0) == 0) return 65;
+        if (letter(text[i]) && (i == 0 || !letter(text[i - 1]) || (i < textIn.size() && iswupper(textIn[i]) && !iswupper(textIn[i - 1]))))
+            initials += text[i];
+    if (q.size() >= 2 && q.find(L' ') == std::wstring::npos && initials.rfind(q, 0) == 0) return 65;
     if (text.find(q) != std::wstring::npos) return 50;
+    // Одна опечатка: «calculater», «диспечер», «taks manager»
+    if (typos && everyWord(true)) return qw.size() >= 2 ? 30 : 34;
     return 0;
+}
+
+std::wstring SearchService::otherLayout(const std::wstring& query) {
+    // Одни и те же клавиши: QWERTY и ЙЦУКЕН (строчные, затем заглавные с Shift)
+    static const std::wstring en = L"`qwertyuiop[]asdfghjkl;'zxcvbnm,./~QWERTYUIOP{}ASDFGHJKL:\"ZXCVBNM<>?";
+    static const std::wstring ru = L"ёйцукенгшщзхъфывапролджэячсмитьбю.ЁЙЦУКЕНГШЩЗХЪФЫВАПРОЛДЖЭЯЧСМИТЬБЮ,";
+    bool latin = false, cyr = false;
+    for (wchar_t c : query) {
+        latin |= (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z');
+        cyr |= (c >= 0x0400 && c <= 0x04FF);
+    }
+    if (latin == cyr) return {}; // нет букв или буквы обеих раскладок — не путаница раскладок
+    const std::wstring& from = cyr ? ru : en;
+    const std::wstring& to = cyr ? en : ru;
+    std::wstring out = query;
+    for (wchar_t& c : out)
+        if (const size_t i = from.find(c); i != std::wstring::npos) c = to[i];
+    return out == query ? std::wstring() : out;
 }
 
 void SearchService::start(HWND notify) {
@@ -181,13 +465,14 @@ void SearchService::start(HWND notify) {
         SearchItem it;
         it.kind = b.kind;
         it.title = b.title;
-        it.subtitle = b.keywords; // ищем и по синонимам; в интерфейсе подпись не показывается
+        for (const std::wstring& w : words(b.keywords)) it.aliases.push_back(w);
         it.target = b.target;
         it.symbol = b.symbol;
         it.detail = b.detail;
         if (b.apple) it.apple = b.apple;
         actions_.push_back(it);
     }
+    loadUsage();
     thread_ = std::thread([this] { worker(); });
 }
 
@@ -209,10 +494,16 @@ void SearchService::refreshApps() {
     cv_.notify_all();
 }
 
+bool SearchService::appsReady() const {
+    std::lock_guard lock(mutex_);
+    return !apps_.empty();
+}
+
 std::vector<SearchItem> SearchService::quick(const std::wstring& query) const {
     std::vector<SearchItem> out;
     std::wstring q = query;
     while (!q.empty() && q.back() == L' ') q.pop_back();
+    while (!q.empty() && q.front() == L' ') q.erase(q.begin());
     if (q.empty()) return out;
     double v = 0;
     if (calculate(q, v)) {
@@ -226,27 +517,96 @@ std::vector<SearchItem> SearchService::quick(const std::wstring& query) const {
         it.score = 1000;
         out.push_back(it);
     }
+    // Набрано не в той раскладке — ищем и так: чуть ниже, чтобы набранное как есть было выше. Английское название
+    // русскими буквами («дискорд», «телеграм») — латиницей, ещё ниже
+    const std::wstring alt = otherLayout(q);
+    const std::vector<std::wstring> latin = transliterate(q);
+    auto best = [&](const SearchItem& a, const std::wstring& query, bool typos) {
+        // По названию, по названию на языке интерфейса (у разделов и действий «System Settings» находится и
+        // по-английски) и по другим именам — немного ниже
+        double s = std::max(match(a.title, query, typos), match(lang::tr(a.title), query, typos));
+        for (const std::wstring& name : a.aliases) s = std::max(s, match(name, query, typos) * 0.9);
+        return s;
+    };
+    // Опечатки — только в набранном как есть: в другой раскладке и в транслитерации их допуск находил бы случайное
+    auto score = [&](const SearchItem& a) {
+        double s = best(a, q, true);
+        if (!alt.empty()) s = std::max(s, best(a, alt, false) * 0.95);
+        for (const std::wstring& l : latin) s = std::max(s, best(a, l, false) * 0.85);
+        return s;
+    };
     std::lock_guard lock(mutex_);
-    for (auto& a : apps_) {
-        double s = match(a.title, q);
-        if (s > 0) {
+    auto take = [&](const std::vector<SearchItem>& list, double bonus) {
+        for (const SearchItem& a : list) {
+            const double s = score(a);
+            if (s <= 0) continue;
             SearchItem it = a;
-            it.score = s + 10;
-            out.push_back(it);
+            it.aliases.clear();
+            it.score = s + bonus + usageBoost(a.target);
+            out.push_back(std::move(it));
         }
-    }
-    for (auto& a : actions_) {
-        // По названию на языке интерфейса тоже: «System Settings» находится и по-английски
-        double s = std::max({match(a.title, q), match(lang::tr(a.title), q), match(a.subtitle, q) * 0.8});
-        if (s > 0) {
-            SearchItem it = a;
-            it.subtitle.clear();
-            it.score = s + (a.kind == SearchItem::Kind::Setting ? 3 : 5);
-            out.push_back(it);
-        }
+    };
+    take(apps_, 10);
+    take(panes_, 3);
+    for (const SearchItem& a : actions_) {
+        const double s = score(a);
+        if (s <= 0) continue;
+        SearchItem it = a;
+        it.aliases.clear();
+        it.score = s + (a.kind == SearchItem::Kind::Setting ? 3 : a.kind == SearchItem::Kind::App ? 10 : 5) + usageBoost(a.target);
+        out.push_back(std::move(it));
     }
     std::stable_sort(out.begin(), out.end(), [](const SearchItem& a, const SearchItem& b) { return a.score > b.score; });
     return out;
+}
+
+double SearchService::usageBoost(const std::wstring& target) const {
+    auto it = usage_.find(target);
+    if (it == usage_.end() || it->second.count <= 0) return 0;
+    // Чем чаще открывали — тем выше (до 12), открывали на этой неделе — ещё до 3. Слабое совпадение сильное не обгонит
+    double b = std::min(12.0, 4.0 * std::log2(1.0 + it->second.count));
+    const double age = nowSeconds() - it->second.last;
+    if (age >= 0 && age < 7 * 86400.0) b += 3.0 * (1.0 - age / (7 * 86400.0));
+    return b;
+}
+
+void SearchService::noteLaunch(const SearchItem& item) {
+    if (item.target.empty() || item.kind == SearchItem::Kind::Calc) return;
+    std::lock_guard lock(mutex_);
+    Usage& u = usage_[item.target];
+    ++u.count;
+    u.last = nowSeconds();
+    saveUsage();
+}
+
+void SearchService::loadUsage() {
+    bool ok = false;
+    const Json j = Json::parse(readFileUtf8(usagePath(), &ok));
+    if (!ok || !j.isObject()) return;
+    std::lock_guard lock(mutex_);
+    for (const auto& [k, v] : j["items"].fields()) {
+        Usage u;
+        u.count = (int)v["n"].num(0);
+        u.last = v["t"].num(0);
+        if (u.count > 0) usage_[widen(k)] = u;
+    }
+}
+
+void SearchService::saveUsage() const {
+    // Самые нужные: не больше 300 записей, давно забытые — первыми за борт
+    std::vector<std::pair<std::wstring, Usage>> list(usage_.begin(), usage_.end());
+    std::sort(list.begin(), list.end(), [](const auto& a, const auto& b) { return a.second.last > b.second.last; });
+    if (list.size() > 300) list.resize(300);
+    Json items = Json::object();
+    for (const auto& [k, u] : list) {
+        Json e = Json::object();
+        e.set("n", Json((double)u.count));
+        e.set("t", Json(std::round(u.last)));
+        items.set(narrow(k), std::move(e));
+    }
+    Json root = Json::object();
+    root.set("items", std::move(items));
+    writeFileUtf8(usagePath(), root.dump(1));
 }
 
 uint64_t SearchService::requestFiles(const std::wstring& query) {
@@ -286,10 +646,25 @@ void SearchService::worker() {
         }
         if (apps) {
             auto list = enumerateApps();
+            // Разделы «Системных настроек» — тем же списком, что в боковой панели приложения
+            std::vector<SearchItem> panes;
+            for (const prefs::PaneLink& p : prefs::paneLinks()) {
+                SearchItem it;
+                it.kind = SearchItem::Kind::Setting;
+                it.title = p.title;
+                it.target = L"pane:" + widen(p.id);
+                it.apple = p.apple;
+                it.symbol = p.symbol.empty() ? "gearshape" : p.symbol;
+                it.detail = L"Системные настройки";
+                addAlias(it, lang::english(p.title));
+                for (const std::wstring& k : p.keywords) addAlias(it, k);
+                panes.push_back(std::move(it));
+            }
             std::lock_guard lock(mutex_);
             apps_ = std::move(list);
+            panes_ = std::move(panes);
             appsTime_ = GetTickCount64();
-            TLOG("search: %zu apps", apps_.size());
+            TLOG("search: %zu apps, %zu settings panes", apps_.size(), panes_.size());
         }
         if (gen) {
             handled = gen;
@@ -316,6 +691,7 @@ std::vector<SearchItem> SearchService::enumerateApps() {
     if (FAILED(SHGetKnownFolderItem(FOLDERID_AppsFolder, KF_FLAG_DEFAULT, nullptr, IID_PPV_ARGS(&folder)))) return out;
     ComPtr<IEnumShellItems> items;
     if (FAILED(folder->BindToHandler(nullptr, BHID_EnumItems, IID_PPV_ARGS(&items)))) return out;
+    const StartMenuNames links = startMenuNames();
     ComPtr<IShellItem> child;
     while (items->Next(1, &child, nullptr) == S_OK) {
         PWSTR name = nullptr, parse = nullptr;
@@ -327,6 +703,9 @@ std::vector<SearchItem> SearchService::enumerateApps() {
                                                  L"license", L"лицензи", L"documentation", L"release notes", L"website"};
             bool junk = pn.rfind(L"http", 0) == 0;
             for (auto* w : junkWords) junk |= ln.find(w) != std::wstring::npos;
+            // «Параметры» Windows — окна «Системных настроек» (как в Dock): отдельным приложением не показываем, их открывает
+            // результат «Параметры Windows»
+            junk |= !settingsAppExe().empty() && lower(pn).rfind(L"windows.immersivecontrolpanel_", 0) == 0;
             if (!junk && !n.empty()) {
                 SearchItem it;
                 it.kind = SearchItem::Kind::App;
@@ -334,6 +713,52 @@ std::vector<SearchItem> SearchService::enumerateApps() {
                 it.target = L"aumid:" + pn;
                 it.icon = it.target;
                 it.detail = L"Приложение";
+                // Другие имена: английское имя ярлыка, имя exe и его описание без перевода; у приложений Store — имя пакета
+                const std::wstring aumidLower = lower(pn);
+                if (auto l = links.byAumid.find(aumidLower); l != links.byAumid.end())
+                    for (const std::wstring& a : l->second) addAlias(it, a);
+                ComPtr<IShellItem2> item2;
+                PWSTR target = nullptr, linkArgs = nullptr;
+                if (SUCCEEDED(child.As(&item2)) && SUCCEEDED(item2->GetString(PKEY_Link_TargetParsingPath, &target)) && target && *target) {
+                    const std::wstring path = target;
+                    std::wstring args;
+                    if (SUCCEEDED(item2->GetString(PKEY_Link_Arguments, &linkArgs)) && linkArgs) args = linkArgs;
+                    if (auto l = links.byTarget.find(linkKey(path, args)); l != links.byTarget.end())
+                        for (const std::wstring& a : l->second) addAlias(it, a);
+                    const std::filesystem::path p(path);
+                    if (lower(p.extension().wstring()) == L".exe") {
+                        const std::wstring stem = lower(p.stem().wstring());
+                        // Имя и описание exe — только если это сама программа, а не её «хозяин» с параметрами
+                        if (!genericExe(stem) && !(hostExe(stem) && !args.empty())) {
+                            addAlias(it, p.stem().wstring());
+                            addAlias(it, neutralVersionString(path, L"FileDescription"));
+                            addAlias(it, neutralVersionString(path, L"ProductName"));
+                        }
+                    }
+                }
+                if (target) CoTaskMemFree(target);
+                if (linkArgs) CoTaskMemFree(linkArgs);
+                if (const size_t bang = aumidLower.find(L'!'); bang != std::wstring::npos) {
+                    // Приложение Store: «Microsoft.WindowsCalculator_8wekyb3d8bbwe!App»
+                    const std::wstring family = aumidLower.substr(0, aumidLower.find(L'_'));
+                    bool known = false;
+                    for (const auto& [pkg, names] : kStoreNames)
+                        if (family == pkg) {
+                            known = true;
+                            const std::wstring s = names; // имена через «|»
+                            for (size_t start = 0; start <= s.size();) {
+                                const size_t bar = s.find(L'|', start);
+                                addAlias(it, s.substr(start, bar == std::wstring::npos ? std::wstring::npos : bar - start));
+                                if (bar == std::wstring::npos) break;
+                                start = bar + 1;
+                            }
+                        }
+                    if (!known) {
+                        const std::wstring original = pn.substr(0, pn.find(L'_'));
+                        const size_t dot = original.find_last_of(L'.');
+                        addAlias(it, splitCamel(dot == std::wstring::npos ? original : original.substr(dot + 1)));
+                    }
+                }
                 out.push_back(it);
             }
         }

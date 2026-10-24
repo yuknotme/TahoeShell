@@ -387,6 +387,12 @@ void Spotlight::launch(int index) {
     if (index < 0 || index >= (int)results_.size()) return;
     const SearchItem it = results_[index];
     hide(true);
+    if (search_) search_->noteLaunch(it); // открытое чаще — выше в следующий раз
+    // Раздел «Системных настроек» (и сами настройки — «pane:» без раздела)
+    if (it.target.rfind(L"pane:", 0) == 0) {
+        openSettingsApp(it.target.substr(5));
+        return;
+    }
     switch (it.kind) {
     case SearchItem::Kind::App: launchApp(it.target); break;
     case SearchItem::Kind::Action:

@@ -86,8 +86,9 @@ def ui_strings():
                 start = max(src.rfind(";", 0, g[0][0]), src.rfind("{", 0, g[0][0]), src.rfind("}", 0, g[0][0]))
                 if any(k in src[start + 1:g[0][0]] for k in SKIP_CALLS):
                     continue
-                # синонимы поиска Spotlight («settings параметры настройки windows») — не интерфейс
-                if f == "SearchService.cpp" and " " in text and text == text.lower():
+                # синонимы поиска Spotlight («settings параметры настройки windows»), имена программ на двух языках
+                # («Calculator|Калькулятор») и раскладка клавиатуры — не интерфейс
+                if f == "SearchService.cpp" and ((" " in text and text == text.lower()) or "|" in text or text.startswith("ёйцукен")):
                     continue
                 line = src.count("\n", 0, g[0][0]) + 1
                 found.setdefault(text, "%s:%d" % (os.path.relpath(p, ROOT).replace("\\", "/"), line))

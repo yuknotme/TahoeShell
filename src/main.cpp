@@ -23,6 +23,8 @@
 #include "platform/AppleIcons.h"
 #include "platform/MacIcons.h"
 #include "platform/AppStoreIcons.h"
+#include "platform/Launcher.h"
+#include "platform/SearchService.h"
 #include "settings/PrefsApp.h"
 
 using namespace tahoe;
@@ -75,6 +77,8 @@ struct Args {
     std::wstring importMacIcons;           // --import-mac-icons <zip> [папка]: принять архив значков программ с Mac (TahoeIcons4.zip) —
     std::wstring importMacIconsTo;         //   в выгрузку значков Apple или в другую папку (проверка)
     std::wstring appStoreCheck;            // --appstore-check <папка>: поиск значков App Store на известных программах (сеть)
+    std::wstring searchCheck;              // --search-check <файл> <запрос>…: выдача Spotlight на запросы (настройка поиска)
+    std::vector<std::wstring> searchQueries;
 };
 
 Args parseArgs() {
@@ -124,6 +128,10 @@ Args parseArgs() {
             if (i + 1 < argc && argv[i + 1][0] != L'-') a.importMacIconsTo = argv[++i];
         }
         else if (s == L"--appstore-check" && i + 1 < argc) a.appStoreCheck = argv[++i];
+        else if (s == L"--search-check" && i + 1 < argc) {
+            a.searchCheck = argv[++i];
+            while (i + 1 < argc && std::wstring(argv[i + 1]).rfind(L"--", 0) != 0) a.searchQueries.push_back(argv[++i]);
+        }
         else if (s == L"--elevated") {
             for (++i; i < argc; ++i) a.elevated.push_back(argv[i]);
         }
@@ -490,6 +498,34 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         if (!args.shaderDir.empty()) cmd += L" --shaders " + quote(args.shaderDir);
         logInit(appDataDir() + L"\\autostart-log.txt");
         return setAutostart(args.autostart == L"on", cmd) ? 0 : 1;
+    }
+    if (!args.searchCheck.empty()) {
+        // Выдача Spotlight на запросы — в файл: приложения, разделы настроек, действия (файлы — нет), с баллами
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        logInit(appDataDir() + L"\\search-check-log.txt");
+        lang::configure(args.configDir, "ru");
+        wchar_t exe[MAX_PATH * 2];
+        GetModuleFileNameW(nullptr, exe, (DWORD)std::size(exe));
+        setSettingsApp(exe, L"--app settings"); // как у оболочки: «Системные настройки» есть (ничего не запускается)
+        SearchService search;
+        search.start(nullptr);
+        for (int i = 0; i < 400 && !search.appsReady(); ++i) Sleep(50);
+        std::string out;
+        for (const std::wstring& q : args.searchQueries) {
+            const std::wstring alt = SearchService::otherLayout(q);
+            out += "== " + narrow(q) + (alt.empty() ? "" : " (другая раскладка: " + narrow(alt) + ")") + "\n";
+            const auto results = search.quick(q);
+            for (size_t k = 0; k < results.size() && k < 8; ++k) {
+                char line[64];
+                snprintf(line, sizeof(line), "  %6.1f  ", results[k].score);
+                out += line + narrow(results[k].title) + "  [" + narrow(results[k].detail) + "]  " + narrow(results[k].target) + "\n";
+            }
+            if (results.empty()) out += "  (ничего)\n";
+        }
+        search.stop();
+        writeFileUtf8(args.searchCheck, out);
+        CoUninitialize();
+        return 0;
     }
     if (!args.appStoreCheck.empty()) {
         // Поиск App Store на известных программах (не на списке этого ПК): верные находятся, чужие одноимённые — нет
