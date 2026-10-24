@@ -526,11 +526,11 @@ std::vector<SearchItem> SearchService::quick(const std::wstring& query) const {
             if (s <= 0) continue;
             SearchItem it = a;
             it.aliases.clear();
-            it.score = s + bonus + usageBoost(a.target);
+            it.score = s + (a.kind == SearchItem::Kind::App ? bonus : 0) + usageBoost(a.target);
             out.push_back(std::move(it));
         }
     };
-    take(apps_, 10);
+    take(apps_, 10); // документы из «Пуска» (инструкции, справка) — без прибавки программ: ниже самих программ
     take(panes_, 3);
     const std::wstring folded = fold(prepared.q);
     for (const SearchItem& a : actions_) {
@@ -767,6 +767,15 @@ void SearchService::worker() {
     CoUninitialize();
 }
 
+// Ярлык «Пуска» ведёт на документ, а не на программу: инструкция PDF, справка .chm, «Прочти меня», ссылка на сайт
+static bool documentTarget(const std::wstring& ext) {
+    static const wchar_t* kDocs[] = {L".pdf", L".chm", L".hlp", L".txt", L".rtf", L".htm", L".html", L".mht", L".mhtml", L".url", L".doc",
+                                     L".docx", L".odt", L".xps", L".oxps", L".md", L".log", L".ini", L".xml", L".epub"};
+    for (const wchar_t* d : kDocs)
+        if (ext == d) return true;
+    return false;
+}
+
 std::vector<SearchItem> SearchService::enumerateApps() {
     // Все приложения «Пуска» — и обычные, и из Store: виртуальная папка shell:AppsFolder
     std::vector<SearchItem> out;
@@ -810,7 +819,14 @@ std::vector<SearchItem> SearchService::enumerateApps() {
                     if (auto l = links.byTarget.find(linkKey(path, args)); l != links.byTarget.end())
                         for (const std::wstring& a : l->second) addAlias(it, a);
                     const std::filesystem::path p(path);
-                    if (lower(p.extension().wstring()) == L".exe") {
+                    if (documentTarget(lower(p.extension().wstring()))) {
+                        // Не программа: в «Программах» её нет (у Mac там только приложения), поиском находится как
+                        // документ и открывается сам файл
+                        it.kind = SearchItem::Kind::File;
+                        it.target = path;
+                        it.icon = path;
+                        it.detail = L"Документ";
+                    } else if (lower(p.extension().wstring()) == L".exe") {
                         const std::wstring stem = lower(p.stem().wstring());
                         // Имя и описание exe — только если это сама программа, а не её «хозяин» с параметрами
                         if (!genericExe(stem) && !(hostExe(stem) && !args.empty())) {
