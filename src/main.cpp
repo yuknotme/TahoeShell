@@ -20,6 +20,9 @@
 #include "platform/Taskbar.h"
 #include "platform/Autostart.h"
 #include "platform/DesktopShell.h"
+#include "platform/AppleIcons.h"
+#include "platform/MacIcons.h"
+#include "platform/AppStoreIcons.h"
 #include "settings/PrefsApp.h"
 
 using namespace tahoe;
@@ -67,6 +70,9 @@ struct Args {
     std::wstring clickAll;                 // --click-all <файл>: нажать все кнопки «Системных настроек» в «песочнице»
     float uiScale = 0;                     // --ui-scale 1.25: масштаб «Системных настроек» поверх настроек (проверка)
     std::vector<std::wstring> elevated;    // --elevated <действие…>: одно действие с правами администратора (запрос UAC)
+    std::wstring macIconsScript;           // --mac-icons-script <файл>: скрипт для Mac со списком программ этого ПК
+    std::wstring importMacIcons;           // --import-mac-icons <zip>: принять архив значков программ с Mac (TahoeIcons4.zip)
+    std::wstring appStoreCheck;            // --appstore-check <папка>: поиск значков App Store на известных программах (сеть)
 };
 
 Args parseArgs() {
@@ -109,6 +115,9 @@ Args parseArgs() {
         else if (s == L"--ui-scale" && i + 1 < argc) a.uiScale = (float)_wtof(argv[++i]);
         else if (s == L"--verify-writes" && i + 1 < argc) a.verifyWrites = argv[++i];
         else if (s == L"--click-all" && i + 1 < argc) a.clickAll = argv[++i];
+        else if (s == L"--mac-icons-script" && i + 1 < argc) a.macIconsScript = argv[++i];
+        else if (s == L"--import-mac-icons" && i + 1 < argc) a.importMacIcons = argv[++i];
+        else if (s == L"--appstore-check" && i + 1 < argc) a.appStoreCheck = argv[++i];
         else if (s == L"--elevated") {
             for (++i; i < argc; ++i) a.elevated.push_back(argv[i]);
         }
@@ -472,8 +481,58 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         GetModuleFileNameW(nullptr, exe, (DWORD)std::size(exe));
         std::wstring cmd = quote(exe) + L" --config " + quote(args.configDir);
         if (!args.shaderDir.empty()) cmd += L" --shaders " + quote(args.shaderDir);
-        logInit(appDataDir() + L"utostart-log.txt");
+        logInit(appDataDir() + L"\\autostart-log.txt");
         return setAutostart(args.autostart == L"on", cmd) ? 0 : 1;
+    }
+    if (!args.appStoreCheck.empty()) {
+        // Поиск App Store на известных программах (не на списке этого ПК): верные находятся, чужие одноимённые — нет
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        logInit(args.appStoreCheck + L"\\appstore-check.txt");
+        struct Case {
+            macicons::WantedApp app;
+            bool expect;
+        };
+        const Case cases[] = {{{L"Logic Pro", L"", L"", true}, true},                    // переименованная в Dock (FL Studio)
+                              {{L"DaVinci Resolve", L"Resolve.exe", L"Blackmagic Design Pty. Ltd."}, true},
+                              {{L"Copilot", L"", L"Microsoft"}, true},                    // Microsoft Copilot, не Copilot Money
+                              {{L"Element", L"Element.exe", L"Waves Audio Ltd."}, false}, // синтезатор Waves, не мессенджер
+                              {{L"WinRAR", L"WinRAR.exe", L"Alexander Roshal"}, false}};  // одноимённые архиваторы — чужие
+        int bad = 0;
+        for (const Case& t : cases) {
+            std::wstring why;
+            const std::wstring dir = appstore::fetch(t.app, args.appStoreCheck, &why);
+            const bool ok = !dir.empty() == t.expect;
+            bad += ok ? 0 : 1;
+            TLOG("%s %s -> %s", ok ? "PASS" : "FAIL", narrow(t.app.name).c_str(), dir.empty() ? narrow(why).c_str() : narrow(dir).c_str());
+        }
+        CoUninitialize();
+        return bad ? 1 : 0;
+    }
+    if (!args.macIconsScript.empty() || !args.importMacIcons.empty()) {
+        // Значки программ этого ПК с их Mac-версий (platform/MacIcons): скрипт для Mac или приём архива с Mac
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        logInit(appDataDir() + L"\\macicons-log.txt");
+        appleicons::load(args.configDir);
+        int code = 0;
+        if (!args.macIconsScript.empty()) {
+            const auto apps = macicons::wantedApps();
+            code = macicons::writeMacScript(args.configDir, apps, args.macIconsScript).empty() ? 1 : 0;
+            TLOG("macicons: script with %zu apps -> %s", apps.size(), code ? "failed" : narrow(args.macIconsScript).c_str());
+        } else {
+            std::wstring error;
+            const int n = macicons::importArchive(args.importMacIcons, &error);
+            if (n < 0) TLOG("macicons: import failed: %s", narrow(error).c_str());
+            code = n < 0 ? 1 : 0;
+            // Работающая оболочка перечитывает значки (как после кнопки в Настройках)
+            if (HWND h = FindWindowW(L"TahoeShell.App", nullptr)) {
+                const std::string json = "{\"cmd\":\"reload\"}";
+                COPYDATASTRUCT cd{0x54534853, (DWORD)json.size(), (PVOID)json.data()};
+                DWORD_PTR res = 0;
+                SendMessageTimeoutW(h, WM_COPYDATA, 0, (LPARAM)&cd, SMTO_ABORTIFHUNG, 3000, &res);
+            }
+        }
+        CoUninitialize();
+        return code;
     }
     if (!args.specimen.empty()) {
         // Образец дизайн-системы для сравнения с эталоном (src/app/Specimen.cpp)

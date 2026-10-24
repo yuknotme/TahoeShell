@@ -7,6 +7,8 @@
 #include "core/Lang.h"
 #include "platform/AppleIcons.h"
 #include "platform/InputHooks.h"
+#include "platform/MacIcons.h"
+#include "platform/AppStoreIcons.h"
 #include "platform/ShellOps.h"
 #include "render/Snapshot.h"
 #include "render/SettingsIcon.h"
@@ -14,6 +16,7 @@
 
 #include <array>
 #include <filesystem>
+#include <fstream>
 #include <thread>
 
 namespace tahoe {
@@ -660,6 +663,79 @@ void App::startSelfTest() {
                   "Apple icons: a 20 pt Settings icon is the 24 px canvas, like on the Mac");
         } else {
             note("Apple icons: no export from a Mac on this computer, skipped");
+        }
+        // Значки программ этого ПК с их Mac-версий (platform/MacIcons) — всё в папке проверки, выгрузка не трогается:
+        // скрипт для Mac получает список; архив как с Mac принимается, а папка «..» из чужого архива — нет
+        {
+            namespace fs = std::filesystem;
+            auto readAll = [](const fs::path& p) {
+                std::ifstream f(p, std::ios::binary);
+                return std::string(std::istreambuf_iterator<char>(f), {});
+            };
+            auto writeAll = [](const fs::path& p, const std::string& s) { std::ofstream(p, std::ios::binary) << s; };
+            const fs::path script = fs::path(dir) / L"mac-icons-script.js";
+            const bool made = !macicons::writeMacScript(opts_.configDir, {{L"TahoeShell Test 7d1f", L"tahoe-test-7d1f.exe"}}, script.wstring()).empty();
+            const std::string body = readAll(script);
+            check(made && body.find("TahoeShell Test 7d1f") != std::string::npos && body.find("/*TAHOESHELL_LIST*/") == std::string::npos,
+                  "Mac icons: the Mac script gets this PC's list of apps");
+            std::error_code ec;
+            const fs::path src = fs::path(dir) / L"mac-icons-src", dest = fs::path(dir) / L"mac-icons-dest", zip = fs::path(dir) / L"mac-icons.zip";
+            fs::remove_all(src, ec);
+            fs::remove_all(dest, ec);
+            fs::remove(zip, ec);
+            for (const wchar_t* style : {L"Default", L"Dark"}) {
+                fs::create_directories(src / L"TahoeIcons4" / style / L"apps" / L"TahoeTest.app", ec);
+                writeAll(src / L"TahoeIcons4" / style / L"apps" / L"TahoeTest.app" / L"icon@32.png", "png");
+            }
+            writeAll(src / L"TahoeIcons4" / L"apps.json",
+                     R"([{"windows": "TahoeShell Test 7d1f", "exe": "tahoe-test-7d1f.exe", "folder": "TahoeTest.app", "name": "TahoeTest"},)"
+                     R"( {"windows": "Escape", "folder": "..", "name": "Escape"}])");
+            wchar_t sys[MAX_PATH];
+            GetSystemDirectoryW(sys, MAX_PATH);
+            std::wstring cmd = L"\"" + std::wstring(sys) + L"\\tar.exe\" -a -cf \"" + zip.wstring() + L"\" -C \"" + src.wstring() + L"\" TahoeIcons4";
+            STARTUPINFOW si{sizeof(si)};
+            PROCESS_INFORMATION pi{};
+            if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+                WaitForSingleObject(pi.hProcess, 30000);
+                CloseHandle(pi.hThread);
+                CloseHandle(pi.hProcess);
+            }
+            std::wstring error;
+            const int added = macicons::importArchive(zip.wstring(), &error, dest.wstring());
+            check(added == 1 && fs::exists(dest / L"Dark" / L"apps" / L"TahoeTest.app" / L"icon@32.png") &&
+                      readAll(dest / L"index-extra.json").find("TahoeShell Test 7d1f") != std::string::npos,
+                  "Mac icons: an archive from the Mac is taken in (" + std::to_string(added) + " apps " + narrow(error) + ")");
+            fs::remove_all(src, ec);
+            fs::remove_all(dest, ec);
+            fs::remove(zip, ec);
+            // Подбор Mac-версии: названия сравниваются без разрядности и версии, издатель — по идентификаторам (Valve —
+            // com.valvesoftware.steam, у ByteDance — её марка Lemon); одноимённая чужая программа не подходит
+            check(macicons::appKey(L"REAPER (x64)") == macicons::appKey(L"Reaper") &&
+                      macicons::appKey(L"FL Studio 21") == macicons::appKey(L"FL Studio") &&
+                      macicons::appKey(L"Telegram Desktop") == macicons::appKey(L"Telegram"),
+                  "Mac icons: app names are compared without bitness, version and Desktop");
+            check(macicons::samePublisher(L"Valve Corporation", L"steam store.steampowered.com com.valvesoftware.steam") &&
+                      macicons::samePublisher(L"ByteDance Pte. Ltd.", L"capcut capcut.com com.lemon.lvoverseas") &&
+                      !macicons::samePublisher(L"Microsoft", L"copilot-money copilot.money com.copilot.production") &&
+                      !macicons::samePublisher(L"Waves Audio Ltd.", L"element element.io im.riot.app") && macicons::samePublisher(L"", L"anything"),
+                  "Mac icons: the publisher tells apart programs with the same name");
+            // Ответ поиска App Store (заготовленный, без сети): Microsoft Copilot подходит Copilot от Microsoft, а
+            // Copilot Money (и программа для iPhone) — нет
+            const Json money = Json::parse(R"({"kind": "software", "trackName": "Copilot: Track & Budget Money", "artistName": "Copilot Money, Inc.",
+                                                "sellerName": "Copilot Money, Inc.", "bundleId": "com.copilot.production", "artworkUrl512": "https://x/a.png/512x512bb.jpg"})");
+            const Json money2 = Json::parse(R"({"kind": "mac-software", "trackName": "Copilot", "artistName": "Copilot Money, Inc.",
+                                                 "sellerName": "Copilot Money, Inc.", "bundleId": "com.copilot.production", "artworkUrl512": "https://x/a.png/512x512bb.png"})");
+            const Json ms = Json::parse(R"({"kind": "mac-software", "trackName": "Microsoft Copilot", "artistName": "Microsoft Corporation",
+                                             "sellerName": "Microsoft Corporation", "bundleId": "com.microsoft.copilot-mac", "artworkUrl512": "https://x/a.png/512x512bb.png"})");
+            const macicons::WantedApp copilot{L"Copilot", L"", L"Microsoft"};
+            check(appstore::fits(copilot, ms) && !appstore::fits(copilot, money) && !appstore::fits(copilot, money2),
+                  "App Store icons: Microsoft Copilot for Copilot by Microsoft, not Copilot Money");
+            // Переименованная пользователем программа (FL Studio в Dock — «Logic Pro»): верим названию, а не издателю exe
+            const Json logic = Json::parse(R"({"kind": "mac-software", "trackName": "Logic Pro", "artistName": "Apple", "sellerName": "Apple Inc.",
+                                                "bundleId": "com.apple.logic10", "artworkUrl512": "https://x/a.png/512x512bb.png"})");
+            check(appstore::fits(macicons::WantedApp{L"Logic Pro", L"", L"", true}, logic) &&
+                      !appstore::fits(macicons::WantedApp{L"Logic Pro", L"FL64.exe", L"Image-Line"}, logic),
+                  "App Store icons: a Dock item renamed by the user gets the icon of its name");
         }
         const std::wstring sdir = dir + L"settings-app";
         CreateDirectoryW(sdir.c_str(), nullptr);

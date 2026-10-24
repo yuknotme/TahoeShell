@@ -69,6 +69,7 @@ private:
     void frame();
     void requestFrame();
     void reloadConfig();
+    void syncAppStoreIcons(); // значки из App Store: поиск в фоне по переключателю (theme.appStoreIcons)
     void checkMonitors(bool force = false);
     // «Системные настройки» (отдельный процесс, src/settings) на странице page
     void showSettings(const std::wstring& page = L"dock");

@@ -66,6 +66,16 @@
     "microsoft.xboxapp": "Games",
     "microsoft.windows.clipchamp": "iMovie",
     "clipchamp.clipchamp": "iMovie",
+    "microsoft.paint": "Preview",
+    "mspaint.exe": "Preview",
+
+    // Программы Apple для Windows — их программы на Mac
+    "appleinc.applemusicwin": "Music",
+    "appleinc.itunes": "Music",
+    "itunes.exe": "Music",
+    "appleinc.appletvwin": "TV",
+    "appleinc.icloud_nzyj5cx40ttqa!icloudpasswords": "Passwords",
+    "appleinc.icloud_nzyj5cx40ttqa!icloudphotoviewer": "Photos",
 
     // Почта и календарь: та же программа на Mac, если стоит, иначе — Apple
     "microsoft.outlookforwindows": ["Microsoft Outlook", "Mail"],

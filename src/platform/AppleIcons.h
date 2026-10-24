@@ -13,16 +13,26 @@ namespace tahoe::appleicons {
 enum class Style { Default, Dark, Clear, Tinted, ClearDark, TintedDark };
 Style styleFrom(const std::string& s, bool darkMode);
 
-// Прочитать выгрузку (index-<Стиль>.json) и таблицу соответствий config/apple-icons.json; повторный вызов — заново,
-// только если файлы поменялись
+// Прочитать выгрузку (index-<Стиль>.json, index-extra.json) и таблицу соответствий config/apple-icons.json; повторный
+// вызов — заново, только если файлы поменялись
 void load(const std::wstring& configDir);
 bool available();
+// Папка выгрузки (%LOCALAPPDATA%\TahoeShell\AppleIcons; бывает и с вложенной TahoeIcons)
+std::wstring root();
+// Сколько программ этого ПК со значками их Mac-версий (архив с Mac — platform/MacIcons), со значками из App Store
+// (platform/AppStoreIcons) и программ самого Mac
+int extraApps();
+int appStoreApps();
+int macApps();
 // Растёт, когда выгрузка или таблица соответствий поменялись (load увидел другие файлы) — пора перезагрузить значки
 int generation();
 // Есть ли в выгрузке этот стиль (а не подмена стилем «По умолчанию»); для «Прозрачного» и «Однотонного» — любой вариант
 bool hasStyle(Style style);
 // Цвет «Однотонного» — у Mac это цвет акцента (многоцветный — синий): прозрачные значки перекрашиваются в него
 void setTint(float r, float g, float b);
+// Значки из App Store (platform/AppStoreIcons; theme.appStoreIcons): выключены — их записи в index-extra.json не в счёт.
+// Сменили — указатель перечитывается сразу
+void setAppStore(bool on);
 
 // Значок по описанию. «Wi-Fi.appex» или «settings:Wi-Fi.appex» — пакет «Системных настроек», «app:Calculator» —
 // программа Mac (имя пакета, название или id), «type:com.apple.graphic-icon.gear» — системный тип значка,

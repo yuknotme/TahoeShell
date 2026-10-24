@@ -192,7 +192,8 @@ std::vector<PinnedEntry> DockStore::loadRecents() {
     bool ok = false;
     const std::string text = readFileUtf8(appDataDir() + L"\\dock-recents.json", &ok);
     if (!ok) return out;
-    for (auto& j : Json::parse(text)["items"].items()) {
+    const Json doc = Json::parse(text); // цикл по полю временного объекта читал бы уже освобождённую память
+    for (auto& j : doc["items"].items()) {
         PinnedEntry e;
         e.name = widen(j["name"].str(""));
         e.launch = widen(j["launch"].str(""));

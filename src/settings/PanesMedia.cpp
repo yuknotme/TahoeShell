@@ -3,6 +3,8 @@
 #include "core/Paths.h"
 #include "design/Design.h"
 #include "platform/AppleIcons.h"
+#include "platform/Launcher.h"
+#include "platform/MacIcons.h"
 #include "platform/Monitors.h"
 #include "render/Draw2D.h"
 #include "settings/AudioEndpoints.h"
@@ -20,6 +22,8 @@
 #include <shlwapi.h>
 #include <wincodec.h>
 #include <icm.h>
+#include <mutex>
+#include <thread>
 
 #pragma comment(lib, "mscms.lib")
 
@@ -807,6 +811,115 @@ void drawGlassTile(DrawCtx& d, bool tinted) {
     d.d2d->DrawRoundedRectangle(D2D1::RoundedRect(toD2D(pill), 9 * s, 9 * s), w.brush(Color{1, 1, 1, 0.8f}), 1 * s);
 }
 
+// Значки программ этого ПК с их Mac-версий (platform/MacIcons). У Mac такого нет — там у каждой программы свой значок;
+// здесь — скрипт для Mac со списком программ этого ПК и приём его архива (TahoeIcons4.zip). Архив распаковывается в фоне:
+// окно не ждёт
+struct MacImport {
+    std::mutex m;
+    bool running = false, done = false;
+    int added = 0;
+    std::wstring error;
+};
+// Не разрушается при выходе: фоновый поток может ещё работать, когда программа закрывается
+MacImport& g_macImport = *new MacImport;
+
+void importMacIcons(const Ctx& c, const std::wstring& zip) {
+    {
+        std::lock_guard<std::mutex> l(g_macImport.m);
+        if (g_macImport.running) return;
+        g_macImport.running = true;
+        g_macImport.done = false;
+    }
+    std::thread([c, zip] {
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        std::wstring error;
+        const int n = macicons::importArchive(zip, &error);
+        if (n > 0) {
+            appleicons::load(c.app->configDir_); // новые значки — и в этом окне,
+            c.shell("{\"cmd\":\"reload\"}");     // и в Dock, Spotlight, меню
+        }
+        CoUninitialize();
+        {
+            std::lock_guard<std::mutex> l(g_macImport.m);
+            g_macImport.running = false;
+            g_macImport.done = true;
+            g_macImport.added = n;
+            g_macImport.error = error;
+        }
+        PostMessageW(FindWindowW(L"TahoeShell.SettingsApp", nullptr), WM_APP_RADIO, 0, 0); // страница перестроится с итогом
+    }).detach();
+    c.refresh();
+}
+
+std::vector<Row> macIconRows(const Ctx& c) {
+    const int extra = appleicons::extraApps();
+    Row script = button("appearance.macIcons", L"Значки программ этого ПК", L"Скрипт для Mac…", [c] {
+        if (win::sandboxBlocks(L"файл: скрипт значков для Mac в «Загрузках»")) return;
+        const std::vector<macicons::WantedApp> apps = macicons::wantedApps();
+        if (apps.empty()) {
+            c.alert(L"У всех программ уже есть значки Apple", L"Новые программы попадут в скрипт, когда появятся в Dock или в меню «Пуск».",
+                    {{L"OK", {}, true, true}});
+            return;
+        }
+        const std::wstring path = macicons::writeMacScript(c.app->configDir_, apps);
+        if (path.empty()) {
+            c.alert(L"Не удалось сохранить скрипт", L"Папка «Загрузки» недоступна для записи.", {{L"OK", {}, true, true}});
+            return;
+        }
+        revealInExplorer(path);
+        c.alert(L"Скрипт для Mac готов",
+                lang::trf(L"В «Загрузках» — export-app-icons.js ({0}). Положите его на Mac в «Загрузки» и выполните в Терминале:\n\n"
+                          L"osascript -l JavaScript ~/Downloads/export-app-icons.js\n\nГотовый TahoeIcons4.zip добавьте здесь кнопкой «Добавить…».",
+                          {lang::plural((long long)apps.size(), L"программа", L"программы", L"программ", L"app", L"apps")}),
+                {{L"Готово", {}, true, true}});
+    });
+    script.desc = L"Для программ, которых нет на вашем Mac: скрипт скачает их Mac-версии из каталога Homebrew, снимет значки и удалит "
+                  L"скачанное — на Mac ничего не устанавливается.";
+    script.keywords = {"значки", "иконки", "mac", "homebrew", "discord", "steam", "icons"};
+    std::lock_guard<std::mutex> l(g_macImport.m);
+    if (g_macImport.running) {
+        Row busy = info("appearance.macIconsZip", L"Архив с Mac", L"Добавляются значки…");
+        busy.spinner = true;
+        return {script, busy};
+    }
+    Row zip = button("appearance.macIconsZip", L"Архив с Mac", L"Добавить…", [c] {
+        if (win::sandboxBlocks(L"диалог: архив значков с Mac")) return;
+        ComPtr<IFileOpenDialog> dlg;
+        if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&dlg)))) return;
+        const std::wstring kind = lang::tr(L"Архив значков с Mac");
+        COMDLG_FILTERSPEC spec[] = {{kind.c_str(), L"*.zip"}};
+        dlg->SetFileTypes(1, spec);
+        dlg->SetTitle(lang::tr(L"Выберите TahoeIcons4.zip").c_str());
+        ComPtr<IShellItem> it;
+        LPWSTR path = nullptr;
+        if (SUCCEEDED(dlg->Show(c.win->hwnd())) && SUCCEEDED(dlg->GetResult(&it)) && SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+            importMacIcons(c, path);
+            CoTaskMemFree(path);
+        }
+    });
+    if (g_macImport.done && g_macImport.added < 0) zip.desc = lang::trf(L"Не удалось добавить: {0}.", {lang::tr(g_macImport.error)});
+    else if (g_macImport.done) zip.desc = lang::trf(L"Добавлено: {0}.", {lang::plural(g_macImport.added, L"программа", L"программы", L"программ", L"app", L"apps")});
+    else if (extra > 0) zip.desc = lang::trf(L"Значки с Mac-версий: {0}.", {lang::plural(extra, L"программа", L"программы", L"программ", L"app", L"apps")});
+    else zip.desc = L"TahoeIcons4.zip — его делает скрипт для Mac.";
+    return {script, zip};
+}
+
+// Значки из App Store и список программ, получивших значок Apple (выключить неудачный — вернётся значок Windows)
+std::vector<Row> appStoreRows(const Ctx& c) {
+    std::vector<Row> rows;
+    Row store = toggle("appearance.appStoreIcons", L"Значки из App Store", [c] { return c.theme().appStoreIcons; },
+                       [c](bool on) { c.setUser("theme.appStoreIcons", Json(on)); },
+                       L"Для программ без Mac-версии — значок из Mac App Store, если там есть программа с тем же названием и издателем. "
+                       L"Названия программ отправляются в поиск App Store.");
+    if (const int n = appleicons::appStoreApps(); n > 0 && c.theme().appStoreIcons)
+        store.desc += L" " + lang::trf(L"Найдено: {0}.", {lang::plural(n, L"программа", L"программы", L"программ", L"app", L"apps")});
+    store.keywords = {"app store", "значки", "иконки", "icons"};
+    rows.push_back(store);
+    if (const size_t n = macicons::extraList().size())
+        rows.push_back(nav("appearance.appIcons", L"Программы со значками Apple", {}, "appearance/appicons", std::to_wstring(n)));
+    return rows;
+}
+
 } // namespace
 
 void registerMediaPanes(Registry& r) {
@@ -1252,6 +1365,31 @@ void registerMediaPanes(Registry& r) {
     }, "wallpaper");
 
     // ───────────── Оформление [M] s4, s5 ─────────────
+    // Программы этого ПК со значками Apple (архив с Mac, App Store): выключить значок, если программа подобрана неверно
+    r.page("appearance/appicons", [](const Ctx& c) {
+        Page p;
+        p.title = L"Программы со значками Apple";
+        p.toolbarTitleAlways = true;
+        std::vector<Row> rows;
+        const std::wstring root = appleicons::root();
+        for (const macicons::ExtraApp& a : macicons::extraList()) {
+            const bool on = !a.off;
+            Row t = toggle("appicons." + narrow(a.windows), a.windows, [on] { return on; }, [c, a](bool v) {
+                if (win::sandboxBlocks(L"значок программы: " + a.windows)) return;
+                macicons::setExtraOff(a.windows, !v);
+                appleicons::load(c.app->configDir_);
+                c.shell("{\"cmd\":\"reload\"}"); // Dock, Spotlight — с новым значком
+                c.refresh();
+            });
+            t.subtitle = a.appStore ? lang::trf(L"App Store: {0}", {a.mac}) : lang::trf(L"Mac: {0}", {a.mac});
+            t.icon = Icon::img(root + L"\\Default\\apps\\" + a.folder + L"\\icon@64.png");
+            rows.push_back(std::move(t));
+        }
+        Group g = group(rows, {}, L"Значок выключен — у программы её значок Windows. Выключите, если программа подобрана неверно.");
+        p.groups.push_back(std::move(g));
+        return p;
+    }, "appearance");
+
     r.page("appearance", [](const Ctx& c) {
         const Theme& th = c.theme();
         Page p;
@@ -1360,6 +1498,8 @@ void registerMediaPanes(Registry& r) {
                                      [c](const std::string& v) { c.setUser("theme.folderColor", Json(v)); }));
         }
         p.groups.push_back(group(iconRows));
+        p.groups.push_back(group(macIconRows(c)));
+        p.groups.push_back(group(appStoreRows(c)));
 
         p.groups.push_back(group({popup("appearance.sidebarIcons", L"Размер значков в боковом меню",
                                         {opt("16", L"Мелкий"), opt("20", L"Средний"), opt("24", L"Крупный")},

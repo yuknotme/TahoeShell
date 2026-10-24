@@ -46,6 +46,9 @@ std::unordered_map<std::wstring, std::wstring> g_bundles; // ключ назва
 std::unordered_set<std::wstring> g_placeholders;
 // exe / AUMID / пакет Windows → программы Mac по порядку (первая, что есть в выгрузке); «-» — двойника нет
 std::unordered_map<std::wstring, std::vector<std::wstring>> g_windows;
+int g_extra = 0, g_store = 0, g_mac = 0; // программ из архива с Mac и из App Store (index-extra.json), из выгрузки Mac
+bool g_appStore = false;    // значки из App Store включены (theme.appStoreIcons)
+std::wstring g_configDir;   // для перечитывания из setAppStore
 
 std::string readFile(const std::wstring& path) {
     std::ifstream f(path, std::ios::binary);
@@ -378,10 +381,12 @@ void load(const std::wstring& configDir) {
     // Архив могли распаковать с вложенной папкой TahoeIcons
     if (!fileExists(root + L"\\index-Default.json") && dirExists(root + L"\\TahoeIcons")) root += L"\\TahoeIcons";
     // Те же файлы, что в прошлый раз (перечитали настройки) — ничего не делаем
-    std::string sig = narrow(root) + "|" + readFile(configDir + L"\\apple-icons.json");
+    g_configDir = configDir;
+    std::string sig = narrow(root) + (g_appStore ? "|appstore|" : "|") + readFile(configDir + L"\\apple-icons.json");
     std::vector<std::wstring> watched;
     for (const wchar_t* d : kStyleDirs) watched.push_back(root + L"\\index-" + d + L".json");
     watched.push_back(root + L"\\types.json");
+    watched.push_back(root + L"\\index-extra.json");
     for (const std::wstring& f : watched) {
         WIN32_FILE_ATTRIBUTE_DATA a{};
         if (GetFileAttributesExW(f.c_str(), GetFileExInfoStandard, &a))
@@ -394,6 +399,7 @@ void load(const std::wstring& configDir) {
     ++g_generation;
     g_root = root;
     int found = 0;
+    g_mac = 0;
     for (int i = 0; i < kStyles; ++i) {
         g_styles[i] = StyleData{};
         const std::string text = readFile(g_root + L"\\index-" + kStyleDirs[i] + L".json");
@@ -402,8 +408,32 @@ void load(const std::wstring& configDir) {
         if (!j.isObject()) continue;
         for (const Json& e : j["apps"].items()) addKeys(g_styles[i].apps, e);
         for (const Json& e : j["settings"].items()) addKeys(g_styles[i].settings, e);
+        if (i == 0) g_mac = (int)j["apps"].items().size();
         g_styles[i].present = true;
         ++found;
+    }
+    // Программы этого ПК, снятые с их Mac-версий (platform/MacIcons, index-extra.json): ключи — как у программ Mac, и
+    // ещё название и exe программы Windows. Программы самого Mac важнее (emplace не заменяет)
+    g_extra = g_store = 0;
+    const Json extra = Json::parse(readFile(g_root + L"\\index-extra.json"));
+    for (const Json& e : extra.items()) {
+        const std::wstring folder = widen(e["folder"].str(""));
+        const bool store = e["source"].str("") == "appstore";
+        // Выключен пользователем (не та программа) или из App Store, а App Store выключен
+        if (folder.empty() || e["off"].boolean(false) || (store && !g_appStore)) continue;
+        bool any = false;
+        for (int i = 0; i < kStyles; ++i) {
+            if (!dirExists(g_root + L"\\" + kStyleDirs[i] + L"\\apps\\" + folder)) continue;
+            addKeys(g_styles[i].apps, e);
+            for (const char* f : {"windows", "exe"}) {
+                const std::wstring k = key(widen(e[f].str("")));
+                if (!k.empty()) g_styles[i].apps.emplace(k, folder);
+            }
+            if (!g_styles[i].present) ++found;
+            g_styles[i].present = true;
+            any = true;
+        }
+        if (any) ++(store ? g_store : g_extra);
     }
     // Графические пакеты (элементы Пункта управления и т. п.) — из types.json третьей выгрузки
     g_bundles.clear();
@@ -436,9 +466,40 @@ void load(const std::wstring& configDir) {
                 if (x.isString()) list.push_back(widen(x.str()));
         }
     }
-    TLOG("appleicons: %d styles at %s, %zu Windows mappings, sizes apps %zu settings %zu types %zu, %zu placeholder types", found,
-         narrow(g_root).c_str(), g_windows.size(), g_kinds[Apps].sizes.size(), g_kinds[Settings].sizes.size(), g_kinds[Types].sizes.size(),
-         g_placeholders.size());
+    TLOG("appleicons: %d styles at %s, %zu Windows mappings, sizes apps %zu settings %zu types %zu, %zu placeholder types, %d PC apps",
+         found, narrow(g_root).c_str(), g_windows.size(), g_kinds[Apps].sizes.size(), g_kinds[Settings].sizes.size(),
+         g_kinds[Types].sizes.size(), g_placeholders.size(), g_extra);
+}
+
+void setAppStore(bool on) {
+    std::wstring dir;
+    {
+        std::lock_guard<std::mutex> l(g_mutex);
+        if (on == g_appStore) return;
+        g_appStore = on;
+        dir = g_configDir;
+    }
+    if (!dir.empty()) load(dir);
+}
+
+std::wstring root() {
+    std::lock_guard<std::mutex> l(g_mutex);
+    return g_root.empty() ? appDataDir() + L"\\AppleIcons" : g_root;
+}
+
+int extraApps() {
+    std::lock_guard<std::mutex> l(g_mutex);
+    return g_extra;
+}
+
+int macApps() {
+    std::lock_guard<std::mutex> l(g_mutex);
+    return g_mac;
+}
+
+int appStoreApps() {
+    std::lock_guard<std::mutex> l(g_mutex);
+    return g_store;
 }
 
 bool available() {

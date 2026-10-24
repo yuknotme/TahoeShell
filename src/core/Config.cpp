@@ -326,6 +326,7 @@ bool Config::load(const std::wstring& dir) {
         th.language = t["language"].str("auto");
         th.iconAppearance = forcedIconAppearance_.empty() ? t["iconAppearance"].str("default") : forcedIconAppearance_;
         th.folderColor = t["folderColor"].str("auto");
+        readB(t["appStoreIcons"], th.appStoreIcons);
         readF(t["slider"]["grabSlop"], th.slider.grabSlop);
         // uiScale: множитель к масштабу Windows, 1 — как на Mac (прежнее "auto" — тоже 1)
         if (!t["uiScale"].isString()) readF(t["uiScale"], th.uiScale);

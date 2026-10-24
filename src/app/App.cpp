@@ -5,6 +5,7 @@
 #include "core/Paths.h"
 #include "design/Design.h"
 #include "platform/AppleIcons.h"
+#include "platform/AppStoreIcons.h"
 #include "render/AppleIconDraw.h"
 #include "platform/Autostart.h"
 #include "platform/DesktopShell.h"
@@ -228,7 +229,7 @@ bool App::init() {
     if (!opts_.backdropImage.empty()) Backdrop::setWallpaperOverride(opts_.backdropImage);
     if (!cfg_.load(opts_.configDir)) TLOG("app: config incomplete, using defaults where missing");
     appleicons::load(opts_.configDir); // значки Apple из выгрузки с Mac (если она есть)
-    applyAppleIconTint(cfg_);
+    applyAppleIconSettings(cfg_);
     uisound::setEnabled(cfg_.theme().uiSounds, cfg_.theme().volumeFeedback);
     // Снимок (--snapshot) показывает Dock: автоскрытие из личных настроек спрятало бы его. Только в памяти — user.json не трогаем
     if (!opts_.snapshotPath.empty()) cfg_.setAutohideForTest(false);
@@ -297,6 +298,7 @@ bool App::init() {
     // он должен идти через этот пересчёт (render/ColorProfile.h); остальные окна оболочки подбирались без него
     cc_.colorManaged = true;
     search_.start(wnd_);
+    syncAppStoreIcons();
     spotlight_.init(popupEnv);
     spotlight_.setServices(&search_, &icons_);
     spotlight_.onAction = [this](const std::string& a) { runSpotlightAction(a); };
@@ -507,6 +509,13 @@ void App::watchFiles() {
         shaderWatch_ = FindFirstChangeNotificationW(opts_.shaderDir.c_str(), FALSE, FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME);
 }
 
+// Значки из App Store (platform/AppStoreIcons): включили — поиск в фоне для программ без значка Apple, выключили — стоп.
+// В самопроверке и снимках — нет: они не ходят в сеть
+void App::syncAppStoreIcons() {
+    if (cfg_.theme().appStoreIcons && opts_.selfTestDir.empty() && opts_.snapshotPath.empty()) appstore::start(wnd_, WM_APP_APPLEICONS);
+    else appstore::stop();
+}
+
 void App::shutdown() {
     UnregisterHotKey(wnd_, kHotkeyQuit);
     UnregisterHotKey(wnd_, kHotkeySpotlight);
@@ -523,6 +532,7 @@ void App::shutdown() {
     hud_.destroy();
     spotlight_.destroy();
     search_.stop();
+    appstore::stop();
     devices_.stop();
     stack_.destroy();
     trayPopup_.destroy();
@@ -647,7 +657,8 @@ void App::reloadConfig() {
     const bool wasVisible = capture::visible();
     cfg_.load(opts_.configDir);
     appleicons::load(opts_.configDir); // заново — только если выгрузка или таблица соответствий поменялись
-    applyAppleIconTint(cfg_);
+    applyAppleIconSettings(cfg_);
+    syncAppStoreIcons();
     design().reload();
     uisound::setEnabled(cfg_.theme().uiSounds, cfg_.theme().volumeFeedback);
     if (cfg_.theme().captureVisible != wasVisible) {
@@ -1287,6 +1298,11 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         if (json) runShellCommand(*json);
         return 0;
     }
+    case WM_APP_APPLEICONS:
+        // Новые значки из App Store: указатель заново, Dock запросит значки (поколение выгрузки сменилось)
+        appleicons::load(opts_.configDir);
+        dock_.applyConfig();
+        return 0;
     case WM_APP_BACKDROP:
         if (wp < backdrops_.size()) backdrops_[wp]->update();
         maybeLogStats(cfg_.theme().statsLog);

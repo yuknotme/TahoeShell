@@ -26,10 +26,12 @@ private:
 bool drawAppleIcon(ID2D1DeviceContext* dc, PngCache& cache, IWICImagingFactory* wic, const std::wstring& spec, appleicons::Style style, RectF r,
                    float alpha);
 
-// Цвет «Однотонного» значков Apple — цвет акцента (как у Mac; многоцветный — синий). Вызывать после загрузки настроек
-inline void applyAppleIconTint(const Config& cfg) {
+// Настройки значков Apple из настроек TahoeShell: цвет «Однотонного» — цвет акцента (как у Mac; многоцветный — синий),
+// значки из App Store — по переключателю. Вызывать после загрузки настроек
+inline void applyAppleIconSettings(const Config& cfg) {
     for (const AccentSwatch& a : cfg.theme().accents)
         if (a.key == cfg.theme().accent) appleicons::setTint(a.color.r, a.color.g, a.color.b);
+    appleicons::setAppStore(cfg.theme().appStoreIcons);
 }
 
 } // namespace tahoe

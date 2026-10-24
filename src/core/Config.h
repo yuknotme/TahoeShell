@@ -532,6 +532,9 @@ struct Theme {
     std::string iconAppearance = "default";
     // «Цвет папок»: "auto" (цветом акцента) или ключ акцента
     std::string folderColor = "auto";
+    // Значки из App Store для программ без значка Apple (platform/AppStoreIcons): названия программ уходят в поиск App
+    // Store, поэтому — только по согласию пользователя
+    bool appStoreIcons = false;
     // [M] Множитель к масштабу Windows. 1 — как на Mac: Mac пользователя на том же мониторе 1920×1080 рисует
     // 1 pt = 1 px (строка меню 13 px, ячейка Пункта управления 64 px) и не подгоняет интерфейс под размер экрана
     float uiScale = 1.0f;
