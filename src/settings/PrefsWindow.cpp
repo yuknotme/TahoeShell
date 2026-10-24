@@ -32,6 +32,49 @@ std::wstring lowerW(std::wstring s) {
     return s;
 }
 
+// Значок файла (exe, ico) в BGRA с честной прозрачностью — и у старых значков с маской вместо альфы: рисуем его на
+// чёрном и на белом, разница даёт непрозрачность. Размер — ближайший к size, что есть в файле
+bool fileIconPixels(const std::wstring& path, int size, std::vector<uint8_t>& px, int& w, int& h) {
+    HICON icon = nullptr;
+    if (SHDefExtractIconW(path.c_str(), 0, 0, &icon, nullptr, MAKELONG(size, 0)) != S_OK || !icon) return false;
+    w = h = size;
+    BITMAPINFO bi{};
+    bi.bmiHeader = {sizeof(BITMAPINFOHEADER), w, -h, 1, 32, BI_RGB};
+    auto render = [&](uint32_t background, std::vector<uint8_t>& out) {
+        void* bits = nullptr;
+        HDC dc = CreateCompatibleDC(nullptr);
+        HBITMAP dib = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+        if (!dib || !bits) {
+            DeleteDC(dc);
+            return false;
+        }
+        HGDIOBJ old = SelectObject(dc, dib);
+        std::fill_n(static_cast<uint32_t*>(bits), (size_t)w * h, background);
+        DrawIconEx(dc, 0, 0, icon, w, h, 0, nullptr, DI_NORMAL);
+        GdiFlush();
+        out.assign(static_cast<uint8_t*>(bits), static_cast<uint8_t*>(bits) + (size_t)w * h * 4);
+        SelectObject(dc, old);
+        DeleteObject(dib);
+        DeleteDC(dc);
+        return true;
+    };
+    std::vector<uint8_t> onBlack, onWhite;
+    const bool ok = render(0xFF000000, onBlack) && render(0xFFFFFFFF, onWhite);
+    DestroyIcon(icon);
+    if (!ok) return false;
+    px.resize((size_t)w * h * 4);
+    bool any = false;
+    for (size_t i = 0; i < (size_t)w * h; ++i) {
+        // На чёрном — цвет × непрозрачность, на белом — плюс (1 − непрозрачность) × 255; цвет отдаём без умножения
+        const int a = std::clamp(255 - ((int)onWhite[i * 4 + 1] - (int)onBlack[i * 4 + 1]), 0, 255);
+        any |= a > 0;
+        for (int c = 0; c < 3; ++c) px[i * 4 + c] = a ? (uint8_t)std::min(255, onBlack[i * 4 + c] * 255 / a) : 0;
+        px[i * 4 + 3] = (uint8_t)a;
+    }
+    if (!any) px.clear();
+    return any;
+}
+
 } // namespace
 
 // ───────────────────────────── окно ─────────────────────────────
@@ -213,13 +256,16 @@ void PrefsWindow::updateBackdrop() {
                 monitor_ = m;
                 const float s = env_.cfg->scaleFor(m.scale);
                 if (std::abs(s - scale_) > 0.001f) {
-                    // Другой масштаб на другом мониторе: окно — того же размера в pt
+                    // Другой масштаб на другом мониторе: окно — того же размера в pt (ширина у окна одна, как у Mac;
+                    // высота — какую выбрал пользователь, но не выше рабочей области нового монитора)
+                    const float old = std::max(0.01f, scale_);
                     scale_ = s;
                     const auto& T = env_.cfg->theme().prefs;
                     shadowMargin_ = std::ceil((std::max(T.shadowRadius, T.shadowInactiveRadius) * 2 + std::abs(T.shadowOffsetY) + 4) * scale_);
+                    const int workH = m.work.bottom - m.work.top;
                     RECT r = rect_;
-                    r.right = r.left + (LONG)std::ceil(width_ / (float)(rect_.right - rect_.left) * 0 + T.windowWidth * scale_);
-                    r.bottom = r.top + (LONG)std::ceil((height_ / std::max(0.01f, scale_)) * scale_);
+                    r.right = r.left + (LONG)std::ceil(T.windowWidth * scale_);
+                    r.bottom = r.top + std::min((LONG)std::ceil(height_ / old * scale_), (LONG)(workH - std::lround(24 * scale_)));
                     contentLayer_.Reset();
                     sideLayer_.Reset();
                     setRect(r);
@@ -403,9 +449,65 @@ void PrefsWindow::scrollToRow(const std::string& rowId) {
 
 void PrefsWindow::setQuery(std::wstring q) {
     query_ = std::move(q);
-    caretT_ = 0;
-    caretOn_ = true;
+    if (searchEdit_.text() != query_) searchEdit_.set(query_);
+    blink_.restart();
     applyQuery();
+}
+
+void PrefsWindow::searchEdited(TextEdit::Result res) {
+    if (res == TextEdit::Result::Ignored) return;
+    blink_.restart(); // пока печатают и водят курсор, он не мигает
+    if (searchEdit_.text() != query_) setQuery(searchEdit_.text());
+    else invalidate();
+}
+
+const Row* PrefsWindow::focusedField() const {
+    if (focusRow_.empty()) return nullptr;
+    auto find = [this](const std::vector<Group>& groups) -> const Row* {
+        for (const Group& g : groups)
+            for (const Row& r : g.rows)
+                if (r.kind == Kind::Field && r.id == focusRow_) return &r;
+        return nullptr;
+    };
+    // Открыт лист — ввод только в его поля (закрывающийся уже не в счёт)
+    for (auto it = sheets_.rbegin(); it != sheets_.rend(); ++it)
+        if (!(*it)->closing) return find((*it)->sheet.groups);
+    return find(pageData_.groups);
+}
+
+void PrefsWindow::focusField(const Row& r, const Font& font, RectF textBox, float x, bool inSheet) {
+    if (focusRow_ != r.id) {
+        focusRow_ = r.id;
+        fieldEdit_.reset(r.text ? r.text() : L"");
+        fieldEdit_.setSecure(r.secure);
+        fieldEdit_.place(font, textBox); // нарисовано без фокуса — курсор встанет по месту щелчка
+    }
+    searchFocused_ = false;
+    drag_ = Drag::Text;
+    textDragSearch_ = false;
+    textDragSheet_ = inSheet;
+    fieldEdited(fieldEdit_.mouseDown(x, GetKeyState(VK_SHIFT) < 0));
+    updateBlink();
+}
+
+void PrefsWindow::fieldEdited(TextEdit::Result res) {
+    if (res == TextEdit::Result::Ignored) return;
+    blink_.restart();
+    if (res == TextEdit::Result::Changed) {
+        if (const Row* r = focusedField()) {
+            auto set = r->setText; // запись может перестроить страницу — держим копию
+            if (set) set(fieldEdit_.text());
+        }
+    }
+    invalidate();
+}
+
+void PrefsWindow::updateBlink() {
+    if ((searchFocused_ || focusedField()) && active_ && hwnd_) {
+        if (!blink_.running()) blink_.start(hwnd_, kCaretTimer, env_.cfg->motion().caretBlink);
+    } else {
+        blink_.stop();
+    }
 }
 
 void PrefsWindow::applyQuery() {
@@ -787,15 +889,20 @@ void PrefsWindow::requestImage(const std::wstring& path) {
                 GetDIBits(dc, hb, 0, h, px.data(), &bi, DIB_RGB_COLORS);
                 ReleaseDC(nullptr, dc);
                 DeleteObject(hb);
-                // Значки без альфы (старые .ico) — непрозрачными
+                // Картинки без альфы (фото) — непрозрачными. У значка программы без альфы шелл отдаёт маленький старый
+                // значок на чёрном поле — такой берём сами, с маской (fileIconPixels)
                 bool anyAlpha = false;
                 for (size_t i = 3; i < px.size(); i += 4) anyAlpha |= px[i] != 0;
-                if (!anyAlpha)
+                std::wstring ext = path.size() > 4 ? lowerW(path.substr(path.size() - 4)) : L"";
+                if (!anyAlpha && (ext == L".exe" || ext == L".ico" || ext == L".dll")) px.clear();
+                else if (!anyAlpha)
                     for (size_t i = 3; i < px.size(); i += 4) px[i] = 255;
             }
         }
+        // Картинка не готова (E_PENDING у программ, у которых только маленькие старые значки) — значок самого файла
+        if (px.empty() && fileIconPixels(path, 64, px, w, h)) hr = S_OK;
         CoUninitialize();
-        if (px.empty()) TLOG("settings: image failed 0x%08X", (unsigned)hr);
+        if (px.empty()) TLOG("settings: image failed 0x%08X %s", (unsigned)hr, narrow(path).c_str());
         auto* msg = new std::tuple<std::wstring, std::vector<uint8_t>, int, int>(path, std::move(px), w, h);
         if (!PostMessageW(target, WM_APP_ICON_READY, 0, (LPARAM)msg)) delete msg;
     }).detach();
@@ -1489,12 +1596,24 @@ void PrefsWindow::drawSidebar(ID2D1DeviceContext* d2d) {
                         DWRITE_FONT_WEIGHT_MEDIUM);
     const Font body = font(t.itemTextSize);
     const float tx = sr.x + pt(t.searchTextX), tr = sr.right() - pt(24);
-    if (query_.empty()) design().drawText(d2d, body, L"Поиск", D2D1::RectF(tx, sr.y, tr, sr.bottom()), brush(c.searchText, sf));
-    else design().drawTextRaw(d2d, body, query_, D2D1::RectF(tx, sr.y, tr, sr.bottom()), brush(c.label));
-    if (searchFocused_ && active_ && caretOn_) {
-        const float x = tx + (query_.empty() ? -pt(1) : std::min(design().measureRaw(body, query_), tr - tx)) + pt(1);
-        const float ch = pt(15);
-        d2d->FillRectangle(D2D1::RectF(x, sr.cy() - ch / 2, x + std::max(1.0f, pt(1.5f)), sr.cy() + ch / 2), brush(c.focusRing, 2.0f));
+    if (searchEdit_.empty()) design().drawText(d2d, body, L"Поиск", D2D1::RectF(tx, sr.y, tr, sr.bottom()), brush(c.searchText, sf));
+    {
+        // Набранное: курсор где угодно, выделение, длинный запрос прокручивается за курсором (ui/TextEdit.h)
+        const Palette& pal = env_.cfg->palette();
+        TextEdit::Style st;
+        st.text = toD2D(c.label);
+        st.selection = toD2D(active_ ? pal.textSelection : pal.textSelectionInactive);
+        Color caret = c.focusRing;
+        caret.a = std::min(1.0f, caret.a * 2);
+        st.caret = toD2D(caret);
+        st.caretWidth = std::max(1.0f, pt(1.5f));
+        st.caretTop = sr.cy() - pt(15) / 2;
+        st.caretBottom = sr.cy() + pt(15) / 2;
+        st.emptyCaretDx = st.caretWidth * 0.5f;
+        st.endPad = pt(2);
+        st.focused = searchFocused_;
+        st.caretOn = active_ && blink_.on();
+        searchEdit_.draw(d2d, brush(c.label), body, RectF{tx, sr.y, tr - tx, sr.h}, st);
     }
     if (!query_.empty())
         design().drawSymbol(d2d, "xmark.circle.fill", D2D1::Point2F(sr.right() - pt(13), sr.cy()), pt(13), brush(c.searchText));
@@ -1904,8 +2023,18 @@ void PrefsWindow::showSheet(Sheet s) {
     if (env_.cfg->motion().prefs.sheetOpen.response <= 0.001) st->appear.snap(1);
     else st->appear.setTarget(1, env_.cfg->motion().prefs.sheetOpen);
     layoutSheet(*st);
+    // [M] Лист с полем ввода (пароль сети, сообщение) — курсор сразу в первом поле: можно печатать без щелчка
+    focusRow_.clear();
+    for (const Group& g : st->sheet.groups)
+        for (const Row& r : g.rows)
+            if (r.kind == Kind::Field && r.enabled && focusRow_.empty()) {
+                focusRow_ = r.id;
+                fieldEdit_.reset(r.text ? r.text() : L"");
+                fieldEdit_.setSecure(r.secure);
+            }
     sheets_.push_back(std::move(st));
     searchFocused_ = false;
+    updateBlink();
     invalidate();
 }
 
@@ -1916,6 +2045,9 @@ void PrefsWindow::closeSheet() {
             (*it)->appear.setTarget(0, env_.cfg->motion().prefs.sheetClose);
             break;
         }
+    if (!focusedField()) focusRow_.clear(); // поле было в закрытом листе
+    if (drag_ == Drag::Text) drag_ = Drag::None;
+    updateBlink();
     invalidate();
 }
 
@@ -2161,15 +2293,7 @@ bool PrefsWindow::tick(double dt) {
         if ((*it)->closing && (*it)->appear.resting()) it = sheets_.erase(it);
         else ++it;
     }
-    if (searchFocused_ && active_) {
-        caretT_ += dt;
-        if (caretT_ >= env_.cfg->motion().caretBlink) {
-            caretT_ = 0;
-            caretOn_ = !caretOn_;
-            invalidate();
-        }
-        anim = true;
-    }
+    updateBlink(); // фокус и активность окна могли смениться в этом кадре
     // Индикаторы ожидания крутятся, пока видны
     bool spinner = false;
     for (const Group& g : pageData_.groups)

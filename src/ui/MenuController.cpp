@@ -65,14 +65,14 @@ void MenuController::truncate(int level) {
     if (async_.token && async_.level + 1 >= level) async_ = {}; // ждали подменю, которое закрылось
 }
 
-void MenuController::openRoot(std::vector<MenuItem> items, POINT anchor, const MonitorInfo& monitor, Backdrop* backdrop, bool above,
+void MenuController::openRoot(std::vector<MenuItem> items, POINT anchor, const MonitorInfo& monitor, Backdrop* backdrop, MenuPlace place,
                               int flipRightX) {
     truncate(0);
     if (beforeOpen) beforeOpen();
     monitor_ = monitor;
     if (workArea) monitor_.work = workArea(monitor); // и для подменю
     backdrop_ = backdrop;
-    panel(0).open(std::move(items), anchor, flipRightX, monitor_, backdrop, above);
+    panel(0).open(std::move(items), anchor, flipRightX, monitor_, backdrop, place);
     depth_ = 1;
     openedAt_ = now_;
     startTracking();
@@ -99,12 +99,12 @@ void MenuController::armPressRelease(POINT press) {
     pressAt_ = GetTickCount64();
 }
 
-void MenuController::openAt(std::vector<MenuItem> items, POINT anchor, const MonitorInfo& monitor, Backdrop* backdrop, bool above,
+void MenuController::openAt(std::vector<MenuItem> items, POINT anchor, const MonitorInfo& monitor, Backdrop* backdrop, MenuPlace place,
                             int flipRightX) {
     if (bar_) bar_->setOpenIndex(-1);
     bar_ = nullptr;
     barIndex_ = -1;
-    openRoot(std::move(items), anchor, monitor, backdrop, above, flipRightX);
+    openRoot(std::move(items), anchor, monitor, backdrop, place, flipRightX);
 }
 
 void MenuController::openSubmenu(int level, int index) {
@@ -313,6 +313,19 @@ bool MenuController::onKey(DWORD vk) {
     case VK_SPACE:
         if (top.highlight() >= 0) activate(depth_ - 1, top.highlight());
         break;
+    default: {
+        // Буква — к первому пункту с таким началом (type-select, как у Mac); набор копится, пока печатают без паузы.
+        // Буква — по раскладке программы, в которой открыто меню (меню не забирает фокус)
+        const HKL layout = GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), nullptr));
+        const UINT ch = MapVirtualKeyExW(vk, MAPVK_VK_TO_CHAR, layout);
+        if ((ch & 0x80000000) || ch < 0x20 || ch == 0x7F) break; // мёртвая клавиша, не буква
+        if (now_ - typedAt_ > env_.cfg->motion().menu.typeSelectPause) typed_.clear();
+        typedAt_ = now_;
+        typed_ += (wchar_t)ch;
+        const int found = top.findPrefix(typed_);
+        if (found >= 0) top.setHighlight(found);
+        break;
+    }
     }
     return true;
 }

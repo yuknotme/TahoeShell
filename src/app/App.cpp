@@ -228,9 +228,9 @@ bool App::init() {
     if (!opts_.appearance.empty()) cfg_.forceAppearance(opts_.appearance == L"light" ? "light" : "dark");
     // Язык: --lang; самопроверка и снимки без него — по-русски (их сверяют с русскими строками и записями русского Mac)
     if (!opts_.lang.empty()) lang::force(narrow(opts_.lang));
+    else if (!opts_.selfTestDir.empty() || !opts_.snapshotPath.empty()) lang::force("ru");
     if (!opts_.accent.empty()) cfg_.forceAccent(narrow(opts_.accent));
     if (!opts_.iconStyle.empty()) cfg_.forceIconAppearance(narrow(opts_.iconStyle));
-    else if (!opts_.selfTestDir.empty() || !opts_.snapshotPath.empty()) lang::force("ru");
     if (!opts_.backdropImage.empty()) Backdrop::setWallpaperOverride(opts_.backdropImage);
     if (!cfg_.load(opts_.configDir)) TLOG("app: config incomplete, using defaults where missing");
     appleicons::load(opts_.configDir); // значки Apple из выгрузки с Mac (если она есть)
@@ -285,10 +285,16 @@ bool App::init() {
         RECT work = m.work;
         MONITORINFO mi{sizeof(mi)};
         if (m.handle && GetMonitorInfoW(m.handle, &mi)) work = mi.rcWork;
-        const LONG top = dock_.monitorHandle() == m.handle ? dock_.platterTop() : -1;
-        if (top > work.top) {
-            const float s = cfg_.scaleFor(m.scale);
-            work.bottom = std::min<LONG>(work.bottom, top - (LONG)std::lround(cfg_.theme().menu.dockGap * s));
+        const RECT dock = dock_.monitorHandle() == m.handle ? dock_.platterScreenRect() : RECT{};
+        if (!IsRectEmpty(&dock)) {
+            const LONG gap = (LONG)std::lround(cfg_.theme().menu.dockGap * cfg_.scaleFor(m.scale));
+            switch (dock_.edge()) {
+            case DockEdge::Left: work.left = std::max<LONG>(work.left, dock.right + gap); break;
+            case DockEdge::Right: work.right = std::min<LONG>(work.right, dock.left - gap); break;
+            default:
+                if (dock.top > work.top) work.bottom = std::min<LONG>(work.bottom, dock.top - gap);
+                break;
+            }
         }
         return work;
     };
@@ -423,13 +429,13 @@ bool App::init() {
     env.icons = &icons_;
     env.tracker = &tracker_;
     env.menus = &menus_;
-    env.openStack = [this](const std::wstring& folder, const std::wstring& title, POINT anchor) {
+    env.openStack = [this](const std::wstring& folder, const std::wstring& title, POINT anchor, const std::string& sort) {
         if (stack_.isOpen()) {
             stack_.hide();
             return;
         }
         menus_.closeAll(false);
-        stack_.open(folder, title, anchor, dockMonitor_, backdropFor(dockMonitor_.handle));
+        stack_.open(folder, title, anchor, dockMonitor_, backdropFor(dockMonitor_.handle), dock_.edge(), sort);
     };
     // Снимок окна для миниатюры в Dock: последний кадр захвата окна, иначе кусок кадра экрана
     env.captureWindow = [this](HWND h, const RECT& windowRect, const RECT& visible, IconImage& img) {
@@ -1156,7 +1162,7 @@ void App::showModuleMenu(ControlId id, ControlSize current, POINT at) {
     };
     items.push_back(std::move(remove));
     // Как контекстное меню macOS: левый верхний угол — у курсора, не влезает вправо — правый верхний
-    menus_.openAt(std::move(items), at, bar->monitor(), bar->backdrop(), false, at.x);
+    menus_.openAt(std::move(items), at, bar->monitor(), bar->backdrop(), MenuPlace::Below, at.x);
 }
 
 void App::galleryDrag(ControlGallery::Drag drag, ControlId id, ControlSize size, POINT screen) {
@@ -1415,7 +1421,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
                     it.folder = it.fileSystem = true;
                     c.items = {it};
                 }
-                if (MenuBar* bar = barAt(c.point)) menus_.openAt(desktopMenu_.build(c), c.point, bar->monitor(), bar->backdrop(), false, x);
+                if (MenuBar* bar = barAt(c.point)) menus_.openAt(desktopMenu_.build(c), c.point, bar->monitor(), bar->backdrop(), MenuPlace::Below, x);
                 if (std::wstring(kind) == L"sort") {
                     for (int i = 0; i < 5; ++i) menus_.testKey(VK_DOWN);
                     menus_.testKey(VK_RIGHT);

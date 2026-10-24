@@ -178,6 +178,8 @@ void readPalette(const Json& j, Palette& p) {
     readColor(j["groupSeparator"], p.groupSeparator);
     readColor(j["toolbarButton"], p.toolbarButton);
     readColor(j["trafficInactive"], p.trafficInactive);
+    readColor(j["textSelection"], p.textSelection);
+    readColor(j["textSelectionInactive"], p.textSelectionInactive);
     readColor(j["knobGlassFill"], p.knobGlassFill);
     readColor(j["knobGlassEdge"], p.knobGlassEdge);
     readColor(j["knobGlassRimLight"], p.knobGlassRimLight);
@@ -395,6 +397,10 @@ bool Config::load(const std::wstring& dir) {
         readF(d["tooltipFontSize"], dt.tooltipFontSize);
         readF(d["tooltipPaddingH"], dt.tooltipPaddingH);
         readF(d["tooltipPaddingV"], dt.tooltipPaddingV);
+        readF(d["tooltipMaxWidth"], dt.tooltipMaxWidth);
+        dt.tooltipMaxWidth = std::clamp(dt.tooltipMaxWidth, 80.0f, 800.0f);
+        const std::string edge = d["position"].str("bottom");
+        dt.position = edge == "left" ? DockEdge::Left : edge == "right" ? DockEdge::Right : DockEdge::Bottom;
         readB(d["reserveSpace"], dt.reserveSpace);
         dt.minimizeIntoAppIcon = d["minimizeInto"].str("dock") == "appIcon";
         readF(d["thumbnailRadius"], dt.thumbnailRadius);
@@ -853,6 +859,7 @@ bool Config::load(const std::wstring& dir) {
                     p->accent = accentize(p->accent, *blue, *target);
                     p->menuHighlight = accentize(p->menuHighlight, *blue, *target);
                     p->tint = accentize(p->tint, *blue, *target);
+                    p->textSelection = accentize(p->textSelection, *blue, *target);
                 }
                 for (PrefsColors* c : {&th.prefs.light, &th.prefs.dark})
                     for (Color* x : {&c->sidebarSelection, &c->wallSelectionFocus, &c->buttonDefault, &c->switchOn, &c->sliderFill,
@@ -946,6 +953,8 @@ bool Config::load(const std::wstring& dir) {
         mo.menu.asyncWait = std::clamp(mo.menu.asyncWait, 0.0, 2.0);
         readD(m.at("menu.clickToOpen"), mo.menu.clickToOpen);
         mo.menu.clickToOpen = std::clamp(mo.menu.clickToOpen, 0.0, 2.0);
+        readD(m.at("menu.typeSelectPause"), mo.menu.typeSelectPause);
+        mo.menu.typeSelectPause = std::clamp(mo.menu.typeSelectPause, 0.2, 5.0);
         readD(m.at("trayPopup.tooltipDelay"), mo.trayPopup.tooltipDelay);
         mo.trayPopup.tooltipDelay = std::clamp(mo.trayPopup.tooltipDelay, 0.0, 5.0);
         readSpring(m.at("menuBar.textColor"), mo.menu.barTextColor);

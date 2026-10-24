@@ -41,7 +41,7 @@ struct DockItem {
     Spring slot{0};                    // доля ширины слота 0..1 (появление/исчезновение)
     Spring dot{0};                     // индикатор запущенного
     Spring press{0};                   // затемнение при нажатии
-    Spring restX{0};                   // центр слота в «покое» (без увеличения), px — соседи разъезжаются плавно
+    Spring restX{0};                   // центр слота вдоль Dock в «покое» (без увеличения), px — соседи разъезжаются плавно
     bool placed = false;
     bool recentSep = false;            // разделитель раздела недавних (не сохраняется)
     bool wasRunning = false;           // было запущено при прошлом разборе окон (закрылось — в недавние)
@@ -55,7 +55,9 @@ struct DockItem {
     // Раскладка текущего кадра (пиксели поверхности)
     RectF iconRect;                    // картинка иконки (с полями сетки)
     RectF visibleRect;                 // видимый сквиркл — для попадания, подписи, точки
-    float slotLeft = 0, slotRight = 0;
+    float slotLeft = 0, slotRight = 0; // слот вдоль Dock (u, см. Dock::toWindow)
+    float centerU = 0, size = 0;       // середина видимого сквиркла вдоль Dock и его размер
+    float farV = 0;                    // дальний от края экрана край сквиркла (v; с подскоком)
     bool hovered = false;
 
     bool running() const { return !windows.empty(); }
@@ -73,7 +75,8 @@ public:
         WindowTracker* tracker = nullptr;
         Backdrop* backdrop = nullptr;   // захват монитора Dock (общий)
         MenuController* menus = nullptr; // стеклянные меню (контекстное меню иконки)
-        std::function<void(const std::wstring& folder, const std::wstring& title, POINT anchor)> openStack;
+        // Стопка: папка, название, точка у иконки, порядок файлов (PinnedEntry::sort)
+        std::function<void(const std::wstring& folder, const std::wstring& title, POINT anchor, const std::string& sort)> openStack;
         std::function<void(const std::string& path, Json value)> setUser; // сохранить личную настройку (user.json)
         // Снимок окна, которое сворачивается (окно уже помечено свёрнутым, но его последний кадр ещё есть):
         // windowRect — полный прямоугольник до сворачивания, visible — видимая часть
@@ -86,6 +89,8 @@ public:
     };
 
     bool create(const Env& env, const MonitorInfo& monitor);
+    // У какого края экрана Dock («Расположение Dock на экране»: внизу, слева, справа)
+    DockEdge edge() const { return edge_; }
     void destroy();
     void applyConfig();
     void liveChanged() { markDirty(); } // размер поменяли в памяти (ползунок настроек тянут) — перерисовать
@@ -130,9 +135,9 @@ public:
         bool genie = false;            // идёт анимация «Джинн»
     };
     TestInfo testInfo();
-    // fractionX — доля ширины плашки; msg — WM_MOUSEMOVE / WM_MOUSELEAVE / WM_RBUTTONUP / WM_LBUTTONDOWN …
-    void testMouse(UINT msg, float fractionX, float dyPt = 0); // dyPt — выше центра плашки на столько pt
-    void testEdge(bool touching);                               // курсор у нижней кромки (автоскрытие)
+    // fractionX — доля длины плашки вдоль Dock; msg — WM_MOUSEMOVE / WM_MOUSELEAVE / WM_RBUTTONUP / WM_LBUTTONDOWN …
+    void testMouse(UINT msg, float fractionX, float dyPt = 0); // dyPt — дальше от края экрана, чем центр плашки, на столько pt
+    void testEdge(bool touching);                               // курсор у кромки экрана (автоскрытие)
     void setTestMode(bool on) { testMode_ = on; }
     // Самопроверка раздела недавних: свой список вместо сохранённого (только в памяти)
     void testSetRecents(std::vector<PinnedEntry> r) {
@@ -144,8 +149,10 @@ public:
 
     HWND visualWindow() const { return visual_; }
     HWND hitWindow() const { return hit_; }
-    // Верх плашки на экране, пока Dock виден (меню не заходят на него — как visibleFrame у Mac); спрятан — −1
+    // Верх плашки на экране, пока Dock внизу и виден (меню не заходят на него — как visibleFrame у Mac); иначе −1
     LONG platterTop() const;
+    // Плашка на экране, пока Dock виден (у любого края); спрятан — пусто
+    RECT platterScreenRect() const;
     HMONITOR monitorHandle() const { return monitor_.handle; }
 
 private:
@@ -174,7 +181,20 @@ private:
     void markDirty();
     int itemAt(float x, float y) const;
     float pt(float v) const { return v * scale_; }
-    float windowHeightPt() const;
+    float windowThicknessPt() const; // толщина окна Dock от края экрана: плашка, увеличение, подскок, подпись
+
+    // Ориентация [M]: Dock внизу, слева или справа. Раскладка считается вдоль Dock (u — сверху вниз или слева
+    // направо) и от края экрана внутрь (v) — одинаково для любого края; в координаты окна переводят эти функции
+    DockEdge edge_ = DockEdge::Bottom;
+    bool vertical() const { return edge_ != DockEdge::Bottom; }
+    RectF toWindow(float u0, float u1, float v0, float v1) const;
+    D2D1_POINT_2F toWindow(float u, float v) const;
+    void fromWindow(float x, float y, float& u, float& v) const;
+    float axisFrom_ = 0, axisTo_ = 0;  // где Dock может стоять вдоль края (px окна): ширина экрана или высота рабочей области
+    // Все значки не влезают вдоль края — Dock целиком меньше, как у Mac (1 — как задано); размер значка в покое, pt
+    float fit_ = 1;
+    float iconPt() const { return env_.cfg->theme().dock.iconSize * fit_; }
+    float platU0_ = 0, platU1_ = 0, platV0_ = 0, platV1_ = 0; // плашка в координатах Dock
 
     void clickItem(int index);
     class DropTarget;
@@ -244,15 +264,15 @@ private:
     // Изменение размера за разделитель (как в macOS)
     bool resizing_ = false;
     float resizeStartSize_ = 0;
-    LONG resizeStartY_ = 0;
+    float resizeStartV_ = 0;          // где нажали (v — от края экрана)
     // Точки под иконками: тёмные на светлой плашке, светлые на тёмной (по яркости фона под плашкой)
     bool darkDots_ = false;
     bool lumaDirty_ = true;
     ULONGLONG lumaCheckedAt_ = 0;
     Spring magnify_{0};
-    // Автоскрытие: 0 — Dock виден, 1 — спрятан за нижним краем
+    // Автоскрытие: 0 — Dock виден, 1 — спрятан за краем экрана
     Spring hide_{0};
-    bool edgeHover_ = false;         // курсор у нижней кромки, пока Dock спрятан
+    bool edgeHover_ = false;         // курсор у кромки экрана, пока Dock спрятан
     double edgeTime_ = 0, leaveTime_ = 0;
     bool autohide() const;
 

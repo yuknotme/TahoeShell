@@ -272,11 +272,11 @@ bool PrefsApp::init() {
     if (!opts_.appearance.empty()) cfg_.forceAppearance(opts_.appearance == L"light" ? "light" : "dark");
     // Язык: --lang; у снимков и проверок без него — русский (их сверяют с записями русского Mac и русскими строками)
     if (!opts_.lang.empty()) lang::force(narrow(opts_.lang));
-    if (!opts_.accent.empty()) cfg_.forceAccent(narrow(opts_.accent));
-    if (!opts_.iconStyle.empty()) cfg_.forceIconAppearance(narrow(opts_.iconStyle));
     else if (!opts_.snapshot.empty() || !opts_.selfTest.empty() || !opts_.dumpPages.empty() || !opts_.verifyWrites.empty() ||
              !opts_.clickAll.empty() || !opts_.bench.empty())
         lang::force("ru");
+    if (!opts_.accent.empty()) cfg_.forceAccent(narrow(opts_.accent));
+    if (!opts_.iconStyle.empty()) cfg_.forceIconAppearance(narrow(opts_.iconStyle));
     if (opts_.uiScale > 0) cfg_.forceUiScale(opts_.uiScale);
     if (!opts_.backdrop.empty()) Backdrop::setWallpaperOverride(opts_.backdrop);
     if (!cfg_.load(configDir_)) TLOG("settings: config incomplete");

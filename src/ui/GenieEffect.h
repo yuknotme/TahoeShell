@@ -13,8 +13,9 @@ public:
     void destroy();
 
     // frame — кадр окна (копия, которой владеет эффект), crop — видимая часть окна в пикселях кадра,
-    // from — где окно стояло на экране, to — место в Dock (экранные координаты). Первый кадр рисуется сразу.
-    void start(ComPtr<ID3D11Texture2D> frame, const RECT& crop, const RECT& from, const RECT& to);
+    // from — где окно стояло на экране, to — место в Dock (экранные координаты), edge — у какого края Dock: воронка
+    // течёт к нему (вниз, влево или вправо). Первый кадр рисуется сразу.
+    void start(ComPtr<ID3D11Texture2D> frame, const RECT& crop, const RECT& from, const RECT& to, DockEdge edge = DockEdge::Bottom);
     bool active() const { return active_; }
     bool tick(double dt);
     void render();
@@ -34,6 +35,7 @@ private:
     ComPtr<ID3D11Texture2D> frame_;
     ComPtr<ID3D11ShaderResourceView> frameSrv_;
     RECT crop_{}, from_{}, to_{};
+    DockEdge edge_ = DockEdge::Bottom;
     double time_ = 0;
     bool active_ = false;
     bool dirty_ = false;

@@ -11,6 +11,7 @@
 #include "ui/MenuController.h"
 #include "ui/Slider.h"
 #include "ui/SmoothScroll.h"
+#include "ui/TextEdit.h"
 
 #include <map>
 #include <set>
@@ -83,6 +84,10 @@ public:
     void showSheet(Sheet s);
     void closeSheet();
     bool sheetOpen() const { return !sheets_.empty(); }
+    // Самопроверка полей ввода: какое поле в фокусе, что в поиске, где поле поиска (pt, координаты окна)
+    const std::string& testFocusedRow() const { return focusRow_; }
+    const std::wstring& testQuery() const { return query_; }
+    RectF testSearchRect() const;
     void setQuery(std::wstring q);
     const std::string& page() const { return pageId_; }
     // Стеклянное меню выбора у точки экрана (свои строки — обои, плитки)
@@ -301,9 +306,12 @@ private:
     float sideContentH_ = 0;
     SmoothScroll sideScroll_;
     std::wstring query_;
+    TextEdit searchEdit_;        // поле поиска (курсор, выделение); query_ — то, что уже ищется
     bool searchFocused_ = false;
-    double caretT_ = 0;
-    bool caretOn_ = true;
+    // Мигание курсора ввода — будильником окна, пока поиск или поле в фокусе и окно активно (без кадров в простое)
+    CaretBlink blink_;
+    static constexpr UINT_PTR kCaretTimer = 2;
+    void updateBlink();
     std::vector<SearchHit> hits_;
     bool searching_ = false;     // идёт поиск: в боковой панели — найденные разделы, в содержимом — результаты
 
@@ -322,12 +330,19 @@ private:
     std::vector<std::pair<std::string, float>> back_, forward_; // история: страница и прокрутка
     std::string highlightRow_;   // найденная поиском строка — подсвечена
     double highlightT_ = 0;
-    std::string focusRow_;
+    std::string focusRow_;       // поле ввода в фокусе (строка Kind::Field страницы или верхнего листа)
+    TextEdit fieldEdit_;         // его правка
+    const Row* focusedField() const;
+    bool textAt(float x, float y) const; // над полем ввода (поиск или строка-поле) — курсор мыши I-beam, как у Mac
+    void focusField(const Row& r, const Font& font, RectF textBox, float x, bool inSheet); // щелчок: фокус, курсор по месту
+    void fieldEdited(TextEdit::Result res);
+    void searchEdited(TextEdit::Result res);
     std::string popupRowId_;     // строка, чьё меню выбора сейчас открыто (кнопка выбора — нажатой)
 
     // Ввод
-    enum class Drag { None, Window, Resize, Slider, Slider2, ScrollContent, ScrollSide };
+    enum class Drag { None, Window, Resize, Slider, Slider2, ScrollContent, ScrollSide, Text };
     Drag drag_ = Drag::None;
+    bool textDragSearch_ = false, textDragSheet_ = false; // Drag::Text: выделяют в поиске / в поле листа
     POINT dragStart_{};
     RECT dragRect_{};
     int dragEdge_ = 0;
@@ -399,6 +414,7 @@ public:
     float height(const Row& r, float width);
     // Прямоугольник главного элемента управления (координаты строки)
     RectF control(const Row& r, RectF row);
+    RectF fieldTextBox(RectF control); // где текст поля ввода внутри его рамки
     RectF checkUnderSlider(const Row& r, RectF row); // флажок под ползунком («Выключить звук»)
     void draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hoverPart, int pressPart, bool rowHover);
     // Часть строки под курсором: 0 — элемент управления, 1..n — флажок/сегмент/плитка/вариант, 100 — ссылка, 101 — «ⓘ», −1 — мимо

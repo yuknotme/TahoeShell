@@ -22,6 +22,10 @@ LRESULT PrefsWindow::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             invalidate(); // полосе прокрутки пора гаснуть
             return 0;
         }
+        if (blink_.onTimer(wp)) {
+            invalidate(); // мигание курсора ввода
+            return 0;
+        }
         break;
     case WM_CLOSE:
         ShowWindow(hwnd_, SW_HIDE);
@@ -36,8 +40,7 @@ LRESULT PrefsWindow::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
                 trafficHover_ = false;
                 pressRow_ = -1;
             }
-            caretT_ = 0;
-            caretOn_ = true;
+            updateBlink();
             shadowDirty_ = true;
             invalidate();
         }
@@ -75,7 +78,8 @@ LRESULT PrefsWindow::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             GetCursorPos(&p);
             ScreenToClient(hwnd_, &p);
             const int e = drag_ == Drag::Resize ? dragEdge_ : resizeEdgeAt((float)p.x, (float)p.y);
-            SetCursor(LoadCursorW(nullptr, e != 0 && sheets_.empty() ? IDC_SIZENS : IDC_ARROW));
+            const bool text = drag_ == Drag::Text || (drag_ == Drag::None && textAt((float)p.x, (float)p.y));
+            SetCursor(LoadCursorW(nullptr, e != 0 && sheets_.empty() ? IDC_SIZENS : text ? IDC_IBEAM : IDC_ARROW));
             return TRUE;
         }
         break;
@@ -177,6 +181,30 @@ void PrefsWindow::testClick(float xPt, float yPt) {
 void PrefsWindow::testMouse(UINT msg, float xPt, float yPt) { onMouse(msg, pt(xPt), pt(yPt), msg == WM_LBUTTONDOWN ? MK_LBUTTON : 0); }
 
 void PrefsWindow::testKey(UINT msg, WPARAM wp) { onKey(msg, wp); }
+
+bool PrefsWindow::textAt(float x, float y) const {
+    const auto& t = T();
+    // Открыт лист — только его поля
+    for (auto it = sheets_.rbegin(); it != sheets_.rend(); ++it) {
+        if ((*it)->closing) continue;
+        const SheetState& s = **it;
+        for (const LaidRow& lr : s.rows)
+            if (s.sheet.groups[lr.group].rows[lr.row].kind == Kind::Field && lr.control.contains(x - s.rect.x, y - s.rect.y)) return true;
+        return false;
+    }
+    const RectF sr{pt(t.sidebarInset + t.searchInset), pt(t.sidebarInset + t.searchTop), pt(t.sidebarWidth - t.searchInset * 2), pt(t.searchHeight)};
+    if (sr.contains(x, y)) return query_.empty() || x <= sr.right() - pt(24); // кроме кнопки «очистить»
+    const float colW = pt(t.sidebarInset * 2 + t.sidebarWidth);
+    if (x < colW || y < pt(t.toolbarHeight)) return false;
+    for (const LaidRow& lr : rows_)
+        if (pageData_.groups[lr.group].rows[lr.row].kind == Kind::Field && lr.control.contains(x, y + rowScroll(lr.group))) return true;
+    return false;
+}
+
+RectF PrefsWindow::testSearchRect() const {
+    const auto& t = T();
+    return RectF{t.sidebarInset + t.searchInset, t.sidebarInset + t.searchTop, t.sidebarWidth - t.searchInset * 2, t.searchHeight};
+}
 
 void PrefsWindow::openPopup(const Row& r, RectF control) {
     if (!env_.menus || r.options.empty()) return;
@@ -296,6 +324,25 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
     const float colW = pt(t.sidebarInset * 2 + t.sidebarWidth);
     RowPainter rp(*this);
 
+    // Выделение протягиванием в поле ввода (поиск, поле страницы или листа)
+    if (drag_ == Drag::Text && (msg == WM_MOUSEMOVE || msg == WM_LBUTTONUP)) {
+        if (msg == WM_LBUTTONUP) {
+            drag_ = Drag::None;
+            return;
+        }
+        if (textDragSearch_) {
+            searchEdited(searchEdit_.mouseDrag(x));
+        } else {
+            float lx = x;
+            for (auto it = sheets_.rbegin(); it != sheets_.rend() && textDragSheet_; ++it)
+                if (!(*it)->closing) {
+                    lx = x - (*it)->rect.x;
+                    break;
+                }
+            fieldEdited(fieldEdit_.mouseDrag(lx));
+        }
+        return;
+    }
     // Перетаскивание (окно, размер, ползунок, полосы прокрутки) — в первую очередь
     if (msg == WM_MOUSEMOVE && drag_ != Drag::None) {
         POINT now;
@@ -383,6 +430,10 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
                 } else if (r.kind == Kind::Custom && r.mouse) {
                     auto mouse = r.mouse; // может перестроить лист
                     mouse(WM_LBUTTONDOWN, lx - lr.rect.x, ly - lr.rect.y);
+                } else if (r.kind == Kind::Field) {
+                    focusField(r, font(T().textSize), rp.fieldTextBox(lr.control), lx, true);
+                    invalidate();
+                    return;
                 }
                 layoutSheet(s);
                 invalidate();
@@ -482,11 +533,17 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
         // Поиск
         const RectF sr{pt(t.sidebarInset + t.searchInset), pt(t.sidebarInset + t.searchTop), pt(t.sidebarWidth - t.searchInset * 2), pt(t.searchHeight)};
         if (sr.contains(x, y)) {
-            if (!query_.empty() && x > sr.right() - pt(24)) setQuery(L"");
             searchFocused_ = true;
-            caretT_ = 0;
-            caretOn_ = true;
             focusRow_.clear();
+            if (!query_.empty() && x > sr.right() - pt(24)) {
+                setQuery(L"");
+            } else {
+                // Щелчок ставит курсор, двойной — выделяет слово, тройной — всё, протягивание — выделение
+                drag_ = Drag::Text;
+                textDragSearch_ = true;
+                searchEdited(searchEdit_.mouseDown(x, GetKeyState(VK_SHIFT) < 0));
+            }
+            updateBlink();
             invalidate();
             return;
         }
@@ -548,7 +605,9 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
                                       pt(env_.cfg->theme().slider.grabSlop));
                     sliderDragTo(r, rr, x, part == 2, false);
                 } else if (r.kind == Kind::Field) {
-                    focusRow_ = r.id;
+                    // Щелчок в поле: фокус и курсор по месту щелчка (x поля — в координатах окна, как и строки)
+                    pressRow_ = -1;
+                    focusField(r, font(T().textSize), rp.fieldTextBox(rows_[i].control), x, false);
                 } else if (opensMenuOnPress(r, part)) {
                     // [M] Кнопка выбора открывает меню сразу, на нажатии (NSPopUpButton): щелчок оставляет его открытым,
                     // «нажал — повёл — отпустил» выбирает пункт
@@ -769,6 +828,54 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
 
 bool PrefsWindow::onKey(UINT msg, WPARAM wp) {
     const bool ctrl = GetKeyState(VK_CONTROL) < 0;
+    // Поле ввода в фокусе (страница или лист): буквы, курсор, выделение и буфер обмена — в него (ui/TextEdit.h). Enter и
+    // Esc — дальше: у листа это основная кнопка и отмена
+    if (focusedField()) {
+        if (msg == WM_KEYDOWN && wp == VK_TAB) {
+            // Tab — к следующему полю, Shift+Tab — к предыдущему (как у Mac); текст поля выделяется целиком
+            const std::vector<Group>* groups = &pageData_.groups;
+            for (auto it = sheets_.rbegin(); it != sheets_.rend(); ++it)
+                if (!(*it)->closing) {
+                    groups = &(*it)->sheet.groups;
+                    break;
+                }
+            std::vector<const Row*> fields;
+            for (const Group& g : *groups)
+                for (const Row& r : g.rows)
+                    if (r.kind == Kind::Field && r.enabled) fields.push_back(&r);
+            size_t at = 0;
+            for (size_t i = 0; i < fields.size(); ++i)
+                if (fields[i]->id == focusRow_) at = i;
+            if (fields.size() > 1) {
+                const Row& next = *fields[(at + (GetKeyState(VK_SHIFT) < 0 ? fields.size() - 1 : 1)) % fields.size()];
+                focusRow_ = next.id;
+                fieldEdit_.reset(next.text ? next.text() : L"");
+                fieldEdit_.setSecure(next.secure);
+            }
+            fieldEdit_.selectAll();
+            fieldEdited(TextEdit::Result::Moved);
+            return true;
+        }
+        if (msg == WM_KEYDOWN && wp != VK_RETURN && wp != VK_ESCAPE) {
+            const TextEdit::Result res = fieldEdit_.keyDown(wp);
+            if (res != TextEdit::Result::Ignored) {
+                fieldEdited(res);
+                return true;
+            }
+        } else if (msg == WM_CHAR) {
+            const wchar_t c = (wchar_t)wp;
+            if (c != 13 && c != 27 && c != 9) fieldEdited(fieldEdit_.character(c));
+            return true;
+        }
+        if (msg == WM_KEYDOWN && wp == VK_ESCAPE && sheets_.empty()) {
+            focusRow_.clear(); // Esc на странице — поле отпускает фокус
+            updateBlink();
+            invalidate();
+            return true;
+        }
+    }
+    // Лист: буквы мимо его полей не уходят в поиск за ним
+    if (!sheets_.empty() && msg == WM_CHAR) return true;
     // Лист: Enter — основная кнопка, Esc — отмена
     if (!sheets_.empty() && msg == WM_KEYDOWN) {
         SheetState& s = *sheets_.back();
@@ -797,12 +904,13 @@ bool PrefsWindow::onKey(UINT msg, WPARAM wp) {
         // ⌘F — поиск, ⌘W — закрыть, ⌘[ и ⌘] — назад и вперёд (как на Mac; ⌘ = Ctrl)
         if (ctrl && (wp == 'F' || wp == 'L')) {
             searchFocused_ = true;
-            caretT_ = 0;
-            caretOn_ = true;
+            focusRow_.clear();
+            searchEdit_.selectAll(); // ⌘F у Mac выделяет набранное — новый поиск заменяет его
+            updateBlink();
             invalidate();
             return true;
         }
-        if (ctrl && wp == 'W') {
+        if (ctrl && (wp == 'W' || wp == 'Q')) { // ⌘W и ⌘Q: «Системные настройки» закрываются вместе с окном, как у Mac
             PostMessageW(hwnd_, WM_CLOSE, 0, 0);
             return true;
         }
@@ -859,40 +967,26 @@ bool PrefsWindow::onKey(UINT msg, WPARAM wp) {
             invalidate();
             return true;
         }
-        if (wp == VK_BACK) {
-            if (!query_.empty()) setQuery(query_.substr(0, query_.size() - 1));
-            return true;
-        }
-        if (ctrl && wp == 'V') {
-            // Вставка из буфера обмена в поиск
-            if (OpenClipboard(hwnd_)) {
-                if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) {
-                    if (auto* s = (const wchar_t*)GlobalLock(h)) {
-                        std::wstring add = s;
-                        add.erase(std::remove_if(add.begin(), add.end(), [](wchar_t c) { return c < 0x20; }), add.end());
-                        GlobalUnlock(h);
-                        setQuery(query_ + add);
-                    }
-                }
-                CloseClipboard();
-            }
-            return true;
-        }
-        return false;
+        // Поле поиска: ← →, Home/End, Delete, Ctrl+A/C/X/V/Z (Backspace и буквы — в WM_CHAR)
+        const TextEdit::Result res = searchEdit_.keyDown(wp);
+        searchEdited(res);
+        return res != TextEdit::Result::Ignored;
     }
     if (msg == WM_CHAR) {
         const wchar_t c = (wchar_t)wp;
         if (!searchFocused_) {
-            // Печать без фокуса — в поиск (как у Mac: ⌘F не обязателен)
+            // Печать без фокуса — в поиск, в конец набранного (как у Mac: ⌘F не обязателен)
             if (c >= 0x20 && c != 0x7F && !ctrl) {
                 searchFocused_ = true;
-                setQuery(query_ + c);
+                searchEdit_.moveToEnd();
+                searchEdited(searchEdit_.character(c));
+                updateBlink();
                 return true;
             }
             return false;
         }
-        if (ctrl) return true;
-        if (c >= 0x20 && c != 0x7F) setQuery(query_ + c);
+        if (c == 13 || c == 27 || c == 9) return true; // Enter, Esc, Tab — не текст (их ведёт WM_KEYDOWN)
+        searchEdited(searchEdit_.character(c));
         return true;
     }
     return false;

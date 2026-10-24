@@ -4,6 +4,7 @@
 #include "ui/Controls.h"
 #include "ui/GlassPopup.h"
 #include "ui/SmoothScroll.h"
+#include "ui/TextEdit.h"
 
 namespace tahoe {
 
@@ -51,9 +52,11 @@ protected:
     void drawContent(ID2D1DeviceContext* d2d, float appear) override;
     std::vector<RECT> hitRects() override;
     void onMouse(UINT msg, POINT local) override;
+    LPCWSTR cursorAt(POINT local) override;
     bool onKeyMsg(UINT msg, WPARAM wp) override;
     bool tickContent(double dt) override;
     void onActivated(bool active) override;
+    void onTimer(UINT_PTR id) override;
 
 private:
     struct Item {
@@ -76,6 +79,8 @@ private:
     void layout();
     bool matches(const ControlInfo& c, const std::wstring& q) const;
     void setQuery(std::wstring q);
+    void edited(TextEdit::Result r); // поле поиска изменилось (или сдвинулся курсор)
+    void updateBlink();              // курсор мигает, пока поиск в фокусе и окно активно
     void selectCategory(int category);
     void clampScroll();
     void wheel(int delta, bool sidebar); // колесо: плавно прокрутить содержимое или боковую панель
@@ -104,10 +109,12 @@ private:
     SmoothScroll scroll_, sideScroll_;    // содержимое и боковая панель, px
     int category_ = -1;                   // выбранный раздел, −1 — все
     std::wstring query_;
+    TextEdit edit_;                       // поле поиска (курсор, выделение); query_ — то, что уже ищется
+    bool selectingText_ = false;          // протягивают выделение в поле
     bool searchFocused_ = true;
     bool active_ = true;
-    double caretT_ = 0;
-    bool caretOn_ = true;
+    CaretBlink blink_;
+    static constexpr UINT_PTR kCaretTimer = 1;
     bool lightTiles_ = true;              // белое содержимое плиток (над тёмным фоном)
 
     int hover_ = -1;                      // элемент под курсором («+» у него)

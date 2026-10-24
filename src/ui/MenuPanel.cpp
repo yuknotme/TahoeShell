@@ -1,5 +1,6 @@
 #include "platform/CaptureVisibility.h"
 #include "ui/MenuPanel.h"
+#include "core/Lang.h"
 #include "core/Log.h"
 #include "core/Stats.h"
 #include "render/Draw2D.h"
@@ -109,7 +110,7 @@ void MenuPanel::layoutRows() {
 }
 
 void MenuPanel::open(std::vector<MenuItem> items, POINT anchor, int flipRightX, const MonitorInfo& monitor, Backdrop* backdrop,
-                     bool above) {
+                     MenuPlace place) {
     ensureWindow();
     items_ = std::move(items);
     monitor_ = monitor;
@@ -123,14 +124,18 @@ void MenuPanel::open(std::vector<MenuItem> items, POINT anchor, int flipRightX, 
     margin_ = std::ceil((gs.shadowRadius * 2 + std::abs(gs.shadowOffsetY)) * scale_);
     int w = (int)width_, h = (int)height_;
     int x = anchor.x, y = anchor.y;
-    if (above) {
+    if (place == MenuPlace::Above) {
         x = anchor.x - w / 2;
         y = anchor.y - h;
+    } else if (place == MenuPlace::Right || place == MenuPlace::Left) {
+        x = place == MenuPlace::Right ? anchor.x : anchor.x - w;
+        y = anchor.y - h / 2;
     }
     const RECT& work = monitor.work;
     if (x + w > work.right) x = flipRightX >= 0 ? flipRightX - w : work.right - w;
     x = std::max<int>(x, work.left);
-    if (y + h > work.bottom && !above) y = std::max<int>(work.top, work.bottom - h);
+    if (y + h > work.bottom && place != MenuPlace::Above) y = std::max<int>(work.top, work.bottom - h);
+    if (place == MenuPlace::Right || place == MenuPlace::Left) y = std::max<int>(y, work.top);
     y = std::max<int>(y, monitor.rect.top);
     content_ = RECT{x, y, x + w, y + h};
     int m = (int)margin_;
@@ -209,6 +214,19 @@ int MenuPanel::moveHighlight(int direction) {
         }
     }
     return highlight_;
+}
+
+int MenuPanel::findPrefix(const std::wstring& prefix) const {
+    if (prefix.empty()) return -1;
+    for (int i = 0; i < (int)items_.size(); ++i) {
+        if (!items_[i].selectable()) continue;
+        const std::wstring title = lang::tr(items_[i].title);
+        if (title.size() >= prefix.size() &&
+            CompareStringEx(LOCALE_NAME_USER_DEFAULT, NORM_IGNORECASE, title.c_str(), (int)prefix.size(), prefix.c_str(), (int)prefix.size(),
+                            nullptr, nullptr, 0) == CSTR_EQUAL)
+            return i;
+    }
+    return -1;
 }
 
 void MenuPanel::blink(std::function<void()> done) {

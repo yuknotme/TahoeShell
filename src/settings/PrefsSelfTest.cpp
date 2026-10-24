@@ -20,7 +20,7 @@ struct GalleryState {
     bool ck[3] = {true, false, true};
     std::string popup = "b", seg = "1", radio = "a", tile = "light", swatch = "blue", list = "2";
     double slider = 0.6, slider2 = 0.3, step = 3;
-    std::wstring field = L"Текст";
+    std::wstring field = L"Текст", secret;
 } g_gallery;
 
 } // namespace
@@ -127,7 +127,15 @@ void registerGallery(Registry& r) {
             Sheet sh;
             sh.title = L"Лист";
             sh.message = L"Лист появляется по центру окна, окно бледнеет.";
-            sh.groups.push_back(group({toggle("g.sheet.sw", L"Переключатель в листе", [] { return true; }, [](bool) {})}));
+            Row pw;
+            pw.kind = Kind::Field;
+            pw.id = "g.sheet.field";
+            pw.title = L"Пароль";
+            pw.placeholder = L"пароль";
+            pw.secure = true;
+            pw.text = [] { return g_gallery.secret; };
+            pw.setText = [](const std::wstring& t) { g_gallery.secret = t; };
+            sh.groups.push_back(group({toggle("g.sheet.sw", L"Переключатель в листе", [] { return true; }, [](bool) {}), pw}));
             sh.buttons = {{L"Отменить", {}, false, true}, {L"Готово", {}, true}};
             c.sheet(std::move(sh));
         }));
@@ -368,13 +376,49 @@ void PrefsApp::startSelfTest() {
         const Page& pg = win_.currentPage();
         if (!pg.buttons.empty() && pg.buttons.front().action) pg.buttons.front().action();
         check(win_.sheetOpen(), "sheet opens");
+        // [M] Лист с полем (пароль сети) — курсор сразу в поле: печать идёт в него, а не в поиск за листом
+        check(win_.testFocusedRow() == "g.sheet.field", "sheet: its text field has the focus at once");
+        for (wchar_t ch : std::wstring(L"pw1")) win_.testKey(WM_CHAR, ch);
+        check(g_gallery.secret == L"pw1", "sheet: typing goes into the sheet's field");
+        check(win_.testQuery().empty(), "sheet: typing does not leak into the search behind the sheet");
     });
     step(600, shot("gallery-sheet"));
     step(100, [this] {
         win_.testKey(WM_KEYDOWN, VK_ESCAPE);
         check(true, "Esc closes the sheet");
     });
-    step(500, [this] { check(!win_.sheetOpen(), "sheet is gone after Esc"); });
+    step(500, [this] {
+        check(!win_.sheetOpen(), "sheet is gone after Esc");
+        check(win_.testFocusedRow().empty(), "closing the sheet takes the focus from its field");
+        g_gallery.secret.clear();
+    });
+    // Поле ввода страницы: щелчок — фокус и курсор по месту щелчка (за концом текста — в конце), печать — в поле,
+    // Home, ← →, Backspace посреди текста; Esc отпускает фокус
+    step(100, [this] { win_.testReveal("g.field"); });
+    step(100, [this] {
+        RectF r;
+        const bool found = win_.testFindControl("g.field", r);
+        check(found, "gallery: text field is laid out");
+        if (!found) return;
+        win_.testClick(r.right() - 12, r.y + r.h / 2);
+        check(win_.testFocusedRow() == "g.field", "text field: a click gives it the focus");
+        win_.testKey(WM_CHAR, L'1');
+        check(g_gallery.field == L"Текст1", "text field: typing after the text appends");
+        win_.testKey(WM_KEYDOWN, VK_HOME);
+        win_.testKey(WM_CHAR, L'0');
+        check(g_gallery.field == L"0Текст1", "text field: Home puts the caret at the start");
+        win_.testKey(WM_KEYDOWN, VK_RIGHT);
+        win_.testKey(WM_CHAR, 8);
+        check(g_gallery.field == L"0екст1", "text field: → moves the caret, Backspace deletes before it");
+        check(win_.testQuery().empty(), "text field: typing does not go to the search");
+    });
+    step(300, shot("gallery-field-focused"));
+    step(100, [this] {
+        win_.testKey(WM_KEYDOWN, VK_ESCAPE);
+        check(win_.testFocusedRow().empty(), "text field: Esc gives up the focus");
+        g_gallery.field = L"Текст";
+        win_.refresh();
+    });
     // Предупреждение с двумя кнопками («Выйти из TahoeShell?»): кнопки рядом, Esc — отмена
     step(100, [this] {
         win_.navigate("general/about");
@@ -391,9 +435,16 @@ void PrefsApp::startSelfTest() {
         check(!win_.sheetOpen(), "Esc cancels the alert");
         win_.navigate("test/gallery");
     });
-    // Поиск: «яркость» → «Дисплеи»; Esc очищает
+    // Поиск: «яркость» (по-английски «brightness») → «Дисплеи»; Esc очищает
     step(100, [this] {
-        win_.setQuery(L"яркост");
+        // Поиск правится как текст: пропущенную букву посреди слова вставляют, вернувшись стрелкой, не стирая хвост
+        const RectF sr = win_.testSearchRect();
+        win_.testClick(sr.x + 40, sr.y + sr.h / 2);
+        const std::wstring typed = lang::en() ? L"brghtnes" : L"яркст", want = lang::en() ? L"brightnes" : L"яркост";
+        for (wchar_t ch : typed) win_.testKey(WM_CHAR, ch);
+        for (int i = 0; i < (lang::en() ? 6 : 2); ++i) win_.testKey(WM_KEYDOWN, VK_LEFT);
+        win_.testKey(WM_CHAR, lang::en() ? L'i' : L'о');
+        check(win_.testQuery() == want, "search: the caret moves with arrows, a letter goes in the middle");
         check(win_.sideCount() >= 1, "search keeps panes that match");
         check(win_.page() == "displays" || win_.page().rfind("displays", 0) == 0, "search opens the first matching pane");
     });
@@ -553,9 +604,31 @@ void PrefsApp::startSelfTest() {
         testLog_ += tail;
         writeFileUtf8(dir + L"\\settings-selftest.log", testLog_);
         if (lang::en()) {
-            // Английская самопроверка: строки без перевода (кириллица, которой нет в config/lang/en.json)
+            // Английская самопроверка: строки без перевода (кириллица, которой нет в config/lang/en.json). Подписи
+            // галереи элементов (тестовая страница) не переводятся — их в списке нет
+            std::vector<std::wstring> gallery;
+            const Page gp = build("test/gallery");
+            gallery.push_back(gp.title);
+            for (const Group& g : gp.groups) {
+                gallery.push_back(g.title);
+                for (const Row& r : g.rows) {
+                    for (const std::wstring* t : {&r.title, &r.title2, &r.desc, &r.value, &r.subtitle, &r.placeholder})
+                        gallery.push_back(*t);
+                    for (const Option& o : r.options) gallery.push_back(o.title);
+                }
+            }
+            for (const FooterButton& fb : gp.buttons) gallery.push_back(fb.title);
+            for (const wchar_t* t : {L"Лист", L"Лист появляется по центру окна, окно бледнеет.", L"Переключатель в листе", L"Галерея",
+                                     L"Все элементы управления «Системных настроек» во всех состояниях."})
+                gallery.push_back(t);
+            auto fromGallery = [&gallery](const std::wstring& s) {
+                for (const std::wstring& g : gallery)
+                    if (!g.empty() && s.rfind(g, 0) == 0) return true; // и с приписанной ссылкой «Подробнее…»
+                return false;
+            };
             std::string text;
-            for (const std::wstring& s : lang::missing()) text += narrow(s) + "\n";
+            for (const std::wstring& s : lang::missing())
+                if (!fromGallery(s)) text += narrow(s) + "\n";
             writeFileUtf8(dir + L"\\lang-missing.txt", text);
         }
         PostMessageW(wnd_, WM_CLOSE, 0, 0);

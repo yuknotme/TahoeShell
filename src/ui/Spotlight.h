@@ -3,6 +3,7 @@
 #include "platform/IconLoader.h"
 #include "platform/SearchService.h"
 #include "ui/GlassPopup.h"
+#include "ui/TextEdit.h"
 
 namespace tahoe {
 
@@ -27,6 +28,8 @@ public:
     bool onIconReady(uint64_t id, IconImage& img);
     // Самопроверка
     void testType(const std::wstring& text);
+    void testKey(WPARAM vk) { onKeyMsg(WM_KEYDOWN, vk); }
+    const TextEdit& testEdit() const { return edit_; }
     int resultCount() const { return (int)results_.size(); }
     std::wstring resultTitle(int i) const { return i >= 0 && i < (int)results_.size() ? results_[i].title : L""; }
 
@@ -35,8 +38,10 @@ protected:
     void drawContent(ID2D1DeviceContext* d2d, float appear) override;
     std::vector<RECT> hitRects() override;
     void onMouse(UINT msg, POINT local) override;
+    LPCWSTR cursorAt(POINT local) override; // над строкой поиска — курсор ввода текста
     bool onKeyMsg(UINT msg, WPARAM wp) override;
     bool tickContent(double dt) override;
+    void onTimer(UINT_PTR id) override;
 
 private:
     struct Icon {
@@ -44,9 +49,11 @@ private:
         ComPtr<ID2D1Bitmap> bitmap;
     };
     void setQuery(std::wstring q);
+    void edited(TextEdit::Result r); // поле поиска изменилось (или сдвинулся курсор)
     void rebuild();
     bool wanted(const SearchItem& it) const; // результат этого вида включён в настройках Spotlight
     void launch(int index);
+    void reveal(int index); // показать в Проводнике (⌘↩)
     RectF panelRect(float appear) const; // текущая форма (px, координаты содержимого)
     float targetHeightPt() const;
     int rowAt(POINT p) const;
@@ -55,12 +62,14 @@ private:
     SearchService* search_ = nullptr;
     IconLoader* icons_ = nullptr;
     std::wstring query_;
+    TextEdit edit_;               // поле поиска (курсор, выделение); query_ — то, что уже ищется
+    bool selectingText_ = false;  // протягивают выделение в поле
     std::vector<SearchItem> quick_, files_, results_;
     uint64_t fileGen_ = 0;
     int sel_ = 0;
     Spring height_{0}, width_{0}; // pt
-    double caret_ = 0;
-    bool caretOn_ = true;
+    CaretBlink blink_;            // мигание курсора ввода (будильник окна, без кадров в простое)
+    static constexpr UINT_PTR kCaretTimer = 1;
     float maxW_ = 0, maxH_ = 0;   // pt — размер окна под самую большую панель
     std::unordered_map<std::wstring, Icon> iconCache_;
 };

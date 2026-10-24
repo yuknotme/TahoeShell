@@ -275,7 +275,9 @@ void InfoWindow::load() {
             d.fileSystem = (attr & SFGAO_FILESYSTEM) != 0;
             if (d.fileSystem && SUCCEEDED(si->GetDisplayName(SIGDN_FILESYSPATH, &s))) d.path = takeStr(s);
             if (SUCCEEDED(si->GetString(PKEY_ItemTypeText, &s))) d.kind = takeStr(s);
-            if (d.folder && d.fileSystem) d.kind = L"Папка"; // у Windows — на её языке («File folder»), у Finder — «Папка»
+            // У Windows тип папки — на её языке («File folder»), у Finder — «Папка» на языке интерфейса (пусто — «Тип:»
+            // переводит сам)
+            if (d.folder && d.fileSystem) d.kind.clear();
             si->GetFileTime(PKEY_DateCreated, &d.created);
             si->GetFileTime(PKEY_DateModified, &d.modified);
             si->GetFileTime(PKEY_DateAccessed, &d.accessed);

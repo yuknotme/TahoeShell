@@ -27,6 +27,8 @@ void Spotlight::toggle(const MonitorInfo& monitor, Backdrop* backdrop) {
     const int cx = (monitor.rect.left + monitor.rect.right) / 2;
     const int top = monitor.rect.top + (int)std::round((monitor.rect.bottom - monitor.rect.top) * t.top);
     RECT content{cx - w / 2, top, cx - w / 2 + w, top + h};
+    // Как у Mac: Spotlight открывается с прошлым запросом, выделенным целиком, — набор заменяет его, ↵ ищет снова
+    const std::wstring last = query_;
     query_.clear();
     quick_.clear();
     files_.clear();
@@ -36,10 +38,14 @@ void Spotlight::toggle(const MonitorInfo& monitor, Backdrop* backdrop) {
     width_.snap(t.width);
     height_.setEpsilon(0.05);
     width_.setEpsilon(0.05);
-    caret_ = 0;
-    caretOn_ = true;
     if (search_) search_->refreshApps();
     show(content, monitor, backdrop);
+    blink_.start(inputWindow(), kCaretTimer, env_.cfg->motion().caretBlink);
+    edit_.set(L"");
+    if (!last.empty()) {
+        setQuery(last);
+        edit_.selectAll();
+    }
     updateHitRegion();
 }
 
@@ -63,13 +69,20 @@ bool Spotlight::wanted(const SearchItem& it) const {
 
 void Spotlight::setQuery(std::wstring q) {
     query_ = std::move(q);
-    caret_ = 0;
-    caretOn_ = true;
+    if (edit_.text() != query_) edit_.set(query_);
+    blink_.restart();
     quick_ = search_ ? search_->quick(query_) : std::vector<SearchItem>{};
     std::erase_if(quick_, [this](const SearchItem& it) { return !wanted(it); });
     files_.clear();
     if (search_) fileGen_ = search_->requestFiles(query_);
     rebuild();
+}
+
+void Spotlight::edited(TextEdit::Result r) {
+    if (r == TextEdit::Result::Ignored) return;
+    blink_.restart(); // пока печатают и водят курсор, он не мигает
+    if (edit_.text() != query_) setQuery(edit_.text());
+    else invalidate();
 }
 
 void Spotlight::filesReady(uint64_t generation) {
@@ -123,17 +136,14 @@ bool Spotlight::tickContent(double dt) {
     bool anim = height_.step(dt);
     anim |= width_.step(dt);
     if (anim) updateHitRegion();
-    if (isOpen()) {
-        // Мигание курсора ввода
-        caret_ += dt;
-        if (caret_ >= env_.cfg->motion().caretBlink) {
-            caret_ = 0;
-            caretOn_ = !caretOn_;
-            invalidate();
-        }
-        return true;
-    }
+    if (!isOpen()) blink_.stop();
     return anim;
+}
+
+void Spotlight::onTimer(UINT_PTR id) {
+    if (!blink_.onTimer(id)) return;
+    if (isOpen()) invalidate(); // мигание курсора ввода
+    else blink_.stop();
 }
 
 void Spotlight::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, float a) {
@@ -234,15 +244,22 @@ void Spotlight::drawContent(ID2D1DeviceContext* d2d, float a) {
         }
     }
     const float maxText = r.right() - pt(20) - tx;
-    float typed = 0;
-    if (query_.empty()) text(L"Поиск Spotlight", t.fontSize, DWRITE_FONT_WEIGHT_REGULAR, tx, baseline, maxText, col(pal.tertiaryLabel, a));
-    else typed = text(query_, t.fontSize, DWRITE_FONT_WEIGHT_REGULAR, tx, baseline, maxText, col(pal.label, a), TextAlign::Leading, true);
-    if (caretOn_ && isOpen()) {
-        // Пустое поле — курсор перед подсказкой, чтобы не наезжать на первую букву
-        const float cxp = query_.empty() ? tx - pt(3) : tx + typed + pt(1);
+    if (edit_.empty()) text(L"Поиск Spotlight", t.fontSize, DWRITE_FONT_WEIGHT_REGULAR, tx, baseline, maxText, col(pal.tertiaryLabel, a));
+    {
+        // Набранное: курсор где угодно, выделение, длинный запрос прокручивается за курсором (ui/TextEdit.h)
+        TextEdit::Style st;
+        st.text = col(pal.label, a);
+        st.selection = col(pal.textSelection, a);
+        st.caret = col(pal.tint, a); // курсор ввода — цветом акцента, как у Mac
+        st.caretWidth = std::max(1.0f, pt(2));
         const float ch = pt(t.fontSize) * 0.95f;
-        brush_->SetColor(col(pal.tint, a)); // курсор ввода — цветом акцента, как у Mac
-        d2d->FillRectangle(D2D1::RectF(cxp, capY - ch * 0.5f, cxp + std::max(1.0f, pt(2)), capY + ch * 0.5f), brush_.Get());
+        st.caretTop = capY - ch * 0.5f;
+        st.caretBottom = capY + ch * 0.5f;
+        st.emptyCaretDx = -pt(2); // пустое поле — курсор перед подсказкой, чтобы не наезжать на первую букву
+        st.endPad = pt(3);
+        st.focused = isOpen();
+        st.caretOn = blink_.on();
+        edit_.draw(d2d, brush_.Get(), probe, RectF{tx, r.y, maxText, barH}, st);
     }
 
     // Результаты — проявляются по мере раскрытия панели
@@ -313,7 +330,24 @@ int Spotlight::rowAt(POINT p) const {
     return i >= 0 && i < (int)results_.size() ? i : -1;
 }
 
+LPCWSTR Spotlight::cursorAt(POINT p) {
+    const auto& t = env_.cfg->theme().spotlight;
+    const RectF r = panelRect(1.0f);
+    return p.x >= r.x + pt(t.textX) && p.x <= r.right() && p.y >= r.y && p.y < r.y + pt(t.barHeight) ? IDC_IBEAM : nullptr;
+}
+
 void Spotlight::onMouse(UINT msg, POINT p) {
+    // Строка поиска: щелчок ставит курсор, двойной — выделяет слово, тройной — всё, протягивание — выделение
+    if (msg == WM_LBUTTONDOWN && cursorAt(p)) {
+        selectingText_ = true;
+        edited(edit_.mouseDown((float)p.x, GetKeyState(VK_SHIFT) < 0));
+        return;
+    }
+    if (selectingText_) {
+        if (msg == WM_MOUSEMOVE) edited(edit_.mouseDrag((float)p.x));
+        if (msg == WM_LBUTTONUP) selectingText_ = false;
+        return;
+    }
     int i = rowAt(p);
     if (msg == WM_MOUSEMOVE && i >= 0 && i != sel_) {
         sel_ = i;
@@ -335,7 +369,10 @@ bool Spotlight::onKeyMsg(UINT msg, WPARAM wp) {
             invalidate();
             return true;
         }
-        return false;
+        // Поле поиска: ← →, Home/End, Delete, Ctrl+A/C/X/V/Z
+        const TextEdit::Result r = edit_.keyDown(wp);
+        edited(r);
+        return r != TextEdit::Result::Ignored;
     }
     if (msg != WM_CHAR) return false;
     const wchar_t c = (wchar_t)wp;
@@ -347,40 +384,24 @@ bool Spotlight::onKeyMsg(UINT msg, WPARAM wp) {
     case 13:
         launch(sel_);
         return true;
-    case 8:
-        if (!query_.empty()) {
-            std::wstring q = query_;
-            q.pop_back();
-            setQuery(q);
-        }
-        return true;
-    case 127: { // Ctrl+Backspace — удалить слово
-        std::wstring q = query_;
-        while (!q.empty() && q.back() == L' ') q.pop_back();
-        while (!q.empty() && q.back() != L' ') q.pop_back();
-        setQuery(q);
+    case 10: // Ctrl+Enter — ⌘↩ у Mac: показать файл, папку или программу в Проводнике (в Finder)
+        reveal(sel_);
         return true;
     }
-    case 22: // Ctrl+V
-        if (OpenClipboard(nullptr)) {
-            if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) {
-                if (auto* s = static_cast<const wchar_t*>(GlobalLock(h))) {
-                    std::wstring add = s;
-                    GlobalUnlock(h);
-                    for (auto& ch : add)
-                        if (ch == L'\r' || ch == L'\n' || ch == L'\t') ch = L' ';
-                    setQuery(query_ + add);
-                }
-            }
-            CloseClipboard();
-        }
-        return true;
-    }
-    if (c >= 32) {
-        setQuery(query_ + c);
-        return true;
-    }
+    edited(edit_.character(c)); // буквы, Backspace (Ctrl+Backspace — слово)
     return true;
+}
+
+void Spotlight::reveal(int index) {
+    if (index < 0 || index >= (int)results_.size()) return;
+    const SearchItem it = results_[index];
+    // Только то, что лежит на диске (файл, папка, ярлык или программа); у действий и разделов настроек места нет
+    const std::wstring& p = it.target;
+    const bool onDisk = p.size() > 2 && ((p[1] == L':' && (p[2] == L'\\' || p[2] == L'/')) || (p[0] == L'\\' && p[1] == L'\\'));
+    if (!onDisk) return;
+    hide(true);
+    if (search_) search_->noteLaunch(it);
+    revealInExplorer(p);
 }
 
 void Spotlight::launch(int index) {

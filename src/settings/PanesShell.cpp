@@ -307,10 +307,14 @@ void registerShellPanes(Registry& r) {
         };
         sizes.keywords = {"увеличение", "magnification", "размер dock"};
 
-        // [M] s8: «Расположение Dock на экране — Слева / Внизу / Справа». Dock TahoeShell — только внизу
+        // [M] s8: «Расположение Dock на экране — Слева / Внизу / Справа»
         Row position = popup("dock.position", L"Расположение Dock на экране", {opt("left", L"Слева"), opt("bottom", L"Внизу"), opt("right", L"Справа")},
-                             [] { return std::string("bottom"); }, [](const std::string&) {});
-        position.options[0].enabled = position.options[2].enabled = false;
+                             [&th] {
+                                 return std::string(th.dock.position == DockEdge::Left    ? "left"
+                                                    : th.dock.position == DockEdge::Right ? "right"
+                                                                                          : "bottom");
+                             },
+                             [c](const std::string& v) { c.setUser("theme.dock.position", Json(v)); });
         position.keywords = {"положение", "слева", "справа", "position"};
         // [M] s8: двойное нажатие на строку заголовка любого окна — делает оболочка (хук мыши, app/WindowActions.cpp)
         Row title = popup("windows.titleDoubleClick", L"Действие при двойном нажатии на строку заголовка окна",

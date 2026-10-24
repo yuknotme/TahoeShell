@@ -105,6 +105,8 @@ struct Palette {
     Color groupSeparator{1, 1, 1, 0.07f};           // линия между строками группы
     Color toolbarButton{0.22f, 0.22f, 0.235f, 1};   // кнопки панели инструментов окна («назад / вперёд»)
     Color trafficInactive{0.30f, 0.30f, 0.31f, 1};  // светофор окна не в фокусе
+    // Выделенный текст в поле ввода (ui/TextEdit.h): в окне в фокусе — оттенок акцента, не в фокусе — серый
+    Color textSelection{0.247f, 0.388f, 0.545f, 1}, textSelectionInactive{0.275f, 0.275f, 0.275f, 1};
     // Стеклянная (зажатая) ручка ползунка — одна на всю оболочку (ui/Slider.h): белая середина и бока (edge — с мягким
     // спадом внутрь), кромка 1 px внутри по низу (rimLight) и справа (rimSide), снаружи по верху (rimShade), свечение
     // или тень под стеклом (glow). Значения по умолчанию — тёмного оформления [M] s8 #462
@@ -218,6 +220,8 @@ struct MenuTheme {
 };
 
 enum class IconStyle { Auto, Plate, Original };
+// Край экрана, у которого стоит Dock («Расположение Dock на экране» [M]: слева, внизу, справа)
+enum class DockEdge { Bottom, Left, Right };
 enum class GlassDebug { Off = 0, Mask, Normals, Displacement, Specular };
 
 // Геометрия Dock в пропорциях от видимого размера иконки — так в Tahoe (замер [M])
@@ -261,6 +265,8 @@ struct DockTheme {
     float tooltipFontSize = 13;
     float tooltipPaddingH = 10;
     float tooltipPaddingV = 4;
+    float tooltipMaxWidth = 300;   // подпись у Dock слева и справа (она сбоку от значка) — не шире, pt
+    DockEdge position = DockEdge::Bottom;
     IconStyle iconStyle = IconStyle::Auto;
     bool reserveSpace = true;
     // Куда сворачиваются окна: в Dock справа (миниатюра окна, как в macOS по умолчанию) или в значок приложения
@@ -660,6 +666,7 @@ struct Motion {
         double submenuDelay = 0.08;
         double asyncWait = 0.15; // подменю, чьи пункты приходят позже: дольше — сначала «Загрузка…»
         double clickToOpen = 0.30; // меню на нажатии: отпустили быстрее, не сдвинув мышь, — щелчок, меню остаётся открытым
+        double typeSelectPause = 1.0; // набор букв в меню (type-select): пауза дольше — набор заново
         SpringParams barTextColor{0.35, 1.0};
         // Автоскрытие строки меню: курсор у верхнего края дольше barShowDelay — выезжает; ушёл — уезжает через barHideDelay
         double barShowDelay = 0.15, barHideDelay = 0.25;
@@ -757,6 +764,7 @@ public:
     void setAutohideForTest(bool on) { motion_.dock.autohide = on; }
     void setMenuBarAutohideForTest(std::string mode) { theme_.menuBar.autohide = std::move(mode); }
     void setShowRecentsForTest(bool on) { theme_.dock.showRecents = on; }
+    void setDockEdgeForTest(DockEdge e) { theme_.dock.position = e; }
     void setUserForTest(const std::string& path, Json v) { user_.setPath(path, std::move(v)); } // только в памяти
     void setMissionShortcutsForTest(std::array<Theme::MissionShortcut, 3> s) { theme_.missionShortcuts = std::move(s); }
     // Самопроверка «Рабочего стола и Dock» (только в памяти)

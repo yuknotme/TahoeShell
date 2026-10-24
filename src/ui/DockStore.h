@@ -14,6 +14,9 @@ struct PinnedEntry {
     std::wstring exe;      // для сопоставления с окнами (нижний регистр)
     std::wstring aumid;    // для сопоставления с окнами (нижний регистр)
     std::wstring icon;     // своя картинка (png), необязательно
+    // Стопка: порядок файлов («Сортировать» в её меню, как у Mac): "added" (по умолчанию — свежие первыми),
+    // "name", "modified", "kind"
+    std::string sort;
 };
 
 class DockStore {

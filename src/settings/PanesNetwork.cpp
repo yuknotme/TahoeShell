@@ -366,8 +366,9 @@ void registerNetworkPanes(Registry& r) {
                         if (!win::sandboxBlocks(L"подключение к Wi-Fi: " + n.ssid)) c.devices().connectWifi(n);
                         return;
                     }
-                    // Защищённая сеть без профиля — лист с паролем
+                    // Защищённая сеть без профиля — лист с паролем [M]: поле пароля в фокусе сразу, «Показать пароль»
                     auto pass = std::make_shared<std::wstring>();
+                    auto show = std::make_shared<bool>(false);
                     Sheet s;
                     s.title = lang::trf(L"Сеть Wi-Fi {0} требует пароль WPA2", {lang::quoted(n.ssid)});
                     Row f;
@@ -375,9 +376,12 @@ void registerNetworkPanes(Registry& r) {
                     f.id = "wifi.password";
                     f.title = L"Пароль";
                     f.placeholder = L"пароль";
-                    f.text = [pass] { return std::wstring(pass->size(), L'•'); };
+                    f.secure = true; // точки вместо букв (ui/TextEdit.h)
+                    f.reveal = [show] { return *show; };
+                    f.text = [pass] { return *pass; };
                     f.setText = [pass](const std::wstring& t) { *pass = t; };
-                    s.groups.push_back(group({f}));
+                    s.groups.push_back(group({f, check("wifi.showPassword", L"Показать пароль", [show] { return *show; },
+                                                       [show](bool v) { *show = v; })}));
                     s.buttons = {{L"Отменить", {}, false, true}, {L"Подключиться", [n, pass, c] {
                                       if (!connectWithPassword(n, *pass))
                                           c.alert(L"Не удалось подключиться", L"Проверьте пароль и попробуйте снова.", {{L"OK", {}, true, true}});

@@ -154,6 +154,8 @@ struct Row {
     std::function<std::wstring()> text;
     std::function<void(const std::wstring&)> setText;
     std::wstring placeholder;
+    bool secure = false;           // пароль: точки вместо букв, без копирования
+    std::function<bool()> reveal;  // у пароля стоит «Показать пароль» — буквами
     // Своё рисование: высота по ширине, рисование, мышь (true — обработано)
     std::function<float(float width)> height;
     std::function<void(DrawCtx&)> draw;

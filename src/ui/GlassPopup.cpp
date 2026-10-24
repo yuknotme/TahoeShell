@@ -44,6 +44,20 @@ LRESULT CALLBACK GlassPopup::hitProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
         if (msg == WM_KEYDOWN) self->onMouse(WM_KEYDOWN, POINT{(LONG)wp, 0});
         if (msg == WM_SYSKEYDOWN) break;
         return 0;
+    case WM_TIMER:
+        self->onTimer(wp);
+        return 0;
+    case WM_SETCURSOR:
+        if (LOWORD(lp) == HTCLIENT) {
+            POINT c;
+            GetCursorPos(&c);
+            ScreenToClient(hwnd, &c);
+            if (LPCWSTR id = self->cursorAt(POINT{c.x - (LONG)self->margin_, c.y - (LONG)self->margin_})) {
+                SetCursor(LoadCursorW(nullptr, id));
+                return TRUE;
+            }
+        }
+        break;
     case WM_MOUSELEAVE:
         self->trackingLeave_ = false;
         // Пока кнопка зажата (мышь захвачена) — не трогаем: окно ещё следит за перетаскиванием

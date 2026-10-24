@@ -489,6 +489,7 @@
   "меню|Отменить": "Undo",
   "Сеть Wi-Fi {0} требует пароль WPA2": "The Wi-Fi network {0} requires a WPA2 password.",
   "Пароль": "Password",
+  "Показать пароль": "Show password",
   "Не удалось подключиться": "Couldn’t join the network",
   "Проверьте пароль и попробуйте снова.": "Check the password and try again.",
   "Известные сети": "Known Networks",

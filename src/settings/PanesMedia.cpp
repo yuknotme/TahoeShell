@@ -911,8 +911,9 @@ std::vector<Row> appStoreRows(const Ctx& c) {
                        [c](bool on) { c.setUser("theme.appStoreIcons", Json(on)); },
                        L"Для программ без Mac-версии — значок из Mac App Store, если там есть программа с тем же названием и издателем. "
                        L"Названия программ отправляются в поиск App Store.");
+    // Описание и «Найдено: …» переводятся по отдельности: склеенной строки в таблице перевода нет
     if (const int n = appleicons::appStoreApps(); n > 0 && c.theme().appStoreIcons)
-        store.desc += L" " + lang::trf(L"Найдено: {0}.", {lang::plural(n, L"программа", L"программы", L"программ", L"app", L"apps")});
+        store.desc = lang::tr(store.desc) + L" " + lang::trf(L"Найдено: {0}.", {lang::plural(n, L"программа", L"программы", L"программ", L"app", L"apps")});
     store.keywords = {"app store", "значки", "иконки", "icons"};
     rows.push_back(store);
     if (const size_t n = macicons::extraList().size())

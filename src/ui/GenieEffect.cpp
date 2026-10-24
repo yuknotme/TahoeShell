@@ -152,7 +152,7 @@ bool GenieEffect::ensurePipeline() {
     return sampler_ && blend_ && raster_;
 }
 
-void GenieEffect::start(ComPtr<ID3D11Texture2D> frame, const RECT& crop, const RECT& from, const RECT& to) {
+void GenieEffect::start(ComPtr<ID3D11Texture2D> frame, const RECT& crop, const RECT& from, const RECT& to, DockEdge edge) {
     if (!dev_ || !frame) return;
     if (!ensurePipeline()) return;
     frame_ = std::move(frame);
@@ -161,6 +161,7 @@ void GenieEffect::start(ComPtr<ID3D11Texture2D> frame, const RECT& crop, const R
     crop_ = crop;
     from_ = from;
     to_ = to;
+    edge_ = edge;
     RECT bounds;
     UnionRect(&bounds, &from, &to);
     InflateRect(&bounds, 4, 4);
@@ -180,12 +181,22 @@ void GenieEffect::buildMesh(float t, std::vector<float>& v) const {
     // и «втягивание» (всё окно уезжает в Dock); фазы перекрываются
     const float pull = smoothstep01(t / (float)g.pullFraction);
     const float slide = smoothstep01((t - (float)g.slideStart) / (1 - (float)g.slideStart));
-    const float sw = (float)(from_.right - from_.left), sh = (float)(from_.bottom - from_.top);
-    const float tw = (float)(to_.right - to_.left);
-    const float scx = from_.left + sw * 0.5f, tcx = to_.left + tw * 0.5f;
-    const float tEnd = to_.top + (float)(to_.bottom - to_.top) * 0.5f; // конец воронки — середина места в Dock
-    const float yTop = from_.top + (tEnd - from_.top) * slide;
-    const float yBottom = (from_.top + sh) + (tEnd - (from_.top + sh)) * pull;
+    // Воронка течёт к краю Dock. Считаем, будто Dock внизу (ось «к Dock» — вниз), и поворачиваем обратно: у Dock слева
+    // «вниз» — это влево (x' = y, y' = −x), у Dock справа — вправо (x' = y, y' = x)
+    auto canon = [this](const RECT& r) {
+        switch (edge_) {
+        case DockEdge::Left: return RECT{r.top, -r.right, r.bottom, -r.left};
+        case DockEdge::Right: return RECT{r.top, r.left, r.bottom, r.right};
+        default: return r;
+        }
+    };
+    const RECT from = canon(from_), to = canon(to_);
+    const float sw = (float)(from.right - from.left), sh = (float)(from.bottom - from.top);
+    const float tw = (float)(to.right - to.left);
+    const float scx = from.left + sw * 0.5f, tcx = to.left + tw * 0.5f;
+    const float tEnd = to.top + (float)(to.bottom - to.top) * 0.5f; // конец воронки — середина места в Dock
+    const float yTop = from.top + (tEnd - from.top) * slide;
+    const float yBottom = (from.top + sh) + (tEnd - (from.top + sh)) * pull;
     const float bw = (float)(bounds_.right - bounds_.left), bh = (float)(bounds_.bottom - bounds_.top);
     const float cw = (float)(crop_.right - crop_.left), ch = (float)(crop_.bottom - crop_.top);
     D3D11_TEXTURE2D_DESC td{};
@@ -202,10 +213,23 @@ void GenieEffect::buildMesh(float t, std::vector<float>& v) const {
         for (int c = 0; c <= kCols; ++c) {
             const float u = (float)c / kCols;
             const float x = cx + (u - 0.5f) * w;
-            v[k++] = (x - bounds_.left) * 2.0f / bw - 1.0f;
-            v[k++] = 1.0f - (y - bounds_.top) * 2.0f / bh;
-            v[k++] = (crop_.left + u * cw) / (float)td.Width;
-            v[k++] = (crop_.top + q * ch) / (float)td.Height;
+            // Обратно на экран; в кадре окна u идёт поперёк потока, q — от дальнего от Dock края окна к ближнему
+            float sx = x, sy = y, tu = u, tq = q;
+            if (edge_ == DockEdge::Left) {
+                sx = -y;
+                sy = x;
+                tu = 1.0f - q;
+                tq = u;
+            } else if (edge_ == DockEdge::Right) {
+                sx = y;
+                sy = x;
+                tu = q;
+                tq = u;
+            }
+            v[k++] = (sx - bounds_.left) * 2.0f / bw - 1.0f;
+            v[k++] = 1.0f - (sy - bounds_.top) * 2.0f / bh;
+            v[k++] = (crop_.left + tu * cw) / (float)td.Width;
+            v[k++] = (crop_.top + tq * ch) / (float)td.Height;
         }
     }
 }

@@ -23,7 +23,7 @@ public:
     void openFromBar(MenuBar* bar, int titleIndex);
     // Открыть произвольное меню у точки (контекстные меню Dock и т.п.). flipRightX ≥ 0 — не влезает вправо: правый край
     // меню встаёт сюда (контекстное меню у курсора — по другую сторону курсора, как в macOS)
-    void openAt(std::vector<MenuItem> items, POINT anchor, const MonitorInfo& monitor, Backdrop* backdrop, bool above = false,
+    void openAt(std::vector<MenuItem> items, POINT anchor, const MonitorInfo& monitor, Backdrop* backdrop, MenuPlace place = MenuPlace::Below,
                 int flipRightX = -1);
     // Меню только что открыто нажатием кнопки мыши в точке press (кнопка выбора, как NSPopUpButton [M]): отпустили быстро,
     // не сдвинув мышь, — щелчок, меню остаётся открытым; повели или подержали — отпускание выбирает пункт под курсором,
@@ -52,7 +52,7 @@ private:
     bool onKey(DWORD vk);
     void startTracking();
     void stopTracking();
-    void openRoot(std::vector<MenuItem> items, POINT anchor, const MonitorInfo& monitor, Backdrop* backdrop, bool above = false,
+    void openRoot(std::vector<MenuItem> items, POINT anchor, const MonitorInfo& monitor, Backdrop* backdrop, MenuPlace place = MenuPlace::Below,
                   int flipRightX = -1);
     void openSubmenu(int level, int index);
     // Подменю пункта index уровня level с готовыми пунктами; replace — пункты «пришли позже»: та же панель на том же
@@ -78,6 +78,9 @@ private:
     bool pressArmed_ = false;
     POINT pressPt_{};
     ULONGLONG pressAt_ = 0;
+    // Набор букв в открытом меню (type-select): что набрано и когда последняя буква
+    std::wstring typed_;
+    double typedAt_ = -1e9;
     // Отложенное открытие подменю при наведении
     int pendingLevel_ = -1, pendingIndex_ = -1;
     double pendingTime_ = 0;

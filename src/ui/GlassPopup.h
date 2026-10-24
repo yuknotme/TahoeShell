@@ -86,8 +86,12 @@ protected:
     virtual std::vector<RECT> hitRects() = 0;
     // Мышь в координатах содержимого; WM_MOUSELEAVE — курсор ушёл с окна (подсветка наведения гаснет)
     virtual void onMouse(UINT msg, POINT local) {}
+    // Курсор мыши над точкой (IDC_IBEAM над полем ввода …); nullptr — обычная стрелка
+    virtual LPCWSTR cursorAt(POINT local) { return nullptr; }
     // Клавиатура (WM_KEYDOWN / WM_SYSKEYDOWN / WM_CHAR); true — обработано
     virtual bool onKeyMsg(UINT msg, WPARAM wp) { return false; }
+    // Будильник окна ввода (SetTimer на inputWindow(): мигание курсора ввода …)
+    virtual void onTimer(UINT_PTR id) {}
     virtual bool tickContent(double dt) { return false; }
     // Окно стало активным / неактивным (обычное окно — настройки: светофор серый, когда окно не в фокусе)
     virtual void onActivated(bool active) {}

@@ -29,9 +29,10 @@ public:
 
     // anchor — левый верхний угол панели (экранные пиксели). Если справа не помещается —
     // панель ставится правым краем к flipRightX (для подменю — левый край родительского пункта).
-    // above = true: anchor — середина нижнего края панели (меню над иконкой Dock)
+    // place: Above — anchor — середина нижнего края панели (меню над иконкой Dock внизу); Right / Left — середина левого
+    // / правого края (меню сбоку от иконки Dock слева / справа)
     void open(std::vector<MenuItem> items, POINT anchor, int flipRightX, const MonitorInfo& monitor, Backdrop* backdrop,
-              bool above = false);
+              MenuPlace place = MenuPlace::Below);
     // Пункты пришли позже («Загрузка…» → настоящие): та же панель на том же месте, без нового появления
     void replace(std::vector<MenuItem> items, POINT anchor, int flipRightX);
     void close(bool animated);
@@ -43,6 +44,9 @@ public:
     int highlight() const { return highlight_; }
     void setHighlight(int index);
     int moveHighlight(int direction); // клавиатура: следующий доступный пункт
+    // Набор букв (type-select): первый доступный пункт, чьё название (как оно показано) начинается с prefix, без учёта
+    // регистра; −1 — такого нет
+    int findPrefix(const std::wstring& prefix) const;
     int count() const { return (int)items_.size(); }
     MenuItem& item(int index) { return items_[index]; }
     RECT itemScreenRect(int index) const;

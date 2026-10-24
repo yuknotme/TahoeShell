@@ -2,29 +2,45 @@
 #include "platform/Launcher.h"
 #include "render/Draw2D.h"
 
+#include <shlwapi.h>
+
 namespace tahoe {
 
 void StackPopup::open(const std::wstring& folder, const std::wstring& title, POINT anchor, const MonitorInfo& monitor,
-                      Backdrop* backdrop) {
+                      Backdrop* backdrop, DockEdge edge, const std::string& sort) {
     folder_ = folder;
     title_ = title;
     items_.clear();
     scroll_.jumpTo(0);
-    // Файлы папки: свежие первыми (по дате создания — в «Загрузках» это дата загрузки)
-    struct Entry { std::wstring name; FILETIME t; };
+    // Файлы папки: по умолчанию свежие первыми (дата добавления — у Windows это дата создания файла в папке, в
+    // «Загрузках» — дата загрузки); или по имени, дате изменения, типу (меню стопки «Сортировать»)
+    struct Entry { std::wstring name; FILETIME t, modified; bool dir; };
     std::vector<Entry> entries;
     WIN32_FIND_DATAW fd;
     HANDLE h = FindFirstFileW((folder + L"\\*").c_str(), &fd);
     if (h != INVALID_HANDLE_VALUE) {
         do {
             if (fd.cFileName[0] == L'.' || (fd.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM))) continue;
-            entries.push_back({fd.cFileName, fd.ftCreationTime});
+            entries.push_back({fd.cFileName, fd.ftCreationTime, fd.ftLastWriteTime, (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0});
         } while (FindNextFileW(h, &fd));
         FindClose(h);
     }
     const auto& st = env_.cfg->theme().stack;
     const auto& pn = env_.cfg->theme().panel;
-    std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return CompareFileTime(&a.t, &b.t) > 0; });
+    auto ext = [](const Entry& e) {
+        const size_t dot = e.name.find_last_of(L'.');
+        return e.dir || dot == std::wstring::npos ? std::wstring() : e.name.substr(dot + 1);
+    };
+    std::sort(entries.begin(), entries.end(), [&](const Entry& a, const Entry& b) {
+        if (sort == "name") return StrCmpLogicalW(a.name.c_str(), b.name.c_str()) < 0;
+        if (sort == "modified") return CompareFileTime(&a.modified, &b.modified) > 0;
+        if (sort == "kind") {
+            if (a.dir != b.dir) return a.dir; // папки первыми
+            const int k = _wcsicmp(ext(a).c_str(), ext(b).c_str());
+            return k != 0 ? k < 0 : StrCmpLogicalW(a.name.c_str(), b.name.c_str()) < 0;
+        }
+        return CompareFileTime(&a.t, &b.t) > 0;
+    });
     if ((int)entries.size() > st.maxItems) entries.resize(st.maxItems);
 
     const float scale = env_.cfg->scaleFor(monitor.scale);
@@ -32,8 +48,16 @@ void StackPopup::open(const std::wstring& folder, const std::wstring& title, POI
     float wPt = st.columns * st.cell + pn.padding * 2, hPt = st.headerHeight + rows * st.cell + pn.padding;
     int w = (int)std::ceil(wPt * scale), hh = (int)std::ceil(hPt * scale);
     const int margin = (int)std::round(8 * scale), gap = (int)std::round(st.gap * scale);
-    int x = std::clamp<int>(anchor.x - w / 2, monitor.work.left + margin, monitor.work.right - w - margin);
-    RECT content{x, anchor.y - hh - gap, x + w, anchor.y - gap};
+    RECT content{};
+    if (edge == DockEdge::Bottom) {
+        const int x = std::clamp<int>(anchor.x - w / 2, monitor.work.left + margin, monitor.work.right - w - margin);
+        content = RECT{x, anchor.y - hh - gap, x + w, anchor.y - gap};
+    } else {
+        // Dock сбоку: панель рядом с иконкой, по её середине по высоте, не выходя за рабочую область
+        const int y = std::clamp<int>(anchor.y - hh / 2, monitor.work.top + margin, std::max<int>(monitor.work.top + margin, monitor.work.bottom - hh - margin));
+        const int x = edge == DockEdge::Left ? anchor.x + gap : anchor.x - gap - w;
+        content = RECT{x, y, x + w, y + hh};
+    }
     show(content, monitor, backdrop);
 
     width_ = pt(wPt);

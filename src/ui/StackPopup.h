@@ -6,15 +6,18 @@
 
 namespace tahoe {
 
-// Стопка в виде «Сетки» (как папка «Загрузки» в Dock macOS): стеклянная панель над иконкой,
-// свежие файлы первыми, превью, клик — открыть, колесо — прокрутка.
+// Стопка в виде «Сетки» (как папка «Загрузки» в Dock macOS): стеклянная панель над иконкой (у Dock слева и справа —
+// сбоку от неё), свежие файлы первыми, превью, клик — открыть, колесо — прокрутка.
 class StackPopup : public GlassPopup {
 public:
     void setIconLoader(IconLoader* icons) { icons_ = icons; }
-    // anchor — середина верхнего края иконки в Dock (экранные координаты)
-    void open(const std::wstring& folder, const std::wstring& title, POINT anchor, const MonitorInfo& monitor, Backdrop* backdrop);
+    // anchor — середина края иконки в Dock, обращённого от края экрана (экранные координаты): у Dock внизу — верхнего
+    // sort — порядок файлов: "added" или пусто (свежие первыми), "name", "modified", "kind"
+    void open(const std::wstring& folder, const std::wstring& title, POINT anchor, const MonitorInfo& monitor, Backdrop* backdrop,
+              DockEdge edge = DockEdge::Bottom, const std::string& sort = {});
     bool onIconReady(uint64_t id, IconImage& image); // true — иконка наша
     int itemCount() const { return (int)items_.size(); }
+    std::wstring itemName(int i) const { return i >= 0 && i < (int)items_.size() ? items_[i].name : std::wstring(); } // самопроверка
 
 protected:
     void drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, float appear) override;

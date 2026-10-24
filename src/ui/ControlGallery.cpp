@@ -1,4 +1,5 @@
 #include "ui/ControlGallery.h"
+#include "core/Lang.h"
 #include "design/Design.h"
 #include "render/Draw2D.h"
 
@@ -37,9 +38,10 @@ void ControlGallery::openOn(const MonitorInfo& monitor, Backdrop* backdrop) {
     badgeT_.snap(0);
     badgeT_.setEpsilon(0.002);
     searchFocused_ = true; // [M] поиск сразу в фокусе — курсор ввода мигает в поле
-    caretT_ = 0;
-    caretOn_ = true;
+    edit_.reset(L"");
+    selectingText_ = false;
     show(RECT{left, top, left + w, top + h}, monitor, backdrop);
+    updateBlink();
     width_ = (float)w;
     height_ = (float)h;
     const float lum = backdropLuminance();
@@ -51,8 +53,11 @@ void ControlGallery::openOn(const MonitorInfo& monitor, Backdrop* backdrop) {
 
 bool ControlGallery::matches(const ControlInfo& c, const std::wstring& q) const {
     if (q.empty()) return true;
-    if (lower(c.title).find(q) != std::wstring::npos) return true;
-    if (c.tileTitle && lower(c.tileTitle).find(q) != std::wstring::npos) return true;
+    // Название — как показано (в английском интерфейсе — по-английски) и как есть, по-русски
+    for (const wchar_t* t : {c.title, c.tileTitle}) {
+        if (!t) continue;
+        if (lower(t).find(q) != std::wstring::npos || lower(lang::tr(t)).find(q) != std::wstring::npos) return true;
+    }
     return false;
 }
 
@@ -161,14 +166,41 @@ float ControlGallery::contentViewBottom() const { return std::min(height_, pt(en
 
 void ControlGallery::setQuery(std::wstring q) {
     query_ = std::move(q);
-    caretT_ = 0;
-    caretOn_ = true;
+    if (edit_.text() != query_) edit_.set(query_);
+    blink_.restart();
     scroll_.jumpTo(0);
     sideScroll_.jumpTo(0);
     hover_ = -1;
     if (!query_.empty()) category_ = -1; // поиск — по всем разделам
     layout();
     invalidate();
+}
+
+void ControlGallery::edited(TextEdit::Result r) {
+    if (r == TextEdit::Result::Ignored) return;
+    blink_.restart(); // пока печатают и водят курсор, он не мигает
+    if (edit_.text() != query_) setQuery(edit_.text());
+    else invalidate();
+}
+
+void ControlGallery::updateBlink() {
+    if (searchFocused_ && active_ && isOpen()) {
+        if (!blink_.running()) blink_.start(inputWindow(), kCaretTimer, env_.cfg->motion().caretBlink);
+    } else {
+        blink_.stop();
+    }
+}
+
+void ControlGallery::onTimer(UINT_PTR id) {
+    if (!blink_.onTimer(id)) return;
+    if (isOpen()) invalidate(); // мигание курсора ввода
+    else blink_.stop();
+}
+
+LPCWSTR ControlGallery::cursorAt(POINT p) {
+    const float fx = (float)p.x, fy = (float)p.y;
+    if (!searchRect().contains(fx, fy) || (!query_.empty() && clearRect().contains(fx, fy))) return nullptr;
+    return IDC_IBEAM;
 }
 
 void ControlGallery::selectCategory(int category) {
@@ -400,20 +432,27 @@ void ControlGallery::drawSidebar(ID2D1DeviceContext* d2d, float a) {
     design().drawSymbol(d2d, "magnifyingglass", D2D1::Point2F(sr.x + P(g.searchIconX), sr.cy()), P(13), brush_.Get(), DWRITE_FONT_WEIGHT_MEDIUM);
     Font body = design().font(TextStyle::Body, scale());
     const float tx = sr.x + P(g.searchTextX), tr = sr.right() - P(24);
-    if (query_.empty()) {
+    if (edit_.empty()) {
         design().drawText(d2d, body, L"Поиск", D2D1::RectF(tx, sr.y, tr, sr.bottom()), brush_.Get());
     } else {
-        brush_->SetColor(withAlpha(dark ? pal.label : Color{0, 0, 0, 0.85f}, a));
-        design().drawTextRaw(d2d, body, query_, D2D1::RectF(tx, sr.y, tr, sr.bottom()), brush_.Get());
         const RectF cr = clearRect();
         brush_->SetColor(withAlpha(dark ? pal.tertiaryLabel : Color{0, 0, 0, 0.5f}, a));
         design().drawSymbol(d2d, "xmark.circle.fill", D2D1::Point2F(cr.cx(), cr.cy()), P(13), brush_.Get());
     }
-    if (searchFocused_ && active_ && caretOn_) {
-        const float x = tx + (query_.empty() ? -P(1) : std::min(design().measureRaw(body, query_), tr - tx)) + P(1);
-        const float ch = P(15);
-        brush_->SetColor(withAlpha(pal.accent, a));
-        d2d->FillRectangle(D2D1::RectF(x, sr.cy() - ch / 2, x + std::max(1.0f, P(1.5f)), sr.cy() + ch / 2), brush_.Get());
+    {
+        // Набранное: курсор где угодно, выделение, длинный запрос прокручивается за курсором (ui/TextEdit.h)
+        TextEdit::Style st;
+        st.text = withAlpha(dark ? pal.label : Color{0, 0, 0, 0.85f}, a);
+        st.selection = withAlpha(active_ ? pal.textSelection : pal.textSelectionInactive, a);
+        st.caret = withAlpha(pal.accent, a);
+        st.caretWidth = std::max(1.0f, P(1.5f));
+        st.caretTop = sr.cy() - P(15) / 2;
+        st.caretBottom = sr.cy() + P(15) / 2;
+        st.emptyCaretDx = std::max(1.0f, P(1.5f)) * 0.5f;
+        st.endPad = P(2);
+        st.focused = searchFocused_;
+        st.caretOn = active_ && blink_.on();
+        edit_.draw(d2d, brush_.Get(), body, RectF{tx, sr.y, tr - tx, sr.h}, st);
     }
 
     // Линия между боковой панелью и содержимым
@@ -578,6 +617,10 @@ void ControlGallery::onMouse(UINT msg, POINT p) {
         return;
     }
     case WM_MOUSEMOVE: {
+        if (selectingText_) {
+            edited(edit_.mouseDrag(fx));
+            return;
+        }
         if (scrollDrag_) {
             RectF track, knob;
             const bool ok = scrollDrag_ == 1 ? contentScrollbar(track, knob) : sidebarScrollbar(track, knob);
@@ -623,10 +666,15 @@ void ControlGallery::onMouse(UINT msg, POINT p) {
     case WM_LBUTTONDOWN: {
         const RectF sr = searchRect();
         if (sr.contains(fx, fy)) {
-            if (!query_.empty() && clearRect().contains(fx, fy)) setQuery(L"");
             searchFocused_ = true;
-            caretT_ = 0;
-            caretOn_ = true;
+            if (!query_.empty() && clearRect().contains(fx, fy)) {
+                setQuery(L"");
+            } else {
+                // Щелчок ставит курсор, двойной — выделяет слово, тройной — всё, протягивание — выделение
+                selectingText_ = true;
+                edited(edit_.mouseDown(fx, GetKeyState(VK_SHIFT) < 0));
+            }
+            updateBlink();
             invalidate();
             return;
         }
@@ -668,6 +716,10 @@ void ControlGallery::onMouse(UINT msg, POINT p) {
     }
     case WM_LBUTTONUP: {
         scrollDrag_ = 0;
+        if (selectingText_) {
+            selectingText_ = false;
+            return;
+        }
         if (donePressed_) {
             donePressed_ = false;
             invalidate();
@@ -710,22 +762,22 @@ bool ControlGallery::onKeyMsg(UINT msg, WPARAM wp) {
         }
         if (ctrl && wp == 'F') {
             searchFocused_ = true;
-            caretT_ = 0;
-            caretOn_ = true;
+            edit_.selectAll(); // ⌘F у Mac выделяет набранное — новый поиск заменяет его
+            updateBlink();
             invalidate();
             return true;
         }
         if (!searchFocused_) return false;
-        if (wp == VK_BACK) {
-            if (!query_.empty()) setQuery(query_.substr(0, query_.size() - 1));
-            return true;
-        }
-        return false;
+        // Поле поиска: ← →, Home/End, Delete, Ctrl+A/C/X/V/Z (Backspace и буквы — в WM_CHAR)
+        const TextEdit::Result r = edit_.keyDown(wp);
+        edited(r);
+        return r != TextEdit::Result::Ignored;
     }
     if (msg == WM_CHAR) {
-        if (!searchFocused_ || ctrl) return searchFocused_;
+        if (!searchFocused_) return false;
         const wchar_t c = (wchar_t)wp;
-        if (c >= 0x20 && c != 0x7F) setQuery(query_ + c);
+        if (c == 13 || c == 27 || c == 9) return true; // Enter, Esc, Tab — не текст
+        edited(edit_.character(c));
         return true;
     }
     return false;
@@ -748,23 +800,14 @@ bool ControlGallery::tickContent(double dt) {
         }
     }
     if (badgeT_.value() < 0.002 && badgeT_.resting() && hover_ < 0) badgeFor_ = -1;
-    if (searchFocused_ && active_ && isOpen()) {
-        caretT_ += dt;
-        if (caretT_ >= env_.cfg->motion().caretBlink) {
-            caretT_ = 0;
-            caretOn_ = !caretOn_;
-            invalidate();
-        }
-        anim = true;
-    }
+    if (!isOpen()) blink_.stop();
     return anim;
 }
 
 void ControlGallery::onActivated(bool active) {
     if (active_ == active) return;
     active_ = active;
-    caretT_ = 0;
-    caretOn_ = true;
+    updateBlink();
     invalidate();
 }
 

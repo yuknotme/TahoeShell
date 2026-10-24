@@ -327,6 +327,8 @@ RectF RowPainter::controlAt(const Row& r, RectF row, float lineCy) {
     }
 }
 
+RectF RowPainter::fieldTextBox(RectF c) { return RectF{c.x + w_.pt(7), c.y, c.w - w_.pt(14), c.h}; }
+
 RectF RowPainter::sliderTrack(const Row& r, RectF row, bool second) {
     const auto& t = w_.T();
     auto P = [&](float v) { return w_.pt(v); };
@@ -1153,16 +1155,39 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
         break;
     }
     case Kind::Field: {
+        const bool focused = w_.focusedRow(r.id);
+        const bool ring = focused && w_.active_; // кольцо фокуса — только у активного окна, как у Mac
         w_.fillRound(d2d, c, P(t.fieldRadius), C.fieldFill);
         d2d->DrawRoundedRectangle(D2D1::RoundedRect(toD2D(c), P(t.fieldRadius), P(t.fieldRadius)),
-                                  w_.brush(w_.focusedRow(r.id) ? C.focusRing : C.fieldBorder), w_.focusedRow(r.id) ? P(2.5f) : P(1));
-        const std::wstring text = r.text ? r.text() : L"";
+                                  w_.brush(ring ? C.focusRing : C.fieldBorder), ring ? P(2.5f) : P(1));
+        const RectF tb = fieldTextBox(c);
+        const Font f = w_.font(t.textSize);
+        const bool hidden = r.secure && !(r.reveal && r.reveal()); // пароль — точками, пока не просили показать
+        if (focused) w_.fieldEdit_.setSecure(hidden);
+        std::wstring text = focused ? w_.fieldEdit_.text() : r.text ? r.text() : L"";
         // Набранное — как есть, подсказка — на языке интерфейса
-        if (text.empty())
-            design().drawText(d2d, w_.font(t.textSize), r.placeholder, D2D1::RectF(c.x + P(7), c.y, c.right() - P(7), c.bottom()),
-                              w_.brush(C.tertiaryLabel, a));
-        else
-            design().drawTextRaw(d2d, w_.font(t.textSize), text, D2D1::RectF(c.x + P(7), c.y, c.right() - P(7), c.bottom()), w_.brush(C.label, a));
+        if (text.empty()) design().drawText(d2d, f, r.placeholder, toD2D(tb), w_.brush(C.tertiaryLabel, a));
+        if (focused) {
+            // В фокусе — правка (ui/TextEdit.h): курсор где угодно, выделение, длинный текст прокручивается за курсором
+            const Palette& pal = w_.env_.cfg->palette();
+            TextEdit::Style st;
+            st.text = toD2D(withA(C.label, a));
+            st.selection = toD2D(withA(w_.active_ ? pal.textSelection : pal.textSelectionInactive, a));
+            Color caret = C.focusRing;
+            caret.a = std::min(1.0f, caret.a * 2);
+            st.caret = toD2D(withA(caret, a));
+            st.caretWidth = std::max(1.0f, P(1.5f));
+            st.caretTop = tb.cy() - P(15) / 2;
+            st.caretBottom = tb.cy() + P(15) / 2;
+            st.emptyCaretDx = st.caretWidth * 0.5f;
+            st.endPad = P(2);
+            st.focused = true;
+            st.caretOn = w_.active_ && w_.blink_.on();
+            w_.fieldEdit_.draw(d2d, w_.brush(C.label), f, tb, st);
+        } else if (!text.empty()) {
+            if (hidden) text.assign(text.size(), L'•');
+            design().drawTextRaw(d2d, f, text, toD2D(tb), w_.brush(C.label, a));
+        }
         break;
     }
     case Kind::Progress: {

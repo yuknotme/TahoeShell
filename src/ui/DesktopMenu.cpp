@@ -211,7 +211,7 @@ void DesktopMenu::openMenu(const Context& c) {
     if (!bar) return;
     TLOG("desktop: menu for %zu item(s) at %ld,%ld", c.items.size(), c.point.x, c.point.y);
     // Как контекстное меню macOS: левый верхний угол — у курсора; не влезает вправо — правый верхний
-    env_.menus->openAt(build(c), c.point, bar->monitor(), bar->backdrop(), false, c.point.x);
+    env_.menus->openAt(build(c), c.point, bar->monitor(), bar->backdrop(), MenuPlace::Below, c.point.x);
 }
 
 // ───────────────────────────── состав меню ─────────────────────────────

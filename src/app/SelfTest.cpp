@@ -170,6 +170,23 @@ void App::startSelfTest() {
     }});
     S.push_back({100, [=]() mutable { menus_.testKey(VK_ESCAPE); }});
     S.push_back({400, [=]() mutable { check(menus_.depth() == 0, "Esc closes dock menu"); }});
+    // Набор в открытом меню — к пункту с таким началом (type-select, как у Mac); цифры одни в любой раскладке
+    S.push_back({100, [=]() mutable {
+        auto item = [](const wchar_t* t) {
+            MenuItem m;
+            m.title = t;
+            m.action = [] {};
+            return m;
+        };
+        menus_.openAt({item(L"1 Alpha"), item(L"2 Beta"), item(L"21 Gamma")}, POINT{dockMonitor_.rect.left + 300, dockMonitor_.rect.top + 300},
+                      dockMonitor_, backdropFor(dockMonitor_.handle));
+        menus_.testKey('2');
+        MenuPanel* p = menus_.panelAt(0);
+        const bool first = p && p->highlight() == 1;
+        menus_.testKey('1');
+        check(first && p && p->highlight() == 2, "menu type-select: typed characters jump to the item that starts with them");
+        menus_.closeAll(false);
+    }});
     // 4б. Перетаскивание: иконка на новое место, Finder не выбрасывается, выброшенная — исчезает
     auto fracOf = [this](int i) {
         auto t = dock_.testInfo();
@@ -251,6 +268,114 @@ void App::startSelfTest() {
         dock_.applyConfig();
     }});
     S.push_back({900, [=]() mutable { check(dock_.testInfo().hide < 0.05f, "dock returns when autohide is off"); }});
+    // 4в'. Dock слева и справа [M] «Расположение Dock на экране»: столбиком посередине рабочей области, увеличение — от
+    // края экрана, подпись и меню — сбоку от значка; потом снова внизу
+    for (DockEdge side : {DockEdge::Left, DockEdge::Right}) {
+        const bool left = side == DockEdge::Left;
+        const std::wstring name = left ? L"left" : L"right";
+        S.push_back({100, [=]() mutable {
+            cfg_.setDockEdgeForTest(side);
+            dock_.applyConfig();
+            dock_.testMouse(WM_MOUSELEAVE, 0);
+        }});
+        S.push_back({600, [=]() mutable {
+            auto t = info(left ? "dock left" : "dock right");
+            const RECT& mr = dockMonitor_.rect;
+            const RECT dr = dock_.platterScreenRect();
+            check(t.platter.h > t.platter.w * 2, left ? "Dock on the left: a column, not a row" : "Dock on the right: a column, not a row");
+            bool down = t.icons.size() >= 2;
+            for (size_t i = 1; i < t.icons.size(); ++i) down &= t.icons[i].cy() >= t.icons[i - 1].cy() - 0.5f;
+            check(down, "…icons go from top to bottom");
+            check(left ? dr.left - mr.left < 20 : mr.right - dr.right < 20, "…at its edge of the screen");
+            MONITORINFO mi{sizeof(mi)};
+            GetMonitorInfoW(dockMonitor_.handle, &mi);
+            const LONG mid = (dr.top + dr.bottom) / 2, workMid = (mi.rcWork.top + mi.rcWork.bottom) / 2;
+            check(std::abs(mid - workMid) <= 2, "…in the middle of the work area (under the menu bar)");
+            shoot(L"dock-" + name, "d");
+            dock_.testMouse(WM_MOUSEMOVE, 0.3f);
+        }});
+        S.push_back({500, [=]() mutable {
+            auto t = info("side hover");
+            check(t.magnify > 0.95f && t.hoverIndex >= 0, "…magnifies under the cursor");
+            const auto& dk = cfg_.theme().dock;
+            if (t.hoverIndex >= 0 && dk.magnification && dk.magnifiedSize > dk.iconSize + 2) {
+                // Увеличенный значок растёт от края экрана: ближний край на месте, дальний — дальше, чем у значка в покое
+                const RectF& ic = t.icons[t.hoverIndex];
+                const RectF& rest = t.icons[t.hoverIndex < (int)t.icons.size() / 2 ? t.icons.size() - 1 : 0];
+                check(left ? ic.right() > rest.right() + 1 && std::abs(ic.x - rest.x) < 1.5f
+                           : ic.x < rest.x - 1 && std::abs(ic.right() - rest.right()) < 1.5f,
+                      "…the magnified icon grows away from the edge");
+            }
+            check(!t.tooltip.empty() && t.tooltip == t.hoverName, "…the label shows the name");
+            shoot(L"dock-" + name + L"-hover", "d");
+            dock_.testMouse(WM_RBUTTONUP, 0.3f);
+        }});
+        S.push_back({450, [=]() mutable {
+            check(menus_.depth() == 1, "…the context menu opens");
+            if (auto* p = menus_.panelAt(0)) {
+                const RECT c = p->contentRect();
+                const RECT dr = dock_.platterScreenRect();
+                check(left ? c.left >= dr.right : c.right <= dr.left, "…the menu stands beside the Dock, not on it");
+            }
+            shoot(L"dock-" + name + L"-menu", "dm");
+            menus_.testKey(VK_ESCAPE);
+            dock_.testMouse(WM_MOUSELEAVE, 0);
+        }});
+        // Стопка «Загрузки» — сбоку от Dock, по середине своей иконки
+        S.push_back({300, [=]() mutable {
+            auto t = dock_.testInfo();
+            for (size_t k = 0; k < t.names.size(); ++k)
+                if (t.names[k] == L"Загрузки" && t.platter.h > 0) {
+                    const float f = (t.icons[k].cy() - t.platter.y) / t.platter.h;
+                    dock_.testMouse(WM_LBUTTONDOWN, f);
+                    dock_.testMouse(WM_LBUTTONUP, f);
+                }
+        }});
+        S.push_back({1000, [=]() mutable {
+            if (!stack_.isOpen()) {
+                note("side dock: the Downloads stack did not open (no stack in the Dock?)");
+                return;
+            }
+            const RECT sc = stack_.contentRect();
+            const RECT dr = dock_.platterScreenRect();
+            check(left ? sc.left >= dr.right : sc.right <= dr.left, "…the Downloads stack opens beside the Dock");
+            stack_.requestSnapshot(dir + L"stack-" + name + L".png", nullptr);
+            requestFrame();
+        }});
+        S.push_back({400, [=]() mutable { stack_.hide(); }});
+    }
+    S.push_back({300, [=]() mutable {
+        cfg_.setDockEdgeForTest(DockEdge::Bottom);
+        dock_.applyConfig();
+    }});
+    S.push_back({500, [=]() mutable {
+        auto t = info("dock bottom again");
+        check(t.platter.w > t.platter.h * 2 && dock_.platterTop() > 0, "the Dock returns to the bottom");
+    }});
+    // 4в''. Размер Dock — за разделитель [M]: само нажатие размер не меняет (окно на время растёт — значки не прыгают),
+    // курсор от края экрана — значки больше
+    {
+        auto orig = std::make_shared<float>(0.0f);
+        S.push_back({100, [=]() mutable {
+            auto t = dock_.testInfo();
+            *orig = cfg_.theme().dock.iconSize;
+            for (size_t k = 0; k < t.names.size(); ++k) {
+                if (t.names[k] != L"|" || t.platter.w <= 0) continue;
+                const float f = (t.icons[k].cx() - t.platter.x) / t.platter.w;
+                dock_.testMouse(WM_LBUTTONDOWN, f);
+                dock_.testMouse(WM_MOUSEMOVE, f);
+                check(std::abs(cfg_.theme().dock.iconSize - *orig) < 0.6f, "Dock resize: pressing the separator does not change the size");
+                dock_.testMouse(WM_MOUSEMOVE, f, 12);
+                check(cfg_.theme().dock.iconSize > *orig + 3, "Dock resize: dragging the separator away from the edge makes icons bigger");
+                dock_.testMouse(WM_LBUTTONUP, f, 12);
+                break;
+            }
+        }});
+        S.push_back({300, [=]() mutable {
+            cfg_.setDockIconSizeLive(*orig);
+            dock_.applyConfig();
+        }});
+    }
 
     // 4г. Пункт управления и индикатор громкости (громкость/яркость/тему не трогаем)
     S.push_back({200, [=]() mutable {
@@ -600,6 +725,32 @@ void App::startSelfTest() {
         DestroyWindow(testWindow_);
         testWindow_ = nullptr;
     }});
+    // «Джинн» к Dock слева: воронка течёт влево, к месту миниатюры (снимок экрана на середине); потом Dock — снова внизу
+    S.push_back({200, [=]() mutable {
+        cfg_.setDockEdgeForTest(DockEdge::Left);
+        dock_.applyConfig();
+        const RECT& mr = dockMonitor_.rect;
+        testWindow_ = CreateWindowExW(0, L"TahoeShell.TestWindow", L"Тестовое окно TahoeShell", WS_OVERLAPPEDWINDOW, mr.left + 480,
+                                      (mr.top + mr.bottom) / 2 - 210, 640, 420, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+        ShowWindow(testWindow_, SW_SHOW);
+        UpdateWindow(testWindow_);
+        captures_.want(testWindow_, 0); // как у активного окна: его кадр нужен «Джинну» (окно не под стеклом)
+    }});
+    S.push_back({900, [=]() mutable { ShowWindow(testWindow_, SW_MINIMIZE); }});
+    S.push_back({150, [=]() mutable {
+        if (!noScreen) check(dock_.testInfo().genie, "genie toward the Dock on the left plays");
+        saveScreenPng(dev_, dockMonitor_.rect, dir + L"genie-left-150ms-screen.png");
+    }});
+    S.push_back({1200, [=]() mutable {
+        check(!dock_.testInfo().genie, "…and finishes");
+        ShowWindow(testWindow_, SW_RESTORE);
+    }});
+    S.push_back({1200, [=]() mutable {
+        DestroyWindow(testWindow_);
+        testWindow_ = nullptr;
+        cfg_.setDockEdgeForTest(DockEdge::Bottom);
+        dock_.applyConfig();
+    }});
     // Окно уничтожено, пока его захватывают: закрытие захвата (вызов в систему, который у такого окна может не
     // вернуться) не должно останавливать поток окон — раньше на этом месте самопроверка зависала навсегда
     auto destroyedAt = std::make_shared<ULONGLONG>(0);
@@ -640,6 +791,34 @@ void App::startSelfTest() {
         requestFrame();
     }});
     S.push_back({400, [=]() mutable { stack_.hide(); }});
+    // Порядок файлов стопки («Сортировать» в её меню, как у Mac): по имени, по типу, по дате изменения
+    S.push_back({200, [=]() mutable {
+        const std::wstring folder = dir + L"stack-sort";
+        CreateDirectoryW(folder.c_str(), nullptr);
+        for (auto [file, minutes] : {std::pair{L"a.txt", 3}, std::pair{L"b.png", 1}, std::pair{L"c.txt", 2}}) {
+            HANDLE h = CreateFileW((folder + L"\\" + file).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+            FILETIME ft;
+            GetSystemTimeAsFileTime(&ft);
+            ULARGE_INTEGER u{{ft.dwLowDateTime, ft.dwHighDateTime}};
+            u.QuadPart -= (ULONGLONG)minutes * 60 * 10000000;
+            ft = FILETIME{u.LowPart, u.HighPart};
+            SetFileTime(h, nullptr, nullptr, &ft);
+            CloseHandle(h);
+        }
+        auto order = [&](const std::string& sort) {
+            stack_.open(folder, L"Stack", POINT{dockMonitor_.rect.left + 700, dockMonitor_.rect.bottom - 120}, dockMonitor_,
+                        backdropFor(dockMonitor_.handle), DockEdge::Bottom, sort);
+            std::wstring names;
+            for (int i = 0; i < stack_.itemCount(); ++i) names += stack_.itemName(i) + L" ";
+            stack_.hide(false);
+            return names;
+        };
+        check(order("name") == L"a.txt b.png c.txt ", "stack sorted by name");
+        check(order("kind") == L"b.png a.txt c.txt ", "stack sorted by kind");
+        check(order("modified") == L"b.png c.txt a.txt ", "stack sorted by date modified, newest first");
+        for (const wchar_t* file : {L"a.txt", L"b.png", L"c.txt"}) DeleteFileW((folder + L"\\" + file).c_str());
+        RemoveDirectoryW(folder.c_str());
+    }});
 
     // 4е. «Системные настройки» — отдельное приложение (--app settings, src/settings): ссылки ms-settings ведут в него,
     // его собственная самопроверка проходит целиком (её строки — ниже, «settings app: …»), окно видно в Dock под своим
@@ -1238,7 +1417,7 @@ void App::startSelfTest() {
                   has(t2, lang::trf(L"Быстрый просмотр ({0})", {L"2"})) && has(t2, lang::trf(L"Скопировать {0}", {items2(2)})) &&
                   !has(t2, L"Переименовать"),
               "two items: «Сжать 2 объекта», «Быстрый просмотр (2)», no Rename");
-        if (MenuBar* bar = barAt(bg.point)) menus_.openAt(desktopMenu_.build(bg), bg.point, bar->monitor(), bar->backdrop(), false, bg.point.x);
+        if (MenuBar* bar = barAt(bg.point)) menus_.openAt(desktopMenu_.build(bg), bg.point, bar->monitor(), bar->backdrop(), MenuPlace::Below, bg.point.x);
     }});
     S.push_back({400, [=]() mutable {
         check(menus_.depth() == 1, "the desktop menu opens");
@@ -1262,7 +1441,7 @@ void App::startSelfTest() {
         folder.point = POINT{dockMonitor_.rect.left + 700, dockMonitor_.rect.top + 300};
         folder.items = {testItem(L"Папка", true)};
         if (MenuBar* bar = barAt(folder.point))
-            menus_.openAt(desktopMenu_.build(folder), folder.point, bar->monitor(), bar->backdrop(), false, folder.point.x);
+            menus_.openAt(desktopMenu_.build(folder), folder.point, bar->monitor(), bar->backdrop(), MenuPlace::Below, folder.point.x);
     }});
     S.push_back({400, [=]() mutable {
         check(menus_.depth() == 1, "the folder menu opens");
@@ -1529,6 +1708,58 @@ void App::startSelfTest() {
     }});
     S.push_back({300, [=]() mutable { spotlight_.testType(L"\x1b\x1b"); }});
     S.push_back({400, [=]() mutable { check(!spotlight_.isOpen(), "Esc clears and closes Spotlight"); }});
+    // Поле ввода как у Mac (ui/TextEdit.h): слова, выделение, отмена набранного группой, эмодзи — одной буквой
+    S.push_back({100, [=]() mutable {
+        TextEdit e;
+        e.set(L"hello big world");
+        e.keyDown(VK_LEFT, TextEdit::kCtrl);
+        const bool w1 = e.caret() == 10;
+        e.keyDown(VK_LEFT, TextEdit::kCtrl);
+        const bool w2 = e.caret() == 6;
+        e.keyDown(VK_RIGHT, TextEdit::kCtrl);
+        check(w1 && w2 && e.caret() == 10, "text field: Ctrl+← → move by words");
+        e.keyDown(VK_LEFT, TextEdit::kShift);
+        e.keyDown(VK_LEFT, TextEdit::kShift);
+        check(e.selStart() == 8 && e.selEnd() == 10, "text field: Shift+← selects");
+        e.character(L'X');
+        check(e.text() == L"hello biXworld", "text field: typing replaces the selection");
+        e.keyDown('Z', TextEdit::kCtrl);
+        check(e.text() == L"hello big world", "text field: Ctrl+Z undoes");
+        e.reset(L"");
+        for (wchar_t c : std::wstring(L"abc def")) e.character(c);
+        e.keyDown('Z', TextEdit::kCtrl);
+        check(e.text().empty(), "text field: what was typed in a row is undone at once (as on the Mac)");
+        e.reset(L"a\U0001F600b");
+        e.character(8);
+        e.character(8);
+        check(e.text() == L"a", "text field: Backspace deletes an emoji (two UTF-16 halves) as a whole");
+        e.reset(L"one two");
+        e.keyDown(VK_HOME, 0);
+        e.keyDown(VK_DELETE, TextEdit::kCtrl);
+        const bool del = e.text() == L"two";
+        e.keyDown(VK_END, 0);
+        e.character(127);
+        check(del && e.text().empty(), "text field: Ctrl+Delete and Ctrl+Backspace delete a word");
+    }});
+    // Spotlight: правка запроса посреди текста; снова открытый — с прошлым запросом, выделенным целиком (как у Mac)
+    S.push_back({100, [=]() mutable { toggleSpotlight(); }});
+    S.push_back({400, [=]() mutable {
+        spotlight_.testType(L"setngs");
+        for (int i = 0; i < 3; ++i) spotlight_.testKey(VK_LEFT);
+        spotlight_.testType(L"ti");
+        check(spotlight_.testEdit().text() == L"settings", "Spotlight: ← moves the caret, letters go in the middle");
+    }});
+    S.push_back({300, [=]() mutable { toggleSpotlight(); }});
+    S.push_back({400, [=]() mutable { toggleSpotlight(); }});
+    S.push_back({400, [=]() mutable {
+        const TextEdit& e = spotlight_.testEdit();
+        check(spotlight_.isOpen() && e.text() == L"settings" && e.selStart() == 0 && e.selEnd() == e.text().size(),
+              "Spotlight opens again with the last query, selected");
+        spotlight_.testType(L"2*3");
+        check(spotlight_.testEdit().text() == L"2*3", "…typing replaces it");
+    }});
+    S.push_back({300, [=]() mutable { spotlight_.testType(L"\x1b\x1b"); }});
+    S.push_back({400, [=]() mutable { check(!spotlight_.isOpen(), "…and Esc still clears and closes"); }});
     // Поиск Spotlight глубже названия: английское имя программы (имя ярлыка «Пуска»), неверная раскладка, опечатка,
     // разделы «Системных настроек» по-русски и по-английски, Проводник (его нет в списке приложений Windows)
     S.push_back({100, [=]() mutable {

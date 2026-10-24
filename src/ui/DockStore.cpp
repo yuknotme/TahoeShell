@@ -151,6 +151,7 @@ std::vector<PinnedEntry> DockStore::load() {
             e.exe = toLower(widen(j["exe"].str("")));
             e.aumid = toLower(widen(j["aumid"].str("")));
             e.icon = widen(j["icon"].str(""));
+            e.sort = j["sort"].str("");
             out.push_back(std::move(e));
         }
         if (!out.empty()) {
@@ -233,7 +234,10 @@ void DockStore::save(const std::vector<PinnedEntry>& entries) {
                       : e.kind == PinnedEntry::Kind::Stack   ? "stack"
                                                              : "app");
         if (e.kind != PinnedEntry::Kind::Separator) j.set("name", narrow(e.name));
-        if (e.kind == PinnedEntry::Kind::Stack) j.set("launch", narrow(e.launch));
+        if (e.kind == PinnedEntry::Kind::Stack) {
+            j.set("launch", narrow(e.launch));
+            if (!e.sort.empty()) j.set("sort", e.sort);
+        }
         if (e.kind == PinnedEntry::Kind::App) {
             j.set("launch", narrow(e.launch));
             if (!e.args.empty()) j.set("args", narrow(e.args));
