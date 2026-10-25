@@ -16,6 +16,8 @@ public:
 
     // Можно ли рисовать новый кадр (очередь swapchain не переполнена). Не блокирует.
     bool ready();
+    // То же, но подождать до ms — когда кадр нужен обязательно (окно сейчас покажут)
+    bool waitReady(DWORD ms);
     // Начать кадр: очистить в прозрачный цвет и вернуть цели
     ID3D11RenderTargetView* beginFrame();
     ID2D1Bitmap1* d2dTarget() { return d2dTarget_.Get(); }

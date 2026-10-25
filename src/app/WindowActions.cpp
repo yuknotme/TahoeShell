@@ -125,8 +125,10 @@ bool App::prepareMinimize(HWND w, DWORD timeoutMs) {
 
 void App::minimizeSoon(WPARAM kind, LPARAM point) {
     if (kind == 1) {
-        // Win+↓: развёрнутое окно Windows вернёт к обычному размеру, а не свернёт; сворачивает Проводник почти сразу
+        // Win+↓: развёрнутое окно Windows вернёт к обычному размеру, а не свернёт; сворачивает Проводник почти сразу —
+        // бывает, что раньше, чем мы успели (тогда окно свернётся с растворением Windows)
         HWND fg = GetForegroundWindow();
+        TLOG("minimize soon: Win+Down, foreground %p%s", (void*)fg, fg && IsIconic(fg) ? " (already minimized)" : "");
         if (fg && !IsZoomed(fg)) prepareMinimize(fg, 400);
         return;
     }

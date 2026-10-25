@@ -2384,19 +2384,21 @@ void Dock::buildWindowTile(DockItem& item) {
 
 bool Dock::prepareMinimize(HWND window, DWORD timeoutMs) {
     // «Джинн» играет, только когда окно уходит миниатюрой (как в onMinRect); в значок программы окно уводит Windows
-    if (!window || IsIconic(window) || !hit_ || fullscreenHidden_ || !env_.cfg->motion().dock.genie.enabled ||
-        env_.cfg->theme().dock.minimizeIntoAppIcon || findWindowItem(window) || !env_.captureFrame)
+    if (!window || !hit_ || !env_.cfg->motion().dock.genie.enabled || env_.cfg->theme().dock.minimizeIntoAppIcon || !env_.captureFrame)
         return false;
+    // Почему не вышло — в журнал: такое окно Windows свернёт со своим растворением на месте («призрак»)
+    const char* why = IsIconic(window) ? "already minimized" : fullscreenHidden_ ? "dock hidden (fullscreen)"
+                                       : findWindowItem(window) ? "already has a thumbnail" : genie_.active() ? "genie busy" : nullptr;
     // Окно ещё на экране: где оно сейчас (развёрнутое — по рабочей области, без невидимых рамок)
     RECT wr{}, vis{};
-    if (!GetWindowRect(window, &wr)) return false;
+    if (!why && !GetWindowRect(window, &wr)) why = "no window rect";
     if (FAILED(DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &vis, sizeof(vis)))) vis = wr;
     const RECT shown = onScreenPart(vis);
     ComPtr<ID3D11Texture2D> frame;
     RECT crop{};
-    if (!env_.captureFrame(window, wr, vis, shown, frame, crop)) return false; // кадра окна нет — пусть анимирует Windows
-    const bool ok = genie_.prepare(window, frame, crop, shown, windowRect_, timeoutMs);
-    TLOG("dock: window %p will minimize: %s", (void*)window, ok ? "its picture waits on top" : "not prepared");
+    if (!why && !env_.captureFrame(window, wr, vis, shown, frame, crop)) why = "no captured frame yet"; // пусть анимирует Windows
+    const bool ok = !why && genie_.prepare(window, frame, crop, shown, windowRect_, timeoutMs);
+    TLOG("dock: window %p will minimize: %s", (void*)window, ok ? "its picture waits on top" : why ? why : "not prepared");
     return ok;
 }
 

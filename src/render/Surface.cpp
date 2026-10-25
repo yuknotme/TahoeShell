@@ -99,6 +99,10 @@ bool Surface::ready() {
     return !waitable_ || WaitForSingleObject(waitable_, 0) == WAIT_OBJECT_0;
 }
 
+bool Surface::waitReady(DWORD ms) {
+    return !waitable_ || WaitForSingleObject(waitable_, ms) == WAIT_OBJECT_0;
+}
+
 ID3D11RenderTargetView* Surface::beginFrame() {
     finished_ = false;
     const float clear[4] = {0, 0, 0, 0};

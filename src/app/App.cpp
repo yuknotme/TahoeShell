@@ -1019,9 +1019,11 @@ void App::trayCheck() {
 }
 
 void App::scheduleTrayResync() {
-    // Не сразу (Explorer мог ещё не закончить своё) и не чаще раза в 10 с: каждое такое сообщение заставляет
-    // все программы заново регистрировать значки
-    constexpr ULONGLONG kDelayMs = 400, kMinGapMs = 10000;
+    // Не сразу (Explorer мог ещё не закончить своё) и не часто: каждое такое сообщение заставляет все программы заново
+    // регистрировать значки. [M] Explorer поднимает своё окно трея почти при каждом сворачивании окна (журнал 24.10.2026:
+    // 34 сворачивания — 36 раз), и при частых сворачиваниях рассылка шла раз в 10 с. Значок, отданный Explorer'у в эти
+    // доли секунды, — редкость: хватит раза в 2 минуты, когда всё успокоилось
+    constexpr ULONGLONG kDelayMs = 3000, kMinGapMs = 120000;
     const ULONGLONG now = GetTickCount64(), next = trayResyncAt_ ? trayResyncAt_ + kMinGapMs : 0;
     SetTimer(wnd_, kTimerTrayResync, (UINT)std::max(kDelayMs, next > now ? next - now : 0), nullptr);
 }

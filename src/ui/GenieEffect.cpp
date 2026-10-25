@@ -102,6 +102,8 @@ bool GenieEffect::ensureWindow(const RECT& bounds) {
         DwmSetWindowAttribute(hwnd_, DWMWA_TRANSITIONS_FORCEDISABLED, &noTransitions, sizeof(noTransitions));
     }
     const int w = std::max<LONG>(1, bounds.right - bounds.left), h = std::max<LONG>(1, bounds.bottom - bounds.top);
+    // Видимое окно на новом месте показало бы прежний кадр — прячем, вызывающий нарисует и покажет (showWithFrame)
+    if (IsWindowVisible(hwnd_) && !EqualRect(&bounds, &bounds_)) ShowWindow(hwnd_, SW_HIDE);
     // [M] Сразу под Dock (rec24: у Mac окно уходит под стекло Dock, миниатюра в Dock — поверх него); над Dock воронка
     // ложилась на плашку и значки — «выглядит странно» (пользователь)
     HWND after = under_ && IsWindow(under_) ? under_ : HWND_TOPMOST;
@@ -213,9 +215,7 @@ bool GenieEffect::prepare(HWND window, ComPtr<ID3D11Texture2D> frame, const RECT
     prepared_ = window;
     preparedUntil_ = GetTickCount64() + timeoutMs;
     tookPrepared_ = false;
-    dirty_ = true;
-    ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
-    render();
+    showWithFrame();
     DwmFlush(); // картинка уже на экране, когда окно начнут сворачивать (своё «Скрыть» сворачивает сразу следом)
     return true;
 }
@@ -237,8 +237,7 @@ bool GenieEffect::launch(HWND window, const RECT& to, DockEdge edge) {
     atEnd_ = nullptr;
     time_ = 0;
     active_ = true;
-    dirty_ = true;
-    render();
+    showWithFrame();
     if (requestFrame_) requestFrame_();
     return true;
 }
@@ -254,7 +253,7 @@ void GenieEffect::cancelPrepared() {
     if (active_) return;
     frame_.Reset();
     frameSrv_.Reset();
-    if (hwnd_) ShowWindow(hwnd_, SW_HIDE);
+    hideWindow();
 }
 
 bool GenieEffect::expirePrepared() {
@@ -290,9 +289,7 @@ bool GenieEffect::startReverse(ComPtr<ID3D11Texture2D> frame, const RECT& crop, 
     tookPrepared_ = false;
     time_ = 0;
     active_ = true;
-    dirty_ = true;
-    ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
-    render();
+    showWithFrame();
     if (requestFrame_) requestFrame_();
     return true;
 }
@@ -319,9 +316,7 @@ void GenieEffect::start(ComPtr<ID3D11Texture2D> frame, const RECT& crop, const R
     tookPrepared_ = false;
     time_ = 0;
     active_ = true;
-    dirty_ = true;
-    ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
-    render(); // первый кадр — сразу, пока окно ещё не исчезло с экрана
+    showWithFrame(); // первый кадр — сразу, пока окно ещё не исчезло с экрана
     if (requestFrame_) requestFrame_();
 }
 
@@ -438,7 +433,7 @@ bool GenieEffect::tick(double dt) {
     restoreTransitions();
     frame_.Reset();
     frameSrv_.Reset();
-    if (hwnd_) ShowWindow(hwnd_, SW_HIDE);
+    hideWindow();
     return false;
 }
 
@@ -488,12 +483,33 @@ bool GenieEffect::drawInto(ID3D11RenderTargetView* rtv, UINT w, UINT h, const RE
     return active_ && draw(rtv, w, h, target);
 }
 
-void GenieEffect::render() {
-    if (!visible() || !dirty_ || !surface_.hwnd() || !surface_.ready() || !frameSrv_) return;
+void GenieEffect::render() { renderFrame(false); }
+
+bool GenieEffect::renderFrame(bool wait) {
+    if (!visible() || !dirty_ || !surface_.hwnd() || !frameSrv_) return false;
+    if (!(wait ? surface_.waitReady(50) : surface_.ready())) return false;
     dirty_ = false;
     ID3D11RenderTargetView* rtv = surface_.beginFrame();
     draw(rtv, surface_.width(), surface_.height(), bounds_);
     surface_.present();
+    return true;
+}
+
+// [M] Окно эффекта показывается только с уже нарисованным кадром, а прячется с пустым: в цепочке DComp остаётся
+// последний показанный кадр, и при показе окна (на новом месте и другого размера) Windows на кадр-другой выводила его —
+// смещённую копию окна перед сворачиванием (замедленная съёмка пользователя, ~17 мс). Нечем нарисовать — не показываем
+void GenieEffect::showWithFrame() {
+    dirty_ = true;
+    if (renderFrame(true) && !IsWindowVisible(hwnd_)) ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+}
+
+void GenieEffect::hideWindow() {
+    if (!hwnd_) return;
+    if (surface_.hwnd() && surface_.ready()) {
+        surface_.beginFrame();
+        surface_.present();
+    }
+    ShowWindow(hwnd_, SW_HIDE);
 }
 
 } // namespace tahoe

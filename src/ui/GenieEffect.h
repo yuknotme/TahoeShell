@@ -58,6 +58,9 @@ private:
     float progress() const; // 0…1 — доля «Джинна» (в ожидании — 0)
     void buildMesh(float t, const RECT& target, std::vector<float>& verts) const;
     bool draw(ID3D11RenderTargetView* rtv, UINT w, UINT h, const RECT& target);
+    bool renderFrame(bool wait);
+    void showWithFrame(); // показать окно эффекта — только с уже нарисованным кадром
+    void hideWindow();    // спрятать, оставив в нём пустой кадр
     void restoreTransitions();
 
     Device* dev_ = nullptr;

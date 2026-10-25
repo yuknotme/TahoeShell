@@ -2342,7 +2342,14 @@ void App::startSelfTest() {
     }});
     S.push_back({900, [=]() mutable {
         MenuBar* b = bars_.empty() ? nullptr : bars_.front().get();
-        check(b && !b->barShown() && !IsWindowVisible(b->window()), "menu bar autohide «always»: the bar slides away and its window hides");
+        // Настоящий курсор пользователя у верхнего края держит строку на экране — как и должно быть (24.10.2026: курсор
+        // стоял в 0,0 — проверка падала зря)
+        POINT cur{};
+        GetCursorPos(&cur);
+        RECT wr{};
+        if (b) GetWindowRect(b->window(), &wr);
+        if (b && PtInRect(&wr, cur)) note("menu bar autohide «always»: the real cursor is over the bar — skipping the slide-away check");
+        else check(b && !b->barShown() && !IsWindowVisible(b->window()), "menu bar autohide «always»: the bar slides away and its window hides");
         const RECT& mr = b ? b->monitor().rect : dockMonitor_.rect;
         auto& h = InputHooks::get();
         h.testMouse(WM_MOUSEMOVE, POINT{mr.left + 300, mr.top + 300});
