@@ -16,7 +16,9 @@ C++/WinRT (из Windows SDK) для Windows.Graphics.Capture. Внешних з�
 
 ## Сборка и запуск
 - `.\build.ps1` — сборка Release в `build\`. `.\build.ps1 -Debug` — отладочная.
-- `.\run.ps1` — запуск (через watchdog). Выход — иконка в трее → «Выйти», или `Ctrl+Alt+Shift+Q`.
+- `.\run.ps1` — запуск (через watchdog; если есть задача автозапуска — через неё, `schtasks /run /tn TahoeShell`: из
+  программы-пакета MSIX, например Claude Code, оболочка иначе пишет настройки в отдельную копию AppData пакета).
+  Выход — иконка в трее → «Выйти», или `Ctrl+Alt+Shift+Q`.
 - `.\stop.ps1` — штатно закрыть запущенный TahoeShell (нужно перед пересборкой: exe занят).
 - Проверка картинки без мыши: `TahoeShell.exe --child --config <папка> --shaders <папка> --snapshot out.png
   [--hover 0.5] [--open-menu N] [--open-cc [wifi|sound|display|bluetooth]] [--backdrop обои.png] --exit-after`
