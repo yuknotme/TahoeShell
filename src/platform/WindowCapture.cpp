@@ -395,15 +395,20 @@ bool WindowCaptures::copyFrame(HWND hwnd, const RECT& windowRect, const RECT& vi
     ID3D11Texture2D* tex = c->texture();
     D3D11_TEXTURE2D_DESC d{};
     tex->GetDesc(&d);
+    const D3D11_TEXTURE2D_DESC src = d;
+    // [M] С уменьшенными копиями (mip): в узкой воронке «Джинна» окно сжато в разы, и без них рисунок окна шёл лесенкой
+    // (граница рамки и содержимого на самопроверке)
     d.Usage = D3D11_USAGE_DEFAULT;
-    d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    d.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
     d.CPUAccessFlags = 0;
-    d.MiscFlags = 0;
-    d.MipLevels = 1;
+    d.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
+    d.MipLevels = 0;
     out.Reset();
-    if (FAILED(dev_->d3d->CreateTexture2D(&d, nullptr, &out))) return false;
-    dev_->ctx->CopyResource(out.Get(), tex);
-    crop = frameCrop(*c, d, windowRect, visible, part);
+    ComPtr<ID3D11ShaderResourceView> srv;
+    if (FAILED(dev_->d3d->CreateTexture2D(&d, nullptr, &out)) || FAILED(dev_->d3d->CreateShaderResourceView(out.Get(), nullptr, &srv))) return false;
+    dev_->ctx->CopySubresourceRegion(out.Get(), 0, 0, 0, 0, tex, 0, nullptr);
+    dev_->ctx->GenerateMips(srv.Get());
+    crop = frameCrop(*c, src, windowRect, visible, part);
     return true;
 }
 

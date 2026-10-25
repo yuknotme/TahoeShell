@@ -8,22 +8,35 @@ namespace tahoe {
 
 namespace {
 constexpr wchar_t kGenieClass[] = L"TahoeShell.Genie";
-// Сетка: столбцов × строк квадов. Деформация плавная, крупной сетки хватает
-constexpr int kCols = 24, kRows = 64;
+// Сетка: столбцов × строк квадов. [M] 64 строки на высоту окна давали заметные изломы на изгибе воронки (пользователь:
+// «края не плавные») — 160 строк: изгиб гладкий, вершин ~4 тыс. — пустяк для CPU
+constexpr int kCols = 24, kRows = 160;
+// Край сетки раздвигается наружу на столько px, а шейдер гасит его по расстоянию до края — сглаживание без MSAA
+constexpr float kEdgePx = 1.5f;
+constexpr int kVertexFloats = 6; // позиция, координаты в кадре окна, доля по ширине и высоте сетки
+// Обратный «Джинн» доиграл, окно разворачивается под последним кадром: картинка держится, пока окно не пробудет на
+// экране kRevealS (его поток мог быть занят), но не дольше kReverseHoldS
+constexpr double kRevealS = 0.05, kReverseHoldS = 0.5;
 
 constexpr char kGenieHlsl[] = R"(
 cbuffer CB : register(b0) { float4 alpha; };
-struct VSIn { float2 pos : POSITION; float2 uv : TEXCOORD0; };
-struct VSOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
-VSOut VSMain(VSIn i) { VSOut o; o.pos = float4(i.pos, 0, 1); o.uv = i.uv; return o; }
+struct VSIn { float2 pos : POSITION; float2 uv : TEXCOORD0; float2 local : TEXCOORD1; };
+struct VSOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; float2 local : TEXCOORD1; };
+VSOut VSMain(VSIn i) { VSOut o; o.pos = float4(i.pos, 0, 1); o.uv = i.uv; o.local = i.local; return o; }
 Texture2D tex : register(t0);
 SamplerState smp : register(s0);
 // Кадр окна премультиплицирован; у окон с Mica/акрилом фон в кадре полупрозрачный (материал рисует DWM) —
-// показываем его непрозрачным цветом самого окна. Совсем прозрачное (скруглённые углы) остаётся прозрачным
+// показываем его непрозрачным цветом самого окна; почти прозрачное (скруглённые углы окна) — прозрачным, с мягким
+// переходом. Край сетки сглажен: local — доля по ширине и высоте сетки (0…1 внутри, за краем — меньше 0 и больше 1),
+// покрытие пикселя — по расстоянию до края в пикселях
 float4 PSMain(VSOut i) : SV_Target {
     float4 c = tex.Sample(smp, i.uv);
-    if (c.a < 0.05) return float4(0, 0, 0, 0);
-    return float4(c.rgb / c.a * alpha.x, alpha.x);
+    float2 gx = ddx(i.local), gy = ddy(i.local);
+    float2 perPx = max(sqrt(gx * gx + gy * gy), 1e-6);
+    float2 d = min(i.local, 1 - i.local) / perPx;
+    float cover = saturate(min(d.x, d.y) + 0.5);
+    float a = saturate((c.a - 0.02) / 0.08) * cover * alpha.x;
+    return float4(c.rgb / max(c.a, 1e-4) * a, a);
 }
 )";
 
@@ -54,9 +67,13 @@ void GenieEffect::init(Device& dev, Config& cfg, std::function<void()> requestFr
 }
 
 void GenieEffect::destroy() {
+    cancelPrepared();
+    if (atEnd_) { // выходим посреди обратного «Джинна» — окно всё равно развернуть
+        auto f = std::move(atEnd_);
+        atEnd_ = nullptr;
+        f();
+    }
     restoreTransitions();
-    setTransitions(prepared_, true);
-    prepared_ = nullptr;
     active_ = false;
     surface_.destroy();
     if (hwnd_) DestroyWindow(hwnd_);
@@ -85,7 +102,10 @@ bool GenieEffect::ensureWindow(const RECT& bounds) {
         DwmSetWindowAttribute(hwnd_, DWMWA_TRANSITIONS_FORCEDISABLED, &noTransitions, sizeof(noTransitions));
     }
     const int w = std::max<LONG>(1, bounds.right - bounds.left), h = std::max<LONG>(1, bounds.bottom - bounds.top);
-    SetWindowPos(hwnd_, HWND_TOPMOST, bounds.left, bounds.top, w, h, SWP_NOACTIVATE);
+    // [M] Сразу под Dock (rec24: у Mac окно уходит под стекло Dock, миниатюра в Dock — поверх него); над Dock воронка
+    // ложилась на плашку и значки — «выглядит странно» (пользователь)
+    HWND after = under_ && IsWindow(under_) ? under_ : HWND_TOPMOST;
+    SetWindowPos(hwnd_, after, bounds.left, bounds.top, w, h, SWP_NOACTIVATE);
     if (!surface_.hwnd()) {
         if (!surface_.create(*dev_, hwnd_, w, h)) return false;
     } else if (surface_.width() != (UINT)w || surface_.height() != (UINT)h) {
@@ -112,10 +132,11 @@ bool GenieEffect::ensurePipeline() {
     D3D11_INPUT_ELEMENT_DESC il[] = {
         {"POSITION", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
         {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 8, D3D11_INPUT_PER_VERTEX_DATA, 0},
+        {"TEXCOORD", 1, DXGI_FORMAT_R32G32_FLOAT, 0, 16, D3D11_INPUT_PER_VERTEX_DATA, 0},
     };
-    if (FAILED(d3d->CreateInputLayout(il, 2, vsb->GetBufferPointer(), vsb->GetBufferSize(), &layout_))) return false;
+    if (FAILED(d3d->CreateInputLayout(il, 3, vsb->GetBufferPointer(), vsb->GetBufferSize(), &layout_))) return false;
     D3D11_BUFFER_DESC vd{};
-    vd.ByteWidth = (UINT)((kCols + 1) * (kRows + 1) * 4 * sizeof(float));
+    vd.ByteWidth = (UINT)((kCols + 1) * (kRows + 1) * kVertexFloats * sizeof(float));
     vd.Usage = D3D11_USAGE_DYNAMIC;
     vd.BindFlags = D3D11_BIND_VERTEX_BUFFER;
     vd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
@@ -140,8 +161,11 @@ bool GenieEffect::ensurePipeline() {
     cd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     cd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
     if (FAILED(d3d->CreateBuffer(&cd, nullptr, &cb_))) return false;
+    // Анизотропная: окно в воронке сжато в основном поперёк (строки узкие, а высота почти та же) — обычная выборка по
+    // mip размыла бы его и вдоль
     D3D11_SAMPLER_DESC sd{};
-    sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+    sd.Filter = D3D11_FILTER_ANISOTROPIC;
+    sd.MaxAnisotropy = 8;
     sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
     sd.MaxLOD = D3D11_FLOAT32_MAX;
     d3d->CreateSamplerState(&sd, &sampler_);
@@ -169,26 +193,117 @@ void GenieEffect::restoreTransitions() {
     transitionsOff_ = nullptr;
 }
 
-void GenieEffect::prepare(HWND window) {
-    if (!window || !IsWindow(window) || window == transitionsOff_) return;
-    if (prepared_ != window) setTransitions(prepared_, true);
+bool GenieEffect::prepare(HWND window, ComPtr<ID3D11Texture2D> frame, const RECT& crop, const RECT& from, const RECT& area, DWORD timeoutMs) {
+    if (!dev_ || !frame || !window || !IsWindow(window) || active_) return false;
+    if (!ensurePipeline()) return false;
+    if (prepared_ && prepared_ != window) cancelPrepared();
+    ComPtr<ID3D11ShaderResourceView> srv;
+    if (FAILED(dev_->d3d->CreateShaderResourceView(frame.Get(), nullptr, &srv))) return false;
+    RECT bounds;
+    UnionRect(&bounds, &from, &area);
+    InflateRect(&bounds, 4, 4);
+    if (!ensureWindow(bounds)) return false;
+    frame_ = std::move(frame);
+    frameSrv_ = std::move(srv);
+    crop_ = crop;
+    from_ = to_ = from;
+    edge_ = DockEdge::Bottom;
+    time_ = 0;
     setTransitions(window, false);
     prepared_ = window;
-    preparedAt_ = GetTickCount64();
+    preparedUntil_ = GetTickCount64() + timeoutMs;
+    tookPrepared_ = false;
+    dirty_ = true;
+    ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+    render();
+    DwmFlush(); // картинка уже на экране, когда окно начнут сворачивать (своё «Скрыть» сворачивает сразу следом)
+    return true;
+}
+
+bool GenieEffect::launch(HWND window, const RECT& to, DockEdge edge) {
+    if (!window || window != prepared_ || !frameSrv_) return false;
+    // Окно эффекта — уже до Dock; если Dock с тех пор сдвинулся — шире
+    RECT need, bounds;
+    UnionRect(&need, &from_, &to);
+    InflateRect(&need, 4, 4);
+    UnionRect(&bounds, &bounds_, &need);
+    if (!EqualRect(&bounds, &bounds_) && !ensureWindow(bounds)) return false;
+    to_ = to;
+    edge_ = edge;
+    transitionsOff_ = window; // вернём, когда «Джинн» доиграет
+    prepared_ = nullptr;
+    tookPrepared_ = true;
+    reverse_ = false;
+    atEnd_ = nullptr;
+    time_ = 0;
+    active_ = true;
+    dirty_ = true;
+    render();
+    if (requestFrame_) requestFrame_();
+    return true;
+}
+
+void GenieEffect::extendPrepared(DWORD timeoutMs) {
+    if (prepared_) preparedUntil_ = std::min(preparedUntil_, GetTickCount64() + timeoutMs);
+}
+
+void GenieEffect::cancelPrepared() {
+    if (!prepared_) return;
+    setTransitions(prepared_, true);
+    prepared_ = nullptr;
+    if (active_) return;
+    frame_.Reset();
+    frameSrv_.Reset();
+    if (hwnd_) ShowWindow(hwnd_, SW_HIDE);
 }
 
 bool GenieEffect::expirePrepared() {
     if (!prepared_) return false;
-    if (GetTickCount64() - preparedAt_ < kPrepareMs) return true;
-    setTransitions(prepared_, true); // так и не свернули (отпустили мимо кнопки, окно ушло в трей)
-    prepared_ = nullptr;
+    if (GetTickCount64() < preparedUntil_) return true;
+    cancelPrepared(); // так и не свернули (отпустили мимо кнопки, окно ушло в трей)
     return false;
+}
+
+bool GenieEffect::startReverse(ComPtr<ID3D11Texture2D> frame, const RECT& crop, const RECT& to, const RECT& from, DockEdge edge,
+                               HWND window, std::function<void()> atEnd) {
+    if (!dev_ || !frame || !window || active_ || !ensurePipeline()) return false;
+    cancelPrepared();
+    ComPtr<ID3D11ShaderResourceView> srv;
+    if (FAILED(dev_->d3d->CreateShaderResourceView(frame.Get(), nullptr, &srv))) return false;
+    RECT bounds;
+    UnionRect(&bounds, &from, &to);
+    InflateRect(&bounds, 4, 4);
+    if (!ensureWindow(bounds)) return false;
+    // Сетка — та же, что у сворачивания (from_ — окно, to_ — место в Dock); время идёт от конца к началу
+    frame_ = std::move(frame);
+    frameSrv_ = std::move(srv);
+    crop_ = crop;
+    from_ = to;
+    to_ = from;
+    edge_ = edge;
+    setTransitions(window, false); // развернётся под последним кадром сразу, без масштабирования Windows
+    transitionsOff_ = window;
+    reverse_ = true;
+    atEnd_ = std::move(atEnd);
+    reverseWindow_ = window;
+    shownFor_ = 0;
+    tookPrepared_ = false;
+    time_ = 0;
+    active_ = true;
+    dirty_ = true;
+    ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+    render();
+    if (requestFrame_) requestFrame_();
+    return true;
 }
 
 void GenieEffect::start(ComPtr<ID3D11Texture2D> frame, const RECT& crop, const RECT& from, const RECT& to, DockEdge edge, HWND window) {
     if (!dev_ || !frame) return;
     if (!ensurePipeline()) return;
+    if (prepared_ && prepared_ != window) cancelPrepared();
     restoreTransitions(); // прошлый «Джинн» не доиграл — то окно вернуть как было
+    reverse_ = false;
+    atEnd_ = nullptr;
     frame_ = std::move(frame);
     frameSrv_.Reset();
     if (FAILED(dev_->d3d->CreateShaderResourceView(frame_.Get(), nullptr, &frameSrv_))) return;
@@ -200,13 +315,8 @@ void GenieEffect::start(ComPtr<ID3D11Texture2D> frame, const RECT& crop, const R
     UnionRect(&bounds, &from, &to);
     InflateRect(&bounds, 4, 4);
     if (!ensureWindow(bounds)) return;
-    // Анимации Windows у окна выключены заранее (prepare) — вернём, когда «Джинн» доиграет. Не подготовленное окно
-    // (программа свернула себя сама) Windows ещё ~0.2 с растворяет на месте, под нашей картинкой
-    tookPrepared_ = window && window == prepared_;
-    if (tookPrepared_) {
-        transitionsOff_ = window;
-        prepared_ = nullptr;
-    }
+    // Окно не готовили заранее (программа свернула себя сама): Windows ещё ~0.2 с растворяет его на месте, под картинкой
+    tookPrepared_ = false;
     time_ = 0;
     active_ = true;
     dirty_ = true;
@@ -215,8 +325,15 @@ void GenieEffect::start(ComPtr<ID3D11Texture2D> frame, const RECT& crop, const R
     if (requestFrame_) requestFrame_();
 }
 
-// Вершины сетки для момента t ∈ [0,1]: позиция (NDC окна эффекта) и координаты текстуры
-void GenieEffect::buildMesh(float t, std::vector<float>& v) const {
+float GenieEffect::progress() const {
+    if (!active_) return 0;
+    const float t = (float)std::clamp(time_ / std::max(0.05, cfg_->motion().dock.genie.duration), 0.0, 1.0);
+    return reverse_ ? 1.0f - t : t;
+}
+
+// Вершины сетки для момента t ∈ [0,1]: позиция (NDC цели target — её место на экране), координаты в кадре окна и
+// доля по ширине и высоте сетки (для сглаживания края)
+void GenieEffect::buildMesh(float t, const RECT& target, std::vector<float>& v) const {
     const auto& g = cfg_->motion().dock.genie;
     // [M] rec24 (Mac пользователя, три сворачивания): две перекрывающиеся фазы. «Вытягивание» — низ окна уходит к месту в
     // Dock, бока изгибаются к нему S-образно, верх окна стоит. «Втягивание» — воронка больше не меняется, а картинка окна
@@ -241,23 +358,40 @@ void GenieEffect::buildMesh(float t, std::vector<float>& v) const {
     const float yTop = from.top + (tEnd - from.top) * slide;
     const float yBottom = (from.top + sh) + (tEnd - (from.top + sh)) * pull;
     const float span = std::max(1.0f, tEnd - (float)from.top); // путь по воронке: от верха окна до места в Dock
-    const float bw = (float)(bounds_.right - bounds_.left), bh = (float)(bounds_.bottom - bounds_.top);
+    const float hgt = std::max(1.0f, yBottom - yTop);
+    const float bw = (float)std::max<LONG>(1, target.right - target.left), bh = (float)std::max<LONG>(1, target.bottom - target.top);
     const float cw = (float)(crop_.right - crop_.left), ch = (float)(crop_.bottom - crop_.top);
     D3D11_TEXTURE2D_DESC td{};
     frame_->GetDesc(&td);
-    v.resize((size_t)(kCols + 1) * (kRows + 1) * 4);
+    v.resize((size_t)(kCols + 1) * (kRows + 1) * kVertexFloats);
     size_t k = 0;
     for (int r = 0; r <= kRows; ++r) {
         const float q = (float)r / kRows; // 0 — верх окна, 1 — низ (конец воронки)
-        const float y = yTop + (yBottom - yTop) * q;
+        float y = yTop + (yBottom - yTop) * q;
         // [M] Середина и ширина строки — по smoothstep от того, насколько строка на экране продвинулась к Dock (у Mac
         // так с точностью 2–3 % на пяти высотах); пока воронка вытягивается, изгиб растёт вместе с ней
         const float narrow = pull * smoothstep01((y - (float)from.top) / span);
-        const float w = sw + (tw - sw) * narrow;
+        const float w = std::max(1.0f, sw + (tw - sw) * narrow);
         const float cx = scx + (tcx - scx) * narrow;
+        // Край сетки — на kEdgePx наружу: верх и низ — по высоте, бока — по ширине; доля по сетке там выходит за 0…1
+        float lq = q;
+        if (r == 0) {
+            y -= kEdgePx;
+            lq = -kEdgePx / hgt;
+        } else if (r == kRows) {
+            y += kEdgePx;
+            lq = 1 + kEdgePx / hgt;
+        }
         for (int c = 0; c <= kCols; ++c) {
             const float u = (float)c / kCols;
-            const float x = cx + (u - 0.5f) * w;
+            float x = cx + (u - 0.5f) * w, lu = u;
+            if (c == 0) {
+                x -= kEdgePx;
+                lu = -kEdgePx / w;
+            } else if (c == kCols) {
+                x += kEdgePx;
+                lu = 1 + kEdgePx / w;
+            }
             // Обратно на экран; в кадре окна u идёт поперёк потока, q — от дальнего от Dock края окна к ближнему
             float sx = x, sy = y, tu = u, tq = q;
             if (edge_ == DockEdge::Left) {
@@ -271,10 +405,12 @@ void GenieEffect::buildMesh(float t, std::vector<float>& v) const {
                 tu = q;
                 tq = u;
             }
-            v[k++] = (sx - bounds_.left) * 2.0f / bw - 1.0f;
-            v[k++] = 1.0f - (sy - bounds_.top) * 2.0f / bh;
+            v[k++] = (sx - target.left) * 2.0f / bw - 1.0f;
+            v[k++] = 1.0f - (sy - target.top) * 2.0f / bh;
             v[k++] = (crop_.left + tu * cw) / (float)td.Width;
             v[k++] = (crop_.top + tq * ch) / (float)td.Height;
+            v[k++] = lu;
+            v[k++] = lq;
         }
     }
 }
@@ -283,37 +419,47 @@ bool GenieEffect::tick(double dt) {
     if (!active_) return false;
     time_ += dt;
     dirty_ = true;
-    if (time_ >= cfg_->motion().dock.genie.duration) {
-        active_ = false;
-        restoreTransitions();
-        frame_.Reset();
-        frameSrv_.Reset();
-        if (hwnd_) ShowWindow(hwnd_, SW_HIDE);
-        return false;
+    const double duration = cfg_->motion().dock.genie.duration;
+    if (time_ < duration) return true;
+    if (reverse_) {
+        // Картинка уже целиком на месте окна: окно разворачивается под ней и показывается само, тогда картинка уходит
+        if (atEnd_) {
+            auto f = std::move(atEnd_);
+            atEnd_ = nullptr;
+            f();
+        }
+        if (IsWindow(reverseWindow_) && IsIconic(reverseWindow_)) shownFor_ = 0;
+        else shownFor_ += dt;
+        if (shownFor_ < kRevealS && time_ < duration + kReverseHoldS) return true;
     }
-    return true;
+    active_ = false;
+    reverse_ = false;
+    reverseWindow_ = nullptr;
+    restoreTransitions();
+    frame_.Reset();
+    frameSrv_.Reset();
+    if (hwnd_) ShowWindow(hwnd_, SW_HIDE);
+    return false;
 }
 
-void GenieEffect::render() {
-    if (!active_ || !dirty_ || !surface_.hwnd() || !surface_.ready() || !frameSrv_) return;
-    dirty_ = false;
+bool GenieEffect::draw(ID3D11RenderTargetView* rtv, UINT w, UINT h, const RECT& target) {
+    if (!rtv || !frameSrv_ || !vb_) return false;
     const auto& g = cfg_->motion().dock.genie;
-    const float t = (float)std::clamp(time_ / std::max(0.05, g.duration), 0.0, 1.0);
+    const float t = progress();
     std::vector<float> verts;
-    buildMesh(t, verts);
+    buildMesh(t, target, verts);
     auto* ctx = dev_->ctx.Get();
     D3D11_MAPPED_SUBRESOURCE m{};
-    if (FAILED(ctx->Map(vb_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
+    if (FAILED(ctx->Map(vb_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return false;
     memcpy(m.pData, verts.data(), verts.size() * sizeof(float));
     ctx->Unmap(vb_.Get(), 0);
     // В самом конце картинка тает — её место уже заняла миниатюра в Dock
     float alpha[4] = {t > (float)g.fadeStart ? 1.0f - (t - (float)g.fadeStart) / (1.0f - (float)g.fadeStart) : 1.0f, 0, 0, 0};
-    if (FAILED(ctx->Map(cb_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
+    if (FAILED(ctx->Map(cb_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return false;
     memcpy(m.pData, alpha, sizeof(alpha));
     ctx->Unmap(cb_.Get(), 0);
 
-    ID3D11RenderTargetView* rtv = surface_.beginFrame();
-    D3D11_VIEWPORT vp{0, 0, (float)surface_.width(), (float)surface_.height(), 0, 1};
+    D3D11_VIEWPORT vp{0, 0, (float)w, (float)h, 0, 1};
     ctx->RSSetViewports(1, &vp);
     ctx->RSSetState(raster_.Get());
     ctx->OMSetRenderTargets(1, &rtv, nullptr);
@@ -321,7 +467,7 @@ void GenieEffect::render() {
     ctx->OMSetBlendState(blend_.Get(), blendFactor, 0xFFFFFFFF);
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     ctx->IASetInputLayout(layout_.Get());
-    const UINT stride = 4 * sizeof(float), offset = 0;
+    const UINT stride = kVertexFloats * sizeof(float), offset = 0;
     ctx->IASetVertexBuffers(0, 1, vb_.GetAddressOf(), &stride, &offset);
     ctx->IASetIndexBuffer(ib_.Get(), DXGI_FORMAT_R32_UINT, 0);
     ctx->VSSetShader(vs_.Get(), nullptr, 0);
@@ -335,6 +481,18 @@ void GenieEffect::render() {
     ctx->PSSetShaderResources(0, 1, &none);
     ID3D11RenderTargetView* noRtv = nullptr;
     ctx->OMSetRenderTargets(1, &noRtv, nullptr);
+    return true;
+}
+
+bool GenieEffect::drawInto(ID3D11RenderTargetView* rtv, UINT w, UINT h, const RECT& target) {
+    return active_ && draw(rtv, w, h, target);
+}
+
+void GenieEffect::render() {
+    if (!visible() || !dirty_ || !surface_.hwnd() || !surface_.ready() || !frameSrv_) return;
+    dirty_ = false;
+    ID3D11RenderTargetView* rtv = surface_.beginFrame();
+    draw(rtv, surface_.width(), surface_.height(), bounds_);
     surface_.present();
 }
 

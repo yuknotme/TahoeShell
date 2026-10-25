@@ -13,8 +13,11 @@ const std::wstring& settingsAppExe();
 const std::wstring& settingsAppArgs();
 // Открыть «Системные настройки» на странице (id — «dock», «general/about» — или ms-settings:…); false — не настроено
 bool openSettingsApp(const std::wstring& pane = {});
-// Вывести окно на передний план (восстановив, если свернуто).
+// Вывести окно на передний план (восстановив, если свернуто). Свёрнутое оболочка может развернуть сама — обратным
+// «Джинном» из Dock (setRestoreHook вернул true): тогда окно развернётся в конце анимации
 void activateWindow(HWND hwnd);
+void activateWindowNow(HWND hwnd); // то же, но сразу (без обратного «Джинна»)
+void setRestoreHook(std::function<bool(HWND)> fn);
 void minimizeWindow(HWND hwnd);
 // Перед тем как окно свернут (minimizeWindow зовёт сам): оболочка заранее выключает анимацию Windows — «Джинн» свой
 // (ui/GenieEffect::prepare). Задаёт оболочка; в других процессах (Системные настройки) не задано — ничего не делает

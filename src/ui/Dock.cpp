@@ -243,6 +243,7 @@ void Dock::positionWindows() {
     if (edge_ == DockEdge::Left) wr = RECT{mon.left, mon.top, mon.left + std::min(monW, thick), mon.bottom};
     if (edge_ == DockEdge::Right) wr = RECT{mon.right - std::min(monW, thick), mon.top, mon.right, mon.bottom};
     const int w = wr.right - wr.left, h = wr.bottom - wr.top;
+    windowRect_ = wr;
     for (HWND hw : {visual_, hit_})
         SetWindowPos(hw, HWND_TOPMOST, wr.left, wr.top, w, h, SWP_NOACTIVATE | SWP_NOOWNERZORDER);
     if (!surface_.hwnd()) surface_.create(*env_.dev, visual_, w, h);
@@ -290,6 +291,7 @@ bool Dock::create(const Env& env, const MonitorInfo& monitor) {
     env_.dev->d2d->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), &brush_);
     ghost_.init(*env.dev, *env.cfg, env.requestFrame);
     genie_.init(*env.dev, *env.cfg, env.requestFrame);
+    genie_.setUnder(visual_); // окно уходит под стекло Dock, как у Mac
     appBar_.onFullscreen([this](bool fs) { setFullscreenHidden(fs); });
     loadPinned();
     applyConfig();
@@ -1058,8 +1060,39 @@ bool Dock::tick(double dt) {
     }
     if (anim) dirty_ = true;
     anim |= ghost_.tick(dt);
+    // Пока идёт «Джинн», стекло Dock каждый кадр видит воронку под собой (genieBackdrop) — и после последнего кадра тоже
+    const bool genieWas = genie_.active();
     anim |= genie_.tick(dt);
+    if (genieWas) dirty_ = true;
     return anim;
+}
+
+ID3D11ShaderResourceView* Dock::genieBackdrop() {
+    if (!genie_.active() || !backdrop_ || backdropRegion_ < 0) return nullptr;
+    ID3D11Texture2D* src = backdrop_->regionTexture(backdropRegion_);
+    if (!src) return nullptr;
+    D3D11_TEXTURE2D_DESC d{};
+    src->GetDesc(&d);
+    D3D11_TEXTURE2D_DESC have{};
+    if (genieBg_) genieBg_->GetDesc(&have);
+    if (!genieBg_ || have.Width != d.Width || have.Height != d.Height || have.MipLevels != d.MipLevels) {
+        genieBg_.Reset();
+        genieBgSrv_.Reset();
+        genieBgRtv_.Reset();
+        auto* d3d = env_.dev->d3d.Get();
+        if (FAILED(d3d->CreateTexture2D(&d, nullptr, &genieBg_)) || FAILED(d3d->CreateShaderResourceView(genieBg_.Get(), nullptr, &genieBgSrv_)))
+            return nullptr;
+        D3D11_RENDER_TARGET_VIEW_DESC rd{};
+        rd.Format = d.Format;
+        rd.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+        rd.Texture2D.MipSlice = 0;
+        if (FAILED(d3d->CreateRenderTargetView(genieBg_.Get(), &rd, &genieBgRtv_))) return nullptr;
+    }
+    // Фон области (mip 0) + воронка поверх — на месте окна Dock на экране, потом mip для размытия
+    env_.dev->ctx->CopySubresourceRegion(genieBg_.Get(), 0, 0, 0, 0, src, 0, nullptr);
+    if (!genie_.drawInto(genieBgRtv_.Get(), d.Width, d.Height, windowRect_)) return nullptr;
+    env_.dev->ctx->GenerateMips(genieBgSrv_.Get());
+    return genieBgSrv_.Get();
 }
 
 void Dock::layout() {
@@ -1244,6 +1277,7 @@ void Dock::render(const std::wstring& fpsText) {
     if (backdrop_ && backdropRegion_ >= 0) {
         SIZE bgSize = backdrop_->regionSize(backdropRegion_);
         bg = BackdropView{backdrop_->regionSrv(backdropRegion_), (UINT)bgSize.cx, (UINT)bgSize.cy, 0, 0};
+        if (ID3D11ShaderResourceView* g = genieBackdrop()) bg.srv = g; // окно уходит под стекло — сквозь него видно
     }
 
     ID3D11RenderTargetView* rtv = surface_.beginFrame();
@@ -1999,7 +2033,9 @@ void Dock::endDrag(POINT p) {
 void Dock::clickItem(int index) {
     auto& it = *items_[index];
     if (it.kind == PinnedEntry::Kind::Window) {
-        activateWindow(it.window); // разворачивается из миниатюры (HSHELL_GETMINRECT даёт обратную анимацию)
+        // Разворачивается из миниатюры: обратный «Джинн» (Dock::restoreWithGenie — через activateWindow), без кадра окна —
+        // масштабированием Windows (HSHELL_GETMINRECT)
+        activateWindow(it.window);
         return;
     }
     if (it.kind == PinnedEntry::Kind::Trash) {
@@ -2346,10 +2382,52 @@ void Dock::buildWindowTile(DockItem& item) {
     item.tile = tile;
 }
 
-bool Dock::prepareMinimize(HWND window) {
+bool Dock::prepareMinimize(HWND window, DWORD timeoutMs) {
     // «Джинн» играет, только когда окно уходит миниатюрой (как в onMinRect); в значок программы окно уводит Windows
-    if (!window || IsIconic(window) || !env_.cfg->motion().dock.genie.enabled || env_.cfg->theme().dock.minimizeIntoAppIcon) return false;
-    genie_.prepare(window);
+    if (!window || IsIconic(window) || !hit_ || fullscreenHidden_ || !env_.cfg->motion().dock.genie.enabled ||
+        env_.cfg->theme().dock.minimizeIntoAppIcon || findWindowItem(window) || !env_.captureFrame)
+        return false;
+    // Окно ещё на экране: где оно сейчас (развёрнутое — по рабочей области, без невидимых рамок)
+    RECT wr{}, vis{};
+    if (!GetWindowRect(window, &wr)) return false;
+    if (FAILED(DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &vis, sizeof(vis)))) vis = wr;
+    const RECT shown = onScreenPart(vis);
+    ComPtr<ID3D11Texture2D> frame;
+    RECT crop{};
+    if (!env_.captureFrame(window, wr, vis, shown, frame, crop)) return false; // кадра окна нет — пусть анимирует Windows
+    const bool ok = genie_.prepare(window, frame, crop, shown, windowRect_, timeoutMs);
+    TLOG("dock: window %p will minimize: %s", (void*)window, ok ? "its picture waits on top" : "not prepared");
+    return ok;
+}
+
+void Dock::keepGenieFrame(DockItem& item) {
+    item.genieFrame = genie_.frame();
+    item.genieCrop = genie_.crop();
+    item.genieAt = GetTickCount64();
+    // Лишние — с самых давно свёрнутых: их развернёт Windows, своим масштабированием
+    std::vector<DockItem*> kept;
+    for (auto& it : items_)
+        if (it->kind == PinnedEntry::Kind::Window && it->genieFrame) kept.push_back(it.get());
+    if (kept.size() <= kGenieFramesKept) return;
+    std::sort(kept.begin(), kept.end(), [](const DockItem* a, const DockItem* b) { return a->genieAt > b->genieAt; });
+    for (size_t i = kGenieFramesKept; i < kept.size(); ++i) kept[i]->genieFrame.Reset();
+}
+
+bool Dock::restoreWithGenie(HWND window) {
+    DockItem* it = findWindowItem(window);
+    const auto& mo = env_.cfg->motion().dock;
+    if (!it || !it->genieFrame || !mo.genie.enabled || genie_.visible() || !hit_ || fullscreenHidden_ || !IsIconic(window)) return false;
+    RECT wr{}, vis{};
+    if (!preMinimizeRects(window, wr, vis)) return false; // где окно встанет, когда развернётся
+    const RECT slot = screenRectOf(*it);
+    if (!genie_.startReverse(it->genieFrame, it->genieCrop, onScreenPart(vis), slot, edge_, window, [window] { activateWindowNow(window); }))
+        return false;
+    TLOG("dock: window %p restores from its thumbnail at %ld,%ld (genie)", (void*)window, slot.left, slot.top);
+    // Миниатюра уходит, пока окно вытекает из неё
+    it->genieFrame.Reset();
+    it->removing = true;
+    it->slot.setTarget(0, mo.slot);
+    markDirty();
     return true;
 }
 
@@ -2384,6 +2462,7 @@ bool Dock::onMinRect(HWND hwnd, RECT& out) {
         return true;
     }
     const AppIdentity app = identifyWindow(hwnd);
+    const bool waiting = genie_.prepared() == hwnd; // картинка окна уже на его месте (prepareMinimize)
     if (!t.minimizeIntoAppIcon && !findWindowItem(hwnd)) {
         IconImage thumb;
         bool captured = false;
@@ -2397,15 +2476,9 @@ bool Dock::onMinRect(HWND hwnd, RECT& out) {
         } else if (rects && env_.captureWindow) {
             captured = env_.captureWindow(hwnd, wr, vis, shown, thumb);
         }
-        // «Джинн»: кадр окна на GPU вытягивается в Dock; Windows тогда даём само место окна (её анимации у окна на это
-        // время выключены — GenieEffect::start)
-        ComPtr<ID3D11Texture2D> frame;
-        RECT crop{};
-        const bool genie = captured && rects && mo.genie.enabled && env_.captureFrame &&
-                           env_.captureFrame(hwnd, wr, vis, shown, frame, crop);
-        TLOG("dock: capture of minimizing window %p: %d (%dx%d), was at %ld,%ld-%ld,%ld visible %ld,%ld-%ld,%ld on screen %ld,%ld-%ld,%ld",
+        TLOG("dock: capture of minimizing window %p: %d (%dx%d), was at %ld,%ld-%ld,%ld visible %ld,%ld-%ld,%ld on screen %ld,%ld-%ld,%ld%s",
              (void*)hwnd, (int)captured, thumb.width, thumb.height, wr.left, wr.top, wr.right, wr.bottom, vis.left, vis.top, vis.right,
-             vis.bottom, shown.left, shown.top, shown.right, shown.bottom);
+             vis.bottom, shown.left, shown.top, shown.right, shown.bottom, waiting ? " (picture waiting)" : "");
         if (captured) {
             auto item = std::make_unique<DockItem>();
             item->kind = PinnedEntry::Kind::Window;
@@ -2438,15 +2511,29 @@ bool Dock::onMinRect(HWND hwnd, RECT& out) {
             out = screenRectOf(*target);
             target->slot.snap(0);
             target->slot.setTarget(1, mo.slot);
+            // «Джинн»: картинка окна вытягивается в Dock. Ждала на месте окна — продолжается из неё (без мигания); иначе —
+            // кадр окна сейчас. Windows тогда даём само место окна
+            bool genie = false;
+            if (rects && mo.genie.enabled) {
+                genie = waiting && genie_.launch(hwnd, out, edge_);
+                ComPtr<ID3D11Texture2D> frame;
+                RECT crop{};
+                if (!genie && env_.captureFrame && env_.captureFrame(hwnd, wr, vis, shown, frame, crop)) {
+                    genie_.start(frame, crop, shown, out, edge_, hwnd);
+                    genie = true;
+                }
+            }
             TLOG("dock: window %p minimizes into thumbnail at %ld,%ld%s", (void*)hwnd, out.left, out.top, genie ? " (genie)" : "");
             if (genie) {
-                genie_.start(frame, crop, shown, out, edge_, hwnd);
                 out = shown;
+                keepGenieFrame(*target); // из него — обратный «Джинн», когда окно развернут из Dock
             }
+            if (genie_.prepared() == hwnd) genie_.cancelPrepared();
             markDirty();
             return true;
         }
     }
+    if (waiting) genie_.cancelPrepared(); // миниатюры не будет — картинку окна убрать
     DockItem* target = findItemForApp(app);
     if (!target) return false;
     out = screenRectOf(*target);

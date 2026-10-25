@@ -63,7 +63,8 @@ public:
     void setAppSwitcher(bool on);
     // «Джинн» (ui/GenieEffect::prepare): окно вот-вот свернут — анимацию Windows выключить заранее. В поток интерфейса —
     // WM_APP_MINIMIZE_SOON: wParam 0 — левое нажатие у правого верхнего угла окна (lParam — точка; кнопка ли это
-    // «Свернуть», спросит поток интерфейса — WM_NCHITTEST), 1 — Win+↓ (сворачивает активное окно). Ничего не глотается
+    // «Свернуть», спросит поток интерфейса — WM_NCHITTEST), 2 — его отпускание, 1 — Win+↓ (сворачивает активное окно).
+    // Ничего не глотается
     void setMinimizeWatch(bool on);
     bool menuTracking() const { return menu_.load(); }
 
@@ -111,6 +112,7 @@ private:
     std::atomic<bool> title_{false}, wallpaper_{false};
     std::atomic<bool> switcher_{false}, minimize_{false};
     bool switching_ = false;            // только поток хуков: Alt+Tab нажали, Alt ещё держат
+    bool minPress_ = false;             // только поток хуков: нажатие у кнопок окна ушло в интерфейс, ждём отпускания
     bool testing_ = false;              // событие от самопроверки: ничего не подкладывать в систему
     // Только поток хуков: угол, в котором курсор (−1 — ни в каком), и где он в него вошёл; прошлое левое нажатие (для
     // двойного); левое нажатие на обоях

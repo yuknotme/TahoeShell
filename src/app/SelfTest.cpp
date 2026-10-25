@@ -793,8 +793,16 @@ void App::startSelfTest() {
         check(IsIconic(testWindow_) != FALSE, "test window is minimized");
         shoot(L"minimized", "d");
     }});
-    S.push_back({400, [=]() mutable { ShowWindow(testWindow_, SW_RESTORE); }});
-    S.push_back({1200, [=]() mutable {
+    // Разворачивание из Dock (как щелчок по миниатюре) — обратный «Джинн»: окно вытекает из миниатюры и разворачивается
+    // в самом конце, под последним кадром
+    S.push_back({400, [=]() mutable { activateWindow(testWindow_); }});
+    S.push_back({150, [=]() mutable {
+        if (noScreen) note("genie backwards: skipped with --backdrop (no screen frames)");
+        else check(dock_.testInfo().genie && IsIconic(testWindow_), "restoring from the Dock plays the genie backwards (the window waits minimized)");
+        saveScreenPng(dev_, dockMonitor_.rect, dir + L"genie-restore-150ms-screen.png");
+    }});
+    S.push_back({1050, [=]() mutable {
+        check(!dock_.testInfo().genie && !IsIconic(testWindow_), "…and the window is back when it ends");
         check(dock_.testInfo().windowItems == *baseThumbs, "restoring the window removes the thumbnail");
         DestroyWindow(testWindow_);
         testWindow_ = nullptr;

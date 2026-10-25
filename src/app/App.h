@@ -85,9 +85,9 @@ private:
     void applyWindowPrefs();
     void hotCorner(int corner, bool enter);
     void titleDoubleClick(HWND hwnd);
-    // Окно вот-вот свернут (кнопка «Свернуть», Win+↓, наше «Скрыть»): анимацию Windows — выключить заранее, «Джинн» свой
-    // (Dock::prepareMinimize); не свернули — вернётся сама по будильнику kTimerGenie
-    void prepareMinimize(HWND hwnd);
+    // Окно вот-вот свернут (кнопка «Свернуть», Win+↓, наше «Скрыть»): его картинка — на его месте, анимация Windows
+    // выключена, «Джинн» свой (Dock::prepareMinimize); не свернули за timeoutMs — всё как было (будильник kTimerGenie)
+    bool prepareMinimize(HWND hwnd, DWORD timeoutMs);
     void minimizeSoon(WPARAM kind, LPARAM point); // из хука: WM_APP_MINIMIZE_SOON
     static constexpr UINT_PTR kTimerGenie = 9;
     void wallpaperClick(POINT pt);

@@ -29,6 +29,11 @@ struct DockItem {
     HWND window = nullptr;
     IconImage thumb;
     ComPtr<ID2D1Bitmap1> badge;
+    // Кадр окна, с которым оно ушло в Dock (на GPU, как у «Джинна»): из него — обратный «Джинн», когда окно разворачивают
+    // из Dock. crop — окно в пикселях кадра
+    ComPtr<ID3D11Texture2D> genieFrame;
+    RECT genieCrop{};
+    ULONGLONG genieAt = 0; // когда свернули — лишние кадры (больше kGenieFramesKept) отдаём с самых старых
     double age = 0;                    // секунд с появления
 
     // Иконка
@@ -108,11 +113,16 @@ public:
     // Окно сворачивается или разворачивается (см. WindowTracker::onMinRect): миниатюра окна в Dock
     // и прямоугольник, куда Windows анимирует окно
     bool onMinRect(HWND hwnd, RECT& out);
-    // Окно вот-вот свернут (кнопка «Свернуть», Win+↓, наше «Скрыть»): анимацию Windows — выключить заранее, «Джинн» свой
-    // (GenieEffect::prepare). false — «Джинна» не будет (выключен, окна уходят в значок программы) — анимирует Windows
-    bool prepareMinimize(HWND window);
+    // Окно вот-вот свернут (кнопка «Свернуть», Win+↓, наше «Скрыть»): его картинка — на его месте, анимация Windows
+    // выключена, «Джинн» свой (GenieEffect::prepare). Не свернули за timeoutMs — всё как было. false — «Джинна» не будет
+    // (выключен, окна уходят в значок программы, нет кадра окна) — анимирует Windows
+    bool prepareMinimize(HWND window, DWORD timeoutMs);
+    void extendMinimizePrepare(DWORD timeoutMs) { genie_.extendPrepared(timeoutMs); } // отпустили кнопку
     bool expireMinimizePrepare() { return genie_.expirePrepared(); } // true — ещё ждём сворачивания
     void onMinimizeStart(HWND hwnd); // окно начало сворачиваться (WindowTracker::onMinimizeStart)
+    // Свёрнутое окно разворачивают (щелчок по миниатюре, переключатель, значок программы): обратный «Джинн» из его
+    // миниатюры, окно развернётся в конце. false — кадра окна нет (или «Джинн» занят): разворачивает Windows
+    bool restoreWithGenie(HWND window);
     // Имя приложения так, как его показывает Dock (для Menu Bar); пусто — если в Dock его нет
     std::wstring appNameFor(const AppIdentity& app);
     // Переключатель программ (Alt+Tab): запущенные программы — окна и значок, как в Dock, но с видимым сквирклом
@@ -260,6 +270,7 @@ private:
     MonitorInfo monitor_;
     float scale_ = 1.0f;
     HWND visual_ = nullptr, hit_ = nullptr;
+    RECT windowRect_{}; // окна Dock на экране (= область фона стекла)
     Surface surface_;
     // Значки — в цветах монитора, как у macOS: пересчёт один раз, когда строится плитка (миниатюры окон — нет:
     // само окно Windows показывает без пересчёта)
@@ -284,6 +295,15 @@ private:
     POINT dragGrab_{};               // где за иконку «схватились»
     DragGhost ghost_;
     GenieEffect genie_;
+    // [M] Фон стекла, пока идёт «Джинн»: копия области фона с воронкой поверх (у Mac сквозь стекло Dock видна размытая
+    // часть уходящего под него окна, rec24) — mip заново, стекло размывает и её
+    ComPtr<ID3D11Texture2D> genieBg_;
+    ComPtr<ID3D11ShaderResourceView> genieBgSrv_;
+    ComPtr<ID3D11RenderTargetView> genieBgRtv_;
+    ID3D11ShaderResourceView* genieBackdrop(); // nullptr — «Джинна» нет или фона нет
+    // Кадры свёрнутых окон для обратного «Джинна»: не больше стольких (кадр окна во весь экран — ~8 МБ видеопамяти)
+    static constexpr size_t kGenieFramesKept = 8;
+    void keepGenieFrame(DockItem& item);
     DropTarget* dropTarget_ = nullptr;
     bool tracking_ = false;
     bool fullscreenHidden_ = false;

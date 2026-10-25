@@ -22,11 +22,8 @@ LRESULT PrefsWindow::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             invalidate(); // полосе прокрутки пора гаснуть
             return 0;
         }
-        if (wp == kTransitionsTimer) {
-            // Окно уже в Dock — анимации Windows снова как были: разворачивание из миниатюры анимирует она
-            KillTimer(hwnd_, kTransitionsTimer);
-            BOOL off = FALSE;
-            DwmSetWindowAttribute(hwnd_, DWMWA_TRANSITIONS_FORCEDISABLED, &off, sizeof(off));
+        if (wp == kMinimizeTimer) {
+            minimizeNow(); // оболочка не ответила — сворачиваемся без её картинки
             return 0;
         }
         if (blink_.onTimer(wp)) {
@@ -34,6 +31,9 @@ LRESULT PrefsWindow::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         break;
+    case WM_APP_GENIE_READY:
+        minimizeNow(); // картинка окна уже на его месте — окно исчезнет под ней
+        return 0;
     case WM_CLOSE:
         ShowWindow(hwnd_, SW_HIDE);
         if (shadow_) ShowWindow(shadow_, SW_HIDE);
@@ -180,14 +180,22 @@ void PrefsWindow::testWheel(float xPt, float yPt, int delta) {
 }
 
 void PrefsWindow::minimize() {
-    // [M] «Джинн» оболочки (ui/GenieEffect::prepare): анимацию Windows — выключить до сворачивания, во время него уже
-    // поздно (окно ~0.2 с растворяется на месте, просвечивая из-под воронки). Нет оболочки или «Джинна» — анимирует Windows
-    const Config& c = *env_.cfg;
-    if (c.motion().dock.genie.enabled && !c.theme().dock.minimizeIntoAppIcon && FindWindowW(L"TahoeShell.App", nullptr)) {
-        BOOL off = TRUE;
-        DwmSetWindowAttribute(hwnd_, DWMWA_TRANSITIONS_FORCEDISABLED, &off, sizeof(off));
-        SetTimer(hwnd_, kTransitionsTimer, 1000, nullptr);
+    // [M] «Джинн» оболочки (ui/GenieEffect::prepare): картинка окна — на его месте, анимация Windows у окна выключена.
+    // Раньше окно выключало себе анимацию само — оболочка о том не знала, и окно сворачивалось вовсе без «Джинна»
+    // (Windows без анимации не спрашивает, куда сворачивать; заметил пользователь)
+    if (minimizeWaiting_) return;
+    if (onBeforeMinimize && onBeforeMinimize()) {
+        minimizeWaiting_ = true;
+        SetTimer(hwnd_, kMinimizeTimer, kMinimizeWaitMs, nullptr);
+        return;
     }
+    ShowWindow(hwnd_, SW_MINIMIZE);
+}
+
+void PrefsWindow::minimizeNow() {
+    if (!minimizeWaiting_) return;
+    minimizeWaiting_ = false;
+    KillTimer(hwnd_, kMinimizeTimer);
     ShowWindow(hwnd_, SW_MINIMIZE);
 }
 

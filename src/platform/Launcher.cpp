@@ -14,6 +14,7 @@ namespace {
 
 std::wstring g_settingsExe, g_settingsArgs;
 std::function<void(HWND)> g_beforeMinimize;
+std::function<bool(HWND)> g_restoreHook;
 
 void shellExecuteAsync(std::wstring file, std::wstring args);
 
@@ -78,7 +79,15 @@ void revealInExplorer(const std::wstring& path) {
     shellExecuteAsync(L"explorer.exe", L"/select,\"" + path + L"\"");
 }
 
+void setRestoreHook(std::function<bool(HWND)> fn) { g_restoreHook = std::move(fn); }
+
 void activateWindow(HWND hwnd) {
+    if (!IsWindow(hwnd)) return;
+    if (IsIconic(hwnd) && g_restoreHook && g_restoreHook(hwnd)) return; // обратный «Джинн»: развернётся в его конце
+    activateWindowNow(hwnd);
+}
+
+void activateWindowNow(HWND hwnd) {
     if (!IsWindow(hwnd)) return;
     if (IsIconic(hwnd)) ShowWindowAsync(hwnd, SW_RESTORE);
     if (SetForegroundWindow(hwnd)) return;

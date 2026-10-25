@@ -367,11 +367,19 @@ bool InputHooks::onMouse(WPARAM wp, const MSLLHOOKSTRUCT& m) {
             RECT r{};
             if (root && GetWindowThreadProcessId(root, &pid) && pid != GetCurrentProcessId() && GetWindowRect(root, &r)) {
                 const float s = (float)std::max<UINT>(96, GetDpiForWindow(root)) / 96.0f;
-                if (m.pt.y < r.top + (LONG)(72 * s) && m.pt.x > r.right - (LONG)(240 * s)) post(WM_APP_MINIMIZE_SOON, 0, pt);
+                if (m.pt.y < r.top + (LONG)(72 * s) && m.pt.x > r.right - (LONG)(240 * s)) {
+                    post(WM_APP_MINIMIZE_SOON, 0, pt);
+                    minPress_ = true;
+                }
             }
         }
         wallDown_ = wallpaper_ && desktopAt(m.pt);
         wallDownPt_ = m.pt;
+    }
+    // Отпустили после такого нажатия: окно сворачивается сейчас (или не свернётся вовсе) — картинку окна долго не держать
+    if (wp == WM_LBUTTONUP && !injected && minPress_) {
+        minPress_ = false;
+        post(WM_APP_MINIMIZE_SOON, 2, pt);
     }
     if (wp == WM_LBUTTONUP && !injected && wallDown_) {
         wallDown_ = false;

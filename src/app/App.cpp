@@ -532,7 +532,9 @@ bool App::init() {
     tracker_.onMinRect = [this](HWND h, RECT& rc) { return dock_.onMinRect(h, rc); };
     tracker_.onMinimizeStart = [this](HWND h) { dock_.onMinimizeStart(h); };
     // Сворачиваем сами («Скрыть», переключатель, меню программы): анимацию Windows — выключить заранее, «Джинн» свой
-    setBeforeMinimize([this](HWND h) { prepareMinimize(h); });
+    setBeforeMinimize([this](HWND h) { prepareMinimize(h, 600); });
+    // Разворачиваем сами (миниатюра в Dock, переключатель, значок программы): обратный «Джинн» из Dock
+    setRestoreHook([this](HWND h) { return dock_.restoreWithGenie(h); });
     tracker_.onForeground = [this](HWND h) {
         // Порядок программ в переключателе: когда окно (или рабочий стол — это Finder) стало активным
         if (h) {
@@ -629,6 +631,7 @@ void App::shutdown() {
     InputHooks::get().setWallpaperClick(false);
     InputHooks::get().setMinimizeWatch(false);
     setBeforeMinimize(nullptr);
+    setRestoreHook(nullptr);
     InputHooks::get().setShortcuts({});
     InputHooks::get().stop();
     desktopMenu_.shutdown();
@@ -852,7 +855,8 @@ bool App::onShellCommand(const std::string& json) {
     const std::string cmd = j["cmd"].str("");
     // Список значков трея нужен настройкам сразу (они читают файл после ответа) — пишется здесь же: только чтение
     if (cmd == "exportTray") return exportTray(widen(j["path"].str("")));
-    if (cmd != "reload" && cmd != "editControls" && cmd != "quit" && cmd != "trayPin" && cmd != "desktopIcons" && cmd != "dockLive")
+    if (cmd != "reload" && cmd != "editControls" && cmd != "quit" && cmd != "trayPin" && cmd != "desktopIcons" && cmd != "dockLive" &&
+        cmd != "prepareMinimize")
         return false;
     // Остальное — после WM_COPYDATA: он приходит и посреди ожидания COM, когда наш код может быть на полпути
     PostMessageW(wnd_, WM_APP_SHELLCMD, 0, (LPARAM) new std::string(json));
@@ -872,6 +876,13 @@ void App::runShellCommand(const std::string& json) {
         cfg_.setDockLive((float)j["iconSize"].num(d.iconSize), j["magnification"].boolean(d.magnification),
                          (float)j["magnifiedSize"].num(d.magnifiedSize));
         dock_.liveChanged();
+    } else if (cmd == "prepareMinimize") {
+        // Окно «Системных настроек» сейчас свернут: его картинка — на его месте, потом ответ окну — сворачивайся
+        HWND h = (HWND)(uintptr_t)j["hwnd"].num(0);
+        if (IsWindow(h)) {
+            const bool ok = prepareMinimize(h, 1000);
+            PostMessageW(h, WM_APP_GENIE_READY, ok ? 1 : 0, 0);
+        }
     } else if (cmd == "editControls") {
         startEditingControls();
     } else if (cmd == "quit") {

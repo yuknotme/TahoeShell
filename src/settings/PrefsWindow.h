@@ -70,6 +70,7 @@ public:
     std::function<std::string(const std::string& pageId)> sideOf;   // какой раздел подсветить для страницы
     std::function<std::vector<SearchHit>(const std::wstring&)> search;
     std::function<void()> onClosed;                                 // окно закрыли — приложение завершается
+    std::function<bool()> onBeforeMinimize; // окно сейчас свернут: оболочка готовит «Джинн» (true — ждать WM_APP_GENIE_READY)
     std::function<void(const std::string& pageId)> onPageShown;     // открыли страницу (службы этой панели — в работу)
 
     bool create(const Env& env, const MonitorInfo& monitor);
@@ -320,9 +321,13 @@ private:
     CaretBlink blink_;
     static constexpr UINT_PTR kCaretTimer = 2;
     void updateBlink();
-    // Свернуть окно в Dock. «Джинн» — у оболочки, анимацию Windows выключаем заранее и через секунду возвращаем
+    // Свернуть окно в Dock. «Джинн» — у оболочки: сначала onBeforeMinimize (картинка окна на его месте), сворачиваем по
+    // ответу WM_APP_GENIE_READY (или через kMinimizeWaitMs, если оболочка молчит)
     void minimize();
-    static constexpr UINT_PTR kTransitionsTimer = 3;
+    void minimizeNow();
+    bool minimizeWaiting_ = false;
+    static constexpr UINT_PTR kMinimizeTimer = 3;
+    static constexpr UINT kMinimizeWaitMs = 200;
     std::vector<SearchHit> hits_;
     bool searching_ = false;     // идёт поиск: в боковой панели — найденные разделы, в содержимом — результаты
 

@@ -352,6 +352,14 @@ bool PrefsApp::init() {
     win_.onClosed = [this] {
         if (opts_.selfTest.empty() && opts_.snapshot.empty()) PostMessageW(wnd_, WM_CLOSE, 0, 0);
     };
+    // «Джинн» — у оболочки: по команде она показывает картинку окна на его месте, выключает ему анимацию Windows и
+    // отвечает окну WM_APP_GENIE_READY — тогда окно и сворачивается. false — оболочки нет: сворачивает Windows
+    win_.onBeforeMinimize = [this] {
+        Json j = Json::object();
+        j.set("cmd", Json("prepareMinimize"));
+        j.set("hwnd", Json((double)(uintptr_t)win_.hwnd()));
+        return ctx_.shell(j.dump());
+    };
     win_.onPageShown = [this](const std::string& id) {
         // Последняя открытая страница — откроется в следующий раз (как у Mac)
         if (!opts_.selfTest.empty() || !opts_.snapshot.empty()) return;
