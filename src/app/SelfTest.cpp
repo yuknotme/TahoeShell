@@ -771,14 +771,17 @@ void App::startSelfTest() {
     }});
     S.push_back({400, [=]() mutable {
         cfg_.setMinimizeForTest();
-        ShowWindow(testWindow_, SW_MINIMIZE);
+        minimizeWindow(testWindow_); // как «Скрыть»: анимация Windows выключается до сворачивания
     }});
     // С --backdrop кадров экрана нет: картинка окна — только из его захвата, а первый кадр к этому мигу может ещё
     // не прийти. Тогда нет ни «джинна», ни миниатюры — это не ошибка, Dock проверяем в обычном прогоне
     const bool noScreen = Backdrop::wallpaperOverridden();
     S.push_back({150, [=]() mutable {
         if (noScreen) note("genie: skipped with --backdrop (no screen frames)");
-        else check(dock_.testInfo().genie, "genie effect plays while the window minimizes");
+        else {
+            check(dock_.testInfo().genie, "genie effect plays while the window minimizes");
+            check(dock_.testInfo().geniePrepared, "…with Windows' own minimize animation off beforehand (no fading ghost of the window)");
+        }
         saveScreenPng(dev_, dockMonitor_.rect, dir + L"genie-150ms-screen.png");
     }});
     S.push_back({150, [=]() mutable { saveScreenPng(dev_, dockMonitor_.rect, dir + L"genie-300ms-screen.png"); }});
@@ -807,7 +810,7 @@ void App::startSelfTest() {
         UpdateWindow(testWindow_);
         captures_.want(testWindow_, 0); // как у активного окна: его кадр нужен «Джинну» (окно не под стеклом)
     }});
-    S.push_back({900, [=]() mutable { ShowWindow(testWindow_, SW_MINIMIZE); }});
+    S.push_back({900, [=]() mutable { minimizeWindow(testWindow_); }});
     S.push_back({150, [=]() mutable {
         if (!noScreen) check(dock_.testInfo().genie, "genie toward the Dock on the left plays");
         saveScreenPng(dev_, dockMonitor_.rect, dir + L"genie-left-150ms-screen.png");
@@ -843,16 +846,130 @@ void App::startSelfTest() {
         check(GetTickCount64() - *destroyedAt < 2500, "destroying a captured window does not block the UI thread");
     }});
 
-    // 4д. Стопка «Загрузки»
+    // 4ж. Переключатель программ (Alt+Tab ≈ Cmd+Tab) [M] rec23: клавиши — через логику хука (testKey), программы — свои
+    // три (значок Finder из Dock, у двух — тестовые окна); выбор только записывается — настоящие окна не трогаем
+    auto swWins = std::make_shared<std::vector<HWND>>();
+    S.push_back({200, [=]() mutable {
+        HINSTANCE inst = GetModuleHandleW(nullptr);
+        const RECT& mr = dockMonitor_.rect;
+        for (int k = 0; k < 2; ++k) {
+            HWND w = CreateWindowExW(0, L"TahoeShell.TestWindow", L"Тестовое окно переключателя", WS_OVERLAPPEDWINDOW, mr.left + 100 + k * 60,
+                                     mr.top + 120 + k * 60, 420, 300, nullptr, nullptr, inst, nullptr);
+            ShowWindow(w, SW_SHOWNOACTIVATE);
+            swWins->push_back(w);
+        }
+        ComPtr<ID2D1Bitmap1> tile;
+        bool finder = false;
+        for (auto& a : switcherApps(dockMonitor_))
+            if (a.finder) {
+                tile = a.tile;
+                finder = true;
+            }
+        check(finder, "app switcher: Finder is always there (even without windows)");
+        switcherTestApps_ = [swWins, tile] {
+            std::vector<AppSwitcher::App> apps;
+            const wchar_t* names[] = {L"Alpha", L"Beta", L"Gamma"};
+            for (int k = 0; k < 3; ++k) {
+                AppSwitcher::App a;
+                a.name = names[k];
+                a.tile = tile;
+                if (k < 2 && IsWindow((*swWins)[k])) a.windows = {(*swWins)[k]};
+                apps.push_back(a);
+            }
+            return apps;
+        };
+        switcherLog_.clear();
+        check(InputHooks::get().testKey(WM_SYSKEYDOWN, VK_TAB, true), "Alt+Tab is ours (the Windows switcher does not open)");
+    }});
+    S.push_back({0, [=]() mutable { check(switcher_.choosing() && !switcher_.panelShown(), "right after Alt+Tab: no panel yet (quick switches do not flash)"); }});
+    S.push_back({250, [=]() mutable {
+        check(switcher_.panelShown() && switcher_.selection() == 1, "the panel appears with the next app selected");
+        const RECT c = switcher_.contentRect();
+        const float s = switcher_.scale();
+        check(std::abs((c.right - c.left) / s - 444) < 2 && std::abs((c.bottom - c.top) / s - 176) < 2, "3 apps: panel 444 × 176 pt, like the Mac");
+        const RECT& mr = dockMonitor_.rect;
+        check(std::abs((c.left + c.right) / 2 - (mr.left + mr.right) / 2) <= 1 && std::abs((c.top + c.bottom) / 2 - (mr.top + mr.bottom) / 2) <= 1,
+              "the panel is centered on the screen");
+        InputHooks::get().testKey(WM_KEYUP, VK_TAB, true);
+        InputHooks::get().testKey(WM_SYSKEYDOWN, VK_TAB, true);
+    }});
+    S.push_back({120, [=]() mutable {
+        check(switcher_.selection() == 2, "Tab moves to the next app");
+        InputHooks::get().testKey(WM_SYSKEYDOWN, VK_TAB, true);
+    }});
+    S.push_back({120, [=]() mutable {
+        check(switcher_.selection() == 0, "…and wraps around");
+        InputHooks::get().testKey(WM_SYSKEYDOWN, VK_LEFT, true);
+    }});
+    S.push_back({120, [=]() mutable {
+        check(switcher_.selection() == 2, "← goes back");
+        switcher_.requestSnapshot(dir + L"app-switcher.png", nullptr);
+        check(InputHooks::get().testKey(WM_SYSKEYDOWN, 'X', true), "other keys while Alt is held belong to nobody (like ⌘ on the Mac)");
+    }});
+    S.push_back({250, [=]() mutable {
+        const RectF r1 = switcher_.testCellRect(1);
+        switcher_.testMouse(WM_MOUSEMOVE, r1.cx(), r1.cy());
+        check(switcher_.selection() == 1, "hovering an icon selects it");
+        InputHooks::get().testKey(WM_SYSKEYDOWN, 'H', true);
+    }});
+    S.push_back({500, [=]() mutable {
+        check(IsIconic((*swWins)[1]) != FALSE, "H hides the selected app (its windows go to the Dock)");
+        check(!InputHooks::get().testKey(WM_KEYUP, VK_LMENU), "releasing Alt goes on to Windows (only the choice is ours)");
+    }});
+    S.push_back({150, [=]() mutable {
+        check(!switcher_.choosing() && switcherLog_ == "activate Beta\n", "releasing Alt opens the selected app");
+        check(switcher_.visible() && switcher_.panelOpacity() < 1.0f, "the panel fades out after the choice");
+    }});
+    S.push_back({300, [=]() mutable {
+        check(!switcher_.visible(), "…and is gone after ~0.2 s");
+        // Быстрое Alt+Tab: Alt отпустили раньше, чем панель показалась, — переключение без панели
+        switcherLog_.clear();
+        InputHooks::get().testKey(WM_SYSKEYDOWN, VK_TAB, true);
+        InputHooks::get().testKey(WM_KEYUP, VK_TAB, true);
+        InputHooks::get().testKey(WM_KEYUP, VK_LMENU);
+    }});
+    S.push_back({250, [=]() mutable {
+        check(switcherLog_ == "activate Beta\n" && !switcher_.visible(), "a quick Alt+Tab switches without showing the panel");
+        switcherLog_.clear();
+        InputHooks::get().testKey(WM_SYSKEYDOWN, VK_TAB, true);
+    }});
+    S.push_back({200, [=]() mutable { InputHooks::get().testKey(WM_SYSKEYDOWN, VK_ESCAPE, true); }});
+    S.push_back({100, [=]() mutable { InputHooks::get().testKey(WM_KEYUP, VK_LMENU); }});
+    S.push_back({300, [=]() mutable {
+        check(switcherLog_.empty() && !switcher_.choosing(), "Esc cancels: nothing opens");
+        InputHooks::get().testKey(WM_SYSKEYDOWN, VK_TAB, true);
+    }});
+    S.push_back({250, [=]() mutable {
+        const RectF r0 = switcher_.testCellRect(0);
+        switcher_.testMouse(WM_LBUTTONDOWN, r0.cx(), r0.cy());
+        switcher_.testMouse(WM_LBUTTONUP, r0.cx(), r0.cy());
+        check(switcherLog_ == "activate Alpha\n", "clicking an icon opens that app");
+        InputHooks::get().testKey(WM_KEYUP, VK_LMENU);
+    }});
+    S.push_back({400, [=]() mutable {
+        check(switcherLog_ == "activate Alpha\n", "…and releasing Alt afterwards changes nothing");
+        switcherTestApps_ = nullptr;
+        for (HWND w : *swWins) DestroyWindow(w);
+        swWins->clear();
+    }});
+
+    // 4д. Стопка «Загрузки» (если пользователь убрал её из Dock — сетка открывается напрямую)
     S.push_back({100, [=]() mutable {
         auto t = dock_.testInfo();
         int idx = -1;
         for (size_t k = 0; k < t.names.size(); ++k)
             if (t.names[k] == L"Загрузки") idx = (int)k;
-        check(idx >= 0, "Downloads stack is in the Dock");
         if (idx >= 0) {
             dock_.testMouse(WM_LBUTTONDOWN, (t.icons[idx].cx() - t.platter.x) / t.platter.w);
             dock_.testMouse(WM_LBUTTONUP, (t.icons[idx].cx() - t.platter.x) / t.platter.w);
+            return;
+        }
+        note("Downloads stack: not in this Dock (the user removed it) — opening the grid directly");
+        PWSTR downloads = nullptr;
+        if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Downloads, 0, nullptr, &downloads))) {
+            stack_.open(downloads, L"Загрузки", POINT{dockMonitor_.rect.right - 200, dockMonitor_.rect.bottom - 120}, dockMonitor_,
+                        backdropFor(dockMonitor_.handle), DockEdge::Bottom, "added");
+            CoTaskMemFree(downloads);
         }
     }});
     S.push_back({1200, [=]() mutable {
@@ -2027,7 +2144,8 @@ void App::startSelfTest() {
         check(finds(L"Task manager", {L"Диспетчер задач", L"Task Manager"}, 3), "search: Task Manager by its English name");
         check(finds(L"Ефыл ьфтфпук", {L"Диспетчер задач", L"Task Manager"}, 3), "search: …typed in the Russian layout");
         check(finds(L"taks manager", {L"Диспетчер задач", L"Task Manager"}, 3), "search: …with a typo");
-        check(finds(L"dock", {L"pane:dock"}, 1), "search: «dock» — the Desktop & Dock pane first");
+        // Программа, чьё имя начинается с «Dock» (Docker), может быть выше — как у Mac: имена программ важнее
+        check(finds(L"dock", {L"pane:dock"}, 2), "search: «dock» — the Desktop & Dock pane at the top");
         check(finds(L"вайфай", {L"pane:wifi"}, 1) && finds(L"night light", {L"pane:displays"}, 1) && finds(L"тёмная тема", {L"pane:appearance"}, 1),
               "search: settings panes by Russian and English words (вайфай, night light, тёмная тема)");
         check(finds(L"проводник", {L"explorer.exe"}, 1) && finds(L"explorer", {L"explorer.exe"}, 1), "search: File Explorer");

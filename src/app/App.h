@@ -26,6 +26,7 @@
 #include "ui/Dock.h"
 #include "ui/ScreenDim.h"
 #include "ui/Spotlight.h"
+#include "ui/AppSwitcher.h"
 #include "ui/StackPopup.h"
 #include "ui/TrayPins.h"
 #include "ui/TrayPopup.h"
@@ -56,6 +57,9 @@ struct AppOptions {
     std::wstring lang; // --lang ru|en: язык интерфейса поверх настроек; самопроверка и снимки без него — русский
     std::wstring accent; // --accent: цвет акцента поверх настроек (только в памяти)
     std::wstring iconStyle; // --icon-style: стиль значков Apple поверх настроек (только в памяти)
+    // --open-switcher [имя,имя…]: перед снимком открыть переключатель программ (эти программы в этом порядке — начало
+    // имени, без разницы в регистре; «*» — все запущенные); снимок — <снимок>-switcher.png, место — <снимок>-switcher.txt
+    std::wstring openSwitcher;
 };
 
 class App {
@@ -81,6 +85,11 @@ private:
     void applyWindowPrefs();
     void hotCorner(int corner, bool enter);
     void titleDoubleClick(HWND hwnd);
+    // Окно вот-вот свернут (кнопка «Свернуть», Win+↓, наше «Скрыть»): анимацию Windows — выключить заранее, «Джинн» свой
+    // (Dock::prepareMinimize); не свернули — вернётся сама по будильнику kTimerGenie
+    void prepareMinimize(HWND hwnd);
+    void minimizeSoon(WPARAM kind, LPARAM point); // из хука: WM_APP_MINIMIZE_SOON
+    static constexpr UINT_PTR kTimerGenie = 9;
     void wallpaperClick(POINT pt);
     void missionShortcut(int action);
     std::string shortcutLog_;      // самопроверка: какие сочетания сработали (клавиш не жмём)
@@ -116,6 +125,11 @@ private:
     RECT liveRect_{};
     bool updatingLayers_ = false, layersAgain_ = false;
     void toggleSpotlight();
+    // Переключатель программ (Alt+Tab, app/SwitcherActions.cpp): клавиша из хука, программы по порядку использования,
+    // выбранная — вперёд
+    void appSwitcherKey(WPARAM key);
+    std::vector<AppSwitcher::App> switcherApps(const MonitorInfo& monitor);
+    void activateSwitcherApp(const AppSwitcher::App& app);
     void showSpotlightApps(); // Spotlight → «Программы» (как «Приложения» у Mac Tahoe вместо Launchpad)
     void runSpotlightAction(const std::string& action);
     void showVolumeHud();
@@ -165,6 +179,14 @@ private:
     TrayPins trayPins_;
     TrayPopup trayPopup_;
     Spotlight spotlight_;
+    AppSwitcher switcher_;
+    MonitorInfo switcherMonitor_;
+    // Когда окно (или рабочий стол) последний раз становилось активным — порядок программ в переключателе
+    std::unordered_map<HWND, uint64_t> activeAt_;
+    uint64_t activeTick_ = 0, desktopAt_ = 0;
+    // Самопроверка: свои программы вместо запущенных; выбор только записывается (настоящие окна не трогаем)
+    std::function<std::vector<AppSwitcher::App>()> switcherTestApps_;
+    std::string switcherLog_;
     SearchService search_;
     ClipboardHistory clipboard_;                         // журнал буфера обмена Windows — Spotlight → «Буфер обмена»
     DeviceLists devices_;

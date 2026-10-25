@@ -45,6 +45,8 @@ void App::applyWindowPrefs() {
     InputHooks::get().setHotCorners(mask);
     InputHooks::get().setTitleDoubleClick(t.titleDoubleClick != "zoom"); // «Увеличить окно» — Windows делает это сама
     InputHooks::get().setWallpaperClick(t.revealDesktopOnClick);
+    // «Джинн»: кнопка «Свернуть» и Win+↓ — анимацию Windows выключить до сворачивания (prepareMinimize)
+    InputHooks::get().setMinimizeWatch(cfg_.motion().dock.genie.enabled && !t.dock.minimizeIntoAppIcon);
     // Сочетания Mission Control: клавиши и кнопки мыши из настроек
     std::vector<InputHooks::Shortcut> list;
     for (size_t i = 0; i < t.missionShortcuts.size(); ++i) {
@@ -112,11 +114,36 @@ void App::hotCorner(int corner, bool enter) {
     else if (a == "lock") LockWorkStation();
 }
 
+void App::prepareMinimize(HWND w) {
+    HWND root = w ? GetAncestor(w, GA_ROOT) : nullptr;
+    // Только окна, которые сворачиваются (с кнопкой «Свернуть»): не рабочий стол, не панели
+    if (!root || !(GetWindowLongPtrW(root, GWL_STYLE) & WS_MINIMIZEBOX)) return;
+    if (dock_.prepareMinimize(root)) SetTimer(wnd_, kTimerGenie, (UINT)GenieEffect::kPrepareMs + 100, nullptr);
+}
+
+void App::minimizeSoon(WPARAM kind, LPARAM point) {
+    if (kind == 1) {
+        // Win+↓: развёрнутое окно Windows вернёт к обычному размеру, а не свернёт
+        HWND fg = GetForegroundWindow();
+        if (fg && !IsZoomed(fg)) prepareMinimize(fg);
+        return;
+    }
+    // Нажатие у правого верхнего угла окна: кнопка ли это «Свернуть» — спрашиваем само окно (так узнаются и кнопки,
+    // нарисованные программой: браузеры). Окно свернётся, когда кнопку отпустят, — к этому времени анимация уже выключена
+    const POINT p{GET_X_LPARAM(point), GET_Y_LPARAM(point)};
+    HWND w = WindowFromPoint(p);
+    HWND root = w ? GetAncestor(w, GA_ROOT) : nullptr;
+    DWORD_PTR hit = HTNOWHERE;
+    if (root && SendMessageTimeoutW(root, WM_NCHITTEST, 0, MAKELPARAM((SHORT)p.x, (SHORT)p.y), SMTO_ABORTIFHUNG, 50, &hit) && hit == HTMINBUTTON)
+        prepareMinimize(root);
+}
+
 void App::titleDoubleClick(HWND w) {
     if (!IsWindow(w)) return;
     const std::string& a = cfg_.theme().titleDoubleClick;
     TLOG("title double-click: %s", a.c_str());
     if (a == "minimize") {
+        prepareMinimize(w);
         PostMessageW(w, WM_SYSCOMMAND, SC_MINIMIZE, 0); // как кнопка «Свернуть»: окно уходит в Dock (джинн)
     } else if (a == "zoom") {
         PostMessageW(w, WM_SYSCOMMAND, IsZoomed(w) ? SC_RESTORE : SC_MAXIMIZE, 0);

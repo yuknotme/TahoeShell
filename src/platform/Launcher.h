@@ -16,6 +16,10 @@ bool openSettingsApp(const std::wstring& pane = {});
 // Вывести окно на передний план (восстановив, если свернуто).
 void activateWindow(HWND hwnd);
 void minimizeWindow(HWND hwnd);
+// Перед тем как окно свернут (minimizeWindow зовёт сам): оболочка заранее выключает анимацию Windows — «Джинн» свой
+// (ui/GenieEffect::prepare). Задаёт оболочка; в других процессах (Системные настройки) не задано — ничего не делает
+void setBeforeMinimize(std::function<void(HWND)> fn);
+void beforeMinimize(HWND hwnd);
 // Вежливо закрыть окно (как «Завершить» в macOS — приложение может спросить про сохранение)
 void closeWindow(HWND hwnd);
 // Открыть папку/объект шелла (Корзина и т.п.)

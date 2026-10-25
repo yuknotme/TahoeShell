@@ -122,6 +122,14 @@ public:
     float testHeight() const { return height_ / scale_; }
     float testScrollbarShown(bool side) const { return (float)(side ? sideBar_ : contentBar_).shown.value(); }
     float testScrollbarWide(bool side) const { return (float)(side ? sideBar_ : contentBar_).wide.value(); }
+    // Почему полоса видна (в журнал самопроверки): режим, наведение, перетаскивание, курсор, прокрутка
+    std::string testScrollbarWhy(bool side) const {
+        const ScrollbarState& st = side ? sideBar_ : contentBar_;
+        char b[240];
+        snprintf(b, sizeof(b), "overlay %d hover %d drag %d mouse %.0f,%.0f scroll %.1f of %.1f, active %.2f s ago", (int)overlayScrollbars(),
+                 (int)st.hover, (int)drag_, mouseX_, mouseY_, (double)st.lastValue, (double)(side ? sideScroll_ : scroll_).max(), clock_ - st.lastActive);
+        return b;
+    }
     RectF testScrollTrack(bool side) const {                           // дорожка полосы прокрутки (pt, координаты окна)
         const RectF r = side ? sideScrollTrack() : contentScrollTrack();
         return RectF{r.x / scale_, r.y / scale_, r.w / scale_, r.h / scale_};
@@ -312,6 +320,9 @@ private:
     CaretBlink blink_;
     static constexpr UINT_PTR kCaretTimer = 2;
     void updateBlink();
+    // Свернуть окно в Dock. «Джинн» — у оболочки, анимацию Windows выключаем заранее и через секунду возвращаем
+    void minimize();
+    static constexpr UINT_PTR kTransitionsTimer = 3;
     std::vector<SearchHit> hits_;
     bool searching_ = false;     // идёт поиск: в боковой панели — найденные разделы, в содержимом — результаты
 

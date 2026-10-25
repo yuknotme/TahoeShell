@@ -59,6 +59,7 @@ struct Args {
     std::wstring desktopProbe;             // --desktop-probe <файл>: что видно о рабочем столе (без изменений)
     std::wstring desktopMenu;              // --desktop-menu x,y[,folder|sort]: меню рабочего стола перед снимком
     std::wstring openCc;                   // --open-cc [wifi|sound|display|bluetooth]: Пункт управления перед снимком
+    std::wstring openSwitcher;             // --open-switcher [имя,имя…]: переключатель программ перед снимком
     std::wstring grabScreen;               // --grab-screen <png>: снимок монитора через Windows.Graphics.Capture
     std::wstring app;                      // --app settings: приложение «Системные настройки» (src/settings)
     std::wstring pane, row;                // --pane <страница>, --row <строка>: что открыть в нём
@@ -107,6 +108,7 @@ Args parseArgs() {
         else if (s == L"--desktop-probe" && i + 1 < argc) a.desktopProbe = argv[++i];
         else if (s == L"--desktop-menu" && i + 1 < argc) a.desktopMenu = argv[++i];
         else if (s == L"--open-cc") a.openCc = (i + 1 < argc && argv[i + 1][0] != L'-') ? argv[++i] : L"grid";
+        else if (s == L"--open-switcher") a.openSwitcher = (i + 1 < argc && argv[i + 1][0] != L'-') ? argv[++i] : L"*";
         else if (s == L"--grab-screen" && i + 1 < argc) a.grabScreen = argv[++i];
         else if (s == L"--app" && i + 1 < argc) a.app = argv[++i];
         else if (s == L"--pane" && i + 1 < argc) a.pane = argv[++i];
@@ -596,7 +598,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     // OLE (а не только COM) — для перетаскивания файлов из Проводника на Dock
     if (FAILED(OleInitialize(nullptr))) return 3;
     AppOptions opts{args.configDir, args.shaderDir, args.snapshot, args.hover, args.openMenu, args.exitAfter, args.selfTest, args.appearance,
-                    args.backdrop, args.desktopMenu, args.openCc, args.lang, args.accent, args.iconStyle};
+                    args.backdrop, args.desktopMenu, args.openCc, args.lang, args.accent, args.iconStyle, args.openSwitcher};
     int code = 0;
     {
         App app;

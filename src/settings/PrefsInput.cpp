@@ -22,6 +22,13 @@ LRESULT PrefsWindow::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             invalidate(); // полосе прокрутки пора гаснуть
             return 0;
         }
+        if (wp == kTransitionsTimer) {
+            // Окно уже в Dock — анимации Windows снова как были: разворачивание из миниатюры анимирует она
+            KillTimer(hwnd_, kTransitionsTimer);
+            BOOL off = FALSE;
+            DwmSetWindowAttribute(hwnd_, DWMWA_TRANSITIONS_FORCEDISABLED, &off, sizeof(off));
+            return 0;
+        }
         if (blink_.onTimer(wp)) {
             invalidate(); // мигание курсора ввода
             return 0;
@@ -170,6 +177,18 @@ void PrefsWindow::testWheel(float xPt, float yPt, int delta) {
         if (scroll_.scrollBy(wheelPixels(delta, pt(env_.cfg->theme().scrollLine), height_ * 0.9f), mo.scroll)) invalidate();
     }
     (void)yPt;
+}
+
+void PrefsWindow::minimize() {
+    // [M] «Джинн» оболочки (ui/GenieEffect::prepare): анимацию Windows — выключить до сворачивания, во время него уже
+    // поздно (окно ~0.2 с растворяется на месте, просвечивая из-под воронки). Нет оболочки или «Джинна» — анимирует Windows
+    const Config& c = *env_.cfg;
+    if (c.motion().dock.genie.enabled && !c.theme().dock.minimizeIntoAppIcon && FindWindowW(L"TahoeShell.App", nullptr)) {
+        BOOL off = TRUE;
+        DwmSetWindowAttribute(hwnd_, DWMWA_TRANSITIONS_FORCEDISABLED, &off, sizeof(off));
+        SetTimer(hwnd_, kTransitionsTimer, 1000, nullptr);
+    }
+    ShowWindow(hwnd_, SW_MINIMIZE);
 }
 
 void PrefsWindow::testClick(float xPt, float yPt) {
@@ -694,7 +713,7 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
             invalidate();
             if (trafficAt(x, y) != tr) return;
             if (tr == 0) PostMessageW(hwnd_, WM_CLOSE, 0, 0);
-            else if (tr == 1) ShowWindow(hwnd_, SW_MINIMIZE);
+            else if (tr == 1) minimize();
             else {
                 // Зелёная — окно по высоте во весь экран и обратно (как «Заполнить экран» у Mac, ширина постоянная)
                 RECT r = rect_;
@@ -923,7 +942,7 @@ bool PrefsWindow::onKey(UINT msg, WPARAM wp) {
             return true;
         }
         if (ctrl && wp == 'M') {
-            ShowWindow(hwnd_, SW_MINIMIZE);
+            minimize();
             return true;
         }
         if (!searchFocused_) {

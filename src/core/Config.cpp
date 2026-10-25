@@ -432,6 +432,11 @@ bool Config::load(const std::wstring& dir) {
         th.windowSidebarGlassLight = th.windowGlassLight;
         readGlass(t.at("glass.windowSidebar.dark"), th.windowSidebarGlassDark);
         readGlass(t.at("glass.windowSidebar.light"), th.windowSidebarGlassLight);
+        // Переключатель программ — стекло Dock со своим материалом
+        th.switcherGlassDark = th.glassDark;
+        th.switcherGlassLight = th.glassLight;
+        readGlass(t.at("glass.switcher.dark"), th.switcherGlassDark);
+        readGlass(t.at("glass.switcher.light"), th.switcherGlassLight);
         // Плитки галереи, пустые ячейки и кружки «−» — стекло Пункта управления со своим материалом
         for (auto [key, dark, light] : {std::tuple{"galleryTile", &th.galleryTileGlassDark, &th.galleryTileGlassLight},
                                         std::tuple{"editSlot", &th.editSlotGlassDark, &th.editSlotGlassLight},
@@ -690,6 +695,19 @@ bool Config::load(const std::wstring& dir) {
                 if (!res[key].isNull()) *ptr = res[key].boolean(*ptr);
         }
         s.maxRows = std::clamp(s.maxRows, 1, 20);
+
+        const Json& as = t["appSwitcher"];
+        auto& sw = th.appSwitcher;
+        if (!as["enabled"].isNull()) sw.enabled = as["enabled"].boolean(sw.enabled);
+        for (auto [key, ptr] : std::initializer_list<std::pair<const char*, float*>>{
+                 {"cell", &sw.cell}, {"cellRadius", &sw.cellRadius}, {"gap", &sw.gap}, {"padding", &sw.padding},
+                 {"cornerExponent", &sw.cornerExponent}, {"icon", &sw.icon}, {"labelSize", &sw.labelSize},
+                 {"labelBaseline", &sw.labelBaseline}, {"highlight", &sw.highlight}, {"screenMargin", &sw.screenMargin},
+                 {"minCell", &sw.minCell}})
+            readF(as[key], *ptr);
+        sw.cell = std::max(16.0f, sw.cell);
+        sw.minCell = std::clamp(sw.minCell, 16.0f, sw.cell);
+        sw.cornerExponent = std::clamp(sw.cornerExponent, 1.0f, 8.0f);
 
         const Json& tp = t["trayPopup"];
         auto& tr = th.trayPopup;
@@ -966,12 +984,10 @@ bool Config::load(const std::wstring& dir) {
         readD(d.at("genie.duration"), md.genie.duration);
         readD(d.at("genie.pullFraction"), md.genie.pullFraction);
         readD(d.at("genie.slideStart"), md.genie.slideStart);
-        readD(d.at("genie.neckPower"), md.genie.neckPower);
         readD(d.at("genie.fadeStart"), md.genie.fadeStart);
         md.genie.duration = std::clamp(md.genie.duration, 0.1, 3.0);
         md.genie.pullFraction = std::clamp(md.genie.pullFraction, 0.1, 1.0);
         md.genie.slideStart = std::clamp(md.genie.slideStart, 0.0, 0.9);
-        md.genie.neckPower = std::clamp(md.genie.neckPower, 0.5, 8.0);
         md.genie.fadeStart = std::clamp(md.genie.fadeStart, 0.5, 1.0);
         if (d["hoverCheckMs"].isNumber()) md.hoverCheckMs = (UINT)std::clamp(d["hoverCheckMs"].num(), 30.0, 1000.0);
         readSpring(m.at("menu.open"), mo.menu.open);
@@ -1029,6 +1045,10 @@ bool Config::load(const std::wstring& dir) {
         readSpring(m.at("spotlight.buttons"), mo.spotlight.buttons);
         readD(m.at("spotlight.buttonsStagger"), mo.spotlight.buttonsStagger);
         mo.spotlight.buttonsStagger = std::clamp(mo.spotlight.buttonsStagger, 0.0, 0.3);
+        readD(m.at("appSwitcher.showDelay"), mo.appSwitcher.showDelay);
+        readD(m.at("appSwitcher.fadeOut"), mo.appSwitcher.fadeOut);
+        mo.appSwitcher.showDelay = std::clamp(mo.appSwitcher.showDelay, 0.0, 1.0);
+        mo.appSwitcher.fadeOut = std::clamp(mo.appSwitcher.fadeOut, 0.0, 2.0);
         md.launchPeriod = std::max(0.1, md.launchPeriod);
         md.attentionPeriod = std::max(0.1, md.attentionPeriod);
         motion_ = mo;

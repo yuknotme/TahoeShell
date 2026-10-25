@@ -155,6 +155,7 @@ void App::destroyDisplays() {
     ghost_.forgetBackdrops();
     ccBar_ = nullptr;
     hud_.forgetBackdrops();
+    switcher_.forgetBackdrops();
     stack_.forgetBackdrops();
     trayPopup_.forgetBackdrops();
     for (auto& b : bars_) b->destroy();
@@ -444,6 +445,10 @@ bool App::init() {
     stack_.setIconLoader(&icons_);
     hud_.init(popupEnv);
     hud_.onHidden = [this] { setCcActive(cc_.isOpen()); };
+    // Переключатель программ (Alt+Tab ≈ Cmd+Tab): клавиши — из хука, программы и значки — из Dock
+    switcher_.init(popupEnv);
+    switcher_.onActivate = [this](const AppSwitcher::App& a) { activateSwitcherApp(a); };
+    InputHooks::get().setAppSwitcher(cfg_.theme().appSwitcher.enabled);
     captures_.init(dev_, wnd_);
     captures_.onStarted = [this] {
         for (auto& b : backdrops_) b->update();
@@ -485,17 +490,20 @@ bool App::init() {
         stack_.open(folder, title, anchor, dockMonitor_, backdropFor(dockMonitor_.handle), dock_.edge(), sort);
     };
     // Снимок окна для миниатюры в Dock: последний кадр захвата окна, иначе кусок кадра экрана
-    env.captureWindow = [this](HWND h, const RECT& windowRect, const RECT& visible, IconImage& img) {
-        if (captures_.readback(h, windowRect, visible, 384, img)) return true;
+    env.captureWindow = [this](HWND h, const RECT& windowRect, const RECT& visible, const RECT& part, IconImage& img) {
+        if (captures_.readback(h, windowRect, visible, part, 384, img)) return true;
         for (auto& b : backdrops_)
-            if (b->readScreen(visible, 384, img)) return true;
+            if (b->readScreen(part, 384, img)) return true;
         return false;
     };
-    env.captureFrame = [this](HWND h, const RECT& windowRect, const RECT& visible, ComPtr<ID3D11Texture2D>& tex, RECT& crop) {
-        if (captures_.copyFrame(h, windowRect, visible, tex, crop)) return true;
+    env.captureFrame = [this](HWND h, const RECT& windowRect, const RECT& visible, const RECT& part, ComPtr<ID3D11Texture2D>& tex, RECT& crop) {
+        if (captures_.copyFrame(h, windowRect, visible, part, tex, crop)) return true;
         for (auto& b : backdrops_)
-            if (b->copyScreen(visible, tex)) {
-                crop = RECT{0, 0, visible.right - visible.left, visible.bottom - visible.top};
+            if (b->copyScreen(part, tex)) {
+                // Кусок кадра монитора — только то, что на нём (за краем монитора — обрезан)
+                D3D11_TEXTURE2D_DESC d{};
+                tex->GetDesc(&d);
+                crop = RECT{0, 0, (LONG)d.Width, (LONG)d.Height};
                 return true;
             }
         return false;
@@ -512,6 +520,7 @@ bool App::init() {
     dock_.create(env, dockMonitor_);
     tracker_.onChanged = [this] {
         dock_.onWindowsChanged();
+        if (switcher_.choosing()) switcher_.refresh(switcherApps(switcherMonitor_)); // Q закрыл программу — её значок уходит
         if (menuWindow_ && !IsWindow(menuWindow_)) updateAppMenus(GetForegroundWindow());
         updateLayers();
     };
@@ -521,7 +530,20 @@ bool App::init() {
     tracker_.onFlash = [this](HWND h) { dock_.onFlash(h); };
     // Сворачивание окон «в Dock»: куда Windows анимирует окно, и миниатюра свёрнутого окна
     tracker_.onMinRect = [this](HWND h, RECT& rc) { return dock_.onMinRect(h, rc); };
+    tracker_.onMinimizeStart = [this](HWND h) { dock_.onMinimizeStart(h); };
+    // Сворачиваем сами («Скрыть», переключатель, меню программы): анимацию Windows — выключить заранее, «Джинн» свой
+    setBeforeMinimize([this](HWND h) { prepareMinimize(h); });
     tracker_.onForeground = [this](HWND h) {
+        // Порядок программ в переключателе: когда окно (или рабочий стол — это Finder) стало активным
+        if (h) {
+            if (isDesktopWindow(h)) {
+                desktopAt_ = ++activeTick_;
+            } else {
+                activeAt_[h] = ++activeTick_;
+                if (HWND root = GetAncestor(h, GA_ROOTOWNER); root && root != h) activeAt_[root] = activeTick_;
+            }
+            if (activeAt_.size() > 512) std::erase_if(activeAt_, [](const auto& p) { return !IsWindow(p.first); });
+        }
         AppBar::recheckFullscreen(); // Windows всё ещё говорит «полноэкранная программа» — а она ли сейчас наверху
         dock_.onForeground(h);
         updateAppMenus(h);
@@ -589,6 +611,7 @@ void App::shutdown() {
     dim_.destroy();
     cc_.destroy();
     hud_.destroy();
+    switcher_.destroy();
     spotlight_.destroy();
     clipboard_.stop();
     search_.stop();
@@ -604,6 +627,8 @@ void App::shutdown() {
     InputHooks::get().setHotCorners(0);
     InputHooks::get().setTitleDoubleClick(false);
     InputHooks::get().setWallpaperClick(false);
+    InputHooks::get().setMinimizeWatch(false);
+    setBeforeMinimize(nullptr);
     InputHooks::get().setShortcuts({});
     InputHooks::get().stop();
     desktopMenu_.shutdown();
@@ -658,6 +683,7 @@ void App::frame() {
     anim |= gallery_.tick(dt);
     anim |= ghost_.tick(dt);
     anim |= hud_.tick(dt);
+    anim |= switcher_.tick(dt);
     anim |= spotlight_.tick(dt);
     anim |= stack_.tick(dt);
     anim |= trayPopup_.tick(dt);
@@ -679,6 +705,7 @@ void App::frame() {
     gallery_.render();
     ghost_.render();
     hud_.render();
+    switcher_.render();
     spotlight_.render();
     stack_.render();
     trayPopup_.render();
@@ -704,6 +731,7 @@ void App::frame() {
         }
     }
     bool pending = dock_.needsRender() || menus_.needsRender() || cc_.needsRender() || hud_.needsRender() || spotlight_.needsRender() ||
+                   switcher_.needsRender() ||
                    stack_.needsRender() || trayPopup_.needsRender() || gallery_.needsRender() || ghost_.needsRender() ||
                    viewOptions_.needsRender() || quickLook_.needsRender();
     for (auto& w : infos_) pending |= w->needsRender();
@@ -739,6 +767,8 @@ void App::reloadConfig() {
     spotlight_.setQuickKeys(cfg_.theme().spotlight.quickKeys); // быстрые клавиши действий (могли поменять в user.json)
     gallery_.refresh();
     InputHooks::get().setDesktopMenu(cfg_.theme().desktopMenu);
+    InputHooks::get().setAppSwitcher(cfg_.theme().appSwitcher.enabled);
+    if (!cfg_.theme().appSwitcher.enabled) switcher_.finish(false);
     applyWindowPrefs();
     menuWindow_ = nullptr;
     updateAppMenus(GetForegroundWindow());
@@ -1363,6 +1393,10 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         InputHooks::get().acknowledge();
         titleDoubleClick((HWND)lp);
         return 0;
+    case WM_APP_MINIMIZE_SOON:
+        InputHooks::get().acknowledge();
+        minimizeSoon(wp, lp);
+        return 0;
     case WM_APP_WALLPAPER_CLICK:
         InputHooks::get().acknowledge();
         wallpaperClick(POINT{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)});
@@ -1472,6 +1506,9 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == kTimerReload) {
             KillTimer(wnd_, kTimerReload);
             reloadConfig();
+        } else if (wp == kTimerGenie) {
+            // Окно так и не свернули (отпустили мимо кнопки) — его анимации Windows снова как были
+            if (!dock_.expireMinimizePrepare()) KillTimer(wnd_, kTimerGenie);
         } else if (wp == kTimerSnapshot) {
             KillTimer(wnd_, kTimerSnapshot);
             if (opts_.hover >= 0) dock_.simulateHover(opts_.hover);
@@ -1498,6 +1535,25 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
                     for (int i = 0; i < 5; ++i) menus_.testKey(VK_DOWN);
                     menus_.testKey(VK_RIGHT);
                 }
+            }
+            // Переключатель программ (сравнение с Mac на тех же обоях): выбрана вторая программа, как после Alt+Tab
+            if (!opts_.openSwitcher.empty()) {
+                std::vector<AppSwitcher::App> all = switcherApps(dockMonitor_), apps;
+                if (opts_.openSwitcher == L"*") {
+                    apps = std::move(all);
+                } else {
+                    const std::wstring list = toLower(opts_.openSwitcher) + L",";
+                    for (size_t at = 0, comma; (comma = list.find(L',', at)) != std::wstring::npos; at = comma + 1) {
+                        const std::wstring want = list.substr(at, comma - at);
+                        for (auto& a : all)
+                            if (!want.empty() && a.tile && toLower(a.name).rfind(want, 0) == 0) {
+                                apps.push_back(a);
+                                break;
+                            }
+                    }
+                }
+                switcherMonitor_ = dockMonitor_;
+                switcher_.begin(std::move(apps), dockMonitor_, backdropFor(dockMonitor_.handle), 1);
             }
             // Пункт управления (сравнение с Mac на тех же обоях): сетка — сразу, подробная панель — когда сетка встала
             if (!opts_.openCc.empty() && !bars_.empty()) {
@@ -1535,7 +1591,8 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             // Снимки: Dock, строка меню, открытое меню (и подменю); выходим, когда готовы все
             const bool sub = menus_.depth() > 1;
             const bool cc = cc_.isOpen();
-            auto remaining = std::make_shared<int>((sub ? 4 : 3) + (cc ? 1 : 0));
+            const bool sw = switcher_.panelShown();
+            auto remaining = std::make_shared<int>((sub ? 4 : 3) + (cc ? 1 : 0) + (sw ? 1 : 0));
             if (opts_.exitAfter) SetTimer(wnd_, kTimerSnapshotQuit, 5000, nullptr);
             auto done = [this, remaining] {
                 if (--*remaining == 0 && opts_.exitAfter) PostMessageW(wnd_, WM_CLOSE, 0, 0);
@@ -1547,6 +1604,16 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             else done();
             menus_.requestSnapshot(base + L"-menu.png", done);
             if (sub) menus_.requestSnapshot(base + L"-submenu.png", done, 1);
+            if (sw) {
+                switcher_.requestSnapshot(base + L"-switcher.png", done);
+                if (FILE* f = nullptr; _wfopen_s(&f, (base + L"-switcher.txt").c_str(), L"w") == 0 && f) {
+                    const RECT& w = switcher_.windowRect();
+                    const RECT& c = switcher_.contentRect();
+                    fprintf(f, "window %ld %ld %ld %ld\ncontent %ld %ld %ld %ld\n", w.left, w.top, w.right, w.bottom, c.left, c.top,
+                            c.right, c.bottom);
+                    fclose(f);
+                }
+            }
             if (cc) {
                 cc_.requestSnapshot(base + L"-cc.png", done);
                 if (FILE* f = nullptr; _wfopen_s(&f, (base + L"-cc.txt").c_str(), L"w") == 0 && f) {
@@ -1595,6 +1662,10 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         return TRUE;
     case WM_ENDSESSION:
         if (wp) taskbar_.restore();
+        return 0;
+    case WM_APP_SWITCHER:
+        InputHooks::get().acknowledge();
+        appSwitcherKey(wp);
         return 0;
     case WM_APP_DEVICELOST:
         // Видеодрайвер сбросился или обновился: Dock и строка меню на старом устройстве больше не рисуются. Выходим с

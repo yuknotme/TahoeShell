@@ -35,6 +35,9 @@ public:
     // Вернуть true и прямоугольник (экранные координаты), куда Windows анимирует окно, —
     // так сворачивание «улетает» в Dock, как на Mac. IsIconic(hwnd) == true — это сворачивание.
     std::function<bool(HWND, RECT&)> onMinRect;
+    // Окно начало сворачиваться (EVENT_SYSTEM_MINIMIZESTART — и у окон самой оболочки). Асинхронно: окно уже исчезает.
+    // [M] У окна с выключенными анимациями DWM HSHELL_GETMINRECT не приходит вовсе — тогда «Джинн» отсюда
+    std::function<void(HWND)> onMinimizeStart;
     std::function<void()> onMoved;                // окно из списка сдвинулось или изменило размер
     std::function<void(HWND)> onMoveStart;        // окно начали тащить или тянуть за край
     // Окно, которое сейчас тащат или тянут за край (между началом и концом движения), иначе nullptr

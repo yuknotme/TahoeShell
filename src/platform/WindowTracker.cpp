@@ -9,6 +9,7 @@ constexpr WPARAM kRescan = 1;
 constexpr WPARAM kMoved = 2;
 constexpr WPARAM kForeground = 3;
 constexpr WPARAM kMoveStart = 4;
+constexpr WPARAM kMinimizeStart = 5; // lParam — окно
 }
 
 bool WindowTracker::isTaskbarWindow(HWND hwnd) {
@@ -39,13 +40,13 @@ bool WindowTracker::start(HWND messageWindow) {
     shellHookMsg_ = RegisterWindowMessageW(L"SHELLHOOK");
     if (!RegisterShellHookWindow(messageWindow)) TLOG("tracker: RegisterShellHookWindow failed");
 
-    auto hook = [&](DWORD from, DWORD to) {
-        HWINEVENTHOOK h = SetWinEventHook(from, to, nullptr, winEventProc, 0, 0,
-                                          WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+    auto hook = [&](DWORD from, DWORD to, DWORD own = WINEVENT_SKIPOWNPROCESS) {
+        HWINEVENTHOOK h = SetWinEventHook(from, to, nullptr, winEventProc, 0, 0, WINEVENT_OUTOFCONTEXT | own);
         if (h) hooks_.push_back(h);
     };
     hook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND);
-    hook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND);
+    // Сворачивание — и своих окон (окна Finder, самопроверка): «Джинн» подготовленного окна начинается по этому событию
+    hook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, 0);
     hook(EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED);
     hook(EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND);
     // [M] Окна двигает не только мышь: система (подгонка под рабочую область, разворачивание, прилипание к краю,
@@ -78,6 +79,9 @@ void CALLBACK WindowTracker::winEventProc(HWINEVENTHOOK, DWORD event, HWND hwnd,
         }
         break;
     case EVENT_SYSTEM_MINIMIZESTART:
+        if (g_tracker->onMinimizeStart) PostMessageW(g_tracker->msgWnd_, WM_APP_WINEVENT, kMinimizeStart, (LPARAM)hwnd);
+        g_tracker->scheduleRescan();
+        break;
     case EVENT_SYSTEM_MINIMIZEEND:
     case EVENT_OBJECT_CLOAKED:
     case EVENT_OBJECT_UNCLOAKED:
@@ -127,6 +131,10 @@ bool WindowTracker::handleMessage(UINT msg, WPARAM wp, LPARAM lp, LRESULT& resul
     if (msg == WM_APP_WINEVENT && wp == kMoveStart) {
         moveStartPending_ = false;
         if (onMoveStart && moving_) onMoveStart(moving_);
+        return true;
+    }
+    if (msg == WM_APP_WINEVENT && wp == kMinimizeStart) {
+        if (onMinimizeStart) onMinimizeStart(reinterpret_cast<HWND>(lp));
         return true;
     }
     if (msg == WM_APP_WINEVENT && wp == kForeground) {

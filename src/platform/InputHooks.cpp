@@ -86,6 +86,16 @@ void InputHooks::setShortcuts(std::vector<Shortcut> list) {
     if (threadId_) PostThreadMessageW(threadId_, kMsgUpdate, 0, 0);
 }
 
+void InputHooks::setAppSwitcher(bool on) {
+    switcher_ = on;
+    if (threadId_) PostThreadMessageW(threadId_, kMsgUpdate, 0, 0);
+}
+
+void InputHooks::setMinimizeWatch(bool on) {
+    minimize_ = on;
+    if (threadId_) PostThreadMessageW(threadId_, kMsgUpdate, 0, 0);
+}
+
 void InputHooks::acknowledge() { oldestUnacked_ = 0; }
 
 void InputHooks::threadMain() {
@@ -103,8 +113,8 @@ void InputHooks::threadMain() {
 void InputHooks::updateHooks() {
     HINSTANCE inst = GetModuleHandleW(nullptr);
     // Клавиатура: пока открыто меню, и всегда при своём меню рабочего стола (клавиша меню, Shift+F10)
-    const bool wantMouse = menu_ || popup_ || desktop_ || corners_ || topEdge_ || title_ || wallpaper_ || mouseShortcuts_,
-               wantKeys = menu_ || desktop_ || keyShortcuts_;
+    const bool wantMouse = menu_ || popup_ || desktop_ || corners_ || topEdge_ || title_ || wallpaper_ || mouseShortcuts_ || minimize_,
+               wantKeys = menu_ || desktop_ || keyShortcuts_ || switcher_ || minimize_;
     if (wantMouse && !mouse_) {
         mouse_ = SetWindowsHookExW(WH_MOUSE_LL, mouseProc, inst, 0);
         swallowed_ = 0; // без хука отпускания могли пройти мимо — старые отметки не в счёт
@@ -243,12 +253,16 @@ bool InputHooks::testMouse(WPARAM wp, POINT pt) {
     return handleMouse(wp, m);
 }
 
-bool InputHooks::testKey(WPARAM wp, DWORD vk) {
+bool InputHooks::testKey(WPARAM wp, DWORD vk, bool alt) {
     KBDLLHOOKSTRUCT k{};
     k.vkCode = vk;
     k.time = GetTickCount();
     if (wp == WM_KEYUP || wp == WM_SYSKEYUP) k.flags = LLKHF_UP;
-    return onKey(wp, k);
+    if (alt) k.flags |= LLKHF_ALTDOWN;
+    testing_ = true;
+    const bool swallowed = onKey(wp, k);
+    testing_ = false;
+    return swallowed;
 }
 
 bool InputHooks::onMouse(WPARAM wp, const MSLLHOOKSTRUCT& m) {
@@ -344,6 +358,18 @@ bool InputHooks::onMouse(WPARAM wp, const MSLLHOOKSTRUCT& m) {
                 return true;
             }
         }
+        // Нажатие у правого верхнего угла чужого окна — может быть кнопка «Свернуть» (окно свернётся, когда её отпустят):
+        // поток интерфейса спросит окно и заранее выключит анимацию сворачивания Windows («Джинн» свой)
+        if (minimize_ && !stalled()) {
+            HWND w = WindowFromPoint(m.pt);
+            HWND root = w ? GetAncestor(w, GA_ROOT) : nullptr;
+            DWORD pid = 0;
+            RECT r{};
+            if (root && GetWindowThreadProcessId(root, &pid) && pid != GetCurrentProcessId() && GetWindowRect(root, &r)) {
+                const float s = (float)std::max<UINT>(96, GetDpiForWindow(root)) / 96.0f;
+                if (m.pt.y < r.top + (LONG)(72 * s) && m.pt.x > r.right - (LONG)(240 * s)) post(WM_APP_MINIMIZE_SOON, 0, pt);
+            }
+        }
         wallDown_ = wallpaper_ && desktopAt(m.pt);
         wallDownPt_ = m.pt;
     }
@@ -398,8 +424,69 @@ bool InputHooks::onMouse(WPARAM wp, const MSLLHOOKSTRUCT& m) {
     return false;
 }
 
+// Alt+Tab — переключатель программ (как Cmd+Tab). Alt, нажатый и отпущенный без других клавиш, Windows считает
+// «в меню программы» (Tab мы проглотили — программа его не видела): подкладываем незначащую клавишу 0xE8 (не назначена),
+// как делают программы с Alt-сочетаниями. Само нажатие и отпускание Alt — программе, как обычно
+int InputHooks::switcherKey(WPARAM wp, const KBDLLHOOKSTRUCT& k) {
+    const bool down = wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN;
+    const DWORD vk = k.vkCode;
+    const bool held = [](int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; }(VK_SHIFT);
+    if (switching_) {
+        if (stalled()) {
+            switching_ = false; // интерфейс не отвечает — клавиатуру не держим
+            return -1;
+        }
+        if (vk == VK_MENU || vk == VK_LMENU || vk == VK_RMENU) {
+            if (!down) {
+                switching_ = false;
+                post(WM_APP_SWITCHER, (WPARAM)SwitcherKey::Commit, 0);
+            }
+            return 0;
+        }
+        // Alt уже не держат, а его отпускания мы не видели (его проглотил чужой хук) — выбор закончен, клавиатуру не держим
+        if (!(k.flags & LLKHF_ALTDOWN) && !testing_ && (GetAsyncKeyState(VK_MENU) & 0x8000) == 0) {
+            switching_ = false;
+            post(WM_APP_SWITCHER, (WPARAM)SwitcherKey::Commit, 0);
+            return -1;
+        }
+        if (vk == VK_SHIFT || vk == VK_LSHIFT || vk == VK_RSHIFT) return 0;
+        if (!down) return 1; // отпускания наших клавиш — тоже наши
+        switch (vk) {
+        case VK_TAB: post(WM_APP_SWITCHER, (WPARAM)(held ? SwitcherKey::Prev : SwitcherKey::Next), 0); break;
+        case VK_RIGHT: post(WM_APP_SWITCHER, (WPARAM)SwitcherKey::Next, 0); break;
+        case VK_LEFT: case VK_OEM_3: post(WM_APP_SWITCHER, (WPARAM)SwitcherKey::Prev, 0); break;
+        case VK_ESCAPE:
+            switching_ = false;
+            post(WM_APP_SWITCHER, (WPARAM)SwitcherKey::Cancel, 0);
+            break;
+        case 'Q': post(WM_APP_SWITCHER, (WPARAM)SwitcherKey::Quit, 0); break;
+        case 'H': post(WM_APP_SWITCHER, (WPARAM)SwitcherKey::Hide, 0); break;
+        default: break; // остальные клавиши, пока держат Alt, — ничьи (как у Mac с ⌘)
+        }
+        return 1;
+    }
+    if (!switcher_ || !down || vk != VK_TAB || !(k.flags & LLKHF_ALTDOWN) || stalled()) return -1;
+    auto key = [](int v) { return (GetAsyncKeyState(v) & 0x8000) != 0; };
+    if (key(VK_CONTROL) || key(VK_LWIN) || key(VK_RWIN)) return -1; // Ctrl+Alt+Tab, Win+… — Windows
+    switching_ = true;
+    if (!testing_) {
+        INPUT in[2]{};
+        in[0].type = in[1].type = INPUT_KEYBOARD;
+        in[0].ki.wVk = in[1].ki.wVk = 0xE8;
+        in[1].ki.dwFlags = KEYEVENTF_KEYUP;
+        SendInput(2, in, sizeof(INPUT));
+    }
+    post(WM_APP_SWITCHER, (WPARAM)(held ? SwitcherKey::Prev : SwitcherKey::Next), 0);
+    return 1;
+}
+
 bool InputHooks::onKey(WPARAM wp, const KBDLLHOOKSTRUCT& k) {
     if (k.flags & LLKHF_INJECTED) return false;
+    if (const int s = switcherKey(wp, k); s >= 0) return s != 0;
+    // Win+↓ сворачивает активное окно — анимацию Windows выключить заранее (см. setMinimizeWatch); клавиша — дальше
+    if (minimize_ && k.vkCode == VK_DOWN && (wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN) &&
+        ((GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000) && !stalled())
+        post(WM_APP_MINIMIZE_SOON, 1, 0);
     const bool down = wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN;
     // Клавиша меню и Shift+F10 на рабочем столе — наше меню, как правый клик. Повтор при удержании и отпускание — тоже наши
     if (keySwallowed_ && k.vkCode == keySwallowed_) {

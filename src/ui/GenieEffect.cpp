@@ -31,6 +31,14 @@ float smoothstep01(float x) {
     x = std::clamp(x, 0.0f, 1.0f);
     return x * x * (3 - 2 * x);
 }
+
+// Анимации DWM окна (открытие, сворачивание, разворачивание): выключить или вернуть. Чужому окну — можно (в отличие
+// от DWMWA_CLOAK)
+void setTransitions(HWND w, bool on) {
+    if (!w || !IsWindow(w)) return;
+    BOOL off = on ? FALSE : TRUE;
+    DwmSetWindowAttribute(w, DWMWA_TRANSITIONS_FORCEDISABLED, &off, sizeof(off));
+}
 } // namespace
 
 LRESULT CALLBACK GenieEffect::wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -46,6 +54,9 @@ void GenieEffect::init(Device& dev, Config& cfg, std::function<void()> requestFr
 }
 
 void GenieEffect::destroy() {
+    restoreTransitions();
+    setTransitions(prepared_, true);
+    prepared_ = nullptr;
     active_ = false;
     surface_.destroy();
     if (hwnd_) DestroyWindow(hwnd_);
@@ -152,9 +163,32 @@ bool GenieEffect::ensurePipeline() {
     return sampler_ && blend_ && raster_;
 }
 
-void GenieEffect::start(ComPtr<ID3D11Texture2D> frame, const RECT& crop, const RECT& from, const RECT& to, DockEdge edge) {
+// Анимации DWM окна — снова как были (выключали на время «Джинна»)
+void GenieEffect::restoreTransitions() {
+    setTransitions(transitionsOff_, true);
+    transitionsOff_ = nullptr;
+}
+
+void GenieEffect::prepare(HWND window) {
+    if (!window || !IsWindow(window) || window == transitionsOff_) return;
+    if (prepared_ != window) setTransitions(prepared_, true);
+    setTransitions(window, false);
+    prepared_ = window;
+    preparedAt_ = GetTickCount64();
+}
+
+bool GenieEffect::expirePrepared() {
+    if (!prepared_) return false;
+    if (GetTickCount64() - preparedAt_ < kPrepareMs) return true;
+    setTransitions(prepared_, true); // так и не свернули (отпустили мимо кнопки, окно ушло в трей)
+    prepared_ = nullptr;
+    return false;
+}
+
+void GenieEffect::start(ComPtr<ID3D11Texture2D> frame, const RECT& crop, const RECT& from, const RECT& to, DockEdge edge, HWND window) {
     if (!dev_ || !frame) return;
     if (!ensurePipeline()) return;
+    restoreTransitions(); // прошлый «Джинн» не доиграл — то окно вернуть как было
     frame_ = std::move(frame);
     frameSrv_.Reset();
     if (FAILED(dev_->d3d->CreateShaderResourceView(frame_.Get(), nullptr, &frameSrv_))) return;
@@ -166,6 +200,13 @@ void GenieEffect::start(ComPtr<ID3D11Texture2D> frame, const RECT& crop, const R
     UnionRect(&bounds, &from, &to);
     InflateRect(&bounds, 4, 4);
     if (!ensureWindow(bounds)) return;
+    // Анимации Windows у окна выключены заранее (prepare) — вернём, когда «Джинн» доиграет. Не подготовленное окно
+    // (программа свернула себя сама) Windows ещё ~0.2 с растворяет на месте, под нашей картинкой
+    tookPrepared_ = window && window == prepared_;
+    if (tookPrepared_) {
+        transitionsOff_ = window;
+        prepared_ = nullptr;
+    }
     time_ = 0;
     active_ = true;
     dirty_ = true;
@@ -177,8 +218,10 @@ void GenieEffect::start(ComPtr<ID3D11Texture2D> frame, const RECT& crop, const R
 // Вершины сетки для момента t ∈ [0,1]: позиция (NDC окна эффекта) и координаты текстуры
 void GenieEffect::buildMesh(float t, std::vector<float>& v) const {
     const auto& g = cfg_->motion().dock.genie;
-    // Две фазы: «вытягивание» (низ окна уходит к месту в Dock, окно растягивается в воронку)
-    // и «втягивание» (всё окно уезжает в Dock); фазы перекрываются
+    // [M] rec24 (Mac пользователя, три сворачивания): две перекрывающиеся фазы. «Вытягивание» — низ окна уходит к месту в
+    // Dock, бока изгибаются к нему S-образно, верх окна стоит. «Втягивание» — воронка больше не меняется, а картинка окна
+    // стекает по ней: верх едет к Dock, строки сжимаются в оставшуюся высоту (заголовок окна виден до конца), и ширина
+    // строки — та, что у воронки там, где строка сейчас на экране
     const float pull = smoothstep01(t / (float)g.pullFraction);
     const float slide = smoothstep01((t - (float)g.slideStart) / (1 - (float)g.slideStart));
     // Воронка течёт к краю Dock. Считаем, будто Dock внизу (ось «к Dock» — вниз), и поворачиваем обратно: у Dock слева
@@ -197,6 +240,7 @@ void GenieEffect::buildMesh(float t, std::vector<float>& v) const {
     const float tEnd = to.top + (float)(to.bottom - to.top) * 0.5f; // конец воронки — середина места в Dock
     const float yTop = from.top + (tEnd - from.top) * slide;
     const float yBottom = (from.top + sh) + (tEnd - (from.top + sh)) * pull;
+    const float span = std::max(1.0f, tEnd - (float)from.top); // путь по воронке: от верха окна до места в Dock
     const float bw = (float)(bounds_.right - bounds_.left), bh = (float)(bounds_.bottom - bounds_.top);
     const float cw = (float)(crop_.right - crop_.left), ch = (float)(crop_.bottom - crop_.top);
     D3D11_TEXTURE2D_DESC td{};
@@ -205,11 +249,12 @@ void GenieEffect::buildMesh(float t, std::vector<float>& v) const {
     size_t k = 0;
     for (int r = 0; r <= kRows; ++r) {
         const float q = (float)r / kRows; // 0 — верх окна, 1 — низ (конец воронки)
-        // Сужение к Dock: внизу сразу, выше — всё позже (степень задаёт форму горлышка); втягивание сужает всё
-        const float narrow = std::max(pull * std::pow(q, (float)g.neckPower), slide);
+        const float y = yTop + (yBottom - yTop) * q;
+        // [M] Середина и ширина строки — по smoothstep от того, насколько строка на экране продвинулась к Dock (у Mac
+        // так с точностью 2–3 % на пяти высотах); пока воронка вытягивается, изгиб растёт вместе с ней
+        const float narrow = pull * smoothstep01((y - (float)from.top) / span);
         const float w = sw + (tw - sw) * narrow;
         const float cx = scx + (tcx - scx) * narrow;
-        const float y = yTop + (yBottom - yTop) * q;
         for (int c = 0; c <= kCols; ++c) {
             const float u = (float)c / kCols;
             const float x = cx + (u - 0.5f) * w;
@@ -240,6 +285,7 @@ bool GenieEffect::tick(double dt) {
     dirty_ = true;
     if (time_ >= cfg_->motion().dock.genie.duration) {
         active_ = false;
+        restoreTransitions();
         frame_.Reset();
         frameSrv_.Reset();
         if (hwnd_) ShowWindow(hwnd_, SW_HIDE);

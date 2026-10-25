@@ -13,6 +13,7 @@ std::string pageForUri(const std::wstring& uri); // settings/PrefsApp.cpp: ст�
 namespace {
 
 std::wstring g_settingsExe, g_settingsArgs;
+std::function<void(HWND)> g_beforeMinimize;
 
 void shellExecuteAsync(std::wstring file, std::wstring args);
 
@@ -156,8 +157,16 @@ void setLoginItem(const std::wstring& name, const std::wstring& source, const st
     if (SUCCEEDED(link.As(&file))) file->Save(path.c_str(), TRUE);
 }
 
+void setBeforeMinimize(std::function<void(HWND)> fn) { g_beforeMinimize = std::move(fn); }
+
+void beforeMinimize(HWND hwnd) {
+    if (g_beforeMinimize && IsWindow(hwnd)) g_beforeMinimize(hwnd);
+}
+
 void minimizeWindow(HWND hwnd) {
-    if (IsWindow(hwnd)) ShowWindowAsync(hwnd, SW_MINIMIZE);
+    if (!IsWindow(hwnd)) return;
+    beforeMinimize(hwnd);
+    ShowWindowAsync(hwnd, SW_MINIMIZE);
 }
 
 void closeWindow(HWND hwnd) {

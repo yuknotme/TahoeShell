@@ -414,7 +414,11 @@ void registerShellPanes(Registry& r) {
                     [](bool on) {
                         win::setRegDword(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon", L"RestartApps", on ? 0 : 1);
                     },
-                    L"Когда этот параметр включен, Windows не открывает при входе программы, которые были открыты при выходе.")},
+                    L"Когда этот параметр включен, Windows не открывает при входе программы, которые были открыты при выходе."),
+             toggle("windows.appSwitcher", L"Переключатель программ в стиле macOS (Alt+Tab)", [&th] { return th.appSwitcher.enabled; },
+                    [c](bool on) { c.setUser("theme.appSwitcher.enabled", Json(on)); },
+                    L"Alt+Tab показывает программы, как ⌘Tab на Mac: Tab — следующая, Shift+Tab — предыдущая, Q — завершить, "
+                    L"H — скрыть. Отпустите Alt — откроется выбранная. Выключено — переключатель Windows.")},
             L"Окна"));
         p.groups.push_back(group({
             toggle("snap", L"Перетягивать окна к левому или правому краю экрана, чтобы создать плитки",

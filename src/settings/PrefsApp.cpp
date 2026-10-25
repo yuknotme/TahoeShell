@@ -418,7 +418,9 @@ bool PrefsApp::init() {
     }
     if (opts_.scroll > 0) win_.testScrollTo(opts_.scroll);
     if (opts_.sideScroll > 0) win_.testSideScrollTo(opts_.sideScroll);
-    if (!opts_.click.empty() || !opts_.hold.empty()) win_.ignoreRealMouse(true);
+    // Самопроверка — тоже: всё нажимает она сама, а неподвижный курсор пользователя над окном (над полосой прокрутки) менял
+    // результат — полоса «при прокручивании» не гасла под наведением (24.10.2026, английский прогон)
+    if (!opts_.click.empty() || !opts_.hold.empty() || !opts_.selfTest.empty()) win_.ignoreRealMouse(true);
     if (opts_.inactive) win_.forceInactive(true);
     if (!opts_.click.empty()) {
         // --click row:<строка> — по элементу строки (меню выбора, кнопка); иначе точка x,y окна в pt

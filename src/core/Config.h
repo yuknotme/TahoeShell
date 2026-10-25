@@ -417,6 +417,18 @@ struct DesktopWindowsTheme {
     float quickLook = 512, quickLookScreen = 0.7f;
 };
 
+// Переключатель программ (Alt+Tab ≈ Cmd+Tab) [M] rec23-cmd-tab.mov (Mac пользователя, 1 pt = 1 px): панель по центру
+// экрана, ячейки 120 через 14, поля 28; выбранная — светлый сквиркл ячейки с углом 34, угол панели — 28 + 34
+// (концентрично), оба — суперэллипс с показателем 2.2; значок — холст Apple 128 (сквиркл 103)
+struct AppSwitcherTheme {
+    bool enabled = true;             // Alt+Tab — наш переключатель (выкл. — переключатель Windows)
+    float cell = 120, cellRadius = 34, gap = 14, padding = 28, cornerExponent = 2.2f;
+    float icon = 128;                // холст значка Apple; видимый сквиркл — dock.appleIconFraction от него
+    float labelSize = 13, labelBaseline = 16;
+    float highlight = 0.26f;         // выбранная ячейка «осветляет» стекло сложением
+    float screenMargin = 40, minCell = 48; // [≈] много программ — панель не шире экрана без полей, ячейки меньше
+};
+
 // Spotlight [M] — запись экрана WWDC25 (MacBook Pro 14", 0.866 px/pt)
 struct SpotlightTheme {
     float width = 640, barHeight = 55;
@@ -580,11 +592,13 @@ struct Theme {
     GlassStyle galleryTileGlassDark, galleryTileGlassLight;     // плитки в галерее — «стекло на стекле»
     GlassStyle editSlotGlassDark, editSlotGlassLight;           // пустые ячейки Пункта управления в режиме правки
     GlassStyle editBadgeGlassDark, editBadgeGlassLight;         // кружки «−» у модулей в режиме правки
+    GlassStyle switcherGlassDark, switcherGlassLight;           // переключатель программ (Alt+Tab)
     ControlCenterTheme controlCenter;
     SliderTheme slider;
     GalleryTheme gallery;
     DesktopWindowsTheme desktopWindows;
     SpotlightTheme spotlight;
+    AppSwitcherTheme appSwitcher;
     TrayPopupTheme trayPopup;
     StackTheme stack;
     PanelTheme panel;
@@ -681,7 +695,7 @@ struct Motion {
         // форма горлышка, начало растворения
         struct {
             bool enabled = true;
-            double duration = 0.55, pullFraction = 0.6, slideStart = 0.3, neckPower = 2.2, fadeStart = 0.9;
+            double duration = 0.45, pullFraction = 0.47, slideStart = 0.4, fadeStart = 0.9;
         } genie;
     } dock;
     struct {
@@ -725,6 +739,11 @@ struct Motion {
     struct {
         double tooltipDelay = 0.6;  // подсказка значка в полосе скрытых значков, с
     } trayPopup;
+    // Переключатель программ: быстрое Alt+Tab (отпустили раньше showDelay) переключает без панели [≈]; выбор сделан —
+    // панель гаснет за fadeOut с, smoothstep [M] rec23
+    struct {
+        double showDelay = 0.1, fadeOut = 0.21;
+    } appSwitcher;
     // Ползунок — один на всю оболочку (ui/Slider.h): зажатая ручка становится стеклом и обратно
     struct {
         SpringParams knobGlass{0.12, 1.0};
@@ -825,6 +844,7 @@ public:
     const GlassStyle& galleryTileGlass() const { return isDark() ? theme_.galleryTileGlassDark : theme_.galleryTileGlassLight; }
     const GlassStyle& editSlotGlass() const { return isDark() ? theme_.editSlotGlassDark : theme_.editSlotGlassLight; }
     const GlassStyle& editBadgeGlass() const { return isDark() ? theme_.editBadgeGlassDark : theme_.editBadgeGlassLight; }
+    const GlassStyle& switcherGlass() const { return isDark() ? theme_.switcherGlassDark : theme_.switcherGlassLight; }
     const GlassStyle& prefsColumnGlass(bool active = true) const {
         if (!active) return isDark() ? theme_.prefsColumnGlassDarkInactive : theme_.prefsColumnGlassLightInactive;
         return isDark() ? theme_.prefsColumnGlassDark : theme_.prefsColumnGlassLight;

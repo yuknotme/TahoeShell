@@ -36,6 +36,8 @@ struct DockItem {
     IconImage image;
     bool appleIcon = false;            // значок Apple (выгрузка с Mac): холст сетки Apple, сквиркл — 824/1024
     ComPtr<ID2D1Bitmap1> tile;         // готовая плитка (подложка/маска + иконка), размер = увеличенная иконка
+    ComPtr<ID2D1Bitmap1> switcherTile; // она же для переключателя программ (sRGB), сторона switcherTileN px
+    float switcherTileN = 0;
 
     // Анимации
     Spring slot{0};                    // доля ширины слота 0..1 (появление/исчезновение)
@@ -80,10 +82,11 @@ public:
         std::function<void(const std::wstring& folder, const std::wstring& title, POINT anchor, const std::string& sort)> openStack;
         std::function<void(const std::string& path, Json value)> setUser; // сохранить личную настройку (user.json)
         // Снимок окна, которое сворачивается (окно уже помечено свёрнутым, но его последний кадр ещё есть):
-        // windowRect — полный прямоугольник до сворачивания, visible — видимая часть
-        std::function<bool(HWND, const RECT& windowRect, const RECT& visible, IconImage& out)> captureWindow;
-        // То же, но кадр на GPU (для «Джинна»): crop — видимая часть окна в пикселях кадра
-        std::function<bool(HWND, const RECT& windowRect, const RECT& visible, ComPtr<ID3D11Texture2D>& out, RECT& crop)> captureFrame;
+        // windowRect — полный прямоугольник до сворачивания, visible — видимая часть, part — какую её часть взять
+        std::function<bool(HWND, const RECT& windowRect, const RECT& visible, const RECT& part, IconImage& out)> captureWindow;
+        // То же, но кадр на GPU (для «Джинна»): crop — часть окна part в пикселях кадра
+        std::function<bool(HWND, const RECT& windowRect, const RECT& visible, const RECT& part, ComPtr<ID3D11Texture2D>& out, RECT& crop)>
+            captureFrame;
         std::function<void()> openSettings;                                 // «Настройки Dock…»
         HWND appWindow = nullptr;
         std::function<void()> requestFrame;
@@ -105,8 +108,23 @@ public:
     // Окно сворачивается или разворачивается (см. WindowTracker::onMinRect): миниатюра окна в Dock
     // и прямоугольник, куда Windows анимирует окно
     bool onMinRect(HWND hwnd, RECT& out);
+    // Окно вот-вот свернут (кнопка «Свернуть», Win+↓, наше «Скрыть»): анимацию Windows — выключить заранее, «Джинн» свой
+    // (GenieEffect::prepare). false — «Джинна» не будет (выключен, окна уходят в значок программы) — анимирует Windows
+    bool prepareMinimize(HWND window);
+    bool expireMinimizePrepare() { return genie_.expirePrepared(); } // true — ещё ждём сворачивания
+    void onMinimizeStart(HWND hwnd); // окно начало сворачиваться (WindowTracker::onMinimizeStart)
     // Имя приложения так, как его показывает Dock (для Menu Bar); пусто — если в Dock его нет
     std::wstring appNameFor(const AppIdentity& app);
+    // Переключатель программ (Alt+Tab): запущенные программы — окна и значок, как в Dock, но с видимым сквирклом
+    // squirclePx; Finder — всегда (без окон — рабочий стол). Плитки — в sRGB: окно переключателя пересчитывает цвет само
+    struct SwitcherApp {
+        std::wstring name;
+        std::vector<HWND> windows;
+        ComPtr<ID2D1Bitmap1> tile;
+        bool finder = false;
+    };
+    size_t switcherCount() const;
+    std::vector<SwitcherApp> switcherApps(float squirclePx);
     bool testHasItem(const std::wstring& name) const {   // самопроверка: есть ли в Dock значок с таким именем
         for (const auto& it : items_)
             if (!it->removing && it->name() == name) return true;
@@ -134,6 +152,7 @@ public:
         int windowItems = 0;           // миниатюр свёрнутых окон
         float iconSize = 0;            // текущий размер иконки, pt
         bool genie = false;            // идёт анимация «Джинн»
+        bool geniePrepared = false;    // …и у окна анимации Windows выключены заранее (без «призрака»)
         bool landing = false;          // отпущенная иконка ещё летит на место
         int backdropRegion = -1;       // область стекла Dock в Backdrop монитора
     };
@@ -178,6 +197,9 @@ private:
     std::string iconAppearance_;       // стиль значков Apple и цвет папок, с которыми они загружены
     int appleIconsGen_ = -1;           // поколение выгрузки значков Apple (appleicons::generation)
     void buildTile(DockItem& item);
+    ComPtr<ID2D1Bitmap1> makeTile(const DockItem& item, float N); // плитка N×N px в sRGB (без пересчёта в профиль монитора)
+    static bool isFinder(const DockItem& it);
+    std::wstring displayName(const DockItem& it) const; // имя для строки меню и переключателя (наши — на языке интерфейса)
     void rebuildAllTiles();
     void layout();
     void updateHitRegion();

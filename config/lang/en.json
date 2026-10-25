@@ -1326,5 +1326,8 @@
   "клавиши": "keys",
   "курсор": "cursor",
   "прокрутка": "scrolling",
-  "жесты": "gestures"
+  "жесты": "gestures",
+  "Переключатель программ": "App Switcher",
+  "Переключатель программ в стиле macOS (Alt+Tab)": "macOS-style app switcher (Alt+Tab)",
+  "Alt+Tab показывает программы, как ⌘Tab на Mac: Tab — следующая, Shift+Tab — предыдущая, Q — завершить, H — скрыть. Отпустите Alt — откроется выбранная. Выключено — переключатель Windows.": "Alt+Tab shows your apps like ⌘Tab on a Mac: Tab — next, Shift+Tab — previous, Q — quit, H — hide. Release Alt to open the selected app. When off, the Windows switcher is used."
 }

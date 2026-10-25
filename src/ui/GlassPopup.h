@@ -83,6 +83,10 @@ public:
 protected:
     // Всё ниже — в координатах содержимого, в пикселях (pt(…) переводит из pt)
     virtual void drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, float appear) = 0;
+    // Прямо по стеклу, до содержимого и без пересчёта цвета: сложение со стеклом («осветление» выбранного) работает
+    // только здесь — содержимое с пересчётом рисуется отдельным слоем и ложится поверх обычным наложением
+    virtual bool hasOverGlass() const { return false; }
+    virtual void drawOverGlass(ID2D1DeviceContext* d2d, float appear) {}
     virtual void drawContent(ID2D1DeviceContext* d2d, float appear) = 0;
     virtual std::vector<RECT> hitRects() = 0;
     // Мышь в координатах содержимого; WM_MOUSELEAVE — курсор ушёл с окна (подсветка наведения гаснет)

@@ -353,6 +353,14 @@ void GlassPopup::render() {
         if (cmInverse_) bg = inverseBackdrop(backdrop_->regionTexture(r), bg);
     }
     drawGlass(rtv, W, H, bg, a);
+    if (hasOverGlass()) {
+        d2d->SetTarget(surface_.d2dTarget());
+        d2d->BeginDraw();
+        d2d->SetTransform(D2D1::Matrix3x2F::Translation(margin_, margin_));
+        drawOverGlass(d2d, a);
+        d2d->EndDraw();
+        d2d->SetTransform(D2D1::Matrix3x2F::Identity());
+    }
     contentColor_.begin(d2d, surface_.d2dTarget());
     d2d->SetTransform(D2D1::Matrix3x2F::Translation(margin_, margin_));
     drawContent(d2d, a);

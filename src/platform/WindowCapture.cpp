@@ -364,7 +364,31 @@ void downscaleBGRA(const uint8_t* src, size_t pitch, int w, int h, int maxSide, 
         }
 }
 
-bool WindowCaptures::copyFrame(HWND hwnd, const RECT& windowRect, const RECT& visible, ComPtr<ID3D11Texture2D>& out, RECT& crop) {
+// Где в текстуре кадра часть окна part (экранные координаты). Кадр — всё окно с невидимыми рамками (размером с
+// windowRect) или только видимая часть (visible: у окна 820×560 кадр 806×553). [M] После изменения размера окна первый
+// кадр приходит в буфер старого размера: окно — в левом верхнем углу (ContentSize), остальное — старое содержимое; пока
+// окно не перерисуется ещё раз, другого кадра нет. Раньше «Джинн» и миниатюра брали всю текстуру — новое окно сжималось
+// в полосу слева, справа тянулась его старая картинка (самопроверка: окно 2000 → 640 px)
+static RECT frameCrop(const WindowCapture& c, const D3D11_TEXTURE2D_DESC& d, const RECT& windowRect, const RECT& visible, const RECT& part) {
+    SIZE s = c.size();
+    if (s.cx <= 0 || s.cy <= 0) s = SIZE{(LONG)d.Width, (LONG)d.Height};
+    const bool whole = s.cx == windowRect.right - windowRect.left && s.cy == windowRect.bottom - windowRect.top;
+    const RECT& frame = whole ? windowRect : visible; // где кадр лежал на экране
+    const float sx = (float)s.cx / (float)std::max<LONG>(1, frame.right - frame.left);
+    const float sy = (float)s.cy / (float)std::max<LONG>(1, frame.bottom - frame.top);
+    // Окно больше буфера — в буфере только его левый верхний угол
+    const LONG cw = std::min<LONG>(s.cx, (LONG)d.Width), ch = std::min<LONG>(s.cy, (LONG)d.Height);
+    RECT r{std::lround((part.left - frame.left) * sx), std::lround((part.top - frame.top) * sy), std::lround((part.right - frame.left) * sx),
+           std::lround((part.bottom - frame.top) * sy)};
+    r.left = std::clamp<LONG>(r.left, 0, cw - 1);
+    r.top = std::clamp<LONG>(r.top, 0, ch - 1);
+    r.right = std::clamp<LONG>(r.right, r.left + 1, cw);
+    r.bottom = std::clamp<LONG>(r.bottom, r.top + 1, ch);
+    return r;
+}
+
+bool WindowCaptures::copyFrame(HWND hwnd, const RECT& windowRect, const RECT& visible, const RECT& part, ComPtr<ID3D11Texture2D>& out,
+                               RECT& crop) {
     WindowCapture* c = get(hwnd);
     if (!c || !c->texture()) return false;
     c->fetch();
@@ -379,31 +403,19 @@ bool WindowCaptures::copyFrame(HWND hwnd, const RECT& windowRect, const RECT& vi
     out.Reset();
     if (FAILED(dev_->d3d->CreateTexture2D(&d, nullptr, &out))) return false;
     dev_->ctx->CopyResource(out.Get(), tex);
-    const int W = windowRect.right - windowRect.left, H = windowRect.bottom - windowRect.top;
-    crop = RECT{0, 0, (LONG)d.Width, (LONG)d.Height};
-    if ((int)d.Width == W && (int)d.Height == H) {
-        crop = RECT{std::clamp<LONG>(visible.left - windowRect.left, 0, W), std::clamp<LONG>(visible.top - windowRect.top, 0, H),
-                    std::clamp<LONG>(visible.right - windowRect.left, 1, W), std::clamp<LONG>(visible.bottom - windowRect.top, 1, H)};
-    }
+    crop = frameCrop(*c, d, windowRect, visible, part);
     return true;
 }
 
-bool WindowCaptures::readback(HWND hwnd, const RECT& windowRect, const RECT& visible, int maxSide, IconImage& out) {
+bool WindowCaptures::readback(HWND hwnd, const RECT& windowRect, const RECT& visible, const RECT& part, int maxSide, IconImage& out) {
     WindowCapture* c = get(hwnd);
     if (!c || !c->texture()) return false;
     c->fetch(); // самый свежий кадр, если он уже в пуле
     ID3D11Texture2D* tex = c->texture();
     D3D11_TEXTURE2D_DESC d{};
     tex->GetDesc(&d);
-    // Кадр — размером с окно (с невидимыми рамками); берём только видимую часть
-    const int W = windowRect.right - windowRect.left, H = windowRect.bottom - windowRect.top;
-    D3D11_BOX box{0, 0, 0, d.Width, d.Height, 1};
-    if ((int)d.Width == W && (int)d.Height == H) {
-        box.left = (UINT)std::clamp<LONG>(visible.left - windowRect.left, 0, W);
-        box.top = (UINT)std::clamp<LONG>(visible.top - windowRect.top, 0, H);
-        box.right = (UINT)std::clamp<LONG>(visible.right - windowRect.left, (LONG)box.left + 1, W);
-        box.bottom = (UINT)std::clamp<LONG>(visible.bottom - windowRect.top, (LONG)box.top + 1, H);
-    }
+    const RECT b = frameCrop(*c, d, windowRect, visible, part);
+    const D3D11_BOX box{(UINT)b.left, (UINT)b.top, 0, (UINT)b.right, (UINT)b.bottom, 1};
     D3D11_TEXTURE2D_DESC sd{};
     sd.Width = box.right - box.left;
     sd.Height = box.bottom - box.top;

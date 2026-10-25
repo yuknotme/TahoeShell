@@ -56,6 +56,15 @@ public:
         int action = 0;
     };
     void setShortcuts(std::vector<Shortcut> list);
+    // Переключатель программ (ui/AppSwitcher): Alt+Tab — наш, переключатель Windows не появляется. Пока держат Alt —
+    // Tab, Shift+Tab, ← →, ` (назад), Esc, Q, H тоже наши (остальные клавиши ничьи, как у Mac); отпустили Alt — Commit.
+    // В поток интерфейса — WM_APP_SWITCHER (wParam — SwitcherKey)
+    enum class SwitcherKey : WPARAM { Next = 1, Prev, Commit, Cancel, Quit, Hide };
+    void setAppSwitcher(bool on);
+    // «Джинн» (ui/GenieEffect::prepare): окно вот-вот свернут — анимацию Windows выключить заранее. В поток интерфейса —
+    // WM_APP_MINIMIZE_SOON: wParam 0 — левое нажатие у правого верхнего угла окна (lParam — точка; кнопка ли это
+    // «Свернуть», спросит поток интерфейса — WM_NCHITTEST), 1 — Win+↓ (сворачивает активное окно). Ничего не глотается
+    void setMinimizeWatch(bool on);
     bool menuTracking() const { return menu_.load(); }
 
     // Поток интерфейса разобрал событие (для страховки от зависания)
@@ -67,7 +76,7 @@ public:
     // testDesktopAt / testDesktopKeys подменяют вопросы «под курсором рабочий стол?» и «клавиатура у рабочего стола?»
     // (зовётся из потока интерфейса — только пока человек не трогает мышь)
     bool testMouse(WPARAM wp, POINT pt);
-    bool testKey(WPARAM wp, DWORD vk);
+    bool testKey(WPARAM wp, DWORD vk, bool alt = false); // alt — Alt держат (флаг LLKHF_ALTDOWN, как у настоящего)
     std::function<bool(POINT)> testDesktopAt;
     std::function<bool()> testDesktopKeys;
 
@@ -78,6 +87,7 @@ private:
     bool handleMouse(WPARAM wp, const MSLLHOOKSTRUCT& m); // true — проглотить; отпускание прошедшего нажатия — пропустить
     bool onMouse(WPARAM wp, const MSLLHOOKSTRUCT& m);
     bool onKey(WPARAM wp, const KBDLLHOOKSTRUCT& k);
+    int switcherKey(WPARAM wp, const KBDLLHOOKSTRUCT& k); // −1 — не переключателя; 0 — пропустить; 1 — проглотить
     bool desktopAt(POINT pt) const;
     bool desktopKeys() const;
     void threadMain();
@@ -99,6 +109,9 @@ private:
     DWORD modPending_ = 0;              // только поток хуков: нажат модификатор-сочетание, других клавиш ещё не было
     unsigned shortcutSwallowed_ = 0;    // кнопка мыши сочетания: её отпускание тоже наше
     std::atomic<bool> title_{false}, wallpaper_{false};
+    std::atomic<bool> switcher_{false}, minimize_{false};
+    bool switching_ = false;            // только поток хуков: Alt+Tab нажали, Alt ещё держат
+    bool testing_ = false;              // событие от самопроверки: ничего не подкладывать в систему
     // Только поток хуков: угол, в котором курсор (−1 — ни в каком), и где он в него вошёл; прошлое левое нажатие (для
     // двойного); левое нажатие на обоях
     int cornerIn_ = -1;

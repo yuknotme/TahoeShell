@@ -336,7 +336,9 @@ void PrefsApp::startSelfTest() {
             win_.invalidate();
         });
         step(2000, [this] {
-            check(win_.testScrollbarShown(false) < 0.01f, "scrollbars «when scrolling»: hidden at rest");
+            const bool hidden = win_.testScrollbarShown(false) < 0.01f;
+            check(hidden, "scrollbars «when scrolling»: hidden at rest");
+            if (!hidden) testLog_ += "  scrollbar: " + win_.testScrollbarWhy(false) + "\n";
             win_.testWheel(500, 400, WHEEL_DELTA);
         });
         step(250, [this] {

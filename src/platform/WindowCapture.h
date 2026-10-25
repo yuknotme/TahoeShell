@@ -69,10 +69,11 @@ public:
     size_t count() const { return captures_.size(); }
     std::function<void()> onStarted;           // запустился новый захват — фон стоит пересобрать
     // Последний кадр окна в память, уменьшенный до maxSide px по большей стороне (миниатюра для Dock).
-    // visible — видимая часть окна на экране (без невидимых рамок), windowRect — его полный прямоугольник
-    bool readback(HWND hwnd, const RECT& windowRect, const RECT& visible, int maxSide, IconImage& out);
-    // Копия последнего кадра окна (текстура на GPU) и видимая часть окна в её пикселях
-    bool copyFrame(HWND hwnd, const RECT& windowRect, const RECT& visible, ComPtr<ID3D11Texture2D>& out, RECT& crop);
+    // visible — видимая часть окна на экране (без невидимых рамок), windowRect — его полный прямоугольник, part — какую
+    // часть окна взять (экранные координаты, внутри visible)
+    bool readback(HWND hwnd, const RECT& windowRect, const RECT& visible, const RECT& part, int maxSide, IconImage& out);
+    // Копия последнего кадра окна (текстура на GPU) и где в её пикселях часть окна part
+    bool copyFrame(HWND hwnd, const RECT& windowRect, const RECT& visible, const RECT& part, ComPtr<ID3D11Texture2D>& out, RECT& crop);
 
 private:
     void postService();

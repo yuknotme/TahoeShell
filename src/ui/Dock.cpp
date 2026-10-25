@@ -99,6 +99,22 @@ bool preMinimizeRects(HWND hwnd, RECT& windowRect, RECT& visible) {
     return true;
 }
 
+// Та часть прямоугольника, что на мониторах (охватывающий прямоугольник её кусков); целиком за экраном — как есть.
+// [M] Часть окна за краем экрана в кадре захвата бывает пустой — белой (самопроверка: окно на 90 px ниже экрана — белая
+// полоса внизу «Джинна» и миниатюры). Поэтому «Джинн» и миниатюра — из той части окна, что была видна
+RECT onScreenPart(const RECT& r) {
+    struct Acc {
+        RECT r, out;
+    } acc{r, {}};
+    EnumDisplayMonitors(nullptr, &r, [](HMONITOR, HDC, LPRECT monitor, LPARAM p) -> BOOL {
+        auto* a = reinterpret_cast<Acc*>(p);
+        RECT part{};
+        if (IntersectRect(&part, monitor, &a->r)) UnionRect(&a->out, &a->out, &part);
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&acc));
+    return IsRectEmpty(&acc.out) ? r : acc.out;
+}
+
 // Снимок окна, которое ещё на экране (PrintWindow с содержимым DWM — работает и для окон с GPU),
 // без невидимых рамок, уменьшенный до kThumbMax px по большей стороне
 constexpr int kThumbMax = 384;
@@ -634,11 +650,50 @@ void Dock::onWindowsChanged() {
 
 std::wstring Dock::appNameFor(const AppIdentity& app) {
     DockItem* it = findItemForApp(app);
-    // «Системные настройки» — наше приложение: имя на языке интерфейса (строка меню рисует имена программ как есть).
-    // Без значка в Dock — окна «Параметров» Windows, которые тоже его
-    if ((it && it->entry.aumid == L"tahoeshell.settings") || (!it && isWindowsSettings(app.aumid, app.exePath)))
-        return lang::tr(L"Системные настройки");
-    return it ? it->name() : std::wstring{};
+    // Без значка в Dock — окна «Параметров» Windows: они тоже «Системных настроек»
+    if (!it && isWindowsSettings(app.aumid, app.exePath)) return lang::tr(L"Системные настройки");
+    return it ? displayName(*it) : std::wstring{};
+}
+
+// «Системные настройки» — наше приложение: имя на языке интерфейса (строка меню и переключатель рисуют имена программ
+// как есть)
+std::wstring Dock::displayName(const DockItem& it) const {
+    if (it.entry.aumid == L"tahoeshell.settings") return lang::tr(L"Системные настройки");
+    return it.name();
+}
+
+bool Dock::isFinder(const DockItem& it) {
+    const std::wstring& exe = it.entry.exe;
+    return it.kind == PinnedEntry::Kind::App && exe.size() >= 12 && _wcsicmp(exe.c_str() + exe.size() - 12, L"explorer.exe") == 0;
+}
+
+size_t Dock::switcherCount() const {
+    size_t n = 0;
+    for (const auto& it : items_)
+        if (it->kind == PinnedEntry::Kind::App && !it->removing && (it->running() || isFinder(*it))) ++n;
+    return n;
+}
+
+std::vector<Dock::SwitcherApp> Dock::switcherApps(float squirclePx) {
+    std::vector<SwitcherApp> out;
+    const auto& t = env_.cfg->theme().dock;
+    const float N = std::ceil(squirclePx / t.iconFraction);
+    for (auto& it : items_) {
+        if (it->kind != PinnedEntry::Kind::App || it->removing) continue;
+        const bool finder = isFinder(*it);
+        if (!it->running() && !finder) continue;
+        if (it->image.valid() && (!it->switcherTile || std::abs(it->switcherTileN - N) > 0.5f)) {
+            it->switcherTile = makeTile(*it, N);
+            it->switcherTileN = N;
+        }
+        SwitcherApp a;
+        a.name = displayName(*it);
+        a.windows = it->windows;
+        a.tile = it->switcherTile;
+        a.finder = finder;
+        out.push_back(std::move(a));
+    }
+    return out;
 }
 
 void Dock::onFlash(HWND hwnd) {
@@ -746,14 +801,22 @@ void Dock::rebuildAllTiles() {
 
 void Dock::buildTile(DockItem& item) {
     const auto& t = env_.cfg->theme().dock;
+    const float N = std::ceil(pt((t.magnification ? t.magnifiedSize : t.iconSize) / t.iconFraction));
+    ComPtr<ID2D1Bitmap1> tile = makeTile(item, N);
+    if (!tile) return;
+    item.tile = colorLayer_.convert(env_.dev->d2d.Get(), tile.Get());
+    item.switcherTile.Reset(); // значок сменился — плитка переключателя тоже
+}
+
+ComPtr<ID2D1Bitmap1> Dock::makeTile(const DockItem& item, float N) {
+    const auto& t = env_.cfg->theme().dock;
     auto* d2d = env_.dev->d2d.Get();
     auto* factory = env_.dev->d2dFactory.Get();
-    const float N = std::ceil(pt((t.magnification ? t.magnifiedSize : t.iconSize) / t.iconFraction));
     const auto props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET,
                                                D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
     ComPtr<ID2D1Bitmap1> tile, content;
-    if (FAILED(d2d->CreateBitmap(D2D1::SizeU((UINT32)N, (UINT32)N), nullptr, 0, props, &tile))) return;
-    if (FAILED(d2d->CreateBitmap(D2D1::SizeU((UINT32)N, (UINT32)N), nullptr, 0, props, &content))) return;
+    if (FAILED(d2d->CreateBitmap(D2D1::SizeU((UINT32)N, (UINT32)N), nullptr, 0, props, &tile))) return nullptr;
+    if (FAILED(d2d->CreateBitmap(D2D1::SizeU((UINT32)N, (UINT32)N), nullptr, 0, props, &content))) return nullptr;
 
     ComPtr<ID2D1Bitmap> icon;
     const IconImage& img = item.image;
@@ -846,7 +909,7 @@ void Dock::buildTile(DockItem& item) {
     d2d->DrawBitmap(content.Get());
     d2d->EndDraw();
     d2d->SetTarget(nullptr);
-    item.tile = colorLayer_.convert(d2d, tile.Get());
+    return tile;
 }
 
 // ───────────────────────────── подпрыгивание ─────────────────────────────
@@ -1327,6 +1390,7 @@ Dock::TestInfo Dock::testInfo() {
     t.hoverIndex = hoverIndex_;
     t.iconSize = env_.cfg->theme().dock.iconSize;
     t.genie = genie_.active();
+    t.geniePrepared = genie_.tookPrepared();
     t.landing = landingItem_ != nullptr;
     t.backdropRegion = backdropRegion_;
     for (auto& it : items_)
@@ -2282,6 +2346,21 @@ void Dock::buildWindowTile(DockItem& item) {
     item.tile = tile;
 }
 
+bool Dock::prepareMinimize(HWND window) {
+    // «Джинн» играет, только когда окно уходит миниатюрой (как в onMinRect); в значок программы окно уводит Windows
+    if (!window || IsIconic(window) || !env_.cfg->motion().dock.genie.enabled || env_.cfg->theme().dock.minimizeIntoAppIcon) return false;
+    genie_.prepare(window);
+    return true;
+}
+
+void Dock::onMinimizeStart(HWND hwnd) {
+    // [M] У подготовленного окна (prepareMinimize) анимации Windows выключены — и HSHELL_GETMINRECT Windows тогда не
+    // присылает (самопроверка: ни «Джинна», ни миниатюры). Миниатюра и «Джинн» — отсюда; прямоугольник никому не нужен
+    if (!hwnd || hwnd != genie_.prepared() || !IsIconic(hwnd)) return;
+    RECT out{};
+    onMinRect(hwnd, out);
+}
+
 bool Dock::onMinRect(HWND hwnd, RECT& out) {
     if (!hit_ || fullscreenHidden_) return false;
     const auto& t = env_.cfg->theme().dock;
@@ -2310,21 +2389,23 @@ bool Dock::onMinRect(HWND hwnd, RECT& out) {
         bool captured = false;
         RECT wr{}, vis{};
         const bool rects = preMinimizeRects(hwnd, wr, vis);
+        const RECT shown = onScreenPart(vis);
         if (auto pre = precaptured_.find(hwnd); pre != precaptured_.end()) {
             thumb = std::move(pre->second);
             precaptured_.erase(pre);
             captured = thumb.valid();
         } else if (rects && env_.captureWindow) {
-            captured = env_.captureWindow(hwnd, wr, vis, thumb);
+            captured = env_.captureWindow(hwnd, wr, vis, shown, thumb);
         }
-        // «Джинн»: кадр окна на GPU вытягивается в Dock; Windows тогда даём само место окна —
-        // её анимация (растворение на месте) пройдёт под нашей картинкой
+        // «Джинн»: кадр окна на GPU вытягивается в Dock; Windows тогда даём само место окна (её анимации у окна на это
+        // время выключены — GenieEffect::start)
         ComPtr<ID3D11Texture2D> frame;
         RECT crop{};
         const bool genie = captured && rects && mo.genie.enabled && env_.captureFrame &&
-                           env_.captureFrame(hwnd, wr, vis, frame, crop);
-        TLOG("dock: capture of minimizing window %p: %d (%dx%d), was at %ld,%ld-%ld,%ld visible %ld,%ld-%ld,%ld", (void*)hwnd,
-             (int)captured, thumb.width, thumb.height, wr.left, wr.top, wr.right, wr.bottom, vis.left, vis.top, vis.right, vis.bottom);
+                           env_.captureFrame(hwnd, wr, vis, shown, frame, crop);
+        TLOG("dock: capture of minimizing window %p: %d (%dx%d), was at %ld,%ld-%ld,%ld visible %ld,%ld-%ld,%ld on screen %ld,%ld-%ld,%ld",
+             (void*)hwnd, (int)captured, thumb.width, thumb.height, wr.left, wr.top, wr.right, wr.bottom, vis.left, vis.top, vis.right,
+             vis.bottom, shown.left, shown.top, shown.right, shown.bottom);
         if (captured) {
             auto item = std::make_unique<DockItem>();
             item->kind = PinnedEntry::Kind::Window;
@@ -2359,8 +2440,8 @@ bool Dock::onMinRect(HWND hwnd, RECT& out) {
             target->slot.setTarget(1, mo.slot);
             TLOG("dock: window %p minimizes into thumbnail at %ld,%ld%s", (void*)hwnd, out.left, out.top, genie ? " (genie)" : "");
             if (genie) {
-                genie_.start(frame, crop, vis, out, edge_);
-                out = vis;
+                genie_.start(frame, crop, shown, out, edge_, hwnd);
+                out = shown;
             }
             markDirty();
             return true;

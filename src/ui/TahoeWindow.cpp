@@ -1,6 +1,7 @@
 #include "ui/TahoeWindow.h"
 #include "design/Design.h"
 #include "platform/IconLoader.h"
+#include "platform/Launcher.h"
 #include "render/Draw2D.h"
 
 namespace tahoe {
@@ -181,7 +182,7 @@ void TahoeWindow::onMouse(UINT msg, POINT p) {
             invalidate();
             if (trafficAt(fx, fy) == was) {
                 if (was == 0) hide(true);
-                else ShowWindow(inputWindow(), SW_MINIMIZE);
+                else minimizeWindow(inputWindow()); // анимацию Windows — заранее выключить: «Джинн» свой
             }
             return;
         }
