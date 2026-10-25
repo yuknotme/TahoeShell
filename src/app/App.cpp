@@ -512,6 +512,13 @@ bool App::init() {
         const WindowCapture* c = captures_.get(h);
         return c ? c->frameCount() : 0;
     };
+    env.freshContent = [this](HWND h, ULONGLONG since) -> int {
+        const WindowCapture* c = captures_.get(h);
+        if (!c) return GetTickCount64() - since > 150 ? -1 : 0; // захват ещё запускается; так и нет — не узнать
+        if (c->lastFrameAt() <= since) return 0;
+        return captures_.frameLooksBlank(h) ? 0 : 1;
+    };
+    env.frameBlank = [this](HWND h) { return captures_.get(h) && captures_.frameLooksBlank(h); };
     env.setUser = [this](const std::string& path, Json value) {
         cfg_.setUser(path, std::move(value));
         reloadConfig();
@@ -530,11 +537,12 @@ bool App::init() {
     };
     tracker_.onMoved = [this] {
         updateLayers();
+        dock_.preparedMoved();
         dock_.armedMoved();
         // Окно отпустили: если его прилепят к краю — анимирует Windows, ещё немного
         if (movingArmed_ && !tracker_.movingWindow()) {
             movingArmed_ = false;
-            dock_.suspendArm(GetForegroundWindow(), 700);
+            dock_.suspendArm(GetForegroundWindow(), kWindowsAnimateMs);
         }
     };
     tracker_.onMoveStart = [this](HWND h) {
@@ -547,7 +555,9 @@ bool App::init() {
     tracker_.onFlash = [this](HWND h) { dock_.onFlash(h); };
     // Сворачивание окон «в Dock»: куда Windows анимирует окно, и миниатюра свёрнутого окна
     tracker_.onMinRect = [this](HWND h, RECT& rc) { return dock_.onMinRect(h, rc); };
-    tracker_.onMinimizeStart = [this](HWND h) { dock_.onMinimizeStart(h); };
+    tracker_.onMinimizeStart = [this](HWND h) {
+        if (dock_.onMinimizeStart(h)) learnMinimizeButton(h); // свернули без предупреждения — может, кнопкой программы
+    };
     // Сворачиваем сами («Скрыть», переключатель, меню программы): анимацию Windows — выключить заранее, «Джинн» свой
     setBeforeMinimize([this](HWND h) { prepareMinimize(h, 600); });
     // Разворачиваем сами (миниатюра в Dock, переключатель, значок программы): обратный «Джинн» из Dock
@@ -1541,7 +1551,10 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             reloadConfig();
         } else if (wp == kTimerGenie) {
             // Окно так и не свернули (отпустили мимо кнопки) — его анимации Windows снова как были
-            if (!dock_.expireMinimizePrepare()) KillTimer(wnd_, kTimerGenie);
+            if (!dock_.expireMinimizePrepare()) {
+                KillTimer(wnd_, kTimerGenie);
+                if (buttonPress_.learned && buttonPress_.root && !IsIconic(buttonPress_.root)) minimizeButtonMissed(buttonPress_.root);
+            }
         } else if (wp == kTimerSnapshot) {
             KillTimer(wnd_, kTimerSnapshot);
             if (opts_.hover >= 0) dock_.simulateHover(opts_.hover);

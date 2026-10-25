@@ -152,6 +152,8 @@ void App::startGenieLab() {
         bool reverse = false; // окно перед этим развернуть из Dock (обратный «Джинн»), а не самой программой
         int repaints = 0;     // перед сворачиванием окно перерисовывается столько раз (картинка наготове обновляется)
         int busyMs = 0;       // поток окон оболочки занят столько в миг сворачивания (стекло под живыми обоями и т. п.)
+        int suspendMs = 700;  // suspend: анимации Windows включены столько
+        bool press = false;   // перед сворачиванием — нажатие и отпускание у правого верхнего угла окна (своя кнопка программы)
     };
     // [M] Первый прогон (24.10.2026, кадры через 16.7 мс): с ответом «место окна», пустым прямоугольником и без ответа
     // Windows всё равно растворяет окно (призрак 100–130 мс); с выключенными заранее анимациями и с подготовкой — нет
@@ -165,7 +167,11 @@ void App::startGenieLab() {
                                  {"armed", 0, true, false},   {"armed-2", 0, true, false},
                                  {"armed-busy", 0, true, false, false, false, false, 0, 15}, {"armed-busy-2", 0, true, false, false, false, false, 2, 25},
                                  {"prepared", 0, true, true},         {"max-armed", 0, true, false, true, false},
-                                 {"max-suspended", 0, true, false, true, true}, {"after-reverse", 0, true, false, false, false, true},
+                                 {"max-suspended", 0, true, false, true, true},
+                                 {"max-short", 0, true, false, true, true, false, 0, 0, 100},
+                                 {"learn-1", 0, true, false, false, false, false, 0, 0, 700, true},
+                                 {"learn-2", 0, true, false, false, false, false, 0, 0, 700, true},
+                                 {"after-reverse", 0, true, false, false, false, true},
                                  {"after-reverse-2", 0, true, false, false, false, true},
                                  {"armed-repaint", 0, true, false, false, false, false, 6}};
     for (const Mode& mode : modes) {
@@ -186,13 +192,17 @@ void App::startGenieLab() {
             S.push_back({160, [=]() mutable { RedrawWindow(app->window, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW); }});
         // Захват окна успел отдать кадр; запись экрана — с запасом до сворачивания
         S.push_back({700, [=]() mutable { g_probe.start(dockMonitor_.handle, stage, 3); }});
-        S.push_back({120, [=]() mutable {
+        // Своя кнопка программы: нажатие у правого верхнего угла окна — как от хука мыши (WM_APP_MINIMIZE_SOON)
+        const LPARAM pressAt = MAKELPARAM((SHORT)(win.right - 60), (SHORT)(win.top + 60));
+        if (mode.press) S.push_back({120, [=]() mutable { minimizeSoon(0, pressAt); }});
+        S.push_back({mode.press ? 80 : 120, [=]() mutable {
+            if (mode.press) minimizeSoon(2, pressAt);
             tracker_.labWatch = app->window;
             tracker_.labIconicMoveQpc = tracker_.labForegroundQpc = 0;
             g_eventWindow = app->window;
             g_evIconicMove = g_evForeground = g_evMinimizeStart = g_evStateChange = 0;
             if (mode.prepare) prepareMinimize(app->window, 600);
-            if (mode.suspend) dock_.suspendArm(app->window, 700);
+            if (mode.suspend) dock_.suspendArm(app->window, (DWORD)mode.suspendMs);
             PostMessageW(app->window, mode.maximize ? WM_LAB_MAXIMIZE : WM_LAB_MINIMIZE, 0, 0);
             if (mode.busyMs) Sleep((DWORD)mode.busyMs); // поток окон занят — события ждут его
         }});

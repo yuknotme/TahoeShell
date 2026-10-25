@@ -1074,6 +1074,7 @@ bool Dock::tick(double dt) {
     anim |= genie_.tick(dt);
     if (genieWas) dirty_ = true;
     if (genieWas && !genie_.visible()) scheduleStandBy(); // окно эффекта свободно — картинку активного окна снова наготове
+    if (genie_.active()) checkReveal(); // захвата у окна нет — картинку по-старому, через kRevealS
     return anim;
 }
 
@@ -2461,8 +2462,12 @@ bool Dock::restoreWithGenie(HWND window) {
     RECT wr{}, vis{};
     if (!preMinimizeRects(window, wr, vis)) return false; // где окно встанет, когда развернётся
     const RECT slot = screenRectOf(*it);
-    if (!genie_.startReverse(it->genieFrame, it->genieCrop, onScreenPart(vis), slot, edge_, window, [window] { activateWindowNow(window); }))
-        return false;
+    auto reveal = [this, window] {
+        revealWindow_ = window;
+        revealSince_ = GetTickCount64();
+        activateWindowNow(window);
+    };
+    if (!genie_.startReverse(it->genieFrame, it->genieCrop, onScreenPart(vis), slot, edge_, window, reveal)) return false;
     TLOG("dock: window %p restores from its thumbnail at %ld,%ld (genie)", (void*)window, slot.left, slot.top);
     // Миниатюра уходит, пока окно вытекает из неё
     it->genieFrame.Reset();
@@ -2514,7 +2519,35 @@ void Dock::suspendArm(HWND window, DWORD ms) {
     SetTimer(hit_, kTimerArm, ms, nullptr);
 }
 
+void Dock::checkReveal() {
+    if (!revealWindow_) return;
+    if (!genie_.active()) {
+        revealWindow_ = nullptr;
+        return;
+    }
+    if (env_.freshContent && env_.freshContent(revealWindow_, revealSince_) == 0) return;
+    genie_.setRevealReady();
+    revealWindow_ = nullptr;
+}
+
+void Dock::preparedMoved() {
+    HWND w = genie_.prepared();
+    if (!w || IsIconic(w) || genie_.active()) return;
+    RECT wr{}, vis{};
+    if (!GetWindowRect(w, &wr)) return;
+    if (FAILED(DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &vis, sizeof(vis)))) vis = wr;
+    // Нажали не «Свернуть», а «Развернуть» (или окно сдвинули): картинка на старом месте не нужна — сразу прочь, а не через
+    // 0.25 с после отпускания
+    const RECT shown = onScreenPart(vis);
+    if (!EqualRect(&shown, &genie_.preparedFrom())) {
+        TLOG("dock: window %p waiting to minimize moved or resized - not minimizing", (void*)w);
+        genie_.cancelPrepared();
+        scheduleStandBy();
+    }
+}
+
 void Dock::windowFramesArrived() {
+    checkReveal();
     HWND w = genie_.armed();
     if (!w || !env_.captureFrames) return;
     const uint64_t n = env_.captureFrames(w);
@@ -2574,6 +2607,45 @@ bool Dock::armedPlace(HWND hwnd, RECT& wr, RECT& vis) const {
     return false;
 }
 
+// [M] Миниатюра окна, которое ждало «Джинна», — из той же картинки, что и он: её взяли до нажатия (или раньше), а последний
+// кадр захвата бывает уже чёрным — Steam закрашивает окно, едва нажали его «Свернуть» (видео пользователя)
+bool Dock::thumbFromGenie(IconImage& out) {
+    ID3D11Texture2D* tex = genie_.frame().Get();
+    if (!tex || !env_.dev) return false;
+    D3D11_TEXTURE2D_DESC d{};
+    tex->GetDesc(&d);
+    const RECT c = genie_.crop();
+    LONG cw = c.right - c.left, ch = c.bottom - c.top;
+    if (cw <= 0 || ch <= 0) return false;
+    // Самый мелкий уровень mip, где картинка ещё не меньше миниатюры
+    UINT level = 0;
+    while (level + 1 < d.MipLevels && std::max(cw, ch) / 2 >= kThumbMax) {
+        cw /= 2;
+        ch /= 2;
+        ++level;
+    }
+    const UINT mw = std::max(1u, d.Width >> level), mh = std::max(1u, d.Height >> level);
+    const UINT x = std::min<UINT>((UINT)c.left >> level, mw - 1), y = std::min<UINT>((UINT)c.top >> level, mh - 1);
+    const UINT w = std::min<UINT>((UINT)std::max<LONG>(1, cw), mw - x), h = std::min<UINT>((UINT)std::max<LONG>(1, ch), mh - y);
+    D3D11_TEXTURE2D_DESC sd{};
+    sd.Width = w;
+    sd.Height = h;
+    sd.MipLevels = sd.ArraySize = 1;
+    sd.Format = d.Format;
+    sd.SampleDesc.Count = 1;
+    sd.Usage = D3D11_USAGE_STAGING;
+    sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> staging;
+    if (FAILED(env_.dev->d3d->CreateTexture2D(&sd, nullptr, &staging))) return false;
+    const D3D11_BOX box{x, y, 0, x + w, y + h, 1};
+    env_.dev->ctx->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, tex, level, &box);
+    D3D11_MAPPED_SUBRESOURCE m{};
+    if (FAILED(env_.dev->ctx->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m))) return false;
+    downscaleBGRA(static_cast<const uint8_t*>(m.pData), m.RowPitch, (int)w, (int)h, kThumbMax, out, true);
+    env_.dev->ctx->Unmap(staging.Get(), 0);
+    return out.valid();
+}
+
 bool Dock::standIn(HWND window, const RECT& wr, const RECT& vis) {
     if (!hit_ || fullscreenHidden_ || !env_.captureFrame || genie_.active()) return false;
     LARGE_INTEGER f{}, a{}, b{}, c{};
@@ -2585,7 +2657,8 @@ bool Dock::standIn(HWND window, const RECT& wr, const RECT& vis) {
     const RECT shown = onScreenPart(vis);
     ComPtr<ID3D11Texture2D> frame;
     RECT crop{};
-    const bool captured = env_.captureFrame(window, wr, vis, shown, frame, crop);
+    // [M] Свежий кадр — сплошной цвет (Steam закрашивает окно чёрным, едва нажали «Свернуть»): «Джинн» — из картинки наготове
+    const bool captured = env_.captureFrame(window, wr, vis, shown, frame, crop) && !(lastStandBy_ && env_.frameBlank && env_.frameBlank(window));
     QueryPerformanceCounter(&b);
     const bool ok = (captured && genie_.prepare(window, frame, crop, shown, genieArea(), 300, false)) || lastStandBy_;
     QueryPerformanceCounter(&c);
@@ -2601,7 +2674,7 @@ bool Dock::standIn(HWND window, const RECT& wr, const RECT& vis) {
     return ok;
 }
 
-void Dock::onMinimizeStart(HWND hwnd) {
+bool Dock::onMinimizeStart(HWND hwnd) {
     // [M] У подготовленного окна (prepareMinimize) и у активного (armMinimize) анимации Windows выключены — и
     // HSHELL_GETMINRECT Windows тогда не присылает (самопроверка: ни «Джинна», ни миниатюры). Миниатюра и «Джинн» —
     // отсюда; прямоугольник никому не нужен. Уже есть миниатюра — окно свернулось с анимацией Windows, через
@@ -2612,12 +2685,13 @@ void Dock::onMinimizeStart(HWND hwnd) {
         HWND hwnd;
         ~Settle() { genie.settleFastShow(hwnd); }
     } settle{genie_, hwnd};
-    if (!hwnd || !IsIconic(hwnd) || findWindowItem(hwnd)) return;
+    if (!hwnd || !IsIconic(hwnd) || findWindowItem(hwnd)) return false;
     RECT wr{}, vis{};
     const bool armed = (hwnd == genie_.armed() || hwnd == minimizedArmed_) && armedPlace(hwnd, wr, vis);
     if (hwnd == minimizedArmed_) minimizedArmed_ = nullptr;
-    if (hwnd != genie_.prepared()) {
-        if (!armed) return;
+    const bool unannounced = hwnd != genie_.prepared();
+    if (unannounced) {
+        if (!armed) return false;
         // Свернули без предупреждения (кнопка, которую программа рисует сама, сама программа): «призрака» нет, но окно уже
         // исчезает — его картинку на место сразу, раньше миниатюры (каждая миллисекунда — риск, что кадр композитора
         // выйдет и без окна, и без картинки — мигание)
@@ -2632,6 +2706,7 @@ void Dock::onMinimizeStart(HWND hwnd) {
     RECT out{};
     onMinRect(hwnd, out);
     minimizeFrom_ = ArmedPlace{};
+    return unannounced;
 }
 
 bool Dock::onMinRect(HWND hwnd, RECT& out) {
@@ -2668,6 +2743,8 @@ bool Dock::onMinRect(HWND hwnd, RECT& out) {
             thumb = std::move(pre->second);
             precaptured_.erase(pre);
             captured = thumb.valid();
+        } else if (waiting && thumbFromGenie(thumb)) {
+            captured = true;
         } else if (rects && env_.captureWindow) {
             captured = env_.captureWindow(hwnd, wr, vis, shown, thumb);
         }

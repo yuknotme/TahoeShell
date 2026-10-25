@@ -837,8 +837,18 @@ void App::startSelfTest() {
         GetWindowRect(g_foreign.hwnd(), &r);
         g_testProbe.start(dockMonitor_.handle, r, 2);
     }});
+    // Свернули своей кнопкой программы: нажатие у правого верхнего угла окна (как от хука мыши) — и сразу сворачивание
+    auto pressAt = [] {
+        RECT r{};
+        GetWindowRect(g_foreign.hwnd(), &r);
+        return MAKELPARAM((SHORT)(r.right - 60), (SHORT)(r.top + 60)); // ниже заголовка — HTCLIENT, как у Discord и Steam
+    };
     S.push_back({150, [=]() mutable {
         captures_.want(g_foreign.hwnd(), 0);
+        minimizeSoon(0, pressAt());
+    }});
+    S.push_back({60, [=]() mutable {
+        minimizeSoon(2, pressAt());
         if (!noScreen) g_foreign.minimize();
     }});
     S.push_back({400, [=]() mutable {
@@ -878,8 +888,29 @@ void App::startSelfTest() {
     }});
     S.push_back({1000, [=]() mutable {
         check(!dock_.testInfo().genie && IsIconic(g_foreign.hwnd()), "…and it finishes with the window minimized");
-        g_foreign.stop();
+        if (!noScreen) activateWindow(g_foreign.hwnd()); // из миниатюры — обратный «Джинн»
     }});
+    // [M] Своя кнопка программы: первое сворачивание без предупреждения запомнило, где её нажали, — следующее нажатие там
+    // готовит «Джинна» заранее, как HTMINBUTTON (Steam закрашивает окно чёрным, едва её нажали, — раньше события Windows)
+    S.push_back({1300, [=]() mutable {
+        captures_.want(g_foreign.hwnd(), 0);
+        dock_.armMinimize(g_foreign.hwnd());
+    }});
+    S.push_back({400, [=]() mutable {
+        captures_.want(g_foreign.hwnd(), 0);
+        minimizeSoon(0, pressAt());
+    }});
+    S.push_back({60, [=]() mutable {
+        minimizeSoon(2, pressAt());
+        if (!noScreen) g_foreign.minimize();
+    }});
+    S.push_back({300, [=]() mutable {
+        if (noScreen) return;
+        const auto t = dock_.testInfo();
+        check(t.genie && t.geniePrepared && !t.genieStandIn,
+              "…and the next press of that button prepares the genie in advance, like a standard minimize button");
+    }});
+    S.push_back({1000, [=]() mutable { g_foreign.stop(); }});
     // «Джинн» к Dock слева: воронка течёт влево, к месту миниатюры (снимок экрана на середине); потом Dock — снова внизу
     S.push_back({200, [=]() mutable {
         cfg_.setDockEdgeForTest(DockEdge::Left);

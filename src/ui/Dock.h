@@ -93,6 +93,10 @@ public:
         std::function<bool(HWND, const RECT& windowRect, const RECT& visible, const RECT& part, ComPtr<ID3D11Texture2D>& out, RECT& crop)>
             captureFrame;
         std::function<uint64_t(HWND)> captureFrames; // сколько кадров захвата окна уже пришло (0 — захвата нет)
+        // Окно нарисовало своё содержимое после since (GetTickCount64): 1 — свежий кадр захвата и не сплошной цвет, 0 — ещё
+        // нет, -1 — захвата нет и не будет (не узнать)
+        std::function<int(HWND, ULONGLONG since)> freshContent;
+        std::function<bool(HWND)> frameBlank; // последний кадр захвата окна — сплошной цвет
         std::function<void()> openSettings;                                 // «Настройки Dock…»
         HWND appWindow = nullptr;
         std::function<void()> requestFrame;
@@ -120,12 +124,15 @@ public:
     bool prepareMinimize(HWND window, DWORD timeoutMs);
     void extendMinimizePrepare(DWORD timeoutMs) { genie_.extendPrepared(timeoutMs); } // отпустили кнопку
     bool expireMinimizePrepare(); // true — ещё ждём сворачивания
-    void onMinimizeStart(HWND hwnd); // окно начало сворачиваться (WindowTracker::onMinimizeStart)
+    // Окно начало сворачиваться (WindowTracker::onMinimizeStart). true — без предупреждения: его картинка встала на место
+    // уже после (кнопка, которую программа рисует сама)
+    bool onMinimizeStart(HWND hwnd);
     // Активное окно (App, при каждой его смене): анимации Windows у него выключаются заранее, как бы его потом ни свернули
     // (GenieEffect::arm) — «призрака» нет ни у какой программы. nullptr — активного окна нет
     void armMinimize(HWND window);
     void armedMoved(); // окна сдвинулись или изменили размер: место активного окна — для «Джинна» после сворачивания
     void windowFramesArrived(); // пришли кадры захвата окон (App): картинку активного окна — обновить наготове
+    void preparedMoved(); // окна сдвинулись: окно в ожидании «Джинна» развернули или сдвинули — ожидание отменить
     // Активное окно сейчас развернёт, вернёт размер или прилепит к краю Windows — анимации Windows у него включить на ms
     // (GenieEffect::suspendArm); повторный вызов задаёт новый срок
     void suspendArm(HWND window, DWORD ms);
@@ -335,6 +342,7 @@ private:
     HWND minimizedArmed_ = nullptr; // свернулось активным (анимации Windows выключены), а EVENT_SYSTEM_MINIMIZESTART ещё впереди
     // Окно свернули без предупреждения, оно уже исчезает: его картинку — на его место сразу (GenieEffect::prepare)
     bool standIn(HWND window, const RECT& wr, const RECT& vis);
+    bool thumbFromGenie(IconImage& out); // миниатюра — из картинки «Джинна» (ждал сворачивания)
     // Куда «Джинн» может дотянуться — весь монитор Dock. [M] Было — окна Dock: их размер меняется с каждой миниатюрой и
     // значком, и окно эффекта, заранее стоявшее на месте активного окна (stage), переставлялось в самый миг сворачивания,
     // а картинка наготове пропадала — мигание (самопроверка: миниатюра ещё уходила из Dock)
@@ -351,6 +359,10 @@ private:
     const char* standByWhy_ = nullptr; // последняя причина, по которой картинка не нарисовалась заранее (журнал)
     ULONGLONG armResumeAt_ = 0; // когда снова выключить анимации Windows у активного окна (suspendArm)
     HWND watchedWindow_ = nullptr; // чью картинку последней показал сторож сворачиваний (WM_APP_GENIE_WATCHED)
+    // Окно развернули в конце обратного «Джинна» — с какого мига ждём, что оно нарисует своё содержимое
+    HWND revealWindow_ = nullptr;
+    ULONGLONG revealSince_ = 0;
+    void checkReveal();
     void scheduleStandBy();
     void refreshStandBy();
     int64_t standInFrom_ = 0, standInTo_ = 0;

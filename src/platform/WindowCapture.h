@@ -21,6 +21,7 @@ public:
     ID3D11Texture2D* texture() const; // последний кадр (nullptr — ещё нет)
     SIZE size() const;                // размер содержимого кадра
     uint64_t frameCount() const { return frames_; }
+    ULONGLONG lastFrameAt() const { return lastFrameAt_; } // когда забран последний кадр (GetTickCount64)
     // Что изменилось в окне с последнего clearDirty() (экранные координаты); allDirty — система не сообщает
     const std::vector<RECT>& dirty() const { return dirty_; }
     bool allDirty() const { return allDirty_; }
@@ -37,6 +38,7 @@ private:
     std::unique_ptr<Impl> impl_;
     HWND hwnd_ = nullptr;
     uint64_t frames_ = 0;
+    ULONGLONG lastFrameAt_ = 0;
     std::vector<RECT> dirty_;
     bool allDirty_ = false;
     bool resized_ = false;
@@ -74,6 +76,9 @@ public:
     bool readback(HWND hwnd, const RECT& windowRect, const RECT& visible, const RECT& part, int maxSide, IconImage& out);
     // Копия последнего кадра окна (текстура на GPU) и где в её пикселях часть окна part
     bool copyFrame(HWND hwnd, const RECT& windowRect, const RECT& visible, const RECT& part, ComPtr<ID3D11Texture2D>& out, RECT& crop);
+    // Последний кадр окна — один сплошной цвет (сетка 10×8 точек): окно только что развернули, а программа ещё рисует
+    // пустой фон (Steam — чёрный ~70 мс)
+    bool frameLooksBlank(HWND hwnd);
 
 private:
     void postService();

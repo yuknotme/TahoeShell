@@ -2,6 +2,7 @@
 // заголовка окна, нажатие на обои. События приходят из потока хуков мыши (platform/InputHooks)
 #include "app/App.h"
 #include "core/Log.h"
+#include "core/Paths.h"
 #include "platform/DesktopShell.h"
 #include "platform/InputHooks.h"
 
@@ -137,12 +138,13 @@ void App::minimizeSoon(WPARAM kind, LPARAM point) {
         // Кнопку отпустили: окно сворачивается сейчас или не свернётся вовсе (отпустили мимо) — картинку не держать
         dock_.extendMinimizePrepare(250);
         SetTimer(wnd_, kTimerGenie, 270, nullptr);
-        if (dock_.armSuspended()) dock_.suspendArm(GetForegroundWindow(), 700); // кнопка «Развернуть»: Windows анимирует сейчас
+        if (dock_.armSuspended()) dock_.suspendArm(GetForegroundWindow(), kWindowsAnimateMs); // «Развернуть»: Windows анимирует сейчас
+        buttonPress_.releasedAt = GetTickCount64();
         return;
     }
     if (kind == 3) {
         // Двойное нажатие по активному окну или Win+↑ ← →: развернёт или прилепит Windows, со своей анимацией
-        dock_.suspendArm(reinterpret_cast<HWND>(point), 700);
+        dock_.suspendArm(reinterpret_cast<HWND>(point), kWindowsAnimateMs);
         return;
     }
     // Нажатие у правого верхнего угла окна: кнопка ли это «Свернуть» — спрашиваем само окно (так узнаются и кнопки,
@@ -152,9 +154,114 @@ void App::minimizeSoon(WPARAM kind, LPARAM point) {
     HWND root = w ? GetAncestor(w, GA_ROOT) : nullptr;
     DWORD_PTR hit = HTNOWHERE;
     if (!root || !SendMessageTimeoutW(root, WM_NCHITTEST, 0, MAKELPARAM((SHORT)p.x, (SHORT)p.y), SMTO_ABORTIFHUNG, 50, &hit)) return;
+    buttonPress_ = ButtonPress{root, p};
+    if (FAILED(DwmGetWindowAttribute(root, DWMWA_EXTENDED_FRAME_BOUNDS, &buttonPress_.vis, sizeof(buttonPress_.vis))))
+        GetWindowRect(root, &buttonPress_.vis);
+    buttonPress_.dpi = std::max<UINT>(96, GetDpiForWindow(root));
     if (hit == HTMINBUTTON) prepareMinimize(root, 5000);
     // «Развернуть»: окно развернёт (или вернёт размер) Windows, когда кнопку отпустят, — со своей анимацией
     else if (hit == HTMAXBUTTON) dock_.suspendArm(root, 5000);
+    // Своя кнопка «Свернуть» программы — там, где её уже нажимали перед сворачиванием
+    else if (matchMinimizeButton(buttonPress_) && prepareMinimize(root, 5000)) {
+        buttonPress_.learned = true;
+        TLOG("minimize soon: pressed the minimize button %ls draws itself", exeOf(root).c_str());
+    }
+}
+
+std::wstring App::exeOf(HWND hwnd) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    std::wstring name;
+    if (HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+        wchar_t path[MAX_PATH];
+        DWORD n = MAX_PATH;
+        if (QueryFullProcessImageNameW(proc, 0, path, &n)) {
+            name = path;
+            if (size_t slash = name.find_last_of(L"\\/"); slash != std::wstring::npos) name = name.substr(slash + 1);
+            for (auto& ch : name) ch = (wchar_t)towlower(ch);
+        }
+        CloseHandle(proc);
+    }
+    return name;
+}
+
+void App::loadMinimizeButtons() {
+    if (minimizeButtonsLoaded_) return;
+    minimizeButtonsLoaded_ = true;
+    if (!opts_.selfTestDir.empty() || !opts_.genieLabDir.empty()) return; // проверки — с чистого листа и только в памяти
+    bool ok = false;
+    const std::string text = readFileUtf8(appDataDir() + L"\\minimize-buttons.json", &ok);
+    if (!ok) return;
+    const Json doc = Json::parse(text);
+    for (const auto& [exe, spots] : doc.fields()) {
+        std::vector<POINT>& list = minimizeButtons_[widen(exe)];
+        for (const Json& p : spots.items()) list.push_back(POINT{(LONG)p[0].num(), (LONG)p[1].num()});
+    }
+}
+
+void App::saveMinimizeButtons() {
+    if (!opts_.selfTestDir.empty() || !opts_.genieLabDir.empty()) return;
+    Json root = Json::object();
+    for (const auto& [exe, spots] : minimizeButtons_) {
+        if (spots.empty()) continue;
+        Json list = Json::array();
+        for (POINT p : spots) {
+            Json pair = Json::array();
+            pair.push((int)p.x);
+            pair.push((int)p.y);
+            list.push(std::move(pair));
+        }
+        root.set(narrow(exe), std::move(list));
+    }
+    writeFileUtf8(appDataDir() + L"\\minimize-buttons.json", root.dump(2));
+}
+
+// Точка нажатия — от правого верхнего угла окна, при 96 dpi (у развёрнутого и обычного окна кнопки там же)
+static POINT buttonSpot(const RECT& vis, POINT pt, UINT dpi) {
+    return POINT{MulDiv(vis.right - pt.x, 96, (int)dpi), MulDiv(pt.y - vis.top, 96, (int)dpi)};
+}
+
+bool App::matchMinimizeButton(const ButtonPress& press) {
+    loadMinimizeButtons();
+    auto it = minimizeButtons_.find(exeOf(press.root));
+    if (it == minimizeButtons_.end()) return false;
+    const POINT s = buttonSpot(press.vis, press.pt, press.dpi);
+    // Кнопка — не точка: рядом с запомненным нажатием (кнопки заголовка — 28–46 px в ширину)
+    for (POINT p : it->second)
+        if (std::abs(p.x - s.x) <= 12 && std::abs(p.y - s.y) <= 10) return true;
+    return false;
+}
+
+void App::learnMinimizeButton(HWND minimized) {
+    const ButtonPress& press = buttonPress_;
+    // Нажали у правого верхнего угла этого окна и отпустили только что — значит, это и была его кнопка «Свернуть»
+    if (press.root != minimized || !press.releasedAt || GetTickCount64() - press.releasedAt > 600) return;
+    loadMinimizeButtons();
+    const std::wstring exe = exeOf(minimized);
+    if (exe.empty()) return;
+    std::vector<POINT>& spots = minimizeButtons_[exe];
+    const POINT s = buttonSpot(press.vis, press.pt, press.dpi);
+    minimizeButtonMisses_[exe] = 0;
+    for (POINT p : spots)
+        if (std::abs(p.x - s.x) <= 4 && std::abs(p.y - s.y) <= 4) return; // уже знаем
+    if (spots.size() >= 8) spots.erase(spots.begin());
+    spots.push_back(s);
+    TLOG("minimize soon: %ls minimizes with its own button at %ld,%ld from the top right — remembered", exe.c_str(), s.x, s.y);
+    saveMinimizeButtons();
+}
+
+void App::minimizeButtonMissed(HWND window) {
+    // Подготовили по запомненной точке, а окно не свернулось: дважды подряд — точку забыть (кнопка у программы теперь
+    // в другом месте)
+    const std::wstring exe = exeOf(window);
+    if (++minimizeButtonMisses_[exe] < 2) return;
+    minimizeButtonMisses_[exe] = 0;
+    auto it = minimizeButtons_.find(exe);
+    if (it == minimizeButtons_.end()) return;
+    const POINT s = buttonSpot(buttonPress_.vis, buttonPress_.pt, buttonPress_.dpi);
+    std::erase_if(it->second, [&](POINT p) { return std::abs(p.x - s.x) <= 12 && std::abs(p.y - s.y) <= 10; });
+    TLOG("minimize soon: %ls did not minimize twice at %ld,%ld — forgotten", exe.c_str(), s.x, s.y);
+    saveMinimizeButtons();
 }
 
 void App::titleDoubleClick(HWND w) {

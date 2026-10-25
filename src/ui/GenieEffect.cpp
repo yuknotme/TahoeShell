@@ -15,8 +15,10 @@ constexpr int kCols = 24, kRows = 160;
 constexpr float kEdgePx = 1.5f;
 constexpr int kVertexFloats = 6; // позиция, координаты в кадре окна, доля по ширине и высоте сетки
 // Обратный «Джинн» доиграл, окно разворачивается под последним кадром: картинка держится, пока окно не пробудет на
-// экране kRevealS (его поток мог быть занят), но не дольше kReverseHoldS
-constexpr double kRevealS = 0.05, kReverseHoldS = 0.5;
+// экране kRevealS (его поток мог быть занят) и не нарисует своё содержимое (setRevealReady), но не дольше kReverseHoldS.
+// [M] Steam после разворачивания ~70 мс показывает чёрное вместо содержимого — по одним 50 мс картинка уходила раньше,
+// и на кадр было видно чёрное окно (видео пользователя)
+constexpr double kRevealS = 0.05, kReverseHoldS = 0.3;
 
 constexpr char kGenieHlsl[] = R"(
 cbuffer CB : register(b0) { float4 alpha; };
@@ -455,6 +457,7 @@ bool GenieEffect::startReverse(ComPtr<ID3D11Texture2D> frame, const RECT& crop, 
     atEnd_ = std::move(atEnd);
     reverseWindow_ = window;
     shownFor_ = 0;
+    revealReady_ = false;
     tookPrepared_ = false;
     time_ = 0;
     active_ = true;
@@ -594,7 +597,7 @@ bool GenieEffect::tick(double dt) {
         }
         if (IsWindow(reverseWindow_) && IsIconic(reverseWindow_)) shownFor_ = 0;
         else shownFor_ += dt;
-        if (shownFor_ < kRevealS && time_ < duration + kReverseHoldS) return true;
+        if ((shownFor_ < kRevealS || !revealReady_) && time_ < duration + kReverseHoldS) return true;
     }
     active_ = false;
     reverse_ = false;

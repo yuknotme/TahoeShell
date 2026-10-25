@@ -260,6 +260,7 @@ bool WindowCapture::fetch() {
         s.current = latest;
         s.currentTex = std::move(tex);
         ++frames_;
+        lastFrameAt_ = GetTickCount64();
         return true;
     } catch (const winrt::hresult_error& e) {
         TLOG("wincapture: fetch %p failed 0x%08x", (void*)hwnd_, (unsigned)e.code());
@@ -480,6 +481,47 @@ bool WindowCaptures::copyFrame(HWND hwnd, const RECT& windowRect, const RECT& vi
     dev_->ctx->GenerateMips(srv.Get());
     crop = frameCrop(*c, src, windowRect, visible, part);
     return true;
+}
+
+bool WindowCaptures::frameLooksBlank(HWND hwnd) {
+    WindowCapture* c = get(hwnd);
+    if (!c || !c->texture()) return true;
+    ID3D11Texture2D* tex = c->texture();
+    D3D11_TEXTURE2D_DESC d{};
+    tex->GetDesc(&d);
+    const SIZE s = c->size();
+    const LONG w = std::min<LONG>(s.cx > 0 ? s.cx : (LONG)d.Width, (LONG)d.Width), h = std::min<LONG>(s.cy > 0 ? s.cy : (LONG)d.Height, (LONG)d.Height);
+    constexpr int kCols = 10, kRows = 8; // реже — у тёмной программы с редкими элементами все точки попадали в фон
+    if (w < kCols * 2 || h < kRows * 2) return true;
+    D3D11_TEXTURE2D_DESC sd{};
+    sd.Width = kCols;
+    sd.Height = kRows;
+    sd.MipLevels = sd.ArraySize = 1;
+    sd.Format = d.Format;
+    sd.SampleDesc.Count = 1;
+    sd.Usage = D3D11_USAGE_STAGING;
+    sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> staging;
+    if (FAILED(dev_->d3d->CreateTexture2D(&sd, nullptr, &staging))) return false;
+    // Точки — не у краёв (рамка и тень окна одного цвета у любой программы)
+    for (int j = 0; j < kRows; ++j)
+        for (int i = 0; i < kCols; ++i) {
+            const UINT x = (UINT)(w * (2 * i + 1) / (2 * kCols)), y = (UINT)(h * (2 * j + 1) / (2 * kRows));
+            const D3D11_BOX box{x, y, 0, x + 1, y + 1, 1};
+            dev_->ctx->CopySubresourceRegion(staging.Get(), 0, (UINT)i, (UINT)j, 0, tex, 0, &box);
+        }
+    D3D11_MAPPED_SUBRESOURCE m{};
+    if (FAILED(dev_->ctx->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m))) return false;
+    const uint8_t* first = static_cast<const uint8_t*>(m.pData);
+    bool blank = true;
+    for (int j = 0; j < kRows && blank; ++j) {
+        const uint8_t* row = static_cast<const uint8_t*>(m.pData) + (size_t)j * m.RowPitch;
+        for (int i = 0; i < kCols && blank; ++i)
+            for (int k = 0; k < 3; ++k)
+                if (std::abs((int)row[i * 4 + k] - (int)first[k]) > 6) blank = false;
+    }
+    dev_->ctx->Unmap(staging.Get(), 0);
+    return blank;
 }
 
 bool WindowCaptures::readback(HWND hwnd, const RECT& windowRect, const RECT& visible, const RECT& part, int maxSide, IconImage& out) {

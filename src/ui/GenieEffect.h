@@ -26,6 +26,8 @@ public:
     // выключены. Чужое окно не спрятать, пока идёт своя анимация (DWMWA_CLOAK — отказ), поэтому окно ждёт свёрнутым
     bool startReverse(ComPtr<ID3D11Texture2D> frame, const RECT& crop, const RECT& to, const RECT& from, DockEdge edge, HWND window,
                       std::function<void()> atEnd);
+    // Развёрнутое окно уже нарисовало своё содержимое (Dock: свежий кадр захвата — не сплошной цвет) — картинку можно убирать
+    void setRevealReady() { revealReady_ = true; }
     bool active() const { return active_; }
     bool visible() const { return active_ || prepared_; }
     // Кадр текущего «Джинна» (Dock хранит его с миниатюрой — для обратного «Джинна»)
@@ -78,6 +80,7 @@ public:
     void cancelPrepared();
     bool expirePrepared(); // true — ещё ждём сворачивания
     HWND prepared() const { return prepared_; }
+    const RECT& preparedFrom() const { return from_; } // где окно в ожидании стоит на экране
     bool tookPrepared() const { return tookPrepared_; } // последний «Джинн» — из ожидания (самопроверка)
     // [M] Активное окно (Dock::armMinimize, при каждой его смене): анимации Windows у него выключены всё время, пока оно
     // активное. Свернуть окно можно чем угодно — кнопкой, которую программа рисует сама (Discord, Steam: WM_NCHITTEST
@@ -121,6 +124,7 @@ private:
     std::function<void()> atEnd_;     // обратный «Джинн» доиграл — развернуть окно
     HWND reverseWindow_ = nullptr;
     double shownFor_ = 0;             // сколько окно уже развёрнуто под последним кадром
+    bool revealReady_ = false;        // …и уже нарисовало своё содержимое (setRevealReady)
     HWND transitionsOff_ = nullptr; // окно, у которого на время «Джинна» выключены анимации DWM
     HWND prepared_ = nullptr;       // окно в ожидании: анимации DWM выключены, его картинка — на его месте
     HWND armed_ = nullptr;          // активное окно: анимации DWM выключены, пока оно активное (arm)

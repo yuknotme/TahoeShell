@@ -92,6 +92,33 @@ private:
     void minimizeSoon(WPARAM kind, LPARAM point); // из хука: WM_APP_MINIMIZE_SOON
     static constexpr UINT_PTR kTimerGenie = 9;
     bool movingArmed_ = false; // активное окно тащат — анимации Windows у него включены (Dock::suspendArm)
+    // Анимации Windows у активного окна после действия, которое анимирует она (развернуть, прилепить к краю, отпустить
+    // перетаскиваемое окно), — включены ещё столько. [M] Начавшуюся анимацию их выключение не обрывает (--genie-lab,
+    // max-short), а свёрнутое в это время окно Windows растворяет: было 0.7 с — Discord свернули через 0.4 с после
+    // перетаскивания, и мелькнул «призрак» (видео пользователя)
+    static constexpr DWORD kWindowsAnimateMs = 200;
+    // [M] Кнопки «Свернуть», которые программы рисуют сами (WM_NCHITTEST там — HTCLIENT): Steam закрашивает окно чёрным,
+    // едва её нажали, — раньше, чем Windows сообщит о сворачивании (видео пользователя: кадр чёрного окна с тенью). Где у
+    // программы нажимали перед тем, как её окно свернулось без предупреждения, — запоминаем (minimize-buttons.json в
+    // папке данных, точки — от правого верхнего угла окна, при 96 dpi), и нажатие там готовит «Джинна», как HTMINBUTTON
+    struct ButtonPress {
+        HWND root = nullptr;
+        POINT pt{};      // где нажали (экранные координаты)
+        RECT vis{};      // где было окно (видимая часть)
+        UINT dpi = 96;
+        ULONGLONG releasedAt = 0;
+        bool learned = false; // подготовили по запомненной точке
+    };
+    ButtonPress buttonPress_;
+    std::unordered_map<std::wstring, std::vector<POINT>> minimizeButtons_; // программа (имя exe) → точки
+    std::unordered_map<std::wstring, int> minimizeButtonMisses_;          // подряд подготовили зря
+    bool minimizeButtonsLoaded_ = false;
+    static std::wstring exeOf(HWND hwnd);
+    void loadMinimizeButtons();
+    void saveMinimizeButtons();
+    bool matchMinimizeButton(const ButtonPress& press);
+    void learnMinimizeButton(HWND minimized);
+    void minimizeButtonMissed(HWND window);
     void wallpaperClick(POINT pt);
     void missionShortcut(int action);
     std::string shortcutLog_;      // самопроверка: какие сочетания сработали (клавиш не жмём)
