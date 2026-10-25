@@ -508,6 +508,10 @@ bool App::init() {
             }
         return false;
     };
+    env.captureFrames = [this](HWND h) -> uint64_t {
+        const WindowCapture* c = captures_.get(h);
+        return c ? c->frameCount() : 0;
+    };
     env.setUser = [this](const std::string& path, Json value) {
         cfg_.setUser(path, std::move(value));
         reloadConfig();
@@ -524,8 +528,21 @@ bool App::init() {
         if (menuWindow_ && !IsWindow(menuWindow_)) updateAppMenus(GetForegroundWindow());
         updateLayers();
     };
-    tracker_.onMoved = [this] { updateLayers(); };
-    tracker_.onMoveStart = [this](HWND) { requestFrame(); }; // дальше — каждый кадр, см. trackLiveMove
+    tracker_.onMoved = [this] {
+        updateLayers();
+        dock_.armedMoved();
+        // Окно отпустили: если его прилепят к краю — анимирует Windows, ещё немного
+        if (movingArmed_ && !tracker_.movingWindow()) {
+            movingArmed_ = false;
+            dock_.suspendArm(GetForegroundWindow(), 700);
+        }
+    };
+    tracker_.onMoveStart = [this](HWND h) {
+        requestFrame(); // дальше — каждый кадр, см. trackLiveMove
+        // Окно тащат: прилепить к краю и развернуть у верха экрана — анимации Windows, пусть играют
+        dock_.suspendArm(h, 60000);
+        movingArmed_ = dock_.armSuspended();
+    };
     updateLayers(); // слои фона и захват активного окна — сразу, а не с первого события окон
     tracker_.onFlash = [this](HWND h) { dock_.onFlash(h); };
     // Сворачивание окон «в Dock»: куда Windows анимирует окно, и миниатюра свёрнутого окна
@@ -548,6 +565,7 @@ bool App::init() {
         }
         AppBar::recheckFullscreen(); // Windows всё ещё говорит «полноэкранная программа» — а она ли сейчас наверху
         dock_.onForeground(h);
+        dock_.armMinimize(h); // анимации Windows у активного окна — выключены заранее: «Джинн» без «призрака»
         updateAppMenus(h);
         updateLayers();
         // Программа из окна трея открыла своё окно или меню (или пользователь ушёл в другое окно) — окно трея закрываем
@@ -577,6 +595,7 @@ bool App::init() {
     watchFiles();
     if (!opts_.snapshotPath.empty()) SetTimer(wnd_, kTimerSnapshot, 3000, nullptr);
     if (!opts_.selfTestDir.empty()) startSelfTest();
+    else if (!opts_.genieLabDir.empty()) startGenieLab();
     TLOG("app: started on %s, %d Hz, scale %.2f, %zu monitors", narrow(dockMonitor_.device).c_str(), dockMonitor_.refreshHz,
          dockMonitor_.scale, monitors_.size());
     return true;
@@ -1442,6 +1461,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             if (captures_.takeResized()) updateLayers();
             for (auto& b : backdrops_) b->update();
             captures_.clearDirty();
+            dock_.windowFramesArrived();
         }
         maybeLogStats(cfg_.theme().statsLog);
         return 0;

@@ -98,6 +98,12 @@ void InputHooks::setMinimizeWatch(bool on) {
 
 void InputHooks::acknowledge() { oldestUnacked_ = 0; }
 
+void InputHooks::letWindowsAnimate(HWND window) {
+    BOOL off = FALSE;
+    DwmSetWindowAttribute(window, DWMWA_TRANSITIONS_FORCEDISABLED, &off, sizeof(off));
+    post(WM_APP_MINIMIZE_SOON, 3, (LPARAM)window);
+}
+
 void InputHooks::threadMain() {
     // Хук должен отвечать мгновенно — поток важнее обычных
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
@@ -358,6 +364,10 @@ bool InputHooks::onMouse(WPARAM wp, const MSLLHOOKSTRUCT& m) {
                 return true;
             }
         }
+        // Двойное нажатие по активному окну — Windows развернёт его (или вернёт размер), если это заголовок: пусть со своей
+        // анимацией (анимации у активного окна выключены заранее — Dock::armMinimize)
+        if (dbl && minimize_ && !stalled())
+            if (HWND w = WindowFromPoint(m.pt); w && GetAncestor(w, GA_ROOT) == armed_.load()) letWindowsAnimate(armed_);
         // Нажатие у правого верхнего угла чужого окна — может быть кнопка «Свернуть» (окно свернётся, когда её отпустят):
         // поток интерфейса спросит окно и заранее выключит анимацию сворачивания Windows («Джинн» свой)
         if (minimize_ && !stalled()) {
@@ -492,9 +502,15 @@ bool InputHooks::onKey(WPARAM wp, const KBDLLHOOKSTRUCT& k) {
     if (k.flags & LLKHF_INJECTED) return false;
     if (const int s = switcherKey(wp, k); s >= 0) return s != 0;
     // Win+↓ сворачивает активное окно — анимацию Windows выключить заранее (см. setMinimizeWatch); клавиша — дальше
-    if (minimize_ && k.vkCode == VK_DOWN && (wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN) &&
-        ((GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000) && !stalled())
-        post(WM_APP_MINIMIZE_SOON, 1, 0);
+    if (minimize_ && (wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN) && ((GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000) &&
+        !stalled()) {
+        // Win+↑ ← → (и Win+↓ у развёрнутого окна — вернёт обычный размер): окно разворачивает или прилепляет Windows —
+        // пусть со своей анимацией
+        const HWND armed = armed_;
+        const bool zoomed = armed && IsZoomed(armed);
+        if (k.vkCode == VK_DOWN && !zoomed) post(WM_APP_MINIMIZE_SOON, 1, 0);
+        else if (armed && (k.vkCode == VK_UP || k.vkCode == VK_LEFT || k.vkCode == VK_RIGHT || k.vkCode == VK_DOWN)) letWindowsAnimate(armed);
+    }
     const bool down = wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN;
     // Клавиша меню и Shift+F10 на рабочем столе — наше меню, как правый клик. Повтор при удержании и отпускание — тоже наши
     if (keySwallowed_ && k.vkCode == keySwallowed_) {

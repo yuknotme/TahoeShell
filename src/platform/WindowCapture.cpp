@@ -31,6 +31,7 @@ class CaptureCloser {
 public:
     struct Job {
         wgc::Direct3D11CaptureFrame frame{nullptr};
+        wgc::Direct3D11CaptureFrame waiting{nullptr}; // кадр, который поток окон так и не забрал
         wgc::GraphicsCaptureSession session{nullptr};
         wgc::Direct3D11CaptureFramePool pool{nullptr};
         wgc::GraphicsCaptureItem item{nullptr};
@@ -69,6 +70,7 @@ private:
                 busy_[id] = GetTickCount64();
             }
             try { if (j.frame) j.frame.Close(); } catch (...) {}
+            try { if (j.waiting) j.waiting.Close(); } catch (...) {}
             try { if (j.session) j.session.Close(); } catch (...) {}
             try { if (j.pool) j.pool.Close(); } catch (...) {}
             j = Job{}; // последние ссылки (и их освобождение) — тоже здесь
@@ -82,6 +84,72 @@ private:
 
 } // namespace
 
+// Буферов в пуле кадров. [M] Было два — и кадр терялся: один буфер держит текущий кадр (его видит стекло), второй —
+// пришедший, но ещё не забранный; если окно перерисовалось ещё раз, пока поток окон был занят (разворачивал окно:
+// ShowWindow ждёт поток программы), третьему кадру буфера нет, и Windows его выбрасывает. После разворачивания окно
+// рисует сначала пустой фон, потом содержимое; потерялось содержимое, а окно больше не менялось — последним кадром так и
+// оставался пустой фон, и «Джинн» сворачивал серый прямоугольник (видео пользователя, Discord). Теперь кадры из пула
+// забирает сам поток кадров (FrameArrived), оставляя только самый свежий, — третий буфер всегда свободен для следующего
+constexpr int32_t kBuffers = 3;
+
+namespace {
+
+// Ящик между потоком кадров (FrameArrived свободнопоточного пула) и потоком окон
+struct Inbox {
+    std::mutex m;
+    wgc::Direct3D11CaptureFrame latest{nullptr};      // самый свежий кадр, ещё не забранный потоком окон
+    winrt::Windows::Graphics::SizeInt32 latestSize{}; // его ContentSize
+    winrt::Windows::Graphics::SizeInt32 poolSize{};   // под какой размер сейчас буферы пула
+    std::vector<RECT> dirty;                          // что изменилось с прошлого забора (экранные координаты)
+    bool allDirty = false, resized = false;
+    bool closed = false; // захват остановлен — кадры больше не брать
+    // Не меняются после запуска
+    HWND hwnd = nullptr, notify = nullptr;
+    WPARAM tag = 0;
+    bool dirtySupported = false;
+    wdx::Direct3D11::IDirect3DDevice device{nullptr};
+    std::atomic<bool> posted{false};
+};
+
+void onFrameArrived(Inbox& in, const wgc::Direct3D11CaptureFramePool& pool) {
+    ++g_stats.captureFrames;
+    {
+        std::lock_guard lock(in.m);
+        if (in.closed) return;
+        RECT origin{};
+        GetWindowRect(in.hwnd, &origin);
+        try {
+            while (auto f = pool.TryGetNextFrame()) {
+                if (in.dirtySupported) {
+                    try {
+                        for (auto&& d : f.DirtyRegions())
+                            in.dirty.push_back(RECT{origin.left + d.X, origin.top + d.Y, origin.left + d.X + d.Width, origin.top + d.Y + d.Height});
+                    } catch (...) {
+                        in.allDirty = true;
+                    }
+                } else {
+                    in.allDirty = true;
+                }
+                if (in.latest) in.latest.Close(); // буфер — следующему кадру
+                in.latest = f;
+                in.latestSize = f.ContentSize();
+            }
+            // Окно изменило размер: буферы — под новый (этот кадр ещё в буфере старого размера)
+            if (in.latest && (in.latestSize.Width != in.poolSize.Width || in.latestSize.Height != in.poolSize.Height)) {
+                in.poolSize = in.latestSize;
+                pool.Recreate(in.device, wdx::DirectXPixelFormat::B8G8R8A8UIntNormalized, kBuffers, in.poolSize);
+                in.allDirty = true;
+                in.resized = true;
+            }
+        } catch (const winrt::hresult_error& e) {
+            TLOG("wincapture: frame of %p failed 0x%08x", (void*)in.hwnd, (unsigned)e.code());
+        }
+    }
+    if (!in.posted.exchange(true)) PostMessageW(in.notify, WM_APP_WINCAPTURE, in.tag, 0);
+}
+
+} // namespace
+
 struct WindowCapture::Impl {
     Device* dev = nullptr;
     wdx::Direct3D11::IDirect3DDevice winrtDevice{nullptr};
@@ -89,13 +157,10 @@ struct WindowCapture::Impl {
     wgc::Direct3D11CaptureFramePool pool{nullptr};
     wgc::GraphicsCaptureSession session{nullptr};
     winrt::event_token frameToken{};
+    std::shared_ptr<Inbox> inbox; // он же — у обработчика FrameArrived: тот может ещё идти, когда захват уже остановлен
     wgc::Direct3D11CaptureFrame current{nullptr};
     ComPtr<ID3D11Texture2D> currentTex;
-    winrt::Windows::Graphics::SizeInt32 size{};
-    std::atomic<bool> pending{false};
-    HWND notify = nullptr;
-    WPARAM tag = 0;
-    bool dirtySupported = false;
+    winrt::Windows::Graphics::SizeInt32 size{}; // ContentSize текущего кадра
 };
 
 WindowCapture::WindowCapture() : impl_(std::make_unique<Impl>()) {}
@@ -105,8 +170,10 @@ bool WindowCapture::start(Device& dev, HWND hwnd, HWND notify, WPARAM tag, int m
     auto& s = *impl_;
     hwnd_ = hwnd;
     s.dev = &dev;
-    s.notify = notify;
-    s.tag = tag;
+    auto in = std::make_shared<Inbox>();
+    in->hwnd = hwnd;
+    in->notify = notify;
+    in->tag = tag;
     try {
         winrt::com_ptr<::IInspectable> insp;
         winrt::check_hresult(CreateDirect3D11DeviceFromDXGIDevice(dev.dxgi.Get(), insp.put()));
@@ -115,7 +182,9 @@ bool WindowCapture::start(Device& dev, HWND hwnd, HWND notify, WPARAM tag, int m
         winrt::check_hresult(interop->CreateForWindow(hwnd, winrt::guid_of<wgc::GraphicsCaptureItem>(), winrt::put_abi(s.item)));
         s.size = s.item.Size();
         if (s.size.Width <= 0 || s.size.Height <= 0) return false;
-        s.pool = wgc::Direct3D11CaptureFramePool::CreateFreeThreaded(s.winrtDevice, wdx::DirectXPixelFormat::B8G8R8A8UIntNormalized, 2,
+        in->device = s.winrtDevice;
+        in->poolSize = s.size;
+        s.pool = wgc::Direct3D11CaptureFramePool::CreateFreeThreaded(s.winrtDevice, wdx::DirectXPixelFormat::B8G8R8A8UIntNormalized, kBuffers,
                                                                        s.size);
         s.session = s.pool.CreateCaptureSession(s.item);
         try { s.session.IsCursorCaptureEnabled(false); } catch (...) {}
@@ -127,15 +196,12 @@ bool WindowCapture::start(Device& dev, HWND hwnd, HWND notify, WPARAM tag, int m
             // Windows 11 24H2+: кадр сообщает, что именно в окне изменилось — перерисовываем стекло, только
             // если изменение попало под панель
             s.session.DirtyRegionMode(wgc::GraphicsCaptureDirtyRegionMode::ReportOnly);
-            s.dirtySupported = true;
+            in->dirtySupported = true;
         } catch (...) {
-            s.dirtySupported = false;
+            in->dirtySupported = false;
         }
-        Impl* raw = impl_.get();
-        s.frameToken = s.pool.FrameArrived([raw](auto&&, auto&&) {
-            ++g_stats.captureFrames;
-            if (!raw->pending.exchange(true)) PostMessageW(raw->notify, WM_APP_WINCAPTURE, raw->tag, 0);
-        });
+        s.inbox = in;
+        s.frameToken = s.pool.FrameArrived([in](const wgc::Direct3D11CaptureFramePool& pool, auto&&) { onFrameArrived(*in, pool); });
         s.session.StartCapture();
         return true;
     } catch (const winrt::hresult_error& e) {
@@ -147,59 +213,57 @@ bool WindowCapture::start(Device& dev, HWND hwnd, HWND notify, WPARAM tag, int m
 
 void WindowCapture::stop() {
     auto& s = *impl_;
+    wgc::Direct3D11CaptureFrame waiting{nullptr};
+    if (s.inbox) {
+        std::lock_guard lock(s.inbox->m);
+        s.inbox->closed = true; // обработчик, который уже идёт, кадров больше не возьмёт
+        waiting = std::move(s.inbox->latest);
+        s.inbox->latest = nullptr;
+    }
     try {
         if (s.pool) s.pool.FrameArrived(s.frameToken); // кадры больше не приходят — сразу, здесь
     } catch (...) {}
     s.currentTex.Reset();
     // Сами Close() — в фоне (см. CaptureCloser): поток окон не ждёт системы
-    if (s.current || s.session || s.pool || s.item)
-        CaptureCloser::get().close({std::move(s.current), std::move(s.session), std::move(s.pool), std::move(s.item)});
+    if (s.current || waiting || s.session || s.pool || s.item)
+        CaptureCloser::get().close({std::move(s.current), std::move(waiting), std::move(s.session), std::move(s.pool), std::move(s.item)});
     s.current = nullptr;
     s.session = nullptr;
     s.pool = nullptr;
     s.item = nullptr;
+    s.inbox.reset();
 }
 
 bool WindowCapture::fetch() {
     auto& s = *impl_;
-    if (!s.pool) return false;
-    s.pending = false;
+    if (!s.inbox) return false;
+    Inbox& in = *s.inbox;
+    in.posted = false;
+    wgc::Direct3D11CaptureFrame latest{nullptr};
+    {
+        std::lock_guard lock(in.m);
+        if (!in.latest) return false;
+        latest = std::move(in.latest);
+        in.latest = nullptr;
+        s.size = in.latestSize;
+        dirty_.insert(dirty_.end(), in.dirty.begin(), in.dirty.end());
+        in.dirty.clear();
+        allDirty_ |= in.allDirty;
+        resized_ |= in.resized;
+        in.allDirty = in.resized = false;
+    }
     try {
-        wgc::Direct3D11CaptureFrame latest{nullptr};
-        RECT origin{};
-        GetWindowRect(hwnd_, &origin);
-        while (auto f = s.pool.TryGetNextFrame()) {
-            if (latest) latest.Close();
-            latest = f;
-            if (s.dirtySupported) {
-                try {
-                    for (auto&& d : f.DirtyRegions())
-                        dirty_.push_back(RECT{origin.left + d.X, origin.top + d.Y, origin.left + d.X + d.Width, origin.top + d.Y + d.Height});
-                } catch (...) {
-                    allDirty_ = true;
-                }
-            } else {
-                allDirty_ = true;
-            }
-        }
-        if (!latest) return false;
+        ComPtr<ID3D11Texture2D> tex;
+        auto access = latest.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>();
+        winrt::check_hresult(access->GetInterface(IID_PPV_ARGS(tex.GetAddressOf())));
         if (s.current) s.current.Close();
         s.current = latest;
-        s.currentTex.Reset();
-        auto access = latest.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>();
-        winrt::check_hresult(access->GetInterface(IID_PPV_ARGS(s.currentTex.GetAddressOf())));
-        auto contentSize = latest.ContentSize();
-        if (contentSize.Width != s.size.Width || contentSize.Height != s.size.Height) {
-            // Окно изменило размер: пул под новый размер (текущий кадр ещё старого)
-            s.size = contentSize;
-            s.pool.Recreate(s.winrtDevice, wdx::DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, s.size);
-            allDirty_ = true;
-            resized_ = true;
-        }
+        s.currentTex = std::move(tex);
         ++frames_;
         return true;
     } catch (const winrt::hresult_error& e) {
         TLOG("wincapture: fetch %p failed 0x%08x", (void*)hwnd_, (unsigned)e.code());
+        try { latest.Close(); } catch (...) {}
         return false;
     }
 }
@@ -241,6 +305,12 @@ void WindowCaptures::want(HWND hwnd, int minIntervalMs) {
 
 void WindowCaptures::prune(const std::vector<HWND>& keep) {
     const ULONGLONG now = GetTickCount64();
+    // [M] Срок — с того мига, как окно стало не нужно, а не с последнего вызова: prune() зовут по событиям, и у активного
+    // окна, которое долго ничего не меняло, «последний раз нужен» — давно. Его сворачивают — активным становится другое,
+    // и захват останавливался тут же, раньше, чем Dock брал из него кадр: ни «Джинна», ни миниатюры (--genie-lab)
+    for (HWND h : kept_)
+        if (std::find(keep.begin(), keep.end(), h) == keep.end()) lastWanted_[h] = now;
+    kept_ = keep;
     for (HWND h : keep) lastWanted_[h] = now;
     // Ненужные захваты не закрываем сразу: у свернувшегося окна последний кадр ещё понадобится
     // (миниатюра и «Джинн»), а HSHELL_GETMINRECT может прийти и после смены активного окна

@@ -60,6 +60,7 @@ struct AppOptions {
     // --open-switcher [имя,имя…]: перед снимком открыть переключатель программ (эти программы в этом порядке — начало
     // имени, без разницы в регистре; «*» — все запущенные); снимок — <снимок>-switcher.png, место — <снимок>-switcher.txt
     std::wstring openSwitcher;
+    std::wstring genieLabDir; // --genie-lab: проверка сворачивания без предупреждения (src/app/GenieLab), итог в эту папку
 };
 
 class App {
@@ -90,6 +91,7 @@ private:
     bool prepareMinimize(HWND hwnd, DWORD timeoutMs);
     void minimizeSoon(WPARAM kind, LPARAM point); // из хука: WM_APP_MINIMIZE_SOON
     static constexpr UINT_PTR kTimerGenie = 9;
+    bool movingArmed_ = false; // активное окно тащат — анимации Windows у него включены (Dock::suspendArm)
     void wallpaperClick(POINT pt);
     void missionShortcut(int action);
     std::string shortcutLog_;      // самопроверка: какие сочетания сработали (клавиш не жмём)
@@ -142,6 +144,7 @@ private:
     void updateAppMenus(HWND foreground);
     Backdrop* backdropFor(HMONITOR monitor);
     void startSelfTest();
+    void startGenieLab(); // src/app/GenieLab.cpp
     void runSelfTestStep();
 
     AppOptions opts_;

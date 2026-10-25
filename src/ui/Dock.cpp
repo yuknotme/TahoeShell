@@ -1,5 +1,6 @@
 #include "platform/CaptureVisibility.h"
 #include "ui/Dock.h"
+#include "platform/InputHooks.h"
 #include "design/Design.h"
 #include "core/Lang.h"
 #include "core/Log.h"
@@ -24,6 +25,12 @@ constexpr wchar_t kHitClass[] = L"TahoeShell.DockHit";
 constexpr wchar_t kRecycleBin[] = L"::{645FF040-5081-101B-9F08-00AA002F954E}";
 constexpr UINT_PTR kTimerHoverCheck = 7;
 constexpr UINT_PTR kTimerTrash = 8;
+constexpr UINT_PTR kTimerStandBy = 9; // картинка активного окна наготове — обновить (Dock::scheduleStandBy)
+constexpr UINT_PTR kTimerArm = 10;    // анимации Windows у активного окна — снова выключить (Dock::suspendArm)
+// Страховка: картинку, которую показал сторож сворачиваний, «Джинн» подхватывает в потоке окон по тому же событию; не
+// подхватил за столько — убрать (не остаться застывшей на экране)
+constexpr UINT_PTR kTimerWatchSettle = 11;
+constexpr UINT kWatchSettleMs = 1000;
 constexpr UINT kTrashSettleMs = 250; // уведомления об удалении идут пачкой — состояние Корзины читаем, когда утихнут
 
 // «Цвет папок» (Оформление): «Автоматически» — цветом акцента
@@ -292,6 +299,7 @@ bool Dock::create(const Env& env, const MonitorInfo& monitor) {
     ghost_.init(*env.dev, *env.cfg, env.requestFrame);
     genie_.init(*env.dev, *env.cfg, env.requestFrame);
     genie_.setUnder(visual_); // окно уходит под стекло Dock, как у Mac
+    genie_.setWatchNotify(hit_);
     appBar_.onFullscreen([this](bool fs) { setFullscreenHidden(fs); });
     loadPinned();
     applyConfig();
@@ -341,6 +349,7 @@ void Dock::setFullscreenHidden(bool hidden) {
     fullscreenHidden_ = hidden;
     for (HWND w : {visual_, hit_}) ShowWindow(w, hidden ? SW_HIDE : SW_SHOWNOACTIVATE);
     if (!hidden) markDirty();
+    armMinimize(GetForegroundWindow()); // Dock спрятан — полноэкранную программу сворачивает Windows, своей анимацией
 }
 
 void Dock::applyConfig() {
@@ -1064,6 +1073,7 @@ bool Dock::tick(double dt) {
     const bool genieWas = genie_.active();
     anim |= genie_.tick(dt);
     if (genieWas) dirty_ = true;
+    if (genieWas && !genie_.visible()) scheduleStandBy(); // окно эффекта свободно — картинку активного окна снова наготове
     return anim;
 }
 
@@ -1425,6 +1435,11 @@ Dock::TestInfo Dock::testInfo() {
     t.iconSize = env_.cfg->theme().dock.iconSize;
     t.genie = genie_.active();
     t.geniePrepared = genie_.tookPrepared();
+    t.genieStandIn = lastStandIn_;
+    t.genieStandBy = lastStandIn_ && lastStandBy_;
+    t.standInFrom = standInFrom_;
+    t.watchShownAt = genie_.watchShownAt();
+    t.standInTo = standInTo_;
     t.landing = landingItem_ != nullptr;
     t.backdropRegion = backdropRegion_;
     for (auto& it : items_)
@@ -1571,6 +1586,25 @@ LRESULT Dock::onHitMessage(UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_TIMER:
         if (wp == kTimerHoverCheck) checkHover();
+        if (wp == kTimerStandBy) {
+            KillTimer(hit_, kTimerStandBy);
+            standByTimer_ = false;
+            refreshStandBy();
+        }
+        if (wp == kTimerWatchSettle) {
+            KillTimer(hit_, kTimerWatchSettle);
+            genie_.settleFastShow(watchedWindow_);
+        }
+        if (wp == kTimerArm) {
+            KillTimer(hit_, kTimerArm);
+            const ULONGLONG now = GetTickCount64();
+            if (now < armResumeAt_) {
+                SetTimer(hit_, kTimerArm, (UINT)(armResumeAt_ - now), nullptr);
+            } else if (genie_.armSuspended()) {
+                genie_.resumeArm();
+                armedMoved(); // окно, пока анимации были включены, развернули или сдвинули — его новое место и картинка
+            }
+        }
         if (wp == kTimerTrash) {
             KillTimer(hit_, kTimerTrash);
             queryTrash();
@@ -1584,6 +1618,10 @@ LRESULT Dock::onHitMessage(UINT msg, WPARAM wp, LPARAM lp) {
         SetTimer(hit_, kTimerTrash, kTrashSettleMs, nullptr);
         return 0;
     }
+    case WM_APP_GENIE_WATCHED:
+        watchedWindow_ = reinterpret_cast<HWND>(lp);
+        SetTimer(hit_, kTimerWatchSettle, kWatchSettleMs, nullptr);
+        return 0;
     case WM_APP_TRASH_STATE:
         trashQuery_ = false;
         if ((int)wp != trashFull_) {
@@ -2397,7 +2435,8 @@ bool Dock::prepareMinimize(HWND window, DWORD timeoutMs) {
     ComPtr<ID3D11Texture2D> frame;
     RECT crop{};
     if (!why && !env_.captureFrame(window, wr, vis, shown, frame, crop)) why = "no captured frame yet"; // пусть анимирует Windows
-    const bool ok = !why && genie_.prepare(window, frame, crop, shown, windowRect_, timeoutMs);
+    const bool ok = !why && genie_.prepare(window, frame, crop, shown, genieArea(), timeoutMs);
+    if (ok) lastStandIn_ = false;
     TLOG("dock: window %p will minimize: %s", (void*)window, ok ? "its picture waits on top" : why ? why : "not prepared");
     return ok;
 }
@@ -2433,12 +2472,166 @@ bool Dock::restoreWithGenie(HWND window) {
     return true;
 }
 
+void Dock::armMinimize(HWND window) {
+    HWND root = window ? GetAncestor(window, GA_ROOT) : nullptr;
+    // Только окна, которые уходят миниатюрой с «Джинном»: в значок программы (и при спрятанном Dock — полноэкранная
+    // программа) окно уводит Windows, своей анимацией
+    const bool genie = hit_ && !fullscreenHidden_ && env_.cfg->motion().dock.genie.enabled && !env_.cfg->theme().dock.minimizeIntoAppIcon &&
+                       env_.captureFrame;
+    if (!genie || labNoArm_ || !root || !(GetWindowLongPtrW(root, GWL_STYLE) & WS_MINIMIZEBOX) || IsIconic(root)) root = nullptr;
+    // Прежнее активное окно уже свернулось, а о его сворачивании ещё не слышали (событие о новом активном окне пришло
+    // раньше): анимации Windows у него были выключены, HSHELL_GETMINRECT не будет — «Джинн» ему по
+    // EVENT_SYSTEM_MINIMIZESTART, как активному
+    if (HWND old = genie_.armed(); old && old != root && IsIconic(old) && !findWindowItem(old)) minimizedArmed_ = old;
+    genie_.arm(root);
+    InputHooks::get().setGenieArmed(root);
+    if (root && armedPlaces_[0].hwnd != root) {
+        armedPlaces_[1] = armedPlaces_[0];
+        armedPlaces_[0] = ArmedPlace{root};
+    }
+    if (root) armedMoved();
+    else genie_.unstage();
+}
+
+void Dock::armedMoved() {
+    HWND w = genie_.armed();
+    if (!w || w != armedPlaces_[0].hwnd || IsIconic(w)) return;
+    RECT wr{}, vis{};
+    if (!GetWindowRect(w, &wr)) return;
+    if (FAILED(DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &vis, sizeof(vis)))) vis = wr;
+    armedPlaces_[0].wr = wr;
+    armedPlaces_[0].vis = vis;
+    genie_.stage(onScreenPart(vis), genieArea());
+    if (genie_.standingBy() != w) scheduleStandBy(); // окно сдвинулось или стало активным — картинку на новое место
+}
+
+void Dock::suspendArm(HWND window, DWORD ms) {
+    HWND root = window ? GetAncestor(window, GA_ROOT) : nullptr;
+    if (!hit_ || !root) return;
+    genie_.suspendArm(root);
+    if (!genie_.armSuspended()) return;
+    armResumeAt_ = GetTickCount64() + ms;
+    SetTimer(hit_, kTimerArm, ms, nullptr);
+}
+
+void Dock::windowFramesArrived() {
+    HWND w = genie_.armed();
+    if (!w || !env_.captureFrames) return;
+    const uint64_t n = env_.captureFrames(w);
+    if (n == 0 || (n == standByFrames_ && genie_.standingBy() == w)) return;
+    scheduleStandBy();
+}
+
+void Dock::scheduleStandBy() {
+    if (!hit_) return;
+    const ULONGLONG now = GetTickCount64();
+    if (now - standByAt_ >= kStandByMs && !genie_.visible()) {
+        refreshStandBy();
+        return;
+    }
+    if (standByTimer_) return;
+    standByTimer_ = true;
+    SetTimer(hit_, kTimerStandBy, (UINT)std::max<ULONGLONG>(USER_TIMER_MINIMUM, kStandByMs - std::min(kStandByMs, now - standByAt_)), nullptr);
+}
+
+void Dock::refreshStandBy() {
+    if (genie_.visible()) { // «Джинн» идёт — после него
+        scheduleStandBy();
+        return;
+    }
+    HWND w = genie_.armed();
+    RECT wr{}, vis{};
+    if (!w || IsIconic(w) || !env_.captureFrame || !armedPlace(w, wr, vis)) return;
+    const RECT shown = onScreenPart(vis);
+    ComPtr<ID3D11Texture2D> frame;
+    RECT crop{};
+    standByAt_ = GetTickCount64();
+    if (!env_.captureFrame(w, wr, vis, shown, frame, crop)) return;
+    standByFrames_ = env_.captureFrames ? env_.captureFrames(w) : 0;
+    const bool ok = genie_.standBy(w, frame, crop, shown, genieArea());
+    // Не вышло — в журнал, когда причина сменилась. «Цепочка занята» — обычное дело: прошлый кадр, нарисованный за пустой
+    // обрезкой, композитор забирает не сразу; его не пишем, а повторяем чуть позже (окно может больше не перерисоваться)
+    const char* why = ok ? nullptr : genie_.standByFailure();
+    const bool busy = why && strcmp(why, "swap chain busy") == 0;
+    if (why && !busy && why != standByWhy_) TLOG("dock: picture of the active window %p not drawn beforehand: %s", (void*)w, why);
+    if (!busy) standByWhy_ = why;
+    else scheduleStandBy();
+}
+
+bool Dock::expireMinimizePrepare() {
+    if (genie_.expirePrepared()) return true;
+    scheduleStandBy(); // картинка ожидания ушла (так и не свернули) — картинку активного окна снова наготове
+    return false;
+}
+
+bool Dock::armedPlace(HWND hwnd, RECT& wr, RECT& vis) const {
+    for (const ArmedPlace& p : armedPlaces_)
+        if (hwnd && p.hwnd == hwnd && !IsRectEmpty(&p.vis)) {
+            wr = p.wr;
+            vis = p.vis;
+            return true;
+        }
+    return false;
+}
+
+bool Dock::standIn(HWND window, const RECT& wr, const RECT& vis) {
+    if (!hit_ || fullscreenHidden_ || !env_.captureFrame || genie_.active()) return false;
+    LARGE_INTEGER f{}, a{}, b{}, c{};
+    QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&a);
+    // Картинка наготове — сразу (одна команда композитору), следом — она же из самого свежего кадра; не вышло взять
+    // свежий — «Джинн» пойдёт из той, что наготове
+    lastStandBy_ = genie_.showStandBy(window, 300);
+    const RECT shown = onScreenPart(vis);
+    ComPtr<ID3D11Texture2D> frame;
+    RECT crop{};
+    const bool captured = env_.captureFrame(window, wr, vis, shown, frame, crop);
+    QueryPerformanceCounter(&b);
+    const bool ok = (captured && genie_.prepare(window, frame, crop, shown, genieArea(), 300, false)) || lastStandBy_;
+    QueryPerformanceCounter(&c);
+    const double ms = 1000.0 / (double)f.QuadPart;
+    const double* t = genie_.lastTiming();
+    TLOG("dock: window %p minimized without warning: its picture %s%s (frame %.1f ms, on screen %.1f ms: place %.1f, wait %.1f, draw %.1f, "
+         "present %.1f, show %.1f)",
+         (void*)window, ok ? "stands in" : captured ? "failed" : "has no frame",
+         lastStandBy_ ? (genie_.shownByWatch() ? ", drawn beforehand, shown by the watcher" : ", drawn beforehand") : "",
+         (double)(b.QuadPart - a.QuadPart) * ms,
+         (double)(c.QuadPart - b.QuadPart) * ms, t[0], t[1], t[2], t[3], t[4]);
+    lastStandIn_ = ok;
+    return ok;
+}
+
 void Dock::onMinimizeStart(HWND hwnd) {
-    // [M] У подготовленного окна (prepareMinimize) анимации Windows выключены — и HSHELL_GETMINRECT Windows тогда не
-    // присылает (самопроверка: ни «Джинна», ни миниатюры). Миниатюра и «Джинн» — отсюда; прямоугольник никому не нужен
-    if (!hwnd || hwnd != genie_.prepared() || !IsIconic(hwnd)) return;
+    // [M] У подготовленного окна (prepareMinimize) и у активного (armMinimize) анимации Windows выключены — и
+    // HSHELL_GETMINRECT Windows тогда не присылает (самопроверка: ни «Джинна», ни миниатюры). Миниатюра и «Джинн» —
+    // отсюда; прямоугольник никому не нужен. Уже есть миниатюра — окно свернулось с анимацией Windows, через
+    // HSHELL_GETMINRECT
+    // Сторож мог уже показать картинку окна (GenieEffect::onWatchedMinimize): «Джинн» из неё не пошёл — убрать в конце
+    struct Settle {
+        GenieEffect& genie;
+        HWND hwnd;
+        ~Settle() { genie.settleFastShow(hwnd); }
+    } settle{genie_, hwnd};
+    if (!hwnd || !IsIconic(hwnd) || findWindowItem(hwnd)) return;
+    RECT wr{}, vis{};
+    const bool armed = (hwnd == genie_.armed() || hwnd == minimizedArmed_) && armedPlace(hwnd, wr, vis);
+    if (hwnd == minimizedArmed_) minimizedArmed_ = nullptr;
+    if (hwnd != genie_.prepared()) {
+        if (!armed) return;
+        // Свернули без предупреждения (кнопка, которую программа рисует сама, сама программа): «призрака» нет, но окно уже
+        // исчезает — его картинку на место сразу, раньше миниатюры (каждая миллисекунда — риск, что кадр композитора
+        // выйдет и без окна, и без картинки — мигание)
+        LARGE_INTEGER a{}, b{};
+        QueryPerformanceCounter(&a);
+        standIn(hwnd, wr, vis);
+        QueryPerformanceCounter(&b);
+        standInFrom_ = a.QuadPart;
+        standInTo_ = b.QuadPart;
+    }
+    if (armed) minimizeFrom_ = ArmedPlace{hwnd, wr, vis};
     RECT out{};
     onMinRect(hwnd, out);
+    minimizeFrom_ = ArmedPlace{};
 }
 
 bool Dock::onMinRect(HWND hwnd, RECT& out) {
@@ -2468,8 +2661,8 @@ bool Dock::onMinRect(HWND hwnd, RECT& out) {
     if (!t.minimizeIntoAppIcon && !findWindowItem(hwnd)) {
         IconImage thumb;
         bool captured = false;
-        RECT wr{}, vis{};
-        const bool rects = preMinimizeRects(hwnd, wr, vis);
+        RECT wr = minimizeFrom_.wr, vis = minimizeFrom_.vis;
+        const bool rects = minimizeFrom_.hwnd == hwnd || preMinimizeRects(hwnd, wr, vis);
         const RECT shown = onScreenPart(vis);
         if (auto pre = precaptured_.find(hwnd); pre != precaptured_.end()) {
             thumb = std::move(pre->second);
@@ -2527,13 +2720,26 @@ bool Dock::onMinRect(HWND hwnd, RECT& out) {
             }
             TLOG("dock: window %p minimizes into thumbnail at %ld,%ld%s", (void*)hwnd, out.left, out.top, genie ? " (genie)" : "");
             if (genie) {
+                const RECT slotRect = out;
                 out = shown;
+                // --genie-lab: другие ответы Windows — пустой прямоугольник в середине окна или никакого
+                const POINT c{(shown.left + shown.right) / 2, (shown.top + shown.bottom) / 2};
+                if (labMinRect_ == 1) out = RECT{c.x, c.y, c.x, c.y};
+                if (labMinRect_ == 3) out = slotRect; // место миниатюры: Windows уводит окно туда же, куда «Джинн»
                 keepGenieFrame(*target); // из него — обратный «Джинн», когда окно развернут из Dock
             }
             if (genie_.prepared() == hwnd) genie_.cancelPrepared();
             markDirty();
-            return true;
+            return !(genie && labMinRect_ == 2);
         }
+    }
+    // Миниатюра уже есть: окно свернулось по EVENT_SYSTEM_MINIMIZESTART — бывает, что это событие приходит раньше вопроса
+    // (--genie-lab), — и «Джинн» уже идёт. Windows — само место окна: без ответа она увела бы окно в левый нижний угол
+    if (!t.minimizeIntoAppIcon && findWindowItem(hwnd)) {
+        RECT wr{}, vis{};
+        if (!preMinimizeRects(hwnd, wr, vis)) return false;
+        out = onScreenPart(vis);
+        return true;
     }
     if (waiting) genie_.cancelPrepared(); // миниатюры не будет — картинку окна убрать
     DockItem* target = findItemForApp(app);

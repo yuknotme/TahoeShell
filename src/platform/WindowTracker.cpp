@@ -68,6 +68,13 @@ void WindowTracker::stop() {
 
 void CALLBACK WindowTracker::winEventProc(HWINEVENTHOOK, DWORD event, HWND hwnd, LONG idObject, LONG idChild, DWORD, DWORD) {
     if (!g_tracker || idObject != OBJID_WINDOW || idChild != CHILDID_SELF || !hwnd) return;
+    if (g_tracker->labWatch) {
+        LARGE_INTEGER q{};
+        QueryPerformanceCounter(&q);
+        if (event == EVENT_OBJECT_LOCATIONCHANGE && hwnd == g_tracker->labWatch && IsIconic(hwnd) && !g_tracker->labIconicMoveQpc)
+            g_tracker->labIconicMoveQpc = q.QuadPart;
+        if (event == EVENT_SYSTEM_FOREGROUND && hwnd != g_tracker->labWatch && !g_tracker->labForegroundQpc) g_tracker->labForegroundQpc = q.QuadPart;
+    }
     switch (event) {
     case EVENT_SYSTEM_FOREGROUND:
         // Не вызываем обработчики отсюда: такие обратные вызовы приходят и посреди ожидания COM/системы
@@ -79,7 +86,13 @@ void CALLBACK WindowTracker::winEventProc(HWINEVENTHOOK, DWORD event, HWND hwnd,
         }
         break;
     case EVENT_SYSTEM_MINIMIZESTART:
-        if (g_tracker->onMinimizeStart) PostMessageW(g_tracker->msgWnd_, WM_APP_WINEVENT, kMinimizeStart, (LPARAM)hwnd);
+        if (g_tracker->onMinimizeStart) {
+            LARGE_INTEGER q{};
+            QueryPerformanceCounter(&q);
+            g_tracker->lastMinimizeEventQpc = q.QuadPart;
+            g_tracker->minimizeStarts_.push_back(hwnd);
+            PostMessageW(g_tracker->msgWnd_, WM_APP_WINEVENT, kMinimizeStart, 0);
+        }
         g_tracker->scheduleRescan();
         break;
     case EVENT_SYSTEM_MINIMIZEEND:
@@ -116,8 +129,20 @@ void WindowTracker::scheduleRescan() {
     PostMessageW(msgWnd_, WM_APP_WINEVENT, kRescan, 0);
 }
 
+// [M] Сворачивания — раньше остальных событий окон: при сворачивании Windows сообщает и о новом активном окне, и его
+// обработка (меню программы, слои стекла) шла первой, а окно, свёрнутое без предупреждения, в это время уже исчезло без
+// своей картинки — мигание в кадр-два (--genie-lab, запись экрана 240 Гц)
+void WindowTracker::flushMinimizeStarts() {
+    while (!minimizeStarts_.empty()) {
+        const HWND h = minimizeStarts_.front();
+        minimizeStarts_.erase(minimizeStarts_.begin());
+        if (onMinimizeStart) onMinimizeStart(h);
+    }
+}
+
 bool WindowTracker::handleMessage(UINT msg, WPARAM wp, LPARAM lp, LRESULT& result) {
     result = 0;
+    if (!minimizeStarts_.empty() && (msg == WM_APP_WINEVENT || (shellHookMsg_ && msg == shellHookMsg_))) flushMinimizeStarts();
     if (msg == WM_APP_WINEVENT && wp == kRescan) {
         rescanPending_ = false;
         rescan();
@@ -133,10 +158,7 @@ bool WindowTracker::handleMessage(UINT msg, WPARAM wp, LPARAM lp, LRESULT& resul
         if (onMoveStart && moving_) onMoveStart(moving_);
         return true;
     }
-    if (msg == WM_APP_WINEVENT && wp == kMinimizeStart) {
-        if (onMinimizeStart) onMinimizeStart(reinterpret_cast<HWND>(lp));
-        return true;
-    }
+    if (msg == WM_APP_WINEVENT && wp == kMinimizeStart) return true; // уже разобрано выше (flushMinimizeStarts)
     if (msg == WM_APP_WINEVENT && wp == kForeground) {
         foregroundPending_ = false;
         if (onForeground) onForeground(foreground_);

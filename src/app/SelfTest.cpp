@@ -3,6 +3,8 @@
 // Запуск: TahoeShell.exe --child --config <…> --shaders <…> --self-test <папка>
 
 #include "app/App.h"
+#include "app/ForeignWindow.h"
+#include "app/ScreenProbe.h"
 #include "core/Log.h"
 #include "core/Lang.h"
 #include "core/Stats.h"
@@ -35,6 +37,8 @@ constexpr UINT_PTR kTimerSelfTest = 4;
 // Цвета тестового окна (рамка и середина): самопроверка перекрашивает его — так видно, замечает ли стекло Dock перемены
 // под собой
 COLORREF g_testWindowColor = RGB(70, 130, 220), g_testWindowInner = RGB(250, 250, 250);
+ScreenProbe g_testProbe; // запись экрана по кадрам композитора (сворачивание без предупреждения)
+ForeignWindow g_foreign; // окно «другой программы» — в своём потоке
 
 std::string readAll(const std::wstring& path) {
     std::string s;
@@ -804,8 +808,77 @@ void App::startSelfTest() {
     S.push_back({1050, [=]() mutable {
         check(!dock_.testInfo().genie && !IsIconic(testWindow_), "…and the window is back when it ends");
         check(dock_.testInfo().windowItems == *baseThumbs, "restoring the window removes the thumbnail");
+    }});
+    // [M] Сворачивание без предупреждения — так Discord и Steam сворачиваются кнопками, которые рисуют сами (WM_NCHITTEST
+    // там — HTCLIENT), так сворачивается программа сама. Анимации Windows у активного окна выключены заранее, его картинка
+    // нарисована наготове (Dock::armMinimize, GenieEffect::standBy). Запись экрана по кадрам композитора: окно исчезает
+    // через 8–10 мс, и ни в одном кадре середина окна не должна остаться без окна и без его картинки (мигание);
+    // «призрак» (растворение Windows) проверяет --genie-lab. Окно самопроверки — в потоке самой оболочки: пока оно
+    // сворачивается, поток занят, и события разбираются позже, чем у настоящей программы (кадр без окна — у проверки, не у
+    // оболочки). Поэтому — «чужое» окно в своём потоке (ForeignWindow), сплошного цвета
+    S.push_back({300, [=]() mutable {
         DestroyWindow(testWindow_);
         testWindow_ = nullptr;
+        const RECT& mr = dockMonitor_.rect;
+        const RECT r{(mr.left + mr.right) / 2 - 330, mr.top + 160, (mr.left + mr.right) / 2 + 330, mr.top + 600};
+        if (g_foreign.start(r, RGB(230, 30, 200))) activateWindowNow(g_foreign.hwnd());
+    }});
+    // Своё окно о смене активного окна WindowTracker не сообщает (WINEVENT_SKIPOWNPROCESS) — чужие Dock берёт под защиту
+    // сам (onForeground → armMinimize); захват — как у активного окна
+    S.push_back({500, [=]() mutable {
+        captures_.want(g_foreign.hwnd(), 0);
+        dock_.armMinimize(g_foreign.hwnd());
+        RedrawWindow(g_foreign.hwnd(), nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW); // новый кадр — картинка наготове
+    }});
+    S.push_back({400, [=]() mutable {
+        captures_.want(g_foreign.hwnd(), 0);
+        if (noScreen) return;
+        RECT r{};
+        GetWindowRect(g_foreign.hwnd(), &r);
+        g_testProbe.start(dockMonitor_.handle, r, 2);
+    }});
+    S.push_back({150, [=]() mutable {
+        captures_.want(g_foreign.hwnd(), 0);
+        if (!noScreen) g_foreign.minimize();
+    }});
+    S.push_back({400, [=]() mutable {
+        if (noScreen) {
+            note("minimize without warning: skipped with --backdrop (no window captures)");
+            return;
+        }
+        g_testProbe.stop();
+        const auto t = dock_.testInfo();
+        check(t.genie && t.genieStandIn, "a window minimized without warning (its own button, the app itself) still plays the genie");
+        check(t.genieStandBy, "…from its picture drawn beforehand");
+        // Середина окна: «Джинн» первые ~100 мс стоит на месте окна (уходит низ)
+        WINDOWPLACEMENT wp{sizeof(wp)};
+        GetWindowPlacement(g_foreign.hwnd(), &wp);
+        MONITORINFO mi{sizeof(mi)};
+        GetMonitorInfoW(dockMonitor_.handle, &mi);
+        RECT r = wp.rcNormalPosition;
+        OffsetRect(&r, mi.rcWork.left, mi.rcWork.top);
+        const POINT mid{(r.left + r.right) / 2, r.top + 100};
+        const double at = g_testProbe.msAtQpc(g_foreign.actionQpc());
+        int frames = 0, gaps = 0;
+        std::string detail;
+        for (const auto& f : g_testProbe.frames()) {
+            const double ms = f.ms - at;
+            if (ms < 0 || ms > 60) continue;
+            ++frames;
+            const uint32_t c = g_testProbe.colorAt(f, mid);
+            const bool gap = std::abs((int)((c >> 16) & 255) - 230) > 40 || std::abs((int)((c >> 8) & 255) - 30) > 40 ||
+                             std::abs((int)(c & 255) - 200) > 40;
+            if (gap) ++gaps;
+            char b[48];
+            snprintf(b, sizeof(b), " %.1f%s", ms, gap ? "!" : "");
+            detail += b;
+        }
+        note("frames (ms after the minimize, ! — no window in the middle):" + detail);
+        check(frames >= 3 && gaps == 0, "…and no screen frame without the window or its picture (no blink)");
+    }});
+    S.push_back({1000, [=]() mutable {
+        check(!dock_.testInfo().genie && IsIconic(g_foreign.hwnd()), "…and it finishes with the window minimized");
+        g_foreign.stop();
     }});
     // «Джинн» к Dock слева: воронка течёт влево, к месту миниатюры (снимок экрана на середине); потом Dock — снова внизу
     S.push_back({200, [=]() mutable {

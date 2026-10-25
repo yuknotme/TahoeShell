@@ -92,6 +92,7 @@ public:
         // То же, но кадр на GPU (для «Джинна»): crop — часть окна part в пикселях кадра
         std::function<bool(HWND, const RECT& windowRect, const RECT& visible, const RECT& part, ComPtr<ID3D11Texture2D>& out, RECT& crop)>
             captureFrame;
+        std::function<uint64_t(HWND)> captureFrames; // сколько кадров захвата окна уже пришло (0 — захвата нет)
         std::function<void()> openSettings;                                 // «Настройки Dock…»
         HWND appWindow = nullptr;
         std::function<void()> requestFrame;
@@ -118,8 +119,21 @@ public:
     // (выключен, окна уходят в значок программы, нет кадра окна) — анимирует Windows
     bool prepareMinimize(HWND window, DWORD timeoutMs);
     void extendMinimizePrepare(DWORD timeoutMs) { genie_.extendPrepared(timeoutMs); } // отпустили кнопку
-    bool expireMinimizePrepare() { return genie_.expirePrepared(); } // true — ещё ждём сворачивания
+    bool expireMinimizePrepare(); // true — ещё ждём сворачивания
     void onMinimizeStart(HWND hwnd); // окно начало сворачиваться (WindowTracker::onMinimizeStart)
+    // Активное окно (App, при каждой его смене): анимации Windows у него выключаются заранее, как бы его потом ни свернули
+    // (GenieEffect::arm) — «призрака» нет ни у какой программы. nullptr — активного окна нет
+    void armMinimize(HWND window);
+    void armedMoved(); // окна сдвинулись или изменили размер: место активного окна — для «Джинна» после сворачивания
+    void windowFramesArrived(); // пришли кадры захвата окон (App): картинку активного окна — обновить наготове
+    // Активное окно сейчас развернёт, вернёт размер или прилепит к краю Windows — анимации Windows у него включить на ms
+    // (GenieEffect::suspendArm); повторный вызов задаёт новый срок
+    void suspendArm(HWND window, DWORD ms);
+    bool armSuspended() const { return genie_.armSuspended(); }
+    // Проверка (--genie-lab): чем отвечать Windows на HSHELL_GETMINRECT неподготовленного окна — 0 его место, 1 пустой
+    // прямоугольник в его середине, 2 ничем
+    void setLabMinRect(int mode) { labMinRect_ = mode; }
+    void setLabNoArm(bool on) { labNoArm_ = on; } // --genie-lab: анимации Windows активному окну не выключать
     // Свёрнутое окно разворачивают (щелчок по миниатюре, переключатель, значок программы): обратный «Джинн» из его
     // миниатюры, окно развернётся в конце. false — кадра окна нет (или «Джинн» занят): разворачивает Windows
     bool restoreWithGenie(HWND window);
@@ -163,6 +177,10 @@ public:
         float iconSize = 0;            // текущий размер иконки, pt
         bool genie = false;            // идёт анимация «Джинн»
         bool geniePrepared = false;    // …и у окна анимации Windows выключены заранее (без «призрака»)
+        bool genieStandIn = false;     // …окно свернули без предупреждения: картинка встала на место уже после
+        bool genieStandBy = false;     // …и была нарисована заранее
+        int64_t standInFrom = 0, standInTo = 0; // QPC: когда Dock узнал о таком сворачивании и когда картинка встала
+        int64_t watchShownAt = 0;               // QPC: когда её показал сторож (GenieEffect::onWatchedMinimize)
         bool landing = false;          // отпущенная иконка ещё летит на место
         int backdropRegion = -1;       // область стекла Dock в Backdrop монитора
     };
@@ -304,6 +322,40 @@ private:
     // Кадры свёрнутых окон для обратного «Джинна»: не больше стольких (кадр окна во весь экран — ~8 МБ видеопамяти)
     static constexpr size_t kGenieFramesKept = 8;
     void keepGenieFrame(DockItem& item);
+    // Где стояли последние активные окна (armMinimize): свернувшееся окно своего места уже не скажет (GetWindowRect —
+    // −32000), а rcNormalPosition у прилепленного к краю окна — прежнее место, до прилепления. Два: событие о новом
+    // активном окне может прийти раньше, чем о сворачивании прежнего
+    struct ArmedPlace {
+        HWND hwnd = nullptr;
+        RECT wr{}, vis{};
+    };
+    ArmedPlace armedPlaces_[2];
+    bool armedPlace(HWND hwnd, RECT& wr, RECT& vis) const;
+    ArmedPlace minimizeFrom_; // onMinimizeStart → onMinRect: где было окно (вместо preMinimizeRects)
+    HWND minimizedArmed_ = nullptr; // свернулось активным (анимации Windows выключены), а EVENT_SYSTEM_MINIMIZESTART ещё впереди
+    // Окно свернули без предупреждения, оно уже исчезает: его картинку — на его место сразу (GenieEffect::prepare)
+    bool standIn(HWND window, const RECT& wr, const RECT& vis);
+    // Куда «Джинн» может дотянуться — весь монитор Dock. [M] Было — окна Dock: их размер меняется с каждой миниатюрой и
+    // значком, и окно эффекта, заранее стоявшее на месте активного окна (stage), переставлялось в самый миг сворачивания,
+    // а картинка наготове пропадала — мигание (самопроверка: миниатюра ещё уходила из Dock)
+    RECT genieArea() const { return monitor_.rect; }
+    bool lastStandIn_ = false; // последний «Джинн» — из такой картинки (самопроверка)
+    bool lastStandBy_ = false; // …и картинка была нарисована заранее (GenieEffect::standBy)
+    // Картинка активного окна наготове (GenieEffect::standBy): перерисовывается, когда окно перерисовалось, но не чаще
+    // раза в kStandByMs — у окна с видео кадры идут постоянно, а картинке достаточно быть свежей на долю секунды:
+    // при сворачивании сразу следом рисуется и самый свежий кадр
+    static constexpr ULONGLONG kStandByMs = 100;
+    uint64_t standByFrames_ = 0;
+    ULONGLONG standByAt_ = 0;
+    bool standByTimer_ = false;
+    const char* standByWhy_ = nullptr; // последняя причина, по которой картинка не нарисовалась заранее (журнал)
+    ULONGLONG armResumeAt_ = 0; // когда снова выключить анимации Windows у активного окна (suspendArm)
+    HWND watchedWindow_ = nullptr; // чью картинку последней показал сторож сворачиваний (WM_APP_GENIE_WATCHED)
+    void scheduleStandBy();
+    void refreshStandBy();
+    int64_t standInFrom_ = 0, standInTo_ = 0;
+    int labMinRect_ = 0;
+    bool labNoArm_ = false;
     DropTarget* dropTarget_ = nullptr;
     bool tracking_ = false;
     bool fullscreenHidden_ = false;

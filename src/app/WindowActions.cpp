@@ -47,6 +47,7 @@ void App::applyWindowPrefs() {
     InputHooks::get().setWallpaperClick(t.revealDesktopOnClick);
     // «Джинн»: кнопка «Свернуть» и Win+↓ — анимацию Windows выключить до сворачивания (prepareMinimize)
     InputHooks::get().setMinimizeWatch(cfg_.motion().dock.genie.enabled && !t.dock.minimizeIntoAppIcon);
+    dock_.armMinimize(GetForegroundWindow()); // «Джинн» включили или выключили — и у активного окна анимации Windows
     // Сочетания Mission Control: клавиши и кнопки мыши из настроек
     std::vector<InputHooks::Shortcut> list;
     for (size_t i = 0; i < t.missionShortcuts.size(); ++i) {
@@ -136,6 +137,12 @@ void App::minimizeSoon(WPARAM kind, LPARAM point) {
         // Кнопку отпустили: окно сворачивается сейчас или не свернётся вовсе (отпустили мимо) — картинку не держать
         dock_.extendMinimizePrepare(250);
         SetTimer(wnd_, kTimerGenie, 270, nullptr);
+        if (dock_.armSuspended()) dock_.suspendArm(GetForegroundWindow(), 700); // кнопка «Развернуть»: Windows анимирует сейчас
+        return;
+    }
+    if (kind == 3) {
+        // Двойное нажатие по активному окну или Win+↑ ← →: развернёт или прилепит Windows, со своей анимацией
+        dock_.suspendArm(reinterpret_cast<HWND>(point), 700);
         return;
     }
     // Нажатие у правого верхнего угла окна: кнопка ли это «Свернуть» — спрашиваем само окно (так узнаются и кнопки,
@@ -144,8 +151,10 @@ void App::minimizeSoon(WPARAM kind, LPARAM point) {
     HWND w = WindowFromPoint(p);
     HWND root = w ? GetAncestor(w, GA_ROOT) : nullptr;
     DWORD_PTR hit = HTNOWHERE;
-    if (root && SendMessageTimeoutW(root, WM_NCHITTEST, 0, MAKELPARAM((SHORT)p.x, (SHORT)p.y), SMTO_ABORTIFHUNG, 50, &hit) && hit == HTMINBUTTON)
-        prepareMinimize(root, 5000);
+    if (!root || !SendMessageTimeoutW(root, WM_NCHITTEST, 0, MAKELPARAM((SHORT)p.x, (SHORT)p.y), SMTO_ABORTIFHUNG, 50, &hit)) return;
+    if (hit == HTMINBUTTON) prepareMinimize(root, 5000);
+    // «Развернуть»: окно развернёт (или вернёт размер) Windows, когда кнопку отпустят, — со своей анимацией
+    else if (hit == HTMAXBUTTON) dock_.suspendArm(root, 5000);
 }
 
 void App::titleDoubleClick(HWND w) {

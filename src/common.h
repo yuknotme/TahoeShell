@@ -77,6 +77,7 @@ enum : UINT {
     WM_APP_SWITCHER,        // переключатель программ: клавиша из хука (wParam — InputHooks::SwitcherKey)
     WM_APP_MINIMIZE_SOON,   // окно, похоже, вот-вот свернут (хук: wParam 0 — нажатие, 2 — отпускание, lParam — точка; 1 — Win+↓)
     WM_APP_GENIE_READY,     // оболочка → окну «Системных настроек»: «Джинн» готов, сворачивайся (wParam 1 — картинка ждёт)
+    WM_APP_GENIE_WATCHED,   // сторож сворачиваний показал картинку окна (lParam) — Dock проверит, что «Джинн» её подхватил
 };
 
 struct RectF {

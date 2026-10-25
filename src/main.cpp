@@ -11,6 +11,7 @@
 #include "core/Log.h"
 #include "core/Lang.h"
 
+#include <csignal>
 #include <dbghelp.h>
 #include <setupapi.h>
 #include <devguid.h>
@@ -48,6 +49,7 @@ struct Args {
     int openMenu = -1;
     bool exitAfter = false;
     std::wstring selfTest;
+    std::wstring genieLab;   // --genie-lab <папка>: как сворачивается окно, которое программа сворачивает сама (src/app/GenieLab)
     std::wstring appearance; // --appearance light|dark: оформление поверх настроек (только в памяти — для проверок)
     std::wstring lang;       // --lang ru|en: язык интерфейса поверх настроек (снимки и проверки по умолчанию — русский)
     std::wstring accent;     // --accent purple|red|…: цвет акцента поверх настроек (только в памяти — для проверок)
@@ -98,6 +100,7 @@ Args parseArgs() {
         else if (s == L"--open-menu" && i + 1 < argc) a.openMenu = _wtoi(argv[++i]);
         else if (s == L"--exit-after") a.exitAfter = true;
         else if (s == L"--self-test" && i + 1 < argc) a.selfTest = argv[++i];
+        else if (s == L"--genie-lab" && i + 1 < argc) a.genieLab = argv[++i];
         else if (s == L"--appearance" && i + 1 < argc) a.appearance = argv[++i];
         else if (s == L"--lang" && i + 1 < argc) a.lang = argv[++i];
         else if (s == L"--accent" && i + 1 < argc) a.accent = argv[++i];
@@ -187,6 +190,23 @@ LONG WINAPI crashFilter(EXCEPTION_POINTERS* ep) {
         }
     }
     return EXCEPTION_CONTINUE_SEARCH;
+}
+
+// [M] std::terminate (исключение из noexcept, поток без join) и abort() завершают процесс «быстрым отказом»
+// (0xC0000409) мимо фильтра падений — ни дампа, ни строки в crash-log.txt, ни возврата панели задач (лаборатория «Джинна»,
+// 24.10.2026). abort() сначала поднимает SIGABRT — превращаем его в обычное исключение: фильтр запишет, где это было
+constexpr DWORD kAbortException = 0xE0000AB0;
+void onAbortSignal(int) { RaiseException(kAbortException, EXCEPTION_NONCONTINUABLE, 0, nullptr); }
+
+void installCrashHandlers() {
+    SetUnhandledExceptionFilter(crashFilter);
+    signal(SIGABRT, onAbortSignal);
+    // CRT у нас своя (статическая), а системные библиотеки (WinRT, захват окон) — с общей ucrtbase.dll: её abort() —
+    // тоже к нам
+    if (HMODULE ucrt = LoadLibraryExW(L"ucrtbase.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)) {
+        using SignalFn = _crt_signal_t(__cdecl*)(int, _crt_signal_t);
+        if (auto shared = reinterpret_cast<SignalFn>(GetProcAddress(ucrt, "signal"))) shared(SIGABRT, onAbortSignal);
+    }
 }
 
 // Код выхода рабочего процесса, который watchdog завершил из-за зависания
@@ -465,7 +485,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     if (args.app == L"settings") {
         // «Системные настройки» — свой процесс того же exe: своё окно и значок в Dock, падение не роняет оболочку
         g_crashPrefix = L"settings-";
-        SetUnhandledExceptionFilter(crashFilter);
+        installCrashHandlers();
         prefs::LaunchOptions o;
         o.configDir = args.configDir;
         o.shaderDir = args.shaderDir;
@@ -593,12 +613,12 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
 
     HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\TahoeShell.Child");
     if (GetLastError() == ERROR_ALREADY_EXISTS) return 0;
-    SetUnhandledExceptionFilter(crashFilter);
+    installCrashHandlers();
     logInit(appDataDir() + L"\\log.txt");
     // OLE (а не только COM) — для перетаскивания файлов из Проводника на Dock
     if (FAILED(OleInitialize(nullptr))) return 3;
     AppOptions opts{args.configDir, args.shaderDir, args.snapshot, args.hover, args.openMenu, args.exitAfter, args.selfTest, args.appearance,
-                    args.backdrop, args.desktopMenu, args.openCc, args.lang, args.accent, args.iconStyle, args.openSwitcher};
+                    args.backdrop, args.desktopMenu, args.openCc, args.lang, args.accent, args.iconStyle, args.openSwitcher, args.genieLab};
     int code = 0;
     {
         App app;

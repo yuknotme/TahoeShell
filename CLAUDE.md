@@ -31,6 +31,10 @@ C++/WinRT (из Windows SDK) для Windows.Graphics.Capture. Внешних з�
 - Самопроверка: `TahoeShell.exe --child --config <папка> --shaders <папка> --self-test <папка>\` → selftest.log и снимки
   всех окон. `--appearance light|dark` — оформление только в памяти (user.json не трогается); так же `--accent purple|…`
   (цвет акцента) и `--icon-style dark|clear|tinted` (стиль значков Apple).
+- «Джинн» без предупреждения (окно сворачивает сама программа, как Discord/Steam своими кнопками):
+  `TahoeShell.exe --child --config <папка> --shaders <папка> --genie-lab <папка>` → lab.log (по кадрам композитора: пустые
+  кадры, «призрак», время до картинки) и листы кадров *-frames.png. Только пока основной TahoeShell остановлен
+  (`docs/architecture.md` → «Сворачивание окон в Dock»).
 - Выдача Spotlight: `TahoeShell.exe --config <папка> --search-check out.txt "запрос" …` → первые результаты с баллами
   (`docs/architecture.md` → «Spotlight: поиск»).
 - Замер плавности «Системных настроек»: `TahoeShell.exe --app settings --config <папка> --shaders <папка> --bench out.txt`

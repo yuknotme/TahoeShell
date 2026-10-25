@@ -67,6 +67,8 @@ void GenieEffect::init(Device& dev, Config& cfg, std::function<void()> requestFr
 }
 
 void GenieEffect::destroy() {
+    stopWatch();
+    arm(nullptr);
     cancelPrepared();
     if (atEnd_) { // выходим посреди обратного «Джинна» — окно всё равно развернуть
         auto f = std::move(atEnd_);
@@ -102,14 +104,17 @@ bool GenieEffect::ensureWindow(const RECT& bounds) {
         DwmSetWindowAttribute(hwnd_, DWMWA_TRANSITIONS_FORCEDISABLED, &noTransitions, sizeof(noTransitions));
     }
     const int w = std::max<LONG>(1, bounds.right - bounds.left), h = std::max<LONG>(1, bounds.bottom - bounds.top);
-    // Видимое окно на новом месте показало бы прежний кадр — прячем, вызывающий нарисует и покажет (showWithFrame)
-    if (IsWindowVisible(hwnd_) && !EqualRect(&bounds, &bounds_)) ShowWindow(hwnd_, SW_HIDE);
+    // Окно уже там (stage) — каждая миллисекунда на счету: SetWindowPos — около миллисекунды (--genie-lab)
+    if (staged_ && surface_.hwnd() && EqualRect(&bounds, &bounds_)) return true;
+    // Картинка на новом месте показала бы прежний кадр — убираем, вызывающий нарисует и покажет (showWithFrame)
+    if (!EqualRect(&bounds, &bounds_) && surface_.hwnd()) surface_.setContentVisible(false);
     // [M] Сразу под Dock (rec24: у Mac окно уходит под стекло Dock, миниатюра в Dock — поверх него); над Dock воронка
     // ложилась на плашку и значки — «выглядит странно» (пользователь)
     HWND after = under_ && IsWindow(under_) ? under_ : HWND_TOPMOST;
     SetWindowPos(hwnd_, after, bounds.left, bounds.top, w, h, SWP_NOACTIVATE);
     if (!surface_.hwnd()) {
-        if (!surface_.create(*dev_, hwnd_, w, h)) return false;
+        if (!surface_.create(*dev_, hwnd_, w, h, true)) return false; // своё устройство DComp: показывает и сторож
+        surface_.setContentVisible(false);
     } else if (surface_.width() != (UINT)w || surface_.height() != (UINT)h) {
         surface_.resize(w, h);
     }
@@ -189,13 +194,175 @@ bool GenieEffect::ensurePipeline() {
     return sampler_ && blend_ && raster_;
 }
 
-// Анимации DWM окна — снова как были (выключали на время «Джинна»)
+// Анимации DWM окна — снова как были (выключали на время «Джинна»); у активного окна они выключены и так (arm)
 void GenieEffect::restoreTransitions() {
-    setTransitions(transitionsOff_, true);
+    if (transitionsOff_ != armed_) setTransitions(transitionsOff_, true);
     transitionsOff_ = nullptr;
 }
 
-bool GenieEffect::prepare(HWND window, ComPtr<ID3D11Texture2D> frame, const RECT& crop, const RECT& from, const RECT& area, DWORD timeoutMs) {
+void GenieEffect::arm(HWND window) {
+    if (window == armed_) return;
+    const HWND old = armed_;
+    armed_ = window;
+    armSuspended_ = false;
+    // Прежнее активное окно — как было; если его сейчас держит «Джинн», вернёт он сам, когда доиграет
+    if (old && old != prepared_ && old != transitionsOff_) setTransitions(old, true);
+    if (window) setTransitions(window, false);
+}
+
+void GenieEffect::suspendArm(HWND window) {
+    if (!window || window != armed_ || window == prepared_ || window == transitionsOff_) return;
+    armSuspended_ = true;
+    dropStandBy();
+    setTransitions(window, true);
+}
+
+void GenieEffect::resumeArm() {
+    if (!armSuspended_) return;
+    armSuspended_ = false;
+    setTransitions(armed_, false);
+}
+
+void GenieEffect::stage(const RECT& from, const RECT& area) {
+    // Сторож уже показал картинку свернувшегося окна, а поток окон о сворачивании ещё не слышал — окно эффекта не трогать
+    if (!dev_ || active_ || prepared_ || fastShown_.load() || !ensurePipeline()) return;
+    RECT bounds;
+    UnionRect(&bounds, &from, &area);
+    InflateRect(&bounds, 4, 4);
+    if (hwnd_ && staged_ && EqualRect(&bounds, &bounds_)) return;
+    dropStandBy(); // картинка нарисована для прежнего места
+    const bool resized = !hwnd_ || bounds.right - bounds.left != bounds_.right - bounds_.left || bounds.bottom - bounds.top != bounds_.bottom - bounds_.top;
+    if (!ensureWindow(bounds)) return;
+    // Новый размер — сразу и пустой кадр: цепочка кадров «разогрета», и при показе в ней нет старой картинки
+    if (resized && surface_.ready()) {
+        surface_.beginFrame();
+        surface_.present();
+    }
+    // [M] Окно — показанное и пустое (визуал обрезан в ноль — Surface::setContentVisible): картинке останется Present и
+    // Commit. ShowWindow окна эффекта — ~2 мс (--genie-lab), а у свёрнутого без предупреждения окна в запасе 3–5 мс
+    if (!IsWindowVisible(hwnd_)) ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+    staged_ = true;
+}
+
+void GenieEffect::unstage() {
+    staged_ = false;
+    dropStandBy();
+    // [M] Сторож уже показал картинку свернувшегося окна: о смене активного окна поток окон бывает слышит раньше, чем о
+    // сворачивании (--genie-lab, поток окон занят 25 мс) — и прятал окно эффекта вместе с картинкой: три кадра без окна.
+    // Спрячет hideWindow, когда «Джинн» доиграет (или settleFastShow)
+    if (hwnd_ && !active_ && !prepared_ && !fastShown_.load()) ShowWindow(hwnd_, SW_HIDE);
+}
+
+bool GenieEffect::standBy(HWND window, ComPtr<ID3D11Texture2D> frame, const RECT& crop, const RECT& from, const RECT& area) {
+    standByWhy_ = !dev_ || !frame || !window ? "nothing to draw" : active_ || prepared_ ? "genie busy" : !ensurePipeline() ? "no pipeline" : nullptr;
+    if (standByWhy_) return false;
+    stage(from, area);
+    standByWhy_ = !staged_ ? "not staged" : surface_.contentVisible() ? "picture shown" : !surface_.ready() ? "swap chain busy" : nullptr;
+    if (standByWhy_) return false; // цепочка кадров занята — в следующий раз
+    ComPtr<ID3D11ShaderResourceView> srv;
+    if (FAILED(dev_->d3d->CreateShaderResourceView(frame.Get(), nullptr, &srv))) return false;
+    frame_ = std::move(frame);
+    frameSrv_ = std::move(srv);
+    crop_ = crop;
+    from_ = to_ = from;
+    edge_ = DockEdge::Bottom;
+    reverse_ = false;
+    time_ = 0;
+    ID3D11RenderTargetView* rtv = surface_.beginFrame();
+    draw(rtv, surface_.width(), surface_.height(), bounds_); // не идёт — progress() 0: окно на своём месте
+    surface_.present();
+    standBy_ = window;
+    startWatch();
+    fastWindow_ = window; // свернут — сторож покажет её сам, не дожидаясь потока окон
+    return true;
+}
+
+void GenieEffect::dropStandBy() {
+    standBy_ = nullptr;
+    fastWindow_ = nullptr;
+}
+
+// [M] Сторож сворачиваний — свой поток с крючком на EVENT_SYSTEM_MINIMIZESTART. Поток окон бывает занят (стекло под живыми
+// обоями перерисовывается с каждым их кадром, приходят кадры окон), и событие он разбирает позже: --genie-lab — 6.6 мс
+// вместо 3.5, окно уже исчезло, а картинки ещё нет. Сторож только показывает картинку наготове (одна команда своему
+// устройству DComp); всё остальное — как раньше, в потоке окон (Dock::onMinimizeStart → showStandBy)
+namespace {
+std::atomic<GenieEffect*> g_watched{nullptr};
+void CALLBACK watchProc(HWINEVENTHOOK, DWORD, HWND hwnd, LONG idObject, LONG idChild, DWORD, DWORD) {
+    if (idObject != OBJID_WINDOW || idChild != CHILDID_SELF || !hwnd) return;
+    if (GenieEffect* g = g_watched.load()) g->onWatchedMinimize(hwnd);
+}
+} // namespace
+
+void GenieEffect::startWatch() {
+    if (watch_.joinable()) return;
+    g_watched = this;
+    std::atomic<bool> ready{false};
+    watch_ = std::thread([this, &ready] {
+        SetThreadDescription(GetCurrentThread(), L"TahoeShell.GenieWatch");
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+        watchThread_ = GetCurrentThreadId();
+        MSG m;
+        PeekMessageW(&m, nullptr, WM_USER, WM_USER, PM_NOREMOVE); // очередь сообщений — до того, как поток ждут
+        HWINEVENTHOOK hook =
+            SetWinEventHook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZESTART, nullptr, watchProc, 0, 0, WINEVENT_OUTOFCONTEXT);
+        ready = true;
+        while (GetMessageW(&m, nullptr, 0, 0) > 0) DispatchMessageW(&m);
+        if (hook) UnhookWinEvent(hook);
+    });
+    while (!ready) Sleep(1);
+}
+
+void GenieEffect::stopWatch() {
+    g_watched = nullptr;
+    fastWindow_ = nullptr;
+    if (!watch_.joinable()) return;
+    PostThreadMessageW(watchThread_, WM_QUIT, 0, 0);
+    watch_.join();
+}
+
+void GenieEffect::onWatchedMinimize(HWND hwnd) {
+    HWND expected = hwnd;
+    if (!fastWindow_.compare_exchange_strong(expected, nullptr)) return;
+    surface_.setContentVisible(true);
+    LARGE_INTEGER q{};
+    QueryPerformanceCounter(&q);
+    fastShownAt_ = q.QuadPart;
+    fastShown_ = hwnd;
+    if (watchNotify_) PostMessageW(watchNotify_, WM_APP_GENIE_WATCHED, 0, (LPARAM)hwnd);
+}
+
+void GenieEffect::settleFastShow(HWND hwnd) {
+    HWND expected = hwnd;
+    // Сторож показал картинку, а «Джинн» из неё так и не пошёл — убрать, чтобы не осталась на экране
+    if (!hwnd || !fastShown_.compare_exchange_strong(expected, nullptr) || active_ || prepared_) return;
+    surface_.setContentVisible(false);
+    if (!staged_ && hwnd_) ShowWindow(hwnd_, SW_HIDE);
+}
+
+bool GenieEffect::showStandBy(HWND window, DWORD timeoutMs) {
+    // Сторож уже показал её (fastShown_) — подхватываем; иначе показываем сами
+    HWND shown = window;
+    const bool early = window && fastShown_.compare_exchange_strong(shown, nullptr);
+    if (!window || active_ || prepared_ || !frameSrv_ || (!early && (window != standBy_ || !staged_))) {
+        // Сторож показал картинку, а «Джинну» из неё не идти — убрать, если окно эффекта ничем другим не занято
+        if (early && !active_ && !prepared_) surface_.setContentVisible(false);
+        return false;
+    }
+    surface_.setContentVisible(true);
+    dropStandBy();
+    shownByWatch_ = early;
+    // Как после prepare(): «Джинн» продолжится из этой картинки (launch), даже если свежего кадра окна взять не выйдет, —
+    // показанная картинка не останется на экране сама по себе
+    prepared_ = window;
+    preparedUntil_ = GetTickCount64() + timeoutMs;
+    tookPrepared_ = false;
+    setTransitions(window, false);
+    return true;
+}
+
+bool GenieEffect::prepare(HWND window, ComPtr<ID3D11Texture2D> frame, const RECT& crop, const RECT& from, const RECT& area, DWORD timeoutMs,
+                          bool waitShown) {
     if (!dev_ || !frame || !window || !IsWindow(window) || active_) return false;
     if (!ensurePipeline()) return false;
     if (prepared_ && prepared_ != window) cancelPrepared();
@@ -204,7 +371,9 @@ bool GenieEffect::prepare(HWND window, ComPtr<ID3D11Texture2D> frame, const RECT
     RECT bounds;
     UnionRect(&bounds, &from, &area);
     InflateRect(&bounds, 4, 4);
+    mark(-1);
     if (!ensureWindow(bounds)) return false;
+    mark(0);
     frame_ = std::move(frame);
     frameSrv_ = std::move(srv);
     crop_ = crop;
@@ -216,7 +385,7 @@ bool GenieEffect::prepare(HWND window, ComPtr<ID3D11Texture2D> frame, const RECT
     preparedUntil_ = GetTickCount64() + timeoutMs;
     tookPrepared_ = false;
     showWithFrame();
-    DwmFlush(); // картинка уже на экране, когда окно начнут сворачивать (своё «Скрыть» сворачивает сразу следом)
+    if (waitShown) DwmFlush(); // картинка уже на экране, когда окно начнут сворачивать (своё «Скрыть» сворачивает сразу следом)
     return true;
 }
 
@@ -248,7 +417,7 @@ void GenieEffect::extendPrepared(DWORD timeoutMs) {
 
 void GenieEffect::cancelPrepared() {
     if (!prepared_) return;
-    setTransitions(prepared_, true);
+    if (prepared_ != armed_) setTransitions(prepared_, true);
     prepared_ = nullptr;
     if (active_) return;
     frame_.Reset();
@@ -485,31 +654,50 @@ bool GenieEffect::drawInto(ID3D11RenderTargetView* rtv, UINT w, UINT h, const RE
 
 void GenieEffect::render() { renderFrame(false); }
 
+void GenieEffect::mark(int slot) {
+    LARGE_INTEGER q{}, f{};
+    QueryPerformanceCounter(&q);
+    QueryPerformanceFrequency(&f);
+    if (slot >= 0 && slot < 5) timing_[slot] = (double)(q.QuadPart - timingMark_) * 1000.0 / (double)f.QuadPart;
+    timingMark_ = q.QuadPart;
+}
+
 bool GenieEffect::renderFrame(bool wait) {
     if (!visible() || !dirty_ || !surface_.hwnd() || !frameSrv_) return false;
     if (!(wait ? surface_.waitReady(50) : surface_.ready())) return false;
+    mark(1);
     dirty_ = false;
+    dropStandBy(); // в цепочке — уже другой кадр
     ID3D11RenderTargetView* rtv = surface_.beginFrame();
     draw(rtv, surface_.width(), surface_.height(), bounds_);
+    mark(2);
     surface_.present();
+    mark(3);
     return true;
 }
 
-// [M] Окно эффекта показывается только с уже нарисованным кадром, а прячется с пустым: в цепочке DComp остаётся
-// последний показанный кадр, и при показе окна (на новом месте и другого размера) Windows на кадр-другой выводила его —
-// смещённую копию окна перед сворачиванием (замедленная съёмка пользователя, ~17 мс). Нечем нарисовать — не показываем
+// [M] Картинка эффекта показывается только с уже нарисованным кадром, а убирается с пустым: в цепочке DComp остаётся
+// последний показанный кадр, и при показе на новом месте и другого размера Windows на кадр-другой выводила его —
+// смещённую копию окна перед сворачиванием (замедленная съёмка пользователя, ~17 мс). Нечем нарисовать — не показываем.
+// Показ — снять обрезку визуала (окно уже показано пустым — stage) или ShowWindow, если окно спрятано
 void GenieEffect::showWithFrame() {
     dirty_ = true;
-    if (renderFrame(true) && !IsWindowVisible(hwnd_)) ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+    if (renderFrame(true)) {
+        surface_.setContentVisible(true);
+        if (!IsWindowVisible(hwnd_)) ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+    }
+    mark(4);
 }
 
 void GenieEffect::hideWindow() {
     if (!hwnd_) return;
+    dropStandBy();
+    surface_.setContentVisible(false);
     if (surface_.hwnd() && surface_.ready()) {
         surface_.beginFrame();
         surface_.present();
     }
-    ShowWindow(hwnd_, SW_HIDE);
+    if (!staged_) ShowWindow(hwnd_, SW_HIDE);
 }
 
 } // namespace tahoe

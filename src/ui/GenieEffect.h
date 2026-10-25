@@ -2,6 +2,9 @@
 #include "core/Config.h"
 #include "render/Surface.h"
 
+#include <atomic>
+#include <thread>
+
 namespace tahoe {
 
 // «Джинн» при сворачивании окна (как в macOS): снимок окна вытягивается в воронку к своему месту в Dock
@@ -43,13 +46,51 @@ public:
     // заранее, на его же месте («ожидание»): окно исчезает под ней, и «Джинн» продолжается из неё (launch).
     // area — куда «Джинн» дотянется (Dock), чтобы окно эффекта потом не менять. Не свернули к сроку — картинка уходит,
     // анимации возвращаются (expirePrepared)
-    bool prepare(HWND window, ComPtr<ID3D11Texture2D> frame, const RECT& crop, const RECT& from, const RECT& area, DWORD timeoutMs);
+    // waitShown — вернуться, когда картинка уже на экране (своё «Скрыть» сворачивает сразу следом); окну, которое уже
+    // свернулось, ждать нечего
+    bool prepare(HWND window, ComPtr<ID3D11Texture2D> frame, const RECT& crop, const RECT& from, const RECT& area, DWORD timeoutMs,
+                 bool waitShown = true);
+    // Окно эффекта — заранее на месте активного окна (Dock::armMinimize): если его свернут без предупреждения, картинке
+    // останется только нарисоваться. [M] --genie-lab: окно исчезает через 7–10 мс после ShowWindow, Dock узнаёт об этом
+    // через ~4 мс, а перестановка окна эффекта и новый размер его цепочки кадров съедали ещё несколько — кадр-два без окна
+    void stage(const RECT& from, const RECT& area);
+    void unstage(); // активного окна нет — окно эффекта прячется совсем (полноэкранная программа и т. п.)
+    // [M] Картинка активного окна — заранее нарисована в окне эффекта, но не показана (Dock::refreshStandBy). Окно,
+    // свёрнутое без предупреждения, исчезает через 8–10 мс после ShowWindow, а Windows сообщает о сворачивании через
+    // 4–6 мс: на рисование в запасе 2–5 мс, и в половине прогонов --genie-lab выходил кадр без окна. Готовую картинку
+    // показать — одна команда композитору (showStandBy)
+    bool standBy(HWND window, ComPtr<ID3D11Texture2D> frame, const RECT& crop, const RECT& from, const RECT& area);
+    bool showStandBy(HWND window, DWORD timeoutMs); // показана — окно в ожидании, как после prepare()
+    HWND standingBy() const { return standBy_; }
+    const char* standByFailure() const { return standByWhy_; } // почему последний standBy() не нарисовал (журнал)
+    // Поток сторожа (EVENT_SYSTEM_MINIMIZESTART): окно со своей картинкой наготове свернулось — показать её сразу
+    void onWatchedMinimize(HWND hwnd);
+    // Поток окон, после разбора сворачивания окна: сторож показал его картинку, а «Джинн» из неё не пошёл — убрать
+    void settleFastShow(HWND hwnd);
+    void setWatchNotify(HWND window) { watchNotify_ = window; } // сюда — WM_APP_GENIE_WATCHED (Dock: страховка)
+    bool shownByWatch() const { return shownByWatch_; } // последнюю картинку наготове показал сторож (журнал)
+    int64_t watchShownAt() const { return fastShownAt_; } // когда (QPC; проверка --genie-lab)
+    // Сколько заняли части последнего prepare(), мс: окно эффекта на место, ожидание цепочки кадров, рисование, Present,
+    // показ окна (журнал сворачиваний без предупреждения)
+    const double* lastTiming() const { return timing_; }
     bool launch(HWND window, const RECT& to, DockEdge edge); // подготовленное окно свернулось: «Джинн» к месту to
     void extendPrepared(DWORD timeoutMs);                    // отпустили кнопку: ждать сворачивания не дольше этого
     void cancelPrepared();
     bool expirePrepared(); // true — ещё ждём сворачивания
     HWND prepared() const { return prepared_; }
     bool tookPrepared() const { return tookPrepared_; } // последний «Джинн» — из ожидания (самопроверка)
+    // [M] Активное окно (Dock::armMinimize, при каждой его смене): анимации Windows у него выключены всё время, пока оно
+    // активное. Свернуть окно можно чем угодно — кнопкой, которую программа рисует сама (Discord, Steam: WM_NCHITTEST
+    // там — HTCLIENT, не HTMINBUTTON), её сочетанием клавиш, самой программой; заранее об этом не узнать, а выключенные
+    // во время сворачивания — поздно: Windows ~0.2 с растворяет окно на месте, и этот «призрак» видно вокруг воронки
+    // (видео пользователя). Так «призрака» нет ни у какой программы. nullptr — ни у какого окна
+    void arm(HWND window);
+    HWND armed() const { return armSuspended_ ? nullptr : armed_; }
+    // Активное окно разворачивают, возвращают размер, прилепляют к краю — это анимирует Windows: её анимации у него — на
+    // время включить (Dock::suspendArm). Свернуть его в это время — как неподготовленное окно (растворение Windows)
+    void suspendArm(HWND window);
+    void resumeArm();
+    bool armSuspended() const { return armSuspended_; }
 
 private:
     static LRESULT CALLBACK wndProc(HWND, UINT, WPARAM, LPARAM);
@@ -59,8 +100,8 @@ private:
     void buildMesh(float t, const RECT& target, std::vector<float>& verts) const;
     bool draw(ID3D11RenderTargetView* rtv, UINT w, UINT h, const RECT& target);
     bool renderFrame(bool wait);
-    void showWithFrame(); // показать окно эффекта — только с уже нарисованным кадром
-    void hideWindow();    // спрятать, оставив в нём пустой кадр
+    void showWithFrame(); // показать картинку эффекта — только с уже нарисованным кадром
+    void hideWindow();    // убрать картинку (окно прячется, если не stage), оставив в цепочке пустой кадр
     void restoreTransitions();
 
     Device* dev_ = nullptr;
@@ -82,9 +123,27 @@ private:
     double shownFor_ = 0;             // сколько окно уже развёрнуто под последним кадром
     HWND transitionsOff_ = nullptr; // окно, у которого на время «Джинна» выключены анимации DWM
     HWND prepared_ = nullptr;       // окно в ожидании: анимации DWM выключены, его картинка — на его месте
+    HWND armed_ = nullptr;          // активное окно: анимации DWM выключены, пока оно активное (arm)
+    bool armSuspended_ = false;     // …но сейчас включены (suspendArm)
     ULONGLONG preparedUntil_ = 0;
     bool tookPrepared_ = false;
     bool dirty_ = false;
+    bool staged_ = false; // окно эффекта показано, пустое, на месте активного окна (stage)
+    HWND standBy_ = nullptr; // чья картинка нарисована в цепочке кадров наготове (standBy)
+    void dropStandBy();
+    // Сторож сворачиваний (свой поток): чью картинку наготове он может показать сам и какую уже показал
+    std::atomic<HWND> fastWindow_{nullptr}, fastShown_{nullptr};
+    std::atomic<int64_t> fastShownAt_{0};
+    HWND watchNotify_ = nullptr;
+    bool shownByWatch_ = false;
+    std::thread watch_;
+    DWORD watchThread_ = 0;
+    void startWatch();
+    void stopWatch();
+    const char* standByWhy_ = nullptr;
+    double timing_[5] = {};
+    int64_t timingMark_ = 0;
+    void mark(int slot); // timing_[slot] — мс с прошлой отметки
     // Конвейер
     ComPtr<ID3D11VertexShader> vs_;
     ComPtr<ID3D11PixelShader> ps_;

@@ -54,7 +54,7 @@ class WindowCaptures {
 public:
     static constexpr WPARAM kFrames = 0;  // WM_APP_WINCAPTURE: пришли кадры
     static constexpr WPARAM kService = 1; // WM_APP_WINCAPTURE: есть что запустить или остановить
-    static constexpr ULONGLONG kGraceMs = 1500; // ненужный захват живёт ещё столько (кадр для сворачивания)
+    static constexpr ULONGLONG kGraceMs = 1500; // ненужный захват живёт ещё столько (кадр для сворачивания) — с того мига, как стал не нужен
 
     void init(Device& dev, HWND notify);
     // Захват этого окна нужен: запустится в service(), если его ещё нет
@@ -89,6 +89,7 @@ private:
     std::vector<std::unique_ptr<WindowCapture>> graveyard_; // ждут остановки в service()
     std::vector<Pending> pending_;                          // ждут запуска в service()
     std::unordered_map<HWND, ULONGLONG> lastWanted_;        // когда захват был нужен в последний раз
+    std::vector<HWND> kept_;                                // список нужных окон прошлого prune()
     std::unordered_map<HWND, ULONGLONG> failedAt_; // окна, захват которых не удался: не пробовать чаще раза в секунду
     bool servicing_ = false, servicePosted_ = false;
 };

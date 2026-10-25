@@ -61,6 +61,14 @@ private:
     bool movedPending_ = false;
     bool foregroundPending_ = false;
     bool moveStartPending_ = false;
+    std::vector<HWND> minimizeStarts_; // EVENT_SYSTEM_MINIMIZESTART, ещё не разобранные
+public:
+    int64_t lastMinimizeEventQpc = 0; // когда пришло последнее EVENT_SYSTEM_MINIMIZESTART (проверка --genie-lab)
+    // Проверка --genie-lab: за этим окном — когда о его сворачивании сказали другие события (первые после clearLab)
+    HWND labWatch = nullptr;
+    int64_t labIconicMoveQpc = 0, labForegroundQpc = 0;
+private:
+    void flushMinimizeStarts();
     HWND moving_ = nullptr;
     bool inRescan_ = false, rescanAgain_ = false;
     void rescanOnce();

@@ -3,7 +3,7 @@
 
 namespace tahoe {
 
-bool Surface::create(Device& dev, HWND hwnd, UINT width, UINT height) {
+bool Surface::create(Device& dev, HWND hwnd, UINT width, UINT height, bool ownComposition) {
     dev_ = &dev;
     hwnd_ = hwnd;
     width_ = wantW_ = std::max(1u, width);
@@ -29,11 +29,16 @@ bool Surface::create(Device& dev, HWND hwnd, UINT width, UINT height) {
     swap_->SetMaximumFrameLatency(1); // минимальная задержка: максимум один кадр в очереди
     waitable_ = swap_->GetFrameLatencyWaitableObject();
 
-    if (FAILED(dev.dcomp->CreateTargetForHwnd(hwnd, TRUE, &target_))) return false;
-    dev.dcomp->CreateVisual(&visual_);
-    visual_->SetContent(swap_.Get());
-    target_->SetRoot(visual_.Get());
-    dev.dcomp->Commit();
+    dcomp_ = dev.dcomp;
+    if (ownComposition && FAILED(DCompositionCreateDevice(dev.dxgi.Get(), IID_PPV_ARGS(dcomp_.ReleaseAndGetAddressOf())))) return false;
+    {
+        std::lock_guard lock(dcompLock_);
+        if (FAILED(dcomp_->CreateTargetForHwnd(hwnd, TRUE, &target_))) return false;
+        dcomp_->CreateVisual(&visual_);
+        visual_->SetContent(swap_.Get());
+        target_->SetRoot(visual_.Get());
+        dcomp_->Commit();
+    }
     return createTargets();
 }
 
@@ -41,9 +46,11 @@ void Surface::destroy() {
     releaseTargets();
     if (waitable_) CloseHandle(waitable_);
     waitable_ = nullptr;
+    std::lock_guard lock(dcompLock_);
     visual_.Reset();
     target_.Reset();
     swap_.Reset();
+    dcomp_.Reset();
 }
 
 bool Surface::createTargets() {
@@ -111,10 +118,20 @@ ID3D11RenderTargetView* Surface::beginFrame() {
 }
 
 void Surface::setOffset(float x, float y) {
-    if (!visual_ || !dev_) return;
+    std::lock_guard lock(dcompLock_);
+    if (!visual_ || !dcomp_) return;
     visual_->SetOffsetX(x);
     visual_->SetOffsetY(y);
-    dev_->dcomp->Commit();
+    dcomp_->Commit();
+}
+
+void Surface::setContentVisible(bool on) {
+    std::lock_guard lock(dcompLock_);
+    if (!visual_ || !dcomp_ || on == contentVisible_) return;
+    contentVisible_ = on;
+    if (on) visual_->SetClip(static_cast<IDCompositionClip*>(nullptr));
+    else visual_->SetClip(D2D_RECT_F{0, 0, 0, 0});
+    dcomp_->Commit();
 }
 
 void Surface::finish() {
