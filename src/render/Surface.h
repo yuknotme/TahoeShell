@@ -40,6 +40,13 @@ public:
     // (IDCompositionEffectGroup): картинка с ним не появлялась вовсе (--genie-lab)
     void setContentVisible(bool on);
     bool contentVisible() const { return contentVisible_.load(); }
+    // [M] Подкладка (GenieEffect::underlay): то же содержимое — ещё и в другом окне (своя цель на том же устройстве DComp),
+    // со сдвигом; одна цепочка кадров у двух визуалов — DirectComposition так умеет (--genie-lab). Только с ownComposition.
+    // Показ основного содержимого (setContentVisible(true)) убирает подкладку той же командой композитору: нет кадра ни
+    // без обоих, ни с обоими
+    bool addMirror(HWND hwnd);
+    void setMirror(bool on, float offsetX = 0, float offsetY = 0);
+    bool mirrorVisible() const { return mirrorOn_.load(); }
 
     UINT width() const { return width_; }
     UINT height() const { return height_; }
@@ -68,6 +75,9 @@ private:
     ComPtr<IDCompositionDevice> dcomp_; // общее устройство (Device::dcomp) или своё (ownComposition)
     std::mutex dcompLock_;              // вызовы dcomp_ и визуала — по одному (ownComposition: из разных потоков)
     ComPtr<IDCompositionVisual> visual_;
+    ComPtr<IDCompositionTarget> mirrorTarget_; // подкладка (addMirror)
+    ComPtr<IDCompositionVisual> mirror_;
+    std::atomic<bool> mirrorOn_{false};
 };
 
 } // namespace tahoe

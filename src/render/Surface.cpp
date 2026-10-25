@@ -47,6 +47,9 @@ void Surface::destroy() {
     if (waitable_) CloseHandle(waitable_);
     waitable_ = nullptr;
     std::lock_guard lock(dcompLock_);
+    mirror_.Reset();
+    mirrorTarget_.Reset();
+    mirrorOn_ = false;
     visual_.Reset();
     target_.Reset();
     swap_.Reset();
@@ -127,10 +130,45 @@ void Surface::setOffset(float x, float y) {
 
 void Surface::setContentVisible(bool on) {
     std::lock_guard lock(dcompLock_);
-    if (!visual_ || !dcomp_ || on == contentVisible_) return;
+    if (!visual_ || !dcomp_) return;
+    const bool dropMirror = on && mirrorOn_ && mirror_;
+    if (on == contentVisible_ && !dropMirror) return;
     contentVisible_ = on;
     if (on) visual_->SetClip(static_cast<IDCompositionClip*>(nullptr));
     else visual_->SetClip(D2D_RECT_F{0, 0, 0, 0});
+    if (dropMirror) {
+        mirror_->SetClip(D2D_RECT_F{0, 0, 0, 0});
+        mirrorOn_ = false;
+    }
+    dcomp_->Commit();
+}
+
+bool Surface::addMirror(HWND hwnd) {
+    std::lock_guard lock(dcompLock_);
+    if (mirror_) return true;
+    if (!dcomp_ || !swap_ || FAILED(dcomp_->CreateTargetForHwnd(hwnd, TRUE, &mirrorTarget_))) return false;
+    if (FAILED(dcomp_->CreateVisual(&mirror_))) {
+        mirrorTarget_.Reset();
+        return false;
+    }
+    mirror_->SetContent(swap_.Get());
+    mirror_->SetClip(D2D_RECT_F{0, 0, 0, 0});
+    mirrorTarget_->SetRoot(mirror_.Get());
+    mirrorOn_ = false;
+    return SUCCEEDED(dcomp_->Commit());
+}
+
+void Surface::setMirror(bool on, float offsetX, float offsetY) {
+    std::lock_guard lock(dcompLock_);
+    if (!mirror_ || !dcomp_ || (!on && !mirrorOn_)) return;
+    if (on) {
+        mirror_->SetOffsetX(offsetX);
+        mirror_->SetOffsetY(offsetY);
+        mirror_->SetClip(static_cast<IDCompositionClip*>(nullptr));
+    } else {
+        mirror_->SetClip(D2D_RECT_F{0, 0, 0, 0});
+    }
+    mirrorOn_ = on;
     dcomp_->Commit();
 }
 

@@ -33,6 +33,7 @@ struct DockItem {
     // из Dock. crop — окно в пикселях кадра
     ComPtr<ID3D11Texture2D> genieFrame;
     RECT genieCrop{};
+    RECT genieRect{}; // где окно стояло на экране, когда свернулось, — туда оно и развернётся
     ULONGLONG genieAt = 0; // когда свернули — лишние кадры (больше kGenieFramesKept) отдаём с самых старых
     double age = 0;                    // секунд с появления
 
@@ -137,6 +138,13 @@ public:
     // (GenieEffect::suspendArm); повторный вызов задаёт новый срок
     void suspendArm(HWND window, DWORD ms);
     bool armSuspended() const { return genie_.armSuspended(); }
+    // Нажали у правого верхнего угла активного окна, не по кнопкам Windows (HTCLIENT): может быть кнопка «Свернуть»,
+    // которую программа рисует сама. Картинка окна — под ним (GenieEffect::underlay), и её не перерисовывать до
+    // сворачивания (Steam закрашивает окно чёрным, едва нажали его «Свернуть»). endUnderlay — не свернули (App, после
+    // отпускания)
+    void underlayPress(HWND window);
+    void endUnderlay();
+    void setLabNoUnderlay(bool on) { labNoUnderlay_ = on; } // --genie-lab: без подкладки (для сравнения)
     // Проверка (--genie-lab): чем отвечать Windows на HSHELL_GETMINRECT неподготовленного окна — 0 его место, 1 пустой
     // прямоугольник в его середине, 2 ничем
     void setLabMinRect(int mode) { labMinRect_ = mode; }
@@ -188,6 +196,8 @@ public:
         bool genieStandBy = false;     // …и была нарисована заранее
         int64_t standInFrom = 0, standInTo = 0; // QPC: когда Dock узнал о таком сворачивании и когда картинка встала
         int64_t watchShownAt = 0;               // QPC: когда её показал сторож (GenieEffect::onWatchedMinimize)
+        bool genieUnderlay = false;             // картинка активного окна лежит под ним (GenieEffect::underlay)
+        RECT reverseTo{};                       // куда шёл последний обратный «Джинн» (место окна на экране)
         bool landing = false;          // отпущенная иконка ещё летит на место
         int backdropRegion = -1;       // область стекла Dock в Backdrop монитора
     };
@@ -362,12 +372,15 @@ private:
     // Окно развернули в конце обратного «Джинна» — с какого мига ждём, что оно нарисует своё содержимое
     HWND revealWindow_ = nullptr;
     ULONGLONG revealSince_ = 0;
+    RECT lastReverseTo_{};
     void checkReveal();
     void scheduleStandBy();
     void refreshStandBy();
     int64_t standInFrom_ = 0, standInTo_ = 0;
     int labMinRect_ = 0;
     bool labNoArm_ = false;
+    bool labNoUnderlay_ = false;
+    ULONGLONG holdStandByUntil_ = 0; // картинку наготове до этого срока не перерисовывать (underlayPress)
     DropTarget* dropTarget_ = nullptr;
     bool tracking_ = false;
     bool fullscreenHidden_ = false;

@@ -821,7 +821,8 @@ void App::startSelfTest() {
         testWindow_ = nullptr;
         const RECT& mr = dockMonitor_.rect;
         const RECT r{(mr.left + mr.right) / 2 - 330, mr.top + 160, (mr.left + mr.right) / 2 + 330, mr.top + 600};
-        if (g_foreign.start(r, RGB(230, 30, 200))) activateWindowNow(g_foreign.hwnd());
+        // Без системной рамки, как Steam: у таких окон нет и невидимых рамок по краям
+        if (g_foreign.start(r, RGB(230, 30, 200), true)) activateWindowNow(g_foreign.hwnd());
     }});
     // Своё окно о смене активного окна WindowTracker не сообщает (WINEVENT_SKIPOWNPROCESS) — чужие Dock берёт под защиту
     // сам (onForeground → armMinimize); захват — как у активного окна
@@ -848,6 +849,9 @@ void App::startSelfTest() {
         minimizeSoon(0, pressAt());
     }});
     S.push_back({60, [=]() mutable {
+        // [M] Подкладка: Windows убирает окно с экрана раньше, чем сообщает о сворачивании, — картинка, показанная по
+        // событию, в каждом 5–10-м сворачивании опаздывала на кадр (самопроверка, --genie-lab); лежащая под окном — нет
+        if (!noScreen) check(dock_.testInfo().genieUnderlay, "pressing near the top right of the window lays its picture under it (in case it minimizes now)");
         minimizeSoon(2, pressAt());
         if (!noScreen) g_foreign.minimize();
     }});
@@ -893,6 +897,20 @@ void App::startSelfTest() {
     // [M] Своя кнопка программы: первое сворачивание без предупреждения запомнило, где её нажали, — следующее нажатие там
     // готовит «Джинна» заранее, как HTMINBUTTON (Steam закрашивает окно чёрным, едва её нажали, — раньше события Windows)
     S.push_back({1300, [=]() mutable {
+        // [M] Обратный «Джинн» кончается ровно на месте окна: у окна без рамки (Steam) картинка выходила на 16 px уже и на 8
+        // ниже — угаданные невидимые рамки, — и в конце содержимое прыгало (видео пользователя)
+        if (!noScreen) {
+            RECT vis{};
+            DwmGetWindowAttribute(g_foreign.hwnd(), DWMWA_EXTENDED_FRAME_BOUNDS, &vis, sizeof(vis));
+            const RECT to = dock_.testInfo().reverseTo;
+            char buf[160];
+            snprintf(buf, sizeof(buf), "reverse genie ended at %ld,%ld-%ld,%ld, the window is at %ld,%ld-%ld,%ld", to.left, to.top, to.right, to.bottom,
+                     vis.left, vis.top, vis.right, vis.bottom);
+            note(buf);
+            check(std::abs(to.left - vis.left) <= 1 && std::abs(to.top - vis.top) <= 1 && std::abs(to.right - vis.right) <= 1 &&
+                      std::abs(to.bottom - vis.bottom) <= 1,
+                  "the reverse genie ends exactly where the window appears (a window without a system frame, like Steam)");
+        }
         captures_.want(g_foreign.hwnd(), 0);
         dock_.armMinimize(g_foreign.hwnd());
     }});
@@ -909,6 +927,103 @@ void App::startSelfTest() {
         const auto t = dock_.testInfo();
         check(t.genie && t.geniePrepared && !t.genieStandIn,
               "…and the next press of that button prepares the genie in advance, like a standard minimize button");
+    }});
+    // [M] Подкладка не остаётся на виду, если окно не свернулось: нажали не по «Свернуть» (её убирают после отпускания),
+    // окно сдвинулось само, спряталось само (как закрытое) — сторож убирает её сразу. Нажатие — не там, где запомненная
+    // кнопка. На записи экрана в месте, откуда окно ушло, его цвет — не дольше кадра после того, как оно ушло
+    auto pressElse = [] {
+        RECT r{};
+        GetWindowRect(g_foreign.hwnd(), &r);
+        return MAKELPARAM((SHORT)(r.right - 150), (SHORT)(r.top + 60));
+    };
+    auto rearm = [=]() mutable {
+        captures_.want(g_foreign.hwnd(), 0);
+        activateWindowNow(g_foreign.hwnd());
+        dock_.armMinimize(g_foreign.hwnd());
+        RedrawWindow(g_foreign.hwnd(), nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+    };
+    // Сколько кадров после того, как окно ушло само, в точке p ещё его цвет — и последний когда (мс)
+    auto leftBehind = [](POINT p, double& last) {
+        const double at = g_testProbe.msAtQpc(g_foreign.actionQpc());
+        int n = 0;
+        last = -1;
+        for (const auto& f : g_testProbe.frames()) {
+            const double ms = f.ms - at;
+            if (ms < 0 || ms > 250) continue;
+            const uint32_t c = g_testProbe.colorAt(f, p);
+            if (std::abs((int)((c >> 16) & 255) - 230) <= 40 && std::abs((int)((c >> 8) & 255) - 30) <= 40 && std::abs((int)(c & 255) - 200) <= 40) {
+                ++n;
+                last = ms;
+            }
+        }
+        return n;
+    };
+    S.push_back({1000, [=]() mutable {
+        if (!noScreen) activateWindow(g_foreign.hwnd()); // из миниатюры — обратный «Джинн»
+    }});
+    S.push_back({1300, rearm});
+    S.push_back({500, [=]() mutable {
+        if (noScreen) return;
+        minimizeSoon(0, pressElse());
+        check(dock_.testInfo().genieUnderlay, "…a press elsewhere in that corner lays it under the window too");
+        minimizeSoon(2, pressElse());
+    }});
+    S.push_back({500, [=]() mutable {
+        if (noScreen) return;
+        check(!dock_.testInfo().genieUnderlay && !IsIconic(g_foreign.hwnd()), "…and takes it away when the window did not minimize");
+        RECT r{};
+        GetWindowRect(g_foreign.hwnd(), &r);
+        g_testProbe.start(dockMonitor_.handle, r, 2);
+    }});
+    S.push_back({200, [=]() mutable {
+        if (noScreen) return;
+        minimizeSoon(0, pressElse());
+    }});
+    S.push_back({60, [=]() mutable {
+        if (noScreen) return;
+        minimizeSoon(2, pressElse());
+        g_foreign.moveBy(300);
+    }});
+    S.push_back({300, [=]() mutable {
+        if (noScreen) return;
+        g_testProbe.stop();
+        RECT r{};
+        GetWindowRect(g_foreign.hwnd(), &r);
+        double last = -1;
+        const int n = leftBehind(POINT{r.left - 300 + 40, r.bottom - 40}, last);
+        char b[128];
+        snprintf(b, sizeof(b), "window moved itself: its color stayed where it was in %d frames (last %.1f ms after)", n, last);
+        note(b);
+        check(n <= 2 && last < 9, "…a window that moved itself leaves no picture of itself behind");
+        g_foreign.moveBy(-300);
+    }});
+    S.push_back({400, rearm});
+    S.push_back({500, [=]() mutable {
+        if (noScreen) return;
+        RECT r{};
+        GetWindowRect(g_foreign.hwnd(), &r);
+        g_testProbe.start(dockMonitor_.handle, r, 2);
+    }});
+    S.push_back({200, [=]() mutable {
+        if (noScreen) return;
+        minimizeSoon(0, pressElse());
+    }});
+    S.push_back({60, [=]() mutable {
+        if (noScreen) return;
+        minimizeSoon(2, pressElse());
+        g_foreign.hide();
+    }});
+    S.push_back({300, [=]() mutable {
+        if (noScreen) return;
+        g_testProbe.stop();
+        RECT r{};
+        GetWindowRect(g_foreign.hwnd(), &r);
+        double last = -1;
+        const int n = leftBehind(POINT{(r.left + r.right) / 2, r.top + 100}, last);
+        char b[128];
+        snprintf(b, sizeof(b), "window hid itself: its color stayed in %d frames (last %.1f ms after)", n, last);
+        note(b);
+        check(n <= 2 && last < 9, "…and one that closed itself leaves no picture of itself behind");
     }});
     S.push_back({1000, [=]() mutable { g_foreign.stop(); }});
     // «Джинн» к Dock слева: воронка течёт влево, к месту миниатюры (снимок экрана на середине); потом Dock — снова внизу

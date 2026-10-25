@@ -3,8 +3,8 @@
 namespace tahoe {
 
 namespace {
-constexpr UINT WM_FOREIGN_MINIMIZE = WM_APP + 1, WM_FOREIGN_QUIT = WM_APP + 2;
-constexpr wchar_t kColorProp[] = L"TahoeShell.ForeignColor", kQpcProp[] = L"TahoeShell.ForeignQpc";
+constexpr UINT WM_FOREIGN_MINIMIZE = WM_APP + 1, WM_FOREIGN_QUIT = WM_APP + 2, WM_FOREIGN_MOVE = WM_APP + 3, WM_FOREIGN_HIDE = WM_APP + 4;
+constexpr wchar_t kColorProp[] = L"TahoeShell.ForeignColor", kQpcProp[] = L"TahoeShell.ForeignQpc", kFramelessProp[] = L"TahoeShell.Frameless";
 
 LRESULT CALLBACK foreignProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
@@ -21,11 +21,24 @@ LRESULT CALLBACK foreignProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_ERASEBKGND:
         return 1;
-    case WM_FOREIGN_MINIMIZE: {
+    case WM_NCCALCSIZE:
+        if (wp && GetPropW(h, kFramelessProp)) return 0; // всё окно — содержимое, невидимых рамок нет
+        break;
+    case WM_FOREIGN_MINIMIZE:
+    case WM_FOREIGN_MOVE:
+    case WM_FOREIGN_HIDE: {
         LARGE_INTEGER q{};
         QueryPerformanceCounter(&q);
         reinterpret_cast<std::atomic<int64_t>*>(GetPropW(h, kQpcProp))->store(q.QuadPart);
-        ShowWindow(h, SW_MINIMIZE);
+        if (msg == WM_FOREIGN_MINIMIZE) {
+            ShowWindow(h, SW_MINIMIZE);
+        } else if (msg == WM_FOREIGN_HIDE) {
+            ShowWindow(h, SW_HIDE);
+        } else {
+            RECT r{};
+            GetWindowRect(h, &r);
+            SetWindowPos(h, nullptr, r.left + (int)(INT_PTR)wp, r.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
         return 0;
     }
     case WM_FOREIGN_QUIT:
@@ -36,10 +49,10 @@ LRESULT CALLBACK foreignProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 }
 } // namespace
 
-bool ForeignWindow::start(const RECT& rect, COLORREF color) {
+bool ForeignWindow::start(const RECT& rect, COLORREF color, bool frameless) {
     stop();
     std::atomic<bool> ready{false};
-    thread_ = std::thread([&, rect, color] {
+    thread_ = std::thread([&, rect, color, frameless] {
         HINSTANCE inst = GetModuleHandleW(nullptr);
         WNDCLASSEXW wc{sizeof(wc)};
         wc.lpfnWndProc = foreignProc;
@@ -49,6 +62,10 @@ bool ForeignWindow::start(const RECT& rect, COLORREF color) {
         RegisterClassExW(&wc);
         HWND h = CreateWindowExW(0, wc.lpszClassName, L"Чужое окно TahoeShell", WS_OVERLAPPEDWINDOW, rect.left, rect.top, rect.right - rect.left,
                                  rect.bottom - rect.top, nullptr, nullptr, inst, nullptr);
+        if (h && frameless) {
+            SetPropW(h, kFramelessProp, (HANDLE)1);
+            SetWindowPos(h, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
         if (h) {
             SetPropW(h, kColorProp, (HANDLE)(uintptr_t)color);
             SetPropW(h, kQpcProp, (HANDLE)&qpc_);
@@ -72,6 +89,14 @@ bool ForeignWindow::start(const RECT& rect, COLORREF color) {
 
 void ForeignWindow::minimize() {
     if (hwnd_) PostMessageW(hwnd_, WM_FOREIGN_MINIMIZE, 0, 0);
+}
+
+void ForeignWindow::moveBy(int dx) {
+    if (hwnd_) PostMessageW(hwnd_, WM_FOREIGN_MOVE, (WPARAM)(INT_PTR)dx, 0);
+}
+
+void ForeignWindow::hide() {
+    if (hwnd_) PostMessageW(hwnd_, WM_FOREIGN_HIDE, 0, 0);
 }
 
 void ForeignWindow::stop() {

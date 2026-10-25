@@ -65,8 +65,28 @@ public:
     bool showStandBy(HWND window, DWORD timeoutMs); // показана — окно в ожидании, как после prepare()
     HWND standingBy() const { return standBy_; }
     const char* standByFailure() const { return standByWhy_; } // почему последний standBy() не нарисовал (журнал)
-    // Поток сторожа (EVENT_SYSTEM_MINIMIZESTART): окно со своей картинкой наготове свернулось — показать её сразу
+    // Поток сторожа (EVENT_SYSTEM_MINIMIZESTART, сдвиг окна в свёрнутое): окно со своей картинкой наготове свернулось —
+    // показать её сразу
     void onWatchedMinimize(HWND hwnd);
+    // Поток сторожа: окно с подкладкой сдвинули, спрятали, закрыли — подкладку прочь (свернулось — onWatchedMinimize)
+    void onWatchedChange(HWND hwnd);
+    // [M] Подкладка: картинка активного окна (та, что наготове) — ещё и в окне прямо под ним по порядку окон. Пока окно на
+    // месте, её не видно; исчезнет окно — в том же кадре композитора открывается она. Свернули без предупреждения (своя
+    // кнопка программы — Discord, Steam): Windows убирает окно с экрана раньше, чем сообщает об этом, и картинка,
+    // показанная по событию, опаздывала на кадр — --genie-lab, за окном рабочий стол: 3 сворачивания из 10, и даже по
+    // самому раннему событию (сдвиг окна в свёрнутое) — 1 из 10. Кладётся при нажатии там, где у программ свои кнопки
+    // (Dock::underlayPress): до сворачивания ещё десятки мс. Окно закрыли, сдвинули, спрятали — сторож тут же убирает её
+    // (худшее — её видно ещё кадр после того, как окно ушло само: глазу это незаметно, в отличие от мигания посреди окна);
+    // не свернули — убирается после отпускания. Окнам, сквозь которые видно то, что под ними (WS_EX_LAYERED, окно своей
+    // формы, акрил), — не кладётся
+    bool underlay(HWND window);
+    // Убрать подкладку. Окно над ней уже свернулось, а картинку «Джинна» ещё не показали — не трогать: иначе кадр без окна
+    // и без картинки (её уберёт показ картинки или settleUnderlay)
+    void dropUnderlay();
+    void settleUnderlay(HWND hwnd); // окно свернулось и всё разобрано (Dock::onMinimizeStart) — подкладку прочь в любом случае
+    HWND underlaid() const { return underlayFor_.load(); }
+    bool underlayShown() const { return surface_.mirrorVisible(); }
+    const char* underlayFailure() const { return underlayWhy_; } // почему последний underlay() не положил (журнал)
     // Поток окон, после разбора сворачивания окна: сторож показал его картинку, а «Джинн» из неё не пошёл — убрать
     void settleFastShow(HWND hwnd);
     void setWatchNotify(HWND window) { watchNotify_ = window; } // сюда — WM_APP_GENIE_WATCHED (Dock: страховка)
@@ -142,6 +162,10 @@ private:
     bool shownByWatch_ = false;
     std::thread watch_;
     DWORD watchThread_ = 0;
+    HWND watchPosted_ = nullptr; // за чьими сдвигами сторожу уже велено следить
+    HWND underlay_ = nullptr;                // окно подкладки (underlay)
+    std::atomic<HWND> underlayFor_{nullptr}; // под каким окном она лежит
+    const char* underlayWhy_ = nullptr;
     void startWatch();
     void stopWatch();
     const char* standByWhy_ = nullptr;

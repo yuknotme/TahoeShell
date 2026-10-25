@@ -19,6 +19,7 @@ constexpr int kVertexFloats = 6; // позиция, координаты в ка
 // [M] Steam после разворачивания ~70 мс показывает чёрное вместо содержимого — по одним 50 мс картинка уходила раньше,
 // и на кадр было видно чёрное окно (видео пользователя)
 constexpr double kRevealS = 0.05, kReverseHoldS = 0.3;
+constexpr UINT WM_WATCH_WINDOW = WM_APP + 1; // потоку сторожа: следить за сдвигами окна lParam
 
 constexpr char kGenieHlsl[] = R"(
 cbuffer CB : register(b0) { float4 alpha; };
@@ -82,6 +83,9 @@ void GenieEffect::destroy() {
     surface_.destroy();
     if (hwnd_) DestroyWindow(hwnd_);
     hwnd_ = nullptr;
+    if (underlay_) DestroyWindow(underlay_);
+    underlay_ = nullptr;
+    underlayFor_ = nullptr;
 }
 
 bool GenieEffect::ensureWindow(const RECT& bounds) {
@@ -207,6 +211,7 @@ void GenieEffect::arm(HWND window) {
     const HWND old = armed_;
     armed_ = window;
     armSuspended_ = false;
+    dropUnderlay(); // подкладка — под прежним активным окном
     // Прежнее активное окно — как было; если его сейчас держит «Джинн», вернёт он сам, когда доиграет
     if (old && old != prepared_ && old != transitionsOff_) setTransitions(old, true);
     if (window) setTransitions(window, false);
@@ -216,6 +221,7 @@ void GenieEffect::suspendArm(HWND window) {
     if (!window || window != armed_ || window == prepared_ || window == transitionsOff_) return;
     armSuspended_ = true;
     dropStandBy();
+    dropUnderlay();
     setTransitions(window, true);
 }
 
@@ -228,11 +234,19 @@ void GenieEffect::resumeArm() {
 void GenieEffect::stage(const RECT& from, const RECT& area) {
     // Сторож уже показал картинку свернувшегося окна, а поток окон о сворачивании ещё не слышал — окно эффекта не трогать
     if (!dev_ || active_ || prepared_ || fastShown_.load() || !ensurePipeline()) return;
+    // [M] Окно сдвинула сама программа (не перетаскиванием — тогда suspendArm): окно эффекта прежнее (весь монитор), а
+    // картинка наготове и подкладка — на прежнем месте окна, до его следующей перерисовки (--genie-lab: окно вернули на
+    // место — подкладка не легла)
+    if (standBy_ && !EqualRect(&from, &from_)) {
+        dropStandBy();
+        dropUnderlay();
+    }
     RECT bounds;
     UnionRect(&bounds, &from, &area);
     InflateRect(&bounds, 4, 4);
     if (hwnd_ && staged_ && EqualRect(&bounds, &bounds_)) return;
     dropStandBy(); // картинка нарисована для прежнего места
+    dropUnderlay();
     const bool resized = !hwnd_ || bounds.right - bounds.left != bounds_.right - bounds_.left || bounds.bottom - bounds.top != bounds_.bottom - bounds_.top;
     if (!ensureWindow(bounds)) return;
     // Новый размер — сразу и пустой кадр: цепочка кадров «разогрета», и при показе в ней нет старой картинки
@@ -249,6 +263,7 @@ void GenieEffect::stage(const RECT& from, const RECT& area) {
 void GenieEffect::unstage() {
     staged_ = false;
     dropStandBy();
+    dropUnderlay();
     // [M] Сторож уже показал картинку свернувшегося окна: о смене активного окна поток окон бывает слышит раньше, чем о
     // сворачивании (--genie-lab, поток окон занят 25 мс) — и прятал окно эффекта вместе с картинкой: три кадра без окна.
     // Спрячет hideWindow, когда «Джинн» доиграет (или settleFastShow)
@@ -275,6 +290,7 @@ bool GenieEffect::standBy(HWND window, ComPtr<ID3D11Texture2D> frame, const RECT
     surface_.present();
     standBy_ = window;
     startWatch();
+    if (window != watchPosted_ && PostThreadMessageW(watchThread_, WM_WATCH_WINDOW, 0, reinterpret_cast<LPARAM>(window))) watchPosted_ = window;
     fastWindow_ = window; // свернут — сторож покажет её сам, не дожидаясь потока окон
     return true;
 }
@@ -288,11 +304,26 @@ void GenieEffect::dropStandBy() {
 // обоями перерисовывается с каждым их кадром, приходят кадры окон), и событие он разбирает позже: --genie-lab — 6.6 мс
 // вместо 3.5, окно уже исчезло, а картинки ещё нет. Сторож только показывает картинку наготове (одна команда своему
 // устройству DComp); всё остальное — как раньше, в потоке окон (Dock::onMinimizeStart → showStandBy)
+// [M] Сдвиг окна в свёрнутое место (EVENT_OBJECT_LOCATIONCHANGE, окно уже IsIconic) сторож слышит на ~0.6 мс раньше
+// EVENT_SYSTEM_MINIMIZESTART (--genie-lab, за окном рабочий стол): окно исчезает с экрана тогда же, и чем позже команда
+// композитору, тем чаще выходит кадр без окна и без картинки (без подкладки — 1 из 10 против 3 из 10). Крючки на сдвиги,
+// скрытие и закрытие — только на поток окна с картинкой наготове: на все окна сразу сдвигов слишком много (курсор — тоже)
 namespace {
 std::atomic<GenieEffect*> g_watched{nullptr};
 void CALLBACK watchProc(HWINEVENTHOOK, DWORD, HWND hwnd, LONG idObject, LONG idChild, DWORD, DWORD) {
     if (idObject != OBJID_WINDOW || idChild != CHILDID_SELF || !hwnd) return;
     if (GenieEffect* g = g_watched.load()) g->onWatchedMinimize(hwnd);
+}
+void CALLBACK watchMoveProc(HWINEVENTHOOK, DWORD, HWND hwnd, LONG idObject, LONG idChild, DWORD, DWORD) {
+    if (idObject != OBJID_WINDOW || idChild != CHILDID_SELF || !hwnd) return;
+    GenieEffect* g = g_watched.load();
+    if (!g) return;
+    if (IsIconic(hwnd)) g->onWatchedMinimize(hwnd);
+    else g->onWatchedChange(hwnd);
+}
+void CALLBACK watchGoneProc(HWINEVENTHOOK, DWORD event, HWND hwnd, LONG idObject, LONG idChild, DWORD, DWORD) {
+    if (event == EVENT_OBJECT_SHOW || idObject != OBJID_WINDOW || idChild != CHILDID_SELF || !hwnd) return;
+    if (GenieEffect* g = g_watched.load()) g->onWatchedChange(hwnd);
 }
 } // namespace
 
@@ -308,8 +339,27 @@ void GenieEffect::startWatch() {
         PeekMessageW(&m, nullptr, WM_USER, WM_USER, PM_NOREMOVE); // очередь сообщений — до того, как поток ждут
         HWINEVENTHOOK hook =
             SetWinEventHook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZESTART, nullptr, watchProc, 0, 0, WINEVENT_OUTOFCONTEXT);
+        HWINEVENTHOOK moves = nullptr, gone = nullptr;
+        DWORD movesThread = 0;
         ready = true;
-        while (GetMessageW(&m, nullptr, 0, 0) > 0) DispatchMessageW(&m);
+        while (GetMessageW(&m, nullptr, 0, 0) > 0) {
+            if (m.message == WM_WATCH_WINDOW && !m.hwnd) {
+                DWORD pid = 0;
+                const DWORD tid = GetWindowThreadProcessId(reinterpret_cast<HWND>(m.lParam), &pid);
+                if (tid && tid != movesThread) {
+                    if (moves) UnhookWinEvent(moves);
+                    if (gone) UnhookWinEvent(gone);
+                    moves = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, nullptr, watchMoveProc, pid, tid,
+                                            WINEVENT_OUTOFCONTEXT);
+                    gone = SetWinEventHook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, nullptr, watchGoneProc, pid, tid, WINEVENT_OUTOFCONTEXT);
+                    movesThread = moves ? tid : 0;
+                }
+                continue;
+            }
+            DispatchMessageW(&m);
+        }
+        if (moves) UnhookWinEvent(moves);
+        if (gone) UnhookWinEvent(gone);
         if (hook) UnhookWinEvent(hook);
     });
     while (!ready) Sleep(1);
@@ -318,6 +368,7 @@ void GenieEffect::startWatch() {
 void GenieEffect::stopWatch() {
     g_watched = nullptr;
     fastWindow_ = nullptr;
+    watchPosted_ = nullptr;
     if (!watch_.joinable()) return;
     PostThreadMessageW(watchThread_, WM_QUIT, 0, 0);
     watch_.join();
@@ -332,6 +383,69 @@ void GenieEffect::onWatchedMinimize(HWND hwnd) {
     fastShownAt_ = q.QuadPart;
     fastShown_ = hwnd;
     if (watchNotify_) PostMessageW(watchNotify_, WM_APP_GENIE_WATCHED, 0, (LPARAM)hwnd);
+}
+
+void GenieEffect::onWatchedChange(HWND hwnd) {
+    if (!hwnd || hwnd != underlayFor_.load()) return;
+    if (IsIconic(hwnd)) {
+        onWatchedMinimize(hwnd);
+        return;
+    }
+    surface_.setMirror(false); // окно ушло само (закрыли, сдвинули) — его старая картинка не должна остаться на виду
+}
+
+bool GenieEffect::underlay(HWND window) {
+    RECT box{};
+    DWM_SYSTEMBACKDROP_TYPE backdrop = DWMSBT_AUTO;
+    // Сквозь окно видно то, что под ним, — была бы видна и подкладка
+    underlayWhy_ = !dev_ || !window || window != standBy_ || !frameSrv_ || !surface_.hwnd() ? "no picture drawn beforehand"
+                   : !staged_ || active_ || prepared_ || fastShown_.load() || surface_.contentVisible() ? "genie busy"
+                   : (GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_LAYERED) ? "window is see-through (layered)"
+                   : GetWindowRgnBox(window, &box) != ERROR ? "window has its own shape"
+                   : SUCCEEDED(DwmGetWindowAttribute(window, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, sizeof(backdrop))) &&
+                             backdrop == DWMSBT_TRANSIENTWINDOW
+                       ? "window is see-through (acrylic)"
+                       : nullptr;
+    if (underlayWhy_) return false;
+    underlayWhy_ = "no underlay window";
+    if (!underlay_) {
+        underlay_ = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kGenieClass,
+                                    L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+        if (!underlay_) return false;
+        SetLayeredWindowAttributes(underlay_, 0, 255, LWA_ALPHA);
+        capture::protect(underlay_);
+        BOOL noTransitions = TRUE;
+        DwmSetWindowAttribute(underlay_, DWMWA_TRANSITIONS_FORCEDISABLED, &noTransitions, sizeof(noTransitions));
+        if (!surface_.addMirror(underlay_)) {
+            DestroyWindow(underlay_);
+            underlay_ = nullptr;
+            return false;
+        }
+    }
+    // Ровно там, где картинка наготове (видимая часть окна), — сразу под окном по порядку окон. Скруглённые углы окна в
+    // кадре захвата прозрачны (--genie-lab, «corners»): подкладка из-под них не выглядывает
+    const RECT& r = from_;
+    underlayWhy_ = "could not place it under the window";
+    if (!SetWindowPos(underlay_, window, r.left, r.top, std::max<LONG>(1, r.right - r.left), std::max<LONG>(1, r.bottom - r.top),
+                      SWP_NOACTIVATE | SWP_SHOWWINDOW))
+        return false;
+    underlayWhy_ = nullptr;
+    underlayFor_ = window;
+    surface_.setMirror(true, (float)(bounds_.left - r.left), (float)(bounds_.top - r.top));
+    return true;
+}
+
+void GenieEffect::dropUnderlay() {
+    const HWND u = underlayFor_.load();
+    if (u && surface_.mirrorVisible() && IsIconic(u) && !surface_.contentVisible()) return;
+    settleUnderlay(u);
+}
+
+void GenieEffect::settleUnderlay(HWND hwnd) {
+    if (!underlay_ || hwnd != underlayFor_.load()) return;
+    underlayFor_ = nullptr;
+    surface_.setMirror(false);
+    if (IsWindowVisible(underlay_)) ShowWindow(underlay_, SW_HIDE);
 }
 
 void GenieEffect::settleFastShow(HWND hwnd) {
@@ -351,7 +465,8 @@ bool GenieEffect::showStandBy(HWND window, DWORD timeoutMs) {
         if (early && !active_ && !prepared_) surface_.setContentVisible(false);
         return false;
     }
-    surface_.setContentVisible(true);
+    surface_.setContentVisible(true); // и подкладку прочь — той же командой композитору
+    dropUnderlay();
     dropStandBy();
     shownByWatch_ = early;
     // Как после prepare(): «Джинн» продолжится из этой картинки (launch), даже если свежего кадра окна взять не выйдет, —
@@ -687,6 +802,7 @@ void GenieEffect::showWithFrame() {
     dirty_ = true;
     if (renderFrame(true)) {
         surface_.setContentVisible(true);
+        dropUnderlay();
         if (!IsWindowVisible(hwnd_)) ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
     }
     mark(4);

@@ -80,6 +80,21 @@ int invisibleBorder(HWND hwnd) {
     return GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
 }
 
+// Невидимые рамки окон, замеренные, пока окно было на экране (GetWindowRect против DWMWA_EXTENDED_FRAME_BOUNDS).
+// [M] invisibleBorder угадывает 8 px у любого окна с WS_THICKFRAME, а у окон без системной рамки (Steam) их нет вовсе:
+// обратный «Джинн» выходил на 16 px уже и на 8 ниже окна, и в его конце содержимое прыгало (видео пользователя)
+std::unordered_map<HWND, int>& measuredBorders() {
+    static std::unordered_map<HWND, int> borders;
+    return borders;
+}
+
+void measureBorder(HWND hwnd, const RECT& wr, const RECT& vis) {
+    if (!hwnd || IsIconic(hwnd) || IsZoomed(hwnd)) return;
+    auto& borders = measuredBorders();
+    if (borders.size() > 256) std::erase_if(borders, [](const auto& b) { return !IsWindow(b.first); });
+    borders[hwnd] = std::max<LONG>(0, vis.left - wr.left);
+}
+
 bool preMinimizeRects(HWND hwnd, RECT& windowRect, RECT& visible) {
     WINDOWPLACEMENT wp{sizeof(wp)};
     if (!GetWindowPlacement(hwnd, &wp)) return false;
@@ -88,7 +103,8 @@ bool preMinimizeRects(HWND hwnd, RECT& windowRect, RECT& visible) {
     GetMonitorInfoW(MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY), &primary);
     OffsetRect(&wr, primary.rcWork.left, primary.rcWork.top);
     RECT fb = wr;
-    const int border = invisibleBorder(hwnd);
+    const auto measured = measuredBorders().find(hwnd);
+    const int border = measured != measuredBorders().end() ? measured->second : invisibleBorder(hwnd);
     if (wp.flags & WPF_RESTORETOMAXIMIZED) {
         MONITORINFO mi{sizeof(mi)};
         GetMonitorInfoW(MonitorFromRect(&wr, MONITOR_DEFAULTTONEAREST), &mi);
@@ -1440,6 +1456,8 @@ Dock::TestInfo Dock::testInfo() {
     t.genieStandBy = lastStandIn_ && lastStandBy_;
     t.standInFrom = standInFrom_;
     t.watchShownAt = genie_.watchShownAt();
+    t.genieUnderlay = genie_.underlayShown();
+    t.reverseTo = lastReverseTo_;
     t.standInTo = standInTo_;
     t.landing = landingItem_ != nullptr;
     t.backdropRegion = backdropRegion_;
@@ -1595,6 +1613,7 @@ LRESULT Dock::onHitMessage(UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == kTimerWatchSettle) {
             KillTimer(hit_, kTimerWatchSettle);
             genie_.settleFastShow(watchedWindow_);
+            genie_.settleUnderlay(watchedWindow_);
         }
         if (wp == kTimerArm) {
             KillTimer(hit_, kTimerArm);
@@ -2432,6 +2451,7 @@ bool Dock::prepareMinimize(HWND window, DWORD timeoutMs) {
     RECT wr{}, vis{};
     if (!why && !GetWindowRect(window, &wr)) why = "no window rect";
     if (FAILED(DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &vis, sizeof(vis)))) vis = wr;
+    if (!why) measureBorder(window, wr, vis);
     const RECT shown = onScreenPart(vis);
     ComPtr<ID3D11Texture2D> frame;
     RECT crop{};
@@ -2445,6 +2465,7 @@ bool Dock::prepareMinimize(HWND window, DWORD timeoutMs) {
 void Dock::keepGenieFrame(DockItem& item) {
     item.genieFrame = genie_.frame();
     item.genieCrop = genie_.crop();
+    item.genieRect = genie_.preparedFrom(); // откуда «Джинн» начался — где окно стояло
     item.genieAt = GetTickCount64();
     // Лишние — с самых давно свёрнутых: их развернёт Windows, своим масштабированием
     std::vector<DockItem*> kept;
@@ -2461,13 +2482,21 @@ bool Dock::restoreWithGenie(HWND window) {
     if (!it || !it->genieFrame || !mo.genie.enabled || genie_.visible() || !hit_ || fullscreenHidden_ || !IsIconic(window)) return false;
     RECT wr{}, vis{};
     if (!preMinimizeRects(window, wr, vis)) return false; // где окно встанет, когда развернётся
+    RECT to = onScreenPart(vis);
+    // Где окно стояло, когда свернулось, — туда оно и развернётся (точнее, чем по WINDOWPLACEMENT); сильно не совпадает —
+    // окно с тех пор переставили, тогда по WINDOWPLACEMENT
+    const RECT& was = it->genieRect;
+    if (!IsRectEmpty(&was) && std::abs(was.left - to.left) <= 16 && std::abs(was.top - to.top) <= 16 && std::abs(was.right - to.right) <= 16 &&
+        std::abs(was.bottom - to.bottom) <= 16)
+        to = was;
     const RECT slot = screenRectOf(*it);
     auto reveal = [this, window] {
         revealWindow_ = window;
         revealSince_ = GetTickCount64();
         activateWindowNow(window);
     };
-    if (!genie_.startReverse(it->genieFrame, it->genieCrop, onScreenPart(vis), slot, edge_, window, reveal)) return false;
+    if (!genie_.startReverse(it->genieFrame, it->genieCrop, to, slot, edge_, window, reveal)) return false;
+    lastReverseTo_ = to;
     TLOG("dock: window %p restores from its thumbnail at %ld,%ld (genie)", (void*)window, slot.left, slot.top);
     // Миниатюра уходит, пока окно вытекает из неё
     it->genieFrame.Reset();
@@ -2506,6 +2535,7 @@ void Dock::armedMoved() {
     if (FAILED(DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &vis, sizeof(vis)))) vis = wr;
     armedPlaces_[0].wr = wr;
     armedPlaces_[0].vis = vis;
+    measureBorder(w, wr, vis);
     genie_.stage(onScreenPart(vis), genieArea());
     if (genie_.standingBy() != w) scheduleStandBy(); // окно сдвинулось или стало активным — картинку на новое место
 }
@@ -2572,6 +2602,7 @@ void Dock::refreshStandBy() {
         scheduleStandBy();
         return;
     }
+    if (GetTickCount64() < holdStandByUntil_) return; // нажали у угла окна — до сворачивания картинку не менять (endUnderlay)
     HWND w = genie_.armed();
     RECT wr{}, vis{};
     if (!w || IsIconic(w) || !env_.captureFrame || !armedPlace(w, wr, vis)) return;
@@ -2589,6 +2620,25 @@ void Dock::refreshStandBy() {
     if (why && !busy && why != standByWhy_) TLOG("dock: picture of the active window %p not drawn beforehand: %s", (void*)w, why);
     if (!busy) standByWhy_ = why;
     else scheduleStandBy();
+}
+
+void Dock::underlayPress(HWND window) {
+    if (!window || labNoUnderlay_ || genie_.underlaid() == window) return;
+    // Окно было неактивным (нажатие его и сделало активным) — картинки наготове ещё нет: попробуем снова при отпускании
+    const char* why = window != genie_.armed() ? "not the active window" : genie_.standingBy() != window ? "no picture drawn beforehand" : nullptr;
+    if (!why) {
+        holdStandByUntil_ = GetTickCount64() + 5000;
+        if (!genie_.underlay(window)) why = genie_.underlayFailure();
+    }
+    if (why) TLOG("dock: press near the top right of %p - its picture is not under it: %s", (void*)window, why);
+    else TLOG("dock: press near the top right of %p - its picture lies under it", (void*)window);
+}
+
+void Dock::endUnderlay() {
+    genie_.settleUnderlay(genie_.underlaid());
+    if (!holdStandByUntil_) return;
+    holdStandByUntil_ = 0;
+    scheduleStandBy();
 }
 
 bool Dock::expireMinimizePrepare() {
@@ -2683,8 +2733,12 @@ bool Dock::onMinimizeStart(HWND hwnd) {
     struct Settle {
         GenieEffect& genie;
         HWND hwnd;
-        ~Settle() { genie.settleFastShow(hwnd); }
+        ~Settle() {
+            genie.settleFastShow(hwnd);
+            genie.settleUnderlay(hwnd); // «Джинн» показал картинку (и убрал подкладку) — или не пойдёт вовсе
+        }
     } settle{genie_, hwnd};
+    holdStandByUntil_ = 0;
     if (!hwnd || !IsIconic(hwnd) || findWindowItem(hwnd)) return false;
     RECT wr{}, vis{};
     const bool armed = (hwnd == genie_.armed() || hwnd == minimizedArmed_) && armedPlace(hwnd, wr, vis);

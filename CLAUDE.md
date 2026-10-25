@@ -34,7 +34,8 @@ C++/WinRT (из Windows SDK) для Windows.Graphics.Capture. Внешних з�
 - «Джинн» без предупреждения (окно сворачивает сама программа, как Discord/Steam своими кнопками):
   `TahoeShell.exe --child --config <папка> --shaders <папка> --genie-lab <папка>` → lab.log (по кадрам композитора: пустые
   кадры, «призрак», время до картинки) и листы кадров *-frames.png. Только пока основной TahoeShell остановлен
-  (`docs/architecture.md` → «Сворачивание окон в Dock»).
+  (`docs/architecture.md` → «Сворачивание окон в Dock»). `TAHOE_LAB_ONLY=desk` (переменная окружения) — только способы,
+  чьё название так начинается (повторы одного случая).
 - Выдача Spotlight: `TahoeShell.exe --config <папка> --search-check out.txt "запрос" …` → первые результаты с баллами
   (`docs/architecture.md` → «Spotlight: поиск»).
 - Замер плавности «Системных настроек»: `TahoeShell.exe --app settings --config <папка> --shaders <папка> --bench out.txt`

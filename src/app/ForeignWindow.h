@@ -12,8 +12,11 @@ namespace tahoe {
 class ForeignWindow {
 public:
     ~ForeignWindow() { stop(); }
-    bool start(const RECT& rect, COLORREF color);
+    // frameless — без системной рамки (WM_NCCALCSIZE: всё окно — содержимое), как Steam, Discord и прочие Electron/CEF
+    bool start(const RECT& rect, COLORREF color, bool frameless = false);
     void minimize(); // без ожидания; когда окно вызвало ShowWindow — actionQpc()
+    void moveBy(int dx); // окно сдвигается само (программа двигает его), вправо на dx; когда — actionQpc()
+    void hide();         // окно прячется само (как закрытое); когда — actionQpc()
     void stop();
     HWND hwnd() const { return hwnd_; }
     int64_t actionQpc() const { return qpc_; }

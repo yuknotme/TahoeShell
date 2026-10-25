@@ -1554,6 +1554,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             if (!dock_.expireMinimizePrepare()) {
                 KillTimer(wnd_, kTimerGenie);
                 if (buttonPress_.learned && buttonPress_.root && !IsIconic(buttonPress_.root)) minimizeButtonMissed(buttonPress_.root);
+                dock_.endUnderlay();
             }
         } else if (wp == kTimerSnapshot) {
             KillTimer(wnd_, kTimerSnapshot);

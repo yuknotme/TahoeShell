@@ -19,7 +19,9 @@ namespace tahoe {
 namespace {
 constexpr UINT_PTR kTimerSelfTest = 4; // тот же будильник, что у самопроверки (App::runSelfTestStep)
 constexpr COLORREF kLabWindow = RGB(230, 30, 200), kLabStage = RGB(20, 200, 60);
-constexpr UINT WM_LAB_MINIMIZE = WM_APP + 101, WM_LAB_RESTORE = WM_APP + 102, WM_LAB_QUIT = WM_APP + 103, WM_LAB_MAXIMIZE = WM_APP + 104;
+constexpr UINT WM_LAB_MINIMIZE = WM_APP + 101, WM_LAB_RESTORE = WM_APP + 102, WM_LAB_QUIT = WM_APP + 103, WM_LAB_MAXIMIZE = WM_APP + 104,
+               WM_LAB_MOVE = WM_APP + 105, WM_LAB_HIDE = WM_APP + 106, WM_LAB_PLACE = WM_APP + 107;
+RECT g_labWin{}; // где окно лаборатории стоит (WM_LAB_PLACE — снова туда, показанным)
 
 ScreenProbe g_probe;
 std::atomic<double> g_minimizedAt{0}; // по часам g_probe: когда программа вызвала ShowWindow(SW_MINIMIZE)
@@ -70,9 +72,27 @@ LRESULT CALLBACK labProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         ShowWindow(h, SW_MAXIMIZE);
         return 0;
     }
+    case WM_LAB_MOVE:
+    case WM_LAB_HIDE: {
+        // Окно уходит само (программа двигает или закрывает его): под ним не должна остаться его картинка
+        LARGE_INTEGER q{};
+        QueryPerformanceCounter(&q);
+        g_minimizedQpc = q.QuadPart;
+        g_minimizedAt = g_probe.nowMs();
+        if (msg == WM_LAB_HIDE) ShowWindow(h, SW_HIDE);
+        else SetWindowPos(h, nullptr, g_labWin.left + (int)wp, g_labWin.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        return 0;
+    }
+    case WM_LAB_PLACE:
+        SetWindowPos(h, nullptr, g_labWin.left, g_labWin.top, g_labWin.right - g_labWin.left, g_labWin.bottom - g_labWin.top,
+                     SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        return 0;
     case WM_LAB_QUIT:
         PostQuitMessage(0);
         return 0;
+    case WM_NCCALCSIZE:
+        if (wp && GetPropW(h, L"frameless")) return 0; // без системной рамки — как Steam, Discord
+        break;
     }
     return DefWindowProcW(h, msg, wp, lp);
 }
@@ -129,6 +149,9 @@ void App::startGenieLab() {
     const int cx = (mr.left + mr.right) / 2, cy = (mr.top + mr.bottom) / 2 - 60;
     const RECT stage{cx - 520, cy - 380, cx + 520, cy + 380};
     const RECT win{cx - 330, cy - 220, cx + 330, cy + 220};
+    g_labWin = win;
+    auto displaced = std::make_shared<bool>(false); // окно сдвинули или спрятали — следующему способу вернуть
+    auto underlaid = std::make_shared<bool>(false); // перед действием картинка окна лежала под ним
     auto& S = testSteps_;
     // Сцена — поверх остальных окон (под окном лаборатории — только она)
     S.push_back({1500, [=]() mutable {
@@ -154,6 +177,10 @@ void App::startGenieLab() {
         int busyMs = 0;       // поток окон оболочки занят столько в миг сворачивания (стекло под живыми обоями и т. п.)
         int suspendMs = 700;  // suspend: анимации Windows включены столько
         bool press = false;   // перед сворачиванием — нажатие и отпускание у правого верхнего угла окна (своя кнопка программы)
+        bool frameless = false; // окно без системной рамки (как Steam)
+        bool desktop = false;   // без сцены: за окном — рабочий стол и прочие окна (как в самопроверке)
+        bool noUnderlay = false; // без подкладки (Dock::setLabNoUnderlay) — для сравнения
+        bool move = false, hide = false; // не свернуть, а окно само сдвигается на 300 px вправо или прячется (как закрытое)
     };
     // [M] Первый прогон (24.10.2026, кадры через 16.7 мс): с ответом «место окна», пустым прямоугольником и без ответа
     // Windows всё равно растворяет окно (призрак 100–130 мс); с выключенными заранее анимациями и с подготовкой — нет
@@ -173,12 +200,109 @@ void App::startGenieLab() {
                                  {"learn-2", 0, true, false, false, false, false, 0, 0, 700, true},
                                  {"after-reverse", 0, true, false, false, false, true},
                                  {"after-reverse-2", 0, true, false, false, false, true},
-                                 {"armed-repaint", 0, true, false, false, false, false, 6}};
+                                 {"armed-repaint", 0, true, false, false, false, false, 6},
+                                 {"frameless", 0, true, false, false, false, false, 0, 0, 700, false, true},
+                                 {"frameless-2", 0, true, false, false, false, false, 0, 0, 700, false, true},
+                                 {"frameless-3", 0, true, false, false, false, false, 0, 0, 700, false, true},
+                                 {"frameless-4", 0, true, false, false, false, false, 0, 0, 700, false, true},
+                                 {"desk-1", 0, true, false, false, false, false, 0, 0, 700, true, true, true},
+                                 {"desk-2", 0, true, false, false, false, false, 0, 0, 700, true, true, true},
+                                 {"desk-3", 0, true, false, false, false, false, 0, 0, 700, true, true, true},
+                                 {"desk-4", 0, true, false, false, false, false, 0, 0, 700, true, true, true},
+                                 {"desk-5", 0, true, false, false, false, false, 0, 0, 700, true, true, true},
+                                 {"desk-6", 0, true, false, false, false, false, 0, 0, 700, true, true, true},
+                                 {"desk-7", 0, true, false, false, false, false, 0, 0, 700, true, true, true},
+                                 {"desk-8", 0, true, false, false, false, false, 0, 0, 700, true, true, true},
+                                 {"desk-9", 0, true, false, false, false, false, 0, 0, 700, true, true, true},
+                                 {"desk-10", 0, true, false, false, false, false, 0, 0, 700, true, true, true},
+                                 {"desk-raw-1", 0, true, false, false, false, false, 0, 0, 700, true, true, true, true},
+                                 {"desk-raw-2", 0, true, false, false, false, false, 0, 0, 700, true, true, true, true},
+                                 {"desk-raw-3", 0, true, false, false, false, false, 0, 0, 700, true, true, true, true},
+                                 {"desk-raw-4", 0, true, false, false, false, false, 0, 0, 700, true, true, true, true},
+                                 {"desk-move-1", 0, true, false, false, false, false, 0, 0, 700, true, true, true, false, true},
+                                 {"desk-move-2", 0, true, false, false, false, false, 0, 0, 700, true, true, true, false, true},
+                                 {"desk-move-3", 0, true, false, false, false, false, 0, 0, 700, true, true, true, false, true},
+                                 {"desk-hide-1", 0, true, false, false, false, false, 0, 0, 700, true, true, true, false, false, true},
+                                 {"desk-hide-2", 0, true, false, false, false, false, 0, 0, 700, true, true, true, false, false, true},
+                                 {"desk-hide-3", 0, true, false, false, false, false, 0, 0, 700, true, true, true, false, false, true}};
+    // TAHOE_LAB_ONLY=desk — только способы, чьё название так начинается (для повторов одного случая)
+    char only[64] = "";
+    GetEnvironmentVariableA("TAHOE_LAB_ONLY", only, sizeof(only));
+    // Углы кадра захвата окна (с рамкой и без): прозрачны ли там пиксели, где Windows скругляет окно
+    if (!only[0] || strncmp("corners", only, strlen(only)) == 0)
+        for (int frameless = 0; frameless < 2; ++frameless) {
+            S.push_back({300, [=]() mutable {
+                if (frameless) SetPropW(app->window, L"frameless", (HANDLE)1);
+                else RemovePropW(app->window, L"frameless");
+                SetWindowPos(app->window, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                activateWindowNow(app->window);
+                captures_.want(app->window, 0);
+                RedrawWindow(app->window, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW | RDW_FRAME);
+            }});
+            S.push_back({700, [=]() mutable {
+                RECT wr{}, vis{};
+                GetWindowRect(app->window, &wr);
+                DwmGetWindowAttribute(app->window, DWMWA_EXTENDED_FRAME_BOUNDS, &vis, sizeof(vis));
+                ComPtr<ID3D11Texture2D> t;
+                RECT crop{};
+                char buf[160];
+                if (!captures_.copyFrame(app->window, wr, vis, vis, t, crop)) {
+                    testLog_ += "corners: no frame\n";
+                    return;
+                }
+                D3D11_TEXTURE2D_DESC d{};
+                t->GetDesc(&d);
+                const UINT n = 12;
+                for (int corner = 0; corner < 2; ++corner) { // верхний левый, нижний правый
+                    D3D11_TEXTURE2D_DESC sd = d;
+                    sd.Width = sd.Height = n;
+                    sd.MipLevels = sd.ArraySize = 1;
+                    sd.Usage = D3D11_USAGE_STAGING;
+                    sd.BindFlags = 0;
+                    sd.MiscFlags = 0;
+                    sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                    ComPtr<ID3D11Texture2D> st;
+                    if (FAILED(dev_.d3d->CreateTexture2D(&sd, nullptr, &st))) return;
+                    const UINT x = corner ? (UINT)crop.right - n : (UINT)crop.left, y = corner ? (UINT)crop.bottom - n : (UINT)crop.top;
+                    const D3D11_BOX box{x, y, 0, x + n, y + n, 1};
+                    dev_.ctx->CopySubresourceRegion(st.Get(), 0, 0, 0, 0, t.Get(), 0, &box);
+                    D3D11_MAPPED_SUBRESOURCE m{};
+                    if (FAILED(dev_.ctx->Map(st.Get(), 0, D3D11_MAP_READ, 0, &m))) return;
+                    std::string row;
+                    for (UINT i = 0; i < n; ++i) {
+                        const UINT k = corner ? n - 1 - i : i; // по диагонали от самого угла внутрь
+                        const uint8_t* p = static_cast<const uint8_t*>(m.pData) + (size_t)k * m.RowPitch + (size_t)k * 4;
+                        snprintf(buf, sizeof(buf), " %u:%02X%02X%02X/a%u", i, p[2], p[1], p[0], p[3]);
+                        row += buf;
+                    }
+                    dev_.ctx->Unmap(st.Get(), 0);
+                    snprintf(buf, sizeof(buf), "corners frameless %d, %s (frame %ux%u, crop %ld,%ld-%ld,%ld, window %ld,%ld-%ld,%ld vis %ld,%ld-%ld,%ld):", frameless,
+                             corner ? "bottom right" : "top left", d.Width, d.Height, crop.left, crop.top, crop.right, crop.bottom, wr.left, wr.top, wr.right,
+                             wr.bottom, vis.left, vis.top, vis.right, vis.bottom);
+                    testLog_ += buf + row + "\n";
+                }
+            }});
+        }
     for (const Mode& mode : modes) {
+        if (only[0] && strncmp(mode.name, only, strlen(only)) != 0) continue;
         // Окно — снова на месте и активное, анимации Windows у него — как в этом способе
         S.push_back({300, [=]() mutable {
             dock_.setLabNoArm(!mode.arm);
             dock_.setLabMinRect(mode.minRect);
+            dock_.setLabNoUnderlay(mode.noUnderlay);
+            if (*displaced) PostMessageW(app->window, WM_LAB_PLACE, 0, 0);
+            *displaced = false;
+            // Своя кнопка — каждый раз как впервые (иначе со второго раза нажатие готовит «Джинна» заранее)
+            if (mode.desktop) {
+                minimizeButtons_.clear();
+                minimizeButtonMisses_.clear();
+            }
+            if (mode.frameless != (GetPropW(app->window, L"frameless") != nullptr)) {
+                if (mode.frameless) SetPropW(app->window, L"frameless", (HANDLE)1);
+                else RemovePropW(app->window, L"frameless");
+                SetWindowPos(app->window, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+            if (mode.desktop == (IsWindowVisible(app->stage) != FALSE)) ShowWindowAsync(app->stage, mode.desktop ? SW_HIDE : SW_SHOWNOACTIVATE);
             if (mode.reverse && IsIconic(app->window)) activateWindow(app->window); // из миниатюры в Dock — обратный «Джинн»
             else if (IsIconic(app->window) || IsZoomed(app->window)) PostMessageW(app->window, WM_LAB_RESTORE, 0, 0);
         }});
@@ -203,7 +327,10 @@ void App::startGenieLab() {
             g_evIconicMove = g_evForeground = g_evMinimizeStart = g_evStateChange = 0;
             if (mode.prepare) prepareMinimize(app->window, 600);
             if (mode.suspend) dock_.suspendArm(app->window, (DWORD)mode.suspendMs);
-            PostMessageW(app->window, mode.maximize ? WM_LAB_MAXIMIZE : WM_LAB_MINIMIZE, 0, 0);
+            const UINT action = mode.move ? WM_LAB_MOVE : mode.hide ? WM_LAB_HIDE : mode.maximize ? WM_LAB_MAXIMIZE : WM_LAB_MINIMIZE;
+            *underlaid = dock_.testInfo().genieUnderlay;
+            PostMessageW(app->window, action, mode.move ? 300 : 0, 0);
+            *displaced = mode.move || mode.hide;
             if (mode.busyMs) Sleep((DWORD)mode.busyMs); // поток окон занят — события ждут его
         }});
         S.push_back({900, [=]() mutable {
@@ -243,7 +370,9 @@ void App::startGenieLab() {
                 log += buf;
             }
             // По кадрам: время от сворачивания и что в точках (середина, низ слева, низ справа, верх)
-            int blinks = 0, mixed = 0, firstGone = -1, gaps = 0;
+            int blinks = 0, mixed = 0, firstGone = -1, gaps = 0, lost = 0, behind = 0;
+            double lastBehind = -1;
+            const POINT left = mode.move ? pts[1] : pts[0]; // откуда окно ушло само (сдвинулось — низ слева, спряталось — середина)
             bool seenGone = false;
             for (const auto& f : frames) {
                 const double t = f.ms - t0;
@@ -258,10 +387,20 @@ void App::startGenieLab() {
                 }
                 if (t >= 0 && t <= 300 && (row[1] == 'M' || row[2] == 'M')) ++mixed;
                 if (t >= 0 && t <= 60 && row[0] == 'B' && row[3] == 'B') ++gaps; // ни окна, ни его картинки
+                if (t >= 0 && t <= 60 && row[0] != 'W') ++lost; // середина — не окно (без сцены фон любой)
                 if (firstGone < 0 && t >= 0 && row[0] != 'W') firstGone = (int)t;
+                if ((mode.move || mode.hide) && t >= 0 && classify(g_probe.colorAt(f, left)) == 'W') {
+                    ++behind;
+                    lastBehind = t;
+                }
             }
-            snprintf(buf, sizeof(buf), "SUMMARY %s: empty frames %d, blink frames %d, mixed corner frames %d (ghost), center left the window at %d ms\n\n",
-                     mode.name, gaps, blinks, mixed, firstGone);
+            if (mode.move || mode.hide)
+                snprintf(buf, sizeof(buf), "SUMMARY %s: window or its picture still where the window left in %d frames (last at %+.1f ms), underlay %d\n\n",
+                         mode.name, behind, lastBehind, (int)*underlaid);
+            else
+                snprintf(buf, sizeof(buf),
+                         "SUMMARY %s: empty frames %d, blink frames %d, mixed corner frames %d (ghost), center lost %d, center left the window at %d ms, underlay %d\n\n",
+                         mode.name, gaps, blinks, mixed, lost, firstGone, (int)*underlaid);
             log += buf;
             testLog_ += log;
             TLOG("genie lab: %s", buf);
@@ -291,6 +430,7 @@ void App::startGenieLab() {
     }
     S.push_back({300, [=]() mutable {
         dock_.setLabNoArm(false);
+        dock_.setLabNoUnderlay(false);
         PostMessageW(app->window, WM_LAB_QUIT, 0, 0);
         if (app->thread.joinable()) app->thread.join();
         writeFileUtf8(dir + L"lab.log", testLog_);

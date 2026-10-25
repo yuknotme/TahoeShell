@@ -108,6 +108,7 @@ private:
         UINT dpi = 96;
         ULONGLONG releasedAt = 0;
         bool learned = false; // подготовили по запомненной точке
+        bool client = false;  // не по кнопкам Windows (HTCLIENT): может быть своя кнопка программы — подкладка
     };
     ButtonPress buttonPress_;
     std::unordered_map<std::wstring, std::vector<POINT>> minimizeButtons_; // программа (имя exe) → точки

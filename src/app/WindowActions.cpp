@@ -140,6 +140,8 @@ void App::minimizeSoon(WPARAM kind, LPARAM point) {
         SetTimer(wnd_, kTimerGenie, 270, nullptr);
         if (dock_.armSuspended()) dock_.suspendArm(GetForegroundWindow(), kWindowsAnimateMs); // «Развернуть»: Windows анимирует сейчас
         buttonPress_.releasedAt = GetTickCount64();
+        // Окно было неактивным, и нажатие сделало его активным: картинки наготове тогда ещё не было — теперь может быть
+        if (buttonPress_.client && buttonPress_.root && !IsIconic(buttonPress_.root)) dock_.underlayPress(buttonPress_.root);
         return;
     }
     if (kind == 3) {
@@ -165,6 +167,13 @@ void App::minimizeSoon(WPARAM kind, LPARAM point) {
     else if (matchMinimizeButton(buttonPress_) && prepareMinimize(root, 5000)) {
         buttonPress_.learned = true;
         TLOG("minimize soon: pressed the minimize button %ls draws itself", exeOf(root).c_str());
+    }
+    // Может быть кнопка «Свернуть», которую программа рисует сама и о которой мы ещё не знаем (Discord, Steam): картинка
+    // окна — под ним. Не свернули — уберётся после отпускания (kTimerGenie), а не отпустили — через 5 с
+    else if (hit == HTCLIENT) {
+        buttonPress_.client = true;
+        dock_.underlayPress(root);
+        SetTimer(wnd_, kTimerGenie, 5000, nullptr);
     }
 }
 
