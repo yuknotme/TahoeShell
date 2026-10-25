@@ -24,12 +24,12 @@ constexpr UINT kThumbPx = 128;            // превью — не больше 
 std::vector<uint8_t> readStream(const streams::RandomAccessStreamReference& ref) {
     std::vector<uint8_t> out;
     if (!ref) return out;
+    // Пустой объект C++/WinRT — не исключение, а обращение по нулевому адресу (см. MediaService): проверяем каждый
     auto stream = ref.OpenReadAsync().get();
-    if (stream.Size() > kMaxImage) return out;
+    if (!stream || stream.Size() > kMaxImage) return out;
     const uint32_t size = (uint32_t)stream.Size();
     streams::Buffer buf(size);
-    auto read = stream.ReadAsync(buf, size, streams::InputStreamOptions::None).get();
-    out.assign(read.data(), read.data() + read.Length());
+    if (auto read = stream.ReadAsync(buf, size, streams::InputStreamOptions::None).get()) out.assign(read.data(), read.data() + read.Length());
     return out;
 }
 

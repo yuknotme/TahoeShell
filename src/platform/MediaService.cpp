@@ -98,21 +98,26 @@ void MediaService::worker() {
                 else if (cmd == Prev) session.TrySkipPreviousAsync().get();
             }
             MediaState s;
-            if (session) {
-                auto props = session.TryGetMediaPropertiesAsync().get();
+            auto props = session ? session.TryGetMediaPropertiesAsync().get() : nullptr;
+            auto info = session ? session.GetPlaybackInfo() : nullptr;
+            // [M] Сеанс в этот миг закрывается (программа перестала играть, вкладку закрыли): свойства и состояние бывают
+            // пустыми. Вызов у пустого объекта C++/WinRT — не исключение, а обращение по нулевому адресу: так 24.10.2026 в
+            // 12:48 упала оболочка (info.PlaybackStatus(), поток «Исполняется»). Пусто — как «ничего не играет»; сеанс,
+            // если он жив, пришлёт событие снова
+            if (props && info) {
                 s.has = true;
                 s.title = props.Title().c_str();
                 s.artist = props.Artist().c_str();
                 s.appId = session.SourceAppUserModelId().c_str();
-                auto info = session.GetPlaybackInfo();
                 s.playing = info.PlaybackStatus() == smtc::GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
                 // Обложка: читаем байты потока целиком (декодирует UI-поток через WIC)
                 if (auto thumb = props.Thumbnail()) {
-                    auto stream = thumb.OpenReadAsync().get();
-                    uint32_t size = (uint32_t)std::min<uint64_t>(stream.Size(), 8u << 20);
-                    streams::Buffer buf(size);
-                    auto read = stream.ReadAsync(buf, size, streams::InputStreamOptions::None).get();
-                    s.artwork.assign(read.data(), read.data() + read.Length());
+                    if (auto stream = thumb.OpenReadAsync().get()) {
+                        uint32_t size = (uint32_t)std::min<uint64_t>(stream.Size(), 8u << 20);
+                        streams::Buffer buf(size);
+                        if (auto read = stream.ReadAsync(buf, size, streams::InputStreamOptions::None).get())
+                            s.artwork.assign(read.data(), read.data() + read.Length());
+                    }
                 }
                 std::lock_guard lock(mutex_);
                 bool sameArt = s.title == state_.title && s.artist == state_.artist && s.artwork.size() == state_.artwork.size();
