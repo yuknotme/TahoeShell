@@ -1,10 +1,28 @@
 #include "platform/WindowTracker.h"
 #include "core/Log.h"
 
+#include <shobjidl.h>
+
 namespace tahoe {
 
 namespace {
 WindowTracker* g_tracker = nullptr;
+
+// Окно, спрятанное оболочкой (DWM_CLOAKED_SHELL), — на каком-то рабочем столе. [M] Так прячутся окна других рабочих
+// столов (у них свой рабочий стол — их оставляем), а ещё закрытые, но не выгруженные программы UWP: «Параметры» Windows
+// после закрытия держат окно ApplicationFrameWindow спрятанным без рабочего стола (GUID_NULL) — Dock показывал точку
+// «запущено» у «Системных настроек», а стекло окна настроек видело на его месте серый прямоугольник
+bool onSomeDesktop(HWND hwnd) {
+    thread_local ComPtr<IVirtualDesktopManager> vdm;
+    thread_local bool tried = false;
+    if (!tried) {
+        tried = true;
+        CoCreateInstance(CLSID_VirtualDesktopManager, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&vdm));
+    }
+    if (!vdm) return true; // не узнать (поток без COM) — как раньше
+    GUID id{};
+    return SUCCEEDED(vdm->GetWindowDesktopId(hwnd, &id)) && id != GUID_NULL;
+}
 constexpr WPARAM kRescan = 1;
 constexpr WPARAM kMoved = 2;
 constexpr WPARAM kForeground = 3;
@@ -20,10 +38,11 @@ bool WindowTracker::isTaskbarWindow(HWND hwnd) {
         if (ex & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) return false;
         if (GetWindow(hwnd, GW_OWNER) != nullptr) return false;
     }
-    // Скрытые DWM окна: приостановленные UWP и пр. Окна на другом рабочем столе (CLOAKED_SHELL) — оставляем.
+    // Скрытые DWM окна: приостановленные UWP и пр. Окна на другом рабочем столе (CLOAKED_SHELL) — оставляем, а спрятанные
+    // оболочкой без рабочего стола (закрытые «Параметры» Windows) — нет
     DWORD cloaked = 0;
     if (SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked != 0 &&
-        cloaked != DWM_CLOAKED_SHELL)
+        (cloaked != DWM_CLOAKED_SHELL || !onSomeDesktop(hwnd)))
         return false;
     wchar_t cls[64] = {};
     GetClassNameW(hwnd, cls, (int)std::size(cls));

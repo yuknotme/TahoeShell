@@ -67,6 +67,7 @@ public:
     // Проверка --genie-lab: за этим окном — когда о его сворачивании сказали другие события (первые после clearLab)
     HWND labWatch = nullptr;
     int64_t labIconicMoveQpc = 0, labForegroundQpc = 0;
+    void testRescan() { rescan(); } // самопроверка: список окон заново (закрытие окон самой оболочки его не будит)
 private:
     void flushMinimizeStarts();
     HWND moving_ = nullptr;

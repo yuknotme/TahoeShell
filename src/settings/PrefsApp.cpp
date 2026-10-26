@@ -528,6 +528,12 @@ void PrefsApp::updateLayers() {
         DWORD pid = 0;
         GetWindowThreadProcessId(h, &pid);
         if (pid == self || !WindowTracker::isTaskbarWindow(h)) continue;
+        // [M] Спрятанное окно (DWMWA_CLOAKED) на экране не видно — в фон его не брать. isTaskbarWindow оставляет окна,
+        // спрятанные оболочкой (окна других рабочих столов — для Dock), а среди них и закрытые «Параметры» Windows: их
+        // окно ApplicationFrameWindow живёт спрятанным, и стекло настроек видело на его месте серый прямоугольник —
+        // фон окна и боковая панель выходили почти серыми над тёплыми обоями (пользователь: «у Mac окрашивается сильнее»)
+        DWORD cloaked = 0;
+        if (SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) continue;
         BackdropLayer l{h};
         if (!GetWindowRect(h, &l.rect)) continue;
         l.frame = l.rect;

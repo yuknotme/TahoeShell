@@ -1293,8 +1293,11 @@ void App::startSelfTest() {
     section("settings-app");
     // 4е. «Системные настройки» — отдельное приложение (--app settings, src/settings): ссылки ms-settings ведут в него,
     // его собственная самопроверка проходит целиком (её строки — ниже, «settings app: …»), окно видно в Dock под своим
-    // именем. user.json не трогается: приложение в режиме самопроверки только смотрит
-    S.push_back({150, [=]() mutable {
+    // именем. user.json не трогается: приложение в режиме самопроверки только смотрит.
+    // Окна прошлых разделов — окна самой оболочки (её события WindowTracker не слышит): их значок «Tahoeshell» мог ещё
+    // стоять в Dock и забирать себе «Параметры» Windows — сначала список окон заново, и пусть значок уйдёт
+    S.push_back({150, [=]() mutable { tracker_.testRescan(); }});
+    S.push_back({700, [=]() mutable {
         check(prefs::pageForUri(L"ms-settings:network-wifi") == "wifi", "ms-settings:network-wifi opens our Wi-Fi pane");
         check(prefs::pageForUri(L"ms-settings:sound") == "sound", "ms-settings:sound opens our Sound pane");
         check(prefs::pageForUri(L"ms-settings:") == "general", "ms-settings: opens System Settings");
