@@ -79,6 +79,8 @@ public:
     // Последний кадр окна — один сплошной цвет (сетка 10×8 точек): окно только что развернули, а программа ещё рисует
     // пустой фон (Steam — чёрный ~70 мс)
     bool frameLooksBlank(HWND hwnd);
+    // Сетка cols×rows средних цветов части part окна (экранные координаты) в его последнем кадре — textureGrid
+    bool frameGrid(HWND hwnd, const RECT& windowRect, const RECT& visible, const RECT& part, int cols, int rows, std::vector<uint8_t>& out);
 
 private:
     void postService();
@@ -98,6 +100,10 @@ private:
     std::unordered_map<HWND, ULONGLONG> failedAt_; // окна, захват которых не удался: не пробовать чаще раза в секунду
     bool servicing_ = false, servicePosted_ = false;
 };
+
+// Сетка cols×rows средних цветов (B, G, R по клетке) части crop текстуры с уменьшенными копиями (mip — как у
+// WindowCaptures::copyFrame): нарисовало ли развёрнутое окно то же, что на картинке «Джинна» (Dock::checkReveal)
+bool textureGrid(Device& dev, ID3D11Texture2D* tex, const RECT& crop, int cols, int rows, std::vector<uint8_t>& out);
 
 // BGRA-картинка из памяти → IconImage, уменьшенная усреднением по квадратам до maxSide по большей стороне
 void downscaleBGRA(const uint8_t* src, size_t pitch, int w, int h, int maxSide, IconImage& out, bool opaque);

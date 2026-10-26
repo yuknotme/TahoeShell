@@ -94,15 +94,18 @@ public:
         std::function<bool(HWND, const RECT& windowRect, const RECT& visible, const RECT& part, ComPtr<ID3D11Texture2D>& out, RECT& crop)>
             captureFrame;
         std::function<uint64_t(HWND)> captureFrames; // сколько кадров захвата окна уже пришло (0 — захвата нет)
-        // Окно нарисовало своё содержимое после since (GetTickCount64): 1 — свежий кадр захвата и не сплошной цвет, 0 — ещё
+        // Окно нарисовало что-то после since (GetTickCount64): 1 — свежий кадр захвата, 2 — свежий, но сплошной цвет, 0 — ещё
         // нет, -1 — захвата нет и не будет (не узнать)
         std::function<int(HWND, ULONGLONG since)> freshContent;
+        // Сетка kRevealGridCols×kRevealGridRows средних цветов части part окна в его последнем кадре (textureGrid)
+        std::function<bool(HWND, const RECT& part, std::vector<uint8_t>& grid)> windowGrid;
         std::function<bool(HWND)> frameBlank; // последний кадр захвата окна — сплошной цвет
         std::function<void()> openSettings;                                 // «Настройки Dock…»
         HWND appWindow = nullptr;
         std::function<void()> requestFrame;
     };
 
+    static constexpr int kRevealGridCols = 32, kRevealGridRows = 24;
     bool create(const Env& env, const MonitorInfo& monitor);
     // У какого края экрана Dock («Расположение Dock на экране»: внизу, слева, справа)
     DockEdge edge() const { return edge_; }
@@ -145,6 +148,8 @@ public:
     void underlayPress(HWND window);
     void endUnderlay();
     void setLabNoUnderlay(bool on) { labNoUnderlay_ = on; } // --genie-lab: без подкладки (для сравнения)
+    int64_t genieReverseRevealAt() const { return genie_.reverseRevealAt(); } // --genie-lab
+    int64_t genieReverseHiddenAt() const { return genie_.reverseHiddenAt(); }
     // Проверка (--genie-lab): чем отвечать Windows на HSHELL_GETMINRECT неподготовленного окна — 0 его место, 1 пустой
     // прямоугольник в его середине, 2 ничем
     void setLabMinRect(int mode) { labMinRect_ = mode; }
@@ -197,6 +202,7 @@ public:
         int64_t standInFrom = 0, standInTo = 0; // QPC: когда Dock узнал о таком сворачивании и когда картинка встала
         int64_t watchShownAt = 0;               // QPC: когда её показал сторож (GenieEffect::onWatchedMinimize)
         bool genieUnderlay = false;             // картинка активного окна лежит под ним (GenieEffect::underlay)
+        bool genieToIcon = false;               // последний «Джинн» сворачивания — в значок программы (minimizeIntoAppIcon)
         RECT reverseTo{};                       // куда шёл последний обратный «Джинн» (место окна на экране)
         bool landing = false;          // отпущенная иконка ещё летит на место
         int backdropRegion = -1;       // область стекла Dock в Backdrop монитора
@@ -372,6 +378,25 @@ private:
     // Окно развернули в конце обратного «Джинна» — с какого мига ждём, что оно нарисует своё содержимое
     HWND revealWindow_ = nullptr;
     ULONGLONG revealSince_ = 0;
+    // Картинка, из которой окно разворачивается: сетка её цветов, насыщенность (доля клеток, отличных от соседей), где
+    // окно встанет; какой кадр захвата окна уже сравнивали
+    std::vector<uint8_t> revealGrid_;
+    double revealDetail_ = 0;
+    RECT revealPart_{};
+    uint64_t revealChecked_ = 0;
+    bool revealGood_ = false;    // последний сравнённый кадр — верный (как картинка или так же насыщен)
+    ULONGLONG revealGoodAt_ = 0;
+    void reveal();      // картинку — прочь (GenieEffect::setRevealReady)
+    void revealQuiet(); // после верного кадра новых нет (kTimerReveal)
+    // «Джинн» в значок программы (minimizeIntoAppIcon): миниатюры нет — кадр свёрнутого окна для обратного «Джинна» — здесь
+    struct IconGenie {
+        ComPtr<ID3D11Texture2D> frame;
+        RECT crop{}, rect{};
+        ULONGLONG at = 0;
+    };
+    std::unordered_map<HWND, IconGenie> iconGenies_;
+    void keepIconGenie(HWND hwnd);
+    bool lastGenieToIcon_ = false;
     RECT lastReverseTo_{};
     void checkReveal();
     void scheduleStandBy();

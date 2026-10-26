@@ -483,6 +483,61 @@ bool WindowCaptures::copyFrame(HWND hwnd, const RECT& windowRect, const RECT& vi
     return true;
 }
 
+bool textureGrid(Device& dev, ID3D11Texture2D* tex, const RECT& crop, int cols, int rows, std::vector<uint8_t>& out) {
+    if (!tex || cols <= 0 || rows <= 0) return false;
+    D3D11_TEXTURE2D_DESC d{};
+    tex->GetDesc(&d);
+    const LONG cw = crop.right - crop.left, ch = crop.bottom - crop.top;
+    if (cw <= 0 || ch <= 0 || crop.left < 0 || crop.top < 0) return false;
+    // Самая мелкая копия, где на клетку ещё хотя бы 2×2 точки: средние по клеткам — почти даром
+    UINT level = 0;
+    while (level + 1 < d.MipLevels && (cw >> (level + 1)) >= cols * 2 && (ch >> (level + 1)) >= rows * 2) ++level;
+    const UINT lw = std::max<UINT>(1, d.Width >> level), lh = std::max<UINT>(1, d.Height >> level);
+    D3D11_BOX box{};
+    box.left = std::min<UINT>((UINT)crop.left >> level, lw - 1);
+    box.top = std::min<UINT>((UINT)crop.top >> level, lh - 1);
+    box.right = std::clamp<UINT>((UINT)crop.right >> level, box.left + 1, lw);
+    box.bottom = std::clamp<UINT>((UINT)crop.bottom >> level, box.top + 1, lh);
+    box.back = 1;
+    const UINT bw = box.right - box.left, bh = box.bottom - box.top;
+    D3D11_TEXTURE2D_DESC sd{};
+    sd.Width = bw;
+    sd.Height = bh;
+    sd.MipLevels = sd.ArraySize = 1;
+    sd.Format = d.Format;
+    sd.SampleDesc.Count = 1;
+    sd.Usage = D3D11_USAGE_STAGING;
+    sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> staging;
+    if (FAILED(dev.d3d->CreateTexture2D(&sd, nullptr, &staging))) return false;
+    dev.ctx->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, tex, level, &box);
+    D3D11_MAPPED_SUBRESOURCE m{};
+    if (FAILED(dev.ctx->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m))) return false;
+    out.assign((size_t)cols * rows * 3, 0);
+    for (int r = 0; r < rows; ++r)
+        for (int c = 0; c < cols; ++c) {
+            const UINT x0 = bw * (UINT)c / (UINT)cols, x1 = std::max(x0 + 1, bw * (UINT)(c + 1) / (UINT)cols);
+            const UINT y0 = bh * (UINT)r / (UINT)rows, y1 = std::max(y0 + 1, bh * (UINT)(r + 1) / (UINT)rows);
+            uint32_t s[3] = {}, n = 0;
+            for (UINT y = y0; y < y1 && y < bh; ++y) {
+                const uint8_t* row = static_cast<const uint8_t*>(m.pData) + (size_t)y * m.RowPitch;
+                for (UINT x = x0; x < x1 && x < bw; ++x, ++n)
+                    for (int k = 0; k < 3; ++k) s[k] += row[x * 4 + k];
+            }
+            uint8_t* o = &out[((size_t)r * cols + c) * 3];
+            for (int k = 0; k < 3; ++k) o[k] = (uint8_t)(n ? s[k] / n : 0);
+        }
+    dev.ctx->Unmap(staging.Get(), 0);
+    return true;
+}
+
+bool WindowCaptures::frameGrid(HWND hwnd, const RECT& windowRect, const RECT& visible, const RECT& part, int cols, int rows,
+                               std::vector<uint8_t>& out) {
+    ComPtr<ID3D11Texture2D> copy;
+    RECT crop{};
+    return copyFrame(hwnd, windowRect, visible, part, copy, crop) && textureGrid(*dev_, copy.Get(), crop, cols, rows, out);
+}
+
 bool WindowCaptures::frameLooksBlank(HWND hwnd) {
     WindowCapture* c = get(hwnd);
     if (!c || !c->texture()) return true;

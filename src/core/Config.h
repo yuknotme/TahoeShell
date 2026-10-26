@@ -820,10 +820,11 @@ public:
     }
     void setMenuBarControlsForTest(std::vector<std::string> list) { theme_.menuBar.controls = std::move(list); }
     void setMenuBarControlModeForTest(const std::string& key, std::string mode) { theme_.menuBar.controlModes[key] = std::move(mode); }
-    // Самопроверка «Джинна»: эффект включён и окно сворачивается в Dock, что бы ни стояло в настройках (только в памяти)
-    void setMinimizeForTest() {
+    // Самопроверка «Джинна»: эффект включён и окно сворачивается в Dock (или в значок программы), что бы ни стояло в
+    // настройках (только в памяти)
+    void setMinimizeForTest(bool intoAppIcon = false) {
         motion_.dock.genie.enabled = true;
-        theme_.dock.minimizeIntoAppIcon = false;
+        theme_.dock.minimizeIntoAppIcon = intoAppIcon;
     }
     // Пиксели на pt для монитора: масштаб Windows × uiScale
     float scaleFor(float dpiScale) const { return dpiScale * (forcedUiScale_ > 0 ? forcedUiScale_ : theme_.uiScale); }

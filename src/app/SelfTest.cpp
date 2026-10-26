@@ -809,6 +809,40 @@ void App::startSelfTest() {
         check(!dock_.testInfo().genie && !IsIconic(testWindow_), "…and the window is back when it ends");
         check(dock_.testInfo().windowItems == *baseThumbs, "restoring the window removes the thumbnail");
     }});
+    // [M] «Сворачивать окна в значок программы» — тоже «Джинн» (был только масштаб Windows — пользователь): воронка к значку
+    // программы окна, миниатюры нет; обратно — из значка. Окно самопроверки — нашей же программы, её значка в Dock нет:
+    // значок — подменный недавний с тем же exe (только в памяти)
+    S.push_back({300, [=]() mutable {
+        PinnedEntry e;
+        e.name = L"Программа окна самопроверки";
+        e.exe = identifyWindow(testWindow_).exePath;
+        e.launch = e.exe;
+        cfg_.setShowRecentsForTest(true);
+        dock_.testSetRecents({e});
+        cfg_.setMinimizeForTest(true);
+    }});
+    S.push_back({900, [=]() mutable { minimizeWindow(testWindow_); }});
+    S.push_back({150, [=]() mutable {
+        if (noScreen) return;
+        const auto t = dock_.testInfo();
+        check(t.genie && t.genieToIcon, "with \"minimize windows into application icon\" the window minimizes with the genie into its app icon");
+    }});
+    S.push_back({1050, [=]() mutable {
+        const auto t = dock_.testInfo();
+        check(!t.genie && IsIconic(testWindow_) && t.windowItems == *baseThumbs, "…and no thumbnail appears in the Dock");
+        activateWindow(testWindow_);
+    }});
+    S.push_back({150, [=]() mutable {
+        if (noScreen) return;
+        check(dock_.testInfo().genie && IsIconic(testWindow_), "…and restoring it plays the genie backwards out of the app icon");
+    }});
+    S.push_back({1300, [=]() mutable {
+        check(!dock_.testInfo().genie && !IsIconic(testWindow_), "…and the window is back when it ends");
+        cfg_.setMinimizeForTest(false);
+        cfg_.setShowRecentsForTest(false);
+        dock_.testSetRecents({});
+        dock_.applyConfig();
+    }});
     // [M] Сворачивание без предупреждения — так Discord и Steam сворачиваются кнопками, которые рисуют сами (WM_NCHITTEST
     // там — HTCLIENT), так сворачивается программа сама. Анимации Windows у активного окна выключены заранее, его картинка
     // нарисована наготове (Dock::armMinimize, GenieEffect::standBy). Запись экрана по кадрам композитора: окно исчезает

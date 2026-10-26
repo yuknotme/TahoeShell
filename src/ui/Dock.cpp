@@ -30,6 +30,11 @@ constexpr UINT_PTR kTimerArm = 10;    // анимации Windows у актив�
 // Страховка: картинку, которую показал сторож сворачиваний, «Джинн» подхватывает в потоке окон по тому же событию; не
 // подхватил за столько — убрать (не остаться застывшей на экране)
 constexpr UINT_PTR kTimerWatchSettle = 11;
+constexpr UINT_PTR kTimerReveal = 12; // развёрнутое окно показало верный кадр и затихло — картинку убрать (Dock::checkReveal)
+// [M] Верный кадр развёрнутого окна — ещё не всё: браузер (Zen с игрой на странице) сначала показал прежнюю страницу, а
+// через ~8 мс область игры — два кадра чёрная (лаборатория, ext-user-zen). Картинка уходит после двух верных кадров
+// подряд или одного верного и тишины после него
+constexpr UINT kRevealQuietMs = 50;
 constexpr UINT kWatchSettleMs = 1000;
 constexpr UINT kTrashSettleMs = 250; // уведомления об удалении идут пачкой — состояние Корзины читаем, когда утихнут
 
@@ -93,6 +98,37 @@ void measureBorder(HWND hwnd, const RECT& wr, const RECT& vis) {
     auto& borders = measuredBorders();
     if (borders.size() > 256) std::erase_if(borders, [](const auto& b) { return !IsWindow(b.first); });
     borders[hwnd] = std::max<LONG>(0, vis.left - wr.left);
+}
+
+// Сетки цветов (textureGrid): доля клеток почти того же цвета; насыщенность — доля соседних (справа, снизу) клеток заметно
+// разного цвета: у пустого окна она почти ноль, у окна с текстом и значками — заметная
+double gridMatch(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
+    if (a.empty() || a.size() != b.size()) return 0;
+    size_t same = 0;
+    const size_t n = a.size() / 3;
+    for (size_t i = 0; i < n; ++i) {
+        int d = 0;
+        for (int k = 0; k < 3; ++k) d = std::max(d, std::abs((int)a[i * 3 + k] - (int)b[i * 3 + k]));
+        if (d <= 10) ++same;
+    }
+    return (double)same / (double)n;
+}
+
+double gridDetail(const std::vector<uint8_t>& g, int cols, int rows) {
+    if (g.size() != (size_t)cols * rows * 3) return 0;
+    size_t edges = 0, n = 0;
+    auto differ = [&](int i, int j) {
+        int d = 0;
+        for (int k = 0; k < 3; ++k) d = std::max(d, std::abs((int)g[(size_t)i * 3 + k] - (int)g[(size_t)j * 3 + k]));
+        return d > 6;
+    };
+    for (int r = 0; r < rows; ++r)
+        for (int c = 0; c < cols; ++c) {
+            const int i = r * cols + c;
+            if (c + 1 < cols) edges += differ(i, i + 1), ++n;
+            if (r + 1 < rows) edges += differ(i, i + cols), ++n;
+        }
+    return n ? (double)edges / (double)n : 0;
 }
 
 bool preMinimizeRects(HWND hwnd, RECT& windowRect, RECT& visible) {
@@ -1457,6 +1493,7 @@ Dock::TestInfo Dock::testInfo() {
     t.standInFrom = standInFrom_;
     t.watchShownAt = genie_.watchShownAt();
     t.genieUnderlay = genie_.underlayShown();
+    t.genieToIcon = lastGenieToIcon_;
     t.reverseTo = lastReverseTo_;
     t.standInTo = standInTo_;
     t.landing = landingItem_ != nullptr;
@@ -1609,6 +1646,10 @@ LRESULT Dock::onHitMessage(UINT msg, WPARAM wp, LPARAM lp) {
             KillTimer(hit_, kTimerStandBy);
             standByTimer_ = false;
             refreshStandBy();
+        }
+        if (wp == kTimerReveal) {
+            KillTimer(hit_, kTimerReveal);
+            revealQuiet();
         }
         if (wp == kTimerWatchSettle) {
             KillTimer(hit_, kTimerWatchSettle);
@@ -2442,8 +2483,7 @@ void Dock::buildWindowTile(DockItem& item) {
 
 bool Dock::prepareMinimize(HWND window, DWORD timeoutMs) {
     // «Джинн» играет, только когда окно уходит миниатюрой (как в onMinRect); в значок программы окно уводит Windows
-    if (!window || !hit_ || !env_.cfg->motion().dock.genie.enabled || env_.cfg->theme().dock.minimizeIntoAppIcon || !env_.captureFrame)
-        return false;
+    if (!window || !hit_ || !env_.cfg->motion().dock.genie.enabled || !env_.captureFrame) return false;
     // Почему не вышло — в журнал: такое окно Windows свернёт со своим растворением на месте («призрак»)
     const char* why = IsIconic(window) ? "already minimized" : fullscreenHidden_ ? "dock hidden (fullscreen)"
                                        : findWindowItem(window) ? "already has a thumbnail" : genie_.active() ? "genie busy" : nullptr;
@@ -2477,27 +2517,43 @@ void Dock::keepGenieFrame(DockItem& item) {
 }
 
 bool Dock::restoreWithGenie(HWND window) {
-    DockItem* it = findWindowItem(window);
     const auto& mo = env_.cfg->motion().dock;
-    if (!it || !it->genieFrame || !mo.genie.enabled || genie_.visible() || !hit_ || fullscreenHidden_ || !IsIconic(window)) return false;
+    if (!mo.genie.enabled || genie_.visible() || !hit_ || fullscreenHidden_ || !IsIconic(window)) return false;
+    // Из миниатюры или — окно свернулось в значок программы — из значка
+    DockItem* it = findWindowItem(window);
+    const auto icon = iconGenies_.find(window);
+    DockItem* app = !it && icon != iconGenies_.end() ? findItemForApp(identifyWindow(window)) : nullptr;
+    if (!(it && it->genieFrame) && !app) return false;
+    const ComPtr<ID3D11Texture2D> frame = it ? it->genieFrame : icon->second.frame;
+    const RECT crop = it ? it->genieCrop : icon->second.crop, was = it ? it->genieRect : icon->second.rect;
     RECT wr{}, vis{};
     if (!preMinimizeRects(window, wr, vis)) return false; // где окно встанет, когда развернётся
     RECT to = onScreenPart(vis);
     // Где окно стояло, когда свернулось, — туда оно и развернётся (точнее, чем по WINDOWPLACEMENT); сильно не совпадает —
     // окно с тех пор переставили, тогда по WINDOWPLACEMENT
-    const RECT& was = it->genieRect;
     if (!IsRectEmpty(&was) && std::abs(was.left - to.left) <= 16 && std::abs(was.top - to.top) <= 16 && std::abs(was.right - to.right) <= 16 &&
         std::abs(was.bottom - to.bottom) <= 16)
         to = was;
-    const RECT slot = screenRectOf(*it);
+    const RECT slot = screenRectOf(it ? *it : *app);
     auto reveal = [this, window] {
         revealWindow_ = window;
         revealSince_ = GetTickCount64();
         activateWindowNow(window);
     };
-    if (!genie_.startReverse(it->genieFrame, it->genieCrop, to, slot, edge_, window, reveal)) return false;
+    // Сетка цветов картинки — с ней сравниваются кадры развёрнутого окна (checkReveal)
+    revealGrid_.clear();
+    if (env_.dev) textureGrid(*env_.dev, frame.Get(), crop, kRevealGridCols, kRevealGridRows, revealGrid_);
+    revealDetail_ = gridDetail(revealGrid_, kRevealGridCols, kRevealGridRows);
+    revealPart_ = to;
+    revealChecked_ = 0;
+    revealGood_ = false;
+    if (!genie_.startReverse(frame, crop, to, slot, edge_, window, reveal)) return false;
     lastReverseTo_ = to;
-    TLOG("dock: window %p restores from its thumbnail at %ld,%ld (genie)", (void*)window, slot.left, slot.top);
+    TLOG("dock: window %p restores from its %s at %ld,%ld (genie)", (void*)window, it ? "thumbnail" : "app icon", slot.left, slot.top);
+    if (!it) {
+        iconGenies_.erase(window);
+        return true;
+    }
     // Миниатюра уходит, пока окно вытекает из неё
     it->genieFrame.Reset();
     it->removing = true;
@@ -2506,12 +2562,28 @@ bool Dock::restoreWithGenie(HWND window) {
     return true;
 }
 
+void Dock::keepIconGenie(HWND hwnd) {
+    IconGenie g;
+    g.frame = genie_.frame();
+    g.crop = genie_.crop();
+    g.rect = genie_.preparedFrom();
+    g.at = GetTickCount64();
+    std::erase_if(iconGenies_, [](const auto& e) { return !IsWindow(e.first) || !IsIconic(e.first); });
+    iconGenies_[hwnd] = std::move(g);
+    // Лишние — с самых давно свёрнутых (кадр окна во весь экран — ~8 МБ видеопамяти)
+    while (iconGenies_.size() > kGenieFramesKept) {
+        auto oldest = iconGenies_.begin();
+        for (auto e = iconGenies_.begin(); e != iconGenies_.end(); ++e)
+            if (e->second.at < oldest->second.at) oldest = e;
+        iconGenies_.erase(oldest);
+    }
+}
+
 void Dock::armMinimize(HWND window) {
     HWND root = window ? GetAncestor(window, GA_ROOT) : nullptr;
     // Только окна, которые уходят миниатюрой с «Джинном»: в значок программы (и при спрятанном Dock — полноэкранная
     // программа) окно уводит Windows, своей анимацией
-    const bool genie = hit_ && !fullscreenHidden_ && env_.cfg->motion().dock.genie.enabled && !env_.cfg->theme().dock.minimizeIntoAppIcon &&
-                       env_.captureFrame;
+    const bool genie = hit_ && !fullscreenHidden_ && env_.cfg->motion().dock.genie.enabled && env_.captureFrame;
     if (!genie || labNoArm_ || !root || !(GetWindowLongPtrW(root, GWL_STYLE) & WS_MINIMIZEBOX) || IsIconic(root)) root = nullptr;
     // Прежнее активное окно уже свернулось, а о его сворачивании ещё не слышали (событие о новом активном окне пришло
     // раньше): анимации Windows у него были выключены, HSHELL_GETMINRECT не будет — «Джинн» ему по
@@ -2555,9 +2627,57 @@ void Dock::checkReveal() {
         revealWindow_ = nullptr;
         return;
     }
-    if (env_.freshContent && env_.freshContent(revealWindow_, revealSince_) == 0) return;
+    const int fresh = env_.freshContent ? env_.freshContent(revealWindow_, revealSince_) : -1;
+    if (fresh == 0) return;
+    // Сплошной цвет — окно ещё рисует, если только оно и до сворачивания не было таким (тогда решает сравнение с картинкой:
+    // [M] самопроверка — окно одного цвета, и картинка держалась до предела, секунду)
+    if (fresh == 2 && (revealGrid_.empty() || !env_.windowGrid)) return;
+    // [M] Свежий кадр — похож ли на картинку (окно нарисовало то же, что было) или хотя бы так же насыщен (содержимое
+    // сменилось, пока окно было свёрнуто). Проводник после разворачивания 75–105 мс показывает почти пустое окно
+    // (лаборатория, ext-explorer) — «не сплошной цвет» его пропускал, и пустое окно мигало на месте картинки
+    if (fresh > 0 && !revealGrid_.empty() && env_.windowGrid) {
+        const uint64_t frames = env_.captureFrames ? env_.captureFrames(revealWindow_) : 0;
+        if (frames == revealChecked_) return; // этот кадр уже сравнивали
+        revealChecked_ = frames;
+        std::vector<uint8_t> grid;
+        if (env_.windowGrid(revealWindow_, revealPart_, grid)) {
+            const double match = gridMatch(grid, revealGrid_), detail = gridDetail(grid, kRevealGridCols, kRevealGridRows);
+            const bool good = match >= 0.9 || (revealDetail_ >= 0.04 && detail >= revealDetail_ * 0.7);
+            const bool twice = good && revealGood_;
+            TLOG("dock: restored window %p frame %llu: same as its picture %.0f%%, detail %.0f%% of the picture's%s", (void*)revealWindow_,
+                 (unsigned long long)frames, match * 100, revealDetail_ > 0 ? detail / revealDetail_ * 100 : 0.0,
+                 twice ? " - picture goes" : good ? " - good" : "");
+            if (!twice) {
+                revealGood_ = good;
+                revealGoodAt_ = GetTickCount64();
+                if (good) SetTimer(hit_, kTimerReveal, kRevealQuietMs, nullptr);
+                return;
+            }
+        } else if (fresh == 2) {
+            return; // сравнить не вышло, а кадр — сплошной цвет: ждём
+        }
+    }
+    reveal();
+}
+
+void Dock::reveal() {
+    KillTimer(hit_, kTimerReveal);
+    revealGood_ = false;
     genie_.setRevealReady();
     revealWindow_ = nullptr;
+}
+
+void Dock::revealQuiet() {
+    // Верный кадр был, а новых с тех пор нет — окно дорисовалось
+    if (!revealWindow_ || !revealGood_) return;
+    if (!genie_.active()) {
+        revealWindow_ = nullptr;
+        return;
+    }
+    const uint64_t frames = env_.captureFrames ? env_.captureFrames(revealWindow_) : 0;
+    if (frames != revealChecked_ || GetTickCount64() - revealGoodAt_ < kRevealQuietMs - 5) return; // пришёл новый — решит checkReveal
+    TLOG("dock: restored window %p is quiet after a good frame - picture goes", (void*)revealWindow_);
+    reveal();
 }
 
 void Dock::preparedMoved() {
@@ -2779,6 +2899,7 @@ bool Dock::onMinRect(HWND hwnd, RECT& out) {
             it->slot.setTarget(0, mo.slot);
             markDirty();
         } else {
+            iconGenies_.erase(hwnd);
             it = findItemForApp(identifyWindow(hwnd));
         }
         if (!it) return false;
@@ -2850,6 +2971,7 @@ bool Dock::onMinRect(HWND hwnd, RECT& out) {
                 }
             }
             TLOG("dock: window %p minimizes into thumbnail at %ld,%ld%s", (void*)hwnd, out.left, out.top, genie ? " (genie)" : "");
+            lastGenieToIcon_ = false;
             if (genie) {
                 const RECT slotRect = out;
                 out = shown;
@@ -2872,11 +2994,40 @@ bool Dock::onMinRect(HWND hwnd, RECT& out) {
         out = onScreenPart(vis);
         return true;
     }
-    if (waiting) genie_.cancelPrepared(); // миниатюры не будет — картинку окна убрать
     DockItem* target = findItemForApp(app);
-    if (!target) return false;
+    if (!target) {
+        if (waiting) genie_.cancelPrepared(); // ни миниатюры, ни значка — картинку окна убрать
+        return false;
+    }
     out = screenRectOf(*target);
-    TLOG("dock: window %p minimizes into app icon at %ld,%ld", (void*)hwnd, out.left, out.top);
+    // [M] «Джинн» — и в значок программы (как у Mac с «Сворачивать окна в значок программы»): воронка — к значку, кадр
+    // окна хранится по окну (iconGenies_) — из него обратный «Джинн», когда окно развернут из значка. Было: в значок окно
+    // уводила Windows своим масштабированием, без «Джинна» (пользователь). Второй вопрос о том же окне (Windows спросила
+    // и после EVENT_SYSTEM_MINIMIZESTART) — «Джинн» уже идёт: Windows — само место окна
+    RECT wr = minimizeFrom_.wr, vis = minimizeFrom_.vis;
+    const bool rects = minimizeFrom_.hwnd == hwnd || preMinimizeRects(hwnd, wr, vis);
+    const RECT shown = onScreenPart(vis);
+    if (const auto kept = iconGenies_.find(hwnd); kept != iconGenies_.end() && genie_.active() && GetTickCount64() - kept->second.at < 2000) {
+        out = shown;
+        return rects;
+    }
+    bool genie = false;
+    if (rects && mo.genie.enabled) {
+        genie = waiting && genie_.launch(hwnd, out, edge_);
+        ComPtr<ID3D11Texture2D> frame;
+        RECT crop{};
+        if (!genie && env_.captureFrame && env_.captureFrame(hwnd, wr, vis, shown, frame, crop)) {
+            genie_.start(frame, crop, shown, out, edge_, hwnd);
+            genie = true;
+        }
+    }
+    if (waiting && genie_.prepared() == hwnd) genie_.cancelPrepared();
+    TLOG("dock: window %p minimizes into app icon at %ld,%ld%s", (void*)hwnd, out.left, out.top, genie ? " (genie)" : "");
+    lastGenieToIcon_ = genie;
+    if (genie) {
+        keepIconGenie(hwnd);
+        out = shown; // Windows — само место окна: окно уже под картинкой
+    }
     return true;
 }
 

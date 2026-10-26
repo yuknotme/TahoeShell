@@ -132,6 +132,43 @@ void startLabApp(LabApp& app, const RECT& stageRect, const RECT& windowRect) {
     while (!ready) Sleep(5);
 }
 
+// Право вывести чужое окно вперёд — как у Dock после щелчка по нему: щелчок SendInput (без движения мыши) по своему
+// окошку прямо под курсором — не активируется (WS_EX_NOACTIVATE), почти прозрачное, но ввод получил наш процесс.
+// [M] Без этого лаборатория чужие окна вперёд не выводит (замок переднего плана на этом ПК не истекает): окно
+// разворачивалось позади других, а не свёрнутое — не было активным (и анимации Windows у него не выключены)
+LRESULT CALLBACK clickerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+    return DefWindowProcW(h, msg, wp, lp);
+}
+
+HWND g_clicker = nullptr;
+
+bool clickForForeground() {
+    if (!g_clicker) {
+        WNDCLASSEXW wc{sizeof(wc)};
+        wc.lpfnWndProc = clickerProc;
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.lpszClassName = L"TahoeShell.LabClicker";
+        RegisterClassExW(&wc);
+        g_clicker = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, wc.lpszClassName, L"", WS_POPUP, 0, 0, 1, 1,
+                                    nullptr, nullptr, wc.hInstance, nullptr);
+        if (!g_clicker) return false;
+        SetLayeredWindowAttributes(g_clicker, 0, 1, LWA_ALPHA);
+    }
+    POINT c{};
+    GetCursorPos(&c);
+    SetWindowPos(g_clicker, HWND_TOPMOST, c.x - 20, c.y - 20, 40, 40, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    if (WindowFromPoint(c) != g_clicker) { // под курсором не наше окошко (мышь двигают) — не щёлкать
+        ShowWindow(g_clicker, SW_HIDE);
+        return false;
+    }
+    INPUT in[2]{};
+    in[0].type = in[1].type = INPUT_MOUSE;
+    in[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+    in[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
+    return SendInput(2, in, sizeof(INPUT)) == 2;
+}
+
 char classify(uint32_t c) {
     auto match = [](uint32_t a, COLORREF b) {
         const int r = (int)((a >> 16) & 255) - GetRValue(b), g = (int)((a >> 8) & 255) - GetGValue(b), bl = (int)(a & 255) - GetBValue(b);
@@ -281,6 +318,210 @@ void App::startGenieLab() {
                              wr.bottom, vis.left, vis.top, vis.right, vis.bottom);
                     testLog_ += buf + row + "\n";
                 }
+            }});
+        }
+    // [M] Чужие программы — Проводник и браузер (отдельный экземпляр Zen с пустым профилем в папке лаборатории, данных
+    // пользователя не касается): сворачивание их кнопкой «Свернуть» (WM_NCHITTEST → HTMINBUTTON, как от хука мыши, потом
+    // SC_MINIMIZE, как от самой кнопки) и разворачивание из Dock — по кадрам: насколько кадр отличается от окна до
+    // сворачивания, от того, что под ним, и от окна в конце. Только по TAHOE_LAB_ONLY=ext… (открывает окна программ)
+    struct Ext {
+        const char* name;
+        const wchar_t* cls;
+        std::wstring exe, args;
+    };
+    const std::vector<Ext> exts = {{"ext-explorer", L"CabinetWClass", L"explorer.exe", L"C:\\Windows"},
+                                   {"ext-user-zen", L"MozillaWindowClass", L"", L""}, // exe пустой — окно уже открытое: не двигать, не закрывать
+                                   {"ext-zen", L"MozillaWindowClass", L"C:\\Program Files\\Zen Browser\\zen.exe",
+                                    L"-no-remote -profile \"" + dir + L"zen-profile\" about:blank"}};
+    // Средняя разница двух кадров (0…255 на канал, каждая вторая точка)
+    auto frameDiff = [](const ScreenProbe::Frame& a, const ScreenProbe::Frame& b) {
+        if (a.w != b.w || a.h != b.h || a.bgra.empty()) return -1.0;
+        uint64_t sum = 0, n = 0;
+        for (int y = 0; y < a.h; y += 2)
+            for (int x = 0; x < a.w; x += 2) {
+                const size_t i = ((size_t)y * a.w + x) * 4;
+                sum += (uint64_t)(std::abs(a.bgra[i] - b.bgra[i]) + std::abs(a.bgra[i + 1] - b.bgra[i + 1]) + std::abs(a.bgra[i + 2] - b.bgra[i + 2]));
+                n += 3;
+            }
+        return n ? (double)sum / (double)n : -1.0;
+    };
+    auto writeSheet = [this, dir](const std::vector<ScreenProbe::Frame>& frames, double fromMs, const std::wstring& name) {
+        std::vector<const ScreenProbe::Frame*> pick;
+        for (const auto& f : frames)
+            if (f.ms >= fromMs && pick.size() < 36) pick.push_back(&f);
+        if (pick.empty()) return;
+        const int fw = pick[0]->w, fh = pick[0]->h, cols = 6, rows = (int)(pick.size() + cols - 1) / cols;
+        std::vector<uint8_t> sheet((size_t)fw * cols * fh * rows * 4, 40);
+        for (size_t i = 0; i < pick.size(); ++i) {
+            const auto& f = *pick[i];
+            const int ox = (int)(i % cols) * fw, oy = (int)(i / cols) * fh;
+            for (int y = 0; y < fh && y < f.h; ++y)
+                for (int x = 0; x < fw && x < f.w; ++x) {
+                    const uint8_t* s = &f.bgra[((size_t)y * f.w + x) * 4];
+                    uint8_t* d = &sheet[((size_t)(oy + y) * fw * cols + ox + x) * 4];
+                    d[0] = s[0], d[1] = s[1], d[2] = s[2], d[3] = 255;
+                }
+        }
+        writePngFile(dev_, sheet, (UINT)(fw * cols), (UINT)(fh * rows), dir + name + L"-frames.png");
+    };
+    if (strncmp(only, "ext", 3) == 0)
+        for (const Ext& e : exts) {
+            if (strncmp(e.name, only, strlen(only)) != 0) continue;
+            auto target = std::make_shared<HWND>(nullptr);
+            auto before = std::make_shared<std::vector<HWND>>();
+            auto place = std::make_shared<RECT>();
+            auto press = std::make_shared<LPARAM>(0);
+            auto findAll = [cls = std::wstring(e.cls)] {
+                std::pair<std::wstring, std::vector<HWND>> s{cls, {}};
+                EnumWindows(
+                    [](HWND h, LPARAM l) {
+                        auto& st = *reinterpret_cast<std::pair<std::wstring, std::vector<HWND>>*>(l);
+                        wchar_t c[64] = L"";
+                        GetClassNameW(h, c, 64);
+                        if (st.first == c && IsWindowVisible(h)) st.second.push_back(h);
+                        return TRUE;
+                    },
+                    reinterpret_cast<LPARAM>(&s));
+                return s.second;
+            };
+            S.push_back({300, [=]() mutable {
+                ShowWindowAsync(app->stage, SW_HIDE);
+                ShowWindowAsync(app->window, SW_MINIMIZE);
+                *before = findAll();
+                if (!e.exe.empty()) ShellExecuteW(nullptr, L"open", e.exe.c_str(), e.args.c_str(), nullptr, SW_SHOWNORMAL);
+            }});
+            S.push_back({6900, [=]() mutable { clickForForeground(); }});
+            S.push_back({100, [=]() mutable {
+                if (g_clicker) ShowWindow(g_clicker, SW_HIDE);
+                for (HWND h : findAll())
+                    if (std::find(before->begin(), before->end(), h) == before->end() && !IsIconic(h)) *target = h;
+                // Новое окно не появилось (Проводник открыл папку в уже открытом процессе по-своему) — уже открытое такое же
+                if (!*target)
+                    for (HWND h : findAll())
+                        if (!IsIconic(h)) *target = h;
+                char buf[160];
+                snprintf(buf, sizeof(buf), "== %s ==\nwindow %p\n", e.name, (void*)*target);
+                testLog_ += buf;
+                if (!*target) return;
+                if (!e.exe.empty()) {
+                    if (IsZoomed(*target)) ShowWindow(*target, SW_RESTORE);
+                    SetWindowPos(*target, nullptr, cx - 500, cy - 330, 1000, 660, SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+                activateWindowNow(*target);
+            }});
+            for (int round = 0; round < 3; ++round) {
+                S.push_back({1400, [=]() mutable { clickForForeground(); }});
+                S.push_back({100, [=]() mutable {
+                    if (g_clicker) ShowWindow(g_clicker, SW_HIDE);
+                    if (!*target) return;
+                    activateWindowNow(*target);
+                    captures_.want(*target, 0);
+                    dock_.armMinimize(*target);
+                }});
+                // Кнопка «Свернуть» окна: где WM_NCHITTEST отвечает HTMINBUTTON (правый верхний угол, справа налево)
+                S.push_back({900, [=]() mutable {
+                    if (!*target) return;
+                    RECT wr{}, vis{};
+                    GetWindowRect(*target, &wr);
+                    DwmGetWindowAttribute(*target, DWMWA_EXTENDED_FRAME_BOUNDS, &vis, sizeof(vis));
+                    *place = vis;
+                    std::string hits;
+                    POINT found{};
+                    for (int y = vis.top + 6; y < vis.top + 60 && !found.x; y += 6)
+                        for (int x = vis.right - 8; x > vis.right - 260 && !found.x; x -= 6) {
+                            DWORD_PTR hit = 0;
+                            SendMessageTimeoutW(*target, WM_NCHITTEST, 0, MAKELPARAM((SHORT)x, (SHORT)y), SMTO_ABORTIFHUNG, 50, &hit);
+                            if (hit == HTMINBUTTON) found = POINT{x, y};
+                        }
+                    if (!found.x) found = POINT{vis.right - 140, vis.top + 16};
+                    DWORD_PTR hit = 0;
+                    SendMessageTimeoutW(*target, WM_NCHITTEST, 0, MAKELPARAM((SHORT)found.x, (SHORT)found.y), SMTO_ABORTIFHUNG, 50, &hit);
+                    char buf[200];
+                    int backdrop = -1;
+                    DwmGetWindowAttribute(*target, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, sizeof(backdrop));
+                    snprintf(buf, sizeof(buf), "minimize button at %ld,%ld (hit %d), window %ld,%ld-%ld,%ld, layered %d, backdrop %d\n", found.x, found.y, (int)hit,
+                             vis.left, vis.top, vis.right, vis.bottom, (GetWindowLongPtrW(*target, GWL_EXSTYLE) & WS_EX_LAYERED) ? 1 : 0, backdrop);
+                    testLog_ += buf;
+                    *press = MAKELPARAM((SHORT)found.x, (SHORT)found.y);
+                    g_probe.start(dockMonitor_.handle, vis, 3);
+                }});
+                S.push_back({150, [=]() mutable {
+                    if (*target) minimizeSoon(0, *press);
+                }});
+                S.push_back({90, [=]() mutable {
+                    if (!*target) return;
+                    minimizeSoon(2, *press);
+                    LARGE_INTEGER q{};
+                    QueryPerformanceCounter(&q);
+                    g_minimizedQpc = q.QuadPart;
+                    g_minimizedAt = g_probe.nowMs();
+                    PostMessageW(*target, WM_SYSCOMMAND, SC_MINIMIZE, 0);
+                }});
+                S.push_back({900, [=]() mutable {
+                    if (!*target) return;
+                    g_probe.stop();
+                    const auto frames = g_probe.frames();
+                    const double t0 = g_minimizedAt.load();
+                    const ScreenProbe::Frame* win = nullptr;
+                    for (const auto& f : frames)
+                        if (f.ms - t0 < -2) win = &f;
+                    if (!win || frames.empty()) return;
+                    const ScreenProbe::Frame& bg = frames.back();
+                    const auto info = dock_.testInfo();
+                    char buf[200];
+                    snprintf(buf, sizeof(buf), "-- minimize %d: frames %zu; prepared %d, stand-in %d, underlay %d (diff to window before / to what is under it)\n",
+                             round + 1, frames.size(), (int)info.geniePrepared, (int)info.genieStandIn, (int)info.genieUnderlay);
+                    std::string log = buf;
+                    for (const auto& f : frames) {
+                        const double t = f.ms - t0;
+                        if (t < -10 || t > 120) continue;
+                        snprintf(buf, sizeof(buf), "%+7.1f ms  window %5.1f  under %5.1f\n", t, frameDiff(f, *win), frameDiff(f, bg));
+                        log += buf;
+                    }
+                    testLog_ += log;
+                    writeSheet(frames, t0 - 10, widen(e.name) + L"-min-" + std::to_wstring(round + 1));
+                    g_probe.start(dockMonitor_.handle, *place, 3);
+                }});
+                // Обратно из Dock: обратный «Джинн», окно — в его конце под картинкой. Щелчок — как по миниатюре в Dock
+                S.push_back({250, [=]() mutable { clickForForeground(); }});
+                S.push_back({50, [=]() mutable {
+                    if (g_clicker) ShowWindow(g_clicker, SW_HIDE);
+                    if (*target) activateWindow(*target);
+                }});
+                S.push_back({1800, [=]() mutable {
+                    if (!*target) return;
+                    g_probe.stop();
+                    const auto frames = g_probe.frames();
+                    if (frames.empty()) return;
+                    const double hidden = g_probe.msAtQpc(dock_.genieReverseHiddenAt()), reveal = g_probe.msAtQpc(dock_.genieReverseRevealAt());
+                    const ScreenProbe::Frame& fin = frames.back();
+                    char buf[200];
+                    snprintf(buf, sizeof(buf), "-- restore %d: frames %zu; window restored under the picture at %+.1f ms, picture gone at 0 (diff to the window at the end / to the previous frame)\n",
+                             round + 1, frames.size(), reveal - hidden);
+                    std::string log = buf;
+                    const ScreenProbe::Frame* prev = nullptr;
+                    for (const auto& f : frames) {
+                        const double t = f.ms - hidden;
+                        if (t >= reveal - hidden - 20 && t <= 600) {
+                            snprintf(buf, sizeof(buf), "%+7.1f ms  end %5.1f  prev %5.1f\n", t, frameDiff(f, fin), prev ? frameDiff(f, *prev) : -1.0);
+                            log += buf;
+                        }
+                        prev = &f;
+                    }
+                    RECT vis{};
+                    DwmGetWindowAttribute(*target, DWMWA_EXTENDED_FRAME_BOUNDS, &vis, sizeof(vis));
+                    const POINT mid{(vis.left + vis.right) / 2, (vis.top + vis.bottom) / 2};
+                    HWND top = WindowFromPoint(mid);
+                    snprintf(buf, sizeof(buf), "after: minimized %d, active %d, on top at its middle %d\n", (int)IsIconic(*target),
+                             (int)(GetForegroundWindow() == *target), (int)(top && GetAncestor(top, GA_ROOT) == *target));
+                    log += buf;
+                    testLog_ += log;
+                    writeSheet(frames, hidden - 40, widen(e.name) + L"-restore-" + std::to_wstring(round + 1));
+                }});
+            }
+            S.push_back({600, [=]() mutable {
+                if (*target && !e.exe.empty()) PostMessageW(*target, WM_CLOSE, 0, 0);
+                ShowWindowAsync(app->window, SW_RESTORE);
             }});
         }
     for (const Mode& mode : modes) {

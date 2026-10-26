@@ -84,6 +84,9 @@ public:
     // и без картинки (её уберёт показ картинки или settleUnderlay)
     void dropUnderlay();
     void settleUnderlay(HWND hwnd); // окно свернулось и всё разобрано (Dock::onMinimizeStart) — подкладку прочь в любом случае
+    // Обратный «Джинн»: когда (QPC) окно развернули под последним кадром и когда картинку убрали (--genie-lab)
+    int64_t reverseRevealAt() const { return reverseRevealAt_; }
+    int64_t reverseHiddenAt() const { return reverseHiddenAt_; }
     HWND underlaid() const { return underlayFor_.load(); }
     bool underlayShown() const { return surface_.mirrorVisible(); }
     const char* underlayFailure() const { return underlayWhy_; } // почему последний underlay() не положил (журнал)
@@ -166,6 +169,7 @@ private:
     HWND underlay_ = nullptr;                // окно подкладки (underlay)
     std::atomic<HWND> underlayFor_{nullptr}; // под каким окном она лежит
     const char* underlayWhy_ = nullptr;
+    int64_t reverseRevealAt_ = 0, reverseHiddenAt_ = 0;
     void startWatch();
     void stopWatch();
     const char* standByWhy_ = nullptr;

@@ -514,11 +514,17 @@ bool App::init() {
     };
     env.freshContent = [this](HWND h, ULONGLONG since) -> int {
         const WindowCapture* c = captures_.get(h);
-        if (!c) return GetTickCount64() - since > 150 ? -1 : 0; // захват ещё запускается; так и нет — не узнать
+        if (!c) return GetTickCount64() - since > 400 ? -1 : 0; // захват ещё запускается; так и нет — не узнать
         if (c->lastFrameAt() <= since) return 0;
-        return captures_.frameLooksBlank(h) ? 0 : 1;
+        return captures_.frameLooksBlank(h) ? 2 : 1;
     };
     env.frameBlank = [this](HWND h) { return captures_.get(h) && captures_.frameLooksBlank(h); };
+    env.windowGrid = [this](HWND h, const RECT& part, std::vector<uint8_t>& grid) {
+        RECT wr{}, vis{};
+        if (!GetWindowRect(h, &wr)) return false;
+        if (FAILED(DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &vis, sizeof(vis)))) vis = wr;
+        return captures_.frameGrid(h, wr, vis, part, Dock::kRevealGridCols, Dock::kRevealGridRows, grid);
+    };
     env.setUser = [this](const std::string& path, Json value) {
         cfg_.setUser(path, std::move(value));
         reloadConfig();

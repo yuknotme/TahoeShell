@@ -47,7 +47,7 @@ void App::applyWindowPrefs() {
     InputHooks::get().setTitleDoubleClick(t.titleDoubleClick != "zoom"); // «Увеличить окно» — Windows делает это сама
     InputHooks::get().setWallpaperClick(t.revealDesktopOnClick);
     // «Джинн»: кнопка «Свернуть» и Win+↓ — анимацию Windows выключить до сворачивания (prepareMinimize)
-    InputHooks::get().setMinimizeWatch(cfg_.motion().dock.genie.enabled && !t.dock.minimizeIntoAppIcon);
+    InputHooks::get().setMinimizeWatch(cfg_.motion().dock.genie.enabled);
     dock_.armMinimize(GetForegroundWindow()); // «Джинн» включили или выключили — и у активного окна анимации Windows
     // Сочетания Mission Control: клавиши и кнопки мыши из настроек
     std::vector<InputHooks::Shortcut> list;

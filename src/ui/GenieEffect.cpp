@@ -18,7 +18,10 @@ constexpr int kVertexFloats = 6; // позиция, координаты в ка
 // экране kRevealS (его поток мог быть занят) и не нарисует своё содержимое (setRevealReady), но не дольше kReverseHoldS.
 // [M] Steam после разворачивания ~70 мс показывает чёрное вместо содержимого — по одним 50 мс картинка уходила раньше,
 // и на кадр было видно чёрное окно (видео пользователя)
-constexpr double kRevealS = 0.05, kReverseHoldS = 0.3;
+// [M] Держать — пока окно не нарисует то же, что на картинке, или хотя бы столько же содержимого (Dock::checkReveal):
+// Проводник после разворачивания 75–105 мс показывает почти пустое окно — по «не сплошному цвету» (заголовок уже есть)
+// картинка уходила раньше, и пустое окно мигало (лаборатория, ext-explorer); не дольше 0.6 с
+constexpr double kRevealS = 0.05, kReverseHoldS = 0.6;
 constexpr UINT WM_WATCH_WINDOW = WM_APP + 1; // потоку сторожа: следить за сдвигами окна lParam
 
 constexpr char kGenieHlsl[] = R"(
@@ -708,11 +711,19 @@ bool GenieEffect::tick(double dt) {
         if (atEnd_) {
             auto f = std::move(atEnd_);
             atEnd_ = nullptr;
+            LARGE_INTEGER q{};
+            QueryPerformanceCounter(&q);
+            reverseRevealAt_ = q.QuadPart;
             f();
         }
         if (IsWindow(reverseWindow_) && IsIconic(reverseWindow_)) shownFor_ = 0;
         else shownFor_ += dt;
         if ((shownFor_ < kRevealS || !revealReady_) && time_ < duration + kReverseHoldS) return true;
+        LARGE_INTEGER q{};
+        QueryPerformanceCounter(&q);
+        reverseHiddenAt_ = q.QuadPart;
+        TLOG("genie: picture of %p goes %.0f ms after the end%s", (void*)reverseWindow_, (time_ - duration) * 1000.0,
+             revealReady_ ? "" : " (the window did not show its content in time)");
     }
     active_ = false;
     reverse_ = false;
