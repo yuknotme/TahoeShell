@@ -61,6 +61,7 @@ struct AppOptions {
     // имени, без разницы в регистре; «*» — все запущенные); снимок — <снимок>-switcher.png, место — <снимок>-switcher.txt
     std::wstring openSwitcher;
     std::wstring genieLabDir; // --genie-lab: проверка сворачивания без предупреждения (src/app/GenieLab), итог в эту папку
+    std::wstring selfTestOnly; // --only genie,spotlight: из самопроверки — только эти разделы (по началу имени)
 };
 
 class App {

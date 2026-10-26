@@ -85,10 +85,51 @@ bool explorerUnzip(const std::wstring& zip, const std::wstring& name, const std:
     CoTaskMemFree(pidl);
     return ok;
 }
+// Тестовое окно самопроверки (TahoeShell.TestWindow): рамка g_testWindowColor, середина g_testWindowInner. Класс — сразу при
+// запуске самопроверки: им пользуются разные разделы (--only запускает любой из них отдельно)
+LRESULT CALLBACK testWindowProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_PAINT) {
+        // Через картинку в памяти и одним BitBlt: иначе захват окна может взять кадр между заливками
+        // (рамка уже залита, середина — ещё нет), и проверки стекла увидят «перемену», которой не было
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(h, &ps);
+        RECT rc;
+        GetClientRect(h, &rc);
+        HDC mem = CreateCompatibleDC(dc);
+        HBITMAP bmp = CreateCompatibleBitmap(dc, std::max(1L, rc.right), std::max(1L, rc.bottom));
+        HGDIOBJ old = SelectObject(mem, bmp);
+        HBRUSH b = CreateSolidBrush(g_testWindowColor);
+        FillRect(mem, &rc, b);
+        DeleteObject(b);
+        RECT inner = rc;
+        InflateRect(&inner, -40, -40);
+        b = CreateSolidBrush(g_testWindowInner);
+        FillRect(mem, &inner, b);
+        DeleteObject(b);
+        BitBlt(dc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
+        SelectObject(mem, old);
+        DeleteObject(bmp);
+        DeleteDC(mem);
+        EndPaint(h, &ps);
+        return 0;
+    }
+    if (m == WM_ERASEBKGND) return 1; // всё закрашивает WM_PAINT
+    return DefWindowProcW(h, m, w, l);
+}
+
+void registerTestWindowClass() {
+    WNDCLASSEXW wc{sizeof(wc)};
+    wc.lpfnWndProc = testWindowProc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"TahoeShell.TestWindow";
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    RegisterClassExW(&wc);
+}
 } // namespace
 
 void App::startSelfTest() {
     CreateDirectoryW(opts_.selfTestDir.c_str(), nullptr);
+    registerTestWindowClass();
     dock_.setTestMode(true);
     // Проверка не зависит от личных настроек: автоскрытие Dock (его включают в «Рабочий стол и Dock») спрятало бы Dock,
     // и наведение не нашло бы значков. Только в памяти — user.json не трогаем
@@ -125,6 +166,12 @@ void App::startSelfTest() {
     };
 
     auto& S = testSteps_;
+    // [M] Разделы — где в списке шагов начинается каждый: быстрая проверка (--only genie,spotlight) — только они, «покой» в
+    // начале (иконки успевают загрузиться) и итог. Полная — ~5 мин на язык, раздел — от 5 с до минуты (пользователь:
+    // «по 10–20 минут уходит»). Раздел не опирается на то, что сделали до него другие
+    std::vector<std::pair<std::string, size_t>> sections;
+    auto section = [&](const char* name) { sections.emplace_back(name, S.size()); };
+    section("dock-rest");
     // 1. Покой: иконки загрузились, Dock не увеличен
     S.push_back({2500, [=]() mutable {
         auto t = info("rest");
@@ -136,6 +183,7 @@ void App::startSelfTest() {
         check(t.platter.w > 100 && t.platter.h > 20, "platter has sane size");
         shoot(L"rest", "db");
     }});
+    section("dock-hover");
     // 2. Наведение: увеличение и подпись над иконкой
     S.push_back({200, [=]() mutable { dock_.testMouse(WM_MOUSEMOVE, 0.25f); }});
     S.push_back({500, [=]() mutable {
@@ -166,6 +214,7 @@ void App::startSelfTest() {
         check(t.tooltipOpacity < 0.02f, "tooltip fades out after leave");
         shoot(L"after-leave", "d");
     }});
+    section("dock-menu");
     // 4. Контекстное меню иконки — стеклянное, над иконкой
     S.push_back({100, [=]() mutable { dock_.testMouse(WM_RBUTTONUP, 0.08f); }});
     S.push_back({450, [=]() mutable {
@@ -196,6 +245,7 @@ void App::startSelfTest() {
         check(first && p && p->highlight() == 2, "menu type-select: typed characters jump to the item that starts with them");
         menus_.closeAll(false);
     }});
+    section("dock-drag");
     // 4б. Перетаскивание: иконка на новое место, Finder не выбрасывается, выброшенная — исчезает
     auto fracOf = [this](int i) {
         auto t = dock_.testInfo();
@@ -254,6 +304,7 @@ void App::startSelfTest() {
         check(pos != 4, "icon dragged out leaves its place (removed or moved to running apps)");
         note("dragged out: " + narrow(gone) + (pos < 0 ? " -> removed" : " -> stays as running app"));
     }});
+    section("dock-autohide");
     // 4в. Автоскрытие
     S.push_back({100, [=]() mutable {
         cfg_.setAutohideForTest(true);
@@ -279,6 +330,7 @@ void App::startSelfTest() {
         dock_.applyConfig();
     }});
     S.push_back({900, [=]() mutable { check(dock_.testInfo().hide < 0.05f, "dock returns when autohide is off"); }});
+    section("dock-edges");
     // 4в'. Dock слева и справа [M] «Расположение Dock на экране»: столбиком посередине рабочей области, увеличение — от
     // края экрана, подпись и меню — сбоку от значка; потом снова внизу
     for (DockEdge side : {DockEdge::Left, DockEdge::Right}) {
@@ -363,6 +415,7 @@ void App::startSelfTest() {
         auto t = info("dock bottom again");
         check(t.platter.w > t.platter.h * 2 && dock_.platterTop() > 0, "the Dock returns to the bottom");
     }});
+    section("dock-size");
     // 4в''. Размер Dock — за разделитель [M]: само нажатие размер не меняет (окно на время растёт — значки не прыгают),
     // курсор от края экрана — значки больше
     {
@@ -388,6 +441,7 @@ void App::startSelfTest() {
         }});
     }
 
+    section("control-center");
     // 4г. Пункт управления и индикатор громкости (громкость/яркость/тему не трогаем)
     S.push_back({200, [=]() mutable {
         if (!bars_.empty()) toggleControlCenter(bars_.front().get());
@@ -580,6 +634,7 @@ void App::startSelfTest() {
     }});
     S.push_back({2000, [=]() mutable { check(!hud_.isOpen(), "volume HUD hides by itself"); }});
 
+    section("tray");
     // 4г+. Полоса скрытых значков: наше окно трея — первое, шеврон, подсказка, закрепление (только в памяти —
     // user.json не трогаем). Клики по значкам не проверяем: они ушли бы настоящим программам пользователя
     S.push_back({200, [=]() mutable {
@@ -653,6 +708,7 @@ void App::startSelfTest() {
     }});
     S.push_back({600, [=]() mutable { check(!trayPopup_.isOpen(), "the bar closes on second chevron click"); }});
 
+    section("dock-settings-menu");
     // 4в+. Меню Dock: правый клик по разделителю
     S.push_back({200, [=]() mutable {
         auto t = dock_.testInfo();
@@ -665,47 +721,10 @@ void App::startSelfTest() {
     }});
     S.push_back({300, [=]() mutable { menus_.closeAll(false); }});
 
+    section("genie");
     // 4г+. Сворачивание окна «в Dock»: своё тестовое окно → миниатюра справа → развернуть → миниатюра исчезла
     S.push_back({200, [=]() mutable {
-        static bool registered = false;
         HINSTANCE inst = GetModuleHandleW(nullptr);
-        if (!registered) {
-            WNDCLASSEXW wc{sizeof(wc)};
-            wc.lpfnWndProc = [](HWND h, UINT m, WPARAM w, LPARAM l) -> LRESULT {
-                if (m == WM_PAINT) {
-                    // Через картинку в памяти и одним BitBlt: иначе захват окна может взять кадр между заливками
-                    // (рамка уже залита, середина — ещё нет), и проверки стекла увидят «перемену», которой не было
-                    PAINTSTRUCT ps;
-                    HDC dc = BeginPaint(h, &ps);
-                    RECT rc;
-                    GetClientRect(h, &rc);
-                    HDC mem = CreateCompatibleDC(dc);
-                    HBITMAP bmp = CreateCompatibleBitmap(dc, std::max(1L, rc.right), std::max(1L, rc.bottom));
-                    HGDIOBJ old = SelectObject(mem, bmp);
-                    HBRUSH b = CreateSolidBrush(g_testWindowColor);
-                    FillRect(mem, &rc, b);
-                    DeleteObject(b);
-                    RECT inner = rc;
-                    InflateRect(&inner, -40, -40);
-                    b = CreateSolidBrush(g_testWindowInner);
-                    FillRect(mem, &inner, b);
-                    DeleteObject(b);
-                    BitBlt(dc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
-                    SelectObject(mem, old);
-                    DeleteObject(bmp);
-                    DeleteDC(mem);
-                    EndPaint(h, &ps);
-                    return 0;
-                }
-                if (m == WM_ERASEBKGND) return 1; // всё закрашивает WM_PAINT
-                return DefWindowProcW(h, m, w, l);
-            };
-            wc.hInstance = inst;
-            wc.lpszClassName = L"TahoeShell.TestWindow";
-            wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-            RegisterClassExW(&wc);
-            registered = true;
-        }
         // Окно частично под Dock: стекло должно показать его сквозь себя (составной фон)
         const RECT& mr = dockMonitor_.rect;
         testWindow_ = CreateWindowExW(0, L"TahoeShell.TestWindow", L"Тестовое окно TahoeShell", WS_OVERLAPPEDWINDOW,
@@ -1107,6 +1126,7 @@ void App::startSelfTest() {
         check(GetTickCount64() - *destroyedAt < 2500, "destroying a captured window does not block the UI thread");
     }});
 
+    section("switcher");
     // 4ж. Переключатель программ (Alt+Tab ≈ Cmd+Tab) [M] rec23: клавиши — через логику хука (testKey), программы — свои
     // три (значок Finder из Dock, у двух — тестовые окна); выбор только записывается — настоящие окна не трогаем
     auto swWins = std::make_shared<std::vector<HWND>>();
@@ -1214,6 +1234,7 @@ void App::startSelfTest() {
         swWins->clear();
     }});
 
+    section("stacks");
     // 4д. Стопка «Загрузки» (если пользователь убрал её из Dock — сетка открывается напрямую)
     S.push_back({100, [=]() mutable {
         auto t = dock_.testInfo();
@@ -1269,6 +1290,7 @@ void App::startSelfTest() {
         RemoveDirectoryW(folder.c_str());
     }});
 
+    section("settings-app");
     // 4е. «Системные настройки» — отдельное приложение (--app settings, src/settings): ссылки ms-settings ведут в него,
     // его собственная самопроверка проходит целиком (её строки — ниже, «settings app: …»), окно видно в Dock под своим
     // именем. user.json не трогается: приложение в режиме самопроверки только смотрит
@@ -1454,6 +1476,7 @@ void App::startSelfTest() {
         }
     }});
 
+    section("cc-elements");
     // 4ж. Элементы управления: все элементы в Пункте управления, галерея «Изменить элементы управления», режим правки
     // (добавить, убрать, перетащить из галереи), элемент в строке меню. Всё — только в памяти (user.json не трогаем)
     S.push_back({200, [=]() mutable {
@@ -1776,6 +1799,7 @@ void App::startSelfTest() {
         cfg_.setMenuBarControlModeForTest("display", "active");
         setMenuBarControl(ControlId::Display, false);
     }});
+    section("desktop-menu");
     // 4з. Меню рабочего стола (правый клик — меню Finder): состав меню по данным (без Проводника), меню Windows фона
     // (только чтение), действия с файлами и окна «Свойства», «Параметры вида», «Быстрый просмотр» — во временной
     // папке. Сам рабочий стол не трогаем: ни выделения, ни значков
@@ -2010,6 +2034,7 @@ void App::startSelfTest() {
         std::error_code ec;
         fs::remove_all(tmp, ec); // только свои временные файлы
     }});
+    section("menus");
     // 4и. Правый клик дважды подряд, щелчок мимо меню, клавиша меню, «нажал — повёл — отпустил» — через ту же логику,
     // что у хуков (что под кликом — подставляет самопроверка, Проводник не трогаем). Отпускание кнопки после нажатия,
     // которое забрали мы, не должно уходить Windows: правое отпускание для неё — «покажи своё меню»
@@ -2136,6 +2161,7 @@ void App::startSelfTest() {
         check(menus_.depth() == 0, "…which closes it");
         menus_.closeAll(false);
     }});
+    section("spotlight");
     // Spotlight: открытие, поиск приложений и калькулятор, Esc
     S.push_back({150, [=]() mutable { toggleSpotlight(); }});
     S.push_back({500, [=]() mutable {
@@ -2413,6 +2439,7 @@ void App::startSelfTest() {
         check(finds(L"settings", {L"pane:"}, 1), "search: «settings» — System Settings first (Windows Settings are its windows)");
     }});
 
+    section("menubar");
     // 5. Каждое меню строки меню
     int titles = bars_.empty() ? 0 : bars_.front()->titleCount();
     for (int i = 0; i < titles; ++i) {
@@ -2456,6 +2483,7 @@ void App::startSelfTest() {
     }});
     S.push_back({400, [=]() mutable { check(menus_.depth() == 0, "Esc closes all menus"); }});
 
+    section("dock-recents");
     // Раздел недавних приложений Dock: включили — разделитель и недавняя программа справа от закреплённых; выключили —
     // исчезают (список недавних — подменный, только в памяти)
     S.push_back({300, [=]() mutable {
@@ -2485,6 +2513,7 @@ void App::startSelfTest() {
         check(seps == 1, "only the stacks separator stays");
     }});
 
+    section("window-prefs");
     // «Рабочий стол и Dock» (WindowActions.cpp): двойное нажатие на строку заголовка окна, активные углы, щелчок по обоям.
     // Хук мыши — его же логикой (InputHooks::testMouse), действия с окном — по-настоящему на тестовом окне
     auto capPt = std::make_shared<POINT>();
@@ -2700,6 +2729,7 @@ void App::startSelfTest() {
         cfg_.load(opts_.configDir); // свои настройки пользователя — обратно
         applyWindowPrefs();
     }});
+    section("leaks");
     // Утечки: Spotlight (с режимами), Пункт управления и меню много раз открываются и закрываются — дескрипторы, объекты
     // GDI/USER и память не растут. Два первых круга — разогрев (кэши значков, шрифтов), замер — по шести следующим
     struct Res {
@@ -2746,6 +2776,7 @@ void App::startSelfTest() {
         check(a.handles <= b.handles + 30, "no handle leaks over those rounds");
         check(a.priv <= b.priv + (SIZE_T)32 * 1048576, "memory does not keep growing over those rounds (< 32 MB)");
     }});
+    section("language");
     // Язык на лету (как после смены в Настройках): строка меню перечитывает настройки — часы сразу на другом языке
     S.push_back({300, [=]() mutable {
         lang::force(lang::en() ? "ru" : "en");
@@ -2768,6 +2799,7 @@ void App::startSelfTest() {
         lang::force(opts_.lang.empty() ? "ru" : narrow(opts_.lang));
         reloadConfig();
     }});
+    section("end");
     // Итог
     S.push_back({300, [=]() mutable {
         char buf[96];
@@ -2782,6 +2814,50 @@ void App::startSelfTest() {
         }
         PostMessageW(wnd_, WM_CLOSE, 0, 0);
     }});
+
+    // Разделы — в журнал (имя, шагов/секунд); --only — только выбранные (по началу имени)
+    std::string list;
+    auto range = [&](size_t i) {
+        return std::pair<size_t, size_t>{sections[i].second, i + 1 < sections.size() ? sections[i + 1].second : S.size()};
+    };
+    for (size_t i = 0; i < sections.size(); ++i) {
+        const auto [from, to] = range(i);
+        int ms = 0;
+        for (size_t k = from; k < to; ++k) ms += S[k].delayMs;
+        char buf[96];
+        snprintf(buf, sizeof(buf), "%s%s %zu/%.0f", list.empty() ? "" : ", ", sections[i].first.c_str(), to - from, ms / 1000.0);
+        list += buf;
+    }
+    testLog_ += "Разделы (шагов/секунд): " + list + "\n";
+    if (!opts_.selfTestOnly.empty()) {
+        std::vector<std::string> want;
+        std::string cur;
+        for (wchar_t ch : opts_.selfTestOnly + L",") {
+            if (ch == L',' || ch == L' ') {
+                if (!cur.empty()) want.push_back(cur);
+                cur.clear();
+            } else {
+                cur += (char)towlower(ch);
+            }
+        }
+        std::vector<TestStep> kept;
+        std::string ran;
+        std::vector<bool> used(want.size(), false);
+        for (size_t i = 0; i < sections.size(); ++i) {
+            const std::string& name = sections[i].first;
+            bool on = name == "dock-rest" || name == "end";
+            for (size_t k = 0; k < want.size(); ++k)
+                if (name.rfind(want[k], 0) == 0) on = used[k] = true;
+            if (!on) continue;
+            if (name != "dock-rest" && name != "end") ran += (ran.empty() ? "" : ", ") + name;
+            const auto [from, to] = range(i);
+            kept.insert(kept.end(), S.begin() + (ptrdiff_t)from, S.begin() + (ptrdiff_t)to);
+        }
+        testLog_ += "Только: " + (ran.empty() ? std::string("ничего") : ran) + "\n";
+        for (size_t k = 0; k < want.size(); ++k)
+            if (!used[k]) check(false, "--only: no section starts with \"" + want[k] + "\"");
+        S = std::move(kept);
+    }
 
     testIndex_ = 0;
     SetTimer(wnd_, kTimerSelfTest, testSteps_.front().delayMs, nullptr);

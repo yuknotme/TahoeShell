@@ -29,7 +29,11 @@ C++/WinRT (из Windows SDK) для Windows.Graphics.Capture. Внешних з�
   Скриншоты удалённого управления и GDI окна TahoeShell (DirectComposition) не видят.
   При `screenCapture: "hidden"` обычные скриншоты наши окна не видят (WDA_EXCLUDEFROMCAPTURE).
 - Самопроверка: `TahoeShell.exe --child --config <папка> --shaders <папка> --self-test <папка>\` → selftest.log и снимки
-  всех окон. `--appearance light|dark` — оформление только в памяти (user.json не трогается); так же `--accent purple|…`
+  всех окон (~5 мин). **Быстрая** — `--only genie,spotlight`: только эти разделы (по началу имени; «покой» в начале и итог —
+  всегда), секунды вместо минут. Разделы: dock-hover, dock-menu, dock-drag, dock-autohide, dock-edges, dock-size,
+  control-center, tray, dock-settings-menu, genie, switcher, stacks, settings-app, cc-elements, desktop-menu, menus,
+  spotlight, menubar, dock-recents, window-prefs, leaks, language; шагов и секунд у каждого — первая строка selftest.log.
+  Новый раздел — `section("имя")` в `App::startSelfTest`; раздел не опирается на то, что сделали до него другие. `--appearance light|dark` — оформление только в памяти (user.json не трогается); так же `--accent purple|…`
   (цвет акцента) и `--icon-style dark|clear|tinted` (стиль значков Apple).
 - «Джинн» без предупреждения (окно сворачивает сама программа, как Discord/Steam своими кнопками):
   `TahoeShell.exe --child --config <папка> --shaders <папка> --genie-lab <папка>` → lab.log (по кадрам композитора: пустые
@@ -37,8 +41,10 @@ C++/WinRT (из Windows SDK) для Windows.Graphics.Capture. Внешних з�
   (`docs/architecture.md` → «Сворачивание окон в Dock»). `TAHOE_LAB_ONLY=desk` (переменная окружения) — только способы,
   чьё название так начинается (повторы одного случая); `ext-explorer`, `ext-zen`, `ext-user-zen` — окна настоящих программ
   (открывает их сама; `ext-user-zen` берёт открытый браузер пользователя, не двигая и не закрывая).
-- Проверки — по делу: пользователь просил не тратить по 10–20 минут. На каждом шаге — прицельно (лаборатория с
-  `TAHOE_LAB_ONLY`, одна самопроверка на английском — язык ПК пользователя), обе самопроверки — один раз перед сохранением.
+- Проверки — по делу: пользователь просил не тратить по 10–20 минут. После правки — быстрая самопроверка разделов, которые
+  она задевает (`--only`, на английском — язык ПК пользователя), и лаборатория с `TAHOE_LAB_ONLY`, если менялся «Джинн».
+  Полная самопроверка — только если быстрая показала серьёзную поломку (пользователь: «если что-то ломается сильно —
+  уже потом полную»).
 - Выдача Spotlight: `TahoeShell.exe --config <папка> --search-check out.txt "запрос" …` → первые результаты с баллами
   (`docs/architecture.md` → «Spotlight: поиск»).
 - Замер плавности «Системных настроек»: `TahoeShell.exe --app settings --config <папка> --shaders <папка> --bench out.txt`
