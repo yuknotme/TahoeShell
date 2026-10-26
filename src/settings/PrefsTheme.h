@@ -9,7 +9,7 @@ namespace tahoe {
 // Mac пользователя [M]»); здесь — только значения по умолчанию, совпадающие с конфигом.
 #define PREFS_THEME_FIELDS(X)                                                                                                 \
     /* окно */                                                                                                               \
-    X(windowWidth, 845) X(windowHeight, 676) X(windowMinHeight, 420) X(windowRadius, 32.5f) X(windowRim, 1)                   \
+    X(windowWidth, 845) X(windowHeight, 676) X(windowMinHeight, 420) X(windowRadius, 32.5f) X(windowRim, 1) X(windowRimInactive, 0.9f)                 \
     X(shadowRadius, 50) X(shadowOpacity, 0.40f) X(shadowOpacityDark, 0.68f) X(shadowOffsetY, 14) X(shadowInactiveRadius, 30)                             \
     X(shadowInactiveOpacity, 0.25f) X(shadowInactiveOpacityDark, 0.44f) X(shadowInactiveOffsetY, 6) X(resizeBorder, 6) X(windowTintOn, 1)                        \
     /* боковая панель: плавающее стекло */                                                                                    \
@@ -25,7 +25,7 @@ namespace tahoe {
     X(navX, 8) X(navY, 8) X(navWidth, 73) X(navHeight, 36) X(navChevron, 16) X(navBackX, 18.25f) X(navForwardX, 54.25f)     \
     X(navSeparatorInset, 8) X(navShadowRadius, 40) X(navShadowOpacity, 0.0475f) X(navShadowOpacityDark, 0.026f)         \
     X(navShadowOffsetY, 8) X(navShadowSpread, 7.5f)                                                                       \
-    X(titleX, 12) X(titleSize, 15) X(subtitleSize, 11) X(toolbarHeight, 52) X(edgeBlur, 1.5) X(edgeCenter, 0) X(edgeScale, 5) X(edgeBlurLight, 1.5) X(edgeCenterLight, -4) X(edgeScaleLight, 7) X(sideEdgeBlur, 8) X(columnFadeOffset, 5.5) X(columnFadeSigma, 14) X(columnTracksWindow, 1)                   \
+    X(titleX, 12) X(titleSize, 15) X(subtitleSize, 11) X(toolbarHeight, 52) X(edgeBlur, 1.5) X(edgeCenter, 0) X(edgeScale, 5) X(edgeBlurLight, 1.5) X(edgeCenterLight, -4) X(edgeScaleLight, 7) X(sideEdgeBlur, 8) X(columnFadeOffset, 5.5) X(columnFadeSigma, 14) X(columnFollowsWindow, 1)                   \
     /* содержимое */                                                                                                         \
     X(contentLeft, 280) X(contentRight, 20) X(contentTop, 52) X(contentBottom, 20) X(groupRadius, 15.5f) X(groupGap, 10)        \
     X(sectionGap, 40) X(sectionTitleSize, 13) X(sectionToGroup, 10) X(sectionLine, 16) X(rowHeight, 36) X(rowPadV, 10)      \
@@ -84,7 +84,7 @@ namespace tahoe {
 
 // Цвета — свои для светлого и тёмного оформления (theme.json → prefs.light / prefs.dark)
 #define PREFS_COLOR_FIELDS(X)                                                                                                 \
-    X(windowBackground) X(windowGlass) X(windowRimColor) X(windowRimTop) X(windowTint) X(groupBackground) X(groupSeparator) X(label) X(secondaryLabel)      \
+    X(windowGlass) X(windowRimColor) X(windowRimTop) X(groupBackground) X(groupSeparator) X(label) X(secondaryLabel)      \
     X(tertiaryLabel) X(sidebarText) X(sidebarSecondary) X(sidebarSelection) X(sidebarSelectionText) X(sidebarInactiveSelection) \
     X(searchFill) X(searchText) X(sidebarRim) X(columnRim) X(navFill) X(navRim) X(navHover) X(navPress) X(navChevron)      \
     X(navChevronOff) X(navSeparator) X(sidebarTextInactive) X(badgeInactive) X(navFillInactive) X(navChevronInactive)       \

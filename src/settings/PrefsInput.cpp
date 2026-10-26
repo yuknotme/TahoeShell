@@ -40,7 +40,7 @@ LRESULT PrefsWindow::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         if (onClosed) onClosed();
         return 0;
     case WM_ACTIVATE: {
-        const bool on = LOWORD(wp) != WA_INACTIVE && !forceInactive_;
+        const bool on = (LOWORD(wp) != WA_INACTIVE || forceActive_) && !forceInactive_;
         if (on != active_) {
             active_ = on;
             if (!on) {

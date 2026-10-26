@@ -185,6 +185,8 @@ public:
     Device* device() const { return env_.dev; }
     Config* config() const { return env_.cfg; }
     bool isActive() const { return active_; }
+    // Фон окна (sRGB) — с оттенком обоев, как его рисует стекло: вырезы и заливки «под цвет фона»
+    Color windowColor() const { return windowColor_; }
     double clock() const { return clock_; }
     // Анимации элементов по ключу строки (переключатели, флажки, наведение)
     Spring& anim(const std::string& key, double initial);
@@ -198,6 +200,9 @@ public:
     void ignoreRealMouse(bool on) { ignoreRealMouse_ = on; }
     // Снимок окна не в фокусе (--inactive): серый светофор и прочее неактивное
     void forceInactive(bool on) { forceInactive_ = on; active_ = active_ && !on; invalidate(); }
+    // Снимок (--snapshot) — окно в фокусе, даже если Windows не дал фокус процессу, запущенному в фоне: иначе первый из
+    // нескольких снимков подряд выходил неактивным (ровный серый цвет без кромки панели), а следующие — активными
+    void forceActive(bool on) { forceActive_ = on; active_ = (active_ || on) && !forceInactive_; invalidate(); }
     // Перетаскиваемый ползунок: ручка рисуется там, где её держат (k — 0…1), а не по записанному значению
     bool sliderDragK(const std::string& id, bool second, float& k) const {
         if ((drag_ != Drag::Slider && drag_ != Drag::Slider2) || id != sliderDragId_ || second != (drag_ == Drag::Slider2)) return false;
@@ -226,6 +231,19 @@ private:
 
     // Рисование
     void drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg);
+    // Фон для стекла боковой панели — то, что видит стекло Mac: под окном его собственный фон (непрозрачный, цвета
+    // color), вокруг — обои и окна (за краем области — продолжение края); всё это уже размыто по Гауссу (σ, px) — стекло
+    // берёт его без своего размытия. Пересобирается, когда фон, цвет, σ или место окна сменились. false — не вышло
+    bool prepareSidebarBackdrop(const Color& color, float sigmaPx);
+    ComPtr<ID3D11Texture2D> fillSrc_, fillOut_;
+    ComPtr<ID3D11RenderTargetView> fillSrcRtv_;
+    ComPtr<ID3D11ShaderResourceView> fillOutSrv_;
+    ComPtr<ID2D1Bitmap1> fillSrcBitmap_, fillOutBitmap_;
+    ComPtr<ID2D1Effect> fillBorder_, fillBlur_;
+    bool fillDirty_ = true;
+    Color fillColor_{};
+    RECT fillRect_{};
+    float fillSigma_ = 0;
     void drawChrome(ID2D1DeviceContext* d2d);
     void drawSidebar(ID2D1DeviceContext* d2d);
     void drawSidebarList(ID2D1DeviceContext* d2d);
@@ -364,8 +382,8 @@ private:
     int dragEdge_ = 0;
     int dragRow_ = -1;
     bool ignoreRealMouse_ = false;
-    bool forceInactive_ = false;
-    bool sideFocus_ = true;   // фокус в списке боковой панели (выделение синее), а не в содержимом (серое)
+    bool forceInactive_ = false, forceActive_ = false;
+    bool sideFocus_ = true;  // фокус в списке боковой панели (выделение синее), а не в содержимом (серое)
     std::string sliderDragId_;   // ползунок, который держат: его ручка — под курсором
     SliderDrag sliderDrag_;      // общая логика ползунков (ui/Slider.h): за ручку — без прыжка, пока держат — под курсором
     void sliderDragTo(const Row& r, RectF row, float x, bool second, bool final);
@@ -399,9 +417,21 @@ private:
 
     // Слои для эффекта края (содержимое и список боковой панели рисуются в них, верх — размыт)
     ComPtr<ID2D1Bitmap1> contentLayer_, sideLayer_;
-    // Цветовое управление (theme.colorProfiles): всё, что рисует D2D поверх стекла, — в слой, и через профиль монитора
+    // Цветовое управление (theme.colorProfiles), как у macOS. Стекло считается в sRGB и сразу пересчитывается в профиль
+    // монитора — в самом шейдере (DisplayTransform; профиль сложнее матрицы — эффектом по кадру, Surface::
+    // setColorManagement, до содержимого). [M] Так стекло Mac: кромка боковой панели ярче стекла
+    // в одно и то же число раз именно в sRGB, а пересчёт в профиль монитора пользователя (узкий охват) делает фиолетовые и
+    // жёлтые оттенки насыщеннее — подобранное прямо в цветах монитора стекло этого не повторяло. То, что рисует D2D, —
+    // в свой слой, через тот же пересчёт и поверх (ColorLayer): полупрозрачное (подписи, заливки, кромка окна) ложится
+    // на стекло уже в цветах монитора, как его и подбирали
+    std::wstring cmDevice_;
+    bool cmKnown_ = false;
+    DisplayTransform displayTx_;
+    bool displayTxOn_ = false;
     ColorLayer colorLayer_;
     void ensureColorManagement();
+    // Цвет фона окна этого кадра (sRGB, с оттенком обоев) — для того, что рисует D2D «под цвет фона»
+    Color windowColor_{0.161f, 0.161f, 0.161f, 1};
     ComPtr<ID2D1Effect> blur_, crop_;
     ComPtr<ID2D1SolidColorBrush> brush_;
     std::map<std::string, Spring> anims_;

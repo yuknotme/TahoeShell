@@ -438,7 +438,7 @@ Row wallpaperStrip(const Ctx& c, std::string id, std::vector<WallItem> items, bo
                 const D2D1_POINT_2F ic = D2D1::Point2F(ir.cx() - w.pt(3), ir.y + w.pt(T.wallAddIconY));
                 design().drawSymbol(d.d2d, "photo", ic, w.pt(T.wallAddIcon), w.brush(C.wallAddGlyph));
                 // Плюс в кружке — с вырезом цвета плитки вокруг
-                const Color under = C.windowBackground;
+                const Color under = w.windowColor(); // фон окна с оттенком обоев
                 const Color fill{under.r + (C.wallTileFill.r - under.r) * C.wallTileFill.a, under.g + (C.wallTileFill.g - under.g) * C.wallTileFill.a,
                                  under.b + (C.wallTileFill.b - under.b) * C.wallTileFill.a, 1};
                 const D2D1_POINT_2F bc = D2D1::Point2F(ic.x + w.pt(T.wallAddIcon * 0.55f), ic.y + w.pt(T.wallAddIcon * 0.36f));

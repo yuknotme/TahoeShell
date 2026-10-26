@@ -97,6 +97,7 @@ void readGlass(const Json& j, GlassStyle& g) {
     readF(j["innerLine"], g.innerLine);
     readF(j["rimLod"], g.rimLod);
     readF(j["rimScreen"], g.rimScreen);
+    readF(j["rimPlus"], g.rimPlus);
     readF(j["lift"], g.lift);
     readF(j["liftWidth"], g.liftWidth);
     readF(j["vibrance"], g.vibrance);
@@ -777,6 +778,10 @@ bool Config::load(const std::wstring& dir) {
         readGlass(t.at("glass.prefsColumn.lightInactive"), th.prefsColumnGlassLightInactive);
         readGlass(t.at("glass.prefsSidebar.darkInactive"), th.prefsSidebarGlassDarkInactive);
         readGlass(t.at("glass.prefsSidebar.lightInactive"), th.prefsSidebarGlassLightInactive);
+        th.prefsWindowGlassDark = th.prefsWindowGlassLight = GlassStyle{};
+        th.prefsWindowGlassDark.labScale = th.prefsWindowGlassLight.labScale = 0; // без «lab» — ровный фон windowGlass
+        readGlass(t.at("glass.prefsWindow.dark"), th.prefsWindowGlassDark);
+        readGlass(t.at("glass.prefsWindow.light"), th.prefsWindowGlassLight);
 
         const Json& st = t["stack"];
         auto& sk = th.stack;

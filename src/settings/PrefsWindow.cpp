@@ -277,7 +277,10 @@ void PrefsWindow::updateBackdrop() {
     backdrop_ = b;
     if (!backdrop_) return;
     if (!regions_.count(backdrop_)) {
-        regions_[backdrop_] = backdrop_->addRegion([this] { invalidate(); });
+        regions_[backdrop_] = backdrop_->addRegion([this] {
+            fillDirty_ = true;
+            invalidate();
+        });
         backdrop_->setRegionOwner(regions_[backdrop_], hwnd_); // само окно — слой для меню над ним, но не для себя
     }
     // Область фона — окно с полем под тень: снимок окна с тенью видит и фон вокруг (стекло берёт его со сдвигом)
@@ -963,22 +966,143 @@ void PrefsWindow::ensureLayers() {
 
 void PrefsWindow::ensureColorManagement() {
     // Профиль монитора, на котором окно (theme.colorProfiles) — render/ColorProfile.h
-    if (colorLayer_.setMonitor(*env_.dev, *env_.cfg, monitor_.device) && colorLayer_.active())
-        TLOG("settings: color management for %s", narrow(monitor_.device).c_str());
+    if (cmKnown_ && monitor_.device == cmDevice_) return;
+    cmKnown_ = true;
+    cmDevice_ = monitor_.device;
+    // Стекло — в шейдере, если профиль — матрица с гаммой (без лишнего прохода по кадру); иначе — эффектом по всему кадру
+    // до содержимого. Содержимое D2D — через свой слой (colorLayer_)
+    displayTxOn_ = makeDisplayTransform(*env_.cfg, monitor_.device, displayTx_);
+    ComPtr<ID2D1Effect> fx = displayTxOn_ ? nullptr : makeColorManagement(*env_.dev, *env_.cfg, monitor_.device);
+    if (displayTxOn_ || fx)
+        TLOG("settings: color management for %s (%s)", narrow(monitor_.device).c_str(), displayTxOn_ ? "glass shader" : "frame effect");
+    surface_.setColorManagement(std::move(fx));
+    colorLayer_.setMonitor(*env_.dev, *env_.cfg, monitor_.device);
 }
 
 namespace {
-// Светлота CIELAB цвета sRGB — как toLab в шейдере стекла
-float labLightness(const Color& c) {
-    auto lin = [](float v) { return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); };
-    const float y = 0.2126f * lin(c.r) + 0.7152f * lin(c.g) + 0.0722f * lin(c.b);
-    const float f = y > 0.008856f ? std::cbrt(y) : y * 7.787f + 16.0f / 116.0f;
-    return 116.0f * f - 16.0f;
+// CIELAB цвета sRGB и обратно — как toLab / fromLab в шейдере стекла
+struct Lab {
+    float L, a, b;
+};
+float srgbToLinear(float v) { return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); }
+float linearToSrgb(float v) {
+    v = std::clamp(v, 0.0f, 1.0f);
+    return v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1 / 2.4f) - 0.055f;
+}
+Lab toLab(const Color& c) {
+    const float r = srgbToLinear(c.r), g = srgbToLinear(c.g), b = srgbToLinear(c.b);
+    const float xyz[3] = {(0.4124f * r + 0.3576f * g + 0.1805f * b) / 0.95047f, 0.2126f * r + 0.7152f * g + 0.0722f * b,
+                          (0.0193f * r + 0.1192f * g + 0.9505f * b) / 1.08883f};
+    float f[3];
+    for (int i = 0; i < 3; ++i) {
+        const float t = std::max(xyz[i], 0.0f);
+        f[i] = t > 0.008856f ? std::cbrt(t) : t * 7.787f + 16.0f / 116.0f;
+    }
+    return Lab{116.0f * f[1] - 16.0f, 500.0f * (f[0] - f[1]), 200.0f * (f[1] - f[2])};
+}
+Color fromLab(const Lab& l) {
+    const float fy = (l.L + 16.0f) / 116.0f;
+    const float f[3] = {fy + l.a / 500.0f, fy, fy - l.b / 200.0f};
+    float xyz[3];
+    for (int i = 0; i < 3; ++i) xyz[i] = f[i] > 0.206893f ? f[i] * f[i] * f[i] : (f[i] - 16.0f / 116.0f) / 7.787f;
+    xyz[0] *= 0.95047f;
+    xyz[2] *= 1.08883f;
+    return Color{linearToSrgb(3.2406f * xyz[0] - 1.5372f * xyz[1] - 0.4986f * xyz[2]),
+                 linearToSrgb(-0.9689f * xyz[0] + 1.8758f * xyz[1] + 0.0415f * xyz[2]),
+                 linearToSrgb(0.0557f * xyz[0] - 0.2040f * xyz[1] + 1.0570f * xyz[2]), 1};
 }
 } // namespace
 
+bool PrefsWindow::prepareSidebarBackdrop(const Color& color, float sigmaPx) {
+    if (!backdrop_ || !regions_.count(backdrop_)) return false;
+    ID3D11Texture2D* src = backdrop_->regionTexture(regions_[backdrop_]);
+    if (!src) return false;
+    Device& dev = *env_.dev;
+    ID2D1DeviceContext* d2d = dev.d2d.Get();
+    D3D11_TEXTURE2D_DESC sd{};
+    src->GetDesc(&sd);
+    D3D11_TEXTURE2D_DESC fd{};
+    if (fillSrc_) fillSrc_->GetDesc(&fd);
+    if (!fillSrc_ || fd.Width != sd.Width || fd.Height != sd.Height) {
+        fillSrc_.Reset();
+        fillOut_.Reset();
+        fillSrcRtv_.Reset();
+        fillOutSrv_.Reset();
+        fillSrcBitmap_.Reset();
+        fillOutBitmap_.Reset();
+        // Без mip: D2D берёт текстуру только с одним уровнем
+        D3D11_TEXTURE2D_DESC td{};
+        td.Width = sd.Width;
+        td.Height = sd.Height;
+        td.MipLevels = td.ArraySize = 1;
+        td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        td.SampleDesc.Count = 1;
+        td.Usage = D3D11_USAGE_DEFAULT;
+        td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+        auto bitmap = [&](ID3D11Texture2D* t, D2D1_BITMAP_OPTIONS o, ComPtr<ID2D1Bitmap1>& out) {
+            ComPtr<IDXGISurface> s;
+            const D2D1_BITMAP_PROPERTIES1 bp =
+                D2D1::BitmapProperties1(o, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+            return SUCCEEDED(t->QueryInterface(IID_PPV_ARGS(&s))) && SUCCEEDED(d2d->CreateBitmapFromDxgiSurface(s.Get(), &bp, &out));
+        };
+        if (FAILED(dev.d3d->CreateTexture2D(&td, nullptr, &fillSrc_)) || FAILED(dev.d3d->CreateTexture2D(&td, nullptr, &fillOut_)) ||
+            FAILED(dev.d3d->CreateRenderTargetView(fillSrc_.Get(), nullptr, &fillSrcRtv_)) ||
+            FAILED(dev.d3d->CreateShaderResourceView(fillOut_.Get(), nullptr, &fillOutSrv_)) ||
+            !bitmap(fillSrc_.Get(), D2D1_BITMAP_OPTIONS_NONE, fillSrcBitmap_) || !bitmap(fillOut_.Get(), D2D1_BITMAP_OPTIONS_TARGET, fillOutBitmap_)) {
+            fillSrc_.Reset();
+            return false;
+        }
+        fillDirty_ = true;
+    }
+    if (!fillBorder_ && SUCCEEDED(d2d->CreateEffect(CLSID_D2D1Border, &fillBorder_))) {
+        // За краем области — продолжение края (как фон за краем экрана у macOS)
+        fillBorder_->SetValue(D2D1_BORDER_PROP_EDGE_MODE_X, D2D1_BORDER_EDGE_MODE_CLAMP);
+        fillBorder_->SetValue(D2D1_BORDER_PROP_EDGE_MODE_Y, D2D1_BORDER_EDGE_MODE_CLAMP);
+    }
+    if (!fillBlur_ && SUCCEEDED(d2d->CreateEffect(CLSID_D2D1GaussianBlur, &fillBlur_)))
+        fillBlur_->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_HARD);
+    if (!fillBorder_ || !fillBlur_) return false;
+    // Окно в координатах области (область — окно с полем под тень)
+    const LONG m = (LONG)shadowMargin_;
+    RECT win{m, m, m + (LONG)std::lround(width_), m + (LONG)std::lround(height_)};
+    const RECT all{0, 0, (LONG)sd.Width, (LONG)sd.Height};
+    IntersectRect(&win, &win, &all);
+    if (!fillDirty_ && EqualRect(&win, &fillRect_) && color.r == fillColor_.r && color.g == fillColor_.g && color.b == fillColor_.b &&
+        sigmaPx == fillSigma_)
+        return true;
+    ComPtr<ID3D11DeviceContext1> ctx1;
+    if (FAILED(dev.ctx.As(&ctx1))) return false;
+    dev.ctx->CopySubresourceRegion(fillSrc_.Get(), 0, 0, 0, 0, src, 0, nullptr);
+    if (!IsRectEmpty(&win)) {
+        const float c[4] = {color.r, color.g, color.b, 1};
+        const D3D11_RECT r{win.left, win.top, win.right, win.bottom};
+        ctx1->ClearView(fillSrcRtv_.Get(), c, &r, 1);
+    }
+    ComPtr<ID2D1Image> prevTarget;
+    d2d->GetTarget(&prevTarget);
+    d2d->SetTarget(fillOutBitmap_.Get());
+    d2d->BeginDraw();
+    d2d->SetTransform(D2D1::Matrix3x2F::Identity());
+    fillBorder_->SetInput(0, fillSrcBitmap_.Get());
+    fillBlur_->SetInputEffect(0, fillBorder_.Get());
+    fillBlur_->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, std::max(0.0f, sigmaPx));
+    d2d->DrawImage(fillBlur_.Get(), D2D1::Point2F(0, 0), D2D1::RectF(0, 0, (float)sd.Width, (float)sd.Height), D2D1_INTERPOLATION_MODE_LINEAR,
+                   D2D1_COMPOSITE_MODE_SOURCE_COPY);
+    const HRESULT hr = d2d->EndDraw();
+    d2d->SetTarget(prevTarget.Get());
+    fillBorder_->SetInput(0, nullptr);
+    fillBlur_->SetInput(0, nullptr);
+    if (FAILED(hr)) return false;
+    fillDirty_ = false;
+    fillRect_ = win;
+    fillColor_ = color;
+    fillSigma_ = sigmaPx;
+    return true;
+}
+
 void PrefsWindow::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg) {
     const auto& t = T();
+    BackdropView glassBg = bg; // фон, который размывает стекло (у боковой панели — с залитым окном, prepareSidebarBackdrop)
     auto shape = [&](const GlassStyle& style, RectF r, float radius, const RectF* clip, float exponent, RectF edgeRect = {}, float fadeX = 0,
                      float fadeSigma = 0) {
         GlassShape s;
@@ -991,17 +1115,17 @@ void PrefsWindow::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const B
         s.opacity = 1;
         s.refractionOverride = style.refraction;
         if (clip) s.clip = RECT{(LONG)std::floor(clip->x), (LONG)std::floor(clip->y), (LONG)std::ceil(clip->right()), (LONG)std::ceil(clip->bottom())};
-        env_.glass->draw(rtv, w, h, bg, style, s, scale_, GlassDebug::Off);
+        s.toDisplay = displayTxOn_ ? &displayTx_ : nullptr;
+        env_.glass->draw(rtv, w, h, glassBg, style, s, scale_, GlassDebug::Off);
     };
     const float n = env_.cfg->theme().cornerExponent;
+    const bool dark = env_.cfg->isDark();
+    // Всё стекло окна — в sRGB, как у macOS; в цвета монитора его пересчитывает сам шейдер (ensureColorManagement).
+    // [M] Подбор — tools/compare/fitsrgb.py: 9 несжатых снимков Mac (тестовые обои settings-corners в 4 местах экрана,
+    // светлое и тёмное; обои пользователя Monterey, Тахо днём, жёлтые лучи), цели — снимки, переведённые из цветов
+    // монитора в sRGB
     // 1) Само окно: непрозрачный фон окна (стиль окна без линзы и тени), «непрерывные» углы
     GlassStyle win = env_.cfg->prefsColumnGlass(active_);
-    // «Оттенять фон окон цветом обоев» [M] 4 несжатых снимка тёмного окна в разных местах экрана: фон окна внутри
-    // однородный — (1 − k)·основа + k·средний цвет обоев под всем окном (над красными обоями 49/44/44, над синими
-    // 44/45/45; ошибка модели 0.2 из 255). Прежняя примесь размытых обоев в каждой точке давала разный тон внутри окна
-    win.tint = C().windowGlass;
-    win.tint.a = 1;
-    const float k = t.windowTintOn > 0.5f ? C().windowTint.a : 0.0f;
     float avg[3] = {0, 0, 0};
     bool haveAvg = false;
     if (backdrop_ && regions_.count(backdrop_)) {
@@ -1009,13 +1133,28 @@ void PrefsWindow::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const B
         RECT on = rect_;
         IntersectRect(&on, &on, &monitor_.rect);
         OffsetRect(&on, -rect_.left + (LONG)shadowMargin_, -rect_.top + (LONG)shadowMargin_);
-        haveAvg = !IsRectEmpty(&on) && backdrop_->regionAverage(regions_[backdrop_], on, avg, 64);
-        if (haveAvg && k > 0) {
-            win.tint.r += (avg[0] - win.tint.r) * k;
-            win.tint.g += (avg[1] - win.tint.g) * k;
-            win.tint.b += (avg[2] - win.tint.b) * k;
-        }
+        haveAvg = !IsRectEmpty(&on) && backdrop_->regionAverage(regions_[backdrop_], on, avg, 64, true);
     }
+    // «Оттенять фон окон цветом обоев» [M] 7 снимков тёмного окна: фон окна внутри однородный и зависит от среднего
+    // цвета обоев под всем окном (в линейном свете) — в CIELAB светлота 10.9 + 0.087·L, цвет — 24 % хромы обоев
+    // (glass.prefsWindow): обои окрашивают фон втрое сильнее, чем осветляют. Ошибка 1 из 255 по всем семи; прежняя
+    // смесь 10 % среднего цвета была вдвое бледнее Mac над фиолетовыми и жёлтыми обоями. Окно не в фокусе — так же
+    const Lab avgLab = haveAvg ? toLab(Color{avg[0], avg[1], avg[2], 1}) : Lab{50, 0, 0}; // обоев не видно — как над серыми
+    const GlassStyle& wm = env_.cfg->prefsWindowGlass();
+    Color winColor = C().windowGlass;
+    if (haveAvg && t.windowTintOn > 0.5f && wm.labScale > 0)
+        winColor = fromLab(Lab{wm.labScale * avgLab.L + wm.labOffset, wm.labChroma * avgLab.a + wm.labTintA, wm.labChroma * avgLab.b + wm.labTintB});
+    winColor.a = 1;
+    windowColor_ = winColor;
+    const Lab winLab = toLab(winColor);
+    // Тёмное [M]: колонка и неактивная боковая панель идут за фоном окна — сдвиги материала (labOffset, labTintA/B) — от
+    // фона окна. У окна не в фокусе колонка — ровно фон окна, панель — он же чуть бледнее (c-00.23.18, 24.38)
+    auto followWindow = [&](GlassStyle& s) {
+        s.labOffset += winLab.L - s.labScale * avgLab.L;
+        s.labTintA += winLab.a - s.labChroma * avgLab.a;
+        s.labTintB += winLab.b - s.labChroma * avgLab.b;
+    };
+    win.tint = winColor;
     win.labScale = 0;
     win.refraction = 0;
     win.rim = win.specular = 0;
@@ -1032,17 +1171,26 @@ void PrefsWindow::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const B
     GlassStyle col = env_.cfg->prefsColumnGlass(active_);
     col.shadowOpacity = 0;
     // [M] тёмное: колонка у Mac — тона фона окна над любыми обоями (над тестовыми 44 и 44, над обоями пользователя 31 и
-    // 32), а фон окна идёт за средним цветом обоев (windowTint). Светлота колонки сдвигается так, чтобы при средней
-    // светлоте обоев под окном она была светлотой фона окна; местные отличия и оттенок обоев остаются. Без этого над
-    // тёмными обоями поле вокруг панели было светлее фона справа на 8–10 из 255
-    if (env_.cfg->isDark() && t.columnTracksWindow > 0.5f && haveAvg && col.labScale > 0)
-        col.labOffset = labLightness(win.tint) - col.labScale * labLightness(Color{avg[0], avg[1], avg[2], 1});
+    // 32, над Monterey — тот же фиолетовый, что и фон окна). Без этого над тёмными обоями поле вокруг панели было светлее
+    // фона справа на 8–10 из 255
+    if (dark && t.columnFollowsWindow > 0.5f && col.labScale > 0) followWindow(col);
     const float fadeX = colW + pt(t.columnFadeOffset), fadeSigma = pt(t.columnFadeSigma);
     const RectF colClip{0, 0, fadeX + fadeSigma * 3.5f, height_};
     shape(col, RectF{0, 0, width_, height_}, pt(t.windowRadius), &colClip, n, RectF{0, 0, width_, height_}, fadeX, fadeSigma);
     // 3) Плавающая боковая панель — своё стекло с тенью
     const RectF sb{pt(t.sidebarInset), pt(t.sidebarInset), pt(t.sidebarWidth), height_ - pt(t.sidebarInset) * 2};
     GlassStyle side = env_.cfg->prefsSidebarGlass(active_);
+    // Стекло панели размывает то, что под ним у Mac: собственный фон окна (непрозрачный, окрашенный обоями) и обои с
+    // окнами только вокруг окна — гауссово размытие σ = blur стиля (prepareSidebarBackdrop), материал — Lab стиля. [M]
+    // Середина панели — материал над фоном окна: над Monterey фиолетовая, как фон окна (с постоянной серой серединой
+    // ошибка там была 5.2 из 255); у края — цвет обоев за краем окна, а не под ним: окно над границей красного и серого
+    // (c-00.25.27) у Mac у левого края красное 74/34/34, с размытием всех обоев выходило 56/45/43. Окно не в фокусе —
+    // ровный цвет от фона окна
+    if (dark && !active_ && t.columnFollowsWindow > 0.5f && side.labScale > 0) followWindow(side);
+    if (active_ && bg.srv && prepareSidebarBackdrop(winColor, side.blur * scale_)) {
+        glassBg.srv = fillOutSrv_.Get();
+        side.blur = 0; // уже размыто
+    }
     // [M] несжатые c-00.24.53/23.30: тень панели видна только под ней — полоса под панелью темнее поля слева на 12 у панели
     // и на 6 у края окна; справа от панели затемнение даёт мягкий край колонки (отдельная тень там делала край вдвое
     // темнее Mac). Тень рисуется отдельно, под панелью, и гаснет вправо так же, как колонка; сама панель — без тени
@@ -1094,6 +1242,7 @@ void PrefsWindow::render() {
     }
     QueryPerformanceCounter(&t);
     drawGlass(rtv, W, H, bg);
+    surface_.finish(); // стекло (если не в шейдере) — из sRGB в профиль монитора; содержимое ляжет поверх уже в его цветах
     profAdd(6, t);
 
     // Слои эффекта края: содержимое и список боковой панели
@@ -1110,7 +1259,7 @@ void PrefsWindow::render() {
     d2d->EndDraw();
     profAdd(7, t);
 
-    // Всё нарисованное D2D — сразу поверх стекла или (с профилем монитора) в свой слой и через пересчёт цвета, как у macOS
+    // Всё нарисованное D2D — в свой слой и через пересчёт цвета поверх стекла (оно уже в цветах монитора), как у macOS
     QueryPerformanceCounter(&t);
     colorLayer_.begin(d2d, surface_.d2dTarget());
     d2d->SetTransform(D2D1::Matrix3x2F::Identity());
@@ -1155,7 +1304,7 @@ std::string PrefsWindow::bench() {
         }
     };
     static const char* kParts[12] = {"window pos", "surface resize", "shadow resize", "layout", "backdrop",
-                                     "shadow (all)", "glass", "content layers", "chrome+color", "present", "  shadow d2d", "  shadow present"};
+                                     "shadow (all)", "glass+color", "content layers", "chrome+color", "present", "  shadow d2d", "  shadow present"};
     auto report = [&](const char* title, const std::vector<double>& work, const std::vector<double>& frame, const double* parts) {
         char buf[256];
         std::string out = std::string("== ") + title + "\n";
@@ -1474,8 +1623,12 @@ void PrefsWindow::drawChrome(ID2D1DeviceContext* d2d) {
     if (auto rim = makeContinuousRect(env_.dev->d2dFactory.Get(),
                                       D2D1::RectF(pt(0.5f), pt(0.5f), width_ - pt(0.5f), height_ - pt(0.5f)), pt(t.windowRadius) - pt(0.5f),
                                       env_.cfg->theme().cornerExponent)) {
-        const Color side = c.windowRimColor.r > 0.5f ? c.windowRimColor : c.windowRimTop;
-        const D2D1_GRADIENT_STOP st[3] = {{0.0f, toD2D(c.windowRimTop)},
+        // [M] c-00.23.18, 24.38: у окна не в фокусе кромка тусклее — по верху 103 вместо 107, по бокам +37 вместо +44
+        const float dim = active_ ? 1.0f : t.windowRimInactive;
+        Color top = c.windowRimTop, side = c.windowRimColor.r > 0.5f ? c.windowRimColor : c.windowRimTop;
+        top.a *= dim;
+        side.a *= dim;
+        const D2D1_GRADIENT_STOP st[3] = {{0.0f, toD2D(top)},
                                           {std::min(0.5f, pt(t.windowRadius) / std::max(1.0f, height_)), toD2D(side)},
                                           {1.0f, toD2D(side)}};
         ComPtr<ID2D1GradientStopCollection> coll;
@@ -1520,8 +1673,9 @@ void PrefsWindow::drawSidebar(ID2D1DeviceContext* d2d) {
                      (float)sideEdge_.value());
         d2d->PopLayer();
     }
-    // Кромка панели — светлая линия 1 px; у окна не в фокусе её нет [M] c-00.24.38/24.59 (панель — ровная серая)
-    if (auto rim = !active_ ? nullptr : makeContinuousRect(env_.dev->d2dFactory.Get(),
+    // Кромка панели — светлая линия 1 px; у окна не в фокусе её нет [M] c-00.24.38/24.59 (панель — ровная серая). В тёмном
+    // её рисует само стекло панели — «плюсом» из своего цвета (glass.prefsSidebar.dark: rimPlus), здесь — только светлое
+    if (auto rim = !active_ || c.sidebarRim.a <= 0 ? nullptr : makeContinuousRect(env_.dev->d2dFactory.Get(),
                                       D2D1::RectF(sb.x + pt(0.5f), sb.y + pt(0.5f), sb.right() - pt(0.5f), sb.bottom() - pt(0.5f)),
                                       pt(t.sidebarRadius) - pt(0.5f), env_.cfg->theme().cornerExponent))
         d2d->DrawGeometry(rim.Get(), brush(c.sidebarRim), std::max(1.0f, pt(1)));
@@ -1710,7 +1864,7 @@ void PrefsWindow::drawToolbar(ID2D1DeviceContext* d2d) {
     if (active_) {
         const float R = pt(t.navShadowRadius), A = env_.cfg->isDark() ? t.navShadowOpacityDark : t.navShadowOpacity;
         const float spread = pt(t.navShadowSpread);
-        const Color& bg = c.windowBackground;
+        const Color& bg = windowColor_;
         const float level = 1.0f / (255.0f * std::max(0.05f, bg.r * 0.2126f + bg.g * 0.7152f + bg.b * 0.0722f));
         const int rings = std::max(1, (int)std::lround(A / level));
         const float a = A / rings;

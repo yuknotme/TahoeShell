@@ -3,7 +3,9 @@
 #include "core/Stats.h"
 #include "platform/WindowCapture.h"
 
+#include <array>
 #include <chrono>
+#include <cmath>
 #include <d3dcompiler.h>
 #include <shobjidl.h>
 #include <thread>
@@ -948,7 +950,7 @@ float Backdrop::regionLuminance(int region, const RECT& sub) const {
     return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
 }
 
-bool Backdrop::regionAverage(int region, const RECT& sub, float rgb[3], int detail) const {
+bool Backdrop::regionAverage(int region, const RECT& sub, float rgb[3], int detail, bool linear) const {
     auto& r = impl_->regions[region];
     if (!r.hasContent || !r.tex) return false;
     RECT s{std::clamp<LONG>(sub.left, 0, (LONG)r.w), std::clamp<LONG>(sub.top, 0, (LONG)r.h),
@@ -979,17 +981,27 @@ bool Backdrop::regionAverage(int region, const RECT& sub, float rgb[3], int deta
     dev->ctx->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, r.tex.Get(), level, &box);
     D3D11_MAPPED_SUBRESOURCE m{};
     if (FAILED(dev->ctx->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m))) return false;
+    // Значение канала 0..255 → то, что суммируется: как есть или в линейном свете
+    static const auto linTable = [] {
+        std::array<double, 256> t{};
+        for (int v = 0; v < 256; ++v) {
+            const double c = v / 255.0;
+            t[v] = c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+        }
+        return t;
+    }();
     double sum[3] = {};
     for (UINT y = 0; y < sd.Height; ++y) {
         const uint8_t* px = static_cast<const uint8_t*>(m.pData) + (size_t)y * m.RowPitch;
         for (UINT x = 0; x < sd.Width; ++x, px += 4) {
-            sum[0] += px[2]; // BGRA
-            sum[1] += px[1];
-            sum[2] += px[0];
+            for (int c = 0; c < 3; ++c) sum[c] += linear ? linTable[px[2 - c]] : px[2 - c] / 255.0; // BGRA
         }
     }
     dev->ctx->Unmap(staging.Get(), 0);
-    for (int i = 0; i < 3; ++i) rgb[i] = (float)(sum[i] / (255.0 * sd.Width * sd.Height));
+    for (int i = 0; i < 3; ++i) {
+        const double v = sum[i] / ((double)sd.Width * sd.Height);
+        rgb[i] = (float)(!linear ? v : v <= 0.0031308 ? v * 12.92 : 1.055 * std::pow(v, 1 / 2.4) - 0.055);
+    }
     return true;
 }
 

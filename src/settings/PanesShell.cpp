@@ -515,7 +515,7 @@ void registerShellPanes(Registry& r) {
                     d.d2d->CreateLayer(&layer);
                     d.d2d->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), geo.Get()), layer.Get());
                     const Color tile{C.label.r, C.label.g, C.label.b, C.label.a * 0.105f}; // 218 на 246
-                    const Color white{C.windowBackground.r, C.windowBackground.g, C.windowBackground.b, 1};
+                    const Color white = w.windowColor(); // фон окна с оттенком обоев
                     const float right = r.right() - P(t.cardArtRight);
                     // Полоса строки меню: растворяется влево
                     {

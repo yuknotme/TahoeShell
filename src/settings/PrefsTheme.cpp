@@ -22,10 +22,8 @@ void readColors(const Json& j, PrefsColors& c) {
 PrefsTheme::PrefsTheme() {
     // Значения по умолчанию — те же, что в theme.json → prefs.light / prefs.dark
     PrefsColors& l = light;
-    l.windowBackground = {1, 1, 1, 1};
     l.windowRimColor = {0, 0, 0, 0.22f};
     l.windowRimTop = {1, 1, 1, 0.35f};
-    l.windowTint = {0, 0, 0, 0};
     l.windowGlass = {1, 1, 1, 1};
     l.groupBackground = {0, 0, 0, 0.035f};
     l.groupSeparator = {0, 0, 0, 0.053f};
@@ -126,11 +124,9 @@ PrefsTheme::PrefsTheme() {
 
     PrefsColors& d = dark;
     d = l;
-    d.windowBackground = {0.161f, 0.161f, 0.161f, 1}; // sRGB: через профиль монитора — 45/45/45, как фон окна у Mac
-    d.windowGlass = {0.1358f, 0.1358f, 0.1358f, 1};   // основа фона окна в цветах монитора (стекло не пересчитывается)
+    d.windowGlass = {0.1143f, 0.1143f, 0.1143f, 1};   // фон окна без оттенка обоев (sRGB; на мониторе — 34.6)
     d.windowRimColor = {1, 1, 1, 0.20f};
     d.windowRimTop = {1, 1, 1, 0.28f};
-    d.windowTint = {0, 0, 0, 0.0993f}; // доля среднего цвета обоев под окном («Оттенять фон окон цветом обоев»)
     d.groupBackground = {1, 1, 1, 0.035f};
     d.groupSeparator = {1, 1, 1, 0.045f};
     d.label = {1, 1, 1, 0.85f};
@@ -144,7 +140,7 @@ PrefsTheme::PrefsTheme() {
     d.wallSelectionFocus = {0.051f, 0.40f, 0.82f, 1};
     d.searchFill = {1, 1, 1, 0.06f};
     d.searchText = {1, 1, 1, 0.45f};
-    d.sidebarRim = {1, 1, 1, 0.165f};
+    d.sidebarRim = {1, 1, 1, 0}; // [M] в тёмном кромку рисует стекло панели — «плюсом» из своего цвета (rimPlus)
     d.columnRim = {1, 1, 1, 0.06f};
     d.navFill = {0, 0, 0, 0.06f}; // [M] капсула темнее фона вокруг
     d.navRim = {1, 1, 1, 0.115f};

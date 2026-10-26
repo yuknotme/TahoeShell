@@ -430,6 +430,7 @@ bool PrefsApp::init() {
     // результат — полоса «при прокручивании» не гасла под наведением (24.10.2026, английский прогон)
     if (!opts_.click.empty() || !opts_.hold.empty() || !opts_.selfTest.empty()) win_.ignoreRealMouse(true);
     if (opts_.inactive) win_.forceInactive(true);
+    else if (!opts_.snapshot.empty()) win_.forceActive(true);
     if (!opts_.click.empty()) {
         // --click row:<строка> — по элементу строки (меню выбора, кнопка); иначе точка x,y окна в pt
         float cx = 0, cy = 0;

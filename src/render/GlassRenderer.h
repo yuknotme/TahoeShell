@@ -3,6 +3,10 @@
 #include "render/Device.h"
 
 namespace tahoe {
+struct DisplayTransform;
+}
+
+namespace tahoe {
 
 // Одна стеклянная фигура. Геометрия — в физических пикселях поверхности.
 struct GlassShape {
@@ -23,6 +27,8 @@ struct GlassShape {
     RECT clip{};
     // Окно, за краем которого стекло видит обои (GlassStyle::edgeSigma), px поверхности; пустой — без края
     RectF edgeRect{};
+    // Стекло считается в sRGB и сразу пересчитывается в профиль монитора (render/ColorProfile.h); nullptr — как есть
+    const DisplayTransform* toDisplay = nullptr;
 };
 
 // Свечение изнутри для GlassPopup::glassShape — в координатах содержимого, px

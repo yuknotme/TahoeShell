@@ -55,6 +55,10 @@ struct GlassStyle {
     float innerLine = 0.03f;      // тонкая тёмная линия сразу внутри кромки
     float rimLod = 0.5f;          // размытие фона, из которого берётся цвет кромки (mip)
     float rimScreen = 0.0f;       // 0 — свет кромки прибавляется к цвету фона, 1 — «экраном» (над чёрным — светлая линия)
+    // Кромка «плюсом» (plus-lighter) — основа кромки × (1 + rimPlus): цвет стекла сложен сам с собой. [M] Боковая панель
+    // «Системных настроек» Mac (тёмное, несжатые снимки над тремя обоями): в sRGB кромка ровно вдвое ярче стекла рядом по
+    // каждому каналу — над фиолетовыми обоями фиолетовая, над синими синяя
+    float rimPlus = 0.0f;
     // Подъём тёмного: над чёрным стекло светлеет на lift, с ростом яркости фона добавка гаснет (ширина liftWidth)
     float lift = 0.0f, liftWidth = 0.12f;
     // Вибрантность: > 0 — насыщенность добавляется тем сильнее, чем бледнее цвет (степень); 0 — ровно для всех цветов
@@ -608,6 +612,8 @@ struct Theme {
     GlassStyle prefsSidebarGlassDark, prefsSidebarGlassLight;   // и плавающая боковая панель
     // Окно не в фокусе [M]: стекло не просвечивает — ровный цвет (обои больше не видны)
     GlassStyle prefsColumnGlassDarkInactive, prefsColumnGlassLightInactive, prefsSidebarGlassDarkInactive, prefsSidebarGlassLightInactive;
+    // Фон окна: только Lab-материал («lab») — от среднего цвета обоев под всем окном; без него — ровный windowGlass
+    GlassStyle prefsWindowGlassDark, prefsWindowGlassLight;
     // Светлое содержимое (над тёмным стеклом): подписи «светятся» поверх стекла
     VibrantColors vibrantLight = [] {
         VibrantColors v;
@@ -854,6 +860,7 @@ public:
         if (!active) return isDark() ? theme_.prefsSidebarGlassDarkInactive : theme_.prefsSidebarGlassLightInactive;
         return isDark() ? theme_.prefsSidebarGlassDark : theme_.prefsSidebarGlassLight;
     }
+    const GlassStyle& prefsWindowGlass() const { return isDark() ? theme_.prefsWindowGlassDark : theme_.prefsWindowGlassLight; }
     const PrefsColors& prefsColors() const { return isDark() ? theme_.prefs.dark : theme_.prefs.light; }
 
 private:

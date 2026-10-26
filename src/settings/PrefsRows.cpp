@@ -1208,7 +1208,7 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
             const float wseg = bar.w * (float)std::clamp(frac, 0.0, 1.0);
             d2d->FillRectangle(D2D1::RectF(x, bar.y, x + wseg, bar.bottom()), w_.brush(col, a));
             x += wseg;
-            if (wseg > P(1)) d2d->FillRectangle(D2D1::RectF(x - P(1), bar.y, x, bar.bottom()), w_.brush(C.windowBackground, 0.8f));
+            if (wseg > P(1)) d2d->FillRectangle(D2D1::RectF(x - P(1), bar.y, x, bar.bottom()), w_.brush(w_.windowColor(), 0.8f));
         }
         d2d->PopLayer();
         // Свободное место — подписью внутри светлой части, если влезает

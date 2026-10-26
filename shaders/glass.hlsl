@@ -32,13 +32,16 @@ cbuffer Glass : register(b0)
     float4 lift;            // подъём тёмного: насколько (над чёрным), ширина по яркости; вибрантность (степень), —
     float4 extra2;          // clarity (доля почти резкого слоя), его mip; rimFromGlass (кромка поверх цвета стекла); adaptAmountDark
     float4 labA;            // материал окна в CIELAB: светлота L' = x·L + y, хрома ×z; w > 0 — включено
-    float4 labB;            // оттенок материала: сдвиг a, сдвиг b; z — прибавка светлоты на единицу хромы фона
+    float4 labB;            // оттенок материала: сдвиг a, сдвиг b; z — прибавка светлоты на единицу хромы фона;
+                            // w — кромка «плюсом»: основа кромки × (1 + w)
     float4 extra3;          // x — мягкий край (px): форма растворяется внутрь на x (слой размытия за Пунктом управления);
                             // y — порог угла (px): угол меньше — линза по мягкому минимуму (lensDepth);
                             // z, w — мягкий правый край: середина и σ (px; 0 — нет), форма гаснет вправо по гауссу
     float4 edge;            // край окна: σ (px; 0 — выкл.), «сердцевина» стекла L, a, b (CIELAB)
     float4 edgeRect;        // окно: левый, верхний, правый, нижний край (px поверхности)
     float4 lut[16];         // d(x)/maxDisplacement для x = 0..1, 64 значения
+    float4 display[3];      // пересчёт в профиль монитора: строки матрицы (линейный sRGB → линейный монитора), w — 1/γ;
+                            // display[0].w = 0 — без пересчёта
 };
 
 Texture2D bgTex : register(t0);
@@ -341,6 +344,9 @@ float4 PSMain(VSOut input) : SV_Target
         edge = lerp(bgTex.SampleLevel(bgSampler, (p + backdrop.xy + n * 1.0) / viewport.zw, adapt.w).rgb, c, extra2.z);
     float edgeLuma = dot(edge, W);
     edge = lerp(edgeLuma.xxx, edge, rim2.x);            // насыщеннее фона
+    // «Плюсом» [M] боковая панель «Системных настроек»: кромка — стекло, сложенное само с собой (в sRGB вдвое ярче по
+    // каждому каналу, оттенок стекла сохраняется)
+    edge *= 1.0 + labB.w;
     // и ярче — больше там, где край «ловит» свет. Прибавкой (как у Dock и меню) или «экраном» [M] sc-volume-hud:
     // у тёмного стекла кромка — светлая линия даже над чёрным фоном и не выгорает над светлым
     float k = saturate(light.z * s);
@@ -354,6 +360,14 @@ float4 PSMain(VSOut input) : SV_Target
     else if (debugMode == 2) c = float3(n * 0.5 + 0.5, 0);
     else if (debugMode == 3) c = float3(abs(disp) / max(lens.y * shape.w, 0.001), lensK);
     else if (debugMode == 4) c = (rimMix * s).xxx;
+
+    // Профиль монитора [M] (как у macOS: материал в sRGB, на монитор — пересчитанным): «Системные настройки»
+    if (display[0].w > 0.0)
+    {
+        float3 l = srgbToLinear(c);
+        float3 d = saturate(float3(dot(display[0].xyz, l), dot(display[1].xyz, l), dot(display[2].xyz, l)));
+        c = pow(d, float3(display[0].w, display[1].w, display[2].w));
+    }
 
     float a = coverage * opacity;
     float4 glass = float4(c * a, a);

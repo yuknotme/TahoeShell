@@ -1,5 +1,6 @@
 #include "render/GlassRenderer.h"
 #include "core/Log.h"
+#include "render/ColorProfile.h"
 #include "core/Paths.h"
 #include "resource.h"
 
@@ -26,11 +27,12 @@ struct alignas(16) GlassCB {
     float lift[4];
     float extra2[4];   // clarity, clarityLod, rimFromGlass, adaptAmountDark
     float labA[4];     // материал окна: светлота ×, +, хрома ×, включено
-    float labB[4];     // оттенок материала: a, b; светлота от хромы фона
+    float labB[4];     // оттенок материала: a, b; светлота от хромы фона; кромка «плюсом» (rimPlus)
     float extra3[4];   // мягкий край (px), порог угла линзы (px), мягкий правый край: середина и σ (px)
     float edge[4];     // край окна: σ (px), «сердцевина» L, a, b
     float edgeRect[4]; // окно: левый, верхний, правый, нижний край (px поверхности)
     float lut[64];
+    float display[12]; // пересчёт в профиль монитора: строки матрицы (линейный sRGB → линейный монитора), w — 1/γ канала
 };
 static_assert(sizeof(GlassCB) % 16 == 0);
 
@@ -273,6 +275,13 @@ void GlassRenderer::draw(ID3D11RenderTargetView* rtv, UINT surfaceW, UINT surfac
     cb.labB[0] = style.labTintA;
     cb.labB[1] = style.labTintB;
     cb.labB[2] = style.labChromaLight;
+    cb.labB[3] = std::max(0.0f, style.rimPlus);
+    if (s.toDisplay) {
+        for (int row = 0; row < 3; ++row) {
+            for (int k = 0; k < 3; ++k) cb.display[row * 4 + k] = s.toDisplay->m[row * 3 + k];
+            cb.display[row * 4 + 3] = 1.0f / std::max(0.1f, s.toDisplay->gamma[row]);
+        }
+    }
     cb.extra3[0] = std::max(0.0f, s.feather);
     cb.extra3[1] = style.lensCorner > 0 ? style.lensCorner * bezelPx : 0.0f;
     cb.extra3[2] = s.fadeX;
