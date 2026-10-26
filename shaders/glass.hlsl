@@ -207,6 +207,18 @@ float4 PSMain(VSOut input) : SV_Target
     float d = sdShape(p);
     float opacity = shape.z;
     int debugMode = (int)backdrop.w;
+    // Капли (сглаженный минимум): в перемычке значение формы — не расстояние до края, по всей её толщине оно около нуля,
+    // и кромка с линзой заливали бы перемычку целиком (светлый «крест» в месте отрыва; у Mac перемычка — то же стекло,
+    // кромка только по контуру). Делим на длину градиента — расстояние в первом приближении; у обычных форм градиент
+    // единичный, и ничего не меняется
+    float e = 0.75;
+    float2 grad = 0.0;
+    if (blob.x > 0.0)
+    {
+        grad = float2(sdShape(p + float2(e, 0)) - sdShape(p - float2(e, 0)),
+                      sdShape(p + float2(0, e)) - sdShape(p - float2(0, e)));
+        d /= clamp(length(grad) / (2.0 * e), 0.05, 1.0);
+    }
 
     // --- тень ---
     float shadowRadius = max(extra.y, 0.001);
@@ -229,9 +241,9 @@ float4 PSMain(VSOut input) : SV_Target
     }
 
     // --- нормаль (наружу) ---
-    float e = 0.75;
-    float2 grad = float2(sdShape(p + float2(e, 0)) - sdShape(p - float2(e, 0)),
-                         sdShape(p + float2(0, e)) - sdShape(p - float2(0, e)));
+    if (blob.x <= 0.0)
+        grad = float2(sdShape(p + float2(e, 0)) - sdShape(p - float2(e, 0)),
+                      sdShape(p + float2(0, e)) - sdShape(p - float2(0, e)));
     float2 n = grad / max(length(grad), 1e-5);
 
     // --- линза: смещение внутрь по таблице Снелла ---
