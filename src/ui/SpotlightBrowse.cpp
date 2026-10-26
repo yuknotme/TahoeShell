@@ -2,6 +2,7 @@
 #include "ui/Spotlight.h"
 #include "core/Lang.h"
 #include "core/Log.h"
+#include "platform/AppCategories.h"
 #include "platform/Launcher.h"
 #include "render/Draw2D.h"
 
@@ -85,12 +86,11 @@ std::wstring firstLine(const std::wstring& s) {
 void Spotlight::setMode(Mode m) {
     if (m == mode_) return;
     endQuickEdit(true); // набранные быстрые клавиши сохраняются, как при уходе фокуса
-    const auto& t = env_.cfg->theme().spotlight;
     const auto& mo = env_.cfg->motion().spotlight;
     const Mode was = mode_;
     mode_ = m;
-    hoverButton_ = pressButton_ = -1;
-    chip_ = bsel_ = pressCell_ = copyHover_ = copyPressed_ = copied_ = -1;
+    hoverButton_ = pressButton_ = labelButton_ = -1;
+    chip_ = bsel_ = pressCell_ = copyHover_ = copyPressed_ = copied_ = category_ = -1;
     hoverMenu_ = pressMenu_ = pressEnable_ = false;
     scroll_.jumpTo(0);
     holdHover();
@@ -115,9 +115,7 @@ void Spotlight::setMode(Mode m) {
         filter_.clear();
         edit_.set(L"");
         rebuild();
-        buttons_.setTarget(buttonsTarget(), mo.buttons);
-        updateHitRegion();
-        invalidate();
+        updateButtons();
         return;
     }
     // В режим: набранное в строке поиска становится фильтром его панели
@@ -126,9 +124,15 @@ void Spotlight::setMode(Mode m) {
     if (m == Mode::Files && search_ && !filter_.empty()) modeFileGen_ = search_->requestFiles(filter_);
     if (m == Mode::Actions) actionStates_.clear(); // переключатели — какие они сейчас
     rebuildBrowse();
-    height_.setTarget(t.browseHeight, mo.expand);
-    width_.setTarget(t.width, mo.expand);
-    buttons_.setTarget(0, mo.buttons); // кнопки уходят в строку, строка раскрывается в панель
+    height_.setTarget(browseHeightPt(), mo.browseExpand);
+    width_.setTarget(panelWidthPt(), mo.browseExpand);
+    // [M] Строка раскрывается в панель: уступленное кнопкам место она забирает той же пружиной, а кнопки снова сливаются
+    // и уходят к её краю — панель накрывает их (tickContent)
+    barShrink_.setTarget(0, mo.browseExpand);
+    if (was == Mode::Search && liquid_ == Liquid::Out) retract(mo.buttonsAbsorb, Liquid::Absorb);
+    else if (liquid_ != Liquid::Absorb) retract(mo.buttonsBack, Liquid::In);
+    if (backTimer_ && inputWindow()) KillTimer(inputWindow(), kBackTimer);
+    backTimer_ = false;
     updateHitRegion();
     invalidate();
 }
@@ -147,6 +151,7 @@ void Spotlight::startRecent() {
         r->lists = readRecentItems(12, 120, 0);
         for (const RecentItem& d : r->lists.docs) {
             r->docApps.push_back(defaultAppName(d.launch));
+            r->docAppIcons.push_back(defaultAppIcon(d.launch));
             r->docFolders.push_back(folderName(d.launch)); // оболочка (и сетевые папки) — не в потоке интерфейса
         }
         if (SUCCEEDED(co)) CoUninitialize();
@@ -226,7 +231,7 @@ void Spotlight::computeChips() {
     if (apps.size() < 2) return; // одна программа — фильтровать нечего
     std::stable_sort(apps.begin(), apps.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
     Font f = design().font(t.chipSize, scale(), DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Center);
-    const float avail = pt(t.width - 2 * t.browseInset), gap = pt(t.chipGap);
+    const float avail = pt(panelWidthPt() - 2 * t.browseInset), gap = pt(t.chipGap);
     // Плашки по ширине названия, но не уже chipMinWidth; сколько влезает в строку
     float x = pt(t.browseInset);
     for (const auto& [name, n] : apps) {
@@ -238,8 +243,32 @@ void Spotlight::computeChips() {
     if (chips_.size() < 2) chips_.clear();
 }
 
-void Spotlight::rebuildBrowse(bool keepScroll) {
+void Spotlight::computeCategoryChips(const std::vector<SearchItem>& apps) {
+    // [M] «Приложения» Mac: над сеткой — плашки категорий («Продуктивность», «Утилиты», «Общение», «Развлечения»,
+    // «Информация и чтение», «Креативность», «Другое»), только те, где есть программы; строка может выйти за поле
+    // справа до края панели. У Windows категорий нет — их даёт таблица config/app-categories.json (platform/AppCategories)
+    chips_.clear();
+    if (mode_ != Mode::Apps || appsList_ || category_ >= 0 || !filter_.empty()) return;
     const auto& t = env_.cfg->theme().spotlight;
+    const auto& names = appcategories::names();
+    std::vector<int> count(names.size(), 0);
+    for (const SearchItem& a : apps) ++count[std::clamp(appcategories::of(a), 0, (int)names.size() - 1)];
+    Font f = design().font(t.chipSize, scale(), DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Center);
+    float x = pt(t.browseInset);
+    const float right = pt(panelWidthPt() - t.chipEdge);
+    for (size_t i = 0; i < names.size(); ++i) {
+        if (!count[i]) continue;
+        const float w = std::max(pt(t.chipMinWidth), design().measure(f, names[i]) + pt(t.chipPadH) * 2);
+        if (x + w > right) break;
+        Chip c{names[i], RectF{x, pt(t.barHeight + t.chipTop), w, pt(t.chipHeight)}};
+        c.category = (int)i;
+        chips_.push_back(std::move(c));
+        x += w + pt(t.chipGap);
+    }
+    if (chips_.size() < 2) chips_.clear(); // одна категория — выбирать нечего
+}
+
+void Spotlight::rebuildBrowse(bool keepScroll) {
     auto keyOf = [](const Cell& c) { return c.item.target + L"|" + std::to_wstring(c.clip); };
     const std::wstring selKey = bsel_ >= 0 && bsel_ < (int)cells_.size() ? keyOf(cells_[bsel_]) : std::wstring();
     const std::wstring quickKey = quickEditCell_ >= 0 && quickEditCell_ < (int)cells_.size() ? keyOf(cells_[quickEditCell_]) : std::wstring();
@@ -261,15 +290,29 @@ void Spotlight::rebuildBrowse(bool keepScroll) {
         cells_.push_back(std::move(c));
         ++sections_.back().count;
     };
+    // Значок программы документа на углу превью [M] (у Mac — программа, которой он откроется)
+    auto badge = [&](size_t doc) {
+        if (!recent_ || cells_.empty()) return;
+        if (doc < recent_->docAppIcons.size()) cells_.back().badge = recent_->docAppIcons[doc];
+        if (doc < recent_->docApps.size()) cells_.back().badgeName = recent_->docApps[doc];
+    };
     switch (mode_) {
     case Mode::Apps: {
         std::vector<SearchItem> all = search_ ? search_->browseApps(filter_) : std::vector<SearchItem>{};
+        if (category_ >= 0) {
+            // Выбрана категория (плашка стала меткой в поле) [M]: только её программы, по алфавиту, без недавних
+            std::erase_if(all, [this](const SearchItem& a) { return appcategories::of(a) != category_; });
+            begin(L"");
+            for (SearchItem& a : all) add(std::move(a));
+            break;
+        }
+        computeCategoryChips(all);
         if (filter_.empty() && recent_) {
             // Первый ряд — недавние программы (журнал запусков Windows), как «Предложения» у Mac; только те, что есть
             // в списке программ
             std::vector<SearchItem> rec;
             for (const RecentItem& r : recent_->lists.apps) {
-                if ((int)rec.size() >= t.gridColumns) break;
+                if ((int)rec.size() >= gridColumnsNow()) break;
                 for (const SearchItem& a : all)
                     if (sameApp(a, r)) {
                         if (std::none_of(rec.begin(), rec.end(), [&](const SearchItem& x) { return x.target == a.target; })) rec.push_back(a);
@@ -301,17 +344,31 @@ void Spotlight::rebuildBrowse(bool keepScroll) {
                 file(f);
             }
         } else if (recent_) {
-            begin(L"Недавние");
             const auto& docs = recent_->lists.docs;
-            for (size_t i = 0; i < docs.size(); ++i) {
-                if (!chipApp.empty() && (i >= recent_->docApps.size() || recent_->docApps[i] != chipApp)) continue;
+            auto doc = [&](size_t i) {
                 SearchItem it;
                 it.kind = SearchItem::Kind::File;
                 it.title = docs[i].name;
                 it.target = docs[i].launch;
                 if (i < recent_->docFolders.size()) it.subtitle = recent_->docFolders[i];
                 file(std::move(it));
+                badge(i);
+            };
+            auto shown = [&](size_t i) { return chipApp.empty() || (i < recent_->docApps.size() && recent_->docApps[i] == chipApp); };
+            // [M] «Предложения» — у Mac их подбирает Siri; у нас — недавние документы, которые чаще открывали из
+            // Spotlight (не больше ряда). Ниже — все недавние
+            std::vector<std::pair<double, size_t>> used;
+            if (search_)
+                for (size_t i = 0; i < docs.size(); ++i)
+                    if (const double u = shown(i) ? search_->usage(docs[i].launch) : 0; u > 0) used.push_back({u, i});
+            std::stable_sort(used.begin(), used.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+            if (!used.empty()) {
+                begin(L"Предложения");
+                for (size_t k = 0; k < used.size() && (int)k < gridColumnsNow(); ++k) doc(used[k].second);
             }
+            begin(L"Недавние");
+            for (size_t i = 0; i < docs.size(); ++i)
+                if (shown(i)) doc(i);
         }
         break;
     }
@@ -448,20 +505,27 @@ bool Spotlight::gridLayout() const { return (mode_ == Mode::Apps && !appsList_) 
 
 float Spotlight::browseTop(const RectF& r) const {
     const auto& t = env_.cfg->theme().spotlight;
-    return r.y + pt(t.barHeight) + (!chips_.empty() && mode_ == Mode::Files ? pt(t.chipTop + t.chipHeight) : 0.0f);
+    // [M] Плашки-фильтры — строкой под полем, ниже линия; прокручивается то, что под ней
+    return r.y + pt(t.barHeight) + (!chips_.empty() ? pt(t.chipTop + t.chipHeight + t.chipBelow) : 0.0f);
+}
+
+int Spotlight::gridColumnsNow() const {
+    const auto& t = env_.cfg->theme().spotlight;
+    return mode_ == Mode::Apps ? t.appsColumns : t.gridColumns;
 }
 
 void Spotlight::layoutBrowse() {
     const auto& t = env_.cfg->theme().spotlight;
-    const float W = pt(t.width);
+    const float W = pt(panelWidthPt());
     float y = 0;
     if (gridLayout()) {
-        // Сетка: колонки по (ширина − 2·поле) / 5; раздел — заголовок (если есть) и ряды; между разделами — линия
+        // Сетка [M]: колонки по (ширина − 2·поле − полоса прокрутки) / колонки («Приложения» — 7, «Файлы» — 5); раздел —
+        // заголовок (если есть) и ряды; между разделами — линия
         const bool files = mode_ == Mode::Files;
-        const int cols = t.gridColumns;
-        const float colW = (W - 2 * pt(t.gridInset)) / (float)cols;
+        const int cols = gridColumnsNow();
+        const float colW = (W - 2 * pt(t.gridInset) - pt(t.scroller)) / (float)cols;
         const float rowH = pt(files ? t.fileRow : t.appRow);
-        y = pt(t.contentTop);
+        y = pt(files ? t.contentTop : t.appsContentTop);
         for (size_t s = 0; s < sections_.size(); ++s) {
             Section& sec = sections_[s];
             sec.line = -1;
@@ -497,7 +561,7 @@ void Spotlight::layoutBrowse() {
     }
     contentH_ = y + pt(t.listPad);
     const RectF r = panelRect(1.0f);
-    scroll_.setMax(contentH_ - (r.y + pt(t.browseHeight) - browseTop(r)));
+    scroll_.setMax(contentH_ - (r.y + pt(browseHeightPt()) - browseTop(r)));
 }
 
 // ───────────────────────────── рисование ─────────────────────────────
@@ -507,42 +571,75 @@ void Spotlight::drawBrowse(ID2D1DeviceContext* d2d, const RectF& r, float a) {
     const Palette& pal = env_.cfg->palette();
     const float barH = pt(t.barHeight);
     // Содержимое проявляется по мере раскрытия панели
-    const float reveal = std::clamp((r.h - barH) / std::max(1.0f, pt(t.browseHeight) - barH), 0.0f, 1.0f) * a;
+    const float reveal = std::clamp((r.h - barH) / std::max(1.0f, pt(browseHeightPt()) - barH), 0.0f, 1.0f) * a;
     if (reveal <= 0.002f) return;
     const float hair = std::max(1.0f, scale());
-    brush_->SetColor(col(pal.quaternaryLabel, reveal));
+    const Ink line = ink(pal.quaternaryLabel, reveal);
+    brush_->SetColor(line.color);
+    blend(d2d, line.add);
     d2d->FillRectangle(D2D1::RectF(r.x + pt(t.browseInset), r.y + barH - hair * 0.5f, r.right() - pt(t.browseInset), r.y + barH + hair * 0.5f),
                        brush_.Get());
+    blend(d2d, false);
     d2d->PushAxisAlignedClip(D2D1::RectF(r.x, r.y + barH + hair * 0.5f, r.right(), r.bottom()), D2D1_ANTIALIAS_MODE_ALIASED);
-    // Плашки-фильтры: белые поверх стекла, выбранная — цвета акцента
+    drawChips(d2d, r, reveal);
+    // Прокручиваемая область: разделы и элементы
+    const float top = browseTop(r);
+    if (!chips_.empty()) {
+        brush_->SetColor(line.color);
+        blend(d2d, line.add);
+        d2d->FillRectangle(D2D1::RectF(r.x + pt(t.browseInset), top - hair * 0.5f, r.right() - pt(t.browseInset), top + hair * 0.5f), brush_.Get());
+        blend(d2d, false);
+    }
+    d2d->PushAxisAlignedClip(D2D1::RectF(r.x, top + hair * 0.5f, r.right(), r.bottom()), D2D1_ANTIALIAS_MODE_ALIASED);
+    const float dy = top - scroll_.value();
+    const bool grid = gridLayout();
+    drawBrowseRest(d2d, r, reveal, top, dy, grid);
+}
+
+void Spotlight::drawChips(ID2D1DeviceContext* d2d, const RectF& r, float reveal) {
+    const auto& t = env_.cfg->theme().spotlight;
+    const Palette& pal = env_.cfg->palette();
+    // Плашки-фильтры [M]: светлее стекла (в тёмном — серый прибавляется к стеклу, в светлом — белый chipAlpha), выбранная —
+    // цвета акцента
     Font cf = design().font(t.chipSize, scale(), DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Center);
     for (size_t i = 0; i < chips_.size(); ++i) {
         const Chip& c = chips_[i];
         const D2D1_RECT_F cr = D2D1::RectF(r.x + c.rect.x, r.y + c.rect.y, r.x + c.rect.right(), r.y + c.rect.bottom());
         const bool on = (int)i == chip_;
-        const Color fill = on ? pal.tint : Color{1, 1, 1, env_.cfg->isDark() ? t.chipAlphaDark : t.chipAlpha};
-        brush_->SetColor(col(fill, reveal));
+        const Ink fill = on ? Ink{col(pal.tint, reveal), false} : inkGray(t.vibrantChipFill, Color{1, 1, 1, t.chipAlpha}, reveal);
+        brush_->SetColor(fill.color);
+        blend(d2d, fill.add);
         d2d->FillRoundedRectangle(D2D1::RoundedRect(cr, pt(t.chipRadius), pt(t.chipRadius)), brush_.Get());
-        brush_->SetColor(on ? D2D1::ColorF(1, 1, 1, reveal) : col(env_.cfg->isDark() ? pal.secondaryLabel : pal.tertiaryLabel, reveal));
-        design().drawTextRaw(d2d, cf, c.title, cr, brush_.Get());
+        blend(d2d, false);
+        const Ink ck = on ? Ink{D2D1::ColorF(1, 1, 1, reveal), false} : inkGray(t.vibrantChip, pal.tertiaryLabel, reveal);
+        brush_->SetColor(ck.color);
+        blend(d2d, ck.add);
+        if (c.category >= 0 || mode_ == Mode::Search) design().drawText(d2d, cf, c.title, cr, brush_.Get()); // строка интерфейса
+        else design().drawTextRaw(d2d, cf, c.title, cr, brush_.Get());                                       // программа документов — как есть
+        blend(d2d, false);
     }
-    // Прокручиваемая область: разделы и элементы
-    const float top = browseTop(r);
-    d2d->PushAxisAlignedClip(D2D1::RectF(r.x, top, r.right(), r.bottom()), D2D1_ANTIALIAS_MODE_ALIASED);
-    const float dy = top - scroll_.value();
-    const bool grid = gridLayout();
-    // Линия между разделами сетки «Программ» — во всю ширину панели, остальные — с полями (как у Mac)
-    const float lineInset = pt(grid && mode_ == Mode::Apps ? t.appSepInset : t.browseInset);
+}
+
+void Spotlight::drawBrowseRest(ID2D1DeviceContext* d2d, const RectF& r, float reveal, float top, float dy, bool grid) {
+    const auto& t = env_.cfg->theme().spotlight;
+    const Palette& pal = env_.cfg->palette();
+    const float hair = std::max(1.0f, scale());
+    const Ink line = ink(pal.quaternaryLabel, reveal);
+    // Линия между разделами сетки — по ширине сетки (до полосы прокрутки) [M], у списков — с полями
+    const float lineLeft = r.x + pt(grid ? t.gridInset : t.browseInset);
+    const float lineRight = r.right() - pt(grid ? t.gridInset + t.scroller : t.browseInset);
     for (const Section& s : sections_) {
         if (s.line >= 0) {
             const float y = dy + s.line;
-            brush_->SetColor(col(pal.quaternaryLabel, reveal));
-            d2d->FillRectangle(D2D1::RectF(r.x + lineInset, y - hair * 0.5f, r.right() - lineInset, y + hair * 0.5f), brush_.Get());
+            brush_->SetColor(line.color);
+            blend(d2d, line.add);
+            d2d->FillRectangle(D2D1::RectF(lineLeft, y - hair * 0.5f, lineRight, y + hair * 0.5f), brush_.Get());
+            blend(d2d, false);
         }
         if (!s.title.empty()) {
             const float cy = dy + s.top + (grid ? pt(t.sectionHeight) * 0.5f : pt(t.listHeaderY));
             textMid(d2d, s.title, t.sectionSize, DWRITE_FONT_WEIGHT_SEMI_BOLD, r.x + pt(t.browseInset), cy, r.w - pt(t.browseInset) * 2,
-                    col(pal.label, reveal));
+                    ink(pal.label, reveal));
         }
     }
     for (size_t i = 0; i < cells_.size(); ++i) {
@@ -553,6 +650,21 @@ void Spotlight::drawBrowse(ID2D1DeviceContext* d2d, const RectF& r, float a) {
     }
     if (cells_.empty()) drawMessage(d2d, r, top, reveal);
     d2d->PopAxisAlignedClip();
+    // Полоса прокрутки [M]: у Mac пользователя видна всегда, пока содержимое не помещается, — серый ползунок справа
+    const float visible = r.y + pt(browseHeightPt()) - top;
+    if (contentH_ > visible + 1 && visible > 0) {
+        const float w = pt(t.scrollerKnob), inset = pt(t.scrollerInset);
+        const float trackTop = top + inset, trackBottom = r.bottom() - inset;
+        const float track = std::max(1.0f, trackBottom - trackTop);
+        const float knob = std::clamp(track * visible / contentH_, std::min(pt(t.scrollerMinKnob), track), track);
+        const float maxScroll = std::max(1.0f, contentH_ - visible);
+        const float ky = trackTop + (track - knob) * std::clamp(scroll_.value() / maxScroll, 0.0f, 1.0f);
+        const float kx = r.right() - inset - w;
+        Color kc = pal.label;
+        kc.a = t.scrollerAlpha;
+        brush_->SetColor(col(kc, reveal));
+        d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(kx, ky, kx + w, ky + knob), w * 0.5f, w * 0.5f), brush_.Get());
+    }
     d2d->PopAxisAlignedClip();
 }
 
@@ -565,11 +677,13 @@ void Spotlight::drawCell(ID2D1DeviceContext* d2d, const Cell& c, int index, floa
     const float hair = std::max(1.0f, scale());
     // Картинка в квадрате size × size по центру (cx, cy). Превью (framed) — как у Finder: скруглённые углы и мягкая тень
     // вниз, без рамки
+    D2D1_RECT_F drawn{}; // где легла последняя картинка (значок программы документа — у её угла)
     auto picture = [&](ID2D1Bitmap* bmp, bool framed, float cx, float cy, float size) {
         const D2D1_SIZE_F sz = bmp->GetSize();
         const float k = std::min(size / std::max(1.0f, sz.width), size / std::max(1.0f, sz.height));
         const float w = sz.width * k, h = sz.height * k;
         const D2D1_RECT_F ir = D2D1::RectF(cx - w * 0.5f, cy - h * 0.5f, cx + w * 0.5f, cy + h * 0.5f);
+        drawn = ir;
         if (!framed) {
             d2d->DrawBitmap(bmp, ir, a, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
             return;
@@ -608,9 +722,25 @@ void Spotlight::drawCell(ID2D1DeviceContext* d2d, const Cell& c, int index, floa
             d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(r.x + pt(4), top, r.right() - pt(4), bottom), rad, rad), brush_.Get());
         }
         bool framed = false;
-        if (ID2D1Bitmap* bmp = iconFor(c.item, files ? t.thumbSize : t.appIcon, &framed)) picture(bmp, files && framed, r.cx(), iconY, isz);
+        float box = 1; // плитка программы больше рамки: её сквиркл — ровно appIcon
+        ID2D1Bitmap* thumb = iconFor(c.item, files ? t.thumbSize : t.appIcon, &framed, &box);
+        if (thumb) picture(thumb, files && framed, r.cx(), iconY, isz * box);
+        if (files && thumb && !c.badge.empty()) {
+            // [M] Значок программы документа — у нижнего правого угла картинки (у Mac — 16 pt, его угол на углу картинки)
+            SearchItem app;
+            app.kind = SearchItem::Kind::App;
+            app.title = c.badgeName;
+            app.icon = c.badge;
+            app.system = true;
+            float bbox = 1;
+            if (ID2D1Bitmap* b = iconFor(app, t.badgeSize, nullptr, &bbox)) {
+                const float bs = pt(t.badgeSize) * bbox;
+                const float bx = drawn.right - pt(t.badgeInset), by = drawn.bottom - pt(t.badgeInset);
+                d2d->DrawBitmap(b, D2D1::RectF(bx - bs * 0.5f, by - bs * 0.5f, bx + bs * 0.5f, by + bs * 0.5f), a, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+            }
+        }
         if (!files) {
-            textMid(d2d, c.item.title, t.appLabelSize, DWRITE_FONT_WEIGHT_REGULAR, r.x + pt(4), labelY, r.w - pt(8), col(pal.label, a), TextAlign::Center,
+            textMid(d2d, c.item.title, t.appLabelSize, (DWRITE_FONT_WEIGHT)t.appLabelWeight, r.x + pt(4), labelY, r.w - pt(8), ink(pal.label, a), TextAlign::Center,
                     c.item.system);
             return;
         }
@@ -618,7 +748,9 @@ void Spotlight::drawCell(ID2D1DeviceContext* d2d, const Cell& c, int index, floa
         const float lineH = pt(t.fileLabelLine);
         if (!label2_ || label2Size_ != pt(t.fileLabelSize)) {
             label2Size_ = pt(t.fileLabelSize);
-            label2_ = makeTextFormat(env_.dev->dwrite.Get(), env_.cfg->theme().typography.textFamilies, label2Size_);
+            // [M] подписи файлов, как подписи программ, — Medium
+            label2_ = makeTextFormat(env_.dev->dwrite.Get(), env_.cfg->theme().typography.textFamilies, label2Size_,
+                                     (DWRITE_FONT_WEIGHT)t.appLabelWeight);
             if (label2_) {
                 label2_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
                 label2_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
@@ -631,11 +763,14 @@ void Spotlight::drawCell(ID2D1DeviceContext* d2d, const Cell& c, int index, floa
             }
         }
         if (label2_) {
-            brush_->SetColor(col(pal.label, a));
+            const Ink lk = ink(pal.label, a);
+            brush_->SetColor(lk.color);
+            blend(d2d, lk.add);
             const float w = r.w - pt(12);
             ComPtr<IDWriteTextLayout> lay;
             if (SUCCEEDED(env_.dev->dwrite->CreateTextLayout(c.item.title.c_str(), (UINT32)c.item.title.size(), label2_.Get(), w, lineH * 2, &lay)))
                 d2d->DrawTextLayout(D2D1::Point2F(r.x + pt(6), labelY - lineH * 0.5f), lay.Get(), brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            blend(d2d, false);
         }
         return;
     }
@@ -655,9 +790,10 @@ void Spotlight::drawCell(ID2D1DeviceContext* d2d, const Cell& c, int index, floa
             bmp = f->second.Get();
             framed = true;
         }
-    if (!bmp) bmp = iconFor(c.item, t.listIcon, &framed);
+    float box = 1;
+    if (!bmp) bmp = iconFor(c.item, t.listIcon, &framed, &box);
     if (bmp) {
-        picture(bmp, framed && (mode_ == Mode::Files || mode_ == Mode::Clipboard), icx, cy, isz);
+        picture(bmp, framed && (mode_ == Mode::Files || mode_ == Mode::Clipboard), icx, cy, isz * box);
     } else if (!c.item.symbol.empty()) {
         // Нет значка Mac — символ в сером сквиркле, как в результатах поиска
         brush_->SetColor(col(pal.gray, a));
@@ -716,15 +852,15 @@ void Spotlight::drawCell(ID2D1DeviceContext* d2d, const Cell& c, int index, floa
     }
     const float maxW = right - tx;
     if (c.item.subtitle.empty()) {
-        textMid(d2d, c.item.title, t.listTitleSize, DWRITE_FONT_WEIGHT_REGULAR, tx, cy, maxW, col(pal.label, a), TextAlign::Leading, raw);
+        textMid(d2d, c.item.title, t.listTitleSize, DWRITE_FONT_WEIGHT_REGULAR, tx, cy, maxW, ink(pal.label, a), TextAlign::Leading, raw);
     } else {
-        textMid(d2d, c.item.title, t.listTitleSize, DWRITE_FONT_WEIGHT_REGULAR, tx, cy + pt(t.listTitleY), maxW, col(pal.label, a), TextAlign::Leading, raw);
+        textMid(d2d, c.item.title, t.listTitleSize, DWRITE_FONT_WEIGHT_REGULAR, tx, cy + pt(t.listTitleY), maxW, ink(pal.label, a), TextAlign::Leading, raw);
         const float sw = textMid(d2d, c.item.subtitle, t.listSubtitleSize, DWRITE_FONT_WEIGHT_REGULAR, tx, cy + pt(t.listSubtitleY), maxW,
-                                 col(pal.secondaryLabel, a), TextAlign::Leading, raw);
+                                 ink(pal.secondaryLabel, a), TextAlign::Leading, raw);
         // У переключателя после программы — включён ли он: «Экран и яркость · Вкл.»
         if (!c.right.empty() && sw < maxW)
             textMid(d2d, L" · " + lang::tr(c.right), t.listSubtitleSize, DWRITE_FONT_WEIGHT_REGULAR, tx + sw, cy + pt(t.listSubtitleY), maxW - sw,
-                    col(pal.secondaryLabel, a), TextAlign::Leading, true);
+                    ink(pal.secondaryLabel, a), TextAlign::Leading, true);
     }
 }
 
@@ -734,7 +870,7 @@ RectF Spotlight::enableButtonRect() const {
     const float top = browseTop(r);
     Font f = design().font(pn.buttonSize, scale(), DWRITE_FONT_WEIGHT_MEDIUM, TextAlign::Center);
     const float w = design().measure(f, L"Включить…") + pt(pn.buttonPadH) * 2, h = pt(pn.buttonHeight);
-    const float y = top + (r.y + pt(env_.cfg->theme().spotlight.browseHeight) - top) * 0.4f + pt(22);
+    const float y = top + (r.y + pt(browseHeightPt()) - top) * 0.4f + pt(22);
     return RectF{r.cx() - w * 0.5f, y, w, h};
 }
 
@@ -765,9 +901,9 @@ void Spotlight::drawMessage(ID2D1DeviceContext* d2d, const RectF& r, float top, 
     default: break;
     }
     if (msg.empty()) return;
-    const float bottom = r.y + pt(env_.cfg->theme().spotlight.browseHeight);
+    const float bottom = r.y + pt(browseHeightPt());
     const float cy = top + (bottom - top) * 0.4f;
-    textMid(d2d, msg, 15, DWRITE_FONT_WEIGHT_REGULAR, r.x + pt(20), cy, r.w - pt(40), col(pal.secondaryLabel, a), TextAlign::Center);
+    textMid(d2d, msg, 15, DWRITE_FONT_WEIGHT_REGULAR, r.x + pt(20), cy, r.w - pt(40), ink(pal.secondaryLabel, a), TextAlign::Center);
     if (!enable) return;
     const RectF b = enableButtonRect();
     Color fill = pal.label;
@@ -838,7 +974,9 @@ bool Spotlight::browseMouse(UINT msg, POINT p) {
         hoverMenu_ = menu;
         copyHover_ = copy;
         quickHover_ = quick;
-        if (cell >= 0 && cell != bsel_) { // выделение идёт за курсором, как в результатах поиска
+        // В списках выделение идёт за курсором, как в результатах поиска; в сетке — нет [M] (у Mac курсор над значком
+        // его не подсвечивает, выделяют стрелки)
+        if (cell >= 0 && cell != bsel_ && !gridLayout()) {
             bsel_ = cell;
             changed = true;
         }
@@ -872,7 +1010,14 @@ bool Spotlight::browseMouse(UINT msg, POINT p) {
             return true;
         }
         if (const int c = chipAt(p); c >= 0) {
-            chip_ = chip_ == c ? -1 : c; // ещё раз по выбранной — снова все
+            if (chips_[c].category >= 0) {
+                // Категория «Приложений» — метка в поле, плашки уходят [M]; Backspace возвращает их
+                category_ = chips_[c].category;
+                chip_ = -1;
+                blink_.restart();
+            } else {
+                chip_ = chip_ == c ? -1 : c; // ещё раз по выбранной — снова все
+            }
             bsel_ = -1;
             rebuildBrowse();
             return true;
@@ -911,7 +1056,7 @@ bool Spotlight::browseMouse(UINT msg, POINT p) {
     }
     case WM_MOUSEWHEEL: {
         const RectF r = panelRect(1.0f);
-        const float visible = r.y + pt(env_.cfg->theme().spotlight.browseHeight) - browseTop(r);
+        const float visible = r.y + pt(browseHeightPt()) - browseTop(r);
         scroll_.setMax(contentH_ - visible);
         if (scroll_.scrollBy(wheelPixels(p.x, pt(env_.cfg->theme().scrollLine), visible * 0.9f), env_.cfg->motion().scroll)) invalidate();
         return true;
@@ -952,9 +1097,8 @@ void Spotlight::moveSelection(int dx, int dy) {
 
 void Spotlight::ensureVisible(int index) {
     if (index < 0 || index >= (int)cells_.size()) return;
-    const auto& t = env_.cfg->theme().spotlight;
     const RectF r = panelRect(1.0f);
-    const float visible = r.y + pt(t.browseHeight) - browseTop(r);
+    const float visible = r.y + pt(browseHeightPt()) - browseTop(r);
     scroll_.setMax(contentH_ - visible);
     float top = cells_[index].rect.y;
     for (const Section& s : sections_)
@@ -1105,6 +1249,12 @@ void Spotlight::testQuickKeys(int cell, const std::wstring& keys) {
     beginQuickEdit(cell);
     for (wchar_t c : keys) onKeyMsg(WM_CHAR, c);
     onKeyMsg(WM_CHAR, 13);
+}
+
+POINT Spotlight::testChipPoint(int i) const {
+    if (i < 0 || i >= (int)chips_.size()) return POINT{-1, -1};
+    const RectF r = panelRect(1.0f);
+    return POINT{(LONG)std::lround((r.x + chips_[i].rect.cx()) / scale()), (LONG)std::lround((r.y + chips_[i].rect.cy()) / scale())};
 }
 
 POINT Spotlight::testCellPoint(int i) const {

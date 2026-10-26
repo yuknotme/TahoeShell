@@ -2382,16 +2382,25 @@ void App::startSelfTest() {
     }});
     S.push_back({300, [=]() mutable { spotlight_.testType(L"\x1b\x1b"); }});
     S.push_back({400, [=]() mutable { check(!spotlight_.isOpen(), "…and Esc still clears and closes"); }});
-    // Режимы Spotlight Tahoe: курсор над строкой — кнопки выплывают; кнопка и Ctrl+1…4 — панели. Снимки «Файлов» и
-    // «Буфера обмена» — со своими тестовыми записями: личные файлы и содержимое буфера на снимки не попадают
+    // Режимы Spotlight Tahoe [M]: повели мышью (где угодно) — кнопки выплывают «каплей», напечатали — уходят в строку;
+    // кнопка и Ctrl+1…4 — панели. Снимки «Файлов» и «Буфера обмена» — со своими тестовыми записями: личные файлы и
+    // содержимое буфера на снимки не попадают
     S.push_back({100, [=]() mutable { toggleSpotlight(); }});
     S.push_back({400, [=]() mutable {
-        check(spotlight_.isOpen() && spotlight_.buttonsShown() < 0.01f, "Spotlight: no mode buttons until the pointer is over the bar");
-        const POINT b = spotlight_.testBarPoint();
-        spotlight_.testMouse(WM_MOUSEMOVE, (float)b.x, (float)b.y);
+        check(spotlight_.isOpen() && spotlight_.buttonsShown() < 0.01f, "Spotlight: no mode buttons until the mouse moves");
+        spotlight_.testPointerMoved(); // мышь сдвинулась где-то на экране, не над строкой
     }});
-    S.push_back({700, [=]() mutable {
-        check(spotlight_.buttonsShown() > 0.95f, "Spotlight: the pointer over the bar brings out the four mode buttons (as on the Mac)");
+    // «Капля» по кадрам (время с начала выхода — в журнал: сравнение с кадрами Mac)
+    for (int k = 0; k < 8; ++k)
+        S.push_back({k == 0 ? 110 : 30, [=]() mutable {
+            // Время — у кадра, который снят (снимок — в следующем кадре, его сохранение задерживает следующие)
+            spotlight_.requestSnapshot(dir + L"spotlight-liquid-" + std::to_wstring(k + 1) + L".png", [this, k, note] {
+                note("spotlight liquid frame " + std::to_string(k + 1) + ": t=" + std::to_string((int)std::lround(spotlight_.liquidTime() * 1000)) + " ms");
+            });
+        }});
+    S.push_back({30, [=]() mutable { spotlight_.requestSnapshot(dir + L"spotlight-buttons-liquid.png", nullptr); }});
+    S.push_back({500, [=]() mutable {
+        check(spotlight_.buttonsShown() > 0.95f, "Spotlight: moving the mouse anywhere brings out the four mode buttons (as on the Mac)");
         {
             const auto& st = cfg_.theme().spotlight;
             bool even = true;
@@ -2399,10 +2408,47 @@ void App::startSelfTest() {
                 even &= std::abs((float)(spotlight_.testButtonPoint(i + 1).x - spotlight_.testButtonPoint(i).x) - (st.buttonSize + st.buttonGap)) <= 1.5f;
             check(even, "…evenly, a button and a gap apart (none overlap)");
         }
+        spotlight_.requestSnapshot(dir + L"spotlight-buttons-out.png", nullptr);
         const POINT p = spotlight_.testButtonPoint(1);
         spotlight_.testMouse(WM_MOUSEMOVE, (float)p.x, (float)p.y);
         check(spotlight_.hoveredButton() == 1 && spotlight_.placeholderText() == L"Файлы", "…the button under the pointer names its mode in the field");
+        const POINT q = spotlight_.testButtonPoint(2);
+        const auto& st = cfg_.theme().spotlight;
+        spotlight_.testMouse(WM_MOUSEMOVE, (float)(p.x + q.x) * 0.5f, (float)p.y); // между кнопками
+        check(spotlight_.hoveredButton() < 0 && spotlight_.placeholderText() == L"Файлы", "…between the buttons the name stays (as on the Mac)");
+        spotlight_.testMouse(WM_MOUSEMOVE, (float)p.x, (float)p.y - st.buttonSize); // выше кнопок
+        check(spotlight_.placeholderText() == L"Поиск Spotlight", "…off the buttons it is «Поиск Spotlight» again");
+        spotlight_.testMouse(WM_MOUSEMOVE, (float)p.x, (float)p.y);
         spotlight_.requestSnapshot(dir + L"spotlight-buttons.png", nullptr);
+    }});
+    // Напечатали — кнопки уходят; стёрли — не возвращаются, пока снова не поведут мышью (как у Mac)
+    S.push_back({300, [=]() mutable { spotlight_.testType(L"n"); }});
+    // Уход кнопок в строку по кадрам (время — с набора)
+    {
+        auto typedAt = std::make_shared<ULONGLONG>(0);
+        S.back().fn = [=, fn = S.back().fn]() mutable {
+            *typedAt = GetTickCount64();
+            fn();
+        };
+        for (int k = 0; k < 4; ++k)
+            S.push_back({k == 0 ? 90 : 45, [=]() mutable {
+                spotlight_.requestSnapshot(dir + L"spotlight-back-" + std::to_wstring(k + 1) + L".png", [this, k, note, typedAt] {
+                    note("spotlight back frame " + std::to_string(k + 1) + ": t=" + std::to_string(GetTickCount64() - *typedAt) + " ms");
+                });
+            }});
+    }
+    S.push_back({320, [=]() mutable {
+        check(spotlight_.buttonsShown() < 0.05f, "Spotlight: typing sends the mode buttons back into the bar");
+        spotlight_.testType(L"\b");
+    }});
+    S.push_back({400, [=]() mutable {
+        check(spotlight_.testEdit().text().empty() && spotlight_.buttonsShown() < 0.05f, "…an emptied field does not bring them back");
+        spotlight_.testPointerMoved();
+    }});
+    S.push_back({700, [=]() mutable { check(spotlight_.buttonsShown() > 0.95f, "…the mouse does"); }});
+    S.push_back({100, [=]() mutable {
+        const POINT p = spotlight_.testButtonPoint(1);
+        spotlight_.testMouse(WM_MOUSEMOVE, (float)p.x, (float)p.y);
     }});
     S.push_back({300, [=]() mutable {
         const POINT p = spotlight_.testButtonPoint(0);
@@ -2411,12 +2457,36 @@ void App::startSelfTest() {
         spotlight_.testMouse(WM_LBUTTONUP, (float)p.x, (float)p.y);
         check(spotlight_.mode() == Spotlight::Mode::Apps, "…a click on «Программы» opens the apps panel");
     }});
-    S.push_back({1000, [=]() mutable {
+    // Кнопки уходят в раскрывающуюся панель — по кадрам
+    for (int k = 0; k < 3; ++k)
+        S.push_back({k == 0 ? 40 : 40, [=]() mutable { spotlight_.requestSnapshot(dir + L"spotlight-absorb-" + std::to_wstring(k + 1) + L".png", nullptr); }});
+    S.push_back({880, [=]() mutable {
         note("spotlight apps: " + std::to_string(spotlight_.browseCount()) + " cells in " + std::to_string(spotlight_.browseSections()) +
              " sections, recent " + (spotlight_.recentArrived() ? "arrived" : "not yet"));
         check(!search_.appsReady() || spotlight_.browseCount() >= 3, "Spotlight «Программы»: all apps in a grid");
         check(spotlight_.buttonsShown() < 0.05f, "…the mode buttons went back into the bar");
         spotlight_.requestSnapshot(dir + L"spotlight-apps.png", nullptr);
+    }});
+    // Категории [M]: плашки над сеткой; щелчок — категория меткой в поле, в сетке только её программы; Backspace — назад
+    S.push_back({300, [=]() mutable {
+        note("spotlight categories: " + std::to_string(spotlight_.chipCount()) + " chips, first '" + narrow(spotlight_.chipTitle(0)) + "'");
+        check(!search_.appsReady() || spotlight_.chipCount() >= 2, "Spotlight «Программы»: category chips above the grid (as on the Mac)");
+        if (spotlight_.chipCount() < 1) return;
+        const int all = spotlight_.browseCount();
+        const POINT c = spotlight_.testChipPoint(0);
+        spotlight_.testMouse(WM_MOUSEMOVE, (float)c.x, (float)c.y);
+        spotlight_.testMouse(WM_LBUTTONDOWN, (float)c.x, (float)c.y);
+        spotlight_.testMouse(WM_LBUTTONUP, (float)c.x, (float)c.y);
+        check(spotlight_.category() >= 0 && spotlight_.chipCount() == 0 && spotlight_.placeholderText().empty() && spotlight_.browseCount() > 0 &&
+                  spotlight_.browseCount() < all,
+              "…a click on a chip makes it a token in the field and keeps only its apps");
+    }});
+    S.push_back({300, [=]() mutable { spotlight_.requestSnapshot(dir + L"spotlight-apps-category.png", nullptr); }});
+    S.push_back({200, [=]() mutable {
+        if (spotlight_.category() < 0) return;
+        spotlight_.testType(L"\b");
+        check(spotlight_.category() < 0 && spotlight_.mode() == Spotlight::Mode::Apps && spotlight_.chipCount() >= 2,
+              "…Backspace removes the token, the chips are back");
     }});
     S.push_back({200, [=]() mutable {
         spotlight_.testKey(VK_RIGHT); // ничего не выбрано — первый
@@ -2462,6 +2532,7 @@ void App::startSelfTest() {
             const size_t slash = path.find_last_of(L'\\');
             r->lists.docs.push_back(RecentItem{path.substr(slash + 1), path, fileTimeNow()});
             r->docApps.push_back(defaultAppName(path));
+            r->docAppIcons.push_back(defaultAppIcon(path));
         }
         const size_t fake = r->lists.docs.size();
         spotlight_.testSetRecent(std::move(r));
@@ -2552,7 +2623,11 @@ void App::startSelfTest() {
         check(spotlight_.mode() == Spotlight::Mode::Search, "Spotlight: Backspace in an empty mode field — back to the search bar");
         spotlight_.testKey('3', TextEdit::kCtrl);
         spotlight_.testType(L"\x1b");
-        check(spotlight_.mode() == Spotlight::Mode::Search && spotlight_.isOpen(), "…Esc in an empty mode — back to the bar too");
+        check(!spotlight_.isOpen(), "…Esc in an empty mode closes Spotlight (as on the Mac)");
+    }});
+    S.push_back({400, [=]() mutable { toggleSpotlight(); }});
+    S.push_back({400, [=]() mutable {
+        check(spotlight_.isOpen() && spotlight_.mode() == Spotlight::Mode::Search, "…and it opens again with the search bar");
         spotlight_.testType(L"тм");
         check(spotlight_.resultCount() >= 1 && spotlight_.resultTitle(0) == L"Тёмный режим", "Spotlight: typing the quick keys «тм» puts the action first");
         spotlight_.setQuickKeys({});

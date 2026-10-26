@@ -49,6 +49,11 @@ void InputHooks::setPopupWatch(bool on) {
     if (threadId_) PostThreadMessageW(threadId_, kMsgUpdate, 0, 0);
 }
 
+void InputHooks::setMoveWatch(bool on) {
+    moves_ = on;
+    if (threadId_) PostThreadMessageW(threadId_, kMsgUpdate, 0, 0);
+}
+
 void InputHooks::setDesktopMenu(bool on) {
     desktop_ = on;
     if (threadId_) PostThreadMessageW(threadId_, kMsgUpdate, 0, 0);
@@ -119,7 +124,7 @@ void InputHooks::threadMain() {
 void InputHooks::updateHooks() {
     HINSTANCE inst = GetModuleHandleW(nullptr);
     // Клавиатура: пока открыто меню, и всегда при своём меню рабочего стола (клавиша меню, Shift+F10)
-    const bool wantMouse = menu_ || popup_ || desktop_ || corners_ || topEdge_ || title_ || wallpaper_ || mouseShortcuts_ || minimize_,
+    const bool wantMouse = menu_ || popup_ || moves_ || desktop_ || corners_ || topEdge_ || title_ || wallpaper_ || mouseShortcuts_ || minimize_,
                wantKeys = menu_ || desktop_ || keyShortcuts_ || switcher_ || minimize_;
     if (wantMouse && !mouse_) {
         mouse_ = SetWindowsHookExW(WH_MOUSE_LL, mouseProc, inst, 0);
@@ -429,7 +434,7 @@ bool InputHooks::onMouse(WPARAM wp, const MSLLHOOKSTRUCT& m) {
         if (rightDesktop_ && !rightDrag_ &&
             (std::abs(m.pt.x - rightDown_.x) > GetSystemMetrics(SM_CXDRAG) || std::abs(m.pt.y - rightDown_.y) > GetSystemMetrics(SM_CYDRAG)))
             rightDrag_ = true;
-        if (menu && !movePending_.exchange(true)) post(WM_APP_HOOK_MOUSE, wp, pt);
+        if ((menu || (moves_ && !injected)) && !movePending_.exchange(true)) post(WM_APP_HOOK_MOUSE, wp, pt);
         return false;
     }
     if (bit && !injected && (menu_ || popup_)) {

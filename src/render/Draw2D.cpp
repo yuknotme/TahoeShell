@@ -183,6 +183,26 @@ void drawAppsGlyph(ID2D1DeviceContext* d2d, ID2D1Factory1* factory, ID2D1Brush* 
     factory->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND),
                                nullptr, 0, &style);
     const float h = heightPx;
+    // Одной фигурой (штрихи, расширенные в контуры, с заливкой «по ненулевому»): круглые концы, заходящие друг на друга,
+    // не закрашиваются дважды — иначе при сложении со стеклом (plus-lighter, Spotlight) стыки ярче
+    ComPtr<ID2D1PathGeometry> glyph;
+    ComPtr<ID2D1GeometrySink> sink;
+    if (SUCCEEDED(factory->CreatePathGeometry(&glyph)) && SUCCEEDED(glyph->Open(&sink))) {
+        sink->SetFillMode(D2D1_FILL_MODE_WINDING);
+        for (const Stroke& s : kStrokes) {
+            ComPtr<ID2D1PathGeometry> line;
+            ComPtr<ID2D1GeometrySink> ls;
+            if (FAILED(factory->CreatePathGeometry(&line)) || FAILED(line->Open(&ls))) continue;
+            ls->BeginFigure(D2D1::Point2F(cx + s.x0 * h, cy + s.y0 * h), D2D1_FIGURE_BEGIN_HOLLOW);
+            ls->AddLine(D2D1::Point2F(cx + s.x1 * h, cy + s.y1 * h));
+            ls->EndFigure(D2D1_FIGURE_END_OPEN);
+            ls->Close();
+            line->Widen(0.098f * h, style.Get(), nullptr, D2D1_DEFAULT_FLATTENING_TOLERANCE * 0.25f, sink.Get());
+        }
+        sink->Close();
+        d2d->FillGeometry(glyph.Get(), brush);
+        return;
+    }
     for (const Stroke& s : kStrokes)
         d2d->DrawLine(D2D1::Point2F(cx + s.x0 * h, cy + s.y0 * h), D2D1::Point2F(cx + s.x1 * h, cy + s.y1 * h), brush, 0.098f * h, style.Get());
 }

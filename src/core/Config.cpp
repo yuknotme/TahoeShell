@@ -118,6 +118,11 @@ void readGlass(const Json& j, GlassStyle& g) {
         g.labTintB = lab.size() > 4 ? (float)lab[4].num() : 0.0f;
         g.labChromaLight = lab.size() > 5 ? (float)lab[5].num() : 0.0f;
     }
+    // "region": [доля оттенка обоев под окном, размер усреднения pt] (GlassStyle::regionTint)
+    if (const Json& rg = j["region"]; rg.isArray() && rg.size() >= 1) {
+        g.regionTint = (float)rg[0].num();
+        g.regionBlur = rg.size() > 1 ? (float)rg[1].num() : 0.0f;
+    }
     // "edge": [σ (pt), L, a, b] — край окна (GlassStyle::edgeSigma)
     if (const Json& e = j["edge"]; e.isArray() && e.size() >= 4) {
         g.edgeSigma = (float)e[0].num();
@@ -391,6 +396,8 @@ bool Config::load(const std::wstring& dir) {
         readF(d["separatorHeightFraction"], dt.separatorHeightFraction);
         readF(d["separatorSlot"], dt.separatorSlot);
         readF(d["plateContent"], dt.plateContent);
+        readF(d["plateRim"], dt.plateRim);
+        readF(d["plateRimWidth"], dt.plateRimWidth);
         readB(d["showDots"], dt.showDots);
         readB(d["showRecents"], dt.showRecents);
         readI(d["recentCount"], dt.recentCount);
@@ -422,6 +429,11 @@ bool Config::load(const std::wstring& dir) {
         th.menuGlassLight = th.glassLight;
         readGlass(t.at("glass.menu.dark"), th.menuGlassDark);
         readGlass(t.at("glass.menu.light"), th.menuGlassLight);
+        // Spotlight — стекло меню со своим материалом [M] (запись Mac пользователя: теплее и мутнее меню)
+        th.spotlightGlassDark = th.menuGlassDark;
+        th.spotlightGlassLight = th.menuGlassLight;
+        readGlass(t.at("glass.spotlight.dark"), th.spotlightGlassDark);
+        readGlass(t.at("glass.spotlight.light"), th.spotlightGlassLight);
         th.controlGlassDark = th.glassDark;
         th.controlGlassLight = th.glassLight;
         readGlass(t.at("glass.control.dark"), th.controlGlassDark);
@@ -652,24 +664,38 @@ bool Config::load(const std::wstring& dir) {
         for (auto [key, ptr] : std::initializer_list<std::pair<const char*, float*>>{
                  {"width", &s.width}, {"barHeight", &s.barHeight}, {"top", &s.top}, {"radius", &s.radius},
                  {"iconX", &s.iconX}, {"iconSize", &s.iconSize}, {"textX", &s.textX}, {"fontSize", &s.fontSize},
+                 {"fontTracking", &s.fontTracking}, {"liquidSmooth", &s.liquidSmooth}, {"liquidStart", &s.liquidStart},
+                 {"liquidOffset", &s.liquidOffset}, {"liquidCompress", &s.liquidCompress}, {"liquidDepth", &s.liquidDepth},
+                 {"liquidRamp", &s.liquidRamp}, {"glyphBlur", &s.glyphBlur},
+                 {"appsWidth", &s.appsWidth}, {"appsHeight", &s.appsHeight}, {"scroller", &s.scroller},
+                 {"scrollerKnob", &s.scrollerKnob}, {"scrollerInset", &s.scrollerInset}, {"scrollerMinKnob", &s.scrollerMinKnob},
+                 {"scrollerAlpha", &s.scrollerAlpha},
+                 {"vibrantLabel", &s.vibrantLabel}, {"vibrantSecondary", &s.vibrantSecondary}, {"vibrantTertiary", &s.vibrantTertiary},
+                 {"vibrantSeparator", &s.vibrantSeparator}, {"vibrantChip", &s.vibrantChip}, {"vibrantChipFill", &s.vibrantChipFill},
+                 {"vibrantToken", &s.vibrantToken}, {"vibrantKeycap", &s.vibrantKeycap}, {"vibrantCompletion", &s.vibrantCompletion},
                  {"rowHeight", &s.rowHeight}, {"rowIcon", &s.rowIcon}, {"rowIconX", &s.rowIconX}, {"rowTextX", &s.rowTextX},
                  {"titleSize", &s.titleSize}, {"subtitleSize", &s.subtitleSize}, {"detailSize", &s.detailSize},
-                 {"titleBaseline", &s.titleBaseline}, {"subtitleBaseline", &s.subtitleBaseline},
-                 {"singleBaseline", &s.singleBaseline}, {"listPad", &s.listPad}, {"separatorInset", &s.separatorInset},
-                 {"selectionInset", &s.selectionInset}, {"selectionRadius", &s.selectionRadius},
+                 {"titleY", &s.titleY}, {"subtitleY", &s.subtitleY}, {"listPad", &s.listPad}, {"separatorInset", &s.separatorInset},
+                 {"selectionInset", &s.selectionInset}, {"selectionInsetRight", &s.selectionInsetRight}, {"selectionRadius", &s.selectionRadius},
+                 {"vibrantSelection", &s.vibrantSelection}, {"resultsGap", &s.resultsGap}, {"resultsMaxHeight", &s.resultsMaxHeight},
+                 {"completionHeight", &s.completionHeight}, {"completionRadius", &s.completionRadius}, {"completionAlpha", &s.completionAlpha},
+                 {"completionPad", &s.completionPad}, {"completionHint", &s.completionHint}, {"topIcon", &s.topIcon}, {"topIconRight", &s.topIconRight},
                  {"selectionAlpha", &s.selectionAlpha}, {"buttonSize", &s.buttonSize}, {"buttonGap", &s.buttonGap},
                  {"buttonIcon", &s.buttonIcon}, {"keycapSize", &s.keycapSize}, {"keycapBox", &s.keycapBox},
                  {"keycapGap", &s.keycapGap}, {"keycapRight", &s.keycapRight}, {"keycapRadius", &s.keycapRadius},
                  {"keycapAlpha", &s.keycapAlpha}, {"browseHeight", &s.browseHeight}, {"browseInset", &s.browseInset},
                  {"modeIconSize", &s.modeIconSize}, {"modeIconX", &s.modeIconX}, {"menuButton", &s.menuButton},
-                 {"menuButtonRight", &s.menuButtonRight}, {"contentTop", &s.contentTop}, {"chipHeight", &s.chipHeight},
-                 {"chipTop", &s.chipTop}, {"chipSize", &s.chipSize}, {"chipPadH", &s.chipPadH}, {"chipGap", &s.chipGap},
+                 {"menuButtonRight", &s.menuButtonRight}, {"contentTop", &s.contentTop}, {"appsContentTop", &s.appsContentTop},
+                 {"chipHeight", &s.chipHeight}, {"chipTop", &s.chipTop}, {"chipBelow", &s.chipBelow}, {"chipSize", &s.chipSize},
+                 {"chipPadH", &s.chipPadH}, {"chipGap", &s.chipGap},
+                 {"chipEdge", &s.chipEdge}, {"tokenHeight", &s.tokenHeight}, {"tokenRadius", &s.tokenRadius}, {"tokenPadH", &s.tokenPadH},
+                 {"tokenGap", &s.tokenGap}, {"tokenAlpha", &s.tokenAlpha}, {"tokenX", &s.tokenX},
                  {"chipRadius", &s.chipRadius}, {"chipMinWidth", &s.chipMinWidth}, {"chipAlpha", &s.chipAlpha}, {"chipAlphaDark", &s.chipAlphaDark},
                  {"sectionSize", &s.sectionSize}, {"sectionHeight", &s.sectionHeight}, {"gridInset", &s.gridInset},
                  {"appIcon", &s.appIcon}, {"appRow", &s.appRow}, {"appIconY", &s.appIconY}, {"appLabelY", &s.appLabelY},
                  {"appLabelSize", &s.appLabelSize}, {"appSepAbove", &s.appSepAbove}, {"appSepBelow", &s.appSepBelow}, {"appSepInset", &s.appSepInset},
                  {"thumbSize", &s.thumbSize}, {"fileRow", &s.fileRow}, {"thumbY", &s.thumbY}, {"fileLabelY", &s.fileLabelY},
-                 {"fileLabelLine", &s.fileLabelLine}, {"fileLabelSize", &s.fileLabelSize}, {"thumbRadius", &s.thumbRadius}, {"thumbShadow", &s.thumbShadow}, {"fileSepAbove", &s.fileSepAbove},
+                 {"fileLabelLine", &s.fileLabelLine}, {"fileLabelSize", &s.fileLabelSize}, {"thumbRadius", &s.thumbRadius}, {"thumbShadow", &s.thumbShadow}, {"badgeSize", &s.badgeSize}, {"badgeInset", &s.badgeInset}, {"fileSepAbove", &s.fileSepAbove},
                  {"fileSepBelow", &s.fileSepBelow}, {"listRow", &s.listRow}, {"listIcon", &s.listIcon},
                  {"listIconX", &s.listIconX}, {"listTextX", &s.listTextX}, {"listTitleSize", &s.listTitleSize},
                  {"listSubtitleSize", &s.listSubtitleSize}, {"listTitleY", &s.listTitleY}, {"listSubtitleY", &s.listSubtitleY},
@@ -681,6 +707,12 @@ bool Config::load(const std::wstring& dir) {
         readI(sp["maxRows"], s.maxRows);
         readI(sp["gridColumns"], s.gridColumns);
         s.gridColumns = std::clamp(s.gridColumns, 2, 8);
+        readI(sp["appsColumns"], s.appsColumns);
+        readI(sp["appLabelWeight"], s.appLabelWeight);
+        s.appLabelWeight = std::clamp(s.appLabelWeight, 100, 900);
+        s.appsColumns = std::clamp(s.appsColumns, 2, 10);
+        s.liquidStart = std::clamp(s.liquidStart, 0.2f, 1.0f);
+        s.liquidCompress = std::clamp(s.liquidCompress, 0.0f, 1.0f);
         s.appsList = sp["appsView"].str("icons") == "list";
         s.filesList = sp["filesView"].str("icons") == "list";
         readI(sp["quickKeysMax"], s.quickKeysMax);
@@ -696,7 +728,7 @@ bool Config::load(const std::wstring& dir) {
                      {"apps", &r.apps}, {"settings", &r.settings}, {"actions", &r.actions}, {"folders", &r.folders}, {"files", &r.files}, {"calc", &r.calc}})
                 if (!res[key].isNull()) *ptr = res[key].boolean(*ptr);
         }
-        s.maxRows = std::clamp(s.maxRows, 1, 20);
+        s.maxRows = std::clamp(s.maxRows, 1, 60);
 
         const Json& as = t["appSwitcher"];
         auto& sw = th.appSwitcher;
@@ -1052,12 +1084,35 @@ bool Config::load(const std::wstring& dir) {
         mo.controlCenter.dragThreshold = std::clamp(mo.controlCenter.dragThreshold, 1.0, 30.0);
         readSpring(m.at("spotlight.show"), mo.spotlight.show);
         readSpring(m.at("spotlight.hide"), mo.spotlight.hide);
+        readSpring(m.at("spotlight.hideCollapse"), mo.spotlight.hideCollapse);
         readSpring(m.at("spotlight.expand"), mo.spotlight.expand);
         readSpring(m.at("spotlight.collapse"), mo.spotlight.collapse);
+        readSpring(m.at("spotlight.browseExpand"), mo.spotlight.browseExpand);
+        readSpring(m.at("spotlight.openWidth"), mo.spotlight.openWidth);
         readD(m.at("spotlight.expandWidth"), mo.spotlight.expandWidth);
-        readSpring(m.at("spotlight.buttons"), mo.spotlight.buttons);
-        readD(m.at("spotlight.buttonsStagger"), mo.spotlight.buttonsStagger);
-        mo.spotlight.buttonsStagger = std::clamp(mo.spotlight.buttonsStagger, 0.0, 0.3);
+        readD(m.at("spotlight.openWidthFrom"), mo.spotlight.openWidthFrom);
+        readD(m.at("spotlight.closeScale"), mo.spotlight.closeScale);
+        mo.spotlight.openWidthFrom = std::clamp(mo.spotlight.openWidthFrom, 1.0, 1.5);
+        mo.spotlight.closeScale = std::clamp(mo.spotlight.closeScale, 0.5, 1.0);
+        auto& sb = mo.spotlight;
+        readSpring(m.at("spotlight.buttonsBar"), sb.buttonsBar);
+        readSpring(m.at("spotlight.buttonsBarBack"), sb.buttonsBarBack);
+        readSpring(m.at("spotlight.buttonsBack"), sb.buttonsBack);
+        readSpring(m.at("spotlight.buttonsAbsorb"), sb.buttonsAbsorb);
+        for (auto [key, ptr] : std::initializer_list<std::pair<const char*, double*>>{
+                 {"buttonsFirst", &sb.buttonsFirst}, {"buttonsLast", &sb.buttonsLast}, {"buttonsDamping", &sb.buttonsDamping},
+                 {"buttonsDelay", &sb.buttonsDelay}, {"buttonsCircles", &sb.buttonsCircles}, {"buttonsBackDelay", &sb.buttonsBackDelay},
+                 {"liquidFrom", &sb.liquidFrom}, {"liquidStep", &sb.liquidStep}, {"liquidTime", &sb.liquidTime},
+                 {"glyphFrom", &sb.glyphFrom}, {"glyphTime", &sb.glyphTime}})
+            readD(m.at(std::string("spotlight.") + key), *ptr);
+        sb.buttonsFirst = std::clamp(sb.buttonsFirst, 0.02, 2.0);
+        sb.buttonsLast = std::clamp(sb.buttonsLast, 0.02, 2.0);
+        sb.buttonsDamping = std::clamp(sb.buttonsDamping, 0.1, 1.0);
+        sb.buttonsDelay = std::clamp(sb.buttonsDelay, 0.0, 1.0);
+        sb.buttonsCircles = std::clamp(sb.buttonsCircles, 0.0, 1.0);
+        sb.buttonsBackDelay = std::clamp(sb.buttonsBackDelay, 0.0, 1.0);
+        sb.liquidTime = std::max(sb.liquidTime, 0.01);
+        sb.glyphTime = std::max(sb.glyphTime, 0.01);
         readD(m.at("appSwitcher.showDelay"), mo.appSwitcher.showDelay);
         readD(m.at("appSwitcher.fadeOut"), mo.appSwitcher.fadeOut);
         mo.appSwitcher.showDelay = std::clamp(mo.appSwitcher.showDelay, 0.0, 1.0);

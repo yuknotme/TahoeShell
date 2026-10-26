@@ -4,6 +4,7 @@
 #include "core/Stats.h"
 #include "core/Paths.h"
 #include "design/Design.h"
+#include "platform/AppCategories.h"
 #include "platform/AppleIcons.h"
 #include "platform/AppStoreIcons.h"
 #include "render/AppleIconDraw.h"
@@ -308,6 +309,7 @@ bool App::init() {
     if (!opts_.backdropImage.empty()) Backdrop::setWallpaperOverride(opts_.backdropImage);
     if (!cfg_.load(opts_.configDir)) TLOG("app: config incomplete, using defaults where missing");
     appleicons::load(opts_.configDir); // значки Apple из выгрузки с Mac (если она есть)
+    appcategories::load(opts_.configDir); // категории программ для плашек «Приложений» Spotlight
     applyAppleIconSettings(cfg_);
     uisound::setEnabled(cfg_.theme().uiSounds, cfg_.theme().volumeFeedback);
     // Снимок (--snapshot) показывает Dock: автоскрытие из личных настроек спрятало бы его. Только в памяти — user.json не трогаем
@@ -860,6 +862,7 @@ void App::reloadConfig() {
     const bool wasVisible = capture::visible();
     cfg_.load(opts_.configDir);
     appleicons::load(opts_.configDir); // заново — только если выгрузка или таблица соответствий поменялись
+    appcategories::load(opts_.configDir);
     applyAppleIconSettings(cfg_);
     syncAppStoreIcons();
     design().reload();
@@ -1607,6 +1610,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         const bool menuOpen = menus_.tracking();
         menus_.onHookMouse(wp, pt);
         if (!menuOpen) GlassPopup::onGlobalMouse(wp, pt);
+        if (wp == WM_MOUSEMOVE) spotlight_.pointerMoved(); // повели мышью — кнопки режимов Spotlight
         return 0;
     }
     case WM_APP_SEARCH:

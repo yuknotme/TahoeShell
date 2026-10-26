@@ -182,4 +182,22 @@ std::wstring defaultAppName(const std::wstring& path) {
     return name;
 }
 
+std::wstring defaultAppIcon(const std::wstring& path) {
+    const size_t dot = path.find_last_of(L'.');
+    const size_t slash = path.find_last_of(L"\\/");
+    if (dot == std::wstring::npos || (slash != std::wstring::npos && dot < slash)) return {};
+    const std::wstring ext = path.substr(dot);
+    wchar_t buf[MAX_PATH * 2] = {};
+    DWORD len = (DWORD)std::size(buf);
+    // Программа Store (Фотографии, Кино и ТВ) — по её AUMID; обычная — по exe
+    if (SUCCEEDED(AssocQueryStringW(ASSOCF_INIT_IGNOREUNKNOWN | ASSOCF_NOTRUNCATE, ASSOCSTR_APPID, ext.c_str(), nullptr, buf, &len)) && buf[0] &&
+        wcschr(buf, L'!'))
+        return std::wstring(L"aumid:") + buf;
+    len = (DWORD)std::size(buf);
+    buf[0] = 0;
+    if (SUCCEEDED(AssocQueryStringW(ASSOCF_INIT_IGNOREUNKNOWN | ASSOCF_NOTRUNCATE, ASSOCSTR_EXECUTABLE, ext.c_str(), nullptr, buf, &len)) && buf[0])
+        return buf;
+    return {};
+}
+
 } // namespace tahoe

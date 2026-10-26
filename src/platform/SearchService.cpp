@@ -602,7 +602,8 @@ std::vector<SearchItem> SearchService::browse(const std::wstring& filter, bool a
     if (q.q.empty())
         std::stable_sort(out.begin(), out.end(), [](const SearchItem& a, const SearchItem& b) {
             const std::wstring x = a.system ? a.title : lang::tr(a.title), y = b.system ? b.title : lang::tr(b.title);
-            return CompareStringEx(LOCALE_NAME_USER_DEFAULT, LINGUISTIC_IGNORECASE | SORT_DIGITSASNUMBERS, x.c_str(), (int)x.size(), y.c_str(),
+            // [M] Порядок — по языку интерфейса: у русского Mac сначала русские названия, потом латинские
+            return CompareStringEx(lang::localeName(), LINGUISTIC_IGNORECASE | SORT_DIGITSASNUMBERS, x.c_str(), (int)x.size(), y.c_str(),
                                    (int)y.size(), nullptr, nullptr, 0) == CSTR_LESS_THAN;
         });
     else

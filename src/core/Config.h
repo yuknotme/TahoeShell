@@ -78,6 +78,10 @@ struct GlassStyle {
     float labScale = 0.0f, labOffset = 0.0f, labChroma = 1.0f, labTintA = 0.0f, labTintB = 0.0f;
     // [M] тёмное меню Tahoe (rec17–19): насыщенный фон просвечивает ярче — L' += labChromaLight·C (C — хрома фона)
     float labChromaLight = 0.0f;
+    // Окрашивание обоями [M] (Spotlight Tahoe, запись Mac пользователя): к оттенку стекла (a, b в CIELAB) прибавляется
+    // доля regionTint оттенка обоев под всем окном — среднего цвета в круге regionBlur pt (0 — размер формы). Над
+    // тёплыми обоями стекло теплее даже над их чёрными участками, над синими — синее
+    float regionTint = 0.0f, regionBlur = 0.0f;
     // Край окна [M] (несжатые снимки «Системных настроек» c-00.22.47…25.42): обои окрашивают стекло окна только «из-за
     // края» — доля гауссова пятна edgeSigma (pt) вокруг точки, попавшая за окно (GlassShape::edgeRect); внутри стекло
     // сходится к цвету «сердцевины» edgeL/edgeA/edgeB (CIELAB). edgeSigma ≤ 0 — выкл.
@@ -89,8 +93,8 @@ struct Palette {
     Color dotOnLight{0, 0, 0, 0.55f};  // точка на светлой плашке
     Color separator{1, 1, 1, 0.22f};
     Color tooltipText{1, 1, 1, 0.92f};
-    Color plateTop{0.27f, 0.27f, 0.29f, 1};
-    Color plateBottom{0.17f, 0.17f, 0.19f, 1};
+    Color plateTop{0.2f, 0.2f, 0.2f, 1};
+    Color plateBottom{0.07f, 0.07f, 0.07f, 1};
     Color menuText{1, 1, 1, 0.88f};
     Color menuSecondary{1, 1, 1, 0.5f};
     Color menuDisabled{1, 1, 1, 0.28f};
@@ -256,7 +260,8 @@ struct DockTheme {
     float separatorWidth = 1;
     float separatorHeightFraction = 1.29f;
     float separatorSlot = 0.58f;
-    float plateContent = 0.71f;
+    float plateContent = 0.76f;
+    float plateRim = 0.18f, plateRimWidth = 0.016f; // светлая кромка подложки: белый, доля стороны сквиркла
     bool showDots = true;
     // «Показывать предложенные и недавние приложения в Dock» [M]: справа от закреплённых, за своим разделителем —
     // незакреплённые запущенные и до recentCount недавно закрытых программ
@@ -437,34 +442,63 @@ struct AppSwitcherTheme {
     float screenMargin = 40, minCell = 48; // [≈] много программ — панель не шире экрана без полей, ячейки меньше
 };
 
-// Spotlight [M] — запись экрана WWDC25 (MacBook Pro 14", 0.866 px/pt)
+// Spotlight [M] — запись экрана Mac пользователя (Tahoe 26, 1 pt = 1 px) и WWDC25
 struct SpotlightTheme {
-    float width = 640, barHeight = 55;
-    float top = 0.24f;              // верх капсулы — доля высоты экрана
-    float radius = 26;              // радиус раскрытой панели (капсула — по высоте)
+    float width = 640, barHeight = 56;
+    float top = 0.2333f;            // верх капсулы — доля высоты экрана
+    float radius = 28;              // радиус раскрытой панели (капсула — по высоте)
     float iconX = 30, iconSize = 22;
     float textX = 59, fontSize = 26;
-    float rowHeight = 56, rowIcon = 32, rowIconX = 36, rowTextX = 64;
-    float titleSize = 15, subtitleSize = 12, detailSize = 12;
-    float titleBaseline = 24, subtitleBaseline = 42, singleBaseline = 33;
-    float listPad = 8, separatorInset = 18;
-    float selectionInset = 8, selectionRadius = 14, selectionAlpha = 0.09f;
-    int maxRows = 8;
+    float fontTracking = 0.22f;     // [M] трекинг поля, pt (у Mac — опубликованная таблица Apple: 26 pt → +0.22)
+    // Кнопки «каплей» [M]: перемычки — сглаженный минимум шириной liquidSmooth pt; круги выходят из-под края строки —
+    // первый из точки на liquidOffset pt левее своего места, остальные сжатой цепочкой (шаг × liquidCompress), радиус
+    // растёт от liquidStart своего
+    float liquidSmooth = 30, liquidStart = 0.3f, liquidOffset = 57, liquidCompress = 0.5f;
+    float liquidDepth = 60, liquidRamp = 40; // круг глубже под краем строки — не сливается с ней (край не вспухает)
+    float glyphBlur = 4;            // значок кнопки проступает из расфокуса такой силы, pt
+    float appsWidth = 844, appsHeight = 577; // [M] панель «Приложений» шире строки (у остальных режимов — width × browseHeight)
+    int appsColumns = 7;
+    float scroller = 16;            // [M] полоса прокрутки справа в панелях режимов (место под неё), pt
+    float scrollerKnob = 11, scrollerInset = 3, scrollerMinKnob = 28, scrollerAlpha = 0.36f; // её ползунок
+    // [M] В тёмном оформлении текст, символы и линии «светятся» — к стеклу прибавляется серый (plus-lighter): основной текст,
+    // вторичный (подсказка, значки), третичный, линии, текст плашек; 0 — обычным наложением
+    float vibrantLabel = 0.83f, vibrantSecondary = 0.51f, vibrantTertiary = 0.3f, vibrantSeparator = 0.14f, vibrantChip = 0.54f;
+    // и плашки — тоже прибавкой серого: плашка-фильтр, метка категории, клавиши-плашки, плашка автодополнения
+    float vibrantChipFill = 0.035f, vibrantToken = 0.12f, vibrantKeycap = 0.06f, vibrantCompletion = 0.1f;
+    float rowHeight = 57, rowIcon = 32, rowIconX = 36, rowTextX = 71.5f;
+    float titleSize = 15, subtitleSize = 14, detailSize = 12;
+    float titleY = 18, subtitleY = 40.5f;   // середина заглавных названия и подписи от верха строки результатов
+    float listPad = 8, separatorInset = 20;
+    float selectionInset = 10, selectionInsetRight = 12, selectionRadius = 12, selectionAlpha = 0.09f;
+    float vibrantSelection = 0.18f;         // выделенная строка в тёмном — серый прибавляется к стеклу
+    float resultsGap = 11;                  // от плашек-источников до первой строки результатов
+    float resultsMaxHeight = 466;           // панель результатов не выше — дальше список прокручивается
+    // Автодополнение в поле: остаток названия лучшего результата на светлой плашке, за ним «— Открыть» (completionHint
+    // pt), справа — значок результата topIcon в topIconRight от края
+    float completionHeight = 30, completionRadius = 7, completionAlpha = 0.12f, completionPad = 4, completionHint = 17;
+    float topIcon = 26, topIconRight = 33;
+    int maxRows = 30;
     // Режимы Tahoe (⌘1…⌘4): кнопки справа от строки и панель режима (theme.json → spotlight)
-    float buttonSize = 53, buttonGap = 10, buttonIcon = 20;
+    float buttonSize = 54, buttonGap = 10, buttonIcon = 20;
     float keycapSize = 11, keycapBox = 16.5f, keycapGap = 5.5f, keycapRight = 18.5f, keycapRadius = 4, keycapAlpha = 0.06f;
     float browseHeight = 546, browseInset = 20, modeIconSize = 23, modeIconX = 31.5f;
-    float menuButton = 21, menuButtonRight = 33, contentTop = 13;
-    float chipHeight = 23.5f, chipTop = 11.5f, chipSize = 14.5f, chipPadH = 8.5f, chipGap = 8.5f, chipRadius = 7.5f, chipMinWidth = 104;
+    float menuButton = 21, menuButtonRight = 33, contentTop = 4, appsContentTop = 0;
+    float chipHeight = 24, chipTop = 11, chipBelow = 10, chipSize = 15, chipPadH = 8.5f, chipGap = 8.5f, chipRadius = 7.5f, chipMinWidth = 0;
+    float chipEdge = 8;             // строка плашек может выйти за поле справа — до стольких pt от края панели
+    // Метка выбранной категории в поле «Приложений» [M]: плашка tokenHeight, угол tokenRadius, поля tokenPadH, белый tokenAlpha;
+    // левый край — в tokenX от начала текста поля, курсор — в tokenGap за ней
+    float tokenHeight = 31, tokenRadius = 8, tokenPadH = 6, tokenGap = 8, tokenAlpha = 0.155f, tokenX = 1;
     float chipAlpha = 0.28f, chipAlphaDark = 0.1f;
     float sectionSize = 13, sectionHeight = 34;
     int gridColumns = 5;
-    float gridInset = 16;
-    float appIcon = 61, appRow = 104.5f, appIconY = 39, appLabelY = 86, appLabelSize = 13, appSepAbove = 6, appSepBelow = 11.5f;
+    float gridInset = 20;
+    float appIcon = 61, appRow = 102, appIconY = 49.5f, appLabelY = 96, appLabelSize = 13, appSepAbove = 15, appSepBelow = 0;
+    int appLabelWeight = 500;       // подпись значка в сетке «Приложений» — начертание (500 — Medium)
     float appSepInset = 0;
-    float thumbSize = 70, fileRow = 129, thumbY = 36, fileLabelY = 90.5f, fileLabelLine = 18, fileLabelSize = 13;
+    float thumbSize = 70, fileRow = 128, thumbY = 35, fileLabelY = 88, fileLabelLine = 18, fileLabelSize = 13;
     float thumbRadius = 3.5f, thumbShadow = 0.16f;
-    float fileSepAbove = 4, fileSepBelow = 3.5f;
+    float badgeSize = 16, badgeInset = 3; // значок программы документа на углу превью «Файлов»
+    float fileSepAbove = 0, fileSepBelow = 4;
     float listRow = 56, listIcon = 30, listIconX = 35.5f, listTextX = 71, listTitleSize = 17, listSubtitleSize = 14.5f;
     float listTitleY = -9.5f, listSubtitleY = 11, listHeader = 35, listHeaderY = 21.5f;
     float copyButton = 26, copyButtonRight = 31, copyIcon = 13, copyAlpha = 0.11f;
@@ -594,6 +628,7 @@ struct Theme {
     MenuTheme menu;
     GlassStyle glassDark, glassLight;
     GlassStyle menuGlassDark, menuGlassLight;
+    GlassStyle spotlightGlassDark, spotlightGlassLight; // Spotlight — стекло меню со своим материалом
     GlassStyle controlGlassDark, controlGlassLight;
     GlassStyle windowGlassDark, windowGlassLight; // окна-стекло (галерея элементов управления)
     GlassStyle windowSidebarGlassDark, windowSidebarGlassLight; // их боковая панель (розовее и ровнее по светлоте)
@@ -746,10 +781,22 @@ struct Motion {
         double dragThreshold = 4;    // pt: столько надо сдвинуть мышь с зажатой кнопкой, чтобы модуль «оторвался»
     } controlCenter;
     struct {
-        SpringParams show{0.10, 1.0}, hide{0.12, 1.0}, expand{0.27, 0.70}, collapse{0.36, 1.0};
-        double expandWidth = 1.09;
-        SpringParams buttons{0.32, 0.78}; // кнопки режимов выплывают из строки и уходят обратно
-        double buttonsStagger = 0.08;
+        SpringParams show{0.10, 1.0}, hide{0.08, 1.0}, hideCollapse{0.16, 1.0}, expand{0.20, 0.90}, collapse{0.36, 1.0};
+        SpringParams browseExpand{0.31, 0.82}; // панель режима раскрывается из строки
+        SpringParams openWidth{0.18, 0.55};    // появляясь, строка сужается к своей ширине (с лёгким перелётом)
+        double expandWidth = 1.0;
+        double openWidthFrom = 1.095; // [M] строка появляется шире во столько раз
+        double closeScale = 0.9;      // [M] уходя, уменьшается к середине
+        // Кнопки режимов [M]: повели мышью — через buttonsDelay строка укорачивается (buttonsBar), ещё через buttonsCircles
+        // из-под её края выходят круги — каждый своей пружиной (ближний — buttonsFirst, дальний — buttonsLast, затухание
+        // buttonsDamping); перемычка круга i тает с liquidFrom + i·liquidStep за liquidTime (с от начала выхода). Значки
+        // кругов проявляются с glyphFrom за glyphTime. Напечатали (или открыли Spotlight с
+        // кнопками) — через buttonsBackDelay круги уходят в строку (buttonsBack), строка удлиняется (buttonsBarBack);
+        // в панель режима — buttonsAbsorb
+        SpringParams buttonsBar{0.36, 0.63}, buttonsBarBack{0.32, 1.0}, buttonsBack{0.16, 1.0}, buttonsAbsorb{0.35, 1.0};
+        double buttonsFirst = 0.23, buttonsLast = 0.55, buttonsDamping = 0.65;
+        double buttonsDelay = 0.055, buttonsCircles = 0.05, buttonsBackDelay = 0.08;
+        double liquidFrom = 0.22, liquidStep = 0.03, liquidTime = 0.14, glyphFrom = 0.26, glyphTime = 0.16;
     } spotlight;
     struct {
         double tooltipDelay = 0.6;  // подсказка значка в полосе скрытых значков, с
@@ -855,6 +902,7 @@ public:
         return v;
     }
     const GlassStyle& menuGlass() const { return isDark() ? theme_.menuGlassDark : theme_.menuGlassLight; }
+    const GlassStyle& spotlightGlass() const { return isDark() ? theme_.spotlightGlassDark : theme_.spotlightGlassLight; }
     const GlassStyle& controlGlass() const { return isDark() ? theme_.controlGlassDark : theme_.controlGlassLight; }
     const GlassStyle& windowGlass() const { return isDark() ? theme_.windowGlassDark : theme_.windowGlassLight; }
     const GlassStyle& windowSidebarGlass() const { return isDark() ? theme_.windowSidebarGlassDark : theme_.windowSidebarGlassLight; }

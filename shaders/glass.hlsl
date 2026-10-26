@@ -11,7 +11,9 @@
 //   * ровная светлая кромка (rim) + направленный блик + тонкий контур (outline) снаружи;
 //   * свечение изнутри у курсора (наведение, нажатие);
 //   * мягкая тень из того же SDF;
-//   * слой одного размытия с краем, растворяющимся внутрь (extra3.x) — фон за Пунктом управления Tahoe [M].
+//   * слой одного размытия с краем, растворяющимся внутрь (extra3.x) — фон за Пунктом управления Tahoe [M];
+//   * «жидкое» слияние с кругами (blobs): SDF формы и до 4 кругов, сглаженный минимум — капля перетекает в круги и
+//     обратно, кромка, линза и тень идут по общему краю [M] кнопки режимов Spotlight Tahoe.
 // Все величины — в физических пикселях.
 
 cbuffer Glass : register(b0)
@@ -44,6 +46,10 @@ cbuffer Glass : register(b0)
                             // display[0].w = 0 — без пересчёта
     float4 extend;          // строки фона вместо размытия: первая строка (px текстуры), сколько строк, ± px по горизонтали;
                             // w > 0 — включено (строка меню над развёрнутым окном продолжает его верх)
+    float4 blobs[4];        // круги «жидкого» слияния с формой: центр x, y, радиус и ширина перемычки (px поверхности)
+    float4 blob;            // x — сколько кругов (0 — нет)
+    float4 quad;            // что закрашивает шейдер (x, y, w, h); w = 0 — прямоугольник формы (rect)
+    float4 region;          // окрашивание обоями: x — доля оттенка обоев под окном, y — уровень mip их среднего цвета
 };
 
 Texture2D bgTex : register(t0);
@@ -58,7 +64,8 @@ VSOut VSMain(uint id : SV_VertexID)
 {
     float pad = extra.y * 2.0 + abs(extra.w) + 2.0;
     float2 corner = float2(id & 1, id >> 1);
-    float2 p = rect.xy - pad + corner * (rect.zw + pad * 2.0);
+    float4 r = quad.z > 0.0 ? quad : rect; // с кругами слияния — их общий прямоугольник
+    float2 p = r.xy - pad + corner * (r.zw + pad * 2.0);
     VSOut o;
     o.pos = float4(p.x / viewport.x * 2.0 - 1.0, 1.0 - p.y / viewport.y * 2.0, 0, 1);
     return o;
@@ -75,9 +82,26 @@ float sdBox(float2 p, float radius)
     return len + min(max(q.x, q.y), 0.0) - r;
 }
 
+// Сглаженный минимум (полином): там, где края ближе k, формы сливаются перемычкой, как капли
+float smin(float a, float b, float k)
+{
+    float h = max(k - abs(a - b), 0.0) / k;
+    return min(a, b) - h * h * k * 0.25;
+}
+
 float sdShape(float2 p)
 {
-    return sdBox(p, shape.x);
+    float d = sdBox(p, shape.x);
+    int n = (int)blob.x;
+    [unroll] for (int i = 0; i < 4; ++i)
+    {
+        if (i < n)
+        {
+            float c = length(p - blobs[i].xy) - blobs[i].z;
+            d = blobs[i].w > 0.0 ? smin(d, c, blobs[i].w) : min(d, c);
+        }
+    }
+    return d;
 }
 
 // Глубина для линзы у угла, скруглённого меньше кромки: «мягкий минимум» расстояний до двух ближайших сторон.
@@ -287,6 +311,13 @@ float4 PSMain(VSOut input) : SV_Target
         float3 lab = toLab(c);
         // labB.z [M] тёмное меню Tahoe: насыщенный фон просвечивает ярче — светлота растёт с хромой фона
         lab = float3(lab.x * labA.x + labA.y + labB.z * length(lab.yz), lab.y * labA.z + labB.x, lab.z * labA.z + labB.y);
+        // Окрашивание обоями [M] Spotlight Tahoe: к оттенку прибавляется доля оттенка обоев под всем окном — их средний
+        // цвет (верхний уровень mip у середины формы). Над тёплыми обоями стекло теплее даже над их чёрными участками
+        if (region.x > 0.0 && backdrop.z > 0.5)
+        {
+            float3 avg = bgTex.SampleLevel(bgSampler, (rect.xy + rect.zw * 0.5 + backdrop.xy) / viewport.zw, region.y).rgb;
+            lab.yz += toLab(avg).yz * region.x;
+        }
         // Край окна [M] (несжатые снимки «Системных настроек»): обои окрашивают стекло только «из-за края» окна — доля
         // гауссова пятна σ вокруг точки за окном; внутри стекло сходится к «сердцевине» (у Mac над красными обоями
         // боковая панель красная у верхнего края и почти серая к середине)

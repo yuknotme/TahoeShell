@@ -23,6 +23,9 @@ RecentLists readRecentItems(size_t count, uint64_t clearedAt);
 RecentLists readRecentItems(size_t apps, size_t docs, uint64_t clearedAt);
 // Программа, которая открывает файл по двойному щелчку («Фотографии», «Блокнот»); пусто — не назначена
 std::wstring defaultAppName(const std::wstring& path);
+// Значок программы по умолчанию для файла — источник для IconLoader: «aumid:<id>» у программ Store, путь к exe у
+// обычных; пусто — не нашлась
+std::wstring defaultAppIcon(const std::wstring& path);
 uint64_t fileTimeNow();
 
 } // namespace tahoe

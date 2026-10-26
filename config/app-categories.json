@@ -1,0 +1,81 @@
+{
+  // Категории программ — плашки над сеткой «Приложений» Spotlight (у Mac это категории App Store программ; у Windows
+  // категорий нет — подбираем по этой таблице). Порядок плашек — как у Mac пользователя (запись 25.10.2026).
+  // Правило: "pkg:<начало имени пакета Store или пути>" — по AUMID программы (строчными); "exe:<имя>" — по имени exe;
+  // остальное — слово или несколько слов в названии программы или в её других именах (английское имя ярлыка, описание
+  // exe). Категории проверяются сверху вниз (первая подошедшая), программа без совпадений — «Другое». Программы из папок
+  // Windows (System32 и т. п.) без своей категории — «Утилиты».
+  "order": ["Продуктивность", "Утилиты", "Общение", "Развлечения", "Информация и чтение", "Креативность", "Другое"],
+  "categories": [
+    { "name": "Креативность", "match": [
+      "photoshop", "illustrator", "premiere", "after effects", "lightroom", "audition", "indesign", "adobe express", "animate",
+      "media encoder", "character animator", "substance", "acrobat express",
+      "paint", "paint 3d", "paint.net", "krita", "gimp", "inkscape", "affinity", "coreldraw", "corel", "clip studio", "procreate",
+      "blender", "maya", "3ds max", "cinema 4d", "houdini", "zbrush", "sketchup", "fusion 360", "unity", "unreal",
+      "figma", "canva", "sketch", "framer",
+      "davinci", "resolve", "blackmagic", "fusion", "vegas", "kdenlive", "shotcut", "openshot", "capcut", "clipchamp", "filmora",
+      "handbrake", "obs", "obs studio", "streamlabs", "camtasia",
+      "fl studio", "fl64", "ableton", "reaper", "bitwig", "cubase", "nuendo", "studio one", "pro tools", "logic", "audacity",
+      "reason", "garageband", "maschine", "kontakt", "komplete", "native access", "native instruments", "arturia", "serum",
+      "vital", "spitfire", "waves", "izotope", "melodyne", "omnisphere", "keyscape", "clavinet", "bass fingers", "bass slapper",
+      "synth", "piano", "drum", "guitar rig", "amplitube", "totalmix", "fireface", "focusrite", "asio", "voicemeeter",
+      "photos", "фотографии", "фото", "camera", "камера", "pkg:microsoft.windowscamera", "pkg:microsoft.windows.photos",
+      "pkg:microsoft.paint", "pkg:clipchamp", "pkg:microsoft.mspaint"
+    ] },
+    { "name": "Развлечения", "match": [
+      "steam", "epic games", "gog galaxy", "battle.net", "ea app", "origin", "ubisoft", "uplay", "xbox", "riot", "league of legends",
+      "valorant", "battlestate", "escape from tarkov", "minecraft", "roblox", "genshin", "hoyoplay", "fortnite", "rockstar",
+      "game", "games", "игра", "игры", "solitaire", "пасьянс",
+      "spotify", "apple music", "itunes", "музыка", "music", "media player", "медиаплеер", "проигрыватель", "vlc", "mpc", "potplayer",
+      "aimp", "foobar2000", "winamp", "netflix", "prime video", "disney", "youtube", "twitch", "plex", "kodi", "movies", "кино",
+      "pkg:microsoft.zunemusic", "pkg:microsoft.zunevideo", "pkg:microsoft.gamingapp", "pkg:microsoft.xboxapp",
+      "pkg:spotifyab.spotifymusic", "pkg:appleinc.applemusicwin", "pkg:microsoft.microsoftsolitairecollection"
+    ] },
+    { "name": "Информация и чтение", "match": [
+      "news", "новости", "weather", "погода", "maps", "карты", "kindle", "calibre", "reader", "книги", "books", "wikipedia",
+      "dictionary", "словарь", "translate", "переводчик", "feedly", "pocket", "readwise", "stocks", "акции",
+      "pkg:microsoft.bingnews", "pkg:microsoft.bingweather", "pkg:microsoft.windowsmaps"
+    ] },
+    { "name": "Продуктивность", "match": [
+      "word", "excel", "powerpoint", "onenote", "publisher", "visio", "office", "outlook", "mail", "почта", "thunderbird", "microsoft 365", "copilot",
+      "libreoffice", "openoffice", "wps", "notion", "obsidian", "evernote", "logseq", "todoist", "ticktick", "to do",
+      "microsoft to do", "trello", "asana", "clickup", "calendar", "календарь", "acrobat", "adobe reader", "pdf", "foxit",
+      "onedrive", "google drive", "dropbox", "yandex disk", "яндекс диск",
+      "visual studio", "vs code", "code", "cursor", "windsurf", "zed", "jetbrains", "intellij", "pycharm", "webstorm", "rider",
+      "clion", "goland", "datagrip", "android studio", "sublime", "github", "git", "gitkraken", "sourcetree",
+      "postman", "insomnia", "docker", "wsl", "putty", "winscp", "filezilla",
+      "chatgpt", "claude", "gemini", "perplexity", "deepl", "grammarly",
+      "bank", "банк", "finance", "финанс", "1c", "1с",
+      "pkg:microsoft.office", "pkg:microsoft.todos", "pkg:microsoft.copilot", "pkg:microsoft.microsoftofficehub",
+      "pkg:microsoft.outlookforwindows", "pkg:microsoft.windowscommunicationsapps"
+    ] },
+    { "name": "Общение", "match": [
+      "telegram", "discord", "whatsapp", "viber", "signal", "skype", "teams", "microsoft teams", "zoom", "slack", "messenger",
+      "teamspeak", "mumble", "wechat", "vk", "vk messenger", "icq", "kakaotalk", "guilded", "revolt",
+      "люди", "people", "phone link", "связь с телефоном", "facetime",
+      "pkg:microsoftteams", "pkg:5319275a.whatsappdesktop", "pkg:microsoft.yourphone",
+      "pkg:telegramdesktop", "pkg:microsoft.skypeapp"
+    ] },
+    { "name": "Утилиты", "match": [
+      "edge", "microsoft edge", "chrome", "google chrome", "firefox", "zen", "zen browser", "opera", "opera gx", "brave", "vivaldi",
+      "yandex", "яндекс", "tor browser", "safari",
+      "calculator", "калькулятор", "clock", "часы", "будильники", "alarms", "snipping tool", "ножницы", "terminal", "терминал",
+      "powershell", "command prompt", "командная строка", "task manager", "диспетчер задач", "control panel", "панель управления",
+      "registry", "редактор реестра", "event viewer", "services", "службы", "disk", "диск", "device manager", "диспетчер устройств",
+      "character map", "таблица символов", "magnifier", "экранная лупа", "narrator", "экранный диктор", "on-screen keyboard",
+      "remote desktop", "подключение к удаленному", "windows security", "безопасность windows", "file explorer", "проводник",
+      "notepad", "блокнот", "wordpad", "recorder", "звукозапись", "voice recorder", "settings", "параметры", "store", "microsoft store",
+      "7-zip", "winrar", "peazip", "bandizip", "everything", "powertoys", "ccleaner", "revo", "autohotkey", "ahk2exe", "window spy",
+      "cheat engine", "process explorer", "process monitor", "autoruns", "sysinternals", "hwinfo", "cpu-z", "gpu-z", "crystaldisk",
+      "msi afterburner", "rivatuner", "nvidia", "geforce", "amd software", "radeon", "intel", "realtek", "logitech", "g hub",
+      "razer", "synapse", "corsair", "icue", "steelseries", "aula", "wooting", "vpn", "wireguard", "openvpn", "nordvpn",
+      "java", "jdk", "jre", "python", "node.js", "application verifier", "windows sdk", "windows kits", "debugging tools",
+      "update", "updater", "check for updates", "installer", "driver", "драйвер", "backup", "резервное копирование",
+      "wallpaper engine", "fences", "rainmeter", "start11", "stardock", "mydockfinder", "translucenttb", "file converter",
+      "pkg:microsoft.windowscalculator", "pkg:microsoft.windowsalarms", "pkg:microsoft.screensketch", "pkg:microsoft.windowsterminal",
+      "pkg:microsoft.windowsnotepad", "pkg:microsoft.windowssoundrecorder", "pkg:microsoft.windowsstore", "pkg:microsoft.powershell",
+      "pkg:microsoft.getstarted", "pkg:microsoftcorporationii.quickassist", "pkg:microsoft.windows.devhome",
+      "pkg:{1ac14e77-02e7-4e5d-b744-2eb1ae5198b7}", "pkg:{f38bf404-1d43-42f2-9305-67de0b28fc23}"
+    ] }
+  ]
+}

@@ -33,11 +33,24 @@ struct GlassShape {
     // текстуры фона), сглаженные по горизонтали на ±extendSpread px. Строка меню над развёрнутым окном («Погружение»)
     // продолжает его верх. 0 строк — выкл.
     float extendRow = 0, extendRows = 0, extendSpread = 0;
+    // Круги, «жидко» слитые с формой (кнопки режимов Spotlight выплывают из строки каплей): центр и радиус — px
+    // поверхности; k — ширина перемычки (px): где край круга ближе к уже собранной форме, они перетекают друг в друга
+    struct Blob {
+        float x = 0, y = 0, r = 0, k = 0;
+    };
+    Blob blobs[4];
+    int blobCount = 0;
 };
 
 // Свечение изнутри для GlassPopup::glassShape — в координатах содержимого, px
 struct GlassGlow {
     float x = 0, y = 0, radius = 0, amount = 0;
+};
+
+// Круги, «жидко» слитые с фигурой GlassPopup::glassShape (GlassShape::blobs) — в координатах содержимого, px
+struct GlassBlobs {
+    GlassShape::Blob blob[4];
+    int count = 0;
 };
 
 struct BackdropView {

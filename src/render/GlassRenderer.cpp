@@ -34,6 +34,10 @@ struct alignas(16) GlassCB {
     float lut[64];
     float display[12]; // пересчёт в профиль монитора: строки матрицы (линейный sRGB → линейный монитора), w — 1/γ канала
     float extend[4];   // строки фона вместо размытия: первая строка (px), сколько строк, ± px по горизонтали, включено
+    float blobs[16];   // круги «жидкого» слияния: x, y, радиус, ширина перемычки (px поверхности)
+    float blob[4];     // сколько кругов
+    float quad[4];     // что закрашивать (x, y, w, h): форма вместе с кругами; w = 0 — rect
+    float region[4];   // окрашивание обоями: доля оттенка, уровень mip среднего цвета
 };
 static_assert(sizeof(GlassCB) % 16 == 0);
 
@@ -277,6 +281,11 @@ void GlassRenderer::draw(ID3D11RenderTargetView* rtv, UINT surfaceW, UINT surfac
     cb.labB[1] = style.labTintB;
     cb.labB[2] = style.labChromaLight;
     cb.labB[3] = std::max(0.0f, style.rimPlus);
+    if (style.regionTint > 0) {
+        const float regionPx = style.regionBlur > 0 ? style.regionBlur * scale : std::max(s.rect.w, s.rect.h);
+        cb.region[0] = style.regionTint;
+        cb.region[1] = std::log2(std::max(2.0f, regionPx));
+    }
     if (s.extendRows >= 1) {
         cb.extend[0] = s.extendRow;
         cb.extend[1] = std::min(4.0f, std::floor(s.extendRows));
@@ -288,6 +297,28 @@ void GlassRenderer::draw(ID3D11RenderTargetView* rtv, UINT surfaceW, UINT surfac
             for (int k = 0; k < 3; ++k) cb.display[row * 4 + k] = s.toDisplay->m[row * 3 + k];
             cb.display[row * 4 + 3] = 1.0f / std::max(0.1f, s.toDisplay->gamma[row]);
         }
+    }
+    if (s.blobCount > 0) {
+        // Круги слияния и общий прямоугольник, который закрашивает шейдер (с ними форма выходит за rect)
+        const int n = std::min(s.blobCount, 4);
+        float x0 = s.rect.x, y0 = s.rect.y, x1 = s.rect.right(), y1 = s.rect.bottom(), kMax = 0;
+        for (int i = 0; i < n; ++i) {
+            const GlassShape::Blob& b = s.blobs[i];
+            cb.blobs[i * 4] = b.x;
+            cb.blobs[i * 4 + 1] = b.y;
+            cb.blobs[i * 4 + 2] = b.r;
+            cb.blobs[i * 4 + 3] = std::max(0.0f, b.k);
+            x0 = std::min(x0, b.x - b.r);
+            y0 = std::min(y0, b.y - b.r);
+            x1 = std::max(x1, b.x + b.r);
+            y1 = std::max(y1, b.y + b.r);
+            kMax = std::max(kMax, b.k);
+        }
+        cb.blob[0] = (float)n;
+        cb.quad[0] = x0 - kMax;
+        cb.quad[1] = y0 - kMax;
+        cb.quad[2] = x1 - x0 + kMax * 2;
+        cb.quad[3] = y1 - y0 + kMax * 2;
     }
     cb.extra3[0] = std::max(0.0f, s.feather);
     cb.extra3[1] = style.lensCorner > 0 ? style.lensCorner * bezelPx : 0.0f;

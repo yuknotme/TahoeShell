@@ -246,6 +246,7 @@ void GlassPopup::moveBy(int dx, int dy) {
 void GlassPopup::hide(bool animated) {
     if (!open_) return;
     open_ = false;
+    onHide();
     g_openPopups.erase(std::remove(g_openPopups.begin(), g_openPopups.end(), this), g_openPopups.end());
     updateWatch();
     if (hit_) ShowWindow(hit_, SW_HIDE);
@@ -274,7 +275,7 @@ void GlassPopup::updateHitRegion() {
 }
 
 void GlassPopup::glassShape(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, const GlassStyle& style, RectF r,
-                            float radius, float opacity, float lensScale, const GlassGlow* glow, const RectF* clip) {
+                            float radius, float opacity, float lensScale, const GlassGlow* glow, const RectF* clip, const GlassBlobs* blobs) {
     GlassShape s;
     s.rect = RectF{r.x + margin_, r.y + margin_, r.w, r.h};
     if (clip) {
@@ -297,6 +298,11 @@ void GlassPopup::glassShape(ID3D11RenderTargetView* rtv, UINT w, UINT h, const B
         s.glowY = glow->y + margin_;
         s.glowRadius = glow->radius;
         s.glow = glow->amount * opacity;
+    }
+    if (blobs) {
+        s.blobCount = std::min(blobs->count, 4);
+        for (int i = 0; i < s.blobCount; ++i)
+            s.blobs[i] = GlassShape::Blob{blobs->blob[i].x + margin_, blobs->blob[i].y + margin_, blobs->blob[i].r, blobs->blob[i].k};
     }
     env_.glass->draw(rtv, w, h, bg, style, s, scale_, GlassDebug::Off);
 }

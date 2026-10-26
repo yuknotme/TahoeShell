@@ -12,6 +12,7 @@
 #include "platform/UiSounds.h"
 #include "platform/WindowCapture.h"
 #include "render/Draw2D.h"
+#include "render/IconTile.h"
 #include "render/Snapshot.h"
 #include "render/SettingsIcon.h"
 #include "ui/MenuController.h"
@@ -41,37 +42,6 @@ constexpr UINT kTrashSettleMs = 250; // уведомления об удален
 // «Цвет папок» (Оформление): «Автоматически» — цветом акцента
 std::string appleFolderColor(const Config& cfg) { return appleicons::folderColor(cfg.theme().folderColor, cfg.theme().accent); }
 
-
-// Иконка «во всю плитку» (квадрат/скруглённый квадрат) → обрезаем сквирклом; иначе — на подложку.
-bool isFullBleed(const IconImage& img) {
-    int minX = img.width, minY = img.height, maxX = -1, maxY = -1;
-    for (int y = 0; y < img.height; ++y)
-        for (int x = 0; x < img.width; ++x)
-            if (img.pixels[((size_t)y * img.width + x) * 4 + 3] > 200) {
-                minX = std::min(minX, x); maxX = std::max(maxX, x);
-                minY = std::min(minY, y); maxY = std::max(maxY, y);
-            }
-    if (maxX < 0) return false;
-    int bw = maxX - minX + 1, bh = maxY - minY + 1;
-    if (bw < img.width * 0.8 || bh < img.height * 0.8) return false;
-    size_t filled = 0;
-    for (int y = minY; y <= maxY; ++y)
-        for (int x = minX; x <= maxX; ++x)
-            if (img.pixels[((size_t)y * img.width + x) * 4 + 3] > 200) ++filled;
-    return (double)filled / ((double)bw * bh) >= 0.86;
-}
-
-D2D1_RECT_F opaqueBounds(const IconImage& img) {
-    int minX = img.width, minY = img.height, maxX = -1, maxY = -1;
-    for (int y = 0; y < img.height; ++y)
-        for (int x = 0; x < img.width; ++x)
-            if (img.pixels[((size_t)y * img.width + x) * 4 + 3] > 24) {
-                minX = std::min(minX, x); maxX = std::max(maxX, x);
-                minY = std::min(minY, y); maxY = std::max(maxY, y);
-            }
-    if (maxX < 0) return D2D1::RectF(0, 0, (float)img.width, (float)img.height);
-    return D2D1::RectF((float)minX, (float)minY, (float)maxX + 1, (float)maxY + 1);
-}
 
 bool isPackagedExe(const std::wstring& exe) { return exe.find(L"\\windowsapps\\") != std::wstring::npos; }
 
@@ -888,107 +858,12 @@ void Dock::buildTile(DockItem& item) {
 }
 
 ComPtr<ID2D1Bitmap1> Dock::makeTile(const DockItem& item, float N) {
-    const auto& t = env_.cfg->theme().dock;
-    auto* d2d = env_.dev->d2d.Get();
-    auto* factory = env_.dev->d2dFactory.Get();
-    const auto props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET,
-                                               D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
-    ComPtr<ID2D1Bitmap1> tile, content;
-    if (FAILED(d2d->CreateBitmap(D2D1::SizeU((UINT32)N, (UINT32)N), nullptr, 0, props, &tile))) return nullptr;
-    if (FAILED(d2d->CreateBitmap(D2D1::SizeU((UINT32)N, (UINT32)N), nullptr, 0, props, &content))) return nullptr;
-
-    ComPtr<ID2D1Bitmap> icon;
-    const IconImage& img = item.image;
-    if (img.valid())
-        d2d->CreateBitmap(D2D1::SizeU(img.width, img.height), img.pixels.data(), img.width * 4,
-                          D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)),
-                          &icon);
-
-    IconStyle style = t.iconStyle;
-    if (img.fromPack || item.kind == PinnedEntry::Kind::Trash || item.kind == PinnedEntry::Kind::Stack) style = IconStyle::Original;
-    bool mask = false;
-    if (style == IconStyle::Auto) {
-        mask = img.valid() && isFullBleed(img);
-        style = IconStyle::Plate;
-    }
-
-    const Palette& pal = env_.cfg->palette();
-    const float P = N * t.iconFraction;          // сквиркл иконки
-    const float off = (N - P) * 0.5f;
-    // Сквиркл значка [M]: угол значка Dock Tahoe при 51 px — дуга радиусом ≈ 11.4 px (0.22 размера), стороны прямые;
-    // суперэллипс целиком (|x|^5 + |y|^5 = 1) скругляет заметно меньше и без прямых сторон
-    ComPtr<ID2D1PathGeometry> shape = makeContinuousRect(factory, D2D1::RectF(off, off, off + P, off + P), P * t.iconCornerRatio, 2.2f, 15);
-
-    d2d->SetTarget(content.Get());
-    d2d->BeginDraw();
-    d2d->Clear(D2D1::ColorF(0, 0, 0, 0));
-    d2d->SetTransform(D2D1::Matrix3x2F::Identity());
-    if (style == IconStyle::Original) {
-        if (icon) {
-            float w = (float)img.width, h = (float)img.height;
-            // Значок Apple: холст сетки Apple, сквиркл (824/1024 холста) — ровно в размер значка Dock
-            const float canvas = item.appleIcon ? N * t.iconFraction / t.appleIconFraction : N;
-            float k = canvas / std::max(w, h);
-            D2D1_RECT_F dst = D2D1::RectF((N - w * k) / 2, (N - h * k) / 2, (N + w * k) / 2, (N + h * k) / 2);
-            d2d->DrawBitmap(icon.Get(), dst, 1.0f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, nullptr);
-        }
-    } else {
-        // Подложка Tahoe: сквиркл с вертикальным градиентом
-        ComPtr<ID2D1GradientStopCollection> stops;
-        D2D1_GRADIENT_STOP gs[2] = {{0, toD2D(pal.plateTop)}, {1, toD2D(pal.plateBottom)}};
-        d2d->CreateGradientStopCollection(gs, 2, &stops);
-        ComPtr<ID2D1LinearGradientBrush> grad;
-        d2d->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, off), D2D1::Point2F(0, off + P)),
-                                       stops.Get(), &grad);
-        if (mask && icon) {
-            // Иконка-квадрат: обрезаем по сквирклу
-            ComPtr<ID2D1Layer> layer;
-            d2d->CreateLayer(&layer);
-            d2d->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), shape.Get()), layer.Get());
-            d2d->FillGeometry(shape.Get(), grad.Get());
-            d2d->DrawBitmap(icon.Get(), D2D1::RectF(off, off, off + P, off + P), 1.0f,
-                            D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, opaqueBounds(img));
-            d2d->PopLayer();
-        } else {
-            d2d->FillGeometry(shape.Get(), grad.Get());
-            if (icon) {
-                D2D1_RECT_F src = opaqueBounds(img);
-                float sw = src.right - src.left, sh = src.bottom - src.top;
-                float C = P * t.plateContent;
-                float k = C / std::max(sw, sh);
-                float cx = N * 0.5f, cy = N * 0.5f;
-                D2D1_RECT_F dst = D2D1::RectF(cx - sw * k / 2, cy - sh * k / 2, cx + sw * k / 2, cy + sh * k / 2);
-                d2d->DrawBitmap(icon.Get(), dst, 1.0f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, src);
-            }
-        }
-        // Кромка «стекла» иконки: светлая сверху, исчезает книзу
-        ComPtr<ID2D1GradientStopCollection> rimStops;
-        D2D1_GRADIENT_STOP rs[2] = {{0, D2D1::ColorF(1, 1, 1, 0.42f)}, {0.6f, D2D1::ColorF(1, 1, 1, 0.0f)}};
-        d2d->CreateGradientStopCollection(rs, 2, &rimStops);
-        ComPtr<ID2D1LinearGradientBrush> rim;
-        d2d->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, off), D2D1::Point2F(0, off + P)),
-                                       rimStops.Get(), &rim);
-        d2d->DrawGeometry(shape.Get(), rim.Get(), std::max(1.0f, N / 96.0f));
-    }
-    d2d->EndDraw();
-
-    // Мягкая тень под иконкой (у паков иконок тень уже нарисована)
-    d2d->SetTarget(tile.Get());
-    d2d->BeginDraw();
-    d2d->Clear(D2D1::ColorF(0, 0, 0, 0));
-    if (style != IconStyle::Original) {
-        ComPtr<ID2D1Effect> shadow;
-        if (SUCCEEDED(d2d->CreateEffect(CLSID_D2D1Shadow, &shadow))) {
-            shadow->SetInput(0, content.Get());
-            shadow->SetValue(D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION, N / 64.0f);
-            shadow->SetValue(D2D1_SHADOW_PROP_COLOR, D2D1::Vector4F(0, 0, 0, 0.30f));
-            d2d->DrawImage(shadow.Get(), D2D1::Point2F(0, N / 96.0f));
-        }
-    }
-    d2d->DrawBitmap(content.Get());
-    d2d->EndDraw();
-    d2d->SetTarget(nullptr);
-    return tile;
+    // Значок Apple — во весь сквиркл; пак, Корзина, стопки — как есть; программы Windows — по настройке «Значки программ
+    // Windows» (render/IconTile: те же плитки у Spotlight)
+    IconTileKind kind = windowsIconKind(*env_.cfg);
+    if (item.appleIcon) kind = IconTileKind::Apple;
+    else if (item.image.fromPack || item.kind == PinnedEntry::Kind::Trash || item.kind == PinnedEntry::Kind::Stack) kind = IconTileKind::Original;
+    return renderIconTile(*env_.dev, *env_.cfg, item.image, kind, N);
 }
 
 // ───────────────────────────── подпрыгивание ─────────────────────────────

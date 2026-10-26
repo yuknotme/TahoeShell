@@ -28,6 +28,9 @@ public:
     void setMenuTracking(bool on);
     // Открыто всплывающее окно, которое закрывается кликом мимо: нужны нажатия кнопок
     void setPopupWatch(bool on);
+    // Нужны движения мыши по всему экрану (Spotlight: повели мышью — выплывают кнопки режимов): WM_APP_HOOK_MOUSE с
+    // WM_MOUSEMOVE, по одному в очереди; подложенные программами движения (самопроверка) — нет
+    void setMoveWatch(bool on);
     // Правый клик по рабочему столу — своё меню вместо меню Windows (ui/DesktopMenu): нажатие и отпускание правой
     // кнопки над рабочим столом не доходят до Проводника, в поток интерфейса приходит WM_APP_DESKTOP_RCLICK
     // (wParam = 0, lParam — точка). Так же — клавиша меню и Shift+F10, когда клавиатура у рабочего стола (wParam = 1,
@@ -105,7 +108,7 @@ private:
     std::thread thread_;
     DWORD threadId_ = 0;
     HHOOK mouse_ = nullptr, key_ = nullptr;
-    std::atomic<bool> menu_{false}, popup_{false}, movePending_{false}, desktop_{false};
+    std::atomic<bool> menu_{false}, popup_{false}, movePending_{false}, desktop_{false}, moves_{false};
     std::atomic<unsigned> corners_{0};
     std::atomic<bool> topEdge_{false};
     bool topIn_ = false;

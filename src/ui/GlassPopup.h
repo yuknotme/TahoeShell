@@ -100,10 +100,14 @@ protected:
     virtual bool tickContent(double dt) { return false; }
     // Окно стало активным / неактивным (обычное окно — настройки: светофор серый, когда окно не в фокусе)
     virtual void onActivated(bool active) {}
+    // Окно закрывается (hide: щелчок мимо, уход фокуса, Esc) — до анимации исчезновения
+    virtual void onHide() {}
 
-    // Стеклянная фигура в координатах содержимого; clip — обрезка прямоугольником (координаты содержимого, px)
+    // Стеклянная фигура в координатах содержимого; clip — обрезка прямоугольником (координаты содержимого, px);
+    // blobs — круги, слитые с ней «жидко» (одна форма с общим краем, линзой и тенью)
     void glassShape(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, const GlassStyle& style, RectF r,
-                    float radius, float opacity, float lensScale = 1.0f, const GlassGlow* glow = nullptr, const RectF* clip = nullptr);
+                    float radius, float opacity, float lensScale = 1.0f, const GlassGlow* glow = nullptr, const RectF* clip = nullptr,
+                    const GlassBlobs* blobs = nullptr);
     // Слой одного размытия (без линзы, тинта, кромки и тени), край растворяется внутрь на feather px —
     // фон за Пунктом управления Tahoe [M]; координаты содержимого
     void blurLayer(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, RectF r, float radius, float blurPt,
