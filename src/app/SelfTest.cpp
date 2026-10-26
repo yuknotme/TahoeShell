@@ -132,9 +132,13 @@ void App::startSelfTest() {
     registerTestWindowClass();
     dock_.setTestMode(true);
     // Проверка не зависит от личных настроек: автоскрытие Dock (его включают в «Рабочий стол и Dock») спрятало бы Dock,
-    // и наведение не нашло бы значков. Только в памяти — user.json не трогаем
+    // и наведение не нашло бы значков; «Погружение» — тоже, если активное окно пользователя развёрнуто. Только в памяти —
+    // user.json не трогаем
     cfg_.setAutohideForTest(false);
+    cfg_.setImmersiveForTest(false);
     dock_.applyConfig();
+    for (auto& b : bars_) b->applyConfig();
+    updateImmersive();
     const std::wstring dir = opts_.selfTestDir + L"\\";
     auto shotNo = std::make_shared<int>(0);
 
@@ -402,6 +406,7 @@ void App::startSelfTest() {
         // видела прозрачный верх кадра — обои вместо заголовка окна
         check(stripMatchesScreen(nullptr), "…it continues exactly what is on screen under it (a window with a Windows title bar)");
         shoot(L"immersive", "bd");
+        check(dock_.testEdgeCatches(), "…the bottom edge of the screen is still the hidden Dock's (a 2 px strip over the window)");
         dock_.testEdge(true);
     }});
     S.push_back({1300, [=]() mutable {
@@ -409,8 +414,22 @@ void App::startSelfTest() {
         dock_.testEdge(false);
         dock_.testMouse(WM_MOUSELEAVE, 0);
     }});
+    // [M] Второй раз (пользователь: «док спрятался — и больше не реагирует»): в начале выезда Dock ещё за краем экрана, и
+    // курсор, упёртый в край, должен оставаться над ним — раньше проваливался в окно под ним, Dock уезжал обратно
     S.push_back({1400, [=]() mutable {
         check(dock_.testInfo().hide > 0.95f, "…and it slides away again when the pointer leaves");
+        check(dock_.testEdgeCatches(), "…then the edge is the Dock's again");
+        dock_.testEdge(true);
+        dock_.testBeginReveal();
+        check(dock_.testEdgeCatches(), "…and while it starts coming out from under the edge, the pointer stays over it (does not fall through to the window)");
+    }});
+    S.push_back({1300, [=]() mutable {
+        check(dock_.testInfo().hide < 0.05f, "…so the Dock comes out the second time too");
+        dock_.testEdge(false);
+        dock_.testMouse(WM_MOUSELEAVE, 0);
+    }});
+    S.push_back({1400, [=]() mutable {
+        check(dock_.testInfo().hide > 0.95f, "…and slides away again");
         g_foreign.restore();
     }});
     // Как у App по событию окна: «Погружение» — раньше фона, и строка гаснет с последним кадром окна, а не с обоями

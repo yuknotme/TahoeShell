@@ -215,6 +215,8 @@ public:
     // fractionX — доля длины плашки вдоль Dock; msg — WM_MOUSEMOVE / WM_MOUSELEAVE / WM_RBUTTONUP / WM_LBUTTONDOWN …
     void testMouse(UINT msg, float fractionX, float dyPt = 0); // dyPt — дальше от края экрана, чем центр плашки, на столько pt
     void testEdge(bool touching);                               // курсор у кромки экрана (автоскрытие)
+    void testBeginReveal();                                     // спрятанный Dock начинает выезжать (как по курсору у края)
+    bool testEdgeCatches();                                     // курсор у края посередине Dock — над окном ввода (его форма)
     void setTestMode(bool on) { testMode_ = on; }
     // Самопроверка раздела недавних: свой список вместо сохранённого (только в памяти)
     void testSetRecents(std::vector<PinnedEntry> r) {

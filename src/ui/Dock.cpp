@@ -1276,9 +1276,10 @@ void Dock::updateHitRegion() {
     auto pixels = [](const RectF& r) {
         return RECT{(LONG)std::floor(r.x), (LONG)std::floor(r.y), (LONG)std::ceil(r.right()), (LONG)std::ceil(r.bottom())};
     };
+    // Полоска в 2 px у края экрана напротив Dock: курсор, упёртый в край, — над Dock
+    const RECT strip = pixels(toWindow(platU0_, platU1_, 0, 2));
     if (hiding() && hide_.target() > 0.5 && hide_.value() > 0.95) {
-        // Спрятан: полоска в 2 px у края экрана — курсор, упёртый в край напротив Dock, показывает его
-        RECT strip = pixels(toWindow(platU0_, platU1_, 0, 2));
+        // Спрятан: только полоска — курсор, упёртый в край, показывает его
         if (lastHitRects_.size() == 1 && EqualRect(&lastHitRects_[0], &strip)) return;
         lastHitRects_ = {strip};
         SetWindowRgn(hit_, CreateRectRgnIndirect(&strip), FALSE);
@@ -1290,6 +1291,10 @@ void Dock::updateHitRegion() {
         if (it->kind == PinnedEntry::Kind::Separator || it->farV <= platV1_) continue;
         rects.push_back(pixels(toWindow(it->centerU - it->size * 0.5f, it->centerU + it->size * 0.5f, platV1_ - 1, it->farV)));
     }
+    // [M] И полоска у края, пока Dock выезжает или уезжает: плашка ещё (или уже) за краем экрана. Без неё в начале выезда
+    // курсор, упёртый в край, проваливался в окно под Dock (видео пользователя: у развёрнутого Claude — курсор «растянуть»),
+    // Dock получал WM_MOUSELEAVE, через hideDelay уезжал обратно, так и не показавшись, — и так по кругу, пока не сдвинешь мышь
+    rects.push_back(strip);
     if (rects.size() == lastHitRects_.size() &&
         std::equal(rects.begin(), rects.end(), lastHitRects_.begin(), [](const RECT& a, const RECT& b) { return EqualRect(&a, &b); }))
         return;
@@ -1496,6 +1501,21 @@ void Dock::testEdge(bool touching) {
         edgeHover_ = false;
     }
     markDirty();
+}
+
+void Dock::testBeginReveal() {
+    hide_.setTarget(0.0, env_.cfg->motion().dock.autohideSlide);
+    markDirty();
+}
+
+bool Dock::testEdgeCatches() {
+    layout();
+    updateHitRegion();
+    const D2D1_POINT_2F p = toWindow((platU0_ + platU1_) * 0.5f, 0.5f);
+    HRGN rgn = CreateRectRgn(0, 0, 0, 0);
+    const bool inside = GetWindowRgn(hit_, rgn) != ERROR && PtInRegion(rgn, (int)p.x, (int)p.y);
+    DeleteObject(rgn);
+    return inside;
 }
 
 Dock::TestInfo Dock::testInfo() {
@@ -1846,6 +1866,8 @@ void Dock::checkHover() {
     KillTimer(hit_, kTimerHoverCheck);
     hovering_ = false;
     tracking_ = false;
+    edgeHover_ = false; // как по WM_MOUSELEAVE: курсор ушёл и с края — иначе спрятавшийся Dock не уезжал бы
+    edgeTime_ = 0;
     magnify_.setTarget(0.0, env_.cfg->motion().dock.magnifyExit);
     markDirty();
 }
