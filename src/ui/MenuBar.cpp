@@ -129,6 +129,18 @@ bool MenuBar::create(const Env& env, const MonitorInfo& monitor, Backdrop* backd
         }
         if (env_.cfg->theme().menuBar.glassBackground) markDirty();
     });
+    if (backdrop_) stripRegion_ = backdrop_->addRegion([this] {
+        // Верх окна под строкой сменился: пока строка его продолжает — перерисовать и решить цвет текста заново
+        if (immersive_.target() < 0.5 && immersive_.value() < 0.001) return;
+        markDirty();
+        const ULONGLONG since = GetTickCount64() - lumaMeasuredAt_;
+        if (since > kLumaIntervalMs) {
+            lumaMeasuredAt_ = GetTickCount64();
+            measureBackground();
+        } else {
+            SetTimer(hwnd_, kTimerLuma, (UINT)(kLumaIntervalMs - since) + 1, nullptr);
+        }
+    });
     appBar_.onFullscreen([this](bool fs) { setFullscreenHidden(fs); });
     applyConfig();
     updateClock();
@@ -141,6 +153,7 @@ bool MenuBar::create(const Env& env, const MonitorInfo& monitor, Backdrop* backd
 void MenuBar::destroy() {
     appBar_.remove();
     if (backdrop_ && region_ >= 0) backdrop_->setRegionRect(region_, RECT{});
+    if (backdrop_ && stripRegion_ >= 0) backdrop_->setRegionRect(stripRegion_, RECT{});
     surface_.destroy();
     content_.Reset();
     if (hwnd_) DestroyWindow(hwnd_);
@@ -160,6 +173,9 @@ void MenuBar::positionWindow() {
                                 &content_);
     if (backdrop_ && region_ >= 0) {
         backdrop_->setRegionRect(region_, RECT{0, 0, monW, h});
+        // Полоса под строкой — только в «Погружении»: иначе окна у верха экрана захватывались бы зря
+        if (stripRegion_ >= 0)
+            backdrop_->setRegionRect(stripRegion_, env_.cfg->theme().immersive ? RECT{0, h, monW, h + stripHeight()} : RECT{});
         backdrop_->update();
     }
     // «Всегда скрывать» — место под строку не занимается: окна доходят до верха, выехавшая строка ложится поверх
@@ -189,6 +205,59 @@ void MenuBar::setFullscreenHidden(bool hidden) {
 void MenuBar::setDesktopActive(bool on) {
     if (on == desktopActive_) return;
     desktopActive_ = on;
+    markDirty();
+}
+
+LONG MenuBar::stripHeight() const {
+    const auto& mb = env_.cfg->theme().menuBar;
+    return (LONG)std::ceil(pt(mb.immersiveSample + mb.immersiveRows)) + 1;
+}
+
+void MenuBar::freezeStrip() {
+    stripFrozenSrv_.Reset();
+    ID3D11Texture2D* src = backdrop_ && stripRegion_ >= 0 ? backdrop_->regionTexture(stripRegion_) : nullptr;
+    if (!src) return;
+    D3D11_TEXTURE2D_DESC d{}, fd{};
+    src->GetDesc(&d);
+    if (stripFrozen_) stripFrozen_->GetDesc(&fd);
+    if (!stripFrozen_ || fd.Width != d.Width || fd.Height != d.Height || fd.Format != d.Format) {
+        fd = {};
+        fd.Width = d.Width;
+        fd.Height = d.Height;
+        fd.MipLevels = fd.ArraySize = 1;
+        fd.Format = d.Format;
+        fd.SampleDesc.Count = 1;
+        fd.Usage = D3D11_USAGE_DEFAULT;
+        fd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        stripFrozen_.Reset();
+        if (FAILED(env_.dev->d3d->CreateTexture2D(&fd, nullptr, &stripFrozen_))) return;
+    }
+    env_.dev->ctx->CopySubresourceRegion(stripFrozen_.Get(), 0, 0, 0, 0, src, 0, nullptr);
+    env_.dev->d3d->CreateShaderResourceView(stripFrozen_.Get(), nullptr, &stripFrozenSrv_);
+}
+
+bool MenuBar::testStripColor(float rgb[3]) const {
+    if (!backdrop_ || stripRegion_ < 0) return false;
+    const SIZE s = backdrop_->regionSize(stripRegion_);
+    return backdrop_->regionAverage(stripRegion_, RECT{0, 0, s.cx, s.cy}, rgb, 16);
+}
+
+RECT MenuBar::testStripRect() const {
+    const LONG y = screenBottom();
+    return RECT{monitor_.rect.left, y, monitor_.rect.right, y + stripHeight()};
+}
+
+void MenuBar::setImmersive(bool on) {
+    on = on && env_.cfg->theme().immersive && stripRegion_ >= 0;
+    if (on == immersiveOn_) return;
+    immersiveOn_ = on;
+    TLOG("menubar: %s", on ? "continues the maximized window below" : "back over the wallpaper");
+    // Уходит — гаснет с последним кадром окна: составной фон под строкой сейчас покажет уже то, что под окном, и строка
+    // гасла бы полосами обоев. App зовёт это раньше, чем пересобирает фон
+    if (!on && immersive_.value() > 0.001) freezeStrip();
+    immersive_.setTarget(on ? 1.0 : 0.0, env_.cfg->motion().menu.barImmersive);
+    lumaMeasuredAt_ = GetTickCount64();
+    measureBackground(); // цвет текста — сразу по новому фону: меняется вместе с ним
     markDirty();
 }
 
@@ -401,17 +470,17 @@ void MenuBar::onStatusClick(const StatusSlot& slot, bool right) {
     }
 }
 
-void MenuBar::measureBackground() {
-    if (!backdrop_ || region_ < 0) return;
-    ID3D11Texture2D* tex = backdrop_->regionTexture(region_);
-    if (!tex) return;
+double MenuBar::readLuma(int region, ComPtr<ID3D11Texture2D>& staging, UINT& stagingWidth) {
+    if (!backdrop_ || region < 0) return -1;
+    ID3D11Texture2D* tex = backdrop_->regionTexture(region);
+    if (!tex) return -1;
     D3D11_TEXTURE2D_DESC d{};
     tex->GetDesc(&d);
-    // Уровень mip, где высота строки — 1 пиксель: средние цвета узких столбиков
+    // Уровень mip, где высота области — 1 пиксель: средние цвета узких столбиков
     UINT level = 0;
     while ((d.Height >> level) > 1 && level + 1 < d.MipLevels) ++level;
     UINT w = std::max(1u, d.Width >> level);
-    if (!lumaStaging_ || lumaWidth_ != w) {
+    if (!staging || stagingWidth != w) {
         D3D11_TEXTURE2D_DESC sd{};
         sd.Width = w;
         sd.Height = 1;
@@ -421,20 +490,27 @@ void MenuBar::measureBackground() {
         sd.SampleDesc.Count = 1;
         sd.Usage = D3D11_USAGE_STAGING;
         sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        lumaStaging_.Reset();
-        if (FAILED(env_.dev->d3d->CreateTexture2D(&sd, nullptr, &lumaStaging_))) return;
-        lumaWidth_ = w;
+        staging.Reset();
+        if (FAILED(env_.dev->d3d->CreateTexture2D(&sd, nullptr, &staging))) return -1;
+        stagingWidth = w;
     }
     ++g_stats.lumaReads;
     D3D11_BOX box{0, 0, 0, w, 1, 1};
-    env_.dev->ctx->CopySubresourceRegion(lumaStaging_.Get(), 0, 0, 0, 0, tex, level, &box);
+    env_.dev->ctx->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, tex, level, &box);
     D3D11_MAPPED_SUBRESOURCE m{};
-    if (FAILED(env_.dev->ctx->Map(lumaStaging_.Get(), 0, D3D11_MAP_READ, 0, &m))) return;
+    if (FAILED(env_.dev->ctx->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m))) return -1;
     const uint8_t* px = static_cast<const uint8_t*>(m.pData);
     double sum = 0;
     for (UINT x = 0; x < w; ++x) sum += (0.0722 * px[x * 4] + 0.7152 * px[x * 4 + 1] + 0.2126 * px[x * 4 + 2]) / 255.0;
-    env_.dev->ctx->Unmap(lumaStaging_.Get(), 0);
-    double luma = sum / w;
+    env_.dev->ctx->Unmap(staging.Get(), 0);
+    return sum / w;
+}
+
+void MenuBar::measureBackground() {
+    // Над развёрнутым окном («Погружение») фон строки — верх окна: текст — по нему
+    const bool strip = immersive_.target() > 0.5;
+    const double luma = strip ? readLuma(stripRegion_, stripStaging_, stripWidth_) : readLuma(region_, lumaStaging_, lumaWidth_);
+    if (luma < 0) return;
     const auto& mb = env_.cfg->theme().menuBar;
     bool dark = darkText_;
     // Гистерезис держит цвет, пока фон меняется чуть-чуть (окна под строкой); при большом скачке (смена обоев,
@@ -541,6 +617,7 @@ RECT MenuBar::titleScreenRect(int index) const {
 
 bool MenuBar::tick(double dt) {
     bool anim = textTone_.step(dt);
+    if (immersive_.step(dt)) anim = true;
     if (anim) dirty_ = true;
     // Автоскрытие [≈] macOS 26: упёрся в верхний край — через showDelay строка выезжает; пока курсор на ней, открыто её
     // меню или окно от её значка — стоит; ушёл — через hideDelay уезжает
@@ -656,6 +733,42 @@ void MenuBar::render() {
         text = pal.menuText;
         tone = env_.cfg->isDark() ? 0.0f : 1.0f;
     }
+    // «Погружение»: верх развёрнутого окна, растянутый вверх на всю строку столбец в столбец — как продолжение окна.
+    // Шейдер стекла без материала: строки полосы под строкой (своя область фона), прозрачность — пружина перехода.
+    // Цвета — как на экране, без пересчёта в профиль монитора (окно Windows показывает как есть)
+    const float immersive = (float)clamp01(immersive_.value());
+    const bool frozen = immersive_.target() < 0.5 && stripFrozenSrv_; // гаснет — с последним кадром окна
+    ID3D11ShaderResourceView* stripSrv =
+        frozen ? stripFrozenSrv_.Get() : backdrop_ && stripRegion_ >= 0 ? backdrop_->regionSrv(stripRegion_) : nullptr;
+    if (immersive > 0.001f && stripSrv) {
+        SIZE s = backdrop_->regionSize(stripRegion_);
+        if (frozen) {
+            D3D11_TEXTURE2D_DESC fd{};
+            stripFrozen_->GetDesc(&fd);
+            s = SIZE{(LONG)fd.Width, (LONG)fd.Height};
+        }
+        const BackdropView sbg{stripSrv, (UINT)s.cx, (UINT)s.cy, 0, 0};
+        GlassStyle st;
+        st.tint = Color{0, 0, 0, 0};
+        st.saturation = 1;
+        st.blur = 0;
+        st.refraction = 0;
+        st.specular = st.rim = st.innerLine = st.innerGlow = 0;
+        st.outline = Color{0, 0, 0, 0};
+        st.shadowOpacity = 0;
+        st.adaptAmount = st.adaptAmountDark = 0;
+        GlassShape shape;
+        shape.rect = RectF{-2, -2, (float)W + 4, (float)H + 2};
+        shape.radius = 0.01f;
+        shape.cornerExponent = 2;
+        shape.bezelOverride = 0.01f;
+        shape.refractionOverride = 0;
+        shape.opacity = immersive;
+        shape.extendRow = std::floor(pt(mb.immersiveSample));
+        shape.extendRows = std::max(1.0f, std::round(pt(mb.immersiveRows)));
+        shape.extendSpread = std::round(pt(mb.immersiveSpread));
+        env_.glass->draw(rtv, W, H, sbg, st, shape, scale_, GlassDebug::Off);
+    }
 
     // 1) Содержимое во внеэкранный слой — от него строится тень
     d2d->SetTarget(content_.Get());
@@ -681,8 +794,10 @@ void MenuBar::render() {
     // 2) На экран: лёгкое затемнение сверху (Tahoe), подсветка открытого меню, тень, содержимое (через пересчёт цвета)
     colorLayer_.begin(d2d, surface_.d2dTarget());
     d2d->SetTransform(D2D1::Matrix3x2F::Identity());
-    if (!mb.glassBackground && mb.topGradient > 0.001f) {
-        D2D1_GRADIENT_STOP gs[2] = {{0, D2D1::ColorF(0, 0, 0, mb.topGradient)}, {1, D2D1::ColorF(0, 0, 0, 0)}};
+    // Затемнение сверху и тень текста — для читаемости над обоями; над окном («Погружение») строка — его цвет, ровно
+    const float overWall = 1.0f - immersive;
+    if (!mb.glassBackground && mb.topGradient * overWall > 0.001f) {
+        D2D1_GRADIENT_STOP gs[2] = {{0, D2D1::ColorF(0, 0, 0, mb.topGradient * overWall)}, {1, D2D1::ColorF(0, 0, 0, 0)}};
         ComPtr<ID2D1GradientStopCollection> stops;
         d2d->CreateGradientStopCollection(gs, 2, &stops);
         ComPtr<ID2D1LinearGradientBrush> grad;
@@ -711,7 +826,7 @@ void MenuBar::render() {
             d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx - half, top, cx + half, top + hh), hh / 2, hh / 2), brush_.Get());
         }
     }
-    float shadowA = mb.textShadow * (1 - tone);
+    float shadowA = mb.textShadow * (1 - tone) * overWall;
     if (shadow_ && shadowA > 0.01f && !mb.glassBackground) {
         shadow_->SetInput(0, content_.Get());
         shadow_->SetValue(D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION, pt(1.2f));

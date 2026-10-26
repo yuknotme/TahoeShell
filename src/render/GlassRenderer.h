@@ -29,6 +29,10 @@ struct GlassShape {
     RectF edgeRect{};
     // Стекло считается в sRGB и сразу пересчитывается в профиль монитора (render/ColorProfile.h); nullptr — как есть
     const DisplayTransform* toDisplay = nullptr;
+    // Вместо размытого фона — строки фона, растянутые на всю форму столбец в столбец: extendRows строк с extendRow (px
+    // текстуры фона), сглаженные по горизонтали на ±extendSpread px. Строка меню над развёрнутым окном («Погружение»)
+    // продолжает его верх. 0 строк — выкл.
+    float extendRow = 0, extendRows = 0, extendSpread = 0;
 };
 
 // Свечение изнутри для GlassPopup::glassShape — в координатах содержимого, px

@@ -343,7 +343,9 @@ void registerShellPanes(Registry& r) {
             toggle("dock.recents", L"Показывать предложенные и недавние приложения в Dock", [&th] { return th.dock.showRecents; },
                    [c](bool on) { c.setUser("theme.dock.showRecents", Json(on)); }),
         }));
-        // Только Windows: значки программ Windows (разной формы) и место под Dock для развёрнутых окон
+        // Только Windows: значки программ Windows (разной формы) и развёрнутые окна. «Погружение» — по мотивам MyDockFinder
+        // (theme.immersive): окно во весь экран, Dock уступает ему, строка меню продолжает его верх; «Оставляют место» —
+        // как у Mac (окно до Dock), «Заходят под Dock» — Dock поверх окна
         {
             Row style = popup("dock.iconStyle", L"Значки программ Windows",
                               {opt("auto", L"Авто"), opt("plate", L"На подложке"), opt("original", L"Как есть")},
@@ -353,11 +355,17 @@ void registerShellPanes(Registry& r) {
                               },
                               [c](const std::string& v) { c.setUser("theme.dock.iconStyle", Json(v)); },
                               L"Значки Windows бывают любой формы — на подложке они становятся сквирклами, как в macOS.");
-            p.groups.push_back(group({
-                toggle("dock.reserve", L"Развёрнутые окна не заходят под Dock", [&th] { return th.dock.reserveSpace; },
-                       [c](bool on) { c.setUser("theme.dock.reserveSpace", Json(on)); }),
-                style,
-            }));
+            Row maximized = popup("dock.maximized", L"Развёрнутые окна",
+                                  {opt("reserve", L"Оставляют место для Dock"), opt("under", L"Заходят под Dock"), opt("immersive", L"Погружение")},
+                                  [&th] { return std::string(th.immersive ? "immersive" : th.dock.reserveSpace ? "reserve" : "under"); },
+                                  [c](const std::string& v) {
+                                      if (v == "immersive") c.setUser("theme.immersive", Json(true));
+                                      else c.setUsers({{"theme.immersive", Json(false)}, {"theme.dock.reserveSpace", Json(v == "reserve")}});
+                                  },
+                                  L"Погружение: развёрнутое окно занимает весь экран — Dock уходит и выезжает, если подвести курсор к краю "
+                                  L"экрана, а строка меню перенимает цвет окна.");
+            maximized.keywords = {"погружение", "immersive", "развёрнутые окна", "полный экран", "строка меню", "цвет окна", "mydockfinder"};
+            p.groups.push_back(group({maximized, style}));
         }
 
         // Рабочий стол [M] s5, s8 «Рабочий стол и Постановщик» (Постановщика в Windows нет)

@@ -330,6 +330,131 @@ void App::startSelfTest() {
         dock_.applyConfig();
     }});
     S.push_back({900, [=]() mutable { check(dock_.testInfo().hide < 0.05f, "dock returns when autohide is off"); }});
+    section("immersive");
+    // 4г. «Погружение» (theme.immersive, по мотивам MyDockFinder): Dock места не держит и уступает активному развёрнутому
+    // окну — уезжает за край и выезжает от края экрана; строка меню продолжает верх окна под собой; окно вернули — всё
+    // назад. «Чужое» окно — в своём потоке; о нём WindowTracker не сообщает (своя программа) — пересчёт и захват сами
+    MenuBar* immBar = nullptr;
+    for (auto& b : bars_)
+        if (b->monitor().handle == dockMonitor_.handle) immBar = b.get();
+    // Под строкой может быть и развёрнутое окно пользователя — строка продолжает и его: проверяется, что́ она продолжает
+    // Полоса под строкой (составной фон: обои и захваты окон) — то же, что на экране; rgb — и такого цвета
+    auto stripMatchesScreen = [immBar, note](const uint8_t* rgb) {
+        float c[3];
+        std::vector<uint8_t> px;
+        if (!immBar || !immBar->testStripColor(c) || !readScreenPixels(immBar->testStripRect(), px) || px.empty()) {
+            note("strip under the menu bar: no data");
+            return false;
+        }
+        double sc[3] = {};
+        for (size_t i = 0; i < px.size(); i += 4)
+            for (int k = 0; k < 3; ++k) sc[k] += px[i + 2 - k];
+        bool ok = true;
+        for (int k = 0; k < 3; ++k) {
+            sc[k] /= (double)(px.size() / 4);
+            ok = ok && std::abs(c[k] * 255.0 - sc[k]) < 10 && (!rgb || std::abs(c[k] * 255.0 - rgb[k]) < 6);
+        }
+        char buf[160];
+        snprintf(buf, sizeof buf, "strip under the menu bar %.0f,%.0f,%.0f, on screen %.0f,%.0f,%.0f", c[0] * 255, c[1] * 255, c[2] * 255,
+                 sc[0], sc[1], sc[2]);
+        note(buf);
+        return ok;
+    };
+    auto underBar = [this, immBar, note]() -> HWND {
+        HWND h = immBar ? maximizedUnderBar(*immBar) : nullptr;
+        wchar_t cls[64] = L"";
+        if (h) GetClassNameW(h, cls, 64);
+        note("window under the menu bar: " + (h == g_foreign.hwnd() ? std::string("the test window") : h ? "a window of class " + narrow(cls) : std::string("none")));
+        return h;
+    };
+    S.push_back({300, [=]() mutable {
+        cfg_.setImmersiveForTest(true);
+        dock_.applyConfig();
+        for (auto& b : bars_) b->applyConfig();
+        dock_.testMouse(WM_MOUSELEAVE, 0);
+        const RECT& mr = dockMonitor_.rect;
+        const RECT r{(mr.left + mr.right) / 2 - 300, mr.top + 200, (mr.left + mr.right) / 2 + 300, mr.top + 600};
+        if (g_foreign.start(r, RGB(24, 64, 120))) activateWindowNow(g_foreign.hwnd());
+    }});
+    S.push_back({400, [=]() mutable {
+        updateImmersive();
+        const HWND under = underBar();
+        check(g_foreign.hwnd() && !dock_.dodging() && under != g_foreign.hwnd(),
+              "Immersive: the active window is not maximized — the Dock stays, the menu bar does not continue it");
+        g_foreign.maximize();
+    }});
+    S.push_back({500, [=]() mutable {
+        tracker_.testRescan();               // своё окно: событий о нём нет — список окон заново
+        captures_.want(g_foreign.hwnd(), 0); // составной фон: полоса под строкой меню видит окно через его захват
+        updateLayers();
+        updateImmersive();
+        check(dock_.dodging(), "Immersive: the Dock steps aside for the active maximized window");
+        RECT vis{};
+        DwmGetWindowAttribute(g_foreign.hwnd(), DWMWA_EXTENDED_FRAME_BOUNDS, &vis, sizeof(vis));
+        check(vis.bottom >= dockMonitor_.rect.bottom - 2, "…the maximized window reaches the bottom of the screen (no room kept for the Dock)");
+    }});
+    // Строка перенимает цвет окна, когда в фоне уже есть кадр окна (App::updateImmersive) — к этому шагу он пришёл
+    S.push_back({700, [=]() mutable {
+        check(immBar && immBar->immersive() && underBar() == g_foreign.hwnd(), "…the menu bar continues the window below it");
+        check(dock_.testInfo().hide > 0.95f, "…the Dock has slid away");
+        check(immBar && immBar->immersiveAmount() > 0.95f, "…the menu bar has taken the window's color");
+        // [M] У развёрнутого окна с рамкой Windows кадр захвата начинается на 8 px выше видимой части: без поправки полоса
+        // видела прозрачный верх кадра — обои вместо заголовка окна
+        check(stripMatchesScreen(nullptr), "…it continues exactly what is on screen under it (a window with a Windows title bar)");
+        shoot(L"immersive", "bd");
+        dock_.testEdge(true);
+    }});
+    S.push_back({1300, [=]() mutable {
+        check(dock_.testInfo().hide < 0.05f, "…the pointer at the bottom edge brings the Dock over the window");
+        dock_.testEdge(false);
+        dock_.testMouse(WM_MOUSELEAVE, 0);
+    }});
+    S.push_back({1400, [=]() mutable {
+        check(dock_.testInfo().hide > 0.95f, "…and it slides away again when the pointer leaves");
+        g_foreign.restore();
+    }});
+    // Как у App по событию окна: «Погружение» — раньше фона, и строка гаснет с последним кадром окна, а не с обоями
+    S.push_back({40, [=]() mutable {
+        updateImmersive();
+        updateLayers();
+    }});
+    S.push_back({100, [=]() mutable { shoot(L"immersive-restored", "b"); }});
+    S.push_back({400, [=]() mutable {
+        updateImmersive();
+        updateLayers();
+        const HWND under = underBar();
+        check(!dock_.dodging() && under != g_foreign.hwnd() && immBar && immBar->immersive() == (under != nullptr),
+              "…the window restored: the Dock comes back, the menu bar no longer continues it");
+    }});
+    S.push_back({800, [=]() mutable {
+        check(dock_.testInfo().hide < 0.05f && immBar && std::abs(immBar->immersiveAmount() - (immBar->immersive() ? 1.0f : 0.0f)) < 0.05f,
+              "…both are back in place");
+        // Окно со своим заголовком (Chromium, Electron, CEF — Zen, Discord, Steam): верх окна — его же цвет
+        const RECT& mr = dockMonitor_.rect;
+        const RECT r{(mr.left + mr.right) / 2 - 300, mr.top + 200, (mr.left + mr.right) / 2 + 300, mr.top + 600};
+        if (g_foreign.start(r, RGB(200, 70, 40), ForeignWindow::Frame::Chromium)) activateWindowNow(g_foreign.hwnd());
+    }});
+    S.push_back({400, [=]() mutable { g_foreign.maximize(); }});
+    S.push_back({600, [=]() mutable {
+        tracker_.testRescan();
+        captures_.want(g_foreign.hwnd(), 0);
+        updateLayers();
+        updateImmersive();
+    }});
+    S.push_back({700, [=]() mutable {
+        check(dock_.dodging() && immBar && immBar->immersive() && underBar() == g_foreign.hwnd(),
+              "Immersive: a maximized window with its own title bar (Chromium, Zen, Discord, Steam) — the same");
+        static const uint8_t kOwn[3] = {200, 70, 40};
+        check(immBar && immBar->immersiveAmount() > 0.95f && stripMatchesScreen(kOwn), "…the menu bar takes its exact color");
+        shoot(L"immersive-own-title", "b");
+    }});
+    S.push_back({400, [=]() mutable {
+        g_foreign.stop();
+        cfg_.setImmersiveForTest(false);
+        dock_.applyConfig();
+        for (auto& b : bars_) b->applyConfig();
+        updateImmersive();
+    }});
     section("dock-edges");
     // 4в'. Dock слева и справа [M] «Расположение Dock на экране»: столбиком посередине рабочей области, увеличение — от
     // края экрана, подпись и меню — сбоку от значка; потом снова внизу
@@ -875,7 +1000,7 @@ void App::startSelfTest() {
         const RECT& mr = dockMonitor_.rect;
         const RECT r{(mr.left + mr.right) / 2 - 330, mr.top + 160, (mr.left + mr.right) / 2 + 330, mr.top + 600};
         // Без системной рамки, как Steam: у таких окон нет и невидимых рамок по краям
-        if (g_foreign.start(r, RGB(230, 30, 200), true)) activateWindowNow(g_foreign.hwnd());
+        if (g_foreign.start(r, RGB(230, 30, 200), ForeignWindow::Frame::None)) activateWindowNow(g_foreign.hwnd());
     }});
     // Своё окно о смене активного окна WindowTracker не сообщает (WINEVENT_SKIPOWNPROCESS) — чужие Dock берёт под защиту
     // сам (onForeground → armMinimize); захват — как у активного окна

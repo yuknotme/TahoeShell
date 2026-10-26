@@ -20,6 +20,10 @@ public:
     bool fetch();
     ID3D11Texture2D* texture() const; // последний кадр (nullptr — ещё нет)
     SIZE size() const;                // размер содержимого кадра
+    // Где кадр на экране: левый верхний угол — у видимой части окна (DWMWA_EXTENDED_FRAME_BOUNDS) со сдвигом shift().
+    // У обычного окна сдвига нет, у развёрнутого — бывает (captureOrigin в WindowCapture.cpp). Считается, когда сменился
+    // размер кадра: окно развернули или вернули
+    POINT shift() const { return shift_; }
     uint64_t frameCount() const { return frames_; }
     ULONGLONG lastFrameAt() const { return lastFrameAt_; } // когда забран последний кадр (GetTickCount64)
     // Что изменилось в окне с последнего clearDirty() (экранные координаты); allDirty — система не сообщает
@@ -34,9 +38,13 @@ public:
     }
 
 private:
+    void updateShift();
+
     struct Impl;
     std::unique_ptr<Impl> impl_;
     HWND hwnd_ = nullptr;
+    POINT shift_{};
+    SIZE shiftFor_{}; // для кадра какого размера посчитан сдвиг
     uint64_t frames_ = 0;
     ULONGLONG lastFrameAt_ = 0;
     std::vector<RECT> dirty_;

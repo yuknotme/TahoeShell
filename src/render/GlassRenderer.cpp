@@ -33,6 +33,7 @@ struct alignas(16) GlassCB {
     float edgeRect[4]; // окно: левый, верхний, правый, нижний край (px поверхности)
     float lut[64];
     float display[12]; // пересчёт в профиль монитора: строки матрицы (линейный sRGB → линейный монитора), w — 1/γ канала
+    float extend[4];   // строки фона вместо размытия: первая строка (px), сколько строк, ± px по горизонтали, включено
 };
 static_assert(sizeof(GlassCB) % 16 == 0);
 
@@ -276,6 +277,12 @@ void GlassRenderer::draw(ID3D11RenderTargetView* rtv, UINT surfaceW, UINT surfac
     cb.labB[1] = style.labTintB;
     cb.labB[2] = style.labChromaLight;
     cb.labB[3] = std::max(0.0f, style.rimPlus);
+    if (s.extendRows >= 1) {
+        cb.extend[0] = s.extendRow;
+        cb.extend[1] = std::min(4.0f, std::floor(s.extendRows));
+        cb.extend[2] = std::clamp(std::round(s.extendSpread), 0.0f, 6.0f);
+        cb.extend[3] = 1;
+    }
     if (s.toDisplay) {
         for (int row = 0; row < 3; ++row) {
             for (int k = 0; k < 3; ++k) cb.display[row * 4 + k] = s.toDisplay->m[row * 3 + k];

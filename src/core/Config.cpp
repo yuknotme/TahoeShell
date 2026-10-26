@@ -351,6 +351,7 @@ bool Config::load(const std::wstring& dir) {
             }
         }
         readB(t["revealDesktopOnClick"], th.revealDesktopOnClick);
+        readB(t["immersive"], th.immersive);
         readB(t["uiSounds"], th.uiSounds);
         readB(t["volumeFeedback"], th.volumeFeedback);
         if (t["hotCorners"].isArray()) {
@@ -824,6 +825,12 @@ bool Config::load(const std::wstring& dir) {
         readF(mb["darkTextAbove"], b.darkTextAbove);
         readF(mb["lightTextBelow"], b.lightTextBelow);
         readF(mb["textToneJump"], b.textToneJump);
+        readF(mb["immersiveSample"], b.immersiveSample);
+        readF(mb["immersiveRows"], b.immersiveRows);
+        readF(mb["immersiveSpread"], b.immersiveSpread);
+        b.immersiveSample = std::clamp(b.immersiveSample, 0.0f, 16.0f);
+        b.immersiveRows = std::clamp(b.immersiveRows, 1.0f, 4.0f);
+        b.immersiveSpread = std::clamp(b.immersiveSpread, 0.0f, 4.0f);
         b.trayTemplateMono = mb["trayTemplateMono"].boolean(b.trayTemplateMono);
         if (mb["dateFormat"].isString()) b.dateFormat = widen(mb["dateFormat"].str());
         if (mb["dateLocale"].isString()) b.dateLocale = widen(mb["dateLocale"].str());
@@ -1008,6 +1015,7 @@ bool Config::load(const std::wstring& dir) {
         readD(m.at("trayPopup.tooltipDelay"), mo.trayPopup.tooltipDelay);
         mo.trayPopup.tooltipDelay = std::clamp(mo.trayPopup.tooltipDelay, 0.0, 5.0);
         readSpring(m.at("menuBar.textColor"), mo.menu.barTextColor);
+        readSpring(m.at("menuBar.immersive"), mo.menu.barImmersive);
         readD(m.at("menuBar.autohide.showDelay"), mo.menu.barShowDelay);
         readD(m.at("menuBar.autohide.hideDelay"), mo.menu.barHideDelay);
         readSpring(m.at("menuBar.autohide.slide"), mo.menu.barSlide);

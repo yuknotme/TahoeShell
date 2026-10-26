@@ -42,6 +42,8 @@ cbuffer Glass : register(b0)
     float4 lut[16];         // d(x)/maxDisplacement для x = 0..1, 64 значения
     float4 display[3];      // пересчёт в профиль монитора: строки матрицы (линейный sRGB → линейный монитора), w — 1/γ;
                             // display[0].w = 0 — без пересчёта
+    float4 extend;          // строки фона вместо размытия: первая строка (px текстуры), сколько строк, ± px по горизонтали;
+                            // w > 0 — включено (строка меню над развёрнутым окном продолжает его верх)
 };
 
 Texture2D bgTex : register(t0);
@@ -260,6 +262,24 @@ float4 PSMain(VSOut input) : SV_Target
     else
     {
         c = tint.rgb;
+    }
+    // «Погружение»: строки фона под формой, растянутые на всю её высоту столбец в столбец, — строка меню продолжает верх
+    // развёрнутого окна. По горизонтали — среднее ±extend.z px (текст и значки в заголовке окна не дают полос)
+    if (extend.w > 0.0 && backdrop.z > 0.5)
+    {
+        float3 sum = 0.0;
+        float n = 0.0;
+        int rows = (int)extend.y, k = (int)extend.z;
+        [loop] for (int r = 0; r < rows; ++r)
+        {
+            [loop] for (int i = -k; i <= k; ++i)
+            {
+                float2 q = float2((p.x + backdrop.x + (float)i) / viewport.z, (extend.x + (float)r + 0.5) / viewport.w);
+                sum += bgTex.SampleLevel(bgSampler, q, 0).rgb;
+                n += 1.0;
+            }
+        }
+        c = sum / max(n, 1.0);
     }
     // Материал окна: светлота и насыщенность — в Lab (до остальных поправок тона)
     if (labA.w > 0.0)

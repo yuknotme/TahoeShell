@@ -318,7 +318,8 @@ void Dock::positionWindows() {
     const auto& t = env_.cfg->theme().dock;
     if (!resizing_) { // место на экране (AppBar) резервируем, когда отпустят
         // В самопроверке Dock сбоку места не занимает: развёрнутые окна пользователя не двигаем туда-сюда
-        if (t.reserveSpace && !env_.cfg->motion().dock.autohide && !(testMode_ && vertical())) {
+        // «Погружение» — места тоже не занимает: развёрнутые окна доходят до края экрана, Dock им уступает (setDodge)
+        if (t.reserveSpace && !env_.cfg->theme().immersive && !env_.cfg->motion().dock.autohide && !(testMode_ && vertical())) {
             int thickness = (int)std::ceil((t.bottomMargin + t.platterHeight()) * scale_);
             appBar_.reserve(edge_ == DockEdge::Left ? ABE_LEFT : edge_ == DockEdge::Right ? ABE_RIGHT : ABE_BOTTOM, monitor_.rect, thickness);
         } else {
@@ -394,6 +395,21 @@ void Dock::setMonitor(const MonitorInfo& monitor, Backdrop* backdrop) {
     const bool recolor = colorLayer_.setMonitor(*env_.dev, *env_.cfg, monitor.device);
     applyConfig();
     if (recolor) rebuildAllTiles();
+}
+
+void Dock::setDodge(bool on) {
+    if (on == dodge_) return;
+    dodge_ = on;
+    TLOG("dock: %s", on ? "steps aside for a maximized window" : "back, no maximized window in front");
+    // Окно развернули — Dock уезжает сразу, вместе с тем, как окно растёт (у MyDockFinder — за 0.1 с; у нас — той же
+    // пружиной, что автоскрытие). Курсор над Dock, тащат значок, «Джинн» в пути — подождёт, как при автоскрытии
+    const bool menuOpen = env_.menus && env_.menus->tracking() && !env_.menus->bar();
+    if (on && !hovering_ && !edgeHover_ && !menuOpen && !dragItem_ && pressIndex_ < 0 && !genie_.active()) {
+        hide_.setTarget(1.0, env_.cfg->motion().dock.autohideSlide);
+        edgeTime_ = 0;
+    }
+    leaveTime_ = 0;
+    markDirty();
 }
 
 void Dock::setFullscreenHidden(bool hidden) {
@@ -1045,7 +1061,7 @@ RECT Dock::platterScreenRect() const {
 bool Dock::tick(double dt) {
     const auto& m = env_.cfg->motion().dock;
     bool anim = magnify_.step(dt);
-    if (autohide()) {
+    if (hiding()) {
         const bool menuOpen = env_.menus && env_.menus->tracking() && !env_.menus->bar();
         const bool shownTarget = hide_.target() < 0.5;
         if (!shownTarget) {
@@ -1055,8 +1071,8 @@ bool Dock::tick(double dt) {
                 anim = true;
                 if (edgeTime_ >= m.autohideShowDelay) hide_.setTarget(0.0, m.autohideSlide);
             }
-        } else if (!hovering_ && !edgeHover_ && !menuOpen && !dragItem_ && pressIndex_ < 0) {
-            // Показан, но курсор ушёл: прячем после паузы
+        } else if (!hovering_ && !edgeHover_ && !menuOpen && !dragItem_ && pressIndex_ < 0 && !genie_.active()) {
+            // Показан, но курсор ушёл (и «Джинн» долетел): прячем после паузы
             leaveTime_ += dt;
             anim = true;
             if (leaveTime_ >= m.autohideHideDelay) {
@@ -1196,7 +1212,8 @@ void Dock::layout() {
 
     const float platterH = pt(icon + 2 * padV);
     // Автоскрытие уводит весь Dock за край экрана
-    const float hideShift = (float)hide_.value() * (platterH + pt(t.bottomMargin) + pt(env_.cfg->glass().shadowRadius) + 2);
+    const float hideShift = (layoutHide_ >= 0 ? layoutHide_ : (float)hide_.value()) *
+                            (platterH + pt(t.bottomMargin) + pt(env_.cfg->glass().shadowRadius) + 2);
     const float platV0 = pt(t.bottomMargin) - hideShift; // край плашки у края экрана
     const float iconBase = platV0 + pt(padV);            // ближний к краю экрана край видимой иконки
 
@@ -1259,7 +1276,7 @@ void Dock::updateHitRegion() {
     auto pixels = [](const RectF& r) {
         return RECT{(LONG)std::floor(r.x), (LONG)std::floor(r.y), (LONG)std::ceil(r.right()), (LONG)std::ceil(r.bottom())};
     };
-    if (autohide() && hide_.target() > 0.5 && hide_.value() > 0.95) {
+    if (hiding() && hide_.target() > 0.5 && hide_.value() > 0.95) {
         // Спрятан: полоска в 2 px у края экрана — курсор, упёртый в край напротив Dock, показывает его
         RECT strip = pixels(toWindow(platU0_, platU1_, 0, 2));
         if (lastHitRects_.size() == 1 && EqualRect(&lastHitRects_[0], &strip)) return;
@@ -1604,7 +1621,7 @@ LRESULT Dock::onHitMessage(UINT msg, WPARAM wp, LPARAM lp) {
                 return 0;
             }
         }
-        if (autohide() && hide_.target() > 0.5) {
+        if (hiding() && hide_.target() > 0.5) {
             if (!edgeHover_) {
                 edgeHover_ = true;
                 edgeTime_ = 0;
@@ -2417,6 +2434,24 @@ RECT Dock::screenRectOf(const DockItem& it) const {
     return RECT{a.x, a.y, b.x, b.y};
 }
 
+RECT Dock::revealedRectOf(DockItem& it) {
+    if (hide_.value() < 0.01 && hide_.target() < 0.5) {
+        layout();
+        return screenRectOf(it);
+    }
+    // Спрятан (автоскрытие или уступает развёрнутому окну): выезжает, а «Джинн» летит туда, где иконка будет
+    hide_.setTarget(0.0, env_.cfg->motion().dock.autohideSlide);
+    edgeHover_ = false;
+    leaveTime_ = 0;
+    layoutHide_ = 0;
+    layout();
+    const RECT r = screenRectOf(it);
+    layoutHide_ = -1;
+    layout();
+    markDirty();
+    return r;
+}
+
 // Миниатюра свёрнутого окна (как в macOS): снимок окна, вписанный в место иконки, со скруглением
 // и тонкой светлой кромкой; в правом нижнем углу — значок приложения
 void Dock::buildWindowTile(DockItem& item) {
@@ -2534,7 +2569,7 @@ bool Dock::restoreWithGenie(HWND window) {
     if (!IsRectEmpty(&was) && std::abs(was.left - to.left) <= 16 && std::abs(was.top - to.top) <= 16 && std::abs(was.right - to.right) <= 16 &&
         std::abs(was.bottom - to.bottom) <= 16)
         to = was;
-    const RECT slot = screenRectOf(it ? *it : *app);
+    const RECT slot = revealedRectOf(it ? *it : *app);
     auto reveal = [this, window] {
         revealWindow_ = window;
         revealSince_ = GetTickCount64();
@@ -2954,8 +2989,7 @@ bool Dock::onMinRect(HWND hwnd, RECT& out) {
             items_.insert(items_.begin() + pos, std::move(item));
             // Куда полетит окно: место миниатюры, когда она займёт свой слот
             target->slot.snap(1);
-            layout();
-            out = screenRectOf(*target);
+            out = revealedRectOf(*target);
             target->slot.snap(0);
             target->slot.setTarget(1, mo.slot);
             // «Джинн»: картинка окна вытягивается в Dock. Ждала на месте окна — продолжается из неё (без мигания); иначе —
@@ -2999,7 +3033,7 @@ bool Dock::onMinRect(HWND hwnd, RECT& out) {
         if (waiting) genie_.cancelPrepared(); // ни миниатюры, ни значка — картинку окна убрать
         return false;
     }
-    out = screenRectOf(*target);
+    out = revealedRectOf(*target);
     // [M] «Джинн» — и в значок программы (как у Mac с «Сворачивать окна в значок программы»): воронка — к значку, кадр
     // окна хранится по окну (iconGenies_) — из него обратный «Джинн», когда окно развернут из значка. Было: в значок окно
     // уводила Windows своим масштабированием, без «Джинна» (пользователь). Второй вопрос о том же окне (Windows спросила

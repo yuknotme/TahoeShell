@@ -83,6 +83,11 @@ bool saveCompositePng(Device& dev, ID3D11Texture2D* foreground, ID3D11Texture2D*
 }
 
 bool saveScreenPng(Device& dev, const RECT& r, const std::wstring& path) {
+    std::vector<uint8_t> px;
+    return readScreenPixels(r, px) && writePng(dev, px, (UINT)(r.right - r.left), (UINT)(r.bottom - r.top), path);
+}
+
+bool readScreenPixels(const RECT& r, std::vector<uint8_t>& out) {
     const int W = r.right - r.left, H = r.bottom - r.top;
     if (W <= 0 || H <= 0) return false;
     HDC screen = GetDC(nullptr);
@@ -102,9 +107,8 @@ bool saveScreenPng(Device& dev, const RECT& r, const std::wstring& path) {
         ok = BitBlt(mem, 0, 0, W, H, screen, r.left, r.top, SRCCOPY | CAPTUREBLT) != FALSE;
         GdiFlush();
         if (ok) {
-            std::vector<uint8_t> out(static_cast<const uint8_t*>(bits), static_cast<const uint8_t*>(bits) + (size_t)W * H * 4);
+            out.assign(static_cast<const uint8_t*>(bits), static_cast<const uint8_t*>(bits) + (size_t)W * H * 4);
             for (size_t i = 3; i < out.size(); i += 4) out[i] = 255;
-            ok = writePng(dev, out, (UINT)W, (UINT)H, path);
         }
         SelectObject(mem, old);
     }

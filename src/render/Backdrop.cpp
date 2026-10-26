@@ -119,7 +119,7 @@ struct Backdrop::Impl {
 
     bool buildWallpaper();
     bool initBlit();
-    void blitLayer(Region& r, const RECT& regionScreen, const BackdropLayer& l, ID3D11Texture2D* tex, SIZE content);
+    void blitLayer(Region& r, const RECT& regionScreen, const BackdropLayer& l, ID3D11Texture2D* tex, SIZE content, POINT shift);
     void drawQuad(Region& r, const float cb[8], ID3D11ShaderResourceView* srv, ID3D11BlendState* blend);
     void extendEdges(Region& r);
     uint32_t updateComposite();
@@ -497,7 +497,8 @@ bool Backdrop::Impl::initBlit() {
     return blitCb && blitSampler && blitBlend && blitOpaque && blitRaster;
 }
 
-void Backdrop::Impl::blitLayer(Region& r, const RECT& regionScreen, const BackdropLayer& l, ID3D11Texture2D* tex, SIZE content) {
+void Backdrop::Impl::blitLayer(Region& r, const RECT& regionScreen, const BackdropLayer& l, ID3D11Texture2D* tex, SIZE content,
+                               POINT shift) {
     if (!r.rtv) {
         D3D11_RENDER_TARGET_VIEW_DESC vd{};
         vd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -517,7 +518,13 @@ void Backdrop::Impl::blitLayer(Region& r, const RECT& regionScreen, const Backdr
     const float fw = (float)(l.frame.right - l.frame.left), fh = (float)(l.frame.bottom - l.frame.top);
     const float rw = (float)(l.rect.right - l.rect.left), rh = (float)(l.rect.bottom - l.rect.top);
     float u0 = 0, v0 = 0, u1 = cw / TW, v1 = ch / TH; // кадр = видимая часть окна
-    if (std::abs(cw - fw) > 2 && std::abs(cw - rw) <= 2 && std::abs(ch - rh) <= 2) {
+    RECT dst = l.frame;
+    if (shift.x || shift.y) {
+        // [M] Развёрнутое окно с рамкой Windows: кадр начинается на 8 px выше видимой части (WindowCapture::shift) — раньше
+        // он ложился на неё, и всё под стеклом съезжало вниз, а полоса под строкой меню («Погружение») видела прозрачный
+        // верх кадра — обои вместо заголовка окна
+        dst = RECT{l.frame.left + shift.x, l.frame.top + shift.y, l.frame.left + shift.x + (LONG)cw, l.frame.top + shift.y + (LONG)ch};
+    } else if (std::abs(cw - fw) > 2 && std::abs(cw - rw) <= 2 && std::abs(ch - rh) <= 2) {
         // кадр — всё окно с рамками: берём из него видимую часть
         u0 = (l.frame.left - l.rect.left) / TW;
         v0 = (l.frame.top - l.rect.top) / TH;
@@ -526,8 +533,8 @@ void Backdrop::Impl::blitLayer(Region& r, const RECT& regionScreen, const Backdr
     }
     // Видимая часть окна → место в области (NDC) и доля текстуры
     float cb[8] = {
-        (l.frame.left - regionScreen.left) * 2.0f / r.w - 1.0f, 1.0f - (l.frame.top - regionScreen.top) * 2.0f / r.h,
-        (l.frame.right - regionScreen.left) * 2.0f / r.w - 1.0f, 1.0f - (l.frame.bottom - regionScreen.top) * 2.0f / r.h,
+        (dst.left - regionScreen.left) * 2.0f / r.w - 1.0f, 1.0f - (dst.top - regionScreen.top) * 2.0f / r.h,
+        (dst.right - regionScreen.left) * 2.0f / r.w - 1.0f, 1.0f - (dst.bottom - regionScreen.top) * 2.0f / r.h,
         u0, v0, u1, v1,
     };
     drawQuad(r, cb, srv.Get(), blitBlend.Get());
@@ -686,7 +693,7 @@ uint32_t Backdrop::Impl::updateComposite() {
         if (!copyRegionRaw(r)) continue;
         for (auto* l : hit) {
             WindowCapture* c = captures ? captures->get(l->hwnd) : nullptr;
-            if (c && c->texture()) blitLayer(r, rs, *l, c->texture(), c->size());
+            if (c && c->texture()) blitLayer(r, rs, *l, c->texture(), c->size(), c->shift());
         }
         extendEdges(r);
         dev->ctx->GenerateMips(r.srv.Get());

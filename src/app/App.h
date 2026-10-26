@@ -171,6 +171,12 @@ private:
     void createDisplays();
     void destroyDisplays();
     void updateAppMenus(HWND foreground);
+    // «Погружение» (theme.immersive): строка меню продолжает развёрнутое окно под собой, Dock уступает активному
+    // развёрнутому окну. Пересчёт — по событиям окон (смена активного, сдвиг/разворот, состав окон), не по таймеру
+    void updateImmersive();
+    HWND maximizedUnderBar(const MenuBar& bar) const; // развёрнутое окно сразу под строкой меню, иначе nullptr
+    HWND activeAppWindow() const;                     // активное окно программы (свои окна оболочки — мимо)
+    bool immersiveWaiting_ = false; // строка меню ждёт первого кадра развёрнутого окна под собой (составной фон)
     Backdrop* backdropFor(HMONITOR monitor);
     void startSelfTest();
     void startGenieLab(); // src/app/GenieLab.cpp

@@ -30,7 +30,7 @@ C++/WinRT (из Windows SDK) для Windows.Graphics.Capture. Внешних з�
   При `screenCapture: "hidden"` обычные скриншоты наши окна не видят (WDA_EXCLUDEFROMCAPTURE).
 - Самопроверка: `TahoeShell.exe --child --config <папка> --shaders <папка> --self-test <папка>\` → selftest.log и снимки
   всех окон (~5 мин). **Быстрая** — `--only genie,spotlight`: только эти разделы (по началу имени; «покой» в начале и итог —
-  всегда), секунды вместо минут. Разделы: dock-hover, dock-menu, dock-drag, dock-autohide, dock-edges, dock-size,
+  всегда), секунды вместо минут. Разделы: dock-hover, dock-menu, dock-drag, dock-autohide, immersive, dock-edges, dock-size,
   control-center, tray, dock-settings-menu, genie, switcher, stacks, settings-app, cc-elements, desktop-menu, menus,
   spotlight, menubar, dock-recents, window-prefs, leaks, language; шагов и секунд у каждого — первая строка selftest.log.
   Новый раздел — `section("имя")` в `App::startSelfTest`; раздел не опирается на то, что сделали до него другие. `--appearance light|dark` — оформление только в памяти (user.json не трогается); так же `--accent purple|…`

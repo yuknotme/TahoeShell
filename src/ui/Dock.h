@@ -114,6 +114,10 @@ public:
     void liveChanged() { markDirty(); } // размер поменяли в памяти (ползунок настроек тянут) — перерисовать
     void setMonitor(const MonitorInfo& monitor, Backdrop* backdrop);
     void setFullscreenHidden(bool hidden);
+    // «Погружение» (theme.immersive): активное окно развёрнуто — Dock уступает ему экран: уезжает за край и выезжает,
+    // если курсор упрётся в край экрана (как автоскрытие), а окно перестало быть развёрнутым — возвращается
+    void setDodge(bool on);
+    bool dodging() const { return dodge_; }
 
     void onWindowsChanged();
     void onFlash(HWND hwnd);
@@ -422,7 +426,14 @@ private:
     Spring hide_{0};
     bool edgeHover_ = false;         // курсор у кромки экрана, пока Dock спрятан
     double edgeTime_ = 0, leaveTime_ = 0;
-    bool autohide() const;
+    bool autohide() const;           // «Автоматически скрывать/показывать Dock» (настройка)
+    bool dodge_ = false;             // уступает развёрнутому окну («Погружение»)
+    bool hiding() const { return autohide() || dodge_; } // прячется сейчас — по настройке или уступая окну
+    // Раскладка как у показанного Dock (≥ 0 — подставить вместо hide_): куда полетит «Джинн», пока Dock выезжает
+    float layoutHide_ = -1;
+    // Место иконки на экране, когда Dock покажется: спрятанный Dock при этом выезжает (как у Mac — навстречу окну,
+    // которое в него сворачивают или из него разворачивают)
+    RECT revealedRectOf(DockItem& it);
 
     // Подпись
     Spring tipOpacity_{0};

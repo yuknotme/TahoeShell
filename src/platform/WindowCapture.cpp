@@ -109,6 +109,8 @@ struct Inbox {
     bool dirtySupported = false;
     wdx::Direct3D11::IDirect3DDevice device{nullptr};
     std::atomic<bool> posted{false};
+    // Где кадр от левого верхнего угла окна (GetWindowRect): по нему — экранные координаты DirtyRegions (WindowCapture::shift)
+    std::atomic<LONG> originX{0}, originY{0};
 };
 
 void onFrameArrived(Inbox& in, const wgc::Direct3D11CaptureFramePool& pool) {
@@ -118,6 +120,7 @@ void onFrameArrived(Inbox& in, const wgc::Direct3D11CaptureFramePool& pool) {
         if (in.closed) return;
         RECT origin{};
         GetWindowRect(in.hwnd, &origin);
+        OffsetRect(&origin, in.originX.load(), in.originY.load());
         try {
             while (auto f = pool.TryGetNextFrame()) {
                 if (in.dirtySupported) {
@@ -162,6 +165,34 @@ struct WindowCapture::Impl {
     ComPtr<ID3D11Texture2D> currentTex;
     winrt::Windows::Graphics::SizeInt32 size{}; // ContentSize текущего кадра
 };
+
+namespace {
+// [M] Где на экране левый верхний угол кадра захвата окна (опыт 26.10.2026: окна пяти видов рамки, Проводник, Zen; место
+// кадра сверено по координатам, нарисованным в самом окне, и со снимком экрана). У обычного окна — у видимой части
+// (DWMWA_EXTENDED_FRAME_BOUNDS) при любой рамке. У развёрнутого — по-разному: Windows выносит его рамки за край рабочей
+// области, а видимая часть — сама рабочая область, и кадр
+//  • у окна с рамкой Windows (WM_NCCALCSIZE по умолчанию: Проводник, Reaper, Krita) начинается там, где начался бы у
+//    обычного окна, — на невидимой рамке слева (толщина рамки минус видимая 1 px) и у самого верха окна: на 1 px левее
+//    и на 8 px выше видимой части. Верхние 8 строк кадра прозрачные, нижних 8 строк окна в кадре нет;
+//  • у окна со своей рамкой (свой WM_NCCALCSIZE: Chromium, Electron, CEF — Zen, Discord, Steam) — у его содержимого
+POINT captureOrigin(HWND hwnd, const RECT& windowRect, const RECT& visible) {
+    const POINT atVisible{visible.left, visible.top};
+    if (!IsZoomed(hwnd)) return atVisible;
+    POINT client{0, 0};
+    if (!ClientToScreen(hwnd, &client)) return atVisible;
+    const UINT dpi = GetDpiForWindow(hwnd);
+    RECT adj{0, 0, 0, 0};
+    if (!AdjustWindowRectExForDpi(&adj, (DWORD)GetWindowLongPtrW(hwnd, GWL_STYLE), GetMenu(hwnd) != nullptr,
+                                  (DWORD)GetWindowLongPtrW(hwnd, GWL_EXSTYLE), dpi ? dpi : USER_DEFAULT_SCREEN_DPI))
+        return atVisible;
+    // Своя рамка: содержимое начинается выше, чем кончился бы заголовок Windows (у развёрнутого Chromium — сразу под рамкой,
+    // у окна без рамки — у самого верха). Строка меню окна (Reaper) содержимое только опускает
+    if (client.y - windowRect.top < -adj.top - 1) return client;
+    UINT border = 1;
+    DwmGetWindowAttribute(hwnd, DWMWA_VISIBLE_FRAME_BORDER_THICKNESS, &border, sizeof(border)); // Windows 11; иначе 1
+    return POINT{windowRect.left - adj.left - (LONG)border, windowRect.top};
+}
+} // namespace
 
 WindowCapture::WindowCapture() : impl_(std::make_unique<Impl>()) {}
 WindowCapture::~WindowCapture() { stop(); }
@@ -252,6 +283,7 @@ bool WindowCapture::fetch() {
         resized_ |= in.resized;
         in.allDirty = in.resized = false;
     }
+    if (s.size.Width != shiftFor_.cx || s.size.Height != shiftFor_.cy) updateShift();
     try {
         ComPtr<ID3D11Texture2D> tex;
         auto access = latest.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>();
@@ -266,6 +298,24 @@ bool WindowCapture::fetch() {
         TLOG("wincapture: fetch %p failed 0x%08x", (void*)hwnd_, (unsigned)e.code());
         try { latest.Close(); } catch (...) {}
         return false;
+    }
+}
+
+void WindowCapture::updateShift() {
+    auto& s = *impl_;
+    if (IsIconic(hwnd_)) return; // кадр — ещё до сворачивания, а окна на том месте уже нет: сдвиг прежний
+    RECT wr{}, vis{};
+    if (!GetWindowRect(hwnd_, &wr)) return;
+    if (FAILED(DwmGetWindowAttribute(hwnd_, DWMWA_EXTENDED_FRAME_BOUNDS, &vis, sizeof(vis)))) vis = wr;
+    const POINT o = captureOrigin(hwnd_, wr, vis);
+    const POINT sh{o.x - vis.left, o.y - vis.top};
+    if (sh.x != shift_.x || sh.y != shift_.y)
+        TLOG("wincapture: %p frame %dx%d starts at %ld,%ld from the visible window", (void*)hwnd_, s.size.Width, s.size.Height, sh.x, sh.y);
+    shift_ = sh;
+    shiftFor_ = SIZE{s.size.Width, s.size.Height};
+    if (s.inbox) {
+        s.inbox->originX = o.x - wr.left;
+        s.inbox->originY = o.y - wr.top;
     }
 }
 
@@ -444,7 +494,10 @@ static RECT frameCrop(const WindowCapture& c, const D3D11_TEXTURE2D_DESC& d, con
     SIZE s = c.size();
     if (s.cx <= 0 || s.cy <= 0) s = SIZE{(LONG)d.Width, (LONG)d.Height};
     const bool whole = s.cx == windowRect.right - windowRect.left && s.cy == windowRect.bottom - windowRect.top;
-    const RECT& frame = whole ? windowRect : visible; // где кадр лежал на экране
+    RECT frame = whole ? windowRect : visible; // где кадр лежал на экране
+    // Развёрнутое окно: кадр начинается не у видимой части (WindowCapture::shift) и он своего размера
+    if (const POINT sh = c.shift(); !whole && (sh.x || sh.y))
+        frame = RECT{visible.left + sh.x, visible.top + sh.y, visible.left + sh.x + s.cx, visible.top + sh.y + s.cy};
     const float sx = (float)s.cx / (float)std::max<LONG>(1, frame.right - frame.left);
     const float sy = (float)s.cy / (float)std::max<LONG>(1, frame.bottom - frame.top);
     // Окно больше буфера — в буфере только его левый верхний угол

@@ -3,8 +3,9 @@
 namespace tahoe {
 
 namespace {
-constexpr UINT WM_FOREIGN_MINIMIZE = WM_APP + 1, WM_FOREIGN_QUIT = WM_APP + 2, WM_FOREIGN_MOVE = WM_APP + 3, WM_FOREIGN_HIDE = WM_APP + 4;
-constexpr wchar_t kColorProp[] = L"TahoeShell.ForeignColor", kQpcProp[] = L"TahoeShell.ForeignQpc", kFramelessProp[] = L"TahoeShell.Frameless";
+constexpr UINT WM_FOREIGN_MINIMIZE = WM_APP + 1, WM_FOREIGN_QUIT = WM_APP + 2, WM_FOREIGN_MOVE = WM_APP + 3, WM_FOREIGN_HIDE = WM_APP + 4,
+               WM_FOREIGN_SHOW = WM_APP + 5;
+constexpr wchar_t kColorProp[] = L"TahoeShell.ForeignColor", kQpcProp[] = L"TahoeShell.ForeignQpc", kFrameProp[] = L"TahoeShell.Frame";
 
 LRESULT CALLBACK foreignProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
@@ -21,17 +22,32 @@ LRESULT CALLBACK foreignProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_ERASEBKGND:
         return 1;
-    case WM_NCCALCSIZE:
-        if (wp && GetPropW(h, kFramelessProp)) return 0; // всё окно — содержимое, невидимых рамок нет
-        break;
+    case WM_NCCALCSIZE: {
+        const auto frame = (ForeignWindow::Frame)(uintptr_t)GetPropW(h, kFrameProp);
+        if (!wp || frame == ForeignWindow::Frame::System) break;
+        if (frame == ForeignWindow::Frame::None) return 0; // всё окно — содержимое, невидимых рамок нет
+        // Как Chromium: без заголовка; рамки — по бокам и снизу, у развёрнутого — со всех сторон (они за краем экрана)
+        const UINT dpi = GetDpiForWindow(h);
+        const int pad = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+        const int fx = GetSystemMetricsForDpi(SM_CXFRAME, dpi) + pad, fy = GetSystemMetricsForDpi(SM_CYFRAME, dpi) + pad;
+        RECT& r = reinterpret_cast<NCCALCSIZE_PARAMS*>(lp)->rgrc[0];
+        r.left += fx;
+        r.right -= fx;
+        r.bottom -= fy;
+        if (IsZoomed(h)) r.top += fy;
+        return 0;
+    }
     case WM_FOREIGN_MINIMIZE:
     case WM_FOREIGN_MOVE:
-    case WM_FOREIGN_HIDE: {
+    case WM_FOREIGN_HIDE:
+    case WM_FOREIGN_SHOW: {
         LARGE_INTEGER q{};
         QueryPerformanceCounter(&q);
         reinterpret_cast<std::atomic<int64_t>*>(GetPropW(h, kQpcProp))->store(q.QuadPart);
         if (msg == WM_FOREIGN_MINIMIZE) {
             ShowWindow(h, SW_MINIMIZE);
+        } else if (msg == WM_FOREIGN_SHOW) {
+            ShowWindow(h, (int)wp);
         } else if (msg == WM_FOREIGN_HIDE) {
             ShowWindow(h, SW_HIDE);
         } else {
@@ -49,10 +65,10 @@ LRESULT CALLBACK foreignProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 }
 } // namespace
 
-bool ForeignWindow::start(const RECT& rect, COLORREF color, bool frameless) {
+bool ForeignWindow::start(const RECT& rect, COLORREF color, Frame frame) {
     stop();
     std::atomic<bool> ready{false};
-    thread_ = std::thread([&, rect, color, frameless] {
+    thread_ = std::thread([&, rect, color, frame] {
         HINSTANCE inst = GetModuleHandleW(nullptr);
         WNDCLASSEXW wc{sizeof(wc)};
         wc.lpfnWndProc = foreignProc;
@@ -62,8 +78,8 @@ bool ForeignWindow::start(const RECT& rect, COLORREF color, bool frameless) {
         RegisterClassExW(&wc);
         HWND h = CreateWindowExW(0, wc.lpszClassName, L"Чужое окно TahoeShell", WS_OVERLAPPEDWINDOW, rect.left, rect.top, rect.right - rect.left,
                                  rect.bottom - rect.top, nullptr, nullptr, inst, nullptr);
-        if (h && frameless) {
-            SetPropW(h, kFramelessProp, (HANDLE)1);
+        if (h && frame != Frame::System) {
+            SetPropW(h, kFrameProp, (HANDLE)(uintptr_t)frame);
             SetWindowPos(h, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         }
         if (h) {
@@ -97,6 +113,14 @@ void ForeignWindow::moveBy(int dx) {
 
 void ForeignWindow::hide() {
     if (hwnd_) PostMessageW(hwnd_, WM_FOREIGN_HIDE, 0, 0);
+}
+
+void ForeignWindow::maximize() {
+    if (hwnd_) PostMessageW(hwnd_, WM_FOREIGN_SHOW, SW_MAXIMIZE, 0);
+}
+
+void ForeignWindow::restore() {
+    if (hwnd_) PostMessageW(hwnd_, WM_FOREIGN_SHOW, SW_RESTORE, 0);
 }
 
 void ForeignWindow::stop() {

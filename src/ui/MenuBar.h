@@ -55,6 +55,13 @@ public:
     // Автоскрытие (theme.menuBar.autohide): активен ли рабочий стол (режим "desktop"), курсор у верхнего края этого
     // монитора (хук мыши), нужно ли сейчас прятать строку (тогда App включает хук верхнего края)
     void setDesktopActive(bool on);
+    // «Погружение» (theme.immersive): под строкой развёрнутое окно — строка продолжает его верх (цвет — плавно, пружиной
+    // motion menuBar.immersive), текст — белый или чёрный по этому цвету
+    void setImmersive(bool on);
+    bool immersive() const { return immersiveOn_; }
+    float immersiveAmount() const { return (float)immersive_.value(); }
+    bool testStripColor(float rgb[3]) const; // самопроверка: средний цвет полосы под строкой (0..1); false — нет данных
+    RECT testStripRect() const;              // и где она на экране
     void edgeHover(bool on);
     bool autohideWanted() const;
     bool barShown() const { return hide_.value() < 0.01 && hide_.target() < 0.5; }
@@ -101,6 +108,9 @@ private:
     void updateClock();
     void scheduleClock();
     void measureBackground();
+    double readLuma(int region, ComPtr<ID3D11Texture2D>& staging, UINT& stagingWidth); // средняя яркость области, < 0 — нет
+    LONG stripHeight() const; // высота полосы под строкой, из которой берётся цвет окна («Погружение»), px
+    void freezeStrip();       // последний кадр полосы — в свою текстуру: строка гаснет с ним
     void markDirty();
     void onStatusClick(const StatusSlot& slot, bool right);
     // Значок трея: нажатие и отпускание уходят приложению по отдельности, второе нажатие вскоре — двойной клик
@@ -115,6 +125,16 @@ private:
     MonitorInfo monitor_;
     Backdrop* backdrop_ = nullptr;
     int region_ = -1;
+    // «Погружение»: полоса фона сразу под строкой (верх развёрнутого окна) — своя область фона, чтобы не путать яркость
+    // самой строки; пустая, пока режим выключен
+    int stripRegion_ = -1;
+    bool immersiveOn_ = false;
+    Spring immersive_{0};        // 0 — строка как обычно, 1 — продолжает окно под собой
+    ComPtr<ID3D11Texture2D> stripStaging_;
+    UINT stripWidth_ = 0;
+    // Строка уходит с окна (его свернули, вернули, закрыли): полоса под ней уже видит обои — гаснем с последним кадром окна
+    ComPtr<ID3D11Texture2D> stripFrozen_;
+    ComPtr<ID3D11ShaderResourceView> stripFrozenSrv_;
     float scale_ = 1, height_ = 24;
     HWND hwnd_ = nullptr;
     Surface surface_;

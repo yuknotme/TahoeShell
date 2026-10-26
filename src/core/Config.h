@@ -178,6 +178,10 @@ struct MenuBarTheme {
     float darkTextAbove = 0.78f;       // [M] оранжевые обои Mac пользователя (яркость 0.61) — белый текст; линейка 0.88 — чёрный
     float lightTextBelow = 0.66f;
     float textToneJump = 0.12f;        // скачок яркости фона больше этого (смена обоев, окно) — решаем заново по середине
+    // «Погружение» (theme.immersive): строка меню над развёрнутым окном — его верх, растянутый вверх столбец в столбец.
+    // Берутся строки окна, начиная с immersiveSample pt под строкой меню (рамку окна пропустить), immersiveRows pt,
+    // сглаженные по горизонтали на ±immersiveSpread pt
+    float immersiveSample = 1, immersiveRows = 2, immersiveSpread = 2;
     std::wstring dateFormat = L"ddd, d MMM";
     // Язык названий дней и месяцев: "auto" — как у Mac, язык интерфейса (у нас — TahoeShell); "" — регион Windows.
     // 12- или 24-часовое время — всегда как в Windows
@@ -659,6 +663,10 @@ struct Theme {
     // активные углы — левый верхний, правый верхний, левый нижний, правый нижний ("" — ничего)
     std::string titleDoubleClick = "zoom";
     bool revealDesktopOnClick = false;
+    // «Развёрнутые окна → Погружение» (Рабочий стол и Dock; по мотивам MyDockFinder): развёрнутое окно занимает весь экран
+    // под строкой меню — Dock места не держит и уступает активному развёрнутому окну (выезжает от края экрана), а строка
+    // меню продолжает верх окна, которое под ней (theme.menuBar.immersive*). false — как у Mac: окно до Dock
+    bool immersive = false;
     // «Звук» (Системные настройки): «Звуковые эффекты интерфейса» и «Подавать звуковой сигнал при изменении громкости»
     bool uiSounds = true;
     bool volumeFeedback = false;
@@ -712,6 +720,7 @@ struct Motion {
         double clickToOpen = 0.30; // меню на нажатии: отпустили быстрее, не сдвинув мышь, — щелчок, меню остаётся открытым
         double typeSelectPause = 1.0; // набор букв в меню (type-select): пауза дольше — набор заново
         SpringParams barTextColor{0.35, 1.0};
+        SpringParams barImmersive{0.35, 1.0}; // строка меню перенимает цвет развёрнутого окна под ней и отдаёт обратно
         // Автоскрытие строки меню: курсор у верхнего края дольше barShowDelay — выезжает; ушёл — уезжает через barHideDelay
         double barShowDelay = 0.15, barHideDelay = 0.25;
         SpringParams barSlide{0.30, 1.0};
@@ -819,6 +828,7 @@ public:
     void setUserForTest(const std::string& path, Json v) { user_.setPath(path, std::move(v)); } // только в памяти
     void setMissionShortcutsForTest(std::array<Theme::MissionShortcut, 3> s) { theme_.missionShortcuts = std::move(s); }
     // Самопроверка «Рабочего стола и Dock» (только в памяти)
+    void setImmersiveForTest(bool on) { theme_.immersive = on; }
     void setWindowPrefsForTest(std::string title, bool reveal, std::array<std::string, 4> corners) {
         theme_.titleDoubleClick = std::move(title);
         theme_.revealDesktopOnClick = reveal;

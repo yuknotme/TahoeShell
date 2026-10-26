@@ -178,6 +178,79 @@ void App::checkMonitors(bool force) {
     old.clear(); // старые захваты — после того как Dock переключился на новые
     menuWindow_ = nullptr;
     updateAppMenus(GetForegroundWindow());
+    updateImmersive();
+}
+
+// ───────────────────────────── «Погружение» ─────────────────────────────
+// По мотивам MyDockFinder (запись пользователя): развёрнутое окно — во весь экран под строкой меню, строка меню — его верх,
+// растянутый вверх, Dock уходит, пока окно впереди, и выезжает от края экрана. Как у Mac (окно до Dock, строка над
+// обоями) — когда режим выключен
+
+HWND App::activeAppWindow() const {
+    HWND fg = GetForegroundWindow();
+    if (!fg) return nullptr;
+    // Свои окна оболочки (Dock, строка меню, меню, Spotlight) активное приложение не меняют — берём программу, чьи
+    // меню в строке. Окна других потоков (и «чужое» окно самопроверки) — как окна программ
+    if (GetWindowThreadProcessId(fg, nullptr) == GetCurrentThreadId()) return menuWindow_;
+    HWND root = GetAncestor(fg, GA_ROOTOWNER);
+    if (!root) root = fg;
+    return isDesktopWindow(root) ? nullptr : root;
+}
+
+HWND App::maximizedUnderBar(const MenuBar& bar) const {
+    // Сверху вниз по окнам экрана: первое окно программы, которое заходит на полосу сразу под строкой. Развёрнутое — оно и
+    // есть (строка продолжает его, даже если небольшое окно поверх заходит на полосу — тогда строка продолжает оба);
+    // обычное окно во всю ширину полосы — развёрнутого под строкой нет
+    const MonitorInfo& m = bar.monitor();
+    const LONG y = bar.screenBottom();
+    const RECT strip{m.rect.left, y, m.rect.right, y + 2};
+    for (HWND h = GetTopWindow(nullptr); h; h = GetWindow(h, GW_HWNDNEXT)) {
+        if (!IsWindowVisible(h) || IsIconic(h)) continue;
+        if (GetWindowThreadProcessId(h, nullptr) == GetCurrentThreadId()) continue; // сама оболочка
+        DWORD cloaked = 0;
+        if (SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) continue;
+        if (!WindowTracker::isTaskbarWindow(h)) continue; // подсказки, меню, прозрачные накладки поверх экрана
+        RECT r{};
+        if (FAILED(DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof(r)))) GetWindowRect(h, &r);
+        RECT hit{};
+        if (!IntersectRect(&hit, &r, &strip)) continue;
+        if (IsZoomed(h)) return MonitorFromWindow(h, MONITOR_DEFAULTTONULL) == m.handle ? h : nullptr;
+        if (r.left <= strip.left && r.right >= strip.right) return nullptr;
+    }
+    return nullptr;
+}
+
+void App::updateImmersive() {
+    const bool on = cfg_.theme().immersive;
+    immersiveWaiting_ = false;
+    for (auto& b : bars_) {
+        HWND under = on ? maximizedUnderBar(*b) : nullptr;
+        // Составной фон видит окно через его захват: пока первого кадра нет, полоса под строкой — обои, и переход начинался
+        // бы с полос обоев. Строка перенимает цвет окна, когда кадр уже есть (с другого развёрнутого окна — сразу)
+        bool ready = under != nullptr;
+        if (under && capture::visible() && !b->immersive()) {
+            WindowCapture* c = captures_.get(under);
+            ready = c && c->texture();
+            immersiveWaiting_ = immersiveWaiting_ || !ready;
+        }
+        b->setImmersive(ready);
+    }
+    bool dodge = false;
+    if (on) {
+        HWND w = activeAppWindow();
+        if (w && !WindowTracker::isTaskbarWindow(w)) {
+            // Активное — не окно программы (меню значка в трее, подсказка, скрытое окно программы): Dock — как был
+            dodge = dock_.dodging();
+        } else {
+            dodge = w && !IsIconic(w) && IsZoomed(w) && MonitorFromWindow(w, MONITOR_DEFAULTTONULL) == dockMonitor_.handle;
+        }
+        if (dodge != dock_.dodging()) {
+            wchar_t cls[64] = L"";
+            if (w) GetClassNameW(w, cls, 64);
+            TLOG("immersive: active window %p [%s] %s", (void*)w, narrow(cls).c_str(), dodge ? "is maximized" : "is not maximized");
+        }
+    }
+    dock_.setDodge(dodge);
 }
 
 // ───────────────────────────── меню приложения ─────────────────────────────
@@ -539,9 +612,12 @@ bool App::init() {
         dock_.onWindowsChanged();
         if (switcher_.choosing()) switcher_.refresh(switcherApps(switcherMonitor_)); // Q закрыл программу — её значок уходит
         if (menuWindow_ && !IsWindow(menuWindow_)) updateAppMenus(GetForegroundWindow());
+        // «Погружение» — раньше фона: строка, которая уходит с окна, гаснет с его последним кадром (MenuBar::setImmersive)
+        updateImmersive();
         updateLayers();
     };
     tracker_.onMoved = [this] {
+        updateImmersive(); // развернули, вернули, сдвинули к верху экрана
         updateLayers();
         dock_.preparedMoved();
         dock_.armedMoved();
@@ -583,6 +659,7 @@ bool App::init() {
         dock_.onForeground(h);
         dock_.armMinimize(h); // анимации Windows у активного окна — выключены заранее: «Джинн» без «призрака»
         updateAppMenus(h);
+        updateImmersive();
         updateLayers();
         // Программа из окна трея открыла своё окно или меню (или пользователь ушёл в другое окно) — окно трея закрываем
         if (trayPopup_.isOpen()) trayPopup_.hide();
@@ -810,6 +887,7 @@ void App::reloadConfig() {
     applyWindowPrefs();
     menuWindow_ = nullptr;
     updateAppMenus(GetForegroundWindow());
+    updateImmersive();
 }
 
 std::wstring App::autostartCommand() const {
@@ -1037,6 +1115,7 @@ bool App::trackLiveMove() {
     if (GetWindowRect(h, &rc) && (h != liveWindow_ || !EqualRect(&rc, &liveRect_))) {
         liveWindow_ = h;
         liveRect_ = rc;
+        updateImmersive(); // развёрнутое окно потянули за заголовок — оно уже не развёрнуто
         updateLayers();
     }
     return true;
@@ -1476,6 +1555,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             // Окно сменило размер (развернули, прилепили к краю) — сменилось и его место: событий на это нет
             if (captures_.takeResized()) updateLayers();
             for (auto& b : backdrops_) b->update();
+            if (immersiveWaiting_) updateImmersive(); // кадр развёрнутого окна под строкой уже в фоне
             captures_.clearDirty();
             dock_.windowFramesArrived();
         }
