@@ -191,8 +191,14 @@ void GlassPopup::show(const RECT& content, const MonitorInfo& monitor, Backdrop*
     else surface_.resize(w, h);
     if (colorManaged && monitor.device != cmDevice_) {
         cmDevice_ = monitor.device;
-        surface_.setColorManagement(makeColorManagement(*env_.dev, *env_.cfg, monitor.device));
         cmInverse_ = makeColorManagement(*env_.dev, *env_.cfg, monitor.device, true);
+        if (vibrantDisplay) {
+            displayTxOn_ = cmInverse_ && makeDisplayTransform(*env_.cfg, monitor.device, displayTx_);
+            surface_.setColorManagement(cmInverse_ && !displayTxOn_ ? makeColorManagement(*env_.dev, *env_.cfg, monitor.device) : nullptr);
+            contentColor_.setMonitor(*env_.dev, *env_.cfg, monitor.device);
+        } else {
+            surface_.setColorManagement(makeColorManagement(*env_.dev, *env_.cfg, monitor.device));
+        }
     } else if (!colorManaged) {
         contentColor_.setMonitor(*env_.dev, *env_.cfg, monitor.device);
     }
@@ -299,6 +305,7 @@ void GlassPopup::glassShape(ID3D11RenderTargetView* rtv, UINT w, UINT h, const B
         s.glowRadius = glow->radius;
         s.glow = glow->amount * opacity;
     }
+    if (vibrantDisplay && displayTxOn_) s.toDisplay = &displayTx_;
     if (blobs) {
         s.blobCount = std::min(blobs->count, 4);
         for (int i = 0; i < s.blobCount; ++i)
@@ -347,6 +354,9 @@ void GlassPopup::render() {
     }
     if (!surface_.ready()) return;
     dirty_ = false;
+    LARGE_INTEGER t0, freq;
+    QueryPerformanceCounter(&t0);
+    const bool snapshotFrame = !snapshotPath_.empty(); // кадр со снимком (сохранение PNG) — не в счёт времени
     auto* d2d = env_.dev->d2d.Get();
     const UINT W = surface_.width(), H = surface_.height();
     const float a = (float)clamp01(appear_.value());
@@ -358,7 +368,15 @@ void GlassPopup::render() {
         bg = BackdropView{backdrop_->regionSrv(r), (UINT)s.cx, (UINT)s.cy, 0, 0};
         if (cmInverse_) bg = inverseBackdrop(backdrop_->regionTexture(r), bg);
     }
+    auto lap = [&t0]() {
+        LARGE_INTEGER t, f;
+        QueryPerformanceCounter(&t);
+        QueryPerformanceFrequency(&f);
+        return (double)(t.QuadPart - t0.QuadPart) * 1000.0 / (double)f.QuadPart;
+    };
+    const double tStart = lap();
     drawGlass(rtv, W, H, bg, a);
+    const double tGlass = lap();
     if (hasOverGlass()) {
         d2d->SetTarget(surface_.d2dTarget());
         d2d->BeginDraw();
@@ -367,10 +385,19 @@ void GlassPopup::render() {
         d2d->EndDraw();
         d2d->SetTransform(D2D1::Matrix3x2F::Identity());
     }
+    if (vibrantDisplay) surface_.finish(); // стекло — в цвета монитора эффектом по кадру, если не в шейдере (до содержимого)
     contentColor_.begin(d2d, surface_.d2dTarget());
     d2d->SetTransform(D2D1::Matrix3x2F::Translation(margin_, margin_));
+    if (vibrantDisplay && colorManaged && contentColor_.active()) {
+        addTarget_ = surface_.d2dTarget();
+        contentTarget_ = contentColor_.target();
+    }
     drawContent(d2d, a);
+    const double tContent = lap();
+    addTarget_ = nullptr;
+    contentTarget_ = nullptr;
     contentColor_.end(d2d, surface_.d2dTarget());
+    const double tLayer = lap();
     d2d->SetTransform(D2D1::Matrix3x2F::Identity());
     d2d->SetTarget(nullptr);
     if (!snapshotPath_.empty()) {
@@ -389,6 +416,19 @@ void GlassPopup::render() {
         }
     }
     surface_.present();
+    LARGE_INTEGER t1;
+    QueryPerformanceCounter(&t1);
+    QueryPerformanceFrequency(&freq);
+    const double ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)freq.QuadPart;
+    if (!snapshotFrame) {
+        ++stats_.frames;
+        stats_.sumMs += ms;
+        stats_.maxMs = std::max(stats_.maxMs, ms);
+        stats_.glassMs += tGlass - tStart;
+        stats_.contentMs += tContent - tGlass;
+        stats_.layerMs += tLayer - tContent;
+        stats_.presentMs += ms - tLayer;
+    }
 }
 
 // Фон для стекла окна, которое целиком идёт через пересчёт в профиль монитора (Пункт управления): обои — обратно в sRGB.

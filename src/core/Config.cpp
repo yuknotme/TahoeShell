@@ -664,7 +664,8 @@ bool Config::load(const std::wstring& dir) {
         for (auto [key, ptr] : std::initializer_list<std::pair<const char*, float*>>{
                  {"width", &s.width}, {"barHeight", &s.barHeight}, {"top", &s.top}, {"radius", &s.radius},
                  {"iconX", &s.iconX}, {"iconSize", &s.iconSize}, {"textX", &s.textX}, {"fontSize", &s.fontSize},
-                 {"fontTracking", &s.fontTracking}, {"liquidSmooth", &s.liquidSmooth}, {"liquidStart", &s.liquidStart},
+                 {"fontTracking", &s.fontTracking}, {"caretHeight", &s.caretHeight}, {"caretDx", &s.caretDx}, {"caretDy", &s.caretDy},
+                 {"liquidSmooth", &s.liquidSmooth}, {"liquidSmoothBack", &s.liquidSmoothBack}, {"liquidStart", &s.liquidStart},
                  {"liquidOffset", &s.liquidOffset}, {"liquidCompress", &s.liquidCompress}, {"liquidDepth", &s.liquidDepth},
                  {"liquidRamp", &s.liquidRamp}, {"glyphBlur", &s.glyphBlur},
                  {"appsWidth", &s.appsWidth}, {"appsHeight", &s.appsHeight}, {"scroller", &s.scroller},
@@ -1103,7 +1104,8 @@ bool Config::load(const std::wstring& dir) {
                  {"buttonsFirst", &sb.buttonsFirst}, {"buttonsLast", &sb.buttonsLast}, {"buttonsDamping", &sb.buttonsDamping},
                  {"buttonsDelay", &sb.buttonsDelay}, {"buttonsCircles", &sb.buttonsCircles}, {"buttonsBackDelay", &sb.buttonsBackDelay},
                  {"liquidFrom", &sb.liquidFrom}, {"liquidStep", &sb.liquidStep}, {"liquidTime", &sb.liquidTime},
-                 {"glyphFrom", &sb.glyphFrom}, {"glyphTime", &sb.glyphTime}})
+                 {"glyphFrom", &sb.glyphFrom}, {"glyphTime", &sb.glyphTime}, {"liquidMerge", &sb.liquidMerge},
+                 {"resultsAfterBar", &sb.resultsAfterBar}})
             readD(m.at(std::string("spotlight.") + key), *ptr);
         sb.buttonsFirst = std::clamp(sb.buttonsFirst, 0.02, 2.0);
         sb.buttonsLast = std::clamp(sb.buttonsLast, 0.02, 2.0);

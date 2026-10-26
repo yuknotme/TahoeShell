@@ -31,6 +31,8 @@ public:
     // Монитор окна; true — пересчёт сменился (другой монитор или профиль появился/пропал)
     bool setMonitor(Device& dev, const Config& cfg, const std::wstring& monitorDevice);
     bool active() const { return fx_ != nullptr; }
+    // Куда рисует содержимое между begin и end: слой (nullptr — пересчёта нет, рисование прямо в поверхность)
+    ID2D1Image* target() const { return layer_.Get(); }
     // SetTarget (слой или сама поверхность) + BeginDraw; слой очищается
     void begin(ID2D1DeviceContext* d2d, ID2D1Bitmap1* surface);
     // EndDraw; со слоем — положить его на поверхность через пересчёт (поверх того, что там уже есть). Код EndDraw

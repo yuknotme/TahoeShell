@@ -2422,7 +2422,10 @@ void App::startSelfTest() {
         spotlight_.requestSnapshot(dir + L"spotlight-buttons.png", nullptr);
     }});
     // Напечатали — кнопки уходят; стёрли — не возвращаются, пока снова не поведут мышью (как у Mac)
-    S.push_back({300, [=]() mutable { spotlight_.testType(L"n"); }});
+    S.push_back({300, [=]() mutable {
+        spotlight_.resetRenderStats();
+        spotlight_.testType(L"n");
+    }});
     // Уход кнопок в строку по кадрам (время — с набора)
     {
         auto typedAt = std::make_shared<ULONGLONG>(0);
@@ -2432,6 +2435,11 @@ void App::startSelfTest() {
         };
         for (int k = 0; k < 4; ++k)
             S.push_back({k == 0 ? 90 : 45, [=]() mutable {
+                // [M] У Mac уход кнопок и раскрытие результатов не накладываются: результаты ждут, пока строка вернётся
+                if (k == 0)
+                    check(spotlight_.resultCount() == 0 ||
+                              (spotlight_.resultsWaiting() && spotlight_.testPanel().h < cfg_.theme().spotlight.barHeight * 1.5f),
+                          "Spotlight: typed with the mode buttons out — the results wait while they go back into the bar");
                 spotlight_.requestSnapshot(dir + L"spotlight-back-" + std::to_wstring(k + 1) + L".png", [this, k, note, typedAt] {
                     note("spotlight back frame " + std::to_string(k + 1) + ": t=" + std::to_string(GetTickCount64() - *typedAt) + " ms");
                 });
@@ -2439,6 +2447,15 @@ void App::startSelfTest() {
     }
     S.push_back({320, [=]() mutable {
         check(spotlight_.buttonsShown() < 0.05f, "Spotlight: typing sends the mode buttons back into the bar");
+        const RectF r = spotlight_.testPanel();
+        const auto& st = cfg_.theme().spotlight;
+        check(spotlight_.resultCount() == 0 || (!spotlight_.resultsWaiting() && r.h > st.barHeight * 2 && r.w > st.width * 0.97f),
+              "…then the results open at the full width of the bar");
+        const auto& rs = spotlight_.renderStats();
+        char buf[160];
+        std::snprintf(buf, sizeof buf, "spotlight retract and results: %d frames, %.2f ms average, %.2f ms max", rs.frames,
+                      rs.frames ? rs.sumMs / rs.frames : 0.0, rs.maxMs);
+        note(buf);
         spotlight_.testType(L"\b");
     }});
     S.push_back({400, [=]() mutable {
@@ -2446,6 +2463,17 @@ void App::startSelfTest() {
         spotlight_.testPointerMoved();
     }});
     S.push_back({700, [=]() mutable { check(spotlight_.buttonsShown() > 0.95f, "…the mouse does"); }});
+    // Закрыли с кнопками — при новом открытии их нет, пока мышью не поведут [M] (Mac пользователя: как в первый раз)
+    S.push_back({100, [=]() mutable { spotlight_.testType(L"\x1b"); }});
+    S.push_back({300, [=]() mutable { toggleSpotlight(); }});
+    S.push_back({60, [=]() mutable {
+        check(spotlight_.isOpen() && spotlight_.buttonsShown() < 0.01f, "Spotlight closed with the mode buttons opens without them");
+    }});
+    S.push_back({300, [=]() mutable {
+        check(spotlight_.buttonsShown() < 0.01f && spotlight_.liquidState() == 0, "…and they stay hidden until the mouse moves (as on the Mac)");
+        spotlight_.testPointerMoved();
+    }});
+    S.push_back({700, [=]() mutable { check(spotlight_.buttonsShown() > 0.95f, "…then come out as the first time"); }});
     S.push_back({100, [=]() mutable {
         const POINT p = spotlight_.testButtonPoint(1);
         spotlight_.testMouse(WM_MOUSEMOVE, (float)p.x, (float)p.y);
@@ -2466,6 +2494,22 @@ void App::startSelfTest() {
         check(!search_.appsReady() || spotlight_.browseCount() >= 3, "Spotlight «Программы»: all apps in a grid");
         check(spotlight_.buttonsShown() < 0.05f, "…the mode buttons went back into the bar");
         spotlight_.requestSnapshot(dir + L"spotlight-apps.png", nullptr);
+    }});
+    // Время кадра при прокрутке сетки (240 Гц — 4.2 мс на кадр): подписи «светятся» в цветах монитора поверх слоя
+    // содержимого — цель рисования меняется у каждой ячейки
+    S.push_back({300, [=]() mutable { spotlight_.resetRenderStats(); }});
+    for (int k = 0; k < 4; ++k)
+        S.push_back({80, [=]() mutable { spotlight_.testMouse(WM_MOUSEWHEEL, k < 2 ? -120.0f : 120.0f, 0.0f); }});
+    S.push_back({400, [=]() mutable {
+        const auto& st = spotlight_.renderStats();
+        char buf[256];
+        const double n = std::max(1, st.frames);
+        std::snprintf(buf, sizeof buf, "spotlight apps scroll: %d frames, %.2f ms average, %.2f ms max (before glass %.2f, glass %.2f, content %.2f, layer %.2f, present %.2f)",
+                      st.frames, st.sumMs / n, st.maxMs, (st.sumMs - st.glassMs - st.contentMs - st.layerMs - st.presentMs) / n, st.glassMs / n,
+                      st.contentMs / n, st.layerMs / n, st.presentMs / n);
+        note(buf);
+        // 240 Гц — 4.2 мс на кадр; раньше подбор значка на каждом кадре давал здесь 15 мс
+        check(st.frames == 0 || st.sumMs / n < 4.0, "Spotlight «Программы»: a scroll frame is drawn in under 4 ms on average (240 Hz)");
     }});
     // Категории [M]: плашки над сеткой; щелчок — категория меткой в поле, в сетке только её программы; Backspace — назад
     S.push_back({300, [=]() mutable {

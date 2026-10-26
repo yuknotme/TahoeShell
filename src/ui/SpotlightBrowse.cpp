@@ -89,6 +89,7 @@ void Spotlight::setMode(Mode m) {
     const auto& mo = env_.cfg->motion().spotlight;
     const Mode was = mode_;
     mode_ = m;
+    resultsWait_ = false;
     hoverButton_ = pressButton_ = labelButton_ = -1;
     chip_ = bsel_ = pressCell_ = copyHover_ = copyPressed_ = copied_ = category_ = -1;
     hoverMenu_ = pressMenu_ = pressEnable_ = false;
@@ -575,22 +576,24 @@ void Spotlight::drawBrowse(ID2D1DeviceContext* d2d, const RectF& r, float a) {
     if (reveal <= 0.002f) return;
     const float hair = std::max(1.0f, scale());
     const Ink line = ink(pal.quaternaryLabel, reveal);
+    // [M] Линии — ровно в пиксель (у Mac — один ряд сразу под строкой, без полутона)
+    const float barLine = std::round(r.y + barH);
     brush_->SetColor(line.color);
     blend(d2d, line.add);
-    d2d->FillRectangle(D2D1::RectF(r.x + pt(t.browseInset), r.y + barH - hair * 0.5f, r.right() - pt(t.browseInset), r.y + barH + hair * 0.5f),
-                       brush_.Get());
+    d2d->FillRectangle(D2D1::RectF(r.x + pt(t.browseInset), barLine, r.right() - pt(t.browseInset), barLine + hair), brush_.Get());
     blend(d2d, false);
-    d2d->PushAxisAlignedClip(D2D1::RectF(r.x, r.y + barH + hair * 0.5f, r.right(), r.bottom()), D2D1_ANTIALIAS_MODE_ALIASED);
+    pushClip(d2d, D2D1::RectF(r.x, barLine + hair, r.right(), r.bottom()));
     drawChips(d2d, r, reveal);
     // Прокручиваемая область: разделы и элементы
     const float top = browseTop(r);
+    const float chipLine = std::round(top);
     if (!chips_.empty()) {
         brush_->SetColor(line.color);
         blend(d2d, line.add);
-        d2d->FillRectangle(D2D1::RectF(r.x + pt(t.browseInset), top - hair * 0.5f, r.right() - pt(t.browseInset), top + hair * 0.5f), brush_.Get());
+        d2d->FillRectangle(D2D1::RectF(r.x + pt(t.browseInset), chipLine, r.right() - pt(t.browseInset), chipLine + hair), brush_.Get());
         blend(d2d, false);
     }
-    d2d->PushAxisAlignedClip(D2D1::RectF(r.x, top + hair * 0.5f, r.right(), r.bottom()), D2D1_ANTIALIAS_MODE_ALIASED);
+    pushClip(d2d, D2D1::RectF(r.x, chips_.empty() ? top + hair * 0.5f : chipLine + hair, r.right(), r.bottom()));
     const float dy = top - scroll_.value();
     const bool grid = gridLayout();
     drawBrowseRest(d2d, r, reveal, top, dy, grid);
@@ -630,10 +633,10 @@ void Spotlight::drawBrowseRest(ID2D1DeviceContext* d2d, const RectF& r, float re
     const float lineRight = r.right() - pt(grid ? t.gridInset + t.scroller : t.browseInset);
     for (const Section& s : sections_) {
         if (s.line >= 0) {
-            const float y = dy + s.line;
+            const float y = std::round(dy + s.line);
             brush_->SetColor(line.color);
             blend(d2d, line.add);
-            d2d->FillRectangle(D2D1::RectF(lineLeft, y - hair * 0.5f, lineRight, y + hair * 0.5f), brush_.Get());
+            d2d->FillRectangle(D2D1::RectF(lineLeft, y, lineRight, y + hair), brush_.Get());
             blend(d2d, false);
         }
         if (!s.title.empty()) {
@@ -649,7 +652,7 @@ void Spotlight::drawBrowseRest(ID2D1DeviceContext* d2d, const RectF& r, float re
         drawCell(d2d, c, (int)i, r.x, dy, reveal);
     }
     if (cells_.empty()) drawMessage(d2d, r, top, reveal);
-    d2d->PopAxisAlignedClip();
+    popClip(d2d);
     // Полоса прокрутки [M]: у Mac пользователя видна всегда, пока содержимое не помещается, — серый ползунок справа
     const float visible = r.y + pt(browseHeightPt()) - top;
     if (contentH_ > visible + 1 && visible > 0) {
@@ -665,7 +668,7 @@ void Spotlight::drawBrowseRest(ID2D1DeviceContext* d2d, const RectF& r, float re
         brush_->SetColor(col(kc, reveal));
         d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(kx, ky, kx + w, ky + knob), w * 0.5f, w * 0.5f), brush_.Get());
     }
-    d2d->PopAxisAlignedClip();
+    popClip(d2d);
 }
 
 void Spotlight::drawCell(ID2D1DeviceContext* d2d, const Cell& c, int index, float x0, float dy, float a) {

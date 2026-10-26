@@ -39,6 +39,7 @@ public:
         // Окно пересчитывается в профиль монитора целиком, вместе со стеклом: текст «светится» сложением со стеклом
         // (plus-lighter, как у Mac), а стекло, подобранное по записи Mac в sRGB, идёт той же цепочкой, что у macOS
         colorManaged = true;
+        vibrantDisplay = true;
     }
     // notify — окно, которому фоновые потоки шлют WM_APP_BROWSE (недавнее для режимов)
     void setServices(SearchService* search, IconLoader* icons, ClipboardHistory* clipboard, HWND notify) {
@@ -81,6 +82,9 @@ public:
     }
     void testPointerMoved() { pointerActivity(true); } // как движение мыши человека (настоящая мышь в самопроверке не в счёт)
     double liquidTime() const { return emergeT_ > 1e8 ? -1.0 : emergeT_; } // с от начала выхода кнопок (−1 — вышли)
+    int liquidState() const { return (int)liquid_; } // 0 — кнопки в строке, 1 — вышли (выходят), 2 — уходят в панель
+    bool resultsWaiting() const { return resultsWait_; } // результаты ждут, пока кнопки уйдут в строку
+    RectF testPanel() const { return panelRect(1.0f); }   // форма стекла сейчас (px окна)
     int hoveredButton() const { return hoverButton_; }
     int browseCount() const { return (int)cells_.size(); }
     int browseSelection() const { return bsel_; }
@@ -187,9 +191,40 @@ private:
     };
     Ink ink(Color c, float a) const;
     Ink inkGray(float gray, Color fallback, float a) const; // своя доля серого (плашки), в светлом — fallback
-    static void blend(ID2D1DeviceContext* d2d, bool add) {
+    // Прибавка «светящегося» — прямо в цветах монитора (поверхность поверх пересчитанного стекла), остальное — в слой
+    // содержимого, который ляжет сверху через пересчёт (GlassPopup::vibrantDisplay). Обрезка у D2D — своя у каждой цели:
+    // при смене цели снимается с прежней и ставится на новую (pushClip / popClip)
+    void blend(ID2D1DeviceContext* d2d, bool add) const {
+        if (ID2D1Bitmap1* t = addTarget(); t && add != addOn_) {
+            for (size_t i = 0; i < clipStack_.size(); ++i) d2d->PopAxisAlignedClip();
+            d2d->SetTarget(add ? static_cast<ID2D1Image*>(t) : contentTarget());
+            D2D1_MATRIX_3X2_F now;
+            d2d->GetTransform(&now);
+            for (const ClipRect& c : clipStack_) {
+                d2d->SetTransform(c.transform);
+                d2d->PushAxisAlignedClip(c.rect, D2D1_ANTIALIAS_MODE_ALIASED);
+            }
+            d2d->SetTransform(now);
+            addOn_ = add;
+        }
         d2d->SetPrimitiveBlend(add ? D2D1_PRIMITIVE_BLEND_ADD : D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
     }
+    void pushClip(ID2D1DeviceContext* d2d, const D2D1_RECT_F& r) const {
+        ClipRect c{r, {}};
+        d2d->GetTransform(&c.transform);
+        clipStack_.push_back(c);
+        d2d->PushAxisAlignedClip(r, D2D1_ANTIALIAS_MODE_ALIASED);
+    }
+    void popClip(ID2D1DeviceContext* d2d) const {
+        d2d->PopAxisAlignedClip();
+        if (!clipStack_.empty()) clipStack_.pop_back();
+    }
+    struct ClipRect {
+        D2D1_RECT_F rect;
+        D2D1_MATRIX_3X2_F transform;
+    };
+    mutable std::vector<ClipRect> clipStack_;
+    mutable bool addOn_ = false; // сейчас рисуем в поверхность (прибавкой)
     float textAt(ID2D1DeviceContext* d2d, const std::wstring& s, float sizePt, DWRITE_FONT_WEIGHT w, float x, float baseline, float maxW,
                  Ink k, TextAlign align = TextAlign::Leading, bool raw = false, float trackingPt = kDefaultTracking) {
         blend(d2d, k.add);
@@ -210,6 +245,7 @@ private:
 
     // ── кнопки режимов ──
     float buttonsTarget() const;
+    bool resultsHeld() const;     // набрали при кнопках — результаты ждут, пока те уйдут в строку
     void updateButtons();            // кнопкам — выплыть или уйти в строку (по buttonsTarget)
     void emerge();                   // строка укорачивается, круги выходят из-под её края
     void retract(const SpringParams& circles, Liquid to); // круги — обратно в строку (или в панель режима)
@@ -281,6 +317,18 @@ private:
     static constexpr UINT_PTR kCaretTimer = 1;
     float maxW_ = 0, maxH_ = 0;   // pt — размер окна под самую большую панель
     std::unordered_map<std::wstring, Icon> iconCache_;
+    // Чем показать результат (описание значка → путь картинки и вид плитки) — iconFor
+    struct IconSrc {
+        std::wstring src;
+        int tile = -1;
+    };
+    std::unordered_map<std::wstring, IconSrc> iconSrc_;
+    // Разметка строк текста (textAt): DirectWrite-разметка, смещение базовой линии от её верха и ширина
+    struct TextLine {
+        ComPtr<IDWriteTextLayout> layout;
+        float baseline = 0, width = 0;
+    };
+    std::unordered_map<std::wstring, TextLine> textCache_;
 
     // Кнопки режимов [M] видео с Mac пользователя: повели мышью — строка укорачивается, из-под её края «каплей» выходят
     // четыре круга и по одному отрываются друг от друга; напечатали — уходят обратно. barShrink_ — строка уступила им
@@ -290,6 +338,7 @@ private:
     bool circleStarted_[4]{};     // круг тронулся (круги трогаются через buttonsCircles после строки)
     double emergeT_ = 1e9;        // с, с начала выхода кнопок (перемычки и значки — по нему)
     Spring openWidth_{0};         // появление: строка шире на эту долю и сужается к своей ширине
+    bool resultsWait_ = false;    // результаты есть, но панель ещё не раскрыта (ждут кнопок)
     bool pointer_ = false;        // мышью водили после того, как печатали (или открыли Spotlight) — кнопки нужны
     bool buttonsTimer_ = false;   // повели мышью: кнопки тронутся через buttonsDelay
     bool backTimer_ = false;      // напечатали (или открыли с кнопками): кнопки уйдут через buttonsBackDelay

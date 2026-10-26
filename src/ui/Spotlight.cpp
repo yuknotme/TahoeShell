@@ -42,9 +42,8 @@ void Spotlight::toggle(const MonitorInfo& monitor, Backdrop* backdrop) {
     // Как у Mac: Spotlight открывается с прошлым запросом, выделенным целиком, — набор заменяет его, ↵ ищет снова.
     // Режимы — нет: открывается всегда строка поиска
     const std::wstring last = mode_ == Mode::Search ? query_ : std::wstring();
-    // Кнопки режимов — какими были, когда Spotlight закрыли [M]: водили мышью — в первом кадре они на местах и через
-    // buttonsBackDelay уходят в строку, пока мышью не поведут снова
-    const bool wasOut = pointer_ && last.empty();
+    // Кнопки режимов при открытии — всегда спрятаны [M] (Mac пользователя): закрыли с кнопками — при новом открытии их
+    // нет, как в первый раз, пока мышью не поведут
     pointer_ = false;
     mode_ = Mode::Search;
     quickEditCell_ = quickHover_ = -1;
@@ -60,13 +59,14 @@ void Spotlight::toggle(const MonitorInfo& monitor, Backdrop* backdrop) {
     chips_.clear();
     allResults_.clear();
     sel_ = 0;
-    liquid_ = wasOut ? Liquid::Out : Liquid::In;
-    emergeT_ = 1e9; // кнопки, если они есть, — давно на местах: без перемычек, со значками
-    barShrink_.snap(wasOut ? 1 : 0);
+    resultsWait_ = false;
+    liquid_ = Liquid::In;
+    emergeT_ = 1e9;
+    barShrink_.snap(0);
     for (int i = 0; i < 4; ++i) {
-        circle_[i].snap(wasOut ? 1 : 0);
+        circle_[i].snap(0);
         circle_[i].setEpsilon(0.002);
-        circleStarted_[i] = wasOut;
+        circleStarted_[i] = false;
     }
     openWidth_.snap(mo.openWidthFrom - 1);
     openWidth_.setTarget(0, mo.openWidth);
@@ -98,12 +98,12 @@ void Spotlight::toggle(const MonitorInfo& monitor, Backdrop* backdrop) {
         edit_.selectAll();
     }
     backTimer_ = false;
-    if (wasOut) scheduleBack(); // мышь не двинется — уйдут
     updateButtons();
 }
 
 void Spotlight::onHide() {
     InputHooks::get().setMoveWatch(false);
+    textCache_.clear(); // разметка подписей — на следующее открытие заново (язык, шрифты могли смениться)
     if (inputWindow()) {
         if (buttonsTimer_) KillTimer(inputWindow(), kButtonsTimer);
         if (backTimer_) KillTimer(inputWindow(), kBackTimer);
@@ -243,7 +243,10 @@ void Spotlight::rebuild() {
         if (!selTarget.empty() && results_[i].target == selTarget) sel_ = (int)i;
     holdHover();
     const bool expanded = !results_.empty();
-    const float target = targetHeightPt();
+    // Набрали при выдвинутых кнопках — панель раскроется, когда они уйдут в строку (tickContent); строка до тех пор
+    // показывает только набранное
+    resultsWait_ = expanded && resultsHeld();
+    const float target = resultsWait_ ? t.barHeight : targetHeightPt();
     height_.setTarget(target, target > height_.value() ? mo.expand : mo.collapse);
     width_.setTarget(expanded ? t.width * (float)mo.expandWidth : t.width, expanded ? mo.expand : mo.collapse);
     invalidate();
@@ -358,6 +361,12 @@ RectF Spotlight::panelRect(float appear) const {
 
 float Spotlight::buttonsTarget() const { return mode_ == Mode::Search && edit_.empty() && pointer_ ? 1.0f : 0.0f; }
 
+bool Spotlight::resultsHeld() const {
+    // [M] У Mac уход кнопок в строку и раскрытие результатов не накладываются: пока кнопки снаружи или строка ещё
+    // заметно короче своей ширины (resultsAfterBar), результаты ждут
+    return mode_ == Mode::Search && (liquid_ == Liquid::Out || barShrink_.value() > env_.cfg->motion().spotlight.resultsAfterBar);
+}
+
 void Spotlight::updateButtons() {
     if (liquid_ == Liquid::Absorb) return; // кнопки уходят в панель режима — их ведёт она (tickContent)
     const bool out = buttonsTarget() > 0.5f;
@@ -446,8 +455,12 @@ int Spotlight::liquidCircles(GlassShape::Blob out[4], float appear, float* glyph
         const float p = (float)circle_[i].value();
         const float grow = smoothstep(0.0f, 1.0f, std::clamp(p, 0.0f, 1.0f));
         const float c = start + (home - start) * p, rad = R * (t.liquidStart + (1 - t.liquidStart) * grow);
-        float k = pt(t.liquidSmooth);
+        float k = pt(liquid_ == Liquid::Out ? t.liquidSmooth : t.liquidSmoothBack);
         float g = smoothstep(0.85f, 1.0f, p); // значок — у круга почти на месте
+        // Уходя, круги сливаются не в один кадр: перемычки нарастают за liquidMerge (у Mac к следующему кадру записи
+        // круги уже одной каплей) — и шире, чем при выходе: цепочка до конца одна капля, последний круг не отрывается
+        if (liquid_ != Liquid::Out && emergeT_ < 1e8)
+            k *= smoothstep(0.0f, 1.0f, (float)(emergeT_ / std::max(1e-3, mo.liquidMerge)));
         if (liquid_ == Liquid::Out) {
             // Перемычка круга i тает с liquidFrom + i·liquidStep за liquidTime с начала выхода — по одной слева направо
             k *= 1 - smoothstep(0.0f, 1.0f, (float)((emergeT_ - mo.liquidFrom - mo.liquidStep * i) / mo.liquidTime));
@@ -553,16 +566,19 @@ bool Spotlight::tickContent(double dt) {
     anim |= barShrink_.step(dt);
     anim |= openWidth_.step(dt);
     anim |= scroll_.step(dt);
-    if (liquid_ == Liquid::Out && emergeT_ < 1e8) {
-        // Круги трогаются через buttonsCircles после строки, каждый своей пружиной; перемычки и значки идут по времени —
-        // кадры, пока они не закончатся
+    if (emergeT_ < 1e8) {
+        // Выход: круги трогаются через buttonsCircles после строки, каждый своей пружиной; перемычки и значки идут по
+        // времени — кадры, пока они не закончатся. Уход (в строку или в панель): перемычки нарастают за liquidMerge
         emergeT_ += dt;
-        for (int i = 0; i < 4; ++i)
-            if (!circleStarted_[i] && emergeT_ >= mo.buttonsCircles) {
-                circleStarted_[i] = true;
-                circle_[i].setTarget(1, SpringParams{mo.buttonsFirst + (mo.buttonsLast - mo.buttonsFirst) * i / 3.0, mo.buttonsDamping});
-            }
-        const double done = std::max(mo.liquidFrom + mo.liquidStep * 3 + mo.liquidTime, mo.glyphFrom + 0.06 + mo.glyphTime);
+        double done = mo.liquidMerge;
+        if (liquid_ == Liquid::Out) {
+            for (int i = 0; i < 4; ++i)
+                if (!circleStarted_[i] && emergeT_ >= mo.buttonsCircles) {
+                    circleStarted_[i] = true;
+                    circle_[i].setTarget(1, SpringParams{mo.buttonsFirst + (mo.buttonsLast - mo.buttonsFirst) * i / 3.0, mo.buttonsDamping});
+                }
+            done = std::max(mo.liquidFrom + mo.liquidStep * 3 + mo.liquidTime, mo.glyphFrom + 0.06 + mo.glyphTime);
+        }
         if (emergeT_ < done) anim = true;
         else emergeT_ = 1e9;
     }
@@ -577,6 +593,14 @@ bool Spotlight::tickContent(double dt) {
             liquid_ = Liquid::In;
             for (Spring& c : circle_) c.snap(0);
         }
+        anim = true;
+    }
+    // Результаты ждали, пока кнопки уйдут в строку и она почти вернётся к своей ширине, — теперь раскрываются
+    if (resultsWait_ && !resultsHeld()) {
+        resultsWait_ = false;
+        const float target = targetHeightPt();
+        height_.setTarget(target, target > height_.value() ? mo.expand : mo.collapse);
+        invalidate();
         anim = true;
     }
     if (anim) updateHitRegion();
@@ -646,29 +670,46 @@ ID2D1Bitmap* Spotlight::iconFor(const SearchItem& it, float sizePt, bool* framed
     const float fraction = env_.cfg->theme().dock.iconFraction;
     const int px = (int)std::ceil(pt(sizePt) * 2);
     const int tilePx = (int)std::ceil(pt(sizePt) / fraction * 2); // плитка: её сквиркл — ровно sizePt
-    // Раздел настроек, папка, действие — значок Mac из выгрузки (картинка с полями сетки, как значки программ)
-    std::wstring src = it.icon;
-    int tile = -1;
-    if (src.empty()) {
-        float canvas = 0;
-        src = appleicons::icon(it.apple, style, (int)std::lround(px * 0.8047f), &canvas);
-        if (src.empty()) return nullptr;
-        if (it.kind == SearchItem::Kind::Setting) tile = (int)IconTileKind::Apple; // раздел «Системных настроек» — сквирклом
-    }
-    if (it.kind == SearchItem::Kind::App) {
-        // Программа — плиткой, как в Dock (render/IconTile): двойник на Mac — значок Apple из выгрузки как есть, иначе
-        // значок Windows по настройке «Значки программ Windows» — на подложке Tahoe [M] или обрезанный сквирклом
-        tile = (int)windowsIconKind(*env_.cfg);
-        if (appleicons::available()) {
-            const bool aumid = it.icon.rfind(L"aumid:", 0) == 0;
-            const std::wstring apple = appleicons::forWindowsApp(it.title, aumid ? std::wstring() : it.icon, aumid ? it.icon : std::wstring(), style, tilePx);
-            if (!apple.empty()) {
-                src = apple;
-                tile = (int)IconTileKind::Apple;
-            }
+    // Какой картинкой показать результат — разбор дорогой (двойник на Mac ищется по таблице и выгрузке: ~0.3 мс на
+    // значок, в сетке «Приложений» это 12 мс на кадр): запоминается для описания, размера, стиля и выгрузки
+    const IconTileKind windowsKind = windowsIconKind(*env_.cfg);
+    std::wstring key = it.icon;
+    key += L'\x1f';
+    key += it.apple;
+    key += L'\x1f';
+    if (it.kind == SearchItem::Kind::App) key += it.title;
+    key += L'\x1f' + std::to_wstring((int)it.kind) + L'@' + std::to_wstring(px) + L'/' + std::to_wstring((int)style) + L'/' +
+           std::to_wstring(appleicons::generation()) + L'/' + std::to_wstring((int)windowsKind);
+    auto found = iconSrc_.find(key);
+    if (found == iconSrc_.end()) {
+        // Раздел настроек, папка, действие — значок Mac из выгрузки (картинка с полями сетки, как значки программ)
+        std::wstring src = it.icon;
+        int tile = -1;
+        if (src.empty()) {
+            float canvas = 0;
+            src = appleicons::icon(it.apple, style, (int)std::lround(px * 0.8047f), &canvas);
+            if (!src.empty() && it.kind == SearchItem::Kind::Setting) tile = (int)IconTileKind::Apple; // раздел «Системных настроек» — сквирклом
         }
-        if (tile == (int)IconTileKind::Original) tile = -1; // «Как есть» — картинка Windows во всю рамку
+        if (!src.empty() && it.kind == SearchItem::Kind::App) {
+            // Программа — плиткой, как в Dock (render/IconTile): двойник на Mac — значок Apple из выгрузки как есть, иначе
+            // значок Windows по настройке «Значки программ Windows» — на подложке Tahoe [M] или обрезанный сквирклом
+            tile = (int)windowsKind;
+            if (appleicons::available()) {
+                const bool aumid = it.icon.rfind(L"aumid:", 0) == 0;
+                const std::wstring apple = appleicons::forWindowsApp(it.title, aumid ? std::wstring() : it.icon, aumid ? it.icon : std::wstring(), style, tilePx);
+                if (!apple.empty()) {
+                    src = apple;
+                    tile = (int)IconTileKind::Apple;
+                }
+            }
+            if (tile == (int)IconTileKind::Original) tile = -1; // «Как есть» — картинка Windows во всю рамку
+        }
+        if (iconSrc_.size() > 4000) iconSrc_.clear(); // не копим бесконечно
+        found = iconSrc_.emplace(std::move(key), IconSrc{std::move(src), tile}).first;
     }
+    const std::wstring& src = found->second.src;
+    const int tile = found->second.tile;
+    if (src.empty()) return nullptr;
     ID2D1Bitmap* b = bitmapFor(src, tile >= 0 ? tilePx : px, framed, tile);
     if (b && box && tile >= 0) *box = 1.0f / fraction;
     return b;
@@ -698,23 +739,36 @@ bool Spotlight::onIconReady(uint64_t id, IconImage& img) {
 float Spotlight::textAt(ID2D1DeviceContext* d2d, const std::wstring& s, float size, DWRITE_FONT_WEIGHT w, float x, float baseline, float maxW,
                         D2D1_COLOR_F c, TextAlign align, bool raw, float trackingPt) {
     if (s.empty()) return 0.0f;
-    Font f = design().font(size, scale(), w, align);
-    if (trackingPt > kDefaultTracking) f.tracking = pt(trackingPt);
-    auto lay = raw ? design().layoutRaw(f, s, std::max(1.0f, maxW), f.lineHeight * 2) : design().layout(f, s, std::max(1.0f, maxW), f.lineHeight * 2);
-    if (!lay) return 0.0f;
-    ComPtr<IDWriteInlineObject> dots;
-    env_.dev->dwrite->CreateEllipsisTrimmingSign(f.format.Get(), &dots);
-    DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
-    lay->SetTrimming(&trim, dots.Get());
-    lay->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-    DWRITE_LINE_METRICS lm{};
-    UINT32 n = 0;
-    lay->GetLineMetrics(&lm, 1, &n);
-    DWRITE_TEXT_METRICS tm{};
-    lay->GetMetrics(&tm);
+    // Разметка строки (DirectWrite: CreateTextLayout, знак многоточия) — дорогая: в сетке «Приложений» ~60 мкс на подпись,
+    // 2 мс на кадр. Запоминается по тексту, кеглю, начертанию, ширине и трекингу; при закрытии Spotlight — забывается
+    std::wstring key = s;
+    key += L'\x1f';
+    key += std::to_wstring(std::lround(size * 100)) + L'/' + std::to_wstring((int)w) + L'/' + std::to_wstring((int)align) + L'/' +
+           std::to_wstring(std::lround(maxW * 4)) + L'/' + std::to_wstring(std::lround(trackingPt > kDefaultTracking ? trackingPt * 100 : -1)) + L'/' +
+           std::to_wstring(std::lround(scale() * 100)) + (raw ? L"r" : L"");
+    auto found = textCache_.find(key);
+    if (found == textCache_.end()) {
+        Font f = design().font(size, scale(), w, align);
+        if (trackingPt > kDefaultTracking) f.tracking = pt(trackingPt);
+        auto lay = raw ? design().layoutRaw(f, s, std::max(1.0f, maxW), f.lineHeight * 2) : design().layout(f, s, std::max(1.0f, maxW), f.lineHeight * 2);
+        if (!lay) return 0.0f;
+        ComPtr<IDWriteInlineObject> dots;
+        env_.dev->dwrite->CreateEllipsisTrimmingSign(f.format.Get(), &dots);
+        DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+        lay->SetTrimming(&trim, dots.Get());
+        lay->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        DWRITE_LINE_METRICS lm{};
+        UINT32 n = 0;
+        lay->GetLineMetrics(&lm, 1, &n);
+        DWRITE_TEXT_METRICS tm{};
+        lay->GetMetrics(&tm);
+        if (textCache_.size() > 3000) textCache_.clear(); // не копим бесконечно
+        found = textCache_.emplace(std::move(key), TextLine{lay, tm.top + lm.baseline, std::min(tm.widthIncludingTrailingWhitespace - f.tracking, maxW)}).first;
+    }
+    const TextLine& line = found->second;
     brush_->SetColor(c);
-    d2d->DrawTextLayout(D2D1::Point2F(x, baseline - (tm.top + lm.baseline)), lay.Get(), brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
-    return std::min(tm.widthIncludingTrailingWhitespace - f.tracking, maxW);
+    d2d->DrawTextLayout(D2D1::Point2F(x, baseline - line.baseline), line.layout.Get(), brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    return line.width;
 }
 
 float Spotlight::textMid(ID2D1DeviceContext* d2d, const std::wstring& s, float size, DWRITE_FONT_WEIGHT w, float x, float centerY, float maxW,
@@ -792,7 +846,8 @@ void Spotlight::drawField(ID2D1DeviceContext* d2d, const RectF& r, float a) {
         right = x - pt(8);
     }
     // [M] Результаты: справа в поле — значок выделенного результата (26 pt в 33 от края)
-    const SearchItem* hit = mode_ == Mode::Search && !edit_.empty() && sel_ >= 0 && sel_ < (int)results_.size() ? &results_[sel_] : nullptr;
+    const SearchItem* hit =
+        mode_ == Mode::Search && !edit_.empty() && !resultsWait_ && sel_ >= 0 && sel_ < (int)results_.size() ? &results_[sel_] : nullptr;
     if (hit) {
         const float isz = pt(t.topIcon), icx = r.right() - pt(t.topIconRight);
         float box = 1;
@@ -823,12 +878,14 @@ void Spotlight::drawField(ID2D1DeviceContext* d2d, const RectF& r, float a) {
     TextEdit::Style st;
     st.text = col(pal.label, a);
     st.selection = col(pal.textSelection, a);
-    st.caret = col(pal.label, a); // [M] курсор ввода Spotlight — белый (в тёмном), не цвета акцента
+    // [M] Курсор ввода Spotlight (снимок Mac): в тёмном — чисто белый, не цвета акцента и не цвета текста; 2 × caretHeight,
+    // середина — на caretDy от середины заглавных; в пустом поле — вплотную перед подсказкой (caretDx от начала текста)
+    st.caret = env_.cfg->isDark() ? D2D1::ColorF(1, 1, 1, a) : col(pal.label, a);
     st.caretWidth = std::max(1.0f, pt(2));
-    const float ch = pt(t.fontSize) * 0.95f;
-    st.caretTop = capY - ch * 0.5f;
-    st.caretBottom = capY + ch * 0.5f;
-    st.emptyCaretDx = -pt(2); // пустое поле — курсор перед подсказкой, чтобы не наезжать на первую букву
+    const float ch = pt(t.caretHeight);
+    st.caretTop = capY - ch * 0.5f + pt(t.caretDy);
+    st.caretBottom = st.caretTop + ch;
+    st.emptyCaretDx = pt(t.caretDx);
     st.endPad = pt(3);
     st.focused = isOpen() && quickEditCell_ < 0; // набирают быстрые клавиши — курсор там
     st.caretOn = blink_.on();
@@ -870,6 +927,8 @@ void Spotlight::drawField(ID2D1DeviceContext* d2d, const RectF& r, float a) {
 }
 
 void Spotlight::drawContent(ID2D1DeviceContext* d2d, float a) {
+    addOn_ = false; // кадр начинается в слое содержимого, без обрезок
+    clipStack_.clear();
     D2D1::Matrix3x2F base;
     d2d->GetTransform(&base);
     float layout = a;
@@ -880,6 +939,7 @@ void Spotlight::drawContent(ID2D1DeviceContext* d2d, float a) {
         d2d->SetTransform(D2D1::Matrix3x2F::Scale(k, k, D2D1::Point2F(pt(maxW_) * 0.5f, pt((float)height_.value()) * 0.5f)) * base);
     }
     drawBody(d2d, layout, a);
+    blend(d2d, false); // назад в слой содержимого — он ляжет поверх через пересчёт
     d2d->SetTransform(base);
 }
 
@@ -922,12 +982,13 @@ void Spotlight::drawBody(ID2D1DeviceContext* d2d, float layout, float a) {
     const float listH = r.h - barH;
     if (listH <= 1 || results_.empty()) return;
     const float reveal = std::clamp(listH / std::max(1.0f, pt(targetHeightPt() - t.barHeight)), 0.0f, 1.0f) * a;
-    d2d->PushAxisAlignedClip(D2D1::RectF(r.x, r.y + barH, r.right(), r.bottom()), D2D1_ANTIALIAS_MODE_ALIASED);
+    pushClip(d2d, D2D1::RectF(r.x, r.y + barH, r.right(), r.bottom()));
     const Ink line = ink(pal.quaternaryLabel, reveal);
     brush_->SetColor(line.color);
     blend(d2d, line.add);
-    d2d->FillRectangle(D2D1::RectF(r.x + pt(t.separatorInset), r.y + barH - std::max(1.0f, scale()) * 0.5f, r.right() - pt(t.separatorInset),
-                                   r.y + barH + std::max(1.0f, scale()) * 0.5f),
+    // [M] Линия — ровно в пиксель сразу под строкой (у Mac — один ряд, без полутона)
+    const float lineY = std::round(r.y + barH);
+    d2d->FillRectangle(D2D1::RectF(r.x + pt(t.separatorInset), lineY, r.right() - pt(t.separatorInset), lineY + std::max(1.0f, scale())),
                        brush_.Get());
     blend(d2d, false);
     drawChips(d2d, r, reveal);
@@ -937,7 +998,7 @@ void Spotlight::drawBody(ID2D1DeviceContext* d2d, float layout, float a) {
     const float top = r.y + resultsTop();
     const float content = pt(t_resultsContent()), visible = r.y + pt(targetHeightPt()) - top;
     const bool scrolls = content > visible + 1;
-    d2d->PushAxisAlignedClip(D2D1::RectF(r.x, top, r.right(), r.bottom()), D2D1_ANTIALIAS_MODE_ALIASED);
+    pushClip(d2d, D2D1::RectF(r.x, top, r.right(), r.bottom()));
     const float rh = pt(t.rowHeight);
     for (size_t i = 0; i < results_.size(); ++i) {
         const float y = top + (float)i * rh - scroll_.value();
@@ -987,7 +1048,7 @@ void Spotlight::drawBody(ID2D1DeviceContext* d2d, float layout, float a) {
                     TextAlign::Leading, ownSub && it.system);
         }
     }
-    d2d->PopAxisAlignedClip();
+    popClip(d2d);
     // Полоса прокрутки — как у панелей режимов
     if (scrolls) {
         const float w = pt(t.scrollerKnob), inset = pt(t.scrollerInset);
@@ -1001,7 +1062,7 @@ void Spotlight::drawBody(ID2D1DeviceContext* d2d, float layout, float a) {
         brush_->SetColor(col(kc, reveal));
         d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(kx, ky, kx + w, ky + knob), w * 0.5f, w * 0.5f), brush_.Get());
     }
-    d2d->PopAxisAlignedClip();
+    popClip(d2d);
 }
 
 std::vector<RECT> Spotlight::hitRects() {

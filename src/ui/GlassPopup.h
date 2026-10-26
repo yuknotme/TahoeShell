@@ -64,6 +64,11 @@ public:
     // тогда сначала — обратно в sRGB (inverseBackdrop). Без этого пересчитывается только содержимое — стекло остальных
     // окон подобрано прямо в цветах монитора (render/ColorProfile.h). Задать до первого show()
     bool colorManaged = false;
+    // Вместе с colorManaged (Spotlight): стекло — сразу в цветах монитора (в шейдере, DisplayTransform; профиль сложнее
+    // матрицы — эффектом по кадру до содержимого), содержимое — своим слоем через пересчёт поверх стекла, а «светящееся»
+    // (прибавка серого к стеклу, addTarget) — прямо в цветах монитора. [M] Так у Mac: подпись над стеклом — стекло +123
+    // во всех трёх каналах цвета монитора; прибавка в sRGB после пересчёта красному давала меньше (текст бирюзовее)
+    bool vibrantDisplay = false;
     // Пружины появления/исчезновения; nullptr — как у Пункта управления
     const SpringParams* openSpring = nullptr;
     const SpringParams* closeSpring = nullptr;
@@ -79,6 +84,14 @@ public:
     std::function<void()> onHidden;
     // Нажатие кнопки мыши где угодно на экране (из потока хуков): закрывает окна, по которым промахнулись
     static void onGlobalMouse(WPARAM msg, POINT pt);
+    // Время отрисовки кадров (процессор: стекло, содержимое, показ) — для самопроверки плавности
+    struct RenderStats {
+        int frames = 0;
+        double sumMs = 0, maxMs = 0;
+        double glassMs = 0, contentMs = 0, layerMs = 0, presentMs = 0; // суммы по частям кадра
+    };
+    const RenderStats& renderStats() const { return stats_; }
+    void resetRenderStats() { stats_ = {}; }
 
 protected:
     // Всё ниже — в координатах содержимого, в пикселях (pt(…) переводит из pt)
@@ -102,6 +115,10 @@ protected:
     virtual void onActivated(bool active) {}
     // Окно закрывается (hide: щелчок мимо, уход фокуса, Esc) — до анимации исчезновения
     virtual void onHide() {}
+    // Во время drawContent при vibrantDisplay: поверхность в цветах монитора (туда — прибавка «светящегося») и цель
+    // обычного содержимого (слой с пересчётом); без vibrantDisplay addTarget — nullptr
+    ID2D1Bitmap1* addTarget() const { return addTarget_; }
+    ID2D1Image* contentTarget() const { return contentTarget_; }
 
     // Стеклянная фигура в координатах содержимого; clip — обрезка прямоугольником (координаты содержимого, px);
     // blobs — круги, слитые с ней «жидко» (одна форма с общим краем, линзой и тенью)
@@ -144,7 +161,11 @@ bool testMode_ = false;
     ComPtr<ID2D1Bitmap1> bgFlatBitmap_, bgOutBitmap_;
     ComPtr<ID3D11ShaderResourceView> bgMipSrv_;
     BackdropView inverseBackdrop(ID3D11Texture2D* region, BackdropView bg);
-    ColorLayer contentColor_; // пересчёт цвета содержимого (без стекла) — у остальных окон
+    ColorLayer contentColor_; // пересчёт цвета содержимого (без стекла) — у остальных окон и при vibrantDisplay
+    DisplayTransform displayTx_; // vibrantDisplay: стекло — в цвета монитора в шейдере
+    bool displayTxOn_ = false;
+    ID2D1Bitmap1* addTarget_ = nullptr;
+    ID2D1Image* contentTarget_ = nullptr;
     Backdrop* backdrop_ = nullptr;
     std::map<Backdrop*, int> regions_;
     float scale_ = 1, margin_ = 0;
@@ -155,6 +176,7 @@ bool testMode_ = false;
     std::vector<RECT> lastRects_;
     std::wstring snapshotPath_;
     std::function<void()> snapshotDone_;
+    RenderStats stats_;
 };
 
 } // namespace tahoe

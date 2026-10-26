@@ -449,11 +449,13 @@ struct SpotlightTheme {
     float radius = 28;              // радиус раскрытой панели (капсула — по высоте)
     float iconX = 30, iconSize = 22;
     float textX = 59, fontSize = 26;
-    float fontTracking = 0.22f;     // [M] трекинг поля, pt (у Mac — опубликованная таблица Apple: 26 pt → +0.22)
+    float fontTracking = 0.4f;      // [M] трекинг поля, pt (снимок Mac: «Поиск Spotlight» 179 px)
+    float caretHeight = 30, caretDx = 1, caretDy = -0.7f; // [M] курсор ввода поля: высота, сдвиг в пустом поле, сдвиг середины
     // Кнопки «каплей» [M]: перемычки — сглаженный минимум шириной liquidSmooth pt; круги выходят из-под края строки —
     // первый из точки на liquidOffset pt левее своего места, остальные сжатой цепочкой (шаг × liquidCompress), радиус
     // растёт от liquidStart своего
     float liquidSmooth = 30, liquidStart = 0.3f, liquidOffset = 57, liquidCompress = 0.5f;
+    float liquidSmoothBack = 44; // уходя в строку (или в панель), круги сливаются шире — цепочка до конца одна капля
     float liquidDepth = 60, liquidRamp = 40; // круг глубже под краем строки — не сливается с ней (край не вспухает)
     float glyphBlur = 4;            // значок кнопки проступает из расфокуса такой силы, pt
     float appsWidth = 844, appsHeight = 577; // [M] панель «Приложений» шире строки (у остальных режимов — width × browseHeight)
@@ -462,7 +464,7 @@ struct SpotlightTheme {
     float scrollerKnob = 11, scrollerInset = 3, scrollerMinKnob = 28, scrollerAlpha = 0.36f; // её ползунок
     // [M] В тёмном оформлении текст, символы и линии «светятся» — к стеклу прибавляется серый (plus-lighter): основной текст,
     // вторичный (подсказка, значки), третичный, линии, текст плашек; 0 — обычным наложением
-    float vibrantLabel = 0.83f, vibrantSecondary = 0.51f, vibrantTertiary = 0.3f, vibrantSeparator = 0.14f, vibrantChip = 0.54f;
+    float vibrantLabel = 0.83f, vibrantSecondary = 0.482f, vibrantTertiary = 0.3f, vibrantSeparator = 0.157f, vibrantChip = 0.54f;
     // и плашки — тоже прибавкой серого: плашка-фильтр, метка категории, клавиши-плашки, плашка автодополнения
     float vibrantChipFill = 0.035f, vibrantToken = 0.12f, vibrantKeycap = 0.06f, vibrantCompletion = 0.1f;
     float rowHeight = 57, rowIcon = 32, rowIconX = 36, rowTextX = 71.5f;
@@ -790,13 +792,14 @@ struct Motion {
         // Кнопки режимов [M]: повели мышью — через buttonsDelay строка укорачивается (buttonsBar), ещё через buttonsCircles
         // из-под её края выходят круги — каждый своей пружиной (ближний — buttonsFirst, дальний — buttonsLast, затухание
         // buttonsDamping); перемычка круга i тает с liquidFrom + i·liquidStep за liquidTime (с от начала выхода). Значки
-        // кругов проявляются с glyphFrom за glyphTime. Напечатали (или открыли Spotlight с
-        // кнопками) — через buttonsBackDelay круги уходят в строку (buttonsBack), строка удлиняется (buttonsBarBack);
-        // в панель режима — buttonsAbsorb
+        // кругов проявляются с glyphFrom за glyphTime. Напечатали — через buttonsBackDelay круги уходят в строку
+        // (buttonsBack; перемычки нарастают за liquidMerge), строка удлиняется (buttonsBarBack); результаты раскрываются,
+        // когда от укорочения строки осталось resultsAfterBar; в панель режима — buttonsAbsorb
         SpringParams buttonsBar{0.36, 0.63}, buttonsBarBack{0.32, 1.0}, buttonsBack{0.16, 1.0}, buttonsAbsorb{0.35, 1.0};
         double buttonsFirst = 0.23, buttonsLast = 0.55, buttonsDamping = 0.65;
         double buttonsDelay = 0.055, buttonsCircles = 0.05, buttonsBackDelay = 0.08;
         double liquidFrom = 0.22, liquidStep = 0.03, liquidTime = 0.14, glyphFrom = 0.26, glyphTime = 0.16;
+        double liquidMerge = 0.05, resultsAfterBar = 0.15;
     } spotlight;
     struct {
         double tooltipDelay = 0.6;  // подсказка значка в полосе скрытых значков, с
