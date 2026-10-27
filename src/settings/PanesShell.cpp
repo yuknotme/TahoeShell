@@ -783,6 +783,11 @@ void registerShellPanes(Registry& r) {
                       return std::string(m == TrayPopupTheme::Icons::Monochrome ? "monochrome" : m == TrayPopupTheme::Icons::Color ? "color" : "menuBar");
                   },
                   [c](const std::string& v) { c.setUser("theme.trayPopup.icons", Json(v)); }),
+            // Не из macOS: сколько значков в ряду полосы под стрелкой, остальные — рядами ниже
+            popup("tray.columns", L"Значков в ряду под стрелкой",
+                  {opt("4", L"4"), opt("5", L"5"), opt("6", L"6"), opt("7", L"7"), opt("8", L"8"), opt("10", L"10"), opt("12", L"12")},
+                  [&th] { return std::to_string(th.trayPopup.maxColumns); },
+                  [c](const std::string& v) { c.setUser("theme.trayPopup.maxColumns", Json((double)std::stoi(v))); }),
         }));
         return p;
     });

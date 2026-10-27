@@ -587,7 +587,7 @@ struct SettingsTheme {
 struct TrayPopupTheme {
     enum class Icons { MenuBar, Monochrome, Color } icons = Icons::MenuBar; // вид значков: как в строке меню или свой
     float padding = 4;           // поле вокруг ряда значков
-    int maxColumns = 12;         // дальше — следующий ряд
+    int maxColumns = 6;          // значков в ряду, дальше — следующий ряд вниз (настройка «Значков в ряду»)
     float radius = 18.5f;
     float offsetY = 6;           // зазор между строкой меню и полосой
     float screenMargin = 8;      // у края экрана полоса сдвигается внутрь

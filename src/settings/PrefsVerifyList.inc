@@ -66,6 +66,7 @@
 {"menubar", "mb.wifi"},
 {"menubar", "tray.style"},
 {"menubar", "tray.popup"},
+{"menubar", "tray.columns"},
 {"mouse", "mouse.speed"},
 {"mouse", "mouse.double"},
 {"mouse", "mouse.wheel"},

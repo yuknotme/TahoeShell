@@ -35,9 +35,11 @@ void TrayPopup::build() {
     // Порядок — как был бы в строке меню: там первый добавленный значок правее всех, новые появляются слева
     std::reverse(list.begin(), list.end());
     const int n = (int)list.size();
-    // Рядов — сколько нужно при maxColumns, а значки — поровну по рядам (18 значков — 9 + 9, а не 12 + 6)
-    const int rows = std::max(1, (n + std::max(1, tp.maxColumns) - 1) / std::max(1, tp.maxColumns));
-    const int cols = std::max(1, (n + rows - 1) / rows);
+    // В ряду — maxColumns значков (меньше — одним рядом), остальные — следующими рядами вниз; последний ряд — сколько
+    // осталось, от левого края. Сколько в ряду — «Системные настройки» → «Строка меню» (пользователь: «по 6 в ряд,
+    // дальше вниз»; было — поровну по рядам до 12, полоса выходила длинной)
+    const int cols = std::max(1, std::min(n, std::max(1, tp.maxColumns)));
+    const int rows = std::max(1, (n + cols - 1) / cols);
     float barW = tp.padding * 2 + cols * slotW;
     if (n == 0) {
         Font f = design().font(tp.emptyFont, 1.0f); // ширина надписи в pt
