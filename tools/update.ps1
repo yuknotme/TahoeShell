@@ -8,6 +8,15 @@
 # лежит установленный TahoeShell (запущенный или из автозапуска), файлами из архива.
 param([string]$Target, [switch]$Quiet)
 $ErrorActionPreference = 'Stop'
+# Ключ входа в GitHub — тот же, что у git (Git Credential Manager; без входа откроет окно GitHub). Запрос — через файл:
+# из PowerShell 5 по конвейеру git получает его искажённым («credential missing protocol field»)
+function GitHubToken {
+    $t = Join-Path $env:TEMP ("tahoe-cred-{0}.txt" -f [guid]::NewGuid())
+    [IO.File]::WriteAllText($t, "protocol=https`nhost=github.com`n`n", (New-Object Text.UTF8Encoding $false))
+    try { $out = cmd /c "git credential fill < `"$t`"" 2>$null } finally { Remove-Item $t -ErrorAction SilentlyContinue }
+    return ($out | Where-Object { $_ -like 'password=*' } | Select-Object -First 1) -replace '^password=', ''
+}
+
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $here = $PSScriptRoot
 
@@ -59,8 +68,7 @@ try {
         $env:Path += ';C:\Program Files\Git\cmd'
     }
     Write-Host 'Проверяю GitHub… (в первый раз откроется окно входа в GitHub)'
-    $cred = "protocol=https`nhost=github.com`n`n" | git credential fill
-    $token = ($cred | Where-Object { $_ -like 'password=*' }) -replace '^password=', ''
+    $token = GitHubToken
     if (-not $token) { Done 'Не удалось войти в GitHub.' 1 }
     $h = @{ Authorization = "Bearer $token"; Accept = 'application/vnd.github+json'; 'User-Agent' = 'TahoeShell-update' }
     $rel = Invoke-RestMethod -Headers $h "https://api.github.com/repos/$($info.repo)/releases/latest"

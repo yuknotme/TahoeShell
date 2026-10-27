@@ -8,6 +8,15 @@
 # -Force — выложить заново, даже если выпуск этой версии уже есть.
 param([switch]$Force)
 $ErrorActionPreference = 'Stop'
+# Ключ входа в GitHub — тот же, что у git (Git Credential Manager; без входа откроет окно GitHub). Запрос — через файл:
+# из PowerShell 5 по конвейеру git получает его искажённым («credential missing protocol field»)
+function GitHubToken {
+    $t = Join-Path $env:TEMP ("tahoe-cred-{0}.txt" -f [guid]::NewGuid())
+    [IO.File]::WriteAllText($t, "protocol=https`nhost=github.com`n`n", (New-Object Text.UTF8Encoding $false))
+    try { $out = cmd /c "git credential fill < `"$t`"" 2>$null } finally { Remove-Item $t -ErrorAction SilentlyContinue }
+    return ($out | Where-Object { $_ -like 'password=*' } | Select-Object -First 1) -replace '^password=', ''
+}
+
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $work = Join-Path $root 'build-release'
 New-Item -ItemType Directory -Force $work | Out-Null
@@ -25,9 +34,8 @@ try {
     if ($remote -notmatch 'github\.com[/:]([^/]+)/(.+?)(\.git)?$') { throw "origin — не GitHub: $remote" }
     $repo = "$($Matches[1])/$($Matches[2])"
 
-    # Вход в GitHub — тот же, что у git push (Git Credential Manager)
-    $cred = "protocol=https`nhost=github.com`n`n" | git credential fill
-    $token = ($cred | Where-Object { $_ -like 'password=*' }) -replace '^password=', ''
+    # Вход в GitHub — тот же, что у git push
+    $token = GitHubToken
     if (-not $token) { throw 'Нет входа в GitHub (git credential fill)' }
     $api = "https://api.github.com/repos/$repo"
     $h = @{ Authorization = "Bearer $token"; Accept = 'application/vnd.github+json'; 'User-Agent' = 'TahoeShell-release' }
