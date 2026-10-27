@@ -716,6 +716,30 @@ void registerSystemPanes(Registry& r) {
             searchUpdates(FindWindowW(L"TahoeShell.SettingsApp", nullptr));
             searching = true;
         }
+        // Не из macOS: обновление самого TahoeShell с GitHub (docs/architecture.md → «GitHub и обновления») — есть, если
+        // программа поставлена из выпуска (рядом с exe — update.ps1 и update.json). Обновлятор закрывает TahoeShell
+        // (и это окно), заменяет программу и запускает её снова
+        {
+            wchar_t exe[MAX_PATH * 2] = {};
+            GetModuleFileNameW(nullptr, exe, (DWORD)std::size(exe));
+            std::wstring dir = exe;
+            dir = dir.substr(0, dir.find_last_of(L'\\'));
+            const std::wstring script = dir + L"\\update.ps1";
+            if (GetFileAttributesW(script.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                bool ok = false;
+                const Json v = Json::parse(readFileUtf8(dir + L"\\update.json", &ok));
+                const std::wstring ver = ok && v["version"].isNumber() ? std::to_wstring((long long)v["version"].num()) : std::wstring(L"?");
+                p.groups.push_back(group({button("update.tahoe", lang::trf(L"TahoeShell — версия {0}", {ver}), L"Обновить…",
+                                                 [script] {
+                                                     const std::wstring args = L"-NoProfile -ExecutionPolicy Bypass -File \"" + script + L"\"";
+                                                     ShellExecuteW(nullptr, L"open", L"powershell.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
+                                                     // Окно настроек — тот же exe: закрыться, чтобы обновлятор мог его заменить
+                                                     PostMessageW(FindWindowW(L"TahoeShell.SettingsApp", nullptr), WM_CLOSE, 0, 0);
+                                                 },
+                                                 L"Последняя версия — с GitHub; настройки, шрифты и значки остаются.")},
+                                         L"TahoeShell"));
+            }
+        }
         if (searching) {
             Row r0 = info("update.status", L"Проверка наличия обновлений…", L"");
             r0.spinner = true;

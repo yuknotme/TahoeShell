@@ -68,6 +68,10 @@ C++/WinRT (из Windows SDK) для Windows.Graphics.Capture. Внешних з�
   проверки), `--appstore-check <папка>` —
   поиск App Store на известных программах (сеть; выгрузку пользователя не трогает). Название папки в `--self-test` в
   кавычках — с двойной `\\` на конце, иначе кавычка экранируется.
+- GitHub и обновления (`docs/architecture.md` → «GitHub и обновления»): коммит на main сам уходит на GitHub и
+  выпускается (`tools/git-hooks/post-commit` → `tools/release.ps1`, журнал `build-release\release.log`); выпуск вручную —
+  `powershell -ExecutionPolicy Bypass -File tools\release.ps1 [-Force]`. Второй ПК обновляется «Обновление ПО» в
+  настройках или «Обновить TahoeShell.cmd» (`tools/update.ps1`).
 - Перед запуском нужно закрыть MyDockFinder — он тоже прячет панель задач и конфликтует.
 
 ## Правила кода

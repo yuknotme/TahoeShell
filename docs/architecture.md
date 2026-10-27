@@ -1340,3 +1340,24 @@ exe не в облаке). Проверка из командной строки
 «Тёмное» меняют её саму — оболочка всегда в теме Windows), `EnableClipboardHistory`, задача автозапуска (той же
 командой, что у «Системных настроек»), отметка `setup-done`. Самопроверка и снимки (`--self-test`, `--snapshot --pane …`)
 пишут в свою папку, систему не трогают и личные настройки не читают (`Config::ignoreUserForTest` — как на новом ПК).
+
+## GitHub и обновления
+
+Репозиторий — github.com/yuknotme/TahoeShell (закрытый; шрифтов SF Pro и значков Apple в нём нет — `.gitignore`, их
+нельзя распространять). Вход с ПК — Git Credential Manager (окно входа GitHub, один раз).
+- **Каждый коммит на main** — `tools/git-hooks/post-commit` (подключается один раз: `git config core.hooksPath
+  tools/git-hooks`): в фоне `git push`, затем `tools/release.ps1`. Журналы — `build-release\push.log`, `release.log`.
+- **Выпуск** (`tools/release.ps1`): закоммиченный HEAD в отдельной копии проекта (`git worktree` → `build-release\src`),
+  сборка в `build-release\out` — незакоммиченные правки в выпуск не попадают, запущенная оболочка (`build\Release`) не
+  мешает. Архив `TahoeShell-update.zip`: `TahoeShell.exe`, `config`, `update.ps1`, «Обновить TahoeShell.cmd», `update.json`
+  (репозиторий, версия — число коммитов, коммит). Выпуск GitHub `v<число>` со списком коммитов с прошлого. Вход в API —
+  тот же токен, что у git (`git credential fill`). Два коммита подряд — второй выпуск ждёт первого (мьютекс).
+- **Обновление на другом ПК** (`tools/update.ps1`, лежит в папке программы): «Системные настройки» → «Основные» →
+  «Обновление ПО» → «TahoeShell — версия N» → «Обновить…» или «Обновить TahoeShell.cmd». Последний выпуск с GitHub (вход —
+  Git Credential Manager; без Git для Windows предлагает поставить его через winget), новее установленного — TahoeShell
+  закрывается штатно (WM_CLOSE окну `TahoeShell.App`), `TahoeShell.exe` и `config` заменяются (свои файлы в config
+  остаются), запуск снова — через задачу автозапуска или сам exe. Личные настройки (`%LOCALAPPDATA%\TahoeShell`), шрифты
+  (`fonts`) и значки (`AppleIcons`) не трогаются.
+- **Первый раз** на ПК со старой версией без обновлятора: скачать `TahoeShell-update.zip` со страницы выпусков GitHub,
+  распаковать куда угодно и запустить «Обновить TahoeShell.cmd» оттуда — он найдёт установленный TahoeShell (запущенный
+  или из автозапуска) и обновит его файлами из архива.

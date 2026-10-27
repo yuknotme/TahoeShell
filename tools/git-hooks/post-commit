@@ -1,0 +1,18 @@
+#!/bin/sh
+# После каждого коммита на main (docs/architecture.md → «GitHub и обновления»):
+#  1) коммит уходит на GitHub — в фоне, коммит не ждёт сети;
+#  2) этот же коммит собирается в отдельной папке build-release (запущенную оболочку не трогает) и выкладывается
+#     выпуском GitHub — второй ПК обновляется из него («Обновление ПО» в «Системных настройках»).
+# Подключение (один раз на ПК): git config core.hooksPath tools/git-hooks
+# Выпуск без сборки: TAHOE_NO_RELEASE=1 git commit …
+branch=$(git rev-parse --abbrev-ref HEAD)
+[ "$branch" = "main" ] || exit 0
+root=$(git rev-parse --show-toplevel)
+mkdir -p "$root/build-release"
+(
+    git push --quiet origin main >>"$root/build-release/push.log" 2>&1
+    if [ -z "$TAHOE_NO_RELEASE" ]; then
+        powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "$root/tools/release.ps1" >>"$root/build-release/release.log" 2>&1
+    fi
+) </dev/null >/dev/null 2>&1 &
+exit 0

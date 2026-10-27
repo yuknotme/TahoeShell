@@ -1,0 +1,85 @@
+﻿# Выпуск TahoeShell на GitHub (docs/architecture.md → «GitHub и обновления»): собрать последний коммит и выложить
+# выпуском (Release) с архивом TahoeShell-update.zip — из него обновляется второй ПК (tools/update.ps1).
+#   .\tools\release.ps1 [-Force]
+# Запускается сам после каждого коммита на main (tools/git-hooks/post-commit), журнал — build-release\release.log.
+# Собирается ровно закоммиченное: отдельная копия проекта build-release\src (git worktree) и своя папка сборки
+# build-release\out — незакоммиченные правки в выпуск не попадают, запущенную оболочку (build\Release) сборка не трогает.
+# В архиве только программа, стандартные настройки (config) и обновлятор — без шрифтов SF Pro и значков Apple.
+# -Force — выложить заново, даже если выпуск этой версии уже есть.
+param([switch]$Force)
+$ErrorActionPreference = 'Stop'
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$work = Join-Path $root 'build-release'
+New-Item -ItemType Directory -Force $work | Out-Null
+
+# Два коммита подряд — второй выпуск ждёт первого (одна папка сборки)
+$mutex = New-Object System.Threading.Mutex($false, 'Local\TahoeShellRelease')
+[void]$mutex.WaitOne()
+try {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    Write-Host "== $(Get-Date -Format 's')"
+    $sha = (git -C $root rev-parse HEAD).Trim()
+    $count = [int](git -C $root rev-list --count HEAD).Trim()
+    $tag = "v$count"
+    $remote = (git -C $root remote get-url origin).Trim()
+    if ($remote -notmatch 'github\.com[/:]([^/]+)/(.+?)(\.git)?$') { throw "origin — не GitHub: $remote" }
+    $repo = "$($Matches[1])/$($Matches[2])"
+
+    # Вход в GitHub — тот же, что у git push (Git Credential Manager)
+    $cred = "protocol=https`nhost=github.com`n`n" | git credential fill
+    $token = ($cred | Where-Object { $_ -like 'password=*' }) -replace '^password=', ''
+    if (-not $token) { throw 'Нет входа в GitHub (git credential fill)' }
+    $api = "https://api.github.com/repos/$repo"
+    $h = @{ Authorization = "Bearer $token"; Accept = 'application/vnd.github+json'; 'User-Agent' = 'TahoeShell-release' }
+
+    $exists = $null
+    try { $exists = Invoke-RestMethod -Headers $h "$api/releases/tags/$tag" } catch {}
+    if ($exists -and -not $Force) { Write-Host "Выпуск $tag уже есть"; return }
+    $prev = $null
+    try { $prev = Invoke-RestMethod -Headers $h "$api/releases/latest" } catch {}
+
+    # Копия проекта на этом коммите (первый раз — создать, потом — только перейти: сборка дособирает изменённое)
+    $src = Join-Path $work 'src'
+    if (-not (Test-Path (Join-Path $src '.git'))) { git -C $root worktree add --detach $src $sha | Out-Host }
+    else { git -C $src checkout --detach --force $sha | Out-Host }
+    if ($LASTEXITCODE -ne 0) { throw 'git worktree: не удалось' }
+
+    $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+    $cmake = Join-Path $vs 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
+    $out = Join-Path $work 'out'
+    & $cmake -S $src -B $out -G 'Visual Studio 17 2022' -A x64 | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'cmake: настройка не удалась' }
+    & $cmake --build $out --config Release -- /nologo /verbosity:minimal | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'сборка не удалась' }
+
+    # Пакет обновления: программа, config, обновлятор и сведения о версии
+    $pkg = Join-Path $work 'pkg'
+    if (Test-Path $pkg) { Remove-Item -Recurse -Force $pkg }
+    New-Item -ItemType Directory -Force $pkg | Out-Null
+    Copy-Item (Join-Path $out 'Release\TahoeShell.exe') $pkg
+    Copy-Item (Join-Path $src 'config') (Join-Path $pkg 'config') -Recurse
+    Copy-Item (Join-Path $src 'tools\update.ps1') $pkg
+    Copy-Item (Join-Path $src 'tools\Обновить TahoeShell.cmd') $pkg
+    $info = [ordered]@{ repo = $repo; version = $count; tag = $tag; commit = $sha; date = (Get-Date -Format 's') }
+    [IO.File]::WriteAllText((Join-Path $pkg 'update.json'), ($info | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
+    $zip = Join-Path $work 'TahoeShell-update.zip'
+    if (Test-Path $zip) { Remove-Item -Force $zip }
+    tar -a -c -f $zip -C $pkg . | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'tar: архив не собрался' }
+
+    # Что нового — заголовки коммитов с прошлого выпуска
+    $range = if ($prev -and $prev.target_commitish -match '^[0-9a-f]{40}$') { "$($prev.target_commitish)..$sha" } else { "-20 $sha" }
+    $notes = (git -C $root log --format='- %s' $range.Split(' ')) -join "`n"
+    if ($exists) { Invoke-RestMethod -Method Delete -Headers $h "$api/releases/$($exists.id)" | Out-Null }
+    $body = @{ tag_name = $tag; target_commitish = $sha; name = "TahoeShell $count"; body = $notes } | ConvertTo-Json
+    $rel = Invoke-RestMethod -Method Post -Headers $h -Uri "$api/releases" -ContentType 'application/json; charset=utf-8' `
+        -Body ([Text.Encoding]::UTF8.GetBytes($body))
+    $up = "https://uploads.github.com/repos/$repo/releases/$($rel.id)/assets?name=TahoeShell-update.zip"
+    Invoke-RestMethod -Method Post -Headers $h -Uri $up -ContentType 'application/zip' -InFile $zip | Out-Null
+    Write-Host ("Выпуск {0} готов: {1:N1} МБ, {2}" -f $tag, ((Get-Item $zip).Length / 1MB), $rel.html_url)
+} catch {
+    Write-Host "ОШИБКА: $_"
+    exit 1
+} finally {
+    $mutex.ReleaseMutex()
+}

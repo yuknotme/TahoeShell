@@ -23,6 +23,16 @@ New-Item -ItemType Directory -Force $dest | Out-Null
 # 1. Программа и настройки по умолчанию. Личных настроек (user.json) в config нет — они в %LOCALAPPDATA%\TahoeShell
 Copy-Item $exe $dest
 Copy-Item (Join-Path $root 'config') (Join-Path $dest 'config') -Recurse
+# Обновлятор (docs/architecture.md → «GitHub и обновления»): «Обновить TahoeShell.cmd» и «Обновление ПО» в настройках
+# берут новые выпуски с GitHub. Версия — число коммитов, как у выпусков (tools/release.ps1)
+Copy-Item (Join-Path $root 'tools\update.ps1') $dest
+Copy-Item (Join-Path $root 'tools\Обновить TahoeShell.cmd') $dest
+$remote = (git -C $root remote get-url origin 2>$null)
+if ($remote -match 'github\.com[/:]([^/]+)/(.+?)(\.git)?$') {
+    $info = [ordered]@{ repo = "$($Matches[1])/$($Matches[2])"; version = [int](git -C $root rev-list --count HEAD); tag = '';
+                        commit = (git -C $root rev-parse HEAD); date = (Get-Date -Format 's') }
+    [IO.File]::WriteAllText((Join-Path $dest 'update.json'), ($info | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
+}
 
 # 2. Шрифты: SF Pro (переменный — с символами SF Symbols), SF Pro Text и SF Pro Display — прямые начертания (курсив
 #    оболочке не нужен). Программа берёт их из папки fonts сама, в Windows не устанавливает (render/Draw2D → appFontCollection)
