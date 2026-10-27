@@ -35,7 +35,31 @@ bool reallyFullscreen(const RECT& mon) {
 }
 }
 
-void AppBar::setSuppressFullscreen(bool on) { g_suppressFullscreen = on; }
+AppBar::AppBar() { g_bars.push_back(this); }
+
+AppBar::~AppBar() {
+    remove();
+    g_bars.erase(std::remove(g_bars.begin(), g_bars.end(), this), g_bars.end());
+}
+
+void AppBar::setSuppressFullscreen(bool on) {
+    g_suppressFullscreen = on;
+    for (AppBar* b : g_bars) b->evaluateFullscreen();
+}
+
+void AppBar::setActiveFullscreen(HMONITOR monitor) {
+    for (AppBar* b : g_bars) {
+        const bool fs = monitor && !IsRectEmpty(&b->monitor_) && MonitorFromRect(&b->monitor_, MONITOR_DEFAULTTONULL) == monitor;
+        if (fs == b->activeFullscreen_) continue;
+        b->activeFullscreen_ = fs;
+        b->evaluateFullscreen();
+    }
+}
+
+void AppBar::track(const RECT& monitor) {
+    monitor_ = monitor;
+    evaluateFullscreen();
+}
 
 void AppBar::recheckFullscreen() {
     for (AppBar* b : g_bars)
@@ -43,10 +67,10 @@ void AppBar::recheckFullscreen() {
 }
 
 void AppBar::evaluateFullscreen() {
-    const bool fs = systemFullscreen_ && !g_suppressFullscreen && reallyFullscreen(monitor_);
+    const bool fs = !g_suppressFullscreen && (activeFullscreen_ || (systemFullscreen_ && reallyFullscreen(monitor_)));
     if (fs == reportedFullscreen_) return;
     reportedFullscreen_ = fs;
-    TLOG("appbar: fullscreen %d (windows says %d)", fs ? 1 : 0, systemFullscreen_ ? 1 : 0);
+    TLOG("appbar: fullscreen %d (windows says %d, active window %d)", fs ? 1 : 0, systemFullscreen_ ? 1 : 0, activeFullscreen_ ? 1 : 0);
     if (fullscreenCb_) fullscreenCb_(fs);
 }
 
@@ -65,7 +89,6 @@ bool AppBar::reserve(UINT edge, const RECT& monitor, int thickness) {
         hwnd_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kClass, L"", WS_POPUP,
                                 0, 0, 0, 0, nullptr, nullptr, inst, this);
         if (!hwnd_) return false;
-        g_bars.push_back(this);
     }
     if (!registered_) {
         APPBARDATA abd{sizeof(abd)};
@@ -119,7 +142,11 @@ void AppBar::remove() {
     if (hwnd_) {
         DestroyWindow(hwnd_);
         hwnd_ = nullptr;
-        g_bars.erase(std::remove(g_bars.begin(), g_bars.end(), this), g_bars.end());
+    }
+    // Без резерва Windows больше ничего не сообщит — её прежнее «полноэкранная программа» не держит панель спрятанной
+    if (systemFullscreen_) {
+        systemFullscreen_ = false;
+        evaluateFullscreen();
     }
 }
 

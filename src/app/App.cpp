@@ -409,6 +409,24 @@ bool looksMaximized(HWND h) {
 
 // Окно программы для «Погружения»: окно панели задач или растянутое на рабочую область (у части программ главное окно
 // принадлежит скрытому владельцу — панели задач его не видно, а развёрнуто именно оно)
+// Полноэкранная программа: окно закрывает весь свой монитор и это не обычное развёрнутое окно с заголовком (видео во
+// весь экран в браузере, игра, демонстрация экрана Discord во весь экран)
+bool fullscreenWindow(HWND h) {
+    if (!h || !IsWindowVisible(h) || IsIconic(h)) return false;
+    DWORD cloaked = 0;
+    if (SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) return false;
+    const LONG style = GetWindowLongW(h, GWL_STYLE), ex = GetWindowLongW(h, GWL_EXSTYLE);
+    if ((style & WS_CHILD) || (ex & WS_EX_TRANSPARENT)) return false;
+    if ((style & WS_CAPTION) == WS_CAPTION) return false;                // окно с заголовком Windows
+    if (IsZoomed(h) && (style & WS_THICKFRAME)) return false;           // развёрнутое со своим заголовком (Chromium)
+    MONITORINFO mi{sizeof(mi)};
+    if (!GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONULL), &mi)) return false;
+    RECT r{};
+    GetWindowRect(h, &r);
+    const RECT& m = mi.rcMonitor;
+    return r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom;
+}
+
 bool immersiveCandidate(HWND h) {
     if (WindowTracker::isTaskbarWindow(h)) return true;
     const LONG ex = GetWindowLongW(h, GWL_EXSTYLE);
@@ -453,6 +471,9 @@ HWND App::maximizedUnderBar(const MenuBar& bar) const {
 }
 
 void App::updateImmersive() {
+    // Полноэкранная программа на мониторе активного окна — строка меню и Dock там прячутся (AppBar), в любом режиме
+    HWND fg = activeAppWindow();
+    AppBar::setActiveFullscreen(fullscreenWindow(fg) ? MonitorFromWindow(fg, MONITOR_DEFAULTTONULL) : nullptr);
     const bool on = cfg_.theme().immersive;
     immersiveWaiting_ = false;
     for (auto& b : bars_) {

@@ -311,6 +311,7 @@ void Dock::positionWindows() {
             appBar_.reserve(edge_ == DockEdge::Left ? ABE_LEFT : edge_ == DockEdge::Right ? ABE_RIGHT : ABE_BOTTOM, monitor_.rect, thickness);
         } else {
             appBar_.remove();
+            appBar_.track(monitor_.rect); // полноэкранная программа прячет Dock и без резерва (AppBar::setActiveFullscreen)
         }
     }
     // Где Dock стоит вдоль края: внизу — посередине экрана; слева и справа — посередине рабочей области по высоте (под
