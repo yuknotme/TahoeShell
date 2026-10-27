@@ -836,6 +836,10 @@ public:
     const Theme& theme() const { return theme_; }
     const Motion& motion() const { return motion_; }
     const std::wstring& dir() const { return dir_; }
+    // Ассистент первого запуска (setup/SetupWindow): разделы theme.json → setup и motion.json → setup как есть — числа
+    // он читает сам, по умолчанию — те же, что в конфиге
+    const Json& setupTheme() const { return setupTheme_; }
+    const Json& setupMotion() const { return setupMotion_; }
 
     // Тёмное ли оформление сейчас: тема Windows (или --appearance).
     // Значение кэшируется; refreshAppearance() — при WM_SETTINGCHANGE и после load().
@@ -876,6 +880,8 @@ public:
     void setShowRecentsForTest(bool on) { theme_.dock.showRecents = on; }
     void setDockEdgeForTest(DockEdge e) { theme_.dock.position = e; }
     void setUserForTest(const std::string& path, Json v) { user_.setPath(path, std::move(v)); } // только в памяти
+    // Снимки и самопроверка ассистента первого запуска: как на новом ПК — без личных настроек (user.json не читается)
+    void ignoreUserForTest(bool on) { ignoreUser_ = on; }
     void setMissionShortcutsForTest(std::array<Theme::MissionShortcut, 3> s) { theme_.missionShortcuts = std::move(s); }
     // Самопроверка «Рабочего стола и Dock» (только в памяти)
     void setImmersiveForTest(bool on) { theme_.immersive = on; }
@@ -934,6 +940,8 @@ private:
     std::string forcedIconAppearance_; // --icon-style: default | dark | clear | tinted поверх настроек
     float forcedUiScale_ = 0;      // --ui-scale: масштаб поверх настроек (0 — нет)
     Json user_;
+    bool ignoreUser_ = false;
+    Json setupTheme_, setupMotion_;
 };
 
 std::string readFileUtf8(const std::wstring& path, bool* ok = nullptr);

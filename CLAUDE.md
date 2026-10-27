@@ -49,6 +49,14 @@ C++/WinRT (из Windows SDK) для Windows.Graphics.Capture. Внешних з�
   (`docs/architecture.md` → «Spotlight: поиск»).
 - Замер плавности «Системных настроек»: `TahoeShell.exe --app settings --config <папка> --shaders <папка> --bench out.txt`
   → время кадра прокрутки и изменения высоты окна, по частям кадра (`docs/architecture.md` → «Системные настройки»).
+- Ассистент первого запуска (`src/setup`, `docs/architecture.md` → «Ассистент первого запуска и переносная версия»):
+  открывается сам, если нет ни user.json, ни отметки `setup-done`; `--setup` — открыть и при готовых настройках. Снимок
+  шага: `TahoeShell.exe --app setup --config <папка> --shaders <папка> --snapshot out.png --pane hello|language|appearance|
+  dock|extras|install|done [--appearance light|dark] [--lang en] [--backdrop обои.jpg] --exit-after`; самопроверка —
+  `--app setup … --self-test <папка>` (~25 с, систему и user.json не трогает, личные настройки не читает).
+- Переносной пакет для другого ПК: `.\tools\package-portable.ps1 [-Zip]` → `dist\TahoeShell` (программа, config, шрифты
+  SF Pro этого ПК, значки Apple; только для своих компьютеров). Проверка «как на новом ПК» на этом: переменная окружения
+  `TAHOE_PORTABLE_TEST=1` — шрифты SF Pro Windows и своя выгрузка значков не видны, всё из папки программы.
 - Язык: `--lang ru|en` — язык интерфейса только в памяти (снимки и самопроверка без него — русские). Английская
   самопроверка пишет непереведённые строки в `lang-missing.txt`. Строки — русские в коде, английские в
   `config/lang/en.json` (`docs/architecture.md` → «Язык интерфейса»); новые строки ищет `tools/i18n/strings.py`.

@@ -388,6 +388,13 @@ void load(const std::wstring& configDir) {
     std::wstring root = appDataDir() + L"\\AppleIcons";
     // Архив могли распаковать с вложенной папкой TahoeIcons
     if (!fileExists(root + L"\\index-Default.json") && dirExists(root + L"\\TahoeIcons")) root += L"\\TahoeIcons";
+    // Переносная версия (tools/package-portable.ps1): своей выгрузки в папке данных нет — значки из папки программы.
+    // Там же — кэш перекрашенных значков и значки из App Store (папка программы должна быть доступна для записи).
+    // Проверка на этом ПК — переменная окружения TAHOE_PORTABLE_TEST: своя выгрузка как будто не найдена
+    wchar_t portableTest[8] = {};
+    const bool portable = GetEnvironmentVariableW(L"TAHOE_PORTABLE_TEST", portableTest, (DWORD)std::size(portableTest)) > 0;
+    if ((portable || !fileExists(root + L"\\index-Default.json")) && fileExists(exeDir() + L"\\AppleIcons\\index-Default.json"))
+        root = exeDir() + L"\\AppleIcons";
     // Те же файлы, что в прошлый раз (перечитали настройки) — ничего не делаем
     g_configDir = configDir;
     std::string sig = narrow(root) + (g_appStore ? "|appstore|" : "|") + readFile(configDir + L"\\apple-icons.json");

@@ -17,7 +17,8 @@ Style styleFrom(const std::string& s, bool darkMode);
 // вызов — заново, только если файлы поменялись
 void load(const std::wstring& configDir);
 bool available();
-// Папка выгрузки (%LOCALAPPDATA%\TahoeShell\AppleIcons; бывает и с вложенной TahoeIcons)
+// Папка выгрузки (%LOCALAPPDATA%\TahoeShell\AppleIcons; бывает и с вложенной TahoeIcons; у переносной версии без своей
+// выгрузки — AppleIcons в папке программы)
 std::wstring root();
 // Сколько программ этого ПК со значками их Mac-версий (архив с Mac — platform/MacIcons), со значками из App Store
 // (platform/AppStoreIcons) и программ самого Mac

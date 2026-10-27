@@ -1,5 +1,7 @@
 #include "render/Draw2D.h"
 #include "core/Lang.h"
+#include "core/Log.h"
+#include "core/Paths.h"
 
 namespace tahoe {
 
@@ -149,6 +151,33 @@ void drawGlassKnob(ID2D1DeviceContext* d2d, D2D1_POINT_2F c, float knobW, float 
     }
 }
 
+void drawMulticolorDot(ID2D1DeviceContext* d2d, ID2D1Factory1* factory, ID2D1SolidColorBrush* brush, float cx, float cy, float radius, float alpha) {
+    // Опорные цвета по кругу от верха; между ними — узкие секторы с промежуточным цветом, чтобы не было ступенек
+    static const D2D1_COLOR_F kRainbow[7] = {{1, 0.23f, 0.19f, 1}, {1, 0.6f, 0, 1},       {1, 0.8f, 0, 1}, {0.2f, 0.78f, 0.35f, 1},
+                                             {0, 0.48f, 1, 1},     {0.69f, 0.32f, 0.87f, 1}, {1, 0.23f, 0.19f, 1}};
+    constexpr int kSlices = 72;
+    for (int s = 0; s < kSlices; ++s) {
+        ComPtr<ID2D1PathGeometry> geo;
+        factory->CreatePathGeometry(&geo);
+        ComPtr<ID2D1GeometrySink> sink;
+        if (!geo || FAILED(geo->Open(&sink))) continue;
+        // Срез чуть шире своего угла — без щелей между соседями
+        const float a0 = (float)(2 * kPi * s / kSlices - kPi / 2 - 0.01), a1 = (float)(2 * kPi * (s + 1) / kSlices - kPi / 2 + 0.01);
+        const float u = (float)(s + 0.5f) / kSlices * 6.0f;
+        const int k = std::min(5, (int)u);
+        const float f = u - (float)k;
+        const D2D1_COLOR_F &c0 = kRainbow[k], &c1 = kRainbow[k + 1];
+        sink->BeginFigure(D2D1::Point2F(cx, cy), D2D1_FIGURE_BEGIN_FILLED);
+        sink->AddLine(D2D1::Point2F(cx + std::cos(a0) * radius, cy + std::sin(a0) * radius));
+        sink->AddArc(D2D1::ArcSegment(D2D1::Point2F(cx + std::cos(a1) * radius, cy + std::sin(a1) * radius), D2D1::SizeF(radius, radius), 0,
+                                      D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_SMALL));
+        sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+        sink->Close();
+        brush->SetColor(D2D1::ColorF(c0.r + (c1.r - c0.r) * f, c0.g + (c1.g - c0.g) * f, c0.b + (c1.b - c0.b) * f, alpha));
+        d2d->FillGeometry(geo.Get(), brush);
+    }
+}
+
 void drawBluetoothRune(ID2D1DeviceContext* d2d, ID2D1Factory1* factory, ID2D1Brush* brush, float cx, float cy, float sizePx) {
     const float h = sizePx * 0.92f, w = h * 0.5f, sw = sizePx * 0.105f;
     const float t = cy - h / 2, b = cy + h / 2, l = cx - w / 2, r = cx + w / 2;
@@ -250,9 +279,102 @@ void drawSettingsGear(ID2D1RenderTarget* d2d, ID2D1Factory1* factory, ID2D1Brush
     }
 }
 
+namespace {
+// Файлы шрифтов в папке (без вложенных)
+void fontFilesIn(const std::wstring& dir, std::vector<std::wstring>& out) {
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        std::wstring name = fd.cFileName;
+        const size_t dot = name.find_last_of(L'.');
+        std::wstring ext = dot == std::wstring::npos ? L"" : name.substr(dot);
+        for (auto& ch : ext) ch = (wchar_t)towlower(ch);
+        if (ext == L".ttf" || ext == L".otf" || ext == L".ttc") out.push_back(dir + L"\\" + name);
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+}
+
+bool hasFamily(IDWriteFontCollection* fonts, const wchar_t* name) {
+    UINT32 index = 0;
+    BOOL exists = FALSE;
+    return fonts && SUCCEEDED(fonts->FindFamilyName(name, &index, &exists)) && exists;
+}
+} // namespace
+
+IDWriteFontCollection* appFontCollection(IDWriteFactory* dw) {
+    static ComPtr<IDWriteFontCollection> coll;
+    static IDWriteFactory* owner = nullptr;
+    if (coll && owner == dw) return coll.Get();
+    owner = dw;
+    coll.Reset();
+    ComPtr<IDWriteFontCollection> sys;
+    dw->GetSystemFontCollection(&sys);
+    // Проверка переносной версии на этом ПК (переменная окружения TAHOE_PORTABLE_TEST): SF Pro Windows как будто нет —
+    // только из папки fonts программы (а без неё — шрифт Windows, как на ПК без SF Pro)
+    wchar_t flag[8] = {};
+    const bool bundledOnly = GetEnvironmentVariableW(L"TAHOE_PORTABLE_TEST", flag, (DWORD)std::size(flag)) > 0;
+    // Шрифты, которые программа носит с собой (папка fonts рядом с exe или в папке данных): SF Pro работает без установки
+    // в Windows. В системе они уже есть — берём системные (иначе каждое начертание было бы дважды)
+    std::vector<std::wstring> files;
+    if (bundledOnly || !hasFamily(sys.Get(), L"SF Pro") || !hasFamily(sys.Get(), L"SF Pro Text") || !hasFamily(sys.Get(), L"SF Pro Display")) {
+        fontFilesIn(exeDir() + L"\\fonts", files);
+        if (files.empty()) fontFilesIn(appDataDir() + L"\\fonts", files);
+    }
+    ComPtr<IDWriteFactory5> dw5;
+    if ((!files.empty() || bundledOnly) && SUCCEEDED(dw->QueryInterface(IID_PPV_ARGS(&dw5)))) {
+        ComPtr<IDWriteFontSetBuilder1> builder;
+        ComPtr<IDWriteFontSet> sysSet;
+        // Построитель с AddFontFile — только тот, что даёт IDWriteFactory5 (у прежнего из IDWriteFactory3 его нет, и запрос
+        // IDWriteFontSetBuilder1 у него не проходит — шрифты из папки молча не подключались)
+        if (SUCCEEDED(dw5->CreateFontSetBuilder(builder.ReleaseAndGetAddressOf())) && builder) {
+            // Только шрифты на диске: в системном наборе есть и «облачные» (скачиваются по требованию) — с ними набор не
+            // собирается (DWRITE_E_REMOTEFONT, 0x8898500D) [M] Windows 11 26200
+            ComPtr<IDWriteFactory6> dw6;
+            ComPtr<IDWriteFontSet1> localSet;
+            HRESULT hsys = E_NOINTERFACE;
+            if (SUCCEEDED(dw->QueryInterface(IID_PPV_ARGS(&dw6))) && SUCCEEDED(hsys = dw6->GetSystemFontSet(FALSE, &localSet))) sysSet = localSet;
+            else hsys = dw5->GetSystemFontSet(&sysSet);
+            if (SUCCEEDED(hsys) && sysSet) {
+                if (!bundledOnly) builder->AddFontSet(sysSet.Get());
+                else
+                    for (UINT32 i = 0, n = sysSet->GetFontCount(); i < n; ++i) {
+                        BOOL exists = FALSE;
+                        ComPtr<IDWriteLocalizedStrings> names;
+                        wchar_t name[128] = {};
+                        if (SUCCEEDED(sysSet->GetPropertyValues(i, DWRITE_FONT_PROPERTY_ID_WIN32_FAMILY_NAME, &exists, &names)) && exists && names)
+                            names->GetString(0, name, (UINT32)std::size(name));
+                        if (wcsncmp(name, L"SF Pro", 6) == 0) continue;
+                        ComPtr<IDWriteFontFaceReference> ref;
+                        if (SUCCEEDED(sysSet->GetFontFaceReference(i, &ref))) builder->AddFontFaceReference(ref.Get());
+                    }
+            }
+            int added = 0;
+            for (const std::wstring& f : files) {
+                ComPtr<IDWriteFontFile> file;
+                if (SUCCEEDED(dw5->CreateFontFileReference(f.c_str(), nullptr, &file)) && SUCCEEDED(builder->AddFontFile(file.Get()))) ++added;
+            }
+            ComPtr<IDWriteFontSet> set;
+            ComPtr<IDWriteFontCollection1> c1;
+            const HRESULT hs = added || bundledOnly ? builder->CreateFontSet(&set) : E_FAIL;
+            const HRESULT hc = SUCCEEDED(hs) ? dw5->CreateFontCollectionFromFontSet(set.Get(), &c1) : hs;
+            if (SUCCEEDED(hc) && c1) {
+                coll = c1;
+                TLOG("fonts: %d bundled font files%s", added, bundledOnly ? " (Windows SF Pro hidden: TAHOE_PORTABLE_TEST)" : "");
+            } else {
+                TLOG("fonts: bundled fonts not loaded (%zu files, %d added, set 0x%08lx, collection 0x%08lx)", files.size(), added, hs, hc);
+            }
+        } else {
+            TLOG("fonts: no font set builder");
+        }
+    }
+    if (!coll) coll = sys;
+    return coll.Get();
+}
+
 std::wstring pickFontFamily(IDWriteFactory* dw, const std::vector<std::wstring>& families) {
-    ComPtr<IDWriteFontCollection> fonts;
-    dw->GetSystemFontCollection(&fonts);
+    IDWriteFontCollection* fonts = appFontCollection(dw);
     for (auto& f : families) {
         UINT32 index = 0;
         BOOL exists = FALSE;
@@ -262,8 +384,7 @@ std::wstring pickFontFamily(IDWriteFactory* dw, const std::vector<std::wstring>&
 }
 
 bool fontHasChar(IDWriteFactory* dw, const std::wstring& family, UINT32 ch) {
-    ComPtr<IDWriteFontCollection> fonts;
-    dw->GetSystemFontCollection(&fonts);
+    IDWriteFontCollection* fonts = appFontCollection(dw);
     UINT32 index = 0;
     BOOL exists = FALSE;
     if (!fonts || FAILED(fonts->FindFamilyName(family.c_str(), &index, &exists)) || !exists) return false;
@@ -281,7 +402,7 @@ ComPtr<IDWriteTextFormat> makeTextFormat(IDWriteFactory* dw, const std::vector<s
                                          DWRITE_FONT_WEIGHT weight) {
     ComPtr<IDWriteTextFormat> fmt;
     std::wstring family = pickFontFamily(dw, families);
-    dw->CreateTextFormat(family.c_str(), nullptr, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, sizePx,
+    dw->CreateTextFormat(family.c_str(), appFontCollection(dw), weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, sizePx,
                          lang::localeName(), &fmt);
     if (fmt) {
         fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);

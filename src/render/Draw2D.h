@@ -26,6 +26,10 @@ D2D1_ROUNDED_RECT glassKnobShape(D2D1_POINT_2F c, float knobW, float knobH, floa
 void drawGlassKnob(ID2D1DeviceContext* d2d, D2D1_POINT_2F c, float knobW, float knobH, float g, float a, const GlassKnobStyle& s,
                    D2D1_COLOR_F knob, ID2D1SolidColorBrush* brush);
 
+// Кружок «Многоцветный» акцента [M] s5 — плавная радуга по кругу (конический градиент узкими секторами): «Оформление»
+// «Системных настроек» и ассистент первого запуска
+void drawMulticolorDot(ID2D1DeviceContext* d2d, ID2D1Factory1* factory, ID2D1SolidColorBrush* brush, float cx, float cy, float radius, float alpha);
+
 // Руна Bluetooth линиями толщины символов SF (в SF Symbols нет публичного значка Bluetooth)
 void drawBluetoothRune(ID2D1DeviceContext* d2d, ID2D1Factory1* factory, ID2D1Brush* brush, float cx, float cy, float sizePx);
 
@@ -42,6 +46,9 @@ ComPtr<IDWriteTextFormat> makeTextFormat(IDWriteFactory* dw, const std::vector<s
                                          DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_REGULAR);
 
 std::wstring pickFontFamily(IDWriteFactory* dw, const std::vector<std::wstring>& families);
+// Шрифты программы: системные плюс файлы из папки fonts рядом с exe (или в папке данных), если SF Pro в Windows нет —
+// так переносная версия показывает SF Pro без установки шрифтов. Все текстовые форматы — из этой коллекции
+IDWriteFontCollection* appFontCollection(IDWriteFactory* dw);
 
 // Есть ли символ в шрифте (например, логотип U+F8FF есть только в шрифтах Apple)
 bool fontHasChar(IDWriteFactory* dw, const std::wstring& family, UINT32 ch);

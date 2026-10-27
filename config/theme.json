@@ -1510,6 +1510,38 @@
     }
   },
 
+  // Ассистент первого запуска (src/setup, docs/design-system.md → «Ассистент первого запуска») [≈ окна-ассистенты macOS 26]:
+  // одно окно по центру экрана поверх рабочего стола. Угол, светофор, шапка шага, группы строк и все элементы — числа
+  // «Системных настроек» (theme.prefs, сняты с Mac пользователя [M]); здесь — только то, чего у них нет. Размеры — pt
+  "setup": {
+    "windowWidth": 680, "windowHeight": 520,
+    "trafficX": 26, "trafficY": 26,     // центр первой кнопки светофора от угла (у «Системных настроек» — 8 + 18)
+    // Тень — как у окон-панелей оболочки (ui/TahoeWindow); у окна не в фокусе слабее
+    "shadowRadius": 34, "shadowOpacity": 0.22, "shadowOpacityDark": 0.45, "shadowOffsetY": 10, "shadowInactive": 0.7,
+    "headerTop": 40,                    // верх значка шага (дальше — шапка раздела «Системных настроек»: значок 52, название 22)
+    "contentTop": 176,                  // где начинается содержимое шага
+    "contentWidth": 560, "groupWidth": 560,
+    "slide": 36, "pageFade": 1.4,       // при перелистывании шаг сдвигается и гаснет к 1 / pageFade пути
+    // Кнопки внизу справа [M] s2 (лист iCloud+): 28 высотой, одной ширины — по самой длинной надписи, не уже 90; «Назад»
+    // слева от основной. Угол — «непрерывный» [≈ 8 при высоте 28; у кнопок 24 — 7]
+    "buttonHeight": 28, "buttonRadius": 8, "buttonMinWidth": 90, "buttonPadH": 13, "buttonGap": 12, "buttonRight": 20, "buttonBottom": 20,
+    "defaultPressedDarken": 0.18,       // нажатая основная — темнее на 18 %
+    // «Привет»: слово (кегль, середина — доля высоты окна), расфокус при появлении, строка под ним
+    "helloSize": 64, "helloY": 0.42, "helloBlurIn": 5, "helloSubtitleSize": 15, "helloSubtitleGap": 18,
+    // Язык: список с выбором (как таблица Mac в фокусе) — строки 30, выбранная — плашка цвета акцента
+    "languageWidth": 340, "languageRow": 30, "languageInset": 6, "languageRadius": 8,
+    // Плитки выбора (оформление, место Dock): вдвое крупнее плиток «Оформления» (69 × 46 → картинка Mac @2x 1:1);
+    // кольцо выбранной — как там (2.5 через 1 px), чуть толще под крупную плитку
+    "tileWidth": 134, "tileHeight": 88, "tileRadius": 13.5, "tileGap": 28, "tileRingWidth": 3, "tileRingGap": 2,
+    "tileLabelSize": 13, "tileLabelGap": 8,
+    "groupTop": 26,                     // группа строк под подписями плиток
+    // Переключатель: нажатая и перебегающая «таблетка» — стекло на 7 × 6 больше неё (у ползунка — на 5 × 3)
+    "switchGlassGrowW": 7, "switchGlassGrowH": 6,
+    // Установка: группа шагов и полоса хода; «Готово» — круг с галочкой
+    "installWidth": 400, "progressHeight": 6, "progressTop": 22,
+    "doneCircle": 34, "doneTop": 150
+  },
+
   "debug": {
     "fpsOverlay": false,
     "statsLog": false,

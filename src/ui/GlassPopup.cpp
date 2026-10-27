@@ -221,7 +221,7 @@ void GlassPopup::show(const RECT& content, const MonitorInfo& monitor, Backdrop*
         updateWatch();
     }
     ShowWindow(visual_, SW_SHOWNOACTIVATE);
-    if (windowMode || takesFocus) {
+    if ((windowMode || takesFocus) && activateOnShow) {
         ShowWindow(hit_, SW_SHOW);
         SetForegroundWindow(hit_);
         SetFocus(hit_);

@@ -74,8 +74,7 @@ void Design::reload() {
     variable_ = false;
     if (ty.variable) {
         variableFamily_ = pickFontFamily(dw, ty.variableFamilies);
-        ComPtr<IDWriteFontCollection> fonts;
-        dw->GetSystemFontCollection(&fonts);
+        IDWriteFontCollection* fonts = appFontCollection(dw);
         UINT32 index = 0;
         BOOL exists = FALSE;
         ComPtr<IDWriteFontFamily> fam;
@@ -153,13 +152,13 @@ Font Design::font(float sizePt, float scale, DWRITE_FONT_WEIGHT weight, TextAlig
             ComPtr<IDWriteTextFormat3> fmt3;
             ComPtr<IDWriteFactory6> dw6;
             if (SUCCEEDED(dev_->dwrite.As(&dw6)) &&
-                SUCCEEDED(dw6->CreateTextFormat(variableFamily_.c_str(), nullptr, axes, (UINT32)std::size(axes), f.size,
+                SUCCEEDED(dw6->CreateTextFormat(variableFamily_.c_str(), appFontCollection(dev_->dwrite.Get()), axes, (UINT32)std::size(axes), f.size,
                                                 lang::localeName(), &fmt3)))
                 fmt = fmt3;
         }
         std::wstring fam = family(sizePt);
         if (!fmt)
-            dev_->dwrite->CreateTextFormat(fam.c_str(), nullptr, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, f.size,
+            dev_->dwrite->CreateTextFormat(fam.c_str(), appFontCollection(dev_->dwrite.Get()), weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, f.size,
                                            lang::localeName(), &fmt);
         if (fmt) {
             fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
@@ -286,8 +285,7 @@ IDWriteFontFace* Design::symbolFace(DWRITE_FONT_WEIGHT weight) {
     auto it = faces_.find((int)weight);
     if (it != faces_.end()) return it->second.Get();
     ComPtr<IDWriteFontFace> face;
-    ComPtr<IDWriteFontCollection> fonts;
-    dev_->dwrite->GetSystemFontCollection(&fonts);
+    IDWriteFontCollection* fonts = appFontCollection(dev_->dwrite.Get());
     UINT32 index = 0;
     BOOL exists = FALSE;
     if (fonts && SUCCEEDED(fonts->FindFamilyName(symbolFamily_.c_str(), &index, &exists)) && exists) {

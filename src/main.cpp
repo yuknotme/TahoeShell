@@ -27,6 +27,8 @@
 #include "platform/Launcher.h"
 #include "platform/SearchService.h"
 #include "settings/PrefsApp.h"
+#include "setup/SetupApp.h"
+#include "setup/SetupInstall.h"
 
 using namespace tahoe;
 
@@ -64,7 +66,8 @@ struct Args {
     std::wstring openCc;                   // --open-cc [wifi|sound|display|bluetooth]: Пункт управления перед снимком
     std::wstring openSwitcher;             // --open-switcher [имя,имя…]: переключатель программ перед снимком
     std::wstring grabScreen;               // --grab-screen <png>: снимок монитора через Windows.Graphics.Capture
-    std::wstring app;                      // --app settings: приложение «Системные настройки» (src/settings)
+    std::wstring app;                      // --app settings: приложение «Системные настройки» (src/settings); --app setup — ассистент
+    bool setup = false;                    // --setup: сначала ассистент первого запуска (src/setup), как на новом ПК
     std::wstring pane, row;                // --pane <страница>, --row <строка>: что открыть в нём
     std::wstring at;                       // --at x,y: где окно «Системных настроек» (снимки для сравнения с Mac)
     float scroll = 0;                      // --scroll pt: прокрутка содержимого (снимки прокрученной страницы)
@@ -116,6 +119,7 @@ Args parseArgs() {
         else if (s == L"--open-switcher") a.openSwitcher = (i + 1 < argc && argv[i + 1][0] != L'-') ? argv[++i] : L"*";
         else if (s == L"--grab-screen" && i + 1 < argc) a.grabScreen = argv[++i];
         else if (s == L"--app" && i + 1 < argc) a.app = argv[++i];
+        else if (s == L"--setup") a.setup = true;
         else if (s == L"--pane" && i + 1 < argc) a.pane = argv[++i];
         else if (s == L"--row" && i + 1 < argc) a.row = argv[++i];
         else if (s == L"--at" && i + 1 < argc) a.at = argv[++i];
@@ -515,6 +519,23 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         o.bench = args.bench;
         return prefs::runSettingsApp(o);
     }
+    if (args.app == L"setup") {
+        // Ассистент первого запуска — свой процесс: сторож ждёт его и только потом запускает оболочку
+        g_crashPrefix = L"setup-";
+        installCrashHandlers();
+        setup::Options o;
+        o.configDir = args.configDir;
+        o.shaderDir = args.shaderDir;
+        o.snapshot = args.snapshot;
+        o.page = args.pane;
+        o.selfTest = args.selfTest;
+        o.appearance = args.appearance;
+        o.lang = args.lang;
+        o.accent = args.accent;
+        o.backdrop = args.backdrop;
+        o.exitAfter = args.exitAfter;
+        return setup::run(o);
+    }
     // Снимок монитора как у «Ножниц» — с окнами DirectComposition (src/app/ScreenGrab.cpp)
     if (!args.grabScreen.empty()) return runScreenGrab(args.grabScreen);
     if (!args.autostart.empty()) {
@@ -611,7 +632,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         CoUninitialize();
         return code;
     }
-    if (!args.child) return runWatchdog(args);
+    if (!args.child) {
+        // Первый запуск (ни личных настроек, ни отметки о пройденном ассистенте) или --setup: сначала ассистент. Закрыли его,
+        // не дойдя до конца, — оболочка не запускается (на экране остаётся всё как было)
+        const bool tool = !args.snapshot.empty() || !args.selfTest.empty();
+        if (!tool && (args.setup || setup::needed()) && !setup::runAndWait(args.configDir, args.shaderDir)) return 0;
+        return runWatchdog(args);
+    }
 
     HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\TahoeShell.Child");
     if (GetLastError() == ERROR_ALREADY_EXISTS) return 0;

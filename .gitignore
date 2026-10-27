@@ -5,3 +5,4 @@ reference/
 tools/compare/*-job.json
 __pycache__/
 build-*/
+dist/

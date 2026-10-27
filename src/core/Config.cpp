@@ -321,12 +321,14 @@ bool Config::load(const std::wstring& dir) {
     bool okM = parseFile(dir + L"\\motion.json", m);
     // Личные настройки пользователя поверх стандартных (%LOCALAPPDATA%\TahoeShell\user.json)
     user_ = Json::object();
-    if (fileExists(userPath())) {
+    if (!ignoreUser_ && fileExists(userPath())) {
         Json u;
         if (parseFile(userPath(), u) && u.isObject()) user_ = u;
     }
     if (okT) t.merge(user_["theme"]);
     if (okM) m.merge(user_["motion"]);
+    if (okT) setupTheme_ = t["setup"];
+    if (okM) setupMotion_ = m["setup"];
 
     if (okT) {
         Theme th;

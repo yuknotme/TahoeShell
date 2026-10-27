@@ -1041,29 +1041,8 @@ void RowPainter::draw(ID2D1DeviceContext* d2d, const Row& r, RectF row, int hove
             const Option& o = r.options[i];
             const float cx = x + d / 2;
             if (o.key == "multicolor") {
-                // «Многоцветный» [M] s5 — плавная радуга по кругу (конический градиент): узкие секторы с цветом между
-                // опорными, чтобы не было ступенек
-                const Color rainbow[7] = {{1, 0.23f, 0.19f, 1}, {1, 0.6f, 0, 1}, {1, 0.8f, 0, 1}, {0.2f, 0.78f, 0.35f, 1},
-                                          {0, 0.48f, 1, 1},     {0.69f, 0.32f, 0.87f, 1}, {1, 0.23f, 0.19f, 1}};
-                constexpr int kSlices = 72;
-                for (int s = 0; s < kSlices; ++s) {
-                    ComPtr<ID2D1PathGeometry> geo;
-                    w_.device()->d2dFactory->CreatePathGeometry(&geo);
-                    ComPtr<ID2D1GeometrySink> sink;
-                    if (!geo || FAILED(geo->Open(&sink))) continue;
-                    // Срез чуть шире своего угла — без щелей между соседями
-                    const float a0 = (float)(2 * kPi * s / kSlices - kPi / 2 - 0.01), a1 = (float)(2 * kPi * (s + 1) / kSlices - kPi / 2 + 0.01);
-                    const float u = (float)(s + 0.5f) / kSlices * 6.0f;
-                    const int k = std::min(5, (int)u);
-                    const Color sliceC = mixC(rainbow[k], rainbow[k + 1], u - (float)k);
-                    sink->BeginFigure(D2D1::Point2F(cx, cy), D2D1_FIGURE_BEGIN_FILLED);
-                    sink->AddLine(D2D1::Point2F(cx + std::cos(a0) * d / 2, cy + std::sin(a0) * d / 2));
-                    sink->AddArc(D2D1::ArcSegment(D2D1::Point2F(cx + std::cos(a1) * d / 2, cy + std::sin(a1) * d / 2), D2D1::SizeF(d / 2, d / 2), 0,
-                                                  D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_SMALL));
-                    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
-                    sink->Close();
-                    d2d->FillGeometry(geo.Get(), w_.brush(sliceC, a));
-                }
+                // «Многоцветный» [M] s5 — плавная радуга по кругу (render/Draw2D)
+                drawMulticolorDot(d2d, w_.device()->d2dFactory.Get(), w_.brush(Color{1, 1, 1, 1}), cx, cy, d / 2, a);
             } else {
                 d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), d / 2, d / 2), w_.brush(o.color, a));
             }
