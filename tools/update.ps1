@@ -103,8 +103,8 @@ try {
         else { throw 'GitHub не дал ссылку на архив' }
         $from = Join-Path $tmp 'files'
         New-Item -ItemType Directory -Force $from | Out-Null
-        tar -x -f $zip -C $from
-        if ($LASTEXITCODE -ne 0) { throw 'архив не распаковался' }
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::ExtractToDirectory($zip, $from)
     }
 
     # Закрыть TahoeShell штатно (как «Выйти» в трее): панель задач вернётся, настройки сохранятся

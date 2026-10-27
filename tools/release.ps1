@@ -72,8 +72,9 @@ try {
     [IO.File]::WriteAllText((Join-Path $pkg 'update.json'), ($info | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
     $zip = Join-Path $work 'TahoeShell-update.zip'
     if (Test-Path $zip) { Remove-Item -Force $zip }
-    tar -a -c -f $zip -C $pkg . | Out-Host
-    if ($LASTEXITCODE -ne 0) { throw 'tar: архив не собрался' }
+    # Встроенный zip .NET: tar в PATH может оказаться tar из Git, который zip не умеет
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::CreateFromDirectory($pkg, $zip)
 
     # Что нового — заголовки коммитов с прошлого выпуска
     $range = if ($prev -and $prev.target_commitish -match '^[0-9a-f]{40}$') { "$($prev.target_commitish)..$sha" } else { "-20 $sha" }
