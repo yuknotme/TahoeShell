@@ -767,6 +767,7 @@ void MenuBar::render() {
         shape.extendRow = std::floor(pt(mb.immersiveSample));
         shape.extendRows = std::max(1.0f, std::round(pt(mb.immersiveRows)));
         shape.extendSpread = std::round(pt(mb.immersiveSpread));
+        shape.extendReject = mb.immersiveReject;
         env_.glass->draw(rtv, W, H, sbg, st, shape, scale_, GlassDebug::Off);
     }
 

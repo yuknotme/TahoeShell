@@ -289,8 +289,8 @@ void GlassRenderer::draw(ID3D11RenderTargetView* rtv, UINT surfaceW, UINT surfac
     if (s.extendRows >= 1) {
         cb.extend[0] = s.extendRow;
         cb.extend[1] = std::min(4.0f, std::floor(s.extendRows));
-        cb.extend[2] = std::clamp(std::round(s.extendSpread), 0.0f, 6.0f);
-        cb.extend[3] = 1;
+        cb.extend[2] = std::clamp(std::round(s.extendSpread), 0.0f, 192.0f);
+        cb.extend[3] = s.extendReject > 0 ? s.extendReject : 100.0f; // огромный допуск — простое среднее
     }
     if (s.toDisplay) {
         for (int row = 0; row < 3; ++row) {

@@ -300,22 +300,57 @@ float4 PSMain(VSOut input) : SV_Target
         c = tint.rgb;
     }
     // «Погружение»: строки фона под формой, растянутые на всю её высоту столбец в столбец, — строка меню продолжает верх
-    // развёрнутого окна. По горизонтали — среднее ±extend.z px (текст и значки в заголовке окна не дают полос)
+    // развёрнутого окна. По горизонтали — не каждая точка, а цвет фона окна в окрестности ±extend.z px: столбцы (строки
+    // усреднены) с весом по расстоянию, и трижды — с весом по близости цвета к найденному (сдвиг среднего к самому частому
+    // цвету): буквы, значки и кнопки заголовка — «выбросы» и полос не дают, а граница двух цветов окна (Discord: бордовый
+    // слева, чёрный справа) остаётся. extend.w — допуск по цвету (σ, 0–1 sRGB)
     if (extend.w > 0.0 && backdrop.z > 0.5)
     {
-        float3 sum = 0.0;
-        float n = 0.0;
+        const int kMax = 16;
+        float3 col[2 * kMax + 1];
+        float valid[2 * kMax + 1]; // точки за краем экрана не в счёт (у края иначе «побеждает» то, что в самом углу окна)
         int rows = (int)extend.y, k = (int)extend.z;
-        [loop] for (int r = 0; r < rows; ++r)
+        float stepPx = max(1.0, (float)k / (float)kMax);
+        int n = (int)min((float)kMax, ceil((float)k / stepPx));
+        float sigmaX = max(1.0, (float)k * 0.5);
+        [loop] for (int i = -n; i <= n; ++i)
         {
-            [loop] for (int i = -k; i <= k; ++i)
+            float3 s = 0.0;
+            float x = (p.x + backdrop.x + (float)i * stepPx) / viewport.z;
+            [loop] for (int r = 0; r < rows; ++r)
             {
-                float2 q = float2((p.x + backdrop.x + (float)i) / viewport.z, (extend.x + (float)r + 0.5) / viewport.w);
-                sum += bgTex.SampleLevel(bgSampler, q, 0).rgb;
-                n += 1.0;
+                float2 q = float2(x, (extend.x + (float)r + 0.5) / viewport.w);
+                s += bgTex.SampleLevel(bgSampler, q, 0).rgb;
             }
+            col[i + kMax] = s / max((float)rows, 1.0);
+            valid[i + kMax] = x >= 0.0 && x <= 1.0 ? 1.0 : 0.0;
         }
-        c = sum / max(n, 1.0);
+        float3 m = 0.0;
+        float wsum = 0.0;
+        [loop] for (int a = -n; a <= n; ++a)
+        {
+            float d = (float)a * stepPx / sigmaX;
+            float w = exp(-0.5 * d * d) * valid[a + kMax];
+            m += col[a + kMax] * w;
+            wsum += w;
+        }
+        m /= max(wsum, 1e-5);
+        float inv = 1.0 / max(extend.w * extend.w, 1e-6);
+        [loop] for (int it = 0; it < 3; ++it)
+        {
+            float3 acc = 0.0;
+            float ws = 0.0;
+            [loop] for (int b = -n; b <= n; ++b)
+            {
+                float d = (float)b * stepPx / sigmaX;
+                float3 e = col[b + kMax] - m;
+                float w = exp(-0.5 * d * d - dot(e, e) * inv) * valid[b + kMax];
+                acc += col[b + kMax] * w;
+                ws += w;
+            }
+            if (ws > 1e-5) m = acc / ws;
+        }
+        c = m;
     }
     // Материал окна: светлота и насыщенность — в Lab (до остальных поправок тона)
     if (labA.w > 0.0)

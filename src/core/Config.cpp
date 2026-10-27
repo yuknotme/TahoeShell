@@ -866,9 +866,11 @@ bool Config::load(const std::wstring& dir) {
         readF(mb["immersiveSample"], b.immersiveSample);
         readF(mb["immersiveRows"], b.immersiveRows);
         readF(mb["immersiveSpread"], b.immersiveSpread);
+        readF(mb["immersiveReject"], b.immersiveReject);
         b.immersiveSample = std::clamp(b.immersiveSample, 0.0f, 16.0f);
         b.immersiveRows = std::clamp(b.immersiveRows, 1.0f, 4.0f);
-        b.immersiveSpread = std::clamp(b.immersiveSpread, 0.0f, 4.0f);
+        b.immersiveSpread = std::clamp(b.immersiveSpread, 0.0f, 96.0f);
+        b.immersiveReject = std::clamp(b.immersiveReject, 0.0f, 1.0f);
         b.trayTemplateMono = mb["trayTemplateMono"].boolean(b.trayTemplateMono);
         if (mb["dateFormat"].isString()) b.dateFormat = widen(mb["dateFormat"].str());
         if (mb["dateLocale"].isString()) b.dateLocale = widen(mb["dateLocale"].str());

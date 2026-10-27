@@ -184,8 +184,9 @@ struct MenuBarTheme {
     float textToneJump = 0.12f;        // скачок яркости фона больше этого (смена обоев, окно) — решаем заново по середине
     // «Погружение» (theme.immersive): строка меню над развёрнутым окном — его верх, растянутый вверх столбец в столбец.
     // Берутся строки окна, начиная с immersiveSample pt под строкой меню (рамку окна пропустить), immersiveRows pt,
-    // сглаженные по горизонтали на ±immersiveSpread pt
-    float immersiveSample = 1, immersiveRows = 2, immersiveSpread = 2;
+    // сглаженные по горизонтали на ±immersiveSpread pt; immersiveReject — допуск по цвету: буквы и значки заголовка окна
+    // (дальше от цвета фона окна) не в счёт, полос не дают
+    float immersiveSample = 1, immersiveRows = 2, immersiveSpread = 48, immersiveReject = 0.12f;
     std::wstring dateFormat = L"ddd, d MMM";
     // Язык названий дней и месяцев: "auto" — как у Mac, язык интерфейса (у нас — TahoeShell); "" — регион Windows.
     // 12- или 24-часовое время — всегда как в Windows
