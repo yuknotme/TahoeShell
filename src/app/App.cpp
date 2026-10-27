@@ -10,6 +10,8 @@
 #include "render/AppleIconDraw.h"
 #include "platform/Autostart.h"
 #include "platform/DesktopShell.h"
+#include "platform/FinderWindow.h"
+#include "platform/UiaMenus.h"
 #include "platform/Launcher.h"
 #include "render/SettingsIcon.h"
 #include "platform/CaptureVisibility.h"
@@ -598,6 +600,12 @@ bool App::init() {
 
     clock_.start();
     provider_.load(opts_.configDir, &cfg_, &tracker_);
+    // Строка меню программы пришла через UI Automation позже — заголовки заново (открытое меню не трогаем)
+    provider_.setRefresh([this](HWND hwnd) {
+        if (hwnd != menuWindow_ || menus_.tracking()) return;
+        menuWindow_ = nullptr;
+        updateAppMenus(GetForegroundWindow());
+    });
     provider_.setHost(wnd_, [this](const std::string& path, Json v) {
         cfg_.setUser(path, std::move(v));
         reloadConfig();
@@ -743,6 +751,13 @@ bool App::init() {
     };
     quickLook_.init(popupEnv);
     quickLook_.setAppWindow(wnd_);
+    // Меню Finder в строке меню открывают те же окна, что меню рабочего стола
+    MenuProvider::FinderHooks fh;
+    fh.getInfo = [this](const std::wstring& p) { showInfo(p); };
+    fh.quickLook = [this](const std::vector<std::wstring>& items) { desktopMenu_.onQuickLook(items); };
+    fh.viewOptions = [this] { desktopMenu_.onViewOptions(); };
+    fh.cleanUp = [this] { desktopMenu_.cleanUp(); };
+    provider_.setFinderHooks(std::move(fh));
     InputHooks::get().desktopBusy = [this] { return desktopMenu_.busy(); };
     InputHooks::get().setDesktopMenu(cfg_.theme().desktopMenu);
     applyWindowPrefs();
@@ -977,6 +992,8 @@ void App::shutdown() {
     InputHooks::get().setShortcuts({});
     InputHooks::get().stop();
     desktopMenu_.shutdown();
+    uiamenu::Reader::get().stop();
+    finder::stop();
     media_.stop();
     net_.stop();
     brightness_.stop();

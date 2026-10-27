@@ -1,0 +1,95 @@
+// Spotify [M] (у Mac — Spotify, Файл, Правка, Вид, Воспроизведение, Окно, Справка). Строка меню Spotify на Windows
+// прячется за «…» внутри окна — команды здесь: сочетания клавиш самого Spotify (список — Ctrl+? в Spotify).
+{
+  "match": ["spotify.exe"],
+  "name": "Spotify",
+  "menus": [
+    {
+      "title": "@app",
+      "items": [
+        { "title": "О программе «@app»", "action": "about-app", "icon": "info.circle" },
+        "-",
+        { "title": "Настройки…", "keys": "Ctrl+,", "icon": "gearshape" },
+        "-",
+        { "title": "Скрыть «@app»", "action": "hide-app", "icon": "eye.slash" },
+        { "title": "Скрыть остальные", "action": "hide-others", "icon": "rectangle.on.rectangle.slash" },
+        { "title": "Показать все", "action": "show-all", "icon": "eye" },
+        "-",
+        { "title": "Завершить «@app»", "action": "quit-app", "icon": "xmark" }
+      ]
+    },
+    {
+      "title": "Файл",
+      "items": [
+        { "title": "Новый плейлист", "keys": "Ctrl+N", "icon": "music.note.list" },
+        { "title": "Новая папка плейлистов", "keys": "Ctrl+Shift+N", "icon": "folder.badge.plus" },
+        "-",
+        { "title": "Закрыть окно", "action": "close-window", "icon": "xmark" }
+      ]
+    },
+    {
+      "title": "Правка",
+      "items": [
+        { "title": "Отменить", "keys": "Ctrl+Z", "icon": "arrow.uturn.backward" },
+        { "title": "Повторить", "keys": "Ctrl+Shift+Z", "icon": "arrow.uturn.forward" },
+        "-",
+        { "title": "Вырезать", "keys": "Ctrl+X", "icon": "scissors" },
+        { "title": "Скопировать", "keys": "Ctrl+C", "icon": "doc.on.doc" },
+        { "title": "Вставить", "keys": "Ctrl+V", "icon": "doc.on.clipboard", "needs": "clipboard" },
+        { "title": "Удалить", "keys": "Delete", "icon": "trash" },
+        { "title": "Выбрать все", "keys": "Ctrl+A", "icon": "checkmark.circle" },
+        "-",
+        { "title": "Фильтр", "keys": "Ctrl+F", "icon": "line.3.horizontal.decrease" },
+        { "title": "Поиск", "keys": "Ctrl+K", "icon": "magnifyingglass" }
+      ]
+    },
+    {
+      "title": "Вид",
+      "items": [
+        { "title": "Фактический размер", "keys": "Ctrl+0", "icon": "1.magnifyingglass" },
+        { "title": "Увеличить", "keys": "Ctrl+=", "icon": "plus.magnifyingglass" },
+        { "title": "Уменьшить", "keys": "Ctrl+-", "icon": "minus.magnifyingglass" },
+        "-",
+        { "title": "Свернуть медиатеку", "keys": "Alt+Shift+L", "icon": "sidebar.left" },
+        { "title": "Сейчас играет", "keys": "Alt+Shift+R", "icon": "sidebar.right" },
+        "-",
+        { "title": "Назад", "keys": "Ctrl+Left", "icon": "chevron.left" },
+        { "title": "Вперед", "keys": "Ctrl+Right", "icon": "chevron.right" },
+        "-",
+        { "title": "Главная", "keys": "Alt+Shift+H", "icon": "house" },
+        { "title": "Моя медиатека", "keys": "Alt+Shift+0", "icon": "books.vertical" },
+        { "title": "Любимые треки", "keys": "Alt+Shift+S", "icon": "heart" },
+        { "title": "Очередь", "keys": "Alt+Shift+Q", "icon": "list.bullet" }
+      ]
+    },
+    {
+      "title": "Воспроизведение",
+      "items": [
+        { "title": "Воспроизвести / пауза", "keys": "Space", "icon": "playpause" },
+        { "title": "Следующий", "keys": "Alt+Right", "icon": "forward.fill" },
+        { "title": "Предыдущий", "keys": "Alt+Left", "icon": "backward.fill" },
+        "-",
+        { "title": "Перемотать вперед", "keys": "Shift+Right" },
+        { "title": "Перемотать назад", "keys": "Shift+Left" },
+        "-",
+        { "title": "Перемешать", "keys": "Alt+S", "icon": "shuffle" },
+        { "title": "Повтор", "keys": "Alt+R", "icon": "repeat" },
+        "-",
+        { "title": "Громче", "keys": "Alt+Up", "icon": "speaker.wave.3" },
+        { "title": "Тише", "keys": "Alt+Down", "icon": "speaker.wave.1" },
+        "-",
+        { "title": "Добавить в любимые", "keys": "Alt+Shift+B", "icon": "heart" }
+      ]
+    },
+    { "use": "Окно" },
+    {
+      "title": "Справка",
+      "items": [
+        "@search",
+        "-",
+        { "title": "Сочетания клавиш", "keys": "Ctrl+Shift+/", "icon": "keyboard" },
+        { "title": "Справка «@app»", "open": "https://support.spotify.com", "icon": "questionmark.circle" }
+      ]
+    }
+  ]
+}

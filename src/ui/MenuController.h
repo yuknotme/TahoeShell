@@ -31,6 +31,7 @@ public:
     void armPressRelease(POINT press);
     // Самопроверка: клавиша как от пользователя; глубина открытых панелей
     void testKey(DWORD vk) { if (depth_ > 0) onKey(vk); }
+    void testType(const std::wstring& text); // набрать в поле поиска открытого меню («Справка»)
     int depth() const { return depth_; }
     MenuPanel* panelAt(int level) { return level < depth_ ? panels_[level].get() : nullptr; }
     void closeAll(bool animated);
@@ -59,6 +60,10 @@ private:
     // месте, без нового появления
     void showSubmenu(int level, int index, std::vector<MenuItem> children, bool replace);
     void asyncArrived(uint64_t token, std::vector<MenuItem> items);
+    // Поле поиска (MenuItem::search) в верхней панели: буквы, Backspace, Esc — в поле; false — клавиша не для поля
+    bool searchKey(DWORD vk);
+    void updateSearch();
+    void indexMenus(); // все пункты всех меню строки — для поиска (один раз за открытие)
     void truncate(int level); // закрыть панели глубже level
     void activate(int level, int index);
     MenuPanel& panel(int level);
@@ -96,6 +101,18 @@ private:
     };
     AsyncSub async_;
     uint64_t asyncToken_ = 0;
+    uint64_t rootToken_ = 0; // меню строки, чьи пункты придут позже (MenuTitle::buildAsync): какое ждём
+    // Поиск по пунктам меню («Справка»): в какой панели поле, набранное, пункты панели без поиска, найденное
+    struct SearchEntry {
+        MenuItem item;
+        std::wstring where; // меню, где пункт («Файл», «Вид › Сортировать»)
+        std::wstring low;   // название в нижнем регистре — для сравнения
+    };
+    int searchLevel_ = -1;
+    std::wstring searchQuery_;
+    std::vector<MenuItem> searchBase_;
+    std::vector<SearchEntry> searchIndex_;
+    bool searchIndexed_ = false;
 };
 
 } // namespace tahoe

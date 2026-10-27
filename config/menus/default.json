@@ -1,7 +1,17 @@
-// Меню по умолчанию — для приложений без собственного меню (браузеры, Electron, UWP…).
-// Пункты нажимают стандартные сочетания клавиш Windows в активном окне.
-// "@app" — имя приложения, "@windows" — список окон приложения. icon — имя SF Symbol (config/sfsymbols.json).
-// Английский вид пункта — из config/lang/en.json; "en" — свой, где одна строка в разных меню по-английски разная.
+// Меню по умолчанию — для программ без своего меню и без профиля; меню программы, «Правка», «Окно» и «Справка» отсюда
+// добавляются и к настоящим меню программ (Win32, UI Automation), как у Mac.
+// Виды пунктов (src/ui/MenuProvider.cpp):
+//   "keys" — нажать сочетание в окне программы; "shortcut" — показать другое сочетание (если не совпадает с keys);
+//   "action" — встроенное действие (src/ui/MenuActions.cpp); "app-settings", "about-app", "quit-app" — сначала
+//     «Настройки», «О программе», «Выход» из меню самой программы (Win32, UI Automation), иначе своё;
+//   "open" (+ "args") — открыть программу, ссылку, папку; "exec" — своя программа с аргументами;
+//   "url" — адрес в новой вкладке браузера; "go" — папка в том же окне Проводника; "finder" — действие Finder;
+//   "items" — подменю; "needs" — когда доступен (иначе серый, как у Mac): "clipboard", "window", "selection"…;
+//   "checked" — галочка у текущего вида Проводника ("view:list", "sort:name").
+// "@app" — имя программы, "@windows" — её окна, "@search" — поле поиска по пунктам меню («Справка»).
+// icon — имя SF Symbol (config/sfsymbols.json). Английский вид — из config/lang/en.json; "en" — свой.
+// У «Скрыть», «Завершить», «Свернуть» нет сочетаний: ⌘H, ⌘Q, ⌘M у Mac работают везде, а Ctrl+H, Ctrl+Q, Ctrl+M в
+// Windows — команды самих программ (docs/architecture.md → «Отличия от macOS»).
 {
   "menus": [
     {
@@ -9,26 +19,23 @@
       "items": [
         { "title": "О программе «@app»", "action": "about-app", "icon": "info.circle" },
         "-",
-        { "title": "Настройки…", "keys": "Ctrl+,", "icon": "gearshape" },
+        { "title": "Настройки…", "action": "app-settings", "icon": "gearshape" },
         "-",
-        { "title": "Скрыть «@app»", "action": "hide-app", "shortcut": "Ctrl+H", "icon": "eye.slash" },
-        { "title": "Скрыть остальные", "action": "hide-others", "shortcut": "Ctrl+Alt+H", "icon": "rectangle.on.rectangle.slash" },
+        { "title": "Скрыть «@app»", "action": "hide-app", "icon": "eye.slash" },
+        { "title": "Скрыть остальные", "action": "hide-others", "icon": "rectangle.on.rectangle.slash" },
         { "title": "Показать все", "action": "show-all", "icon": "eye" },
         "-",
-        { "title": "Завершить «@app»", "action": "quit-app", "shortcut": "Ctrl+Q", "icon": "xmark" }
+        { "title": "Завершить «@app»", "action": "quit-app", "icon": "xmark" }
       ]
     },
     {
       "title": "Файл",
       "items": [
         { "title": "Новое окно", "keys": "Ctrl+N", "icon": "macwindow.badge.plus" },
-        { "title": "Новая вкладка", "keys": "Ctrl+T", "icon": "plus.square.on.square" },
         { "title": "Открыть…", "keys": "Ctrl+O", "icon": "arrow.up.forward" },
         "-",
-        { "title": "Закрыть вкладку", "keys": "Ctrl+W", "icon": "xmark" },
-        { "title": "Закрыть окно", "action": "close-window", "shortcut": "Ctrl+Shift+W", "icon": "xmark" },
+        { "title": "Закрыть окно", "action": "close-window", "icon": "xmark" },
         { "title": "Сохранить", "keys": "Ctrl+S", "icon": "square.and.arrow.down" },
-        { "title": "Сохранить как…", "keys": "Ctrl+Shift+S", "icon": "square.and.arrow.down.on.square" },
         "-",
         { "title": "Напечатать…", "keys": "Ctrl+P", "icon": "printer" }
       ]
@@ -37,14 +44,18 @@
       "title": "Правка",
       "items": [
         { "title": "Отменить", "keys": "Ctrl+Z", "icon": "arrow.uturn.backward" },
-        { "title": "Повторить", "keys": "Ctrl+Y", "shortcut": "Ctrl+Shift+Z", "icon": "arrow.uturn.forward" },
+        { "title": "Повторить", "keys": "Ctrl+Y", "icon": "arrow.uturn.forward" },
         "-",
         { "title": "Вырезать", "keys": "Ctrl+X", "icon": "scissors" },
         { "title": "Скопировать", "keys": "Ctrl+C", "icon": "doc.on.doc" },
-        { "title": "Вставить", "keys": "Ctrl+V", "icon": "doc.on.clipboard" },
+        { "title": "Вставить", "keys": "Ctrl+V", "icon": "doc.on.clipboard", "needs": "clipboard" },
+        { "title": "Удалить", "keys": "Delete", "icon": "trash" },
         { "title": "Выбрать все", "keys": "Ctrl+A", "icon": "checkmark.circle" },
         "-",
-        { "title": "Найти…", "keys": "Ctrl+F", "icon": "magnifyingglass" }
+        { "title": "Найти…", "keys": "Ctrl+F", "icon": "magnifyingglass" },
+        "-",
+        { "title": "Начать диктовку…", "keys": "Win+H", "icon": "mic" },
+        { "title": "Эмодзи и символы", "keys": "Win+.", "icon": "globe" }
       ]
     },
     {
@@ -54,20 +65,36 @@
         { "title": "Уменьшить", "keys": "Ctrl+-", "icon": "minus.magnifyingglass" },
         { "title": "Фактический размер", "keys": "Ctrl+0", "icon": "1.magnifyingglass" },
         "-",
-        { "title": "Обновить", "keys": "F5", "shortcut": "Ctrl+R", "icon": "arrow.clockwise" },
-        { "title": "Войти в полноэкранный режим", "keys": "F11", "shortcut": "Win+Ctrl+F", "icon": "arrow.up.left.and.arrow.down.right" }
+        { "title": "Войти в полноэкранный режим", "keys": "F11", "icon": "arrow.up.left.and.arrow.down.right" }
       ]
     },
     {
       "title": "Окно",
       "items": [
-        { "title": "Свернуть", "action": "minimize", "shortcut": "Ctrl+M", "icon": "minus.square" },
+        { "title": "Свернуть", "action": "minimize", "icon": "minus.square" },
         { "title": "Увеличить", "en": "Zoom", "action": "zoom", "icon": "plus.square" },
         "-",
-        { "title": "Переместить к левой части экрана", "keys": "Win+Left", "icon": "rectangle.lefthalf.filled" },
-        { "title": "Переместить к правой части экрана", "keys": "Win+Right", "icon": "rectangle.righthalf.filled" },
+        { "title": "Заполнить", "action": "fill", "icon": "rectangle.inset.filled" },
+        { "title": "По центру", "action": "center", "icon": "rectangle.center.inset.filled" },
+        {
+          "title": "Переместить и изменить размер", "icon": "rectangle.split.2x1",
+          "items": [
+            { "title": "Слева", "action": "tile-left", "icon": "rectangle.lefthalf.filled" },
+            { "title": "Справа", "action": "tile-right", "icon": "rectangle.righthalf.filled" },
+            { "title": "Сверху", "action": "tile-top", "icon": "rectangle.tophalf.filled" },
+            { "title": "Снизу", "action": "tile-bottom", "icon": "rectangle.bottomhalf.filled" },
+            "-",
+            { "title": "Вверху слева", "action": "tile-top-left", "icon": "rectangle.inset.topleft.filled" },
+            { "title": "Вверху справа", "action": "tile-top-right", "icon": "rectangle.inset.topright.filled" },
+            { "title": "Внизу слева", "action": "tile-bottom-left", "icon": "rectangle.inset.bottomleft.filled" },
+            { "title": "Внизу справа", "action": "tile-bottom-right", "icon": "rectangle.inset.bottomright.filled" },
+            "-",
+            { "title": "Вернуть прежний размер", "action": "restore-size", "icon": "arrow.uturn.backward" }
+          ]
+        },
         "-",
-        { "title": "Все окна — на передний план", "action": "bring-all-front", "icon": "macwindow.on.rectangle" },
+        { "title": "Перебрать окна", "action": "cycle-windows", "icon": "macwindow.on.rectangle" },
+        { "title": "Все окна — на передний план", "action": "bring-all-front", "icon": "square.stack" },
         "-",
         "@windows"
       ]
@@ -75,6 +102,8 @@
     {
       "title": "Справка",
       "items": [
+        "@search",
+        "-",
         { "title": "Справка «@app»", "keys": "F1", "icon": "questionmark.circle" }
       ]
     }

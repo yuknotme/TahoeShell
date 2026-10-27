@@ -20,8 +20,13 @@ std::wstring formatShortcut(const KeyCombo& k, bool macStyle);
 // Нажать сочетание в активном окне (SendInput). Сначала отпускаем модификаторы, зажатые пользователем.
 void sendKeys(const KeyCombo& k);
 
+// Напечатать текст в активном окне (SendInput, символы Юникода); перевод строки — Enter
+void sendText(const std::wstring& text);
+
 // Встроенные действия, которые можно указать в профилях меню ("action": "...").
 // fg — окно, для которого строилось меню; tracker — чтобы найти все окна приложения.
 bool runBuiltinAction(const std::string& name, HWND fg, WindowTracker* tracker);
+// Доступно ли действие сейчас (недоступное — серым, как у Mac): нет окна, окно нельзя развернуть, нечего вернуть…
+bool builtinActionAvailable(const std::string& name, HWND fg, WindowTracker* tracker);
 
 } // namespace tahoe

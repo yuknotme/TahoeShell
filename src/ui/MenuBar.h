@@ -76,6 +76,13 @@ public:
     RECT titleScreenRect(int index) const;
     LONG screenBottom() const { return monitor_.rect.top + (LONG)height_; }
     std::vector<MenuItem> buildMenu(int index);
+    // Пункты меню index, которые придут из другого потока (MenuTitle::buildAsync); пусто — нет таких
+    std::function<void(std::function<void(std::vector<MenuItem>)>)> asyncMenu(int index) const {
+        return index >= 0 && index < (int)titles_.size() ? titles_[index].buildAsync : nullptr;
+    }
+    // Название меню index, как оно в строке (поиск «Справки» показывает, из какого меню пункт)
+    std::wstring titleText(int index) const { return index >= 0 && index < (int)titles_.size() ? titles_[index].title : std::wstring(); }
+    bool titleIsLogo(int index) const { return index >= 0 && index < (int)titles_.size() && titles_[index].logo; }
     void setOpenIndex(int index);
     const MonitorInfo& monitor() const { return monitor_; }
     Backdrop* backdrop() const { return backdrop_; }

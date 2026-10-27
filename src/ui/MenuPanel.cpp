@@ -84,11 +84,16 @@ void MenuPanel::layoutRows() {
     for (size_t i = 0; i < items_.size(); ++i) {
         auto& it = items_[i];
         auto& r = rows_[i];
-        float h = it.separator ? pt(mt.separatorHeight) : pt(mt.itemHeight);
+        float h = it.separator ? pt(mt.separatorHeight) : it.search ? pt(mt.searchHeight) : pt(mt.itemHeight);
         r.y = std::round(yExact);
         yExact += h;
         r.h = std::round(yExact) - r.y;
         if (it.separator) continue;
+        if (it.search) {
+            // Поле поиска: набранное — как есть, пустое — серая подсказка «Поиск»
+            r.title = it.title.empty() ? design().layout(font_, L"Поиск", 4000, r.h) : design().layoutRaw(font_, it.title, 4000, r.h);
+            continue;
+        }
         const Font& f = it.header ? headerFont_ : font_;
         r.title = it.raw ? design().layoutRaw(f, it.title, 4000, r.h) : design().layout(f, it.title, 4000, r.h);
         maxTitle = std::max(maxTitle, it.raw ? design().measureRaw(f, it.title) : design().measure(f, it.title));
@@ -185,7 +190,7 @@ int MenuPanel::itemAt(POINT p) const {
     if (!open_ || !contains(p)) return -1;
     float y = (float)(p.y - content_.top);
     for (size_t i = 0; i < rows_.size(); ++i)
-        if (y >= rows_[i].y && y < rows_[i].y + rows_[i].h) return items_[i].separator || items_[i].header ? -1 : (int)i;
+        if (y >= rows_[i].y && y < rows_[i].y + rows_[i].h) return items_[i].separator || items_[i].header || items_[i].search ? -1 : (int)i;
     return -1;
 }
 
@@ -196,7 +201,7 @@ RECT MenuPanel::itemScreenRect(int index) const {
 }
 
 void MenuPanel::setHighlight(int index) {
-    if (index >= 0 && (index >= (int)items_.size() || items_[index].separator || items_[index].header)) index = -1;
+    if (index >= 0 && (index >= (int)items_.size() || items_[index].separator || items_[index].header || items_[index].search)) index = -1;
     if (index == highlight_) return;
     highlight_ = index;
     markDirty();
@@ -304,6 +309,18 @@ void MenuPanel::render() {
         }
         if (it.header) {
             if (r.title) d2d->DrawTextLayout(D2D1::Point2F(textX_, r.y), r.title.Get(), color(pal.menuDisabled));
+            continue;
+        }
+        if (it.search) {
+            // [≈] поле поиска «Справки»: скруглённая плашка во всю ширину, лупа на месте значков, курсор ввода после текста
+            const float fh = pt(mt.searchFieldHeight), inset = pt(mt.highlightInset), top = r.y + (r.h - fh) * 0.5f;
+            const float rad = pt(mt.searchFieldRadius);
+            d2d->FillRoundedRectangle(D2D1_ROUNDED_RECT{D2D1::RectF(inset, top, width_ - inset, top + fh), rad, rad}, color(pal.menuSeparator));
+            const float cy = r.y + r.h * 0.5f + capY_;
+            design().drawSymbol(d2d, "magnifyingglass", D2D1::Point2F(pt(mt.iconCenter), cy), pt(mt.iconSize), color(pal.menuSecondary));
+            if (r.title) d2d->DrawTextLayout(D2D1::Point2F(textX_, r.y), r.title.Get(), color(it.title.empty() ? pal.menuDisabled : pal.menuText));
+            const float caret = textX_ + (it.title.empty() ? 0 : design().measureRaw(font_, it.title)) + pt(1);
+            d2d->FillRectangle(D2D1::RectF(caret, top + pt(4), caret + std::max(1.0f, scale_), top + fh - pt(4)), color(pal.accent));
             continue;
         }
         bool hl = (int)i == highlight_ && it.enabled && showHighlight;

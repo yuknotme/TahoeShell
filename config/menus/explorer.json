@@ -1,19 +1,23 @@
-// Проводник = Finder. Также используется, когда активен рабочий стол (как в macOS).
+// Проводник = Finder [M] (строка меню Finder в macOS Tahoe). Также — когда активен рабочий стол (как в macOS).
+// "finder": true — пункты зависят от окна Проводника (выделено ли что-то, какой вид): меню открывается с прошлым
+// состоянием окна, свежее приходит через миг (platform/FinderWindow). На рабочем столе ("needs": "window") пункты окна —
+// серые, как у Mac без открытых окон Finder. Сочетания — те, что работают в самом Проводнике.
 {
   "match": ["explorer.exe"],
   "name": "Finder",
+  "finder": true,
   "menus": [
     {
       "title": "@app",
       "items": [
-        { "title": "О программе Finder", "open": "ms-settings:about", "icon": "info.circle" },
+        { "title": "О программе Finder", "open": "winver.exe", "icon": "info.circle" },
         "-",
-        { "title": "Настройки…", "open": "control.exe", "args": "folders", "shortcut": "Ctrl+,", "icon": "gearshape" },
+        { "title": "Настройки…", "open": "control.exe", "args": "folders", "icon": "gearshape" },
         "-",
-        { "title": "Очистить Корзину…", "action": "empty-trash", "shortcut": "Ctrl+Shift+Delete", "icon": "trash" },
+        { "title": "Очистить Корзину…", "finder": "empty-trash", "icon": "trash" },
         "-",
-        { "title": "Скрыть Finder", "action": "hide-app", "shortcut": "Ctrl+H", "icon": "eye.slash" },
-        { "title": "Скрыть остальные", "action": "hide-others", "shortcut": "Ctrl+Alt+H", "icon": "rectangle.on.rectangle.slash" },
+        { "title": "Скрыть Finder", "action": "hide-app", "icon": "eye.slash" },
+        { "title": "Скрыть остальные", "action": "hide-others", "icon": "rectangle.on.rectangle.slash" },
         { "title": "Показать все", "action": "show-all", "icon": "eye" }
       ]
     },
@@ -21,70 +25,126 @@
       "title": "Файл",
       "items": [
         { "title": "Новое окно Finder", "open": "explorer.exe", "shortcut": "Ctrl+N", "icon": "macwindow.badge.plus" },
-        { "title": "Новая папка", "keys": "Ctrl+Shift+N", "icon": "folder.badge.plus" },
-        { "title": "Новая вкладка", "keys": "Ctrl+T", "icon": "plus.square.on.square" },
+        { "title": "Новая папка", "keys": "Ctrl+Shift+N", "icon": "folder.badge.plus", "needs": "folder-on-disk" },
+        { "title": "Новая вкладка", "keys": "Ctrl+T", "icon": "plus.square.on.square", "needs": "window" },
+        { "title": "Открыть", "keys": "Enter", "icon": "arrow.up.forward", "needs": "selection" },
+        { "title": "Открыть в программе", "finder": "open-with", "icon": "arrow.up.forward.app", "needs": "files" },
+        { "title": "Закрыть окно", "keys": "Ctrl+W", "icon": "xmark", "needs": "window" },
         "-",
-        { "title": "Открыть", "keys": "Enter", "shortcut": "Ctrl+O", "icon": "arrow.up.forward" },
-        { "title": "Закрыть окно", "keys": "Ctrl+W", "icon": "xmark" },
+        { "title": "Свойства", "finder": "get-info", "icon": "info.circle" },
+        { "title": "Переименовать", "keys": "F2", "icon": "pencil", "needs": "selection-one" },
+        { "title": "Сжать", "finder": "compress", "icon": "archivebox", "needs": "files" },
+        { "title": "Дублировать", "finder": "duplicate", "icon": "plus.square.on.square", "needs": "files" },
+        { "title": "Создать псевдоним", "finder": "alias", "icon": "arrowshape.turn.up.right", "needs": "files" },
+        { "title": "Быстрый просмотр", "finder": "quick-look", "icon": "eye", "needs": "selection" },
         "-",
-        { "title": "Свойства", "keys": "Alt+Enter", "shortcut": "Ctrl+I", "icon": "info.circle" },
-        { "title": "Переименовать", "keys": "F2", "icon": "pencil" },
+        { "title": "Показать оригинал", "finder": "show-original", "icon": "magnifyingglass", "needs": "link-selected" },
+        { "title": "Добавить в боковое меню", "finder": "add-sidebar", "icon": "sidebar.left", "needs": "window" },
         "-",
-        { "title": "Переместить в Корзину", "keys": "Delete", "shortcut": "Ctrl+Backspace", "icon": "trash" }
+        { "title": "Переместить в Корзину", "finder": "trash", "shortcut": "Delete", "icon": "trash", "needs": "files" },
+        "-",
+        { "title": "Найти", "keys": "Ctrl+F", "icon": "magnifyingglass", "needs": "window" }
       ]
     },
     {
       "title": "Правка",
       "items": [
         { "title": "Отменить", "keys": "Ctrl+Z", "icon": "arrow.uturn.backward" },
-        { "title": "Повторить", "keys": "Ctrl+Y", "shortcut": "Ctrl+Shift+Z", "icon": "arrow.uturn.forward" },
+        { "title": "Повторить", "keys": "Ctrl+Y", "icon": "arrow.uturn.forward" },
         "-",
-        { "title": "Вырезать", "keys": "Ctrl+X", "icon": "scissors" },
-        { "title": "Скопировать", "keys": "Ctrl+C", "icon": "doc.on.doc" },
-        { "title": "Вставить", "keys": "Ctrl+V", "icon": "doc.on.clipboard" },
-        { "title": "Выбрать все", "keys": "Ctrl+A", "icon": "checkmark.circle" }
+        { "title": "Вырезать", "keys": "Ctrl+X", "icon": "scissors", "needs": "selection" },
+        { "title": "Скопировать", "keys": "Ctrl+C", "icon": "doc.on.doc", "needs": "selection" },
+        { "title": "Вставить", "keys": "Ctrl+V", "icon": "doc.on.clipboard", "needs": "clipboard" },
+        { "title": "Выбрать все", "keys": "Ctrl+A", "icon": "checkmark.circle" },
+        "-",
+        { "title": "Скопировать путь", "finder": "copy-path", "icon": "doc.on.clipboard" },
+        { "title": "Показать буфер обмена", "keys": "Win+V", "icon": "list.clipboard" },
+        "-",
+        { "title": "Начать диктовку…", "keys": "Win+H", "icon": "mic" },
+        { "title": "Эмодзи и символы", "keys": "Win+.", "icon": "globe" }
       ]
     },
     {
       "title": "Вид",
       "items": [
-        { "title": "Значки", "keys": "Ctrl+Shift+2", "shortcut": "Ctrl+1", "icon": "square.grid.2x2" },
-        { "title": "Список", "keys": "Ctrl+Shift+6", "shortcut": "Ctrl+2", "icon": "list.bullet" },
-        { "title": "Таблица", "keys": "Ctrl+Shift+6", "shortcut": "Ctrl+3", "icon": "rectangle.split.3x1" },
-        { "title": "Плитка", "keys": "Ctrl+Shift+5", "shortcut": "Ctrl+4", "icon": "rectangle.grid.1x2" },
+        { "title": "Значки", "finder": "view-icons", "shortcut": "Ctrl+Shift+2", "checked": "view:icons", "icon": "square.grid.2x2", "needs": "window" },
+        { "title": "Список", "finder": "view-list", "shortcut": "Ctrl+Shift+6", "checked": "view:list", "icon": "list.bullet", "needs": "window" },
+        { "title": "Колонки", "finder": "view-columns", "shortcut": "Ctrl+Shift+5", "checked": "view:columns", "icon": "rectangle.split.3x1", "needs": "window" },
+        { "title": "Галерея", "finder": "view-gallery", "shortcut": "Ctrl+Shift+1", "checked": "view:gallery", "icon": "rectangle.grid.1x2", "needs": "window" },
         "-",
-        { "title": "Показать панель просмотра", "keys": "Alt+P", "shortcut": "Ctrl+Shift+P", "icon": "sidebar.right" },
-        { "title": "Показать сведения", "keys": "Alt+Shift+P", "icon": "info.circle" }
+        {
+          "title": "Сортировать по", "icon": "arrow.up.arrow.down",
+          "items": [
+            { "title": "Нет", "finder": "sort-none", "checked": "sort:none", "needs": "desktop" },
+            { "title": "Имя", "finder": "sort-name", "checked": "sort:name" },
+            { "title": "Тип", "finder": "sort-kind", "checked": "sort:kind" },
+            { "title": "Дата последнего открытия", "finder": "sort-opened", "checked": "sort:opened" },
+            { "title": "Дата изменения", "finder": "sort-modified", "checked": "sort:modified" },
+            { "title": "Дата создания", "finder": "sort-created", "checked": "sort:created" },
+            { "title": "Размер", "finder": "sort-size", "checked": "sort:size" }
+          ]
+        },
+        { "title": "Очистить", "finder": "clean-up", "icon": "square.grid.3x3", "needs": "desktop" },
+        "-",
+        { "title": "Показать панель просмотра", "keys": "Alt+P", "icon": "sidebar.right", "needs": "window" },
+        { "title": "Показать панель сведений", "keys": "Alt+Shift+P", "icon": "info.circle", "needs": "window" },
+        "-",
+        { "title": "Войти в полноэкранный режим", "keys": "F11", "icon": "arrow.up.left.and.arrow.down.right", "needs": "window" },
+        "-",
+        { "title": "Показать параметры вида", "finder": "view-options", "icon": "slider.horizontal.3", "needs": "desktop" }
       ]
     },
     {
       "title": "Переход",
       "items": [
-        { "title": "Назад", "keys": "Alt+Left", "shortcut": "Ctrl+[", "icon": "chevron.left" },
-        { "title": "Вперед", "keys": "Alt+Right", "shortcut": "Ctrl+]", "icon": "chevron.right" },
-        { "title": "Вложенная папка", "keys": "Alt+Up", "shortcut": "Ctrl+Up", "icon": "arrow.up" },
+        { "title": "Назад", "keys": "Alt+Left", "icon": "chevron.left", "needs": "window" },
+        { "title": "Вперед", "keys": "Alt+Right", "icon": "chevron.right", "needs": "window" },
+        { "title": "Включающая папка", "keys": "Alt+Up", "icon": "arrow.up", "needs": "window" },
         "-",
-        { "title": "Недавние", "open": "shell:Recent", "shortcut": "Ctrl+Shift+F", "icon": "clock" },
-        { "title": "Документы", "open": "shell:Personal", "shortcut": "Ctrl+Shift+O", "icon": "doc" },
-        { "title": "Рабочий стол", "open": "shell:Desktop", "shortcut": "Ctrl+Shift+D", "icon": "menubar.dock.rectangle" },
-        { "title": "Загрузки", "open": "shell:Downloads", "shortcut": "Ctrl+Alt+L", "icon": "arrow.down.circle" },
-        { "title": "Домой", "open": "shell:Profile", "shortcut": "Ctrl+Shift+H", "icon": "house" },
-        { "title": "Компьютер", "open": "shell:MyComputerFolder", "shortcut": "Ctrl+Shift+C", "icon": "desktopcomputer" },
-        { "title": "Сеть", "open": "shell:NetworkPlacesFolder", "shortcut": "Ctrl+Shift+K", "icon": "network" },
+        { "title": "Недавние", "go": "shell:Recent", "icon": "clock" },
+        { "title": "Документы", "go": "shell:Personal", "icon": "doc" },
+        { "title": "Рабочий стол", "go": "shell:Desktop", "icon": "menubar.dock.rectangle" },
+        { "title": "Загрузки", "go": "shell:Downloads", "icon": "arrow.down.circle" },
+        { "title": "Домой", "go": "shell:Profile", "icon": "house" },
+        { "title": "Компьютер", "go": "shell:MyComputerFolder", "icon": "desktopcomputer" },
+        { "title": "Сеть", "go": "shell:NetworkPlacesFolder", "icon": "network" },
+        { "title": "Программы", "go": "shell:AppsFolder", "icon": "square.grid.3x3" },
+        { "title": "Утилиты", "go": "shell:::{D20EA4E1-3957-11d2-A40B-0C5020524153}", "icon": "wrench.and.screwdriver" },
         "-",
-        { "title": "Подключение к серверу…", "keys": "Ctrl+L", "shortcut": "Ctrl+K", "icon": "server.rack" }
+        { "title": "Перейти к папке…", "keys": "Ctrl+L", "icon": "folder", "needs": "window" },
+        { "title": "Подключение к серверу…", "action": "connect-server", "icon": "server.rack" }
       ]
     },
     {
       "title": "Окно",
       "items": [
-        { "title": "Свернуть", "action": "minimize", "shortcut": "Ctrl+M", "icon": "minus.square" },
+        { "title": "Свернуть", "action": "minimize", "icon": "minus.square" },
         { "title": "Увеличить", "en": "Zoom", "action": "zoom", "icon": "plus.square" },
         "-",
-        { "title": "Переместить к левой части экрана", "keys": "Win+Left", "icon": "rectangle.lefthalf.filled" },
-        { "title": "Переместить к правой части экрана", "keys": "Win+Right", "icon": "rectangle.righthalf.filled" },
+        { "title": "Заполнить", "action": "fill", "icon": "rectangle.inset.filled" },
+        { "title": "По центру", "action": "center", "icon": "rectangle.center.inset.filled" },
+        {
+          "title": "Переместить и изменить размер", "icon": "rectangle.split.2x1",
+          "items": [
+            { "title": "Слева", "action": "tile-left", "icon": "rectangle.lefthalf.filled" },
+            { "title": "Справа", "action": "tile-right", "icon": "rectangle.righthalf.filled" },
+            { "title": "Сверху", "action": "tile-top", "icon": "rectangle.tophalf.filled" },
+            { "title": "Снизу", "action": "tile-bottom", "icon": "rectangle.bottomhalf.filled" },
+            "-",
+            { "title": "Вверху слева", "action": "tile-top-left", "icon": "rectangle.inset.topleft.filled" },
+            { "title": "Вверху справа", "action": "tile-top-right", "icon": "rectangle.inset.topright.filled" },
+            { "title": "Внизу слева", "action": "tile-bottom-left", "icon": "rectangle.inset.bottomleft.filled" },
+            { "title": "Внизу справа", "action": "tile-bottom-right", "icon": "rectangle.inset.bottomright.filled" },
+            "-",
+            { "title": "Вернуть прежний размер", "action": "restore-size", "icon": "arrow.uturn.backward" }
+          ]
+        },
         "-",
-        { "title": "Все окна — на передний план", "action": "bring-all-front", "icon": "macwindow.on.rectangle" },
+        { "title": "Перебрать окна", "action": "cycle-windows", "icon": "macwindow.on.rectangle" },
+        { "title": "Показать предыдущую вкладку", "keys": "Ctrl+Shift+Tab", "icon": "chevron.left", "needs": "window" },
+        { "title": "Показать следующую вкладку", "keys": "Ctrl+Tab", "icon": "chevron.right", "needs": "window" },
+        "-",
+        { "title": "Все окна — на передний план", "action": "bring-all-front", "icon": "square.stack" },
         "-",
         "@windows"
       ]
@@ -92,6 +152,8 @@
     {
       "title": "Справка",
       "items": [
+        "@search",
+        "-",
         { "title": "Справка Windows", "open": "https://support.microsoft.com/windows", "icon": "questionmark.circle" }
       ]
     }

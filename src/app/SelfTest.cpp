@@ -2798,6 +2798,62 @@ void App::startSelfTest() {
         menus_.testKey(VK_ESCAPE);
     }});
     S.push_back({400, [=]() mutable { check(menus_.depth() == 0, "Esc closes all menus"); }});
+    // 7. [M] «Справка»: поле поиска вверху; набор букв находит пункты других меню строки («Правка › Скопировать»)
+    S.push_back({150, [=]() mutable {
+        menus_.closeAll(false);
+        MenuBar* b = bars_.empty() ? nullptr : bars_.front().get();
+        int help = -1;
+        for (int i = 0; b && i < b->titleCount(); ++i) {
+            const std::vector<MenuItem> items = b->buildMenu(i);
+            if (!items.empty() && items.front().search) help = i;
+        }
+        check(help >= 0, "the Help menu starts with a search field");
+        if (help >= 0) menus_.openFromBar(b, help);
+    }});
+    S.push_back({300, [=]() mutable {
+        if (menus_.depth() == 0) return;
+        menus_.testType(lang::en() ? L"cop" : L"скоп");
+    }});
+    S.push_back({300, [=]() mutable {
+        MenuPanel* p = menus_.panelAt(0);
+        const std::wstring copy = lang::trc(L"меню", L"Скопировать");
+        int found = -1;
+        for (int k = 0; p && k < p->count(); ++k)
+            if (p->item(k).title.rfind(copy, 0) == 0 && p->item(k).action) found = k;
+        check(found >= 0, "typing in the Help search lists «Copy» from the Edit menu");
+        check(p && found >= 0 && p->highlight() >= 0, "…and the first result is selected (Enter runs it)");
+        shoot(L"menubar-help-search", "m");
+    }});
+    S.push_back({250, [=]() mutable { menus_.testKey(VK_ESCAPE); }}); // очищает поле, меню остаётся
+    S.push_back({200, [=]() mutable {
+        MenuPanel* p = menus_.panelAt(0);
+        check(menus_.depth() == 1 && p && p->count() > 0 && p->item(0).search && p->item(0).title.empty(),
+              "Esc in the search field clears it, the Help menu stays open");
+        menus_.closeAll(false);
+        // Finder (рабочий стол): полное меню Finder Tahoe, пункты окна — серые без окна
+        AppContext ctx;
+        wchar_t win[MAX_PATH];
+        GetWindowsDirectoryW(win, MAX_PATH);
+        ctx.app.exePath = toLower(std::wstring(win) + L"\\explorer.exe");
+        ctx.name = L"Finder";
+        const auto titles = provider_.build(ctx);
+        check(titles.size() == 8, "Finder has 8 menus (logo, Finder, File, Edit, View, Go, Window, Help): " + std::to_string(titles.size()));
+        if (titles.size() == 8) {
+            const auto go = titles[5].build();
+            const std::wstring downloads = lang::trc(L"меню", L"Загрузки");
+            bool hasDownloads = false, backGrey = false;
+            for (const MenuItem& m : go) {
+                hasDownloads |= m.title == downloads && m.action && m.enabled;
+                if (m.title == lang::trc(L"меню", L"Назад")) backGrey = !m.enabled;
+            }
+            check(hasDownloads, "Finder › Go › Downloads works on the desktop");
+            check(backGrey, "Finder › Go › Back is grey without a Finder window (as on a Mac)");
+            const auto window = titles[6].build();
+            bool fill = false;
+            for (const MenuItem& m : window) fill |= m.title == lang::trc(L"меню", L"Заполнить");
+            check(fill, "the Window menu has «Fill» (macOS Tahoe)");
+        }
+    }});
 
     section("dock-recents");
     // Раздел недавних приложений Dock: включили — разделитель и недавняя программа справа от закреплённых; выключили —

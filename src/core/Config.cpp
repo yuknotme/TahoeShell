@@ -914,6 +914,10 @@ bool Config::load(const std::wstring& dir) {
         readF(mn["cornerRadius"], me.cornerRadius);
         readF(mn["gap"], me.gap);
         readF(mn["dockGap"], me.dockGap);
+        readF(mn["searchHeight"], me.searchHeight);
+        readF(mn["searchFieldHeight"], me.searchFieldHeight);
+        readF(mn["searchFieldRadius"], me.searchFieldRadius);
+        readI(mn["searchResults"], me.searchResults);
         me.macShortcuts = mn["shortcutStyle"].str("mac") != "windows";
         const Json& tg = t.at("glass.tooltip");
         readF(tg["blur"], th.tooltipGlass.blur);

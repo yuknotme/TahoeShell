@@ -4,7 +4,12 @@
 #include "platform/Launcher.h"
 #include "platform/WindowTracker.h"
 
+#include <dwmapi.h>
 #include <powrprof.h>
+#include <winnetwk.h>
+
+#include <map>
+#include <thread>
 
 namespace tahoe {
 
@@ -72,6 +77,66 @@ std::wstring userName() {
     if (GetUserNameW(buf, (DWORD*)&size)) return buf;
     return L"";
 }
+
+// «Вернуть прежний размер» [M] (Window → Move & Resize → Return to Previous Size): где было окно до того, как его
+// поставили пунктами меню «Окно» («Заполнить», «По центру», половины, четверти)
+std::map<HWND, RECT>& previousRects() {
+    static std::map<HWND, RECT> rects;
+    return rects;
+}
+
+// Окно можно двигать и менять ему размер: обычное окно с рамкой, права не выше наших (окну администратора SetWindowPos
+// из оболочки не доходит — UIPI)
+bool movable(HWND w) {
+    if (!w || !IsWindow(w) || isElevatedWindow(w)) return false;
+    const LONG style = GetWindowLongW(w, GWL_STYLE);
+    return (style & WS_THICKFRAME) != 0;
+}
+
+// Поставить окно на прямоугольник рабочей области (видимой рамкой — невидимые поля Windows 10/11 вокруг окна остаются
+// за краем), запомнив прежнее место. target — экранные координаты видимой рамки
+void placeWindow(HWND w, RECT target) {
+    if (!movable(w)) return;
+    WINDOWPLACEMENT wp{sizeof(wp)};
+    GetWindowPlacement(w, &wp);
+    RECT before{};
+    GetWindowRect(w, &before);
+    if (IsZoomed(w) || IsIconic(w)) {
+        // Развёрнутое — сперва обычное, иначе Windows вернёт его в развёрнутое при следующем «Развернуть»
+        before = wp.rcNormalPosition;
+        ShowWindow(w, SW_RESTORE);
+    }
+    previousRects()[w] = before;
+    RECT win{}, frame{};
+    GetWindowRect(w, &win);
+    if (FAILED(DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &frame, sizeof(frame)))) frame = win;
+    const RECT r{target.left - (frame.left - win.left), target.top - (frame.top - win.top), target.right + (win.right - frame.right),
+                 target.bottom + (win.bottom - frame.bottom)};
+    SetWindowPos(w, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+RECT workAreaOf(HWND w) {
+    MONITORINFO mi{sizeof(mi)};
+    GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mi);
+    return mi.rcWork;
+}
+
+// Доля рабочей области: x, y, ширина, высота — в долях (0.5 — половина)
+void placeFraction(HWND w, float fx, float fy, float fw, float fh) {
+    const RECT a = workAreaOf(w);
+    const float W = (float)(a.right - a.left), H = (float)(a.bottom - a.top);
+    placeWindow(w, RECT{a.left + (LONG)std::lround(W * fx), a.top + (LONG)std::lround(H * fy), a.left + (LONG)std::lround(W * (fx + fw)),
+                        a.top + (LONG)std::lround(H * (fy + fh))});
+}
+
+struct Tile { const char* name; float x, y, w, h; };
+const Tile kTiles[] = {
+    {"fill", 0, 0, 1, 1},
+    {"tile-left", 0, 0, 0.5f, 1},      {"tile-right", 0.5f, 0, 0.5f, 1},
+    {"tile-top", 0, 0, 1, 0.5f},       {"tile-bottom", 0, 0.5f, 1, 0.5f},
+    {"tile-top-left", 0, 0, 0.5f, 0.5f},   {"tile-top-right", 0.5f, 0, 0.5f, 0.5f},
+    {"tile-bottom-left", 0, 0.5f, 0.5f, 0.5f}, {"tile-bottom-right", 0.5f, 0.5f, 0.5f, 0.5f},
+};
 
 } // namespace
 
@@ -162,7 +227,86 @@ void sendKeys(const KeyCombo& k) {
     SendInput((UINT)in.size(), in.data(), sizeof(INPUT));
 }
 
+void sendText(const std::wstring& text) {
+    std::vector<INPUT> in;
+    for (int m : {VK_LCONTROL, VK_RCONTROL, VK_LSHIFT, VK_RSHIFT, VK_LMENU, VK_RMENU, VK_LWIN, VK_RWIN})
+        if (GetAsyncKeyState(m) & 0x8000) {
+            INPUT i{};
+            i.type = INPUT_KEYBOARD;
+            i.ki.wVk = (WORD)m;
+            i.ki.dwFlags = KEYEVENTF_KEYUP;
+            in.push_back(i);
+        }
+    for (wchar_t c : text) {
+        for (bool up : {false, true}) {
+            INPUT i{};
+            i.type = INPUT_KEYBOARD;
+            if (c == L'\n') {
+                i.ki.wVk = VK_RETURN;
+            } else {
+                i.ki.wScan = c;
+                i.ki.dwFlags = KEYEVENTF_UNICODE;
+            }
+            if (up) i.ki.dwFlags |= KEYEVENTF_KEYUP;
+            in.push_back(i);
+        }
+    }
+    if (!in.empty()) SendInput((UINT)in.size(), in.data(), sizeof(INPUT));
+}
+
+bool builtinActionAvailable(const std::string& name, HWND fg, WindowTracker* tracker) {
+    const bool window = fg && IsWindow(fg);
+    if (name == "minimize") return window && (GetWindowLongW(fg, GWL_STYLE) & WS_MINIMIZEBOX);
+    if (name == "zoom") return window && (GetWindowLongW(fg, GWL_STYLE) & WS_MAXIMIZEBOX);
+    if (name == "close-window" || name == "about-app") return window;
+    if (name == "center") return movable(fg);
+    for (const Tile& t : kTiles)
+        if (name == t.name) return movable(fg);
+    if (name == "restore-size") return movable(fg) && previousRects().count(fg) > 0;
+    if (name == "cycle-windows") return appWindows(fg, tracker).size() > 1;
+    if (name == "bring-all-front" || name == "hide-app" || name == "quit-app") return window;
+    return true;
+}
+
 bool runBuiltinAction(const std::string& name, HWND fg, WindowTracker* tracker) {
+    for (const Tile& t : kTiles)
+        if (name == t.name) {
+            placeFraction(fg, t.x, t.y, t.w, t.h);
+            return true;
+        }
+    if (name == "center") {
+        // [M] «По центру»: тот же размер, середина рабочей области
+        RECT win{}, frame{};
+        GetWindowRect(fg, &win);
+        if (FAILED(DwmGetWindowAttribute(fg, DWMWA_EXTENDED_FRAME_BOUNDS, &frame, sizeof(frame)))) frame = win;
+        const RECT a = workAreaOf(fg);
+        const LONG w = std::min(frame.right - frame.left, a.right - a.left), h = std::min(frame.bottom - frame.top, a.bottom - a.top);
+        const LONG x = a.left + (a.right - a.left - w) / 2, y = a.top + (a.bottom - a.top - h) / 2;
+        placeWindow(fg, RECT{x, y, x + w, y + h});
+        return true;
+    }
+    if (name == "restore-size") {
+        auto it = previousRects().find(fg);
+        if (it == previousRects().end() || !movable(fg)) return false;
+        const RECT r = it->second;
+        previousRects().erase(it);
+        SetWindowPos(fg, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        return true;
+    }
+    if (name == "cycle-windows") {
+        // [M] ⌘` у Mac: следующее окно этой программы (в порядке списка окон), последнее — снова первое
+        auto wins = appWindows(fg, tracker);
+        if (wins.size() < 2) return false;
+        auto it = std::find(wins.begin(), wins.end(), fg);
+        HWND next = it == wins.end() || it + 1 == wins.end() ? wins.front() : *(it + 1);
+        activateWindow(next);
+        return true;
+    }
+    if (name == "connect-server") {
+        // «Подключение к серверу…» Finder — окно Windows «Подключить сетевой диск» (адрес сервера, папка)
+        std::thread([] { WNetConnectionDialog(nullptr, RESOURCETYPE_DISK); }).detach();
+        return true;
+    }
     if (name == "hide-app") {
         hideWindows(appWindows(fg, tracker));
     } else if (name == "hide-others") {

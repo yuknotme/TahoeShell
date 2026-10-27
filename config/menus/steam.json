@@ -1,0 +1,62 @@
+// Steam [M] (у Mac — Steam, Правка, Вид, Друзья, Игры, Окно, Справка). Строка меню Steam нарисована внутри окна
+// (Chromium) — команды здесь: ссылки steam:// самого Steam (открывают нужную часть клиента).
+{
+  "match": ["steam.exe", "steamwebhelper.exe"],
+  "name": "Steam",
+  "menus": [
+    {
+      "title": "@app",
+      "items": [
+        { "title": "О программе «@app»", "action": "about-app", "icon": "info.circle" },
+        "-",
+        { "title": "Настройки…", "open": "steam://open/settings", "icon": "gearshape" },
+        "-",
+        { "title": "Скрыть «@app»", "action": "hide-app", "icon": "eye.slash" },
+        { "title": "Скрыть остальные", "action": "hide-others", "icon": "rectangle.on.rectangle.slash" },
+        { "title": "Показать все", "action": "show-all", "icon": "eye" },
+        "-",
+        { "title": "Завершить «@app»", "open": "steam://exit", "icon": "xmark" }
+      ]
+    },
+    { "use": "Правка" },
+    {
+      "title": "Вид",
+      "items": [
+        { "title": "Магазин", "open": "steam://store", "icon": "cart" },
+        { "title": "Библиотека", "open": "steam://open/games", "icon": "books.vertical" },
+        { "title": "Сообщество", "open": "steam://url/CommunityHome", "icon": "person.3" },
+        "-",
+        { "title": "Загрузки", "open": "steam://open/downloads", "icon": "arrow.down.circle" },
+        { "title": "Скриншоты", "open": "steam://open/screenshots", "icon": "photo" },
+        { "title": "Новости", "open": "steam://open/news", "icon": "newspaper" },
+        { "title": "Серверы", "open": "steam://open/servers", "icon": "server.rack" },
+        "-",
+        { "title": "Компактный режим", "open": "steam://open/minigameslist", "icon": "list.bullet" },
+        { "title": "Режим Big Picture", "open": "steam://open/bigpicture", "icon": "tv" }
+      ]
+    },
+    {
+      "title": "Друзья",
+      "items": [
+        { "title": "Друзья и чат", "open": "steam://open/friends", "icon": "person.2" }
+      ]
+    },
+    {
+      "title": "Игры",
+      "items": [
+        { "title": "Библиотека игр", "open": "steam://open/games", "icon": "gamecontroller" },
+        "-",
+        { "title": "Активировать продукт в Steam…", "open": "steam://open/activateproduct", "icon": "key" }
+      ]
+    },
+    { "use": "Окно" },
+    {
+      "title": "Справка",
+      "items": [
+        "@search",
+        "-",
+        { "title": "Служба поддержки Steam", "open": "https://help.steampowered.com", "icon": "questionmark.circle" }
+      ]
+    }
+  ]
+}

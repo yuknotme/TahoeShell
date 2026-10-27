@@ -1,0 +1,146 @@
+// Браузеры на Chromium [M] (строка меню Chrome на Mac): Chrome, Edge, Brave, Vivaldi, Opera, Яндекс Браузер.
+// Строки меню у них нет, UI Automation включил бы доступность всей страницы (тормоза) — команды здесь: их собственные
+// сочетания клавиш и страницы chrome:// (Edge, Brave, Opera, Яндекс сами переводят chrome:// на свои).
+{
+  "match": ["chrome.exe", "msedge.exe", "brave.exe", "vivaldi.exe", "opera.exe", "browser.exe", "chromium.exe", "thorium.exe"],
+  "menus": [
+    {
+      "title": "@app",
+      "items": [
+        { "title": "О программе «@app»", "url": "chrome://settings/help", "icon": "info.circle" },
+        "-",
+        { "title": "Настройки…", "url": "chrome://settings", "icon": "gearshape" },
+        { "title": "Расширения", "url": "chrome://extensions", "icon": "puzzlepiece" },
+        "-",
+        { "title": "Очистить историю…", "keys": "Ctrl+Shift+Delete", "icon": "trash" },
+        "-",
+        { "title": "Скрыть «@app»", "action": "hide-app", "icon": "eye.slash" },
+        { "title": "Скрыть остальные", "action": "hide-others", "icon": "rectangle.on.rectangle.slash" },
+        { "title": "Показать все", "action": "show-all", "icon": "eye" },
+        "-",
+        { "title": "Завершить «@app»", "action": "quit-app", "icon": "xmark" }
+      ]
+    },
+    {
+      "title": "Файл",
+      "items": [
+        { "title": "Новая вкладка", "keys": "Ctrl+T", "icon": "plus.square.on.square" },
+        { "title": "Новое окно", "keys": "Ctrl+N", "icon": "macwindow.badge.plus" },
+        { "title": "Новое окно в режиме инкогнито", "keys": "Ctrl+Shift+N", "icon": "eyeglasses" },
+        { "title": "Открыть закрытую вкладку", "keys": "Ctrl+Shift+T", "icon": "arrow.uturn.backward" },
+        { "title": "Открыть файл…", "keys": "Ctrl+O", "icon": "arrow.up.forward" },
+        { "title": "Открыть адрес…", "keys": "Ctrl+L", "icon": "link" },
+        "-",
+        { "title": "Закрыть окно", "keys": "Ctrl+Shift+W", "icon": "xmark" },
+        { "title": "Закрыть вкладку", "keys": "Ctrl+W", "icon": "xmark" },
+        { "title": "Сохранить страницу как…", "keys": "Ctrl+S", "icon": "square.and.arrow.down" },
+        "-",
+        { "title": "Напечатать…", "keys": "Ctrl+P", "icon": "printer" }
+      ]
+    },
+    {
+      "title": "Правка",
+      "items": [
+        { "title": "Отменить", "keys": "Ctrl+Z", "icon": "arrow.uturn.backward" },
+        { "title": "Повторить", "keys": "Ctrl+Shift+Z", "icon": "arrow.uturn.forward" },
+        "-",
+        { "title": "Вырезать", "keys": "Ctrl+X", "icon": "scissors" },
+        { "title": "Скопировать", "keys": "Ctrl+C", "icon": "doc.on.doc" },
+        { "title": "Вставить", "keys": "Ctrl+V", "icon": "doc.on.clipboard", "needs": "clipboard" },
+        { "title": "Вставить и согласовать стиль", "keys": "Ctrl+Shift+V", "icon": "doc.on.clipboard", "needs": "clipboard" },
+        { "title": "Выбрать все", "keys": "Ctrl+A", "icon": "checkmark.circle" },
+        "-",
+        {
+          "title": "Найти", "icon": "magnifyingglass",
+          "items": [
+            { "title": "Найти…", "keys": "Ctrl+F" },
+            { "title": "Найти далее", "keys": "Ctrl+G" },
+            { "title": "Найти ранее", "keys": "Ctrl+Shift+G" }
+          ]
+        },
+        "-",
+        { "title": "Начать диктовку…", "keys": "Win+H", "icon": "mic" },
+        { "title": "Эмодзи и символы", "keys": "Win+.", "icon": "globe" }
+      ]
+    },
+    {
+      "title": "Вид",
+      "items": [
+        { "title": "Всегда показывать панель закладок", "keys": "Ctrl+Shift+B", "icon": "bookmark" },
+        { "title": "Войти в полноэкранный режим", "keys": "F11", "icon": "arrow.up.left.and.arrow.down.right" },
+        "-",
+        { "title": "Остановить", "keys": "Esc", "icon": "xmark" },
+        { "title": "Обновить страницу", "keys": "Ctrl+R", "icon": "arrow.clockwise" },
+        { "title": "Обновить принудительно", "keys": "Ctrl+Shift+R", "icon": "arrow.clockwise" },
+        "-",
+        { "title": "Фактический размер", "keys": "Ctrl+0", "icon": "1.magnifyingglass" },
+        { "title": "Увеличить", "keys": "Ctrl+=", "icon": "plus.magnifyingglass" },
+        { "title": "Уменьшить", "keys": "Ctrl+-", "icon": "minus.magnifyingglass" },
+        "-",
+        {
+          "title": "Разработчикам", "icon": "hammer",
+          "items": [
+            { "title": "Просмотреть исходный код", "keys": "Ctrl+U" },
+            { "title": "Инструменты разработчика", "keys": "Ctrl+Shift+I" },
+            { "title": "Проверить элементы", "keys": "Ctrl+Shift+C" },
+            { "title": "Консоль JavaScript", "keys": "Ctrl+Shift+J" }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "История",
+      "items": [
+        { "title": "Домашняя страница", "keys": "Alt+Home", "icon": "house" },
+        { "title": "Назад", "keys": "Alt+Left", "icon": "chevron.left" },
+        { "title": "Вперед", "keys": "Alt+Right", "icon": "chevron.right" },
+        "-",
+        { "title": "Показать всю историю", "keys": "Ctrl+H", "icon": "clock" }
+      ]
+    },
+    {
+      "title": "Закладки",
+      "items": [
+        { "title": "Диспетчер закладок", "keys": "Ctrl+Shift+O", "icon": "book" },
+        { "title": "Добавить вкладку в закладки…", "keys": "Ctrl+D", "icon": "bookmark" },
+        { "title": "Добавить все вкладки в закладки…", "keys": "Ctrl+Shift+D", "icon": "bookmark" }
+      ]
+    },
+    {
+      "title": "Вкладка",
+      "items": [
+        { "title": "Следующая вкладка", "keys": "Ctrl+Tab", "icon": "chevron.right" },
+        { "title": "Предыдущая вкладка", "keys": "Ctrl+Shift+Tab", "icon": "chevron.left" },
+        "-",
+        { "title": "Первая вкладка", "keys": "Ctrl+1" },
+        { "title": "Последняя вкладка", "keys": "Ctrl+9" }
+      ]
+    },
+    {
+      "title": "Окно",
+      "items": [
+        { "title": "Свернуть", "action": "minimize", "icon": "minus.square" },
+        { "title": "Увеличить", "en": "Zoom", "action": "zoom", "icon": "plus.square" },
+        { "title": "Заполнить", "action": "fill", "icon": "rectangle.inset.filled" },
+        { "title": "По центру", "action": "center", "icon": "rectangle.center.inset.filled" },
+        "-",
+        { "title": "Загрузки", "keys": "Ctrl+J", "icon": "arrow.down.circle" },
+        { "title": "Расширения", "url": "chrome://extensions", "icon": "puzzlepiece" },
+        { "title": "Диспетчер задач", "keys": "Shift+Esc", "icon": "cpu" },
+        "-",
+        { "title": "Перебрать окна", "action": "cycle-windows", "icon": "macwindow.on.rectangle" },
+        { "title": "Все окна — на передний план", "action": "bring-all-front", "icon": "square.stack" },
+        "-",
+        "@windows"
+      ]
+    },
+    {
+      "title": "Справка",
+      "items": [
+        "@search",
+        "-",
+        { "title": "Справка «@app»", "keys": "F1", "icon": "questionmark.circle" }
+      ]
+    }
+  ]
+}

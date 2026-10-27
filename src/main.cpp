@@ -37,6 +37,8 @@ namespace tahoe {
 int runSpecimen(const std::wstring& configDir, const std::wstring& jobPath);
 int runVideoFrames(const std::vector<std::wstring>& args);
 int runScreenGrab(const std::wstring& out);
+int runMenuCheck(const std::wstring& configDir, const std::wstring& outPath, const std::wstring& target,
+                 const std::vector<std::wstring>& run);
 bool writeHangReport(HANDLE process, DWORD pid, const std::wstring& textPath, const std::wstring& dumpPath);
 }
 
@@ -87,6 +89,7 @@ struct Args {
     std::wstring appStoreCheck;            // --appstore-check <папка>: поиск значков App Store на известных программах (сеть)
     std::wstring searchCheck;              // --search-check <файл> <запрос>…: выдача Spotlight на запросы (настройка поиска)
     std::vector<std::wstring> searchQueries;
+    std::vector<std::wstring> menuCheck;   // --menu-check <файл> <программа.exe|desktop> [«Меню>Пункт»…]: меню программы (app/MenuCheck)
 };
 
 Args parseArgs() {
@@ -143,6 +146,9 @@ Args parseArgs() {
         else if (s == L"--search-check" && i + 1 < argc) {
             a.searchCheck = argv[++i];
             while (i + 1 < argc && std::wstring(argv[i + 1]).rfind(L"--", 0) != 0) a.searchQueries.push_back(argv[++i]);
+        }
+        else if (s == L"--menu-check") {
+            while (i + 1 < argc && std::wstring(argv[i + 1]).rfind(L"--", 0) != 0) a.menuCheck.push_back(argv[++i]);
         }
         else if (s == L"--elevated") {
             for (++i; i < argc; ++i) a.elevated.push_back(argv[i]);
@@ -552,6 +558,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         if (!args.shaderDir.empty()) cmd += L" --shaders " + quote(args.shaderDir);
         logInit(appDataDir() + L"\\autostart-log.txt");
         return setAutostart(args.autostart == L"on", cmd) ? 0 : 1;
+    }
+    if (args.menuCheck.size() >= 2) {
+        if (!args.lang.empty()) lang::force(narrow(args.lang));
+        return runMenuCheck(args.configDir, args.menuCheck[0], args.menuCheck[1],
+                            std::vector<std::wstring>(args.menuCheck.begin() + 2, args.menuCheck.end()));
     }
     if (!args.searchCheck.empty()) {
         // Выдача Spotlight на запросы — в файл: приложения, разделы настроек, действия (файлы — нет), с баллами

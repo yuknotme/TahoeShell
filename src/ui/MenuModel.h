@@ -25,6 +25,9 @@ struct MenuItem {
     bool raw = false;
     // Заголовок раздела [M] rec16 («Размер» в меню модуля Пункта управления): серый, мельче, не выбирается
     bool header = false;
+    // Поле поиска вверху меню [M] «Справка» у Mac: пока меню открыто, набор букв идёт в поле (title — набранное),
+    // под полем — пункты всех меню строки, в названии которых есть набранное (MenuController::updateSearch)
+    bool search = false;
     bool enabled = true;
     bool checked = false;
     std::vector<MenuItem> children;
@@ -36,7 +39,7 @@ struct MenuItem {
     std::function<void()> action;
 
     bool hasSubmenu() const { return !children.empty() || (bool)populate || (bool)populateAsync; }
-    bool selectable() const { return !separator && !header && enabled; }
+    bool selectable() const { return !separator && !header && !search && enabled; }
 
     static MenuItem sep() {
         MenuItem m;
@@ -59,6 +62,9 @@ struct MenuTitle {
     bool bold = false;
     bool logo = false;
     std::function<std::vector<MenuItem>()> build; // пункты строятся при открытии — всегда свежие
+    // Пункты, которые собираются в другом потоке (меню через UI Automation, состояние окна Проводника): меню открывается
+    // сразу с тем, что дал build (прошлые пункты или «Загрузка…»), deliver — настоящие, позже, в потоке интерфейса
+    std::function<void(std::function<void(std::vector<MenuItem>)> deliver)> buildAsync;
 };
 
 } // namespace tahoe

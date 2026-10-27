@@ -1,4 +1,5 @@
 #include "ui/MenuController.h"
+#include "core/Lang.h"
 #include "core/Log.h"
 #include "platform/InputHooks.h"
 #include "ui/MenuBar.h"
@@ -62,6 +63,16 @@ void MenuController::truncate(int level) {
     for (int l = level; l < depth_; ++l) panel(l).close(false);
     depth_ = std::min(depth_, level);
     if (pendingLevel_ >= level) pendingLevel_ = pendingIndex_ = -1;
+    if (searchLevel_ >= level) {
+        searchLevel_ = -1;
+        searchQuery_.clear();
+        searchBase_.clear();
+    }
+    if (level == 0) {
+        searchIndex_.clear();
+        searchIndexed_ = false;
+        ++rootToken_; // меню закрыто или открыто другое — пункты, что ещё в пути, уже не нужны
+    }
     if (async_.token && async_.level + 1 >= level) async_ = {}; // ждали подменю, которое закрылось
 }
 
@@ -90,6 +101,18 @@ void MenuController::openFromBar(MenuBar* bar, int titleIndex) {
     RECT r = bar->titleScreenRect(titleIndex);
     POINT anchor{r.left, bar->screenBottom() + (LONG)std::round(env_.cfg->theme().menu.gap * bar->scale())};
     openRoot(bar->buildMenu(titleIndex), anchor, bar->monitor(), bar->backdrop());
+    // Пункты из другого потока (UI Automation, окно Проводника): пришли — на место прежних, та же панель на том же месте.
+    // Пользователь уже в подменю или ищет — не мешаем ему, остаются прежние
+    if (auto fetch = bar->asyncMenu(titleIndex)) {
+        const uint64_t token = rootToken_;
+        fetch([this, token, bar, titleIndex, anchor](std::vector<MenuItem> items) {
+            if (token != rootToken_ || bar_ != bar || barIndex_ != titleIndex || depth_ != 1 || items.empty()) return;
+            if (searchLevel_ >= 0 || panel(0).blinking() || async_.token) return;
+            const int hl = panel(0).highlight();
+            panel(0).replace(std::move(items), anchor, -1);
+            if (hl >= 0 && hl < panel(0).count() && panel(0).item(hl).selectable()) panel(0).setHighlight(hl);
+        });
+    }
 }
 
 void MenuController::armPressRelease(POINT press) {
@@ -277,6 +300,7 @@ bool MenuController::onKey(DWORD vk) {
         closeAll(false);
         return false;
     }
+    if (searchKey(vk)) return true;
     MenuPanel& top = panel(depth_ - 1);
     switch (vk) {
     case VK_ESCAPE:
@@ -328,6 +352,133 @@ bool MenuController::onKey(DWORD vk) {
     }
     }
     return true;
+}
+
+// ───────────────────────────── поиск по пунктам («Справка») ─────────────────────────────
+
+bool MenuController::searchKey(DWORD vk) {
+    const int level = depth_ - 1;
+    MenuPanel& top = panel(level);
+    if (top.count() == 0 || !top.item(0).search) return false;
+    if (searchLevel_ != level) {
+        searchLevel_ = level;
+        searchQuery_.clear();
+        searchBase_.clear();
+        for (int i = 0; i < top.count(); ++i) searchBase_.push_back(top.item(i));
+    }
+    switch (vk) {
+    case VK_BACK:
+        if (!searchQuery_.empty()) searchQuery_.pop_back();
+        updateSearch();
+        return true;
+    case VK_ESCAPE:
+        if (searchQuery_.empty()) return false; // пустое поле — Esc закрывает меню
+        searchQuery_.clear();
+        updateSearch();
+        return true;
+    case VK_UP: case VK_DOWN: case VK_LEFT: case VK_RIGHT: case VK_RETURN: case VK_TAB:
+        return false;
+    case VK_SPACE:
+        if (searchQuery_.empty()) return false;
+        searchQuery_ += L' ';
+        updateSearch();
+        return true;
+    default: {
+        // Буква — по раскладке программы, в которой открыто меню (меню не забирает фокус), как и type-select
+        const HKL layout = GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), nullptr));
+        const UINT ch = MapVirtualKeyExW(vk, MAPVK_VK_TO_CHAR, layout);
+        if ((ch & 0x80000000) || ch < 0x20 || ch == 0x7F) return true; // не буква — в поле ничего, меню не реагирует
+        searchQuery_ += (wchar_t)towlower((wchar_t)ch);
+        updateSearch();
+        return true;
+    }
+    }
+}
+
+void MenuController::indexMenus() {
+    searchIndexed_ = true;
+    searchIndex_.clear();
+    if (!bar_) return;
+    std::function<void(const std::vector<MenuItem>&, const std::wstring&, int)> walk = [&](const std::vector<MenuItem>& items,
+                                                                                          const std::wstring& where, int depth) {
+        for (const MenuItem& it : items) {
+            if (it.separator || it.header || it.search || it.title.empty()) continue;
+            const std::wstring title = it.raw ? it.title : lang::tr(it.title); // ищется то, что видно
+            if (it.hasSubmenu()) {
+                // Подменю, которое собирается в другом потоке (меню Windows, «Недавние объекты»), не ждём
+                if (depth >= 3 || (it.children.empty() && !it.populate)) continue;
+                walk(!it.children.empty() ? it.children : it.populate(), where + L" › " + title, depth + 1);
+                continue;
+            }
+            if (!it.action) continue;
+            SearchEntry e;
+            e.item = it;
+            e.item.title = title;
+            e.item.raw = true;
+            e.where = where;
+            e.low = toLower(title);
+            searchIndex_.push_back(std::move(e));
+        }
+    };
+    for (int i = 0; i < bar_->titleCount(); ++i) {
+        if (i == barIndex_ || bar_->titleIsLogo(i)) continue; // [M] у Mac поиск — по меню программы
+        walk(bar_->buildMenu(i), bar_->titleText(i), 1);
+    }
+}
+
+void MenuController::updateSearch() {
+    if (searchLevel_ < 0 || searchLevel_ >= depth_ || searchBase_.empty()) return;
+    MenuPanel& p = panel(searchLevel_);
+    std::vector<MenuItem> items;
+    MenuItem field = searchBase_[0];
+    field.title = searchQuery_;
+    field.raw = true;
+    items.push_back(std::move(field));
+    int first = -1;
+    std::wstring q = searchQuery_;
+    while (!q.empty() && q.back() == L' ') q.pop_back();
+    if (q.empty()) {
+        items.insert(items.end(), searchBase_.begin() + 1, searchBase_.end());
+    } else {
+        if (!searchIndexed_) indexMenus();
+        items.push_back(MenuItem::sep());
+        items.push_back(MenuItem::section(L"Пункты меню"));
+        const size_t limit = (size_t)std::max(1, env_.cfg->theme().menu.searchResults);
+        std::vector<const SearchEntry*> found;
+        for (const SearchEntry& e : searchIndex_)
+            if (e.low.find(q) != std::wstring::npos && found.size() < limit) found.push_back(&e);
+        for (const SearchEntry* e : found) {
+            MenuItem m = e->item;
+            // Одинаковые названия в разных меню («Увеличить» в «Виде» и в «Окне») — с меню, откуда пункт
+            const bool twin = std::count_if(found.begin(), found.end(), [e](const SearchEntry* o) { return o->low == e->low; }) > 1;
+            if (twin) m.title += L" (" + e->where + L")";
+            if (first < 0 && m.enabled) first = (int)items.size();
+            items.push_back(std::move(m));
+        }
+        if (found.empty()) {
+            MenuItem none;
+            none.title = L"Нет результатов";
+            none.enabled = false;
+            items.push_back(std::move(none));
+        }
+        if (searchBase_.size() > 1) {
+            items.push_back(MenuItem::sep());
+            items.insert(items.end(), searchBase_.begin() + 1, searchBase_.end());
+        }
+    }
+    truncate(searchLevel_ + 1);
+    const RECT c = p.contentRect();
+    p.replace(std::move(items), POINT{c.left, c.top}, -1);
+    if (first >= 0) p.setHighlight(first);
+}
+
+// Самопроверка: набрать запрос в поле поиска, как с клавиатуры
+void MenuController::testType(const std::wstring& text) {
+    if (depth_ == 0 || !searchKey(VK_BACK)) return; // поле есть (Backspace по пустому — ничего)
+    for (wchar_t c : text) {
+        searchQuery_ += (wchar_t)towlower(c);
+    }
+    updateSearch();
 }
 
 int MenuController::openedFromIndex(int level) const {

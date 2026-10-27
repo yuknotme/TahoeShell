@@ -2,11 +2,12 @@
 #include "core/Lang.h"
 #include "core/Log.h"
 #include "platform/AppleIcons.h"
+#include "platform/IconLoader.h"
 #include "platform/Launcher.h"
+#include "platform/RecentItems.h"
+#include "platform/ShellOps.h"
 #include "platform/WindowTracker.h"
 #include "ui/MenuActions.h"
-#include "platform/IconLoader.h"
-#include "platform/RecentItems.h"
 
 #include <thread>
 
@@ -59,6 +60,176 @@ void focusTarget(HWND hwnd) {
     if (hwnd && IsWindow(hwnd) && GetForegroundWindow() != hwnd) activateWindow(hwnd);
 }
 
+// Роль пункта меню программы, который у Mac живёт в меню программы: «О программе», «Настройки…», «Выход»
+enum class Role { None, About, Settings, Quit };
+
+Role roleOf(const std::wstring& title) {
+    std::wstring t = toLower(title);
+    while (!t.empty() && (t.back() == L'.' || t.back() == L'…' || t.back() == L' ')) t.pop_back();
+    auto starts = [&t](const wchar_t* p) { return t.rfind(p, 0) == 0; };
+    if (starts(L"about ") || t == L"about" || starts(L"о программе")) return Role::About;
+    if (t == L"preferences" || t == L"settings" || t == L"options" || t == L"настройки" || t == L"параметры" ||
+        t == L"configure krita" || t == L"настроить krita")
+        return Role::Settings;
+    if (t == L"exit" || t == L"quit" || starts(L"quit ") || t == L"выход" || t == L"выйти") return Role::Quit;
+    return Role::None;
+}
+
+bool isHelpTitle(const std::wstring& title) {
+    const std::wstring t = toLower(title);
+    return t == L"справка" || t == L"help" || t == L"?" || t == L"помощь";
+}
+bool isWindowTitle(const std::wstring& title) {
+    const std::wstring t = toLower(title);
+    return t == L"окно" || t == L"window" || t == L"окна" || t == L"windows";
+}
+bool isEditTitle(const std::wstring& title) {
+    const std::wstring t = toLower(title);
+    return t == L"правка" || t == L"edit" || t == L"изменить" || t == L"редактирование";
+}
+
+// Пункт Win32-меню с такой ролью (на верхнем уровне подменю строки): номер команды и доступность
+struct NativeRole {
+    UINT id = 0;
+    bool found = false, enabled = false;
+};
+NativeRole findNativeRole(HWND hwnd, Role role) {
+    NativeRole r;
+    HMENU bar = hwnd ? GetMenu(hwnd) : nullptr;
+    if (!bar || !IsMenu(bar)) return r;
+    const int n = GetMenuItemCount(bar);
+    for (int i = 0; i < n && !r.found; ++i) {
+        HMENU sub = GetSubMenu(bar, i);
+        if (!sub) continue;
+        const int m = GetMenuItemCount(sub);
+        for (int k = 0; k < m; ++k) {
+            MENUITEMINFOW mii{sizeof(mii)};
+            mii.fMask = MIIM_FTYPE | MIIM_STATE | MIIM_ID | MIIM_SUBMENU;
+            if (!GetMenuItemInfoW(sub, k, TRUE, &mii) || (mii.fType & MFT_SEPARATOR) || mii.hSubMenu) continue;
+            wchar_t text[256] = {};
+            if (GetMenuStringW(sub, k, text, (int)std::size(text), MF_BYPOSITION) <= 0) continue;
+            std::wstring title, keys;
+            splitNativeTitle(text, title, keys);
+            if (roleOf(title) != role) continue;
+            r.id = mii.wID;
+            r.found = true;
+            r.enabled = !(mii.fState & (MFS_DISABLED | MFS_GRAYED));
+            break;
+        }
+    }
+    return r;
+}
+
+// Окно Chromium (Electron, браузер): своей строки меню наружу не отдаёт
+bool electron(HWND hwnd) {
+    wchar_t cls[64] = {};
+    return hwnd && GetClassNameW(hwnd, cls, (int)std::size(cls)) && wcscmp(cls, L"Chrome_WidgetWin_1") == 0;
+}
+
+void postCommand(HWND hwnd, UINT id) {
+    focusTarget(hwnd);
+    if (!PostMessageW(hwnd, WM_COMMAND, MAKEWPARAM(id, 0), 0)) TLOG("menu: WM_COMMAND %u not delivered (%lu)", id, GetLastError());
+}
+
+// Подменю Win32-приложения. Приложение обновляет пункты в WM_INITMENUPOPUP — шлём его перед чтением. Пункты с ролью
+// «О программе», «Настройки», «Выход» — уже в меню программы (как у Mac), здесь их нет
+std::vector<MenuItem> readNativeMenu(HWND hwnd, HMENU menu, int index, bool mac, bool elevated, bool search) {
+    std::vector<MenuItem> items;
+    if (search) {
+        MenuItem s;
+        s.search = true;
+        s.icon = "magnifyingglass";
+        items.push_back(std::move(s));
+    }
+    DWORD_PTR res = 0;
+    if (!elevated) SendMessageTimeoutW(hwnd, WM_INITMENUPOPUP, (WPARAM)menu, MAKELPARAM(index, FALSE), SMTO_ABORTIFHUNG, 150, &res);
+    int count = GetMenuItemCount(menu);
+    for (int k = 0; k < count; ++k) {
+        MENUITEMINFOW mii{sizeof(mii)};
+        mii.fMask = MIIM_FTYPE | MIIM_STATE | MIIM_ID | MIIM_SUBMENU;
+        if (!GetMenuItemInfoW(menu, k, TRUE, &mii)) continue;
+        if (mii.fType & MFT_SEPARATOR) {
+            if (!items.empty() && !items.back().separator) items.push_back(MenuItem::sep());
+            continue;
+        }
+        wchar_t text[512] = {};
+        if (GetMenuStringW(menu, k, text, (int)std::size(text), MF_BYPOSITION) <= 0) continue; // owner-draw без текста
+        MenuItem m;
+        std::wstring keyText;
+        splitNativeTitle(text, m.title, keyText);
+        if (!mii.hSubMenu && roleOf(m.title) != Role::None) continue;
+        m.raw = true; // меню самой программы — на её языке
+        KeyCombo combo = parseKeys(keyText);
+        m.shortcut = combo.valid() ? formatShortcut(combo, mac) : keyText;
+        // Программа администратора: команду ей не передать (UIPI) — пункты видно, но они серые
+        m.enabled = !elevated && !(mii.fState & (MFS_DISABLED | MFS_GRAYED));
+        m.checked = (mii.fState & MFS_CHECKED) != 0;
+        if (mii.hSubMenu) {
+            HMENU sub = mii.hSubMenu;
+            m.populate = [hwnd, sub, k, mac, elevated] { return readNativeMenu(hwnd, sub, k, mac, elevated, false); };
+        } else {
+            UINT id = mii.wID;
+            m.action = [hwnd, id] { postCommand(hwnd, id); };
+        }
+        items.push_back(std::move(m));
+    }
+    while (!items.empty() && items.back().separator) items.pop_back();
+    if (!items.empty() && items.front().separator) items.erase(items.begin());
+    for (size_t i = 1; i < items.size(); ++i)
+        if (items[i].separator && items[i - 1].separator) items.erase(items.begin() + i--);
+    return items;
+}
+
+std::wstring pathKey(const uiamenu::Path& path) {
+    std::wstring k;
+    for (auto& s : path) k += (k.empty() ? L"" : L"›") + s.name;
+    return k;
+}
+
+// Команда оболочки над объектом — как пункт его меню Windows («pintohome» — «Закрепить на панели быстрого доступа»)
+void verb(const std::wstring& parsing, const char* name) {
+    ComPtr<IShellItem> item;
+    ComPtr<IContextMenu> cm;
+    if (FAILED(SHCreateItemFromParsingName(parsing.c_str(), nullptr, IID_PPV_ARGS(&item))) ||
+        FAILED(item->BindToHandler(nullptr, BHID_SFUIObject, IID_PPV_ARGS(&cm))))
+        return;
+    HMENU menu = CreatePopupMenu();
+    cm->QueryContextMenu(menu, 0, 1, 0x7FFF, CMF_NORMAL);
+    CMINVOKECOMMANDINFOEX ici{sizeof(ici)};
+    ici.lpVerb = name;
+    ici.nShow = SW_SHOWNORMAL;
+    if (FAILED(cm->InvokeCommand((CMINVOKECOMMANDINFO*)&ici))) TLOG("menu: verb %s failed", name);
+    DestroyMenu(menu);
+}
+
+// Пункт с ролью среди пунктов меню (не подменю); −1 — нет
+int findRole(const std::vector<uiamenu::Item>& items, Role role) {
+    for (size_t k = 0; k < items.size(); ++k) {
+        std::wstring title, keys;
+        splitNativeTitle(items[k].title, title, keys);
+        if (!items[k].submenu && roleOf(title) == role) return (int)k;
+    }
+    return -1;
+}
+
+// Читать меню программы с i-го по одному (в потоке UI Automation), пока не найдётся пункт с ролью, — нажать его
+void searchRole(HWND hwnd, std::shared_ptr<const std::vector<uiamenu::Item>> titles, size_t i, Role role, std::function<void()> notFound) {
+    if (i >= titles->size()) {
+        if (notFound) notFound();
+        return;
+    }
+    const uiamenu::Path path{uiamenu::Step{(int)i, (*titles)[i].title}};
+    uiamenu::Reader::get().read(hwnd, path, [hwnd, titles, i, role, notFound, path](std::vector<uiamenu::Item> items) {
+        if (int k = findRole(items, role); k >= 0) {
+            uiamenu::Path p = path;
+            p.push_back(uiamenu::Step{k, items[k].title});
+            uiamenu::Reader::get().invoke(hwnd, p);
+            return;
+        }
+        searchRole(hwnd, titles, i + 1, role, notFound);
+    });
+}
+
 } // namespace
 
 void MenuProvider::load(const std::wstring& configDir, const Config* cfg, WindowTracker* tracker) {
@@ -79,6 +250,7 @@ void MenuProvider::load(const std::wstring& configDir, const Config* cfg, Window
         Profile p;
         for (auto& m : j["match"].items()) p.match.push_back(toLower(widen(m.str())));
         p.name = widen(j["name"].str(""));
+        p.finder = j["finder"].boolean(false);
         p.menus = j["menus"];
         profiles_.push_back(std::move(p));
     } while (FindNextFileW(h, &fd));
@@ -111,6 +283,11 @@ std::wstring MenuProvider::shortcutText(const std::wstring& keys) const {
     if (keys.empty()) return {};
     KeyCombo k = parseKeys(keys);
     return k.valid() ? formatShortcut(k, cfg_->theme().menu.macShortcuts) : keys;
+}
+
+void MenuProvider::postUi(std::function<void()> fn) const {
+    auto* f = new std::function<void()>(std::move(fn));
+    if (!ui_ || !PostMessageW(ui_, WM_APP_DESKTOP, 0, reinterpret_cast<LPARAM>(f))) delete f;
 }
 
 std::function<void(std::function<void(std::vector<MenuItem>)>)> MenuProvider::recentItemsMenu() const {
@@ -178,12 +355,254 @@ std::function<void(std::function<void(std::vector<MenuItem>)>)> MenuProvider::re
     };
 }
 
+// ───────────────────────────── Finder ─────────────────────────────
+
+bool MenuProvider::finderNeeds(const std::string& need, const AppContext& ctx) const {
+    const bool known = finderFor_ == ctx.hwnd && finderState_.ok;
+    const finder::State& st = finderState_;
+    if (need == "window") return ctx.hwnd != nullptr;
+    if (need == "desktop") return ctx.hwnd == nullptr;
+    // Состояние окна ещё не пришло — пункт доступен (через миг придёт настоящее)
+    if (need == "selection") return !known || !st.selection.empty();
+    if (need == "selection-one") return !known || st.selection.size() == 1;
+    if (need == "files") return !known || !st.selectionPaths.empty();
+    if (need == "folder-selected") return !known || (st.selection.size() == 1 && st.selectionFolder);
+    if (need == "link-selected") return !known || (st.selection.size() == 1 && st.selectionLink);
+    if (need == "folder-on-disk") return !known || !st.folderPath.empty();
+    return true;
+}
+
+std::function<void()> MenuProvider::finderAction(const std::string& op, const AppContext& ctx) const {
+    const HWND hwnd = ctx.hwnd; // nullptr — рабочий стол
+    const FinderHooks hooks = finderHooks_;
+    auto ui = [this](std::function<void()> fn) { postUi(std::move(fn)); };
+    // Действие над свежим состоянием окна — в потоке Проводника
+    auto withState = [hwnd](std::function<void(const finder::State&)> fn) {
+        return [hwnd, fn] { finder::state(hwnd, [fn](finder::State st) { if (st.ok) fn(st); }); };
+    };
+    if (op == "view-icons") return [hwnd] { finder::setView(hwnd, finder::ViewMode::Icons); };
+    if (op == "view-list") return [hwnd] { finder::setView(hwnd, finder::ViewMode::List); };
+    if (op == "view-columns") return [hwnd] { finder::setView(hwnd, finder::ViewMode::Columns); };
+    if (op == "view-gallery") return [hwnd] { finder::setView(hwnd, finder::ViewMode::Gallery); };
+    struct SortOp { const char* name; desk::SortKey key; };
+    static const SortOp sorts[] = {{"sort-none", desk::SortKey::None},           {"sort-name", desk::SortKey::Name},
+                                   {"sort-kind", desk::SortKey::Kind},           {"sort-opened", desk::SortKey::DateOpened},
+                                   {"sort-modified", desk::SortKey::DateModified}, {"sort-created", desk::SortKey::DateCreated},
+                                   {"sort-size", desk::SortKey::Size}};
+    for (const SortOp& s : sorts)
+        if (op == s.name) {
+            const desk::SortKey key = s.key;
+            return [hwnd, key] { finder::setSort(hwnd, key); };
+        }
+    if (op == "get-info")
+        return withState([ui, hooks](const finder::State& st) {
+            // [M] ⌘I без выделения — свойства открытой папки
+            const std::wstring target = st.selection.empty() ? st.folder : st.selection.front();
+            if (!target.empty() && hooks.getInfo) ui([hooks, target] { hooks.getInfo(target); });
+        });
+    if (op == "quick-look")
+        return withState([ui, hooks](const finder::State& st) {
+            if (!st.selection.empty() && hooks.quickLook) ui([hooks, sel = st.selection] { hooks.quickLook(sel); });
+        });
+    if (op == "duplicate") return withState([hwnd](const finder::State& st) { shellops::duplicate(st.selectionPaths, hwnd); });
+    if (op == "alias") return withState([](const finder::State& st) { shellops::makeAliases(st.selectionPaths); });
+    if (op == "compress") return withState([](const finder::State& st) { shellops::compress(st.selectionPaths); });
+    if (op == "trash") return withState([hwnd](const finder::State& st) { shellops::trash(st.selectionPaths, hwnd); });
+    if (op == "show-original")
+        return withState([](const finder::State& st) {
+            if (!st.selectionPaths.empty()) shellops::showOriginal(st.selectionPaths.front());
+        });
+    if (op == "add-sidebar")
+        return withState([](const finder::State& st) {
+            // [M] «Добавить в боковое меню» — «Закрепить на панели быстрого доступа» Проводника (его же команда)
+            const std::wstring target = st.selection.size() == 1 && st.selectionFolder ? st.selection.front() : st.folder;
+            if (!target.empty()) verb(target, "pintohome");
+        });
+    if (op == "copy-path") return withState([](const finder::State& st) {
+        shellops::copyPathsAsText(st.selectionPaths.empty() ? std::vector<std::wstring>{st.folderPath} : st.selectionPaths);
+    });
+    if (op == "terminal") return withState([](const finder::State& st) {
+        const std::wstring folder = st.selection.size() == 1 && st.selectionFolder && !st.selectionPaths.empty() ? st.selectionPaths.front()
+                                                                                                                   : st.folderPath;
+        if (!folder.empty()) shellops::terminal(folder, false);
+    });
+    if (op == "view-options") return [hooks] { if (hooks.viewOptions) hooks.viewOptions(); };
+    if (op == "clean-up") return [hooks] { if (hooks.cleanUp) hooks.cleanUp(); };
+    if (op == "empty-trash") return [hwnd] { finder::post([hwnd] { shellops::emptyRecycleBin(hwnd); }); };
+    TLOG("menu: unknown finder op %s", op.c_str());
+    return nullptr;
+}
+
+// ───────────────────────────── пункты из профилей ─────────────────────────────
+
+MenuItem MenuProvider::buildItem(const Json& j, const AppContext& ctx) const {
+    MenuItem m;
+    // Пункты меню из config/menus — переводом «меню|…»: «Отменить» в меню — Undo, а не Cancel. Где одна строка в разных
+    // меню по-английски разная («Увеличить»: в «Виде» — Zoom In, в «Окне» — Zoom), у пункта свой "en"
+    m.title = substitute(lang::en() && j["en"].isString() ? widen(j["en"].str()) : lang::trc(L"меню", widen(j["title"].str(""))), ctx);
+    m.raw = true; // уже переведено (trc), имя программы подставлено — второй раз через таблицу не нужно
+    m.enabled = j["enabled"].boolean(true);
+    if (j["icon"].isString()) m.icon = j["icon"].str();
+    std::wstring keys = widen(j["keys"].str(""));
+    std::wstring shown = widen(j["shortcut"].str(""));
+    m.shortcut = shortcutText(shown.empty() ? keys : shown);
+    if (j["items"].isArray()) m.children = buildItems(j["items"], ctx);
+    if (j["recent"].boolean(false)) {
+        // «Недавние документы, приложения и серверы: Нет» — пункт есть, но недоступен, как у Mac
+        m.enabled = cfg_->theme().menuBar.recentItems > 0 && ui_;
+        if (m.enabled) m.populateAsync = recentItemsMenu();
+        return m;
+    }
+    HWND target = ctx.hwnd;
+    if (!keys.empty()) {
+        KeyCombo combo = parseKeys(keys);
+        m.action = [combo, target] {
+            focusTarget(target);
+            sendKeys(combo);
+        };
+        if (ctx.elevated) m.enabled = false; // нажатия программе администратора не доходят (UIPI)
+    } else if (j["url"].isString()) {
+        // Адрес внутри браузера («chrome://settings»): новая вкладка, адрес, Enter — как набрал бы человек
+        const std::wstring url = widen(j["url"].str());
+        m.action = [url, target] {
+            focusTarget(target);
+            sendKeys(parseKeys(L"Ctrl+T"));
+            Sleep(120); // вкладка открывается не мгновенно: строка адреса получает фокус чуть позже
+            sendText(url + L"\n");
+        };
+        if (ctx.elevated) m.enabled = false;
+    } else if (j["exec"].isString()) {
+        // Своя программа с аргументами (zen.exe about:preferences — открывается в уже запущенной)
+        const std::wstring exe = ctx.app.exePath, args = widen(j["exec"].str());
+        m.enabled = !exe.empty();
+        m.action = [exe, args] { launchApp(exe, args); };
+    } else if (j["open"].isString()) {
+        std::wstring path = widen(j["open"].str());
+        std::wstring args = widen(j["args"].str(""));
+        m.action = [path, args] { launchApp(path, args); };
+    } else if (j["go"].isString()) {
+        // «Переход» Finder: папка — в том же окне Проводника (рабочий стол — новое окно)
+        const std::wstring path = widen(j["go"].str());
+        m.action = [target, path] { finder::navigate(target, path); };
+    } else if (j["finder"].isString()) {
+        const std::string op = j["finder"].str();
+        if (op == "open-with") {
+            // «Открыть в программе ›»: программы для первого выделенного файла — из Windows, в потоке Проводника
+            m.action = nullptr;
+            m.populateAsync = [this, target](std::function<void(std::vector<MenuItem>)> deliver) {
+                finder::state(target, [this, target, deliver](finder::State st) {
+                    std::vector<MenuItem> items;
+                    const std::wstring path = st.selectionPaths.empty() ? std::wstring() : st.selectionPaths.front();
+                    if (!path.empty()) {
+                        const auto apps = shellops::openWithApps(path);
+                        for (size_t i = 0; i < apps.size(); ++i) {
+                            MenuItem a;
+                            a.title = apps[i].isDefault ? lang::trf(L"{0} (по умолчанию)", {apps[i].name}) : apps[i].name;
+                            a.raw = true;
+                            const int index = (int)i;
+                            a.action = [path, index] { finder::post([path, index] { shellops::openWith(path, index); }); };
+                            items.push_back(std::move(a));
+                            if (apps[i].isDefault && apps.size() > 1) items.push_back(MenuItem::sep());
+                        }
+                        if (!items.empty() && !items.back().separator) items.push_back(MenuItem::sep());
+                        MenuItem other;
+                        other.title = L"Другое…";
+                        other.action = [path, target] { finder::post([path, target] { shellops::openWithDialog(path, target); }); };
+                        items.push_back(std::move(other));
+                    }
+                    postUi([deliver, items = std::move(items)] { deliver(items); });
+                });
+            };
+        } else {
+            m.action = finderAction(op, ctx);
+            if (!m.action) m.enabled = false;
+        }
+    } else if (j["action"].isString()) {
+        std::string name = j["action"].str();
+        WindowTracker* tracker = tracker_;
+        if (name == "app-settings" || name == "about-app" || name == "quit-app") {
+            // Как у Mac: «О программе», «Настройки…», «Завершить» — команды самой программы, если в её меню такие есть
+            const Role role = name == "app-settings" ? Role::Settings : name == "about-app" ? Role::About : Role::Quit;
+            const NativeRole nr = findNativeRole(target, role);
+            if (nr.found && !ctx.elevated) {
+                const UINT id = nr.id;
+                m.enabled = nr.enabled;
+                m.action = [target, id] { postCommand(target, id); };
+            } else if (role == Role::Settings && electron(target) && !ctx.elevated) {
+                // Программы на Electron (VS Code, Obsidian, Claude, Slack…) переносят ⌘, с Mac как Ctrl+,
+                const KeyCombo combo = parseKeys(L"Ctrl+,");
+                m.shortcut = shortcutText(L"Ctrl+,");
+                m.action = [combo, target] {
+                    focusTarget(target);
+                    sendKeys(combo);
+                };
+            } else if (auto it = uia_.find(target); it != uia_.end() && !it->second.probe.titles.empty()) {
+                // Меню через UI Automation: команда программы ищется в её меню при нажатии; «О программе» и «Завершить»
+                // без такой команды — свои (свойства файла программы, закрыть её окна)
+                std::function<void()> own;
+                if (role != Role::Settings) own = [name, target, tracker] { runBuiltinAction(name, target, tracker); };
+                // Все меню программы уже читались, а «Настроек» в них нет — пункт серый
+                bool all = true, found = false;
+                for (size_t i = 0; i < it->second.probe.titles.size(); ++i) {
+                    auto c = it->second.items.find(pathKey({uiamenu::Step{(int)i, it->second.probe.titles[i].title}}));
+                    if (c == it->second.items.end()) all = false;
+                    else found |= findRole(c->second, role) >= 0;
+                }
+                if (role == Role::Settings && all && !found) m.enabled = false;
+                const int r = (int)role;
+                m.action = [this, target, r, own] { uiaRole(target, r, own); };
+            } else if (role == Role::Settings) {
+                m.enabled = false; // у программы нет такой команды, видной снаружи — серый, как у Mac без настроек
+            } else {
+                m.enabled = builtinActionAvailable(name, target, tracker);
+                m.action = [name, target, tracker] { runBuiltinAction(name, target, tracker); };
+            }
+        } else {
+            m.enabled = m.enabled && builtinActionAvailable(name, target, tracker);
+            m.action = [name, target, tracker] { runBuiltinAction(name, target, tracker); };
+        }
+    } else if (m.children.empty()) {
+        m.enabled = false;
+    }
+    // Когда пункт доступен (иначе серый, как у Mac): "needs": "clipboard" | "window" | "selection" | …
+    if (j["needs"].isString()) {
+        const std::string need = j["needs"].str();
+        if (need == "clipboard") m.enabled = m.enabled && CountClipboardFormats() > 0;
+        else m.enabled = m.enabled && finderNeeds(need, ctx);
+    }
+    // Галочка у текущего вида и сортировки окна Проводника: "checked": "view:list", "sort:name"
+    if (j["checked"].isString() && finderFor_ == ctx.hwnd && finderState_.ok) {
+        const std::string c = j["checked"].str();
+        const finder::State& st = finderState_;
+        static const std::pair<const char*, finder::ViewMode> views[] = {{"view:icons", finder::ViewMode::Icons},
+                                                                          {"view:list", finder::ViewMode::List},
+                                                                          {"view:columns", finder::ViewMode::Columns},
+                                                                          {"view:gallery", finder::ViewMode::Gallery}};
+        for (auto& v : views)
+            if (c == v.first) m.checked = st.view == v.second;
+        static const std::pair<const char*, desk::SortKey> sorts[] = {
+            {"sort:none", desk::SortKey::None},       {"sort:name", desk::SortKey::Name},
+            {"sort:kind", desk::SortKey::Kind},       {"sort:opened", desk::SortKey::DateOpened},
+            {"sort:modified", desk::SortKey::DateModified}, {"sort:created", desk::SortKey::DateCreated},
+            {"sort:size", desk::SortKey::Size}};
+        for (auto& s : sorts)
+            if (c == s.first) m.checked = st.sort == s.second;
+    }
+    return m;
+}
+
 std::vector<MenuItem> MenuProvider::buildItems(const Json& items, const AppContext& ctx) const {
     std::vector<MenuItem> out;
     for (auto& j : items.items()) {
         if (j.isString()) {
             if (j.str() == "-") {
-                out.push_back(MenuItem::sep());
+                if (!out.empty() && !out.back().separator) out.push_back(MenuItem::sep());
+            } else if (j.str() == "@search") {
+                // [M] поле поиска вверху «Справки»
+                MenuItem s;
+                s.search = true;
+                s.icon = "magnifyingglass";
+                out.push_back(std::move(s));
             } else if (j.str() == "@windows" && tracker_) {
                 // Окна активного приложения, текущее — с галочкой
                 std::wstring key = ctx.app.key();
@@ -199,56 +618,17 @@ std::vector<MenuItem> MenuProvider::buildItems(const Json& items, const AppConte
                     m.action = [target] { activateWindow(target); };
                     out.push_back(std::move(m));
                 }
-                if (!out.empty() && out.back().separator) out.pop_back();
             }
             continue;
         }
         if (!j.isObject()) continue;
-        MenuItem m;
-        // Пункты меню из config/menus — переводом «меню|…»: «Отменить» в меню — Undo, а не Cancel. Где одна строка в разных
-        // меню по-английски разная («Увеличить»: в «Виде» — Zoom In, в «Окне» — Zoom), у пункта свой "en"
-        m.title = substitute(lang::en() && j["en"].isString() ? widen(j["en"].str()) : lang::trc(L"меню", widen(j["title"].str(""))), ctx);
-        m.raw = true; // уже переведено (trc), имя программы подставлено — второй раз через таблицу не нужно
-        m.enabled = j["enabled"].boolean(true);
-        if (j["icon"].isString()) {
-            m.icon = j["icon"].str();
-        }
-        std::wstring keys = widen(j["keys"].str(""));
-        std::wstring shown = widen(j["shortcut"].str(""));
-        m.shortcut = shortcutText(shown.empty() ? keys : shown);
-        if (j["items"].isArray()) m.children = buildItems(j["items"], ctx);
-        if (j["recent"].boolean(false)) {
-            // «Недавние документы, приложения и серверы: Нет» — пункт есть, но недоступен, как у Mac
-            m.enabled = cfg_->theme().menuBar.recentItems > 0 && ui_;
-            if (m.enabled) m.populateAsync = recentItemsMenu();
-            out.push_back(std::move(m));
-            continue;
-        }
-        HWND target = ctx.hwnd;
-        if (!keys.empty()) {
-            KeyCombo combo = parseKeys(keys);
-            m.action = [combo, target] {
-                focusTarget(target);
-                sendKeys(combo);
-            };
-        } else if (j["open"].isString()) {
-            std::wstring path = widen(j["open"].str());
-            std::wstring args = widen(j["args"].str(""));
-            m.action = [path, args] { launchApp(path, args); };
-        } else if (j["action"].isString()) {
-            std::string name = j["action"].str();
-            WindowTracker* tracker = tracker_;
-            m.action = [name, target, tracker] { runBuiltinAction(name, target, tracker); };
-        } else if (m.children.empty()) {
-            m.enabled = false;
-        }
-        out.push_back(std::move(m));
+        out.push_back(buildItem(j, ctx));
     }
     while (!out.empty() && out.back().separator) out.pop_back();
     return out;
 }
 
-MenuTitle MenuProvider::makeTitle(const Json& menu, const AppContext& ctx) const {
+MenuTitle MenuProvider::makeTitle(const Json& menu, const AppContext& ctx, bool finder) const {
     MenuTitle t;
     std::wstring title = widen(menu["title"].str(""));
     if (title == L"@logo") {
@@ -258,56 +638,26 @@ MenuTitle MenuProvider::makeTitle(const Json& menu, const AppContext& ctx) const
         t.bold = true;
         t.title = ctx.name;
     } else {
-        t.title = substitute(lang::trc(L"меню", title), ctx);
+        t.title = substitute(lang::en() && menu["en"].isString() ? widen(menu["en"].str()) : lang::trc(L"меню", title), ctx);
     }
     Json items = menu["items"];
     t.build = [this, items, ctx] { return buildItems(items, ctx); };
+    if (finder) {
+        // Меню Finder зависят от окна (выделено ли что-то, какой вид): открывается с прошлым состоянием, свежее — через миг
+        t.buildAsync = [this, items, ctx](std::function<void(std::vector<MenuItem>)> deliver) {
+            finder::state(ctx.hwnd, [this, items, ctx, deliver](finder::State st) {
+                postUi([this, items, ctx, deliver, st = std::move(st)] {
+                    finderState_ = st;
+                    finderFor_ = ctx.hwnd;
+                    deliver(buildItems(items, ctx));
+                });
+            });
+        };
+    }
     return t;
 }
 
-namespace {
-
-// Чтение подменю Win32-приложения. Приложение обновляет пункты в WM_INITMENUPOPUP — шлём его перед чтением.
-std::vector<MenuItem> readNativeMenu(HWND hwnd, HMENU menu, int index, bool mac) {
-    std::vector<MenuItem> items;
-    DWORD_PTR res = 0;
-    SendMessageTimeoutW(hwnd, WM_INITMENUPOPUP, (WPARAM)menu, MAKELPARAM(index, FALSE), SMTO_ABORTIFHUNG, 150, &res);
-    int count = GetMenuItemCount(menu);
-    for (int k = 0; k < count; ++k) {
-        MENUITEMINFOW mii{sizeof(mii)};
-        mii.fMask = MIIM_FTYPE | MIIM_STATE | MIIM_ID | MIIM_SUBMENU;
-        if (!GetMenuItemInfoW(menu, k, TRUE, &mii)) continue;
-        if (mii.fType & MFT_SEPARATOR) {
-            if (!items.empty() && !items.back().separator) items.push_back(MenuItem::sep());
-            continue;
-        }
-        wchar_t text[512] = {};
-        if (GetMenuStringW(menu, k, text, (int)std::size(text), MF_BYPOSITION) <= 0) continue; // owner-draw без текста
-        MenuItem m;
-        std::wstring keyText;
-        splitNativeTitle(text, m.title, keyText);
-        m.raw = true; // меню самой программы — на её языке
-        KeyCombo combo = parseKeys(keyText);
-        m.shortcut = combo.valid() ? formatShortcut(combo, mac) : keyText;
-        m.enabled = !(mii.fState & (MFS_DISABLED | MFS_GRAYED));
-        m.checked = (mii.fState & MFS_CHECKED) != 0;
-        if (mii.hSubMenu) {
-            HMENU sub = mii.hSubMenu;
-            m.populate = [hwnd, sub, k, mac] { return readNativeMenu(hwnd, sub, k, mac); };
-        } else {
-            UINT id = mii.wID;
-            m.action = [hwnd, id] {
-                focusTarget(hwnd);
-                PostMessageW(hwnd, WM_COMMAND, MAKEWPARAM(id, 0), 0);
-            };
-        }
-        items.push_back(std::move(m));
-    }
-    while (!items.empty() && items.back().separator) items.pop_back();
-    return items;
-}
-
-} // namespace
+// ───────────────────────────── меню самой программы ─────────────────────────────
 
 std::vector<MenuTitle> MenuProvider::nativeMenus(const AppContext& ctx) const {
     std::vector<MenuTitle> out;
@@ -315,6 +665,7 @@ std::vector<MenuTitle> MenuProvider::nativeMenus(const AppContext& ctx) const {
     HMENU bar = GetMenu(ctx.hwnd);
     if (!bar || !IsMenu(bar)) return out;
     const bool mac = cfg_->theme().menu.macShortcuts;
+    const bool elevated = ctx.elevated;
     HWND hwnd = ctx.hwnd;
     int n = GetMenuItemCount(bar);
     for (int i = 0; i < n; ++i) {
@@ -326,44 +677,235 @@ std::vector<MenuTitle> MenuProvider::nativeMenus(const AppContext& ctx) const {
         std::wstring keys;
         splitNativeTitle(buf, t.title, keys);
         if (t.title.empty()) continue;
-        t.build = [hwnd, sub, i, mac] { return readNativeMenu(hwnd, sub, i, mac); };
+        const bool help = isHelpTitle(t.title);
+        t.build = [hwnd, sub, i, mac, elevated, help] { return readNativeMenu(hwnd, sub, i, mac, elevated, help); };
         out.push_back(std::move(t));
     }
     return out;
 }
 
-std::vector<MenuTitle> MenuProvider::build(const AppContext& ctx) const {
+std::vector<MenuItem> MenuProvider::fromUia(HWND hwnd, const uiamenu::Path& path, const std::vector<uiamenu::Item>& items, bool help) const {
+    std::vector<MenuItem> out;
+    if (help) {
+        MenuItem s;
+        s.search = true;
+        s.icon = "magnifyingglass";
+        out.push_back(std::move(s));
+    }
+    const bool mac = cfg_->theme().menu.macShortcuts;
+    for (size_t i = 0; i < items.size(); ++i) {
+        const uiamenu::Item& it = items[i];
+        if (it.separator) {
+            if (!out.empty() && !out.back().separator) out.push_back(MenuItem::sep());
+            continue;
+        }
+        if (it.title.empty()) continue;
+        MenuItem m;
+        std::wstring keyText;
+        splitNativeTitle(it.title, m.title, keyText); // Qt пишет сочетание прямо в название через Tab
+        if (!it.submenu && roleOf(m.title) != Role::None) continue; // [M] «О программе», «Настройки», «Выход» — в меню программы
+        if (keyText.empty()) keyText = it.accel;
+        m.raw = true;
+        const KeyCombo combo = parseKeys(keyText);
+        m.shortcut = combo.valid() ? formatShortcut(combo, mac) : keyText;
+        m.enabled = it.enabled;
+        m.checked = it.checked;
+        uiamenu::Path sub = path;
+        sub.push_back(uiamenu::Step{(int)i, it.title});
+        if (it.submenu) {
+            m.populateAsync = [this, hwnd, sub](std::function<void(std::vector<MenuItem>)> deliver) {
+                uiamenu::Reader::get().read(hwnd, sub, [this, hwnd, sub, deliver](std::vector<uiamenu::Item> items) {
+                    postUi([this, hwnd, sub, deliver, items = std::move(items)] {
+                        uia_[hwnd].items[pathKey(sub)] = items;
+                        deliver(fromUia(hwnd, sub, items, false));
+                    });
+                });
+            };
+        } else {
+            m.action = [hwnd, sub] {
+                focusTarget(hwnd);
+                uiamenu::Reader::get().invoke(hwnd, sub);
+            };
+        }
+        out.push_back(std::move(m));
+    }
+    while (!out.empty() && out.back().separator) out.pop_back();
+    return out;
+}
+
+std::vector<MenuTitle> MenuProvider::uiaMenus(const AppContext& ctx) const {
+    std::vector<MenuTitle> out;
+    const HWND hwnd = ctx.hwnd;
+    if (!uiamenu::Reader::worthAsking(hwnd)) return out;
+    if (uia_.size() > 64)
+        for (auto it = uia_.begin(); it != uia_.end();) it = IsWindow(it->first) ? std::next(it) : uia_.erase(it);
+    UiaEntry& e = uia_[hwnd];
+    // Спросить окно (раз; без строки меню — снова не чаще раза в 5 с: программа могла ещё загружаться)
+    const ULONGLONG now = GetTickCount64();
+    if (!e.asked || (e.answered && e.probe.titles.empty() && e.probe.commands.empty() && now - e.askedAt > 5000)) {
+        e.asked = true;
+        e.askedAt = now;
+        uiamenu::Reader::get().probe(hwnd, [this, hwnd](uiamenu::Probe p) {
+            postUi([this, hwnd, p = std::move(p)] {
+                UiaEntry& ent = uia_[hwnd];
+                const bool changed = !ent.answered || ent.probe.titles.size() != p.titles.size() || ent.probe.commands.size() != p.commands.size();
+                ent.answered = true;
+                ent.probe = p;
+                if (changed && (!p.titles.empty() || !p.commands.empty()) && refresh_) refresh_(hwnd);
+            });
+        });
+    }
+    if (!e.answered) return out;
+    for (size_t i = 0; i < e.probe.titles.size(); ++i) {
+        const uiamenu::Item& ti = e.probe.titles[i];
+        MenuTitle t;
+        std::wstring keys;
+        splitNativeTitle(ti.title, t.title, keys);
+        const uiamenu::Path path{uiamenu::Step{(int)i, ti.title}};
+        const bool help = isHelpTitle(t.title);
+        // Пункты — те, что видели в прошлый раз (или «Загрузка…»), настоящие — из другого потока
+        t.build = [this, hwnd, path, help] {
+            auto& cache = uia_[hwnd].items;
+            auto it = cache.find(pathKey(path));
+            if (it != cache.end()) return fromUia(hwnd, path, it->second, help);
+            MenuItem wait;
+            wait.title = L"Загрузка…";
+            wait.enabled = false;
+            return std::vector<MenuItem>{wait};
+        };
+        t.buildAsync = [this, hwnd, path, help](std::function<void(std::vector<MenuItem>)> deliver) {
+            uiamenu::Reader::get().read(hwnd, path, [this, hwnd, path, help, deliver](std::vector<uiamenu::Item> items) {
+                postUi([this, hwnd, path, help, deliver, items = std::move(items)] {
+                    uia_[hwnd].items[pathKey(path)] = items;
+                    deliver(fromUia(hwnd, path, items, help));
+                });
+            });
+        };
+        out.push_back(std::move(t));
+    }
+    if (out.empty() && !e.probe.commands.empty()) {
+        // Строки меню нет, но программа назвала сочетания своих кнопок (WinUI, UWP) — меню «Команды» из них
+        MenuTitle t;
+        t.title = lang::tr(L"Команды");
+        const auto commands = e.probe.commands;
+        const bool mac = cfg_->theme().menu.macShortcuts;
+        t.build = [hwnd, commands, mac] {
+            std::vector<MenuItem> items;
+            for (const auto& c : commands) {
+                MenuItem m;
+                m.title = c.title;
+                m.raw = true;
+                const KeyCombo combo = parseKeys(c.accel);
+                m.shortcut = combo.valid() ? formatShortcut(combo, mac) : c.accel;
+                m.enabled = c.enabled && combo.valid();
+                m.action = [hwnd, combo] {
+                    focusTarget(hwnd);
+                    sendKeys(combo);
+                };
+                items.push_back(std::move(m));
+            }
+            return items;
+        };
+        out.push_back(std::move(t));
+    }
+    return out;
+}
+
+void MenuProvider::uiaRole(HWND hwnd, int role, std::function<void()> fallback) const {
+    // Сначала — в уже прочитанных меню; нет — читаем меню программы по одному, пока не найдём пункт с этой ролью
+    // («Настройки», «О программе», «Выход»); не нашли — fallback (в потоке интерфейса)
+    auto& e = uia_[hwnd];
+    for (size_t i = 0; i < e.probe.titles.size(); ++i) {
+        const uiamenu::Path path{uiamenu::Step{(int)i, e.probe.titles[i].title}};
+        auto it = e.items.find(pathKey(path));
+        if (it == e.items.end()) continue;
+        if (int k = findRole(it->second, (Role)role); k >= 0) {
+            uiamenu::Path p = path;
+            p.push_back(uiamenu::Step{k, it->second[k].title});
+            uiamenu::Reader::get().invoke(hwnd, p);
+            return;
+        }
+    }
+    auto titles = std::make_shared<const std::vector<uiamenu::Item>>(e.probe.titles);
+    auto done = [this, fallback] {
+        if (fallback) postUi(fallback);
+    };
+    searchRole(hwnd, titles, 0, (Role)role, done);
+}
+
+std::vector<MenuTitle> MenuProvider::mergeAppMenus(std::vector<MenuTitle> own, const AppContext& ctx) const {
+    std::vector<MenuTitle> out;
+    const Json& defaults = default_["menus"];
+    auto standard = [&](const char* title) -> std::optional<MenuTitle> {
+        for (auto& m : defaults.items())
+            if (m["title"].str("") == title) return makeTitle(m, ctx);
+        return std::nullopt;
+    };
+    if (auto app = standard("@app")) out.push_back(std::move(*app));
+    bool hasEdit = false, hasWindow = false;
+    size_t helpAt = own.size();
+    for (size_t i = 0; i < own.size(); ++i) {
+        hasEdit |= isEditTitle(own[i].title);
+        hasWindow |= isWindowTitle(own[i].title);
+        if (isHelpTitle(own[i].title)) helpAt = i;
+    }
+    // [M] у каждой программы Mac есть «Правка» (после «Файла») и «Окно» (перед «Справкой»)
+    if (!hasWindow)
+        if (auto w = standard("Окно")) own.insert(own.begin() + helpAt, std::move(*w));
+    if (!hasEdit)
+        if (auto e = standard("Правка")) own.insert(own.begin() + std::min<size_t>(1, own.size()), std::move(*e));
+    bool hasHelp = false;
+    for (auto& t : own) hasHelp |= isHelpTitle(t.title);
+    if (!hasHelp)
+        if (auto h = standard("Справка")) own.push_back(std::move(*h));
+    for (auto& t : own) out.push_back(std::move(t));
+    return out;
+}
+
+std::vector<MenuTitle> MenuProvider::build(const AppContext& source) const {
+    AppContext ctx = source;
+    ctx.elevated = ctx.hwnd && isElevatedWindow(ctx.hwnd);
     std::vector<MenuTitle> out;
     if (system_["menus"].size() > 0) out.push_back(makeTitle(system_["menus"][0], ctx));
 
     if (const Profile* p = profileFor(ctx.app)) {
-        for (auto& m : p->menus.items()) out.push_back(makeTitle(m, ctx));
+        if (p->finder && finderFor_ != ctx.hwnd) {
+            // Другое окно Проводника: прежнее состояние не годится; свежее — заранее, к первому открытию меню
+            finderState_ = finder::State{};
+            finderFor_ = ctx.hwnd;
+            const HWND hwnd = ctx.hwnd;
+            finder::state(hwnd, [this, hwnd](finder::State st) {
+                postUi([this, hwnd, st = std::move(st)] {
+                    if (finderFor_ == hwnd) finderState_ = st;
+                });
+            });
+        }
+        for (auto& m : p->menus.items()) {
+            // {"use": "Окно"} — меню из стандартного набора (default.json) как есть
+            const Json* src = &m;
+            if (m["use"].isString())
+                for (auto& d : default_["menus"].items())
+                    if (d["title"].str("") == m["use"].str()) src = &d;
+            out.push_back(makeTitle(*src, ctx, p->finder));
+        }
         return out;
     }
-    const Json& defaults = default_["menus"];
-    auto native = nativeMenus(ctx);
-    if (!native.empty()) {
-        // Своё меню приложения (жирное имя) + настоящие меню программы + «Окно», если его нет
-        for (auto& m : defaults.items())
-            if (m["title"].str("") == "@app") out.push_back(makeTitle(m, ctx));
-        bool hasWindow = false;
-        for (auto& t : native) {
-            std::wstring low = toLower(t.title);
-            if (low == L"окно" || low == L"window") hasWindow = true;
-        }
-        size_t insertAt = native.size();
-        for (size_t i = 0; i < native.size(); ++i) {
-            std::wstring low = toLower(native[i].title);
-            if (low == L"справка" || low == L"help" || low == L"?") insertAt = i;
-        }
-        std::vector<MenuTitle> merged = native;
-        if (!hasWindow)
-            for (auto& m : defaults.items())
-                if (m["title"].str("") == "Окно") merged.insert(merged.begin() + insertAt, makeTitle(m, ctx));
-        for (auto& t : merged) out.push_back(std::move(t));
+    std::vector<MenuTitle> own = nativeMenus(ctx);
+    bool commandsOnly = false; // у программы нет строки меню — только «Команды» из её кнопок
+    if (own.empty()) {
+        own = uiaMenus(ctx);
+        auto it = uia_.find(ctx.hwnd);
+        commandsOnly = !own.empty() && it != uia_.end() && it->second.probe.titles.empty();
+    }
+    if (!own.empty() && !commandsOnly) {
+        for (auto& t : mergeAppMenus(std::move(own), ctx)) out.push_back(std::move(t));
         return out;
     }
-    for (auto& m : defaults.items()) out.push_back(makeTitle(m, ctx));
+    // Стандартный набор; «Команды» (кнопки программы с сочетаниями) — перед «Окном»
+    for (auto& m : default_["menus"].items()) {
+        if (commandsOnly && m["title"].str("") == "Окно") out.push_back(std::move(own.front()));
+        out.push_back(makeTitle(m, ctx));
+    }
     return out;
 }
 

@@ -47,6 +47,9 @@ C++/WinRT (из Windows SDK) для Windows.Graphics.Capture. Внешних з�
   уже потом полную»).
 - Выдача Spotlight: `TahoeShell.exe --config <папка> --search-check out.txt "запрос" …` → первые результаты с баллами
   (`docs/architecture.md` → «Spotlight: поиск»).
+- Меню строки меню для запущенной программы (как их соберёт оболочка — профиль, Win32-меню, UI Automation, Finder):
+  `TahoeShell.exe --config <папка> [--lang en] --menu-check out.txt <программа.exe|desktop> ["Меню>Пункт" …]` → все меню
+  с серыми пунктами, галочками и сочетаниями; пункты из аргументов выполняются (настоящая команда программы). Без мыши.
 - Замер плавности «Системных настроек»: `TahoeShell.exe --app settings --config <папка> --shaders <папка> --bench out.txt`
   → время кадра прокрутки и изменения высоты окна, по частям кадра (`docs/architecture.md` → «Системные настройки»).
 - Ассистент первого запуска (`src/setup`, `docs/architecture.md` → «Ассистент первого запуска и переносная версия»):

@@ -1,0 +1,96 @@
+// Discord [M] (у Mac — Discord, Правка, Вид, Окно, Справка). Своей строки меню на Windows нет — команды здесь: сочетания
+// клавиш самого Discord (Ctrl+/ в Discord показывает их список).
+{
+  "match": ["discord.exe", "discordptb.exe", "discordcanary.exe"],
+  "name": "Discord",
+  "menus": [
+    {
+      "title": "@app",
+      "items": [
+        { "title": "О программе «@app»", "action": "about-app", "icon": "info.circle" },
+        "-",
+        { "title": "Настройки…", "keys": "Ctrl+,", "icon": "gearshape" },
+        "-",
+        { "title": "Скрыть «@app»", "action": "hide-app", "icon": "eye.slash" },
+        { "title": "Скрыть остальные", "action": "hide-others", "icon": "rectangle.on.rectangle.slash" },
+        { "title": "Показать все", "action": "show-all", "icon": "eye" },
+        "-",
+        { "title": "Завершить «@app»", "action": "quit-app", "icon": "xmark" }
+      ]
+    },
+    {
+      "title": "Файл",
+      "items": [
+        { "title": "Создать сервер или присоединиться…", "keys": "Ctrl+Shift+N", "icon": "plus.circle" },
+        { "title": "Загрузить файл…", "keys": "Ctrl+Shift+U", "icon": "square.and.arrow.up" },
+        "-",
+        { "title": "Закрыть окно", "action": "close-window", "icon": "xmark" }
+      ]
+    },
+    {
+      "title": "Правка",
+      "items": [
+        { "title": "Отменить", "keys": "Ctrl+Z", "icon": "arrow.uturn.backward" },
+        { "title": "Повторить", "keys": "Ctrl+Shift+Z", "icon": "arrow.uturn.forward" },
+        "-",
+        { "title": "Вырезать", "keys": "Ctrl+X", "icon": "scissors" },
+        { "title": "Скопировать", "keys": "Ctrl+C", "icon": "doc.on.doc" },
+        { "title": "Вставить", "keys": "Ctrl+V", "icon": "doc.on.clipboard", "needs": "clipboard" },
+        { "title": "Выбрать все", "keys": "Ctrl+A", "icon": "checkmark.circle" },
+        "-",
+        { "title": "Найти…", "keys": "Ctrl+F", "icon": "magnifyingglass" },
+        "-",
+        { "title": "Эмодзи", "keys": "Ctrl+E", "icon": "face.smiling" },
+        { "title": "GIF", "keys": "Ctrl+G", "icon": "photo" },
+        { "title": "Стикеры", "keys": "Ctrl+S", "icon": "seal" }
+      ]
+    },
+    {
+      "title": "Вид",
+      "items": [
+        { "title": "Обновить", "keys": "Ctrl+R", "icon": "arrow.clockwise" },
+        "-",
+        { "title": "Фактический размер", "keys": "Ctrl+0", "icon": "1.magnifyingglass" },
+        { "title": "Увеличить", "keys": "Ctrl+=", "icon": "plus.magnifyingglass" },
+        { "title": "Уменьшить", "keys": "Ctrl+-", "icon": "minus.magnifyingglass" },
+        "-",
+        { "title": "Список участников", "keys": "Ctrl+U", "icon": "person.2" },
+        { "title": "Закреплённые сообщения", "keys": "Ctrl+P", "icon": "pin" },
+        { "title": "Входящие", "keys": "Ctrl+I", "icon": "tray" }
+      ]
+    },
+    {
+      "title": "Переход",
+      "items": [
+        { "title": "Быстрый переход…", "keys": "Ctrl+K", "icon": "magnifyingglass" },
+        "-",
+        { "title": "Предыдущий канал", "keys": "Alt+Up", "icon": "chevron.up" },
+        { "title": "Следующий канал", "keys": "Alt+Down", "icon": "chevron.down" },
+        { "title": "Предыдущий непрочитанный канал", "keys": "Alt+Shift+Up" },
+        { "title": "Следующий непрочитанный канал", "keys": "Alt+Shift+Down" },
+        "-",
+        { "title": "Отметить канал прочитанным", "keys": "Esc", "icon": "checkmark.circle" },
+        { "title": "Отметить сервер прочитанным", "keys": "Shift+Esc" }
+      ]
+    },
+    {
+      "title": "Голос",
+      "items": [
+        { "title": "Выключить микрофон", "keys": "Ctrl+Shift+M", "icon": "mic.slash" },
+        { "title": "Выключить звук", "keys": "Ctrl+Shift+D", "icon": "headphones" },
+        "-",
+        { "title": "Принять вызов", "keys": "Ctrl+Enter", "icon": "phone" }
+      ]
+    },
+    { "use": "Окно" },
+    {
+      "title": "Справка",
+      "items": [
+        "@search",
+        "-",
+        { "title": "Сочетания клавиш", "keys": "Ctrl+/", "icon": "keyboard" },
+        { "title": "Справка «@app»", "open": "https://support.discord.com", "icon": "questionmark.circle" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,91 @@
+// FL Studio [M] (у Mac — FL Studio, Файл, Правка, Вид, Параметры, Окно, Справка). Его строка меню нарисована внутри
+// окна (не Win32, не UI Automation) — команды здесь: сочетания клавиш FL Studio по умолчанию.
+{
+  "match": ["fl64.exe", "fl.exe", "fl (scaled).exe"],
+  "name": "FL Studio",
+  "menus": [
+    {
+      "title": "@app",
+      "items": [
+        { "title": "О программе «@app»", "action": "about-app", "icon": "info.circle" },
+        "-",
+        { "title": "Настройки…", "keys": "F10", "icon": "gearshape" },
+        "-",
+        { "title": "Скрыть «@app»", "action": "hide-app", "icon": "eye.slash" },
+        { "title": "Скрыть остальные", "action": "hide-others", "icon": "rectangle.on.rectangle.slash" },
+        { "title": "Показать все", "action": "show-all", "icon": "eye" },
+        "-",
+        { "title": "Завершить «@app»", "action": "quit-app", "icon": "xmark" }
+      ]
+    },
+    {
+      "title": "Файл",
+      "items": [
+        { "title": "Новый проект", "keys": "Ctrl+N", "icon": "doc.badge.plus" },
+        { "title": "Открыть…", "keys": "Ctrl+O", "icon": "arrow.up.forward" },
+        "-",
+        { "title": "Сохранить", "keys": "Ctrl+S", "icon": "square.and.arrow.down" },
+        { "title": "Сохранить как…", "keys": "Ctrl+Shift+S", "icon": "square.and.arrow.down.on.square" },
+        "-",
+        {
+          "title": "Экспортировать", "icon": "square.and.arrow.up",
+          "items": [
+            { "title": "Файл WAV…", "keys": "Ctrl+R" },
+            { "title": "Файл MP3…", "keys": "Ctrl+Shift+R" },
+            { "title": "Файл MIDI…", "keys": "Ctrl+Shift+M" }
+          ]
+        },
+        "-",
+        { "title": "Сведения о проекте", "keys": "F11", "icon": "info.circle" }
+      ]
+    },
+    {
+      "title": "Правка",
+      "items": [
+        { "title": "Отменить", "keys": "Ctrl+Z", "icon": "arrow.uturn.backward" },
+        { "title": "Отменить по шагам", "keys": "Ctrl+Alt+Z", "icon": "arrow.uturn.backward" },
+        "-",
+        { "title": "Вырезать", "keys": "Ctrl+X", "icon": "scissors" },
+        { "title": "Скопировать", "keys": "Ctrl+C", "icon": "doc.on.doc" },
+        { "title": "Вставить", "keys": "Ctrl+V", "icon": "doc.on.clipboard" },
+        { "title": "Удалить", "keys": "Delete", "icon": "trash" },
+        { "title": "Выбрать все", "keys": "Ctrl+A", "icon": "checkmark.circle" }
+      ]
+    },
+    {
+      "title": "Вид",
+      "items": [
+        { "title": "Плейлист", "keys": "F5", "icon": "rectangle.split.3x1" },
+        { "title": "Стойка каналов", "keys": "F6", "icon": "square.grid.3x3" },
+        { "title": "Пианоролл", "keys": "F7", "icon": "pianokeys" },
+        { "title": "Выбор плагинов", "keys": "F8", "icon": "puzzlepiece" },
+        { "title": "Микшер", "keys": "F9", "icon": "slider.vertical.3" },
+        { "title": "Браузер", "keys": "Alt+F8", "icon": "sidebar.left" },
+        "-",
+        { "title": "Закрыть все окна", "keys": "F12", "icon": "xmark" }
+      ]
+    },
+    {
+      "title": "Воспроизведение",
+      "items": [
+        { "title": "Воспроизвести / остановить", "keys": "Space", "icon": "playpause" },
+        { "title": "Запись", "keys": "R", "icon": "record.circle" },
+        { "title": "Паттерн / песня", "keys": "L", "icon": "repeat" },
+        "-",
+        { "title": "Метроном", "keys": "Ctrl+M", "icon": "metronome" },
+        { "title": "Клавиатура как пианино", "keys": "Ctrl+T", "icon": "pianokeys" },
+        { "title": "Пошаговый ввод", "keys": "Ctrl+E" },
+        { "title": "Наложение нот при записи", "keys": "Ctrl+B" }
+      ]
+    },
+    { "use": "Окно" },
+    {
+      "title": "Справка",
+      "items": [
+        "@search",
+        "-",
+        { "title": "Справка «@app»", "keys": "F1", "icon": "questionmark.circle" }
+      ]
+    }
+  ]
+}

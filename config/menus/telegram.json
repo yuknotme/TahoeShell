@@ -1,0 +1,83 @@
+// Telegram Desktop [M] (у Mac — Telegram, Правка с «Форматом», Окно). Своей строки меню на Windows нет — команды здесь:
+// сочетания клавиш самого Telegram и его ссылки tg:// (tg://settings — «Настройки»).
+{
+  "match": ["telegram.exe", "ayugram.exe", "64gram.exe", "kotatogram.exe"],
+  "name": "Telegram",
+  "menus": [
+    {
+      "title": "@app",
+      "items": [
+        { "title": "О программе «@app»", "action": "about-app", "icon": "info.circle" },
+        "-",
+        { "title": "Настройки…", "open": "tg://settings", "icon": "gearshape" },
+        { "title": "Заблокировать Telegram", "keys": "Ctrl+L", "icon": "lock" },
+        "-",
+        { "title": "Скрыть «@app»", "action": "hide-app", "icon": "eye.slash" },
+        { "title": "Скрыть остальные", "action": "hide-others", "icon": "rectangle.on.rectangle.slash" },
+        { "title": "Показать все", "action": "show-all", "icon": "eye" },
+        "-",
+        { "title": "Завершить «@app»", "keys": "Ctrl+Q", "icon": "xmark" }
+      ]
+    },
+    {
+      "title": "Файл",
+      "items": [
+        { "title": "Контакты", "keys": "Ctrl+J", "icon": "person.2" },
+        { "title": "Избранное", "keys": "Ctrl+0", "icon": "bookmark" },
+        "-",
+        { "title": "Найти…", "keys": "Ctrl+F", "icon": "magnifyingglass" },
+        "-",
+        { "title": "Закрыть окно", "keys": "Ctrl+W", "icon": "xmark" }
+      ]
+    },
+    {
+      "title": "Правка",
+      "items": [
+        { "title": "Отменить", "keys": "Ctrl+Z", "icon": "arrow.uturn.backward" },
+        { "title": "Повторить", "keys": "Ctrl+Y", "icon": "arrow.uturn.forward" },
+        "-",
+        { "title": "Вырезать", "keys": "Ctrl+X", "icon": "scissors" },
+        { "title": "Скопировать", "keys": "Ctrl+C", "icon": "doc.on.doc" },
+        { "title": "Вставить", "keys": "Ctrl+V", "icon": "doc.on.clipboard", "needs": "clipboard" },
+        { "title": "Выбрать все", "keys": "Ctrl+A", "icon": "checkmark.circle" },
+        "-",
+        {
+          "title": "Формат", "icon": "textformat",
+          "items": [
+            { "title": "Жирный", "keys": "Ctrl+B", "icon": "bold" },
+            { "title": "Курсив", "keys": "Ctrl+I", "icon": "italic" },
+            { "title": "Подчёркнутый", "keys": "Ctrl+U", "icon": "underline" },
+            { "title": "Зачёркнутый", "keys": "Ctrl+Shift+X", "icon": "strikethrough" },
+            { "title": "Моноширинный", "keys": "Ctrl+Shift+M", "icon": "chevron.left.forwardslash.chevron.right" },
+            { "title": "Скрытый текст", "keys": "Ctrl+Shift+P", "icon": "eye.slash" },
+            "-",
+            { "title": "Добавить ссылку", "keys": "Ctrl+K", "icon": "link" },
+            { "title": "Убрать форматирование", "keys": "Ctrl+Shift+N" }
+          ]
+        },
+        "-",
+        { "title": "Начать диктовку…", "keys": "Win+H", "icon": "mic" },
+        { "title": "Эмодзи и символы", "keys": "Win+.", "icon": "globe" }
+      ]
+    },
+    {
+      "title": "Чат",
+      "items": [
+        { "title": "Предыдущий чат", "keys": "Alt+Up", "icon": "chevron.up" },
+        { "title": "Следующий чат", "keys": "Alt+Down", "icon": "chevron.down" },
+        "-",
+        { "title": "Предыдущая папка", "keys": "Ctrl+Shift+Up" },
+        { "title": "Следующая папка", "keys": "Ctrl+Shift+Down" }
+      ]
+    },
+    { "use": "Окно" },
+    {
+      "title": "Справка",
+      "items": [
+        "@search",
+        "-",
+        { "title": "Вопросы о Telegram", "open": "https://telegram.org/faq", "icon": "questionmark.circle" }
+      ]
+    }
+  ]
+}

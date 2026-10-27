@@ -228,6 +228,10 @@ struct MenuTheme {
     float cornerRadius = 13;
     float gap = 2;
     float dockGap = 7;       // меню у нижнего края: низ стекла — в стольких pt над плашкой Dock
+    float searchHeight = 30;      // строка с полем поиска («Справка»)
+    float searchFieldHeight = 22; // само поле
+    float searchFieldRadius = 6;
+    int searchResults = 12;       // сколько найденных пунктов показывать
     bool macShortcuts = true;
 };
 

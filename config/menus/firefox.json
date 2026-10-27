@@ -1,0 +1,124 @@
+// Браузеры на Firefox [M] (строка меню Firefox на Mac): Zen, Firefox, LibreWolf, Floorp, Waterfox. Их строка меню
+// спрятана (видна только по Alt) и UI Automation её пунктов не видит — команды здесь: их сочетания клавиш и страницы
+// about: (открываются в уже запущенном браузере — своя программа с адресом в аргументе).
+{
+  "match": ["zen.exe", "firefox.exe", "librewolf.exe", "floorp.exe", "waterfox.exe"],
+  "menus": [
+    {
+      "title": "@app",
+      "items": [
+        { "title": "О программе «@app»", "action": "about-app", "icon": "info.circle" },
+        "-",
+        { "title": "Настройки…", "exec": "about:preferences", "icon": "gearshape" },
+        { "title": "Дополнения и темы", "keys": "Ctrl+Shift+A", "icon": "puzzlepiece" },
+        "-",
+        { "title": "Скрыть «@app»", "action": "hide-app", "icon": "eye.slash" },
+        { "title": "Скрыть остальные", "action": "hide-others", "icon": "rectangle.on.rectangle.slash" },
+        { "title": "Показать все", "action": "show-all", "icon": "eye" },
+        "-",
+        { "title": "Завершить «@app»", "action": "quit-app", "icon": "xmark" }
+      ]
+    },
+    {
+      "title": "Файл",
+      "items": [
+        { "title": "Новая вкладка", "keys": "Ctrl+T", "icon": "plus.square.on.square" },
+        { "title": "Новое окно", "keys": "Ctrl+N", "icon": "macwindow.badge.plus" },
+        { "title": "Новое приватное окно", "keys": "Ctrl+Shift+P", "icon": "eyeglasses" },
+        { "title": "Открыть адрес…", "keys": "Ctrl+L", "icon": "link" },
+        { "title": "Открыть файл…", "keys": "Ctrl+O", "icon": "arrow.up.forward" },
+        "-",
+        { "title": "Закрыть вкладку", "keys": "Ctrl+W", "icon": "xmark" },
+        { "title": "Закрыть окно", "keys": "Ctrl+Shift+W", "icon": "xmark" },
+        "-",
+        { "title": "Сохранить страницу как…", "keys": "Ctrl+S", "icon": "square.and.arrow.down" },
+        "-",
+        { "title": "Напечатать…", "keys": "Ctrl+P", "icon": "printer" }
+      ]
+    },
+    {
+      "title": "Правка",
+      "items": [
+        { "title": "Отменить", "keys": "Ctrl+Z", "icon": "arrow.uturn.backward" },
+        { "title": "Повторить", "keys": "Ctrl+Shift+Z", "icon": "arrow.uturn.forward" },
+        "-",
+        { "title": "Вырезать", "keys": "Ctrl+X", "icon": "scissors" },
+        { "title": "Скопировать", "keys": "Ctrl+C", "icon": "doc.on.doc" },
+        { "title": "Вставить", "keys": "Ctrl+V", "icon": "doc.on.clipboard", "needs": "clipboard" },
+        { "title": "Удалить", "keys": "Delete", "icon": "trash" },
+        { "title": "Выбрать все", "keys": "Ctrl+A", "icon": "checkmark.circle" },
+        "-",
+        { "title": "Найти на странице…", "keys": "Ctrl+F", "icon": "magnifyingglass" },
+        { "title": "Найти далее", "keys": "Ctrl+G" },
+        { "title": "Найти ранее", "keys": "Ctrl+Shift+G" },
+        "-",
+        { "title": "Начать диктовку…", "keys": "Win+H", "icon": "mic" },
+        { "title": "Эмодзи и символы", "keys": "Win+.", "icon": "globe" }
+      ]
+    },
+    {
+      "title": "Вид",
+      "items": [
+        { "title": "Обновить страницу", "keys": "F5", "icon": "arrow.clockwise" },
+        { "title": "Обновить принудительно", "keys": "Ctrl+Shift+R", "icon": "arrow.clockwise" },
+        "-",
+        { "title": "Увеличить", "keys": "Ctrl+=", "icon": "plus.magnifyingglass" },
+        { "title": "Уменьшить", "keys": "Ctrl+-", "icon": "minus.magnifyingglass" },
+        { "title": "Фактический размер", "keys": "Ctrl+0", "icon": "1.magnifyingglass" },
+        "-",
+        { "title": "Боковая панель закладок", "keys": "Ctrl+B", "icon": "sidebar.left" },
+        { "title": "Боковая панель истории", "keys": "Ctrl+H", "icon": "sidebar.left" },
+        { "title": "Вид для чтения", "keys": "F9", "icon": "doc.plaintext" },
+        "-",
+        { "title": "Войти в полноэкранный режим", "keys": "F11", "icon": "arrow.up.left.and.arrow.down.right" }
+      ]
+    },
+    {
+      "title": "История",
+      "items": [
+        { "title": "Назад", "keys": "Alt+Left", "icon": "chevron.left" },
+        { "title": "Вперед", "keys": "Alt+Right", "icon": "chevron.right" },
+        { "title": "Домашняя страница", "keys": "Alt+Home", "icon": "house" },
+        "-",
+        { "title": "Открыть закрытую вкладку", "keys": "Ctrl+Shift+T", "icon": "arrow.uturn.backward" },
+        { "title": "Открыть закрытое окно", "keys": "Ctrl+Shift+N", "icon": "arrow.uturn.backward" },
+        "-",
+        { "title": "Показать всю историю", "keys": "Ctrl+Shift+H", "icon": "clock" },
+        { "title": "Удалить недавнюю историю…", "keys": "Ctrl+Shift+Delete", "icon": "trash" }
+      ]
+    },
+    {
+      "title": "Закладки",
+      "items": [
+        { "title": "Показать все закладки", "keys": "Ctrl+Shift+O", "icon": "book" },
+        { "title": "Добавить вкладку в закладки…", "keys": "Ctrl+D", "icon": "bookmark" },
+        { "title": "Добавить все вкладки в закладки…", "keys": "Ctrl+Shift+D", "icon": "bookmark" }
+      ]
+    },
+    {
+      "title": "Инструменты",
+      "items": [
+        { "title": "Загрузки", "keys": "Ctrl+J", "icon": "arrow.down.circle" },
+        { "title": "Дополнения и темы", "keys": "Ctrl+Shift+A", "icon": "puzzlepiece" },
+        "-",
+        {
+          "title": "Инструменты браузера", "icon": "hammer",
+          "items": [
+            { "title": "Инструменты разработчика", "keys": "Ctrl+Shift+I" },
+            { "title": "Консоль браузера", "keys": "Ctrl+Shift+J" },
+            { "title": "Просмотреть исходный код", "keys": "Ctrl+U" }
+          ]
+        }
+      ]
+    },
+    { "use": "Окно" },
+    {
+      "title": "Справка",
+      "items": [
+        "@search",
+        "-",
+        { "title": "Справка «@app»", "keys": "F1", "icon": "questionmark.circle" }
+      ]
+    }
+  ]
+}
