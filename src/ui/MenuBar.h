@@ -48,6 +48,8 @@ public:
     RECT statusScreenRect(Status kind) const;
     // Активный значок: светлая капсула, значок тёмный (открыт Пункт управления / индикатор)
     void setStatusActive(Status kind, bool active);
+    // Элемент управления, чьё меню открыто (капсула под значком, как у Пункта управления); None — ничей
+    void setControlActive(ControlId id);
     void destroy();
     void applyConfig();
     void setTitles(std::vector<MenuTitle> titles);
@@ -154,7 +156,11 @@ private:
     int openIndex_ = -1;
     bool ccActive_ = false;
     bool trayMoreActive_ = false;
+    ControlId controlActive_ = ControlId::None;
     bool isActive(Status kind) const { return (kind == Status::ControlCenter && ccActive_) || (kind == Status::TrayMore && trayMoreActive_); }
+    bool isActive(const StatusSlot& s) const {
+        return isActive(s.kind) || (s.kind == Status::Control && controlActive_ != ControlId::None && s.control == controlActive_);
+    }
     bool fullscreenHidden_ = false;   // на мониторе полноэкранная программа
     // Автоскрытие: 0 — строка на месте, 1 — уехала вверх (окно спрятано)
     Spring hide_{0};

@@ -1456,7 +1456,12 @@ void App::hookExplorerShow() {
 }
 
 void App::setCcActive(bool active) {
-    for (auto& b : bars_) b->setStatusActive(MenuBar::Status::ControlCenter, active);
+    // Открыто меню элемента строки меню (Звук, Wi-Fi…) — капсула под его значком, а не под Пунктом управления
+    const ControlId menu = cc_.menuId();
+    for (auto& b : bars_) {
+        b->setStatusActive(MenuBar::Status::ControlCenter, active && menu == ControlId::None);
+        b->setControlActive(menu);
+    }
 }
 
 void App::toggleSpotlight() {
@@ -1496,7 +1501,9 @@ void App::runSpotlightAction(const std::string& action) {
 }
 
 void App::toggleControlCenter(MenuBar* bar) {
-    if (cc_.isOpen()) {
+    if (cc_.isOpen() && cc_.menuMode()) {
+        cc_.hide(false); // открыто меню элемента строки меню — вместо него сам Пункт управления
+    } else if (cc_.isOpen()) {
         if (!cc_.navigateBack()) cc_.hide(); // [M] из подробной панели значок возвращает к сетке, из сетки — закрывает
         return;
     }
@@ -1723,11 +1730,28 @@ void App::galleryDrag(ControlGallery::Drag drag, ControlId id, ControlSize size,
 void App::menuBarControl(MenuBar* bar, ControlId id, const RECT& icon) {
     const ControlInfo* info = controlInfo(id);
     if (!info) return;
-    // Элементы с подробной панелью и ползунки — Пункт управления сразу на этой панели (в macOS — меню под значком)
-    if (info->detail || info->style == ControlStyle::Slider || info->style == ControlStyle::NowPlaying) {
+    // «Исполняется» — Пункт управления
+    if (info->style == ControlStyle::NowPlaying) {
         if (!cc_.isOpen()) toggleControlCenter(bar);
-        if (info->style != ControlStyle::NowPlaying) cc_.openDetailFor(id);
         cc_.ignoreClickRect = icon;
+        return;
+    }
+    // [M] Элементы с подробной панелью и ползунки (Звук, Wi-Fi, Дисплей…) — как у macOS, своё меню под значком: панель
+    // сразу готовая, без Пункта управления и перехода из плитки. Повторный щелчок по значку — закрыть
+    if (info->detail || info->style == ControlStyle::Slider) {
+        if (cc_.menuId() == id) {
+            cc_.hide();
+            return;
+        }
+        if (cc_.isOpen()) cc_.hide(false);
+        menus_.closeAll(false);
+        hud_.hide(false);
+        // Середина меню — под значком (как Пункт управления под своим), у края экрана меню сдвигается внутрь
+        const POINT anchor{(icon.left + icon.right) / 2, bar->screenBottom() + (LONG)std::round(cfg_.theme().controlCenter.offsetY * bar->scale())};
+        cc_.ignoreClickRect = icon;
+        cc_.openMenu(id, anchor, bar->monitor(), bar->backdrop());
+        ccBar_ = bar;
+        setCcActive(true);
         return;
     }
     menus_.closeAll(false);

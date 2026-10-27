@@ -371,6 +371,12 @@ void MenuBar::setStatusActive(Status kind, bool active) {
     }
 }
 
+void MenuBar::setControlActive(ControlId id) {
+    if (controlActive_ == id) return;
+    controlActive_ = id;
+    markDirty();
+}
+
 void MenuBar::trayChanged() {
     // Убираем картинки значков, которых больше нет или которые поменялись
     if (env_.tray) {
@@ -636,7 +642,7 @@ bool MenuBar::tick(double dt) {
             POINT c{};
             RECT wr{};
             if (hovering_ && GetCursorPos(&c) && GetWindowRect(hwnd_, &wr) && !PtInRect(&wr, c)) hovering_ = false;
-            if (hovering_ || edgeHover_ || menuOpen || ccActive_ || trayMoreActive_) {
+            if (hovering_ || edgeHover_ || menuOpen || ccActive_ || trayMoreActive_ || controlActive_ != ControlId::None) {
                 leaveTime_ = 0;
             } else {
                 leaveTime_ += dt;
@@ -814,11 +820,11 @@ void MenuBar::render() {
         d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(s.x, top, s.x + s.w, top + hh), pt(mb.highlightRadius), pt(mb.highlightRadius)),
                                   brush_.Get());
     }
-    if (ccActive_ || trayMoreActive_) {
+    if (ccActive_ || trayMoreActive_ || controlActive_ != ControlId::None) {
         // [M] Mac пользователя: активный значок (открыт Пункт управления, окно трея) — та же лёгкая капсула, что у
         // открытого меню, но шире «чернил» на activePaddingH с каждой стороны; сам значок остаётся цветом текста
         for (auto& s : status_) {
-            if (!isActive(s.kind)) continue;
+            if (!isActive(s)) continue;
             float hh = std::min((float)H, pt(mb.highlightHeight));
             float top = ((float)H - hh) * 0.5f;
             const float cx = s.x + s.w * 0.5f, half = s.w * 0.5f - pt(mb.statusSpacing) + pt(mb.activePaddingH);

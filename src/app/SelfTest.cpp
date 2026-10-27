@@ -697,6 +697,33 @@ void App::startSelfTest() {
         S.push_back({200, [=]() mutable { cc_.testOpenDetail(ControlCenter::Id::None); }});
         S.push_back({600, [=]() mutable { check(!cc_.detailOpen(), "detail closes back to grid: " + narrow(name)); }});
     }
+    // [M] «Звук» в строке меню — своё меню под значком (как у macOS), а не Пункт управления: панель сразу готовая, без
+    // сетки, левый край — под значком; снова по значку — закрыто. Потом Пункт управления — снова для шагов ниже
+    auto menuIcon = std::make_shared<RECT>();
+    S.push_back({150, [=]() mutable {
+        if (bars_.empty()) return;
+        MenuBar* b = bars_.front().get();
+        const RECT& m = b->monitor().rect;
+        const LONG x = (m.left + m.right) / 2;
+        *menuIcon = RECT{x, m.top, x + 24, b->screenBottom()};
+        menuBarControl(b, ControlId::Sound, *menuIcon);
+    }});
+    S.push_back({120, [=]() mutable {
+        check(cc_.isOpen() && cc_.menuId() == ControlId::Sound && cc_.detailOpen(), "Sound in the menu bar opens its own menu, not Control Center");
+        const RECT& r = cc_.contentRect();
+        check(std::abs((r.left + r.right) / 2 - (menuIcon->left + menuIcon->right) / 2) <= 1, "Sound menu: centred under the icon");
+        check(r.bottom - r.top < (LONG)(cc_.sizePt().cy * cc_.scale()), "Sound menu: the window is the panel's height, not the grid's");
+        cc_.requestSnapshot(dir + L"cc-menu-sound.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({200, [=]() mutable {
+        if (!bars_.empty()) menuBarControl(bars_.front().get(), ControlId::Sound, *menuIcon);
+    }});
+    S.push_back({500, [=]() mutable {
+        check(!cc_.isOpen(), "Sound menu: clicking the icon again closes it");
+        if (!bars_.empty()) toggleControlCenter(bars_.front().get());
+    }});
+    S.push_back({600, [=]() mutable { check(cc_.isOpen() && !cc_.menuMode(), "Control Center opens normally after the Sound menu"); }});
     // Подскок значка на конце ползунка [M]: ручку дотягиваем до правого края и снимаем через ~0.23 с (пик)
     S.push_back({200, [=]() mutable {
         const auto& c = cfg_.theme().controlCenter;

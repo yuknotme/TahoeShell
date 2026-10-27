@@ -44,7 +44,11 @@ public:
     void render();
     void invalidate();
     void requestSnapshot(std::wstring path, std::function<void()> done);
-    void forgetBackdrops() { hide(false); regions_.clear(); backdrop_ = nullptr; }
+    void forgetBackdrops() { // фоны уже могут быть удалены — их не трогаем
+        regions_.clear();
+        backdrop_ = nullptr;
+        hide(false);
+    }
     // Самопроверка: событие мыши в координатах содержимого (pt)
     void testMouse(UINT msg, float xPt, float yPt);
     bool testMode() const { return testMode_; } // самопроверка: ввод синтетический, систему не трогать
@@ -137,6 +141,11 @@ protected:
     float margin() const { return margin_; }
     // Новый прямоугольник содержимого у открытого окна (тот же монитор и фон) — окно растёт без повторного появления
     void reshow(const RECT& content) { show(content, monitor_, backdrop_); }
+    // Монитор и масштаб до show — чтобы разложить содержимое в pt этого монитора и узнать размер окна заранее
+    void prepareFor(const MonitorInfo& monitor) {
+        monitor_ = monitor;
+        scale_ = env_.cfg->scaleFor(monitor.scale);
+    }
     void updateHitRegion();
     void markDirty() { invalidate(); }
     float backdropLuminance() const; // средняя яркость фона под окном, < 0 — неизвестно

@@ -274,6 +274,7 @@ void ControlCenter::resize() {
     SIZE s = sizePt();
     // Подробная панель выше сетки (Wi-Fi со списком сетей при коротком Пункте управления) — окно растёт под неё
     if (detailShown_ != Id::None) s.cy = std::max<LONG>(s.cy, (LONG)std::ceil(std::min(detailHeightPt(), detailMaxPt())));
+    if (menu_) s.cy = (LONG)std::ceil(std::min(detailHeightPt(), detailMaxPt())); // меню — по самой панели
     const RECT cur = contentRect();
     const RECT next{cur.left, cur.top, cur.left + (LONG)std::ceil(s.cx * scale()), cur.top + (LONG)std::ceil(s.cy * scale())};
     if (!EqualRect(&next, &cur)) reshow(next);
@@ -282,21 +283,45 @@ void ControlCenter::resize() {
     invalidate();
 }
 
-void ControlCenter::open(POINT anchorCenterTop, const MonitorInfo& monitor, Backdrop* backdrop) {
+void ControlCenter::open(POINT anchorCenterTop, const MonitorInfo& monitor, Backdrop* backdrop) { openAt(anchorCenterTop, monitor, backdrop, Id::None); }
+
+void ControlCenter::openMenu(Id id, POINT anchorCenterTop, const MonitorInfo& monitor, Backdrop* backdrop) {
+    if (editing_) return;
+    if (svc_.devices) {
+        if (id == Id::WiFi) svc_.devices->request(DeviceLists::WiFi);
+        if (id == Id::Bluetooth) svc_.devices->request(DeviceLists::Bluetooth);
+        if (id == Id::Sound) svc_.devices->request(DeviceLists::Audio);
+    }
+    openAt(anchorCenterTop, monitor, backdrop, id);
+}
+
+void ControlCenter::openAt(POINT anchorCenterTop, const MonitorInfo& monitor, Backdrop* backdrop, Id menu) {
     // Масштаб нужен до раскладки — show() ставит его, поэтому считаем размер в pt
     anchor_ = anchorCenterTop;
+    const bool reopen = !isOpen();
+    menu_ = menu != Id::None;
+    detail_ = detailShown_ = menu;
+    detailT_.snap(menu_ ? 1.0 : 0.0); // меню — сразу готовая панель: перехода из плитки нет
+    detailT_.setEpsilon(0.002);
     SIZE s = sizePt();
     const float scale = env_.cfg->scaleFor(monitor.scale);
-    int w = (int)std::ceil(s.cx * scale), h = (int)std::ceil(s.cy * scale);
     const auto& c = env_.cfg->theme().controlCenter;
+    if (menu_) {
+        // Окно меню — сразу по высоте панели (а не по сетке с последующим сжатием — это был рывок на первом кадре):
+        // строки раскладываются в pt этого монитора ещё до show
+        prepareFor(monitor);
+        buildLayout();
+        buildRows();
+        const float screen = (float)(monitor.work.bottom - anchorCenterTop.y) / scale - c.screenMargin;
+        s.cy = (LONG)std::ceil(std::min(detailHeightPt(), screen));
+    }
+    int w = (int)std::ceil(s.cx * scale), h = (int)std::ceil(s.cy * scale);
     const int margin = (int)std::round(c.screenMargin * scale);
     int left = std::clamp<int>(anchorCenterTop.x - w / 2, monitor.rect.left + margin, monitor.rect.right - margin - w);
     RECT content{left, anchorCenterTop.y, left + w, anchorCenterTop.y + h};
-    detail_ = detailShown_ = Id::None;
-    detailT_.snap(0);
-    detailT_.setEpsilon(0.002);
     show(content, monitor, backdrop);
     buildLayout();
+    if (menu_) detailFrom_ = detailRect();
     updateHitRegion();
     if (svc_.net) svc_.net->refresh();
     if (controls_) controls_->refresh();
@@ -308,6 +333,9 @@ void ControlCenter::open(POINT anchorCenterTop, const MonitorInfo& monitor, Back
     float lum = backdropLuminance();
     lightText_ = lum < 0 || lum < 0.62f;
     invalidate();
+    // Окно только что показано — первый кадр (почти прозрачный, начало появления) сразу, а не к следующему кадру: иначе
+    // композитор успевает показать прежнее содержимое поверхности (Пункт управления на месте меню и наоборот)
+    if (reopen) render();
 }
 
 void ControlCenter::mediaChanged() {
@@ -737,21 +765,11 @@ void ControlCenter::openDetail(Id id) {
     resize();
 }
 
-void ControlCenter::openDetailFor(Id id) {
-    if (!isOpen() || editing_) return;
-    if (std::none_of(modules_.begin(), modules_.end(), [&](const Module& m) { return m.id == id; })) {
-        // Модуля нет в Пункте управления (элемент только в строке меню) — панель растёт из верхнего края
-        detailFrom_ = RectF{0, 0, width_, pt(env_.cfg->theme().controlCenter.cell)};
-        detail_ = detailShown_ = id;
-        buildRows();
-        detailT_.setTarget(1.0, env_.cfg->motion().controlCenter.detailOpen);
-        resize();
+void ControlCenter::closeDetail() {
+    if (menu_) { // у меню сетки нет — закрыть его целиком
+        if (isOpen()) hide();
         return;
     }
-    openDetail(id);
-}
-
-void ControlCenter::closeDetail() {
     if (detail_ == Id::None) return;
     detail_ = Id::None;
     detailT_.setTarget(0.0, env_.cfg->motion().controlCenter.detailClose);
@@ -805,7 +823,7 @@ ID2D1Bitmap* ControlCenter::appIcon(const Row& r) {
 }
 
 bool ControlCenter::navigateBack() {
-    if (detail_ == Id::None) return false;
+    if (detail_ == Id::None || menu_) return false;
     closeDetail();
     return true;
 }
@@ -1161,6 +1179,7 @@ float ControlCenter::detailMaxPt() const {
     const auto& c = env_.cfg->theme().controlCenter;
     const float grid = height_ / scale() - c.editGap - c.editHeight;
     const float screen = (float)(monitor_.work.bottom - contentRect().top) / scale() - c.screenMargin;
+    if (menu_) return screen;
     return std::max(grid, screen);
 }
 
@@ -1323,7 +1342,7 @@ std::vector<RECT> ControlCenter::hitRects() {
         // С подробной панелью и в режиме правки ловим всю область Пункта управления: клик мимо панели — назад к сетке,
         // в режиме правки пустые ячейки — места, куда кладут модули
         const RECT& cr = contentRect();
-        out.push_back(RECT{0, 0, (LONG)std::ceil(width_), std::max((LONG)std::ceil(height_), cr.bottom - cr.top)});
+        out.push_back(RECT{0, 0, (LONG)std::ceil(width_), menu_ ? cr.bottom - cr.top : std::max((LONG)std::ceil(height_), cr.bottom - cr.top)});
         return out;
     }
     for (auto& m : modules_)
@@ -1489,11 +1508,11 @@ void ControlCenter::detailMouse(UINT msg, POINT p) {
         if (i >= 0 && i == rowPressed_) {
             if (rows_[i].type == Row::Type::Header) {
                 if (rows_[i].toggle && rows_[i].action) rows_[i].action();
-                else closeDetail();
+                else if (!menu_) closeDetail();
             } else if (rows_[i].action) {
                 rows_[i].action();
             }
-        } else if (i >= 0 && rows_[i].type == Row::Type::Header && !rows_[i].toggle) {
+        } else if (i >= 0 && rows_[i].type == Row::Type::Header && !rows_[i].toggle && !menu_) {
             closeDetail(); // клик по заголовку — назад
         }
         rowPressed_ = -1;

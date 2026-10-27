@@ -257,8 +257,15 @@ void GlassPopup::hide(bool animated) {
     updateWatch();
     if (hit_) ShowWindow(hit_, SW_HIDE);
     if (GetCapture() == hit_) ReleaseCapture();
-    if (animated) appear_.setTarget(0.0, closeSpring ? *closeSpring : env_.cfg->motion().controlCenter.close);
-    else appear_.snap(0);
+    if (animated) {
+        appear_.setTarget(0.0, closeSpring ? *closeSpring : env_.cfg->motion().controlCenter.close);
+    } else {
+        // Сразу и без анимации: окно прячется тут же, а не в следующем кадре — его может тут же открыть снова в другом месте
+        // и размере (Пункт управления ↔ меню элемента строки меню), и прежний кадр не должен мелькнуть там
+        appear_.snap(0);
+        if (visual_) ShowWindow(visual_, SW_HIDE);
+        if (backdrop_ && regions_.count(backdrop_)) backdrop_->setRegionRect(regions_[backdrop_], RECT{});
+    }
     invalidate();
     if (onHidden) onHidden();
 }

@@ -43,8 +43,12 @@ public:
     void audioSessionsChanged(); // программа начала / перестала звучать, её громкость сменили — «Громкость программ»
     SIZE sizePt() const;
     ID2D1Bitmap* artwork() const { return artwork_.Get(); }
-    // Открыть подробную панель модуля (элемент в строке меню у такого модуля открывает Пункт управления сразу на ней)
-    void openDetailFor(Id id);
+    // [M] Элемент в строке меню с подробной панелью (Звук, Wi-Fi, Дисплей…) — у macOS это отдельное меню под значком, а не
+    // Пункт управления: панель открывается сразу готовой, без сетки и без перехода из плитки. anchorCenterTop — середина
+    // верхнего края, под значком (экран); у края экрана окно сдвигается внутрь. Щелчок мимо или снова по значку — закрыть
+    void openMenu(Id id, POINT anchorCenterTop, const MonitorInfo& monitor, Backdrop* backdrop);
+    bool menuMode() const { return menu_; }
+    Id menuId() const { return isOpen() && menu_ ? detail_ : Id::None; }
 
     // ── Режим правки ──
     void beginEdit();
@@ -240,6 +244,9 @@ private:
 
     Id detail_ = Id::None, detailShown_ = Id::None; // открытая панель / та, что сейчас рисуется (в т.ч. при закрытии)
     RectF detailFrom_;
+    bool menu_ = false; // открыт как меню элемента строки меню (openMenu): только панель, назад к сетке пути нет
+    // Открыть: menu = None — Пункт управления, иначе меню этого элемента (openMenu)
+    void openAt(POINT anchorCenterTop, const MonitorInfo& monitor, Backdrop* backdrop, Id menu);
     Spring detailT_{0};
     std::vector<Row> rows_;
     int rowPressed_ = -1;
