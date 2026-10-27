@@ -830,6 +830,12 @@ bool App::init() {
     trayPopup_.onHidden = [this] {
         for (auto& b : bars_) b->setStatusActive(MenuBar::Status::TrayMore, false);
     };
+    // Щелчок в меню программы, открытом правым щелчком по её значку в полосе, — не «мимо»: полоса остаётся
+    trayPopup_.keepOpenAt = [this](POINT pt) {
+        HWND w = WindowFromPoint(pt);
+        HWND root = w ? GetAncestor(w, GA_ROOT) : nullptr;
+        return root && trayPopup_.keepOpenFor(root);
+    };
     {
         MonitorInfo pm = primaryMonitor();
         RECT bar{pm.rect.left, pm.rect.top, pm.rect.right, pm.rect.top + (LONG)std::round(cfg_.theme().menuBar.height * pm.scale)};
@@ -904,7 +910,13 @@ bool App::init() {
         updateImmersive();
         updateLayers();
         // Программа из окна трея открыла своё окно или меню (или пользователь ушёл в другое окно) — окно трея закрываем
-        if (trayPopup_.isOpen()) trayPopup_.hide();
+        // Меню значка, открытое правым щелчком в окне трея, его не закрывает (keepOpenFor)
+        if (trayPopup_.isOpen() && !trayPopup_.keepOpenFor(h) && !trayPopup_.keepOpenFor(GetForegroundWindow())) {
+            wchar_t cls[64] = L"";
+            if (h) GetClassNameW(h, cls, 64);
+            TLOG("tray: bar closes - active window [%s]", narrow(cls).c_str());
+            trayPopup_.hide();
+        }
         trayCheck();
     };
     updateAppMenus(GetForegroundWindow());

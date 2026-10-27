@@ -18,5 +18,9 @@ std::vector<MonitorInfo> enumerateMonitors();
 // Код модели монитора (PnP: «WAM2700») по имени устройства («\\.\DISPLAY1»); пусто — не узнали
 std::wstring monitorPnpId(const std::wstring& device);
 MonitorInfo primaryMonitor();
+// Расставить мониторы: новый левый верхний угол (px рабочего стола) по имени устройства («\\.\DISPLAY2»). Через
+// SetDisplayConfig, как «Параметры» Windows: [M] опыт 27.10.2026 — ChangeDisplaySettingsEx записывал место в реестр, а
+// применение отвечало «неверный параметр» (−5), и расстановка оставалась прежней. Основной должен остаться в (0, 0)
+bool setDisplayPositions(const std::vector<std::pair<std::wstring, POINT>>& positions);
 
 } // namespace tahoe

@@ -72,6 +72,53 @@ std::wstring displayName(const MonitorInfo& m) {
     return m.primary ? L"Основной монитор" : L"Монитор";
 }
 
+// Монитор index сдвинули на (dx, dy) px рабочего стола [M] «Дисплеи» Mac: он прилипает к ближайшему краю соседа (вдоль края —
+// к его верху, низу или середине, если ближе snap px), основной остаётся в (0, 0) — сдвигаются остальные; Windows применяет
+// (setDisplayPositions — SetDisplayConfig, как «Параметры» Windows)
+void arrangeDisplay(const std::vector<MonitorInfo>& mons, size_t index, float dx, float dy, float snap) {
+    if (index >= mons.size() || mons.size() < 2) return;
+    std::vector<RECT> pos;
+    for (const MonitorInfo& m : mons) pos.push_back(m.rect);
+    const RECT cur = pos[index];
+    const LONG w = cur.right - cur.left, h = cur.bottom - cur.top;
+    const float L = cur.left + dx, T = cur.top + dy;
+    float bestD = 1e30f, bestL = L, bestT = T;
+    for (size_t o = 0; o < pos.size(); ++o) {
+        if (o == index) continue;
+        const RECT& R = pos[o];
+        // Вдоль края: перекрытие хотя бы в пиксель; рядом с верхом, низом или серединой соседа — ровно по ним
+        auto along = [snap](float v, float lo, float hi, float a, float b, float c) {
+            v = std::clamp(v, lo, hi);
+            for (float t : {a, b, c})
+                if (std::abs(v - t) <= snap) return t;
+            return v;
+        };
+        const float vT = along(T, (float)R.top - h + 1, (float)R.bottom - 1, (float)R.top, (float)R.bottom - h, (R.top + R.bottom - h) / 2.0f);
+        const float hL = along(L, (float)R.left - w + 1, (float)R.right - 1, (float)R.left, (float)R.right - w, (R.left + R.right - w) / 2.0f);
+        const float cand[4][2] = {{(float)R.left - w, vT}, {(float)R.right, vT}, {hL, (float)R.top - h}, {hL, (float)R.bottom}};
+        for (const auto& c : cand) {
+            const float d = std::hypot(c[0] - L, c[1] - T);
+            if (d < bestD) {
+                bestD = d;
+                bestL = c[0];
+                bestT = c[1];
+            }
+        }
+    }
+    pos[index] = RECT{(LONG)std::lround(bestL), (LONG)std::lround(bestT), (LONG)std::lround(bestL) + w, (LONG)std::lround(bestT) + h};
+    // Основной — в (0, 0)
+    for (size_t i = 0; i < mons.size(); ++i)
+        if (mons[i].primary) {
+            const LONG ox = pos[i].left, oy = pos[i].top;
+            for (RECT& r : pos) OffsetRect(&r, -ox, -oy);
+        }
+    if (win::sandboxBlocks(L"дисплеи: расстановка")) return;
+    std::vector<std::pair<std::wstring, POINT>> moved;
+    for (size_t i = 0; i < mons.size(); ++i)
+        if (pos[i].left != mons[i].rect.left || pos[i].top != mons[i].rect.top) moved.push_back({mons[i].device, POINT{pos[i].left, pos[i].top}});
+    if (!moved.empty() && !setDisplayPositions(moved)) TLOG("displays: arrangement not applied");
+}
+
 // Сменить режим монитора с подтверждением: через 15 с без ответа — назад (как в Windows; у Mac — без вопроса)
 void applyMode(const Ctx& c, const std::wstring& dev, DEVMODEW next) {
     DEVMODEW old = currentMode(dev);
@@ -960,48 +1007,121 @@ void registerMediaPanes(Registry& r) {
             const std::wstring wall = currentWallpaper();
             const COLORREF back = desktopColor();
             const float s = c.win->scale();
-            band.height = [s](float) { return 160 * s; };
-            band.draw = [mons, sel, wall, back](DrawCtx& d) {
-                PrefsWindow& w = *d.win;
-                const float s = d.scale;
-                d.d2d->FillRectangle(toD2D(d.rect), w.brush(w.C().groupBackground, 1.4f));
-                d.d2d->FillRectangle(D2D1::RectF(d.rect.x, d.rect.bottom() - std::max(1.0f, s), d.rect.right(), d.rect.bottom()), w.brush(w.C().groupSeparator, 3.0f));
-                if (mons.empty()) return;
+            band.height = [s](float) { return 196 * s; };
+            // Раскладка мониторов в полосе (px от левого верхнего угла полосы) — общая для рисования и щелчка
+            struct Placed {
+                MonitorInfo m;
+                RectF r; // экран монитора (без рамки)
+            };
+            auto place = [mons](float width, float s, float* scaleOut = nullptr) {
+                std::vector<Placed> out;
+                if (mons.empty()) return out;
                 RECT all = mons.front().rect;
                 for (const MonitorInfo& m : mons) UnionRect(&all, &all, &m.rect);
                 const float aw = (float)(all.right - all.left), ah = (float)(all.bottom - all.top);
-                const float k = std::min((d.rect.w - 80 * s) / aw, (110 * s) / ah) * (mons.size() == 1 ? 0.62f : 1.0f);
-                const float ox = d.rect.cx() - aw * k / 2, oy = d.rect.y + 22 * s + (110 * s - ah * k) / 2;
+                // [≈] как «Дисплеи» Mac: мониторы — с промежутком между рамками, самый высокий — до 128 pt. Промежуток шире обводки
+                // выбранного (5 pt за экраном с каждой стороны): обводка не упирается в рамку соседа
+                const float maxH = 128 * s, gap = 18 * s;
+                const float k = std::min((width - 96 * s) / aw, maxH / ah) * (mons.size() == 1 ? 0.62f : 1.0f);
+                const float ox = width / 2 - aw * k / 2, oy = 18 * s + (maxH - ah * k) / 2;
+                if (scaleOut) *scaleOut = k;
+                for (const MonitorInfo& m : mons) {
+                    RectF r{ox + (m.rect.left - all.left) * k, oy + (m.rect.top - all.top) * k, (m.rect.right - m.rect.left) * k,
+                            (m.rect.bottom - m.rect.top) * k};
+                    // Промежуток там, где монитор касается соседа (у одиночного — нет)
+                    if (mons.size() > 1) r = RectF{r.x + gap / 2, r.y + gap / 2, r.w - gap, r.h - gap};
+                    out.push_back({m, r});
+                }
+                return out;
+            };
+            auto rowWidth = std::make_shared<float>(0.0f);
+            // Перетаскивание монитора [M] «Дисплеи» Mac: какой (номер в mons), откуда взяли, сдвиг (px полосы)
+            struct ArrangeDrag {
+                int index = -1;
+                float x0 = 0, y0 = 0, dx = 0, dy = 0;
+                bool moved = false;
+            };
+            auto drag = std::make_shared<ArrangeDrag>();
+            band.draw = [mons, sel, wall, back, place, rowWidth, drag](DrawCtx& d) {
+                PrefsWindow& w = *d.win;
+                const float s = d.scale;
+                *rowWidth = d.rect.w;
+                d.d2d->FillRectangle(toD2D(d.rect), w.brush(w.C().groupBackground, 1.4f));
+                d.d2d->FillRectangle(D2D1::RectF(d.rect.x, d.rect.bottom() - std::max(1.0f, s), d.rect.right(), d.rect.bottom()), w.brush(w.C().groupSeparator, 3.0f));
                 ID2D1Bitmap* bmp = w.imageFor(wall);
                 if (!bmp && !wall.empty()) w.requestImage(wall);
-                for (const MonitorInfo& m : mons) {
-                    const RectF mr{ox + (m.rect.left - all.left) * k, oy + (m.rect.top - all.top) * k, (m.rect.right - m.rect.left) * k,
-                                   (m.rect.bottom - m.rect.top) * k};
+                std::vector<Placed> placed = place(d.rect.w, s);
+                // Перетаскиваемый — поверх остальных и там, куда его ведут
+                if (drag->index >= 0 && drag->index < (int)placed.size()) {
+                    Placed moving = placed[(size_t)drag->index];
+                    moving.r.x += drag->dx;
+                    moving.r.y += drag->dy;
+                    placed.erase(placed.begin() + drag->index);
+                    placed.push_back(moving);
+                }
+                for (const Placed& pl : placed) {
+                    const RectF mr{d.rect.x + pl.r.x, d.rect.y + pl.r.y, pl.r.w, pl.r.h};
                     // Рамка монитора, экран — обои
                     w.fillRound(d.d2d, RectF{mr.x - 3 * s, mr.y - 3 * s, mr.w + 6 * s, mr.h + 6 * s}, 5 * s, Color{0.12f, 0.12f, 0.13f, 1});
                     if (bmp) d.d2d->DrawBitmap(bmp, toD2D(mr), 1, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
                     else d.d2d->FillRectangle(toD2D(mr), w.brush(colorOf(back))); // сплошной цвет рабочего стола
-                    if (m.device == sel.device && mons.size() > 1)
+                    if (pl.m.device == sel.device && placed.size() > 1)
                         d.d2d->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(mr.x - 5 * s, mr.y - 5 * s, mr.right() + 5 * s, mr.bottom() + 5 * s), 7 * s, 7 * s),
                                                     w.brush(w.C().checkOn), 2.5f * s);
-                    w.fillRound(d.d2d, RectF{mr.cx() - mr.w * 0.12f, mr.bottom() + 3 * s, mr.w * 0.24f, 4 * s}, 2 * s, Color{0.55f, 0.55f, 0.57f, 1});
-                    design().drawText(d.d2d, w.font(13, DWRITE_FONT_WEIGHT_SEMI_BOLD, TextAlign::Center), displayName(m),
-                                      D2D1::RectF(mr.x - 60 * s, mr.bottom() + 12 * s, mr.right() + 60 * s, mr.bottom() + 30 * s), w.brush(w.C().label));
+                    w.fillRound(d.d2d, RectF{mr.cx() - mr.w * 0.12f, mr.bottom() + 5 * s, mr.w * 0.24f, 3.5f * s}, 1.75f * s, Color{0.55f, 0.55f, 0.57f, 1});
+                    // Подпись под монитором — шире узкого (вертикального) монитора можно; на одной высоте с подписью соседа —
+                    // до середины между ними (длинная — многоточием), не наползает
+                    std::wstring name = displayName(pl.m);
+                    if (const size_t b = name.find(L'('); b != std::wstring::npos && b > 0 && name[b - 1] != L' ') name.insert(b, L" ");
+                    const float half = std::max(mr.w / 2 + 4 * s, 90 * s);
+                    float lx0 = mr.cx() - half, lx1 = mr.cx() + half;
+                    for (const Placed& o : placed) {
+                        if (o.m.device == pl.m.device || std::abs(o.r.bottom() - pl.r.bottom()) > 20 * s) continue;
+                        const float ocx = d.rect.x + o.r.cx();
+                        if (ocx < mr.cx()) lx0 = std::max(lx0, (ocx + mr.cx()) / 2);
+                        else lx1 = std::min(lx1, (ocx + mr.cx()) / 2);
+                    }
+                    design().drawText(d.d2d, w.font(12, DWRITE_FONT_WEIGHT_SEMI_BOLD, TextAlign::Center), name,
+                                      D2D1::RectF(lx0, mr.bottom() + 14 * s, lx1, mr.bottom() + 31 * s), w.brush(w.C().label));
                 }
             };
             PrefsWindow* win = c.win;
-            band.mouse = [mons, win, c](UINT msg, float x, float y) {
-                if (msg != WM_LBUTTONUP || mons.size() < 2) return false;
-                (void)y;
-                // Ближайший по горизонтали монитор
-                RECT all = mons.front().rect;
-                for (const MonitorInfo& m : mons) UnionRect(&all, &all, &m.rect);
-                const float frac = std::clamp(x / std::max(1.0f, win->T().windowWidth * win->scale() - win->T().contentLeft * win->scale()), 0.0f, 1.0f);
-                const LONG sx = all.left + (LONG)(frac * (all.right - all.left));
-                for (const MonitorInfo& m : mons)
-                    if (sx >= m.rect.left && sx < m.rect.right) g_display = m.device;
-                c.refresh();
-                return true;
+            band.mouse = [mons, c, place, rowWidth, win, drag](UINT msg, float x, float y) {
+                if (mons.size() < 2 || *rowWidth <= 0) return false;
+                const float s = win->scale();
+                float k = 1;
+                const std::vector<Placed> placed = place(*rowWidth, s, &k);
+                switch (msg) {
+                case WM_LBUTTONDOWN:
+                    // Нажали на монитор (с рамкой и подписью) — его можно вести
+                    for (size_t i = 0; i < placed.size(); ++i) {
+                        const RectF& r = placed[i].r;
+                        if (x >= r.x - 6 * s && x <= r.right() + 6 * s && y >= r.y - 6 * s && y <= r.bottom() + 32 * s) {
+                            *drag = ArrangeDrag{(int)i, x, y, 0, 0, false};
+                            return true;
+                        }
+                    }
+                    return false;
+                case WM_MOUSEMOVE:
+                    if (drag->index < 0) return false;
+                    drag->dx = x - drag->x0;
+                    drag->dy = y - drag->y0;
+                    drag->moved |= std::hypot(drag->dx, drag->dy) > 3 * s;
+                    return true;
+                case WM_LBUTTONUP: {
+                    if (drag->index < 0) return false;
+                    const ArrangeDrag dr = *drag;
+                    *drag = ArrangeDrag{};
+                    if (!dr.moved) { // щелчок — выбрать монитор
+                        g_display = mons[(size_t)dr.index].device;
+                        c.refresh();
+                        return true;
+                    }
+                    arrangeDisplay(mons, (size_t)dr.index, dr.dx / k, dr.dy / k, 20 * s / k);
+                    return true;
+                }
+                }
+                return false;
             };
             Group g = group({band});
             g.plain = true;

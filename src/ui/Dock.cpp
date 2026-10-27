@@ -327,10 +327,31 @@ void Dock::positionWindows() {
     }
 }
 
+namespace {
+// Не из macOS (theme.dock.fitMonitor): Dock на мониторе другого разрешения — той же доли экрана (по короткой стороне),
+// что на основном
+// (пользователь: 2K и Full HD при масштабе Windows 100 % — на Full HD Dock слишком крупный). Основной — как есть
+float monitorFit(const MonitorInfo& m, const Config& cfg) {
+    const auto& d = cfg.theme().dock;
+    if (!d.fitMonitor || m.primary) return 1.0f;
+    for (const MonitorInfo& p : enumerateMonitors()) {
+        if (!p.primary) continue;
+        // По короткой стороне: вертикальный монитор того же разрешения — тот же Dock
+        auto side = [](const MonitorInfo& x) {
+            return std::min(x.rect.right - x.rect.left, x.rect.bottom - x.rect.top) / std::max(0.5f, x.scale);
+        };
+        const float mine = side(m), main = side(p);
+        if (main <= 0) break;
+        return std::clamp(mine / main, d.fitMonitorMin, d.fitMonitorMax);
+    }
+    return 1.0f;
+}
+} // namespace
+
 bool Dock::create(const Env& env, const MonitorInfo& monitor) {
     env_ = env;
     monitor_ = monitor;
-    scale_ = env.cfg->scaleFor(monitor.scale);
+    scale_ = env.cfg->scaleFor(monitor.scale) * monitorFit(monitor, *env.cfg);
     colorLayer_.setMonitor(*env.dev, *env.cfg, monitor.device);
     createWindows();
     watchTrash();
@@ -478,7 +499,7 @@ void Dock::setFullscreenHidden(bool hidden) {
 }
 
 void Dock::applyConfig() {
-    scale_ = env_.cfg->scaleFor(monitor_.scale);
+    scale_ = env_.cfg->scaleFor(monitor_.scale) * monitorFit(monitor_, *env_.cfg);
     const auto& t = env_.cfg->theme();
     tipFont_ = design().font(t.dock.tooltipFontSize, scale_);
     fpsFormat_ = makeTextFormat(env_.dev->dwrite.Get(), {L"Cascadia Mono", L"Consolas"}, pt(11));
@@ -634,6 +655,24 @@ int Dock::separatorIndex() const {
     return -1;
 }
 
+bool Dock::hiddenFromDock(const AppIdentity& app) const {
+    const auto& hidden = env_.cfg->theme().dock.hiddenApps;
+    if (hidden.empty()) return false;
+    const std::wstring key = toLower(dockIdentity(app).key());
+    return std::any_of(hidden.begin(), hidden.end(), [&](const DockTheme::HiddenApp& h) { return h.key == key; });
+}
+
+int Dock::runningInsertIndex() const {
+    const int sep = separatorIndex() >= 0 ? separatorIndex() : (int)items_.size();
+    // Раздел «Недавние» есть — запущенные незакреплённые в нём, в конце (как у Mac)
+    if (recentSepIndex() >= 0) return sep;
+    // Свой разделитель среди закреплённых: новые программы — перед первым, после него — только те, что перенесли туда
+    // сами (пользователь: «приложения должны появляться до разделителя, слева»)
+    for (int i = 0; i < sep; ++i)
+        if (items_[(size_t)i]->divider() && !items_[(size_t)i]->removing) return i;
+    return sep;
+}
+
 int Dock::recentSepIndex() const {
     for (size_t i = 0; i < items_.size(); ++i)
         if (items_[i]->recentSep) return (int)i;
@@ -754,6 +793,7 @@ void Dock::onWindowsChanged() {
     for (auto& it : items_) it->windows.clear();
     const std::vector<TrackedWindow> windows = env_.tracker->windows(); // копия: список может смениться по ходу
     for (auto& w : windows) {
+        if (hiddenFromDock(w.app)) continue; // «Не показывать в Dock»: работает, но в Dock его нет
         DockItem* it = findItemForApp(w.app);
         if (!it) {
             const AppIdentity app = dockIdentity(w.app);
@@ -780,8 +820,7 @@ void Dock::onWindowsChanged() {
             item->slot.setTarget(1, env_.cfg->motion().dock.slot);
             it = item.get();
             requestIcon(*item);
-            int sep = separatorIndex();
-            items_.insert(sep >= 0 ? items_.begin() + sep : items_.end(), std::move(item));
+            items_.insert(items_.begin() + runningInsertIndex(), std::move(item));
         }
         it->windows.push_back(w.hwnd);
     }
@@ -2483,6 +2522,38 @@ void Dock::showContextMenu(int index, POINT screen) {
             reveal.action = [exe] { revealInExplorer(exe); };
             options.children.push_back(std::move(reveal));
         }
+        if (!item->pinned && item->running() && env_.setUser && !item->runKey.empty()) {
+            // Не из macOS: программа работает дальше, но её значка и миниатюр окон в Dock больше нет — до «Показывать в
+            // Dock» в «Системных настройках» → «Рабочий стол и Dock» (пользователь: PowerShell администратора и т. п.)
+            options.children.push_back(MenuItem::sep());
+            MenuItem hide;
+            hide.title = L"Не показывать в Dock";
+            hide.action = act([this](DockItem& d) {
+                Json list = Json::array();
+                for (const auto& h : env_.cfg->theme().dock.hiddenApps) {
+                    Json e = Json::object();
+                    e.set("key", narrow(h.key));
+                    e.set("name", narrow(h.name));
+                    list.push(std::move(e));
+                }
+                Json e = Json::object();
+                e.set("key", narrow(toLower(d.runKey)));
+                e.set("name", narrow(d.name()));
+                list.push(std::move(e));
+                d.removing = true;
+                d.slot.setTarget(0, env_.cfg->motion().dock.slot);
+                // Миниатюры свёрнутых окон программы — тоже прочь
+                for (auto& w : items_)
+                    if (w->kind == PinnedEntry::Kind::Window && !w->removing &&
+                        std::find(d.windows.begin(), d.windows.end(), w->window) != d.windows.end()) {
+                        w->removing = true;
+                        w->slot.setTarget(0, env_.cfg->motion().dock.slot);
+                    }
+                markDirty();
+                env_.setUser("theme.dock.hiddenApps", std::move(list));
+            });
+            options.children.push_back(std::move(hide));
+        }
         menu.push_back(std::move(options));
         menu.push_back(MenuItem::sep());
         if (item->running()) {
@@ -3133,6 +3204,7 @@ bool Dock::onMinRect(HWND hwnd, RECT& out) {
         return true;
     }
     const AppIdentity app = identifyWindow(hwnd);
+    if (hiddenFromDock(app)) return false; // программы нет в Dock — окно сворачивает Windows, без миниатюры
     const bool waiting = genie_.prepared() == hwnd; // картинка окна уже на его месте (prepareMinimize)
     // Окно администратора, свёрнутое не активным и без подготовки: его уводит Windows, своей анимацией (общий переключатель
     // выключен, только пока такое окно активное или ждёт «Джинна» — platform/WindowAnimations)

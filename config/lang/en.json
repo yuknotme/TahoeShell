@@ -1569,5 +1569,9 @@
   "Настройки сети…": "Network Settings…",
   "TahoeShell — версия {0}": "TahoeShell — version {0}",
   "Обновить…": "Update…",
-  "Последняя версия — с GitHub; настройки, шрифты и значки остаются.": "Gets the latest version from GitHub; your settings, fonts and icons stay."
+  "Последняя версия — с GitHub; настройки, шрифты и значки остаются.": "Gets the latest version from GitHub; your settings, fonts and icons stay.",
+  "Не показывать в Dock": "Don't Show in Dock",
+  "Показывать в Dock": "Show in Dock",
+  "Эти программы работают как обычно, но их значков и окон в Dock нет.": "These apps run as usual, but their icons and windows don't appear in the Dock.",
+  "Размер Dock на других мониторах — по размеру экрана": "Scale the Dock to Each Display"
 }

@@ -26,6 +26,7 @@
 #include "platform/MacIcons.h"
 #include "platform/AppStoreIcons.h"
 #include "platform/Launcher.h"
+#include "platform/Monitors.h"
 #include "platform/SearchService.h"
 #include "settings/PrefsApp.h"
 #include "setup/SetupApp.h"
@@ -69,6 +70,7 @@ struct Args {
     std::wstring openCc;                   // --open-cc [wifi|sound|display|bluetooth]: Пункт управления перед снимком
     std::wstring openSwitcher;             // --open-switcher [имя,имя…]: переключатель программ перед снимком
     std::wstring grabScreen;               // --grab-screen <png>: снимок монитора через Windows.Graphics.Capture
+    std::vector<std::wstring> displayPosition; // --display-position <\\.\DISPLAYn> <x> <y>: расставить мониторы (как «Дисплеи»)
     std::wstring app;                      // --app settings: приложение «Системные настройки» (src/settings); --app setup — ассистент
     bool setup = false;                    // --setup: сначала ассистент первого запуска (src/setup), как на новом ПК
     std::wstring pane, row;                // --pane <страница>, --row <строка>: что открыть в нём
@@ -122,6 +124,7 @@ Args parseArgs() {
         else if (s == L"--open-cc") a.openCc = (i + 1 < argc && argv[i + 1][0] != L'-') ? argv[++i] : L"grid";
         else if (s == L"--open-switcher") a.openSwitcher = (i + 1 < argc && argv[i + 1][0] != L'-') ? argv[++i] : L"*";
         else if (s == L"--grab-screen" && i + 1 < argc) a.grabScreen = argv[++i];
+        else if (s == L"--display-position" && i + 3 < argc) a.displayPosition = {argv[i + 1], argv[i + 2], argv[i + 3]}, i += 3;
         else if (s == L"--app" && i + 1 < argc) a.app = argv[++i];
         else if (s == L"--setup") a.setup = true;
         else if (s == L"--pane" && i + 1 < argc) a.pane = argv[++i];
@@ -556,6 +559,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     }
     // Снимок монитора как у «Ножниц» — с окнами DirectComposition (src/app/ScreenGrab.cpp)
     if (!args.grabScreen.empty()) return runScreenGrab(args.grabScreen);
+    if (args.displayPosition.size() == 3) {
+        logInit(appDataDir() + L"\\display-log.txt");
+        return setDisplayPositions({{args.displayPosition[0], POINT{_wtoi(args.displayPosition[1].c_str()), _wtoi(args.displayPosition[2].c_str())}}}) ? 0 : 1;
+    }
     if (!args.autostart.empty()) {
         // Включить/выключить запуск при входе той же командой, что и настройки
         wchar_t exe[MAX_PATH * 2];

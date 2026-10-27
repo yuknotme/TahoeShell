@@ -247,6 +247,12 @@ void PrefsWindow::setRect(RECT r, bool moveShadow) {
     invalidate();
 }
 
+void PrefsWindow::displaysChanged() {
+    monitor_.handle = nullptr; // монитор окна — заново (его место на рабочем столе могло смениться)
+    updateBackdrop();
+    invalidate();
+}
+
 void PrefsWindow::updateBackdrop() {
     if (!env_.backdropFor) return;
     HMONITOR hm = MonitorFromRect(&rect_, MONITOR_DEFAULTTONEAREST);

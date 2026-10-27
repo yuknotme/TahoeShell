@@ -742,7 +742,12 @@ LRESULT PrefsApp::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         win_.invalidate();
         return 0;
     case WM_DISPLAYCHANGE:
+        // Старые подложки удаляются — сначала их забывают окно и меню, потом новые
+        menus_.closeAll(false);
+        menus_.forgetBackdrops();
+        win_.forgetBackdrops();
         createBackdrops();
+        win_.displaysChanged();
         updateLayers();
         win_.refresh();
         return 0;

@@ -162,6 +162,9 @@
     // «Показывать предложенные и недавние приложения в Dock» [M] Mac: справа от закреплённых за своим разделителем —
     // незакреплённые запущенные и до recentCount недавно закрытых; перетащил влево — закрепилось
     "showRecents": false,
+    // Не из macOS: Dock на других мониторах — той же доли экрана по короткой стороне, что на основном (2K и Full HD при масштабе
+    // Windows 100 %: на Full HD он иначе крупнее), множитель — в этих пределах. false — везде один размер, как у Mac
+    "fitMonitor": true, "fitMonitorMin": 0.6, "fitMonitorMax": 1.5,
     "recentCount": 3,
     "iconStyle": "auto",          // auto | plate | original
     "reserveSpace": true,

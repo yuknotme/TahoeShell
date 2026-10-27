@@ -85,6 +85,13 @@ public:
     // перестроится, когда его отпустят), иначе — перестроить. Пересборка «Звука» на каждое движение ползунка рвала ход
     void refreshSoon();
     void refreshSidebar();
+    // Мониторы сменились (расстановка, разрешение): подложки стекла пересоздаются — забыть старые до этого (их адрес может
+    // достаться новой, и окно читало бы её несуществующую часть — падение), взять новые после
+    void forgetBackdrops() {
+        regions_.clear();
+        backdrop_ = nullptr;
+    }
+    void displaysChanged();
     void showSheet(Sheet s);
     void closeSheet();
     bool sheetOpen() const { return !sheets_.empty(); }
@@ -377,7 +384,8 @@ private:
     std::string popupRowId_;     // строка, чьё меню выбора сейчас открыто (кнопка выбора — нажатой)
 
     // Ввод
-    enum class Drag { None, Window, Resize, Slider, Slider2, ScrollContent, ScrollSide, Text };
+    // Custom — своя строка взяла нажатие (Row::mouse вернул true на WM_LBUTTONDOWN): ей же движение и отпускание
+    enum class Drag { None, Window, Resize, Slider, Slider2, ScrollContent, ScrollSide, Text, Custom };
     Drag drag_ = Drag::None;
     bool textDragSearch_ = false, textDragSheet_ = false; // Drag::Text: выделяют в поиске / в поле листа
     POINT dragStart_{};

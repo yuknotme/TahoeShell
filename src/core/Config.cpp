@@ -402,6 +402,12 @@ bool Config::load(const std::wstring& dir) {
         readF(d["plateRimWidth"], dt.plateRimWidth);
         readB(d["showDots"], dt.showDots);
         readB(d["showRecents"], dt.showRecents);
+        readB(d["fitMonitor"], dt.fitMonitor);
+        readF(d["fitMonitorMin"], dt.fitMonitorMin);
+        readF(d["fitMonitorMax"], dt.fitMonitorMax);
+        dt.hiddenApps.clear();
+        for (const Json& h : d["hiddenApps"].items())
+            if (h["key"].isString()) dt.hiddenApps.push_back({toLower(widen(h["key"].str())), widen(h["name"].str(""))});
         readI(d["recentCount"], dt.recentCount);
         dt.recentCount = std::clamp(dt.recentCount, 0, 10);
         readF(d["tooltipGap"], dt.tooltipGap);

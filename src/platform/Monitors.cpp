@@ -1,4 +1,5 @@
 #include "platform/Monitors.h"
+#include "core/Log.h"
 
 #include <shellscalingapi.h>
 
@@ -39,6 +40,38 @@ std::vector<MonitorInfo> enumerateMonitors() {
         return TRUE;
     }, reinterpret_cast<LPARAM>(&out));
     return out;
+}
+
+bool setDisplayPositions(const std::vector<std::pair<std::wstring, POINT>>& positions) {
+    UINT32 np = 0, nm = 0;
+    if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &np, &nm) != ERROR_SUCCESS) return false;
+    std::vector<DISPLAYCONFIG_PATH_INFO> paths(np);
+    std::vector<DISPLAYCONFIG_MODE_INFO> modes(nm);
+    if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &np, paths.data(), &nm, modes.data(), nullptr) != ERROR_SUCCESS) return false;
+    paths.resize(np);
+    modes.resize(nm);
+    int changed = 0;
+    for (const DISPLAYCONFIG_PATH_INFO& p : paths) {
+        DISPLAYCONFIG_SOURCE_DEVICE_NAME src{};
+        src.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+        src.header.size = sizeof(src);
+        src.header.adapterId = p.sourceInfo.adapterId;
+        src.header.id = p.sourceInfo.id;
+        if (DisplayConfigGetDeviceInfo(&src.header) != ERROR_SUCCESS) continue;
+        const UINT32 mi = p.sourceInfo.modeInfoIdx;
+        if (mi == DISPLAYCONFIG_PATH_MODE_IDX_INVALID || mi >= modes.size() || modes[mi].infoType != DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE)
+            continue;
+        for (const auto& [device, at] : positions)
+            if (_wcsicmp(device.c_str(), src.viewGdiDeviceName) == 0) {
+                modes[mi].sourceMode.position = POINTL{at.x, at.y};
+                ++changed;
+            }
+    }
+    if (!changed) return false;
+    const LONG r = SetDisplayConfig(np, paths.data(), nm, modes.data(),
+                                    SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES | SDC_SAVE_TO_DATABASE);
+    TLOG("displays: SetDisplayConfig for %d monitor(s): %ld", changed, r);
+    return r == ERROR_SUCCESS;
 }
 
 MonitorInfo primaryMonitor() {

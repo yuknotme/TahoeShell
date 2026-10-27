@@ -271,6 +271,15 @@ struct DockTheme {
     // «Показывать предложенные и недавние приложения в Dock» [M]: справа от закреплённых, за своим разделителем —
     // незакреплённые запущенные и до recentCount недавно закрытых программ
     bool showRecents = false;
+    // Не из macOS: Dock на других мониторах — той же доли экрана по короткой стороне, что на основном (множитель — в этих пределах)
+    bool fitMonitor = true;
+    float fitMonitorMin = 0.6f, fitMonitorMax = 1.5f;
+    // Не из macOS: «Не показывать в Dock» (меню значка → «Параметры»): программы, чьи значки и миниатюры окон в Dock не
+    // появляются, хотя они запущены. Ключ — как у Dock (AppIdentity::key: «exe:…» / «aumid:…»), имя — для настроек
+    struct HiddenApp {
+        std::wstring key, name;
+    };
+    std::vector<HiddenApp> hiddenApps;
     int recentCount = 3;
 
     float slot() const { return iconSize * (1 + gapRatio); }               // шаг иконок

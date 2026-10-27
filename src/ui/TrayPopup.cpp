@@ -305,6 +305,26 @@ bool TrayPopup::tickContent(double dt) {
     return anim;
 }
 
+bool TrayPopup::keepOpenFor(HWND fg) const {
+    if (!isOpen() || !rightPid_) return false;
+    // [M] Программа на правый щелчок на миг делает активным временное окно и тут же его убирает (Steam, ChatGPT): к
+    // проверке его уже нет — сразу после щелчка это не повод закрываться
+    if (!fg || !IsWindow(fg)) return GetTickCount64() - rightAt_ <= 3000;
+    wchar_t cls[32] = {};
+    GetClassNameW(fg, cls, (int)std::size(cls));
+    if (wcscmp(cls, L"#32768") == 0) return true; // меню Win32 — меню значка
+    DWORD pid = 0;
+    GetWindowThreadProcessId(fg, &pid);
+    const ULONGLONG since = GetTickCount64() - rightAt_;
+    // Меню Qt, Electron, WPF — всплывающее окно без заголовка; перед меню Win32 программа делает активным своё скрытое окно.
+    // Меню бывает и у другого процесса программы (значок Steam — у steam.exe, меню — у steamwebhelper.exe): сразу после
+    // щелчка — любое такое окно
+    const LONG style = GetWindowLongW(fg, GWL_STYLE), ex = GetWindowLongW(fg, GWL_EXSTYLE);
+    const bool popup = (ex & WS_EX_TOOLWINDOW) || ((style & WS_POPUP) && (style & WS_CAPTION) != WS_CAPTION);
+    if (pid == rightPid_ && since <= 10000) return !IsWindowVisible(fg) || popup;
+    return since <= 3000 && popup && GetWindowThreadProcessId(fg, nullptr) != GetCurrentThreadId();
+}
+
 void TrayPopup::onMouse(UINT msg, POINT p) {
     switch (msg) {
     case WM_MOUSELEAVE:
@@ -326,6 +346,8 @@ void TrayPopup::onMouse(UINT msg, POINT p) {
         if (!icon) break;
         const POINT at = anchorFor(cells_[idx]);
         if (pressedRight_) {
+            rightPid_ = icon->pid;
+            rightAt_ = GetTickCount64();
             tray_->mouse(*icon, WM_RBUTTONDOWN, at);
             break;
         }

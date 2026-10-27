@@ -24,6 +24,7 @@
 {"dock", "dock.bounce"},
 {"dock", "dock.dots"},
 {"dock", "dock.recents"},
+{"dock", "dock.fitMonitor"},
 {"dock", "dock.iconStyle"},
 {"dock", "windows.titleDoubleClick"},
 {"dock", "desktop.reveal"},

@@ -133,6 +133,11 @@ public:
     void onWindowsChanged();
     void onFlash(HWND hwnd);
     void onForeground(HWND hwnd);
+    // Куда встаёт значок новой запущенной незакреплённой программы: перед первым своим разделителем, иначе — в конец
+    // раздела программ (с «Недавними» — в их раздел)
+    int runningInsertIndex() const;
+    // Программа в списке «Не показывать в Dock» (theme.dock.hiddenApps): ни значка, ни миниатюр окон
+    bool hiddenFromDock(const AppIdentity& app) const;
     // Dock (и окно «Джинна» под ним) — снова наверху слоя «поверх всех», если его кто-то опустил под обычные окна
     // (platform/Launcher → keepTopmost). Перед «Джинном» и при смене активного окна; true — пришлось возвращать
     bool keepOnTop();

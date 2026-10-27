@@ -24,6 +24,9 @@ public:
     void refresh();
     // Ctrl+клик по значку — закрепить его в строке меню
     std::function<void(const TrayIcon& icon)> onPin;
+    // Активным стало окно fg: это меню программы, открытое правым щелчком по её значку здесь (или её служебное окно, через
+    // которое Windows показывает такое меню), — полоса остаётся открытой. Своё окно программы, другая программа — нет
+    bool keepOpenFor(HWND fg) const;
 
     // Самопроверка
     int count() const { return (int)cells_.size(); }
@@ -61,6 +64,8 @@ private:
     float width_ = 0, barHeight_ = 0, height_ = 0;  // pt; height_ — вместе с местом под подсказку
     int hover_ = -1, pressed_ = -1;
     bool pressedRight_ = false, pressedPin_ = false;
+    DWORD rightPid_ = 0;          // чей значок нажали правой кнопкой (его меню не закрывает полосу)
+    ULONGLONG rightAt_ = 0;
     // Двойной клик — как в Windows: второе нажатие на тот же значок в пределах GetDoubleClickTime и SM_CXDOUBLECLK
     uint64_t lastDownUid_ = 0;
     ULONGLONG lastDownAt_ = 0;

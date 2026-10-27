@@ -342,7 +342,32 @@ void registerShellPanes(Registry& r) {
                    [c](bool on) { c.setUser("theme.dock.showDots", Json(on)); }),
             toggle("dock.recents", L"Показывать предложенные и недавние приложения в Dock", [&th] { return th.dock.showRecents; },
                    [c](bool on) { c.setUser("theme.dock.showRecents", Json(on)); }),
+            // Не из macOS: на мониторе другого разрешения Dock — той же доли экрана, что на основном
+            toggle("dock.fitMonitor", L"Размер Dock на других мониторах — по размеру экрана", [&th] { return th.dock.fitMonitor; },
+                   [c](bool on) { c.setUser("theme.dock.fitMonitor", Json(on)); }),
         }));
+        // Не из macOS: программы, скрытые из Dock («Параметры» → «Не показывать в Dock»), — только они, по одной строке
+        if (!th.dock.hiddenApps.empty()) {
+            std::vector<Row> rows;
+            const auto hidden = th.dock.hiddenApps;
+            for (size_t i = 0; i < hidden.size(); ++i) {
+                Row r = button("dock.hidden." + std::to_string(i), hidden[i].name.empty() ? hidden[i].key : hidden[i].name,
+                               L"Показывать в Dock", [c, hidden, i] {
+                                   Json list = Json::array();
+                                   for (size_t k = 0; k < hidden.size(); ++k) {
+                                       if (k == i) continue;
+                                       Json e = Json::object();
+                                       e.set("key", narrow(hidden[k].key));
+                                       e.set("name", narrow(hidden[k].name));
+                                       list.push(std::move(e));
+                                   }
+                                   c.setUser("theme.dock.hiddenApps", std::move(list));
+                               });
+                rows.push_back(std::move(r));
+            }
+            p.groups.push_back(group(rows, L"Не показывать в Dock",
+                                     L"Эти программы работают как обычно, но их значков и окон в Dock нет."));
+        }
         // Только Windows ([≈] у Mac — autohide-delay и autohide-time-modifier, меняются лишь командой): как скоро Dock
         // выезжает от края — при автоскрытии и в «Погружении». Середина — как у Mac (0.5 с); docs/motion-spec.md
         {

@@ -432,6 +432,14 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
             invalidate();
             return;
         }
+        case Drag::Custom: {
+            if (dragRow_ < 0 || dragRow_ >= (int)rows_.size()) return;
+            const LaidRow& lr = rows_[dragRow_];
+            auto mouse = pageData_.groups[lr.group].rows[lr.row].mouse;
+            if (mouse) mouse(WM_MOUSEMOVE, x - lr.rect.x, y + rowScroll(lr.group) - lr.rect.y);
+            invalidate();
+            return;
+        }
         case Drag::Slider:
         case Drag::Slider2: {
             if (dragRow_ < 0 || dragRow_ >= (int)rows_.size()) return;
@@ -669,6 +677,11 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
                     sliderDrag_.press(rp.knobTrack(r, rr, part == 2), x, (float)std::clamp((cur - mn) / std::max(1e-9, mx - mn), 0.0, 1.0),
                                       pt(env_.cfg->theme().slider.grabSlop));
                     sliderDragTo(r, rr, x, part == 2, false);
+                } else if (r.kind == Kind::Custom && r.mouse && r.mouse(WM_LBUTTONDOWN, x - rows_[i].rect.x, cy - rows_[i].rect.y)) {
+                    // Своя строка взяла нажатие (перетаскивание мониторов в «Дисплеях»): движение и отпускание — ей
+                    drag_ = Drag::Custom;
+                    dragRow_ = (int)i;
+                    pressRow_ = -1;
                 } else if (r.kind == Kind::Field) {
                     // Щелчок в поле: фокус и курсор по месту щелчка (x поля — в координатах окна, как и строки)
                     pressRow_ = -1;
@@ -733,6 +746,16 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
         }
         const Drag was = drag_;
         drag_ = Drag::None;
+        if (was == Drag::Custom) {
+            if (dragRow_ >= 0 && dragRow_ < (int)rows_.size()) {
+                const LaidRow& lr = rows_[dragRow_];
+                auto mouse = pageData_.groups[lr.group].rows[lr.row].mouse; // может перестроить страницу
+                if (mouse) mouse(WM_LBUTTONUP, x - lr.rect.x, y + rowScroll(lr.group) - lr.rect.y);
+            }
+            dragRow_ = -1;
+            refresh();
+            return;
+        }
         if (was == Drag::Resize) reserveForResize(false);
         if (was == Drag::Slider || was == Drag::Slider2) {
             if (dragRow_ >= 0 && dragRow_ < (int)rows_.size()) {
