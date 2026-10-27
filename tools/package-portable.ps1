@@ -74,7 +74,8 @@ rd /s /q "%LOCALAPPDATA%\TahoeShell"
 echo Done. You can now delete this folder. / Готово — папку можно удалить.
 pause
 '@
-Set-Content -Encoding UTF8 (Join-Path $dest 'uninstall.cmd') $uninstall
+# cmd.exe читает UTF-8 только без метки в начале (с ней ломается первая строка), русский текст — после chcp 65001
+[IO.File]::WriteAllText((Join-Path $dest 'uninstall.cmd'), ($uninstall -replace "`r?`n", "`r`n"), (New-Object Text.UTF8Encoding $false))
 
 $readme = @'
 TahoeShell — Dock и строка меню macOS Tahoe для Windows 11
