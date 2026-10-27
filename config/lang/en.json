@@ -1573,5 +1573,13 @@
   "Не показывать в Dock": "Don't Show in Dock",
   "Показывать в Dock": "Show in Dock",
   "Эти программы работают как обычно, но их значков и окон в Dock нет.": "These apps run as usual, but their icons and windows don't appear in the Dock.",
-  "Размер Dock на других мониторах — по размеру экрана": "Scale the Dock to Each Display"
+  "Размер Dock на других мониторах — по размеру экрана": "Scale the Dock to Each Display",
+  "Мониторинг системы": "System Monitor",
+  "ЦП": "CPU",
+  "ГП": "GPU",
+  "Загрузка": "Load",
+  "Температура": "Temperature",
+  "нужен LibreHardwareMonitor": "needs LibreHardwareMonitor",
+  "{0} из {1} ГБ": "{0} of {1} GB",
+  "Диспетчер задач…": "Task Manager…"
 }

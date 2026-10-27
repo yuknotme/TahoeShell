@@ -14,6 +14,7 @@
 #include "platform/ConnectivityService.h"
 #include "platform/MediaService.h"
 #include "platform/DeviceLists.h"
+#include "platform/SystemStats.h"
 #include "platform/ClipboardHistory.h"
 #include "platform/SearchService.h"
 #include "ui/ControlCenter.h"
@@ -142,6 +143,7 @@ private:
     void showInfo(const std::wstring& parsing);                     // «Свойства» объекта (меню рабочего стола)
     void galleryDrag(ControlGallery::Drag drag, ControlId id, ControlSize size, POINT screen);
     void menuBarControl(MenuBar* bar, ControlId id, const RECT& icon);
+    void updateStats(); // опрашивать датчики «Системы», только пока её показания где-то видны
     void controlsStateChanged();                                  // состояния элементов сменились — перерисовать их везде
     MenuBar* barAt(POINT screen) const;
     void toggleTrayPopup(MenuBar* bar);
@@ -249,6 +251,7 @@ private:
     SearchService search_;
     ClipboardHistory clipboard_;                         // журнал буфера обмена Windows — Spotlight → «Буфер обмена»
     DeviceLists devices_;
+    SystemStats stats_;                                  // «Система»: загрузка и температура (опрос — пока видно)
     std::vector<MonitorInfo> monitors_;
     std::vector<std::unique_ptr<Backdrop>> backdrops_;  // по одному захвату на монитор
     std::vector<std::unique_ptr<MenuBar>> bars_;

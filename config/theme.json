@@ -386,7 +386,23 @@
       // (56…104, длиннее — многоточие), ползунки друг под другом и кончаются там же, где общий (22 от поля);
       // щелчок по значку — без звука / со звуком
       "appHeight": 34, "appIcon": 20, "appIconX": 10, "appNameX": 28, "appTitleSize": 12, "appTitleBaseline": 21.5,
-      "appNameMin": 56, "appNameMax": 104, "appNameGap": 12, "appTrackEndInset": 22, "maxApps": 6
+      "appNameMin": 56, "appNameMax": 104, "appNameGap": 12, "appTrackEndInset": 22, "maxApps": 6,
+      // [≈] Показание «Системы»: название и значение на одной линии, под ними полоса 4 pt (как полосы ползунков)
+      "meterHeight": 40, "meterBaseline": 17, "meterBarY": 29, "meterBar": 4
+    },
+    // [≈] «Система» (не из macOS — там это сторонние iStat Menus; просьба пользователя): кольца загрузки процессора и
+    // видеокарты, как кольца аккумуляторов в виджете macOS. 2×1 — два кольца 34 с процентами внутри (центр в 25 от верха),
+    // под каждым «ЦП 45°» (базовая линия 56); 2×2 — кольца 56 с процентами, под ними то же. Датчики опрашиваются раз
+    // в interval с, только пока показания видны. Температура с hotTemp °C — оранжевая; полоса температуры в панели —
+    // из tempMax °C. Элемент строки меню — компактно, как iStat Menus: по столбику на процессор и видеокарту, сверху
+    // подпись «CPU» 8 pt (прозрачность 0.7, базовая линия 12.5 от верха строки 29), под ней «5% 41°» 11 pt (23.5),
+    // между столбиками 9
+    "stats": {
+      "interval": 2, "ringMedium": 34, "ringLarge": 56, "ringWidth": 4, "ringWidthLarge": 6,
+      "mediumRingY": 25, "mediumLabelBaseline": 56,
+      "ringLabelSize": 10, "ringValueSize": 15, "tempMax": 100, "hotTemp": 85,
+      "menuLabelSize": 8, "menuValueSize": 11, "menuLabelBaseline": 12.5, "menuValueBaseline": 23.5, "menuGap": 9,
+      "menuLabelOpacity": 0.7
     },
     "trackHeight": 4,             // [M] 4 px
     // [M] Индикатор громкости — это модуль «Звук» Пункта управления без кнопки выхода (292 × 64, как на Mac):

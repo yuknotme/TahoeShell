@@ -65,6 +65,9 @@ private:
     void compactSlider(const View& v, RectF r, float a, float s);
     void nowPlaying(RectF r, float a, float s);
     void battery(const View& v, RectF r, float a, float s);
+    void stats(const View& v, RectF r, float a, float s);
+    // Кольцо загрузки: полупрозрачная дорожка и дуга от верха по часовой стрелке на долю v (< 0 — только дорожка)
+    void ring(float cx, float cy, float d, float w, float v, float a);
     D2D1_COLOR_F accentFor(ControlId id, float a) const;
 
     ID2D1DeviceContext* d2d_;

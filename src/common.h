@@ -80,6 +80,7 @@ enum : UINT {
     WM_APP_GENIE_READY,     // оболочка → окну «Системных настроек»: «Джинн» готов, сворачивайся (wParam 1 — картинка ждёт)
     WM_APP_GENIE_WATCHED,   // сторож сворачиваний показал картинку окна (lParam) — Dock проверит, что «Джинн» её подхватил
     WM_APP_SETUP,           // ассистент первого запуска: установка сделала шаг (setup/SetupInstall)
+    WM_APP_STATS,           // новые показания «Системы» (platform/SystemStats)
 };
 
 struct RectF {

@@ -9,6 +9,7 @@ class ConnectivityService;
 class MediaService;
 class DeviceLists;
 class WindowTracker;
+class SystemStats;
 
 // Элементы управления Tahoe: всё, что можно положить в Пункт управления или в строку меню. Каталог (названия,
 // разделы галереи, размеры, символы SF) и поведение — что включено, что написать на плитке, что сделать по клику.
@@ -18,7 +19,7 @@ enum class ControlId {
     Battery, LockScreen, ScreenSaver, DisplaySleep, UserSwitch, VoiceMemos, QuickNote, AutohideDock, ShowDesktop,
     TileLeftRight, TileQuarters, TileLeftQuarters, ScreenshotFull, SnippingTool, RecordScreen, PrintCenter, Alarm,
     Stopwatch, Timer, Accessibility, Magnifier, Narrator, ColorFilters, OnscreenKeyboard, StickyKeys, LiveCaptions,
-    Edit, None
+    SystemStats, Edit, None
 };
 
 // Размер в ячейках сетки Пункта управления: круг 1×1, плитка 2×1, квадрат 2×2, полоса 4×1
@@ -28,8 +29,9 @@ inline int sizeRows(ControlSize s) { return s == ControlSize::Large ? 2 : 1; }
 const char* sizeKey(ControlSize s);
 std::optional<ControlSize> sizeFromKey(std::string_view key);
 
-// Как элемент себя ведёт и рисуется: кнопка (действие), переключатель (вкл./выкл.), ползунок, «Исполняется», батарея
-enum class ControlStyle { Button, Toggle, Slider, NowPlaying, Battery };
+// Как элемент себя ведёт и рисуется: кнопка (действие), переключатель (вкл./выкл.), ползунок, «Исполняется», батарея,
+// показания «Системы» (кольца загрузки и температуры)
+enum class ControlStyle { Button, Toggle, Slider, NowPlaying, Battery, Stats };
 
 struct ControlInfo {
     ControlId id;
@@ -74,6 +76,7 @@ public:
         MediaService* media = nullptr;
         DeviceLists* devices = nullptr;
         WindowTracker* tracker = nullptr;
+        SystemStats* stats = nullptr;
         Config* cfg = nullptr;
         HWND appWindow = nullptr;
         // Запись в user.json (автоскрытие Dock); самопроверка подменяет на «только в памяти»
@@ -108,6 +111,9 @@ private:
 };
 
 std::wstring ethernetSpeed(uint64_t bps); // «1 Гбит/с» — подпись плитки и панели Ethernet
+// «45°» (температура, ° без C — как в строке меню и плитках macOS), «12 %»; неизвестно — «—»
+std::wstring statsTemp(float celsius);
+std::wstring statsLoad(float load);
 
 // Тёмное оформление Windows и «Не беспокоить» (общие для Пункта управления и строки меню)
 bool systemDarkMode();

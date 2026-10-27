@@ -68,6 +68,7 @@ public:
     bool autohideWanted() const;
     bool barShown() const { return hide_.value() < 0.01 && hide_.target() < 0.5; }
     void trayChanged();
+    void statsChanged();      // новые показания «Системы» — текст элемента в строке меню
     void controlsChanged();   // состояние элементов в строке меню сменилось (Wi-Fi, звук…) — перерисовать
     RECT controlScreenRect(ControlId id) const;
 
@@ -180,6 +181,8 @@ private:
     ULONGLONG lumaMeasuredAt_ = 0;
 
     Font regular_, bold_;
+    std::wstring statsText_, statsWidthKey_; // показания «Системы» в строке меню: нынешние / при раскладке
+    float statsWidth(const struct SystemStatsSample& s); // ширина столбиков «Системы» по самым широким числам
     float capY_ = 0; // середина заглавных букв строки, px от верха
     ComPtr<ID2D1SolidColorBrush> brush_;
     ComPtr<ID2D1Bitmap1> content_;

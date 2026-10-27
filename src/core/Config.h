@@ -365,7 +365,23 @@ struct ControlCenterTheme {
         float appHeight = 34, appIcon = 20, appIconX = 10, appNameX = 28, appTitleSize = 12, appTitleBaseline = 21.5f;
         float appNameMin = 56, appNameMax = 104, appNameGap = 12, appTrackEndInset = 22;
         int maxApps = 6;
+        // Показание «Системы»: название слева и значение справа на meterBaseline, под ними полоса (meterBarY, толщина
+        // meterBar) — сколько из максимума (загрузка — из 100 %, температура — из stats.tempMax)
+        float meterHeight = 40, meterBaseline = 17, meterBarY = 29, meterBar = 4;
     } detail;
+    struct Stats { // «Система» (не из macOS): кольца загрузки, температура, опрос датчиков
+        float interval = 2;                       // с между замерами, пока показания видны
+        float ringMedium = 34, ringLarge = 56;    // диаметр кольца на плитке 2×1 и квадрате 2×2
+        float mediumRingY = 25, mediumLabelBaseline = 56; // 2×1: центр кольца и подпись под ним (от верха плитки)
+        float ringWidth = 4, ringWidthLarge = 6;  // толщина кольца
+        float ringLabelSize = 10, ringValueSize = 15; // проценты в кольце 2×1 и в кольце 2×2
+        float tempMax = 100;                      // °C — полная полоса температуры в подробной панели
+        float hotTemp = 85;                       // °C — с неё температура рисуется оранжевым
+        // Элемент строки меню: столбики «ЦП» над «5 % 41°» — кегли, базовые линии от верха строки, зазор между столбиками,
+        // прозрачность подписи
+        float menuLabelSize = 8, menuValueSize = 11, menuLabelBaseline = 12.5f, menuValueBaseline = 23.5f, menuGap = 9;
+        float menuLabelOpacity = 0.7f;
+    } stats;
     float trackHeight = 4;    // полоса слайдера
     float hudWidth = 292, hudHeight = 64, hudTrack = 3.5f, hudRadius = 19.25f, hudTitleSize = 12.2f;
     float hudTitleX = 17.15f, hudTitleBaseline = 23.1f, hudTrackY = 42, hudTrackStart = 32.35f, hudTrackEndInset = 38.5f;

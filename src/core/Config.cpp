@@ -516,10 +516,23 @@ bool Config::load(const std::wstring& dir) {
                      {"sliderIconX", &d.sliderIconX}, {"sliderIconRightX", &d.sliderIconRightX}, {"appHeight", &d.appHeight},
                      {"appIcon", &d.appIcon}, {"appIconX", &d.appIconX}, {"appNameX", &d.appNameX}, {"appTitleSize", &d.appTitleSize},
                      {"appTitleBaseline", &d.appTitleBaseline}, {"appNameMin", &d.appNameMin}, {"appNameMax", &d.appNameMax},
-                     {"appNameGap", &d.appNameGap}, {"appTrackEndInset", &d.appTrackEndInset}})
+                     {"appNameGap", &d.appNameGap}, {"appTrackEndInset", &d.appTrackEndInset}, {"meterHeight", &d.meterHeight},
+                     {"meterBaseline", &d.meterBaseline}, {"meterBarY", &d.meterBarY}, {"meterBar", &d.meterBar}})
                 readF(dj[key], *ptr);
             readI(dj["maxItems"], d.maxItems);
             readI(dj["maxApps"], d.maxApps);
+        }
+        {
+            const Json& sj = cc["stats"];
+            auto& st = c.stats;
+            for (auto [key, ptr] : std::initializer_list<std::pair<const char*, float*>>{
+                     {"interval", &st.interval}, {"ringMedium", &st.ringMedium}, {"ringLarge", &st.ringLarge},
+                     {"mediumRingY", &st.mediumRingY}, {"mediumLabelBaseline", &st.mediumLabelBaseline}, {"ringWidth", &st.ringWidth},
+                     {"ringWidthLarge", &st.ringWidthLarge}, {"ringLabelSize", &st.ringLabelSize}, {"ringValueSize", &st.ringValueSize},
+                     {"tempMax", &st.tempMax}, {"hotTemp", &st.hotTemp}, {"menuLabelSize", &st.menuLabelSize},
+                     {"menuValueSize", &st.menuValueSize}, {"menuLabelBaseline", &st.menuLabelBaseline},
+                     {"menuValueBaseline", &st.menuValueBaseline}, {"menuGap", &st.menuGap}, {"menuLabelOpacity", &st.menuLabelOpacity}})
+                readF(sj[key], *ptr);
         }
         readF(cc["tileSymbol"], c.tileSymbol);
         readF(cc["tileTextX"], c.tileTextX);

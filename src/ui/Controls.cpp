@@ -6,6 +6,7 @@
 #include "platform/Launcher.h"
 #include "platform/MediaService.h"
 #include "platform/SystemControls.h"
+#include "platform/SystemStats.h"
 #include "ui/MenuActions.h"
 
 #include <thread>
@@ -63,6 +64,9 @@ const std::vector<ControlInfo> kCatalog = {
     {ControlId::Calculator, "calculator", L"Калькулятор", nullptr, "utilities", "plus.forwardslash.minus", St::Button, CS::Small, CS::Small,
      S | M | L, false},
     {ControlId::PrintCenter, "printCenter", L"Центр печати", nullptr, "utilities", "printer", St::Button, CS::Small, CS::Small, S | M | L, false},
+    // Не из macOS (там — сторонние iStat Menus и т. п.): загрузка и температура процессора и видеокарты, просьба пользователя
+    {ControlId::SystemStats, "systemStats", L"Мониторинг системы", L"Система", "utilities", "cpu", St::Stats, CS::Medium, CS::Medium,
+     M | L, true},
     {ControlId::Focus, "focus", L"Фокусирование", nullptr, "focus", "moon.fill", St::Toggle, CS::Medium, CS::Medium, S | M, true},
     {ControlId::Alarm, "alarm", L"Будильник", nullptr, "clock", "alarm", St::Button, CS::Small, CS::Small, S | M | L, false},
     {ControlId::Stopwatch, "stopwatch", L"Секундомер", nullptr, "clock", "stopwatch", St::Button, CS::Small, CS::Small, S | M | L, false},
@@ -219,6 +223,9 @@ std::wstring ethernetSpeed(uint64_t bps) {
     return L"Подключено";
 }
 
+std::wstring statsTemp(float celsius) { return celsius < 0 ? L"—" : lang::number(celsius, 0) + L"°"; }
+std::wstring statsLoad(float load) { return load < 0 ? L"—" : lang::percent((int)std::lround(load * 100)); }
+
 bool Controls::isOn(ControlId id) const {
     const ConnectivityState net = svc_.net ? svc_.net->state() : ConnectivityState{};
     switch (id) {
@@ -304,6 +311,11 @@ std::wstring Controls::subtitle(ControlId id) const {
         return L"Выкл.";
     }
     case ControlId::Focus: return doNotDisturbOn() ? L"Вкл." : L"";
+    case ControlId::SystemStats: {
+        if (!svc_.stats) return L"";
+        const SystemStatsSample s = svc_.stats->sample();
+        return lang::tr(L"ЦП") + L" " + statsLoad(s.cpuLoad) + L" · " + lang::tr(L"ГП") + L" " + statsLoad(s.gpuLoad);
+    }
     case ControlId::Battery: {
         const sys::PowerState p = sys::powerState();
         if (!p.hasBattery) return L"От сети";
@@ -347,7 +359,7 @@ bool Controls::leavesPanel(ControlId id) const {
     case ControlId::ScreenSaver: case ControlId::DisplaySleep: case ControlId::UserSwitch: case ControlId::VoiceMemos:
     case ControlId::QuickNote: case ControlId::ShowDesktop: case ControlId::TileLeftRight: case ControlId::TileQuarters:
     case ControlId::TileLeftQuarters: case ControlId::PrintCenter: case ControlId::Alarm: case ControlId::Stopwatch:
-    case ControlId::Timer: case ControlId::Accessibility: case ControlId::Battery:
+    case ControlId::Timer: case ControlId::Accessibility: case ControlId::Battery: case ControlId::SystemStats:
         return true;
     default: return false;
     }
@@ -417,6 +429,8 @@ bool Controls::perform(ControlId id) {
         launchPackaged(L"Microsoft.WindowsAlarms_8wekyb3d8bbwe!App", L"ms-windows-store://pdp/?ProductId=9WZDNCRFJ3PR");
         break;
     case ControlId::Accessibility: openShellPath(L"ms-settings:easeofaccess"); break;
+    // «Мониторинг системы» у Mac — программа; у Windows — Диспетчер задач
+    case ControlId::SystemStats: launchApp(L"taskmgr.exe"); break;
     case ControlId::Battery: openShellPath(sys::powerState().hasBattery ? L"ms-settings:batterysaver" : L"ms-settings:powersleep"); break;
     case ControlId::Magnifier: sys::setMagnifier(!isOn(id)); refresh(); return true;
     case ControlId::Narrator: sys::toggleNarrator(); refresh(); return true;

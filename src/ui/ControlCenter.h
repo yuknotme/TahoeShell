@@ -41,6 +41,7 @@ public:
     void devicesChanged();     // пришли списки сетей/устройств
     void layoutChanged();      // набор модулей в настройках сменился — разложить заново
     void audioSessionsChanged(); // программа начала / перестала звучать, её громкость сменили — «Громкость программ»
+    void statsChanged();         // новые показания «Системы» (плитка и панель)
     SIZE sizePt() const;
     ID2D1Bitmap* artwork() const { return artwork_.Get(); }
     // [M] Элемент в строке меню с подробной панелью (Звук, Wi-Fi, Дисплей…) — у macOS это отдельное меню под значком, а не
@@ -140,7 +141,7 @@ private:
     };
     // Строка подробной панели
     struct Row {
-        enum class Type { Header, Section, Item, Separator, Footer, Slider, AppSlider } type;
+        enum class Type { Header, Section, Item, Separator, Footer, Slider, AppSlider, Meter } type;
         std::wstring title;
         std::string symbol;
         bool on = false;           // выбрано/включено (синий круг, галочка, переключатель)
@@ -151,8 +152,9 @@ private:
         std::wstring value;        // у заголовка — значение справа («75 %»)
         // Строка «Громкости программ»: программа (ключ AudioService::App), её громкость и «без звука»
         std::wstring appKey, appExe;
-        float level = 0;
+        float level = 0;           // у «Громкости программ» — громкость, у показания «Системы» — доля полосы (< 0 — нет)
         bool muted = false;
+        bool hot = false;          // показание «Системы»: температура высокая — оранжевым
         float y = 0, h = 0;        // pt от верха панели
     };
     // Раскладка модулей: место в сетке (колонка, ряд, ширина, высота в ячейках)

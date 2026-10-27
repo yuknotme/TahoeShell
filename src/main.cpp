@@ -67,7 +67,7 @@ struct Args {
     std::vector<std::wstring> videoFrames; // --video-frames и всё после него
     std::wstring desktopProbe;             // --desktop-probe <файл>: что видно о рабочем столе (без изменений)
     std::wstring desktopMenu;              // --desktop-menu x,y[,folder|sort]: меню рабочего стола перед снимком
-    std::wstring openCc;                   // --open-cc [wifi|sound|display|bluetooth]: Пункт управления перед снимком
+    std::wstring openCc;                   // --open-cc [wifi|sound|display|bluetooth|ethernet|stats]: Пункт управления перед снимком
     std::wstring openSwitcher;             // --open-switcher [имя,имя…]: переключатель программ перед снимком
     std::wstring grabScreen;               // --grab-screen <png>: снимок монитора через Windows.Graphics.Capture
     std::vector<std::wstring> displayPosition; // --display-position <\\.\DISPLAYn> <x> <y>: расставить мониторы (как «Дисплеи»)

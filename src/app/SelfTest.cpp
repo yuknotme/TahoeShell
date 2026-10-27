@@ -724,6 +724,42 @@ void App::startSelfTest() {
         if (!bars_.empty()) toggleControlCenter(bars_.front().get());
     }});
     S.push_back({600, [=]() mutable { check(cc_.isOpen() && !cc_.menuMode(), "Control Center opens normally after the Sound menu"); }});
+    // «Система»: плитка 2×1 и 2×2 с показаниями (датчики опрашиваются, пока плитка видна) и своё меню под элементом строки меню
+    S.push_back({100, [=]() mutable { check(cc_.addControl(ControlId::SystemStats, ControlSize::Medium), "System stats tile goes into Control Center"); }});
+    S.push_back({1200, [=]() mutable {
+        const SystemStatsSample s = stats_.sample();
+        check(s.cpuLoad >= 0, "System stats: CPU load is measured while the tile is visible");
+        check(s.memTotal > 0, "System stats: memory is measured");
+        cc_.requestSnapshot(dir + L"cc-stats-medium.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({200, [=]() mutable { cc_.setModuleSize(ControlId::SystemStats, ControlSize::Large); }});
+    S.push_back({900, [=]() mutable {
+        cc_.requestSnapshot(dir + L"cc-stats-large.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({200, [=]() mutable {
+        cc_.removeControl(ControlId::SystemStats);
+        if (!bars_.empty()) menuBarControl(bars_.front().get(), ControlId::SystemStats, *menuIcon);
+    }});
+    S.push_back({600, [=]() mutable {
+        check(cc_.menuId() == ControlId::SystemStats && cc_.detailOpen(), "System stats in the menu bar opens its own menu");
+        cc_.requestSnapshot(dir + L"cc-menu-stats.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({200, [=]() mutable {
+        cc_.hide(false);
+        setMenuBarControl(ControlId::SystemStats, true); // элемент в строке меню: текст с показаниями
+    }});
+    S.push_back({1200, [=]() mutable {
+        if (!bars_.empty()) bars_.front()->requestSnapshot(dir + L"bar-stats.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({300, [=]() mutable {
+        setMenuBarControl(ControlId::SystemStats, false);
+        if (!bars_.empty()) toggleControlCenter(bars_.front().get());
+    }});
+    S.push_back({600, [=]() mutable { check(cc_.isOpen() && !cc_.contains(ControlId::SystemStats), "Control Center is back without the System stats tile"); }});
     // Подскок значка на конце ползунка [M]: ручку дотягиваем до правого края и снимаем через ~0.23 с (пик)
     S.push_back({200, [=]() mutable {
         const auto& c = cfg_.theme().controlCenter;

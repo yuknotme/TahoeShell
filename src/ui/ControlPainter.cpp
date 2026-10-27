@@ -1,4 +1,5 @@
 #include "ui/ControlPainter.h"
+#include "platform/SystemStats.h"
 #include "ui/Slider.h"
 #include "design/Design.h"
 #include "core/Lang.h"
@@ -287,6 +288,10 @@ void ControlPainter::module(const View& v, RectF r, float a, float s) {
         nowPlaying(r, a, s);
         return;
     }
+    if (info->style == ControlStyle::Stats) {
+        stats(v, r, a, s);
+        return;
+    }
     if (info->style == ControlStyle::Slider) {
         if (v.size == ControlSize::Wide) slider(v, r, a, s);
         else compactSlider(v, r, a, s);
@@ -458,6 +463,79 @@ void ControlPainter::battery(const View& v, RectF r, float a, float s) {
     if (v.hover > 0.002f)
         symbol("chevron.right", r.right() - P(c.chevronRightX), r.cy(), P(c.chevronSize), withAlpha(V_.chevron, a * v.hover),
                DWRITE_FONT_WEIGHT_MEDIUM, V_.plusLighter);
+}
+
+void ControlPainter::ring(float cx, float cy, float d, float w, float v, float a) {
+    const float rad = (d - w) * 0.5f;
+    brush_->SetColor(withAlpha(V_.fill, a));
+    d2d_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rad, rad), brush_, w);
+    if (v <= 0.002f) return;
+    brush_->SetColor(withAlpha(V_.glyph, a));
+    if (v >= 0.999f) {
+        d2d_->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rad, rad), brush_, w);
+        return;
+    }
+    ComPtr<ID2D1PathGeometry> path;
+    ComPtr<ID2D1GeometrySink> sink;
+    if (FAILED(env_.dev->d2dFactory->CreatePathGeometry(&path)) || FAILED(path->Open(&sink))) return;
+    const float ang = v * 6.2831853f;
+    sink->BeginFigure(D2D1::Point2F(cx, cy - rad), D2D1_FIGURE_BEGIN_HOLLOW);
+    sink->AddArc(D2D1::ArcSegment(D2D1::Point2F(cx + rad * std::sin(ang), cy - rad * std::cos(ang)), D2D1::SizeF(rad, rad), 0,
+                                  D2D1_SWEEP_DIRECTION_CLOCKWISE, v > 0.5f ? D2D1_ARC_SIZE_LARGE : D2D1_ARC_SIZE_SMALL));
+    sink->EndFigure(D2D1_FIGURE_END_OPEN);
+    sink->Close();
+    ComPtr<ID2D1StrokeStyle> round;
+    D2D1_STROKE_STYLE_PROPERTIES sp = D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND);
+    env_.dev->d2dFactory->CreateStrokeStyle(sp, nullptr, 0, &round);
+    d2d_->DrawGeometry(path.Get(), brush_, w, round.Get());
+}
+
+void ControlPainter::stats(const View& v, RectF r, float a, float s) {
+    // [≈] «Система»: кольца загрузки процессора и видеокарты — как кольца аккумуляторов в виджете macOS: проценты
+    // внутри кольца, под ним «ЦП 45°» (горячая — оранжевым); 2×2 — то же крупнее и с названием. Нет данных (галерея,
+    // датчика нет) — пустые кольца и «—»
+    const auto& c = env_.cfg->theme().controlCenter;
+    const auto& st = c.stats;
+    auto P = [&](float x) { return pt(x) * s; };
+    const auto SEMI = DWRITE_FONT_WEIGHT_SEMI_BOLD, MEDIUM = DWRITE_FONT_WEIGHT_MEDIUM;
+    const bool add = V_.plusLighter;
+    const SystemStatsSample smp = env_.controls->services().stats ? env_.controls->services().stats->sample() : SystemStatsSample{};
+    const D2D1_COLOR_F text = withAlpha(V_.label, a), sub = withAlpha(V_.tileSubtitle, a);
+    const D2D1_COLOR_F hot = withAlpha(env_.cfg->theme().light.orange, a);
+    struct Part {
+        const wchar_t* label;
+        float load, temp;
+    };
+    const Part parts[2] = {{L"ЦП", smp.cpuLoad, smp.cpuTemp}, {L"ГП", smp.gpuLoad, smp.gpuTemp}};
+    auto tempColor = [&](float t) { return t >= st.hotTemp ? hot : text; };
+    auto centred = [&](const std::wstring& t, float size, DWRITE_FONT_WEIGHT w, float cx, float baseline, D2D1_COLOR_F col, bool raw) {
+        Font f = design().font(size, scale_ * s, w);
+        const float tw = raw ? design().measureRaw(f, t) : design().measure(f, t);
+        textAt(t, size, w, cx - tw / 2, baseline, tw + P(4), col, s, add, raw);
+    };
+    if (v.size == ControlSize::Large) {
+        const float d = P(st.ringLarge), w = P(st.ringWidthLarge);
+        textAt(L"Система", c.titleSize, SEMI, r.x + P(c.largeTitleX), r.y + P(c.titleBaseline), r.w - P(c.largeTitleX) * 2, text, s, add);
+        const float cy = r.cy() + P(2);
+        for (int i = 0; i < 2; ++i) {
+            const Part& p = parts[i];
+            const float cx = r.x + r.w * (i == 0 ? 0.27f : 0.73f);
+            ring(cx, cy, d, w, p.load, a);
+            centred(statsLoad(p.load), st.ringValueSize, SEMI, cx, cy + P(st.ringValueSize * 0.36f), text, true);
+            const float by = cy + d / 2 + P(c.subtitleSize * 1.5f);
+            centred(lang::tr(p.label) + L" " + statsTemp(p.temp), c.subtitleSize, MEDIUM, cx, by, p.temp >= st.hotTemp ? hot : sub, true);
+        }
+    } else {
+        const float d = P(st.ringMedium), w = P(st.ringWidth);
+        for (int i = 0; i < 2; ++i) {
+            const Part& p = parts[i];
+            const float cx = r.x + r.w * (i == 0 ? 0.27f : 0.73f), cy = r.y + P(st.mediumRingY);
+            ring(cx, cy, d, w, p.load, a);
+            centred(statsLoad(p.load), st.ringLabelSize, SEMI, cx, cy + P(st.ringLabelSize * 0.36f), text, true);
+            centred(lang::tr(p.label) + L" " + statsTemp(p.temp), c.subtitleSize, MEDIUM, cx, r.y + P(st.mediumLabelBaseline),
+                    tempColor(p.temp).a > 0 && p.temp >= st.hotTemp ? hot : sub, true);
+        }
+    }
 }
 
 void ControlPainter::slider(const View& v, RectF r, float a, float s) {

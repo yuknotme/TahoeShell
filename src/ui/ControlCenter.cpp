@@ -1,4 +1,5 @@
 #include "ui/ControlCenter.h"
+#include "platform/SystemStats.h"
 #include "core/Lang.h"
 #include "core/Log.h"
 #include "design/Design.h"
@@ -782,6 +783,16 @@ void ControlCenter::closeDetail() {
     invalidate();
 }
 
+void ControlCenter::statsChanged() {
+    if (!isOpen()) return;
+    if (detail_ == Id::SystemStats) {
+        const float before = detailHeightPt();
+        buildRows();
+        if (std::abs(detailHeightPt() - before) > 0.5f) resize();
+    }
+    invalidate();
+}
+
 void ControlCenter::audioSessionsChanged() {
     // Пока ползунок программы держат — список не трогаем (строки сместились бы под рукой); событие от своего же
     // ползунка сюда не приходит (AudioService помечает свои изменения)
@@ -912,6 +923,7 @@ void ControlCenter::buildRows() {
         case Row::Type::Footer: r.h = d.footerHeight; break;
         case Row::Type::Slider: r.h = d.sliderHeight; break;
         case Row::Type::AppSlider: r.h = d.appHeight; break;
+        case Row::Type::Meter: r.h = d.meterHeight; break;
         }
         rows_.push_back(std::move(r));
     };
@@ -1100,6 +1112,45 @@ void ControlCenter::buildRows() {
         footer(L"Настройки уведомлений…", openSettings(L"ms-settings:notifications"));
         break;
     }
+    case Id::SystemStats: {
+        // [≈] «Система» (не из macOS): по разделу на процессор, видеокарту и память — загрузка и температура строками
+        // «название — значение» с полосой под ними (как полосы ползунков), внизу — Диспетчер задач
+        const SystemStatsSample s = controls_ && controls_->services().stats ? controls_->services().stats->sample() : SystemStatsSample{};
+        const auto& st = env_.cfg->theme().controlCenter.stats;
+        auto meter = [&](std::wstring title, std::wstring value, float level, bool hot = false) {
+            Row r{Row::Type::Meter, std::move(title)};
+            r.value = std::move(value);
+            r.level = level;
+            r.hot = hot;
+            add(std::move(r));
+        };
+        auto temp = [&](float t) { return t < 0 ? -1.0f : std::clamp(t / std::max(1.0f, st.tempMax), 0.0f, 1.0f); };
+        header(L"Система", false, false, nullptr);
+        section(s.cpuName.empty() ? L"Процессор" : s.cpuName);
+        rows_.back().raw = !s.cpuName.empty();
+        meter(L"Загрузка", statsLoad(s.cpuLoad), s.cpuLoad);
+        // Температуры процессора Windows без своего драйвера не отдаёт — её берём у LibreHardwareMonitor (если запущен)
+        meter(L"Температура", s.cpuTemp < 0 ? lang::tr(L"нужен LibreHardwareMonitor") : statsTemp(s.cpuTemp), temp(s.cpuTemp),
+              s.cpuTemp >= st.hotTemp);
+        if (!s.gpuName.empty()) {
+            section(s.gpuName);
+            rows_.back().raw = true;
+            meter(L"Загрузка", statsLoad(s.gpuLoad), s.gpuLoad);
+            meter(L"Температура", statsTemp(s.gpuTemp), temp(s.gpuTemp), s.gpuTemp >= st.hotTemp);
+        }
+        if (s.memTotal > 0) {
+            section(L"Память");
+            meter(L"Используется",
+                  lang::trf(L"{0} из {1} ГБ", {lang::number(s.memUsed / 1073741824.0, 1), lang::number(s.memTotal / 1073741824.0, 0)}),
+                  (float)(s.memUsed / s.memTotal));
+        }
+        sep();
+        footer(L"Диспетчер задач…", [this] {
+            hide();
+            if (!testMode()) launchApp(L"taskmgr.exe");
+        });
+        break;
+    }
     case Id::Battery: {
         // Как меню аккумулятора macOS: заряд справа в заголовке, ниже — режимы питания. У Windows это схемы
         // электропитания («Сбалансированная», «Высокая производительность»…), у ПК без батареи — то же без заряда
@@ -1262,7 +1313,7 @@ void ControlCenter::drawDetail(ControlPainter& P, float a0, float t) {
             break;
         }
         case Row::Type::Section:
-            P.textAt(r.title, d.sectionTitleSize, DWRITE_FONT_WEIGHT_SEMI_BOLD, x0, y + Pt(d.sectionBaseline), x1 - x0, sub, s, add);
+            P.textAt(r.title, d.sectionTitleSize, DWRITE_FONT_WEIGHT_SEMI_BOLD, x0, y + Pt(d.sectionBaseline), x1 - x0, sub, s, add, r.raw);
             break;
         case Row::Type::Separator:
             brush_->SetColor(withAlpha(V.separator, ca));
@@ -1306,6 +1357,27 @@ void ControlCenter::drawDetail(ControlPainter& P, float a0, float t) {
             const bool knob = (detailSliderHover_ == (int)i && !detailDrag_.held()) || held;
             P.sliderTrack(sx0, sx1, ty, Pt(c.trackHeight), v, true, ca, knob ? 1.0f : 0.0f, Pt(c.knobWidth), Pt(c.knobHeight),
                           held ? (float)std::clamp(detailKnobGlass_.value(), 0.0, 1.0) : 0.0f);
+            break;
+        }
+        case Row::Type::Meter: {
+            // Показание «Системы»: название слева, значение справа (тусклее; горячая температура — оранжевым), полоса под ними
+            P.textAt(r.title, d.itemTextSize, DWRITE_FONT_WEIGHT_REGULAR, x0, y + Pt(d.meterBaseline), (x1 - x0) * 0.5f, text, s, add);
+            {
+                Font f = design().font(d.itemTextSize, scale() * s, DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Trailing);
+                brush_->SetColor(r.hot ? withAlpha(light.orange, ca) : sub);
+                if (add) d2d->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_ADD);
+                const float top = y + Pt(d.meterBaseline) - f.lineHeight;
+                design().drawTextRaw(d2d, f, r.value, D2D1::RectF(x0 + (x1 - x0) * 0.3f, top, x1, top + f.lineHeight * 1.5f), brush_.Get());
+                d2d->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
+            }
+            if (r.level >= 0) {
+                const float bh = Pt(d.meterBar), by = y + Pt(d.meterBarY);
+                brush_->SetColor(faint);
+                d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x0, by, x1, by + bh), bh / 2, bh / 2), brush_.Get());
+                const float w = std::max(bh, (x1 - x0) * std::clamp(r.level, 0.0f, 1.0f));
+                brush_->SetColor(r.hot ? withAlpha(light.orange, ca) : withAlpha(V.glyph, ca));
+                d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x0, by, x0 + w, by + bh), bh / 2, bh / 2), brush_.Get());
+            }
             break;
         }
         case Row::Type::AppSlider: {
@@ -1712,6 +1784,7 @@ void ControlCenter::activate(Module& m, POINT p) {
     case Id::Display:
     case Id::Sound:
     case Id::Battery:
+    case Id::SystemStats:
     case Id::UserSwitch: openDetail(m.id); break;
     case Id::WiFi:
     case Id::Bluetooth: {

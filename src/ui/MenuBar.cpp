@@ -1,5 +1,7 @@
 #include "platform/CaptureVisibility.h"
 #include "ui/MenuBar.h"
+#include "platform/SystemStats.h"
+#include "core/Lang.h"
 #include "core/DateText.h"
 #include <cmath>
 #include "core/Log.h"
@@ -371,6 +373,70 @@ void MenuBar::setStatusActive(Status kind, bool active) {
     }
 }
 
+namespace {
+// «Система» в строке меню [≈] (как компактный вид iStat Menus на Mac): по столбику на процессор и видеокарту — сверху
+// мелкая подпись «ЦП», под ней «5 % 41°». widest — самые широкие числа: по ним ширина столбика, чтобы соседние значки
+// не прыгали при каждом замере
+struct StatsBlock {
+    std::wstring label, value, widest;
+};
+std::vector<StatsBlock> statsBlocks(const SystemStatsSample& s) {
+    std::vector<StatsBlock> out;
+    auto block = [&](const wchar_t* label, float load, float temp) {
+        StatsBlock b{lang::tr(label), statsLoad(load), statsLoad(1.0f)};
+        if (temp >= 0) {
+            b.value += L" " + statsTemp(temp);
+            b.widest += L" " + statsTemp(100);
+        }
+        out.push_back(std::move(b));
+    };
+    block(L"ЦП", s.cpuLoad, s.cpuTemp);
+    if (s.gpuLoad >= 0 || s.gpuTemp >= 0) block(L"ГП", s.gpuLoad, s.gpuTemp);
+    return out;
+}
+// Что видно (key) и от чего зависит ширина места (widthKey): перерисовка — по первому, новая раскладка — по второму
+std::wstring statsKey(const SystemStatsSample& s, bool widthOnly) {
+    std::wstring k;
+    for (const StatsBlock& b : statsBlocks(s)) k += b.label + L"|" + (widthOnly ? b.widest : b.value) + L";";
+    return k;
+}
+// Строка по середине cx и базовой линии baseline (px)
+void textCentered(ID2D1DeviceContext* d2d, const Font& f, const std::wstring& t, float cx, float baseline, ID2D1Brush* brush) {
+    const float box = 1000;
+    auto lay = design().layoutRaw(f, t, box, f.lineHeight * 2);
+    if (!lay) return;
+    lay->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+    DWRITE_LINE_METRICS lm{};
+    UINT32 lines = 0;
+    lay->GetLineMetrics(&lm, 1, &lines);
+    DWRITE_TEXT_METRICS tm{};
+    lay->GetMetrics(&tm);
+    d2d->DrawTextLayout(D2D1::Point2F(cx - box / 2, baseline - (tm.top + lm.baseline)), lay.Get(), brush);
+}
+} // namespace
+
+void MenuBar::statsChanged() {
+    if (!env_.controls || !env_.controls->services().stats) return;
+    const SystemStatsSample smp = env_.controls->services().stats->sample();
+    const std::wstring t = statsKey(smp, false);
+    if (t == statsText_) return;
+    statsText_ = t;
+    // Ширина места та же (по самым широким числам) — только перерисовать; сменилась (датчик появился) — разложить заново
+    if (statsKey(smp, true) != statsWidthKey_) layoutDirty_ = true;
+    markDirty();
+}
+
+float MenuBar::statsWidth(const SystemStatsSample& s) {
+    const auto& st = env_.cfg->theme().controlCenter.stats;
+    Font lf = design().font(st.menuLabelSize, scale_, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    Font vf = design().font(st.menuValueSize, scale_, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    float w = 0;
+    const std::vector<StatsBlock> blocks = statsBlocks(s);
+    for (const StatsBlock& b : blocks) w += std::max(design().measureRaw(lf, b.label), design().measureRaw(vf, b.widest));
+    if (blocks.size() > 1) w += pt(st.menuGap) * (float)(blocks.size() - 1);
+    return std::ceil(w);
+}
+
 void MenuBar::setControlActive(ControlId id) {
     if (controlActive_ == id) return;
     controlActive_ = id;
@@ -565,6 +631,15 @@ void MenuBar::layout() {
             const auto mode = mb.controlModes.find(key);
             const bool whenActive = Controls::hasActiveMode(info->id) && (mode == mb.controlModes.end() || mode->second != "always");
             if (whenActive && !env_.controls->inUse(info->id)) continue;
+            if (info->id == ControlId::SystemStats && env_.controls->services().stats) {
+                // Столбики текста вместо символа: место — по самым широким числам
+                const SystemStatsSample smp = env_.controls->services().stats->sample();
+                statsText_ = statsKey(smp, false);
+                statsWidthKey_ = statsKey(smp, true);
+                addStatus(Status::Control, statsWidth(smp), nullptr);
+                status_.back().control = info->id;
+                continue;
+            }
             const std::string sym = env_.controls->symbol(info->id);
             const float w = info->id == ControlId::Bluetooth ? pt(mb.controlSymbol) * 0.7f
                                                              : design().symbolSize(sym, pt(mb.controlSymbol), DWRITE_FONT_WEIGHT_MEDIUM).width;
@@ -695,6 +770,20 @@ void MenuBar::drawStatusIcon(ID2D1DeviceContext* d2d, const StatusSlot& s, ID2D1
                             DWRITE_FONT_WEIGHT_SEMI_BOLD);
     } else if (s.kind == Status::ControlCenter) {
         design().drawSymbol(d2d, "switch.2", D2D1::Point2F(cx, cy), pt(mb.controlCenterSymbol), brush, DWRITE_FONT_WEIGHT_MEDIUM);
+    } else if (s.kind == Status::Control && s.control == ControlId::SystemStats && env_.controls && env_.controls->services().stats) {
+        // «Система»: столбики «ЦП / 5 % 41°» — подпись мельче и тусклее (как у iStat Menus), всё цветом текста строки меню
+        const auto& st = env_.cfg->theme().controlCenter.stats;
+        Font lf = design().font(st.menuLabelSize, scale_, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        Font vf = design().font(st.menuValueSize, scale_, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+        float x = s.x + pt(mb.statusSpacing);
+        for (const StatsBlock& b : statsBlocks(env_.controls->services().stats->sample())) {
+            const float w = std::max(design().measureRaw(lf, b.label), design().measureRaw(vf, b.widest));
+            brush->SetOpacity(st.menuLabelOpacity);
+            textCentered(d2d, lf, b.label, x + w / 2, pt(st.menuLabelBaseline), brush);
+            brush->SetOpacity(1);
+            textCentered(d2d, vf, b.value, x + w / 2, pt(st.menuValueBaseline), brush);
+            x += w + pt(st.menuGap);
+        }
     } else if (s.kind == Status::Control && env_.controls) {
         // Символ элемента цветом текста строки меню (как значки состояния macOS)
         if (s.control == ControlId::Bluetooth) {

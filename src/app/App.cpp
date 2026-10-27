@@ -692,6 +692,7 @@ bool App::init() {
     };
     spotlight_.setQuickKeys(cfg_.theme().spotlight.quickKeys);
     devices_.start(wnd_);
+    stats_.start(wnd_);
     {
         Controls::Services cs;
         cs.audio = &audio_;
@@ -699,6 +700,7 @@ bool App::init() {
         cs.net = &net_;
         cs.media = &media_;
         cs.devices = &devices_;
+        cs.stats = &stats_;
         cs.tracker = &tracker_;
         cs.cfg = &cfg_;
         cs.appWindow = wnd_;
@@ -786,7 +788,10 @@ bool App::init() {
     gallery_.setControls(&controls_);
     gallery_.artwork = [this] { return cc_.artwork(); };
     gallery_.onDone = [this] { finishEditingControls(); };
-    gallery_.onHidden = [this] { finishEditingControls(); };
+    gallery_.onHidden = [this] {
+        finishEditingControls();
+        updateStats();
+    };
     gallery_.onAddMenu = [this](ControlId id, ControlSize size, POINT at) { showAddControlMenu(id, size, at); };
     gallery_.onDrag = [this](ControlGallery::Drag d, ControlId id, ControlSize size, POINT at) { galleryDrag(d, id, size, at); };
     // Галерея и Пункт управления в режиме правки — одно целое: клик по одному не закрывает другое
@@ -1011,6 +1016,7 @@ void App::shutdown() {
     search_.stop();
     appstore::stop();
     devices_.stop();
+    stats_.stop();
     stack_.destroy();
     trayPopup_.destroy();
     for (auto& w : infos_) w->destroy();
@@ -1180,6 +1186,7 @@ void App::reloadConfig() {
     menuWindow_ = nullptr;
     updateAppMenus(GetForegroundWindow());
     updateImmersive();
+    updateStats(); // «Систему» добавили в строку меню или убрали, сменили частоту опроса
 }
 
 std::wstring App::autostartCommand() const {
@@ -1455,6 +1462,15 @@ void App::hookExplorerShow() {
     explorerShowHook_ = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, nullptr, explorerShowProc, pid, 0, WINEVENT_OUTOFCONTEXT);
 }
 
+void App::updateStats() {
+    stats_.setInterval(cfg_.theme().controlCenter.stats.interval);
+    const auto& mb = cfg_.theme().menuBar.controls;
+    bool want = !bars_.empty() && std::find(mb.begin(), mb.end(), "systemStats") != mb.end();
+    want |= cc_.isOpen() && (cc_.contains(ControlId::SystemStats) || cc_.menuId() == ControlId::SystemStats);
+    want |= gallery_.isOpen();
+    stats_.setActive(want);
+}
+
 void App::setCcActive(bool active) {
     // Открыто меню элемента строки меню (Звук, Wi-Fi…) — капсула под его значком, а не под Пунктом управления
     const ControlId menu = cc_.menuId();
@@ -1462,6 +1478,7 @@ void App::setCcActive(bool active) {
         b->setStatusActive(MenuBar::Status::ControlCenter, active && menu == ControlId::None);
         b->setControlActive(menu);
     }
+    updateStats();
 }
 
 void App::toggleSpotlight() {
@@ -1579,6 +1596,7 @@ void App::startEditingControls() {
     cc_.keepOpenAt = [this](POINT p) { return gallery_.isOpen() && PtInRect(&gallery_.contentRect(), p); };
     cc_.beginEdit();
     gallery_.openOn(bar->monitor(), bar->backdrop());
+    updateStats();
     if (HWND h = gallery_.inputWindow()) tracker_.excludeWindow(h);
     cc_.raise();
     requestFrame();
@@ -1601,6 +1619,7 @@ void App::finishEditingControls() {
 void App::saveModules(std::vector<ModuleSlot> slots) {
     if (!opts_.selfTestDir.empty()) {
         cc_.testSetModules(std::optional<std::vector<ModuleSlot>>(std::move(slots))); // самопроверка: только в памяти
+        updateStats(); // «Систему» положили в открытый Пункт управления или убрали
         return;
     }
     Json arr = Json::array();
@@ -1630,6 +1649,7 @@ void App::setMenuBarControl(ControlId id, bool present) {
     if (!opts_.selfTestDir.empty()) {
         cfg_.setMenuBarControlsForTest(std::move(list));
         for (auto& b : bars_) b->controlsChanged();
+        updateStats();
         return;
     }
     Json arr = Json::array();
@@ -1761,6 +1781,7 @@ void App::menuBarControl(MenuBar* bar, ControlId id, const RECT& icon) {
 }
 
 void App::controlsStateChanged() {
+    updateStats();
     for (auto& b : bars_) b->controlsChanged();
     gallery_.refresh();
     cc_.devicesChanged();
@@ -1933,6 +1954,12 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP_DEVICES:
         cc_.devicesChanged();
         return 0;
+    case WM_APP_STATS:
+        for (auto& b : bars_) b->statsChanged();
+        cc_.statsChanged();
+        if (gallery_.isOpen()) gallery_.refresh();
+        requestFrame();
+        return 0;
     case WM_APP_DESKTOP_RCLICK:
         InputHooks::get().acknowledge();
         desktopMenu_.rightClick(POINT{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)}, wp == 1); // 1 — клавиша меню или Shift+F10
@@ -2060,6 +2087,13 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             KillTimer(wnd_, kTimerSnapshotCc);
             using Id = ControlCenter::Id;
             const std::wstring& d = opts_.openCc;
+            if (d == L"stats" && !bars_.empty()) { // «Система» — своё меню под элементом строки меню
+                MenuBar* b = bars_.front().get();
+                const LONG x = b->monitor().rect.right - 400;
+                menuBarControl(b, ControlId::SystemStats, RECT{x, b->monitor().rect.top, x + 160, b->screenBottom()});
+                SetTimer(wnd_, kTimerSnapshotShoot, 1500, nullptr);
+                return 0;
+            }
             cc_.testOpenDetail(d == L"wifi" ? Id::WiFi : d == L"sound" ? Id::Sound : d == L"display" ? Id::Display
                                                                                      : d == L"bluetooth" ? Id::Bluetooth
                                                                                      : d == L"ethernet" ? Id::Ethernet : Id::None);
