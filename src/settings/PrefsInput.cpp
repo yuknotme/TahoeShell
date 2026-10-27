@@ -338,8 +338,14 @@ void PrefsWindow::popupMenu(const std::vector<Option>& options, const std::strin
 void PrefsWindow::sliderDragTo(const Row& r, RectF row, float x, bool second, bool final) {
     RowPainter rp(*this);
     const SliderTrack track = rp.knobTrack(r, row, second);
-    const double v = rp.sliderValue(r, row, track.knobX(sliderDrag_.drag(track, x)), second);
+    double v = rp.sliderValue(r, row, track.knobX(sliderDrag_.drag(track, x)), second);
     const double mn = second ? r.min2 : r.min, mx = second ? r.max2 : r.max;
+    if (!second && !std::isnan(r.detent)) {
+        // Фиксатор [M] (середина «Баланса» у Mac): ручка рядом — встаёт ровно на значение
+        const float dx = std::abs(track.knobX((float)((v - mn) / std::max(1e-9, mx - mn))) -
+                                  track.knobX((float)((r.detent - mn) / std::max(1e-9, mx - mn))));
+        if (dx <= pt(T().sliderDetent)) v = r.detent;
+    }
     sliderDrag_.show((float)std::clamp((v - mn) / std::max(1e-9, mx - mn), 0.0, 1.0)); // с шагом — ручка на шаге
     // Действие держим копией: запись настройки перестраивает страницу посреди вызова
     auto set = second ? r.setNumber2 : r.setNumber;
@@ -350,6 +356,38 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
     const auto& t = T();
     const float colW = pt(t.sidebarInset * 2 + t.sidebarWidth);
     RowPainter rp(*this);
+
+    // Правый щелчок по строке таблицы со своим меню (устройства звука: выключить / включить) — меню у курсора
+    if (msg == WM_RBUTTONUP && drag_ == Drag::None && x >= colW && y >= pt(t.toolbarHeight) && env_.menus) {
+        for (size_t i = 0; i < rows_.size(); ++i) {
+            const float cy = y + rowScroll(rows_[i].group);
+            if (!rows_[i].rect.contains(x, cy) || underHero(rows_[i].group, y)) continue;
+            const Row& r = pageData_.groups[rows_[i].group].rows[rows_[i].row];
+            const int part = rp.hit(r, rows_[i].rect, x, cy);
+            if (r.kind != Kind::List || !r.optionMenu || part < 1 || part > (int)r.options.size()) return;
+            const std::string key = r.options[part - 1].key;
+            auto choose = r.optionMenuChoose; // копия: выбор перестраивает страницу
+            std::vector<MenuItem> items;
+            for (const Option& o : r.optionMenu(key)) {
+                if (o.separatorBefore && !items.empty()) items.push_back(MenuItem::sep());
+                MenuItem m;
+                m.title = o.title;
+                m.enabled = o.enabled;
+                const std::string cmd = o.key;
+                m.action = [this, choose, key, cmd] {
+                    if (choose) choose(key, cmd);
+                    refresh();
+                };
+                items.push_back(std::move(m));
+            }
+            if (items.empty()) return;
+            POINT at;
+            GetCursorPos(&at);
+            env_.menus->openAt(std::move(items), at, monitor_, env_.backdropFor ? env_.backdropFor(monitor_.handle) : nullptr);
+            return;
+        }
+        return;
+    }
 
     // Выделение протягиванием в поле ввода (поиск, поле страницы или листа)
     if (drag_ == Drag::Text && (msg == WM_MOUSEMOVE || msg == WM_LBUTTONUP)) {

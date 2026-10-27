@@ -14,6 +14,7 @@ namespace tahoe {
 class GenieEffect {
 public:
     void init(Device& dev, Config& cfg, std::function<void()> requestFrame);
+    HWND window() const { return hwnd_; } // окно картинки (стоит сразу под Dock — setUnder)
     void destroy();
 
     // frame — кадр окна (копия, которой владеет эффект), crop — видимая часть окна в пикселях кадра,

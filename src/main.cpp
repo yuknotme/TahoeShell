@@ -376,6 +376,12 @@ int runElevatedAction(const std::vector<std::wstring>& a) {
     if (what == L"autotz") return setDword(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\tzautoupdate", L"Start", on ? 3 : 4) ? 0 : 1;
     if (what == L"rdp")
         return setDword(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\Terminal Server", L"fDenyTSConnections", on ? 0 : 1) ? 0 : 1;
+    // Проводной адаптер (Пункт управления → Ethernet): имя подключения — шестнадцатеричной строкой UTF-16
+    if (what == L"ethernet" && a.size() >= 3) {
+        std::wstring alias;
+        for (size_t i = 0; i + 4 <= a[1].size(); i += 4) alias.push_back((wchar_t)std::wcstoul(a[1].substr(i, 4).c_str(), nullptr, 16));
+        return run(L"netsh.exe interface set interface name=\"" + alias + L"\" admin=" + (on ? L"enabled" : L"disabled")) ? 0 : 1;
+    }
     if (what == L"startupsound")
         return setDword(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Authentication\\LogonUI\\BootAnimation",
                         L"DisableStartupSound", on ? 0 : 1)

@@ -1,6 +1,8 @@
 #pragma once
 #include "common.h"
 
+#include <limits>
+
 namespace tahoe::prefs {
 
 // Значок строки и раздела: цветной сквиркл с белым символом SF (как значки «Системных настроек»), картинка, аватар
@@ -135,6 +137,9 @@ struct Row {
     double min = 0, max = 1, step = 0;
     int ticks = 0;
     bool fill = true;              // Slider: синяя заливка до ручки (у «Баланса» [M] s6 её нет — дорожка серая)
+    // Slider: значение-«фиксатор» — ручка, подтянутая к нему ближе theme.slider.detent pt, встаёт ровно на него (середина
+    // «Баланса»: иначе в ноль не попасть); NaN — нет
+    double detent = std::numeric_limits<double>::quiet_NaN();
     std::wstring minLabel, maxLabel;
     std::string minIcon, maxIcon;
     std::function<std::wstring(double)> format;            // Stepper/Slider: текст значения
@@ -164,6 +169,9 @@ struct Row {
     // choice); split — где второй столбец (доля ширины; 0 — 0.64, как у «Имя | Тип» в «Звуке»)
     std::function<void()> add;
     std::function<void()> remove;
+    // List: меню строки по правому щелчку (key — строка): пункты (key пункта — команда) и что делать с выбранным
+    std::function<std::vector<Option>(const std::string& key)> optionMenu;
+    std::function<void(const std::string& key, const std::string& cmd)> optionMenuChoose;
     float split = 0;
     bool inlineOptions = false;    // Radio: варианты в строку справа, подпись слева [M] s8 «Язык и регион»
 };

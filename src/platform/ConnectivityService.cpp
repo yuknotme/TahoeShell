@@ -1,6 +1,11 @@
 #include "platform/ConnectivityService.h"
 #include "core/Log.h"
 
+#include "settings/WinSettings.h"
+
+#include <winsock2.h>
+#include <ws2ipdef.h>
+#include <iphlpapi.h>
 #include <netlistmgr.h>
 #include <wlanapi.h>
 
@@ -37,6 +42,41 @@ std::wstring currentSsid() {
     }
     WlanCloseHandle(h, nullptr);
     return ssid;
+}
+
+// Физические проводные адаптеры (без виртуальных — Hyper-V, VPN, фильтров): состояние, скорость, адрес IPv4
+std::vector<EthernetAdapter> ethernetAdapters() {
+    std::vector<EthernetAdapter> out;
+    PMIB_IF_TABLE2 table = nullptr;
+    if (GetIfTable2(&table) != NO_ERROR || !table) return out;
+    PMIB_UNICASTIPADDRESS_TABLE addrs = nullptr;
+    GetUnicastIpAddressTable(AF_INET, &addrs);
+    for (ULONG i = 0; i < table->NumEntries; ++i) {
+        const MIB_IF_ROW2& r = table->Table[i];
+        if (r.Type != IF_TYPE_ETHERNET_CSMACD || !r.InterfaceAndOperStatusFlags.HardwareInterface ||
+            r.InterfaceAndOperStatusFlags.FilterInterface || r.InterfaceAndOperStatusFlags.EndPointInterface)
+            continue;
+        EthernetAdapter a;
+        a.alias = r.Alias;
+        a.description = r.Description;
+        a.enabled = r.OperStatus != IfOperStatusNotPresent && r.AdminStatus == NET_IF_ADMIN_STATUS_UP;
+        a.up = r.OperStatus == IfOperStatusUp;
+        a.speed = std::max(r.ReceiveLinkSpeed, r.TransmitLinkSpeed);
+        for (ULONG k = 0; addrs && k < addrs->NumEntries && a.up; ++k) {
+            const MIB_UNICASTIPADDRESS_ROW& ar = addrs->Table[k];
+            if (ar.InterfaceLuid.Value != r.InterfaceLuid.Value || ar.Address.si_family != AF_INET) continue;
+            wchar_t buf[32] = {};
+            const BYTE* b = reinterpret_cast<const BYTE*>(&ar.Address.Ipv4.sin_addr);
+            swprintf_s(buf, L"%u.%u.%u.%u", b[0], b[1], b[2], b[3]);
+            a.ipv4 = buf;
+            break;
+        }
+        // Один адаптер Windows иногда показывает дважды (до и после установки драйвера) — по имени подключения один раз
+        if (std::none_of(out.begin(), out.end(), [&](const EthernetAdapter& o) { return o.alias == a.alias; })) out.push_back(std::move(a));
+    }
+    if (addrs) FreeMibTable(addrs);
+    FreeMibTable(table);
+    return out;
 }
 
 bool isOnline() {
@@ -82,6 +122,23 @@ void ConnectivityService::setBluetooth(bool on) {
     cv_.notify_one();
 }
 
+void ConnectivityService::setEthernet(const std::wstring& alias, bool on) {
+    // Запуск с правами ждёт окно подтверждения Windows — не в потоке окон
+    std::thread([this, alias, on] {
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        // Имя подключения — шестнадцатеричной строкой UTF-16 (пробелы и кавычки в имени не ломают командную строку)
+        std::wstring hex;
+        for (wchar_t ch : alias) {
+            wchar_t b[8];
+            swprintf_s(b, L"%04X", (unsigned)ch);
+            hex += b;
+        }
+        if (!win::runElevated(std::wstring(L"ethernet ") + hex + (on ? L" on" : L" off"))) TLOG("connectivity: ethernet switch failed");
+        CoUninitialize();
+        refresh();
+    }).detach();
+}
+
 void ConnectivityService::refresh() {
     std::lock_guard lock(mutex_);
     refresh_ = true;
@@ -107,6 +164,10 @@ void ConnectivityService::worker() {
         TLOG("connectivity: radios unavailable 0x%08x", (unsigned)e.code());
     }
     TLOG("connectivity: wifi=%d bluetooth=%d", (bool)wifi, (bool)bt);
+    // Проводная сеть: событие Windows на каждое изменение адаптера (кабель, адрес, вкл./выкл.) — без опроса
+    NotifyIpInterfaceChange(
+        AF_UNSPEC, [](PVOID ctx, PMIB_IPINTERFACE_ROW, MIB_NOTIFICATION_TYPE) { static_cast<ConnectivityService*>(ctx)->refresh(); }, this,
+        FALSE, &ipNotify_);
 
     for (;;) {
         int wantWifi, wantBt;
@@ -132,12 +193,15 @@ void ConnectivityService::worker() {
         s.bluetoothOn = bt && bt.State() == radios::RadioState::On;
         s.ssid = s.wifiOn ? currentSsid() : L"";
         s.online = isOnline();
+        s.ethernet = ethernetAdapters();
         {
             std::lock_guard lock(mutex_);
             state_ = s;
         }
         PostMessageW(notify_, WM_APP_RADIO, 0, 0);
     }
+    if (ipNotify_) CancelMibChangeNotify2(ipNotify_);
+    ipNotify_ = nullptr;
     winrt::uninit_apartment();
 }
 

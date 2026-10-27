@@ -6,11 +6,25 @@
 
 namespace tahoe {
 
+// Проводной сетевой адаптер (физический, не виртуальный)
+struct EthernetAdapter {
+    std::wstring alias;       // имя подключения в Windows («Ethernet», «Ethernet 2») — по нему включают и выключают
+    std::wstring description; // модель адаптера («Realtek PCIe 2.5GbE Family Controller»)
+    bool enabled = true;      // адаптер включён (выключенный — как «Отключить» в «Сетевых подключениях»)
+    bool up = false;          // кабель подключён, есть связь
+    uint64_t speed = 0;       // бит/с
+    std::wstring ipv4;
+};
+
 struct ConnectivityState {
     bool hasWifi = false, wifiOn = false;
     std::wstring ssid;              // сеть Wi-Fi, к которой подключены
     bool hasBluetooth = false, bluetoothOn = false;
     bool online = false;            // есть интернет (любой)
+    std::vector<EthernetAdapter> ethernet;
+    bool ethernetUp() const {
+        return std::any_of(ethernet.begin(), ethernet.end(), [](const EthernetAdapter& a) { return a.up; });
+    }
 };
 
 // Wi-Fi / Bluetooth (Windows.Devices.Radios), имя сети (WlanAPI), наличие интернета (Network List Manager).
@@ -22,11 +36,14 @@ public:
     ConnectivityState state() const;
     void setWifi(bool on);
     void setBluetooth(bool on);
+    // Включить / выключить проводной адаптер (нужны права администратора — Windows спросит; в своём потоке)
+    void setEthernet(const std::wstring& alias, bool on);
     void refresh(); // перечитать (например, при открытии Пункта управления)
 
 private:
     struct Impl;
     void worker();
+    HANDLE ipNotify_ = nullptr; // NotifyIpInterfaceChange: адаптер подключили, отключили, сменился адрес
 
     HWND notify_ = nullptr;
     std::thread thread_;

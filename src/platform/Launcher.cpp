@@ -104,6 +104,17 @@ bool showWindowCommand(HWND hwnd, int cmd) {
     return PostMessageW(hwnd, WM_SYSCOMMAND, sc, 0) != FALSE;
 }
 
+bool keepTopmost(HWND hwnd) {
+    if (!hwnd || !IsWindow(hwnd)) return false;
+    // Выше в порядке окон есть видимое окно без «поверх всех» — значит, окно выпало из своего слоя
+    bool below = false;
+    for (HWND p = GetWindow(hwnd, GW_HWNDPREV); p && !below; p = GetWindow(p, GW_HWNDPREV))
+        below = IsWindowVisible(p) && !(GetWindowLongW(p, GWL_EXSTYLE) & WS_EX_TOPMOST);
+    if (!below) return false;
+    SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    return true;
+}
+
 bool isElevatedWindow(HWND hwnd) {
     DWORD pid = 0;
     GetWindowThreadProcessId(hwnd, &pid);

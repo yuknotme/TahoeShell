@@ -14,7 +14,7 @@ class WindowTracker;
 // разделы галереи, размеры, символы SF) и поведение — что включено, что написать на плитке, что сделать по клику.
 // Где у Windows нет того же самого, — ближайшее честное действие Windows (docs/architecture.md → «Отличия от macOS»).
 enum class ControlId {
-    WiFi, NowPlaying, Bluetooth, Appearance, Overview, Project, Calculator, Screenshot, Focus, Display, Sound,
+    WiFi, Ethernet, NowPlaying, Bluetooth, Appearance, Overview, Project, Calculator, Screenshot, Focus, Display, Sound,
     Battery, LockScreen, ScreenSaver, DisplaySleep, UserSwitch, VoiceMemos, QuickNote, AutohideDock, ShowDesktop,
     TileLeftRight, TileQuarters, TileLeftQuarters, ScreenshotFull, SnippingTool, RecordScreen, PrintCenter, Alarm,
     Stopwatch, Timer, Accessibility, Magnifier, Narrator, ColorFilters, OnscreenKeyboard, StickyKeys, LiveCaptions,
@@ -106,6 +106,8 @@ private:
     mutable ULONGLONG stamp_ = 0;
     mutable bool magnifier_ = false, narrator_ = false, osk_ = false, captions_ = false, colorFilters_ = false, sticky_ = false;
 };
+
+std::wstring ethernetSpeed(uint64_t bps); // «1 Гбит/с» — подпись плитки и панели Ethernet
 
 // Тёмное оформление Windows и «Не беспокоить» (общие для Пункта управления и строки меню)
 bool systemDarkMode();

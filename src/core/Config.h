@@ -350,10 +350,11 @@ struct ControlCenterTheme {
         // внутренних полей padX), значки на концах — в sliderIconX и sliderIconRightX от них
         float sliderTrackStart = 18, sliderTrackEndInset = 22, sliderIconX = 5, sliderIconRightX = 7;
         int maxItems = 8;
-        // «Громкость программ» в панели «Звук»: строка программы — значок (центр в appIconX от поля), имя над полосой,
-        // полоса от appTrackStart до правого края − appTrackEndInset, её центр — appTrackY от верха строки
-        float appHeight = 44, appIcon = 22, appIconX = 11, appTitleSize = 11, appTitleBaseline = 15, appTrackY = 31;
-        float appTrackStart = 30, appTrackEndInset = 7;
+        // «Громкость программ» в панели «Звук»: строка в одну линию — значок (центр в appIconX от поля), имя с appNameX
+        // на уровне значка, ползунок справа до края − appTrackEndInset. Колонка имён — по самому длинному (от appNameMin до
+        // appNameMax, длиннее — многоточие), ползунки всех программ начинаются ровно друг под другом
+        float appHeight = 34, appIcon = 20, appIconX = 10, appNameX = 28, appTitleSize = 12, appTitleBaseline = 21.5f;
+        float appNameMin = 56, appNameMax = 104, appNameGap = 12, appTrackEndInset = 22;
         int maxApps = 6;
     } detail;
     float trackHeight = 4;    // полоса слайдера

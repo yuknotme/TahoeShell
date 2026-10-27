@@ -25,6 +25,10 @@ void minimizeWindow(HWND hwnd);
 bool showWindowCommand(HWND hwnd, int cmd);
 // Окно программы с правами выше наших (администратор): его анимации, место и снимок оболочке недоступны
 bool isElevatedWindow(HWND hwnd);
+// Окно «поверх всех» оказалось под обычным окном (флаг «поверх всех» на месте, а в порядке окон — ниже): вернуть его
+// наверх слоя. true — пришлось возвращать. [M] 27.10.2026: Dock стоял под Discord и Claude — «Джинн», который встаёт сразу
+// под Dock, играл за окнами (запись пользователя); кто опустил — снаружи (вероятно, оверлей записи NVIDIA)
+bool keepTopmost(HWND hwnd);
 // «Скрыть» (⌘H у Mac): окна программы исчезают без миниатюр в Dock, щелчок по её значку возвращает их все. Задаёт
 // оболочка (Dock); без неё — просто свернуть. showHidden — вернуть все скрытые («Показать все»)
 void setHideHooks(std::function<void(const std::vector<HWND>&)> hide, std::function<void()> showAll);

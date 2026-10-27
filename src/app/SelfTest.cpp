@@ -747,7 +747,7 @@ void App::startSelfTest() {
         *dsl = cc_.testAppSliderShown();
         cc_.testAppSlider(WM_MOUSEMOVE, 0.2f);
         const float d = cc_.testAppSliderShown() - *dsl;
-        check(d < -0.45f && d > -0.6f, "app volume: the held knob follows the pointer (" + std::to_string(d) + ")");
+        check(d < -0.45f && d > -0.7f, "app volume: the held knob follows the pointer (" + std::to_string(d) + ")");
     }});
     S.push_back({300, [=]() mutable {
         if (cc_.testAppCount() == 0) return;
@@ -927,6 +927,20 @@ void App::startSelfTest() {
         *baseThumbs = dock_.testInfo().windowItems;
         note("window thumbnails before minimizing: " + std::to_string(*baseThumbs));
         shoot(L"window-under-dock", "d");
+    }});
+    // [M] Dock (и «Джинн» сразу под ним) выпал из слоя «поверх всех» под обычные окна — «Джинн» играл за окнами (запись
+    // пользователя 27.10.2026). Смена активного окна и начало «Джинна» возвращают его наверх (Dock::keepOnTop)
+    S.push_back({200, [=]() mutable {
+        auto aboveNormal = [](HWND h) {
+            for (HWND p = GetWindow(h, GW_HWNDPREV); p; p = GetWindow(p, GW_HWNDPREV))
+                if (IsWindowVisible(p) && !(GetWindowLongW(p, GWL_EXSTYLE) & WS_EX_TOPMOST)) return false;
+            return true;
+        };
+        const HWND v = dock_.visualWindow();
+        SetWindowPos(v, testWindow_, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        check(!aboveNormal(v), "Dock pushed under an ordinary window (as something outside did)");
+        check(dock_.keepOnTop() && aboveNormal(v), "…keepOnTop puts it back above ordinary windows");
+        check(!dock_.keepOnTop(), "…and does nothing when the Dock is already on top");
     }});
     // Кадр окна под Dock будит стекло сразу (прокрутка и видео под ним — без задержки). Кадры рабочего стола (живые
     // обои отдают весь экран каждый кадр) будят его, только если под стеклом правда что-то изменилось: тестовое окно

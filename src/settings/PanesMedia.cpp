@@ -537,9 +537,10 @@ const PROPERTYKEY kFormFactor = {{0x1da5d803, 0xd492, 0x4edd, {0x8c, 0x23, 0xe0,
 struct Endpoint {
     std::wstring id, name, type;
     bool isDefault = false;
+    bool disabled = false; // отключено (как «Отключить» в звуке Windows) — в списке серым, включается правым щелчком
 };
 
-std::vector<Endpoint> endpoints(EDataFlow flow) {
+std::vector<Endpoint> endpoints(EDataFlow flow, bool withDisabled = false) {
     std::vector<Endpoint> out;
     ComPtr<IMMDeviceEnumerator> en;
     if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&en)))) return out;
@@ -554,7 +555,8 @@ std::vector<Endpoint> endpoints(EDataFlow flow) {
     }
     ComPtr<IMMDeviceCollection> col;
     UINT n = 0;
-    if (FAILED(en->EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE, &col)) || FAILED(col->GetCount(&n))) return out;
+    const DWORD mask = DEVICE_STATE_ACTIVE | (withDisabled ? DEVICE_STATE_DISABLED : 0);
+    if (FAILED(en->EnumAudioEndpoints(flow, mask, &col)) || FAILED(col->GetCount(&n))) return out;
     for (UINT i = 0; i < n; ++i) {
         ComPtr<IMMDevice> dev;
         if (FAILED(col->Item(i, &dev))) continue;
@@ -592,6 +594,10 @@ std::vector<Endpoint> endpoints(EDataFlow flow) {
             PropVariantClear(&v);
         }
         e.isDefault = e.id == def;
+        DWORD state = DEVICE_STATE_ACTIVE;
+        dev->GetState(&state);
+        e.disabled = state == DEVICE_STATE_DISABLED;
+        if (e.disabled) e.type = L"Отключено";
         out.push_back(e);
     }
     return out;
@@ -601,6 +607,15 @@ void setDefaultEndpoint(const std::wstring& id) {
     ComPtr<IPolicyConfigPrefs> policy;
     if (SUCCEEDED(CoCreateInstance(kPolicyConfig, nullptr, CLSCTX_ALL, __uuidof(IPolicyConfigPrefs), (void**)&policy)))
         for (ERole role : {eConsole, eMultimedia, eCommunications}) policy->SetDefaultEndpoint(id.c_str(), role);
+}
+
+// Выключить или включить устройство звука — как «Отключить» / «Включить» в звуке Windows (IPolicyConfig, без прав
+// администратора [M] опыт 27.10.2026: Steam Streaming Speakers 2 → 1 → 2)
+void setEndpointEnabled(const std::wstring& id, bool on) {
+    if (win::sandboxBlocks(std::wstring(L"звук: ") + (on ? L"включить " : L"выключить ") + id)) return;
+    ComPtr<IPolicyConfigPrefs> policy;
+    if (SUCCEEDED(CoCreateInstance(kPolicyConfig, nullptr, CLSCTX_ALL, __uuidof(IPolicyConfigPrefs), (void**)&policy)))
+        policy->SetEndpointVisibility(id.c_str(), on ? 1 : 0);
 }
 
 ComPtr<IAudioEndpointVolume> endpointVolume(EDataFlow flow) {
@@ -1642,7 +1657,9 @@ void registerMediaPanes(Registry& r) {
                                      c.refresh();
                                  },
                                  true);
-            std::vector<Endpoint> devs = endpoints(out ? eRender : eCapture);
+            std::vector<Endpoint> devs = endpoints(out ? eRender : eCapture, true);
+            // Включённые — сверху, выключенные (серые) — под ними
+            std::stable_partition(devs.begin(), devs.end(), [](const Endpoint& e) { return !e.disabled; });
             Row list;
             list.kind = Kind::List;
             list.id = out ? "sound.outputs" : "sound.inputs";
@@ -1653,6 +1670,7 @@ void registerMediaPanes(Registry& r) {
             for (const Endpoint& e : devs) {
                 Option o = opt(narrow(e.id), e.name);
                 o.detail = e.type;
+                o.enabled = !e.disabled; // выключенное — серым, устройством по умолчанию не сделать
                 list.options.push_back(o);
                 if (e.isDefault) def = narrow(e.id);
             }
@@ -1661,7 +1679,28 @@ void registerMediaPanes(Registry& r) {
                 setDefaultEndpoint(widen(id));
                 c.refresh();
             };
-            p.groups.push_back(group({tabs, list}, L"Выход и вход"));
+            // Не из macOS: правый щелчок по устройству — выключить или включить (у Mac устройства не выключаются)
+            list.optionMenu = [devs](const std::string& key) {
+                std::vector<Option> menu;
+                for (const Endpoint& e : devs) {
+                    if (narrow(e.id) != key) continue;
+                    if (e.disabled) {
+                        menu.push_back(opt("enable", L"Включить устройство"));
+                    } else {
+                        Option d = opt("default", L"Сделать устройством по умолчанию");
+                        d.enabled = !e.isDefault;
+                        menu.push_back(d);
+                        menu.push_back(opt("disable", L"Выключить устройство", true));
+                    }
+                }
+                return menu;
+            };
+            list.optionMenuChoose = [c](const std::string& key, const std::string& cmd) {
+                if (cmd == "default") setDefaultAudioEndpoint(widen(key));
+                else setEndpointEnabled(widen(key), cmd == "enable");
+                c.refresh();
+            };
+            p.groups.push_back(group({tabs, list}, L"Выход и вход", L"Правый щелчок по устройству — выключить или включить его."));
             if (out) {
                 AudioService& au = c.audio();
                 Row v = slider("sound.volume", L"Громкость на выходе", 0, 1, [&au] { return (double)au.volume(); }, [&au](double x, bool) { au.setVolume((float)x); });
@@ -1697,6 +1736,7 @@ void registerMediaPanes(Registry& r) {
                 bal.maxLabel = L"Правый";
                 bal.ticks = 3;
                 bal.fill = false; // [M] s6: у «Баланса» дорожка без заливки
+                bal.detent = 0;   // [M] середина притягивает ручку — в ноль легко попасть обратно
                 p.groups.push_back(group({v, bal}));
             } else {
                 Row v = slider("sound.inVolume", L"Громкость на входе", 0, 1,

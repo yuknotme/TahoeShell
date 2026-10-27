@@ -780,6 +780,11 @@ void ControlCenter::appRows() {
     invalidate();
 }
 
+float ControlCenter::appTrackStartPt() const {
+    const auto& d = env_.cfg->theme().controlCenter.detail;
+    return d.appNameX + (appNameCol_ > 0 ? appNameCol_ : d.appNameMin) + d.appNameGap;
+}
+
 ID2D1Bitmap* ControlCenter::appIcon(const Row& r) {
     if (r.appKey.empty()) return nullptr;
     if (auto it = appIconBitmaps_.find(r.appKey); it != appIconBitmaps_.end()) return it->second.Get();
@@ -857,8 +862,8 @@ bool ControlCenter::testAppSlider(UINT msg, float t) {
     const RectF r = detailRect();
     for (auto& row : rows_) {
         if (row.type != Row::Type::AppSlider) continue;
-        const float x0 = r.x + pt(d.padX) + pt(d.appTrackStart), x1 = r.right() - pt(d.padX) - pt(d.appTrackEndInset);
-        POINT p{(LONG)std::round(x0 + (x1 - x0) * t), (LONG)std::round(r.y + pt(row.y + d.appTrackY))};
+        const float x0 = r.x + pt(d.padX) + pt(appTrackStartPt()), x1 = r.right() - pt(d.padX) - pt(d.appTrackEndInset);
+        POINT p{(LONG)std::round(x0 + (x1 - x0) * t), (LONG)std::round(r.y + pt(row.y + row.h * 0.5f))};
         testMode_ = true; // громкость программы в проверке не меняется
         onMouse(msg, p);
         return true;
@@ -981,6 +986,36 @@ void ControlCenter::buildRows() {
         footer(L"Настройки Bluetooth…", openSettings(L"ms-settings:bluetooth"));
         break;
     }
+    case Id::Ethernet: {
+        // Не из macOS: проводные адаптеры — состояние, скорость, адрес; переключатель — вкл./выкл. (права администратора)
+        const bool anyOn = std::any_of(net.ethernet.begin(), net.ethernet.end(), [](const EthernetAdapter& a) { return a.enabled; });
+        header(L"Ethernet", !net.ethernet.empty(), anyOn, [this, net, anyOn] {
+            if (!svc_.net || testMode()) return;
+            for (const EthernetAdapter& a : net.ethernet)
+                if (a.enabled == anyOn) svc_.net->setEthernet(a.alias, !anyOn);
+        });
+        if (!net.ethernet.empty()) section(net.ethernet.size() > 1 ? L"Адаптеры" : L"Адаптер");
+        int n = 0;
+        for (const EthernetAdapter& a : net.ethernet) {
+            if (n++ >= d.maxItems) break;
+            const std::wstring state = !a.enabled ? lang::tr(L"Выкл.") : !a.up ? lang::tr(L"Кабель не подключён") : ethernetSpeed(a.speed);
+            item(a.alias + L" — " + state, "cable.connector.horizontal", a.up, openSettings(L"ms-settings:network-ethernet"), false, true);
+        }
+        for (const EthernetAdapter& a : net.ethernet)
+            if (a.up && !a.ipv4.empty()) {
+                section(L"IP-адрес");
+                item(a.ipv4, "network", false, nullptr, false, true);
+                break;
+            }
+        if (net.ethernet.empty()) item(L"Проводных адаптеров нет", "cable.connector.horizontal", false, nullptr);
+        sep();
+        item(L"Сетевые подключения…", "point.3.connected.trianglepath.dotted", false, [this] {
+            hide();
+            launchApp(L"ncpa.cpl");
+        });
+        footer(L"Настройки сети…", openSettings(L"ms-settings:network-ethernet"));
+        break;
+    }
     case Id::Sound: {
         header(L"Звук", false, false, nullptr);
         add(Row{Row::Type::Slider});
@@ -1005,6 +1040,11 @@ void ControlCenter::buildRows() {
             auto apps = svc_.audio->apps();
             if (!apps.empty()) section(L"Громкость программ");
             int n = 0;
+            // Колонка имён — по самому длинному из показанных (ползунки всех программ — ровно друг под другом)
+            const Font nameFont = design().font(d.appTitleSize, 1.0f);
+            float widest = 0;
+            for (size_t k = 0; k < apps.size() && (int)k < d.maxApps; ++k) widest = std::max(widest, design().measureRaw(nameFont, apps[k].name));
+            appNameCol_ = std::clamp(std::ceil(widest), d.appNameMin, d.appNameMax);
             for (auto& a : apps) {
                 if (n++ >= d.maxApps) break;
                 Row r{Row::Type::AppSlider, a.name};
@@ -1250,7 +1290,8 @@ void ControlCenter::drawDetail(ControlPainter& P, float a0, float t) {
             break;
         }
         case Row::Type::AppSlider: {
-            // Значок программы слева (без звука — бледнее), имя над полосой, тот же ползунок, что у общей громкости
+            // Одна линия: значок программы, имя на его уровне, ползунок справа (тот же, что у общей громкости). Без звука —
+            // значок и имя бледнее, полоса пустая
             const float ia = r.muted ? 0.4f : 1.0f;
             const float icx = x0 + Pt(d.appIconX), icy = y + h * 0.5f, is = Pt(d.appIcon);
             if (ID2D1Bitmap* bmp = appIcon(r))
@@ -1258,14 +1299,13 @@ void ControlCenter::drawDetail(ControlPainter& P, float a0, float t) {
                                 D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
             else
                 P.symbol("app.fill", icx, icy, is * 0.8f, withAlpha(V.glyph, ca * ia));
-            const float sx0 = x0 + Pt(d.appTrackStart), sx1 = x1 - Pt(d.appTrackEndInset);
-            P.textAt(r.title, d.appTitleSize, DWRITE_FONT_WEIGHT_REGULAR, sx0, y + Pt(d.appTitleBaseline), sx1 - sx0,
-                     r.muted ? withAlpha(V.secondary, ca * 0.6f) : sub, s, add, true);
-            if (r.muted) P.symbol("speaker.slash.fill", sx1 - Pt(4), y + Pt(d.appTitleBaseline) - Pt(4), Pt(9), sub, DWRITE_FONT_WEIGHT_MEDIUM, add);
+            const float nx = x0 + Pt(d.appNameX), sx0 = x0 + Pt(appTrackStartPt()), sx1 = x1 - Pt(d.appTrackEndInset);
+            P.textAt(r.title, d.appTitleSize, DWRITE_FONT_WEIGHT_REGULAR, nx, y + Pt(d.appTitleBaseline), Pt(appNameCol_),
+                     r.muted ? withAlpha(V.label, ca * 0.45f) : text, s, add, true);
             const bool held = detailDrag_.held() && detailDragRow_ == (int)i;
             const float v = held ? detailDrag_.shown(0) : (r.muted ? 0.0f : r.level);
             const bool knob = (detailSliderHover_ == (int)i && !detailDrag_.held()) || held;
-            P.sliderTrack(sx0, sx1, y + Pt(d.appTrackY), Pt(c.trackHeight), v, true, ca, knob ? 1.0f : 0.0f, Pt(c.knobWidth),
+            P.sliderTrack(sx0, sx1, y + h * 0.5f, Pt(c.trackHeight), v, true, ca, knob ? 1.0f : 0.0f, Pt(c.knobWidth),
                           Pt(c.knobHeight), held ? (float)std::clamp(detailKnobGlass_.value(), 0.0, 1.0) : 0.0f);
             break;
         }
@@ -1377,7 +1417,7 @@ void ControlCenter::detailMouse(UINT msg, POINT p) {
         Row& row = rows_[detailDragRow_];
         const float knobW = pt(env_.cfg->theme().controlCenter.knobWidth), slop = pt(env_.cfg->theme().slider.grabSlop);
         if (row.type == Row::Type::AppSlider) {
-            const SliderTrack track{r.x + pt(d.padX) + pt(d.appTrackStart), r.right() - pt(d.padX) - pt(d.appTrackEndInset), knobW};
+            const SliderTrack track{r.x + pt(d.padX) + pt(appTrackStartPt()), r.right() - pt(d.padX) - pt(d.appTrackEndInset), knobW};
             const float v = press ? detailDrag_.press(track, x, row.muted ? 0.0f : row.level, slop) : detailDrag_.drag(track, x);
             row.level = v;
             row.muted = row.muted && v <= 0.001f;
@@ -1401,7 +1441,7 @@ void ControlCenter::detailMouse(UINT msg, POINT p) {
             closeDetail(); // мимо панели — назад к сетке
             return;
         }
-        if (i >= 0 && rows_[i].type == Row::Type::AppSlider && p.x < r.x + pt(d.padX) + pt(d.appTrackStart) - pt(2)) {
+        if (i >= 0 && rows_[i].type == Row::Type::AppSlider && p.x < r.x + pt(d.padX) + pt(d.appNameX) - pt(2)) {
             // Значок программы — без звука / со звуком
             Row& row = rows_[i];
             row.muted = !row.muted;

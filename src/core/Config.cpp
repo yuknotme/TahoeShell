@@ -508,9 +508,9 @@ bool Config::load(const std::wstring& dir) {
                      {"highlightInset", &d.highlightInset}, {"highlightRadius", &d.highlightRadius},
                      {"sliderTrackStart", &d.sliderTrackStart}, {"sliderTrackEndInset", &d.sliderTrackEndInset},
                      {"sliderIconX", &d.sliderIconX}, {"sliderIconRightX", &d.sliderIconRightX}, {"appHeight", &d.appHeight},
-                     {"appIcon", &d.appIcon}, {"appIconX", &d.appIconX}, {"appTitleSize", &d.appTitleSize},
-                     {"appTitleBaseline", &d.appTitleBaseline}, {"appTrackY", &d.appTrackY}, {"appTrackStart", &d.appTrackStart},
-                     {"appTrackEndInset", &d.appTrackEndInset}})
+                     {"appIcon", &d.appIcon}, {"appIconX", &d.appIconX}, {"appNameX", &d.appNameX}, {"appTitleSize", &d.appTitleSize},
+                     {"appTitleBaseline", &d.appTitleBaseline}, {"appNameMin", &d.appNameMin}, {"appNameMax", &d.appNameMax},
+                     {"appNameGap", &d.appNameGap}, {"appTrackEndInset", &d.appTrackEndInset}})
                 readF(dj[key], *ptr);
             readI(dj["maxItems"], d.maxItems);
             readI(dj["maxApps"], d.maxApps);

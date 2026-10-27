@@ -133,6 +133,9 @@ public:
     void onWindowsChanged();
     void onFlash(HWND hwnd);
     void onForeground(HWND hwnd);
+    // Dock (и окно «Джинна» под ним) — снова наверху слоя «поверх всех», если его кто-то опустил под обычные окна
+    // (platform/Launcher → keepTopmost). Перед «Джинном» и при смене активного окна; true — пришлось возвращать
+    bool keepOnTop();
     bool onIconReady(uint64_t id, IconImage& image); // true — иконка Dock
     // Окно сворачивается или разворачивается (см. WindowTracker::onMinRect): миниатюра окна в Dock
     // и прямоугольник, куда Windows анимирует окно

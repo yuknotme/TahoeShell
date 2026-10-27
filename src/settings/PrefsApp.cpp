@@ -714,14 +714,19 @@ LRESULT PrefsApp::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         menus_.onHookKey((DWORD)wp);
         return 0;
     case WM_APP_AUDIO:
+        // 1 — громкость сменили мы сами (ползунок уже там, где надо), 3 — громкость программ (её в настройках нет)
+        if (wp == 1 || wp == 3) {
+            win_.invalidate();
+            return 0;
+        }
         if (wp == 2) audio_.attachDefault();
-        win_.refresh();
+        win_.refreshSoon();
         return 0;
     case WM_APP_RADIO:
     case WM_APP_DEVICES:
     case WM_APP_BRIGHTNESS:
     case WM_APP_MEDIA:
-        win_.refresh();
+        win_.refreshSoon();
         return 0;
     case WM_POWERBROADCAST:
         win_.refresh();

@@ -58,7 +58,7 @@ namespace tahoe {
     X(iconTileRingRadius, 10) X(iconTileGap, 19) X(iconTileLabelGap, 3)                                                        \
     X(listRowHeight, 24) X(listHeaderHeight, 28) X(listHeaderInset, 8) X(listMinBody, 68) X(listBodyPad, 8) X(radioInlineGap, 18) X(langSampleHeight, 50) X(listFooterHeight, 23) X(listFooterPlusX, 11) X(listFooterMinusX, 36) \
     X(listFooterDividerX, 24) X(listFooterDividerHeight, 16) X(listFooterGlyph, 9) X(listRadius, 6) X(dotSize, 8) X(statusDotSize, 10) X(statusDotX, 7.5f) X(statusTextX, 19.5f)                                               \
-    X(accessorySize, 17) X(accessoryRowHeight, 41) X(sliderTicksExtra, 3) X(accessoryRight, 12.5f) X(accessoryGap, 11.5f) X(sliderCheckGap, 24) X(sliderLabeledRowHeight, 50) \
+    X(accessorySize, 17) X(accessoryRowHeight, 41) X(sliderTicksExtra, 3) X(accessoryRight, 12.5f) X(accessoryGap, 11.5f) X(sliderCheckGap, 24) X(sliderLabeledRowHeight, 50) X(sliderDetent, 6) \
     X(linkSize, 13) X(buttonsGap, 8)                                                                                                           \
     /* неподвижная шапка («Обои»): превью слева, группа справа, линия снизу; галерея обоев */                             \
     X(heroInset, 16) X(heroGap, 10) X(heroPadBottom, 16) X(heroScrollTop, 19.5f) X(heroPreviewWidth, 160)                  \

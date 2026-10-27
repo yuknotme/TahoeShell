@@ -883,6 +883,10 @@ bool App::init() {
     // «Скрыть» и «Показать все» (Dock, меню программы, переключатель) — Dock: без миниатюр, вернуть щелчком по значку
     setHideHooks([this](const std::vector<HWND>& w) { dock_.hideWindows(w); }, [this] { dock_.showAllHidden(); });
     tracker_.onForeground = [this](HWND h) {
+        // Dock и строка меню — наверху слоя «поверх всех»: опустил ли их кто-то под обычные окна (keepTopmost)
+        forDocks([](Dock& d) { d.keepOnTop(); });
+        for (auto& b : bars_)
+            if (keepTopmost(b->window())) TLOG("menubar: was under ordinary windows - back on top");
         // Порядок программ в переключателе: когда окно (или рабочий стол — это Finder) стало активным
         if (h) {
             if (isDesktopWindow(h)) {
@@ -2021,7 +2025,8 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             using Id = ControlCenter::Id;
             const std::wstring& d = opts_.openCc;
             cc_.testOpenDetail(d == L"wifi" ? Id::WiFi : d == L"sound" ? Id::Sound : d == L"display" ? Id::Display
-                                                                                     : d == L"bluetooth" ? Id::Bluetooth : Id::None);
+                                                                                     : d == L"bluetooth" ? Id::Bluetooth
+                                                                                     : d == L"ethernet" ? Id::Ethernet : Id::None);
             SetTimer(wnd_, kTimerSnapshotShoot, 1500, nullptr);
         } else if (wp == kTimerTrayResync) {
             KillTimer(wnd_, kTimerTrayResync);

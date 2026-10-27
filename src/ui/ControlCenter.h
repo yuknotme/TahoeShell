@@ -255,6 +255,8 @@ private:
     // Значки программ «Громкости программ» (по ключу программы): картинка и её растр Direct2D
     std::map<std::wstring, IconImage> appIconImages_;
     std::map<std::wstring, ComPtr<ID2D1Bitmap>> appIconBitmaps_;
+    float appNameCol_ = 0;             // ширина колонки имён программ, pt (по самому длинному имени)
+    float appTrackStartPt() const;     // где начинается ползунок программы, pt от поля панели
     ID2D1Bitmap* appIcon(const Row& r);
     void appRows(); // строки «Громкости программ» — заново (список программ сменился), без перестройки панели
     int detailSliderHover_ = -1;       // строка-ползунок под курсором в подробной панели (ручка показывается сразу)

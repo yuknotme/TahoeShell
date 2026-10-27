@@ -875,6 +875,19 @@ void Dock::onFlash(HWND hwnd) {
     }
 }
 
+bool Dock::keepOnTop() {
+    if (!visual_ || !hit_ || fullscreenHidden_) return false;
+    if (!keepTopmost(visual_)) return false;
+    keepTopmost(hit_);
+    // Окно «Джинна» — сразу под Dock, как его ставит GenieEffect::ensureWindow (стоящее наготове там не переставляется)
+    if (HWND g = genie_.window(); g && IsWindow(g))
+        SetWindowPos(g, visual_, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    wchar_t cls[64] = L"";
+    if (HWND fg = GetForegroundWindow()) GetClassNameW(fg, cls, 64);
+    TLOG("dock: was under ordinary windows (foreground [%s]) - back on top", narrow(cls).c_str());
+    return true;
+}
+
 void Dock::onForeground(HWND hwnd) {
     for (auto& it : items_)
         if (it->bounce == DockItem::Bounce::Attention &&
@@ -2737,6 +2750,7 @@ bool Dock::restoreWithGenie(HWND window) {
     revealPart_ = to;
     revealChecked_ = 0;
     revealGood_ = false;
+    keepOnTop(); // обратный «Джинн» — над окнами, а не за ними
     if (!genie_.startReverse(frame, crop, to, slot, edge_, window, reveal)) return false;
     lastReverseTo_ = to;
     TLOG("dock: window %p restores from its %s at %ld,%ld (genie)", (void*)window, it ? "thumbnail" : "app icon", slot.left, slot.top);

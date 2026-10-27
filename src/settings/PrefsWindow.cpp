@@ -419,6 +419,11 @@ void PrefsWindow::refresh() {
     invalidate();
 }
 
+void PrefsWindow::refreshSoon() {
+    if (drag_ == Drag::Slider || drag_ == Drag::Slider2) invalidate();
+    else refresh();
+}
+
 void PrefsWindow::revealSideItem() {
     // Раздел открыли поиском, ссылкой или из другой программы — боковая панель докручивается до него (как у Mac)
     const std::string cur = sideOf ? sideOf(pageId_) : pageId_;

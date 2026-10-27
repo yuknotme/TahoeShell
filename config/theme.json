@@ -377,10 +377,12 @@
       "highlightInset": 6, "highlightRadius": 8, "maxItems": 8,
       // ползунок «Дисплея» и «Звука»: полоса от 18 до правого края − 22, значки в 5 и 7 от полей
       "sliderTrackStart": 18, "sliderTrackEndInset": 22, "sliderIconX": 5, "sliderIconRightX": 7,
-      // [≈] «Громкость программ» (не из macOS — у Mac микшера программ нет): значок программы, имя над полосой, тот же
-      // ползунок, что у громкости (таблетка, зажатый — стекло); щелчок по значку — без звука / со звуком
-      "appHeight": 44, "appIcon": 22, "appIconX": 11, "appTitleSize": 11, "appTitleBaseline": 15, "appTrackY": 31,
-      "appTrackStart": 30, "appTrackEndInset": 7, "maxApps": 6
+      // [≈] «Громкость программ» (не из macOS — у Mac микшера программ нет): строка в одну линию — значок, имя на его
+      // уровне, ползунок (тот же, что у громкости: таблетка, зажатый — стекло); колонка имён — по самому длинному
+      // (56…104, длиннее — многоточие), ползунки друг под другом и кончаются там же, где общий (22 от поля);
+      // щелчок по значку — без звука / со звуком
+      "appHeight": 34, "appIcon": 20, "appIconX": 10, "appNameX": 28, "appTitleSize": 12, "appTitleBaseline": 21.5,
+      "appNameMin": 56, "appNameMax": 104, "appNameGap": 12, "appTrackEndInset": 22, "maxApps": 6
     },
     "trackHeight": 4,             // [M] 4 px
     // [M] Индикатор громкости — это модуль «Звук» Пункта управления без кнопки выхода (292 × 64, как на Mac):
@@ -1149,6 +1151,7 @@
     // пока ручку держат, светлее (sliderFillPressed); цвета стекла — общие для всех ползунков (colors.*.knobGlass*)
     "knobPressWidth": 25, "knobPressHeight": 19, "knobPressRadius": 9, "knobGlowDy": 2,
     "sliderTrack": 6, "sliderKnobWidth": 20, "sliderKnobHeight": 16, "sliderWidth": 240, "sliderTicks": 2, "sliderTickGap": 4,
+    "sliderDetent": 6, // [≈] фиксатор ползунка (середина «Баланса»): ручка ближе 6 pt — встаёт ровно на него
     "sliderTitleGap": 1.5, "sliderLabelGap": 3, "sliderRowHeight": 69, "sliderPairWidth1": 239, "sliderPairX2": 277,
     "sliderLabelSize": 10, "sliderIcon": 13, "sliderIconGap": 8,
     "checkSize": 16, "checkRadius": 4.5, "checkGap": 7, "radioSize": 16, "radioDot": 6, "radioRowHeight": 22,

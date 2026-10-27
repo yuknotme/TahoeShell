@@ -21,7 +21,7 @@ C++/WinRT (из Windows SDK) для Windows.Graphics.Capture. Внешних з�
   Выход — иконка в трее → «Выйти», или `Ctrl+Alt+Shift+Q`.
 - `.\stop.ps1` — штатно закрыть запущенный TahoeShell (нужно перед пересборкой: exe занят).
 - Проверка картинки без мыши: `TahoeShell.exe --child --config <папка> --shaders <папка> --snapshot out.png
-  [--hover 0.5] [--open-menu N] [--open-cc [wifi|sound|display|bluetooth]] [--backdrop обои.png] --exit-after`
+  [--hover 0.5] [--open-menu N] [--open-cc [wifi|sound|display|bluetooth|ethernet]] [--backdrop обои.png] --exit-after`
   → out.png (Dock), out-menubar.png, out-menu.png, out-cc.png (+ out-cc.txt — где окно на экране).
   `--backdrop` — стекло видит эту картинку вместо рабочего стола (сравнение с Mac на тех же обоях). Работает, только
   пока основной TahoeShell остановлен (`.\stop.ps1`).

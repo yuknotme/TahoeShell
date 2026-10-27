@@ -49,6 +49,9 @@ const std::vector<ControlInfo> kCatalog = {
      St::Button, CS::Small, CS::Small, S | M | L, false},
     {ControlId::WiFi, "wifi", L"Wi-Fi", nullptr, "connectivity", "wifi", St::Toggle, CS::Medium, CS::Medium, S | M, true},
     {ControlId::Bluetooth, "bluetooth", L"Bluetooth", nullptr, "connectivity", "bluetooth", St::Toggle, CS::Medium, CS::Medium, S | M, true},
+    // Не из macOS: проводная сеть (у Mac — в Wi-Fi и «Системных настройках»), просьба пользователя
+    {ControlId::Ethernet, "ethernet", L"Ethernet", nullptr, "connectivity", "cable.connector.horizontal", St::Toggle, CS::Medium, CS::Medium,
+     S | M, true},
     {ControlId::Screenshot, "screenshot", L"Снимок экрана", nullptr, "screenshot", "camera.viewfinder", St::Button, CS::Small, CS::Small,
      S | M | L, false},
     {ControlId::ScreenshotFull, "screenshotFull", L"Снимок всего экрана", nullptr, "screenshot", "display", St::Button, CS::Small, CS::Small,
@@ -209,11 +212,19 @@ void Controls::refreshStates() const {
     sticky_ = sys::stickyKeysOn();
 }
 
+// «1 Гбит/с», «100 Мбит/с», «2,5 Гбит/с»; без скорости — «Подключено»
+std::wstring ethernetSpeed(uint64_t bps) {
+    if (bps >= 1000000000ull) return lang::trf(L"{0} Гбит/с", {lang::number(bps / 1e9, -1)});
+    if (bps >= 1000000ull) return lang::trf(L"{0} Мбит/с", {lang::number(bps / 1e6, 0)});
+    return L"Подключено";
+}
+
 bool Controls::isOn(ControlId id) const {
     const ConnectivityState net = svc_.net ? svc_.net->state() : ConnectivityState{};
     switch (id) {
     case ControlId::WiFi: return net.hasWifi ? net.wifiOn : net.online; // без Wi-Fi-модуля плитка «Сеть» горит при наличии интернета
     case ControlId::Bluetooth: return net.bluetoothOn;
+    case ControlId::Ethernet: return net.ethernetUp();
     case ControlId::Appearance: return svc_.cfg ? svc_.cfg->isDark() : systemDarkMode(); // как выглядит оболочка
     case ControlId::Focus: return doNotDisturbOn();
     case ControlId::AutohideDock: return svc_.cfg && svc_.cfg->motion().dock.autohide;
@@ -258,6 +269,7 @@ bool Controls::inUse(ControlId id) const {
 bool Controls::available(ControlId id) const {
     switch (id) {
     case ControlId::Bluetooth: return svc_.net && svc_.net->state().hasBluetooth;
+    case ControlId::Ethernet: return svc_.net && !svc_.net->state().ethernet.empty();
     case ControlId::Display: return svc_.brightness && svc_.brightness->supported();
     case ControlId::Sound: return svc_.audio != nullptr;
     default: return true;
@@ -283,6 +295,14 @@ std::wstring Controls::subtitle(ControlId id) const {
         if (!net.hasWifi) return net.online ? L"Подключено" : L"Нет подключения";
         return !net.wifiOn ? L"Выкл." : !net.ssid.empty() ? net.ssid : L"Нет сети";
     case ControlId::Bluetooth: return !net.hasBluetooth ? L"Недоступно" : net.bluetoothOn ? L"Вкл." : L"Выкл.";
+    case ControlId::Ethernet: {
+        if (net.ethernet.empty()) return L"Недоступно";
+        for (const EthernetAdapter& a : net.ethernet)
+            if (a.up) return net.online ? ethernetSpeed(a.speed) : L"Нет интернета";
+        for (const EthernetAdapter& a : net.ethernet)
+            if (a.enabled) return L"Кабель не подключён";
+        return L"Выкл.";
+    }
     case ControlId::Focus: return doNotDisturbOn() ? L"Вкл." : L"";
     case ControlId::Battery: {
         const sys::PowerState p = sys::powerState();
@@ -346,6 +366,17 @@ bool Controls::perform(ControlId id) {
         if (!net.hasBluetooth) openShellPath(L"ms-settings:bluetooth");
         else if (svc_.net) svc_.net->setBluetooth(!net.bluetoothOn);
         return true;
+    case ControlId::Ethernet: {
+        // Как Wi-Fi: выключить включённые адаптеры или включить выключенные (Windows спросит права администратора)
+        if (net.ethernet.empty() || !svc_.net) {
+            openShellPath(L"ms-settings:network-ethernet");
+            return true;
+        }
+        const bool anyOn = std::any_of(net.ethernet.begin(), net.ethernet.end(), [](const EthernetAdapter& a) { return a.enabled; });
+        for (const EthernetAdapter& a : net.ethernet)
+            if (a.enabled == anyOn) svc_.net->setEthernet(a.alias, !anyOn);
+        return true;
+    }
     case ControlId::Appearance: {
         // [M] «Тёмный режим» — та же настройка, что «Оформление» в Системных настройках: тема Windows (за ней идёт вся
         // оболочка); выбранная там плитка «Светлое»/«Тёмное» меняется вместе с ним, «Автоматически» остаётся
