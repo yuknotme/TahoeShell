@@ -18,6 +18,8 @@ function GitHubToken {
 }
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+# Из хука git: его GIT_DIR / GIT_INDEX_FILE указывают на основной индекс — копию проекта (worktree) они ломают
+foreach ($v in 'GIT_DIR', 'GIT_INDEX_FILE', 'GIT_WORK_TREE', 'GIT_PREFIX') { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
 $work = Join-Path $root 'build-release'
 New-Item -ItemType Directory -Force $work | Out-Null
 

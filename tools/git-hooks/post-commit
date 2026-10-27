@@ -8,6 +8,8 @@
 branch=$(git rev-parse --abbrev-ref HEAD)
 [ "$branch" = "main" ] || exit 0
 root=$(git rev-parse --show-toplevel)
+# Git запускает хук со своими GIT_DIR / GIT_INDEX_FILE — копии проекта для выпуска (git worktree) они ломают
+unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE GIT_PREFIX
 mkdir -p "$root/build-release"
 (
     git push --quiet origin main >>"$root/build-release/push.log" 2>&1
