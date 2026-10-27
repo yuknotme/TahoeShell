@@ -670,6 +670,7 @@ bool Config::load(const std::wstring& dir) {
             auto& dw = th.desktopWindows;
             for (auto [key, ptr] : std::initializer_list<std::pair<const char*, float*>>{
                      {"titleHeight", &dw.titleHeight}, {"traffic", &dw.traffic}, {"trafficPitch", &dw.trafficPitch}, {"trafficX", &dw.trafficX},
+                     {"trafficY", &dw.trafficY}, {"trafficGrayDark", &dw.trafficGrayDark}, {"trafficGrayLight", &dw.trafficGrayLight},
                      {"titleSize", &dw.titleSize}, {"radius", &dw.radius}, {"panelTitleHeight", &dw.panelTitleHeight},
                      {"panelTitleSize", &dw.panelTitleSize}, {"infoWidth", &dw.infoWidth}, {"infoPad", &dw.infoPad}, {"infoIcon", &dw.infoIcon},
                      {"infoHeader", &dw.infoHeader}, {"infoSectionHeight", &dw.infoSectionHeight}, {"infoSectionSize", &dw.infoSectionSize},
@@ -682,8 +683,25 @@ bool Config::load(const std::wstring& dir) {
                      {"viewKnobPressRadius", &dw.viewKnobPressRadius}, {"viewKnobGlowDy", &dw.viewKnobGlowDy},
                      {"viewTicks", &dw.viewTicks}, {"viewTickOffset", &dw.viewTickOffset}, {"viewSmallDoc", &dw.viewSmallDoc},
                      {"viewSmallDocX", &dw.viewSmallDocX}, {"viewBigDoc", &dw.viewBigDoc}, {"viewBigDocRight", &dw.viewBigDocRight},
-                     {"quickLook", &dw.quickLook}, {"quickLookScreen", &dw.quickLookScreen}})
+                     {"quickLook", &dw.quickLook}, {"quickLookScreen", &dw.quickLookScreen}, {"aboutWidth", &dw.aboutWidth},
+                     {"aboutTop", &dw.aboutTop}, {"aboutImageTop", &dw.aboutImageTop}, {"aboutImageWidth", &dw.aboutImageWidth},
+                     {"aboutTitleSize", &dw.aboutTitleSize}, {"aboutTitleBaseline", &dw.aboutTitleBaseline},
+                     {"aboutSubtitleSize", &dw.aboutSubtitleSize}, {"aboutSubtitleBaseline", &dw.aboutSubtitleBaseline},
+                     {"aboutTextSize", &dw.aboutTextSize}, {"aboutLabelRight", &dw.aboutLabelRight}, {"aboutValueX", &dw.aboutValueX}, {"aboutValueRight", &dw.aboutValueRight},
+                     {"aboutFirstBaseline", &dw.aboutFirstBaseline}, {"aboutLine", &dw.aboutLine}, {"aboutRowGap", &dw.aboutRowGap},
+                     {"aboutButtonGap", &dw.aboutButtonGap}, {"aboutButtonHeight", &dw.aboutButtonHeight},
+                     {"aboutButtonTextSize", &dw.aboutButtonTextSize}, {"aboutButtonPadH", &dw.aboutButtonPadH},
+                     {"aboutButtonRadius", &dw.aboutButtonRadius}, {"aboutCopyrightSize", &dw.aboutCopyrightSize},
+                     {"aboutCopyrightTop", &dw.aboutCopyrightTop}, {"aboutCopyrightLine", &dw.aboutCopyrightLine},
+                     {"aboutBottom", &dw.aboutBottom},
+                     {"rimTopDark", &dw.rimTopDark}, {"rimSideDark", &dw.rimSideDark}, {"outlineDark", &dw.outlineDark},
+                     {"rimTopLight", &dw.rimTopLight}, {"rimSideLight", &dw.rimSideLight}, {"outlineLight", &dw.outlineLight},
+                     {"aboutBlur", &dw.aboutBlur}, {"aboutRefresh", &dw.aboutRefresh}, {"shadowLight", &dw.shadowLight}})
                 readF(dj[key], *ptr);
+            for (auto [key, arr, n] : std::initializer_list<std::tuple<const char*, float*, size_t>>{
+                     {"aboutLabDark", dw.aboutLabDark, 5}, {"aboutLabLight", dw.aboutLabLight, 5}, {"shadow", dw.shadow, 4}})
+                if (const Json& a = dj[key]; a.isArray() && a.size() >= n)
+                    for (size_t i = 0; i < n; ++i) arr[i] = (float)a[i].num(arr[i]);
             dw.viewTicks = std::clamp(std::round(dw.viewTicks), 2.0f, 40.0f);
         }
 
@@ -1152,6 +1170,10 @@ bool Config::load(const std::wstring& dir) {
         sb.liquidTime = std::max(sb.liquidTime, 0.01);
         sb.glyphTime = std::max(sb.glyphTime, 0.01);
         readD(m.at("appSwitcher.showDelay"), mo.appSwitcher.showDelay);
+        readSpring(m.at("windows.open"), mo.windows.open);
+        readSpring(m.at("windows.close"), mo.windows.close);
+        readD(m.at("windows.openScale"), mo.windows.openScale);
+        readD(m.at("windows.closeScale"), mo.windows.closeScale);
         readD(m.at("appSwitcher.fadeOut"), mo.appSwitcher.fadeOut);
         mo.appSwitcher.showDelay = std::clamp(mo.appSwitcher.showDelay, 0.0, 1.0);
         mo.appSwitcher.fadeOut = std::clamp(mo.appSwitcher.fadeOut, 0.0, 2.0);

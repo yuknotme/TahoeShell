@@ -47,7 +47,8 @@ cbuffer Glass : register(b0)
     float4 extend;          // строки фона вместо размытия: первая строка (px текстуры), сколько строк, ± px по горизонтали;
                             // w > 0 — включено (строка меню над развёрнутым окном продолжает его верх)
     float4 blobs[4];        // круги «жидкого» слияния с формой: центр x, y, радиус и ширина перемычки (px поверхности)
-    float4 blob;            // x — сколько кругов (0 — нет)
+    float4 blob;            // x — сколько кругов (0 — нет); y — σ гауссовой тени (px; 0 — тень с квадратичным спадом
+                            // до shadowRadius), z — насколько контур тени шире формы (px, < 0 — уже)
     float4 quad;            // что закрашивает шейдер (x, y, w, h); w = 0 — прямоугольник формы (rect)
     float4 region;          // окрашивание обоями: x — доля оттенка обоев под окном, y — уровень mip их среднего цвета
 };
@@ -224,7 +225,8 @@ float4 PSMain(VSOut input) : SV_Target
     float shadowRadius = max(extra.y, 0.001);
     float ds = sdShape(p - float2(0, extra.w));
     float sh = saturate(1.0 - ds / shadowRadius);
-    float shadowA = extra.z * sh * sh * opacity;
+    // [M] Тень окна Mac — гауссова (размытый контур), а не с квадратичным спадом: тот к радиусу обрывается «ступенькой»
+    float shadowA = (blob.y > 0.0 ? normalCdf((blob.z - ds) / blob.y) : sh * sh) * extra.z * opacity;
     // Мягкий правый край [M] (колонка под боковой панелью Системных настроек и тень панели под ней): гаснет вправо по гауссу
     float fadeR = extra3.w > 0.0 ? normalCdf((extra3.z - p.x) / extra3.w) : 1.0;
     shadowA *= fadeR;

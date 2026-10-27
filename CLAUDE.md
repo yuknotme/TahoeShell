@@ -21,8 +21,8 @@ C++/WinRT (из Windows SDK) для Windows.Graphics.Capture. Внешних з�
   Выход — иконка в трее → «Выйти», или `Ctrl+Alt+Shift+Q`.
 - `.\stop.ps1` — штатно закрыть запущенный TahoeShell (нужно перед пересборкой: exe занят).
 - Проверка картинки без мыши: `TahoeShell.exe --child --config <папка> --shaders <папка> --snapshot out.png
-  [--hover 0.5] [--open-menu N] [--open-cc [wifi|sound|display|bluetooth|ethernet|stats]] [--backdrop обои.png] --exit-after`
-  → out.png (Dock), out-menubar.png, out-menu.png, out-cc.png (+ out-cc.txt — где окно на экране).
+  [--hover 0.5] [--open-menu N] [--open-cc [wifi|sound|display|bluetooth|ethernet|stats|about]] [--backdrop обои.png] --exit-after`
+  → out.png (Dock), out-menubar.png, out-menu.png, out-cc.png (+ out-cc.txt — где окно на экране), out-about.png.
   `--backdrop` — стекло видит эту картинку вместо рабочего стола (сравнение с Mac на тех же обоях). Работает, только
   пока основной TahoeShell остановлен (`.\stop.ps1`).
 - Живой экран как его видит пользователь: `TahoeShell.exe --grab-screen out.png` (Windows.Graphics.Capture).
@@ -32,7 +32,7 @@ C++/WinRT (из Windows SDK) для Windows.Graphics.Capture. Внешних з�
   всех окон (~5 мин). **Быстрая** — `--only genie,spotlight`: только эти разделы (по началу имени; «покой» в начале и итог —
   всегда), секунды вместо минут. Разделы: dock-hover, dock-menu, dock-drag, dock-autohide, immersive, dock-edges, dock-size,
   control-center, tray, dock-settings-menu, genie, dock-hide, switcher, stacks, settings-app, cc-elements, desktop-menu, menus,
-  spotlight, menubar, dock-recents, window-prefs, leaks, language; шагов и секунд у каждого — первая строка selftest.log.
+  spotlight, menubar, dock-recents, window-prefs, leaks, about, language; шагов и секунд у каждого — первая строка selftest.log.
   Новый раздел — `section("имя")` в `App::startSelfTest`; раздел не опирается на то, что сделали до него другие. `--appearance light|dark` — оформление только в памяти (user.json не трогается); так же `--accent purple|…`
   (цвет акцента) и `--icon-style dark|clear|tinted` (стиль значков Apple).
 - «Джинн» без предупреждения (окно сворачивает сама программа, как Discord/Steam своими кнопками):

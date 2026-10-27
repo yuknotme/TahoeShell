@@ -33,12 +33,14 @@ std::wstring windowsVersion();      // «Windows 11 Pro 25H2 (26200.1234)»
 std::wstring cpuName();
 std::wstring gpuName();
 uint64_t memoryBytes();
+std::wstring memoryDescription();             // «32 ГБ 3200 MHz DDR4» (SMBIOS: частота и тип модулей); без них — только объём
 std::wstring formatBytes(uint64_t bytes);   // «16 ГБ», «186,82 ГБ»
 std::wstring biosSerial();                   // серийный номер (WMI Win32_BIOS), может быть пусто
 std::wstring modelName();                    // производитель и модель
 std::wstring productName();                  // как «MacBook Pro» в «Описании»: модель или «Настольный компьютер» у самосборного
 std::wstring boardName();                    // системная плата (производитель и модель)
 std::wstring currentWallpaper();             // картинка рабочего стола; пусто — сплошной цвет
+std::wstring monitorWallpaper(const RECT& monitorRect); // картинка этого монитора (при разных обоях); пусто — нет (живые обои)
 COLORREF desktopColor();                     // цвет рабочего стола (вокруг картинки или без неё)
 std::wstring userName();                     // отображаемое имя пользователя
 std::wstring userDisplayName();              // имя из учётной записи Microsoft / «Полное имя» (WinUser.cpp); пусто — нет

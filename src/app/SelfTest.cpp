@@ -8,6 +8,7 @@
 #include "core/Log.h"
 #include "core/Lang.h"
 #include "core/Stats.h"
+#include "ui/MenuActions.h"
 #include "platform/AppleIcons.h"
 #include "platform/InputHooks.h"
 #include "platform/MacIcons.h"
@@ -3256,6 +3257,26 @@ void App::startSelfTest() {
         check(a.handles <= b.handles + 30, "no handle leaks over those rounds");
         check(a.priv <= b.priv + (SIZE_T)32 * 1048576, "memory does not keep growing over those rounds (< 32 MB)");
     }});
+    section("about");
+    // «Об этом компьютере» [M] «Об этом Mac»: из меню-логотипа — своё окно (не страница Windows) шириной 327, строки
+    // процессора, графики, памяти и Windows, «Подробнее…» нажимается; повторно — то же окно; закрывается
+    S.push_back({100, [=]() mutable { runBuiltinAction("about-computer", nullptr, &tracker_); }});
+    S.push_back({700, [=]() mutable {
+        check(about_.isOpen(), "«About This Computer» in the logo menu opens its own window");
+        const RECT r = about_.contentRect();
+        const float s = about_.scale();
+        check(std::abs((r.right - r.left) - cfg_.theme().desktopWindows.aboutWidth * s) <= 2, "About window is 327 pt wide, as on the Mac");
+        check(about_.testRowCount() >= 4, "About window lists processor, graphics, memory and Windows");
+        about_.requestSnapshot(dir + L"about.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({300, [=]() mutable {
+        check(about_.testPressButton(), "«More Info…» button presses");
+        runBuiltinAction("about-computer", nullptr, &tracker_);
+        check(about_.isOpen(), "opening it again keeps the same window");
+        about_.hide(false);
+    }});
+    S.push_back({300, [=]() mutable { check(!about_.isOpen(), "About window closes"); }});
     section("language");
     // Язык на лету (как после смены в Настройках): строка меню перечитывает настройки — часы сразу на другом языке
     S.push_back({300, [=]() mutable {

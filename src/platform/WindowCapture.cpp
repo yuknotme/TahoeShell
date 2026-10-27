@@ -354,6 +354,19 @@ void WindowCaptures::want(HWND hwnd, int minIntervalMs) {
     postService();
 }
 
+void WindowCaptures::release(HWND hwnd) {
+    kept_.erase(std::remove(kept_.begin(), kept_.end(), hwnd), kept_.end());
+    lastWanted_.erase(hwnd);
+    pending_.erase(std::remove_if(pending_.begin(), pending_.end(), [&](const Pending& p) { return p.hwnd == hwnd; }), pending_.end());
+    for (size_t i = 0; i < captures_.size(); ++i)
+        if (captures_[i]->window() == hwnd) {
+            graveyard_.push_back(std::move(captures_[i]));
+            captures_.erase(captures_.begin() + i);
+            postService();
+            break;
+        }
+}
+
 void WindowCaptures::prune(const std::vector<HWND>& keep) {
     const ULONGLONG now = GetTickCount64();
     // [M] Срок — с того мига, как окно стало не нужно, а не с последнего вызова: prune() зовут по событиям, и у активного

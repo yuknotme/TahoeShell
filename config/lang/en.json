@@ -477,6 +477,7 @@
   "Настройте Wi-Fi, чтобы подключать компьютер к интернету по беспроводной сети. Включите Wi-Fi, затем выберите сеть для подключения.": "Set up Wi-Fi to wirelessly connect your computer to the internet. Turn on Wi-Fi, then choose a network to join.",
   "Подробнее…": "Details…",
   "ссылка|Подробнее…": "Learn More…",
+  "об этом|Подробнее…": "More Info…",
   "Адаптер Wi-Fi не найден": "No Wi-Fi adapter found",
   "Сеть Wi-Fi выключена": "Wi-Fi is off",
   "{0} — подключено": "{0} — Connected",
@@ -1581,5 +1582,8 @@
   "Температура": "Temperature",
   "нужен LibreHardwareMonitor": "needs LibreHardwareMonitor",
   "{0} из {1} ГБ": "{0} of {1} GB",
-  "Диспетчер задач…": "Task Manager…"
+  "Диспетчер задач…": "Task Manager…",
+  "{0} GHz {1}-ядерный процессор {2}": "{0} GHz {1}-Core {2}",
+  "™ и © 1985–{0} Microsoft Corporation.": "™ and © 1985–{0} Microsoft Corporation.",
+  "Все права защищены.": "All Rights Reserved."
 }

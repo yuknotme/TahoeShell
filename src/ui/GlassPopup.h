@@ -149,6 +149,9 @@ protected:
     void updateHitRegion();
     void markDirty() { invalidate(); }
     float backdropLuminance() const; // средняя яркость фона под окном, < 0 — неизвестно
+    // Насколько тень выходит за окно (pt) — поле поверхности под неё; по умолчанию — по теням стекла Пункта управления и меню
+    virtual float shadowExtentPt() const;
+    bool backdropAverage(float rgb[3]) const; // средний цвет фона под содержимым окна (sRGB, среднее в линейном свете)
 
     Env env_;
     MonitorInfo monitor_;

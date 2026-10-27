@@ -180,6 +180,7 @@ void GlassPopup::show(const RECT& content, const MonitorInfo& monitor, Backdrop*
     const GlassStyle& gs = env_.cfg->controlGlass();
     const GlassStyle& ms = env_.cfg->menuGlass();
     margin_ = std::ceil((std::max(gs.shadowRadius * 2 + std::abs(gs.shadowOffsetY), ms.shadowRadius * 2 + std::abs(ms.shadowOffsetY)) + 6) * scale_);
+    margin_ = std::max(margin_, std::ceil(shadowExtentPt() * scale_));
     content_ = content;
     int m = (int)margin_;
     window_ = RECT{content.left - m, content.top - m, content.right + m, content.bottom + m};
@@ -492,6 +493,16 @@ BackdropView GlassPopup::inverseBackdrop(ID3D11Texture2D* region, BackdropView b
 float GlassPopup::backdropLuminance() const {
     auto it = regions_.find(backdrop_);
     return backdrop_ && it != regions_.end() ? backdrop_->regionLuminance(it->second) : -1.0f;
+}
+
+float GlassPopup::shadowExtentPt() const { return 0; }
+
+bool GlassPopup::backdropAverage(float rgb[3]) const {
+    auto it = regions_.find(backdrop_);
+    if (!backdrop_ || it == regions_.end()) return false;
+    const int m = (int)margin_;
+    const RECT sub{m, m, m + (content_.right - content_.left), m + (content_.bottom - content_.top)};
+    return backdrop_->regionAverage(it->second, sub, rgb, 64, true);
 }
 
 void GlassPopup::requestSnapshot(std::wstring path, std::function<void()> done) {

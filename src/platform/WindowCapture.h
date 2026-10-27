@@ -71,6 +71,7 @@ public:
     void want(HWND hwnd, int minIntervalMs = 0);
     WindowCapture* get(HWND hwnd) const; // уже идущий захват (nullptr — ещё нет)
     void prune(const std::vector<HWND>& keep); // захваты окон не из списка — на остановку (после kGraceMs)
+    void release(HWND hwnd);                   // захват этого окна больше не нужен — на остановку сразу
     void service();                            // по WM_APP_WINCAPTURE(kService)
     bool fetchAll();                           // по WM_APP_WINCAPTURE(kFrames); true — есть новые кадры
     void clearDirty();                         // после того как все потребители учли свежие кадры

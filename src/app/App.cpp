@@ -18,6 +18,7 @@
 #include "platform/InputHooks.h"
 #include "platform/WindowAnimations.h"
 #include "platform/UiSounds.h"
+#include "settings/WinSettings.h"
 #include "ui/MenuActions.h"
 #include "platform/Monitors.h"
 
@@ -165,6 +166,9 @@ void App::destroyDisplays() {
     switcher_.forgetBackdrops();
     stack_.forgetBackdrops();
     trayPopup_.forgetBackdrops();
+    about_.forgetMaterial();
+    about_.forgetBackdrops(); // фоны пересоздаются вместе с мониторами — окно закрывается, как и всплывающие
+    wallBackdrops_.clear();
     for (auto& b : bars_) b->destroy();
     bars_.clear();
 }
@@ -764,6 +768,15 @@ bool App::init() {
         if (MenuBar* bar = barAt(c)) quickLook_.openFor(items, bar->monitor());
     };
     popupEnv_ = popupEnv;
+    about_.init(popupEnv);
+    about_.setAppWindow(wnd_);
+    // Окно закрыли — захват рабочего стола для его фона больше не нужен (в составном режиме оболочки его и так держит
+    // общий фон — там захваты чистит updateLayers)
+    about_.onHidden = [this] {
+        if (!capture::visible())
+            if (HWND desk = FindWindowW(L"Progman", nullptr)) captures_.release(desk);
+    };
+    setAboutComputerHook([this] { showAbout(); });
     viewOptions_.init(popupEnv);
     viewOptions_.onSort = [this](desk::SortKey k) { desktopMenu_.setSort(k, true); };
     viewOptions_.onIconSize = [this](int px) { desktopMenu_.setIconSize(px); };
@@ -819,6 +832,7 @@ bool App::init() {
     captures_.init(dev_, wnd_);
     captures_.onStarted = [this] {
         for (auto& b : backdrops_) b->update();
+        for (auto& [mon, b] : wallBackdrops_) b->update();
     };
     createDisplays();
     // Значки трея других приложений — в строку меню
@@ -1020,6 +1034,8 @@ void App::shutdown() {
     stack_.destroy();
     trayPopup_.destroy();
     for (auto& w : infos_) w->destroy();
+    setAboutComputerHook(nullptr);
+    about_.destroy();
     infos_.clear();
     viewOptions_.destroy();
     quickLook_.destroy();
@@ -1097,6 +1113,7 @@ void App::frame() {
     anim |= trayPopup_.tick(dt);
     for (auto& w : infos_) anim |= w->tick(dt);
     anim |= viewOptions_.tick(dt);
+    anim |= about_.tick(dt);
     anim |= quickLook_.tick(dt);
     // Режим правки Пункта управления: экран темнеет вместе с появлением пустых ячеек, над затемнением — только
     // Пункт управления, галерея и элемент «в руке»
@@ -1120,6 +1137,7 @@ void App::frame() {
     trayPopup_.render();
     for (auto& w : infos_) w->render();
     viewOptions_.render();
+    about_.render();
     quickLook_.render();
 
     LARGE_INTEGER end;
@@ -1142,7 +1160,7 @@ void App::frame() {
     bool pending = std::any_of(extraDocks_.begin(), extraDocks_.end(), [](auto& d) { return d->needsRender(); }) || dock_.needsRender() || menus_.needsRender() || cc_.needsRender() || hud_.needsRender() || spotlight_.needsRender() ||
                    switcher_.needsRender() ||
                    stack_.needsRender() || trayPopup_.needsRender() || gallery_.needsRender() || ghost_.needsRender() ||
-                   viewOptions_.needsRender() || quickLook_.needsRender();
+                   viewOptions_.needsRender() || quickLook_.needsRender() || about_.needsRender();
     for (auto& w : infos_) pending |= w->needsRender();
     for (auto& b : bars_) pending |= b->needsRender();
     // FPS-оверлей держит часы запущенными — иначе в простое кадров нет вовсе
@@ -1410,6 +1428,9 @@ void App::updateLayersOnce() {
         b->setLayers(layers);
         for (HWND h : b->neededWindows()) keep.push_back(h);
     }
+    // Фон «только рабочий стол» («Об этом компьютере»): окон в нём нет — нужен только захват самого рабочего стола
+    for (auto& [mon, b] : wallBackdrops_)
+        for (HWND h : b->neededWindows()) keep.push_back(h);
     captures_.prune(keep);
     for (auto& b : backdrops_) b->update();
 }
@@ -1566,6 +1587,32 @@ void App::showInfo(const std::wstring& parsing) {
     const LONG width = (LONG)std::ceil(cfg_.theme().desktopWindows.infoWidth * s);
     const LONG step = (LONG)std::round(24 * s);
     win->openFor(parsing, bar->monitor(), POINT{w.right - width - (LONG)std::round(60 * s) - step * open, w.top + (LONG)std::round(40 * s) + step * open});
+}
+
+void App::showAbout() {
+    POINT c;
+    GetCursorPos(&c);
+    MenuBar* bar = barAt(c);
+    if (!bar) return;
+    menus_.closeAll(false);
+    // Фон «только рабочий стол» монитора — по нему цвет фона окна, как у Mac (окна позади его не окрашивают); один на
+    // монитор. Составной без окон: сам рабочий стол — захватом (живые обои Wallpaper Engine тоже), без захвата — обои
+    Backdrop* desk = nullptr;
+    for (auto& [mon, b] : wallBackdrops_)
+        if (mon == bar->monitor().handle) desk = b.get();
+    if (!desk) {
+        auto b = std::make_unique<Backdrop>();
+        const bool ok = (!Backdrop::wallpaperOverridden() &&
+                         b->startComposite(dev_, bar->monitor().handle, bar->monitor().rect, &captures_, cfg_.theme().desktopMaxFps)) ||
+                        b->startWallpaper(dev_, bar->monitor().handle, bar->monitor().rect);
+        if (ok) {
+            desk = b.get();
+            wallBackdrops_.emplace_back(bar->monitor().handle, std::move(b));
+        }
+    } else {
+        desk->reloadWallpaper(); // обои могли смениться
+    }
+    about_.openOn(bar->monitor(), desk);
 }
 
 MenuBar* App::barAt(POINT screen) const {
@@ -1914,6 +1961,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             // Окно сменило размер (развернули, прилепили к краю) — сменилось и его место: событий на это нет
             if (captures_.takeResized()) updateLayers();
             for (auto& b : backdrops_) b->update();
+            for (auto& [mon, b] : wallBackdrops_) b->update();
             if (immersiveWaiting_) updateImmersive(); // кадр развёрнутого окна под строкой уже в фоне
             captures_.clearDirty();
             forDocks([](Dock& d) { d.windowFramesArrived(); });
@@ -2087,6 +2135,12 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             KillTimer(wnd_, kTimerSnapshotCc);
             using Id = ControlCenter::Id;
             const std::wstring& d = opts_.openCc;
+            if (d == L"about") { // «Об этом компьютере» (меню-логотип) — на мониторе под курсором
+                cc_.hide(false);
+                showAbout();
+                SetTimer(wnd_, kTimerSnapshotShoot, 1000, nullptr);
+                return 0;
+            }
             if (d == L"stats" && !bars_.empty()) { // «Система» — своё меню под элементом строки меню
                 MenuBar* b = bars_.front().get();
                 const LONG x = b->monitor().rect.right - 400;
@@ -2115,7 +2169,8 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             const bool sub = menus_.depth() > 1;
             const bool cc = cc_.isOpen();
             const bool sw = switcher_.panelShown();
-            auto remaining = std::make_shared<int>((sub ? 4 : 3) + (cc ? 1 : 0) + (sw ? 1 : 0));
+            const bool about = about_.isOpen();
+            auto remaining = std::make_shared<int>((sub ? 4 : 3) + (cc ? 1 : 0) + (sw ? 1 : 0) + (about ? 1 : 0));
             if (opts_.exitAfter) SetTimer(wnd_, kTimerSnapshotQuit, 5000, nullptr);
             auto done = [this, remaining] {
                 if (--*remaining == 0 && opts_.exitAfter) PostMessageW(wnd_, WM_CLOSE, 0, 0);
@@ -2137,6 +2192,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
                     fclose(f);
                 }
             }
+            if (about) about_.requestSnapshot(base + L"-about.png", done);
             if (cc) {
                 cc_.requestSnapshot(base + L"-cc.png", done);
                 if (FILE* f = nullptr; _wfopen_s(&f, (base + L"-cc.txt").c_str(), L"w") == 0 && f) {

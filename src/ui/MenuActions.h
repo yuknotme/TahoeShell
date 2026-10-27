@@ -28,5 +28,7 @@ void sendText(const std::wstring& text);
 bool runBuiltinAction(const std::string& name, HWND fg, WindowTracker* tracker);
 // Доступно ли действие сейчас (недоступное — серым, как у Mac): нет окна, окно нельзя развернуть, нечего вернуть…
 bool builtinActionAvailable(const std::string& name, HWND fg, WindowTracker* tracker);
+// «Об этом компьютере» (меню-логотип, действие "about-computer") — окно оболочки; без него — страница Windows
+void setAboutComputerHook(std::function<void()> hook);
 
 } // namespace tahoe

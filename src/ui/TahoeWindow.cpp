@@ -10,7 +10,7 @@ namespace {
 Color mixC(Color a, Color b, float t) { return Color{a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t}; }
 } // namespace
 
-void TahoeWindow::openWindow(const MonitorInfo& monitor, SIZE sizePt, std::optional<POINT> at) {
+void TahoeWindow::openWindow(const MonitorInfo& monitor, SIZE sizePt, std::optional<POINT> at, Backdrop* backdrop) {
     const float s = env_.cfg->scaleFor(monitor.scale);
     const RECT& work = monitor.work;
     const int w = std::min((int)std::ceil(sizePt.cx * s), (int)(work.right - work.left));
@@ -20,7 +20,9 @@ void TahoeWindow::openWindow(const MonitorInfo& monitor, SIZE sizePt, std::optio
         x = std::clamp<int>(at->x, work.left, work.right - w);
         y = std::clamp<int>(at->y, work.top, work.bottom - h);
     }
-    show(RECT{x, y, x + w, y + h}, monitor, nullptr);
+    openSpring = &env_.cfg->motion().windows.open;
+    closeSpring = &env_.cfg->motion().windows.close;
+    show(RECT{x, y, x + w, y + h}, monitor, backdrop);
     width_ = (float)w;
     height_ = (float)h;
     updateHitRegion();
@@ -43,6 +45,17 @@ float TahoeWindow::titleHeight() const {
     return pt(panel_ ? d.panelTitleHeight : d.titleHeight);
 }
 
+float TahoeWindow::trafficCy() const {
+    return panel_ ? titleHeight() / 2 : pt(env_.cfg->theme().desktopWindows.trafficY);
+}
+
+float TahoeWindow::appearScale(float a) const {
+    // [M] «Об этом Mac»: появляясь, окно вырастает из openScale, уходя — уменьшается к closeScale (у середины)
+    const auto& w = env_.cfg->motion().windows;
+    const float from = (float)(isOpen() ? w.openScale : w.closeScale);
+    return from + (1.0f - from) * std::clamp(a, 0.0f, 1.0f);
+}
+
 ID2D1SolidColorBrush* TahoeWindow::col(Color c, float a) {
     c.a *= a;
     brush_->SetColor(toD2D(c));
@@ -60,15 +73,25 @@ ComPtr<ID2D1Bitmap> TahoeWindow::makeBitmap(const IconImage& img) {
 void TahoeWindow::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, float a) {
     // Окно — сплошной фон окна, «непрерывные» углы, мягкая тень (тот же шейдер стекла с непрозрачным тинтом)
     GlassStyle s = env_.cfg->controlGlass();
-    s.tint = env_.cfg->palette().windowBackground;
+    s.tint = background_ ? *background_ : env_.cfg->palette().windowBackground;
     s.tint.a = 1;
     s.refraction = 0;
-    s.rim = 0.06f;
+    s.rim = 0; // кромку рисует drawContent — как у Mac (светлая внутри, тёмная снаружи)
     s.specular = 0.05f;
-    s.shadowRadius = 34;
-    s.shadowOpacity = env_.cfg->isDark() ? 0.45f : 0.22f;
-    s.shadowOffsetY = 10;
-    glassShape(rtv, w, h, bg, s, RectF{0, 0, width_, height_}, pt(env_.cfg->theme().desktopWindows.radius), a, 0);
+    const float k = appearScale(a);
+    const RectF r{width_ * (1 - k) / 2, height_ * (1 - k) / 2, width_ * k, height_ * k};
+    // [M] Тень — гауссова, как у Mac (desktopWindows.shadow)
+    const auto& d = env_.cfg->theme().desktopWindows;
+    s.shadowOpacity = d.shadow[0] * (env_.cfg->isDark() ? 1.0f : d.shadowLight);
+    s.shadowSigma = d.shadow[1];
+    s.shadowOffsetY = d.shadow[2];
+    s.shadowSpread = d.shadow[3];
+    glassShape(rtv, w, h, bg, s, r, pt(d.radius) * k, a, 0);
+}
+
+float TahoeWindow::shadowExtentPt() const {
+    const auto& d = env_.cfg->theme().desktopWindows;
+    return d.shadow[1] * 3 + std::abs(d.shadow[2]) + std::max(0.0f, d.shadow[3]) + 4;
 }
 
 void TahoeWindow::drawContent(ID2D1DeviceContext* d2d, float a) {
@@ -76,20 +99,62 @@ void TahoeWindow::drawContent(ID2D1DeviceContext* d2d, float a) {
     const auto& S = env_.cfg->theme().settings;
     const Palette& pal = env_.cfg->palette();
     auto P = [&](float v) { return pt(v); };
+    // Появление и уход — всё содержимое тем же масштабом, что стекло (у середины окна)
+    D2D1_MATRIX_3X2_F was;
+    d2d->GetTransform(&was);
+    const float k = appearScale(a);
+    d2d->SetTransform(D2D1::Matrix3x2F::Scale(k, k, D2D1::Point2F(width_ / 2, height_ / 2)) * was);
+    struct Restore {
+        ID2D1DeviceContext* d;
+        D2D1_MATRIX_3X2_F m;
+        ~Restore() { d->SetTransform(m); }
+    } restore{d2d, was};
     drawBody(d2d, a);
+    // Кромка [M] «Об этом Mac»: снаружи тёмная линия 1 px, внутри светлая (по верху ярче — к концу верхних углов сходит
+    // к боковой), углы — те же «непрерывные», что у стекла окна
+    {
+        const bool dark = env_.cfg->isDark();
+        const float r = P(d.radius), lw = std::max(1.0f, std::round(P(1)));
+        auto* f = env_.dev->d2dFactory.Get();
+        if (auto out = makeContinuousRect(f, D2D1::RectF(-lw / 2, -lw / 2, width_ + lw / 2, height_ + lw / 2), r + lw / 2,
+                                          env_.cfg->theme().cornerExponent))
+            d2d->DrawGeometry(out.Get(), col(Color{0, 0, 0, dark ? d.outlineDark : d.outlineLight}, a), lw);
+        if (auto rim = makeContinuousRect(f, D2D1::RectF(lw / 2, lw / 2, width_ - lw / 2, height_ - lw / 2), r - lw / 2,
+                                          env_.cfg->theme().cornerExponent)) {
+            const Color top{1, 1, 1, (dark ? d.rimTopDark : d.rimTopLight) * a};
+            const Color side = dark ? Color{1, 1, 1, d.rimSideDark * a} : Color{0, 0, 0, d.rimSideLight * a};
+            // [M] В тёмном кромка прибавляется к фону (plus-lighter): цвет фона в ней сохраняется, как у Mac
+            if (dark) d2d->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_ADD);
+            const D2D1_GRADIENT_STOP st[3] = {{0.0f, toD2D(top)}, {std::min(0.5f, r / std::max(1.0f, height_)), toD2D(side)}, {1.0f, toD2D(side)}};
+            ComPtr<ID2D1GradientStopCollection> coll;
+            ComPtr<ID2D1LinearGradientBrush> gb;
+            if (SUCCEEDED(d2d->CreateGradientStopCollection(st, 3, &coll)) &&
+                SUCCEEDED(d2d->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, 0), D2D1::Point2F(0, height_)),
+                                                         coll.Get(), &gb)))
+                d2d->DrawGeometry(rim.Get(), gb.Get(), lw);
+            d2d->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
+        }
+    }
     // Светофор: серый, пока окно не в фокусе; × и − при наведении. У панели — только «закрыть»
     const Color lights[3] = {S.trafficRed, S.trafficYellow, S.trafficGreen};
     const Color rims[3] = {S.trafficRedRim, S.trafficYellowRim, S.trafficGreenRim};
-    const float dia = P(d.traffic), cy = titleHeight() / 2;
+    const float dia = P(d.traffic), cy = trafficCy();
     const int count = panel_ ? 1 : 3;
+    const bool dark = env_.cfg->isDark();
+    // [M] Серые кнопки — полупрозрачные: обои под окном окрашивают их так же, как фон (88/72/40 над 48/36/10)
+    const Color gray = dark ? Color{1, 1, 1, d.trafficGrayDark} : Color{0, 0, 0, d.trafficGrayLight};
     for (int i = 0; i < count; ++i) {
         const float cx = P(d.trafficX) + i * P(d.trafficPitch);
         // Зелёная («во весь экран») у этих окон недоступна — как у окон, которые нельзя развернуть
-        const bool disabled = i == 2;
+        const bool disabled = i == 2 || (i == 1 && !minimizable_);
         const bool lit = (active_ || trafficHover_) && !disabled;
-        Color c = lit ? lights[i] : pal.trafficInactive;
-        // Кромка 1 px [M] (снимки Mac): у цветной — насыщеннее середины, у серой — чуть светлее в тёмном и темнее в светлом
-        Color r = lit ? rims[i] : mixC(c, env_.cfg->isDark() ? Color{1, 1, 1, 1} : Color{0, 0, 0, 1}, 0.03f);
+        if (!lit) { // серая — ровная, без кромки
+            d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), dia / 2, dia / 2), col(gray, a));
+            continue;
+        }
+        Color c = lights[i];
+        // Кромка 1 px [M] (снимки Mac): у цветной — насыщеннее середины
+        Color r = rims[i];
         if (trafficPress_ == i) c = mixC(c, Color{0, 0, 0, 1}, 0.18f), r = mixC(r, Color{0, 0, 0, 1}, 0.18f);
         d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), dia / 2, dia / 2), col(c, a));
         const float rw = std::max(1.0f, P(1.0f));
@@ -121,15 +186,15 @@ std::vector<RECT> TahoeWindow::hitRects() { return {RECT{0, 0, (LONG)std::ceil(w
 RectF TahoeWindow::trafficRect() const {
     const auto& d = env_.cfg->theme().desktopWindows;
     const int count = panel_ ? 1 : 3;
-    return RectF{pt(d.trafficX) - pt(d.traffic) / 2 - pt(3), titleHeight() / 2 - pt(d.traffic) / 2 - pt(3),
+    return RectF{pt(d.trafficX) - pt(d.traffic) / 2 - pt(3), trafficCy() - pt(d.traffic) / 2 - pt(3),
                  pt(d.trafficPitch) * (count - 1) + pt(d.traffic) + pt(6), pt(d.traffic) + pt(6)};
 }
 
 int TahoeWindow::trafficAt(float x, float y) const {
     const auto& d = env_.cfg->theme().desktopWindows;
-    const int count = panel_ ? 1 : 2; // зелёная недоступна
+    const int count = panel_ || !minimizable_ ? 1 : 2; // зелёная недоступна (и жёлтая, если окно не сворачивается)
     for (int i = 0; i < count; ++i) {
-        const float cx = pt(d.trafficX) + i * pt(d.trafficPitch), cy = titleHeight() / 2;
+        const float cx = pt(d.trafficX) + i * pt(d.trafficPitch), cy = trafficCy();
         if (std::hypot(x - cx, y - cy) <= pt(d.traffic) * 0.5f + pt(2)) return i;
     }
     return -1;

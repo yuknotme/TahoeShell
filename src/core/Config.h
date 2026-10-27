@@ -70,6 +70,7 @@ struct GlassStyle {
     // причём добавкой серого (насыщенность падает 0.89 → 0.80), а светлый сжимается лишь на adaptAmount
     float adaptAmountDark = -1.0f;    // сила подъёма тёмного фона; < 0 — как adaptAmount
     float shadowRadius = 12.0f;
+    float shadowSigma = 0, shadowSpread = 0; // > 0 — гауссова тень с этим σ (pt), контур шире формы на spread (pt, < 0 — уже)
     float shadowOpacity = 0.10f;
     float shadowOffsetY = 3.0f;
     // Материал окна [M] (галерея «Изменить элементы управления» Tahoe над обоями Mac пользователя): размытые обои
@@ -451,7 +452,10 @@ struct GalleryTheme {
 // «Параметры вида» и «Быстрый просмотр». Окно: заголовок 28, светофор Ø13.5 через 23 (центр первого — в 14.5 от
 // левого края), заголовок 13 pt; у панели — только «закрыть» и мелкий серый заголовок
 struct DesktopWindowsTheme {
-    float titleHeight = 28, traffic = 13.5f, trafficPitch = 23, trafficX = 14.5f, titleSize = 13, radius = 16;
+    float titleHeight = 28, traffic = 14, trafficPitch = 23, trafficX = 16.5f, titleSize = 13, radius = 19.5f;
+    // [M] «Об этом Mac»: кнопки 14, центры в 16.5 / 39.5 / 62.5 от края и в 15.5 от верха; серые (недоступная, окно не в
+    // фокусе) — полупрозрачные: белый 0.17 в тёмном (обои окрашивают их, как фон), чёрный 0.1 в светлом
+    float trafficY = 15.5f, trafficGrayDark = 0.21f, trafficGrayLight = 0.1f;
     float panelTitleHeight = 22, panelTitleSize = 11;
     // «Свойства»: ширина 276; шапка — значок 32, имя и размер 13 полужирным, «Изменен:» 11; разделы с треугольником,
     // подписи справа до колонки 108, текст 12 через 17, превью до 150
@@ -468,6 +472,30 @@ struct DesktopWindowsTheme {
     float viewSmallDoc = 14, viewSmallDocX = 26, viewBigDoc = 28, viewBigDocRight = 35;
     // «Быстрый просмотр»: картинка до 512 pt, окно не больше 0.7 рабочей области
     float quickLook = 512, quickLookScreen = 0.7f;
+    // «Об этом компьютере» [M] «Запись экрана — 2026-10-25 в 23.53.43.mov» (Mac пользователя, 1 pt = 1 px): окно 327 ×
+    // 516 (высота — по содержимому), верх — в aboutTop доли свободного места экрана; картинка устройства 150 с верха 94;
+    // модель 22 жирным (базовая линия 252.5), под ней 10 (270.5); строки 11: подписи по правому краю до 125, значения
+    // с 135, первая базовая линия 305.5, перенос через 14, следующая строка — через 16; кнопка «Подробнее…» 24 высотой
+    // через 24.5 под последней строкой, текст 13, поля 13; копирайт 11 через 14, первая строка — в 49.5 под верхом
+    // кнопки, низ окна — 32 под последней
+    float aboutWidth = 327, aboutTop = 0.25f, aboutImageTop = 94, aboutImageWidth = 150;
+    float aboutTitleSize = 22, aboutTitleBaseline = 252.5f, aboutSubtitleSize = 10, aboutSubtitleBaseline = 270.5f;
+    float aboutTextSize = 11, aboutLabelRight = 125, aboutValueX = 135, aboutValueRight = 24, aboutFirstBaseline = 305.5f, aboutLine = 14, aboutRowGap = 2;
+    float aboutButtonGap = 24.5f, aboutButtonHeight = 24, aboutButtonTextSize = 13, aboutButtonPadH = 13, aboutButtonRadius = 7;
+    float aboutCopyrightSize = 11, aboutCopyrightTop = 49.5f, aboutCopyrightLine = 14, aboutBottom = 32;
+    // Кромка окна [M] «Об этом Mac»: внутри светлая линия 1 px — по верху ярче (тёмное: белый 0.42 по верху, 0.3 по бокам),
+    // снаружи тёмная 1 px (чёрный 0.85); светлое оформление — белая 0.35 по верху, чёрная 0.22 по бокам, снаружи 0.12
+    // В тёмном светлая кромка прибавляется к фону (plus-lighter, как у Mac — цвет фона в ней сохраняется): rim*Dark — сколько
+    float rimTopDark = 0.35f, rimSideDark = 0.32f, outlineDark = 0.9f, rimTopLight = 0.35f, rimSideLight = 0.22f, outlineLight = 0.12f;
+    // [M] Фон «Об этом Mac» — обои под окном, размытые гауссом aboutBlur (σ, pt) далеко за его края, в CIELAB:
+    // L' = lab[0]·L + lab[1], a' = lab[2]·a + lab[3], b' = lab[2]·b + lab[4] (среднее — в линейном свете)
+    float aboutBlur = 128;
+    float aboutRefresh = 0.25f; // с: живые обои — фон окна пересчитывается по новым кадрам не чаще
+    // [M] Тень окна «Об этом Mac» — гауссова: {плотность, σ, сдвиг вниз, насколько контур шире окна (< 0 — уже)}, pt;
+    // в светлом оформлении плотность × shadowLight
+    float shadow[4] = {0.92f, 23, 16, -7};
+    float shadowLight = 0.6f;
+    float aboutLabDark[5] = {0.109f, 9.98f, 0.306f, 1.27f, 2.52f}, aboutLabLight[5] = {0.1032f, 87.61f, 0.0956f, 0.30f, -0.40f};
 };
 
 // Переключатель программ (Alt+Tab ≈ Cmd+Tab) [M] rec23-cmd-tab.mov (Mac пользователя, 1 pt = 1 px): панель по центру
@@ -850,6 +878,12 @@ struct Motion {
     struct {
         double showDelay = 0.1, fadeOut = 0.21;
     } appSwitcher;
+    // Окна оболочки на TahoeWindow («Об этом компьютере», «Свойства», «Параметры вида») [M] «Об этом Mac»: появляются,
+    // вырастая из openScale и проявляясь (open), уходят, уменьшаясь к closeScale и угасая (close)
+    struct {
+        SpringParams open{0.20, 1.0}, close{0.12, 1.0};
+        double openScale = 0.92, closeScale = 0.96;
+    } windows;
     // Ползунок — один на всю оболочку (ui/Slider.h): зажатая ручка становится стеклом и обратно
     struct {
         SpringParams knobGlass{0.12, 1.0};

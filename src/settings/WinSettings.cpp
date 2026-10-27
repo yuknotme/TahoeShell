@@ -250,6 +250,41 @@ std::wstring formatBytes(uint64_t b) {
     return lang::number(b / 1e3, 0) + L" " + lang::tr(L"КБ");
 }
 
+std::wstring memoryDescription() {
+    // SMBIOS, структуры 17 (Memory Device): тип памяти — смещение 0x12, частота — 0x15, настроенная частота — 0x20
+    std::wstring total = formatBytes(memoryBytes());
+    const UINT size = GetSystemFirmwareTable('RSMB', 0, nullptr, 0);
+    if (!size) return total;
+    std::vector<uint8_t> buf(size);
+    if (GetSystemFirmwareTable('RSMB', 0, buf.data(), size) != size || size < 8) return total;
+    const uint32_t len = *reinterpret_cast<const uint32_t*>(buf.data() + 4);
+    const uint8_t* p = buf.data() + 8;
+    const uint8_t* end = p + std::min<uint32_t>(len, size - 8);
+    unsigned speed = 0;
+    uint8_t type = 0;
+    while (p + 4 <= end) {
+        const uint8_t t = p[0], hl = p[1];
+        if (t == 17 && hl >= 0x17 && p + hl <= end) {
+            const uint16_t sz = *reinterpret_cast<const uint16_t*>(p + 0x0C);
+            if (sz != 0 && sz != 0xFFFF) { // модуль установлен
+                const unsigned s = *reinterpret_cast<const uint16_t*>(p + 0x15);
+                const unsigned cs = hl >= 0x22 ? *reinterpret_cast<const uint16_t*>(p + 0x20) : 0;
+                speed = std::max(speed, cs ? cs : s);
+                if (!type) type = p[0x12];
+            }
+        }
+        const uint8_t* q = p + hl;
+        while (q + 1 < end && !(q[0] == 0 && q[1] == 0)) ++q;
+        p = q + 2;
+        if (t == 127) break;
+    }
+    const wchar_t* kind = type == 0x18 ? L"DDR3" : type == 0x1A ? L"DDR4" : type == 0x1B ? L"LPDDR" : type == 0x1C ? L"LPDDR2"
+                        : type == 0x1D ? L"LPDDR3" : type == 0x1E ? L"LPDDR4" : type == 0x22 ? L"DDR5" : type == 0x23 ? L"LPDDR5" : nullptr;
+    if (speed) total += L" " + std::to_wstring(speed) + L" MHz";
+    if (kind) total += std::wstring(L" ") + kind;
+    return total;
+}
+
 std::wstring biosSerial() {
     // SMBIOS, структура 1 (System Information): серийный номер — строка по номеру в смещении 7
     const UINT size = GetSystemFirmwareTable('RSMB', 0, nullptr, 0);
@@ -297,6 +332,32 @@ std::wstring currentWallpaper() {
     wchar_t buf[MAX_PATH * 2] = {};
     SystemParametersInfoW(SPI_GETDESKWALLPAPER, (UINT)std::size(buf), buf, 0);
     return buf;
+}
+
+// Обои этого монитора. [M] 27.10.2026: у пользователя на мониторах разные обои — общий путь (GetWallpaper без монитора)
+// тогда пуст, и на картинке устройства был сплошной цвет; поэтому — по монитору (его прямоугольник), иначе общий
+std::wstring monitorWallpaper(const RECT& monitor) {
+    ComPtr<IDesktopWallpaper> dw;
+    if (SUCCEEDED(CoCreateInstance(CLSID_DesktopWallpaper, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&dw)))) {
+        UINT n = 0;
+        dw->GetMonitorDevicePathCount(&n);
+        for (UINT i = 0; i < n; ++i) {
+            LPWSTR id = nullptr;
+            RECT r{};
+            if (FAILED(dw->GetMonitorDevicePathAt(i, &id)) || !id) continue;
+            std::wstring path;
+            if (SUCCEEDED(dw->GetMonitorRECT(id, &r)) && EqualRect(&r, &monitor)) {
+                LPWSTR p = nullptr;
+                if (SUCCEEDED(dw->GetWallpaper(id, &p)) && p) {
+                    path = p;
+                    CoTaskMemFree(p);
+                }
+            }
+            CoTaskMemFree(id);
+            if (!path.empty()) return path;
+        }
+    }
+    return currentWallpaper();
 }
 
 COLORREF desktopColor() {

@@ -6,7 +6,8 @@
     {
       "title": "@logo",
       "items": [
-        { "title": "Об этом компьютере", "open": "ms-settings:about", "icon": "desktopcomputer" },
+        // [M] «Об этом Mac» — своё окно оболочки (src/ui/AboutWindow), «Подробнее…» в нём — «Системные настройки»
+        { "title": "Об этом компьютере", "action": "about-computer", "icon": "desktopcomputer" },
         "-",
         { "title": "Системные настройки…", "open": "ms-settings:", "shortcut": "Ctrl+,", "icon": "gearshape" },
         { "title": "App Store…", "open": "ms-windows-store:", "icon": "bag" },

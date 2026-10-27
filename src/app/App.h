@@ -21,6 +21,7 @@
 #include "ui/ControlGallery.h"
 #include "ui/DesktopMenu.h"
 #include "ui/InfoWindow.h"
+#include "ui/AboutWindow.h"
 #include "ui/ViewOptionsWindow.h"
 #include "ui/ControlGhost.h"
 #include "ui/Controls.h"
@@ -141,6 +142,7 @@ private:
     void showAddControlMenu(ControlId id, ControlSize size, POINT anchor);
     void showModuleMenu(ControlId id, ControlSize current, POINT at); // правая кнопка на модуле Пункта управления
     void showInfo(const std::wstring& parsing);                     // «Свойства» объекта (меню рабочего стола)
+    void showAbout();                                               // «Об этом компьютере» — на мониторе под курсором
     void galleryDrag(ControlGallery::Drag drag, ControlId id, ControlSize size, POINT screen);
     void menuBarControl(MenuBar* bar, ControlId id, const RECT& icon);
     void updateStats(); // опрашивать датчики «Системы», только пока её показания где-то видны
@@ -228,6 +230,8 @@ private:
     ControlGallery gallery_;
     DesktopMenu desktopMenu_;                            // правый клик по рабочему столу — меню Finder
     std::vector<std::unique_ptr<InfoWindow>> infos_;     // окна «Свойства» (по одному на объект, как в Finder)
+    AboutWindow about_;                                  // «Об этом компьютере» (меню-логотип)
+    std::vector<std::pair<HMONITOR, std::unique_ptr<Backdrop>>> wallBackdrops_; // фон «только обои» для его цвета фона
     ViewOptionsWindow viewOptions_;                      // «Параметры вида» рабочего стола
     QuickLookWindow quickLook_;                          // «Быстрый просмотр»
     GlassPopup::Env popupEnv_{};

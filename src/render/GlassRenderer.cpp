@@ -246,7 +246,10 @@ void GlassRenderer::draw(ID3D11RenderTargetView* rtv, UINT surfaceW, UINT surfac
     cb.light[2] = style.specular;
     cb.light[3] = style.rimWidth * scale;
     cb.extra[0] = style.rim;
-    cb.extra[1] = style.shadowRadius * scale;
+    // Гауссова тень: поле под неё (вершинный шейдер берёт 2·extra.y) — 3σ и запас контура
+    cb.extra[1] = style.shadowSigma > 0 ? (style.shadowSigma * 1.5f + std::max(0.0f, style.shadowSpread) * 0.5f) * scale : style.shadowRadius * scale;
+    cb.blob[1] = style.shadowSigma * scale;
+    cb.blob[2] = style.shadowSpread * scale;
     cb.extra[2] = style.shadowOpacity;
     cb.extra[3] = style.shadowOffsetY * scale;
     cb.outline[0] = style.outline.r;

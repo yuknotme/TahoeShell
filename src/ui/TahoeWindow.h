@@ -13,8 +13,9 @@ public:
         windowMode = true;
         dismissOnOutsideClick = false;
     }
-    // Размер в pt; at — левый верхний угол на экране (без него — по центру монитора)
-    void openWindow(const MonitorInfo& monitor, SIZE sizePt, std::optional<POINT> at = std::nullopt);
+    // Размер в pt; at — левый верхний угол на экране (без него — по центру монитора); backdrop — фон под окном (сплошной
+    // фон окна его не показывает — нужен, чтобы знать цвет обоев под окном, backdropAverage)
+    void openWindow(const MonitorInfo& monitor, SIZE sizePt, std::optional<POINT> at = std::nullopt, Backdrop* backdrop = nullptr);
     // Новая высота (pt) — окно растёт или сжимается вниз от заголовка (свернули раздел)
     void setHeightPt(float hPt);
     std::function<void()> onClosed;
@@ -24,6 +25,9 @@ protected:
     bool titleRaw_ = false;         // заголовок — имя файла (или уже собранная строка с ним): без перевода
     ComPtr<ID2D1Bitmap> titleIcon_; // значок слева от заголовка
     bool panel_ = false;            // панель: только «закрыть», мелкий серый заголовок («Параметры вида»)
+    bool minimizable_ = true;       // false — жёлтая кнопка серая и не нажимается (как у «Об этом Mac»)
+    // Цвет фона вместо palette.windowBackground (у «Об этом компьютере» — с оттенком обоев); пусто — обычный
+    std::optional<Color> background_;
     float width_ = 0, height_ = 0;  // px
     bool active_ = true;
 
@@ -32,6 +36,9 @@ protected:
     virtual bool bodyKey(UINT msg, WPARAM wp) { return false; }
     virtual bool bodyTick(double dt) { return false; }
     float titleHeight() const;    // px
+    float trafficCy() const;      // середина светофора по высоте, px
+    float appearScale(float a) const; // масштаб окна при появлении и уходе (motion.windows)
+    float shadowExtentPt() const override; // гауссова тень окна (desktopWindows.shadow)
     ID2D1SolidColorBrush* col(Color c, float a);
     ComPtr<ID2D1Bitmap> makeBitmap(const struct IconImage& img); // картинка значка → D2D (в потоке интерфейса)
 

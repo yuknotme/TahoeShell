@@ -268,7 +268,18 @@ bool builtinActionAvailable(const std::string& name, HWND fg, WindowTracker* tra
     return true;
 }
 
+namespace {
+std::function<void()> g_aboutComputer;
+} // namespace
+
+void setAboutComputerHook(std::function<void()> hook) { g_aboutComputer = std::move(hook); }
+
 bool runBuiltinAction(const std::string& name, HWND fg, WindowTracker* tracker) {
+    if (name == "about-computer") {
+        if (g_aboutComputer) g_aboutComputer();
+        else openShellPath(L"ms-settings:about");
+        return true;
+    }
     for (const Tile& t : kTiles)
         if (name == t.name) {
             placeFraction(fg, t.x, t.y, t.w, t.h);
