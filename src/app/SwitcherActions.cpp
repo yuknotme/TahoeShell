@@ -81,9 +81,8 @@ void App::appSwitcherKey(WPARAM key) {
             for (HWND w : a->windows) closeWindow(w);
         break;
     case K::Hide:
-        // ⌘H: окна выбранной программы — в Dock
-        if (const AppSwitcher::App* a = switcher_.selected())
-            for (HWND w : a->windows) minimizeWindow(w);
+        // ⌘H: выбранная программа скрывается (Dock::hideWindows)
+        if (const AppSwitcher::App* a = switcher_.selected()) hideWindows(a->windows);
         break;
     }
 }

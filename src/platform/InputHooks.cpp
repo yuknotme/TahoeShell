@@ -69,6 +69,19 @@ void InputHooks::setTopEdge(bool on) {
     if (threadId_) PostThreadMessageW(threadId_, kMsgUpdate, 0, 0);
 }
 
+void InputHooks::setDockEdges(const std::vector<RECT>& zones) {
+    {
+        std::lock_guard lock(dockEdgesMutex_);
+        if (zones.size() == dockEdges_.size() &&
+            std::equal(zones.begin(), zones.end(), dockEdges_.begin(), [](const RECT& a, const RECT& b) { return EqualRect(&a, &b); }))
+            return;
+        dockEdges_ = zones;
+    }
+    dockEdgeIn_ = -1; // зоны сменились: где курсор — сообщить заново при следующем движении
+    if (dockEdgesOn_.exchange(!zones.empty()) == !zones.empty()) return;
+    if (threadId_) PostThreadMessageW(threadId_, kMsgUpdate, 0, 0);
+}
+
 void InputHooks::setTitleDoubleClick(bool on) {
     title_ = on;
     if (threadId_) PostThreadMessageW(threadId_, kMsgUpdate, 0, 0);
@@ -124,7 +137,8 @@ void InputHooks::threadMain() {
 void InputHooks::updateHooks() {
     HINSTANCE inst = GetModuleHandleW(nullptr);
     // Клавиатура: пока открыто меню, и всегда при своём меню рабочего стола (клавиша меню, Shift+F10)
-    const bool wantMouse = menu_ || popup_ || moves_ || desktop_ || corners_ || topEdge_ || title_ || wallpaper_ || mouseShortcuts_ || minimize_,
+    const bool wantMouse = menu_ || popup_ || moves_ || desktop_ || corners_ || topEdge_ || dockEdgesOn_ || title_ || wallpaper_ ||
+                           mouseShortcuts_ || minimize_,
                wantKeys = menu_ || desktop_ || keyShortcuts_ || switcher_ || minimize_;
     if (wantMouse && !mouse_) {
         mouse_ = SetWindowsHookExW(WH_MOUSE_LL, mouseProc, inst, 0);
@@ -429,6 +443,22 @@ bool InputHooks::onMouse(WPARAM wp, const MSLLHOOKSTRUCT& m) {
                     topIn_ = false;
                     post(WM_APP_TOP_EDGE, 0, pt);
                 }
+            }
+        }
+        // Край экрана у Dock: вошёл в зону — Dock (или переезд Dock на этот монитор), ушёл из всех — тоже сообщить
+        if (!injected && dockEdgesOn_.load()) {
+            int in = -1;
+            {
+                std::lock_guard lock(dockEdgesMutex_);
+                for (size_t i = 0; i < dockEdges_.size(); ++i)
+                    if (PtInRect(&dockEdges_[i], m.pt)) {
+                        in = (int)i;
+                        break;
+                    }
+            }
+            if (in != dockEdgeIn_) {
+                dockEdgeIn_ = in;
+                post(WM_APP_DOCK_EDGE, (WPARAM)(in + 1), pt);
             }
         }
         if (rightDesktop_ && !rightDrag_ &&

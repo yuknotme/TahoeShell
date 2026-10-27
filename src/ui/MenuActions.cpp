@@ -164,16 +164,17 @@ void sendKeys(const KeyCombo& k) {
 
 bool runBuiltinAction(const std::string& name, HWND fg, WindowTracker* tracker) {
     if (name == "hide-app") {
-        for (HWND w : appWindows(fg, tracker)) minimizeWindow(w);
+        hideWindows(appWindows(fg, tracker));
     } else if (name == "hide-others") {
         auto mine = appWindows(fg, tracker);
+        std::vector<HWND> others;
         if (tracker)
             for (auto& w : tracker->windows())
-                if (std::find(mine.begin(), mine.end(), w.hwnd) == mine.end()) minimizeWindow(w.hwnd);
+                if (std::find(mine.begin(), mine.end(), w.hwnd) == mine.end()) others.push_back(w.hwnd);
+        hideWindows(others);
     } else if (name == "show-all") {
-        if (tracker)
-            for (auto& w : tracker->windows())
-                if (IsIconic(w.hwnd)) ShowWindowAsync(w.hwnd, SW_SHOWNOACTIVATE);
+        // [M] «Показать все» у Mac возвращает скрытые программы (свёрнутые окна остаются в Dock)
+        showHiddenWindows();
     } else if (name == "quit-app") {
         for (HWND w : appWindows(fg, tracker)) closeWindow(w);
     } else if (name == "about-app") {
@@ -186,7 +187,10 @@ bool runBuiltinAction(const std::string& name, HWND fg, WindowTracker* tracker) 
     } else if (name == "minimize") {
         if (fg) minimizeWindow(fg);
     } else if (name == "zoom") {
-        if (fg) ShowWindowAsync(fg, IsZoomed(fg) ? SW_RESTORE : SW_MAXIMIZE);
+        if (fg) {
+            if (IsZoomed(fg)) PostMessageW(fg, WM_SYSCOMMAND, SC_RESTORE, 0); // развёрнутое — обычный размер (и у окна администратора)
+            else showWindowCommand(fg, SW_MAXIMIZE);
+        }
     } else if (name == "bring-all-front") {
         auto wins = appWindows(fg, tracker);
         for (auto it = wins.rbegin(); it != wins.rend(); ++it) activateWindow(*it);

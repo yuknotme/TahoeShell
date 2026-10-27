@@ -14,6 +14,7 @@
 #include "render/SettingsIcon.h"
 #include "platform/CaptureVisibility.h"
 #include "platform/InputHooks.h"
+#include "platform/WindowAnimations.h"
 #include "platform/UiSounds.h"
 #include "ui/MenuActions.h"
 #include "platform/Monitors.h"
@@ -31,7 +32,10 @@ constexpr UINT_PTR kTimerControls = 6;   // лупа, экранный дикт�
 constexpr UINT_PTR kTimerSnapshotCc = 7; // снимок: Пункт управления уже открыт — открыть подробную панель
 constexpr UINT_PTR kTimerSnapshotQuit = 8; // снимок: страховка — выйти, даже если какое-то окно так и не перерисовалось
 constexpr int kHotkeyQuit = 1;
-constexpr int kHotkeySpotlight = 2;
+constexpr int kHotkeySpotlight = 2;     // сочетание из настроек
+constexpr int kHotkeySpotlightAlt = 3;  // запасное, пока сочетание из настроек занято другой программой
+constexpr UINT_PTR kTimerDockMove = 11;   // курсор задержался у края другого монитора — Dock переезжает (moveDockTo)
+constexpr UINT_PTR kTimerHotkeyRetry = 10; // сочетание Spotlight занято — попробовать снова (событие «освободилось» нет)
 App* g_app = nullptr;
 Taskbar* g_taskbar = nullptr;
 HWND g_appWnd = nullptr;
@@ -172,8 +176,17 @@ void App::checkMonitors(bool force) {
     auto old = std::move(backdrops_);
     backdrops_.clear();
     createDisplays();
-    dockMonitor_ = primaryMonitor();
+    // Dock остаётся на своём мониторе, если тот ещё подключён (переехал туда за курсором), иначе — на основной
+    MonitorInfo keep = primaryMonitor();
+    if (cfg_.theme().dock.followCursor)
+        for (const MonitorInfo& m : monitors_)
+            if (m.device == dockMonitor_.device) keep = m;
+    dockMonitor_ = keep;
     dock_.setMonitor(dockMonitor_, backdropFor(dockMonitor_.handle));
+    // Dock других мониторов — заново: их фоны (старые захваты) уходят ниже
+    for (auto& d : extraDocks_) d->destroy();
+    extraDocks_.clear();
+    syncExtraDocks();
     trayHost_.setTaskbarRect(RECT{dockMonitor_.rect.left, dockMonitor_.rect.top, dockMonitor_.rect.right,
                                   dockMonitor_.rect.top + (LONG)std::round(cfg_.theme().menuBar.height * dockMonitor_.scale)});
     old.clear(); // старые захваты — после того как Dock переключился на новые
@@ -182,10 +195,226 @@ void App::checkMonitors(bool force) {
     updateImmersive();
 }
 
+// Окружение Dock: общее у всех Dock (на каждом мониторе — свой, theme.dock.monitor = "all"); стопка открывается над тем
+// Dock, из которого её открыли
+Dock::Env App::dockEnv(Dock* dock) {
+    Dock::Env env;
+    env.dev = &dev_;
+    env.cfg = &cfg_;
+    env.glass = &glass_;
+    env.icons = &icons_;
+    env.tracker = &tracker_;
+    env.menus = &menus_;
+    env.openStack = [this, dock](const std::wstring& folder, const std::wstring& title, POINT anchor, const std::string& sort) {
+        if (stack_.isOpen()) {
+            stack_.hide();
+            return;
+        }
+        menus_.closeAll(false);
+        stack_.open(folder, title, anchor, dock->monitor(), backdropFor(dock->monitor().handle), dock->edge(), sort);
+    };
+    // Снимок окна для миниатюры в Dock: последний кадр захвата окна, иначе кусок кадра экрана
+    env.captureWindow = [this](HWND h, const RECT& windowRect, const RECT& visible, const RECT& part, IconImage& img) {
+        if (captures_.readback(h, windowRect, visible, part, 384, img)) return true;
+        for (auto& b : backdrops_)
+            if (b->readScreen(part, 384, img)) return true;
+        return false;
+    };
+    env.captureFrame = [this](HWND h, const RECT& windowRect, const RECT& visible, const RECT& part, ComPtr<ID3D11Texture2D>& tex, RECT& crop) {
+        if (captures_.copyFrame(h, windowRect, visible, part, tex, crop)) return true;
+        for (auto& b : backdrops_)
+            if (b->copyScreen(part, tex)) {
+                // Кусок кадра монитора — только то, что на нём (за краем монитора — обрезан)
+                D3D11_TEXTURE2D_DESC d{};
+                tex->GetDesc(&d);
+                crop = RECT{0, 0, (LONG)d.Width, (LONG)d.Height};
+                return true;
+            }
+        return false;
+    };
+    env.captureFrames = [this](HWND h) -> uint64_t {
+        const WindowCapture* c = captures_.get(h);
+        return c ? c->frameCount() : 0;
+    };
+    env.freshContent = [this](HWND h, ULONGLONG since) -> int {
+        const WindowCapture* c = captures_.get(h);
+        if (!c) return GetTickCount64() - since > 400 ? -1 : 0; // захват ещё запускается; так и нет — не узнать
+        if (c->lastFrameAt() <= since) return 0;
+        return captures_.frameLooksBlank(h) ? 2 : 1;
+    };
+    env.frameBlank = [this](HWND h) { return captures_.get(h) && captures_.frameLooksBlank(h); };
+    env.windowGrid = [this](HWND h, const RECT& part, std::vector<uint8_t>& grid) {
+        RECT wr{}, vis{};
+        if (!GetWindowRect(h, &wr)) return false;
+        if (FAILED(DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &vis, sizeof(vis)))) vis = wr;
+        return captures_.frameGrid(h, wr, vis, part, Dock::kRevealGridCols, Dock::kRevealGridRows, grid);
+    };
+    env.setUser = [this](const std::string& path, Json value) {
+        cfg_.setUser(path, std::move(value));
+        reloadConfig();
+    };
+    env.openSettings = [this] { showSettings(L"dock"); };
+    env.appWindow = wnd_;
+    env.requestFrame = [this] { requestFrame(); };
+    // Список закреплённых сменился в одном Dock (перетащили, убрали, добавили разделитель) — остальные перечитывают его
+    env.pinnedChanged = [this, dock] {
+        forDocks([dock](Dock& d) {
+            if (&d != dock) d.reloadPinned();
+        });
+    };
+    return env;
+}
+
+// ───────────────────────────── край экрана у Dock, переезд Dock ─────────────────────────────
+
+void App::updateDockEdges() {
+    std::vector<RECT> zones;
+    std::vector<Dock*> docks;
+    std::vector<HMONITOR> mons;
+    // У каждого Dock — полоса у края вдоль него, пока он спрятан
+    forDocks([&](Dock& d) {
+        zones.push_back(d.edgeZone());
+        docks.push_back(&d);
+        mons.push_back(d.monitorHandle());
+        if (IsRectEmpty(&zones.back())) d.edgeTouch(false); // не прячется — край ему не нужен
+    });
+    // [M] Как у Mac (theme.dock.monitor = "follow"): Dock один, а курсор, задержавшийся у того же края другого монитора,
+    // уводит его туда — полоса в 2 px во всю длину края. В самопроверке — нет (её окна и проверки — на мониторе Dock)
+    if (cfg_.theme().dock.followCursor && extraDocks_.empty() && monitors_.size() > 1 && opts_.selfTestDir.empty() &&
+        opts_.genieLabDir.empty()) {
+        const DockEdge e = dock_.edge();
+        for (const MonitorInfo& m : monitors_) {
+            if (m.handle == dockMonitor_.handle) continue;
+            const RECT& r = m.rect;
+            zones.push_back(e == DockEdge::Left    ? RECT{r.left, r.top, r.left + 2, r.bottom}
+                            : e == DockEdge::Right ? RECT{r.right - 2, r.top, r.right, r.bottom}
+                                                   : RECT{r.left, r.bottom - 2, r.right, r.bottom});
+            docks.push_back(nullptr);
+            mons.push_back(m.handle);
+        }
+    }
+    const bool any = std::any_of(zones.begin(), zones.end(), [](const RECT& z) { return !IsRectEmpty(&z); });
+    dockEdgeMonitors_ = std::move(mons);
+    dockEdgeDocks_ = std::move(docks);
+    InputHooks::get().setDockEdges(any ? zones : std::vector<RECT>{});
+}
+
+void App::moveDockTo(HMONITOR handle) {
+    if (handle == dockMonitor_.handle || !cfg_.theme().dock.followCursor) return;
+    POINT p{};
+    GetCursorPos(&p);
+    if (MonitorFromPoint(p, MONITOR_DEFAULTTONULL) != handle) return; // курсор уже ушёл с того монитора
+    for (const MonitorInfo& m : monitors_) {
+        if (m.handle != handle) continue;
+        TLOG("dock: moves to %s (the pointer stayed at its edge)", narrow(m.device).c_str());
+        menus_.closeAll(false);
+        if (stack_.isOpen()) stack_.hide();
+        dockMonitor_ = m;
+        dock_.moveTo(m, backdropFor(m.handle));
+        armActive(GetForegroundWindow()); // картинка активного окна наготове — на мониторе Dock
+        updateImmersive();
+        updateLayers();
+        requestFrame();
+        return;
+    }
+}
+
+// ───────────────────────────── Dock на каждом мониторе ─────────────────────────────
+
+void App::syncExtraDocks() {
+    // Самопроверка, лаборатория и снимки — с одним Dock (их окна и замеры — на мониторе Dock)
+    const bool all = cfg_.theme().dock.allMonitors && opts_.selfTestDir.empty() && opts_.genieLabDir.empty() && opts_.snapshotPath.empty();
+    std::vector<MonitorInfo> want;
+    if (all)
+        for (const MonitorInfo& m : monitors_)
+            if (m.handle != dockMonitor_.handle) want.push_back(m);
+    const size_t before = extraDocks_.size();
+    std::erase_if(extraDocks_, [&](std::unique_ptr<Dock>& d) {
+        const bool keep = std::any_of(want.begin(), want.end(), [&](const MonitorInfo& m) { return m.handle == d->monitorHandle(); });
+        if (!keep) d->destroy();
+        return !keep;
+    });
+    for (const MonitorInfo& m : want) {
+        if (std::any_of(extraDocks_.begin(), extraDocks_.end(), [&](auto& d) { return d->monitorHandle() == m.handle; })) continue;
+        auto d = std::make_unique<Dock>();
+        Dock::Env env = dockEnv(d.get());
+        env.backdrop = backdropFor(m.handle);
+        d->create(env, m);
+        TLOG("dock: one more on %s", narrow(m.device).c_str());
+        extraDocks_.push_back(std::move(d));
+    }
+    if (extraDocks_.size() != before || !extraDocks_.empty()) {
+        armActive(GetForegroundWindow());
+        updateImmersive();
+        requestFrame();
+    }
+}
+
+Dock& App::dockOn(HMONITOR monitor) {
+    for (auto& d : extraDocks_)
+        if (d->monitorHandle() == monitor) return *d;
+    return dock_;
+}
+
+Dock& App::dockFor(HWND window) {
+    if (extraDocks_.empty() || !window) return dock_;
+    HWND root = GetAncestor(window, GA_ROOT);
+    if (!root) root = window;
+    Dock* owner = nullptr;
+    forDocks([&](Dock& d) {
+        if (!owner && d.ownsWindow(root)) owner = &d;
+    });
+    if (owner) return *owner;
+    // Свёрнутое окно стоит за краем экрана — его монитор там, где оно стояло
+    if (IsIconic(root)) {
+        WINDOWPLACEMENT wp{sizeof(wp)};
+        if (GetWindowPlacement(root, &wp)) return dockOn(MonitorFromRect(&wp.rcNormalPosition, MONITOR_DEFAULTTONEAREST));
+    }
+    return dockOn(MonitorFromWindow(root, MONITOR_DEFAULTTONEAREST));
+}
+
+void App::armActive(HWND window) {
+    Dock& owner = extraDocks_.empty() || !window ? dock_ : dockOn(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST));
+    forDocks([&owner](Dock& d) {
+        if (&d != &owner) d.armMinimize(nullptr);
+    });
+    owner.armMinimize(window);
+}
+
 // ───────────────────────────── «Погружение» ─────────────────────────────
 // По мотивам MyDockFinder (запись пользователя): развёрнутое окно — во весь экран под строкой меню, строка меню — его верх,
 // растянутый вверх, Dock уходит, пока окно впереди, и выезжает от края экрана. Как у Mac (окно до Dock, строка над
 // обоями) — когда режим выключен
+
+namespace {
+
+// [M] Развёрнутое окно — или окно, которое программа сама растянула на всю рабочую область, не помечая «развёрнутым»
+// (свои кнопки заголовка у части программ; «Заполнить экран» двойным нажатием на заголовок): строка меню и Dock видят их
+// одинаково, как Mac. Раньше — только IsZoomed: у таких программ строка меню не перенимала цвет окна (пользователь).
+// Окно во весь монитор (игра, видео) — не «развёрнутое»: его прячет режим полного экрана
+bool looksMaximized(HWND h) {
+    if (IsZoomed(h)) return true;
+    if (GetWindowLongW(h, GWL_STYLE) & WS_CHILD) return false;
+    RECT r{};
+    if (FAILED(DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof(r)))) GetWindowRect(h, &r);
+    MONITORINFO mi{sizeof(mi)};
+    if (!GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONULL), &mi)) return false;
+    const RECT& w = mi.rcWork;
+    const bool fills = r.left <= w.left + 2 && r.top <= w.top + 2 && r.right >= w.right - 2 && r.bottom >= w.bottom - 2;
+    const bool wholeMonitor = r.top <= mi.rcMonitor.top && r.bottom >= mi.rcMonitor.bottom;
+    return fills && !wholeMonitor;
+}
+
+// Окно программы для «Погружения»: окно панели задач или растянутое на рабочую область (у части программ главное окно
+// принадлежит скрытому владельцу — панели задач его не видно, а развёрнуто именно оно)
+bool immersiveCandidate(HWND h) {
+    if (WindowTracker::isTaskbarWindow(h)) return true;
+    const LONG ex = GetWindowLongW(h, GWL_EXSTYLE);
+    if (ex & (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE)) return false; // накладки, подсказки
+    return looksMaximized(h);
+}
+
+} // namespace
 
 HWND App::activeAppWindow() const {
     HWND fg = GetForegroundWindow();
@@ -210,12 +439,12 @@ HWND App::maximizedUnderBar(const MenuBar& bar) const {
         if (GetWindowThreadProcessId(h, nullptr) == GetCurrentThreadId()) continue; // сама оболочка
         DWORD cloaked = 0;
         if (SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) continue;
-        if (!WindowTracker::isTaskbarWindow(h)) continue; // подсказки, меню, прозрачные накладки поверх экрана
+        if (!immersiveCandidate(h)) continue; // подсказки, меню, прозрачные накладки поверх экрана
         RECT r{};
         if (FAILED(DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof(r)))) GetWindowRect(h, &r);
         RECT hit{};
         if (!IntersectRect(&hit, &r, &strip)) continue;
-        if (IsZoomed(h)) return MonitorFromWindow(h, MONITOR_DEFAULTTONULL) == m.handle ? h : nullptr;
+        if (looksMaximized(h)) return MonitorFromWindow(h, MONITOR_DEFAULTTONULL) == m.handle ? h : nullptr;
         if (r.left <= strip.left && r.right >= strip.right) return nullptr;
     }
     return nullptr;
@@ -236,22 +465,39 @@ void App::updateImmersive() {
         }
         b->setImmersive(ready);
     }
-    bool dodge = false;
-    if (on) {
-        HWND w = activeAppWindow();
-        if (w && !WindowTracker::isTaskbarWindow(w)) {
-            // Активное — не окно программы (меню значка в трее, подсказка, скрытое окно программы): Dock — как был
-            dodge = dock_.dodging();
-        } else {
-            dodge = w && !IsIconic(w) && IsZoomed(w) && MonitorFromWindow(w, MONITOR_DEFAULTTONULL) == dockMonitor_.handle;
+    // Dock уступает развёрнутому окну своего монитора: активному или — активное на другом мониторе — верхнему окну
+    // программы на своём (Dock на каждом мониторе)
+    HWND active = on ? activeAppWindow() : nullptr;
+    const bool notApp = active && !immersiveCandidate(active); // меню значка в трее, подсказка: Dock — как был
+    forDocks([&](Dock& d) {
+        bool dodge = false;
+        HWND w = nullptr;
+        if (on && notApp) {
+            dodge = d.dodging();
+        } else if (on) {
+            const HMONITOR mon = d.monitorHandle();
+            w = active && MonitorFromWindow(active, MONITOR_DEFAULTTONULL) == mon ? active : nullptr;
+            if (!w && &d != &dock_) w = topAppWindowOn(mon);
+            dodge = w && !IsIconic(w) && looksMaximized(w) && MonitorFromWindow(w, MONITOR_DEFAULTTONULL) == mon;
         }
-        if (dodge != dock_.dodging()) {
+        if (dodge != d.dodging()) {
             wchar_t cls[64] = L"";
             if (w) GetClassNameW(w, cls, 64);
-            TLOG("immersive: active window %p [%s] %s", (void*)w, narrow(cls).c_str(), dodge ? "is maximized" : "is not maximized");
+            TLOG("immersive: window %p [%s] %s", (void*)w, narrow(cls).c_str(), dodge ? "is maximized" : "is not maximized");
         }
+        d.setDodge(dodge);
+    });
+}
+
+HWND App::topAppWindowOn(HMONITOR monitor) const {
+    for (HWND h = GetTopWindow(nullptr); h; h = GetWindow(h, GW_HWNDNEXT)) {
+        if (!IsWindowVisible(h) || IsIconic(h) || GetWindowThreadProcessId(h, nullptr) == GetCurrentThreadId()) continue;
+        if (MonitorFromWindow(h, MONITOR_DEFAULTTONULL) != monitor) continue;
+        DWORD cloaked = 0;
+        if (SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) continue;
+        if (immersiveCandidate(h)) return h;
     }
-    dock_.setDodge(dodge);
+    return nullptr;
 }
 
 // ───────────────────────────── меню приложения ─────────────────────────────
@@ -344,6 +590,8 @@ bool App::init() {
     tracker_.start(wnd_); // обработчики подключаем после создания Dock
 
     taskbar_.hide();
+    // Прошлый экземпляр упал, выключив анимацию сворачивания Windows для окна администратора, — вернуть
+    if (opts_.selfTestDir.empty() && opts_.genieLabDir.empty()) winanim::restoreFromDisk();
     g_taskbar = &taskbar_;
     g_appWnd = wnd_;
     hookExplorerShow();
@@ -362,7 +610,10 @@ bool App::init() {
         RECT work = m.work;
         MONITORINFO mi{sizeof(mi)};
         if (m.handle && GetMonitorInfoW(m.handle, &mi)) work = mi.rcWork;
-        const RECT dock = dock_.monitorHandle() == m.handle ? dock_.platterScreenRect() : RECT{};
+        RECT dock{};
+        forDocks([&](Dock& d) {
+            if (d.monitorHandle() == m.handle) dock = d.platterScreenRect();
+        });
         if (!IsRectEmpty(&dock)) {
             const LONG gap = (LONG)std::lround(cfg_.theme().menu.dockGap * cfg_.scaleFor(m.scale));
             switch (dock_.edge()) {
@@ -549,69 +800,13 @@ bool App::init() {
         if (!trayHost_.start(bar)) TLOG("app: tray host failed");
     }
 
-    Dock::Env env;
-    env.dev = &dev_;
-    env.cfg = &cfg_;
-    env.glass = &glass_;
-    env.icons = &icons_;
-    env.tracker = &tracker_;
-    env.menus = &menus_;
-    env.openStack = [this](const std::wstring& folder, const std::wstring& title, POINT anchor, const std::string& sort) {
-        if (stack_.isOpen()) {
-            stack_.hide();
-            return;
-        }
-        menus_.closeAll(false);
-        stack_.open(folder, title, anchor, dockMonitor_, backdropFor(dockMonitor_.handle), dock_.edge(), sort);
-    };
-    // Снимок окна для миниатюры в Dock: последний кадр захвата окна, иначе кусок кадра экрана
-    env.captureWindow = [this](HWND h, const RECT& windowRect, const RECT& visible, const RECT& part, IconImage& img) {
-        if (captures_.readback(h, windowRect, visible, part, 384, img)) return true;
-        for (auto& b : backdrops_)
-            if (b->readScreen(part, 384, img)) return true;
-        return false;
-    };
-    env.captureFrame = [this](HWND h, const RECT& windowRect, const RECT& visible, const RECT& part, ComPtr<ID3D11Texture2D>& tex, RECT& crop) {
-        if (captures_.copyFrame(h, windowRect, visible, part, tex, crop)) return true;
-        for (auto& b : backdrops_)
-            if (b->copyScreen(part, tex)) {
-                // Кусок кадра монитора — только то, что на нём (за краем монитора — обрезан)
-                D3D11_TEXTURE2D_DESC d{};
-                tex->GetDesc(&d);
-                crop = RECT{0, 0, (LONG)d.Width, (LONG)d.Height};
-                return true;
-            }
-        return false;
-    };
-    env.captureFrames = [this](HWND h) -> uint64_t {
-        const WindowCapture* c = captures_.get(h);
-        return c ? c->frameCount() : 0;
-    };
-    env.freshContent = [this](HWND h, ULONGLONG since) -> int {
-        const WindowCapture* c = captures_.get(h);
-        if (!c) return GetTickCount64() - since > 400 ? -1 : 0; // захват ещё запускается; так и нет — не узнать
-        if (c->lastFrameAt() <= since) return 0;
-        return captures_.frameLooksBlank(h) ? 2 : 1;
-    };
-    env.frameBlank = [this](HWND h) { return captures_.get(h) && captures_.frameLooksBlank(h); };
-    env.windowGrid = [this](HWND h, const RECT& part, std::vector<uint8_t>& grid) {
-        RECT wr{}, vis{};
-        if (!GetWindowRect(h, &wr)) return false;
-        if (FAILED(DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &vis, sizeof(vis)))) vis = wr;
-        return captures_.frameGrid(h, wr, vis, part, Dock::kRevealGridCols, Dock::kRevealGridRows, grid);
-    };
-    env.setUser = [this](const std::string& path, Json value) {
-        cfg_.setUser(path, std::move(value));
-        reloadConfig();
-    };
-    env.openSettings = [this] { showSettings(L"dock"); };
-    env.appWindow = wnd_;
-    env.requestFrame = [this] { requestFrame(); };
     dockMonitor_ = primaryMonitor();
+    Dock::Env env = dockEnv(&dock_);
     env.backdrop = backdropFor(dockMonitor_.handle);
     dock_.create(env, dockMonitor_);
+    syncExtraDocks();
     tracker_.onChanged = [this] {
-        dock_.onWindowsChanged();
+        forDocks([](Dock& d) { d.onWindowsChanged(); });
         if (switcher_.choosing()) switcher_.refresh(switcherApps(switcherMonitor_)); // Q закрыл программу — её значок уходит
         if (menuWindow_ && !IsWindow(menuWindow_)) updateAppMenus(GetForegroundWindow());
         // «Погружение» — раньше фона: строка, которая уходит с окна, гаснет с его последним кадром (MenuBar::setImmersive)
@@ -621,31 +816,36 @@ bool App::init() {
     tracker_.onMoved = [this] {
         updateImmersive(); // развернули, вернули, сдвинули к верху экрана
         updateLayers();
-        dock_.preparedMoved();
-        dock_.armedMoved();
+        forDocks([](Dock& d) {
+            d.preparedMoved();
+            d.armedMoved();
+        });
+        if (!extraDocks_.empty()) armActive(GetForegroundWindow()); // окно перенесли на другой монитор — наготове у его Dock
         // Окно отпустили: если его прилепят к краю — анимирует Windows, ещё немного
         if (movingArmed_ && !tracker_.movingWindow()) {
             movingArmed_ = false;
-            dock_.suspendArm(GetForegroundWindow(), kWindowsAnimateMs);
+            dockFor(GetForegroundWindow()).suspendArm(GetForegroundWindow(), kWindowsAnimateMs);
         }
     };
     tracker_.onMoveStart = [this](HWND h) {
         requestFrame(); // дальше — каждый кадр, см. trackLiveMove
         // Окно тащат: прилепить к краю и развернуть у верха экрана — анимации Windows, пусть играют
-        dock_.suspendArm(h, 60000);
-        movingArmed_ = dock_.armSuspended();
+        dockFor(h).suspendArm(h, 60000);
+        movingArmed_ = dockFor(h).armSuspended();
     };
     updateLayers(); // слои фона и захват активного окна — сразу, а не с первого события окон
-    tracker_.onFlash = [this](HWND h) { dock_.onFlash(h); };
+    tracker_.onFlash = [this](HWND h) { forDocks([h](Dock& d) { d.onFlash(h); }); };
     // Сворачивание окон «в Dock»: куда Windows анимирует окно, и миниатюра свёрнутого окна
-    tracker_.onMinRect = [this](HWND h, RECT& rc) { return dock_.onMinRect(h, rc); };
+    tracker_.onMinRect = [this](HWND h, RECT& rc) { return dockFor(h).onMinRect(h, rc); }; // Dock монитора окна
     tracker_.onMinimizeStart = [this](HWND h) {
-        if (dock_.onMinimizeStart(h)) learnMinimizeButton(h); // свернули без предупреждения — может, кнопкой программы
+        if (dockFor(h).onMinimizeStart(h)) learnMinimizeButton(h); // свернули без предупреждения — может, кнопкой программы
     };
     // Сворачиваем сами («Скрыть», переключатель, меню программы): анимацию Windows — выключить заранее, «Джинн» свой
     setBeforeMinimize([this](HWND h) { prepareMinimize(h, 600); });
     // Разворачиваем сами (миниатюра в Dock, переключатель, значок программы): обратный «Джинн» из Dock
-    setRestoreHook([this](HWND h) { return dock_.restoreWithGenie(h); });
+    setRestoreHook([this](HWND h) { return dockFor(h).restoreWithGenie(h); });
+    // «Скрыть» и «Показать все» (Dock, меню программы, переключатель) — Dock: без миниатюр, вернуть щелчком по значку
+    setHideHooks([this](const std::vector<HWND>& w) { dock_.hideWindows(w); }, [this] { dock_.showAllHidden(); });
     tracker_.onForeground = [this](HWND h) {
         // Порядок программ в переключателе: когда окно (или рабочий стол — это Finder) стало активным
         if (h) {
@@ -658,8 +858,8 @@ bool App::init() {
             if (activeAt_.size() > 512) std::erase_if(activeAt_, [](const auto& p) { return !IsWindow(p.first); });
         }
         AppBar::recheckFullscreen(); // Windows всё ещё говорит «полноэкранная программа» — а она ли сейчас наверху
-        dock_.onForeground(h);
-        dock_.armMinimize(h); // анимации Windows у активного окна — выключены заранее: «Джинн» без «призрака»
+        forDocks([h](Dock& d) { d.onForeground(h); });
+        armActive(h); // анимации Windows у активного окна — выключены заранее: «Джинн» без «призрака»
         updateAppMenus(h);
         updateImmersive();
         updateLayers();
@@ -671,18 +871,7 @@ bool App::init() {
 
     tray_.create(wnd_);
     RegisterHotKey(wnd_, kHotkeyQuit, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, 'Q');
-    // Spotlight — Alt+Пробел (Cmd+Пробел на Mac); сочетание — theme.json → spotlight.hotkey
-    // Если сочетание занято другой программой (Raycast, PowerToys Run), не отбираем его — берём запасное
-    for (const std::wstring& combo : {cfg_.theme().spotlightHotkey, std::wstring(L"Ctrl+Alt+Space"), std::wstring(L"Alt+Shift+Space"),
-                                      std::wstring(L"Ctrl+Shift+Space")}) {
-        KeyCombo k = parseKeys(combo);
-        UINT mods = (k.ctrl ? MOD_CONTROL : 0) | (k.alt ? MOD_ALT : 0) | (k.shift ? MOD_SHIFT : 0) | (k.win ? MOD_WIN : 0) | MOD_NOREPEAT;
-        if (k.valid() && RegisterHotKey(wnd_, kHotkeySpotlight, mods, k.vk)) {
-            TLOG("app: spotlight hotkey %s", narrow(combo).c_str());
-            break;
-        }
-        TLOG("app: spotlight hotkey %s busy", narrow(combo).c_str());
-    }
+    registerSpotlightHotkey();
     // Всё создано — уведомления о смене экранов и настроек дальше обрабатываем; смену мониторов, пропущенную
     // во время запуска, догоняем сразу
     ready_ = true;
@@ -694,6 +883,42 @@ bool App::init() {
     TLOG("app: started on %s, %d Hz, scale %.2f, %zu monitors", narrow(dockMonitor_.device).c_str(), dockMonitor_.refreshHz,
          dockMonitor_.scale, monitors_.size());
     return true;
+}
+
+// Spotlight — Alt+Пробел (Cmd+Пробел на Mac); сочетание — theme.json → spotlight.hotkey. Занято другой программой (Raycast,
+// PowerToys Run) — не отбираем, берём запасное и пробуем своё снова, пока не освободится: при входе в Windows такие
+// программы бывают запущены на секунды (Raycast — 3 с после старта; пользователь: «после перезагрузки перестал вызываться»)
+void App::registerSpotlightHotkey() {
+    UnregisterHotKey(wnd_, kHotkeySpotlight);
+    UnregisterHotKey(wnd_, kHotkeySpotlightAlt);
+    KillTimer(wnd_, kTimerHotkeyRetry);
+    spotlightHotkey_ = cfg_.theme().spotlightHotkey;
+    if (retrySpotlightHotkey()) return;
+    for (const wchar_t* combo : {L"Ctrl+Alt+Space", L"Alt+Shift+Space", L"Ctrl+Shift+Space"}) {
+        if (combo == spotlightHotkey_) continue;
+        KeyCombo k = parseKeys(combo);
+        UINT mods = (k.ctrl ? MOD_CONTROL : 0) | (k.alt ? MOD_ALT : 0) | (k.shift ? MOD_SHIFT : 0) | (k.win ? MOD_WIN : 0) | MOD_NOREPEAT;
+        if (k.valid() && RegisterHotKey(wnd_, kHotkeySpotlightAlt, mods, k.vk)) {
+            TLOG("app: spotlight hotkey %s for now", narrow(combo).c_str());
+            break;
+        }
+    }
+}
+
+bool App::retrySpotlightHotkey() {
+    KeyCombo k = parseKeys(spotlightHotkey_);
+    UINT mods = (k.ctrl ? MOD_CONTROL : 0) | (k.alt ? MOD_ALT : 0) | (k.shift ? MOD_SHIFT : 0) | (k.win ? MOD_WIN : 0) | MOD_NOREPEAT;
+    if (k.valid() && RegisterHotKey(wnd_, kHotkeySpotlight, mods, k.vk)) {
+        const bool wasBusy = KillTimer(wnd_, kTimerHotkeyRetry);
+        UnregisterHotKey(wnd_, kHotkeySpotlightAlt);
+        TLOG("app: spotlight hotkey %s%s", narrow(spotlightHotkey_).c_str(), wasBusy ? " (free now)" : "");
+        return true;
+    }
+    if (!k.valid()) return false;
+    // Первый раз — в журнал; дальше молча, раз в 3 с (одна попытка — микросекунды)
+    if (!KillTimer(wnd_, kTimerHotkeyRetry)) TLOG("app: spotlight hotkey %s busy — trying again every 3 s", narrow(spotlightHotkey_).c_str());
+    SetTimer(wnd_, kTimerHotkeyRetry, 3000, nullptr);
+    return false;
 }
 
 void App::watchFiles() {
@@ -716,6 +941,7 @@ void App::syncAppStoreIcons() {
 void App::shutdown() {
     UnregisterHotKey(wnd_, kHotkeyQuit);
     UnregisterHotKey(wnd_, kHotkeySpotlight);
+    UnregisterHotKey(wnd_, kHotkeySpotlightAlt);
     if (explorerShowHook_) UnhookWinEvent(explorerShowHook_);
     explorerShowHook_ = nullptr;
     g_taskbar = nullptr;
@@ -746,6 +972,8 @@ void App::shutdown() {
     InputHooks::get().setMinimizeWatch(false);
     setBeforeMinimize(nullptr);
     setRestoreHook(nullptr);
+    setHideHooks(nullptr, nullptr);
+    winanim::releaseAll(); // общая анимация сворачивания Windows — как была
     InputHooks::get().setShortcuts({});
     InputHooks::get().stop();
     desktopMenu_.shutdown();
@@ -756,6 +984,8 @@ void App::shutdown() {
     trayHost_.stop();
     captures_.stopAll();
     destroyDisplays();
+    for (auto& d : extraDocks_) d->destroy();
+    extraDocks_.clear();
     dock_.destroy();
     backdrops_.clear();
     taskbar_.restore();
@@ -787,8 +1017,9 @@ void App::frame() {
     ++g_stats.ticks;
     maybeLogStats(cfg_.theme().statsLog);
     bool anim = trackLiveMove(); // до Dock: в этом же кадре он нарисует уже новое место окна
-    anim |= dock_.tick(dt);
+    forDocks([&anim, dt](Dock& d) { anim |= d.tick(dt); });
     for (auto& b : bars_) anim |= b->tick(dt);
+    updateDockEdges();
     // Хук верхнего края — только пока какая-то строка меню спрятана автоскрытием
     {
         bool edge = false;
@@ -816,6 +1047,7 @@ void App::frame() {
     });
 
     dock_.render(cfg_.theme().fpsOverlay ? fpsText_ : std::wstring{});
+    for (auto& d : extraDocks_) d->render({});
     for (auto& b : bars_) b->render();
     menus_.render();
     cc_.render();
@@ -847,7 +1079,7 @@ void App::frame() {
             statTime_ = statWork_ = statWorkMax_ = 0;
         }
     }
-    bool pending = dock_.needsRender() || menus_.needsRender() || cc_.needsRender() || hud_.needsRender() || spotlight_.needsRender() ||
+    bool pending = std::any_of(extraDocks_.begin(), extraDocks_.end(), [](auto& d) { return d->needsRender(); }) || dock_.needsRender() || menus_.needsRender() || cc_.needsRender() || hud_.needsRender() || spotlight_.needsRender() ||
                    switcher_.needsRender() ||
                    stack_.needsRender() || trayPopup_.needsRender() || gallery_.needsRender() || ghost_.needsRender() ||
                    viewOptions_.needsRender() || quickLook_.needsRender();
@@ -880,6 +1112,8 @@ void App::reloadConfig() {
     menus_.closeAll(false);
     provider_.load(opts_.configDir, &cfg_, &tracker_);
     dock_.applyConfig();
+    syncExtraDocks(); // «Dock на всех мониторах» включили или выключили
+    for (auto& d : extraDocks_) d->applyConfig();
     for (auto& b : bars_) b->applyConfig();
     cc_.layoutChanged(); // набор модулей могли сменить (настройки, user.json)
     spotlight_.setQuickKeys(cfg_.theme().spotlight.quickKeys); // быстрые клавиши действий (могли поменять в user.json)
@@ -888,6 +1122,7 @@ void App::reloadConfig() {
     InputHooks::get().setAppSwitcher(cfg_.theme().appSwitcher.enabled);
     if (!cfg_.theme().appSwitcher.enabled) switcher_.finish(false);
     applyWindowPrefs();
+    if (cfg_.theme().spotlightHotkey != spotlightHotkey_) registerSpotlightHotkey(); // сменили в настройках
     menuWindow_ = nullptr;
     updateAppMenus(GetForegroundWindow());
     updateImmersive();
@@ -991,7 +1226,7 @@ void App::runShellCommand(const std::string& json) {
         const auto& d = cfg_.theme().dock;
         cfg_.setDockLive((float)j["iconSize"].num(d.iconSize), j["magnification"].boolean(d.magnification),
                          (float)j["magnifiedSize"].num(d.magnifiedSize));
-        dock_.liveChanged();
+        forDocks([](Dock& d) { d.liveChanged(); });
     } else if (cmd == "prepareMinimize") {
         // Окно «Системных настроек» сейчас свернут: его картинка — на его месте, потом ответ окну — сворачивайся
         HWND h = (HWND)(uintptr_t)j["hwnd"].num(0);
@@ -1090,6 +1325,18 @@ void App::updateLayersOnce() {
         DwmGetWindowAttribute(w.hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &l.frame, sizeof(l.frame));
         layers.push_back(l);
     }
+    // «Погружение»: развёрнутое окно под строкой меню, которого нет на панели задач (у части программ главное окно
+    // принадлежит скрытому владельцу), — тоже слой фона: без его кадра строка меню так и ждала бы его цвет
+    if (cfg_.theme().immersive)
+        for (auto& b : bars_)
+            if (HWND under = maximizedUnderBar(*b);
+                under && std::none_of(layers.begin(), layers.end(), [under](const BackdropLayer& l) { return l.hwnd == under; })) {
+                BackdropLayer l{under};
+                if (!GetWindowRect(under, &l.rect)) continue;
+                l.frame = l.rect;
+                DwmGetWindowAttribute(under, DWMWA_EXTENDED_FRAME_BOUNDS, &l.frame, sizeof(l.frame));
+                layers.insert(layers.begin(), l); // под строкой меню оно верхнее
+            }
     std::vector<HWND> keep;
     // Активное окно захватываем всегда: его кадр нужен для миниатюры, когда его сворачивают
     if (HWND fg = tracker_.foreground())
@@ -1458,7 +1705,7 @@ void App::onTrayCommand(UINT cmd) {
     case Tray::kFps:
         cfg_.setFpsOverlay(!cfg_.theme().fpsOverlay);
         requestFrame();
-        dock_.applyConfig();
+        forDocks([](Dock& d) { d.applyConfig(); });
         break;
     case Tray::kOpenConfig: ShellExecuteW(nullptr, L"open", opts_.configDir.c_str(), nullptr, nullptr, SW_SHOWNORMAL); break;
     case Tray::kQuit: PostMessageW(wnd_, WM_CLOSE, 0, 0); break;
@@ -1477,7 +1724,7 @@ void App::onTrayCommand(UINT cmd) {
     default:
         if (cmd >= Tray::kGlassOff && cmd <= Tray::kGlassOff + 4) {
             cfg_.setGlassDebug((GlassDebug)(cmd - Tray::kGlassOff));
-            dock_.applyConfig();
+            forDocks([](Dock& d) { d.applyConfig(); });
         }
     }
 }
@@ -1519,6 +1766,16 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         for (auto& b : bars_) b->edgeHover(wp != 0 && PtInRect(&b->monitor().rect, p));
         return 0;
     }
+    case WM_APP_DOCK_EDGE: {
+        InputHooks::get().acknowledge();
+        const size_t zone = wp ? (size_t)wp - 1 : SIZE_MAX;
+        Dock* touched = zone < dockEdgeDocks_.size() ? dockEdgeDocks_[zone] : nullptr;
+        forDocks([touched](Dock& d) { d.edgeTouch(&d == touched); });
+        KillTimer(wnd_, kTimerDockMove);
+        dockMoveTo_ = zone < dockEdgeDocks_.size() && !touched && zone < dockEdgeMonitors_.size() ? dockEdgeMonitors_[zone] : nullptr;
+        if (dockMoveTo_) SetTimer(wnd_, kTimerDockMove, (UINT)std::lround(cfg_.motion().dock.moveDelay * 1000), nullptr);
+        return 0;
+    }
     case WM_APP_TITLE_DBLCLK:
         InputHooks::get().acknowledge();
         titleDoubleClick((HWND)lp);
@@ -1543,7 +1800,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP_APPLEICONS:
         // Новые значки из App Store: указатель заново, Dock запросит значки (поколение выгрузки сменилось)
         appleicons::load(opts_.configDir);
-        dock_.applyConfig();
+        forDocks([](Dock& d) { d.applyConfig(); });
         return 0;
     case WM_APP_BACKDROP:
         if (wp < backdrops_.size()) backdrops_[wp]->update();
@@ -1560,7 +1817,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             for (auto& b : backdrops_) b->update();
             if (immersiveWaiting_) updateImmersive(); // кадр развёрнутого окна под строкой уже в фоне
             captures_.clearDirty();
-            dock_.windowFramesArrived();
+            forDocks([](Dock& d) { d.windowFramesArrived(); });
         }
         maybeLogStats(cfg_.theme().statsLog);
         return 0;
@@ -1628,23 +1885,35 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_APP_ICON_READY:
         icons_.deliver([this](uint64_t id, IconImage img) {
-            if (!dock_.onIconReady(id, img) && !stack_.onIconReady(id, img)) spotlight_.onIconReady(id, img);
+            bool dock = false;
+            forDocks([&](Dock& d) { dock = dock || d.onIconReady(id, img); });
+            if (!dock && !stack_.onIconReady(id, img)) spotlight_.onIconReady(id, img);
         });
         return 0;
     case WM_HOTKEY:
         if (wp == kHotkeyQuit) PostMessageW(wnd_, WM_CLOSE, 0, 0);
-        if (wp == kHotkeySpotlight) toggleSpotlight();
+        if (wp == kHotkeySpotlight || wp == kHotkeySpotlightAlt) toggleSpotlight();
         return 0;
     case WM_TIMER:
         if (wp == kTimerReload) {
             KillTimer(wnd_, kTimerReload);
             reloadConfig();
+        } else if (wp == kTimerDockMove) {
+            KillTimer(wnd_, kTimerDockMove);
+            if (HMONITOR to = dockMoveTo_) {
+                dockMoveTo_ = nullptr;
+                moveDockTo(to);
+            }
+        } else if (wp == kTimerHotkeyRetry) {
+            retrySpotlightHotkey();
         } else if (wp == kTimerGenie) {
             // Окно так и не свернули (отпустили мимо кнопки) — его анимации Windows снова как были
-            if (!dock_.expireMinimizePrepare()) {
+            bool waiting = false;
+            forDocks([&waiting](Dock& d) { waiting |= d.expireMinimizePrepare(); });
+            if (!waiting) {
                 KillTimer(wnd_, kTimerGenie);
                 if (buttonPress_.learned && buttonPress_.root && !IsIconic(buttonPress_.root)) minimizeButtonMissed(buttonPress_.root);
-                dock_.endUnderlay();
+                forDocks([](Dock& d) { d.endUnderlay(); });
             }
         } else if (wp == kTimerSnapshot) {
             KillTimer(wnd_, kTimerSnapshot);
@@ -1785,7 +2054,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             }
         if (lp && wcscmp(reinterpret_cast<const wchar_t*>(lp), L"ImmersiveColorSet") == 0) {
             cfg_.refreshAppearance();
-            dock_.applyConfig();
+            forDocks([](Dock& d) { d.applyConfig(); });
             for (auto& b : bars_) b->applyConfig();
             controlsStateChanged(); // «Тёмный режим» в Пункте управления, галерее и строке меню
         }

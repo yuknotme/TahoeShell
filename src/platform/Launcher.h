@@ -19,6 +19,17 @@ void activateWindow(HWND hwnd);
 void activateWindowNow(HWND hwnd); // то же, но сразу (без обратного «Джинна»)
 void setRestoreHook(std::function<bool(HWND)> fn);
 void minimizeWindow(HWND hwnd);
+// Свернуть / развернуть чужое окно (SW_MINIMIZE, SW_RESTORE, SW_MAXIMIZE). [M] Окно программы, запущенной от имени
+// администратора (Диспетчер задач), ShowWindow из обычной программы не слушается (UIPI: возвращает FALSE, окно как было),
+// а системную команду окну (WM_SYSCOMMAND) Windows ему передаёт — тогда так
+bool showWindowCommand(HWND hwnd, int cmd);
+// Окно программы с правами выше наших (администратор): его анимации, место и снимок оболочке недоступны
+bool isElevatedWindow(HWND hwnd);
+// «Скрыть» (⌘H у Mac): окна программы исчезают без миниатюр в Dock, щелчок по её значку возвращает их все. Задаёт
+// оболочка (Dock); без неё — просто свернуть. showHidden — вернуть все скрытые («Показать все»)
+void setHideHooks(std::function<void(const std::vector<HWND>&)> hide, std::function<void()> showAll);
+void hideWindows(const std::vector<HWND>& windows);
+void showHiddenWindows();
 // Перед тем как окно свернут (minimizeWindow зовёт сам): оболочка заранее выключает анимацию Windows — «Джинн» свой
 // (ui/GenieEffect::prepare). Задаёт оболочка; в других процессах (Системные настройки) не задано — ничего не делает
 void setBeforeMinimize(std::function<void(HWND)> fn);

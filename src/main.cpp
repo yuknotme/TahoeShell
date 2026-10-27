@@ -19,6 +19,7 @@
 #pragma comment(lib, "setupapi.lib")
 #include "core/Paths.h"
 #include "platform/Taskbar.h"
+#include "platform/WindowAnimations.h"
 #include "platform/Autostart.h"
 #include "platform/DesktopShell.h"
 #include "platform/AppleIcons.h"
@@ -162,7 +163,10 @@ const wchar_t* g_crashPrefix = L"";
 
 LONG WINAPI crashFilter(EXCEPTION_POINTERS* ep) {
     // Последний шанс вернуть панель задач; watchdog сделает то же самое ещё раз. Настройки панель задач не трогают
-    if (!*g_crashPrefix) Taskbar::restoreFromDisk();
+    if (!*g_crashPrefix) {
+        Taskbar::restoreFromDisk();
+        winanim::restoreFromDisk(); // анимация сворачивания, выключенная для окна администратора
+    }
     // Что случилось — в отдельный файл (log.txt перезапишет перезапущенный экземпляр) и дамп для отладчика
     if (ep && ep->ExceptionRecord) {
         const auto* r = ep->ExceptionRecord;
@@ -298,6 +302,7 @@ int runWatchdog(const Args& args) {
         // Только если рабочий процесс не вернул панель сам (упал, завершён, завис). Вернул — состояния на диске уже нет,
         // и повторный возврат «по умолчанию» выключал пользователю автоскрытие панели задач (выход после потери устройства)
         if (Taskbar::needsRestore()) Taskbar::restoreFromDisk();
+        winanim::restoreFromDisk(); // анимация сворачивания Windows, если рабочий процесс выключил её и не вернул
         // Журнал упавшего экземпляра — рядом: перезапущенный начнёт log.txt заново
         CopyFileW((appDataDir() + L"\\log.txt").c_str(), (appDataDir() + L"\\log-crash.txt").c_str(), FALSE);
         // Перезапускаем только после настоящего падения (код исключения), не после «Снять задачу»
@@ -478,6 +483,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     if (!args.elevated.empty()) return runElevatedAction(args.elevated);
     if (args.restoreTaskbar) {
         Taskbar::restoreFromDisk();
+        winanim::restoreFromDisk();
         return 0;
     }
     if (!args.videoFrames.empty()) {

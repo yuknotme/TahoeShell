@@ -65,6 +65,7 @@ enum : UINT {
     WM_APP_SHELLCMD,        // команда «Системных настроек» (lParam — new std::string с JSON), выполняется вне WM_COPYDATA
     WM_APP_HOT_CORNER,      // курсор упёрся в активный угол (wParam — угол 0…3, lParam — 1 вошёл, 0 ушёл)
     WM_APP_TOP_EDGE,        // курсор у верхнего края монитора (wParam — 1 упёрся, 0 ушёл; lParam — точка)
+    WM_APP_DOCK_EDGE,       // курсор у края экрана в зоне Dock (wParam — номер зоны + 1, 0 — ушёл из всех; lParam — точка)
     WM_APP_TITLE_DBLCLK,    // двойное нажатие на строку заголовка чужого окна (lParam — окно)
     WM_APP_WALLPAPER_CLICK, // щелчок по обоям без перетаскивания (lParam — экранная точка)
     WM_APP_SHORTCUT,        // сочетание Mission Control (wParam — действие: 1 Mission Control, 2 окна приложения, 3 рабочий стол)

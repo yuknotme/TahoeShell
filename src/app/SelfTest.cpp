@@ -330,6 +330,20 @@ void App::startSelfTest() {
     }});
     S.push_back({1400, [=]() mutable {
         check(dock_.testInfo().hide > 0.95f, "dock hides again after leaving");
+        // Край экрана ловит и хук мыши (InputHooks::setDockEdges): окно под Dock, перехватившее курсор, ему не мешает
+        const RECT z = dock_.edgeZone();
+        const RECT& mr = dockMonitor_.rect;
+        check(!IsRectEmpty(&z) && z.bottom == mr.bottom && z.bottom - z.top == 2 && z.left > mr.left && z.right < mr.right,
+              "a hidden Dock gives the mouse hook a 2 px zone at the screen edge along it");
+        dock_.edgeTouch(true);
+    }});
+    S.push_back({1300, [=]() mutable {
+        check(dock_.testInfo().hide < 0.05f, "the hook alone (pointer at the edge) brings the hidden Dock out");
+        dock_.edgeTouch(false);
+        dock_.testMouse(WM_MOUSELEAVE, 0);
+    }});
+    S.push_back({1400, [=]() mutable {
+        check(dock_.testInfo().hide > 0.95f, "…and it hides again when the pointer leaves the edge");
         cfg_.setAutohideForTest(false);
         dock_.applyConfig();
     }});
@@ -1270,6 +1284,42 @@ void App::startSelfTest() {
         check(GetTickCount64() - *destroyedAt < 2500, "destroying a captured window does not block the UI thread");
     }});
 
+    section("dock-hide");
+    // «Скрыть» [M] (⌘H у Mac): окна программы исчезают без миниатюр в Dock, щелчок по значку возвращает их. «Чужое» окно
+    // в своём потоке — как настоящая программа
+    auto hideItems = std::make_shared<int>(0);
+    S.push_back({300, [=]() mutable {
+        const RECT& mr = dockMonitor_.rect;
+        const RECT r{mr.left + 200, mr.top + 160, mr.left + 760, mr.top + 560};
+        if (g_foreign.start(r, RGB(40, 160, 90))) activateWindowNow(g_foreign.hwnd());
+    }});
+    S.push_back({500, [=]() mutable {
+        *hideItems = dock_.testInfo().windowItems;
+        check(!isElevatedWindow(g_foreign.hwnd()), "a window of our own rights is not taken for an administrator's window");
+        hideWindows({g_foreign.hwnd()});
+    }});
+    S.push_back({700, [=]() mutable {
+        HWND w = g_foreign.hwnd();
+        check(IsIconic(w) && dock_.isHidden(w), "Hide takes the window off the screen");
+        check(dock_.testInfo().windowItems == *hideItems, "…without a thumbnail in the Dock (unlike minimizing)");
+        dock_.showHidden({w});
+    }});
+    S.push_back({700, [=]() mutable {
+        HWND w = g_foreign.hwnd();
+        check(!IsIconic(w) && !dock_.isHidden(w), "a click on the app icon brings hidden windows back");
+        g_foreign.stop();
+        // Свой разделитель: «Добавить разделитель» в меню Dock — в конце закреплённых
+        auto count = [this] {
+            int n = 0;
+            for (auto& name : dock_.testInfo().names) n += name == L"|";
+            return n;
+        };
+        const int before = count();
+        dock_.addDivider(-1);
+        check(count() == before + 1, "Add Divider puts one more divider in the Dock");
+        dock_.reloadPinned(); // самопроверка dock.json не пишет — перечитанный список прежний
+        check(count() == before, "…and the test leaves the user's Dock as it was");
+    }});
     section("switcher");
     // 4ж. Переключатель программ (Alt+Tab ≈ Cmd+Tab) [M] rec23: клавиши — через логику хука (testKey), программы — свои
     // три (значок Finder из Dock, у двух — тестовые окна); выбор только записывается — настоящие окна не трогаем

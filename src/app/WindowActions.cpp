@@ -48,7 +48,7 @@ void App::applyWindowPrefs() {
     InputHooks::get().setWallpaperClick(t.revealDesktopOnClick);
     // «Джинн»: кнопка «Свернуть» и Win+↓ — анимацию Windows выключить до сворачивания (prepareMinimize)
     InputHooks::get().setMinimizeWatch(cfg_.motion().dock.genie.enabled);
-    dock_.armMinimize(GetForegroundWindow()); // «Джинн» включили или выключили — и у активного окна анимации Windows
+    armActive(GetForegroundWindow()); // «Джинн» включили или выключили — и у активного окна анимации Windows
     // Сочетания Mission Control: клавиши и кнопки мыши из настроек
     std::vector<InputHooks::Shortcut> list;
     for (size_t i = 0; i < t.missionShortcuts.size(); ++i) {
@@ -120,7 +120,7 @@ bool App::prepareMinimize(HWND w, DWORD timeoutMs) {
     HWND root = w ? GetAncestor(w, GA_ROOT) : nullptr;
     // Только окна, которые сворачиваются (с кнопкой «Свернуть»): не рабочий стол, не панели
     if (!root || !(GetWindowLongPtrW(root, GWL_STYLE) & WS_MINIMIZEBOX)) return false;
-    if (!dock_.prepareMinimize(root, timeoutMs)) return false;
+    if (!dockFor(root).prepareMinimize(root, timeoutMs)) return false;
     SetTimer(wnd_, kTimerGenie, timeoutMs + 20, nullptr);
     return true;
 }
@@ -136,17 +136,17 @@ void App::minimizeSoon(WPARAM kind, LPARAM point) {
     }
     if (kind == 2) {
         // Кнопку отпустили: окно сворачивается сейчас или не свернётся вовсе (отпустили мимо) — картинку не держать
-        dock_.extendMinimizePrepare(250);
+        forDocks([](Dock& d) { d.extendMinimizePrepare(250); });
         SetTimer(wnd_, kTimerGenie, 270, nullptr);
-        if (dock_.armSuspended()) dock_.suspendArm(GetForegroundWindow(), kWindowsAnimateMs); // «Развернуть»: Windows анимирует сейчас
+        if (Dock& d = dockFor(GetForegroundWindow()); d.armSuspended()) d.suspendArm(GetForegroundWindow(), kWindowsAnimateMs); // «Развернуть»: Windows анимирует сейчас
         buttonPress_.releasedAt = GetTickCount64();
         // Окно было неактивным, и нажатие сделало его активным: картинки наготове тогда ещё не было — теперь может быть
-        if (buttonPress_.client && buttonPress_.root && !IsIconic(buttonPress_.root)) dock_.underlayPress(buttonPress_.root);
+        if (buttonPress_.client && buttonPress_.root && !IsIconic(buttonPress_.root)) dockFor(buttonPress_.root).underlayPress(buttonPress_.root);
         return;
     }
     if (kind == 3) {
         // Двойное нажатие по активному окну или Win+↑ ← →: развернёт или прилепит Windows, со своей анимацией
-        dock_.suspendArm(reinterpret_cast<HWND>(point), kWindowsAnimateMs);
+        dockFor(reinterpret_cast<HWND>(point)).suspendArm(reinterpret_cast<HWND>(point), kWindowsAnimateMs);
         return;
     }
     // Нажатие у правого верхнего угла окна: кнопка ли это «Свернуть» — спрашиваем само окно (так узнаются и кнопки,
@@ -162,7 +162,7 @@ void App::minimizeSoon(WPARAM kind, LPARAM point) {
     buttonPress_.dpi = std::max<UINT>(96, GetDpiForWindow(root));
     if (hit == HTMINBUTTON) prepareMinimize(root, 5000);
     // «Развернуть»: окно развернёт (или вернёт размер) Windows, когда кнопку отпустят, — со своей анимацией
-    else if (hit == HTMAXBUTTON) dock_.suspendArm(root, 5000);
+    else if (hit == HTMAXBUTTON) dockFor(root).suspendArm(root, 5000);
     // Своя кнопка «Свернуть» программы — там, где её уже нажимали перед сворачиванием
     else if (matchMinimizeButton(buttonPress_) && prepareMinimize(root, 5000)) {
         buttonPress_.learned = true;
@@ -172,7 +172,7 @@ void App::minimizeSoon(WPARAM kind, LPARAM point) {
     // окна — под ним. Не свернули — уберётся после отпускания (kTimerGenie), а не отпустили — через 5 с
     else if (hit == HTCLIENT) {
         buttonPress_.client = true;
-        dock_.underlayPress(root);
+        dockFor(root).underlayPress(root);
         SetTimer(wnd_, kTimerGenie, 5000, nullptr);
     }
 }

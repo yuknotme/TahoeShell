@@ -331,6 +331,8 @@ void App::startGenieLab() {
     };
     const std::vector<Ext> exts = {{"ext-explorer", L"CabinetWClass", L"explorer.exe", L"C:\\Windows"},
                                    {"ext-user-zen", L"MozillaWindowClass", L"", L""}, // exe пустой — окно уже открытое: не двигать, не закрывать
+                                   // Диспетчер задач — программа администратора: место и размер ему не задать, закрыть нельзя
+                                   {"ext-taskmgr", L"TaskManagerWindow", L"taskmgr.exe", L""},
                                    {"ext-zen", L"MozillaWindowClass", L"C:\\Program Files\\Zen Browser\\zen.exe",
                                     L"-no-remote -profile \"" + dir + L"zen-profile\" about:blank"}};
     // Средняя разница двух кадров (0…255 на канал, каждая вторая точка)

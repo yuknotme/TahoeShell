@@ -1,5 +1,6 @@
 #include "platform/TrayHost.h"
 #include "core/Log.h"
+#include "platform/Launcher.h"
 #include "platform/NotifyIconSettings.h"
 
 #include <UIAutomation.h>
@@ -325,7 +326,7 @@ bool TrayHost::activateApp(DWORD pid) {
         },
         reinterpret_cast<LPARAM>(&c));
     if (!c.best) return false;
-    if (IsIconic(c.best)) ShowWindow(c.best, SW_RESTORE);
+    if (IsIconic(c.best)) showWindowCommand(c.best, SW_RESTORE);
     else if (!IsWindowVisible(c.best)) ShowWindow(c.best, SW_SHOW);
     SetForegroundWindow(c.best);
     return true;

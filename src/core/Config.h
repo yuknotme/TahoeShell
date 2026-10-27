@@ -282,6 +282,10 @@ struct DockTheme {
     DockEdge position = DockEdge::Bottom;
     IconStyle iconStyle = IconStyle::Auto;
     bool reserveSpace = true;
+    // Несколько мониторов (theme.dock.monitor): "all" — Dock на каждом; "follow" — один, переезжает к курсору (как Mac);
+    // "primary" — один, на основном
+    bool allMonitors = true;
+    bool followCursor = false;
     // Куда сворачиваются окна: в Dock справа (миниатюра окна, как в macOS по умолчанию) или в значок приложения
     bool minimizeIntoAppIcon = false;
     float thumbnailRadius = 0.06f;   // скругление миниатюры свёрнутого окна, доля её размера
@@ -738,6 +742,7 @@ struct Motion {
         SpringParams dot{0.25, 1.0};
         bool autohide = false;
         double autohideShowDelay = 0.5, autohideHideDelay = 0.35;
+        double moveDelay = 0.4; // курсор у края другого монитора столько, с — Dock переезжает туда
         SpringParams autohideSlide{0.45, 1.0};
         double poofDuration = 0.35;
         SpringParams flyBack{0.36, 1.0}; // отпущенный над Dock значок летит на своё место

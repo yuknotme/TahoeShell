@@ -8,6 +8,7 @@
 #include "core/Paths.h"
 #include "platform/AppleIcons.h"
 #include "platform/Launcher.h"
+#include "platform/WindowAnimations.h"
 #include "platform/ShellOps.h"
 #include "platform/UiSounds.h"
 #include "platform/WindowCapture.h"
@@ -31,6 +32,9 @@ constexpr UINT_PTR kTimerArm = 10;    // анимации Windows у актив�
 // Страховка: картинку, которую показал сторож сворачиваний, «Джинн» подхватывает в потоке окон по тому же событию; не
 // подхватил за столько — убрать (не остаться застывшей на экране)
 constexpr UINT_PTR kTimerWatchSettle = 11;
+constexpr UINT_PTR kTimerHideAnim = 13;
+constexpr UINT_PTR kTimerRefit = 14; // резерв места сменился — развёрнутые окна по новой рабочей области (refitMaximized)
+constexpr UINT kRefitMs = 250;       // Проводник пересчитывает рабочую область не сразу // скрытые окна вернулись — их анимации Windows включить (Dock::showHidden)
 constexpr UINT_PTR kTimerReveal = 12; // развёрнутое окно показало верный кадр и затихло — картинку убрать (Dock::checkReveal)
 // [M] Верный кадр развёрнутого окна — ещё не всё: браузер (Zen с игрой на странице) сначала показал прежнюю страницу, а
 // через ~8 мс область игры — два кадра чёрная (лаборатория, ext-user-zen). Картинка уходит после двух верных кадров
@@ -289,7 +293,20 @@ void Dock::positionWindows() {
     if (!resizing_) { // место на экране (AppBar) резервируем, когда отпустят
         // В самопроверке Dock сбоку места не занимает: развёрнутые окна пользователя не двигаем туда-сюда
         // «Погружение» — места тоже не занимает: развёрнутые окна доходят до края экрана, Dock им уступает (setDodge)
-        if (t.reserveSpace && !env_.cfg->theme().immersive && !env_.cfg->motion().dock.autohide && !(testMode_ && vertical())) {
+        const bool reserve = t.reserveSpace && !env_.cfg->theme().immersive && !env_.cfg->motion().dock.autohide && !(testMode_ && vertical());
+        // Резерв встаёт, уходит или переезжает — рабочие области мониторов до этого (развёрнутые окна — refitMaximized)
+        const HMONITOR on = reserve ? monitor_.handle : nullptr;
+        if (reserveKnown_ && on != reservedOn_ && !testMode_) {
+            refitFrom_.clear();
+            for (const MonitorInfo& m : enumerateMonitors()) {
+                MONITORINFO mi{sizeof(mi)};
+                if (GetMonitorInfoW(m.handle, &mi)) refitFrom_.push_back({m.handle, mi.rcWork});
+            }
+            SetTimer(hit_, kTimerRefit, kRefitMs, nullptr);
+        }
+        reserveKnown_ = true;
+        reservedOn_ = on;
+        if (reserve) {
             int thickness = (int)std::ceil((t.bottomMargin + t.platterHeight()) * scale_);
             appBar_.reserve(edge_ == DockEdge::Left ? ABE_LEFT : edge_ == DockEdge::Right ? ABE_RIGHT : ABE_BOTTOM, monitor_.rect, thickness);
         } else {
@@ -367,6 +384,22 @@ void Dock::setMonitor(const MonitorInfo& monitor, Backdrop* backdrop) {
     if (recolor) rebuildAllTiles();
 }
 
+void Dock::moveTo(const MonitorInfo& monitor, Backdrop* backdrop) {
+    hovering_ = false;
+    magnify_.snap(0);
+    tipOpacity_.snap(0);
+    tipIndex_ = -1;
+    setMonitor(monitor, backdrop);
+    for (auto& it : items_) it->placed = false;
+    // Выезжает от края; спрятанный (автоскрытие) — сразу, курсор уже упёрся в край
+    hide_.snap(1.0);
+    hide_.setTarget(0.0, env_.cfg->motion().dock.autohideSlide);
+    edgeHover_ = hiding();
+    edgeTime_ = 0;
+    leaveTime_ = 0;
+    markDirty();
+}
+
 void Dock::setDodge(bool on) {
     if (on == dodge_) return;
     dodge_ = on;
@@ -380,6 +413,59 @@ void Dock::setDodge(bool on) {
     }
     leaveTime_ = 0;
     markDirty();
+}
+
+RECT Dock::edgeZone() const {
+    if (!hit_ || fullscreenHidden_ || !hiding() || platU1_ <= platU0_) return RECT{};
+    // Полоса в 2 px у края экрана вдоль плашки — как полоска окна ввода (updateHitRegion), но в экранных координатах
+    const RectF r = toWindow(platU0_, platU1_, 0, 2);
+    RECT z{(LONG)std::floor(r.x), (LONG)std::floor(r.y), (LONG)std::ceil(r.right()), (LONG)std::ceil(r.bottom())};
+    OffsetRect(&z, windowRect_.left, windowRect_.top);
+    return z;
+}
+
+void Dock::edgeTouch(bool on) {
+    if (on == edgeHook_) return;
+    edgeHook_ = on;
+    if (on) {
+        // Окно ввода — снова над всеми поверх-всех окнами: курсор у края — Dock, а не рамка окна под ним
+        SetWindowPos(hit_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        if (hiding() && hide_.target() > 0.5 && !edgeHover_) {
+            edgeHover_ = true;
+            edgeTime_ = 0;
+        }
+    } else if (!hovering_ && !tracking_) {
+        edgeHover_ = false; // окно ввода курсор не видит — решает хук
+    }
+    markDirty();
+}
+
+void Dock::refitMaximized() {
+    // [M] Dock начал или перестал оставлять место (сменили «Развёрнутые окна», автоскрытие, Dock переехал): рабочая
+    // область сменилась, а уже развёрнутые окна остались прежнего размера — Dock закрывал низ окна или под окном оставалась
+    // пустая полоса (пользователь: «переключение работает плохо»). Развёрнутые окна — по новой рабочей области, с теми же
+    // невидимыми полями за её краем; окно уже по новой (подвинула Windows) — не трогаем
+    const auto from = std::move(refitFrom_);
+    refitFrom_.clear();
+    int moved = 0;
+    for (const auto& [mon, was] : from) {
+        MONITORINFO mi{sizeof(mi)};
+        if (!GetMonitorInfoW(mon, &mi) || EqualRect(&mi.rcWork, &was)) continue;
+        const RECT& now = mi.rcWork;
+        for (HWND h = GetTopWindow(nullptr); h; h = GetWindow(h, GW_HWNDNEXT)) {
+            if (!IsWindowVisible(h) || !IsZoomed(h) || IsIconic(h) || MonitorFromWindow(h, MONITOR_DEFAULTTONULL) != mon) continue;
+            if (GetWindowThreadProcessId(h, nullptr) == GetCurrentThreadId()) continue;
+            RECT r{};
+            if (!GetWindowRect(h, &r)) continue;
+            auto within = [](LONG d) { return d >= 0 && d <= 16; };
+            if (!within(was.left - r.left) || !within(was.top - r.top) || !within(r.right - was.right) || !within(r.bottom - was.bottom)) continue;
+            const RECT to{r.left + now.left - was.left, r.top + now.top - was.top, r.right + now.right - was.right, r.bottom + now.bottom - was.bottom};
+            SetWindowPos(h, nullptr, to.left, to.top, to.right - to.left, to.bottom - to.top,
+                         SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
+            ++moved;
+        }
+    }
+    if (moved) TLOG("dock: %d maximized windows follow the new work area", moved);
 }
 
 void Dock::setFullscreenHidden(bool hidden) {
@@ -505,11 +591,45 @@ void Dock::savePinned() {
         entries.push_back(std::move(e));
     }
     store_.save(entries);
+    if (env_.pinnedChanged) env_.pinnedChanged();
+}
+
+void Dock::reloadPinned() {
+    // Миниатюры свёрнутых окон — не в dock.json: переносим как есть
+    std::vector<std::unique_ptr<DockItem>> windows;
+    for (auto& it : items_)
+        if (it->kind == PinnedEntry::Kind::Window && !it->removing) windows.push_back(std::move(it));
+    hoverIndex_ = tipIndex_ = pressIndex_ = -1;
+    dragItem_ = nullptr;
+    landingItem_ = nullptr;
+    loadPinned();
+    for (auto& w : windows) {
+        size_t pos = items_.size();
+        for (size_t i = 0; i < items_.size(); ++i)
+            if (items_[i]->kind == PinnedEntry::Kind::Trash) pos = i;
+        items_.insert(items_.begin() + pos, std::move(w));
+    }
+    onWindowsChanged();
+    for (auto& it : items_) {
+        it->slot.snap(it->removing ? 0 : 1);
+        it->dot.snap(it->running() ? 1 : 0);
+    }
+    layout();
+    updateHitRegion();
+    markDirty();
+}
+
+bool Dock::ownsWindow(HWND hwnd) const {
+    if (!hwnd) return false;
+    if (genie_.prepared() == hwnd || genie_.armed() == hwnd || iconGenies_.count(hwnd)) return true;
+    for (auto& it : items_)
+        if (it->kind == PinnedEntry::Kind::Window && it->window == hwnd && !it->removing) return true;
+    return false;
 }
 
 int Dock::separatorIndex() const {
     for (size_t i = 0; i < items_.size(); ++i)
-        if (items_[i]->kind == PinnedEntry::Kind::Separator && !items_[i]->recentSep) return (int)i;
+        if (items_[i]->kind == PinnedEntry::Kind::Separator && !items_[i]->recentSep && !items_[i]->entry.divider) return (int)i;
     return -1;
 }
 
@@ -759,12 +879,75 @@ void Dock::onForeground(HWND hwnd) {
         if (it->bounce == DockItem::Bounce::Attention &&
             std::find(it->windows.begin(), it->windows.end(), hwnd) != it->windows.end())
             requestBounceStop(*it);
+    if (hidden_.empty()) return;
+    // Скрытые, которые вернул кто-то другой (сама программа, Windows), — уже не скрыты
+    std::erase_if(hidden_, [](HWND w) { return !IsWindow(w) || !IsIconic(w); });
+    // [M] Перешли в скрытую программу (переключатель, Alt+Tab, её окно развернули) — у Mac возвращаются все её окна
+    HWND root = hwnd ? GetAncestor(hwnd, GA_ROOTOWNER) : nullptr;
+    for (auto& it : items_)
+        if (it->kind == PinnedEntry::Kind::App && std::find(it->windows.begin(), it->windows.end(), root ? root : hwnd) != it->windows.end()) {
+            showHidden(it->windows, root ? root : hwnd);
+            break;
+        }
+}
+
+// ───────────────────────────── «Скрыть» ─────────────────────────────
+
+void Dock::hideWindows(const std::vector<HWND>& windows) {
+    std::vector<HWND> list;
+    for (HWND w : windows)
+        if (IsWindow(w) && IsWindowVisible(w) && !IsIconic(w) && !isHidden(w)) list.push_back(w);
+    if (list.empty()) return;
+    // Активное окно «Джинн» держит наготове (сторож покажет его картинку, едва окно свернётся) — «Скрыть» не «Джинн»
+    if (std::find(list.begin(), list.end(), genie_.armed()) != list.end()) armMinimize(nullptr);
+    if (HWND p = genie_.prepared(); p && std::find(list.begin(), list.end(), p) != list.end()) genie_.cancelPrepared();
+    for (HWND w : list) {
+        hidden_.push_back(w);
+        // [M] У Mac скрытая программа исчезает сразу
+        winanim::setForWindow(w, false);
+        showWindowCommand(w, SW_MINIMIZE);
+    }
+    TLOG("dock: hid %zu windows", list.size());
+}
+
+bool Dock::showHidden(const std::vector<HWND>& appWindows, HWND activate) {
+    std::vector<HWND> back;
+    for (HWND w : appWindows)
+        if (isHidden(w)) back.push_back(w);
+    std::erase_if(hidden_, [&](HWND w) { return std::find(back.begin(), back.end(), w) != back.end() || !IsWindow(w); });
+    std::erase_if(back, [](HWND w) { return !IsWindow(w) || !IsIconic(w); });
+    if (back.empty()) return false;
+    TLOG("dock: shows %zu hidden windows", back.size());
+    // Сразу, как у Mac: анимации Windows выключены, пока окна возвращаются (включаются, когда окно перестанет быть
+    // активным или — если не станет — через kTimerHideAnim)
+    for (auto w = back.rbegin(); w != back.rend(); ++w) {
+        winanim::setForWindow(*w, false);
+        // SW_RESTORE, а не «показать без активации»: та вернула бы развёрнутому окну обычный размер
+        if (*w != back.front() || activate) showWindowCommand(*w, SW_RESTORE);
+        unhidden_.push_back(*w);
+    }
+    SetTimer(hit_, kTimerHideAnim, 600, nullptr);
+    activateWindowNow(activate ? activate : back.front());
+    return true;
+}
+
+void Dock::showAllHidden() {
+    std::vector<HWND> all = hidden_;
+    showHidden(all, nullptr);
+}
+
+void Dock::restoreHiddenAnimations() {
+    // Окна вернулись — анимации Windows как были (активному их выключает «Джинн» сам — armMinimize)
+    for (HWND w : unhidden_)
+        if (IsWindow(w) && w != genie_.armed()) winanim::setForWindow(w, true);
+    unhidden_.clear();
 }
 
 // ───────────────────────────── иконки ─────────────────────────────
 
 void Dock::requestIcon(DockItem& item) {
     std::wstring source;
+    if (item.divider()) buildDividerTile(item);
     if (item.kind == PinnedEntry::Kind::Separator) return;
     // Значок Apple из выгрузки с Mac пользователя: двойник программы на Mac, папка, Корзина. Нет — значок Windows
     item.appleIcon = false;
@@ -1140,7 +1323,7 @@ int Dock::itemAt(float x, float y) const {
     fromWindow(x, y, u, v);
     for (size_t i = 0; i < items_.size(); ++i) {
         auto& it = *items_[i];
-        if (it.kind == PinnedEntry::Kind::Separator || it.removing) continue;
+        if ((it.kind == PinnedEntry::Kind::Separator && !it.divider()) || it.removing) continue;
         if (u >= it.slotLeft && u < it.slotRight && v <= std::max(it.farV, platV1_) && v >= platV0_) return (int)i;
     }
     return -1;
@@ -1253,7 +1436,7 @@ void Dock::render(const std::wstring& fpsText) {
 
     // Разделитель — поперёк Dock
     for (auto& it : items_) {
-        if (it->kind != PinnedEntry::Kind::Separator) continue;
+        if (it->kind != PinnedEntry::Kind::Separator || it->dragging || it->landing) continue;
         const float cu = (it->slotLeft + it->slotRight) * 0.5f, cv = (platV0_ + platV1_) * 0.5f;
         const float len = pt(iconPt()) * t.separatorHeightFraction, half = pt(t.separatorWidth) * 0.5f;
         Color sc = pal.separator;
@@ -1296,7 +1479,7 @@ void Dock::render(const std::wstring& fpsText) {
     // Подпись над иконкой
     // Пока открыто меню значка или Dock, подписи нет — как у Mac
     const bool menuOpen = env_.menus && env_.menus->tracking() && !env_.menus->bar();
-    const bool showTip = hovering_ && hoverIndex_ >= 0 && pressIndex_ < 0 && !dragItem_ && !menuOpen;
+    const bool showTip = hovering_ && hoverIndex_ >= 0 && pressIndex_ < 0 && !dragItem_ && !menuOpen && !items_[hoverIndex_]->name().empty();
     if (showTip) {
         tipIndex_ = hoverIndex_;
         const std::wstring& name = items_[tipIndex_]->name();
@@ -1509,7 +1692,8 @@ LRESULT Dock::onHitMessage(UINT msg, WPARAM wp, LPARAM lp) {
             if (!dragItem_ && pressIndex_ < (int)items_.size()) {
                 const float dx = (float)(p.x - pressPt_.x), dy = (float)(p.y - pressPt_.y);
                 auto k = items_[pressIndex_]->kind;
-                if (std::hypot(dx, dy) > pt(5) && (k == PinnedEntry::Kind::App || k == PinnedEntry::Kind::Stack)) startDrag(pressIndex_, p);
+                if (std::hypot(dx, dy) > pt(5) && (k == PinnedEntry::Kind::App || k == PinnedEntry::Kind::Stack || items_[pressIndex_]->divider()))
+                    startDrag(pressIndex_, p);
             }
             if (dragItem_) {
                 updateDrag(p);
@@ -1563,6 +1747,14 @@ LRESULT Dock::onHitMessage(UINT msg, WPARAM wp, LPARAM lp) {
             KillTimer(hit_, kTimerReveal);
             revealQuiet();
         }
+        if (wp == kTimerRefit) {
+            KillTimer(hit_, kTimerRefit);
+            refitMaximized();
+        }
+        if (wp == kTimerHideAnim) {
+            KillTimer(hit_, kTimerHideAnim);
+            restoreHiddenAnimations();
+        }
         if (wp == kTimerWatchSettle) {
             KillTimer(hit_, kTimerWatchSettle);
             genie_.settleFastShow(watchedWindow_);
@@ -1609,8 +1801,8 @@ LRESULT Dock::onHitMessage(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_MOUSELEAVE:
         tracking_ = false;
-        edgeHover_ = false;
-        edgeTime_ = 0;
+        edgeHover_ = edgeHook_; // курсор ещё у края (хук) — окно под Dock могло перехватить его своей рамкой
+        if (!edgeHook_) edgeTime_ = 0;
         if (GetCapture() == hit_) return 0;
         hovering_ = false;
         magnify_.setTarget(0.0, mo.magnifyExit);
@@ -1714,7 +1906,7 @@ int Dock::separatorAt(float x, float y) const {
     if (v < platV0_ || v > platV1_) return -1;
     for (size_t i = 0; i < items_.size(); ++i) {
         auto& it = *items_[i];
-        if (it.kind != PinnedEntry::Kind::Separator) continue;
+        if (it.kind != PinnedEntry::Kind::Separator || it.divider()) continue;
         if (u >= it.slotLeft - pt(3) && u <= it.slotRight + pt(3)) return (int)i;
     }
     return -1;
@@ -1741,7 +1933,7 @@ void Dock::checkHover() {
     KillTimer(hit_, kTimerHoverCheck);
     hovering_ = false;
     tracking_ = false;
-    edgeHover_ = false; // как по WM_MOUSELEAVE: курсор ушёл и с края — иначе спрятавшийся Dock не уезжал бы
+    edgeHover_ = edgeHook_; // как по WM_MOUSELEAVE: курсор ушёл и с края — иначе спрятавшийся Dock не уезжал бы
     edgeTime_ = 0;
     magnify_.setTarget(0.0, env_.cfg->motion().dock.magnifyExit);
     markDirty();
@@ -1943,9 +2135,49 @@ void Dock::externalDragLeave() {
 
 // ───────────────────────────── перетаскивание ─────────────────────────────
 
+void Dock::addDivider(int after) {
+    // [M] Как пустое место (spacer-tile) у Mac, но линией — разделителем Dock: после значка или в конце закреплённых;
+    // дальше его перетаскивают, как значок, и убирают, вытащив из Dock или из его меню
+    auto sep = std::make_unique<DockItem>();
+    sep->kind = PinnedEntry::Kind::Separator;
+    sep->entry.kind = PinnedEntry::Kind::Separator;
+    sep->entry.divider = true;
+    sep->pinned = true;
+    sep->slot.setEpsilon(0.001);
+    sep->slot.snap(0);
+    sep->slot.setTarget(1, env_.cfg->motion().dock.slot);
+    buildDividerTile(*sep);
+    const int end = pinnedEnd();
+    const int at = after >= 0 && after < end ? after + 1 : end;
+    items_.insert(items_.begin() + at, std::move(sep));
+    savePinned();
+    markDirty();
+}
+
+void Dock::buildDividerTile(DockItem& item) {
+    // Картинка разделителя для перетаскивания (DragGhost): линия разделителя посередине прозрачной плитки размером со значок
+    const auto& t = env_.cfg->theme().dock;
+    const int n = 256;
+    const float visible = n * t.iconFraction;
+    const int len = std::clamp((int)std::lround(visible * t.separatorHeightFraction), 4, n);
+    const int w = std::max(2, (int)std::lround(visible * t.separatorWidth / std::max(1.0f, t.iconSize)));
+    item.image = IconImage{};
+    item.image.width = item.image.height = n;
+    item.image.fromPack = true; // как есть — без подложки
+    item.image.pixels.assign((size_t)n * n * 4, 0);
+    const uint8_t a = 110, c = env_.cfg->isDark() ? a : 0; // премультиплицированная: белая или чёрная, полупрозрачная
+    for (int y = (n - len) / 2; y < (n + len) / 2; ++y)
+        for (int x = (n - w) / 2; x < (n + w) / 2; ++x) {
+            uint8_t* px = &item.image.pixels[((size_t)y * n + x) * 4];
+            px[0] = px[1] = px[2] = c;
+            px[3] = a;
+        }
+    buildTile(item);
+}
+
 bool Dock::removable(const DockItem& it) const {
     // Как в macOS: Finder и Корзину из Dock не убрать
-    if (it.kind == PinnedEntry::Kind::Stack) return true;
+    if (it.kind == PinnedEntry::Kind::Stack || it.divider()) return true;
     if (it.kind != PinnedEntry::Kind::App) return false;
     std::wstring exe = it.entry.exe;
     return !(exe.size() >= 12 && exe.compare(exe.size() - 12, 12, L"explorer.exe") == 0);
@@ -1966,7 +2198,9 @@ void Dock::startDrag(int index, POINT p) {
     dragGrab_ = POINT{(LONG)std::round(p.x - it->iconRect.cx()), (LONG)std::round(p.y - it->iconRect.cy())};
     POINT c{p.x - dragGrab_.x, p.y - dragGrab_.y};
     ClientToScreen(hit_, &c);
-    ghost_.begin(it->tile, it->iconRect.w, c, scale_);
+    // Разделитель узкий — его картинка размером со значок, линия посередине
+    const float size = it->divider() ? pt(iconPt()) / env_.cfg->theme().dock.iconFraction : it->iconRect.w;
+    ghost_.begin(it->tile, size, c, scale_);
     markDirty();
 }
 
@@ -1985,7 +2219,7 @@ void Dock::updateDrag(POINT p) {
     const D2D1_POINT_2F h = toWindow(pu, (platV0_ + platV1_) * 0.5f);
     hoverX_ = h.x;
     hoverY_ = h.y;
-    if (inside && it->kind == PinnedEntry::Kind::App) {
+    if (inside && (it->kind == PinnedEntry::Kind::App || it->divider())) {
         // Новое место среди приложений (до разделителя): по центрам «в покое» соседей
         auto self = std::find_if(items_.begin(), items_.end(), [it](auto& u) { return u.get() == it; });
         std::unique_ptr<DockItem> moving = std::move(*self);
@@ -2073,6 +2307,8 @@ void Dock::clickItem(int index) {
         if (env_.cfg->motion().dock.launchBounce) startBounce(it, DockItem::Bounce::Launch);
         return;
     }
+    // Скрытая программа («Скрыть») — все её окна возвращаются
+    if (showHidden(it.windows)) return;
     // Как в macOS: клик по уже активному приложению ничего не сворачивает,
     // по неактивному — поднимает все его окна (не только верхнее)
     HWND fg = env_.tracker->foreground();
@@ -2128,7 +2364,19 @@ void Dock::showContextMenu(int index, POINT screen) {
         menu.push_back(std::move(m));
     };
     const bool alt = GetKeyState(VK_MENU) < 0; // с Alt (⌥ на Mac): «Скрыть остальные», «Завершить принудительно»
-    if (item->kind == PinnedEntry::Kind::Window) {
+    if (item->divider()) {
+        add(L"Убрать разделитель", act([this](DockItem& d) {
+            d.pinned = false;
+            d.removing = true;
+            d.slot.setTarget(0, env_.cfg->motion().dock.slot);
+            savePinned();
+            markDirty();
+        }));
+        add(L"Добавить разделитель", act([this](DockItem& d) {
+            for (size_t i = 0; i < items_.size(); ++i)
+                if (items_[i].get() == &d) addDivider((int)i);
+        }));
+    } else if (item->kind == PinnedEntry::Kind::Window) {
         HWND w = item->window;
         add(L"Развернуть", [w] { activateWindow(w); });
         menu.push_back(MenuItem::sep());
@@ -2194,6 +2442,15 @@ void Dock::showContextMenu(int index, POINT screen) {
                 if (items_[i].get() == &d) togglePin((int)i);
         });
         options.children.push_back(std::move(keep));
+        if (item->pinned) {
+            MenuItem divider;
+            divider.title = L"Добавить разделитель справа";
+            divider.action = act([this](DockItem& d) {
+                for (size_t i = 0; i < items_.size(); ++i)
+                    if (items_[i].get() == &d) addDivider((int)i);
+            });
+            options.children.push_back(std::move(divider));
+        }
         if (!item->entry.launch.empty()) {
             // Ярлык в папке автозагрузки Windows — настоящий «Открывать при входе»
             MenuItem login;
@@ -2217,12 +2474,11 @@ void Dock::showContextMenu(int index, POINT screen) {
         if (item->running()) {
             if (alt) {
                 add(L"Скрыть остальные", act([this](DockItem& d) {
+                    std::vector<HWND> others;
                     for (auto& other : items_)
-                        if (other.get() != &d)
-                            for (HWND w : other->windows) {
-                                precaptureWindow(w);
-                                minimizeWindow(w);
-                            }
+                        if (other.get() != &d && other->kind == PinnedEntry::Kind::App)
+                            others.insert(others.end(), other->windows.begin(), other->windows.end());
+                    hideWindows(others);
                 }));
                 add(L"Завершить принудительно", act([](DockItem& d) {
                     std::vector<DWORD> pids;
@@ -2236,12 +2492,11 @@ void Dock::showContextMenu(int index, POINT screen) {
                     }
                 }));
             } else {
-                add(L"Скрыть", act([this](DockItem& d) {
-                    for (HWND w : d.windows) {
-                        precaptureWindow(w);
-                        minimizeWindow(w);
-                    }
-                }));
+                // [M] «Скрыть»: окна программы исчезают, значок с точкой остаётся; щелчок по нему возвращает их. Уже
+                // скрытую — «Показать»
+                const bool hiddenNow = std::any_of(item->windows.begin(), item->windows.end(), [this](HWND w) { return isHidden(w); });
+                if (hiddenNow) add(L"Показать", act([this](DockItem& d) { showHidden(d.windows); }));
+                else add(L"Скрыть", act([this](DockItem& d) { hideWindows(d.windows); }));
                 add(L"Завершить", act([](DockItem& d) { for (HWND w : d.windows) closeWindow(w); }));
             }
         } else {
@@ -2281,6 +2536,8 @@ void Dock::showDockMenu(POINT screen) {
     // Как меню разделителя Dock в macOS: скрытие, увеличение, сворачивание, настройки
     add(hiding ? L"Выключить скрытие" : L"Включить скрытие", setUser("motion.dock.autohide.enabled", Json(!hiding)));
     add(magnify ? L"Выключить увеличение" : L"Включить увеличение", setUser("theme.dock.magnification", Json(!magnify)));
+    menu.push_back(MenuItem::sep());
+    add(L"Добавить разделитель", [this] { addDivider(-1); });
     menu.push_back(MenuItem::sep());
     MenuItem minimize;
     minimize.title = L"Сворачивать окна";
@@ -2672,6 +2929,15 @@ void Dock::refreshStandBy() {
     if (why && !busy && why != standByWhy_) TLOG("dock: picture of the active window %p not drawn beforehand: %s", (void*)w, why);
     if (!busy) standByWhy_ = why;
     else scheduleStandBy();
+    // [M] Окно администратора: нажатия по нему оболочке не видны (UIPI — WM_NCHITTEST не отвечает), подкладки «по нажатию у
+    // кнопки» не будет — она лежит под ним всё время, пока оно активное (та же картинка, что наготове, и обновляется с ней;
+    // окно непрозрачное — её не видно). Без неё — кадр-два без окна и без картинки (--genie-lab, ext-taskmgr)
+    if (ok && !labNoUnderlay_ && genie_.underlaid() != w && isElevatedWindow(w)) {
+        const bool laid = genie_.underlay(w);
+        const char* why = laid ? "" : genie_.underlayFailure();
+        if (why != underlayWhy_) TLOG("dock: administrator's window %p - its picture %s%s", (void*)w, laid ? "lies under it" : "is not under it: ", why);
+        underlayWhy_ = why;
+    }
 }
 
 void Dock::underlayPress(HWND window) {
@@ -2791,13 +3057,26 @@ bool Dock::onMinimizeStart(HWND hwnd) {
         }
     } settle{genie_, hwnd};
     holdStandByUntil_ = 0;
+    if (hwnd && isHidden(hwnd)) {
+        // Скрыли («Скрыть»): ни миниатюры, ни «Джинна»; анимации Windows у окна — как были
+        winanim::setForWindow(hwnd, true);
+        return false;
+    }
     if (!hwnd || !IsIconic(hwnd) || findWindowItem(hwnd)) return false;
     RECT wr{}, vis{};
     const bool armed = (hwnd == genie_.armed() || hwnd == minimizedArmed_) && armedPlace(hwnd, wr, vis);
     if (hwnd == minimizedArmed_) minimizedArmed_ = nullptr;
     const bool unannounced = hwnd != genie_.prepared();
     if (unannounced) {
-        if (!armed) return false;
+        if (!armed) {
+            // [M] Окно администратора (Диспетчер задач), свёрнутое неактивным: HSHELL_GETMINRECT от него оболочке не
+            // приходит (UIPI) — миниатюра отсюда, без «Джинна» (его уводит Windows); без неё окно было только в значке
+            if (isElevatedWindow(hwnd)) {
+                RECT out{};
+                onMinRect(hwnd, out);
+            }
+            return false;
+        }
         // Свернули без предупреждения (кнопка, которую программа рисует сама, сама программа): «призрака» нет, но окно уже
         // исчезает — его картинку на место сразу, раньше миниатюры (каждая миллисекунда — риск, что кадр композитора
         // выйдет и без окна, и без картинки — мигание)
@@ -2840,6 +3119,16 @@ bool Dock::onMinRect(HWND hwnd, RECT& out) {
     }
     const AppIdentity app = identifyWindow(hwnd);
     const bool waiting = genie_.prepared() == hwnd; // картинка окна уже на его месте (prepareMinimize)
+    // Окно администратора, свёрнутое не активным и без подготовки: его уводит Windows, своей анимацией (общий переключатель
+    // выключен, только пока такое окно активное или ждёт «Джинна» — platform/WindowAnimations)
+    const bool elevated = isElevatedWindow(hwnd) && minimizeFrom_.hwnd != hwnd && !waiting;
+    if (isHidden(hwnd)) {
+        // Скрытое окно (у администратора анимацию не выключить) уходит в значок своей программы, без миниатюры
+        DockItem* owner = findItemForApp(app);
+        if (!owner) return false;
+        out = revealedRectOf(*owner);
+        return true;
+    }
     if (!t.minimizeIntoAppIcon && !findWindowItem(hwnd)) {
         IconImage thumb;
         bool captured = false;
@@ -2892,7 +3181,7 @@ bool Dock::onMinRect(HWND hwnd, RECT& out) {
             // «Джинн»: картинка окна вытягивается в Dock. Ждала на месте окна — продолжается из неё (без мигания); иначе —
             // кадр окна сейчас. Windows тогда даём само место окна
             bool genie = false;
-            if (rects && mo.genie.enabled) {
+            if (rects && mo.genie.enabled && !elevated) {
                 genie = waiting && genie_.launch(hwnd, out, edge_);
                 ComPtr<ID3D11Texture2D> frame;
                 RECT crop{};
@@ -2943,7 +3232,7 @@ bool Dock::onMinRect(HWND hwnd, RECT& out) {
         return rects;
     }
     bool genie = false;
-    if (rects && mo.genie.enabled) {
+    if (rects && mo.genie.enabled && !elevated) {
         genie = waiting && genie_.launch(hwnd, out, edge_);
         ComPtr<ID3D11Texture2D> frame;
         RECT crop{};

@@ -44,6 +44,10 @@ public:
     // Верхний край монитора (автоскрытие строки меню): курсор упёрся в верх — WM_APP_TOP_EDGE (wParam 1, lParam — точка),
     // ушёл ниже на 2 px — wParam 0
     void setTopEdge(bool on);
+    // Край экрана у Dock (InputHooks, а не окно Dock: окно под ним — развёрнутое на весь экран — перехватывало курсор
+    // своей рамкой «растянуть», пользователь): зоны — экранные прямоугольники у края монитора. Курсор вошёл в зону —
+    // WM_APP_DOCK_EDGE (wParam — номер зоны + 1, lParam — точка), ушёл из всех — wParam 0. Пусто — хук не нужен
+    void setDockEdges(const std::vector<RECT>& zones);
     // Двойное нажатие на строку заголовка чужого окна — наше (WM_APP_TITLE_DBLCLK, lParam — окно), а не Windows
     void setTitleDoubleClick(bool on);
     // Щелчок по обоям без перетаскивания — WM_APP_WALLPAPER_CLICK (lParam — точка); значок ли там — решает поток
@@ -112,6 +116,10 @@ private:
     std::atomic<unsigned> corners_{0};
     std::atomic<bool> topEdge_{false};
     bool topIn_ = false;
+    std::mutex dockEdgesMutex_;
+    std::vector<RECT> dockEdges_;       // под dockEdgesMutex_
+    std::atomic<bool> dockEdgesOn_{false};
+    std::atomic<int> dockEdgeIn_{-1};   // зона, в которой курсор (−1 — ни в какой); новые зоны — заново (setDockEdges)
     std::mutex shortcutsMutex_;
     std::vector<Shortcut> shortcuts_;   // под shortcutsMutex_
     std::atomic<bool> keyShortcuts_{false}, mouseShortcuts_{false};

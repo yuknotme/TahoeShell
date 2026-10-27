@@ -141,7 +141,8 @@ std::vector<PinnedEntry> DockStore::load() {
         for (auto& j : root["items"].items()) {
             PinnedEntry e;
             std::string kind = j["kind"].str("app");
-            e.kind = kind == "separator" ? PinnedEntry::Kind::Separator
+            e.divider = kind == "divider";
+            e.kind = kind == "separator" || e.divider ? PinnedEntry::Kind::Separator
                    : kind == "trash" ? PinnedEntry::Kind::Trash
                    : kind == "stack" ? PinnedEntry::Kind::Stack
                    : PinnedEntry::Kind::App;
@@ -229,7 +230,7 @@ void DockStore::save(const std::vector<PinnedEntry>& entries) {
     Json items = Json::array();
     for (auto& e : entries) {
         Json j = Json::object();
-        j.set("kind", e.kind == PinnedEntry::Kind::Separator ? "separator"
+        j.set("kind", e.kind == PinnedEntry::Kind::Separator ? (e.divider ? "divider" : "separator")
                       : e.kind == PinnedEntry::Kind::Trash   ? "trash"
                       : e.kind == PinnedEntry::Kind::Stack   ? "stack"
                                                              : "app");

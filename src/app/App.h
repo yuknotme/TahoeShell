@@ -156,6 +156,9 @@ private:
     RECT liveRect_{};
     bool updatingLayers_ = false, layersAgain_ = false;
     void toggleSpotlight();
+    void registerSpotlightHotkey();
+    bool retrySpotlightHotkey(); // сочетание из настроек занять; занято — будильник на новую попытку
+    std::wstring spotlightHotkey_; // сочетание Spotlight, которое пытаемся занять
     // Переключатель программ (Alt+Tab, app/SwitcherActions.cpp): клавиша из хука, программы по порядку использования,
     // выбранная — вперёд
     void appSwitcherKey(WPARAM key);
@@ -191,7 +194,25 @@ private:
     WindowTracker tracker_;
     Taskbar taskbar_;
     FrameClock clock_;
-    Dock dock_;
+    Dock dock_; // главный Dock: на мониторе dockMonitor_ (основном или куда переехал); у него переключатель, снимки, проверки
+    // Dock на остальных мониторах (theme.dock.monitor = "all"): такие же, список закреплённых общий; окно, свёрнутое на
+    // мониторе, уходит в его Dock (dockFor)
+    std::vector<std::unique_ptr<Dock>> extraDocks_;
+    Dock::Env dockEnv(Dock* dock);
+    void syncExtraDocks();
+    template <class F> void forDocks(F&& f) {
+        f(dock_);
+        for (auto& d : extraDocks_) f(*d);
+    }
+    // Dock, которому принадлежит окно: где его миниатюра или картинка «Джинна», иначе — Dock монитора окна (свёрнутое —
+    // где оно стояло), иначе главный
+    Dock& dockFor(HWND window);
+    Dock& dockOn(HMONITOR monitor); // Dock этого монитора, иначе главный
+    HWND topAppWindowOn(HMONITOR monitor) const; // верхнее окно программы на мониторе
+    // Активное окно: анимации Windows у него выключены заранее (Dock::armMinimize) — в Dock его монитора, у остальных
+    // Dock — ни у кого (хук мыши знает одно такое окно)
+    void armActive(HWND window);
+    std::vector<Dock*> dockEdgeDocks_; // Dock каждой зоны края (nullptr — зона переезда Dock на другой монитор)
     MenuController menus_;
     MenuProvider provider_;
     TrayHost trayHost_;
@@ -242,6 +263,12 @@ private:
     HANDLE shaderWatch_ = INVALID_HANDLE_VALUE;
     FILETIME shaderTime_{};
     MonitorInfo dockMonitor_;
+    // Край экрана у Dock (хук мыши): зона 0 — у самого Dock, дальше — тот же край других мониторов (переезд Dock туда,
+    // как у Mac). dockEdgeMonitors_ — монитор каждой зоны; dockMoveTo_ — куда переехать, если курсор задержится
+    std::vector<HMONITOR> dockEdgeMonitors_;
+    HMONITOR dockMoveTo_ = nullptr;
+    void updateDockEdges();
+    void moveDockTo(HMONITOR monitor);
 
     LARGE_INTEGER freq_{}, lastTick_{};
     // Статистика кадров для оверлея

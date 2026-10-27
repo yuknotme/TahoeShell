@@ -413,6 +413,9 @@ bool Config::load(const std::wstring& dir) {
         const std::string edge = d["position"].str("bottom");
         dt.position = edge == "left" ? DockEdge::Left : edge == "right" ? DockEdge::Right : DockEdge::Bottom;
         readB(d["reserveSpace"], dt.reserveSpace);
+        const std::string mon = d["monitor"].str("all");
+        dt.allMonitors = mon == "all";
+        dt.followCursor = mon == "follow";
         dt.minimizeIntoAppIcon = d["minimizeInto"].str("dock") == "appIcon";
         readF(d["thumbnailRadius"], dt.thumbnailRadius);
         readF(d["thumbnailBadge"], dt.thumbnailBadge);
@@ -1025,6 +1028,8 @@ bool Config::load(const std::wstring& dir) {
         readD(d.at("autohide.showDelay"), md.autohideShowDelay);
         readD(d.at("autohide.hideDelay"), md.autohideHideDelay);
         readSpring(d.at("autohide.slide"), md.autohideSlide);
+        md.autohideShowDelay = std::clamp(md.autohideShowDelay, 0.0, 2.0);
+        readD(d["moveDelay"], md.moveDelay);
         readD(d.at("poof.duration"), md.poofDuration);
         readSpring(d.at("flyBack"), md.flyBack);
         readB(d.at("genie.enabled"), md.genie.enabled);

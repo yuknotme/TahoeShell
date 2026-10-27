@@ -70,6 +70,7 @@ struct DockItem {
     bool hovered = false;
 
     bool running() const { return !windows.empty(); }
+    bool divider() const { return kind == PinnedEntry::Kind::Separator && entry.divider; } // свой разделитель пользователя
     const std::wstring& name() const { return entry.name; }
 };
 
@@ -103,6 +104,7 @@ public:
         std::function<void()> openSettings;                                 // «Настройки Dock…»
         HWND appWindow = nullptr;
         std::function<void()> requestFrame;
+        std::function<void()> pinnedChanged; // список закреплённых сохранён (другие Dock перечитывают его — reloadPinned)
     };
 
     static constexpr int kRevealGridCols = 32, kRevealGridRows = 24;
@@ -113,11 +115,20 @@ public:
     void applyConfig();
     void liveChanged() { markDirty(); } // размер поменяли в памяти (ползунок настроек тянут) — перерисовать
     void setMonitor(const MonitorInfo& monitor, Backdrop* backdrop);
+    void reloadPinned(); // dock.json сменил другой Dock (на другом мониторе): закреплённые заново, миниатюры окон — как были
+    // Окно — этого Dock: его миниатюра, картинка «Джинна» (в пути, наготове, в значке)
+    bool ownsWindow(HWND hwnd) const;
+    // Переезд на другой монитор (курсор задержался у его края): Dock выезжает там от края, как у Mac
+    void moveTo(const MonitorInfo& monitor, Backdrop* backdrop);
     void setFullscreenHidden(bool hidden);
     // «Погружение» (theme.immersive): активное окно развёрнуто — Dock уступает ему экран: уезжает за край и выезжает,
     // если курсор упрётся в край экрана (как автоскрытие), а окно перестало быть развёрнутым — возвращается
     void setDodge(bool on);
     bool dodging() const { return dodge_; }
+    // Край экрана у Dock для хука мыши (InputHooks::setDockEdges): пока Dock спрятан — полоса в 2 px вдоль него, иначе пусто
+    RECT edgeZone() const;
+    void edgeTouch(bool on); // хук: курсор упёрся в край у Dock (или ушёл)
+    const MonitorInfo& monitor() const { return monitor_; }
 
     void onWindowsChanged();
     void onFlash(HWND hwnd);
@@ -138,6 +149,15 @@ public:
     // Активное окно (App, при каждой его смене): анимации Windows у него выключаются заранее, как бы его потом ни свернули
     // (GenieEffect::arm) — «призрака» нет ни у какой программы. nullptr — активного окна нет
     void armMinimize(HWND window);
+    // «Скрыть» (⌘H у Mac) [M]: окна программы исчезают сразу, без анимации и без миниатюр в Dock; точка «запущено» у
+    // значка остаётся. Вернуть — щелчок по значку, переход в программу (переключатель, Alt+Tab) — все её окна сразу.
+    // Windows: окна свёрнуты (так их не потерять, даже если оболочка упадёт), анимация Windows у них на это время выключена
+    void hideWindows(const std::vector<HWND>& windows);
+    bool showHidden(const std::vector<HWND>& appWindows, HWND activate = nullptr); // true — были скрытые
+    void showAllHidden();
+    // Свой разделитель: после значка (index) или в конце закреплённых (−1) — меню Dock и значка
+    void addDivider(int after);
+    bool isHidden(HWND hwnd) const { return std::find(hidden_.begin(), hidden_.end(), hwnd) != hidden_.end(); }
     void armedMoved(); // окна сдвинулись или изменили размер: место активного окна — для «Джинна» после сворачивания
     void windowFramesArrived(); // пришли кадры захвата окон (App): картинку активного окна — обновить наготове
     void preparedMoved(); // окна сдвинулись: окно в ожидании «Джинна» развернули или сдвинули — ожидание отменить
@@ -295,6 +315,12 @@ private:
     int separatorAt(float x, float y) const;
     void buildWindowTile(DockItem& item);
     DockItem* findWindowItem(HWND hwnd);
+    // Окна, скрытые «Скрыть» (свёрнуты без миниатюр) — общие у всех Dock: скрыли в одном, вернуть можно из любого
+    const char* underlayWhy_ = nullptr; // подкладка под окном администратора: почему не легла (в журнал — при смене)
+    static inline std::vector<HWND> hidden_;
+    static inline std::vector<HWND> unhidden_; // только что вернулись из скрытых — анимации Windows у них ещё выключены
+    void restoreHiddenAnimations();
+    void buildDividerTile(DockItem& item); // картинка своего разделителя для перетаскивания
     void precaptureWindow(HWND hwnd); // снимок окна до того, как мы сами его свернём
     std::unordered_map<HWND, IconImage> precaptured_;
     RECT screenRectOf(const DockItem& it) const;
@@ -430,6 +456,13 @@ private:
     double edgeTime_ = 0, leaveTime_ = 0;
     bool autohide() const;           // «Автоматически скрывать/показывать Dock» (настройка)
     bool dodge_ = false;             // уступает развёрнутому окну («Погружение»)
+    bool edgeHook_ = false;          // хук мыши: курсор у края экрана в зоне Dock (edgeTouch)
+    // Резерв места (AppBar) сменился — развёрнутые окна по новой рабочей области (refitMaximized): монитор, на котором
+    // Dock сейчас резервирует место, и рабочие области мониторов до смены
+    HMONITOR reservedOn_ = nullptr;
+    bool reserveKnown_ = false;
+    std::vector<std::pair<HMONITOR, RECT>> refitFrom_;
+    void refitMaximized();
     bool hiding() const { return autohide() || dodge_; } // прячется сейчас — по настройке или уступая окну
     // Раскладка как у показанного Dock (≥ 0 — подставить вместо hide_): куда полетит «Джинн», пока Dock выезжает
     float layoutHide_ = -1;

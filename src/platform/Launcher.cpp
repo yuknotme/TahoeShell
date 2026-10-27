@@ -15,6 +15,8 @@ namespace {
 std::wstring g_settingsExe, g_settingsArgs;
 std::function<void(HWND)> g_beforeMinimize;
 std::function<bool(HWND)> g_restoreHook;
+std::function<void(const std::vector<HWND>&)> g_hideHook;
+std::function<void()> g_showHiddenHook;
 
 void shellExecuteAsync(std::wstring file, std::wstring args);
 
@@ -87,9 +89,59 @@ void activateWindow(HWND hwnd) {
     activateWindowNow(hwnd);
 }
 
+bool showWindowCommand(HWND hwnd, int cmd) {
+    if (!IsWindow(hwnd)) return false;
+    if (ShowWindowAsync(hwnd, cmd)) return true;
+    // Своё окно ShowWindowAsync показывает сразу и возвращает «было ли видно» — FALSE там не отказ
+    if (GetWindowThreadProcessId(hwnd, nullptr) == GetCurrentThreadId()) return true;
+    const WPARAM sc = cmd == SW_MINIMIZE || cmd == SW_SHOWMINIMIZED || cmd == SW_SHOWMINNOACTIVE ? SC_MINIMIZE
+                      : cmd == SW_MAXIMIZE                                                       ? SC_MAXIMIZE
+                                                                                                 : SC_RESTORE;
+    // SC_RESTORE у развёрнутого (не свёрнутого) окна вернуло бы ему обычный размер — только свёрнутому
+    if (sc == SC_RESTORE && !IsIconic(hwnd)) return false;
+    TLOG("window %p does not take ShowWindow (elevated?) - system command %s", (void*)hwnd,
+         sc == SC_MINIMIZE ? "minimize" : sc == SC_MAXIMIZE ? "maximize" : "restore");
+    return PostMessageW(hwnd, WM_SYSCOMMAND, sc, 0) != FALSE;
+}
+
+bool isElevatedWindow(HWND hwnd) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (!pid || pid == GetCurrentProcessId()) return false;
+    static DWORD lastPid = 0;
+    static bool lastResult = false;
+    if (pid == lastPid) return lastResult;
+    bool elevated = false;
+    if (HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+        HANDLE token = nullptr;
+        if (OpenProcessToken(proc, TOKEN_QUERY, &token)) {
+            // Уровень целостности окна выше нашего — Windows не даёт нам его двигать и сворачивать
+            auto level = [](HANDLE t) -> DWORD {
+                BYTE buf[64];
+                DWORD n = 0;
+                if (!GetTokenInformation(t, TokenIntegrityLevel, buf, sizeof(buf), &n)) return 0;
+                PSID sid = reinterpret_cast<TOKEN_MANDATORY_LABEL*>(buf)->Label.Sid;
+                return *GetSidSubAuthority(sid, *GetSidSubAuthorityCount(sid) - 1);
+            };
+            HANDLE self = nullptr;
+            if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &self)) {
+                elevated = level(token) > level(self);
+                CloseHandle(self);
+            }
+            CloseHandle(token);
+        } else {
+            elevated = GetLastError() == ERROR_ACCESS_DENIED; // маркер процесса администратора нам не открыть
+        }
+        CloseHandle(proc);
+    }
+    lastPid = pid;
+    lastResult = elevated;
+    return elevated;
+}
+
 void activateWindowNow(HWND hwnd) {
     if (!IsWindow(hwnd)) return;
-    if (IsIconic(hwnd)) ShowWindowAsync(hwnd, SW_RESTORE);
+    if (IsIconic(hwnd)) showWindowCommand(hwnd, SW_RESTORE);
     if (SetForegroundWindow(hwnd)) return;
     // Запасной путь: временно разделяем очередь ввода с текущим активным потоком.
     HWND fg = GetForegroundWindow();
@@ -175,7 +227,24 @@ void beforeMinimize(HWND hwnd) {
 void minimizeWindow(HWND hwnd) {
     if (!IsWindow(hwnd)) return;
     beforeMinimize(hwnd);
-    ShowWindowAsync(hwnd, SW_MINIMIZE);
+    showWindowCommand(hwnd, SW_MINIMIZE);
+}
+
+void setHideHooks(std::function<void(const std::vector<HWND>&)> hide, std::function<void()> showAll) {
+    g_hideHook = std::move(hide);
+    g_showHiddenHook = std::move(showAll);
+}
+
+void hideWindows(const std::vector<HWND>& windows) {
+    if (g_hideHook) {
+        g_hideHook(windows);
+        return;
+    }
+    for (HWND w : windows) minimizeWindow(w);
+}
+
+void showHiddenWindows() {
+    if (g_showHiddenHook) g_showHiddenHook();
 }
 
 void closeWindow(HWND hwnd) {

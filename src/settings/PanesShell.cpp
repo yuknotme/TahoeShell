@@ -343,6 +343,24 @@ void registerShellPanes(Registry& r) {
             toggle("dock.recents", L"Показывать предложенные и недавние приложения в Dock", [&th] { return th.dock.showRecents; },
                    [c](bool on) { c.setUser("theme.dock.showRecents", Json(on)); }),
         }));
+        // Только Windows ([≈] у Mac — autohide-delay и autohide-time-modifier, меняются лишь командой): как скоро Dock
+        // выезжает от края — при автоскрытии и в «Погружении». Середина — как у Mac (0.5 с); docs/motion-spec.md
+        {
+            Row speed = slider("dock.revealSpeed", L"Скорость появления Dock", 0, 1,
+                               [&mo] { return std::clamp(1.0 - mo.dock.autohideShowDelay, 0.0, 1.0); },
+                               [c](double v, bool final) {
+                                   if (!final) return;
+                                   const double delay = std::round((1.0 - v) * 100) / 100;
+                                   const double response = v < 0.5 ? 0.6 - 0.3 * v : 0.45 - 0.4 * (v - 0.5);
+                                   c.setUsers({{"motion.dock.autohide.showDelay", Json(delay)},
+                                               {"motion.dock.autohide.slide.response", Json(std::round(response * 100) / 100)}});
+                               });
+            speed.minLabel = L"Медленно";
+            speed.maxLabel = L"Быстро";
+            speed.ticks = 5;
+            speed.keywords = {"скорость", "задержка", "отзывчивость", "автоскрытие", "delay", "speed"};
+            p.groups.back().rows.push_back(speed);
+        }
         // Только Windows: значки программ Windows (разной формы) и развёрнутые окна. «Погружение» — по мотивам MyDockFinder
         // (theme.immersive): окно во весь экран, Dock уступает ему, строка меню продолжает его верх; «Оставляют место» —
         // как у Mac (окно до Dock), «Заходят под Dock» — Dock поверх окна
@@ -365,7 +383,16 @@ void registerShellPanes(Registry& r) {
                                   L"Погружение: развёрнутое окно занимает весь экран — Dock уходит и выезжает, если подвести курсор к краю "
                                   L"экрана, а строка меню перенимает цвет окна.");
             maximized.keywords = {"погружение", "immersive", "развёрнутые окна", "полный экран", "строка меню", "цвет окна", "mydockfinder"};
-            p.groups.push_back(group({maximized, style}));
+            // Несколько мониторов: Dock на каждом (по умолчанию, как строка меню на всех мониторах) или один — переезжает к
+            // курсору, как у Mac, или только на основном
+            Row monitors = popup("dock.monitor", L"Dock на мониторах",
+                                 {opt("all", L"На всех мониторах"), opt("follow", L"Переезжает за курсором"), opt("primary", L"Только на основном")},
+                                 [&th] { return std::string(th.dock.allMonitors ? "all" : th.dock.followCursor ? "follow" : "primary"); },
+                                 [c](const std::string& v) { c.setUser("theme.dock.monitor", Json(v)); },
+                                 L"Переезжает за курсором — как в macOS: Dock один и переходит на тот монитор, у нижнего края которого "
+                                 L"задержать курсор.");
+            monitors.keywords = {"мониторы", "второй монитор", "несколько мониторов", "дисплеи", "monitors", "displays"};
+            p.groups.push_back(group({maximized, monitors, style}));
         }
 
         // Рабочий стол [M] s5, s8 «Рабочий стол и Постановщик» (Постановщика в Windows нет)

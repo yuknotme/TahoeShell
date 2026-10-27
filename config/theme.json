@@ -165,6 +165,10 @@
     "recentCount": 3,
     "iconStyle": "auto",          // auto | plate | original
     "reserveSpace": true,
+    // Несколько мониторов: "all" — Dock на каждом мониторе (как строка меню с menuBar.allMonitors; пользователь);
+    // "follow" — один, переезжает на тот монитор, у края которого курсор задержался motion dock.moveDelay ([M] как у Mac);
+    // "primary" — один, всегда на основном
+    "monitor": "all",
     // Куда сворачиваются окна: "dock" — миниатюра окна справа, у Корзины (как в macOS по умолчанию);
     // "appIcon" — в значок приложения. Переключается и в меню разделителя Dock
     "minimizeInto": "dock",

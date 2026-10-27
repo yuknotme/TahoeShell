@@ -1,4 +1,5 @@
 #include "ui/GenieEffect.h"
+#include "platform/WindowAnimations.h"
 #include "core/Log.h"
 #include "platform/CaptureVisibility.h"
 
@@ -52,12 +53,8 @@ float smoothstep01(float x) {
 }
 
 // Анимации DWM окна (открытие, сворачивание, разворачивание): выключить или вернуть. Чужому окну — можно (в отличие
-// от DWMWA_CLOAK)
-void setTransitions(HWND w, bool on) {
-    if (!w || !IsWindow(w)) return;
-    BOOL off = on ? FALSE : TRUE;
-    DwmSetWindowAttribute(w, DWMWA_TRANSITIONS_FORCEDISABLED, &off, sizeof(off));
-}
+// от DWMWA_CLOAK); окну администратора — общим переключателем Windows (platform/WindowAnimations)
+void setTransitions(HWND w, bool on) { winanim::setForWindow(w, on); }
 } // namespace
 
 LRESULT CALLBACK GenieEffect::wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -428,10 +425,25 @@ bool GenieEffect::underlay(HWND window) {
     // Ровно там, где картинка наготове (видимая часть окна), — сразу под окном по порядку окон. Скруглённые углы окна в
     // кадре захвата прозрачны (--genie-lab, «corners»): подкладка из-под них не выглядывает
     const RECT& r = from_;
+    const int w = std::max<LONG>(1, r.right - r.left), h = std::max<LONG>(1, r.bottom - r.top);
     underlayWhy_ = "could not place it under the window";
-    if (!SetWindowPos(underlay_, window, r.left, r.top, std::max<LONG>(1, r.right - r.left), std::max<LONG>(1, r.bottom - r.top),
-                      SWP_NOACTIVATE | SWP_SHOWWINDOW))
-        return false;
+    if (!SetWindowPos(underlay_, window, r.left, r.top, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW)) {
+        // [M] Окно администратора точкой отсчёта порядка окон Windows не принимает (UIPI: SetWindowPos отказывает). Тогда —
+        // под окно, что сразу под ним, а то окно — под подкладку: окно администратора, подкладка, остальные в прежнем
+        // порядке (--genie-lab, ext-taskmgr: без этого кадр-два без окна и без картинки в каждом сворачивании)
+        HWND below = GetWindow(window, GW_HWNDNEXT);
+        if (below == underlay_) {
+            if (!SetWindowPos(underlay_, nullptr, r.left, r.top, w, h, SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW)) return false;
+        } else {
+            if (!below || !SetWindowPos(underlay_, below, r.left, r.top, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW)) return false;
+            // Асинхронно: зависшая программа не задержит поток окон; пока окно не опустилось, подкладка просто ниже него
+            if (!SetWindowPos(below, underlay_, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS)) {
+                underlayWhy_ = "the window under it is an administrator's too";
+                ShowWindow(underlay_, SW_HIDE);
+                return false;
+            }
+        }
+    }
     underlayWhy_ = nullptr;
     underlayFor_ = window;
     surface_.setMirror(true, (float)(bounds_.left - r.left), (float)(bounds_.top - r.top));
