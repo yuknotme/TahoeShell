@@ -376,7 +376,11 @@
       "footerHeight": 28, "footerBaseline": 18.5, "separatorHeight": 11, "sliderHeight": 34,
       "highlightInset": 6, "highlightRadius": 8, "maxItems": 8,
       // ползунок «Дисплея» и «Звука»: полоса от 18 до правого края − 22, значки в 5 и 7 от полей
-      "sliderTrackStart": 18, "sliderTrackEndInset": 22, "sliderIconX": 5, "sliderIconRightX": 7
+      "sliderTrackStart": 18, "sliderTrackEndInset": 22, "sliderIconX": 5, "sliderIconRightX": 7,
+      // [≈] «Громкость программ» (не из macOS — у Mac микшера программ нет): значок программы, имя над полосой, тот же
+      // ползунок, что у громкости (таблетка, зажатый — стекло); щелчок по значку — без звука / со звуком
+      "appHeight": 44, "appIcon": 22, "appIconX": 11, "appTitleSize": 11, "appTitleBaseline": 15, "appTrackY": 31,
+      "appTrackStart": 30, "appTrackEndInset": 7, "maxApps": 6
     },
     "trackHeight": 4,             // [M] 4 px
     // [M] Индикатор громкости — это модуль «Звук» Пункта управления без кнопки выхода (292 × 64, как на Mac):

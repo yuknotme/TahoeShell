@@ -3,6 +3,7 @@
 #include "platform/BrightnessService.h"
 #include "platform/ConnectivityService.h"
 #include "platform/DeviceLists.h"
+#include "platform/IconLoader.h"
 #include "platform/MediaService.h"
 #include "ui/ControlPainter.h"
 #include "ui/Controls.h"
@@ -39,6 +40,7 @@ public:
     void mediaChanged();       // обложка/трек
     void devicesChanged();     // пришли списки сетей/устройств
     void layoutChanged();      // набор модулей в настройках сменился — разложить заново
+    void audioSessionsChanged(); // программа начала / перестала звучать, её громкость сменили — «Громкость программ»
     SIZE sizePt() const;
     ID2D1Bitmap* artwork() const { return artwork_.Get(); }
     // Открыть подробную панель модуля (элемент в строке меню у такого модуля открывает Пункт управления сразу на ней)
@@ -76,6 +78,10 @@ public:
     float testSliderGlass(Id id) const;
     float testDetailSliderShown() const;
     float testDetailSliderGlass() const { return (float)detailKnobGlass_.value(); }
+    // «Громкость программ»: мышь на ползунке первой программы в доле t (false — программ со звуком нет); где её ручка
+    bool testAppSlider(UINT msg, float t);
+    float testAppSliderShown() const;
+    int testAppCount() const;
     bool detailOpen() const { return detail_ != Id::None; }
     // Свой набор модулей вместо theme.controlCenter.modules (без записи в user.json); nullopt — как в настройках
     void testSetModules(std::optional<std::vector<ModuleSlot>> modules);
@@ -130,7 +136,7 @@ private:
     };
     // Строка подробной панели
     struct Row {
-        enum class Type { Header, Section, Item, Separator, Footer, Slider } type;
+        enum class Type { Header, Section, Item, Separator, Footer, Slider, AppSlider } type;
         std::wstring title;
         std::string symbol;
         bool on = false;           // выбрано/включено (синий круг, галочка, переключатель)
@@ -139,6 +145,10 @@ private:
         bool raw = false;          // название — имя сети или устройства: как есть, без перевода
         std::function<void()> action;
         std::wstring value;        // у заголовка — значение справа («75 %»)
+        // Строка «Громкости программ»: программа (ключ AudioService::App), её громкость и «без звука»
+        std::wstring appKey, appExe;
+        float level = 0;
+        bool muted = false;
         float y = 0, h = 0;        // pt от верха панели
     };
     // Раскладка модулей: место в сетке (колонка, ряд, ширина, высота в ячейках)
@@ -237,6 +247,16 @@ private:
     int rowHover_ = -1;
     std::optional<std::vector<ModuleSlot>> testModules_;
     SliderDrag detailDrag_;            // ползунок подробной панели (общая логика ui/Slider.h)
+    int detailDragRow_ = -1;           // какой из ползунков панели держат (общая громкость или программа)
+    // Громкость программы, которую ещё не отдали системе: не чаще раза за кадр (мышь шлёт движения чаще, чем рисуем)
+    std::wstring pendingAppKey_;
+    float pendingAppV_ = -1;
+    void flushAppVolume();
+    // Значки программ «Громкости программ» (по ключу программы): картинка и её растр Direct2D
+    std::map<std::wstring, IconImage> appIconImages_;
+    std::map<std::wstring, ComPtr<ID2D1Bitmap>> appIconBitmaps_;
+    ID2D1Bitmap* appIcon(const Row& r);
+    void appRows(); // строки «Громкости программ» — заново (список программ сменился), без перестройки панели
     int detailSliderHover_ = -1;       // строка-ползунок под курсором в подробной панели (ручка показывается сразу)
     Spring detailKnobGlass_{0};        // зажатый ползунок подробной панели: таблетка → стекло
     Spring detailEndScale_{0};         // подскок значка на конце ползунка подробной панели

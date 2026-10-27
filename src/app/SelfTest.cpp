@@ -740,6 +740,37 @@ void App::startSelfTest() {
     }});
     S.push_back({100, [=]() mutable { cc_.testDetailSlider(WM_LBUTTONUP, 0.3f); }});
     S.push_back({400, [=]() mutable { check(cc_.testDetailSliderGlass() < 0.05f, "detail slider: the released knob is a pill again"); }});
+    // «Громкость программ»: у каждой программы со звуком — тот же ползунок (за ручку, стекло, идёт за курсором)
+    S.push_back({100, [=]() mutable {
+        note("app volume rows: " + std::to_string(cc_.testAppCount()));
+        if (!cc_.testAppSlider(WM_LBUTTONDOWN, 0.7f)) return note("no apps with sound — app volume check skipped");
+        *dsl = cc_.testAppSliderShown();
+        cc_.testAppSlider(WM_MOUSEMOVE, 0.2f);
+        const float d = cc_.testAppSliderShown() - *dsl;
+        check(d < -0.45f && d > -0.6f, "app volume: the held knob follows the pointer (" + std::to_string(d) + ")");
+    }});
+    S.push_back({300, [=]() mutable {
+        if (cc_.testAppCount() == 0) return;
+        check(cc_.testDetailSliderGlass() > 0.95f, "app volume: the held knob turns into glass");
+        cc_.requestSnapshot(dir + L"cc-app-volume-press.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({100, [=]() mutable { cc_.testAppSlider(WM_LBUTTONUP, 0.2f); }});
+    S.push_back({400, [=]() mutable {
+        if (cc_.testAppCount() > 0) check(cc_.testDetailSliderGlass() < 0.05f, "app volume: the released knob is a pill again");
+        // Ход ползунка программы ровный: громкость ставится быстро (та же громкость — на слух ничего не меняется)
+        const auto apps = audio_.apps();
+        if (apps.empty()) return;
+        LARGE_INTEGER f, t0, t1;
+        QueryPerformanceFrequency(&f);
+        QueryPerformanceCounter(&t0);
+        for (int k = 0; k < 20; ++k) audio_.setAppVolume(apps.front().key, apps.front().volume);
+        QueryPerformanceCounter(&t1);
+        const double ms = (t1.QuadPart - t0.QuadPart) * 1000.0 / f.QuadPart / 20;
+        char buf[96];
+        snprintf(buf, sizeof(buf), "app volume: one change takes %.2f ms", ms);
+        check(ms < 2.0, buf);
+    }});
     // Значок Пункта управления из подробной панели возвращает к сетке, а не закрывает [M]
     S.push_back({300, [=]() mutable {
         check(cc_.detailOpen(), "detail is open before pressing the Control Center icon");

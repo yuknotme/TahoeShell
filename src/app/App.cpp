@@ -1860,6 +1860,10 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         maybeLogStats(cfg_.theme().statsLog);
         return 0;
     case WM_APP_AUDIO:
+        if (wp == 3) {
+            cc_.audioSessionsChanged(); // программа начала / перестала звучать — «Громкость программ»
+            return 0;
+        }
         if (wp == 2) audio_.attachDefault();
         else if (wp == 0 && !cc_.isOpen()) {
             showVolumeHud(); // громкость меняли клавишами или другой программой

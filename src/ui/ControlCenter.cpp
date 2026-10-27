@@ -2,6 +2,7 @@
 #include "core/Lang.h"
 #include "core/Log.h"
 #include "design/Design.h"
+#include "platform/AppleIcons.h"
 #include "platform/Launcher.h"
 #include "platform/SystemControls.h"
 #include "platform/UiSounds.h"
@@ -412,7 +413,14 @@ void ControlCenter::syncOn(bool snap) {
     }
 }
 
+void ControlCenter::flushAppVolume() {
+    if (pendingAppV_ < 0) return;
+    if (svc_.audio && !testMode()) svc_.audio->setAppVolume(pendingAppKey_, pendingAppV_);
+    pendingAppV_ = -1;
+}
+
 bool ControlCenter::tickContent(double dt) {
+    flushAppVolume();
     const auto& mo = env_.cfg->motion().controlCenter;
     bool anim = detailT_.step(dt);
     anim |= detailKnobGlass_.step(dt);
@@ -751,8 +759,44 @@ void ControlCenter::closeDetail() {
     rowHover_ = -1;
     detailSliderHover_ = -1;
     detailDrag_.release();
+    detailDragRow_ = -1;
     detailKnobGlass_.snap(0);
     invalidate();
+}
+
+void ControlCenter::audioSessionsChanged() {
+    // Пока ползунок программы держат — список не трогаем (строки сместились бы под рукой); событие от своего же
+    // ползунка сюда не приходит (AudioService помечает свои изменения)
+    if (detail_ != Id::Sound || detailDrag_.held()) return;
+    appRows();
+}
+
+void ControlCenter::appRows() {
+    // Список программ сменился: панель — заново (высота могла измениться), наведение — с нуля
+    const float before = detailHeightPt();
+    buildRows();
+    rowHover_ = detailSliderHover_ = -1;
+    if (std::abs(detailHeightPt() - before) > 0.5f) resize();
+    invalidate();
+}
+
+ID2D1Bitmap* ControlCenter::appIcon(const Row& r) {
+    if (r.appKey.empty()) return nullptr;
+    if (auto it = appIconBitmaps_.find(r.appKey); it != appIconBitmaps_.end()) return it->second.Get();
+    auto img = appIconImages_.find(r.appKey);
+    if (img == appIconImages_.end()) {
+        // Как в Dock: программа с двойником на Mac — значок Apple из выгрузки, иначе значок exe
+        const appleicons::Style style = appleicons::styleFrom(env_.cfg->theme().iconAppearance, env_.cfg->isDark());
+        const std::wstring apple = appleicons::forWindowsApp(r.title, r.appExe, L"", style, 64);
+        img = appIconImages_.emplace(r.appKey, IconLoader::loadNow(apple.empty() ? r.appExe : apple, 64, {})).first;
+    }
+    ComPtr<ID2D1Bitmap> bmp;
+    const IconImage& ii = img->second;
+    if (ii.valid() && ii.pixels.size() >= (size_t)ii.width * ii.height * 4)
+        env_.dev->d2d->CreateBitmap(D2D1::SizeU(ii.width, ii.height), ii.pixels.data(), ii.width * 4,
+                                    D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)), &bmp);
+    appIconBitmaps_[r.appKey] = bmp;
+    return bmp.Get();
 }
 
 bool ControlCenter::navigateBack() {
@@ -808,6 +852,31 @@ void ControlCenter::testDetailSlider(UINT msg, float t) {
     }
 }
 
+bool ControlCenter::testAppSlider(UINT msg, float t) {
+    const auto& d = env_.cfg->theme().controlCenter.detail;
+    const RectF r = detailRect();
+    for (auto& row : rows_) {
+        if (row.type != Row::Type::AppSlider) continue;
+        const float x0 = r.x + pt(d.padX) + pt(d.appTrackStart), x1 = r.right() - pt(d.padX) - pt(d.appTrackEndInset);
+        POINT p{(LONG)std::round(x0 + (x1 - x0) * t), (LONG)std::round(r.y + pt(row.y + d.appTrackY))};
+        testMode_ = true; // громкость программы в проверке не меняется
+        onMouse(msg, p);
+        return true;
+    }
+    return false;
+}
+
+float ControlCenter::testAppSliderShown() const {
+    for (size_t i = 0; i < rows_.size(); ++i)
+        if (rows_[i].type == Row::Type::AppSlider)
+            return detailDrag_.held() && detailDragRow_ == (int)i ? detailDrag_.shown(0) : rows_[i].level;
+    return -1;
+}
+
+int ControlCenter::testAppCount() const {
+    return (int)std::count_if(rows_.begin(), rows_.end(), [](const Row& r) { return r.type == Row::Type::AppSlider; });
+}
+
 void ControlCenter::buildRows() {
     const auto& d = env_.cfg->theme().controlCenter.detail;
     rows_.clear();
@@ -819,6 +888,7 @@ void ControlCenter::buildRows() {
         case Row::Type::Separator: r.h = d.separatorHeight; break;
         case Row::Type::Footer: r.h = d.footerHeight; break;
         case Row::Type::Slider: r.h = d.sliderHeight; break;
+        case Row::Type::AppSlider: r.h = d.appHeight; break;
         }
         rows_.push_back(std::move(r));
     };
@@ -930,6 +1000,22 @@ void ControlCenter::buildRows() {
                     false, true);
             }
         }
+        // Громкость программ (микшер Windows): каждая программа со звуком — свой ползунок
+        if (svc_.audio) {
+            auto apps = svc_.audio->apps();
+            if (!apps.empty()) section(L"Громкость программ");
+            int n = 0;
+            for (auto& a : apps) {
+                if (n++ >= d.maxApps) break;
+                Row r{Row::Type::AppSlider, a.name};
+                r.raw = true; // имя программы
+                r.appKey = a.key;
+                r.appExe = a.exePath;
+                r.level = a.volume;
+                r.muted = a.muted;
+                add(std::move(r));
+            }
+        }
         sep();
         footer(L"Настройки звука…", openSettings(L"ms-settings:sound"));
         break;
@@ -1003,12 +1089,13 @@ void ControlCenter::buildRows() {
             return h;
         };
         while (total() > maxPt) {
-            auto last = std::find_if(rows_.rbegin(), rows_.rend(), [](const Row& r) { return r.type == Row::Type::Item; });
+            auto last = std::find_if(rows_.rbegin(), rows_.rend(),
+                                     [](const Row& r) { return r.type == Row::Type::Item || r.type == Row::Type::AppSlider; });
             if (last == rows_.rend()) break;
             rows_.erase(std::next(last).base());
             for (size_t i = 0; i < rows_.size(); ++i) {
                 const bool empty = rows_[i].type == Row::Type::Section && rows_[i].title.find(L'…') == std::wstring::npos &&
-                                   (i + 1 >= rows_.size() || rows_[i + 1].type != Row::Type::Item);
+                                   (i + 1 >= rows_.size() || (rows_[i + 1].type != Row::Type::Item && rows_[i + 1].type != Row::Type::AppSlider));
                 if (empty) {
                     rows_.erase(rows_.begin() + i);
                     break;
@@ -1140,7 +1227,8 @@ void ControlCenter::drawDetail(ControlPainter& P, float a0, float t) {
         case Row::Type::Slider: {
             const bool sound = detailShown_ == Id::Sound;
             // Пока держат — ручка там, куда тянут (общий ползунок ui/Slider.h), а не по значению системы
-            const float v = detailDrag_.held() ? detailDrag_.shown(0) : P.sliderValue(sound ? Id::Sound : Id::Display);
+            const bool held = detailDrag_.held() && detailDragRow_ == (int)i;
+            const float v = held ? detailDrag_.shown(0) : P.sliderValue(sound ? Id::Sound : Id::Display);
             float ty = y + h * 0.5f, sx0 = x0 + Pt(d.sliderTrackStart), sx1 = x1 - Pt(d.sliderTrackEndInset);
             float ixL = x0 + Pt(d.sliderIconX), ixR = x1 - Pt(d.sliderIconRightX);
             if (!sliderDone && srcSlider) { // полоса панели ↔ полоса плитки (у «Звука» справа ещё кнопка выхода)
@@ -1156,9 +1244,29 @@ void ControlCenter::drawDetail(ControlPainter& P, float a0, float t) {
             P.symbol(sound ? "speaker.fill" : "sun.min.fill", ixL, ty, Pt(sound ? c.speakerSmall : c.sliderIconSmall) * endL, glyph);
             P.symbol(sound ? "speaker.wave.3.fill" : "sun.max.fill", ixR, ty, Pt(sound ? c.speakerBig : c.sliderIconBig) * endR, glyph);
             // [M] как у ползунков сетки: таблетка под курсором, стеклянный прямоугольник пока зажат
-            const bool knob = detailSliderHover_ == (int)i || detailDrag_.held();
+            const bool knob = (detailSliderHover_ == (int)i && !detailDrag_.held()) || held;
             P.sliderTrack(sx0, sx1, ty, Pt(c.trackHeight), v, true, ca, knob ? 1.0f : 0.0f, Pt(c.knobWidth), Pt(c.knobHeight),
-                          (float)std::clamp(detailKnobGlass_.value(), 0.0, 1.0));
+                          held ? (float)std::clamp(detailKnobGlass_.value(), 0.0, 1.0) : 0.0f);
+            break;
+        }
+        case Row::Type::AppSlider: {
+            // Значок программы слева (без звука — бледнее), имя над полосой, тот же ползунок, что у общей громкости
+            const float ia = r.muted ? 0.4f : 1.0f;
+            const float icx = x0 + Pt(d.appIconX), icy = y + h * 0.5f, is = Pt(d.appIcon);
+            if (ID2D1Bitmap* bmp = appIcon(r))
+                d2d->DrawBitmap(bmp, D2D1::RectF(icx - is / 2, icy - is / 2, icx + is / 2, icy + is / 2), ca * ia,
+                                D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+            else
+                P.symbol("app.fill", icx, icy, is * 0.8f, withAlpha(V.glyph, ca * ia));
+            const float sx0 = x0 + Pt(d.appTrackStart), sx1 = x1 - Pt(d.appTrackEndInset);
+            P.textAt(r.title, d.appTitleSize, DWRITE_FONT_WEIGHT_REGULAR, sx0, y + Pt(d.appTitleBaseline), sx1 - sx0,
+                     r.muted ? withAlpha(V.secondary, ca * 0.6f) : sub, s, add, true);
+            if (r.muted) P.symbol("speaker.slash.fill", sx1 - Pt(4), y + Pt(d.appTitleBaseline) - Pt(4), Pt(9), sub, DWRITE_FONT_WEIGHT_MEDIUM, add);
+            const bool held = detailDrag_.held() && detailDragRow_ == (int)i;
+            const float v = held ? detailDrag_.shown(0) : (r.muted ? 0.0f : r.level);
+            const bool knob = (detailSliderHover_ == (int)i && !detailDrag_.held()) || held;
+            P.sliderTrack(sx0, sx1, y + Pt(d.appTrackY), Pt(c.trackHeight), v, true, ca, knob ? 1.0f : 0.0f, Pt(c.knobWidth),
+                          Pt(c.knobHeight), held ? (float)std::clamp(detailKnobGlass_.value(), 0.0, 1.0) : 0.0f);
             break;
         }
         }
@@ -1262,16 +1370,30 @@ void ControlCenter::detailMouse(UINT msg, POINT p) {
             if (p.y >= r.y + pt(rows_[i].y) && p.y < r.y + pt(rows_[i].y + rows_[i].h)) return (int)i;
         return -2; // внутри панели, но не на строке
     };
-    // Общий ползунок ui/Slider.h: за ручку — без прыжка, по полосе — ручка под курсор, пока держат — там, куда тянут
+    // Общий ползунок ui/Slider.h: за ручку — без прыжка, по полосе — ручка под курсор, пока держат — там, куда тянут.
+    // Ползунков в панели несколько (общая громкость и «Громкость программ») — держат тот, что в строке detailDragRow_
     auto sliderValue = [&](float x, bool press) {
-        const SliderTrack track{r.x + pt(d.padX) + pt(d.sliderTrackStart), r.right() - pt(d.padX) - pt(d.sliderTrackEndInset),
-                                pt(env_.cfg->theme().controlCenter.knobWidth)};
+        if (detailDragRow_ < 0 || detailDragRow_ >= (int)rows_.size()) return;
+        Row& row = rows_[detailDragRow_];
+        const float knobW = pt(env_.cfg->theme().controlCenter.knobWidth), slop = pt(env_.cfg->theme().slider.grabSlop);
+        if (row.type == Row::Type::AppSlider) {
+            const SliderTrack track{r.x + pt(d.padX) + pt(d.appTrackStart), r.right() - pt(d.padX) - pt(d.appTrackEndInset), knobW};
+            const float v = press ? detailDrag_.press(track, x, row.muted ? 0.0f : row.level, slop) : detailDrag_.drag(track, x);
+            row.level = v;
+            row.muted = row.muted && v <= 0.001f;
+            pendingAppKey_ = row.appKey;
+            pendingAppV_ = v;
+            invalidate(); // отдаём системе в кадре (flushAppVolume), ручка рисуется сразу
+            return;
+        }
+        const SliderTrack track{r.x + pt(d.padX) + pt(d.sliderTrackStart), r.right() - pt(d.padX) - pt(d.sliderTrackEndInset), knobW};
         const Id id = detail_ == Id::Display ? Id::Display : Id::Sound;
-        const float v = press ? detailDrag_.press(track, x, systemValue(id), pt(env_.cfg->theme().slider.grabSlop)) : detailDrag_.drag(track, x);
+        const float v = press ? detailDrag_.press(track, x, systemValue(id), slop) : detailDrag_.drag(track, x);
         endBounceOnValue(detailEndScale_, detailEndPhase_, detailEndSide_, detailLastV_, v, detailDrag_.held());
         applySlider(id, v);
         invalidate();
     };
+    auto isSlider = [&](int i) { return i >= 0 && (rows_[i].type == Row::Type::Slider || rows_[i].type == Row::Type::AppSlider); };
     switch (msg) {
     case WM_LBUTTONDOWN: {
         int i = rowAt();
@@ -1279,7 +1401,17 @@ void ControlCenter::detailMouse(UINT msg, POINT p) {
             closeDetail(); // мимо панели — назад к сетке
             return;
         }
-        if (i >= 0 && rows_[i].type == Row::Type::Slider) {
+        if (i >= 0 && rows_[i].type == Row::Type::AppSlider && p.x < r.x + pt(d.padX) + pt(d.appTrackStart) - pt(2)) {
+            // Значок программы — без звука / со звуком
+            Row& row = rows_[i];
+            row.muted = !row.muted;
+            if (svc_.audio && !testMode()) svc_.audio->setAppMuted(row.appKey, row.muted);
+            invalidate();
+            return;
+        }
+        if (isSlider(i)) {
+            detailDragRow_ = i;
+            detailKnobGlass_.snap(0);
             detailKnobGlass_.setTarget(1.0, env_.cfg->motion().slider.knobGlass); // [M] ручка становится стеклянной
             sliderValue((float)p.x, true);
             return;
@@ -1295,7 +1427,7 @@ void ControlCenter::detailMouse(UINT msg, POINT p) {
         }
         const int i = rowAt();
         const int h = i >= 0 && rows_[i].action ? i : -1;
-        const int sh = i >= 0 && rows_[i].type == Row::Type::Slider ? i : -1;
+        const int sh = isSlider(i) ? i : -1;
         if (h != rowHover_ || sh != detailSliderHover_) {
             rowHover_ = h;
             detailSliderHover_ = sh;
@@ -1306,8 +1438,10 @@ void ControlCenter::detailMouse(UINT msg, POINT p) {
     case WM_LBUTTONUP: {
         if (detailDrag_.held()) {
             detailDrag_.release();
+            flushAppVolume(); // последнее значение — сразу
             detailKnobGlass_.setTarget(0.0, env_.cfg->motion().slider.knobGlass);
-            if (detail_ == Id::Sound && !testMode()) uisound::volumeFeedback();
+            const bool master = detailDragRow_ >= 0 && detailDragRow_ < (int)rows_.size() && rows_[detailDragRow_].type == Row::Type::Slider;
+            if (detail_ == Id::Sound && master && !testMode()) uisound::volumeFeedback();
             invalidate();
             return;
         }

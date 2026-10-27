@@ -507,9 +507,13 @@ bool Config::load(const std::wstring& dir) {
                      {"separatorHeight", &d.separatorHeight}, {"sliderHeight", &d.sliderHeight},
                      {"highlightInset", &d.highlightInset}, {"highlightRadius", &d.highlightRadius},
                      {"sliderTrackStart", &d.sliderTrackStart}, {"sliderTrackEndInset", &d.sliderTrackEndInset},
-                     {"sliderIconX", &d.sliderIconX}, {"sliderIconRightX", &d.sliderIconRightX}})
+                     {"sliderIconX", &d.sliderIconX}, {"sliderIconRightX", &d.sliderIconRightX}, {"appHeight", &d.appHeight},
+                     {"appIcon", &d.appIcon}, {"appIconX", &d.appIconX}, {"appTitleSize", &d.appTitleSize},
+                     {"appTitleBaseline", &d.appTitleBaseline}, {"appTrackY", &d.appTrackY}, {"appTrackStart", &d.appTrackStart},
+                     {"appTrackEndInset", &d.appTrackEndInset}})
                 readF(dj[key], *ptr);
             readI(dj["maxItems"], d.maxItems);
+            readI(dj["maxApps"], d.maxApps);
         }
         readF(cc["tileSymbol"], c.tileSymbol);
         readF(cc["tileTextX"], c.tileTextX);
