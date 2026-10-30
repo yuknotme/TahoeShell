@@ -142,6 +142,7 @@ private:
     ComPtr<ID3D11Texture2D> frame_;
     ComPtr<ID3D11ShaderResourceView> frameSrv_;
     RECT crop_{}, from_{}, to_{};
+    float radius_ = 0; // скругление углов окна на экране, px (cornerRadius): по нему обрезаются углы картинки
     DockEdge edge_ = DockEdge::Bottom;
     double time_ = 0;
     bool active_ = false;

@@ -24,6 +24,9 @@ constexpr UINT WM_LAB_MINIMIZE = WM_APP + 101, WM_LAB_RESTORE = WM_APP + 102, WM
 RECT g_labWin{}; // где окно лаборатории стоит (WM_LAB_PLACE — снова туда, показанным)
 
 ScreenProbe g_probe;
+// Угол окна в полном разрешении (у g_probe — каждая третья точка): видна ли подкладка из-под скруглённого угла, пока
+// она лежит под окном до сворачивания ([M] пользователь, 30.10.2026: «видно, что край не скруглённый»)
+ScreenProbe g_cornerProbe;
 std::atomic<double> g_minimizedAt{0}; // по часам g_probe: когда программа вызвала ShowWindow(SW_MINIMIZE)
 std::atomic<int64_t> g_minimizedQpc{0}; // то же — QPC
 // Когда о сворачивании окна лаборатории сказали события Windows (свой крючок на поток окна: события своего процесса
@@ -190,6 +193,8 @@ void App::startGenieLab() {
     g_labWin = win;
     auto displaced = std::make_shared<bool>(false); // окно сдвинули или спрятали — следующему способу вернуть
     auto underlaid = std::make_shared<bool>(false); // перед действием картинка окна лежала под ним
+    auto cornerVis = std::make_shared<RECT>();      // видимые края окна, когда записывали угол
+    auto pressMs = std::make_shared<double>(-1);    // когда нажали у угла (часы g_cornerProbe)
     auto& S = testSteps_;
     // Сцена — поверх остальных окон (под окном лаборатории — только она)
     S.push_back({1500, [=]() mutable {
@@ -220,6 +225,7 @@ void App::startGenieLab() {
         bool noUnderlay = false; // без подкладки (Dock::setLabNoUnderlay) — для сравнения
         bool move = false, hide = false; // не свернуть, а окно само сдвигается на 300 px вправо или прячется (как закрытое)
         bool hook = false; // на потоке окна — крючок сворачивания (TahoeHook.dll, как у программ: MinimizeGate)
+        bool rounded = false; // Windows скругляет окно на экране (DWMWCP_ROUND) — как Discord и Steam со своим заголовком
     };
     // [M] Первый прогон (24.10.2026, кадры через 16.7 мс): с ответом «место окна», пустым прямоугольником и без ответа
     // Windows всё равно растворяет окно (призрак 100–130 мс); с выключенными заранее анимациями и с подготовкой — нет
@@ -244,6 +250,12 @@ void App::startGenieLab() {
                                  {"frameless-2", 0, true, false, false, false, false, 0, 0, 700, false, true},
                                  {"frameless-3", 0, true, false, false, false, false, 0, 0, 700, false, true},
                                  {"frameless-4", 0, true, false, false, false, false, 0, 0, 700, false, true},
+                                 // Скруглённое на экране окно (с рамкой и со своим заголовком): не видна ли из-под его углов картинка,
+                                 // пока она лежит под окном (corner leak) и пока «Джинн» не начался
+                                 {"corner-framed-1", 0, true, false, false, false, false, 0, 0, 700, true, false, true, false, false, false, false, true},
+                                 {"corner-framed-2", 0, true, false, false, false, false, 0, 0, 700, true, false, true, false, false, false, false, true},
+                                 {"corner-frameless-1", 0, true, false, false, false, false, 0, 0, 700, true, true, true, false, false, false, false, true},
+                                 {"corner-frameless-2", 0, true, false, false, false, false, 0, 0, 700, true, true, true, false, false, false, false, true},
                                  {"desk-1", 0, true, false, false, false, false, 0, 0, 700, true, true, true},
                                  {"desk-2", 0, true, false, false, false, false, 0, 0, 700, true, true, true},
                                  {"desk-3", 0, true, false, false, false, false, 0, 0, 700, true, true, true},
@@ -569,6 +581,8 @@ void App::startGenieLab() {
                 SetWindowPos(app->window, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
             }
             if (mode.desktop == (IsWindowVisible(app->stage) != FALSE)) ShowWindowAsync(app->stage, mode.desktop ? SW_HIDE : SW_SHOWNOACTIVATE);
+            const DWM_WINDOW_CORNER_PREFERENCE corner = mode.rounded ? DWMWCP_ROUND : DWMWCP_DEFAULT;
+            DwmSetWindowAttribute(app->window, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof(corner));
             if (mode.reverse && IsIconic(app->window)) activateWindow(app->window); // из миниатюры в Dock — обратный «Джинн»
             else if (IsIconic(app->window) || IsZoomed(app->window)) PostMessageW(app->window, WM_LAB_RESTORE, 0, 0);
         }});
@@ -581,10 +595,19 @@ void App::startGenieLab() {
         for (int k = 0; k < mode.repaints; ++k)
             S.push_back({160, [=]() mutable { RedrawWindow(app->window, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW); }});
         // Захват окна успел отдать кадр; запись экрана — с запасом до сворачивания
-        S.push_back({700, [=]() mutable { g_probe.start(dockMonitor_.handle, stage, 3); }});
+        S.push_back({700, [=]() mutable {
+            g_probe.start(dockMonitor_.handle, stage, 3);
+            if (mode.press) {
+                DwmGetWindowAttribute(app->window, DWMWA_EXTENDED_FRAME_BOUNDS, cornerVis.get(), sizeof(RECT));
+                g_cornerProbe.start(dockMonitor_.handle, RECT{cornerVis->right - 24, cornerVis->top - 4, cornerVis->right + 4, cornerVis->top + 24}, 1);
+            }
+        }});
         // Своя кнопка программы: нажатие у правого верхнего угла окна — как от хука мыши (WM_APP_MINIMIZE_SOON)
         const LPARAM pressAt = MAKELPARAM((SHORT)(win.right - 60), (SHORT)(win.top + 60));
-        if (mode.press) S.push_back({120, [=]() mutable { minimizeSoon(0, pressAt); }});
+        if (mode.press) S.push_back({120, [=]() mutable {
+            *pressMs = g_cornerProbe.nowMs();
+            minimizeSoon(0, pressAt);
+        }});
         S.push_back({mode.press ? 80 : 120, [=]() mutable {
             if (mode.press) minimizeSoon(2, pressAt);
             tracker_.labWatch = app->window;
@@ -660,13 +683,38 @@ void App::startGenieLab() {
                     lastBehind = t;
                 }
             }
+            // Угол до сворачивания: точки за скруглением правого верхнего угла (радиус 8) — как в первом кадре, до нажатия
+            int cornerLeak = -1, cornerFrames = 0;
+            if (mode.press) {
+                g_cornerProbe.stop();
+                const auto cf = g_cornerProbe.frames();
+                const double cm = g_cornerProbe.msAtQpc(g_minimizedQpc.load());
+                const RECT& v = *cornerVis;
+                const POINT outside[] = {{v.right - 1, v.top + 1}, {v.right - 2, v.top + 1}, {v.right - 2, v.top + 2}, {v.right - 3, v.top}};
+                if (!cf.empty()) {
+                    cornerLeak = 0;
+                    for (const auto& f : cf) {
+                        if (f.ms < *pressMs + 30 || f.ms > cm - 2) continue; // подкладка лежит: после нажатия, до сворачивания
+                        ++cornerFrames;
+                        for (POINT pt : outside) {
+                            const uint32_t a = g_cornerProbe.colorAt(cf.front(), pt), b = g_cornerProbe.colorAt(f, pt);
+                            for (int sh = 0; sh < 24; sh += 8)
+                                cornerLeak = std::max(cornerLeak, std::abs((int)((a >> sh) & 255) - (int)((b >> sh) & 255)));
+                        }
+                    }
+                }
+                snprintf(buf, sizeof(buf), "corner: %d frames while the picture lies under the window, largest change outside the rounded corner %d/255\n",
+                         cornerFrames, cornerLeak);
+                log += buf;
+            }
             if (mode.move || mode.hide)
                 snprintf(buf, sizeof(buf), "SUMMARY %s: window or its picture still where the window left in %d frames (last at %+.1f ms), underlay %d\n\n",
                          mode.name, behind, lastBehind, (int)*underlaid);
             else
                 snprintf(buf, sizeof(buf),
-                         "SUMMARY %s: empty frames %d, blink frames %d, mixed corner frames %d (ghost), center lost %d, center left the window at %d ms, underlay %d\n\n",
-                         mode.name, gaps, blinks, mixed, lost, firstGone, (int)*underlaid);
+                         "SUMMARY %s: empty frames %d, blink frames %d, mixed corner frames %d (ghost), center lost %d, center left the window at %d ms, underlay %d, "
+                         "corner leak %d\n\n",
+                         mode.name, gaps, blinks, mixed, lost, firstGone, (int)*underlaid, cornerLeak);
             log += buf;
             testLog_ += log;
             TLOG("genie lab: %s", buf);
