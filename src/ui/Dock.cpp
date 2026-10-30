@@ -1109,7 +1109,7 @@ ComPtr<ID2D1Bitmap1> Dock::makeTile(const DockItem& item, float N) {
 
 double Dock::bounceCycle(const DockItem& item) const {
     const auto& m = env_.cfg->motion().dock;
-    return item.bounce == DockItem::Bounce::Launch ? m.launchPeriod : m.attentionPeriod + m.attentionPause;
+    return item.bounce == DockItem::Bounce::Launch ? m.launchPeriod : m.attentionRepeat;
 }
 
 void Dock::startBounce(DockItem& item, DockItem::Bounce kind) {
@@ -1119,9 +1119,32 @@ void Dock::startBounce(DockItem& item, DockItem::Bounce kind) {
     markDirty();
 }
 
+// Прыжок серии «внимание», в котором иконка в миг local от начала серии: высота, время начала и длительность. false —
+// серия кончилась (иконка стоит до следующей). [M] C5: как мячик — каждый следующий прыжок ниже в decay раз и короче в
+// √decay раз (высота ∝ квадрату времени полёта)
+bool Dock::attentionHop(double local, double& height, double& start, double& period) const {
+    const auto& m = env_.cfg->motion().dock;
+    height = m.attentionHeightTiles * pt(iconPt());
+    period = m.attentionFirstPeriod;
+    start = 0;
+    for (int k = 0; k < m.attentionBounces; ++k) {
+        if (local < start + period) return true;
+        start += period;
+        height *= m.attentionDecay;
+        period *= std::sqrt(m.attentionDecay);
+    }
+    return false;
+}
+
 void Dock::requestBounceStop(DockItem& item) {
     if (item.bounce == DockItem::Bounce::None || item.bounceEnd >= 0) return;
     // Иконка не обрывает прыжок в воздухе — дожидается приземления
+    if (item.bounce == DockItem::Bounce::Attention) {
+        const double cycle = bounceCycle(item), series = std::floor(item.bounceTime / cycle) * cycle;
+        double height = 0, start = 0, period = 0;
+        item.bounceEnd = attentionHop(item.bounceTime - series, height, start, period) ? series + start + period : item.bounceTime;
+        return;
+    }
     double cycle = bounceCycle(item);
     item.bounceEnd = std::ceil(item.bounceTime / cycle) * cycle;
     if (item.bounceEnd <= item.bounceTime) item.bounceEnd = item.bounceTime;
@@ -1131,17 +1154,15 @@ double Dock::bounceOffset(const DockItem& item) const {
     if (item.bounce == DockItem::Bounce::None) return 0;
     if (item.bounceEnd >= 0 && item.bounceTime >= item.bounceEnd) return 0;
     const auto& m = env_.cfg->motion().dock;
-    const double tile = pt(iconPt());
     double period, height, local;
     if (item.bounce == DockItem::Bounce::Launch) {
         period = m.launchPeriod;
-        height = m.launchHeightTiles * tile;
+        height = m.launchHeightTiles * pt(iconPt());
         local = std::fmod(item.bounceTime, period);
     } else {
-        period = m.attentionPeriod;
-        height = m.attentionHeightTiles * tile;
-        local = std::fmod(item.bounceTime, period + m.attentionPause);
-        if (local >= period) return 0;
+        double start = 0;
+        if (!attentionHop(std::fmod(item.bounceTime, m.attentionRepeat), height, start, period)) return 0;
+        local = std::fmod(item.bounceTime, m.attentionRepeat) - start;
     }
     double ph = local / period;
     return 4.0 * height * ph * (1.0 - ph); // баллистика: вверх с замедлением, вниз с ускорением
@@ -1162,6 +1183,33 @@ LONG Dock::platterTop() const {
     RECT wr{};
     GetWindowRect(visual_, &wr);
     return wr.top + (LONG)std::floor(platter_.y);
+}
+
+std::vector<HWND> Dock::minimizedWindows() const {
+    std::vector<HWND> out;
+    for (auto& it : items_)
+        if (it->kind == PinnedEntry::Kind::Window && it->window && !it->removing) out.push_back(it->window);
+    return out;
+}
+
+std::vector<HWND> Dock::appWindowsOf(HWND window) const {
+    if (!window) return {};
+    const HWND root = GetAncestor(window, GA_ROOT), owner = GetAncestor(window, GA_ROOTOWNER);
+    for (auto& it : items_)
+        if (it->kind == PinnedEntry::Kind::App)
+            for (HWND w : it->windows)
+                if (w == window || w == root || w == owner) return it->windows;
+    return {};
+}
+
+bool Dock::minimizedPicture(HWND hwnd, ComPtr<ID3D11Texture2D>& tex, RECT& crop) const {
+    for (auto& it : items_)
+        if (it->kind == PinnedEntry::Kind::Window && it->window == hwnd && it->genieFrame) {
+            tex = it->genieFrame;
+            crop = it->genieCrop;
+            return true;
+        }
+    return false;
 }
 
 RECT Dock::platterScreenRect() const {
@@ -1210,9 +1258,13 @@ bool Dock::tick(double dt) {
         if (it->bounce != DockItem::Bounce::None) {
             it->bounceTime += dt;
             if (it->bounce == DockItem::Bounce::Launch && it->bounceTime > m.launchTimeout) requestBounceStop(*it);
-            if (it->bounce == DockItem::Bounce::Attention &&
-                it->bounceTime >= bounceCycle(*it) * m.attentionMaxBounces)
-                requestBounceStop(*it);
+            // Последняя серия — до конца, потом стоит
+            if (const double last = bounceCycle(*it) * (m.attentionMaxSeries - 1);
+                it->bounce == DockItem::Bounce::Attention && it->bounceEnd < 0 && it->bounceTime >= last) {
+                double total = 0, period = m.attentionFirstPeriod;
+                for (int k = 0; k < m.attentionBounces; ++k, period *= std::sqrt(m.attentionDecay)) total += period;
+                it->bounceEnd = last + total;
+            }
             if (it->bounceEnd >= 0 && it->bounceTime >= it->bounceEnd) it->bounce = DockItem::Bounce::None;
             anim = true;
         }
@@ -2393,6 +2445,22 @@ void Dock::clickItem(int index) {
     bool anyShown = false;
     for (HWND w : it.windows) anyShown |= !IsIconic(w);
     if (isActive && anyShown) return;
+    // [M] A3, A3b, A3c (Mac пользователя, 29.10.2026): все окна свёрнуты — разворачивается ОДНО, самое новое (созданное
+    // последним), что бы ни сворачивали последним; повторные щелчки больше ничего не разворачивают. Видимые есть —
+    // поднимаются все видимые (A1), свёрнутые остаются в Dock (A2)
+    if (!anyShown && env_.tracker) {
+        HWND newest = nullptr;
+        uint64_t best = 0;
+        for (HWND w : it.windows)
+            if (const uint64_t c = env_.tracker->createdOrder(w); c >= best) {
+                best = c;
+                newest = w;
+            }
+        if (newest) {
+            activateWindow(newest);
+            return;
+        }
+    }
     activateWindows(it.windows);
 }
 
@@ -2565,16 +2633,26 @@ void Dock::showContextMenu(int index, POINT screen) {
         HWND owner = env_.appWindow;
         add(L"Очистить Корзину…", [owner] { shellops::emptyRecycleBin(owner); }); // Windows сама спросит подтверждение
     } else {
-        // Как в macOS: сверху окна приложения, затем «Параметры», затем действия
-        HWND fg = env_.tracker->foreground();
-        for (size_t i = 0; i < item->windows.size() && i < 12; ++i) {
-            HWND w = item->windows[i];
+        // Как в macOS: сверху окна приложения, затем «Параметры», затем действия. [M] A4 (Mac пользователя): окна — по
+        // порядку создания, у каждого значок окна; галочка — у переднего окна программы, ромб — у свёрнутых
+        std::vector<HWND> list(item->windows.begin(), item->windows.begin() + std::min<size_t>(item->windows.size(), 12));
+        std::stable_sort(list.begin(), list.end(),
+                         [this](HWND a, HWND b) { return env_.tracker->createdOrder(a) < env_.tracker->createdOrder(b); });
+        HWND front = nullptr; // windows — по порядку окон, переднее первым
+        for (HWND w : item->windows)
+            if (!IsIconic(w)) {
+                front = w;
+                break;
+            }
+        for (HWND w : list) {
             wchar_t title[256] = {};
             GetWindowTextW(w, title, (int)std::size(title));
             MenuItem m;
             m.title = title[0] ? title : item->name();
             m.raw = true; // заголовок окна или имя программы
-            m.checked = w == fg;
+            m.titleIcon = "macwindow";
+            m.checked = w == front;
+            m.diamond = !m.checked && IsIconic(w);
             m.action = [w] { activateWindow(w); };
             menu.push_back(std::move(m));
         }
@@ -2676,6 +2754,9 @@ void Dock::showContextMenu(int index, POINT screen) {
                 // [M] «Скрыть»: окна программы исчезают, значок с точкой остаётся; щелчок по нему возвращает их. Уже
                 // скрытую — «Показать»
                 const bool hiddenNow = std::any_of(item->windows.begin(), item->windows.end(), [this](HWND w) { return isHidden(w); });
+                // [M] A4, A5: «Показать все окна» — App Exposé (окна этой программы на весь экран)
+                if (!item->windows.empty() && env_.showAllWindows)
+                    add(L"Показать все окна", act([this](DockItem& d) { env_.showAllWindows(d.windows); }));
                 if (hiddenNow) add(L"Показать", act([this](DockItem& d) { showHidden(d.windows); }));
                 else add(L"Скрыть", act([this](DockItem& d) { hideWindows(d.windows); }));
                 add(L"Завершить", act([](DockItem& d) { for (HWND w : d.windows) closeWindow(w); }));
@@ -2774,11 +2855,9 @@ RECT Dock::revealedRectOf(DockItem& it) {
         layout();
         return screenRectOf(it);
     }
-    // Спрятан (автоскрытие или уступает развёрнутому окну): выезжает, а «Джинн» летит туда, где иконка будет
-    hide_.setTarget(0.0, env_.cfg->motion().dock.autohideSlide);
-    edgeHover_ = false;
-    leaveTime_ = 0;
-    layoutHide_ = 0;
+    // [M] B8a (Mac пользователя, автоскрытие): спрятанный Dock при сворачивании НЕ выезжает — окно уходит «джинном» за
+    // край экрана, туда, где спрятан Dock (у Mac — точка правее середины под нижним краем). Так же и обратно
+    layoutHide_ = 1;
     layout();
     const RECT r = screenRectOf(it);
     layoutHide_ = -1;

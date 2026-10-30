@@ -265,12 +265,26 @@ void WindowTracker::rescanOnce() {
         next.push_back(std::move(w));
     }
     identityCache_ = std::move(cache);
+    // Новые окна — с номерами больше прежних; найденные разом (первый обход) — снизу вверх по порядку окон
+    std::unordered_map<HWND, uint64_t> order;
+    for (auto it = next.rbegin(); it != next.rend(); ++it) {
+        auto known = createdOrder_.find(it->hwnd);
+        it->created = known != createdOrder_.end() ? known->second : ++createdCounter_;
+        order[it->hwnd] = it->created;
+    }
+    createdOrder_ = std::move(order);
 
     bool changed = next.size() != windows_.size();
     for (size_t i = 0; !changed && i < next.size(); ++i)
         changed = next[i].hwnd != windows_[i].hwnd || next[i].minimized != windows_[i].minimized;
     windows_ = std::move(next);
     if (changed && onChanged) onChanged();
+}
+
+uint64_t WindowTracker::createdOrder(HWND hwnd) const {
+    for (const auto& w : windows_)
+        if (w.hwnd == hwnd) return w.created;
+    return 0;
 }
 
 std::wstring WindowTracker::foregroundAppKey() const {

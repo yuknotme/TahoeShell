@@ -66,7 +66,8 @@ public:
     // Переключатель программ (ui/AppSwitcher): Alt+Tab — наш, переключатель Windows не появляется. Пока держат Alt —
     // Tab, Shift+Tab, ← →, ` (назад), Esc, Q, H тоже наши (остальные клавиши ничьи, как у Mac); отпустили Alt — Commit.
     // В поток интерфейса — WM_APP_SWITCHER (wParam — SwitcherKey)
-    enum class SwitcherKey : WPARAM { Next = 1, Prev, Commit, Cancel, Quit, Hide };
+    // Windows — ↑ или ↓: окна выбранной программы («Показать все окна»), переключатель закрывается, Alt больше не держим
+    enum class SwitcherKey : WPARAM { Next = 1, Prev, Commit, Cancel, Quit, Hide, Windows };
     void setAppSwitcher(bool on);
     // «Джинн» (ui/GenieEffect::prepare): окно вот-вот свернут — анимацию Windows выключить заранее. В поток интерфейса —
     // WM_APP_MINIMIZE_SOON: wParam 0 — левое нажатие у правого верхнего угла окна (lParam — точка; кнопка ли это

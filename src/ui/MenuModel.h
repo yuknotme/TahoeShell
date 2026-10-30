@@ -30,6 +30,8 @@ struct MenuItem {
     bool search = false;
     bool enabled = true;
     bool checked = false;
+    bool diamond = false; // ◇ в колонке галочки — свёрнутое окно [M] A4, A9 (у активного — галочка)
+    std::string titleIcon; // символ SF в самой строке перед названием (значок окна в списке окон), остальные строки не сдвигает
     std::vector<MenuItem> children;
     // Подменю, которое строится при открытии (меню Win32 приложений обновляют пункты в этот момент)
     std::function<std::vector<MenuItem>()> populate;

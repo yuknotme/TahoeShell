@@ -183,6 +183,8 @@ void App::destroyDisplays() {
     viewOptions_.dropBackdrops();
     quickLook_.dropBackdrops();
     for (auto& w : infos_) w->dropBackdrops();
+    expose_.cancel();
+    exposeRegions_.clear();
     wallBackdrops_.clear();
     for (auto& b : bars_) b->destroy();
     bars_.clear();
@@ -290,6 +292,7 @@ Dock::Env App::dockEnv(Dock* dock) {
         reloadConfig();
     };
     env.openSettings = [this] { showSettings(L"dock"); };
+    env.showAllWindows = [this, dock](const std::vector<HWND>& windows) { showAppWindows(*dock, windows); };
     env.appWindow = wnd_;
     env.requestFrame = [this] { requestFrame(); };
     // Список закреплённых сменился в одном Dock (перетащили, убрали, добавили разделитель) — остальные перечитывают его
@@ -848,6 +851,39 @@ bool App::init() {
             if (HWND desk = FindWindowW(L"Progman", nullptr)) captures_.release(desk);
     };
     setAboutComputerHook([this] { showAbout(); });
+    {
+        AppExpose::Env ee;
+        ee.dev = &dev_;
+        ee.cfg = &cfg_;
+        ee.captures = &captures_;
+        ee.requestFrame = [this] { requestFrame(); };
+        ee.minimizedPicture = [this](HWND w, ComPtr<ID3D11Texture2D>& tex, RECT& crop) {
+            bool ok = false;
+            forDocks([&](Dock& d) { ok = ok || d.minimizedPicture(w, tex, crop); });
+            return ok;
+        };
+        // Открыто — стекло Dock видит только обои (окна под нами спрятаны), захваты окон программы держим
+        ee.onOpenChanged = [this](bool) { updateLayers(); };
+        ee.background = [this](const MonitorInfo& m, RECT& crop) -> ID3D11Texture2D* {
+            Backdrop* desk = deskBackdrop(m);
+            if (!desk) return nullptr;
+            int region = -1;
+            for (auto& [b, r] : exposeRegions_)
+                if (b == desk) region = r;
+            if (region < 0) {
+                region = desk->addRegion([this] { expose_.backgroundChanged(); });
+                exposeRegions_.emplace_back(desk, region);
+            }
+            const RECT full{0, 0, m.rect.right - m.rect.left, m.rect.bottom - m.rect.top};
+            desk->setRegionRect(region, full); // зовут, только пока «Показать все окна» ждёт обои
+            desk->update();
+            crop = full;
+            ID3D11Texture2D* tex = desk->regionTexture(region);
+            if (tex) desk->setRegionRect(region, RECT{}); // снимок взят — область больше не нужна
+            return tex;
+        };
+        expose_.init(std::move(ee));
+    }
     viewOptions_.init(popupEnv);
     viewOptions_.onSort = [this](desk::SortKey k) { desktopMenu_.setSort(k, true); };
     viewOptions_.onIconSize = [this](int px) { desktopMenu_.setIconSize(px); };
@@ -1126,6 +1162,7 @@ void App::shutdown() {
     for (auto& w : infos_) w->destroy();
     setAboutComputerHook(nullptr);
     about_.destroy();
+    expose_.destroy();
     infos_.clear();
     viewOptions_.destroy();
     quickLook_.destroy();
@@ -1261,6 +1298,7 @@ void App::frame() {
     anim |= viewOptions_.tick(dt);
     anim |= about_.tick(dt);
     anim |= quickLook_.tick(dt);
+    anim |= expose_.tick(dt);
     // Режим правки Пункта управления: экран темнеет вместе с появлением пустых ячеек, над затемнением — только
     // Пункт управления, галерея и элемент «в руке»
     dim_.set(cc_.editDim(), [this] {
@@ -1289,6 +1327,7 @@ void App::frame() {
     viewOptions_.render();
     about_.render();
     quickLook_.render();
+    expose_.render();
 
     part("other renders");
     LARGE_INTEGER end;
@@ -1313,7 +1352,7 @@ void App::frame() {
     bool pending = std::any_of(extraDocks_.begin(), extraDocks_.end(), [](auto& d) { return d->needsRender(); }) || dock_.needsRender() || menus_.needsRender() || cc_.needsRender() || hud_.needsRender() || spotlight_.needsRender() ||
                    switcher_.needsRender() ||
                    stack_.needsRender() || trayPopup_.needsRender() || gallery_.needsRender() || ghost_.needsRender() ||
-                   viewOptions_.needsRender() || quickLook_.needsRender() || about_.needsRender();
+                   viewOptions_.needsRender() || quickLook_.needsRender() || about_.needsRender() || expose_.needsRender();
     for (auto& w : infos_) pending |= w->needsRender();
     for (auto& b : bars_) pending |= b->needsRender();
     // FPS-оверлей держит часы запущенными — иначе в простое кадров нет вовсе
@@ -1545,8 +1584,8 @@ void App::updateLayers() {
 
 void App::updateLayersOnce() {
     std::vector<BackdropLayer> layers;
-    // Копия: список окон может смениться, пока мы его обходим
-    const std::vector<TrackedWindow> windows = tracker_.windows();
+    // Копия: список окон может смениться, пока мы его обходим. «Показать все окна» открыто — под стеклом только обои
+    const std::vector<TrackedWindow> windows = expose_.isOpen() ? std::vector<TrackedWindow>{} : tracker_.windows();
     for (auto& w : windows) {
         if (!IsWindowVisible(w.hwnd) || IsIconic(w.hwnd)) continue;
         DWORD cloaked = 0;
@@ -1569,7 +1608,7 @@ void App::updateLayersOnce() {
                 DwmGetWindowAttribute(under, DWMWA_EXTENDED_FRAME_BOUNDS, &l.frame, sizeof(l.frame));
                 layers.insert(layers.begin(), l); // под строкой меню оно верхнее
             }
-    std::vector<HWND> keep;
+    std::vector<HWND> keep = expose_.windows(); // их картинки — в «Показать все окна»
     // Активное окно захватываем всегда: его кадр нужен для миниатюры, когда его сворачивают
     if (HWND fg = tracker_.foreground())
         for (auto& l : layers)
@@ -1748,24 +1787,26 @@ void App::showAbout() {
     MenuBar* bar = barAt(c);
     if (!bar) return;
     menus_.closeAll(false);
-    // Фон «только рабочий стол» монитора — по нему цвет фона окна, как у Mac (окна позади его не окрашивают); один на
-    // монитор. Составной без окон: сам рабочий стол — захватом (живые обои Wallpaper Engine тоже), без захвата — обои
-    Backdrop* desk = nullptr;
+    about_.openOn(bar->monitor(), deskBackdrop(bar->monitor()));
+}
+
+// Фон «только рабочий стол» монитора — по нему цвет фона «Об этом компьютере», как у Mac (окна позади его не окрашивают),
+// и обои «Показать все окна»; один на монитор. Составной без окон: сам рабочий стол — захватом (живые обои Wallpaper
+// Engine тоже), без захвата — обои
+Backdrop* App::deskBackdrop(const MonitorInfo& monitor) {
     for (auto& [mon, b] : wallBackdrops_)
-        if (mon == bar->monitor().handle) desk = b.get();
-    if (!desk) {
-        auto b = std::make_unique<Backdrop>();
-        const bool ok = (!Backdrop::wallpaperOverridden() &&
-                         b->startComposite(dev_, bar->monitor().handle, bar->monitor().rect, &captures_, cfg_.theme().desktopMaxFps)) ||
-                        b->startWallpaper(dev_, bar->monitor().handle, bar->monitor().rect);
-        if (ok) {
-            desk = b.get();
-            wallBackdrops_.emplace_back(bar->monitor().handle, std::move(b));
+        if (mon == monitor.handle) {
+            b->reloadWallpaper(); // обои могли смениться
+            return b.get();
         }
-    } else {
-        desk->reloadWallpaper(); // обои могли смениться
-    }
-    about_.openOn(bar->monitor(), desk);
+    auto b = std::make_unique<Backdrop>();
+    const bool ok = (!Backdrop::wallpaperOverridden() &&
+                     b->startComposite(dev_, monitor.handle, monitor.rect, &captures_, cfg_.theme().desktopMaxFps)) ||
+                    b->startWallpaper(dev_, monitor.handle, monitor.rect);
+    if (!ok) return nullptr;
+    Backdrop* desk = b.get();
+    wallBackdrops_.emplace_back(monitor.handle, std::move(b));
+    return desk;
 }
 
 MenuBar* App::barAt(POINT screen) const {
@@ -2123,6 +2164,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             if (immersiveWaiting_) updateImmersive(); // кадр развёрнутого окна под строкой уже в фоне
             captures_.clearDirty();
             forDocks([](Dock& d) { d.windowFramesArrived(); });
+            expose_.framesArrived();
         }
         maybeLogStats(cfg_.theme().statsLog);
         return 0;

@@ -1977,6 +1977,126 @@ void App::startSelfTest() {
         swWins->clear();
     }});
 
+    section("expose");
+    // «Показать все окна» [M] A5, A6: три тестовых окна и одно свёрнутое — раскладка, стрелки, Esc, щелчок по окну, ↓ в
+    // переключателе. Картинка экрана — отдельным процессом (--grab-screen) → expose.png
+    auto exWins = std::make_shared<std::vector<HWND>>();
+    auto exBefore = std::make_shared<HWND>(nullptr);
+    auto exOpen = [this, exWins] {
+        std::vector<HWND> open(exWins->begin(), exWins->begin() + 3);
+        return expose_.open(open, {(*exWins)[3]}, dockMonitor_, dock_.platterScreenRect(), dock_.visualWindow(), dock_.hitWindow());
+    };
+    S.push_back({100, [=]() mutable { clickForForeground(); }}); // право вывести окно вперёд (замок переднего плана)
+    S.push_back({300, [=]() mutable {
+        HINSTANCE inst = GetModuleHandleW(nullptr);
+        const RECT& mr = dockMonitor_.rect;
+        const RECT rects[4] = {{120, 100, 900, 640}, {500, 220, 1100, 620}, {980, 140, 1700, 860}, {300, 300, 1000, 800}};
+        for (int k = 0; k < 4; ++k) {
+            const RECT& r = rects[k];
+            const wchar_t* titles[4] = {L"Expose One", L"Expose Two", L"Expose Three", L"Expose Minimized"};
+            HWND w = CreateWindowExW(0, L"TahoeShell.TestWindow", titles[k], WS_OVERLAPPEDWINDOW | (k == 3 ? WS_MINIMIZE : 0),
+                                     mr.left + r.left, mr.top + r.top, r.right - r.left, r.bottom - r.top, nullptr, nullptr, inst, nullptr);
+            if (k < 3) ShowWindow(w, SW_SHOWNOACTIVATE);
+            exWins->push_back(w);
+        }
+        activateWindowNow((*exWins)[0]);
+        for (int k = 0; k < 3; ++k) captures_.want((*exWins)[k]);
+    }});
+    S.push_back({500, [=]() mutable {
+        *exBefore = GetForegroundWindow();
+        check(IsIconic((*exWins)[3]) != FALSE, "App Exposé: the test has a minimized window");
+        check(exOpen(), "App Exposé opens for three windows and a minimized one");
+    }});
+    S.push_back({800, [=]() mutable {
+        const AppExpose::TestInfo ti = expose_.testInfo();
+        check(ti.shown && ti.items == 4 && ti.minimized == 1, "…all four windows are in it, one in the minimized strip");
+        check(GetForegroundWindow() == expose_.window(), "…and it takes the keyboard (Esc, arrows, Return)");
+        const RECT& mr = dockMonitor_.rect;
+        const RECT dock = dock_.platterScreenRect();
+        bool inside = true, apart = true;
+        for (size_t i = 0; i < ti.rects.size(); ++i) {
+            const RECT& r = ti.rects[i];
+            inside &= r.left >= mr.left && r.right <= mr.right && r.top >= mr.top && (IsRectEmpty(&dock) || r.bottom <= dock.top);
+            for (size_t j = i + 1; j < ti.rects.size(); ++j) {
+                RECT x;
+                apart &= !IntersectRect(&x, &r, &ti.rects[j]);
+            }
+        }
+        check(inside, "…every window is on the screen and above the Dock");
+        check(apart, "…and none of them overlap");
+        // Окна одной строки — одной высоты (у Mac строки ровные), если сами окна не меньше её
+        std::string sizes;
+        for (const RECT& r : ti.rects) sizes += std::to_string(r.right - r.left) + "x" + std::to_string(r.bottom - r.top) + " @" +
+                                                std::to_string(r.left - mr.left) + "," + std::to_string(r.top - mr.top) + "  ";
+        note("layout: " + sizes);
+        wchar_t exe[MAX_PATH];
+        GetModuleFileNameW(nullptr, exe, MAX_PATH);
+        std::wstring cmd = L"\"" + std::wstring(exe) + L"\" --grab-screen \"" + dir + L"expose.png\"";
+        STARTUPINFOW si{sizeof(si)};
+        PROCESS_INFORMATION pi{};
+        if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+        }
+        expose_.testKey(VK_RIGHT);
+    }});
+    S.push_back({1500, [=]() mutable {
+        const int first = expose_.testInfo().selected;
+        check(first >= 0, "the first arrow selects a window");
+        expose_.testKey(VK_RIGHT);
+        const AppExpose::TestInfo ti = expose_.testInfo();
+        check(first >= 0 && ti.selected >= 0 && ti.selected != first && ti.rects[ti.selected].left > ti.rects[first].left,
+              "→ moves the selection to the window on the right");
+        expose_.testKey(VK_ESCAPE);
+    }});
+    S.push_back({500, [=]() mutable {
+        check(!expose_.isOpen(), "Esc closes App Exposé");
+        check(GetForegroundWindow() == *exBefore, "…and the window that was in front is in front again");
+        check(exOpen(), "App Exposé opens again");
+    }});
+    S.push_back({800, [=]() mutable {
+        // Порядок элементов — как передали: первые три — открытые окна, второй — «Expose Two»
+        const AppExpose::TestInfo ti = expose_.testInfo();
+        check(ti.shown && ti.rects.size() == 4, "…a click on a window chooses it");
+        if (ti.shown && ti.rects.size() == 4) {
+            const RECT& r = ti.rects[1];
+            expose_.testClick(POINT{(r.left + r.right) / 2, (r.top + r.bottom) / 2});
+        }
+    }});
+    S.push_back({600, [=]() mutable {
+        check(!expose_.isOpen() && GetForegroundWindow() == (*exWins)[1], "…the chosen window is in front after the close");
+        check(!IsIconic((*exWins)[0]) && !IsIconic((*exWins)[2]), "…the other windows stay where they were");
+        check(exOpen(), "App Exposé opens a third time");
+    }});
+    S.push_back({800, [=]() mutable {
+        const AppExpose::TestInfo ti = expose_.testInfo();
+        if (ti.shown && ti.rects.size() == 4) {
+            const RECT& r = ti.rects[3];
+            expose_.testClick(POINT{(r.left + r.right) / 2, (r.top + r.bottom) / 2});
+        }
+    }});
+    S.push_back({1200, [=]() mutable {
+        check(!expose_.isOpen() && !IsIconic((*exWins)[3]), "a click on a minimized window brings it back");
+        // ↓ в переключателе (Alt+Tab): переключатель закрывается, окна выбранной программы — «Показать все окна»
+        switcherTestApps_ = [exWins] {
+            AppSwitcher::App a, b;
+            a.name = L"Alpha";
+            b.name = L"Beta";
+            b.windows = {(*exWins)[0], (*exWins)[1]};
+            return std::vector<AppSwitcher::App>{a, b};
+        };
+        switcherLog_.clear();
+        InputHooks::get().testKey(WM_SYSKEYDOWN, VK_TAB, true);
+    }});
+    S.push_back({200, [=]() mutable { InputHooks::get().testKey(WM_SYSKEYDOWN, VK_DOWN, true); }});
+    S.push_back({300, [=]() mutable {
+        check(switcherLog_ == "windows 2\n" && !switcher_.choosing(), "↓ in the app switcher shows the windows of the selected app");
+        check(!InputHooks::get().testKey(WM_KEYUP, VK_LMENU), "…and releasing Alt then is not a choice");
+        switcherTestApps_ = nullptr;
+        for (HWND w : *exWins) DestroyWindow(w);
+        exWins->clear();
+    }});
+
     section("stacks");
     // 4д. Стопка «Загрузки» (если пользователь убрал её из Dock — сетка открывается напрямую)
     S.push_back({100, [=]() mutable {

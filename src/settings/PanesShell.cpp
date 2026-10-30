@@ -80,7 +80,7 @@ void hotCornersSheet(const Ctx& c) {
         opt("screensaver", L"Запустить заставку", true), opt("noScreensaver", L"Отключить заставку"),
         opt("displaySleep", L"Перевести дисплей в режим сна", true), opt("lock", L"Блокировка экрана", true), opt("", L"-", true)});
     for (Option& o : *options)
-        if (o.key == "appWindows" || o.key == "quickNote") o.enabled = false; // у Windows нет «окон одной программы» и заметок
+        if (o.key == "quickNote") o.enabled = false; // заметок у Windows нет; «Окна приложения» — своё (ui/AppExpose)
     PrefsWindow* win = c.win;
     const auto& T = win->T();
     // Клетки: 0 — левый верхний, 1 — правый верхний, 2 — левый нижний, 3 — правый нижний
@@ -228,7 +228,6 @@ void missionShortcutsSheet(const Ctx& c) {
                         [setPart](const std::string& v) { setPart(0, v); });
         Row mo = popup("ms.mouse." + name, L"Сочетание клавиш для мыши", mouse, [c, idx] { return c.theme().missionShortcuts[idx].mouse; },
                        [setPart](const std::string& v) { setPart(1, v); });
-        if (i == 1) key.enabled = mo.enabled = false; // у Windows нет окон одной программы отдельно
         s.groups.push_back(group({head, key, mo}));
     }
     // [M] s8: подсказка — внутри последней группы, под её строками

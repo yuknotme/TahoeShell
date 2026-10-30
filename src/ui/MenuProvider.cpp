@@ -604,16 +604,22 @@ std::vector<MenuItem> MenuProvider::buildItems(const Json& items, const AppConte
                 s.icon = "magnifyingglass";
                 out.push_back(std::move(s));
             } else if (j.str() == "@windows" && tracker_) {
-                // Окна активного приложения, текущее — с галочкой
+                // Окна активного приложения [M] A9: по порядку создания, у каждого значок окна, текущее — с галочкой,
+                // свёрнутые — с ромбом
                 std::wstring key = ctx.app.key();
-                for (auto& w : tracker_->windows()) {
-                    if (w.app.key() != key) continue;
+                std::vector<TrackedWindow> list;
+                for (auto& w : tracker_->windows())
+                    if (w.app.key() == key) list.push_back(w);
+                std::stable_sort(list.begin(), list.end(), [](const TrackedWindow& a, const TrackedWindow& b) { return a.created < b.created; });
+                for (auto& w : list) {
                     wchar_t title[256] = {};
                     GetWindowTextW(w.hwnd, title, (int)std::size(title));
                     MenuItem m;
                     m.title = title[0] ? title : ctx.name;
                     m.raw = true; // заголовок окна
+                    m.titleIcon = "macwindow";
                     m.checked = w.hwnd == ctx.hwnd;
+                    m.diamond = !m.checked && w.minimized;
                     HWND target = w.hwnd;
                     m.action = [target] { activateWindow(target); };
                     out.push_back(std::move(m));

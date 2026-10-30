@@ -90,7 +90,43 @@ void App::missionShortcut(int action) {
     }
     TLOG("mission shortcut: %d", action);
     if (action == 1) pressKeys({VK_LWIN, VK_TAB});      // Mission Control → Представление задач
+    else if (action == 2) showFrontAppWindows();        // Окна приложения (повторно — закрыть)
     else if (action == 3) showDesktop('D');             // Показать рабочий стол (повторно — вернуть окна)
+}
+
+void App::showAppWindows(Dock& dock, const std::vector<HWND>& windows) {
+    if (expose_.isOpen()) {
+        expose_.cancel();
+        return;
+    }
+    menus_.closeAll(false);
+    if (cc_.isOpen()) cc_.hide(false);
+    if (stack_.isOpen()) stack_.hide(true);
+    if (trayPopup_.isOpen()) trayPopup_.hide();
+    // Свёрнутые — в порядке их миниатюр в Dock; свёрнутые мимо Dock (без миниатюры) — за ними
+    std::vector<HWND> minimized;
+    for (HWND w : dock.minimizedWindows())
+        if (std::find(windows.begin(), windows.end(), w) != windows.end()) minimized.push_back(w);
+    for (HWND w : windows)
+        if (IsIconic(w) && std::find(minimized.begin(), minimized.end(), w) == minimized.end()) minimized.push_back(w);
+    if (!expose_.open(windows, minimized, dock.monitor(), dock.platterScreenRect(), dock.visualWindow(), dock.hitWindow())) return;
+    tracker_.excludeWindow(expose_.window());
+}
+
+void App::showFrontAppWindows() {
+    if (expose_.isOpen()) {
+        expose_.cancel();
+        return;
+    }
+    HWND fg = GetForegroundWindow();
+    Dock& dock = dockFor(fg);
+    std::vector<HWND> windows = dock.appWindowsOf(fg);
+    if (windows.empty()) return; // рабочий стол, наши окна — у Mac тоже ничего (у Finder без окон)
+    // Монитор — тот, где курсор (Dock там, если он на каждом мониторе)
+    POINT c{};
+    GetCursorPos(&c);
+    Dock& here = dockOn(MonitorFromPoint(c, MONITOR_DEFAULTTOPRIMARY));
+    showAppWindows(&here == &dock ? dock : here, windows);
 }
 
 void App::hotCorner(int corner, bool enter) {
@@ -111,6 +147,7 @@ void App::hotCorner(int corner, bool enter) {
     TLOG("hotcorner: %d %s", corner, a.c_str());
     if (a == "missionControl") pressKeys({VK_LWIN, VK_TAB});        // Представление задач
     else if (a == "desktop") showDesktop('D');                     // показать рабочий стол (повторно — вернуть окна)
+    else if (a == "appWindows") showFrontAppWindows();             // окна активной программы (повторно — закрыть)
     else if (a == "notifications") pressKeys({VK_LWIN, 'N'});       // центр уведомлений
     else if (a == "apps") showSpotlightApps();                      // как у Mac Tahoe: «Приложения» — программы в Spotlight
     else if (a == "screensaver") DefWindowProcW(wnd_, WM_SYSCOMMAND, SC_SCREENSAVE, 0);

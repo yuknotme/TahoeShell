@@ -96,7 +96,8 @@ void MenuPanel::layoutRows() {
         }
         const Font& f = it.header ? headerFont_ : font_;
         r.title = it.raw ? design().layoutRaw(f, it.title, 4000, r.h) : design().layout(f, it.title, 4000, r.h);
-        maxTitle = std::max(maxTitle, it.raw ? design().measureRaw(f, it.title) : design().measure(f, it.title));
+        maxTitle = std::max(maxTitle, (it.raw ? design().measureRaw(f, it.title) : design().measure(f, it.title)) +
+                                          (it.titleIcon.empty() ? 0 : pt(mt.titleIconAdvance)));
         if (!it.shortcut.empty()) {
             r.shortcut = design().layout(font_, it.shortcut, 4000, r.h);
             maxShortcut = std::max(maxShortcut, design().measure(font_, it.shortcut));
@@ -332,10 +333,11 @@ void MenuPanel::render() {
         Color text = !it.enabled ? pal.menuDisabled : hl ? pal.accentText : pal.menuText;
         Color secondary = !it.enabled ? pal.menuDisabled : hl ? pal.accentText : pal.menuSecondary;
         const float cy = r.y + r.h * 0.5f + capY_;
-        if (it.checked) {
+        if (it.checked || it.diamond) {
             // Со значками галочка встаёт на место значка, без них — в свою колонку
             float cx = hasIcons_ && it.icon.empty() && it.dotColor.a <= 0 ? pt(mt.iconCenter) : pt(mt.checkCenter);
-            design().drawSymbol(d2d, "checkmark", D2D1::Point2F(cx, cy), pt(mt.iconSize), color(text), DWRITE_FONT_WEIGHT_MEDIUM);
+            design().drawSymbol(d2d, it.checked ? "checkmark" : "diamond", D2D1::Point2F(cx, cy), pt(mt.iconSize), color(text),
+                                it.checked ? DWRITE_FONT_WEIGHT_MEDIUM : DWRITE_FONT_WEIGHT_REGULAR);
         }
         if (it.dotColor.a > 0) {
             // Кружок цвета на месте значка (меню цветов) — с тонким контуром, светлый цвет не теряется на светлом стекле
@@ -356,7 +358,12 @@ void MenuPanel::render() {
         } else if (!it.icon.empty()) {
             design().drawSymbol(d2d, it.icon, D2D1::Point2F(pt(mt.iconCenter), cy), pt(mt.iconSize), color(text));
         }
-        if (r.title) d2d->DrawTextLayout(D2D1::Point2F(textX_, r.y), r.title.Get(), color(text));
+        float titleX = textX_;
+        if (!it.titleIcon.empty()) {
+            design().drawSymbol(d2d, it.titleIcon, D2D1::Point2F(textX_ + pt(mt.titleIconCenter), cy), pt(mt.iconSize), color(text));
+            titleX += pt(mt.titleIconAdvance);
+        }
+        if (r.title) d2d->DrawTextLayout(D2D1::Point2F(titleX, r.y), r.title.Get(), color(text));
         if (it.hasSubmenu()) {
             // Шеврон подменю — символ chevron.right по правому краю колонки сочетаний
             D2D1_SIZE_F cs = design().symbolSize("chevron.right", pt(mt.iconSize), DWRITE_FONT_WEIGHT_SEMI_BOLD);

@@ -24,6 +24,7 @@
 #include "ui/DesktopMenu.h"
 #include "ui/InfoWindow.h"
 #include "ui/AboutWindow.h"
+#include "ui/AppExpose.h"
 #include "ui/ViewOptionsWindow.h"
 #include "ui/ControlGhost.h"
 #include "ui/Controls.h"
@@ -158,6 +159,10 @@ private:
     void showModuleMenu(ControlId id, ControlSize current, POINT at); // правая кнопка на модуле Пункта управления
     void showInfo(const std::wstring& parsing);                     // «Свойства» объекта (меню рабочего стола)
     void showAbout();                                               // «Об этом компьютере» — на мониторе под курсором
+    Backdrop* deskBackdrop(const MonitorInfo& monitor);            // фон «только рабочий стол» монитора (создаёт при нужде)
+    // «Показать все окна» (ui/AppExpose): окна программы на мониторе этого Dock; повторно — закрыть
+    void showAppWindows(Dock& dock, const std::vector<HWND>& windows);
+    void showFrontAppWindows(); // окна активной программы (сочетание, угол экрана)
     void galleryDrag(ControlGallery::Drag drag, ControlId id, ControlSize size, POINT screen);
     void menuBarControl(MenuBar* bar, ControlId id, const RECT& icon);
     void updateStats(); // опрашивать датчики «Системы», только пока её показания где-то видны
@@ -269,6 +274,8 @@ private:
     DesktopMenu desktopMenu_;                            // правый клик по рабочему столу — меню Finder
     std::vector<std::unique_ptr<InfoWindow>> infos_;     // окна «Свойства» (по одному на объект, как в Finder)
     AboutWindow about_;                                  // «Об этом компьютере» (меню-логотип)
+    AppExpose expose_;                                   // «Показать все окна»
+    std::vector<std::pair<Backdrop*, int>> exposeRegions_; // область «весь монитор» в фоне рабочего стола — для expose_
     std::vector<std::pair<HMONITOR, std::unique_ptr<Backdrop>>> wallBackdrops_; // фон «только обои» для его цвета фона
     ViewOptionsWindow viewOptions_;                      // «Параметры вида» рабочего стола
     QuickLookWindow quickLook_;                          // «Быстрый просмотр»

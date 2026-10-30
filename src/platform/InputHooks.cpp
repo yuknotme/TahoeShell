@@ -514,6 +514,12 @@ int InputHooks::switcherKey(WPARAM wp, const KBDLLHOOKSTRUCT& k) {
             break;
         case 'Q': post(WM_APP_SWITCHER, (WPARAM)SwitcherKey::Quit, 0); break;
         case 'H': post(WM_APP_SWITCHER, (WPARAM)SwitcherKey::Hide, 0); break;
+        case VK_UP:
+        case VK_DOWN:
+            // [M] Как ⌘Tab, ↓ у Mac: окна выбранной программы; дальше клавиши — им (отпускание Alt — уже не выбор)
+            switching_ = false;
+            post(WM_APP_SWITCHER, (WPARAM)SwitcherKey::Windows, 0);
+            break;
         default: break; // остальные клавиши, пока держат Alt, — ничьи (как у Mac с ⌘)
         }
         return 1;

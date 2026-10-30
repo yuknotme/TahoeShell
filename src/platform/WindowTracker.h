@@ -10,6 +10,9 @@ struct TrackedWindow {
     HWND hwnd = nullptr;
     AppIdentity app;
     bool minimized = false;
+    // Порядок появления (больше — новее). Окнам, что были до запуска оболочки, — по порядку окон снизу вверх (верхнее
+    // считается новее): когда окно создано, Windows не говорит
+    uint64_t created = 0;
 };
 
 // Список окон «как на панели задач» (правила Alt+Tab). Источники событий:
@@ -25,6 +28,7 @@ public:
     void excludeWindow(HWND hwnd) { excluded_.insert(hwnd); }
     const std::vector<TrackedWindow>& windows() const { return windows_; }
     HWND foreground() const { return foreground_; }
+    uint64_t createdOrder(HWND hwnd) const; // TrackedWindow::created (0 — окна нет в списке)
     // Ключ приложения активного окна
     std::wstring foregroundAppKey() const;
 
@@ -55,6 +59,8 @@ private:
     std::vector<HWINEVENTHOOK> hooks_;
     std::vector<TrackedWindow> windows_;
     std::unordered_map<HWND, AppIdentity> identityCache_;
+    std::unordered_map<HWND, uint64_t> createdOrder_; // порядок появления окон (TrackedWindow::created)
+    uint64_t createdCounter_ = 0;
     std::set<HWND> excluded_;
     HWND foreground_ = nullptr;
     bool rescanPending_ = false;

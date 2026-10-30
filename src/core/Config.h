@@ -221,6 +221,7 @@ struct MenuTheme {
     float iconSize = 10.4f;  // символ SF «малого» масштаба при тексте 13 pt
     float imageSize = 16;    // значок-картинка пункта (программа, документ), pt
     float checkCenter = 14.5f; // центр галочки в меню без значков
+    float titleIconCenter = 8.5f, titleIconAdvance = 20; // значок в строке перед названием (MenuItem::titleIcon)
     float headerSize = 11;   // заголовок раздела меню («Размер»)
     float rightInset = 18;
     float shortcutGap = 32;
@@ -511,6 +512,14 @@ struct AppSwitcherTheme {
     float screenMargin = 40, minCell = 48; // [≈] много программ — панель не шире экрана без полей, ячейки меньше
 };
 
+// «Показать все окна» (App Exposé) [M] A5 — theme.json → appExpose
+struct AppExposeTheme {
+    float marginTop = 20, marginX = 40, rowGap = 32, columnGap = 40, labelGap = 12, labelSize = 13, bottomGap = 24;
+    float maxScale = 0.94f;
+    float stripHeight = 190, stripThumbWidth = 120, stripThumbHeight = 90, stripPitch = 214, stripThumbCenter = 85, stripLabelGap = 32;
+    float borderWidth = 4.5f, borderOffset = 1, windowRadius = 8, shadowSize = 18, shadowOpacity = 0.28f;
+};
+
 // Spotlight [M] — запись экрана Mac пользователя (Tahoe 26, 1 pt = 1 px) и WWDC25
 struct SpotlightTheme {
     float width = 640, barHeight = 56;
@@ -713,6 +722,7 @@ struct Theme {
     DesktopWindowsTheme desktopWindows;
     SpotlightTheme spotlight;
     AppSwitcherTheme appSwitcher;
+    AppExposeTheme appExpose;
     TrayPopupTheme trayPopup;
     StackTheme stack;
     PanelTheme panel;
@@ -797,9 +807,11 @@ struct Motion {
     struct {
         SpringParams magnifyEnter{0.18, 0.95}, magnifyExit{0.14, 1.0};
         bool launchBounce = true;   // «Анимировать открывающиеся программы»
-        double launchHeightTiles = 0.55, launchPeriod = 0.62, launchTimeout = 12.0;
-        double attentionHeightTiles = 0.9, attentionPeriod = 0.7, attentionPause = 0.35;
-        int attentionMaxBounces = 10;
+        double launchHeightTiles = 0.28, launchPeriod = 0.65, launchTimeout = 12.0;
+        // «Требую внимания» — затухающая серия прыжков, как у мячика (motion-spec): высота первого, во сколько раз ниже
+        // каждый следующий, сколько прыжков в серии, время первого; серия — раз в repeat с, не больше maxSeries раз
+        double attentionHeightTiles = 1.08, attentionDecay = 0.5, attentionFirstPeriod = 0.47, attentionRepeat = 2.0;
+        int attentionBounces = 3, attentionMaxSeries = 5;
         double pressDarken = 0.56;
         SpringParams press{0.0, 1.0};
         SpringParams slot{0.38, 0.9};
@@ -879,6 +891,10 @@ struct Motion {
     struct {
         double showDelay = 0.1, fadeOut = 0.21;
     } appSwitcher;
+    // «Показать все окна»: вход и выход за duration с (smoothstep); картинок окон ждём не дольше waitFrames с
+    struct {
+        double duration = 0.24, waitFrames = 0.25;
+    } appExpose;
     // Окна оболочки на TahoeWindow («Об этом компьютере», «Свойства», «Параметры вида») [M] «Об этом Mac»: появляются,
     // вырастая из openScale и проявляясь (open), уходят, уменьшаясь к closeScale и угасая (close)
     struct {

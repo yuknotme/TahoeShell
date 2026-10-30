@@ -791,6 +791,18 @@ bool Config::load(const std::wstring& dir) {
         sw.minCell = std::clamp(sw.minCell, 16.0f, sw.cell);
         sw.cornerExponent = std::clamp(sw.cornerExponent, 1.0f, 8.0f);
 
+        const Json& ae = t["appExpose"];
+        auto& ax = th.appExpose;
+        for (auto [key, ptr] : std::initializer_list<std::pair<const char*, float*>>{
+                 {"marginTop", &ax.marginTop}, {"marginX", &ax.marginX}, {"rowGap", &ax.rowGap}, {"columnGap", &ax.columnGap},
+                 {"labelGap", &ax.labelGap}, {"labelSize", &ax.labelSize}, {"bottomGap", &ax.bottomGap}, {"maxScale", &ax.maxScale},
+                 {"stripHeight", &ax.stripHeight}, {"stripThumbWidth", &ax.stripThumbWidth}, {"stripThumbHeight", &ax.stripThumbHeight},
+                 {"stripPitch", &ax.stripPitch}, {"stripThumbCenter", &ax.stripThumbCenter}, {"stripLabelGap", &ax.stripLabelGap},
+                 {"borderWidth", &ax.borderWidth}, {"borderOffset", &ax.borderOffset}, {"windowRadius", &ax.windowRadius},
+                 {"shadowSize", &ax.shadowSize}, {"shadowOpacity", &ax.shadowOpacity}})
+            readF(ae[key], *ptr);
+        ax.maxScale = std::clamp(ax.maxScale, 0.1f, 1.0f);
+
         const Json& tp = t["trayPopup"];
         auto& tr = th.trayPopup;
         for (auto [key, ptr] : std::initializer_list<std::pair<const char*, float*>>{
@@ -949,6 +961,8 @@ bool Config::load(const std::wstring& dir) {
         readF(mn["imageSize"], me.imageSize);
         readF(mn["iconSize"], me.iconSize);
         readF(mn["checkCenter"], me.checkCenter);
+        readF(mn["titleIconCenter"], me.titleIconCenter);
+        readF(mn["titleIconAdvance"], me.titleIconAdvance);
         readF(mn["headerSize"], me.headerSize);
         readF(mn["rightInset"], me.rightInset);
         readF(mn["shortcutGap"], me.shortcutGap);
@@ -1063,9 +1077,11 @@ bool Config::load(const std::wstring& dir) {
         readD(d.at("launchBounce.period"), md.launchPeriod);
         readD(d.at("launchBounce.timeout"), md.launchTimeout);
         readD(d.at("attentionBounce.heightTiles"), md.attentionHeightTiles);
-        readD(d.at("attentionBounce.period"), md.attentionPeriod);
-        readD(d.at("attentionBounce.pause"), md.attentionPause);
-        readI(d.at("attentionBounce.maxBounces"), md.attentionMaxBounces);
+        readD(d.at("attentionBounce.decay"), md.attentionDecay);
+        readD(d.at("attentionBounce.firstPeriod"), md.attentionFirstPeriod);
+        readD(d.at("attentionBounce.repeat"), md.attentionRepeat);
+        readI(d.at("attentionBounce.bounces"), md.attentionBounces);
+        readI(d.at("attentionBounce.maxSeries"), md.attentionMaxSeries);
         readD(d.at("press.darken"), md.pressDarken);
         readSpring(d.at("press.spring"), md.press);
         readSpring(d["slot"], md.slot);
@@ -1176,10 +1192,16 @@ bool Config::load(const std::wstring& dir) {
         readD(m.at("windows.openScale"), mo.windows.openScale);
         readD(m.at("windows.closeScale"), mo.windows.closeScale);
         readD(m.at("appSwitcher.fadeOut"), mo.appSwitcher.fadeOut);
+        readD(m.at("appExpose.duration"), mo.appExpose.duration);
+        readD(m.at("appExpose.waitFrames"), mo.appExpose.waitFrames);
+        mo.appExpose.duration = std::clamp(mo.appExpose.duration, 0.05, 2.0);
         mo.appSwitcher.showDelay = std::clamp(mo.appSwitcher.showDelay, 0.0, 1.0);
         mo.appSwitcher.fadeOut = std::clamp(mo.appSwitcher.fadeOut, 0.0, 2.0);
         md.launchPeriod = std::max(0.1, md.launchPeriod);
-        md.attentionPeriod = std::max(0.1, md.attentionPeriod);
+        md.attentionFirstPeriod = std::max(0.1, md.attentionFirstPeriod);
+        md.attentionDecay = std::clamp(md.attentionDecay, 0.05, 1.0);
+        md.attentionBounces = std::clamp(md.attentionBounces, 1, 10);
+        md.attentionRepeat = std::max(0.5, md.attentionRepeat);
         motion_ = mo;
     }
     refreshAppearance();

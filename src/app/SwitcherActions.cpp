@@ -84,6 +84,18 @@ void App::appSwitcherKey(WPARAM key) {
         // ⌘H: выбранная программа скрывается (Dock::hideWindows)
         if (const AppSwitcher::App* a = switcher_.selected()) hideWindows(a->windows);
         break;
+    case K::Windows: {
+        // [M] ⌘Tab, ↓: переключатель закрывается, окна выбранной программы — «Показать все окна» (без окон — ничего)
+        std::vector<HWND> windows;
+        if (const AppSwitcher::App* a = switcher_.selected()) windows = a->windows;
+        switcher_.finish(false);
+        if (switcherTestApps_) {
+            switcherLog_ += "windows " + std::to_string(windows.size()) + "\n";
+            break;
+        }
+        if (!windows.empty()) showAppWindows(dockOn(switcherMonitor_.handle), windows);
+        break;
+    }
     }
 }
 
@@ -96,6 +108,14 @@ void App::activateSwitcherApp(const AppSwitcher::App& app) {
     // Как щелчок по значку в Dock: все окна программы вперёд (порядок между ними сохраняется), все свёрнуты — одно
     // возвращается
     if (!app.windows.empty()) {
+        // [M] A3: все свёрнуты — как щелчок по значку Dock: последнее открытое окно
+        if (std::all_of(app.windows.begin(), app.windows.end(), [](HWND w) { return IsIconic(w) != FALSE; })) {
+            HWND newest = app.windows.front();
+            for (HWND w : app.windows)
+                if (tracker_.createdOrder(w) > tracker_.createdOrder(newest)) newest = w;
+            activateWindow(newest);
+            return;
+        }
         activateWindows(app.windows);
         return;
     }

@@ -89,6 +89,7 @@ public:
         MenuController* menus = nullptr; // стеклянные меню (контекстное меню иконки)
         // Стопка: папка, название, точка у иконки, порядок файлов (PinnedEntry::sort)
         std::function<void(const std::wstring& folder, const std::wstring& title, POINT anchor, const std::string& sort)> openStack;
+        std::function<void(const std::vector<HWND>& windows)> showAllWindows; // «Показать все окна» (App Exposé)
         std::function<void(const std::string& path, Json value)> setUser; // сохранить личную настройку (user.json)
         // Снимок окна, которое сворачивается (окно уже помечено свёрнутым, но его последний кадр ещё есть):
         // windowRect — полный прямоугольник до сворачивания, visible — видимая часть, part — какую её часть взять
@@ -275,6 +276,10 @@ public:
     // Плашка на экране, пока Dock виден (у любого края); спрятан — пусто
     RECT platterScreenRect() const;
     HMONITOR monitorHandle() const { return monitor_.handle; }
+    // «Показать все окна»: свёрнутые окна в порядке их миниатюр и кадр, с которым окно свернулось (false — нет)
+    std::vector<HWND> minimizedWindows() const;
+    std::vector<HWND> appWindowsOf(HWND window) const; // все окна программы этого окна (пусто — не наша программа)
+    bool minimizedPicture(HWND hwnd, ComPtr<ID3D11Texture2D>& tex, RECT& crop) const;
 
 private:
     static LRESULT CALLBACK hitProc(HWND, UINT, WPARAM, LPARAM);
@@ -361,6 +366,7 @@ private:
     std::vector<PinnedEntry> recents_;
     void startBounce(DockItem& item, DockItem::Bounce kind);
     void requestBounceStop(DockItem& item);
+    bool attentionHop(double local, double& height, double& start, double& period) const;
     double bounceCycle(const DockItem& item) const;
     double bounceOffset(const DockItem& item) const;
 
