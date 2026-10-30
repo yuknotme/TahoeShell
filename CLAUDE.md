@@ -19,8 +19,9 @@ C++/WinRT (из Windows SDK) для Windows.Graphics.Capture. Внешних з�
   `TahoeHook.dll` / `TahoeHook32.dll` и помощники `TahoeHookHost(32).exe` (`hook/`, 32-битные — своя сборка Win32 в
   `build\hook32`). Программам помощники дают копию с отпечатком в имени (`%LOCALAPPDATA%\TahoeShell\hook`) — файл рядом с
   exe свободен; занятые exe (оболочка и помощники работают) при пересборке — переименовать.
-  Помощник для программ администратора: `TahoeShell.exe --elevated-helper on|off` (задание «TahoeShell Elevated», один раз
-  с подтверждением Windows; из Claude Code — только сам пользователь).
+  Помощник для программ администратора — задание «TahoeShell Elevated»: оболочка при запуске сама просит Windows его
+  создать, если его нет (один раз; отказ запоминается); вручную — `TahoeShell.exe --elevated-helper on|off` (из Claude
+  Code — только сам пользователь).
 - `.\run.ps1` — запуск (через watchdog; если есть задача автозапуска — через неё, `schtasks /run /tn TahoeShell`: из
   программы-пакета MSIX, например Claude Code, оболочка иначе пишет настройки в отдельную копию AppData пакета).
   Выход — иконка в трее → «Выйти», или `Ctrl+Alt+Shift+Q`.

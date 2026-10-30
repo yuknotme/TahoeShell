@@ -12,6 +12,7 @@ bool setAutostart(bool enabled, const std::wstring& commandLine);
 // запускает её с правами администратора, без вопроса). Создать или убрать её можно только с правами администратора —
 // Windows спросит (UAC). Проверка: TahoeShell.exe --elevated-helper on|off
 bool elevatedTaskExists(const std::wstring& name);
+std::wstring taskProgram(const std::wstring& name); // программа задачи («» — задачи нет)
 bool setElevatedTask(const std::wstring& name, bool enabled, const std::wstring& exe, const std::wstring& args, const std::wstring& description);
 bool runTask(const std::wstring& name);
 

@@ -6,6 +6,7 @@
 #include <security.h>
 
 #include <fstream>
+#include <taskschd.h>
 
 namespace tahoe {
 
@@ -130,6 +131,33 @@ bool setTask(bool enabled, const std::wstring& commandLine) {
 } // namespace
 
 bool elevatedTaskExists(const std::wstring& name) { return runSchtasks(L"/Query /TN \"" + name + L"\"") == 0; }
+
+std::wstring taskProgram(const std::wstring& name) {
+    // Планировщик через COM (читать задачу можно и без прав администратора); поток — свой, COM — здесь же
+    const HRESULT init = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    std::wstring out;
+    {
+        ComPtr<ITaskService> svc;
+        ComPtr<ITaskFolder> root;
+        ComPtr<IRegisteredTask> task;
+        ComPtr<ITaskDefinition> def;
+        ComPtr<IActionCollection> actions;
+        ComPtr<IAction> action;
+        ComPtr<IExecAction> exec;
+        VARIANT empty{};
+        BSTR folder = SysAllocString(L"\\"), taskName = SysAllocString(name.c_str()), path = nullptr;
+        if (SUCCEEDED(CoCreateInstance(CLSID_TaskScheduler, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&svc))) &&
+            SUCCEEDED(svc->Connect(empty, empty, empty, empty)) && SUCCEEDED(svc->GetFolder(folder, &root)) &&
+            SUCCEEDED(root->GetTask(taskName, &task)) && SUCCEEDED(task->get_Definition(&def)) && SUCCEEDED(def->get_Actions(&actions)) &&
+            SUCCEEDED(actions->get_Item(1, &action)) && SUCCEEDED(action.As(&exec)) && SUCCEEDED(exec->get_Path(&path)) && path)
+            out = path;
+        SysFreeString(path);
+        SysFreeString(taskName);
+        SysFreeString(folder);
+    }
+    if (SUCCEEDED(init)) CoUninitialize();
+    return out;
+}
 
 bool runTask(const std::wstring& name) { return runSchtasks(L"/Run /TN \"" + name + L"\"") == 0; }
 

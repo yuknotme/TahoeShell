@@ -1,7 +1,10 @@
 #include "platform/MinimizeGate.h"
 #include "platform/Autostart.h"
+#include "core/Config.h"
 #include "core/Log.h"
+#include "core/Paths.h"
 #include "HookProtocol.h"
+#include <fstream>
 #include <thread>
 
 namespace tahoe {
@@ -9,7 +12,8 @@ namespace tahoe {
 namespace {
 MinimizeGate* g_gate = nullptr;
 
-std::wstring exeDir() {
+// Папка программы с косой чертой на конце (рядом — помощники и крючок)
+std::wstring hostDir() {
     wchar_t buf[MAX_PATH * 2];
     const DWORD n = GetModuleFileNameW(nullptr, buf, (DWORD)std::size(buf));
     std::wstring p(buf, n);
@@ -68,18 +72,38 @@ void MinimizeGate::destroy() {
 void MinimizeGate::startHosts() {
     // В фоне: schtasks — отдельный процесс (~0.1 с), поток окон его не ждёт. Помощники сами найдут шлюз и будут жить,
     // пока жива оболочка; второй экземпляр помощника не запустится (мьютекс)
-    std::thread([dir = exeDir()] {
+    std::thread([dir = hostDir()] {
         launch(dir + L"TahoeHookHost.exe", L"--role normal");
         launch(dir + L"TahoeHookHost32.exe", L"--role normal");
-        // Помощник администратора — если его задание создано (иначе schtasks просто откажет)
-        if (runTask(tahoehook::kElevatedTask)) TLOG("minimize gate: administrator helper started");
+        // [M] Помощник администратора: задания нет (новый ПК, обновились с прежней версии) или оно от другой папки
+        // программы (переносную версию переложили) — Windows спросит права сама, один раз (пользователь: «чтобы команда
+        // сама вводилась»). Отказались в окне Windows — больше не спрашиваем для этой папки (elevated-helper-declined.txt)
+        const std::wstring program = taskProgram(tahoehook::kElevatedTask), host = dir + L"TahoeHookHost.exe";
+        if (!program.empty() && _wcsicmp(program.c_str(), host.c_str()) == 0) {
+            if (runTask(tahoehook::kElevatedTask)) TLOG("minimize gate: administrator helper started");
+            return;
+        }
+        const std::wstring marker = appDataDir() + L"\\elevated-helper-declined.txt";
+        bool ok = false;
+        if (readFileUtf8(marker, &ok) == narrow(dir) && ok) {
+            TLOG("minimize gate: administrator helper was declined for this folder - not asking again");
+            return;
+        }
+        TLOG("minimize gate: administrator helper %s - asking Windows for administrator rights",
+             program.empty() ? "not installed" : "points to another folder");
+        if (installElevated(true)) {
+            DeleteFileW(marker.c_str());
+            TLOG("minimize gate: administrator helper installed and started");
+        } else {
+            std::ofstream(marker, std::ios::binary) << narrow(dir);
+        }
     }).detach();
 }
 
 bool MinimizeGate::elevatedInstalled() { return elevatedTaskExists(tahoehook::kElevatedTask); }
 
 bool MinimizeGate::installElevated(bool on) {
-    const bool ok = setElevatedTask(tahoehook::kElevatedTask, on, exeDir() + L"TahoeHookHost.exe", L"--role elevated",
+    const bool ok = setElevatedTask(tahoehook::kElevatedTask, on, hostDir() + L"TahoeHookHost.exe", L"--role elevated",
                                     L"TahoeShell: окна программ администратора сворачиваются в Dock без мигания");
     if (ok && on) runTask(tahoehook::kElevatedTask);
     return ok;
@@ -87,7 +111,7 @@ bool MinimizeGate::installElevated(bool on) {
 
 bool MinimizeGate::hookThread(DWORD tid) {
     if (!tid || own_.count(tid)) return true;
-    if (!dll_) dll_ = LoadLibraryW((exeDir() + L"TahoeHook.dll").c_str());
+    if (!dll_) dll_ = LoadLibraryW((hostDir() + L"TahoeHook.dll").c_str());
     auto proc = dll_ ? reinterpret_cast<HOOKPROC>(GetProcAddress(dll_, tahoehook::kHookProc)) : nullptr;
     HHOOK h = proc ? SetWindowsHookExW(WH_CBT, proc, dll_, tid) : nullptr;
     if (!h) {
