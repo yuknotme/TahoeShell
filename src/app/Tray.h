@@ -12,6 +12,7 @@ public:
         kOpenConfig,
         kSnapshot,
         kQuit,
+        kRestart,
         kGlassOff = 200, // + GlassDebug
     };
 

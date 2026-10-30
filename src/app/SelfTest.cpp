@@ -447,6 +447,14 @@ void App::startSelfTest() {
     }});
     S.push_back({1400, [=]() mutable {
         check(dock_.testInfo().hide > 0.95f, "…and slides away again");
+        // [M] Невидимая накладка (помощник HyperX NGENUITY: вся рабочая область, прозрачность 0) — не развёрнутое окно:
+        // строка меню и Dock продолжали её сплошной серый фон и становились белыми
+        const HWND w = g_foreign.hwnd();
+        const LONG_PTR ex = GetWindowLongPtrW(w, GWL_EXSTYLE);
+        SetWindowLongPtrW(w, GWL_EXSTYLE, ex | WS_EX_LAYERED);
+        SetLayeredWindowAttributes(w, 0, 0, LWA_ALPHA);
+        check(underBar() != w, "A fully transparent window over the whole screen does not count as a maximized window (the glass stays clear)");
+        SetWindowLongPtrW(w, GWL_EXSTYLE, ex);
         g_foreign.restore();
     }});
     // Как у App по событию окна: «Погружение» — раньше фона, и строка гаснет с последним кадром окна, а не с обоями

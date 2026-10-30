@@ -24,7 +24,8 @@ C++/WinRT (из Windows SDK) для Windows.Graphics.Capture. Внешних з�
   Code — только сам пользователь).
 - `.\run.ps1` — запуск (через watchdog; если есть задача автозапуска — через неё, `schtasks /run /tn TahoeShell`: из
   программы-пакета MSIX, например Claude Code, оболочка иначе пишет настройки в отдельную копию AppData пакета).
-  Выход — иконка в трее → «Выйти», или `Ctrl+Alt+Shift+Q`.
+  Выход — иконка в трее → «Выйти», или `Ctrl+Alt+Shift+Q`; перезапуск — там же «Перезапустить», или `Ctrl+Alt+Shift+R`
+  (рабочий процесс выходит с `kExitRestart`, watchdog сразу запускает новый).
 - `.\stop.ps1` — штатно закрыть запущенный TahoeShell (нужно перед пересборкой: exe занят).
 - Проверка картинки без мыши: `TahoeShell.exe --child --config <папка> --shaders <папка> --snapshot out.png
   [--hover 0.5] [--open-menu N] [--open-cc [wifi|sound|display|bluetooth|ethernet|stats|about]] [--backdrop обои.png] --exit-after`

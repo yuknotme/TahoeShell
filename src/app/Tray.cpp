@@ -91,6 +91,7 @@ UINT Tray::showMenu(bool fpsOn, int glassDebug) {
     AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(glass), lang::tr(L"Отладка стекла").c_str());
     AppendMenuW(menu, MF_STRING, kSnapshot, lang::tr(L"Сохранить снимок Dock").c_str());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, kRestart, lang::tr(L"Перезапустить").c_str());
     AppendMenuW(menu, MF_STRING, kQuit, lang::tr(L"Выйти (вернуть панель задач)").c_str());
     POINT p;
     GetCursorPos(&p);

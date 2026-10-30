@@ -657,6 +657,10 @@ void registerSystemPanes(Registry& r) {
                 rows.push_back(text("about.fontNote", L"Шрифт SF Pro не установлен — текст рисуется шрифтом Windows. Для точного вида macOS "
                                                       L"установите SF Pro с developer.apple.com/fonts."));
             rows.push_back(button("about.config", L"Файлы настроек", L"Открыть папку", [c] { c.open(c.cfg->dir()); }));
+            rows.push_back(button("about.restart", L"Перезапустить Dock и строку меню", L"Перезапустить", [c] {
+                if (!c.shell("{\"cmd\":\"restart\"}"))
+                    c.alert(L"TahoeShell не запущен", L"Dock и строку меню можно запустить ярлыком TahoeShell.", {{L"OK", {}, true, true}});
+            }));
             rows.push_back(button("about.quit", L"Выйти из TahoeShell и вернуть панель задач Windows", L"Выйти…", [c] {
                 c.alert(L"Выйти из TahoeShell?", L"Dock и строка меню закроются, вернётся панель задач Windows.",
                         {{L"Отменить", {}, false, true},

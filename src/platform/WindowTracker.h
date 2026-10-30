@@ -48,6 +48,8 @@ public:
     HWND movingWindow() const { return moving_; }
 
     static bool isTaskbarWindow(HWND hwnd);
+    // Окно полностью прозрачно (WS_EX_LAYERED, прозрачность 0): на экране его нет, а в захвате — непрозрачный фон
+    static bool isInvisible(HWND hwnd);
 
 private:
     static void CALLBACK winEventProc(HWINEVENTHOOK, DWORD event, HWND hwnd, LONG idObject, LONG idChild, DWORD, DWORD);

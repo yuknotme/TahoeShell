@@ -108,6 +108,7 @@ void registerDevicePanes(Registry& r) {
             s.groups.push_back(group({info("sc.spotlight", L"Spotlight", th.spotlightHotkey), info("sc.cc", L"Пункт управления", L"Win + A"),
                                       info("sc.notif", L"Центр уведомлений", L"Win + N"), info("sc.lang", L"Сменить раскладку", L"Win + Пробел"),
                                       info("sc.shot", L"Снимок экрана", L"Win + Shift + S"), info("sc.lock", L"Заблокировать экран", L"Win + L"),
+                                      info("sc.restart", L"Перезапустить TahoeShell", L"Ctrl + Alt + Shift + R"),
                                       info("sc.quit", L"Выйти из TahoeShell", L"Ctrl + Alt + Shift + Q")}));
             s.groups.push_back(group({button("sc.spotlight.set", L"Сочетание Spotlight", L"Изменить…", [c] {
                 c.win->closeSheet();

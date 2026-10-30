@@ -526,7 +526,7 @@ void PrefsApp::updateLayers() {
             }
             continue;
         }
-        if (!below || !IsWindowVisible(h) || IsIconic(h)) continue;
+        if (!below || !IsWindowVisible(h) || IsIconic(h) || WindowTracker::isInvisible(h)) continue;
         DWORD pid = 0;
         GetWindowThreadProcessId(h, &pid);
         if (pid == self || !WindowTracker::isTaskbarWindow(h)) continue;

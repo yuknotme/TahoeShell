@@ -53,6 +53,13 @@ bool WindowTracker::isTaskbarWindow(HWND hwnd) {
     return true;
 }
 
+bool WindowTracker::isInvisible(HWND hwnd) {
+    if (!(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_LAYERED)) return false;
+    BYTE alpha = 255;
+    DWORD flags = 0;
+    return GetLayeredWindowAttributes(hwnd, nullptr, &alpha, &flags) && (flags & LWA_ALPHA) && alpha == 0;
+}
+
 bool WindowTracker::start(HWND messageWindow) {
     msgWnd_ = messageWindow;
     g_tracker = this;

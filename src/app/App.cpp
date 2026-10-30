@@ -38,6 +38,7 @@ constexpr UINT_PTR kTimerSnapshotQuit = 8; // снимок: страховка �
 constexpr int kHotkeyQuit = 1;
 constexpr int kHotkeySpotlight = 2;     // сочетание из настроек
 constexpr int kHotkeySpotlightAlt = 3;  // запасное, пока сочетание из настроек занято другой программой
+constexpr int kHotkeyRestart = 4;
 constexpr UINT_PTR kTimerDockMove = 11;   // курсор задержался у края другого монитора — Dock переезжает (moveDockTo)
 constexpr UINT_PTR kTimerHotkeyRetry = 10; // сочетание Spotlight занято — попробовать снова (событие «освободилось» нет)
 // Проводник перезапустился, сменились мониторы, вышли из сна: рабочую область он пересчитывает не сразу — резерв строки
@@ -473,7 +474,7 @@ bool looksMaximized(HWND h) {
 // Полноэкранная программа: окно закрывает весь свой монитор и это не обычное развёрнутое окно с заголовком (видео во
 // весь экран в браузере, игра, демонстрация экрана Discord во весь экран)
 bool fullscreenWindow(HWND h) {
-    if (!h || !IsWindowVisible(h) || IsIconic(h)) return false;
+    if (!h || !IsWindowVisible(h) || IsIconic(h) || WindowTracker::isInvisible(h)) return false;
     DWORD cloaked = 0;
     if (SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) return false;
     const LONG style = GetWindowLongW(h, GWL_STYLE), ex = GetWindowLongW(h, GWL_EXSTYLE);
@@ -489,6 +490,9 @@ bool fullscreenWindow(HWND h) {
 }
 
 bool immersiveCandidate(HWND h) {
+    // [M] Невидимая накладка на всю рабочую область (помощник HyperX NGENUITY: прозрачность 0): похожа на развёрнутое окно,
+    // а её захват — сплошной фон формы 240,240,240. Строка меню и Dock продолжали его и становились белыми
+    if (WindowTracker::isInvisible(h)) return false;
     if (WindowTracker::isTaskbarWindow(h)) return true;
     const LONG ex = GetWindowLongW(h, GWL_EXSTYLE);
     if (ex & (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE)) return false; // накладки, подсказки
@@ -589,14 +593,24 @@ HWND App::topAppWindowOn(HMONITOR monitor) const {
 void App::updateAppMenus(HWND foreground) {
     DWORD pid = 0;
     if (foreground) GetWindowThreadProcessId(foreground, &pid);
-    if (foreground && pid == GetCurrentProcessId()) return; // наши окна не меняют «активное приложение»
+    bool skip = foreground && pid == GetCurrentProcessId(); // наши окна не меняют «активное приложение»
     // [M] Как у Mac, всплывающие окна программы — её меню значка трея (Discord, Steam, WPF), подсказки — и невидимое окно,
     // которое программа делает активным перед своим меню, программу активной не делают: строка меню остаётся, открытые
     // меню — тоже. Иначе наше меню значка трея закрывалось, едва меню программы, прочитанное вместо него, уходило
-    if (foreground && !isDesktopWindow(foreground)) {
+    if (!skip && foreground && !isDesktopWindow(foreground)) {
         const LONG style = GetWindowLongW(foreground, GWL_STYLE), ex = GetWindowLongW(foreground, GWL_EXSTYLE);
-        if (!IsWindowVisible(foreground) || ((style & WS_POPUP) && (ex & WS_EX_TOOLWINDOW) && !(ex & WS_EX_APPWINDOW))) return;
+        skip = !IsWindowVisible(foreground) || ((style & WS_POPUP) && (ex & WS_EX_TOOLWINDOW) && !(ex & WS_EX_APPWINDOW));
     }
+    // [M] Строка меню ещё пуста (запуск оболочки), а активным Windows считает скрытое окно (Discord, закрытый в трей),
+    // наше или никакое: логотипа и меню не было, пока пользователь не щёлкнет по другому окну. Как у Mac, строка меню
+    // не бывает пустой — верхнее окно программы, а если окон нет — рабочий стол (Finder)
+    if ((skip || !foreground) && (bars_.empty() || bars_.front()->titleCount() == 0)) {
+        skip = false;
+        foreground = nullptr;
+        for (auto& b : bars_)
+            if (!foreground) foreground = topAppWindowOn(b->monitor().handle);
+    }
+    if (skip) return;
     HWND root = foreground ? GetAncestor(foreground, GA_ROOTOWNER) : nullptr;
     if (!root) root = foreground;
     const bool desktop = isDesktopWindow(root);
@@ -1064,6 +1078,7 @@ bool App::init() {
 
     tray_.create(wnd_);
     RegisterHotKey(wnd_, kHotkeyQuit, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, 'Q');
+    RegisterHotKey(wnd_, kHotkeyRestart, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, 'R');
     registerSpotlightHotkey();
     // Всё создано — уведомления о смене экранов и настроек дальше обрабатываем; смену мониторов, пропущенную
     // во время запуска, догоняем сразу
@@ -1135,6 +1150,7 @@ void App::syncAppStoreIcons() {
 
 void App::shutdown() {
     UnregisterHotKey(wnd_, kHotkeyQuit);
+    UnregisterHotKey(wnd_, kHotkeyRestart);
     UnregisterHotKey(wnd_, kHotkeySpotlight);
     UnregisterHotKey(wnd_, kHotkeySpotlightAlt);
     if (explorerShowHook_) UnhookWinEvent(explorerShowHook_);
@@ -1452,6 +1468,7 @@ void App::showAppMenu() {
         debug.children.push_back(check(modes[i], (int)cfg_.theme().glassDebug == i, [this, i] { onTrayCommand(Tray::kGlassOff + i); }));
     items.push_back(std::move(debug));
     items.push_back(MenuItem::sep());
+    items.push_back(item(L"Перезапустить TahoeShell", [this] { restart(); }));
     items.push_back(item(L"Выйти из TahoeShell", [this] { PostMessageW(wnd_, WM_CLOSE, 0, 0); }));
 
     // Под значком в строке меню: левый край меню — у курсора, верх — под строкой
@@ -1477,7 +1494,7 @@ bool App::onShellCommand(const std::string& json) {
     const std::string cmd = j["cmd"].str("");
     // Список значков трея нужен настройкам сразу (они читают файл после ответа) — пишется здесь же: только чтение
     if (cmd == "exportTray") return exportTray(widen(j["path"].str("")));
-    if (cmd != "reload" && cmd != "editControls" && cmd != "quit" && cmd != "trayPin" && cmd != "desktopIcons" && cmd != "dockLive" &&
+    if (cmd != "reload" && cmd != "editControls" && cmd != "quit" && cmd != "restart" && cmd != "trayPin" && cmd != "desktopIcons" && cmd != "dockLive" &&
         cmd != "prepareMinimize")
         return false;
     // Остальное — после WM_COPYDATA: он приходит и посреди ожидания COM, когда наш код может быть на полпути
@@ -1509,6 +1526,8 @@ void App::runShellCommand(const std::string& json) {
         startEditingControls();
     } else if (cmd == "quit") {
         PostMessageW(wnd_, WM_CLOSE, 0, 0);
+    } else if (cmd == "restart") {
+        restart();
     } else if (cmd == "trayPin") {
         const std::wstring key = widen(j["key"].str(""));
         for (const TrayIcon& i : trayHost_.icons())
@@ -1587,7 +1606,7 @@ void App::updateLayersOnce() {
     // Копия: список окон может смениться, пока мы его обходим. «Показать все окна» открыто — под стеклом только обои
     const std::vector<TrackedWindow> windows = expose_.isOpen() ? std::vector<TrackedWindow>{} : tracker_.windows();
     for (auto& w : windows) {
-        if (!IsWindowVisible(w.hwnd) || IsIconic(w.hwnd)) continue;
+        if (!IsWindowVisible(w.hwnd) || IsIconic(w.hwnd) || WindowTracker::isInvisible(w.hwnd)) continue;
         DWORD cloaked = 0;
         if (SUCCEEDED(DwmGetWindowAttribute(w.hwnd, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) continue;
         BackdropLayer l{w.hwnd};
@@ -2039,6 +2058,17 @@ void App::showVolumeHud() {
     setCcActive(true);
 }
 
+void App::restart() {
+    // Самопроверка и снимки запущены без watchdog — там перезапуск запустил бы настоящую оболочку
+    if (!opts_.selfTestDir.empty() || !opts_.snapshotPath.empty()) {
+        TLOG("app: restart ignored in test mode");
+        return;
+    }
+    TLOG("app: restart requested");
+    exitCode_ = (int)kExitRestart;
+    PostMessageW(wnd_, WM_CLOSE, 0, 0);
+}
+
 void App::onTrayCommand(UINT cmd) {
     switch (cmd) {
     case Tray::kReload: reloadConfig(); break;
@@ -2049,6 +2079,7 @@ void App::onTrayCommand(UINT cmd) {
         break;
     case Tray::kOpenConfig: ShellExecuteW(nullptr, L"open", opts_.configDir.c_str(), nullptr, nullptr, SW_SHOWNORMAL); break;
     case Tray::kQuit: PostMessageW(wnd_, WM_CLOSE, 0, 0); break;
+    case Tray::kRestart: restart(); break;
     case Tray::kSnapshot: {
         std::wstring dir = appDataDir() + L"\\snapshots";
         CreateDirectoryW(dir.c_str(), nullptr);
@@ -2255,6 +2286,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_HOTKEY:
         if (wp == kHotkeyQuit) PostMessageW(wnd_, WM_CLOSE, 0, 0);
+        if (wp == kHotkeyRestart) restart();
         if (wp == kHotkeySpotlight || wp == kHotkeySpotlightAlt) toggleSpotlight();
         return 0;
     case WM_TIMER:

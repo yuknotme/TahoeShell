@@ -320,6 +320,11 @@ int runWatchdog(const Args& args) {
         const DWORD code = waitChild(pi);
         CloseHandle(pi.hProcess);
         if (code == 0) break; // обычный выход
+        if (code == kExitRestart) {
+            // «Перезапустить»: панель задач рабочий процесс вернул сам, это не падение
+            TLOG("watchdog: restart requested");
+            continue;
+        }
         TLOG("watchdog: child exited with 0x%08lx%s", code,
              code == kExitHung ? " (hung, see hang-log.txt)" : code == kExitDeviceLost ? " (GPU device lost, restarting)" : "");
         // Только если рабочий процесс не вернул панель сам (упал, завершён, завис). Вернул — состояния на диске уже нет,
@@ -743,5 +748,23 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     }
     OleUninitialize();
     CloseHandle(mutex);
+    // «Перезапустить» без watchdog (рабочий процесс запущен напрямую): запускаем обычным способом — через watchdog
+    if ((DWORD)code == kExitRestart) {
+        if (HANDLE w = OpenMutexW(SYNCHRONIZE, FALSE, L"Local\\TahoeShell.Watchdog")) {
+            CloseHandle(w);
+        } else {
+            wchar_t exe[MAX_PATH * 2];
+            GetModuleFileNameW(nullptr, exe, (DWORD)std::size(exe));
+            std::wstring line = quote(exe) + L" --config " + quote(args.configDir);
+            if (!args.shaderDir.empty()) line += L" --shaders " + quote(args.shaderDir);
+            STARTUPINFOW si{sizeof(si)};
+            PROCESS_INFORMATION pi{};
+            if (CreateProcessW(exe, line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+                CloseHandle(pi.hThread);
+                CloseHandle(pi.hProcess);
+            }
+            return 0;
+        }
+    }
     return code;
 }
