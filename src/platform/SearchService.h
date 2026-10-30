@@ -48,6 +48,7 @@ public:
     // Файлы — асинхронно; более новый запрос отменяет старый. По WM_APP_SEARCH — takeFiles(generation)
     uint64_t requestFiles(const std::wstring& query);
     std::vector<SearchItem> takeFiles(uint64_t generation);
+    bool filesDone(uint64_t generation) const; // --search-check: поиск файлов этого запроса закончился
     // Список приложений перечитывается (новые установки) не чаще раза в minutes
     void refreshApps();
     // Открыли результат — он поднимается в следующих поисках
@@ -76,6 +77,7 @@ private:
     struct Query {
         std::wstring q, alt;
         std::vector<std::wstring> latin;
+        std::wstring bare; // без слова «настройки» («sound settings» → «sound») — для разделов настроек
     };
     static Query prepare(const std::wstring& query);
     static double relevance(const SearchItem& a, const Query& q); // 0 — не подходит
@@ -91,11 +93,14 @@ private:
     HWND notify_ = nullptr;
     std::thread thread_;
     mutable std::mutex mutex_;
-    std::condition_variable cv_;
+    mutable std::condition_variable cv_;
     bool quit_ = false;
     bool wantApps_ = true;
+    mutable bool wantRates_ = false; // спросили валюту, а курсы устарели — загрузить в потоке поиска
+    mutable ULONGLONG ratesAsked_ = 0; // не чаще раза в минуту (нет сети — не дёргать на каждую букву)
     std::vector<SearchItem> apps_;
     std::vector<SearchItem> panes_;   // разделы «Системных настроек»
+    std::vector<SearchItem> system_;  // Панель управления, её задачи, страницы «Параметров Windows» (platform/SystemSearch)
     std::vector<SearchItem> actions_;
     std::unordered_map<std::wstring, Usage> usage_;
     std::unordered_map<std::wstring, std::wstring> quickKeys_; // действие → быстрые клавиши

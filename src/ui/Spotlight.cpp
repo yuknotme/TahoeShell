@@ -5,6 +5,7 @@
 #include "platform/AppleIcons.h"
 #include "platform/InputHooks.h"
 #include "platform/Launcher.h"
+#include "platform/SystemSearch.h"
 #include "render/Draw2D.h"
 #include "render/IconTile.h"
 
@@ -1320,6 +1321,23 @@ void Spotlight::open(const SearchItem& it) {
     // Раздел «Системных настроек» (и сами настройки — «pane:» без раздела)
     if (it.target.rfind(L"pane:", 0) == 0) {
         openSettingsApp(it.target.substr(5));
+        return;
+    }
+    // Элемент или задача Панели управления
+    if (syssearch::open(it.target)) return;
+    // «Искать в интернете»: браузер по умолчанию с поиском набранного
+    if (it.target.rfind(L"web:", 0) == 0) {
+        std::string utf8 = narrow(it.target.substr(4)), url = "https://www.google.com/search?q=";
+        for (unsigned char c : utf8) {
+            if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') url += (char)c;
+            else if (c == ' ') url += '+';
+            else {
+                char hex[4];
+                snprintf(hex, sizeof(hex), "%%%02X", c);
+                url += hex;
+            }
+        }
+        openShellPath(widen(url));
         return;
     }
     switch (it.kind) {

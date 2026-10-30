@@ -1255,6 +1255,60 @@ void App::startSelfTest() {
         testWindow_ = nullptr;
     }});
 
+    section("window-fit");
+    // 4г++++. Окна программ не заходят под строку меню (platform/WindowFit). [M] «Не на моём ПК: программа во весь экран
+    // заходит за верхнюю панель — не навестись и не закрыть». Окно отдельного процесса (--test-window, как настоящая
+    // программа): открылось под строкой — сдвигается вниз; разворачивается на весь монитор мимо рабочей области (как окна
+    // WPF без рамки Windows) — встаёт под строку
+    auto fitApp = std::make_shared<PROCESS_INFORMATION>();
+    auto fitWindow = [fitApp]() -> HWND {
+        HWND h = nullptr;
+        while ((h = FindWindowExW(nullptr, h, L"TahoeShell.FitTestWindow", nullptr)) != nullptr) {
+            DWORD pid = 0;
+            GetWindowThreadProcessId(h, &pid);
+            if (pid == fitApp->dwProcessId) return h;
+        }
+        return nullptr;
+    };
+    auto visibleTop = [this](HWND h) -> LONG {
+        RECT vis{};
+        if (!h || FAILED(DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &vis, sizeof(vis)))) return -1000;
+        return bars_.empty() ? vis.top : vis.top - bars_.front()->monitor().rect.top;
+    };
+    S.push_back({200, [=]() mutable {
+        if (bars_.empty()) return;
+        const RECT& mr = bars_.front()->monitor().rect;
+        wchar_t exe[MAX_PATH * 2] = {};
+        GetModuleFileNameW(nullptr, exe, (DWORD)std::size(exe));
+        std::wstring cmd = L"\"" + std::wstring(exe) + L"\" --test-window " + std::to_wstring(mr.left + 260) + L" " + std::to_wstring(mr.top + 2) +
+                           L" 640 420 fullmax";
+        STARTUPINFOW si{sizeof(si)};
+        check(CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, fitApp.get()) != FALSE,
+              "test window app started (separate process)");
+    }});
+    S.push_back({1200, [=]() mutable {
+        HWND h = fitWindow();
+        note("window opened at the top edge, visible top now " + std::to_string(visibleTop(h)) + ", bar " + std::to_string(barHeight()));
+        check(h && visibleTop(h) >= barHeight(), "a window that opened under the menu bar moves below it");
+        if (h) ShowWindowAsync(h, SW_MAXIMIZE);
+    }});
+    S.push_back({1000, [=]() mutable {
+        HWND h = fitWindow();
+        RECT r{};
+        if (h) GetWindowRect(h, &r);
+        note("maximized over the whole monitor: visible top " + std::to_string(visibleTop(h)) + ", zoomed " + std::to_string(h && IsZoomed(h)));
+        check(h && IsZoomed(h) && visibleTop(h) >= barHeight(), "a window maximized over the whole monitor is fitted below the menu bar");
+        if (h) PostMessageW(h, WM_CLOSE, 0, 0);
+    }});
+    S.push_back({400, [=]() mutable {
+        if (fitApp->hProcess) {
+            if (WaitForSingleObject(fitApp->hProcess, 500) != WAIT_OBJECT_0) TerminateProcess(fitApp->hProcess, 0);
+            CloseHandle(fitApp->hProcess);
+            CloseHandle(fitApp->hThread);
+            fitApp->hProcess = nullptr;
+        }
+    }});
+
     section("jumplist");
     // 4в++. Списки переходов программ (platform/JumpLists) — пункты программы в меню её значка в Dock. Тестовый список
     // создаёт сам Windows — так же, как программы (ICustomDestinationList: задачи и свой раздел), читаем его своим

@@ -688,6 +688,7 @@ bool Config::load(const std::wstring& dir) {
                      {"aboutTop", &dw.aboutTop}, {"aboutImageTop", &dw.aboutImageTop}, {"aboutImageWidth", &dw.aboutImageWidth},
                      {"aboutTitleSize", &dw.aboutTitleSize}, {"aboutTitleBaseline", &dw.aboutTitleBaseline},
                      {"aboutSubtitleSize", &dw.aboutSubtitleSize}, {"aboutSubtitleBaseline", &dw.aboutSubtitleBaseline},
+                     {"aboutTitleInset", &dw.aboutTitleInset}, {"aboutTitleMinScale", &dw.aboutTitleMinScale},
                      {"aboutTextSize", &dw.aboutTextSize}, {"aboutLabelRight", &dw.aboutLabelRight}, {"aboutValueX", &dw.aboutValueX}, {"aboutValueRight", &dw.aboutValueRight},
                      {"aboutFirstBaseline", &dw.aboutFirstBaseline}, {"aboutLine", &dw.aboutLine}, {"aboutRowGap", &dw.aboutRowGap},
                      {"aboutButtonGap", &dw.aboutButtonGap}, {"aboutButtonHeight", &dw.aboutButtonHeight},

@@ -37,7 +37,7 @@ C++/WinRT (из Windows SDK) для Windows.Graphics.Capture. Внешних з�
 - Самопроверка: `TahoeShell.exe --child --config <папка> --shaders <папка> --self-test <папка>\` → selftest.log и снимки
   всех окон (~5 мин). **Быстрая** — `--only genie,spotlight`: только эти разделы (по началу имени; «покой» в начале и итог —
   всегда), секунды вместо минут. Разделы: dock-hover, dock-menu, dock-drag, dock-autohide, immersive, dock-edges, dock-size,
-  control-center, tray, tray-menu, tray-foreign, taskbar, appbar, jumplist, dock-settings-menu, dock-adopt, genie, minimize-hook, dock-hide, switcher, expose, stacks, settings-app, cc-elements,
+  control-center, tray, tray-menu, tray-foreign, taskbar, appbar, window-fit, jumplist, dock-settings-menu, dock-adopt, genie, minimize-hook, dock-hide, switcher, expose, stacks, settings-app, cc-elements,
   desktop-menu, menus, spotlight, menubar, dock-recents, window-prefs, leaks, about, language; шагов и секунд у каждого —
   первая строка selftest.log. `tray-menu` сам запускает «программу» со значками трея (`--test-tray-app <журнал>`, отдельный
   процесс с меню Win32), чужие значки не трогает; `tray-foreign` открывает меню Discord, Steam, EarTrumpet, если они

@@ -4,7 +4,10 @@
 #include "core/Lang.h"
 #include "core/Log.h"
 #include "core/Paths.h"
+#include "platform/Converter.h"
+#include "platform/FileIndex.h"
 #include "platform/Launcher.h"
+#include "platform/SystemSearch.h"
 #include "settings/PaneLinks.h"
 
 #include <filesystem>
@@ -84,6 +87,22 @@ bool nearPrefix(const std::wstring& word, const std::wstring& q) {
         if (withinOneEdit(word.substr(0, k), q)) return true;
     }
     return false;
+}
+
+// Одно слово с другим окончанием. По-русски слова склоняются: общее начало от 4 букв и не короче слова без двух
+// последних, длины — не дальше чем на 3; по-английски — только «s» на конце («notes» не находит «Notepad»)
+bool sameStem(const std::wstring& t, const std::wstring& w) {
+    if (w.size() < 4 || t.size() < 4) return false;
+    const bool cyr = w[0] >= 0x0400 && w[0] <= 0x04FF;
+    if (!cyr) {
+        if (w.back() == L's' && t == w.substr(0, w.size() - 1)) return true;
+        return t.back() == L's' && w == t.substr(0, t.size() - 1);
+    }
+    size_t common = 0;
+    while (common < t.size() && common < w.size() && t[common] == w[common]) ++common;
+    const size_t shorter = std::min(t.size(), w.size());
+    const size_t diff = t.size() > w.size() ? t.size() - w.size() : w.size() - t.size();
+    return common >= 4 && common + 2 >= shorter && diff <= 3;
 }
 
 std::wstring urlEncode(const std::wstring& s) {
@@ -167,6 +186,8 @@ const std::pair<const wchar_t*, const wchar_t*> kStoreNames[] = {
     {L"clipchamp.clipchamp", L"Clipchamp|Video Editor|Видеоредактор"},
     {L"microsoft.bingnews", L"News|Новости"},
     {L"microsoftwindows.client.webexperience", L"Widgets|Виджеты"},
+    {L"microsoft.sechealthui", L"Windows Security|Безопасность Windows|Защитник Windows|Defender|антивирус|antivirus"},
+    {L"microsoft.windows.settings", L"Settings|Параметры"},
 };
 
 // Программы-«хозяева»: ярлык с параметрами запускает через них что-то своё (консоли Visual Studio — это cmd.exe с
@@ -332,6 +353,35 @@ struct Calc {
             ++p;
             return -factor();
         }
+        // Функции и константы, как у калькулятора Spotlight: sqrt 16, √2, sin(1), ln 10, pi, e
+        if (*p == L'√') {
+            ++p;
+            return std::sqrt(factor());
+        }
+        if (*p == L'π') {
+            ++p;
+            return 3.14159265358979323846;
+        }
+        if (iswalpha(*p)) {
+            std::wstring id;
+            while (iswalpha(*p)) id += (wchar_t)towlower(*p), ++p;
+            if (id == L"pi" || id == L"пи") return 3.14159265358979323846;
+            if (id == L"e") return 2.71828182845904523536;
+            const double x = factor();
+            if (id == L"sqrt" || id == L"корень") return std::sqrt(x);
+            if (id == L"sin") return std::sin(x);
+            if (id == L"cos") return std::cos(x);
+            if (id == L"tan" || id == L"tg") return std::tan(x);
+            if (id == L"asin" || id == L"arcsin") return std::asin(x);
+            if (id == L"acos" || id == L"arccos") return std::acos(x);
+            if (id == L"atan" || id == L"arctg") return std::atan(x);
+            if (id == L"ln") return std::log(x);
+            if (id == L"log" || id == L"lg") return std::log10(x);
+            if (id == L"exp") return std::exp(x);
+            if (id == L"abs") return std::fabs(x);
+            ok = false;
+            return 0;
+        }
         std::wstring s;
         while (iswdigit(*p) || *p == L'.' || *p == L',') s += *p == L',' ? L'.' : *p, ++p;
         if (s.empty()) {
@@ -400,7 +450,13 @@ bool SearchService::calculate(const std::wstring& expr, double& result) {
     bool digit = false, op = false;
     for (wchar_t c : expr) {
         digit |= iswdigit(c) != 0;
-        op |= wcschr(L"+-−*×/÷^%()", c) != nullptr;
+        op |= wcschr(L"+-−*×/÷^%()√π", c) != nullptr;
+    }
+    // Функция без скобок и знаков («sqrt 16», «ln 10») — тоже выражение
+    if (!op) {
+        const std::wstring low = fold(expr);
+        for (const wchar_t* f : {L"sqrt", L"корень", L"sin", L"cos", L"tan", L"tg", L"ln", L"log", L"lg", L"exp", L"abs"})
+            op |= low.rfind(f, 0) == 0;
     }
     if (!digit || !op) return false;
     Calc c{expr.c_str()};
@@ -429,6 +485,11 @@ double SearchService::match(const std::wstring& textIn, const std::wstring& quer
         return true;
     };
     if (qw.size() >= 2 && everyWord(false)) return 72;
+    // Другое окончание того же слова: «дисплей» — «Дисплеи», «принтеры» — «Принтер», «displays» — «Display»
+    if (!qw.empty() && std::all_of(qw.begin(), qw.end(), [&](const std::wstring& w) {
+            return std::any_of(tw.begin(), tw.end(), [&](const std::wstring& t) { return sameStem(t, w); });
+        }))
+        return qw.size() >= 2 ? 70 : 74;
     // Первые буквы слов («ts» → TahoeShell Settings)
     std::wstring initials;
     for (size_t i = 0; i < text.size(); ++i)
@@ -517,6 +578,35 @@ std::vector<SearchItem> SearchService::quick(const std::wstring& query) const {
         it.score = 1000;
         out.push_back(it);
     }
+    // Конвертер, как у Mac: «5 km in miles», «72 f», «10 usd», «100 евро в рублях»
+    if (convert::Result conv; convert::run(q, conv)) {
+        SearchItem it;
+        it.kind = SearchItem::Kind::Calc;
+        it.title = L"= " + conv.result;
+        it.system = true;
+        it.subtitle = conv.note.empty() ? q : q + L" · " + conv.note;
+        it.target = conv.copy;
+        it.symbol = conv.currency ? "dollarsign.circle" : "arrow.left.arrow.right";
+        it.detail = conv.currency ? L"Валюта" : L"Конвертер";
+        it.score = 1000;
+        out.push_back(it);
+    }
+    if (convert::ratesStale()) {
+        // Курсы — в потоке поиска (сеть); в этот раз валюта — по старым, если они есть
+        bool currencyWords = false;
+        for (wchar_t c : q) currencyWords |= wcschr(L"$€£¥₽₸₴", c) != nullptr;
+        const std::wstring low = fold(q);
+        for (const wchar_t* w : {L"usd", L"eur", L"rub", L"доллар", L"евро", L"руб", L"юан", L"тенге", L"гривн", L"dollar", L"euro", L"yuan"})
+            currencyWords |= low.find(w) != std::wstring::npos;
+        if (currencyWords && GetTickCount64() - ratesAsked_ > 60000) {
+            ratesAsked_ = GetTickCount64();
+            {
+                std::lock_guard lock(mutex_);
+                wantRates_ = true;
+            }
+            cv_.notify_all();
+        }
+    }
     const Query prepared = prepare(q);
     auto score = [&](const SearchItem& a) { return relevance(a, prepared); };
     std::lock_guard lock(mutex_);
@@ -532,6 +622,28 @@ std::vector<SearchItem> SearchService::quick(const std::wstring& query) const {
     };
     take(apps_, 10); // документы из «Пуска» (инструкции, справка) — без прибавки программ: ниже самих программ
     take(panes_, 3);
+    // Панель управления и страницы «Параметров Windows» — ниже своих разделов «Системных настроек» и программ. Задач у
+    // Панели управления две сотни: на короткое «set» они забивали выдачу («Set up dialing rules», «Set up iSCSI…») —
+    // не больше трёх задач и трёх элементов, а редкие задачи (без своих имён в таблице) — ниже
+    {
+        std::vector<SearchItem> sys;
+        for (const SearchItem& a : system_) {
+            const double s = score(a);
+            if (s <= 0) continue;
+            SearchItem it = a;
+            const bool rareTask = a.target.rfind(L"cpl:task:", 0) == 0 && a.aliases.empty();
+            it.aliases.clear();
+            it.score = s - 2 - (rareTask ? 15 : 0) + usageBoost(a.target);
+            sys.push_back(std::move(it));
+        }
+        std::stable_sort(sys.begin(), sys.end(), [](const SearchItem& a, const SearchItem& b) { return a.score > b.score; });
+        int tasks = 0, items = 0;
+        for (SearchItem& it : sys) {
+            const bool task = it.target.rfind(L"cpl:task:", 0) == 0, item = it.target.rfind(L"cpl:item:", 0) == 0;
+            if ((task && ++tasks > 3) || (item && ++items > 3)) continue;
+            out.push_back(std::move(it));
+        }
+    }
     const std::wstring folded = fold(prepared.q);
     for (const SearchItem& a : actions_) {
         const double s = score(a);
@@ -543,6 +655,18 @@ std::vector<SearchItem> SearchService::quick(const std::wstring& query) const {
         out.push_back(std::move(it));
     }
     std::stable_sort(out.begin(), out.end(), [](const SearchItem& a, const SearchItem& b) { return a.score > b.score; });
+    // Последней строкой — поиск в интернете (у Spotlight Tahoe — «Искать в интернете»)
+    if (q.size() >= 2) {
+        SearchItem web;
+        web.kind = SearchItem::Kind::Action;
+        web.title = lang::trf(L"Искать «{0}» в интернете", {q});
+        web.system = true;
+        web.target = L"web:" + q;
+        web.symbol = "globe";
+        web.detail = L"Интернет";
+        web.score = 1;
+        out.push_back(std::move(web));
+    }
     return out;
 }
 
@@ -555,6 +679,20 @@ SearchService::Query SearchService::prepare(const std::wstring& query) {
     // русскими буквами («дискорд», «телеграм») — латиницей, ещё ниже
     r.alt = otherLayout(r.q);
     r.latin = transliterate(r.q);
+    // Набранное без слова «настройки» (для разделов настроек), если кроме него что-то есть
+    const std::vector<std::wstring> ws = words(fold(r.q));
+    if (ws.size() >= 2) {
+        std::wstring rest;
+        bool dropped = false;
+        for (const std::wstring& w : ws) {
+            if (w == L"settings" || w == L"setting" || w == L"preferences" || w == L"настройки" || w == L"настройка" || w == L"параметры") {
+                dropped = true;
+                continue;
+            }
+            rest += (rest.empty() ? L"" : L" ") + w;
+        }
+        if (dropped && !rest.empty()) r.bare = rest;
+    }
     return r;
 }
 
@@ -572,6 +710,8 @@ double SearchService::relevance(const SearchItem& a, const Query& q) {
     double s = best(q.q, true);
     if (!q.alt.empty()) s = std::max(s, best(q.alt, false) * 0.95);
     for (const std::wstring& l : q.latin) s = std::max(s, best(l, false) * 0.85);
+    // «sound settings», «настройки звука» — раздел настроек находится и со словом «настройки»: без него, чуть ниже
+    if (a.kind == SearchItem::Kind::Setting && !q.bare.empty()) s = std::max(s, best(q.bare, false) * 0.95);
     return s;
 }
 
@@ -704,6 +844,11 @@ uint64_t SearchService::requestFiles(const std::wstring& query) {
     return gen;
 }
 
+bool SearchService::filesDone(uint64_t generation) const {
+    std::lock_guard lock(mutex_);
+    return doneGen_ == generation;
+}
+
 std::vector<SearchItem> SearchService::takeFiles(uint64_t generation) {
     std::lock_guard lock(mutex_);
     if (generation != doneGen_) return {};
@@ -713,16 +858,24 @@ std::vector<SearchItem> SearchService::takeFiles(uint64_t generation) {
 void SearchService::worker() {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     uint64_t handled = 0;
+    // Курсы валют для конвертера: из файла — сразу, устарели — загрузить, когда поток свободен (после списка программ)
+    convert::loadCachedRates();
+    if (convert::ratesStale()) {
+        std::lock_guard lock(mutex_);
+        wantRates_ = true;
+    }
     for (;;) {
-        bool apps = false;
+        bool apps = false, rates = false;
         std::wstring q;
         uint64_t gen = 0;
         {
             std::unique_lock lock(mutex_);
-            cv_.wait(lock, [&] { return quit_ || wantApps_ || fileGen_ != handled; });
+            cv_.wait(lock, [&] { return quit_ || wantApps_ || wantRates_ || fileGen_ != handled; });
             if (quit_) break;
             apps = wantApps_;
             wantApps_ = false;
+            rates = wantRates_ && !apps && fileGen_ == handled; // сначала то, чего ждут сейчас
+            if (rates) wantRates_ = false;
             if (fileGen_ != handled) {
                 q = fileQuery_;
                 gen = fileGen_;
@@ -744,12 +897,20 @@ void SearchService::worker() {
                 for (const std::wstring& k : p.keywords) addAlias(it, k);
                 panes.push_back(std::move(it));
             }
+            // Слова страниц «Параметров Windows» — их разделам («разрешение экрана» → «Дисплеи», «автозагрузка» →
+            // «Объекты входа»): Windows-названия находят свой раздел
+            for (const auto& [pane, word] : syssearch::paneKeywords())
+                for (SearchItem& it : panes)
+                    if (it.target == L"pane:" + widen(pane)) addAlias(it, word);
+            auto system = syssearch::enumerate();
             std::lock_guard lock(mutex_);
             apps_ = std::move(list);
             panes_ = std::move(panes);
+            system_ = std::move(system);
             appsTime_ = GetTickCount64();
-            TLOG("search: %zu apps, %zu settings panes", apps_.size(), panes_.size());
+            TLOG("search: %zu apps, %zu settings panes, %zu system items", apps_.size(), panes_.size(), system_.size());
         }
+        if (rates) convert::fetchRates();
         if (gen) {
             handled = gen;
             // Небольшая пауза: пока пользователь печатает, старые запросы не запускаем
@@ -820,6 +981,7 @@ std::vector<SearchItem> SearchService::enumerateApps() {
                     if (auto l = links.byTarget.find(linkKey(path, args)); l != links.byTarget.end())
                         for (const std::wstring& a : l->second) addAlias(it, a);
                     const std::filesystem::path p(path);
+                    syssearch::addToolNames(it, lower(p.filename().wstring()), addAlias);
                     if (documentTarget(lower(p.extension().wstring()))) {
                         // Не программа: в «Программах» её нет (у Mac там только приложения), поиском находится как
                         // документ и открывается сам файл
@@ -839,6 +1001,9 @@ std::vector<SearchItem> SearchService::enumerateApps() {
                 }
                 if (target) CoTaskMemFree(target);
                 if (linkArgs) CoTaskMemFree(linkArgs);
+                // Системные программы «Пуска» без ярлыка: «{папка}\regedit.exe», «{папка}\services.msc»
+                if (const size_t slash = aumidLower.find_last_of(L'\\'); slash != std::wstring::npos)
+                    syssearch::addToolNames(it, aumidLower.substr(slash + 1), addAlias);
                 if (const size_t bang = aumidLower.find(L'!'); bang != std::wstring::npos) {
                     // Приложение Store: «Microsoft.WindowsCalculator_8wekyb3d8bbwe!App»
                     const std::wstring family = aumidLower.substr(0, aumidLower.find(L'_'));
@@ -877,6 +1042,10 @@ std::vector<SearchItem> SearchService::searchFiles(const std::wstring& query, ui
     std::wstring q = query;
     while (!q.empty() && q.back() == L' ') q.pop_back();
     if (q.size() < 2) return out;
+    // Индекс поиска Windows напрямую (все проиндексированные места, по имени, потом по содержимому); его нет — как раньше,
+    // выдача поиска Проводника по папке пользователя
+    if (fileindex::search(q, out, [&] { return fileGen_ != generation; })) return out;
+    out.clear();
     wchar_t profile[MAX_PATH] = {};
     GetEnvironmentVariableW(L"USERPROFILE", profile, MAX_PATH);
     // Индекс поиска Windows через шелл: та же выдача, что у поиска Проводника, только по папке пользователя

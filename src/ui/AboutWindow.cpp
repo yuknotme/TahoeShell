@@ -141,6 +141,20 @@ void AboutWindow::collect() {
     // и системная плата
     model_ = win::productName();
     subtitle_ = win::boardName();
+    // Проверка чужих SMBIOS без реестра: TAHOE_ABOUT_TEST="Gigabyte Technology Co., Ltd.|Z390 AORUS ULTRA|…|Z390 AORUS ULTRA-CF"
+    wchar_t test[512] = {};
+    if (GetEnvironmentVariableW(L"TAHOE_ABOUT_TEST", test, (DWORD)std::size(test))) {
+        std::vector<std::wstring> f;
+        for (std::wstring s = test;;) {
+            const size_t bar = s.find(L'|');
+            f.push_back(s.substr(0, bar));
+            if (bar == std::wstring::npos) break;
+            s.erase(0, bar + 1);
+        }
+        f.resize(4);
+        model_ = win::productNameFrom(f[0], f[1], f[3]);
+        subtitle_ = win::boardNameFrom(f[2], f[3]);
+    }
     if (subtitle_ == model_) subtitle_.clear();
     laptop_ = sys::powerState().hasBattery;
     const COLORREF back = win::desktopColor();
@@ -465,11 +479,35 @@ void AboutWindow::drawBody(ID2D1DeviceContext* d2d, float a) {
         }
     }
 
-    // Модель и её описание — по середине
-    Font title = design().font(d.aboutTitleSize, scale(), DWRITE_FONT_WEIGHT_BOLD, TextAlign::Center);
-    textAt(title, model_, 0, P(d.aboutTitleBaseline), width_, pal.label, model_ != L"Настольный компьютер" && model_ != L"Ноутбук");
-    Font sub = design().font(d.aboutSubtitleSize, scale(), DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Center);
-    textAt(sub, subtitle_, 0, P(d.aboutSubtitleBaseline), width_, pal.tertiaryLabel, true);
+    // Модель и её описание — по середине. Не помещается (длинное имя производителя и платы) — шрифт мельче, но не меньше
+    // aboutTitleMinScale, дальше — «…»: раньше строка вылезала за края окна (снимок второго ПК 29.10.2026)
+    const float inset = P(d.aboutTitleInset), fitW = std::max(1.0f, width_ - 2 * inset);
+    auto fitted = [&](float sizePt, DWRITE_FONT_WEIGHT w, const std::wstring& t, bool raw) {
+        Font f = design().font(sizePt, scale(), w, TextAlign::Center);
+        const float tw = t.empty() ? 0 : raw ? design().measureRaw(f, t) : design().measure(f, t);
+        if (tw > fitW) f = design().font(sizePt * std::max(d.aboutTitleMinScale, fitW / tw), scale(), w, TextAlign::Center);
+        return f;
+    };
+    auto centered = [&](const Font& f, const std::wstring& t, float baseline, Color c, bool raw) {
+        if (t.empty()) return;
+        auto lay = raw ? design().layoutRaw(f, t, fitW, f.lineHeight * 2) : design().layout(f, t, fitW, f.lineHeight * 2);
+        if (!lay) return;
+        lay->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        ComPtr<IDWriteInlineObject> dots;
+        env_.dev->dwrite->CreateEllipsisTrimmingSign(f.format.Get(), &dots);
+        DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+        lay->SetTrimming(&trim, dots.Get());
+        DWRITE_LINE_METRICS lm{};
+        UINT32 n = 0;
+        lay->GetLineMetrics(&lm, 1, &n);
+        DWRITE_TEXT_METRICS tm{};
+        lay->GetMetrics(&tm);
+        d2d->DrawTextLayout(D2D1::Point2F(inset, baseline - (tm.top + lm.baseline)), lay.Get(), col(c, a));
+    };
+    const bool rawModel = model_ != L"Настольный компьютер" && model_ != L"Ноутбук";
+    centered(fitted(d.aboutTitleSize, DWRITE_FONT_WEIGHT_BOLD, model_, rawModel), model_, P(d.aboutTitleBaseline), pal.label, rawModel);
+    centered(fitted(d.aboutSubtitleSize, DWRITE_FONT_WEIGHT_REGULAR, subtitle_, true), subtitle_, P(d.aboutSubtitleBaseline),
+             pal.tertiaryLabel, true);
 
     // Строки: подпись по правому краю колонки, значение — тусклее, с переносом
     Font label = design().font(d.aboutTextSize, scale(), DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Trailing);

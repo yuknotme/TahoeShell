@@ -1,6 +1,7 @@
 #include "platform/AppBar.h"
 #include "core/Log.h"
 #include "platform/TrayHost.h"
+#include "platform/WindowFit.h"
 
 namespace tahoe {
 
@@ -80,6 +81,7 @@ void AppBar::evaluateFullscreen() {
     const bool fs = !g_suppressFullscreen && (activeFullscreen_ || (systemFullscreen_ && reallyFullscreen(monitor_)));
     if (fs == reportedFullscreen_) return;
     reportedFullscreen_ = fs;
+    if (edge_ == ABE_TOP) windowfit::setSuspended(monitor_, fs); // строка спрятана над полноэкранной программой
     TLOG("appbar: fullscreen %d (windows says %d, active window %d)", fs ? 1 : 0, systemFullscreen_ ? 1 : 0, activeFullscreen_ ? 1 : 0);
     if (fullscreenCb_) fullscreenCb_(fs);
 }
@@ -87,9 +89,13 @@ void AppBar::evaluateFullscreen() {
 bool AppBar::reserve(UINT edge, const RECT& monitor, int thickness) {
     wanted_ = true;
     const bool fresh = !registered_ || edge != edge_ || thickness != thickness_ || !EqualRect(&monitor, &monitor_);
+    if (edge_ == ABE_TOP && !EqualRect(&monitor, &monitor_) && !IsRectEmpty(&monitor_)) windowfit::setBand(monitor_, 0);
     edge_ = edge;
     monitor_ = monitor;
     thickness_ = thickness;
+    // Строка меню: окна программ под неё не заходят, даже если Проводник резерв не применит или программа его не
+    // спросит (platform/WindowFit)
+    if (edge_ == ABE_TOP) windowfit::setBand(monitor_, thickness_);
     if (!registerBar()) return false;
     // Резерв встаёт впервые или меняется: окна, уже развёрнутые по прежней рабочей области (до запуска оболочки, до её
     // перезапуска после обновления), Windows не двигает — они оставались под строкой меню
@@ -285,6 +291,7 @@ void AppBar::applyPos() {
 }
 
 void AppBar::remove() {
+    if (wanted_ && edge_ == ABE_TOP) windowfit::setBand(monitor_, 0);
     wanted_ = false;
     repairs_ = 0;
     setRect_ = RECT{};

@@ -29,6 +29,7 @@
 #include "platform/MinimizeGate.h"
 #include "platform/Monitors.h"
 #include "platform/SearchService.h"
+#include "platform/Converter.h"
 #include "settings/PrefsApp.h"
 #include "setup/SetupApp.h"
 #include "setup/SetupInstall.h"
@@ -40,6 +41,7 @@ int runSpecimen(const std::wstring& configDir, const std::wstring& jobPath);
 int runVideoFrames(const std::vector<std::wstring>& args);
 int runScreenGrab(const std::wstring& out);
 int runTestTrayApp(const std::wstring& logPath);
+int runTestWindowApp(int x, int y, int w, int h, bool fullMax);
 int runMenuCheck(const std::wstring& configDir, const std::wstring& outPath, const std::wstring& target,
                  const std::vector<std::wstring>& run);
 bool writeHangReport(HANDLE process, DWORD pid, const std::wstring& textPath, const std::wstring& dumpPath);
@@ -74,6 +76,7 @@ struct Args {
     std::wstring openSwitcher;             // --open-switcher [имя,имя…]: переключатель программ перед снимком
     std::wstring grabScreen;               // --grab-screen <png>: снимок монитора через Windows.Graphics.Capture
     std::wstring testTrayApp;              // --test-tray-app <журнал>: «программа» со значками трея для самопроверки
+    std::vector<std::wstring> testWindow;  // --test-window <x> <y> <w> <h> [fullmax]: «программа» с окном (самопроверка window-fit)
     std::vector<std::wstring> displayPosition; // --display-position <\\.\DISPLAYn> <x> <y>: расставить мониторы (как «Дисплеи»)
     std::wstring app;                      // --app settings: приложение «Системные настройки» (src/settings); --app setup — ассистент
     bool setup = false;                    // --setup: сначала ассистент первого запуска (src/setup), как на новом ПК
@@ -130,6 +133,11 @@ Args parseArgs() {
         else if (s == L"--open-switcher") a.openSwitcher = (i + 1 < argc && argv[i + 1][0] != L'-') ? argv[++i] : L"*";
         else if (s == L"--grab-screen" && i + 1 < argc) a.grabScreen = argv[++i];
         else if (s == L"--test-tray-app" && i + 1 < argc) a.testTrayApp = argv[++i];
+        else if (s == L"--test-window" && i + 4 < argc) {
+            a.testWindow = {argv[i + 1], argv[i + 2], argv[i + 3], argv[i + 4]};
+            i += 4;
+            if (i + 1 < argc && std::wstring(argv[i + 1]) == L"fullmax") a.testWindow.push_back(argv[++i]);
+        }
         else if (s == L"--display-position" && i + 3 < argc) a.displayPosition = {argv[i + 1], argv[i + 2], argv[i + 3]}, i += 3;
         else if (s == L"--app" && i + 1 < argc) a.app = argv[++i];
         else if (s == L"--setup") a.setup = true;
@@ -589,6 +597,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     // Снимок монитора как у «Ножниц» — с окнами DirectComposition (src/app/ScreenGrab.cpp)
     if (!args.grabScreen.empty()) return runScreenGrab(args.grabScreen);
     if (!args.testTrayApp.empty()) return runTestTrayApp(args.testTrayApp);
+    if (args.testWindow.size() >= 4)
+        return runTestWindowApp(_wtoi(args.testWindow[0].c_str()), _wtoi(args.testWindow[1].c_str()), _wtoi(args.testWindow[2].c_str()),
+                                _wtoi(args.testWindow[3].c_str()), args.testWindow.size() > 4);
     if (args.displayPosition.size() == 3) {
         logInit(appDataDir() + L"\\display-log.txt");
         return setDisplayPositions({{args.displayPosition[0], POINT{_wtoi(args.displayPosition[1].c_str()), _wtoi(args.displayPosition[2].c_str())}}}) ? 0 : 1;
@@ -613,7 +624,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
                             std::vector<std::wstring>(args.menuCheck.begin() + 2, args.menuCheck.end()));
     }
     if (!args.searchCheck.empty()) {
-        // Выдача Spotlight на запросы — в файл: приложения, разделы настроек, действия (файлы — нет), с баллами
+        // Выдача Spotlight на запросы — в файл: приложения, разделы настроек, действия, конвертер и файлы, с баллами
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         logInit(appDataDir() + L"\\search-check-log.txt");
         lang::configure(args.configDir, "ru");
@@ -623,15 +634,25 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         SearchService search;
         search.start(nullptr);
         for (int i = 0; i < 400 && !search.appsReady(); ++i) Sleep(50);
+        for (int i = 0; i < 100 && convert::ratesStale(); ++i) Sleep(50); // курсы валют, если их надо загрузить
         std::string out;
         for (const std::wstring& q : args.searchQueries) {
             const std::wstring alt = SearchService::otherLayout(q);
             out += "== " + narrow(q) + (alt.empty() ? "" : " (другая раскладка: " + narrow(alt) + ")") + "\n";
-            const auto results = search.quick(q);
+            auto results = search.quick(q);
+            // Файлы — как в Spotlight: с поправкой вниз, вместе с остальным по баллам
+            const uint64_t gen = search.requestFiles(q);
+            for (int i = 0; i < 100 && !search.filesDone(gen); ++i) Sleep(20);
+            for (SearchItem f : search.takeFiles(gen)) {
+                f.score -= 8;
+                results.push_back(std::move(f));
+            }
+            std::stable_sort(results.begin(), results.end(), [](const SearchItem& a, const SearchItem& b) { return a.score > b.score; });
             for (size_t k = 0; k < results.size() && k < 8; ++k) {
                 char line[64];
                 snprintf(line, sizeof(line), "  %6.1f  ", results[k].score);
-                out += line + narrow(results[k].title) + "  [" + narrow(results[k].detail) + "]  " + narrow(results[k].target) + "\n";
+                out += line + narrow(results[k].title) + "  [" + narrow(results[k].detail) + "]  " + narrow(results[k].target) +
+                       (results[k].subtitle.empty() ? "" : "  · " + narrow(results[k].subtitle)) + "\n";
             }
             if (results.empty()) out += "  (ничего)\n";
         }

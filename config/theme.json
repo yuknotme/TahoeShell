@@ -1447,6 +1447,8 @@
     // 24.5, текст 13, поля 13, угол 7; копирайт 11 через 14 — в 49.5 под верхом кнопки, низ — 32 под ним
     "aboutWidth": 327, "aboutTop": 0.25, "aboutImageTop": 94, "aboutImageWidth": 150,
     "aboutTitleSize": 22, "aboutTitleBaseline": 252.5, "aboutSubtitleSize": 10, "aboutSubtitleBaseline": 270.5,
+    // Длинная модель («Gigabyte Technology Co., Ltd. …» — у Mac так не бывает): поля 18 по бокам, шрифт мельче до 0.7, дальше «…»
+    "aboutTitleInset": 18, "aboutTitleMinScale": 0.7,
     "aboutTextSize": 11, "aboutLabelRight": 125, "aboutValueX": 135, "aboutValueRight": 24, "aboutFirstBaseline": 305.5, "aboutLine": 14, "aboutRowGap": 2,
     "aboutButtonGap": 24.5, "aboutButtonHeight": 24, "aboutButtonTextSize": 13, "aboutButtonPadH": 13, "aboutButtonRadius": 7,
     "aboutCopyrightSize": 11, "aboutCopyrightTop": 49.5, "aboutCopyrightLine": 14, "aboutBottom": 32,

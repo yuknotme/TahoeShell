@@ -367,26 +367,73 @@ COLORREF desktopColor() {
     return c;
 }
 
+namespace {
+// Производитель так, как его называют люди: в SMBIOS — юридическое имя («Gigabyte Technology Co., Ltd.»,
+// «Micro-Star International Co., Ltd.»), и модель с ним не помещалась в «Об этом компьютере» (снимок второго ПК
+// 29.10.2026). Известные — коротким именем, остальные — без «Co., Ltd.», «Inc.», «Corporation»…
+std::wstring shortMaker(std::wstring m) {
+    while (!m.empty() && iswspace(m.back())) m.pop_back();
+    std::wstring low = m;
+    for (auto& ch : low) ch = (wchar_t)towlower(ch);
+    static const std::pair<const wchar_t*, const wchar_t*> known[] = {
+        {L"gigabyte", L"Gigabyte"}, {L"asustek", L"ASUS"},  {L"asus", L"ASUS"},       {L"micro-star", L"MSI"},
+        {L"msi", L"MSI"},           {L"asrock", L"ASRock"}, {L"hewlett", L"HP"},      {L"hp", L"HP"},
+        {L"dell", L"Dell"},         {L"lenovo", L"Lenovo"}, {L"acer", L"Acer"},       {L"microsoft", L"Microsoft"},
+        {L"samsung", L"Samsung"},   {L"huawei", L"Huawei"}, {L"xiaomi", L"Xiaomi"},   {L"razer", L"Razer"},
+        {L"apple", L"Apple"},       {L"intel", L"Intel"},   {L"biostar", L"Biostar"}, {L"supermicro", L"Supermicro"},
+        {L"toshiba", L"Toshiba"},   {L"fujitsu", L"Fujitsu"}, {L"sony", L"Sony"},     {L"lg electronics", L"LG"},
+        {L"medion", L"Medion"}};
+    // Имя целиком или первое слово: «asus» — да, «asusxyz» — нет
+    for (const auto& [prefix, name] : known) {
+        const size_t n = wcslen(prefix);
+        if (low.compare(0, n, prefix) == 0 && (low.size() == n || !iswalpha(low[n]))) return name;
+    }
+    for (const wchar_t* tail : {L" co., ltd.", L" co.,ltd.", L" co., ltd", L" co.,ltd", L" corporation", L" corp.", L" inc.", L" inc",
+                                L" ltd.", L" ltd", L" limited", L" gmbh", L" technology", L" computer", L" international", L","}) {
+        const size_t n = wcslen(tail);
+        if (low.size() > n && low.compare(low.size() - n, n, tail) == 0) {
+            m.resize(m.size() - n), low.resize(low.size() - n);
+            while (!m.empty() && (iswspace(m.back()) || m.back() == L',')) m.pop_back(), low.pop_back();
+        }
+    }
+    return m;
+}
+
+bool junkSmbios(const std::wstring& s) {
+    return s.empty() || s.find(L"To be filled") != std::wstring::npos || s.find(L"System Product") != std::wstring::npos ||
+           s.find(L"O.E.M") != std::wstring::npos || s.find(L"Default") != std::wstring::npos;
+}
+
+bool startsWithNoCase(const std::wstring& s, const std::wstring& prefix) {
+    return !prefix.empty() && s.size() >= prefix.size() && _wcsnicmp(s.c_str(), prefix.c_str(), prefix.size()) == 0;
+}
+} // namespace
+
 std::wstring productName() {
     const wchar_t* key = L"HARDWARE\\DESCRIPTION\\System\\BIOS";
-    const std::wstring maker = regString(HKEY_LOCAL_MACHINE, key, L"SystemManufacturer");
-    const std::wstring model = regString(HKEY_LOCAL_MACHINE, key, L"SystemProductName");
-    auto junk = [](const std::wstring& s) {
-        return s.empty() || s.find(L"To be filled") != std::wstring::npos || s.find(L"System Product") != std::wstring::npos ||
-               s.find(L"O.E.M") != std::wstring::npos || s.find(L"Default") != std::wstring::npos;
-    };
-    if (junk(model)) return L"Настольный компьютер";
-    if (junk(maker) || model.find(maker) == 0) return model;
-    return maker + L" " + model;
+    return productNameFrom(regString(HKEY_LOCAL_MACHINE, key, L"SystemManufacturer"), regString(HKEY_LOCAL_MACHINE, key, L"SystemProductName"),
+                           regString(HKEY_LOCAL_MACHINE, key, L"BaseBoardProduct"));
 }
 
 std::wstring boardName() {
     const wchar_t* key = L"HARDWARE\\DESCRIPTION\\System\\BIOS";
-    std::wstring maker = regString(HKEY_LOCAL_MACHINE, key, L"BaseBoardManufacturer");
-    const std::wstring model = regString(HKEY_LOCAL_MACHINE, key, L"BaseBoardProduct");
-    if (maker.find(L"ASUSTeK") == 0) maker = L"ASUS";
+    return boardNameFrom(regString(HKEY_LOCAL_MACHINE, key, L"BaseBoardManufacturer"), regString(HKEY_LOCAL_MACHINE, key, L"BaseBoardProduct"));
+}
+
+std::wstring productNameFrom(const std::wstring& rawMaker, const std::wstring& model, const std::wstring& board) {
+    const std::wstring maker = shortMaker(rawMaker);
+    if (junkSmbios(model)) return L"Настольный компьютер";
+    // Самосборный ПК: модель системы — это модель платы (Gigabyte: «Z390 AORUS ULTRA» при плате «Z390 AORUS ULTRA-CF»);
+    // как у остальных самосборных — «Настольный компьютер», а плата — строкой ниже
+    if (startsWithNoCase(board, model) || startsWithNoCase(model, board)) return L"Настольный компьютер";
+    if (junkSmbios(maker) || startsWithNoCase(model, maker)) return model;
+    return maker + L" " + model;
+}
+
+std::wstring boardNameFrom(const std::wstring& rawMaker, const std::wstring& model) {
+    const std::wstring maker = shortMaker(rawMaker);
     if (model.empty()) return maker;
-    return maker.empty() || model.find(maker) == 0 ? model : maker + L" " + model;
+    return maker.empty() || startsWithNoCase(model, maker) ? model : maker + L" " + model;
 }
 
 std::wstring modelName() {

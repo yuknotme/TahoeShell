@@ -1,0 +1,6 @@
+﻿traffic-lights.exe «TL helper — окно для замера» [TLProtoHelper] 0000000000110BB2 — пропуск: tahoeshell
+  окно 626x353 в (-893,400), рамка: слева 7 справа 7 сверху 0; обычное, DPI 96, стиль CAPTION SYSMENU MAXBOX
+  WM_NCHITTEST: close=(-40,8 32x20) min=(-102,8 30x20) max=(-70,8 30x20) src=nchittest 66 ms, 5898 запросов
+  UI Automation: close=(-49,1 42x28) min=(-132,1 42x28) max=(-90,1 41x28) src=uia 22 ms, 7 запросов
+  DWM caption bounds: (-141,0 134x28) от правого верхнего угла
+

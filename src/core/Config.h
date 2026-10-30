@@ -482,6 +482,9 @@ struct DesktopWindowsTheme {
     // кнопки, низ окна — 32 под последней
     float aboutWidth = 327, aboutTop = 0.25f, aboutImageTop = 94, aboutImageWidth = 150;
     float aboutTitleSize = 22, aboutTitleBaseline = 252.5f, aboutSubtitleSize = 10, aboutSubtitleBaseline = 270.5f;
+    // Длинная модель (у Mac не бывает — «MacBook Pro»): поля по бокам aboutTitleInset; шрифт мельче, но не меньше
+    // aboutTitleMinScale от своего, дальше — «…»
+    float aboutTitleInset = 18, aboutTitleMinScale = 0.7f;
     float aboutTextSize = 11, aboutLabelRight = 125, aboutValueX = 135, aboutValueRight = 24, aboutFirstBaseline = 305.5f, aboutLine = 14, aboutRowGap = 2;
     float aboutButtonGap = 24.5f, aboutButtonHeight = 24, aboutButtonTextSize = 13, aboutButtonPadH = 13, aboutButtonRadius = 7;
     float aboutCopyrightSize = 11, aboutCopyrightTop = 49.5f, aboutCopyrightLine = 14, aboutBottom = 32;

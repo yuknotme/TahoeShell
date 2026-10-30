@@ -39,6 +39,10 @@ std::wstring biosSerial();                   // серийный номер (WMI
 std::wstring modelName();                    // производитель и модель
 std::wstring productName();                  // как «MacBook Pro» в «Описании»: модель или «Настольный компьютер» у самосборного
 std::wstring boardName();                    // системная плата (производитель и модель)
+// То же из строк SMBIOS (производитель и модель системы, производитель и модель платы) — для проверки без реестра:
+// переменная окружения TAHOE_ABOUT_TEST="произв.|модель|произв. платы|плата" подменяет их в «Об этом компьютере»
+std::wstring productNameFrom(const std::wstring& maker, const std::wstring& model, const std::wstring& board);
+std::wstring boardNameFrom(const std::wstring& maker, const std::wstring& model);
 std::wstring currentWallpaper();             // картинка рабочего стола; пусто — сплошной цвет
 std::wstring monitorWallpaper(const RECT& monitorRect); // картинка этого монитора (при разных обоях); пусто — нет (живые обои)
 COLORREF desktopColor();                     // цвет рабочего стола (вокруг картинки или без неё)
