@@ -22,25 +22,25 @@ namespace wdx = winrt::Windows::Graphics::DirectX;
 
 namespace {
 
-// Закрытие захвата — в фоновых потоках. GraphicsCaptureSession::Close() — вызов в систему, и у окна, которое уже
-// уничтожено, он может не вернуться вовсе (поймали самопроверкой: окно нашего процесса, сессия закрывалась после
-// DestroyWindow). В потоке окон такой вызов крутит вложенную очередь сообщений COM: события ещё обрабатываются,
-// а кадры не рисуются — и сторож этого не видит (окно отвечает). В фоне зависает только фоновый поток; если все
-// фоновые потоки заняты дольше kStuckMs, для очереди заводится ещё один
-class CaptureCloser {
+// Запуск и закрытие захвата — в фоновых потоках (многопоточный COM; объекты захвата годятся в любом потоке).
+// GraphicsCaptureSession::Close() — вызов в систему, и у окна, которое уже уничтожено, он может не вернуться вовсе (поймали
+// самопроверкой: окно нашего процесса, сессия закрывалась после DestroyWindow). В потоке окон такой вызов крутит вложенную
+// очередь сообщений COM: события ещё обрабатываются, а кадры не рисуются — и сторож этого не видит (окно отвечает).
+// [M] Запуск (CreateForWindow … StartCapture) — 12–22 мс (журнал пользователя): в потоке окон это рывок любой анимации в
+// тот миг — чаще всего конец обратного «Джинна» (развёрнутое окно стало активным, его захват запускается). В фоне зависает
+// только фоновый поток; если все фоновые потоки очереди заняты дольше kStuckMs, для неё заводится ещё один
+class CaptureWorker {
 public:
-    struct Job {
-        wgc::Direct3D11CaptureFrame frame{nullptr};
-        wgc::Direct3D11CaptureFrame waiting{nullptr}; // кадр, который поток окон так и не забрал
-        wgc::GraphicsCaptureSession session{nullptr};
-        wgc::Direct3D11CaptureFramePool pool{nullptr};
-        wgc::GraphicsCaptureItem item{nullptr};
-    };
-    static CaptureCloser& get() {
-        static CaptureCloser* closer = new CaptureCloser; // не удаляется: поток может так и не вернуться из Close()
-        return *closer;
+    // Очереди отдельные: зависшее закрытие не задерживает запуск
+    static CaptureWorker& closer() {
+        static CaptureWorker* w = new CaptureWorker(L"TahoeShell.CaptureCloser"); // не удаляется: поток может так и не вернуться из Close()
+        return *w;
     }
-    void close(Job job) {
+    static CaptureWorker& starter() {
+        static CaptureWorker* w = new CaptureWorker(L"TahoeShell.CaptureStarter");
+        return *w;
+    }
+    void run(std::function<void()> job) {
         std::lock_guard lock(m_);
         jobs_.push_back(std::move(job));
         const ULONGLONG now = GetTickCount64();
@@ -49,18 +49,19 @@ public:
         if (!available) {
             const size_t id = busy_.size();
             busy_.push_back(0);
-            std::thread([this, id] { run(id); }).detach();
+            std::thread([this, id] { loop(id); }).detach();
         }
         cv_.notify_one();
     }
 
 private:
     static constexpr ULONGLONG kStuckMs = 2000;
-    void run(size_t id) {
-        SetThreadDescription(GetCurrentThread(), L"TahoeShell.CaptureCloser");
+    explicit CaptureWorker(const wchar_t* name) : name_(name) {}
+    void loop(size_t id) {
+        SetThreadDescription(GetCurrentThread(), name_);
         winrt::init_apartment(winrt::apartment_type::multi_threaded);
         for (;;) {
-            Job j;
+            std::function<void()> j;
             {
                 std::unique_lock lock(m_);
                 busy_[id] = 0;
@@ -69,16 +70,14 @@ private:
                 jobs_.pop_front();
                 busy_[id] = GetTickCount64();
             }
-            try { if (j.frame) j.frame.Close(); } catch (...) {}
-            try { if (j.waiting) j.waiting.Close(); } catch (...) {}
-            try { if (j.session) j.session.Close(); } catch (...) {}
-            try { if (j.pool) j.pool.Close(); } catch (...) {}
-            j = Job{}; // последние ссылки (и их освобождение) — тоже здесь
+            j();
+            j = nullptr; // последние ссылки (и их освобождение) — тоже здесь
         }
     }
+    const wchar_t* name_;
     std::mutex m_;
     std::condition_variable cv_;
-    std::deque<Job> jobs_;
+    std::deque<std::function<void()>> jobs_;
     std::vector<ULONGLONG> busy_; // по потокам: 0 — свободен, иначе — с какого момента занят (под m_)
 };
 
@@ -194,12 +193,18 @@ POINT captureOrigin(HWND hwnd, const RECT& windowRect, const RECT& visible) {
 }
 } // namespace
 
-WindowCapture::WindowCapture() : impl_(std::make_unique<Impl>()) {}
+WindowCapture::WindowCapture(HWND hwnd) : impl_(std::make_unique<Impl>()), hwnd_(hwnd) {}
 WindowCapture::~WindowCapture() { stop(); }
 
 bool WindowCapture::start(Device& dev, HWND hwnd, HWND notify, WPARAM tag, int minIntervalMs) {
+    const bool ok = begin(dev, hwnd, notify, tag, minIntervalMs);
+    startResult_ = ok ? 1 : -1;
+    return ok;
+}
+
+bool WindowCapture::begin(Device& dev, HWND hwnd, HWND notify, WPARAM tag, int minIntervalMs) {
     auto& s = *impl_;
-    hwnd_ = hwnd;
+    if (hwnd_ != hwnd) hwnd_ = hwnd; // поток окон читает window(), пока захват запускается в фоне — заранее задан тем же
     s.dev = &dev;
     auto in = std::make_shared<Inbox>();
     in->hwnd = hwnd;
@@ -255,9 +260,15 @@ void WindowCapture::stop() {
         if (s.pool) s.pool.FrameArrived(s.frameToken); // кадры больше не приходят — сразу, здесь
     } catch (...) {}
     s.currentTex.Reset();
-    // Сами Close() — в фоне (см. CaptureCloser): поток окон не ждёт системы
+    // Сами Close() — в фоне (см. CaptureWorker): поток окон не ждёт системы
     if (s.current || waiting || s.session || s.pool || s.item)
-        CaptureCloser::get().close({std::move(s.current), std::move(waiting), std::move(s.session), std::move(s.pool), std::move(s.item)});
+        CaptureWorker::closer().run([frame = std::move(s.current), waiting = std::move(waiting), session = std::move(s.session),
+                                     pool = std::move(s.pool), item = std::move(s.item)] {
+            try { if (frame) frame.Close(); } catch (...) {}
+            try { if (waiting) waiting.Close(); } catch (...) {}
+            try { if (session) session.Close(); } catch (...) {}
+            try { if (pool) pool.Close(); } catch (...) {}
+        });
     s.current = nullptr;
     s.session = nullptr;
     s.pool = nullptr;
@@ -336,7 +347,8 @@ WindowCapture* WindowCaptures::get(HWND hwnd) const {
 }
 
 bool WindowCaptures::pendingFor(HWND hwnd) const {
-    return std::any_of(pending_.begin(), pending_.end(), [hwnd](const Pending& p) { return p.hwnd == hwnd; });
+    return std::any_of(pending_.begin(), pending_.end(), [hwnd](const Pending& p) { return p.hwnd == hwnd; }) ||
+           std::any_of(starting_.begin(), starting_.end(), [hwnd](const auto& c) { return c->window() == hwnd; });
 }
 
 void WindowCaptures::postService() {
@@ -412,6 +424,29 @@ void WindowCaptures::service() {
     }
     servicing_ = true;
     bool started = false;
+    // Запущенные в фоне — в работу; ставшие ненужными, пока запускались (release, окно закрыли), — на остановку
+    for (size_t i = 0; i < starting_.size();) {
+        const int result = starting_[i]->startResult();
+        if (result == 0) {
+            ++i;
+            continue;
+        }
+        std::unique_ptr<WindowCapture> c = std::move(starting_[i]);
+        starting_.erase(starting_.begin() + i);
+        const HWND h = c->window();
+        if (result < 0) {
+            failedAt_[h] = GetTickCount64(); // закрывать нечего — start() убрал за собой
+            continue;
+        }
+        failedAt_.erase(h);
+        if (!IsWindow(h) || !lastWanted_.count(h)) {
+            graveyard_.push_back(std::move(c));
+            continue;
+        }
+        captures_.push_back(std::move(c));
+        TLOG("wincapture: started %p (%zu active)", (void*)h, captures_.size());
+        started = true;
+    }
     for (int step = 0; step < 32; ++step) {
         if (!graveyard_.empty()) {
             // Сначала вынимаем из списка, потом закрываем: Close() может прокачать сообщения
@@ -425,16 +460,15 @@ void WindowCaptures::service() {
         if (!pending_.empty()) {
             const Pending p = pending_.front();
             pending_.erase(pending_.begin());
-            if (!IsWindow(p.hwnd) || get(p.hwnd)) continue;
-            auto c = std::make_unique<WindowCapture>();
-            if (!c->start(*dev_, p.hwnd, notify_, kFrames, p.minIntervalMs)) {
-                failedAt_[p.hwnd] = GetTickCount64();
-                continue;
-            }
-            failedAt_.erase(p.hwnd);
-            captures_.push_back(std::move(c));
-            TLOG("wincapture: started %p (%zu active)", (void*)p.hwnd, captures_.size());
-            started = true;
+            if (!IsWindow(p.hwnd) || get(p.hwnd) || pendingFor(p.hwnd)) continue;
+            // Запуск — в фоне; запущенный вернётся сюда (service по kService из фонового потока)
+            auto c = std::make_unique<WindowCapture>(p.hwnd);
+            WindowCapture* raw = c.get();
+            starting_.push_back(std::move(c));
+            CaptureWorker::starter().run([raw, dev = dev_, hwnd = p.hwnd, notify = notify_, interval = p.minIntervalMs] {
+                raw->start(*dev, hwnd, notify, kFrames, interval);
+                PostMessageW(notify, WM_APP_WINCAPTURE, kService, 0);
+            });
             continue;
         }
         break;
@@ -464,11 +498,22 @@ void WindowCaptures::stopAll() {
     // Сначала из списков, потом закрываем (см. service)
     auto live = std::move(captures_);
     auto dead = std::move(graveyard_);
+    auto starting = std::move(starting_);
     captures_.clear();
     graveyard_.clear();
+    starting_.clear();
     pending_.clear();
     live.clear();
     dead.clear();
+    // Запускающиеся — дождаться фонового потока (обычно миллисекунды); не вернулся за kStartWaitMs — оставить ему: объект
+    // не освобождаем, раз фоновый поток ещё пишет в него
+    constexpr ULONGLONG kStartWaitMs = 2000;
+    const ULONGLONG until = GetTickCount64() + kStartWaitMs;
+    for (auto& c : starting) {
+        while (c->startResult() == 0 && GetTickCount64() < until) Sleep(1);
+        if (c->startResult() == 0) (void)c.release();
+    }
+    starting.clear();
 }
 
 void downscaleBGRA(const uint8_t* src, size_t pitch, int w, int h, int maxSide, IconImage& out, bool opaque) {
@@ -646,14 +691,20 @@ bool WindowCaptures::frameLooksBlank(HWND hwnd) {
 }
 
 bool WindowCaptures::readback(HWND hwnd, const RECT& windowRect, const RECT& visible, const RECT& part, int maxSide, IconImage& out) {
-    WindowCapture* c = get(hwnd);
-    if (!c || !c->texture()) return false;
-    c->fetch(); // самый свежий кадр, если он уже в пуле
-    ID3D11Texture2D* tex = c->texture();
+    // [M] Кадр окна целиком (~4 МБ) — копия в память и уменьшение на процессоре стоили 5–20 мс на окно в потоке окон; Win+D
+    // сворачивает сразу несколько окон — «Джинн» вставал на 52 мс (журнал пользователя). Берём уменьшенную копию (mip, как у
+    // «Джинна»), самую мелкую, где окно ещё не меньше maxSide
+    ComPtr<ID3D11Texture2D> mips;
+    RECT b{};
+    if (!copyFrame(hwnd, windowRect, visible, part, mips, b)) return false;
     D3D11_TEXTURE2D_DESC d{};
-    tex->GetDesc(&d);
-    const RECT b = frameCrop(*c, d, windowRect, visible, part);
-    const D3D11_BOX box{(UINT)b.left, (UINT)b.top, 0, (UINT)b.right, (UINT)b.bottom, 1};
+    mips->GetDesc(&d);
+    UINT level = 0;
+    while (level + 1 < d.MipLevels && std::max(b.right - b.left, b.bottom - b.top) >> (level + 1) >= maxSide) ++level;
+    const UINT mw = std::max(1u, d.Width >> level), mh = std::max(1u, d.Height >> level);
+    D3D11_BOX box{std::min((UINT)b.left >> level, mw - 1), std::min((UINT)b.top >> level, mh - 1), 0, 0, 0, 1};
+    box.right = std::clamp((UINT)b.right >> level, box.left + 1, mw);
+    box.bottom = std::clamp((UINT)b.bottom >> level, box.top + 1, mh);
     D3D11_TEXTURE2D_DESC sd{};
     sd.Width = box.right - box.left;
     sd.Height = box.bottom - box.top;
@@ -664,7 +715,7 @@ bool WindowCaptures::readback(HWND hwnd, const RECT& windowRect, const RECT& vis
     sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
     ComPtr<ID3D11Texture2D> staging;
     if (FAILED(dev_->d3d->CreateTexture2D(&sd, nullptr, &staging))) return false;
-    dev_->ctx->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, tex, 0, &box);
+    dev_->ctx->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, mips.Get(), level, &box);
     D3D11_MAPPED_SUBRESOURCE m{};
     if (FAILED(dev_->ctx->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m))) return false;
     downscaleBGRA(static_cast<const uint8_t*>(m.pData), m.RowPitch, (int)sd.Width, (int)sd.Height, maxSide, out, true);

@@ -1,6 +1,8 @@
 #pragma once
 #include "common.h"
 
+#include <mutex>
+
 namespace tahoe {
 
 // Общие на всё приложение графические объекты: D3D11, D2D, DWrite, DirectComposition, WIC.
@@ -22,6 +24,18 @@ struct Device {
     bool create();
     // Сброс или обновление видеодрайвера: Present вернул DEVICE_REMOVED/RESET — сообщить окну lostNotify (один раз)
     void reportLost(HRESULT hr);
+
+    // Изменения окон на общем устройстве DirectComposition — одним Commit за кадр (render/Surface): каждый следующий Commit
+    // за одно обновление экрана ждёт его, как и Present. Главный цикл отдаёт всё в конце кадра (flushCommit); commitNotify
+    // получит WM_APP_COMMIT — на случай модального цикла, где главного нет. Без commitNotify — Commit сразу (окна других
+    // процессов оболочки без своего цикла кадров)
+    HWND commitNotify = nullptr;
+    void deferCommit();
+    void flushCommit();
+    bool commitPending = false;
+    bool commitPosted = false;
+    // Вызовы общего устройства DirectComposition — по одному: «Джинн» показывает картинку окна и из потока-сторожа
+    std::recursive_mutex dcompLock;
 };
 
 } // namespace tahoe

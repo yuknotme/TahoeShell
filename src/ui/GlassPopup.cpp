@@ -138,7 +138,7 @@ void GlassPopup::ensureWindows() {
     }
     if (windowMode) {
         // Окно ввода — обычное окно приложения; визуальное принадлежит ему и ездит вместе с ним
-        hit_ = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_APPWINDOW, kHitClass, lang::tr(windowTitle).c_str(), WS_POPUP | WS_MINIMIZEBOX, 0, 0, 1, 1,
+        hit_ = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_APPWINDOW, kHitClass, (windowTitleRaw ? windowTitle : lang::tr(windowTitle)).c_str(), WS_POPUP | WS_MINIMIZEBOX, 0, 0, 1, 1,
                                nullptr, nullptr, inst, this);
         visual_ = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                                   kVisualClass, L"", WS_POPUP, 0, 0, 1, 1, hit_, nullptr, inst, this);
@@ -147,7 +147,7 @@ void GlassPopup::ensureWindows() {
         visual_ = CreateWindowExW(common | WS_EX_LAYERED | WS_EX_TRANSPARENT, kVisualClass, L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, inst, this);
         // Окно ввода с клавиатурой должно уметь становиться активным
         const DWORD hitEx = takesFocus ? (common & ~WS_EX_NOACTIVATE) : common;
-        hit_ = CreateWindowExW(hitEx, kHitClass, lang::tr(windowTitle).c_str(), WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, inst, this);
+        hit_ = CreateWindowExW(hitEx, kHitClass, (windowTitleRaw ? windowTitle : lang::tr(windowTitle)).c_str(), WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, inst, this);
     }
     SetLayeredWindowAttributes(visual_, 0, 255, LWA_ALPHA);
     for (HWND w : {visual_, hit_}) {

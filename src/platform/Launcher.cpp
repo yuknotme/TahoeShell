@@ -104,14 +104,52 @@ bool showWindowCommand(HWND hwnd, int cmd) {
     return PostMessageW(hwnd, WM_SYSCOMMAND, sc, 0) != FALSE;
 }
 
+// Чужое окно программы «поверх всех» выше hwnd, которое заходит на него (самое верхнее такое). Не в счёт: подсказки и
+// панели инструментов (WS_EX_TOOLWINDOW), окна без активации и прозрачные для мыши (оверлеи), свёрнутые и скрытые
+// системой (cloaked), а также накрывающие весь монитор — полноэкранное (Dock тогда и так прячется) и оверлеи игр
+static HWND appTopmostAbove(HWND hwnd) {
+    RECT mine{};
+    if (!GetWindowRect(hwnd, &mine)) return nullptr;
+    const DWORD self = GetCurrentProcessId();
+    HWND found = nullptr;
+    for (HWND p = GetWindow(hwnd, GW_HWNDPREV); p; p = GetWindow(p, GW_HWNDPREV)) {
+        if (!IsWindowVisible(p) || IsIconic(p)) continue;
+        const LONG ex = GetWindowLongW(p, GWL_EXSTYLE);
+        if (!(ex & WS_EX_TOPMOST) || (ex & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT))) continue;
+        DWORD pid = 0;
+        GetWindowThreadProcessId(p, &pid);
+        if (pid == self) continue;
+        BOOL cloaked = FALSE;
+        DwmGetWindowAttribute(p, DWMWA_CLOAKED, &cloaked, sizeof(cloaked));
+        RECT r{}, x{};
+        if (cloaked || !GetWindowRect(p, &r) || !IntersectRect(&x, &r, &mine)) continue;
+        MONITORINFO mi{sizeof(mi)};
+        constexpr LONG kSlackPx = 2;
+        if (GetMonitorInfoW(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST), &mi) && r.left <= mi.rcMonitor.left + kSlackPx &&
+            r.top <= mi.rcMonitor.top + kSlackPx && r.right >= mi.rcMonitor.right - kSlackPx && r.bottom >= mi.rcMonitor.bottom - kSlackPx)
+            continue;
+        found = p; // идём вверх — нужен самый верхний
+    }
+    return found;
+}
+
 bool keepTopmost(HWND hwnd) {
     if (!hwnd || !IsWindow(hwnd)) return false;
     // Выше в порядке окон есть видимое окно без «поверх всех» — значит, окно выпало из своего слоя
     bool below = false;
     for (HWND p = GetWindow(hwnd, GW_HWNDPREV); p && !below; p = GetWindow(p, GW_HWNDPREV))
         below = IsWindowVisible(p) && !(GetWindowLongW(p, GWL_EXSTYLE) & WS_EX_TOPMOST);
-    if (!below) return false;
-    SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    if (below) {
+        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        return true;
+    }
+    // [M] У Mac Dock и строка меню выше окон программ, даже «поверх всех» (их уровень выше плавающих окон). Windows ставит
+    // такое окно (Claude), когда оно становится активным, наверх слоя «поверх всех» — над нашими, и его край накрывал
+    // подписи над значками Dock (снимок пользователя). Встаём сразу над ним: наши меню и окна, что выше, остаются выше
+    HWND app = appTopmostAbove(hwnd);
+    if (!app) return false;
+    HWND over = GetWindow(app, GW_HWNDPREV);
+    SetWindowPos(hwnd, over && over != hwnd ? over : HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
     return true;
 }
 

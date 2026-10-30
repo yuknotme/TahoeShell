@@ -294,7 +294,10 @@ void registerNetworkPanes(Registry& r) {
                     if (a.type == IF_TYPE_IEEE80211) adapterSheet(c, a);
             }));
         } else {
-            top.push_back(status("wifi.idle", L"Нет подключения", c.win->C().statusWarn));
+            top.push_back(status("wifi.idle", L"Нет подключения", c.win->C().statusWarn, L"Подробнее…", [c] {
+                for (const Adapter& a : adapters())
+                    if (a.type == IF_TYPE_IEEE80211) adapterSheet(c, a);
+            }));
         }
         p.groups.push_back(group(top));
         if (st.hasWifi && st.wifiOn) {

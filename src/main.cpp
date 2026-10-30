@@ -26,6 +26,7 @@
 #include "platform/MacIcons.h"
 #include "platform/AppStoreIcons.h"
 #include "platform/Launcher.h"
+#include "platform/MinimizeGate.h"
 #include "platform/Monitors.h"
 #include "platform/SearchService.h"
 #include "settings/PrefsApp.h"
@@ -38,6 +39,7 @@ namespace tahoe {
 int runSpecimen(const std::wstring& configDir, const std::wstring& jobPath);
 int runVideoFrames(const std::vector<std::wstring>& args);
 int runScreenGrab(const std::wstring& out);
+int runTestTrayApp(const std::wstring& logPath);
 int runMenuCheck(const std::wstring& configDir, const std::wstring& outPath, const std::wstring& target,
                  const std::vector<std::wstring>& run);
 bool writeHangReport(HANDLE process, DWORD pid, const std::wstring& textPath, const std::wstring& dumpPath);
@@ -64,12 +66,14 @@ struct Args {
     std::wstring backdrop;   // --backdrop <png>: стекло видит эту картинку вместо рабочего стола (сравнение с кадрами Mac)
     std::wstring specimen;
     std::wstring autostart;  // --autostart on|off: включить/выключить запуск при входе (задача планировщика + Run)
+    std::wstring elevatedHelper; // --elevated-helper on|off: помощник администратора (крючок сворачивания в программы администратора)
     std::vector<std::wstring> videoFrames; // --video-frames и всё после него
     std::wstring desktopProbe;             // --desktop-probe <файл>: что видно о рабочем столе (без изменений)
     std::wstring desktopMenu;              // --desktop-menu x,y[,folder|sort]: меню рабочего стола перед снимком
     std::wstring openCc;                   // --open-cc [wifi|sound|display|bluetooth|ethernet|stats]: Пункт управления перед снимком
     std::wstring openSwitcher;             // --open-switcher [имя,имя…]: переключатель программ перед снимком
     std::wstring grabScreen;               // --grab-screen <png>: снимок монитора через Windows.Graphics.Capture
+    std::wstring testTrayApp;              // --test-tray-app <журнал>: «программа» со значками трея для самопроверки
     std::vector<std::wstring> displayPosition; // --display-position <\\.\DISPLAYn> <x> <y>: расставить мониторы (как «Дисплеи»)
     std::wstring app;                      // --app settings: приложение «Системные настройки» (src/settings); --app setup — ассистент
     bool setup = false;                    // --setup: сначала ассистент первого запуска (src/setup), как на новом ПК
@@ -119,11 +123,13 @@ Args parseArgs() {
         else if (s == L"--backdrop" && i + 1 < argc) a.backdrop = argv[++i];
         else if (s == L"--specimen" && i + 1 < argc) a.specimen = argv[++i];
         else if (s == L"--autostart" && i + 1 < argc) a.autostart = argv[++i];
+        else if (s == L"--elevated-helper" && i + 1 < argc) a.elevatedHelper = argv[++i];
         else if (s == L"--desktop-probe" && i + 1 < argc) a.desktopProbe = argv[++i];
         else if (s == L"--desktop-menu" && i + 1 < argc) a.desktopMenu = argv[++i];
         else if (s == L"--open-cc") a.openCc = (i + 1 < argc && argv[i + 1][0] != L'-') ? argv[++i] : L"grid";
         else if (s == L"--open-switcher") a.openSwitcher = (i + 1 < argc && argv[i + 1][0] != L'-') ? argv[++i] : L"*";
         else if (s == L"--grab-screen" && i + 1 < argc) a.grabScreen = argv[++i];
+        else if (s == L"--test-tray-app" && i + 1 < argc) a.testTrayApp = argv[++i];
         else if (s == L"--display-position" && i + 3 < argc) a.displayPosition = {argv[i + 1], argv[i + 2], argv[i + 3]}, i += 3;
         else if (s == L"--app" && i + 1 < argc) a.app = argv[++i];
         else if (s == L"--setup") a.setup = true;
@@ -335,6 +341,27 @@ int runWatchdog(const Args& args) {
     return 0;
 }
 
+// [M] Второй ПК пользователя: при программе во весь экран Dock «работает в 30 кадров, дёргано, пока на него не нажмёшь».
+// Оболочка там — фоновая программа: Windows 11 урезает фоновым процессам скорость (EcoQoS — «эффективность»: медленные
+// ядра, пониженная частота, редкие таймеры), а потоки программы на переднем плане получают больше процессорного времени.
+// Щелчок по Dock делал оболочку активной — и всё снова шло плавно. Оболочка видна всегда, как панель задач Windows: от
+// урезания отказываемся явно, поток интерфейса (рисует Dock и строку меню) — выше обычных потоков программ. В простое
+// он спит (MsgWait), так что чужим программам это ничего не стоит
+void keepResponsive() {
+    PROCESS_POWER_THROTTLING_STATE pt{};
+    pt.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+    pt.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
+    pt.StateMask = 0; // не урезать
+    const BOOL process = SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &pt, sizeof(pt));
+    THREAD_POWER_THROTTLING_STATE tt{};
+    tt.Version = THREAD_POWER_THROTTLING_CURRENT_VERSION;
+    tt.ControlMask = THREAD_POWER_THROTTLING_EXECUTION_SPEED;
+    tt.StateMask = 0;
+    SetThreadInformation(GetCurrentThread(), ThreadPowerThrottling, &tt, sizeof(tt));
+    const BOOL priority = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+    TLOG("app: power throttling off %d, UI thread priority highest %d", process ? 1 : 0, priority ? 1 : 0);
+}
+
 } // namespace
 
 // Действие «Системных настроек», которому нужны права администратора: процесс запущен через «runas» (UAC) только
@@ -383,6 +410,8 @@ int runElevatedAction(const std::vector<std::wstring>& a) {
     if (what == L"ethernet" && a.size() >= 3) {
         std::wstring alias;
         for (size_t i = 0; i + 4 <= a[1].size(); i += 4) alias.push_back((wchar_t)std::wcstoul(a[1].substr(i, 4).c_str(), nullptr, 16));
+        // Имя адаптера уходит в командную строку netsh в кавычках: кавычка или перевод строки в нём добавили бы свои аргументы
+        if (alias.empty() || alias.find_first_of(L"\"\r\n") != std::wstring::npos) return 2;
         return run(L"netsh.exe interface set interface name=\"" + alias + L"\" admin=" + (on ? L"enabled" : L"disabled")) ? 0 : 1;
     }
     if (what == L"startupsound")
@@ -559,6 +588,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     }
     // Снимок монитора как у «Ножниц» — с окнами DirectComposition (src/app/ScreenGrab.cpp)
     if (!args.grabScreen.empty()) return runScreenGrab(args.grabScreen);
+    if (!args.testTrayApp.empty()) return runTestTrayApp(args.testTrayApp);
     if (args.displayPosition.size() == 3) {
         logInit(appDataDir() + L"\\display-log.txt");
         return setDisplayPositions({{args.displayPosition[0], POINT{_wtoi(args.displayPosition[1].c_str()), _wtoi(args.displayPosition[2].c_str())}}}) ? 0 : 1;
@@ -571,6 +601,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         if (!args.shaderDir.empty()) cmd += L" --shaders " + quote(args.shaderDir);
         logInit(appDataDir() + L"\\autostart-log.txt");
         return setAutostart(args.autostart == L"on", cmd) ? 0 : 1;
+    }
+    if (!args.elevatedHelper.empty()) {
+        // Задание с наивысшими правами для помощника крючка (platform/MinimizeGate) — Windows спросит права администратора
+        logInit(appDataDir() + L"\\autostart-log.txt");
+        return MinimizeGate::installElevated(args.elevatedHelper == L"on") ? 0 : 1;
     }
     if (args.menuCheck.size() >= 2) {
         if (!args.lang.empty()) lang::force(narrow(args.lang));
@@ -674,6 +709,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     if (GetLastError() == ERROR_ALREADY_EXISTS) return 0;
     installCrashHandlers();
     logInit(appDataDir() + L"\\log.txt");
+    keepResponsive();
     // OLE (а не только COM) — для перетаскивания файлов из Проводника на Dock
     if (FAILED(OleInitialize(nullptr))) return 3;
     AppOptions opts{args.configDir, args.shaderDir, args.snapshot, args.hover, args.openMenu, args.exitAfter, args.selfTest, args.appearance,

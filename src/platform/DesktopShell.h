@@ -56,6 +56,7 @@ public:
     bool positionPidl(PCUITEMID_CHILD pidl, POINT screen);
     void selectPidls(const std::vector<PITEMID_CHILD>& pidls);
     int hitTest(POINT screen);                 // значок под точкой (экран) или −1
+    int hitTestByPosition(POINT screen);       // то же по местам значков из вида Проводника (если MSAA не ответил)
     std::vector<int> selection();
     void select(int index, bool keepOthers);   // выделить (и сделать текущим)
     void deselectAll();

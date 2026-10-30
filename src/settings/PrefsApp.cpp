@@ -314,6 +314,7 @@ bool PrefsApp::init() {
     InputHooks::get().start(wnd_);
     if (!dev_.create()) return false;
     dev_.lostNotify = wnd_;
+    dev_.commitNotify = wnd_; // окна — одним Commit в конце кадра (render/Surface)
     design().init(&dev_, &cfg_);
     applyTextRendering();
     if (!glass_.init(dev_, shaderDir_)) TLOG("settings: glass shader failed");
@@ -828,6 +829,9 @@ LRESULT PrefsApp::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             }
         }
         return 0;
+    case WM_APP_COMMIT:
+        dev_.flushCommit(); // модальный цикл (перетаскивание окна, диалог): главного цикла нет
+        return 0;
     case WM_APP_DEVICELOST: {
         // Видеодрайвер сбросился или обновился: окно на старом устройстве больше не рисуется — перезапуститься на той
         // же странице (runSettingsApp). Инструменты (снимки, самопроверка) только пишут это в лог
@@ -871,6 +875,7 @@ int PrefsApp::run(const LaunchOptions& opts) {
         const DWORD r = MsgWaitForMultipleObjectsEx(n, handles, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         if (r == WAIT_OBJECT_0) {
             frame();
+            dev_.flushCommit();
         } else if (r == WAIT_OBJECT_0 + userIndex) {
             FindNextChangeNotification(userWatch_);
             SetTimer(wnd_, kTimerUser, 200, nullptr);
@@ -887,6 +892,7 @@ int PrefsApp::run(const LaunchOptions& opts) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+        dev_.flushCommit();
     }
 }
 

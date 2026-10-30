@@ -159,13 +159,52 @@ int View::hitTest(POINT screen) {
     // Тот же ответ, что дал бы сам список значков (MSAA → LVM_HITTEST внутри Проводника)
     ComPtr<IAccessible> acc;
     VARIANT child{};
-    if (FAILED(AccessibleObjectFromPoint(screen, &acc, &child)) || !acc) return -1;
-    HWND owner = nullptr;
-    WindowFromAccessibleObject(acc.Get(), &owner);
     int index = -1;
-    if (owner == wins_.list && child.vt == VT_I4 && child.lVal > 0) index = child.lVal - 1;
+    bool answered = false; // MSAA ответил про сам список: пустое место
+    if (SUCCEEDED(AccessibleObjectFromPoint(screen, &acc, &child)) && acc) {
+        HWND owner = nullptr;
+        WindowFromAccessibleObject(acc.Get(), &owner);
+        if (owner == wins_.list && child.vt == VT_I4 && child.lVal > 0) index = child.lVal - 1;
+        // Сам значок отдельным объектом (поставщик UI Automation под MSAA — так бывает, когда в системе работает
+        // программа специальных возможностей): чей он — по месту
+        VARIANT role{};
+        VARIANT self{};
+        self.vt = VT_I4;
+        self.lVal = CHILDID_SELF;
+        if (index < 0 && owner == wins_.list && child.vt == VT_I4 && child.lVal == CHILDID_SELF &&
+            SUCCEEDED(acc->get_accRole(self, &role)) && role.vt == VT_I4) {
+            answered = role.lVal == ROLE_SYSTEM_LIST;
+        }
+        VariantClear(&role);
+    }
     VariantClear(&child);
-    return index;
+    if (index >= 0 || answered) return index;
+    // [M] Второй ПК пользователя: правый щелчок по значку программы открывал меню рабочего стола — «Свойства»
+    // показывали весь рабочий стол. MSAA там не назвал значок (ответ не о списке значков, иначе устроенный объект или
+    // нет доступа к памяти Проводника). Тогда — по местам значков, как их знает сам вид Проводника (IFolderView)
+    const int byPlace = hitTestByPosition(screen);
+    if (byPlace >= 0) TLOG("desktop: icon under the cursor found by its place (MSAA gave none)");
+    return byPlace;
+}
+
+int View::hitTestByPosition(POINT screen) {
+    if (!folderView_ || !wins_.list) return -1;
+    POINT pt = screen;
+    ScreenToClient(wins_.list, &pt);
+    POINT cell{};
+    int count = 0;
+    if (FAILED(folderView_->GetSpacing(&cell)) || cell.x <= 0 || cell.y <= 0 || FAILED(folderView_->ItemCount(SVGIO_ALLVIEW, &count)))
+        return -1;
+    for (int i = 0; i < count && i < 4096; ++i) {
+        PITEMID_CHILD pidl = nullptr;
+        if (FAILED(folderView_->Item(i, &pidl)) || !pidl) continue;
+        POINT at{};
+        const HRESULT hr = folderView_->GetItemPosition(pidl, &at);
+        CoTaskMemFree(pidl);
+        // Место значка — левый верхний угол его клетки (значок с подписью), шаг сетки — размер клетки
+        if (SUCCEEDED(hr) && pt.x >= at.x && pt.x < at.x + cell.x && pt.y >= at.y && pt.y < at.y + cell.y) return i;
+    }
+    return -1;
 }
 
 std::vector<int> View::selection() {

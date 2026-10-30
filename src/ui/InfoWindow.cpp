@@ -246,6 +246,7 @@ void InfoWindow::openFor(const std::wstring& parsing, const MonitorInfo& monitor
     titleIcon_.Reset();
     title_ = lang::trf(L"{0} — свойства", {data_.name});
     windowTitle = title_;
+    windowTitleRaw = true;
     for (Section& s : sections_) s.open = true;
     const auto& d = env_.cfg->theme().desktopWindows;
     openWindow(monitor, SIZE{(LONG)d.infoWidth, 420}, at);

@@ -305,6 +305,7 @@ struct DockTheme {
     bool minimizeIntoAppIcon = false;
     float thumbnailRadius = 0.06f;   // скругление миниатюры свёрнутого окна, доля её размера
     float thumbnailBadge = 0.5f;     // значок приложения в углу миниатюры, доля иконки
+    float thumbnailPlaceholderIcon = 0.5f; // миниатюра без кадра окна: значок посреди карточки, доля её меньшей стороны
     float minIconSize = 24, maxIconSize = 96; // пределы при изменении размера за разделитель
 };
 

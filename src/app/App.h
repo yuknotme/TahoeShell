@@ -5,6 +5,7 @@
 #include "platform/Taskbar.h"
 #include "platform/TrayHost.h"
 #include "platform/WindowCapture.h"
+#include "platform/MinimizeGate.h"
 #include "platform/WindowTracker.h"
 #include "render/Device.h"
 #include "render/FrameClock.h"
@@ -13,6 +14,7 @@
 #include "platform/BrightnessService.h"
 #include "platform/ConnectivityService.h"
 #include "platform/MediaService.h"
+#include "platform/NativeMenus.h"
 #include "platform/DeviceLists.h"
 #include "platform/SystemStats.h"
 #include "platform/ClipboardHistory.h"
@@ -66,6 +68,10 @@ struct AppOptions {
     std::wstring selfTestOnly; // --only genie,spotlight: из самопроверки — только эти разделы (по началу имени)
 };
 
+// Проверки (GenieLab.cpp): право вывести чужое окно вперёд — щелчок SendInput по своему окошку под неподвижным курсором.
+// false — курсор двигают (под ним не наше окошко), не щёлкали
+bool clickForForeground();
+
 class App {
 public:
     int run(const AppOptions& opts);
@@ -92,8 +98,17 @@ private:
     // Окно вот-вот свернут (кнопка «Свернуть», Win+↓, наше «Скрыть»): его картинка — на его месте, анимация Windows
     // выключена, «Джинн» свой (Dock::prepareMinimize); не свернули за timeoutMs — всё как было (будильник kTimerGenie)
     bool prepareMinimize(HWND hwnd, DWORD timeoutMs);
+    LRESULT onMinimizing(HWND hwnd, bool foreign); // крючок сворачивания ждёт ответа (MinimizeGate) — tahoehook::Reply
+    int gatePictures_ = 0;           // сколько раз шлюз поставил картинку заранее (самопроверка «minimize-hook»)
     void minimizeSoon(WPARAM kind, LPARAM point); // из хука: WM_APP_MINIMIZE_SOON
+    void showDesktop(WORD key);                   // Win+key Проводнику (D — рабочий стол, M — свернуть все) после картинки активного окна
     static constexpr UINT_PTR kTimerGenie = 9;
+    // Окна «поверх всех», на время «Джинна» опущенные в обычный слой (untopForGenie); вернуть — по kTimerRetop, когда
+    // «Джинн» доиграл
+    void untopForGenie(HWND minimizing);
+    void retop(bool now = false); // now — и посреди «Джинна» (выход)
+    std::vector<HWND> untopped_;
+    static constexpr UINT_PTR kTimerRetop = 16;
     bool movingArmed_ = false; // активное окно тащат — анимации Windows у него включены (Dock::suspendArm)
     // Анимации Windows у активного окна после действия, которое анимирует она (развернуть, прилепить к краю, отпустить
     // перетаскиваемое окно), — включены ещё столько. [M] Начавшуюся анимацию их выключение не обрывает (--genie-lab,
@@ -149,7 +164,29 @@ private:
     void controlsStateChanged();                                  // состояния элементов сменились — перерисовать их везде
     MenuBar* barAt(POINT screen) const;
     void toggleTrayPopup(MenuBar* bar);
+    // Меню значка трея — нашим стеклом (src/app/TrayMenus.cpp, platform/NativeMenus)
+    void trayPress(MenuBar* bar, bool inPopup, const TrayIcon& icon, bool right, const RECT& rect);
+    void trayRelease(const TrayIcon& icon, bool right);
+    void onNativeMenu(WPARAM event, uint64_t token);
+    std::vector<MenuItem> trayMenuItems(const std::vector<NativeMenuItem>& items, const std::vector<int>& path, uint64_t token);
+    void openTrayMenu(std::vector<MenuItem> items);
+    void trayMenuClosed();
+    struct TrayMenu {
+        uint64_t token = 0;   // ожидание меню программы (NativeMenus::arm)
+        uint64_t uid = 0;     // чей значок
+        bool right = false;
+        bool shown = false;   // наше меню открыто для него
+        bool chosen = false;  // выбран пункт программы — её меню закроет само выполнение
+        MenuBar* bar = nullptr; // строка меню значка; nullptr — значок в полосе под шевроном
+        bool inPopup = false;
+        RECT icon{};          // экранный прямоугольник значка
+    };
+    TrayMenu trayMenu_;
+    bool openingTrayMenu_ = false;
+    NativeMenus nativeMenus_;
     void trayLayoutChanged(); // значки или закрепление поменялись
+    void adoptMinimized();    // свёрнутые мимо Dock окна — миниатюры-заглушки (Dock::adoptMinimized)
+    std::unordered_map<HWND, ULONGLONG> minimizedSeen_; // свёрнутое окно — с какого времени (GetTickCount64)
     void trayCheck();         // наше окно трея — первое (иначе значки идут мимо); значки закрывшихся программ — прочь
     void scheduleTrayResync();
     void hookExplorerShow();  // следить за показом панели Explorer (и после его перезапуска — с новым процессом)
@@ -220,6 +257,7 @@ private:
     MenuController menus_;
     MenuProvider provider_;
     TrayHost trayHost_;
+    MinimizeGate gate_;                                  // крючок сворачивания в программах (hook/) спрашивает оболочку
     WindowCaptures captures_;                            // захваты окон под панелями (составной фон) и активного окна
     AudioService audio_;
     BrightnessService brightness_;
@@ -278,6 +316,24 @@ private:
     void moveDockTo(HMONITOR monitor);
 
     LARGE_INTEGER freq_{}, lastTick_{};
+    // Провалы кадров во время «Джинна» — в журнал с тем, что занимало поток (App::frame, App::run): самое долгое
+    // сообщение между кадрами и работа самого кадра
+    struct SlowMessage {
+        double ms = 0;
+        UINT msg = 0;
+        WPARAM wp = 0;
+        HWND hwnd = nullptr;
+    } slowest_;
+    double lastWork_ = 0;     // работа прошлого кадра, мс
+    double peekMs_ = 0;       // в PeekMessage с прошлого кадра (присланные синхронно сообщения и события там), мс
+    struct SlowPart {
+        double ms = 0;
+        const char* name = "";
+    } slowPart_, lastSlowPart_; // самая долгая часть кадра (этого и прошлого)
+    int hitchLogs_ = 0;       // строк о провалах за текущий «Джинн» (не засорять журнал)
+    int genieFrames_ = 0;     // кадров «Джинна» и их время — итог в журнал, когда он кончился
+    double genieTime_ = 0, genieWorst_ = 0;
+    bool genieWas_ = false;
     // Статистика кадров для оверлея
     int frameCount_ = 0;
     double statTime_ = 0, statWork_ = 0, statWorkMax_ = 0;

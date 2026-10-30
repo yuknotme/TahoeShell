@@ -49,6 +49,13 @@ public:
         backdrop_ = nullptr;
         hide(false);
     }
+    // То же, но окно остаётся открытым (окна «Свойства», «Быстрый просмотр», «Параметры вида» — не всплывающие): фон
+    // ему — заново, когда мониторы пересоздадут (show с новым). Иначе окно держало адрес удалённого фона, и новый фон,
+    // получивший тот же адрес, читался по чужому номеру области — падение (так падали «Системные настройки» 27.10.2026)
+    void dropBackdrops() {
+        regions_.clear();
+        backdrop_ = nullptr;
+    }
     // Самопроверка: событие мыши в координатах содержимого (pt)
     void testMouse(UINT msg, float xPt, float yPt);
     bool testMode() const { return testMode_; } // самопроверка: ввод синтетический, систему не трогать
@@ -80,6 +87,7 @@ public:
     const SpringParams* openSpring = nullptr;
     const SpringParams* closeSpring = nullptr;
     std::wstring windowTitle = L"TahoeShell";
+    bool windowTitleRaw = false; // заголовок уже на языке интерфейса (собран через lang::trf) — не переводить ещё раз
     void moveBy(int dx, int dy);
     HWND inputWindow() const { return hit_; }
     HWND visualWindow() const { return visual_; }

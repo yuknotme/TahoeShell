@@ -57,7 +57,8 @@ try {
     $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
     $cmake = Join-Path $vs 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
     $out = Join-Path $work 'out'
-    & $cmake -S $src -B $out -G 'Visual Studio 17 2022' -A x64 | Out-Host
+    # Номер версии — в сам exe (CMakeLists.txt → TahoeVersion.h): обновлятор сверяет установленную программу по нему
+    & $cmake -S $src -B $out -G 'Visual Studio 17 2022' -A x64 "-DTAHOE_VERSION_OVERRIDE=$count" | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'cmake: настройка не удалась' }
     & $cmake --build $out --config Release -- /nologo /verbosity:minimal | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'сборка не удалась' }
@@ -67,10 +68,16 @@ try {
     if (Test-Path $pkg) { Remove-Item -Recurse -Force $pkg }
     New-Item -ItemType Directory -Force $pkg | Out-Null
     Copy-Item (Join-Path $out 'Release\TahoeShell.exe') $pkg
+    $built = [int](Get-Item (Join-Path $pkg 'TahoeShell.exe')).VersionInfo.FileBuildPart
+    if ($built -ne $count) { throw "в собранной программе версия $built, а не $count" }
+    # Крючок сворачивания в программах и его помощники (hook/), 64- и 32-битные
+    foreach ($f in 'TahoeHook.dll', 'TahoeHook32.dll', 'TahoeHookHost.exe', 'TahoeHookHost32.exe') { Copy-Item (Join-Path $out "Release\$f") $pkg }
     Copy-Item (Join-Path $src 'config') (Join-Path $pkg 'config') -Recurse
     Copy-Item (Join-Path $src 'tools\update.ps1') $pkg
     Copy-Item (Join-Path $src 'tools\Обновить TahoeShell.cmd') $pkg
-    $info = [ordered]@{ repo = $repo; version = $count; tag = $tag; commit = $sha; date = (Get-Date -Format 's') }
+    # Отпечаток программы — обновлятор проверяет по нему, что скачал целый архив
+    $sha256 = (Get-FileHash (Join-Path $pkg 'TahoeShell.exe') -Algorithm SHA256).Hash
+    $info = [ordered]@{ repo = $repo; version = $count; tag = $tag; commit = $sha; date = (Get-Date -Format 's'); sha256 = $sha256 }
     [IO.File]::WriteAllText((Join-Path $pkg 'update.json'), ($info | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
     $zip = Join-Path $work 'TahoeShell-update.zip'
     if (Test-Path $zip) { Remove-Item -Force $zip }

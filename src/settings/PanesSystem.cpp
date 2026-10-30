@@ -4,6 +4,7 @@
 #include "core/LocaleNames.h"
 #include "core/Log.h"
 #include "core/Paths.h"
+#include "core/Version.h"
 #include "render/Draw2D.h"
 #include "platform/AppIdentity.h"
 #include "platform/Autostart.h"
@@ -726,9 +727,17 @@ void registerSystemPanes(Registry& r) {
             dir = dir.substr(0, dir.find_last_of(L'\\'));
             const std::wstring script = dir + L"\\update.ps1";
             if (GetFileAttributesW(script.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                // Версия — та, что вшита в саму программу (core/Version), а не update.json рядом: файл мог обновиться
+                // без программы (или наоборот), и тогда «последняя версия» была неправдой
+                const int own = version::number();
                 bool ok = false;
                 const Json v = Json::parse(readFileUtf8(dir + L"\\update.json", &ok));
-                const std::wstring ver = ok && v["version"].isNumber() ? std::to_wstring((long long)v["version"].num()) : std::wstring(L"?");
+                const int files = ok && v["version"].isNumber() ? (int)v["version"].num() : 0;
+                const std::wstring ver = own > 0 ? std::to_wstring(own) : std::wstring(L"?");
+                std::wstring note = lang::tr(L"Последняя версия — с GitHub; настройки, шрифты и значки остаются.");
+                if (own > 0 && files > 0 && files != own)
+                    note = lang::trf(L"Программа — версии {0}, а файлы обновления рядом с ней — версии {1}. Обновите, чтобы они совпали.",
+                                     {std::to_wstring(own), std::to_wstring(files)});
                 p.groups.push_back(group({button("update.tahoe", lang::trf(L"TahoeShell — версия {0}", {ver}), L"Обновить…",
                                                  [script] {
                                                      const std::wstring args = L"-NoProfile -ExecutionPolicy Bypass -File \"" + script + L"\"";
@@ -736,7 +745,7 @@ void registerSystemPanes(Registry& r) {
                                                      // Окно настроек — тот же exe: закрыться, чтобы обновлятор мог его заменить
                                                      PostMessageW(FindWindowW(L"TahoeShell.SettingsApp", nullptr), WM_CLOSE, 0, 0);
                                                  },
-                                                 L"Последняя версия — с GitHub; настройки, шрифты и значки остаются.")},
+                                                 note)},
                                          L"TahoeShell"));
             }
         }

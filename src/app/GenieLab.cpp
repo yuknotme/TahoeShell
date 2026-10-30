@@ -132,16 +132,25 @@ void startLabApp(LabApp& app, const RECT& stageRect, const RECT& windowRect) {
     while (!ready) Sleep(5);
 }
 
+char classify(uint32_t c) {
+    auto match = [](uint32_t a, COLORREF b) {
+        const int r = (int)((a >> 16) & 255) - GetRValue(b), g = (int)((a >> 8) & 255) - GetGValue(b), bl = (int)(a & 255) - GetBValue(b);
+        return std::abs(r) <= 40 && std::abs(g) <= 40 && std::abs(bl) <= 40;
+    };
+    return match(c, kLabWindow) ? 'W' : match(c, kLabStage) ? 'B' : 'M';
+}
+} // namespace
+
 // Право вывести чужое окно вперёд — как у Dock после щелчка по нему: щелчок SendInput (без движения мыши) по своему
 // окошку прямо под курсором — не активируется (WS_EX_NOACTIVATE), почти прозрачное, но ввод получил наш процесс.
 // [M] Без этого лаборатория чужие окна вперёд не выводит (замок переднего плана на этом ПК не истекает): окно
 // разворачивалось позади других, а не свёрнутое — не было активным (и анимации Windows у него не выключены)
-LRESULT CALLBACK clickerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+static LRESULT CALLBACK clickerProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
     return DefWindowProcW(h, msg, wp, lp);
 }
 
-HWND g_clicker = nullptr;
+static HWND g_clicker = nullptr;
 
 bool clickForForeground() {
     if (!g_clicker) {
@@ -169,14 +178,6 @@ bool clickForForeground() {
     return SendInput(2, in, sizeof(INPUT)) == 2;
 }
 
-char classify(uint32_t c) {
-    auto match = [](uint32_t a, COLORREF b) {
-        const int r = (int)((a >> 16) & 255) - GetRValue(b), g = (int)((a >> 8) & 255) - GetGValue(b), bl = (int)(a & 255) - GetBValue(b);
-        return std::abs(r) <= 40 && std::abs(g) <= 40 && std::abs(bl) <= 40;
-    };
-    return match(c, kLabWindow) ? 'W' : match(c, kLabStage) ? 'B' : 'M';
-}
-} // namespace
 
 void App::startGenieLab() {
     CreateDirectoryW(opts_.genieLabDir.c_str(), nullptr);
@@ -218,6 +219,7 @@ void App::startGenieLab() {
         bool desktop = false;   // без сцены: за окном — рабочий стол и прочие окна (как в самопроверке)
         bool noUnderlay = false; // без подкладки (Dock::setLabNoUnderlay) — для сравнения
         bool move = false, hide = false; // не свернуть, а окно само сдвигается на 300 px вправо или прячется (как закрытое)
+        bool hook = false; // на потоке окна — крючок сворачивания (TahoeHook.dll, как у программ: MinimizeGate)
     };
     // [M] Первый прогон (24.10.2026, кадры через 16.7 мс): с ответом «место окна», пустым прямоугольником и без ответа
     // Windows всё равно растворяет окно (призрак 100–130 мс); с выключенными заранее анимациями и с подготовкой — нет
@@ -261,7 +263,26 @@ void App::startGenieLab() {
                                  {"desk-move-3", 0, true, false, false, false, false, 0, 0, 700, true, true, true, false, true},
                                  {"desk-hide-1", 0, true, false, false, false, false, 0, 0, 700, true, true, true, false, false, true},
                                  {"desk-hide-2", 0, true, false, false, false, false, 0, 0, 700, true, true, true, false, false, true},
-                                 {"desk-hide-3", 0, true, false, false, false, false, 0, 0, 700, true, true, true, false, false, true}};
+                                 {"desk-hide-3", 0, true, false, false, false, false, 0, 0, 700, true, true, true, false, false, true},
+                                 // Программа сворачивает себя сама, без нажатия (как меню заголовка, Win+D): с крючком и без.
+                                 // armed — активное окно (анимации Windows выключены заранее), bg — не «вооружённое» (включены)
+                                 {"hook-armed-1", 0, true, false, false, false, false, 0, 0, 700, false, false, true, true, false, false, true},
+                                 {"hook-armed-2", 0, true, false, false, false, false, 0, 0, 700, false, false, true, true, false, false, true},
+                                 {"hook-armed-3", 0, true, false, false, false, false, 0, 0, 700, false, false, true, true, false, false, true},
+                                 {"hook-armed-4", 0, true, false, false, false, false, 0, 0, 700, false, false, true, true, false, false, true},
+                                 {"hook-armed-5", 0, true, false, false, false, false, 0, 0, 700, false, false, true, true, false, false, true},
+                                 {"hook-armed-6", 0, true, false, false, false, false, 0, 0, 700, false, false, true, true, false, false, true},
+                                 {"hook-bg-1", 0, false, false, false, false, false, 0, 0, 700, false, false, true, true, false, false, true},
+                                 {"hook-bg-2", 0, false, false, false, false, false, 0, 0, 700, false, false, true, true, false, false, true},
+                                 {"hook-bg-3", 0, false, false, false, false, false, 0, 0, 700, false, false, true, true, false, false, true},
+                                 {"nohook-armed-1", 0, true, false, false, false, false, 0, 0, 700, false, false, true, true},
+                                 {"nohook-armed-2", 0, true, false, false, false, false, 0, 0, 700, false, false, true, true},
+                                 {"nohook-armed-3", 0, true, false, false, false, false, 0, 0, 700, false, false, true, true},
+                                 {"nohook-armed-4", 0, true, false, false, false, false, 0, 0, 700, false, false, true, true},
+                                 {"nohook-armed-5", 0, true, false, false, false, false, 0, 0, 700, false, false, true, true},
+                                 {"nohook-armed-6", 0, true, false, false, false, false, 0, 0, 700, false, false, true, true},
+                                 {"nohook-bg-1", 0, false, false, false, false, false, 0, 0, 700, false, false, true, true},
+                                 {"nohook-bg-2", 0, false, false, false, false, false, 0, 0, 700, false, false, true, true}};
     // TAHOE_LAB_ONLY=desk — только способы, чьё название так начинается (для повторов одного случая)
     char only[64] = "";
     GetEnvironmentVariableA("TAHOE_LAB_ONLY", only, sizeof(only));
@@ -533,6 +554,8 @@ void App::startGenieLab() {
             dock_.setLabNoArm(!mode.arm);
             dock_.setLabMinRect(mode.minRect);
             dock_.setLabNoUnderlay(mode.noUnderlay);
+            if (mode.hook) gate_.hookThread(GetWindowThreadProcessId(app->window, nullptr));
+            else gate_.unhookThread(GetWindowThreadProcessId(app->window, nullptr));
             if (*displaced) PostMessageW(app->window, WM_LAB_PLACE, 0, 0);
             *displaced = false;
             // Своя кнопка — каждый раз как впервые (иначе со второго раза нажатие готовит «Джинна» заранее)

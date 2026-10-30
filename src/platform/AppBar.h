@@ -29,14 +29,35 @@ public:
     // демонстрация экрана Discord); nullptr — нигде. [M] ABN_FULLSCREENAPP приходит только панелям с резервом места —
     // Dock в «Погружении» его не получал, а с панелью задач Windows, спрятанной оболочкой, Windows шлёт его не всегда
     static void setActiveFullscreen(HMONITOR monitor);
+    // Резерв живёт в Проводнике: после его перезапуска (TaskbarCreated) он о нас не знает, а после сна, смены мониторов
+    // или пересчёта рабочей области (SPI_SETWORKAREA) может её пересчитать без нас — развёрнутые окна тогда доходят до
+    // края экрана, под строку меню и Dock. Проверить рабочие области мониторов и, где резерва нет, встать заново
+    static void verifyAll(const char* why);
+    // Развёрнутые окна монитора — по его новой рабочей области (была was): Windows сама их не двигает. Сколько подвинуто
+    static int refitMaximized(HMONITOR monitor, const RECT& was);
+    // Самопроверка: окно панели (у Проводника резерв — по нему) и пауза в проверках резерва
+    HWND window() const { return hwnd_; }
+    static void suspendVerifyForTest(bool on);
 
 private:
     static LRESULT CALLBACK wndProc(HWND, UINT, WPARAM, LPARAM);
+    bool registerBar();
     void applyPos();
+    bool workAreaRespected() const;
+    void verify(const char* why);
+    void rememberWorkArea();
     void evaluateFullscreen();
 
     HWND hwnd_ = nullptr;
     bool registered_ = false;
+    bool wanted_ = false;          // резерв нужен (reserve), даже если Проводник пока не ответил
+    ULONGLONG lastRepair_ = 0;     // когда последний раз вставали заново — не чаще раза в kRepairGapMs
+    int repairs_ = 0;              // подряд без успеха — после нескольких не спорим с Проводником до следующего события
+    ULONGLONG lastApply_ = 0;      // когда последний раз ставили резерв (ABM_SETPOS)
+    RECT setRect_{};               // что тогда поставили (тот же и соблюдается — ставить заново не нужно)
+    bool reapplied_ = false;       // резерв уже ставили повторно — дальше только встать заново
+    HMONITOR refitMonitor_ = nullptr; // встали заново — развёрнутые окна этого монитора подогнать (была refitWas_)
+    RECT refitWas_{};
     UINT edge_ = ABE_BOTTOM;
     RECT monitor_{};
     int thickness_ = 0;

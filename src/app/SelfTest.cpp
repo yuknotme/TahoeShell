@@ -18,6 +18,7 @@
 #include "render/Snapshot.h"
 #include "render/SettingsIcon.h"
 #include "platform/AppIdentity.h"
+#include "platform/JumpLists.h"
 #include "platform/Launcher.h"
 
 #include <propvarutil.h>
@@ -386,6 +387,7 @@ void App::startSelfTest() {
         note("window under the menu bar: " + (h == g_foreign.hwnd() ? std::string("the test window") : h ? "a window of class " + narrow(cls) : std::string("none")));
         return h;
     };
+    S.push_back({100, [=]() mutable { clickForForeground(); }}); // право вывести «чужое» окно вперёд (замок переднего плана)
     S.push_back({300, [=]() mutable {
         cfg_.setImmersiveForTest(true);
         dock_.applyConfig();
@@ -460,6 +462,7 @@ void App::startSelfTest() {
         check(!dock_.dodging() && under != g_foreign.hwnd() && immBar && immBar->immersive() == (under != nullptr),
               "…the window restored: the Dock comes back, the menu bar no longer continues it");
     }});
+    S.push_back({100, [=]() mutable { clickForForeground(); }}); // право вывести «чужое» окно вперёд (замок переднего плана)
     S.push_back({800, [=]() mutable {
         check(dock_.testInfo().hide < 0.05f && immBar && std::abs(immBar->immersiveAmount() - (immBar->immersive() ? 1.0f : 0.0f)) < 0.05f,
               "…both are back in place");
@@ -494,6 +497,7 @@ void App::startSelfTest() {
     // края экрана, подпись и меню — сбоку от значка; потом снова внизу
     for (DockEdge side : {DockEdge::Left, DockEdge::Right}) {
         const bool left = side == DockEdge::Left;
+        auto offCentre = std::make_shared<bool>(false);
         const std::wstring name = left ? L"left" : L"right";
         S.push_back({100, [=]() mutable {
             cfg_.setDockEdgeForTest(side);
@@ -512,8 +516,22 @@ void App::startSelfTest() {
             MONITORINFO mi{sizeof(mi)};
             GetMonitorInfoW(dockMonitor_.handle, &mi);
             const LONG mid = (dr.top + dr.bottom) / 2, workMid = (mi.rcWork.top + mi.rcWork.bottom) / 2;
-            check(std::abs(mid - workMid) <= 2, "…in the middle of the work area (under the menu bar)");
+            // Рабочая область могла ещё меняться (прошлый раздел снимал и возвращал резервы — Проводник применяет их не
+            // сразу): тогда Dock встанет посередине по её смене (Dock::workAreaChanged) — проверим чуть позже
+            *offCentre = std::abs(mid - workMid) > 2;
+            if (!*offCentre) check(true, "…in the middle of the work area (under the menu bar)");
+            else note("not centred yet: Dock middle " + std::to_string(mid) + ", work area middle " + std::to_string(workMid) + " — checking again");
             shoot(L"dock-" + name, "d");
+        }});
+        S.push_back({1200, [=]() mutable {
+            const RECT dr = dock_.platterScreenRect();
+            MONITORINFO mi{sizeof(mi)};
+            GetMonitorInfoW(dockMonitor_.handle, &mi);
+            const LONG mid = (dr.top + dr.bottom) / 2, workMid = (mi.rcWork.top + mi.rcWork.bottom) / 2;
+            if (*offCentre) {
+                note("after the work area settled: Dock middle " + std::to_string(mid) + ", work area middle " + std::to_string(workMid));
+                check(std::abs(mid - workMid) <= 2, "…in the middle of the work area (under the menu bar), once it settles");
+            }
             dock_.testMouse(WM_MOUSEMOVE, 0.3f);
         }});
         S.push_back({500, [=]() mutable {
@@ -961,6 +979,355 @@ void App::startSelfTest() {
     }});
     S.push_back({600, [=]() mutable { check(!trayPopup_.isOpen(), "the bar closes on second chevron click"); }});
 
+    section("tray-menu");
+    // 4г++. Меню значка трея — нашим стеклом (platform/NativeMenus). «Программа» со значками в трее — отдельный процесс
+    // (--test-tray-app, src/app/TestTrayApp.cpp): правый щелчок — её меню Win32 в нашем меню, выбор доходит до неё (её же
+    // командой), Esc закрывает и её меню, пункт подменю, значок без меню — наше меню. Чужие программы не трогаем
+    auto trayApp = std::make_shared<PROCESS_INFORMATION>();
+    const std::wstring trayLog = dir + L"tray-app.log";
+    auto readTrayLog = [trayLog]() {
+        std::string s;
+        FILE* f = nullptr;
+        if (_wfopen_s(&f, trayLog.c_str(), L"r") == 0 && f) {
+            char b[256];
+            while (fgets(b, (int)sizeof(b), f)) s += b;
+            fclose(f);
+        }
+        return s;
+    };
+    auto trayAppIcon = [this, trayApp](UINT id) -> const TrayIcon* {
+        for (const TrayIcon& i : trayHost_.icons())
+            if (trayApp->dwProcessId && i.pid == trayApp->dwProcessId && i.id == id) return &i;
+        return nullptr;
+    };
+    // Как строка меню: нажатие и отпускание правой кнопки по значку справа вверху основного монитора
+    auto rightClickTrayApp = [this, trayAppIcon](UINT id) {
+        const TrayIcon* icon = trayAppIcon(id);
+        if (!icon) return false;
+        const RECT& m = dockMonitor_.rect;
+        const RECT r{m.right - 320, m.top, m.right - 296, m.top + 24};
+        const POINT at{(r.left + r.right) / 2, r.bottom};
+        trayPress(bars_.empty() ? nullptr : bars_.front().get(), false, *icon, true, r);
+        trayHost_.mouse(*icon, WM_RBUTTONDOWN, at);
+        trayHost_.mouse(*icon, WM_RBUTTONUP, at);
+        trayRelease(*icon, true);
+        return true;
+    };
+    auto isPinItem = [](const MenuItem& m) { return m.title == L"Убрать из строки меню" || m.title == L"Показать в строке меню"; };
+    S.push_back({200, [=]() mutable {
+        wchar_t exe[MAX_PATH * 2] = {};
+        GetModuleFileNameW(nullptr, exe, (DWORD)std::size(exe));
+        std::wstring cmd = L"\"" + std::wstring(exe) + L"\" --test-tray-app \"" + trayLog + L"\"";
+        STARTUPINFOW si{sizeof(si)};
+        check(CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, trayApp.get()) != FALSE,
+              "test tray app started (separate process, like a real program)");
+    }});
+    S.push_back({1500, [=]() mutable {
+        check(trayAppIcon(1) && trayAppIcon(2), "its two icons reached our tray");
+        check(rightClickTrayApp(1), "right click on its icon");
+    }});
+    S.push_back({900, [=]() mutable {
+        MenuPanel* p = menus_.panelAt(0);
+        check(menus_.tracking() && p, "right click shows the app's own menu in our glass menu");
+        const bool full = p && p->count() >= 9;
+        if (p) {
+            std::string titles;
+            for (int i = 0; i < p->count(); ++i) {
+                const MenuItem& it = p->item(i);
+                titles += (it.separator ? std::string("—") : narrow(it.title)) + (it.enabled ? "" : " (grey)") + (it.checked ? " (✓)" : "") + " | ";
+            }
+            note("items: " + titles);
+        }
+        check(full && p->item(0).title == L"Открыть окно" && !p->item(0).shortcut.empty(),
+              "…first item with its shortcut, without the & mnemonic");
+        if (full) note("shortcut shown as: " + narrow(p->item(0).shortcut));
+        check(full && !p->item(1).enabled && p->item(2).separator, "…grey item stays grey, separators where the app put them");
+        check(full && p->item(3).children.size() == 2, "…submenu filled the way the app fills it (WM_INITMENUPOPUP)");
+        check(full && p->item(4).checked && p->item(6).title == L"Выход…", "…checkmark and the one-character ellipsis");
+        check(full && p->item(p->count() - 2).separator && isPinItem(p->item(p->count() - 1)), "…and our item to take the icon out of the menu bar");
+        shoot(L"tray-menu", "m");
+    }});
+    S.push_back({400, [=]() mutable {
+        menus_.testKey(VK_DOWN);
+        menus_.testKey(VK_RETURN);
+    }});
+    S.push_back({1000, [=]() mutable {
+        check(readTrayLog().find("returned 101") != std::string::npos, "choosing an item runs the app's own command (TrackPopupMenu returned it)");
+        check(!menus_.tracking(), "…and our menu closes");
+        rightClickTrayApp(1);
+    }});
+    S.push_back({900, [=]() mutable {
+        check(menus_.tracking(), "the next right click opens it again");
+        menus_.testKey(VK_ESCAPE);
+    }});
+    S.push_back({800, [=]() mutable {
+        check(readTrayLog().find("returned 0") != std::string::npos, "Esc closes the app's hidden menu too (nothing chosen)");
+        rightClickTrayApp(1);
+    }});
+    // Подменю: ↓ — первый пункт, ↓ — «Подменю» (серый пункт и разделитель пропускаются), → — открыть, ↓ — «Под-два»
+    S.push_back({900, [=]() mutable {
+        for (DWORD vk : {(DWORD)VK_DOWN, (DWORD)VK_DOWN, (DWORD)VK_RIGHT}) menus_.testKey(vk);
+    }});
+    S.push_back({500, [=]() mutable {
+        check(menus_.depth() == 2, "its submenu opens in our menu");
+        shoot(L"tray-submenu", "ms");
+        menus_.testKey(VK_DOWN);
+        menus_.testKey(VK_RETURN);
+    }});
+    S.push_back({1300, [=]() mutable {
+        check(readTrayLog().find("returned 202") != std::string::npos, "an item of a submenu runs the app's command (its own submenu opened on the way)");
+        rightClickTrayApp(2);
+    }});
+    S.push_back({1400, [=]() mutable {
+        MenuPanel* p = menus_.panelAt(0);
+        check(menus_.tracking() && p && p->count() == 3 && isPinItem(p->item(2)),
+              "an icon whose app shows no menu gets our own (open the app, take the icon out)");
+        if (p && p->count() > 0) note("first item: " + narrow(p->item(0).title));
+        shoot(L"tray-menu-silent", "m");
+        menus_.closeAll(false);
+        if (HWND w = FindWindowW(L"TahoeShell.TestTrayApp", nullptr)) PostMessageW(w, WM_CLOSE, 0, 0);
+    }});
+    S.push_back({900, [=]() mutable {
+        if (trayApp->hProcess) {
+            WaitForSingleObject(trayApp->hProcess, 2000);
+            CloseHandle(trayApp->hProcess);
+            CloseHandle(trayApp->hThread);
+            trayApp->hProcess = nullptr;
+        }
+        trayCheck();
+        check(!trayAppIcon(1) && !trayAppIcon(2), "the app's icons leave with it");
+    }});
+
+    section("tray-foreign");
+    // 4г+++. Меню не Win32 настоящих программ (platform/ForeignMenu): Discord (Electron), Steam (CEF), EarTrumpet (WPF) —
+    // если они запущены. Их меню — нашим стеклом, своё на экране не появляется и закрывается, пустая область с окна их
+    // меню снимается; у Steam выбирается «Friends» (окно друзей и так открыто — только выходит вперёд). Остальное не жмём
+    auto foreignIcon = [this](const wchar_t* exe) -> const TrayIcon* {
+        for (const TrayIcon& i : trayHost_.icons()) {
+            const size_t slash = i.exePath.find_last_of(L'\\');
+            if (i.shown() && i.callback && _wcsicmp(i.exePath.c_str() + (slash == std::wstring::npos ? 0 : slash + 1), exe) == 0) return &i;
+        }
+        return nullptr;
+    };
+    auto rightClickIcon = [this](const TrayIcon& icon) {
+        const RECT& m = dockMonitor_.rect;
+        const RECT r{m.right - 320, m.top, m.right - 296, m.top + 24};
+        const POINT at{(r.left + r.right) / 2, r.bottom};
+        trayPress(bars_.empty() ? nullptr : bars_.front().get(), false, icon, true, r);
+        trayHost_.mouse(icon, WM_RBUTTONDOWN, at);
+        trayHost_.mouse(icon, WM_RBUTTONUP, at);
+        trayRelease(icon, true);
+    };
+    auto foreignShown = std::make_shared<int>(0);
+    for (const wchar_t* exe : {L"discord.exe", L"steam.exe", L"eartrumpet.exe"}) {
+        const std::string name = narrow(exe);
+        S.push_back({300, [=]() mutable {
+            menus_.closeAll(false);
+            if (const TrayIcon* icon = foreignIcon(exe)) rightClickIcon(*icon);
+            else note(name + " is not running — skipped");
+        }});
+        S.push_back({1500, [=]() mutable {
+            if (!foreignIcon(exe)) return;
+            MenuPanel* p = menus_.panelAt(0);
+            std::string titles;
+            for (int i = 0; p && i < p->count(); ++i) {
+                const MenuItem& it = p->item(i);
+                titles += (it.separator ? std::string("—") : narrow(it.title)) + (it.enabled ? "" : " (grey)") + (it.checked ? " (✓)" : "") + " | ";
+            }
+            note(name + " items: " + titles);
+            check(menus_.tracking() && p && p->count() >= 3, name + ": its menu shows as our glass menu");
+            ++*foreignShown;
+            shoot(L"tray-foreign-" + std::wstring(exe), "m");
+        }});
+        S.push_back({100, [=]() mutable {
+            if (!foreignIcon(exe) || !menus_.tracking()) return;
+            // Steam: «Friends» — стрелками до него и Enter, как с клавиатуры
+            MenuPanel* p = menus_.panelAt(0);
+            int downs = 0, at = -1;
+            for (int i = 0; p && i < p->count() && at < 0; ++i) {
+                if (p->item(i).selectable()) ++downs;
+                if (p->item(i).title == L"Friends") at = i;
+            }
+            if (name == "steam.exe" && at >= 0) {
+                for (int i = 0; i < downs; ++i) menus_.testKey(VK_DOWN);
+                menus_.testKey(VK_RETURN);
+            } else {
+                menus_.testKey(VK_ESCAPE);
+            }
+        }});
+        S.push_back({1600, [=]() mutable {
+            if (!foreignIcon(exe)) return;
+            check(!menus_.tracking(), name + ": our menu closes");
+            check(nativeMenus_.testConcealed() == 0, name + ": its own menu is closed and visible again for the next time (region removed)");
+            if (name == "steam.exe") check(nativeMenus_.testChosen() > 0, "steam.exe: choosing «Friends» runs Steam's own item (menu reopened hidden, Invoke)");
+        }});
+    }
+    S.push_back({100, [=]() mutable { note("apps with a non-Win32 tray menu checked: " + std::to_string(*foreignShown)); }});
+
+    section("taskbar");
+    // [M] Бета-тестер: Windows «откатывает» автоскрытие панели задач — спрятанная панель снова держит место внизу, и
+    // строка меню и Dock ломаются. Выключаем его, как «Параметры» Windows, — оболочка должна сразу включить его снова,
+    // и рабочая область — вернуться
+    auto workBefore = std::make_shared<RECT>();
+    S.push_back({200, [=]() mutable {
+        if (!taskbar_.hidden()) {
+            note("the taskbar is not hidden by this instance - skipped");
+            return;
+        }
+        MONITORINFO mi{sizeof(mi)};
+        GetMonitorInfoW(dockMonitor_.handle, &mi);
+        *workBefore = mi.rcWork;
+        APPBARDATA abd{sizeof(abd)};
+        abd.hWnd = TrayHost::explorerTray();
+        abd.lParam = ABS_ALWAYSONTOP;
+        SHAppBarMessage(ABM_SETSTATE, &abd);
+    }});
+    S.push_back({1500, [=]() mutable {
+        if (!taskbar_.hidden()) return;
+        APPBARDATA abd{sizeof(abd)};
+        const bool on = (SHAppBarMessage(ABM_GETSTATE, &abd) & ABS_AUTOHIDE) != 0;
+        MONITORINFO mi{sizeof(mi)};
+        GetMonitorInfoW(dockMonitor_.handle, &mi);
+        note("work area bottom: before " + std::to_string(workBefore->bottom) + ", now " + std::to_string(mi.rcWork.bottom));
+        check(on, "Windows turned taskbar auto-hide off - the shell turns it on again");
+        check(mi.rcWork.bottom == workBefore->bottom, "…and the hidden taskbar holds no space at the bottom again");
+        if (!on) { // не вышло — вернуть как было, не оставлять пользователю панель без автоскрытия
+            abd.hWnd = TrayHost::explorerTray();
+            abd.lParam = ABS_AUTOHIDE;
+            SHAppBarMessage(ABM_SETSTATE, &abd);
+        }
+    }});
+
+    section("appbar");
+    // 4г+++. Резерв места строки меню у Проводника (AppBar). [M] Второй ПК пользователя: «окна открываются до края
+    // экрана, а не до строки меню — браузер не свернуть, вкладки не нажать». Резерв живёт в Проводнике и пропадает после
+    // его перезапуска. Здесь его отнимаем сами (ABM_REMOVE за Проводник), разворачиваем окно во весь экран — и оболочка
+    // должна встать обратно и подвинуть развёрнутое окно под строку меню
+    auto workTop = [this]() -> LONG {
+        MONITORINFO mi{sizeof(mi)};
+        return !bars_.empty() && GetMonitorInfoW(bars_.front()->monitor().handle, &mi) ? mi.rcWork.top - mi.rcMonitor.top : -1;
+    };
+    auto barHeight = [this]() -> LONG { return bars_.empty() ? 0 : bars_.front()->screenBottom() - bars_.front()->monitor().rect.top; };
+    S.push_back({300, [=]() mutable {
+        if (bars_.empty()) return;
+        // Каждый монитор: строка меню держит своё место (второй монитор тоже — там Проводник «принимал» резерв молча)
+        for (auto& b : bars_) {
+            MONITORINFO mi{sizeof(mi)};
+            GetMonitorInfoW(b->monitor().handle, &mi);
+            const LONG top = mi.rcWork.top - mi.rcMonitor.top, h = b->screenBottom() - b->monitor().rect.top;
+            note("monitor " + narrow(b->monitor().device) + ": work area top " + std::to_string(top) + ", bar " + std::to_string(h) +
+                 ", bottom " + std::to_string(mi.rcMonitor.bottom - mi.rcWork.bottom));
+            check(top >= h, "the work area starts below the menu bar on " + narrow(b->monitor().device));
+        }
+        AppBar::suspendVerifyForTest(true);
+        APPBARDATA abd{sizeof(abd)};
+        abd.hWnd = bars_.front()->testAppBarWindow();
+        SHAppBarMessage(ABM_REMOVE, &abd); // так Проводник «забывает» резерв, когда перезапускается
+    }});
+    S.push_back({500, [=]() mutable {
+        if (bars_.empty()) return;
+        note("work area top after explorer forgot the bar: " + std::to_string(workTop()));
+        check(workTop() < barHeight(), "…without the reservation windows would reach the top edge (the reported bug)");
+        const RECT& mr = bars_.front()->monitor().rect;
+        testWindow_ = CreateWindowExW(0, L"TahoeShell.TestWindow", L"Тестовое окно TahoeShell", WS_OVERLAPPEDWINDOW, mr.left + 200,
+                                      mr.top + 200, 600, 400, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+        ShowWindow(testWindow_, SW_SHOWMAXIMIZED);
+    }});
+    S.push_back({400, [=]() mutable {
+        RECT r{};
+        if (testWindow_) GetWindowRect(testWindow_, &r);
+        note("maximized window top (no reservation): " + std::to_string(r.top - (bars_.empty() ? 0 : bars_.front()->monitor().rect.top)));
+        AppBar::suspendVerifyForTest(false);
+        AppBar::verifyAll("self-test");
+    }});
+    S.push_back({900, [=]() mutable {
+        if (bars_.empty()) return;
+        check(workTop() >= barHeight(), "the shell notices and takes its strip back");
+        RECT r{}, vis{};
+        if (testWindow_) {
+            GetWindowRect(testWindow_, &r);
+            if (FAILED(DwmGetWindowAttribute(testWindow_, DWMWA_EXTENDED_FRAME_BOUNDS, &vis, sizeof(vis)))) vis = r;
+        }
+        const LONG top = vis.top - bars_.front()->monitor().rect.top;
+        note("maximized window visible top after repair: " + std::to_string(top));
+        check(testWindow_ && IsZoomed(testWindow_) && top >= barHeight(), "…and the already maximized window moves below the menu bar");
+        if (testWindow_) DestroyWindow(testWindow_);
+        testWindow_ = nullptr;
+    }});
+
+    section("jumplist");
+    // 4в++. Списки переходов программ (platform/JumpLists) — пункты программы в меню её значка в Dock. Тестовый список
+    // создаёт сам Windows — так же, как программы (ICustomDestinationList: задачи и свой раздел), читаем его своим
+    // разбором (сумма имени файла, формат, ярлыки) и удаляем
+    S.push_back({200, [=]() mutable {
+        const wchar_t* appId = L"TahoeShell.SelfTest.JumpList";
+        wchar_t exe[MAX_PATH * 2] = {};
+        GetModuleFileNameW(nullptr, exe, (DWORD)std::size(exe));
+        ComPtr<ICustomDestinationList> list;
+        ComPtr<IObjectCollection> tasks, links;
+        bool made = SUCCEEDED(CoCreateInstance(CLSID_DestinationList, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&list))) &&
+                    SUCCEEDED(CoCreateInstance(CLSID_EnumerableObjectCollection, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&tasks))) &&
+                    SUCCEEDED(CoCreateInstance(CLSID_EnumerableObjectCollection, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&links)));
+        auto link = [&](const wchar_t* title, const wchar_t* args) -> ComPtr<IShellLinkW> {
+            ComPtr<IShellLinkW> l;
+            ComPtr<IPropertyStore> ps;
+            if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&l))) || FAILED(l.As(&ps))) return nullptr;
+            l->SetPath(exe);
+            l->SetArguments(args);
+            PROPVARIANT v;
+            InitPropVariantFromString(title, &v);
+            ps->SetValue(PKEY_Title, v);
+            PropVariantClear(&v);
+            ps->Commit();
+            return l;
+        };
+        if (made) {
+            list->SetAppID(appId);
+            UINT slots = 0;
+            ComPtr<IObjectArray> removed;
+            made = SUCCEEDED(list->BeginList(&slots, IID_PPV_ARGS(&removed)));
+            for (auto [t, a] : {std::pair{L"Новое окно", L"--jump new"}, std::pair{L"Новое тестовое окно...", L"--jump private"}})
+                if (auto l = link(t, a)) tasks->AddObject(l.Get());
+            if (auto l = link(L"Пример раздела", L"--jump section")) links->AddObject(l.Get());
+            ComPtr<IObjectArray> ta, la;
+            tasks.As(&ta);
+            links.As(&la);
+            made = made && SUCCEEDED(list->AddUserTasks(ta.Get())) && SUCCEEDED(list->AppendCategory(L"Тестовый раздел", la.Get())) &&
+                   SUCCEEDED(list->CommitList());
+        }
+        check(made, "Windows writes a test jump list (ICustomDestinationList, as programs do)");
+        const JumpList jl = jumplist::read({appId}, L"");
+        note("file " + narrow(jumplist::fileNameFor(appId)) + ": tasks " + std::to_string(jl.tasks.size()) + ", sections " +
+             std::to_string(jl.categories.size()));
+        check(jl.tasks.size() == 2 && jl.tasks[0].title == L"Новое окно" && jl.tasks[0].args == L"--jump new" &&
+                  _wcsicmp(jl.tasks[0].path.c_str(), exe) == 0,
+              "…we find it by the app id and read its tasks: title, program, arguments");
+        check(jl.categories.size() == 1 && jl.categories[0].title == L"Тестовый раздел" && jl.categories[0].items.size() == 1 &&
+                  jl.categories[0].items[0].title == L"Пример раздела",
+              "…and the program's own section");
+        if (list) list->DeleteList(appId);
+        check(jumplist::read({appId}, L"").empty(), "…and it is gone once the program deletes it");
+        // Меню значка настоящей программы с таким списком (Chrome, Zen, Claude, Discord…) — снимок, если она есть в Dock
+        auto t = dock_.testInfo();
+        for (size_t k = 0; k < t.names.size(); ++k)
+            for (const wchar_t* name : {L"Zen", L"Google Chrome", L"Chrome", L"Claude", L"Discord"})
+                if (t.names[k] == name) {
+                    dock_.testMouse(WM_RBUTTONUP, (t.icons[k].cx() - t.platter.x) / t.platter.w);
+                    note("opened the Dock menu of " + narrow(name));
+                    return;
+                }
+    }});
+    S.push_back({500, [=]() mutable {
+        if (MenuPanel* p = menus_.panelAt(0)) {
+            std::string titles;
+            for (int i = 0; i < p->count(); ++i) titles += (p->item(i).separator ? std::string("—") : narrow(p->item(i).title)) +
+                                                           (p->item(i).hasSubmenu() ? " ›" : "") + " | ";
+            note("its menu: " + titles);
+            shoot(L"dock-jumplist", "m");
+        }
+    }});
+    S.push_back({300, [=]() mutable { menus_.closeAll(false); }});
+
     section("dock-settings-menu");
     // 4в+. Меню Dock: правый клик по разделителю
     S.push_back({200, [=]() mutable {
@@ -973,6 +1340,33 @@ void App::startSelfTest() {
         shoot(L"dock-settings-menu", "m");
     }});
     S.push_back({300, [=]() mutable { menus_.closeAll(false); }});
+
+    section("dock-adopt");
+    // Окно, свёрнутое мимо Dock (здесь — показано сразу свёрнутым, как главное окно Steam из трея): через App::kAdoptMs —
+    // миниатюра без кадра (карточка со значком программы); развернули — миниатюра уходит. [M] Пользователь: у Steam
+    // главное окно свёрнуто, открыт список друзей — «программу через Dock не открыть»
+    auto adoptBase = std::make_shared<int>(0);
+    S.push_back({200, [=]() mutable {
+        const RECT& mr = dockMonitor_.rect;
+        *adoptBase = dock_.testInfo().windowItems;
+        testWindow_ = CreateWindowExW(0, L"TahoeShell.TestWindow", L"Тестовое окно TahoeShell", WS_OVERLAPPEDWINDOW, mr.left + 300,
+                                      mr.top + 200, 720, 450, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+        ShowWindow(testWindow_, SW_SHOWMINNOACTIVE);
+    }});
+    S.push_back({2300, [=]() mutable {
+        note("window thumbnails: " + std::to_string(*adoptBase) + " -> " + std::to_string(dock_.testInfo().windowItems));
+        // Не меньше одной: свёрнутые окна пользователя получают карточки тем же порядком
+        check(testWindow_ && IsIconic(testWindow_) && dock_.ownsWindow(testWindow_) && dock_.testInfo().windowItems >= *adoptBase + 1,
+              "a window minimized past the Dock gets its thumbnail (no picture: a window card with the app icon)");
+        shoot(L"dock-adopted", "d");
+        activateWindow(testWindow_);
+    }});
+    S.push_back({1200, [=]() mutable {
+        check(testWindow_ && !IsIconic(testWindow_), "clicking it restores the window");
+        check(!dock_.ownsWindow(testWindow_), "…and the thumbnail leaves the Dock");
+        if (testWindow_) DestroyWindow(testWindow_);
+        testWindow_ = nullptr;
+    }});
 
     section("genie");
     // 4г+. Сворачивание окна «в Dock»: своё тестовое окно → миниатюра справа → развернуть → миниатюра исчезла
@@ -1136,6 +1530,7 @@ void App::startSelfTest() {
     // «призрак» (растворение Windows) проверяет --genie-lab. Окно самопроверки — в потоке самой оболочки: пока оно
     // сворачивается, поток занят, и события разбираются позже, чем у настоящей программы (кадр без окна — у проверки, не у
     // оболочки). Поэтому — «чужое» окно в своём потоке (ForeignWindow), сплошного цвета
+    S.push_back({100, [=]() mutable { clickForForeground(); }}); // право вывести «чужое» окно вперёд (замок переднего плана)
     S.push_back({300, [=]() mutable {
         DestroyWindow(testWindow_);
         testWindow_ = nullptr;
@@ -1164,14 +1559,26 @@ void App::startSelfTest() {
         GetWindowRect(g_foreign.hwnd(), &r);
         return MAKELPARAM((SHORT)(r.right - 60), (SHORT)(r.top + 60)); // ниже заголовка — HTCLIENT, как у Discord и Steam
     };
+    // Точку нажатия закрывает чужое окно «поверх всех» (у пользователя — окно Claude): нажатие ушло бы ему, проверять нечего
+    auto coveredBy = std::make_shared<std::string>();
     S.push_back({150, [=]() mutable {
         captures_.want(g_foreign.hwnd(), 0);
-        minimizeSoon(0, pressAt());
+        const LPARAM at = pressAt();
+        const POINT p{GET_X_LPARAM(at), GET_Y_LPARAM(at)};
+        HWND w = WindowFromPoint(p);
+        HWND root = w ? GetAncestor(w, GA_ROOT) : nullptr;
+        coveredBy->clear();
+        if (root && root != g_foreign.hwnd()) {
+            *coveredBy = narrow(exeOf(root));
+            note("the test window's corner is covered by an always-on-top window of " + *coveredBy + " — press checks skipped");
+        }
+        minimizeSoon(0, at);
     }});
     S.push_back({60, [=]() mutable {
         // [M] Подкладка: Windows убирает окно с экрана раньше, чем сообщает о сворачивании, — картинка, показанная по
         // событию, в каждом 5–10-м сворачивании опаздывала на кадр (самопроверка, --genie-lab); лежащая под окном — нет
-        if (!noScreen) check(dock_.testInfo().genieUnderlay, "pressing near the top right of the window lays its picture under it (in case it minimizes now)");
+        if (!noScreen && coveredBy->empty())
+            check(dock_.testInfo().genieUnderlay, "pressing near the top right of the window lays its picture under it (in case it minimizes now)");
         minimizeSoon(2, pressAt());
         if (!noScreen) g_foreign.minimize();
     }});
@@ -1208,7 +1615,7 @@ void App::startSelfTest() {
             detail += b;
         }
         note("frames (ms after the minimize, ! — no window in the middle):" + detail);
-        check(frames >= 3 && gaps == 0, "…and no screen frame without the window or its picture (no blink)");
+        if (coveredBy->empty()) check(frames >= 3 && gaps == 0, "…and no screen frame without the window or its picture (no blink)");
     }});
     S.push_back({1000, [=]() mutable {
         check(!dock_.testInfo().genie && IsIconic(g_foreign.hwnd()), "…and it finishes with the window minimized");
@@ -1245,8 +1652,9 @@ void App::startSelfTest() {
     S.push_back({300, [=]() mutable {
         if (noScreen) return;
         const auto t = dock_.testInfo();
-        check(t.genie && t.geniePrepared && !t.genieStandIn,
-              "…and the next press of that button prepares the genie in advance, like a standard minimize button");
+        if (coveredBy->empty())
+            check(t.genie && t.geniePrepared && !t.genieStandIn,
+                  "…and the next press of that button prepares the genie in advance, like a standard minimize button");
     }});
     // [M] Подкладка не остаётся на виду, если окно не свернулось: нажали не по «Свернуть» (её убирают после отпускания),
     // окно сдвинулось само, спряталось само (как закрытое) — сторож убирает её сразу. Нажатие — не там, где запомненная
@@ -1285,7 +1693,7 @@ void App::startSelfTest() {
     S.push_back({500, [=]() mutable {
         if (noScreen) return;
         minimizeSoon(0, pressElse());
-        check(dock_.testInfo().genieUnderlay, "…a press elsewhere in that corner lays it under the window too");
+        if (coveredBy->empty()) check(dock_.testInfo().genieUnderlay, "…a press elsewhere in that corner lays it under the window too");
         minimizeSoon(2, pressElse());
     }});
     S.push_back({500, [=]() mutable {
@@ -1393,10 +1801,42 @@ void App::startSelfTest() {
         check(GetTickCount64() - *destroyedAt < 2500, "destroying a captured window does not block the UI thread");
     }});
 
+    section("minimize-hook");
+    // [M] Крючок сворачивания (hook/, MinimizeGate): окно сворачивают пунктом «Свернуть» меню заголовка (WM_SYSCOMMAND,
+    // SC_MINIMIZE — без нажатия, о котором знает хук мыши; так же — Win+D и программа сама) — Windows спрашивает оболочку
+    // до сворачивания, и картинка окна уже на месте, когда окно исчезает (без крючка — только по событию, когда окна уже
+    // нет). «Чужое» окно в своём потоке — на крючке, как поток настоящей программы (TahoeHookHost ставит его так же)
+    auto gateBefore = std::make_shared<int>(0);
+    auto hookItems = std::make_shared<int>(0);
+    S.push_back({100, [=]() mutable { clickForForeground(); }});
+    S.push_back({300, [=]() mutable {
+        const RECT& mr = dockMonitor_.rect;
+        const RECT r{mr.left + 260, mr.top + 180, mr.left + 860, mr.top + 600};
+        if (g_foreign.start(r, RGB(60, 90, 200))) {
+            check(gate_.hookThread(GetWindowThreadProcessId(g_foreign.hwnd(), nullptr)), "the minimize hook (TahoeHook.dll) is set on the window's thread");
+            activateWindowNow(g_foreign.hwnd());
+        }
+    }});
+    S.push_back({900, [=]() mutable { // кадр захвата окна успел прийти — картинке есть из чего взяться
+        *gateBefore = gatePictures_;
+        *hookItems = dock_.testInfo().windowItems;
+        PostMessageW(g_foreign.hwnd(), WM_SYSCOMMAND, SC_MINIMIZE, 0);
+    }});
+    S.push_back({1000, [=]() mutable {
+        HWND w = g_foreign.hwnd();
+        check(gatePictures_ == *gateBefore + 1, "the title menu's Minimize asks TahoeShell first: the window's picture is up before it disappears");
+        const auto info = dock_.testInfo();
+        check(IsIconic(w) && info.windowItems == *hookItems + 1, "…the window goes into its Dock thumbnail");
+        check(!info.genieStandIn, "…from the picture put up beforehand, not one shown after the window had gone");
+        gate_.unhookThread(GetWindowThreadProcessId(w, nullptr));
+        g_foreign.stop();
+    }});
+
     section("dock-hide");
     // «Скрыть» [M] (⌘H у Mac): окна программы исчезают без миниатюр в Dock, щелчок по значку возвращает их. «Чужое» окно
     // в своём потоке — как настоящая программа
     auto hideItems = std::make_shared<int>(0);
+    S.push_back({100, [=]() mutable { clickForForeground(); }}); // право вывести «чужое» окно вперёд (замок переднего плана)
     S.push_back({300, [=]() mutable {
         const RECT& mr = dockMonitor_.rect;
         const RECT r{mr.left + 200, mr.top + 160, mr.left + 760, mr.top + 560};
@@ -1785,6 +2225,8 @@ void App::startSelfTest() {
     section("cc-elements");
     // 4ж. Элементы управления: все элементы в Пункте управления, галерея «Изменить элементы управления», режим правки
     // (добавить, убрать, перетащить из галереи), элемент в строке меню. Всё — только в памяти (user.json не трогаем)
+    auto shotBefore = std::make_shared<std::pair<int, int>>(-1, -1);  // «Снимок экрана» до «Размер → Средний»
+    auto focusBefore = std::make_shared<std::pair<int, int>>(-1, -1); // и «Фокусирование» (сосед в стандартной раскладке)
     S.push_back({200, [=]() mutable {
         std::vector<ModuleSlot> all;
         for (const ControlInfo& c : controlCatalog()) all.push_back(ModuleSlot{c.key, sizeKey(c.gallerySize)});
@@ -1997,7 +2439,10 @@ void App::startSelfTest() {
         cc_.testModuleCell(ControlId::Sound, dc, sRow);
         check(col == 0 && row == 4 && dRow == 5 && sRow == 6, "dropping on an occupied place pushes the modules below down");
         cc_.requestSnapshot(dir + L"cc-edit-pushed.png", nullptr);
-        // Меню «Размер»: «Снимок экрана» 1×1 → 2×1 — растёт вправо, «Фокусирование», которое он накрыл, съезжает вниз
+        // Меню «Размер»: «Снимок экрана» 1×1 → 2×1 — растёт вправо (у правого края — влево), то, что он накрыл, съезжает вниз.
+        // Раскладка — пользователя (самопроверка читает его Пункт управления): где элемент и сосед — запоминаем
+        cc_.testModuleCell(ControlId::Screenshot, shotBefore->first, shotBefore->second);
+        cc_.testModuleCell(ControlId::Focus, focusBefore->first, focusBefore->second);
         cc_.setModuleSize(ControlId::Screenshot, ControlSize::Medium);
     }});
     S.push_back({110, [=]() mutable {
@@ -2009,8 +2454,16 @@ void App::startSelfTest() {
         ControlSize size = ControlSize::Small;
         cc_.testModuleCell(ControlId::Screenshot, col, row, &size);
         cc_.testModuleCell(ControlId::Focus, fc, fr);
-        check(size == ControlSize::Medium && col == 1 && row == 3, "«Size → Medium» makes the control 2×1 in place");
-        check(fr == 4 && fc == 2, "a resized control pushes the module it covers down");
+        const int was = shotBefore->first, wasRow = shotBefore->second;
+        note("screenshot was at " + std::to_string(was) + "," + std::to_string(wasRow) + ", now " + std::to_string(col) + "," +
+             std::to_string(row) + "; focus was at " + std::to_string(focusBefore->first) + "," + std::to_string(focusBefore->second) +
+             ", now " + std::to_string(fc) + "," + std::to_string(fr));
+        check(size == ControlSize::Medium && row == wasRow && (col == was || (was == 3 && col == 2)),
+              "«Size → Medium» makes the control 2×1 in place (towards the free side at the right edge)");
+        // Сосед, на чьё место он вырос (стандартная раскладка: «Фокусирование» справа), — ниже; не было соседа — проверять нечего
+        const bool covered = focusBefore->second == wasRow && focusBefore->first == (col == was ? was + 1 : was - 1);
+        if (covered) check(fr > wasRow && fc == focusBefore->first, "a resized control pushes the module it covers down");
+        else note("nothing stood where it grew — no module to push down");
         cc_.requestSnapshot(dir + L"cc-resize-medium.png", nullptr);
         cc_.setModuleSize(ControlId::Screenshot, ControlSize::Large);
     }});
@@ -2144,7 +2597,10 @@ void App::startSelfTest() {
     S.push_back({200, [=]() mutable {
         std::error_code ec;
         std::filesystem::create_directories(tmp + L"\\Папка\\вложенная", ec);
-        std::filesystem::copy_file(dir + L"gallery.png", tmp + L"\\картинка.png", std::filesystem::copy_options::overwrite_existing, ec);
+        // Картинка — снимок части экрана здесь же (раздел не опирается на снимки других разделов)
+        const RECT& mr = dockMonitor_.rect;
+        if (!saveScreenPng(dev_, RECT{mr.left, mr.top, mr.left + 480, mr.top + 320}, tmp + L"\\картинка.png"))
+            std::filesystem::copy_file(dir + L"gallery.png", tmp + L"\\картинка.png", std::filesystem::copy_options::overwrite_existing, ec);
         writeAll(tmp + L"\\файл.txt", "TahoeShell");
         writeAll(tmp + L"\\Папка\\вложенная\\мелочь.txt", "Finder");
         // 200 КБ текста — сжатию есть что искать и окну 32 КБ — куда сдвигаться
@@ -2311,6 +2767,15 @@ void App::startSelfTest() {
     S.push_back({1500, [=]() mutable {
         check(quickLook_.isOpen(), "«Quick Look» opens a preview window");
         quickLook_.requestSnapshot(dir + L"quick-look.png", nullptr);
+        requestFrame();
+    }});
+    // [M] Мониторы сменились при открытом окне (расстановка, разрешение, монитор проснулся): фоны стекла пересоздаются —
+    // окно остаётся открытым на новом фоне. С прежним (удалённым) оно читало чужую область — так падали «Системные
+    // настройки» 27.10.2026 (crash.dmp: Backdrop::regionAverage)
+    S.push_back({200, [=]() mutable { checkMonitors(true); }});
+    S.push_back({600, [=]() mutable {
+        check(quickLook_.isOpen(), "monitors rebuilt with Quick Look open: the window stays open on the new backdrop");
+        quickLook_.requestSnapshot(dir + L"quick-look-after-monitors.png", nullptr);
         requestFrame();
     }});
     S.push_back({400, [=]() mutable {

@@ -81,6 +81,8 @@ enum : UINT {
     WM_APP_GENIE_WATCHED,   // сторож сворачиваний показал картинку окна (lParam) — Dock проверит, что «Джинн» её подхватил
     WM_APP_SETUP,           // ассистент первого запуска: установка сделала шаг (setup/SetupInstall)
     WM_APP_STATS,           // новые показания «Системы» (platform/SystemStats)
+    WM_APP_NATIVEMENU,      // меню значка трея (platform/NativeMenus: wParam — событие, lParam — номер ожидания)
+    WM_APP_COMMIT,          // отложенный Commit общего устройства DirectComposition (render/Device::deferCommit)
 };
 
 struct RectF {

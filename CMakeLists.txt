@@ -9,12 +9,28 @@ file(GLOB_RECURSE TAHOE_SOURCES CONFIGURE_DEPENDS
     ${CMAKE_SOURCE_DIR}/src/*.cpp
     ${CMAKE_SOURCE_DIR}/src/*.h)
 
+# Версия — число коммитов (как номер выпуска на GitHub, tools/release.ps1) и коммит; вшивается в exe (VERSIONINFO и
+# core/Version) — обновлятор сверяет установленную программу по самому exe. Выпуск может задать её явно
+if(DEFINED TAHOE_VERSION_OVERRIDE)
+    set(TAHOE_VERSION ${TAHOE_VERSION_OVERRIDE})
+else()
+    execute_process(COMMAND git rev-list --count HEAD WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+                    OUTPUT_VARIABLE TAHOE_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET RESULT_VARIABLE TAHOE_GIT_RC)
+    if(NOT TAHOE_GIT_RC EQUAL 0 OR TAHOE_VERSION STREQUAL "")
+        set(TAHOE_VERSION 0)
+    endif()
+endif()
+execute_process(COMMAND git rev-parse --short=10 HEAD WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+                OUTPUT_VARIABLE TAHOE_COMMIT OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+configure_file(${CMAKE_SOURCE_DIR}/res/TahoeVersion.h.in ${CMAKE_BINARY_DIR}/generated/TahoeVersion.h @ONLY)
+message(STATUS "TahoeShell version ${TAHOE_VERSION} (${TAHOE_COMMIT})")
+
 add_executable(TahoeShell WIN32
     ${TAHOE_SOURCES}
     res/app.rc
     res/app.manifest)
 
-target_include_directories(TahoeShell PRIVATE src res shaders)
+target_include_directories(TahoeShell PRIVATE src res shaders ${CMAKE_BINARY_DIR}/generated)
 target_compile_definitions(TahoeShell PRIVATE
     UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN
     _WIN32_WINNT=0x0A00)
@@ -33,6 +49,22 @@ target_link_options(TahoeShell PRIVATE /DEBUG /MAP /OPT:REF /OPT:ICF)
 # Шейдер вшивается в exe как ресурс (res/app.rc) — пересобирать при изменении.
 set_property(SOURCE res/app.rc APPEND PROPERTY OBJECT_DEPENDS
     ${CMAKE_SOURCE_DIR}/shaders/glass.hlsl)
+
+# Крючок сворачивания в программах (hook/): 64-битный — здесь же, 32-битный — отдельной сборкой Win32. Всё — рядом с exe
+target_include_directories(TahoeShell PRIVATE hook)
+set(TAHOE_HOOK_OUT ${CMAKE_BINARY_DIR})
+add_subdirectory(hook)
+include(ExternalProject)
+ExternalProject_Add(TahoeHook32
+    SOURCE_DIR ${CMAKE_SOURCE_DIR}/hook
+    BINARY_DIR ${CMAKE_BINARY_DIR}/hook32
+    CMAKE_GENERATOR ${CMAKE_GENERATOR}
+    CMAKE_GENERATOR_PLATFORM Win32
+    CMAKE_ARGS -DTAHOE_HOOK_OUT=${CMAKE_BINARY_DIR}
+    BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --config $<CONFIG>
+    INSTALL_COMMAND ""
+    BUILD_ALWAYS TRUE)
+add_dependencies(TahoeShell TahoeHookDll TahoeHookHost TahoeHook32)
 
 # Конфиги рядом с exe
 add_custom_command(TARGET TahoeShell POST_BUILD

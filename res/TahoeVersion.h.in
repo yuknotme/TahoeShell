@@ -1,0 +1,8 @@
+// Создаётся CMake при каждой настройке сборки (CMakeLists.txt): номер версии — число коммитов, как у выпусков на GitHub
+// (tools/release.ps1). По нему обновлятор (tools/update.ps1) узнаёт, какая программа стоит на самом деле, — по самому exe,
+// а не по update.json рядом с ним
+#pragma once
+#define TAHOE_VERSION @TAHOE_VERSION@
+#define TAHOE_VERSION_WSTR L"@TAHOE_VERSION@"
+#define TAHOE_FILEVERSION_STR "1.0.@TAHOE_VERSION@.0"
+#define TAHOE_COMMIT_WSTR L"@TAHOE_COMMIT@"

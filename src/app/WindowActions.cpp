@@ -3,8 +3,10 @@
 #include "app/App.h"
 #include "core/Log.h"
 #include "core/Paths.h"
+#include "HookProtocol.h"
 #include "platform/DesktopShell.h"
 #include "platform/InputHooks.h"
+#include "platform/Launcher.h"
 
 namespace tahoe {
 
@@ -88,7 +90,7 @@ void App::missionShortcut(int action) {
     }
     TLOG("mission shortcut: %d", action);
     if (action == 1) pressKeys({VK_LWIN, VK_TAB});      // Mission Control → Представление задач
-    else if (action == 3) pressKeys({VK_LWIN, 'D'});    // Показать рабочий стол (повторно — вернуть окна)
+    else if (action == 3) showDesktop('D');             // Показать рабочий стол (повторно — вернуть окна)
 }
 
 void App::hotCorner(int corner, bool enter) {
@@ -108,7 +110,7 @@ void App::hotCorner(int corner, bool enter) {
     if (!enter || a.empty()) return;
     TLOG("hotcorner: %d %s", corner, a.c_str());
     if (a == "missionControl") pressKeys({VK_LWIN, VK_TAB});        // Представление задач
-    else if (a == "desktop") pressKeys({VK_LWIN, 'D'});             // показать рабочий стол (повторно — вернуть окна)
+    else if (a == "desktop") showDesktop('D');                     // показать рабочий стол (повторно — вернуть окна)
     else if (a == "notifications") pressKeys({VK_LWIN, 'N'});       // центр уведомлений
     else if (a == "apps") showSpotlightApps();                      // как у Mac Tahoe: «Приложения» — программы в Spotlight
     else if (a == "screensaver") DefWindowProcW(wnd_, WM_SYSCOMMAND, SC_SCREENSAVE, 0);
@@ -122,7 +124,90 @@ bool App::prepareMinimize(HWND w, DWORD timeoutMs) {
     if (!root || !(GetWindowLongPtrW(root, GWL_STYLE) & WS_MINIMIZEBOX)) return false;
     if (!dockFor(root).prepareMinimize(root, timeoutMs)) return false;
     SetTimer(wnd_, kTimerGenie, timeoutMs + 20, nullptr);
+    untopForGenie(root);
     return true;
+}
+
+// [M] Свернули окно — Windows делает активным следующее; окно «поверх всех» (у пользователя — Claude) при этом встаёт
+// наверх своего слоя, над картинкой «Джинна», и закрывало её на кадр-другой (--genie-lab: кадр +17 мс — окно Claude
+// поверх воронки; Dock возвращал её наверх только по событию о смене активного окна). Окно сворачивается после
+// подготовки — до этого чужие окна «поверх всех», которые заходят на монитор окна, — в обычный слой: активное встанет под
+// картинку. Вернуть — когда «Джинн» доиграл (retop); упавшая оболочка оставила бы их в обычном слое — не страшно
+void App::untopForGenie(HWND minimizing) {
+    const HMONITOR mon = MonitorFromWindow(minimizing, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{sizeof(mi)};
+    if (!GetMonitorInfoW(mon, &mi)) return;
+    const DWORD self = GetCurrentProcessId();
+    std::vector<HWND> list;
+    for (HWND h = GetTopWindow(nullptr); h; h = GetWindow(h, GW_HWNDNEXT)) {
+        const LONG ex = GetWindowLongW(h, GWL_EXSTYLE);
+        if (!(ex & WS_EX_TOPMOST)) break; // слой «поверх всех» — в начале порядка окон
+        if (h == minimizing || !IsWindowVisible(h) || IsIconic(h) || (ex & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT))) continue;
+        DWORD pid = 0;
+        GetWindowThreadProcessId(h, &pid);
+        RECT r{}, x{};
+        BOOL cloaked = FALSE;
+        DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof(cloaked));
+        if (pid == self || cloaked || IsHungAppWindow(h) || !GetWindowRect(h, &r) || !IntersectRect(&x, &r, &mi.rcMonitor)) continue;
+        if (std::find(untopped_.begin(), untopped_.end(), h) == untopped_.end()) list.push_back(h);
+    }
+    for (HWND h : list) {
+        if (!SetWindowPos(h, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER)) continue;
+        untopped_.push_back(h);
+        TLOG("genie: always-on-top window %p goes to the normal layer while the genie plays", (void*)h);
+    }
+    if (!untopped_.empty()) SetTimer(wnd_, kTimerRetop, (UINT)(cfg_.motion().dock.genie.duration * 1000) + 300, nullptr);
+}
+
+void App::retop(bool now) {
+    bool busy = false;
+    forDocks([&busy](Dock& d) { busy |= d.genieActive() || d.minimizeWaiting(); });
+    if (busy && !now) return; // «Джинн» ещё идёт — будильник придёт снова
+    KillTimer(wnd_, kTimerRetop);
+    // Сразу (не асинхронно): следом Dock встаёт над ними — иначе окно вернулось бы наверх уже после него
+    for (HWND h : untopped_)
+        if (IsWindow(h) && !IsHungAppWindow(h)) SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    untopped_.clear();
+    // Вернулись наверх слоя — Dock и строка меню снова над ними
+    forDocks([](Dock& d) { d.keepOnTop(); });
+    for (auto& b : bars_) keepTopmost(b->window());
+}
+
+// Окно вот-вот свернут — крючок TahoeHook.dll в его программе ждёт ответа (hook/MinimizeHook.cpp), окно ещё на экране.
+// Картинку окна — на его место сейчас (как по нажатию «Свернуть»): Dock::prepareMinimize дожидается композитора, и окно
+// исчезает уже под ней; «Джинн» продолжится из неё (onMinimizeStart → launch). Картинки нет (нет кадра окна, «Джинн»
+// занят другим окном — Win+D сворачивает все сразу, Dock спрятан) — пусть уводит Windows своей анимацией: мигания нет и так.
+// foreign — окно сворачивает другой процесс (Проводник: Win+D, Win+M, «Свернуть все»): его анимации крючок вовремя не
+// выключит — картинка только окну, у которого они уже выключены (активное, Dock::armMinimize), остальных уводит Windows
+LRESULT App::onMinimizing(HWND w, bool foreign) {
+    constexpr DWORD kWaitMs = 600; // картинка ждёт сворачивания (обычно — миллисекунды: окно сворачивается следом)
+    // Не окно программы (панель инструментов, служебное) — в Dock ему не уходить: как без крючка
+    if (!w || !IsWindow(w) || IsIconic(w) || !WindowTracker::isTaskbarWindow(w)) return tahoehook::kLeave;
+    bool hidden = false;
+    forDocks([&hidden, w](Dock& d) { hidden |= d.isHidden(w); });
+    if (hidden) return tahoehook::kLeave; // «Скрыть»: исчезает сразу (у Mac так же), анимации у окна уже выключены
+    Dock& d = dockFor(w);
+    if (d.minimizeWaiting() == w) return tahoehook::kPictureUp; // уже ждёт: кнопка «Свернуть», Win+↓, своя команда
+    if (foreign && !d.transitionsOff(w)) {
+        TLOG("minimize gate: %p minimized by another process - Windows animates", (void*)w);
+        return tahoehook::kLeave;
+    }
+    const bool ok = !d.genieBusy(w) && prepareMinimize(w, kWaitMs);
+    if (ok) ++gatePictures_;
+    TLOG("minimize gate: %p%s - %s", (void*)w, foreign ? " (by another process)" : "",
+         ok ? "picture up" : d.genieBusy(w) ? "genie busy, Windows animates" : "Windows animates");
+    return ok ? tahoehook::kPictureUp : tahoehook::kLetWindowsAnimate;
+}
+
+// «Показать рабочий стол» (Win+D) и «Свернуть все» (Win+M) делает Проводник — окна он сворачивает из своего потока, мимо
+// крючка сворачивания. Поэтому сначала картинка активного окна — на его место (у него анимации Windows выключены — оно
+// исчезло бы раньше картинки), потом сочетание — Проводнику. Остальные окна Windows уводит своей анимацией. Окна уже
+// спрятаны (повторный Win+D их возвращает) — активное тогда рабочий стол, готовить нечего
+void App::showDesktop(WORD key) {
+    HWND fg = GetForegroundWindow();
+    if (HWND root = fg ? GetAncestor(fg, GA_ROOTOWNER) : nullptr) fg = root;
+    if (fg && !IsIconic(fg) && WindowTracker::isTaskbarWindow(fg) && dockFor(fg).minimizeWaiting() != fg) prepareMinimize(fg, 600);
+    pressKeys({VK_LWIN, key});
 }
 
 void App::minimizeSoon(WPARAM kind, LPARAM point) {
@@ -142,6 +227,10 @@ void App::minimizeSoon(WPARAM kind, LPARAM point) {
         buttonPress_.releasedAt = GetTickCount64();
         // Окно было неактивным, и нажатие сделало его активным: картинки наготове тогда ещё не было — теперь может быть
         if (buttonPress_.client && buttonPress_.root && !IsIconic(buttonPress_.root)) dockFor(buttonPress_.root).underlayPress(buttonPress_.root);
+        return;
+    }
+    if (kind == 4) {
+        showDesktop((WORD)point); // Win+D, Win+M — придержал хук клавиатуры
         return;
     }
     if (kind == 3) {
@@ -332,7 +421,7 @@ void App::wallpaperClick(POINT pt) {
         if (anyWindow || desktopRevealed_) {
             desktopRevealed_ = anyWindow;
             TLOG("wallpaper click: %s", anyWindow ? "reveal desktop" : "bring windows back");
-            pressKeys({VK_LWIN, 'D'});
+            showDesktop('D');
         }
     });
 }

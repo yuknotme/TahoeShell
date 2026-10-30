@@ -6,6 +6,7 @@
 #include "platform/IconLoader.h"
 #include "platform/Monitors.h"
 #include "platform/WindowTracker.h"
+#include "render/Readback.h"
 #include "render/Backdrop.h"
 #include "render/ColorProfile.h"
 #include "render/GlassRenderer.h"
@@ -29,6 +30,7 @@ struct DockItem {
     HWND window = nullptr;
     IconImage thumb;
     ComPtr<ID2D1Bitmap1> badge;
+    float placeholderAspect = 0;       // кадра окна нет (свёрнуто мимо Dock): карточка с такой шириной к высоте
     // Кадр окна, с которым оно ушло в Dock (на GPU, как у «Джинна»): из него — обратный «Джинн», когда окно разворачивают
     // из Dock. crop — окно в пикселях кадра
     ComPtr<ID3D11Texture2D> genieFrame;
@@ -121,6 +123,9 @@ public:
     // Переезд на другой монитор (курсор задержался у его края): Dock выезжает там от края, как у Mac
     void moveTo(const MonitorInfo& monitor, Backdrop* backdrop);
     void setFullscreenHidden(bool hidden);
+    // Рабочая область сменилась (Проводник применил резерв позже переезда Dock): Dock слева или справа — снова посередине
+    // её высоты
+    void workAreaChanged();
     // «Погружение» (theme.immersive): активное окно развёрнуто — Dock уступает ему экран: уезжает за край и выезжает,
     // если курсор упрётся в край экрана (как автоскрытие), а окно перестало быть развёрнутым — возвращается
     void setDodge(bool on);
@@ -145,6 +150,9 @@ public:
     // Окно сворачивается или разворачивается (см. WindowTracker::onMinRect): миниатюра окна в Dock
     // и прямоугольник, куда Windows анимирует окно
     bool onMinRect(HWND hwnd, RECT& out);
+    // Окно свёрнуто мимо Dock (до запуска оболочки, программой из скрытого состояния, пока Dock был спрятан): у Mac
+    // каждое свёрнутое окно — миниатюра в Dock. Кадра нет — карточка окна со значком программы. true — добавлена
+    bool adoptMinimized(HWND hwnd, const AppIdentity& app);
     // Окно вот-вот свернут (кнопка «Свернуть», Win+↓, наше «Скрыть»): его картинка — на его месте, анимация Windows
     // выключена, «Джинн» свой (GenieEffect::prepare). Не свернули за timeoutMs — всё как было. false — «Джинна» не будет
     // (выключен, окна уходят в значок программы, нет кадра окна) — анимирует Windows
@@ -173,6 +181,12 @@ public:
     // (GenieEffect::suspendArm); повторный вызов задаёт новый срок
     void suspendArm(HWND window, DWORD ms);
     bool armSuspended() const { return genie_.armSuspended(); }
+    HWND minimizeWaiting() const { return genie_.prepared(); } // чья картинка уже ждёт на месте окна (prepareMinimize)
+    // «Джинн» занят другим окном: идёт или картинка другого окна ждёт на его месте
+    bool genieBusy(HWND w) const { return genie_.active() || (genie_.prepared() && genie_.prepared() != w); }
+    // Анимации Windows у окна уже выключены: активное окно (armMinimize) или его картинка ждёт на месте
+    bool transitionsOff(HWND w) const { return w && (genie_.armed() == w || genie_.prepared() == w); }
+    bool genieActive() const { return genie_.active(); }
     // Нажали у правого верхнего угла активного окна, не по кнопкам Windows (HTCLIENT): может быть кнопка «Свернуть»,
     // которую программа рисует сама. Картинка окна — под ним (GenieEffect::underlay), и её не перерисовывать до
     // сворачивания (Steam закрашивает окно чёрным, едва нажали его «Свернуть»). endUnderlay — не свернули (App, после
@@ -284,6 +298,9 @@ private:
     void buildTile(DockItem& item);
     ComPtr<ID2D1Bitmap1> makeTile(const DockItem& item, float N); // плитка N×N px в sRGB (без пересчёта в профиль монитора)
     static bool isFinder(const DockItem& it);
+    // Список переходов программы (то, что панель задач Windows даёт правым щелчком) — в меню её значка
+    void appendJumpList(const DockItem& item, std::vector<MenuItem>& menu);
+    static constexpr int kJumpRecent = 10; // недавних документов в подменю
     std::wstring displayName(const DockItem& it) const; // имя для строки меню и переключателя (наши — на языке интерфейса)
     void rebuildAllTiles();
     void layout();
@@ -457,6 +474,7 @@ private:
     bool darkDots_ = false;
     bool lumaDirty_ = true;
     ULONGLONG lumaCheckedAt_ = 0;
+    GpuReadback dotsLuma_; // яркость фона под плашкой — без ожидания GPU (render/Readback.h)
     Spring magnify_{0};
     // Автоскрытие: 0 — Dock виден, 1 — спрятан за краем экрана
     Spring hide_{0};

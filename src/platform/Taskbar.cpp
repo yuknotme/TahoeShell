@@ -47,6 +47,24 @@ void Taskbar::enforceHidden() {
     });
 }
 
+void Taskbar::enforceAutoHide(const char* why) {
+    constexpr size_t kMaxReapply = 5;
+    if (!hidden_ || autoHideEnabled()) return;
+    const ULONGLONG now = GetTickCount64();
+    std::erase_if(reapplied_, [now](ULONGLONG t) { return now - t > 60000; });
+    if (reapplied_.size() >= kMaxReapply) {
+        if (reapplied_.size() == kMaxReapply) TLOG("taskbar: auto-hide keeps being turned off (%s) - leaving it for now", why);
+        reapplied_.push_back(now); // одна строка в журнал, а не на каждое событие
+        return;
+    }
+    reapplied_.push_back(now);
+    setAutoHide(true);
+    forEachTaskbar([](HWND h) {
+        if (IsWindowVisible(h)) ShowWindow(h, SW_HIDE);
+    });
+    TLOG("taskbar: auto-hide was turned off (%s) - on again: %s", why, autoHideEnabled() ? "ok" : "failed");
+}
+
 bool Taskbar::isTaskbarWindow(HWND hwnd) const {
     DWORD pid = 0;
     GetWindowThreadProcessId(hwnd, &pid);

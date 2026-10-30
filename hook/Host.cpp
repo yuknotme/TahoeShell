@@ -1,0 +1,314 @@
+// TahoeHookHost.exe (TahoeHookHost32.exe) — ставит крючок TahoeHook(32).dll (hook/MinimizeHook.cpp) на потоки окон
+// программ: своей разрядности (64-битный помощник — 64-битные программы, 32-битный — 32-битные) и своих прав
+// (--role normal — обычные программы, запускает оболочка; --role elevated — программы администратора, запускается
+// заданием планировщика с наивысшими правами и сам запускает 32-битного помощника с теми же правами). Крючок — на
+// поток, а не на всю систему: только окна программ, без игр (античит), без самой оболочки.
+//
+// Окна — сразу все (EnumWindows) и каждое новое (EVENT_OBJECT_SHOW). Живёт, пока жива оболочка (её процесс — по окну
+// шлюза); второй такой же помощник не запускается (мьютекс). Журнал — %LOCALAPPDATA%\TahoeShell\hookhost-<разрядность>-<роль>.txt
+#include <windows.h>
+#include <shlobj.h>
+#include <cstdarg>
+#include <cstdio>
+#include <cwchar>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include "HookProtocol.h"
+
+namespace {
+
+#ifdef _WIN64
+constexpr int kBits = 64;
+constexpr wchar_t kDll[] = L"TahoeHook.dll";
+#else
+constexpr int kBits = 32;
+constexpr wchar_t kDll[] = L"TahoeHook32.dll";
+#endif
+
+FILE* g_log = nullptr;
+bool g_elevated = false; // роль: программы администратора
+HMODULE g_dll = nullptr;
+HOOKPROC g_proc = nullptr;
+DWORD g_shellPid = 0;
+std::unordered_map<DWORD, HHOOK> g_hooks;     // поток → крючок
+std::unordered_map<DWORD, bool> g_processOk; // процесс → брать ли его окна (решается один раз)
+int g_failures = 0;
+
+void log(const char* fmt, ...) {
+    if (!g_log) return;
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    fprintf(g_log, "[%02d:%02d:%02d.%03d] ", st.wHour, st.wMinute, st.wSecond, st.wMilliseconds);
+    va_list a;
+    va_start(a, fmt);
+    vfprintf(g_log, fmt, a);
+    va_end(a);
+    fputc('\n', g_log);
+    fflush(g_log);
+}
+
+// Уровень целостности процесса (SECURITY_MANDATORY_*); не прочитать — значит, выше нашего (обычному помощнику
+// токен программы администратора не открыть)
+DWORD integrityOf(HANDLE proc) {
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(proc, TOKEN_QUERY, &token)) return SECURITY_MANDATORY_HIGH_RID;
+    DWORD level = SECURITY_MANDATORY_HIGH_RID;
+    BYTE buf[64];
+    DWORD n = 0;
+    if (GetTokenInformation(token, TokenIntegrityLevel, buf, sizeof(buf), &n)) {
+        PSID sid = reinterpret_cast<TOKEN_MANDATORY_LABEL*>(buf)->Label.Sid;
+        level = *GetSidSubAuthority(sid, *GetSidSubAuthorityCount(sid) - 1);
+    }
+    CloseHandle(token);
+    return level;
+}
+
+// [M] Игры — без крючка: античиты считают чужую библиотеку в игре подозрительной. Игры узнаём по папкам магазинов и по
+// окнам движков
+bool gamePath(std::wstring path) {
+    for (auto& c : path) c = (wchar_t)towlower(c);
+    static const wchar_t* const kFolders[] = {L"\\steamapps\\", L"\\epic games\\", L"\\riot games\\", L"\\battle.net\\", L"\\ea games\\",
+                                              L"\\electronic arts\\", L"\\ubisoft game launcher\\games\\", L"\\gog galaxy\\games\\",
+                                              L"\\xboxgames\\", L"\\rockstar games\\", L"\\wargaming.net\\"};
+    for (const wchar_t* f : kFolders)
+        if (path.find(f) != std::wstring::npos) return true;
+    return false;
+}
+
+bool processOk(DWORD pid) {
+    auto it = g_processOk.find(pid);
+    if (it != g_processOk.end()) return it->second;
+    bool ok = false;
+    std::wstring path;
+    if (HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+        wchar_t buf[MAX_PATH * 2];
+        DWORD n = (DWORD)std::size(buf);
+        if (QueryFullProcessImageNameW(proc, 0, buf, &n)) path.assign(buf, n);
+        USHORT machine = IMAGE_FILE_MACHINE_UNKNOWN, native = IMAGE_FILE_MACHINE_UNKNOWN;
+        const bool wow = IsWow64Process2(proc, &machine, &native) && machine != IMAGE_FILE_MACHINE_UNKNOWN; // 32-битная на 64-битной
+        const bool bitsOk = kBits == 32 ? wow : !wow;
+        const DWORD il = integrityOf(proc);
+        const bool roleOk = g_elevated ? il >= SECURITY_MANDATORY_HIGH_RID : il < SECURITY_MANDATORY_HIGH_RID;
+        std::wstring name = path.substr(path.find_last_of(L'\\') + 1);
+        for (auto& c : name) c = (wchar_t)towlower(c);
+        const bool ours = name == L"tahoeshell.exe" || name.rfind(L"tahoehookhost", 0) == 0;
+        ok = bitsOk && roleOk && !path.empty() && !ours && !gamePath(path);
+        CloseHandle(proc);
+    }
+    g_processOk[pid] = ok;
+    return ok;
+}
+
+// Окно программы: верхнего уровня, не панель инструментов, своё (без владельца) или явно для панели задач
+bool appWindow(HWND hwnd) {
+    if (GetAncestor(hwnd, GA_ROOT) != hwnd || !IsWindowVisible(hwnd)) return false;
+    const LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    if (ex & WS_EX_TOOLWINDOW) return false;
+    if (GetWindow(hwnd, GW_OWNER) && !(ex & WS_EX_APPWINDOW)) return false;
+    wchar_t cls[64] = L"";
+    GetClassNameW(hwnd, cls, (int)std::size(cls));
+    return wcscmp(cls, L"UnityWndClass") != 0 && wcscmp(cls, L"UnrealWindow") != 0; // игры (см. gamePath)
+}
+
+// [M] Окна Проводника, чей поток сворачивает чужие окна: Win+D, Win+M, «Свернуть все», встряхивание (Win+Home). Чужое окно
+// Windows сворачивает в потоке того, кто сворачивает (прототип: ShowWindow из другого процесса — HCBT_MINMAX в потоке окна
+// не приходит, ShowWindowAsync — приходит), и Win+D проходил мимо крючков на потоках окон программ
+bool shellWindow(HWND hwnd) {
+    wchar_t cls[64] = L"";
+    GetClassNameW(hwnd, cls, (int)std::size(cls));
+    return wcscmp(cls, L"Shell_TrayWnd") == 0 || wcscmp(cls, L"Shell_SecondaryTrayWnd") == 0 || wcscmp(cls, L"Progman") == 0 ||
+           wcscmp(cls, L"WorkerW") == 0;
+}
+
+// Процесс — Проводник (окна WorkerW заводят и другие программы)
+bool explorerProcess(DWORD pid) {
+    static std::unordered_map<DWORD, bool> known;
+    auto it = known.find(pid);
+    if (it != known.end()) return it->second;
+    bool yes = false;
+    if (HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+        wchar_t buf[MAX_PATH * 2];
+        DWORD n = (DWORD)std::size(buf);
+        if (QueryFullProcessImageNameW(proc, 0, buf, &n)) {
+            const wchar_t* name = wcsrchr(buf, L'\\');
+            yes = name && _wcsicmp(name + 1, L"explorer.exe") == 0;
+        }
+        CloseHandle(proc);
+    }
+    return known[pid] = yes;
+}
+
+void consider(HWND hwnd) {
+    DWORD pid = 0;
+    const DWORD tid = GetWindowThreadProcessId(hwnd, &pid);
+    if (!appWindow(hwnd) && !(shellWindow(hwnd) && explorerProcess(pid))) return;
+    if (!tid || pid == GetCurrentProcessId() || pid == g_shellPid || g_hooks.count(tid) || !processOk(pid)) return;
+    HHOOK h = SetWindowsHookExW(WH_CBT, g_proc, g_dll, tid);
+    if (!h) {
+        if (++g_failures <= 20) log("hook on thread %lu (process %lu) failed: %lu", tid, pid, GetLastError());
+        g_processOk[pid] = false; // не пробовать на каждом окне
+        return;
+    }
+    g_hooks[tid] = h;
+    // Название — латиницей (журнал — в кодировке ANSI: эмодзи и кириллица в %ls обрывали строку)
+    wchar_t title[96] = L"", cls[64] = L"";
+    GetWindowTextW(hwnd, title, (int)std::size(title));
+    GetClassNameW(hwnd, cls, (int)std::size(cls));
+    auto ascii = [](const wchar_t* s) {
+        std::string out;
+        for (; *s && out.size() < 80; ++s) out += *s >= 32 && *s < 127 ? (char)*s : '?';
+        return out;
+    };
+    log("hooked thread %lu of process %lu (window %p [%s] '%s'), %zu threads", tid, pid, (void*)hwnd, ascii(cls).c_str(), ascii(title).c_str(),
+        g_hooks.size());
+}
+
+// Потоки, которых уже нет, — из списка (их крючки Windows сняла вместе с потоком); процессы — заново решать по pid
+void prune() {
+    for (auto it = g_hooks.begin(); it != g_hooks.end();) {
+        HANDLE t = OpenThread(SYNCHRONIZE, FALSE, it->first);
+        const bool alive = t && WaitForSingleObject(t, 0) == WAIT_TIMEOUT;
+        if (t) CloseHandle(t);
+        if (alive) {
+            ++it;
+            continue;
+        }
+        UnhookWindowsHookEx(it->second);
+        it = g_hooks.erase(it);
+    }
+    g_processOk.clear();
+}
+
+void CALLBACK onShow(HWINEVENTHOOK, DWORD, HWND hwnd, LONG idObject, LONG idChild, DWORD, DWORD) {
+    if (idObject == OBJID_WINDOW && idChild == CHILDID_SELF && hwnd) consider(hwnd);
+}
+
+BOOL CALLBACK enumProc(HWND hwnd, LPARAM) {
+    consider(hwnd);
+    return TRUE;
+}
+
+std::wstring exeDir() {
+    wchar_t buf[MAX_PATH * 2];
+    const DWORD n = GetModuleFileNameW(nullptr, buf, (DWORD)std::size(buf));
+    std::wstring p(buf, n);
+    return p.substr(0, p.find_last_of(L'\\') + 1);
+}
+
+// [M] Библиотека крючка остаётся загруженной в программе, пока та открыта, и Windows по тому же пути отдаёт ей уже
+// загруженную — после пересборки или обновления программы жили бы со старой (и файл рядом с exe был бы занят). Поэтому
+// программам — копия с отпечатком содержимого в имени (%LOCALAPPDATA%\TahoeShell\hook\TahoeHook-<отпечаток>.dll):
+// новая версия — новое имя. Прежние копии убираются, если их уже никто не держит. Не вышло — сама библиотека
+std::wstring hookCopy(const std::wstring& src, const std::wstring& dataDir) {
+    if (dataDir.empty()) return src;
+    HANDLE f = CreateFileW(src.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return src;
+    uint64_t hash = 1469598103934665603ull; // FNV-1a
+    BYTE buf[64 * 1024];
+    DWORD got = 0;
+    while (ReadFile(f, buf, sizeof(buf), &got, nullptr) && got)
+        for (DWORD i = 0; i < got; ++i) hash = (hash ^ buf[i]) * 1099511628211ull;
+    CloseHandle(f);
+    const std::wstring dir = dataDir + L"\\hook";
+    CreateDirectoryW(dir.c_str(), nullptr);
+    wchar_t name[64];
+    swprintf(name, std::size(name), L"\\TahoeHook%ls-%016llx.dll", kBits == 32 ? L"32" : L"", (unsigned long long)hash);
+    const std::wstring dst = dir + name;
+    // Другой помощник (администратора) мог успеть первым — тогда его копия
+    if (GetFileAttributesW(dst.c_str()) == INVALID_FILE_ATTRIBUTES && !CopyFileW(src.c_str(), dst.c_str(), TRUE) &&
+        GetFileAttributesW(dst.c_str()) == INVALID_FILE_ATTRIBUTES)
+        return src;
+    // Прежние копии своей разрядности
+    WIN32_FIND_DATAW fd{};
+    const std::wstring mask = dir + (kBits == 32 ? L"\\TahoeHook32-*.dll" : L"\\TahoeHook-*.dll");
+    HANDLE find = FindFirstFileW(mask.c_str(), &fd);
+    if (find != INVALID_HANDLE_VALUE) {
+        do {
+            const std::wstring path = dir + L"\\" + fd.cFileName;
+            if (_wcsicmp(path.c_str(), dst.c_str()) != 0) DeleteFileW(path.c_str()); // загруженная в программе — не удалится
+        } while (FindNextFileW(find, &fd));
+        FindClose(find);
+    }
+    return dst;
+}
+
+} // namespace
+
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR cmd, int) {
+    g_elevated = wcsstr(cmd, L"--role elevated") != nullptr;
+    const wchar_t* role = g_elevated ? L"elevated" : L"normal";
+    wchar_t mutexName[96];
+    swprintf(mutexName, std::size(mutexName), L"Local\\TahoeShell.HookHost.%d.%ls", kBits, role);
+    HANDLE single = CreateMutexW(nullptr, TRUE, mutexName);
+    if (!single || GetLastError() == ERROR_ALREADY_EXISTS) return 0;
+
+    std::wstring dataDir;
+    wchar_t* local = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) {
+        dataDir = std::wstring(local) + L"\\TahoeShell";
+        CreateDirectoryW(dataDir.c_str(), nullptr);
+        wchar_t file[64];
+        swprintf(file, std::size(file), L"\\hookhost-%d-%ls.txt", kBits, role);
+        g_log = _wfsopen((dataDir + file).c_str(), L"w", _SH_DENYWR);
+        CoTaskMemFree(local);
+    }
+    // Оболочка: по её окну шлюза — её процесс (живём, пока жив он). Задание планировщика может запустить нас раньше,
+    // чем оболочка создала шлюз, — ждём
+    HWND gate = nullptr;
+    for (int i = 0; i < 600 && !gate; ++i) {
+        gate = FindWindowExW(HWND_MESSAGE, nullptr, tahoehook::kGateClass, nullptr);
+        if (!gate) Sleep(100);
+    }
+    if (!gate) {
+        log("no TahoeShell gate - exit");
+        return 0;
+    }
+    GetWindowThreadProcessId(gate, &g_shellPid);
+    HANDLE shell = OpenProcess(SYNCHRONIZE, FALSE, g_shellPid);
+    if (!shell) {
+        log("cannot watch TahoeShell process %lu: %lu - exit", g_shellPid, GetLastError());
+        return 0;
+    }
+    const std::wstring dll = hookCopy(exeDir() + kDll, dataDir);
+    g_dll = LoadLibraryW(dll.c_str());
+    g_proc = g_dll ? reinterpret_cast<HOOKPROC>(GetProcAddress(g_dll, tahoehook::kHookProc)) : nullptr;
+    if (!g_proc) {
+        log("cannot load %ls: %lu - exit", dll.c_str(), GetLastError());
+        return 0;
+    }
+    log("hook library %ls", dll.c_str());
+    log("%d-bit host, role %ls, TahoeShell process %lu", kBits, role, g_shellPid);
+    // Помощник администратора запускает и 32-битного — с теми же правами (32-битные программы администратора)
+    if (g_elevated && kBits == 64) {
+        std::wstring host32 = exeDir() + L"TahoeHookHost32.exe";
+        std::wstring line = L"\"" + host32 + L"\" --role elevated";
+        STARTUPINFOW si{sizeof(si)};
+        PROCESS_INFORMATION pi{};
+        if (CreateProcessW(host32.c_str(), line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+        } else {
+            log("cannot start TahoeHookHost32.exe: %lu", GetLastError());
+        }
+    }
+    EnumWindows(enumProc, 0);
+    HWINEVENTHOOK show = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, nullptr, onShow, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+    // Раз в минуту — убрать из списка потоки, которых больше нет (по таймеру: события «поток завершился» у Windows нет)
+    SetTimer(nullptr, 1, 60 * 1000, nullptr);
+    for (;;) {
+        const DWORD r = MsgWaitForMultipleObjects(1, &shell, FALSE, INFINITE, QS_ALLINPUT);
+        if (r == WAIT_OBJECT_0) break; // оболочка закрылась — крючки уйдут вместе с нами
+        MSG m;
+        while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
+            if (m.message == WM_QUIT) goto done;
+            if (m.message == WM_TIMER && !m.hwnd) prune();
+            DispatchMessageW(&m);
+        }
+    }
+done:
+    if (show) UnhookWinEvent(show);
+    for (auto& [tid, h] : g_hooks) UnhookWindowsHookEx(h);
+    log("TahoeShell closed - %zu hooks removed, exit", g_hooks.size());
+    return 0;
+}

@@ -129,6 +129,70 @@ bool setTask(bool enabled, const std::wstring& commandLine) {
 
 } // namespace
 
+bool elevatedTaskExists(const std::wstring& name) { return runSchtasks(L"/Query /TN \"" + name + L"\"") == 0; }
+
+bool runTask(const std::wstring& name) { return runSchtasks(L"/Run /TN \"" + name + L"\"") == 0; }
+
+bool setElevatedTask(const std::wstring& name, bool enabled, const std::wstring& exe, const std::wstring& args, const std::wstring& description) {
+    std::wstring params;
+    std::wstring path;
+    if (enabled) {
+        const std::wstring user = xmlEscape(currentUser());
+        const std::wstring xml =
+            L"<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n"
+            L"<Task version=\"1.4\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\n"
+            L"  <RegistrationInfo><Description>" + xmlEscape(description) + L"</Description></RegistrationInfo>\n"
+            L"  <Triggers />\n"
+            L"  <Principals><Principal id=\"Author\">" + (user.empty() ? L"" : L"<UserId>" + user + L"</UserId>") +
+            L"<LogonType>InteractiveToken</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals>\n"
+            L"  <Settings>\n"
+            L"    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\n"
+            L"    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\n"
+            L"    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\n"
+            L"    <AllowHardTerminate>true</AllowHardTerminate>\n"
+            L"    <IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings>\n"
+            L"    <AllowStartOnDemand>true</AllowStartOnDemand>\n"
+            L"    <Enabled>true</Enabled>\n"
+            L"    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>\n"
+            L"    <Priority>5</Priority>\n"
+            L"  </Settings>\n"
+            L"  <Actions Context=\"Author\"><Exec><Command>" + xmlEscape(exe) + L"</Command><Arguments>" + xmlEscape(args) +
+            L"</Arguments></Exec></Actions>\n"
+            L"</Task>\n";
+        path = appDataDir() + L"\\elevated-task.xml";
+        std::ofstream f(path, std::ios::binary);
+        if (!f) return false;
+        const wchar_t bom = 0xFEFF;
+        f.write(reinterpret_cast<const char*>(&bom), sizeof(bom));
+        f.write(reinterpret_cast<const char*>(xml.data()), xml.size() * sizeof(wchar_t));
+        f.close();
+        params = L"/Create /F /TN \"" + name + L"\" /XML \"" + path + L"\"";
+    } else {
+        params = L"/Delete /F /TN \"" + name + L"\"";
+    }
+    // С правами администратора: Windows спросит пользователя
+    wchar_t sys[MAX_PATH];
+    GetSystemDirectoryW(sys, MAX_PATH);
+    const std::wstring schtasks = std::wstring(sys) + L"\\schtasks.exe";
+    SHELLEXECUTEINFOW sei{sizeof(sei)};
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NO_CONSOLE;
+    sei.lpVerb = L"runas";
+    sei.lpFile = schtasks.c_str();
+    sei.lpParameters = params.c_str();
+    sei.nShow = SW_HIDE;
+    if (!ShellExecuteExW(&sei) || !sei.hProcess) {
+        TLOG("elevated task: %s refused (%lu)", enabled ? "create" : "delete", GetLastError()); // отказались в окне Windows
+        return false;
+    }
+    WaitForSingleObject(sei.hProcess, 30000);
+    DWORD code = (DWORD)-1;
+    GetExitCodeProcess(sei.hProcess, &code);
+    CloseHandle(sei.hProcess);
+    if (!path.empty()) DeleteFileW(path.c_str());
+    TLOG("elevated task: %s -> %lu", enabled ? "create" : "delete", code);
+    return code == 0 || (!enabled && code == 1);
+}
+
 bool autostartEnabled() {
     DWORD size = 0;
     return RegGetValueW(HKEY_CURRENT_USER, kRunKey, kValue, RRF_RT_REG_SZ, nullptr, nullptr, &size) == ERROR_SUCCESS;

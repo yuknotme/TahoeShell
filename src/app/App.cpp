@@ -16,6 +16,7 @@
 #include "render/SettingsIcon.h"
 #include "platform/CaptureVisibility.h"
 #include "platform/InputHooks.h"
+#include "platform/JumpLists.h"
 #include "platform/WindowAnimations.h"
 #include "platform/UiSounds.h"
 #include "settings/WinSettings.h"
@@ -39,6 +40,13 @@ constexpr int kHotkeySpotlight = 2;     // сочетание из настро�
 constexpr int kHotkeySpotlightAlt = 3;  // запасное, пока сочетание из настроек занято другой программой
 constexpr UINT_PTR kTimerDockMove = 11;   // курсор задержался у края другого монитора — Dock переезжает (moveDockTo)
 constexpr UINT_PTR kTimerHotkeyRetry = 10; // сочетание Spotlight занято — попробовать снова (событие «освободилось» нет)
+// Проводник перезапустился, сменились мониторы, вышли из сна: рабочую область он пересчитывает не сразу — резерв строки
+// меню и Dock проверяем, когда он закончит (AppBar::verifyAll)
+constexpr UINT_PTR kTimerAppBarCheck = 12;
+constexpr UINT kAppBarCheckMs = 1500;
+// Свёрнутое мимо Dock окно получает миниатюру-заглушку не сразу: свёрнутое у нас за это время получит настоящую
+constexpr UINT_PTR kTimerAdopt = 15;
+constexpr ULONGLONG kAdoptMs = 1500;
 App* g_app = nullptr;
 Taskbar* g_taskbar = nullptr;
 HWND g_appWnd = nullptr;
@@ -132,6 +140,8 @@ void App::createDisplays() {
         trayPins_.setPinned(icon, false);
         trayLayoutChanged();
     };
+    env.onTrayPress = [this](MenuBar* b, const TrayIcon& icon, bool right, RECT r) { trayPress(b, false, icon, right, r); };
+    env.onTrayRelease = [this](const TrayIcon& icon, bool right) { trayRelease(icon, right); };
     env.controls = &controls_;
     env.onControl = [this](MenuBar* b, ControlId id, RECT r) { menuBarControl(b, id, r); };
     env.onControlMenu = [this](MenuBar* b, ControlId id, POINT at) {
@@ -168,6 +178,11 @@ void App::destroyDisplays() {
     trayPopup_.forgetBackdrops();
     about_.forgetMaterial();
     about_.forgetBackdrops(); // фоны пересоздаются вместе с мониторами — окно закрывается, как и всплывающие
+    spotlight_.forgetBackdrops();
+    // Окна (не всплывающие) — остаются открытыми, фон им — заново после пересоздания (checkMonitors)
+    viewOptions_.dropBackdrops();
+    quickLook_.dropBackdrops();
+    for (auto& w : infos_) w->dropBackdrops();
     wallBackdrops_.clear();
     for (auto& b : bars_) b->destroy();
     bars_.clear();
@@ -195,6 +210,21 @@ void App::checkMonitors(bool force) {
     syncExtraDocks();
     trayHost_.setTaskbarRect(RECT{dockMonitor_.rect.left, dockMonitor_.rect.top, dockMonitor_.rect.right,
                                   dockMonitor_.rect.top + (LONG)std::round(cfg_.theme().menuBar.height * dockMonitor_.scale)});
+    // Открытые окна — на фон своего монитора (с прежним они бы читали удалённое)
+    auto rebind = [this](GlassPopup& p) {
+        if (!p.isOpen()) return;
+        const RECT c = p.contentRect();
+        const HMONITOR h = MonitorFromPoint(POINT{(c.left + c.right) / 2, (c.top + c.bottom) / 2}, MONITOR_DEFAULTTONEAREST);
+        for (const MonitorInfo& m : monitors_)
+            if (m.handle == h) {
+                p.show(c, m, backdropFor(h));
+                return;
+            }
+        p.hide(false);
+    };
+    rebind(viewOptions_);
+    rebind(quickLook_);
+    for (auto& w : infos_) rebind(*w);
     old.clear(); // старые захваты — после того как Dock переключился на новые
     menuWindow_ = nullptr;
     updateAppMenus(GetForegroundWindow());
@@ -379,6 +409,30 @@ Dock& App::dockFor(HWND window) {
     return dockOn(MonitorFromWindow(root, MONITOR_DEFAULTTONEAREST));
 }
 
+// [M] У Mac каждое свёрнутое окно — миниатюра в Dock. Окна, свёрнутые мимо нас (до запуска оболочки, программой из
+// скрытого состояния — главное окно Steam, пока Dock был спрятан), получают миниатюру-заглушку в Dock своего монитора
+void App::adoptMinimized() {
+    const ULONGLONG now = GetTickCount64();
+    ULONGLONG wait = 0;
+    std::unordered_map<HWND, ULONGLONG> seen;
+    for (const TrackedWindow& w : tracker_.windows()) {
+        if (!w.minimized) continue;
+        auto it = minimizedSeen_.find(w.hwnd);
+        const ULONGLONG since = it != minimizedSeen_.end() ? it->second : now;
+        seen[w.hwnd] = since;
+        bool owned = false;
+        forDocks([&owned, &w](Dock& d) { owned |= d.ownsWindow(w.hwnd); });
+        if (owned) continue;
+        if (now - since < kAdoptMs) {
+            wait = std::max(wait, kAdoptMs - (now - since));
+            continue;
+        }
+        dockFor(w.hwnd).adoptMinimized(w.hwnd, w.app);
+    }
+    minimizedSeen_ = std::move(seen);
+    if (wait) SetTimer(wnd_, kTimerAdopt, (UINT)wait + 50, nullptr);
+}
+
 void App::armActive(HWND window) {
     Dock& owner = extraDocks_.empty() || !window ? dock_ : dockOn(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST));
     forDocks([&owner](Dock& d) {
@@ -533,13 +587,22 @@ void App::updateAppMenus(HWND foreground) {
     DWORD pid = 0;
     if (foreground) GetWindowThreadProcessId(foreground, &pid);
     if (foreground && pid == GetCurrentProcessId()) return; // наши окна не меняют «активное приложение»
+    // [M] Как у Mac, всплывающие окна программы — её меню значка трея (Discord, Steam, WPF), подсказки — и невидимое окно,
+    // которое программа делает активным перед своим меню, программу активной не делают: строка меню остаётся, открытые
+    // меню — тоже. Иначе наше меню значка трея закрывалось, едва меню программы, прочитанное вместо него, уходило
+    if (foreground && !isDesktopWindow(foreground)) {
+        const LONG style = GetWindowLongW(foreground, GWL_STYLE), ex = GetWindowLongW(foreground, GWL_EXSTYLE);
+        if (!IsWindowVisible(foreground) || ((style & WS_POPUP) && (ex & WS_EX_TOOLWINDOW) && !(ex & WS_EX_APPWINDOW))) return;
+    }
     HWND root = foreground ? GetAncestor(foreground, GA_ROOTOWNER) : nullptr;
     if (!root) root = foreground;
     const bool desktop = isDesktopWindow(root);
     for (auto& b : bars_) b->setDesktopActive(desktop); // автоскрытие строки меню «на рабочем столе»
     if (desktop) root = nullptr;
     if (root == menuWindow_ && !bars_.empty() && bars_.front()->titleCount() > 0) return;
-    if (menus_.tracking()) menus_.closeAll(false);
+    // Открытое меню программы устарело — закрыть. Меню значка трея от активной программы не зависит: его не трогаем
+    // (меню программы, прочитанное вместо него, уходя, возвращает фокус окну, бывшему до щелчка, — меню закрывалось)
+    if (menus_.tracking() && !trayMenu_.shown) menus_.closeAll(false);
     menuWindow_ = root;
 
     AppContext ctx;
@@ -601,6 +664,7 @@ bool App::init() {
     wnd_ = CreateWindowExW(WS_EX_TOOLWINDOW, kAppClass, L"TahoeShell", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, inst, nullptr);
     if (!wnd_) return false;
     taskbarCreatedMsg_ = RegisterWindowMessageW(L"TaskbarCreated");
+    gate_.create([this](HWND w, bool foreign) { return onMinimizing(w, foreign); });
     InputHooks::get().start(wnd_);
 
     if (!dev_.create()) {
@@ -608,6 +672,7 @@ bool App::init() {
         return false;
     }
     dev_.lostNotify = wnd_;
+    dev_.commitNotify = wnd_; // кадры окон — одним Commit в конце кадра (render/Surface)
     design().init(&dev_, &cfg_);
     if (!glass_.init(dev_, opts_.shaderDir)) TLOG("app: glass shader failed");
     shaderTime_ = fileWriteTime(glass_.shaderPath());
@@ -637,6 +702,12 @@ bool App::init() {
     });
     MenuPanel::Env menuEnv{&dev_, &cfg_, &glass_, [this] { requestFrame(); }};
     menus_.init(menuEnv);
+    // Меню значка трея: наше закрылось — меню программы (спрятанное) тоже; другое меню на его месте — так же
+    menus_.afterClose = [this] { trayMenuClosed(); };
+    menus_.beforeOpen = [this] {
+        if (!openingTrayMenu_) trayMenuClosed();
+    };
+    nativeMenus_.start(wnd_);
     // [M] rec20: меню у нижнего края встаёт над Dock (нижний контур в 7 pt над плашкой), а не на него; рабочую область
     // берём заново — Dock мог занять место после того, как запомнили монитор
     menus_.workArea = [this](const MonitorInfo& m) {
@@ -837,6 +908,7 @@ bool App::init() {
     createDisplays();
     // Значки трея других приложений — в строку меню
     trayHost_.onChanged = [this] { trayLayoutChanged(); };
+    trayHost_.onYielded = [this] { scheduleTrayResync(); };
     // Самопроверка не меняет user.json — закрепление живёт только в памяти
     trayPins_.load(&cfg_, opts_.selfTestDir.empty() && opts_.snapshotPath.empty());
     trayPopup_.init(popupEnv);
@@ -846,6 +918,8 @@ bool App::init() {
         trayPins_.setPinned(icon, true);
         trayLayoutChanged();
     };
+    trayPopup_.onTrayPress = [this](const TrayIcon& icon, bool right, RECT cell) { trayPress(nullptr, true, icon, right, cell); };
+    trayPopup_.onTrayRelease = [this](const TrayIcon& icon, bool right) { trayRelease(icon, right); };
     trayPopup_.onHidden = [this] {
         for (auto& b : bars_) b->setStatusActive(MenuBar::Status::TrayMore, false);
     };
@@ -868,6 +942,7 @@ bool App::init() {
     syncExtraDocks();
     tracker_.onChanged = [this] {
         forDocks([](Dock& d) { d.onWindowsChanged(); });
+        adoptMinimized();
         if (switcher_.choosing()) switcher_.refresh(switcherApps(switcherMonitor_)); // Q закрыл программу — её значок уходит
         if (menuWindow_ && !IsWindow(menuWindow_)) updateAppMenus(GetForegroundWindow());
         // «Погружение» — раньше фона: строка, которая уходит с окна, гаснет с его последним кадром (MenuBar::setImmersive)
@@ -875,12 +950,23 @@ bool App::init() {
         updateLayers();
     };
     tracker_.onMoved = [this] {
+        // Части — по времени: медленное срабатывание (Win+D вернул много окон — 133 мс) пишется в журнал с разбивкой
+        LARGE_INTEGER t0{}, t1{}, t2{}, t3{}, f{};
+        QueryPerformanceCounter(&t0);
         updateImmersive(); // развернули, вернули, сдвинули к верху экрана
+        QueryPerformanceCounter(&t1);
         updateLayers();
+        QueryPerformanceCounter(&t2);
         forDocks([](Dock& d) {
             d.preparedMoved();
             d.armedMoved();
         });
+        QueryPerformanceCounter(&t3);
+        QueryPerformanceFrequency(&f);
+        const double ms = 1000.0 / (double)f.QuadPart;
+        if ((double)(t3.QuadPart - t0.QuadPart) * ms > 15)
+            TLOG("windows moved: slow %.1f ms (immersive %.1f, layers %.1f, docks %.1f)", (double)(t3.QuadPart - t0.QuadPart) * ms,
+                 (double)(t1.QuadPart - t0.QuadPart) * ms, (double)(t2.QuadPart - t1.QuadPart) * ms, (double)(t3.QuadPart - t2.QuadPart) * ms);
         if (!extraDocks_.empty()) armActive(GetForegroundWindow()); // окно перенесли на другой монитор — наготове у его Dock
         // Окно отпустили: если его прилепят к краю — анимирует Windows, ещё немного
         if (movingArmed_ && !tracker_.movingWindow()) {
@@ -951,6 +1037,8 @@ bool App::init() {
     if (!opts_.snapshotPath.empty()) SetTimer(wnd_, kTimerSnapshot, 3000, nullptr);
     if (!opts_.selfTestDir.empty()) startSelfTest();
     else if (!opts_.genieLabDir.empty()) startGenieLab();
+    // Крючок сворачивания — в программы пользователя (проверки свои окна ставят на крючок сами)
+    else if (opts_.snapshotPath.empty()) gate_.startHosts();
     TLOG("app: started on %s, %d Hz, scale %.2f, %zu monitors", narrow(dockMonitor_.device).c_str(), dockMonitor_.refreshHz,
          dockMonitor_.scale, monitors_.size());
     return true;
@@ -1018,6 +1106,8 @@ void App::shutdown() {
     g_taskbar = nullptr;
     g_appWnd = nullptr;
     menus_.destroy();
+    nativeMenus_.stop();
+    jumplist::shutdown();
     editingControls_ = false;
     gallery_.destroy();
     ghost_.destroy();
@@ -1059,6 +1149,8 @@ void App::shutdown() {
     audio_.stop();
     trayHost_.stop();
     captures_.stopAll();
+    retop(true); // окна «поверх всех», опущенные на время «Джинна», — обратно
+    gate_.destroy();
     destroyDisplays();
     for (auto& d : extraDocks_) d->destroy();
     extraDocks_.clear();
@@ -1087,14 +1179,68 @@ void App::requestFrame() {
 void App::frame() {
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
-    double dt = std::clamp(seconds(lastTick_, now, freq_), 0.0, 0.05);
+    const double gap = seconds(lastTick_, now, freq_);
+    double dt = std::clamp(gap, 0.0, 0.05);
     lastTick_ = now;
+    // [M] Пользователь: «иногда сворачивание чуть подлагивает». Провал — промежуток больше 2.5 кадров экрана, пока играет
+    // «Джинн»: в журнал — чем был занят поток (сообщение между кадрами или сам прошлый кадр)
+    {
+        bool genie = false;
+        forDocks([&genie](Dock& d) { genie |= d.genieActive(); });
+        if (genie && !genieWas_) {
+            hitchLogs_ = 0;
+            genieFrames_ = 0;
+            genieTime_ = 0;
+            genieWorst_ = 0;
+        }
+        if (genie && genieWas_) {
+            ++genieFrames_;
+            genieTime_ += gap;
+            genieWorst_ = std::max(genieWorst_, gap);
+        }
+        if (!genie && genieWas_ && genieFrames_ > 0)
+            TLOG("genie: %d frames in %.0f ms (%.0f per second), longest gap %.1f ms", genieFrames_, genieTime_ * 1000.0,
+                 genieFrames_ / std::max(genieTime_, 0.001), genieWorst_ * 1000.0);
+        if (genie && genieWas_) {
+            static double period = 0;
+            if (period <= 0) {
+                DWM_TIMING_INFO ti{sizeof(ti)};
+                period = SUCCEEDED(DwmGetCompositionTimingInfo(nullptr, &ti)) && ti.qpcRefreshPeriod
+                             ? (double)ti.qpcRefreshPeriod / (double)freq_.QuadPart
+                             : 1.0 / 60;
+            }
+            if (gap > period * 2.5 && hitchLogs_ < 8) {
+                ++hitchLogs_;
+                wchar_t cls[64] = L"";
+                if (slowest_.hwnd) GetClassNameW(slowest_.hwnd, cls, 64);
+                TLOG("hitch: %.1f ms between frames during the genie (frame %.1f ms): last frame's work %.1f ms (longest: %s %.1f ms), slowest message 0x%X wp %llu [%s] %.1f ms; "
+                     "in PeekMessage (sent messages, events) %.1f ms",
+                     gap * 1000.0, period * 1000.0, lastWork_, lastSlowPart_.name, lastSlowPart_.ms, slowest_.msg, (unsigned long long)slowest_.wp,
+                     narrow(cls).c_str(), slowest_.ms, peekMs_);
+            }
+        }
+        genieWas_ = genie;
+        slowest_ = SlowMessage{};
+        peekMs_ = 0;
+    }
 
     ++g_stats.ticks;
     maybeLogStats(cfg_.theme().statsLog);
     bool anim = trackLiveMove(); // до Dock: в этом же кадре он нарисует уже новое место окна
+    // Части кадра по времени — для строки о провале (самая долгая)
+    LARGE_INTEGER mark = now;
+    auto part = [this, &mark](const char* name) {
+        LARGE_INTEGER t;
+        QueryPerformanceCounter(&t);
+        if (const double ms = seconds(mark, t, freq_) * 1000.0; ms > slowPart_.ms) slowPart_ = SlowPart{ms, name};
+        mark = t;
+    };
+    slowPart_ = SlowPart{};
+    part("start");
     forDocks([&anim, dt](Dock& d) { anim |= d.tick(dt); });
+    part("dock tick");
     for (auto& b : bars_) anim |= b->tick(dt);
+    part("menu bar tick");
     updateDockEdges();
     // Хук верхнего края — только пока какая-то строка меню спрятана автоскрытием
     {
@@ -1123,9 +1269,13 @@ void App::frame() {
         ghost_.raise();
     });
 
+    part("other ticks");
     dock_.render(cfg_.theme().fpsOverlay ? fpsText_ : std::wstring{});
+    part("dock render");
     for (auto& d : extraDocks_) d->render({});
+    part("other docks render");
     for (auto& b : bars_) b->render();
+    part("menu bars render");
     menus_.render();
     cc_.render();
     gallery_.render();
@@ -1140,8 +1290,11 @@ void App::frame() {
     about_.render();
     quickLook_.render();
 
+    part("other renders");
     LARGE_INTEGER end;
     QueryPerformanceCounter(&end);
+    lastWork_ = seconds(now, end, freq_) * 1000.0;
+    lastSlowPart_ = slowPart_;
     if (cfg_.theme().fpsOverlay) {
         double work = seconds(now, end, freq_);
         ++frameCount_;
@@ -1881,9 +2034,13 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         // Explorer перезапустился (или мы сами попросили приложения повторить значки): панель задач снова видна,
         // иконка трея пропала, окно Explorer Shell_TrayWnd — новое и выше нашего
         taskbar_.enforceHidden();
+        taskbar_.enforceAutoHide("explorer restarted");
         tray_.readd();
         hookExplorerShow();
         trayCheck();
+        // Новый Проводник не знает наш резерв места: развёрнутые окна дошли бы до края экрана, под строку меню и Dock
+        AppBar::verifyAll("taskbar created");
+        SetTimer(wnd_, kTimerAppBarCheck, kAppBarCheckMs, nullptr);
         return 0;
     }
     switch (msg) {
@@ -1894,6 +2051,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case WM_APP_TRAYCHECK:
+        taskbar_.enforceAutoHide("taskbar shown");
         trayCheck();
         return 0;
     case WM_COPYDATA: {
@@ -1997,10 +2155,16 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_POWERBROADCAST:
         if (wp == PBT_APMPOWERSTATUSCHANGE) controlsStateChanged(); // заряд, питание от сети — «Аккумулятор»
-        if (wp == PBT_APMRESUMEAUTOMATIC) brightness_.reprobe();    // после сна монитор отвечает на DDC/CI заново
+        if (wp == PBT_APMRESUMEAUTOMATIC) {
+            brightness_.reprobe(); // после сна монитор отвечает на DDC/CI заново
+            SetTimer(wnd_, kTimerAppBarCheck, kAppBarCheckMs, nullptr);
+        }
         return TRUE;
     case WM_APP_DEVICES:
         cc_.devicesChanged();
+        return 0;
+    case WM_APP_NATIVEMENU:
+        onNativeMenu(wp, (uint64_t)lp);
         return 0;
     case WM_APP_STATS:
         for (auto& b : bars_) b->statsChanged();
@@ -2063,6 +2227,15 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             }
         } else if (wp == kTimerHotkeyRetry) {
             retrySpotlightHotkey();
+        } else if (wp == kTimerAppBarCheck) {
+            KillTimer(wnd_, kTimerAppBarCheck);
+            taskbar_.enforceAutoHide("after explorer, display or sleep");
+            AppBar::verifyAll("after explorer, display or sleep");
+        } else if (wp == kTimerAdopt) {
+            KillTimer(wnd_, kTimerAdopt);
+            adoptMinimized();
+        } else if (wp == kTimerRetop) {
+            retop();
         } else if (wp == kTimerGenie) {
             // Окно так и не свернули (отпустили мимо кнопки) — его анимации Windows снова как были
             bool waiting = false;
@@ -2153,6 +2326,12 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
                                                                                      : d == L"ethernet" ? Id::Ethernet : Id::None);
             SetTimer(wnd_, kTimerSnapshotShoot, 1500, nullptr);
         } else if (wp == kTimerTrayResync) {
+            // [M] Ответы программ на рассылку (каждая заново регистрирует значки) поток окон разбирает ~0.2 с — посреди
+            // анимации это заморозка: «Джинн» встал на 220 мс (журнал пользователя, Win+D). Идёт анимация — позже
+            if (clock_.running()) {
+                SetTimer(wnd_, kTimerTrayResync, 1000, nullptr);
+                return 0;
+            }
             KillTimer(wnd_, kTimerTrayResync);
             trayResyncAt_ = GetTickCount64();
             trayHost_.resync();
@@ -2220,6 +2399,9 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_SETTINGCHANGE:
         if (!ready_) return 0; // во время запуска (см. ready_)
+        // Выключение автоскрытия панели задач приходит сюда же («TraySettings», смена рабочей области) — раньше всего
+        // остального: резервы строки меню и Dock считаются по рабочей области без места панели
+        taskbar_.enforceAutoHide(lp ? narrow(reinterpret_cast<const wchar_t*>(lp)).c_str() : "settings changed");
         if (wp == SPI_SETDESKWALLPAPER)
             for (auto& b : backdrops_) {
                 b->reloadWallpaper();
@@ -2233,9 +2415,16 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (wp == SPI_SETSTICKYKEYS) controlsStateChanged();
         checkMonitors();
+        if (wp == SPI_SETWORKAREA) {
+            AppBar::verifyAll("work area changed");
+            forDocks([](Dock& d) { d.workAreaChanged(); });
+        }
         return 0;
     case WM_DISPLAYCHANGE:
-        if (ready_) checkMonitors();
+        if (ready_) {
+            checkMonitors();
+            SetTimer(wnd_, kTimerAppBarCheck, kAppBarCheckMs, nullptr);
+        }
         return 0;
     case WM_QUERYENDSESSION:
         return TRUE;
@@ -2245,6 +2434,9 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP_SWITCHER:
         InputHooks::get().acknowledge();
         appSwitcherKey(wp);
+        return 0;
+    case WM_APP_COMMIT:
+        dev_.flushCommit(); // модальный цикл (перетаскивание, системное меню): главного цикла нет
         return 0;
     case WM_APP_DEVICELOST:
         // Видеодрайвер сбросился или обновился: Dock и строка меню на старом устройстве больше не рисуются. Выходим с
@@ -2279,20 +2471,32 @@ int App::run(const AppOptions& opts) {
         DWORD r = MsgWaitForMultipleObjectsEx(n, handles, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         if (r == WAIT_OBJECT_0) {
             frame();
+            dev_.flushCommit(); // все окна кадра — композитору разом
         } else if (r == WAIT_OBJECT_0 + cfgIndex || r == WAIT_OBJECT_0 + shaderIndex) {
             FindNextChangeNotification(handles[r - WAIT_OBJECT_0]);
             // Редакторы сохраняют файл в несколько шагов — ждём, пока запись закончится
             SetTimer(wnd_, kTimerReload, 150, nullptr);
         }
         MSG msg;
-        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+        for (;;) {
+            LARGE_INTEGER pa, pb;
+            QueryPerformanceCounter(&pa);
+            const BOOL got = PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE);
+            QueryPerformanceCounter(&pb);
+            peekMs_ += seconds(pa, pb, freq_) * 1000.0;
+            if (!got) break;
             if (msg.message == WM_QUIT) {
                 shutdown();
                 return exitCode_;
             }
             TranslateMessage(&msg);
+            LARGE_INTEGER a, b;
+            QueryPerformanceCounter(&a);
             DispatchMessageW(&msg);
+            QueryPerformanceCounter(&b);
+            if (const double ms = seconds(a, b, freq_) * 1000.0; ms > slowest_.ms) slowest_ = SlowMessage{ms, msg.message, msg.wParam, msg.hwnd};
         }
+        dev_.flushCommit(); // нарисованное по сообщениям (открыли меню, сменился значок) — до ожидания
     }
 }
 

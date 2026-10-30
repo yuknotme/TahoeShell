@@ -27,10 +27,30 @@ function Done([string]$msg, [int]$code = 0) {
     exit $code
 }
 
-function VersionOf([string]$dir) {
-    $f = Join-Path $dir 'update.json'
-    if (Test-Path $f) { try { return [int](Get-Content $f -Raw | ConvertFrom-Json).version } catch {} }
-    return 0
+# Версия программы — та, что вшита в сам exe (сведения о файле 1.0.<номер>.0, CMakeLists.txt), а не update.json рядом:
+# файл мог обновиться без программы (или наоборот), и тогда обновлятор отвечал «у вас последняя версия», хотя exe был
+# старым. У exe до этой проверки номера нет — 0 («неизвестно»): такую программу обновляем
+function ExeVersion([string]$exe) {
+    if (-not (Test-Path $exe)) { return 0 }
+    try { return [int](Get-Item $exe).VersionInfo.FileBuildPart } catch { return 0 }
+}
+function VersionOf([string]$dir) { return ExeVersion (Join-Path $dir 'TahoeShell.exe') }
+
+# Копия, которой может помешать только что закрытая программа (exe ещё занят: выход, проверка антивирусом)
+function CopyWithRetry([string]$src, [string]$dst) {
+    for ($i = 0; $i -lt 20; $i++) {
+        try { Copy-Item $src $dst -Force -ErrorAction Stop; return } catch { Start-Sleep -Milliseconds 250 }
+    }
+    Copy-Item $src $dst -Force -ErrorAction Stop
+}
+
+# Крючок сворачивания (TahoeHook.dll) загружен в программы пользователя, пока те открыты, — поверх него не скопировать.
+# Загруженный файл можно переименовать: прежний — в сторону (удалится при следующем обновлении), новый — на его место
+function ReplaceInUse([string]$src, [string]$dst) {
+    if (-not (Test-Path $src)) { return }
+    try { Copy-Item $src $dst -Force -ErrorAction Stop; return } catch {}
+    if (Test-Path $dst) { Move-Item $dst ($dst + '.old-' + [guid]::NewGuid().ToString('N').Substring(0, 8)) -Force -ErrorAction Stop }
+    Copy-Item $src $dst -Force -ErrorAction Stop
 }
 
 # Куда ставить: папка программы — где лежат шрифты или значки (установленный TahoeShell), иначе — где TahoeShell
@@ -77,9 +97,10 @@ try {
 
     # Откуда брать файлы: архив, из которого запущен обновлятор (если он не старше), или скачать выпуск
     $from = $null
-    if ($here -ne $Target -and (Test-Path (Join-Path $here 'TahoeShell.exe')) -and [int]$info.version -ge $latest) {
+    $local = VersionOf $here
+    if ($here -ne $Target -and $local -gt 0 -and $local -ge $latest) {
         $from = $here
-        $latest = [int]$info.version
+        $latest = $local
     }
     if ($latest -le $current) { Done "У вас последняя версия ($current)." }
     if (-not $from) {
@@ -106,6 +127,15 @@ try {
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         [IO.Compression.ZipFile]::ExtractToDirectory($zip, $from)
     }
+    # Архив цел и того номера, что обещан: отпечаток программы (выпуск пишет его в update.json) и номер внутри exe
+    $pkgInfo = $null
+    try { $pkgInfo = Get-Content (Join-Path $from 'update.json') -Raw | ConvertFrom-Json } catch {}
+    if ($pkgInfo -and $pkgInfo.sha256) {
+        $hash = (Get-FileHash (Join-Path $from 'TahoeShell.exe') -Algorithm SHA256).Hash
+        if ($hash -ne $pkgInfo.sha256) { Done 'Архив обновления повреждён (отпечаток программы не совпал). Попробуйте ещё раз.' 1 }
+    }
+    $pkgVersion = VersionOf $from
+    if ($pkgVersion -gt 0 -and $pkgVersion -ne $latest) { Done "В архиве программа версии $pkgVersion, а не $latest — обновление отменено." 1 }
 
     # Закрыть TahoeShell штатно (как «Выйти» в трее): панель задач вернётся, настройки сохранятся
     Write-Host 'Закрываю TahoeShell…'
@@ -138,14 +168,31 @@ public static class TahoeUpd {
     Get-Process TahoeShell -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Sleep -Milliseconds 500
 
-    # Заменить программу и config (свои файлы в config, которых нет в выпуске, остаются)
+    # Заменить программу и config (свои файлы в config, которых нет в выпуске, остаются). Не вышло — TahoeShell снова
+    # запускается прежним: пользователь не остаётся без оболочки
     Write-Host 'Обновляю файлы…'
-    Copy-Item (Join-Path $from 'TahoeShell.exe') $Target -Force
-    robocopy (Join-Path $from 'config') (Join-Path $Target 'config') /E /NFL /NDL /NJH /NJS /NP | Out-Null
-    if ($LASTEXITCODE -ge 8) { throw "robocopy: ошибка $LASTEXITCODE" }
-    foreach ($f in 'update.ps1', 'Обновить TahoeShell.cmd', 'update.json') {
-        $src = Join-Path $from $f
-        if ((Test-Path $src) -and ((Resolve-Path $src).Path -ne (Join-Path (Resolve-Path $Target).Path $f))) { Copy-Item $src $Target -Force }
+    # Помощники крючка закрываются вместе с оболочкой (следят за её процессом) — дождаться
+    for ($i = 0; $i -lt 30 -and (Get-Process TahoeHookHost, TahoeHookHost32 -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 100 }
+    Get-ChildItem $Target -Filter '*.old-*' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+    try {
+        CopyWithRetry (Join-Path $from 'TahoeShell.exe') (Join-Path $Target 'TahoeShell.exe')
+        foreach ($f in 'TahoeHookHost.exe', 'TahoeHookHost32.exe', 'TahoeHook.dll', 'TahoeHook32.dll') { ReplaceInUse (Join-Path $from $f) (Join-Path $Target $f) }
+        $now = VersionOf $Target
+        if ($pkgVersion -gt 0 -and $now -ne $pkgVersion) { throw "после замены программа — версии $now, а не $pkgVersion" }
+        robocopy (Join-Path $from 'config') (Join-Path $Target 'config') /E /NFL /NDL /NJH /NJS /NP | Out-Null
+        if ($LASTEXITCODE -ge 8) { throw "robocopy: ошибка $LASTEXITCODE" }
+        # update.json — последним: он описывает уже замененную программу
+        foreach ($f in 'update.ps1', 'Обновить TahoeShell.cmd', 'update.json') {
+            $src = Join-Path $from $f
+            if ((Test-Path $src) -and ((Resolve-Path $src).Path -ne (Join-Path (Resolve-Path $Target).Path $f))) { CopyWithRetry $src (Join-Path $Target $f) }
+        }
+    } catch {
+        if ($wasRunning) {
+            schtasks /query /tn TahoeShell 2>$null | Out-Null
+            if ($LASTEXITCODE -eq 0) { schtasks /run /tn TahoeShell | Out-Null }
+            else { Start-Process (Join-Path $Target 'TahoeShell.exe') -WorkingDirectory $Target }
+        }
+        throw "не удалось заменить файлы ($_). TahoeShell запущен прежней версии."
     }
 
     # Запустить снова: через задачу автозапуска (как при входе в Windows), без неё — сам exe

@@ -545,6 +545,25 @@ bool InputHooks::onKey(WPARAM wp, const KBDLLHOOKSTRUCT& k) {
         const bool zoomed = armed && IsZoomed(armed);
         if (k.vkCode == VK_DOWN && !zoomed) post(WM_APP_MINIMIZE_SOON, 1, 0);
         else if (armed && (k.vkCode == VK_UP || k.vkCode == VK_LEFT || k.vkCode == VK_RIGHT || k.vkCode == VK_DOWN)) letWindowsAnimate(armed);
+        // [M] Win+D, Win+M: окна сворачивает Проводник из своего рабочего потока без окон (замер глобальным крючком:
+        // HCBT_MINMAX в explorer.exe — крючок сворачивания на потоках окон программ его не видит), и активное окно исчезало
+        // раньше своей картинки. Сочетание — у нас: оболочка ставит картинку активного окна, потом нажимает его сама
+        // (App::showDesktop). Win отпустят «пустым» для Windows — пустая клавиша 0xE8, чтобы не открылось меню «Пуск»
+        const bool ctrlAlt = ((GetAsyncKeyState(VK_CONTROL) | GetAsyncKeyState(VK_MENU)) & 0x8000) != 0;
+        if (!ctrlAlt && (k.vkCode == 'D' || (k.vkCode == 'M' && !(GetAsyncKeyState(VK_SHIFT) & 0x8000)))) {
+            if (keySwallowed_ != k.vkCode) { // не автоповтор
+                keySwallowed_ = k.vkCode;
+                if (!testing_) {
+                    INPUT in[2]{};
+                    in[0].type = in[1].type = INPUT_KEYBOARD;
+                    in[0].ki.wVk = in[1].ki.wVk = 0xE8;
+                    in[1].ki.dwFlags = KEYEVENTF_KEYUP;
+                    SendInput(2, in, sizeof(INPUT));
+                }
+                post(WM_APP_MINIMIZE_SOON, 4, k.vkCode);
+            }
+            return true;
+        }
     }
     const bool down = wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN;
     // Клавиша меню и Shift+F10 на рабочем столе — наше меню, как правый клик. Повтор при удержании и отпускание — тоже наши

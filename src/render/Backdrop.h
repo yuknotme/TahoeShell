@@ -83,6 +83,9 @@ public:
     // linear — среднее в линейном свете (точки mip переводятся из гаммы sRGB, среднее — обратно в гамму): так усредняет
     // macOS [M] (фон окна «Системных настроек» по среднему цвету обоев — точнее, чем со средним в гамме)
     bool regionAverage(int region, const RECT& sub, float rgb[3], int detail = 8, bool linear = false) const;
+    // Где лежит участок sub области на уровне mip, где он не больше detail px по большей стороне: текстура, уровень,
+    // прямоугольник — для чтения без ожидания GPU (render/Readback.h)
+    bool regionMip(int region, const RECT& sub, int detail, ID3D11Texture2D*& tex, UINT& level, D3D11_BOX& box) const;
 
     // Из UI-потока по WM_APP_BACKDROP (и при смене областей). Возвращает маску изменившихся областей
     // и вызывает их onChanged.

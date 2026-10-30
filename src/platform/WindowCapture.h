@@ -10,10 +10,12 @@ namespace tahoe {
 // которое сворачивается в Dock (в момент сворачивания окно с экрана уже снято).
 class WindowCapture {
 public:
-    WindowCapture();
+    explicit WindowCapture(HWND hwnd = nullptr);
     ~WindowCapture();
-    // minIntervalMs > 0 — не получать кадры чаще (Windows 11 24H2+)
+    // minIntervalMs > 0 — не получать кадры чаще (Windows 11 24H2+). Можно звать в любом потоке (WindowCaptures — в фоне);
+    // пока не вернулся, к захвату не обращаться: итог — startResult()
     bool start(Device& dev, HWND hwnd, HWND notify, WPARAM tag, int minIntervalMs = 0);
+    int startResult() const { return startResult_.load(); } // 0 — ещё запускается, 1 — идёт, −1 — не вышло
     void stop();
     HWND window() const { return hwnd_; }
     // В UI-потоке: забрать свежий кадр из пула; true — текстура обновилась
@@ -38,11 +40,13 @@ public:
     }
 
 private:
+    bool begin(Device& dev, HWND hwnd, HWND notify, WPARAM tag, int minIntervalMs);
     void updateShift();
 
     struct Impl;
     std::unique_ptr<Impl> impl_;
     HWND hwnd_ = nullptr;
+    std::atomic<int> startResult_{0};
     POINT shift_{};
     SIZE shiftFor_{}; // для кадра какого размера посчитан сдвиг
     uint64_t frames_ = 0;
@@ -59,13 +63,15 @@ private:
 // Если запускать и останавливать прямо по ходу дела, тот же код входит сам в себя: один захват
 // останавливался дважды, и Close() второй раз ждал блокировку, которую держал первый, — TahoeShell
 // зависал при каждом сворачивании (Zen Browser). Поэтому want()/prune() только ставят в очередь,
-// а настоящая работа идёт в service() — по сообщению, по одному захвату, без повторного входа.
+// а настоящая работа идёт в service() — по сообщению, по одному захвату, без повторного входа. Сами вызовы в систему —
+// в фоновых потоках (WindowCapture.cpp, CaptureWorker): service() отдаёт им запуск и забирает запущенные (starting_).
 class WindowCaptures {
 public:
     static constexpr WPARAM kFrames = 0;  // WM_APP_WINCAPTURE: пришли кадры
     static constexpr WPARAM kService = 1; // WM_APP_WINCAPTURE: есть что запустить или остановить
     static constexpr ULONGLONG kGraceMs = 1500; // ненужный захват живёт ещё столько (кадр для сворачивания) — с того мига, как стал не нужен
 
+    ~WindowCaptures() { stopAll(); } // запускающиеся в фоне — дождаться
     void init(Device& dev, HWND notify);
     // Захват этого окна нужен: запустится в service(), если его ещё нет
     void want(HWND hwnd, int minIntervalMs = 0);
@@ -102,6 +108,7 @@ private:
     Device* dev_ = nullptr;
     HWND notify_ = nullptr;
     std::vector<std::unique_ptr<WindowCapture>> captures_;  // идущие захваты
+    std::vector<std::unique_ptr<WindowCapture>> starting_;  // запускаются в фоне (до startResult() ≠ 0 их не трогать)
     std::vector<std::unique_ptr<WindowCapture>> graveyard_; // ждут остановки в service()
     std::vector<Pending> pending_;                          // ждут запуска в service()
     std::unordered_map<HWND, ULONGLONG> lastWanted_;        // когда захват был нужен в последний раз

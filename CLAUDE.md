@@ -15,7 +15,12 @@ HLSL (компиляция в рантайме через d3dcompiler_47, исх
 C++/WinRT (из Windows SDK) для Windows.Graphics.Capture. Внешних зависимостей нет — JSON-парсер свой.
 
 ## Сборка и запуск
-- `.\build.ps1` — сборка Release в `build\`. `.\build.ps1 -Debug` — отладочная.
+- `.\build.ps1` — сборка Release в `build\`. `.\build.ps1 -Debug` — отладочная. Рядом с exe — крючок сворачивания
+  `TahoeHook.dll` / `TahoeHook32.dll` и помощники `TahoeHookHost(32).exe` (`hook/`, 32-битные — своя сборка Win32 в
+  `build\hook32`). Программам помощники дают копию с отпечатком в имени (`%LOCALAPPDATA%\TahoeShell\hook`) — файл рядом с
+  exe свободен; занятые exe (оболочка и помощники работают) при пересборке — переименовать.
+  Помощник для программ администратора: `TahoeShell.exe --elevated-helper on|off` (задание «TahoeShell Elevated», один раз
+  с подтверждением Windows; из Claude Code — только сам пользователь).
 - `.\run.ps1` — запуск (через watchdog; если есть задача автозапуска — через неё, `schtasks /run /tn TahoeShell`: из
   программы-пакета MSIX, например Claude Code, оболочка иначе пишет настройки в отдельную копию AppData пакета).
   Выход — иконка в трее → «Выйти», или `Ctrl+Alt+Shift+Q`.
@@ -31,8 +36,12 @@ C++/WinRT (из Windows SDK) для Windows.Graphics.Capture. Внешних з�
 - Самопроверка: `TahoeShell.exe --child --config <папка> --shaders <папка> --self-test <папка>\` → selftest.log и снимки
   всех окон (~5 мин). **Быстрая** — `--only genie,spotlight`: только эти разделы (по началу имени; «покой» в начале и итог —
   всегда), секунды вместо минут. Разделы: dock-hover, dock-menu, dock-drag, dock-autohide, immersive, dock-edges, dock-size,
-  control-center, tray, dock-settings-menu, genie, dock-hide, switcher, stacks, settings-app, cc-elements, desktop-menu, menus,
-  spotlight, menubar, dock-recents, window-prefs, leaks, about, language; шагов и секунд у каждого — первая строка selftest.log.
+  control-center, tray, tray-menu, tray-foreign, taskbar, appbar, jumplist, dock-settings-menu, dock-adopt, genie, minimize-hook, dock-hide, switcher, stacks, settings-app, cc-elements,
+  desktop-menu, menus, spotlight, menubar, dock-recents, window-prefs, leaks, about, language; шагов и секунд у каждого —
+  первая строка selftest.log. `tray-menu` сам запускает «программу» со значками трея (`--test-tray-app <журнал>`, отдельный
+  процесс с меню Win32), чужие значки не трогает; `tray-foreign` открывает меню Discord, Steam, EarTrumpet, если они
+  запущены (у Steam выбирает «Friends»); `appbar` на миг отнимает у Проводника резерв строки меню; `taskbar` на миг выключает
+  автоскрытие панели задач (как «Параметры» Windows) и ждёт, что оболочка включит его снова.
   Новый раздел — `section("имя")` в `App::startSelfTest`; раздел не опирается на то, что сделали до него другие. `--appearance light|dark` — оформление только в памяти (user.json не трогается); так же `--accent purple|…`
   (цвет акцента) и `--icon-style dark|clear|tinted` (стиль значков Apple).
 - «Джинн» без предупреждения (окно сворачивает сама программа, как Discord/Steam своими кнопками):
@@ -40,7 +49,9 @@ C++/WinRT (из Windows SDK) для Windows.Graphics.Capture. Внешних з�
   кадры, «призрак», время до картинки) и листы кадров *-frames.png. Только пока основной TahoeShell остановлен
   (`docs/architecture.md` → «Сворачивание окон в Dock»). `TAHOE_LAB_ONLY=desk` (переменная окружения) — только способы,
   чьё название так начинается (повторы одного случая); `ext-explorer`, `ext-zen`, `ext-user-zen` — окна настоящих программ
-  (открывает их сама; `ext-user-zen` берёт открытый браузер пользователя, не двигая и не закрывая).
+  (открывает их сама; `ext-user-zen` берёт открытый браузер пользователя, не двигая и не закрывая); `hook-*` / `nohook-*` —
+  программа сворачивает себя сама с крючком сворачивания и без. Окно «поверх всех» пользователя (Claude) накрывает окно
+  лаборатории — счётчик миганий в SUMMARY тогда не видит фона; мигание — середина «W», потом не «W», потом снова «W».
 - Проверки — по делу: пользователь просил не тратить по 10–20 минут. После правки — быстрая самопроверка разделов, которые
   она задевает (`--only`, на английском — язык ПК пользователя), и лаборатория с `TAHOE_LAB_ONLY`, если менялся «Джинн».
   Полная самопроверка — только если быстрая показала серьёзную поломку (пользователь: «если что-то ломается сильно —
@@ -88,7 +99,7 @@ C++/WinRT (из Windows SDK) для Windows.Graphics.Capture. Внешних з�
   так что наш же код может войти сам в себя. Не вызывать их посреди обхода списков; запуск и остановку захватов
   окон — только через очередь `WindowCaptures::service()`; обработчики событий — с защитой от повторного входа.
   (Так зависало сворачивание окон: один захват останавливался дважды.) Сами `Close()` захватов — только в фоновом
-  потоке (`CaptureCloser` в WindowCapture.cpp): у уничтоженного окна системный вызов может не вернуться никогда,
+  потоке (`CaptureWorker::closer` в WindowCapture.cpp; запуск — так же, `starter`): у уничтоженного окна системный вызов может не вернуться никогда,
   а в потоке окон это вложенная очередь сообщений — события идут, кадры нет, и сторож этого не видит.
 - Комментарии — по-русски. Идентификаторы — по-английски.
 - Панель задач Windows обязана вернуться при любом выходе: обычный выход, падение (watchdog),

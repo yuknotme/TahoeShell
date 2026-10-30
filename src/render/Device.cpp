@@ -10,6 +10,25 @@ void Device::reportLost(HRESULT hr) {
     if (lostNotify) PostMessageW(lostNotify, WM_APP_DEVICELOST, 0, 0);
 }
 
+void Device::deferCommit() {
+    std::lock_guard lock(dcompLock);
+    if (!dcomp) return;
+    if (!commitNotify) {
+        dcomp->Commit();
+        return;
+    }
+    commitPending = true;
+    if (!commitPosted) commitPosted = PostMessageW(commitNotify, WM_APP_COMMIT, 0, 0) != FALSE;
+}
+
+void Device::flushCommit() {
+    std::lock_guard lock(dcompLock);
+    commitPosted = false;
+    if (!commitPending || !dcomp) return;
+    commitPending = false;
+    dcomp->Commit();
+}
+
 bool Device::create() {
     UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
 #ifdef _DEBUG
@@ -40,7 +59,15 @@ bool Device::create() {
     adapter->GetDesc(&desc);
     adapterName = desc.Description;
     adapter->GetParent(IID_PPV_ARGS(&dxgiFactory));
-    dxgi->SetGPUThreadPriority(7); // интерфейс должен успевать даже при нагрузке на GPU
+    // Интерфейс должен успевать даже при нагрузке на GPU (игра, видео во весь экран)
+    const HRESULT gpuPriority = dxgi->SetGPUThreadPriority(7);
+    TLOG("device: %ls, GPU priority 7 — 0x%08x", adapterName.c_str(), (unsigned)gpuPriority);
+    // [M] Очередь кадров устройства — по умолчанию 3 на всё устройство, а за один тик кадр отдают 4–6 окон (Dock каждого
+    // монитора, строки меню, «Джинн»): Present ждал, пока GPU и композитор разберут прежние, — ровно 4.1 или 8.2 мс
+    // (один-два кадра 240 Гц) посреди кадра, «Джинн» подлагивал (журнал «hitch:», 29.10.2026). Задержку каждого окна
+    // держит его цепочка кадров (SetMaximumFrameLatency(1) и ожидание её готовности — Surface::ready)
+    ComPtr<IDXGIDevice1> dxgi1;
+    if (SUCCEEDED(dxgi.As(&dxgi1))) dxgi1->SetMaximumFrameLatency(16);
 
     D2D1_FACTORY_OPTIONS opts{};
     hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_MULTI_THREADED, __uuidof(ID2D1Factory1), &opts,

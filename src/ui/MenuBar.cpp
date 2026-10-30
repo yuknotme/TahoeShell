@@ -190,7 +190,7 @@ void MenuBar::applyConfig() {
     height_ = std::round(pt(t.menuBar.height));
     regular_ = design().font(t.menuBar.fontSize, scale_);
     bold_ = design().font(t.menuBar.fontSize, scale_, DWRITE_FONT_WEIGHT_BOLD);
-    lumaStaging_.Reset();
+    luma_.reset();
     positionWindow();
     measureBackground();
     updateClock(); // формат даты и язык часов могли смениться
@@ -443,23 +443,35 @@ void MenuBar::setControlActive(ControlId id) {
     markDirty();
 }
 
+void MenuBar::setTrayActive(uint64_t uid) {
+    if (trayActive_ == uid) return;
+    trayActive_ = uid;
+    markDirty();
+}
+
 void MenuBar::trayChanged() {
     // Убираем картинки значков, которых больше нет или которые поменялись
     if (env_.tray) {
         std::unordered_map<uint64_t, ComPtr<ID2D1Bitmap>> keep;
-        for (auto& i : env_.tray->icons())
-            for (uint64_t v = 0; v < 3; ++v) {
-                auto it = trayBitmaps_.find(i.serial << 2 | v);
+        std::unordered_map<uint64_t, TrayIconKind> kinds;
+        for (auto& i : env_.tray->icons()) {
+            for (uint64_t v = 0; v < 6; ++v) {
+                auto it = trayBitmaps_.find(i.serial << 3 | v);
                 if (it != trayBitmaps_.end()) keep.emplace(it->first, it->second);
             }
+            // Вид значка — тоже только для нынешних картинок: значки с анимацией меняют serial каждый кадр, и прежде этот
+            // список рос, пока работала оболочка
+            if (auto k = trayKinds_.find(i.serial); k != trayKinds_.end()) kinds.emplace(k->first, k->second);
+        }
         trayBitmaps_.swap(keep);
+        trayKinds_.swap(kinds);
     }
     layoutDirty_ = true;
     markDirty();
 }
 
 ID2D1Bitmap* MenuBar::trayBitmap(const TrayIcon& icon, TrayIconStyle style) {
-    const uint64_t key = icon.serial << 2 | (uint64_t)style;
+    const uint64_t key = icon.serial << 3 | (uint64_t)style;
     auto it = trayBitmaps_.find(key);
     if (it != trayBitmaps_.end()) return it->second.Get();
     ComPtr<ID2D1Bitmap> bmp = makeTrayIconBitmap(*env_.dev, icon.icon, style, env_.cfg->theme().menuBar.trayDetail);
@@ -479,6 +491,11 @@ void MenuBar::trayDown(const StatusSlot& slot, bool right, POINT screen) {
     SetCapture(hwnd_);
     trayPressUnpin_ = !right && GetKeyState(VK_CONTROL) < 0;
     if (trayPressUnpin_) return;
+    if (env_.onTrayPress) {
+        const RECT r{monitor_.rect.left + (LONG)slot.x, monitor_.rect.top, monitor_.rect.left + (LONG)(slot.x + slot.w),
+                     monitor_.rect.top + (LONG)height_};
+        env_.onTrayPress(this, *icon, right, r);
+    }
     if (right) {
         env_.tray->mouse(*icon, WM_RBUTTONDOWN, trayAnchor(slot));
         return;
@@ -508,6 +525,7 @@ void MenuBar::trayUp(bool right) {
             if (env_.onTrayUnpin) env_.onTrayUnpin(*icon);
         } else {
             env_.tray->mouse(*icon, right ? WM_RBUTTONUP : WM_LBUTTONUP, trayAnchor(s));
+            if (env_.onTrayRelease) env_.onTrayRelease(*icon, right);
         }
         return;
     }
@@ -542,47 +560,43 @@ void MenuBar::onStatusClick(const StatusSlot& slot, bool right) {
     }
 }
 
-double MenuBar::readLuma(int region, ComPtr<ID3D11Texture2D>& staging, UINT& stagingWidth) {
-    if (!backdrop_ || region < 0) return -1;
-    ID3D11Texture2D* tex = backdrop_->regionTexture(region);
-    if (!tex) return -1;
+void MenuBar::measureBackground() {
+    if (luma_.pending()) {
+        lumaAgain_ = true;
+        return;
+    }
+    // Над развёрнутым окном («Погружение») фон строки — верх окна: текст — по нему
+    const int region = immersive_.target() > 0.5 ? stripRegion_ : region_;
+    ID3D11Texture2D* tex = backdrop_ && region >= 0 ? backdrop_->regionTexture(region) : nullptr;
+    if (!tex) return;
     D3D11_TEXTURE2D_DESC d{};
     tex->GetDesc(&d);
     // Уровень mip, где высота области — 1 пиксель: средние цвета узких столбиков
     UINT level = 0;
     while ((d.Height >> level) > 1 && level + 1 < d.MipLevels) ++level;
-    UINT w = std::max(1u, d.Width >> level);
-    if (!staging || stagingWidth != w) {
-        D3D11_TEXTURE2D_DESC sd{};
-        sd.Width = w;
-        sd.Height = 1;
-        sd.MipLevels = 1;
-        sd.ArraySize = 1;
-        sd.Format = d.Format;
-        sd.SampleDesc.Count = 1;
-        sd.Usage = D3D11_USAGE_STAGING;
-        sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        staging.Reset();
-        if (FAILED(env_.dev->d3d->CreateTexture2D(&sd, nullptr, &staging))) return -1;
-        stagingWidth = w;
-    }
+    const UINT w = std::max(1u, d.Width >> level);
+    if (!luma_.copy(*env_.dev, tex, level, D3D11_BOX{0, 0, 0, w, 1, 1})) return;
     ++g_stats.lumaReads;
-    D3D11_BOX box{0, 0, 0, w, 1, 1};
-    env_.dev->ctx->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, tex, level, &box);
-    D3D11_MAPPED_SUBRESOURCE m{};
-    if (FAILED(env_.dev->ctx->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m))) return -1;
-    const uint8_t* px = static_cast<const uint8_t*>(m.pData);
-    double sum = 0;
-    for (UINT x = 0; x < w; ++x) sum += (0.0722 * px[x * 4] + 0.7152 * px[x * 4 + 1] + 0.2126 * px[x * 4 + 2]) / 255.0;
-    env_.dev->ctx->Unmap(staging.Get(), 0);
-    return sum / w;
+    pollLuma();
+    if (luma_.pending() && env_.requestFrame) env_.requestFrame(); // ответ — в tick следующих кадров
 }
 
-void MenuBar::measureBackground() {
-    // Над развёрнутым окном («Погружение») фон строки — верх окна: текст — по нему
-    const bool strip = immersive_.target() > 0.5;
-    const double luma = strip ? readLuma(stripRegion_, stripStaging_, stripWidth_) : readLuma(region_, lumaStaging_, lumaWidth_);
-    if (luma < 0) return;
+void MenuBar::pollLuma() {
+    double luma = -1;
+    const bool done = luma_.read(*env_.dev, [&luma](const uint8_t* px, UINT, UINT w, UINT) {
+        double sum = 0;
+        for (UINT x = 0; x < w; ++x) sum += (0.0722 * px[x * 4] + 0.7152 * px[x * 4 + 1] + 0.2126 * px[x * 4 + 2]) / 255.0;
+        luma = sum / w;
+    });
+    if (!done && luma_.pending()) return;
+    if (luma >= 0) applyLuma(luma);
+    if (lumaAgain_) {
+        lumaAgain_ = false;
+        measureBackground();
+    }
+}
+
+void MenuBar::applyLuma(double luma) {
     const auto& mb = env_.cfg->theme().menuBar;
     bool dark = darkText_;
     // Гистерезис держит цвет, пока фон меняется чуть-чуть (окна под строкой); при большом скачке (смена обоев,
@@ -698,6 +712,10 @@ RECT MenuBar::titleScreenRect(int index) const {
 
 bool MenuBar::tick(double dt) {
     bool anim = textTone_.step(dt);
+    if (luma_.pending()) {
+        pollLuma();
+        anim |= luma_.pending(); // ещё в пути — следующий кадр нужен
+    }
     if (immersive_.step(dt)) anim = true;
     if (anim) dirty_ = true;
     // Автоскрытие [≈] macOS 26: упёрся в верхний край — через showDelay строка выезжает; пока курсор на ней, открыто её
@@ -745,17 +763,31 @@ void MenuBar::drawStatusIcon(ID2D1DeviceContext* d2d, const StatusSlot& s, ID2D1
         const TrayIcon* icon = env_.tray ? env_.tray->find(s.trayUid) : nullptr;
         if (!icon) return;
         // В цветном режиме одноцветные значки (белый рисунок под тёмную панель Windows) всё равно красим цветом
-        // текста — как «шаблоны» строки меню macOS; цветные остаются цветными
-        bool mono = mb.trayMonochrome;
-        if (!mono && mb.trayTemplateMono) {
-            auto it = trayMono_.find(icon->serial);
-            if (it == trayMono_.end()) it = trayMono_.emplace(icon->serial, trayIconIsMonochrome(*env_.dev, icon->icon)).first;
-            mono = it->second;
+        // текста — как «шаблоны» строки меню macOS; с цветной меткой — бесцветное цветом текста, метка как есть;
+        // цветные остаются цветными
+        TrayIconKind kind = mb.trayMonochrome ? TrayIconKind::Mono : TrayIconKind::Color;
+        if (!mb.trayMonochrome && mb.trayTemplateMono) {
+            auto it = trayKinds_.find(icon->serial);
+            if (it == trayKinds_.end()) it = trayKinds_.emplace(icon->serial, trayIconKind(*env_.dev, icon->icon)).first;
+            kind = it->second;
         }
-        const TrayIconStyle style = !mono ? TrayIconStyle::Color : textTone_.value() > 0.5 ? TrayIconStyle::MonoDark : TrayIconStyle::MonoLight;
+        const bool mono = kind == TrayIconKind::Mono;
+        const bool darkText = textTone_.value() > 0.5;
+        const float sz = pt(mb.trayIconSize);
+        const D2D1_RECT_F r = D2D1::RectF(cx - sz * 0.5f, cy - sz * 0.5f, cx + sz * 0.5f, cy + sz * 0.5f);
+        if (kind == TrayIconKind::Mixed) {
+            ID2D1Bitmap* shape = trayBitmap(*icon, darkText ? TrayIconStyle::TemplateDark : TrayIconStyle::TemplateLight);
+            ID2D1Bitmap* colour = trayBitmap(*icon, TrayIconStyle::ColorPart);
+            if (shape) {
+                d2d->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+                d2d->FillOpacityMask(shape, brush, r, nullptr);
+                d2d->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            }
+            if (colour) d2d->DrawBitmap(colour, r, 1.0f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, nullptr);
+            return;
+        }
+        const TrayIconStyle style = !mono ? TrayIconStyle::Color : darkText ? TrayIconStyle::MonoDark : TrayIconStyle::MonoLight;
         if (ID2D1Bitmap* bmp = trayBitmap(*icon, style)) {
-            float sz = pt(mb.trayIconSize);
-            D2D1_RECT_F r = D2D1::RectF(cx - sz * 0.5f, cy - sz * 0.5f, cx + sz * 0.5f, cy + sz * 0.5f);
             if (mono) {
                 // Форма значка цветом текста строки меню (кисть — та же, что у текста)
                 d2d->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
@@ -909,7 +941,7 @@ void MenuBar::render() {
         d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(s.x, top, s.x + s.w, top + hh), pt(mb.highlightRadius), pt(mb.highlightRadius)),
                                   brush_.Get());
     }
-    if (ccActive_ || trayMoreActive_ || controlActive_ != ControlId::None) {
+    if (ccActive_ || trayMoreActive_ || controlActive_ != ControlId::None || trayActive_) {
         // [M] Mac пользователя: активный значок (открыт Пункт управления, окно трея) — та же лёгкая капсула, что у
         // открытого меню, но шире «чернил» на activePaddingH с каждой стороны; сам значок остаётся цветом текста
         for (auto& s : status_) {

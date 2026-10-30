@@ -1,11 +1,21 @@
 #include "platform/AppBar.h"
 #include "core/Log.h"
+#include "platform/TrayHost.h"
 
 namespace tahoe {
 
 namespace {
 constexpr wchar_t kClass[] = L"TahoeShell.AppBar";
+// Встать заново — не чаще раза в 2 с; после 4 неудач подряд — ждём 30 с (Проводник не берёт резерв — не спорим с ним
+// в каждом событии, но и не сдаёмся насовсем)
+constexpr ULONGLONG kRepairGapMs = 2000, kRepairQuietMs = 30000;
+constexpr int kRepairTries = 4;
+constexpr UINT_PTR kTimerRefit = 1;
+constexpr UINT_PTR kTimerVerify = 2;
+constexpr ULONGLONG kSettleMs = 1500; // резерв только что поставлен — Проводнику время его применить
+constexpr UINT kRefitMs = 250; // пока Проводник пересчитает рабочую область
 bool g_suppressFullscreen = false;
+bool g_verifySuspended = false; // самопроверка: резерв отнят «Проводником» — пока не проверяем
 std::vector<AppBar*> g_bars;
 
 // [M] Windows считает «полноэкранной программой» и прозрачную накладку во весь экран — накладку удалённого управления
@@ -75,6 +85,20 @@ void AppBar::evaluateFullscreen() {
 }
 
 bool AppBar::reserve(UINT edge, const RECT& monitor, int thickness) {
+    wanted_ = true;
+    const bool fresh = !registered_ || edge != edge_ || thickness != thickness_ || !EqualRect(&monitor, &monitor_);
+    edge_ = edge;
+    monitor_ = monitor;
+    thickness_ = thickness;
+    if (!registerBar()) return false;
+    // Резерв встаёт впервые или меняется: окна, уже развёрнутые по прежней рабочей области (до запуска оболочки, до её
+    // перезапуска после обновления), Windows не двигает — они оставались под строкой меню
+    if (fresh) rememberWorkArea();
+    applyPos();
+    return true;
+}
+
+bool AppBar::registerBar() {
     if (!hwnd_) {
         static bool registeredClass = false;
         HINSTANCE inst = GetModuleHandleW(nullptr);
@@ -95,17 +119,137 @@ bool AppBar::reserve(UINT edge, const RECT& monitor, int thickness) {
         abd.hWnd = hwnd_;
         abd.uCallbackMessage = WM_APP_APPBAR;
         registered_ = SHAppBarMessage(ABM_NEW, &abd) != FALSE;
+        setRect_ = RECT{}; // новая панель у Проводника — места у неё ещё нет
         if (!registered_) {
             TLOG("appbar: ABM_NEW failed");
             return false;
         }
     }
-    edge_ = edge;
-    monitor_ = monitor;
-    thickness_ = thickness;
-    applyPos();
     return true;
 }
+
+bool AppBar::workAreaRespected() const {
+    if (!registered_ || thickness_ <= 0 || IsRectEmpty(&monitor_)) return true;
+    HMONITOR mon = MonitorFromRect(&monitor_, MONITOR_DEFAULTTONULL);
+    MONITORINFO mi{sizeof(mi)};
+    if (!mon || !GetMonitorInfoW(mon, &mi)) return true;
+    // Рабочая область монитора не заходит на нашу полосу (другие панели у того же края могут занять и больше)
+    const RECT& w = mi.rcWork;
+    const RECT& m = mi.rcMonitor;
+    switch (edge_) {
+    case ABE_TOP: return w.top >= m.top + thickness_;
+    case ABE_BOTTOM: return w.bottom <= m.bottom - thickness_;
+    case ABE_LEFT: return w.left >= m.left + thickness_;
+    case ABE_RIGHT: return w.right <= m.right - thickness_;
+    }
+    return true;
+}
+
+void AppBar::verify(const char* why) {
+    if (!wanted_) return;
+    // Проводник перезапустился — нашего резерва в нём больше нет: ABM_NEW снова проходит (уже известной панели он
+    // отвечает FALSE). Проводника нет или не ответил — registered_ остаётся false, попробуем при следующем событии
+    if (registered_ && hwnd_) {
+        APPBARDATA abd{sizeof(abd)};
+        abd.hWnd = hwnd_;
+        abd.uCallbackMessage = WM_APP_APPBAR;
+        if (SHAppBarMessage(ABM_NEW, &abd)) {
+            TLOG("appbar: explorer had forgotten the reservation (%s) — registered again", why);
+            setRect_ = RECT{};
+            rememberWorkArea();
+            applyPos();
+            repairs_ = 0;
+            return;
+        }
+    }
+    if (registered_ && workAreaRespected()) {
+        repairs_ = 0;
+        reapplied_ = false;
+        return;
+    }
+    const ULONGLONG now = GetTickCount64();
+    // [M] Резерв только что поставлен: сразу после скрытия панели задач или смены мониторов Проводник применяет его не
+    // мгновенно (журнал запуска 29.10.2026: «not yet» и через ~0.3 с — на месте) — проверим, когда он закончит
+    if (registered_ && now - lastApply_ < kSettleMs) {
+        if (hwnd_) SetTimer(hwnd_, kTimerVerify, (UINT)kSettleMs, nullptr);
+        return;
+    }
+    // Сначала — тот же резерв ещё раз (Проводник пересчитал рабочую область без нас); не помогло — встаём заново
+    if (registered_ && !reapplied_) {
+        TLOG("appbar: work area ignores the reservation (%s) — setting it again", why);
+        reapplied_ = true;
+        rememberWorkArea();
+        setRect_ = RECT{};
+        applyPos();
+        if (hwnd_) SetTimer(hwnd_, kTimerVerify, (UINT)kSettleMs, nullptr);
+        return;
+    }
+    reapplied_ = false;
+    if (repairs_ >= kRepairTries && now - lastRepair_ < kRepairQuietMs) return; // Проводник упорно не берёт — не спорим
+    if (now - lastRepair_ < kRepairGapMs) return;
+    lastRepair_ = now;
+    ++repairs_;
+    {
+        MONITORINFO mi{sizeof(mi)};
+        GetMonitorInfoW(MonitorFromRect(&monitor_, MONITOR_DEFAULTTONEAREST), &mi);
+        TLOG("appbar: work area ignores the reservation (%s) — registering again (try %d): edge %u, %d px, monitor %ld,%ld %ldx%ld, "
+             "work %ld,%ld..%ld,%ld, registered %d",
+             why, repairs_, edge_, thickness_, monitor_.left, monitor_.top, monitor_.right - monitor_.left, monitor_.bottom - monitor_.top,
+             mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom, registered_ ? 1 : 0);
+    }
+    rememberWorkArea();
+    if (registered_) {
+        APPBARDATA abd{sizeof(abd)};
+        abd.hWnd = hwnd_;
+        TrayHost::ExplorerFirst explorerFirst;
+        SHAppBarMessage(ABM_REMOVE, &abd);
+        registered_ = false;
+    }
+    if (registerBar()) applyPos();
+}
+
+void AppBar::rememberWorkArea() {
+    // Окна, развёрнутые без резерва, Windows сама не подвинет — подгоняем их, когда Проводник пересчитает рабочую область
+    refitMonitor_ = MonitorFromRect(&monitor_, MONITOR_DEFAULTTONULL);
+    MONITORINFO mi{sizeof(mi)};
+    if (!refitMonitor_ || !GetMonitorInfoW(refitMonitor_, &mi)) return;
+    refitWas_ = mi.rcWork;
+    if (hwnd_) SetTimer(hwnd_, kTimerRefit, kRefitMs, nullptr);
+}
+
+int AppBar::refitMaximized(HMONITOR mon, const RECT& was) {
+    // Развёрнутые окна — по новой рабочей области, с теми же невидимыми полями за её краем (видимая часть развёрнутого
+    // окна — ровно рабочая область). Не только окна по прежней области was: развёрнутые до запуска оболочки — по области с
+    // панелью задач Windows. Окно уже по новой (подвинула Windows) не трогаем; развёрнутое меньше экрана (программа сама
+    // ограничила размер) — тоже
+    MONITORINFO mi{sizeof(mi)};
+    if (!mon || !GetMonitorInfoW(mon, &mi) || EqualRect(&mi.rcWork, &was)) return 0;
+    const RECT& now = mi.rcWork;
+    int moved = 0;
+    for (HWND h = GetTopWindow(nullptr); h; h = GetWindow(h, GW_HWNDNEXT)) {
+        if (!IsWindowVisible(h) || !IsZoomed(h) || IsIconic(h) || MonitorFromWindow(h, MONITOR_DEFAULTTONULL) != mon) continue;
+        if (GetWindowThreadProcessId(h, nullptr) == GetCurrentThreadId()) continue;
+        RECT r{}, vis{};
+        if (!GetWindowRect(h, &r)) continue;
+        if (FAILED(DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &vis, sizeof(vis)))) vis = r;
+        if (EqualRect(&vis, &now)) continue;
+        const LONG monW = mi.rcMonitor.right - mi.rcMonitor.left, monH = mi.rcMonitor.bottom - mi.rcMonitor.top;
+        if (vis.right - vis.left < monW - 16 || vis.bottom - vis.top < monH * 3 / 4) continue;
+        const RECT to{now.left - (vis.left - r.left), now.top - (vis.top - r.top), now.right + (r.right - vis.right),
+                      now.bottom + (r.bottom - vis.bottom)};
+        SetWindowPos(h, nullptr, to.left, to.top, to.right - to.left, to.bottom - to.top,
+                     SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS);
+        ++moved;
+    }
+    return moved;
+}
+
+void AppBar::verifyAll(const char* why) {
+    if (g_verifySuspended) return;
+    for (AppBar* b : g_bars) b->verify(why);
+}
+
+void AppBar::suspendVerifyForTest(bool on) { g_verifySuspended = on; }
 
 void AppBar::applyPos() {
     APPBARDATA abd{sizeof(abd)};
@@ -126,16 +270,30 @@ void AppBar::applyPos() {
     case ABE_LEFT: abd.rc.right = abd.rc.left + thickness_; break;
     case ABE_RIGHT: abd.rc.left = abd.rc.right - thickness_; break;
     }
-    SHAppBarMessage(ABM_SETPOS, &abd);
+    // Тот же прямоугольник уже стоит, и рабочая область его соблюдает (ABN_POSCHANGED от чужих панелей, перечитанные
+    // настройки) — Проводник не трогаем: каждый ABM_SETPOS — это пропуск его окна трея вперёд
+    if (EqualRect(&abd.rc, &setRect_) && workAreaRespected()) return;
+    {
+        TrayHost::ExplorerFirst explorerFirst; // иначе Проводник «принимает» резерв, но рабочую область не меняет
+        SHAppBarMessage(ABM_SETPOS, &abd);
+    }
+    setRect_ = abd.rc;
+    lastApply_ = GetTickCount64();
     // Окно невидимо; двигаем его в зарезервированный прямоугольник, как требует документация.
     SetWindowPos(hwnd_, nullptr, abd.rc.left, abd.rc.top, abd.rc.right - abd.rc.left, abd.rc.bottom - abd.rc.top,
                  SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 void AppBar::remove() {
+    wanted_ = false;
+    repairs_ = 0;
+    setRect_ = RECT{};
     if (registered_) {
         APPBARDATA abd{sizeof(abd)};
         abd.hWnd = hwnd_;
+        // [M] При нашем окне трея первым Проводник и снятие резерва применяет не сразу: Dock, переехавший к боковому краю,
+        // считал середину по старой рабочей области (самопроверка dock-edges). Его окно — вперёд и здесь
+        TrayHost::ExplorerFirst explorerFirst;
         SHAppBarMessage(ABM_REMOVE, &abd);
         registered_ = false;
     }
@@ -156,6 +314,17 @@ LRESULT CALLBACK AppBar::wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
     }
     auto self = reinterpret_cast<AppBar*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (self && msg == WM_TIMER && wp == kTimerVerify) {
+        KillTimer(hwnd, kTimerVerify);
+        if (!g_verifySuspended) self->verify("settled");
+        return 0;
+    }
+    if (self && msg == WM_TIMER && wp == kTimerRefit) {
+        KillTimer(hwnd, kTimerRefit);
+        if (int moved = refitMaximized(self->refitMonitor_, self->refitWas_))
+            TLOG("appbar: %d maximized windows follow the restored work area", moved);
+        return 0;
+    }
     if (self && msg == WM_APP_APPBAR) {
         switch (wp) {
         case ABN_POSCHANGED:

@@ -93,7 +93,8 @@ void PrefsApp::dumpPages(const std::wstring& path) {
                 // Заглушки: выглядит нажимаемым, но ничего не делает
                 // (строка пользователя — кнопка «ⓘ»; «Часы» — без флажка, с кнопкой справа; заголовок без переключателя — подпись)
                 const bool dead = (r.kind == Kind::Nav && r.target.empty() && !r.action && !r.infoAction) ||
-                                  ((r.kind == Kind::Button || r.kind == Kind::Status) && !r.action) ||
+                                  (r.kind == Kind::Button && !r.action) ||
+                                  (r.kind == Kind::Status && !r.action && !r.value.empty()) || // без кнопки — просто состояние
                                   ((r.kind == Kind::Switch || (r.kind == Kind::Check && !r.checkHidden)) && !r.set) ||
                                   (r.kind == Kind::Check && r.checkHidden && !r.action) ||
                                   (r.kind == Kind::HeaderRow && r.get && !r.set) ||

@@ -119,7 +119,7 @@ bool GenieEffect::ensureWindow(const RECT& bounds) {
     HWND after = under_ && IsWindow(under_) ? under_ : HWND_TOPMOST;
     SetWindowPos(hwnd_, after, bounds.left, bounds.top, w, h, SWP_NOACTIVATE);
     if (!surface_.hwnd()) {
-        if (!surface_.create(*dev_, hwnd_, w, h, true)) return false; // своё устройство DComp: показывает и сторож
+        if (!surface_.create(*dev_, hwnd_, w, h, true)) return false; // показ и прятанье — сразу: показывает и сторож
         surface_.setContentVisible(false);
     } else if (surface_.width() != (UINT)w || surface_.height() != (UINT)h) {
         surface_.resize(w, h);
@@ -274,7 +274,7 @@ bool GenieEffect::standBy(HWND window, ComPtr<ID3D11Texture2D> frame, const RECT
     standByWhy_ = !dev_ || !frame || !window ? "nothing to draw" : active_ || prepared_ ? "genie busy" : !ensurePipeline() ? "no pipeline" : nullptr;
     if (standByWhy_) return false;
     stage(from, area);
-    standByWhy_ = !staged_ ? "not staged" : surface_.contentVisible() ? "picture shown" : !surface_.ready() ? "swap chain busy" : nullptr;
+    standByWhy_ = !staged_ ? "not staged" : surface_.contentVisible() ? "picture shown" : !surface_.ready() ? "surface not ready" : nullptr;
     if (standByWhy_) return false; // цепочка кадров занята — в следующий раз
     ComPtr<ID3D11ShaderResourceView> srv;
     if (FAILED(dev_->d3d->CreateShaderResourceView(frame.Get(), nullptr, &srv))) return false;
@@ -308,32 +308,37 @@ void GenieEffect::dropStandBy() {
 // EVENT_SYSTEM_MINIMIZESTART (--genie-lab, за окном рабочий стол): окно исчезает с экрана тогда же, и чем позже команда
 // композитору, тем чаще выходит кадр без окна и без картинки (без подкладки — 1 из 10 против 3 из 10). Крючки на сдвиги,
 // скрытие и закрытие — только на поток окна с картинкой наготове: на все окна сразу сдвигов слишком много (курсор — тоже)
+// [M] У каждого Dock (монитора) свой «Джинн» и свой сторож. Крючки вне процесса зовут обработчик в потоке, который их
+// поставил, — так что чей сторож, тот и получает: указатель — у потока. Был общим на всех: события обоих сторожей
+// доставались тому «Джинну», чей сторож запустился последним (Dock второго монитора), — у основного картинка свернувшегося
+// окна не показывалась сразу (кадр без окна, видео пользователя: Проводник) и подкладка не уходила из-под закрытого окна
+// (Discord прячется по × — его картинка висела ещё ~270 мс)
 namespace {
-std::atomic<GenieEffect*> g_watched{nullptr};
+thread_local GenieEffect* t_watched = nullptr;
 void CALLBACK watchProc(HWINEVENTHOOK, DWORD, HWND hwnd, LONG idObject, LONG idChild, DWORD, DWORD) {
     if (idObject != OBJID_WINDOW || idChild != CHILDID_SELF || !hwnd) return;
-    if (GenieEffect* g = g_watched.load()) g->onWatchedMinimize(hwnd);
+    if (GenieEffect* g = t_watched) g->onWatchedMinimize(hwnd);
 }
 void CALLBACK watchMoveProc(HWINEVENTHOOK, DWORD, HWND hwnd, LONG idObject, LONG idChild, DWORD, DWORD) {
     if (idObject != OBJID_WINDOW || idChild != CHILDID_SELF || !hwnd) return;
-    GenieEffect* g = g_watched.load();
+    GenieEffect* g = t_watched;
     if (!g) return;
     if (IsIconic(hwnd)) g->onWatchedMinimize(hwnd);
     else g->onWatchedChange(hwnd);
 }
 void CALLBACK watchGoneProc(HWINEVENTHOOK, DWORD event, HWND hwnd, LONG idObject, LONG idChild, DWORD, DWORD) {
     if (event == EVENT_OBJECT_SHOW || idObject != OBJID_WINDOW || idChild != CHILDID_SELF || !hwnd) return;
-    if (GenieEffect* g = g_watched.load()) g->onWatchedChange(hwnd);
+    if (GenieEffect* g = t_watched) g->onWatchedChange(hwnd);
 }
 } // namespace
 
 void GenieEffect::startWatch() {
     if (watch_.joinable()) return;
-    g_watched = this;
     std::atomic<bool> ready{false};
     watch_ = std::thread([this, &ready] {
         SetThreadDescription(GetCurrentThread(), L"TahoeShell.GenieWatch");
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+        t_watched = this;
         watchThread_ = GetCurrentThreadId();
         MSG m;
         PeekMessageW(&m, nullptr, WM_USER, WM_USER, PM_NOREMOVE); // очередь сообщений — до того, как поток ждут
@@ -366,7 +371,6 @@ void GenieEffect::startWatch() {
 }
 
 void GenieEffect::stopWatch() {
-    g_watched = nullptr;
     fastWindow_ = nullptr;
     watchPosted_ = nullptr;
     if (!watch_.joinable()) return;
@@ -565,7 +569,7 @@ bool GenieEffect::expirePrepared() {
 }
 
 bool GenieEffect::startReverse(ComPtr<ID3D11Texture2D> frame, const RECT& crop, const RECT& to, const RECT& from, DockEdge edge,
-                               HWND window, std::function<void()> atEnd) {
+                               HWND window, std::function<void()> atEnd, std::function<void()> atGone) {
     if (!dev_ || !frame || !window || active_ || !ensurePipeline()) return false;
     cancelPrepared();
     ComPtr<ID3D11ShaderResourceView> srv;
@@ -585,6 +589,7 @@ bool GenieEffect::startReverse(ComPtr<ID3D11Texture2D> frame, const RECT& crop, 
     transitionsOff_ = window;
     reverse_ = true;
     atEnd_ = std::move(atEnd);
+    atGone_ = std::move(atGone);
     reverseWindow_ = window;
     shownFor_ = 0;
     revealReady_ = false;
@@ -603,6 +608,10 @@ void GenieEffect::start(ComPtr<ID3D11Texture2D> frame, const RECT& crop, const R
     restoreTransitions(); // прошлый «Джинн» не доиграл — то окно вернуть как было
     reverse_ = false;
     atEnd_ = nullptr;
+    if (auto gone = std::move(atGone_)) { // развёрнутое под картинкой окно — всё-таки активным
+        atGone_ = nullptr;
+        gone();
+    }
     frame_ = std::move(frame);
     frameSrv_.Reset();
     if (FAILED(dev_->d3d->CreateShaderResourceView(frame_.Get(), nullptr, &frameSrv_))) return;
@@ -736,6 +745,11 @@ bool GenieEffect::tick(double dt) {
         reverseHiddenAt_ = q.QuadPart;
         TLOG("genie: picture of %p goes %.0f ms after the end%s", (void*)reverseWindow_, (time_ - duration) * 1000.0,
              revealReady_ ? "" : " (the window did not show its content in time)");
+        if (atGone_) {
+            auto f = std::move(atGone_);
+            atGone_ = nullptr;
+            f();
+        }
     }
     active_ = false;
     reverse_ = false;

@@ -105,10 +105,14 @@ void TrayPopup::refresh() {
     // Картинки значков, которых больше нет или которые сменились
     if (tray_) {
         std::map<uint64_t, ComPtr<ID2D1Bitmap>> keep;
-        for (const TrayIcon& i : tray_->icons())
-            for (uint64_t v = 0; v < 3; ++v)
-                if (auto it = bitmaps_.find(i.serial << 2 | v); it != bitmaps_.end()) keep.emplace(it->first, it->second);
+        std::map<uint64_t, TrayIconKind> kinds;
+        for (const TrayIcon& i : tray_->icons()) {
+            for (uint64_t v = 0; v < 6; ++v)
+                if (auto it = bitmaps_.find(i.serial << 3 | v); it != bitmaps_.end()) keep.emplace(it->first, it->second);
+            if (auto k = kinds_.find(i.serial); k != kinds_.end()) kinds.emplace(k->first, k->second);
+        }
         bitmaps_.swap(keep);
+        kinds_.swap(kinds);
     }
     if (!isOpen()) return;
     // Программы обновляют значки постоянно (громкость, состояние, анимация) — наведение, нажатие и подсказку
@@ -145,7 +149,7 @@ POINT TrayPopup::anchorFor(const Cell& c) const {
 }
 
 ID2D1Bitmap* TrayPopup::bitmapFor(const TrayIcon& icon, TrayIconStyle style) {
-    const uint64_t key = icon.serial << 2 | (uint64_t)style;
+    const uint64_t key = icon.serial << 3 | (uint64_t)style;
     auto it = bitmaps_.find(key);
     if (it != bitmaps_.end()) return it->second.Get();
     ComPtr<ID2D1Bitmap> bmp = makeTrayIconBitmap(*env_.dev, icon.icon, style, env_.cfg->theme().menuBar.trayDetail);
@@ -227,13 +231,36 @@ void TrayPopup::drawContent(ID2D1DeviceContext* d2d, float a) {
             d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx - half, cy - hh / 2, cx + half, cy + hh / 2), hh / 2, hh / 2),
                                       brush_.Get());
         }
-        ID2D1Bitmap* bmp = bitmapFor(*icon, style);
-        if (!bmp) continue;
         const float sz = P(mb.trayIconSize);
         // Ctrl+клик: значок «приподнимается» — уйдёт в строку меню
         const float lift = (int)i == pressed_ && pressedPin_ ? 0.6f : 1.0f;
         const D2D1_RECT_F r = D2D1::RectF(cx - sz / 2, cy - sz / 2, cx + sz / 2, cy + sz / 2);
-        if (style == TrayIconStyle::Color) {
+        // Цветные значки — как есть, но одноцветные (белый рисунок под тёмную панель Windows) и с цветной меткой —
+        // цветом текста меню, как в строке меню: на светлом стекле белый значок был не виден
+        TrayIconStyle own = style;
+        TrayIconKind kind = style == TrayIconStyle::Color ? TrayIconKind::Color : TrayIconKind::Mono;
+        if (style == TrayIconStyle::Color && mb.trayTemplateMono) {
+            auto known = kinds_.find(icon->serial);
+            if (known == kinds_.end()) known = kinds_.emplace(icon->serial, trayIconKind(*env_.dev, icon->icon)).first;
+            kind = known->second;
+            if (kind == TrayIconKind::Mono) own = dark ? TrayIconStyle::MonoLight : TrayIconStyle::MonoDark;
+        }
+        if (kind == TrayIconKind::Mixed) {
+            Color tc = text;
+            tc.a *= lift;
+            brush_->SetColor(toD2D(tc));
+            if (ID2D1Bitmap* shape = bitmapFor(*icon, dark ? TrayIconStyle::TemplateLight : TrayIconStyle::TemplateDark)) {
+                d2d->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+                d2d->FillOpacityMask(shape, brush_.Get(), r, nullptr);
+                d2d->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            }
+            if (ID2D1Bitmap* colour = bitmapFor(*icon, TrayIconStyle::ColorPart))
+                d2d->DrawBitmap(colour, r, a * lift, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+            continue;
+        }
+        ID2D1Bitmap* bmp = bitmapFor(*icon, own);
+        if (!bmp) continue;
+        if (own == TrayIconStyle::Color) {
             d2d->DrawBitmap(bmp, r, a * lift, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
         } else {
             // Форма значка цветом текста меню — как в строке меню
@@ -345,6 +372,12 @@ void TrayPopup::onMouse(UINT msg, POINT p) {
         const TrayIcon* icon = tray_->find(cells_[idx].uid);
         if (!icon) break;
         const POINT at = anchorFor(cells_[idx]);
+        if (onTrayPress) {
+            const RECT cr = contentRect();
+            const RectF& c = cells_[idx].rect;
+            onTrayPress(*icon, pressedRight_, RECT{cr.left + (LONG)std::round(pt(c.x)), cr.top + (LONG)std::round(pt(c.y)),
+                                                   cr.left + (LONG)std::round(pt(c.right())), cr.top + (LONG)std::round(pt(c.bottom()))});
+        }
         if (pressedRight_) {
             rightPid_ = icon->pid;
             rightAt_ = GetTickCount64();
@@ -382,6 +415,7 @@ void TrayPopup::onMouse(UINT msg, POINT p) {
         // Окно не закрываем: если программа откроет окно или меню, сменится активное окно — тогда закроется само;
         // если ей нужен двойной клик — его можно сделать здесь же
         tray_->mouse(*icon, msg, anchorFor(cells_[idx]));
+        if (onTrayRelease) onTrayRelease(*icon, msg == WM_RBUTTONUP);
         break;
     }
     }

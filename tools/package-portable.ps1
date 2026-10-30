@@ -22,6 +22,8 @@ New-Item -ItemType Directory -Force $dest | Out-Null
 
 # 1. Программа и настройки по умолчанию. Личных настроек (user.json) в config нет — они в %LOCALAPPDATA%\TahoeShell
 Copy-Item $exe $dest
+# Крючок сворачивания в программах и его помощники (hook/), 64- и 32-битные
+foreach ($f in 'TahoeHook.dll', 'TahoeHook32.dll', 'TahoeHookHost.exe', 'TahoeHookHost32.exe') { Copy-Item (Join-Path $root "build\Release\$f") $dest }
 Copy-Item (Join-Path $root 'config') (Join-Path $dest 'config') -Recurse
 # Обновлятор (docs/architecture.md → «GitHub и обновления»): «Обновить TahoeShell.cmd» и «Обновление ПО» в настройках
 # берут новые выпуски с GitHub. Версия — число коммитов, как у выпусков (tools/release.ps1)
@@ -29,8 +31,12 @@ Copy-Item (Join-Path $root 'tools\update.ps1') $dest
 Copy-Item (Join-Path $root 'tools\Обновить TahoeShell.cmd') $dest
 $remote = (git -C $root remote get-url origin 2>$null)
 if ($remote -match 'github\.com[/:]([^/]+)/(.+?)(\.git)?$') {
-    $info = [ordered]@{ repo = "$($Matches[1])/$($Matches[2])"; version = [int](git -C $root rev-list --count HEAD); tag = '';
-                        commit = (git -C $root rev-parse HEAD); date = (Get-Date -Format 's') }
+    # Номер — тот, что вшит в саму программу (CMakeLists.txt): update.json описывает именно этот exe
+    $built = [int](Get-Item $exe).VersionInfo.FileBuildPart
+    if ($built -le 0) { $built = [int](git -C $root rev-list --count HEAD) }
+    $info = [ordered]@{ repo = "$($Matches[1])/$($Matches[2])"; version = $built; tag = '';
+                        commit = (git -C $root rev-parse HEAD); date = (Get-Date -Format 's');
+                        sha256 = (Get-FileHash $exe -Algorithm SHA256).Hash }
     [IO.File]::WriteAllText((Join-Path $dest 'update.json'), ($info | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
 }
 

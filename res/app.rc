@@ -1,4 +1,5 @@
 #include "resource.h"
+#include "TahoeVersion.h"
 #include <winver.h>
 
 // Ищется по include-путям (CMake передаёт shaders/ через target_include_directories)
@@ -6,8 +7,8 @@ IDR_GLASS_HLSL RCDATA "glass.hlsl"
 
 // Сведения о программе: «Свойства → Подробно», Диспетчер задач, запрос SmartScreen — «TahoeShell», а не имя файла
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION 1, 0, 0, 0
-PRODUCTVERSION 1, 0, 0, 0
+FILEVERSION 1, 0, TAHOE_VERSION, 0
+PRODUCTVERSION 1, 0, TAHOE_VERSION, 0
 FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
 FILEFLAGS 0
 FILEOS VOS_NT_WINDOWS32
@@ -20,8 +21,8 @@ BEGIN
         BEGIN
             VALUE "FileDescription", "TahoeShell"
             VALUE "ProductName", "TahoeShell"
-            VALUE "FileVersion", "1.0.0.0"
-            VALUE "ProductVersion", "1.0.0.0"
+            VALUE "FileVersion", TAHOE_FILEVERSION_STR
+            VALUE "ProductVersion", TAHOE_FILEVERSION_STR
             VALUE "OriginalFilename", "TahoeShell.exe"
             VALUE "InternalName", "TahoeShell"
         END

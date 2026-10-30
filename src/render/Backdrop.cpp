@@ -957,7 +957,7 @@ float Backdrop::regionLuminance(int region, const RECT& sub) const {
     return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
 }
 
-bool Backdrop::regionAverage(int region, const RECT& sub, float rgb[3], int detail, bool linear) const {
+bool Backdrop::regionMip(int region, const RECT& sub, int detail, ID3D11Texture2D*& tex, UINT& level, D3D11_BOX& box) const {
     auto& r = impl_->regions[region];
     if (!r.hasContent || !r.tex) return false;
     RECT s{std::clamp<LONG>(sub.left, 0, (LONG)r.w), std::clamp<LONG>(sub.top, 0, (LONG)r.h),
@@ -966,14 +966,25 @@ bool Backdrop::regionAverage(int region, const RECT& sub, float rgb[3], int deta
     D3D11_TEXTURE2D_DESC d{};
     r.tex->GetDesc(&d);
     // Уровень mip, на котором участок — не больше detail px по большей стороне
-    UINT level = 0;
+    level = 0;
     while (level + 1 < d.MipLevels && (std::max(s.right - s.left, s.bottom - s.top) >> level) > std::max(1, detail)) ++level;
-    D3D11_BOX box{(UINT)s.left >> level, (UINT)s.top >> level, 0, std::max((UINT)s.left >> level, (UINT)s.right >> level),
-                  std::max((UINT)s.top >> level, (UINT)s.bottom >> level), 1};
+    box = D3D11_BOX{(UINT)s.left >> level, (UINT)s.top >> level, 0, std::max((UINT)s.left >> level, (UINT)s.right >> level),
+                    std::max((UINT)s.top >> level, (UINT)s.bottom >> level), 1};
     if (box.right <= box.left) box.right = box.left + 1;
     if (box.bottom <= box.top) box.bottom = box.top + 1;
     box.right = std::min(box.right, std::max(1u, r.w >> level));
     box.bottom = std::min(box.bottom, std::max(1u, r.h >> level));
+    tex = r.tex.Get();
+    return true;
+}
+
+bool Backdrop::regionAverage(int region, const RECT& sub, float rgb[3], int detail, bool linear) const {
+    ID3D11Texture2D* tex = nullptr;
+    UINT level = 0;
+    D3D11_BOX box{};
+    if (!regionMip(region, sub, detail, tex, level, box)) return false;
+    D3D11_TEXTURE2D_DESC d{};
+    tex->GetDesc(&d);
     D3D11_TEXTURE2D_DESC sd{};
     sd.Width = box.right - box.left;
     sd.Height = box.bottom - box.top;
@@ -985,7 +996,7 @@ bool Backdrop::regionAverage(int region, const RECT& sub, float rgb[3], int deta
     ComPtr<ID3D11Texture2D> staging;
     auto* dev = impl_->dev;
     if (FAILED(dev->d3d->CreateTexture2D(&sd, nullptr, &staging))) return false;
-    dev->ctx->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, r.tex.Get(), level, &box);
+    dev->ctx->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, tex, level, &box);
     D3D11_MAPPED_SUBRESOURCE m{};
     if (FAILED(dev->ctx->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m))) return false;
     // Значение канала 0..255 → то, что суммируется: как есть или в линейном свете

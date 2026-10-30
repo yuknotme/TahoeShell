@@ -10,7 +10,9 @@ sys.stderr.reconfigure(encoding="utf-8")
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 CYR = re.compile("[Ѐ-ӿ]")
 SKIP_FILES = {"SelfTest.cpp", "PrefsSelfTest.cpp", "PrefsClickAll.cpp", "PrefsVerify.cpp", "HangReport.cpp", "Specimen.cpp",
-              "Autostart.cpp", "DateText.cpp"}
+              "Autostart.cpp", "DateText.cpp",
+              # окна и «программы» для проверок (заголовки и пункты чужого меню — не строки интерфейса)
+              "TestTrayApp.cpp", "GenieLab.cpp", "ForeignWindow.cpp"}
 SKIP_CALLS = ("TLOG", "LOGF", "sandboxBlocks", "fwprintf", "OutputDebugString")
 # Не переводятся: русские падежи дат, формы множественного числа, подстроки поиска, ключи мест (lang::trc)
 SKIP = {"января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря",

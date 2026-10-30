@@ -13,6 +13,7 @@ namespace {
 constexpr wchar_t kTrayClass[] = L"Shell_TrayWnd";
 constexpr DWORD kTraySignature = 0x34753423;
 constexpr ULONG_PTR kCopyDataTray = 1; // Shell_NotifyIcon; 0 — SHAppBarMessage, 3 — Shell_NotifyIconGetRect
+constexpr ULONG_PTR kCopyDataAppBar = 0;
 // Фоновый поток сообщает окну трея, удалось ли нажать значок руками Explorer (wParam — 1/0, lParam — pid программы)
 constexpr UINT kMsgExplorerClicked = WM_APP + 77;
 
@@ -124,6 +125,21 @@ void TrayHost::ensureTopmost() {
     SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 }
 
+TrayHost::ExplorerFirst::ExplorerFirst() {
+    if (!g_host || !g_host->hwnd_ || FindWindowW(kTrayClass, nullptr) != g_host->hwnd_) return;
+    HWND ex = explorerTray();
+    if (!ex) return;
+    SetWindowPos(g_host->hwnd_, ex, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    moved_ = true;
+    if (FindWindowW(kTrayClass, nullptr) != ex) TLOG("tray: could not let explorer's tray window go first for an appbar call");
+}
+
+TrayHost::ExplorerFirst::~ExplorerFirst() {
+    if (!moved_ || !g_host || !g_host->hwnd_) return;
+    g_host->ensureTopmost();
+    if (g_host->onYielded) g_host->onYielded();
+}
+
 bool TrayHost::ensureFirst() {
     if (!hwnd_ || FindWindowW(kTrayClass, nullptr) == hwnd_) return false;
     // Окна Explorer — вниз и без «поверх всех» (пока работает TahoeShell, они спрятаны; при выходе
@@ -131,8 +147,11 @@ bool TrayHost::ensureFirst() {
     std::vector<HWND> others;
     for (HWND h = nullptr; (h = FindWindowExW(nullptr, h, kTrayClass, nullptr)) != nullptr;)
         if (h != hwnd_) others.push_back(h);
-    for (HWND h : others) SetWindowPos(h, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    // Наше — наверх сразу; окна Проводника — вниз без ожидания его ответа (SWP_ASYNCWINDOWPOS). [M] Проводник поднимает
+    // своё окно почти при каждом сворачивании окна — и как раз тогда занят: синхронный вызов ждал его, а поток интерфейса
+    // в это время не рисовал кадры «Джинна» (подлагивание сворачивания, пользователь)
     ensureTopmost();
+    for (HWND h : others) SetWindowPos(h, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
     TLOG("tray: explorer's tray window was first — took the place back (%s)", FindWindowW(kTrayClass, nullptr) == hwnd_ ? "ok" : "failed");
     return true;
 }
@@ -180,7 +199,14 @@ LRESULT TrayHost::onCopyData(HWND from, COPYDATASTRUCT* cds) {
     // Всё пересылаем Explorer'у: он остаётся «главным» треем, и после выхода TahoeShell у него всё на месте
     HWND ex = explorerTray();
     DWORD_PTR res = TRUE;
-    if (ex) SendMessageTimeoutW(ex, WM_COPYDATA, reinterpret_cast<WPARAM>(from), reinterpret_cast<LPARAM>(cds), SMTO_ABORTIFHUNG, 1500, &res);
+    const bool sent = ex && SendMessageTimeoutW(ex, WM_COPYDATA, reinterpret_cast<WPARAM>(from), reinterpret_cast<LPARAM>(cds),
+                                                SMTO_ABORTIFHUNG, 1500, &res);
+    // Резерв места (SHAppBarMessage — строка меню, Dock, чужие панели): Проводник не ответил — так и говорим «не вышло».
+    // Раньше ответ оставался TRUE: панель считала, что место занято, а рабочая область была во весь экран
+    if (cds && cds->dwData == kCopyDataAppBar && !sent) {
+        TLOG("tray: explorer did not answer an appbar message — reported as failed");
+        return FALSE;
+    }
     // Повторная регистрация после нашего TaskbarCreated: у Explorer значок уже есть, и он ответил бы «ошибка» —
     // некоторые программы на это пробуют снова и снова. А значку без регистрации отвечаем «такого нет», как только что
     // перезапущенный трей: программа, которая проверяет ответ, тут же зарегистрирует значок заново — уже у нас
@@ -409,18 +435,8 @@ void TrayHost::identify(TrayIcon& i) {
     i.appName = name;
 }
 
-void TrayHost::mouse(const TrayIcon& icon, UINT msg, POINT anchor) {
-    if (!IsWindow(icon.hwnd)) return;
-    const bool up = msg == WM_LBUTTONUP || msg == WM_RBUTTONUP;
-    if (!icon.callback) {
-        // Программа так и не сообщила, каким сообщением передавать ей клики (значок подобран, а заново она его не
-        // зарегистрировала): нажимаем его руками Explorer, иначе открываем её окно
-        if (up) {
-            TLOG("tray: click %s — the app gave no click message, asking explorer", describe(icon).c_str());
-            clickByExplorer(icon);
-        }
-        return;
-    }
+void TrayHost::postMouse(const TrayIcon& icon, UINT msg, POINT anchor) {
+    if (!icon.callback || !IsWindow(icon.hwnd)) return;
     AllowSetForegroundWindow(icon.pid); // приложение откроет своё окно или меню поверх всех
     const bool v4 = icon.versionKnown && icon.version >= NOTIFYICON_VERSION_4;
     auto post = [&](UINT m) {
@@ -437,6 +453,22 @@ void TrayHost::mouse(const TrayIcon& icon, UINT msg, POINT anchor) {
         if (msg == WM_LBUTTONUP) post(NIN_SELECT);
         if (msg == WM_RBUTTONUP) post(WM_CONTEXTMENU);
     }
+}
+
+void TrayHost::mouse(const TrayIcon& icon, UINT msg, POINT anchor) {
+    if (!IsWindow(icon.hwnd)) return;
+    const bool up = msg == WM_LBUTTONUP || msg == WM_RBUTTONUP;
+    if (!icon.callback) {
+        // Программа так и не сообщила, каким сообщением передавать ей клики (значок подобран, а заново она его не
+        // зарегистрировала): нажимаем его руками Explorer, иначе открываем её окно
+        if (up) {
+            TLOG("tray: click %s — the app gave no click message, asking explorer", describe(icon).c_str());
+            clickByExplorer(icon);
+        }
+        return;
+    }
+    postMouse(icon, msg, anchor);
+    const bool v4 = icon.versionKnown && icon.version >= NOTIFYICON_VERSION_4;
     if (up)
         TLOG("tray: click %s %s (message 0x%X, %s)", msg == WM_LBUTTONUP ? "left" : "right", describe(icon).c_str(), icon.callback,
              v4 ? "v4" : icon.versionKnown ? "v0" : "version unknown");

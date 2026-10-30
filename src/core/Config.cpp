@@ -425,6 +425,7 @@ bool Config::load(const std::wstring& dir) {
         dt.minimizeIntoAppIcon = d["minimizeInto"].str("dock") == "appIcon";
         readF(d["thumbnailRadius"], dt.thumbnailRadius);
         readF(d["thumbnailBadge"], dt.thumbnailBadge);
+        readF(d["thumbnailPlaceholderIcon"], dt.thumbnailPlaceholderIcon);
         readF(d["minIconSize"], dt.minIconSize);
         readF(d["maxIconSize"], dt.maxIconSize);
         std::string style = d["iconStyle"].str("auto");

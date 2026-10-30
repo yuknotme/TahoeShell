@@ -8,6 +8,7 @@
 #include "render/Backdrop.h"
 #include "render/ColorProfile.h"
 #include "render/GlassRenderer.h"
+#include "render/Readback.h"
 #include "render/Surface.h"
 #include "ui/Controls.h"
 #include "ui/MenuModel.h"
@@ -33,6 +34,10 @@ public:
         std::function<bool(const TrayIcon&)> isTrayPinned;
         std::function<void(MenuBar*)> onTrayMore;       // клик по шеврону — окно трея
         std::function<void(const TrayIcon&)> onTrayUnpin; // Ctrl+клик (⌘ на Mac) по закреплённому значку — убрать под шеврон
+        // Нажатие на значок трея — перед тем как оно уйдёт программе (её меню покажется нашим, App::trayPress); icon —
+        // экранный прямоугольник значка. Отпускание — после того как ушло
+        std::function<void(MenuBar*, const TrayIcon&, bool right, RECT icon)> onTrayPress;
+        std::function<void(const TrayIcon&, bool right)> onTrayRelease;
         // Элементы управления в строке меню (theme.menuBar.controls): символ — по состоянию элемента
         const Controls* controls = nullptr;
         std::function<void(MenuBar*, ControlId, RECT)> onControl;       // клик (экранный прямоугольник значка)
@@ -50,6 +55,8 @@ public:
     void setStatusActive(Status kind, bool active);
     // Элемент управления, чьё меню открыто (капсула под значком, как у Пункта управления); None — ничей
     void setControlActive(ControlId id);
+    // Значок трея, чьё меню открыто (капсула, как у открытого меню строки); 0 — ничей
+    void setTrayActive(uint64_t uid);
     void destroy();
     void applyConfig();
     void setTitles(std::vector<MenuTitle> titles);
@@ -64,6 +71,7 @@ public:
     float immersiveAmount() const { return (float)immersive_.value(); }
     bool testStripColor(float rgb[3]) const; // самопроверка: средний цвет полосы под строкой (0..1); false — нет данных
     RECT testStripRect() const;              // и где она на экране
+    HWND testAppBarWindow() const { return appBar_.window(); } // окно резерва места у Проводника
     void edgeHover(bool on);
     bool autohideWanted() const;
     bool barShown() const { return hide_.value() < 0.01 && hide_.target() < 0.5; }
@@ -117,8 +125,11 @@ private:
     void layout();
     void updateClock();
     void scheduleClock();
+    // Яркость фона под строкой — для цвета текста: замер ставится в очередь GPU, ответ — в одном из следующих кадров
+    // (render/Readback.h); пока он в пути, новый не ставится — фон сменился ещё раз — замерить снова, когда придёт
     void measureBackground();
-    double readLuma(int region, ComPtr<ID3D11Texture2D>& staging, UINT& stagingWidth); // средняя яркость области, < 0 — нет
+    void pollLuma();
+    void applyLuma(double luma);
     LONG stripHeight() const; // высота полосы под строкой, из которой берётся цвет окна («Погружение»), px
     void freezeStrip();       // последний кадр полосы — в свою текстуру: строка гаснет с ним
     void markDirty();
@@ -140,8 +151,6 @@ private:
     int stripRegion_ = -1;
     bool immersiveOn_ = false;
     Spring immersive_{0};        // 0 — строка как обычно, 1 — продолжает окно под собой
-    ComPtr<ID3D11Texture2D> stripStaging_;
-    UINT stripWidth_ = 0;
     // Строка уходит с окна (его свернули, вернули, закрыли): полоса под ней уже видит обои — гаснем с последним кадром окна
     ComPtr<ID3D11Texture2D> stripFrozen_;
     ComPtr<ID3D11ShaderResourceView> stripFrozenSrv_;
@@ -158,9 +167,11 @@ private:
     bool ccActive_ = false;
     bool trayMoreActive_ = false;
     ControlId controlActive_ = ControlId::None;
+    uint64_t trayActive_ = 0;
     bool isActive(Status kind) const { return (kind == Status::ControlCenter && ccActive_) || (kind == Status::TrayMore && trayMoreActive_); }
     bool isActive(const StatusSlot& s) const {
-        return isActive(s.kind) || (s.kind == Status::Control && controlActive_ != ControlId::None && s.control == controlActive_);
+        return isActive(s.kind) || (s.kind == Status::Control && controlActive_ != ControlId::None && s.control == controlActive_) ||
+               (s.kind == Status::Tray && trayActive_ && s.trayUid == trayActive_);
     }
     bool fullscreenHidden_ = false;   // на мониторе полноэкранная программа
     // Автоскрытие: 0 — строка на месте, 1 — уехала вверх (окно спрятано)
@@ -176,8 +187,8 @@ private:
     Spring textTone_{0};
     bool darkText_ = false;
     double lastLuma_ = -1;             // яркость фона при прошлом решении о цвете текста
-    ComPtr<ID3D11Texture2D> lumaStaging_;
-    UINT lumaWidth_ = 0;
+    GpuReadback luma_;
+    bool lumaAgain_ = false;
     ULONGLONG lumaMeasuredAt_ = 0;
 
     Font regular_, bold_;
@@ -187,8 +198,8 @@ private:
     ComPtr<ID2D1SolidColorBrush> brush_;
     ComPtr<ID2D1Bitmap1> content_;
     ComPtr<ID2D1Effect> shadow_;
-    std::unordered_map<uint64_t, ComPtr<ID2D1Bitmap>> trayBitmaps_; // по serial значка
-    std::unordered_map<uint64_t, bool> trayMono_;                   // одноцветный ли значок, по serial
+    std::unordered_map<uint64_t, ComPtr<ID2D1Bitmap>> trayBitmaps_; // по serial << 3 | стиль
+    std::unordered_map<uint64_t, TrayIconKind> trayKinds_;          // одноцветный ли значок, по serial
     uint64_t trayPressUid_ = 0;          // нажатый значок трея (кнопка ещё зажата)
     bool trayPressUnpin_ = false;        // Ctrl+нажатие — наше действие, приложению не отдаём
     uint64_t trayLastDownUid_ = 0;       // для двойного клика

@@ -46,11 +46,17 @@ public:
     const std::vector<TrayIcon>& icons() const { return icons_; }
     const TrayIcon* find(uint64_t uid) const;
     std::function<void()> onChanged;
+    // Окно Проводника на миг пропускали вперёд (ExplorerFirst): значок, зарегистрированный в этот миг, ушёл ему — пусть
+    // программы повторят регистрацию (App: не чаще, чем обычная повторная регистрация)
+    std::function<void()> onYielded;
 
     // Мышь над значком — как на панели задач Windows: приложению уходят те же сообщения в том же порядке.
     // msg — WM_LBUTTONDOWN / WM_LBUTTONUP / WM_LBUTTONDBLCLK / WM_RBUTTONDOWN / WM_RBUTTONUP;
     // anchor — точка под значком (экранные координаты), у неё приложение откроет своё меню или окно
     void mouse(const TrayIcon& icon, UINT msg, POINT anchor);
+    // То же сообщение без запасного пути через Explorer и без журнала — из любого потока (копия значка: повтор щелчка
+    // для меню программы, platform/NativeMenus)
+    static void postMouse(const TrayIcon& icon, UINT msg, POINT anchor);
     // Полный клик — нажатие и отпускание
     void click(const TrayIcon& icon, bool right, POINT anchor);
     // Двойной клик — так многие программы открывают главное окно
@@ -65,6 +71,21 @@ public:
     void prune();
 
     static HWND explorerTray(); // настоящее окно Explorer (не наше)
+    // [M] Резерв места (SHAppBarMessage: строка меню, Dock) Проводник применяет, только пока первое окно «Shell_TrayWnd» —
+    // его: ABM_SETPOS при нашем окне первым отвечает «да», но рабочую область не пересчитывает и потом сам не догоняет
+    // (прототип 29.10.2026, оба монитора; Проводник первым — сразу, 3 из 3). Пока объект жив, первым стоит окно Проводника:
+    // наше — сразу за ним, без «поверх всех»; потом — снова наверх. Значки, присланные за эти миллисекунды, уходят
+    // Проводнику (их подбирает resync, как после его подъёма)
+    class ExplorerFirst {
+    public:
+        ExplorerFirst();
+        ~ExplorerFirst();
+        ExplorerFirst(const ExplorerFirst&) = delete;
+        ExplorerFirst& operator=(const ExplorerFirst&) = delete;
+
+    private:
+        bool moved_ = false;
+    };
     // Программа-«хозяин» многих разных значков (Explorer: громкость, сеть, Bluetooth…, rundll32 и т. п.)
     static bool shellHost(const std::wstring& exePath);
 

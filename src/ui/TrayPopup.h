@@ -24,6 +24,10 @@ public:
     void refresh();
     // Ctrl+клик по значку — закрепить его в строке меню
     std::function<void(const TrayIcon& icon)> onPin;
+    // Нажатие на значок — перед тем как оно уйдёт программе (её меню покажется нашим), cell — экранный прямоугольник
+    // значка; отпускание — после того как ушло
+    std::function<void(const TrayIcon& icon, bool right, RECT cell)> onTrayPress;
+    std::function<void(const TrayIcon& icon, bool right)> onTrayRelease;
     // Активным стало окно fg: это меню программы, открытое правым щелчком по её значку здесь (или её служебное окно, через
     // которое Windows показывает такое меню), — полоса остаётся открытой. Своё окно программы, другая программа — нет
     bool keepOpenFor(HWND fg) const;
@@ -74,7 +78,8 @@ private:
     Spring tipOpacity_{0};
     double hoverTime_ = 0;
     int tipCell_ = -1;
-    std::map<uint64_t, ComPtr<ID2D1Bitmap>> bitmaps_; // по serial << 2 | стиль
+    std::map<uint64_t, ComPtr<ID2D1Bitmap>> bitmaps_; // по serial << 3 | стиль
+    std::map<uint64_t, TrayIconKind> kinds_;          // одноцветный ли значок, по serial
     Font tipFont_, emptyFont_;
 };
 

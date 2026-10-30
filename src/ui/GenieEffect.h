@@ -25,8 +25,9 @@ public:
     // Обратно — окно разворачивают из Dock: картинка вытекает из места from в Dock к месту окна to, а само окно
     // разворачивается в самом конце, точно под последним кадром (atEnd), — анимации Windows у него на это время
     // выключены. Чужое окно не спрятать, пока идёт своя анимация (DWMWA_CLOAK — отказ), поэтому окно ждёт свёрнутым
+    // atGone — картинка уходит (окно нарисовало своё содержимое): зовётся перед тем, как спрятать её
     bool startReverse(ComPtr<ID3D11Texture2D> frame, const RECT& crop, const RECT& to, const RECT& from, DockEdge edge, HWND window,
-                      std::function<void()> atEnd);
+                      std::function<void()> atEnd, std::function<void()> atGone = {});
     // Развёрнутое окно уже нарисовало своё содержимое (Dock: свежий кадр захвата — не сплошной цвет) — картинку можно убирать
     void setRevealReady() { revealReady_ = true; }
     bool active() const { return active_; }
@@ -146,6 +147,7 @@ private:
     bool active_ = false;
     bool reverse_ = false;            // окно разворачивают: время идёт от конца к началу
     std::function<void()> atEnd_;     // обратный «Джинн» доиграл — развернуть окно
+    std::function<void()> atGone_;    // его картинка уходит
     HWND reverseWindow_ = nullptr;
     double shownFor_ = 0;             // сколько окно уже развёрнуто под последним кадром
     bool revealReady_ = false;        // …и уже нарисовало своё содержимое (setRevealReady)

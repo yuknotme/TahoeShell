@@ -1,0 +1,32 @@
+#pragma once
+#include "common.h"
+
+namespace tahoe {
+
+// Шлюз крючка сворачивания (hook/: TahoeHook.dll в программах, их ставят TahoeHookHost-ы). Окно-сообщение в потоке окон:
+// крючок в программе спрашивает его перед сворачиванием окна и ждёт ответа — оболочка ставит картинку окна на его место,
+// пока окно ещё на экране (hook/MinimizeHook.cpp, ответы — hook/HookProtocol.h). Помощники: обычные программы — 64- и
+// 32-битный (запускает шлюз), программы администратора — задание планировщика с наивысшими правами (создаётся один раз,
+// с подтверждением Windows: installElevated)
+class MinimizeGate {
+public:
+    // onMinimizing(окно, сворачивает другой процесс) → ответ крючку (tahoehook::Reply)
+    bool create(std::function<LRESULT(HWND, bool)> onMinimizing);
+    void destroy();
+    void startHosts();                  // помощники (обычные; и администратора — если его задание создано)
+    static bool elevatedInstalled();    // задание помощника администратора есть
+    static bool installElevated(bool on); // создать или убрать задание (спросит Windows — права администратора)
+    // Крючок на поток своего процесса (--genie-lab: окно лаборатории в своём потоке) — как у программ
+    bool hookThread(DWORD tid);
+    void unhookThread(DWORD tid);
+
+private:
+    static LRESULT CALLBACK wndProc(HWND, UINT, WPARAM, LPARAM);
+    HWND hwnd_ = nullptr;
+    UINT message_ = 0;
+    std::function<LRESULT(HWND, bool)> onMinimizing_;
+    HMODULE dll_ = nullptr;
+    std::unordered_map<DWORD, HHOOK> own_;
+};
+
+} // namespace tahoe

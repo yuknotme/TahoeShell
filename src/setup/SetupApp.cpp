@@ -117,6 +117,7 @@ bool SetupApp::init() {
     if (!wnd_) return false;
     if (!dev_.create()) return false;
     dev_.lostNotify = wnd_;
+    dev_.commitNotify = wnd_; // окна — одним Commit в конце кадра (render/Surface)
     design().init(&dev_, &cfg_);
     if (!glass_.init(dev_, opts_.shaderDir)) TLOG("setup: glass shader failed");
     clock_.start();
@@ -255,6 +256,9 @@ LRESULT SetupApp::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             KillTimer(wnd_, kTimerTest);
             testStep();
         }
+        return 0;
+    case WM_APP_COMMIT:
+        dev_.flushCommit();
         return 0;
     case WM_APP_DEVICELOST:
         // Видеодрайвер сбросился: окно больше не рисуется — выход; следующий запуск откроет ассистент снова
@@ -522,7 +526,10 @@ int SetupApp::run(const Options& opts) {
     for (;;) {
         HANDLE h = clock_.tickEvent();
         const DWORD r = MsgWaitForMultipleObjectsEx(1, &h, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-        if (r == WAIT_OBJECT_0) frame();
+        if (r == WAIT_OBJECT_0) {
+            frame();
+            dev_.flushCommit();
+        }
         MSG msg;
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
             if (msg.message == WM_QUIT) {
@@ -533,6 +540,7 @@ int SetupApp::run(const Options& opts) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+        dev_.flushCommit();
     }
 }
 
