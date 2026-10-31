@@ -115,6 +115,10 @@ void ForeignWindow::hide() {
     if (hwnd_) PostMessageW(hwnd_, WM_FOREIGN_HIDE, 0, 0);
 }
 
+void ForeignWindow::show() {
+    if (hwnd_) PostMessageW(hwnd_, WM_FOREIGN_SHOW, SW_SHOW, 0);
+}
+
 void ForeignWindow::maximize() {
     if (hwnd_) PostMessageW(hwnd_, WM_FOREIGN_SHOW, SW_MAXIMIZE, 0);
 }

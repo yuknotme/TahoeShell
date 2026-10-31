@@ -13,14 +13,30 @@ constexpr wchar_t kMinimizingMessage[] = L"TahoeShell.Minimizing";
 // Окно сворачивает другой процесс (Проводник — Win+D): анимации DWM окна крючку вовремя не выключить (из другого процесса
 // это действует через ~0.2 с) — картинку стоит ставить, только если они у окна уже выключены (активное окно)
 constexpr LPARAM kForeignFlag = 0x10000;
-// Процедура крючка в TahoeHook(32).dll (GetProcAddress)
+// Процедуры крючков в TahoeHook(32).dll (GetProcAddress): WH_CBT и WH_CALLWNDPROC
 constexpr char kHookProc[] = "tahoeCbt";
+constexpr char kWndHookProc[] = "tahoeCallWnd";
 
 enum Reply : LRESULT {
     kLeave = 0,             // ничего не менять (окно сворачивает оболочка сама — «Скрыть»)
     kPictureUp = 1,         // картинка окна уже на экране: анимации DWM окна выключить — исчезнет под картинкой
     kLetWindowsAnimate = 2, // картинки нет: анимации включить — окно уведёт Windows («Масштабирование» в Dock)
 };
+
+// Окно вот-вот появится или исчезнет (открытие и закрытие, как у Mac): RegisterWindowMessage, wParam — окно, lParam — Transition.
+// Ответ — TransitionReply или больше: столько мс окно спрятано (DWMWA_CLOAK в своём процессе), а оболочка показывает его
+// живую картинку (ui/WindowTransition). Больше kTransitionMaxMs окно не прячем, что бы ни ответили
+constexpr wchar_t kTransitionMessage[] = L"TahoeShell.WindowTransition";
+enum Transition : LPARAM { kOpening = 1, kClosing = 2 };
+enum TransitionReply : LRESULT {
+    kTransitionLeave = 0, // ничего не менять
+    kTransitionNone = 1,  // без анимации, и без анимации Windows: окно появляется или исчезает сразу
+};
+constexpr LRESULT kTransitionMaxMs = 450;
+// Свойство окна: анимация открытия доиграла раньше срока — окно можно вернуть. Не вышло (окно администратора) — вернётся по сроку
+constexpr wchar_t kRevealProp[] = L"TahoeShell.Reveal";
+// Показ окна ждёт ответа — долго ждать нельзя: окно просто появится без анимации
+constexpr UINT kTransitionTimeoutMs = 60;
 
 // Дольше программа ответа не ждёт (зависшая оболочка — SMTO_ABORTIFHUNG ещё раньше). Обычно ответ — за кадр-два:
 // картинка ставится и дожидается композитора (DwmFlush)

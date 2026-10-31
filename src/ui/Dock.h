@@ -105,6 +105,7 @@ public:
         std::function<bool(HWND, const RECT& part, std::vector<uint8_t>& grid)> windowGrid;
         std::function<bool(HWND)> frameBlank; // последний кадр захвата окна — сплошной цвет
         std::function<void()> openSettings;                                 // «Настройки Dock…»
+        std::function<void(HWND)> quitting; // программу этого окна завершают: окна исчезают сразу, без анимации закрытия
         HWND appWindow = nullptr;
         std::function<void()> requestFrame;
         std::function<void()> pinnedChanged; // список закреплённых сохранён (другие Dock перечитывают его — reloadPinned)

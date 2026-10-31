@@ -1192,6 +1192,36 @@ bool Config::load(const std::wstring& dir) {
         readSpring(m.at("windows.close"), mo.windows.close);
         readD(m.at("windows.openScale"), mo.windows.openScale);
         readD(m.at("windows.closeScale"), mo.windows.closeScale);
+        {
+            auto& wt = mo.windowTransition;
+            readB(m.at("windowTransition.enabled"), wt.enabled);
+            readSpring(m.at("windowTransition.spring"), wt.spring);
+            readD(m.at("windowTransition.scale"), wt.scale);
+            readD(m.at("windowTransition.openSkip"), wt.openSkip);
+            readD(m.at("windowTransition.openDuration"), wt.openDuration);
+            readD(m.at("windowTransition.closeDuration"), wt.closeDuration);
+            readD(m.at("windowTransition.hold"), wt.hold);
+            readD(m.at("windowTransition.holdMax"), wt.holdMax);
+            readD(m.at("windowTransition.settleQuiet"), wt.settleQuiet);
+            readD(m.at("windowTransition.fillDark"), wt.fillDark);
+            readD(m.at("windowTransition.fillLight"), wt.fillLight);
+            readD(m.at("windowTransition.unhideMargin"), wt.unhideMargin);
+            readD(m.at("windowTransition.alertGrow"), wt.alertGrow);
+            readD(m.at("windowTransition.alertSettle"), wt.alertSettle);
+            readD(m.at("windowTransition.alertPeak"), wt.alertPeak);
+            readD(m.at("windowTransition.alertPower"), wt.alertPower);
+            readD(m.at("windowTransition.shadowOpacity"), wt.shadow[0]);
+            readD(m.at("windowTransition.shadowSigma"), wt.shadow[1]);
+            readD(m.at("windowTransition.shadowOffsetY"), wt.shadow[2]);
+            wt.scale = std::clamp(wt.scale, 0.5, 1.0);
+            wt.shadow[1] = std::max(wt.shadow[1], 1.0);
+            // Спрятанное окно держит крючок: дольше он не держит (hook/HookProtocol.h, kTransitionMaxMs)
+            wt.openDuration = std::clamp(wt.openDuration, 0.01, 0.15);
+            wt.holdMax = std::clamp(wt.holdMax, wt.hold, 0.25);
+            wt.closeDuration = std::clamp(wt.closeDuration, 0.01, 0.3);
+            wt.alertGrow = std::clamp(wt.alertGrow, 0.01, 0.2);
+            wt.alertSettle = std::clamp(wt.alertSettle, 0.01, 0.15);
+        }
         readD(m.at("appSwitcher.fadeOut"), mo.appSwitcher.fadeOut);
         readD(m.at("appExpose.duration"), mo.appExpose.duration);
         readD(m.at("appExpose.waitFrames"), mo.appExpose.waitFrames);

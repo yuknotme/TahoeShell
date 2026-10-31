@@ -901,9 +901,21 @@ struct Motion {
     // Окна оболочки на TahoeWindow («Об этом компьютере», «Свойства», «Параметры вида») [M] «Об этом Mac»: появляются,
     // вырастая из openScale и проявляясь (open), уходят, уменьшаясь к closeScale и угасая (close)
     struct {
-        SpringParams open{0.20, 1.0}, close{0.12, 1.0};
-        double openScale = 0.92, closeScale = 0.96;
+        SpringParams open{0.157, 1.0}, close{0.157, 1.0};
+        double openScale = 0.98, closeScale = 0.98;
     } windows;
+    // Открытие и закрытие окон программ (ui/WindowTransition, motion-spec «Открытие и закрытие окон»)
+    struct {
+        bool enabled = true;
+        SpringParams spring{0.157, 1.0};
+        double scale = 0.98;
+        double openSkip = 0.025, openDuration = 0.11, closeDuration = 0.165;
+        double hold = 0.05, holdMax = 0.25, settleQuiet = 0.04; // окно дорисовывается спрятанным: не меньше, не больше, сколько без новых кадров, с
+        double fillDark = 32, fillLight = 243; // подложка под картинкой окна (его материала Windows на картинке нет), серый 0…255
+        double unhideMargin = 0.02;  // настоящее окно возвращается на столько позже конца анимации
+        double alertGrow = 0.2, alertSettle = 0.15, alertPeak = 1.15, alertPower = 1.7; // окно-предупреждение: рост и откат
+        double shadow[3] = {0.24, 13.0, 12.0}; // непрозрачность, сигма и сдвиг вниз тени окна Windows, px при 100 %
+    } windowTransition;
     // Ползунок — один на всю оболочку (ui/Slider.h): зажатая ручка становится стеклом и обратно
     struct {
         SpringParams knobGlass{0.12, 1.0};

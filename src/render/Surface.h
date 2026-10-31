@@ -40,6 +40,8 @@ public:
     void present();
     // Сдвиг изображения окна (визуала DirectComposition) без перерисовки — выезд строки меню
     void setOffset(float x, float y);
+    // Масштаб вокруг середины окна и прозрачность всего содержимого — одной командой композитору, без перерисовки (окно «Системных настроек»)
+    void setAppearance(float scale, float opacity);
     // Показывать ли кадры вообще (пустая обрезка визуала окна — или никакой). Окно может оставаться показанным, пустым, —
     // показать картинку тогда быстрее, чем ShowWindow (GenieEffect::stage). [M] Не SetContent(nullptr): кадр, присланный в
     // цепочку, отцепленную от визуала, композитор не забирает — цепочка «застревала» (ожидание кадра — навсегда, картинка
@@ -104,6 +106,7 @@ private:
     std::atomic<bool> contentVisible_{true};
     ComPtr<IDCompositionDevice> dcomp_; // общее устройство (Device::dcomp)
     ComPtr<IDCompositionVisual> visual_;
+    ComPtr<IDCompositionEffectGroup> effect_; // setAppearance
     ComPtr<IDCompositionTarget> mirrorTarget_; // подкладка (addMirror)
     ComPtr<IDCompositionVisual> mirror_;
     std::atomic<bool> mirrorOn_{false};

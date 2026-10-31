@@ -450,6 +450,8 @@ bool PrefsApp::init() {
             win_.testMouse(WM_LBUTTONDOWN, hx, hy);
         }
     }
+    win_.animateShowClose = opts_.snapshot.empty() && opts_.selfTest.empty() && opts_.bench.empty() && opts_.dumpPages.empty() && opts_.verifyWrites.empty() &&
+                            opts_.clickAll.empty();
     win_.showWindow();
     updateLayers();
     // Чужие изменения user.json (меню Dock, галерея Пункта управления) — страница обновляется. Загруженный при запуске

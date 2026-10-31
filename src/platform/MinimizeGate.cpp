@@ -38,6 +38,8 @@ LRESULT CALLBACK MinimizeGate::wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
         HWND window = reinterpret_cast<HWND>(wp);
         return g_gate->onMinimizing_ ? g_gate->onMinimizing_(window, (lp & tahoehook::kForeignFlag) != 0) : tahoehook::kLeave;
     }
+    if (g_gate && hwnd == g_gate->hwnd_ && msg == g_gate->transition_ && g_gate->transition_)
+        return g_gate->onTransition ? g_gate->onTransition(reinterpret_cast<HWND>(wp), lp) : tahoehook::kTransitionLeave;
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
@@ -45,6 +47,7 @@ bool MinimizeGate::create(std::function<LRESULT(HWND, bool)> onMinimizing) {
     if (hwnd_) return true;
     onMinimizing_ = std::move(onMinimizing);
     message_ = RegisterWindowMessageW(tahoehook::kMinimizingMessage);
+    transition_ = RegisterWindowMessageW(tahoehook::kTransitionMessage);
     WNDCLASSEXW wc{sizeof(wc)};
     wc.lpfnWndProc = wndProc;
     wc.hInstance = GetModuleHandleW(nullptr);
@@ -58,11 +61,15 @@ bool MinimizeGate::create(std::function<LRESULT(HWND, bool)> onMinimizing) {
     }
     // Спрашивать могут и программы с меньшими правами (низкий уровень целостности, AppContainer): им сообщение — можно
     ChangeWindowMessageFilterEx(hwnd_, message_, MSGFLT_ALLOW, nullptr);
+    ChangeWindowMessageFilterEx(hwnd_, transition_, MSGFLT_ALLOW, nullptr);
     return true;
 }
 
 void MinimizeGate::destroy() {
-    for (auto& [tid, h] : own_) UnhookWindowsHookEx(h);
+    for (auto& [tid, h] : own_) {
+        UnhookWindowsHookEx(h.cbt);
+        if (h.wnd) UnhookWindowsHookEx(h.wnd);
+    }
     own_.clear();
     if (hwnd_) DestroyWindow(hwnd_);
     hwnd_ = nullptr;
@@ -118,14 +125,16 @@ bool MinimizeGate::hookThread(DWORD tid) {
         TLOG("minimize gate: hook on own thread %lu failed (%lu)", tid, GetLastError());
         return false;
     }
-    own_[tid] = h;
+    auto wndHook = reinterpret_cast<HOOKPROC>(GetProcAddress(dll_, tahoehook::kWndHookProc));
+    own_[tid] = OwnHooks{h, wndHook ? SetWindowsHookExW(WH_CALLWNDPROC, wndHook, dll_, tid) : nullptr};
     return true;
 }
 
 void MinimizeGate::unhookThread(DWORD tid) {
     auto it = own_.find(tid);
     if (it == own_.end()) return;
-    UnhookWindowsHookEx(it->second);
+    UnhookWindowsHookEx(it->second.cbt);
+    if (it->second.wnd) UnhookWindowsHookEx(it->second.wnd);
     own_.erase(it);
 }
 

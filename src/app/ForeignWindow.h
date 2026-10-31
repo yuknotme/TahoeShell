@@ -20,6 +20,7 @@ public:
     void minimize(); // без ожидания; когда окно вызвало ShowWindow — actionQpc()
     void moveBy(int dx); // окно сдвигается само (программа двигает его), вправо на dx; когда — actionQpc()
     void hide();         // окно прячется само (как закрытое); когда — actionQpc()
+    void show();         // и появляется снова
     void maximize();     // окно разворачивается само (кнопкой программы); когда — actionQpc()
     void restore();      // и возвращается к своему размеру
     void stop();

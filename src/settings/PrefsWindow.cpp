@@ -16,6 +16,7 @@ namespace tahoe::prefs {
 namespace {
 
 constexpr wchar_t kClass[] = L"TahoeShell.Settings";
+constexpr ULONGLONG kAppearWaitMs = 160; // окно ждёт картинку для стекла не дольше, мс
 constexpr wchar_t kShadowClass[] = L"TahoeShell.SettingsShadow";
 constexpr wchar_t kAppId[] = L"TahoeShell.Settings";
 
@@ -178,10 +179,48 @@ void PrefsWindow::destroy() {
 
 void PrefsWindow::showWindow() {
     if (!hwnd_) return;
+    // Окно уже на экране (открыли другую страницу) — только вывести вперёд
+    const auto& m = env_.cfg->motion().windowTransition;
+    const bool appear = animateShowClose && m.enabled && !IsWindowVisible(hwnd_);
+    if (appear) {
+        // [M] Первые кадры окна — ещё без окон под ним: стекло видит одни обои и светлее, чем через 8 мс (запись по кадрам). Окно уже на
+        // экране, но пустое, пока стекло не получит картинку (Surface::setContentVisible)
+        appearing_ = Appear::Waiting;
+        appearRenders_ = 0;
+        appearSince_ = GetTickCount64();
+        surface_.setContentVisible(false);
+        setAppearance((float)m.scale, 1);
+    }
     ShowWindow(hwnd_, SW_SHOW);
-    if (shadow_) ShowWindow(shadow_, SW_SHOWNOACTIVATE);
+    if (shadow_ && !appear) ShowWindow(shadow_, SW_SHOWNOACTIVATE);
     activate();
     invalidate();
+}
+
+void PrefsWindow::setAppearance(float scale, float opacity) {
+    surface_.setAppearance(scale, opacity);
+    shadowSurface_.setAppearance(scale, opacity);
+}
+
+void PrefsWindow::startAppear(Appear what) {
+    const auto& m = env_.cfg->motion().windowTransition;
+    appearing_ = what;
+    appearAge_ = 0;
+    appear_.setEpsilon(0.0005);
+    appear_.snap(0);
+    appear_.setTarget(1, m.spring);
+    if (what == Appear::Opening) {
+        appear_.step(m.openSkip);
+        surface_.setContentVisible(true);
+    }
+    if (env_.requestFrame) env_.requestFrame();
+}
+
+void PrefsWindow::closeNow() {
+    appearing_ = Appear::None;
+    ShowWindow(hwnd_, SW_HIDE);
+    if (shadow_) ShowWindow(shadow_, SW_HIDE);
+    if (onClosed) onClosed();
 }
 
 void PrefsWindow::activate() {
@@ -1262,6 +1301,8 @@ void PrefsWindow::render() {
     }
     QueryPerformanceCounter(&t);
     surface_.present();
+    // Окно появляется готовым: нарисован второй кадр и стекло видит, что под окном, или ждать дольше незачем (tick)
+    if (appearing_ == Appear::Waiting && ++appearRenders_ >= 2 && bg.srv) startAppear(Appear::Opening);
     profAdd(9, t);
 }
 
@@ -2394,6 +2435,31 @@ bool PrefsWindow::tick(double dt) {
     retiredPages_.clear(); // кадр идёт из главного цикла — ни одна кнопка сейчас не выполняется
     bool anim = scroll_.step(dt);
     anim |= sideScroll_.step(dt);
+    if (appearing_ == Appear::Waiting) {
+        anim = true;
+        if (GetTickCount64() - appearSince_ >= kAppearWaitMs) startAppear(Appear::Opening);
+    } else if (appearing_ == Appear::Opening || appearing_ == Appear::Closing) {
+        const auto& m = env_.cfg->motion().windowTransition;
+        const bool closing = appearing_ == Appear::Closing;
+        anim = true;
+        // Тень — кадром позже окна: иначе на миг видно её одну, тёмным прямоугольником
+        if (shadow_ && !closing && !IsWindowVisible(shadow_)) ShowWindow(shadow_, SW_SHOWNOACTIVATE);
+        appearAge_ += dt;
+        appear_.step(dt);
+        const float k = (float)appear_.value(), s = (float)m.scale;
+        if (appearAge_ >= (closing ? m.closeDuration : m.openDuration)) {
+            appearing_ = Appear::None;
+            if (closing) {
+                closeNow();
+                return false;
+            }
+            setAppearance(1, 1);
+        } else if (closing) {
+            setAppearance(1 - (1 - s) * k, 1 - k);
+        } else {
+            setAppearance(s + (1 - s) * k, 1);
+        }
+    }
     // Заголовок панели инструментов и эффект края — по прокрутке
     const auto& t = T();
     // У страницы с неподвижной шапкой содержимое уходит под её линию, а не под панель инструментов — края нет

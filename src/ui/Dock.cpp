@@ -2759,7 +2759,10 @@ void Dock::showContextMenu(int index, POINT screen) {
                     add(L"Показать все окна", act([this](DockItem& d) { env_.showAllWindows(d.windows); }));
                 if (hiddenNow) add(L"Показать", act([this](DockItem& d) { showHidden(d.windows); }));
                 else add(L"Скрыть", act([this](DockItem& d) { hideWindows(d.windows); }));
-                add(L"Завершить", act([](DockItem& d) { for (HWND w : d.windows) closeWindow(w); }));
+                add(L"Завершить", act([this](DockItem& d) {
+                    if (env_.quitting && !d.windows.empty()) env_.quitting(d.windows.front());
+                    for (HWND w : d.windows) closeWindow(w);
+                }));
             }
         } else {
             add(L"Открыть", act([this](DockItem& d) {

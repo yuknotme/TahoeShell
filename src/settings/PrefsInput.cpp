@@ -35,9 +35,9 @@ LRESULT PrefsWindow::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         minimizeNow(); // картинка окна уже на его месте — окно исчезнет под ней
         return 0;
     case WM_CLOSE:
-        ShowWindow(hwnd_, SW_HIDE);
-        if (shadow_) ShowWindow(shadow_, SW_HIDE);
-        if (onClosed) onClosed();
+        if (appearing_ == Appear::Closing) return 0;
+        if (animateShowClose && env_.cfg->motion().windowTransition.enabled && IsWindowVisible(hwnd_) && !IsIconic(hwnd_)) startAppear(Appear::Closing);
+        else closeNow();
         return 0;
     case WM_ACTIVATE: {
         const bool on = (LOWORD(wp) != WA_INACTIVE || forceActive_) && !forceInactive_;

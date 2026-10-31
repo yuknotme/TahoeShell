@@ -86,7 +86,7 @@ void TahoeWindow::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const B
     s.shadowSigma = d.shadow[1];
     s.shadowOffsetY = d.shadow[2];
     s.shadowSpread = d.shadow[3];
-    glassShape(rtv, w, h, bg, s, r, pt(d.radius) * k, a, 0);
+    glassShape(rtv, w, h, bg, s, r, pt(d.radius) * k, appearOpacity(a), 0);
 }
 
 float TahoeWindow::shadowExtentPt() const {
@@ -103,6 +103,7 @@ void TahoeWindow::drawContent(ID2D1DeviceContext* d2d, float a) {
     D2D1_MATRIX_3X2_F was;
     d2d->GetTransform(&was);
     const float k = appearScale(a);
+    a = appearOpacity(a);
     d2d->SetTransform(D2D1::Matrix3x2F::Scale(k, k, D2D1::Point2F(width_ / 2, height_ / 2)) * was);
     struct Restore {
         ID2D1DeviceContext* d;

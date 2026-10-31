@@ -36,6 +36,7 @@
 #include "ui/TrayPins.h"
 #include "ui/TrayPopup.h"
 #include "ui/VolumeHud.h"
+#include "ui/WindowTransition.h"
 #include "ui/MenuBar.h"
 #include "ui/MenuController.h"
 #include "ui/MenuProvider.h"
@@ -100,6 +101,7 @@ private:
     // Окно вот-вот свернут (кнопка «Свернуть», Win+↓, наше «Скрыть»): его картинка — на его месте, анимация Windows
     // выключена, «Джинн» свой (Dock::prepareMinimize); не свернули за timeoutMs — всё как было (будильник kTimerGenie)
     bool prepareMinimize(HWND hwnd, DWORD timeoutMs);
+    LRESULT onWindowTransition(HWND hwnd, LPARAM what); // окно вот-вот появится или исчезнет (MinimizeGate) — ответ крючку
     LRESULT onMinimizing(HWND hwnd, bool foreign); // крючок сворачивания ждёт ответа (MinimizeGate) — tahoehook::Reply
     int gatePictures_ = 0;           // сколько раз шлюз поставил картинку заранее (самопроверка «minimize-hook»)
     void minimizeSoon(WPARAM kind, LPARAM point); // из хука: WM_APP_MINIMIZE_SOON
@@ -263,6 +265,7 @@ private:
     MenuController menus_;
     MenuProvider provider_;
     TrayHost trayHost_;
+    WindowTransition transition_;                        // открытие и закрытие окон программ, как у Mac
     MinimizeGate gate_;                                  // крючок сворачивания в программах (hook/) спрашивает оболочку
     WindowCaptures captures_;                            // захваты окон под панелями (составной фон) и активного окна
     AudioService audio_;

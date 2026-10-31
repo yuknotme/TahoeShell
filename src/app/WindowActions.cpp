@@ -236,6 +236,15 @@ LRESULT App::onMinimizing(HWND w, bool foreign) {
     return ok ? tahoehook::kPictureUp : tahoehook::kLetWindowsAnimate;
 }
 
+LRESULT App::onWindowTransition(HWND w, LPARAM what) {
+    const LRESULT reply = what == tahoehook::kOpening ? transition_.opening(w) : transition_.closing(w);
+    TLOG("window transition: %p %s - %lld", (void*)w, what == tahoehook::kOpening ? "opening" : "closing", (long long)reply);
+    if (what == tahoehook::kOpening) return reply;
+    // Подкладка лежит под окном (нажали свой крестик программы): окно гаснет — она не должна проступить
+    if (reply > tahoehook::kTransitionNone) forDocks([](Dock& d) { d.endUnderlay(); });
+    return reply;
+}
+
 // «Показать рабочий стол» (Win+D) и «Свернуть все» (Win+M) делает Проводник — окна он сворачивает из своего потока, мимо
 // крючка сворачивания. Поэтому сначала картинка активного окна — на его место (у него анимации Windows выключены — оно
 // исчезло бы раньше картинки), потом сочетание — Проводнику. Остальные окна Windows уводит своей анимацией. Окна уже

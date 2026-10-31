@@ -9,17 +9,123 @@
 // (прототип 29.10.2026: окно исчезает за 12–17 мс без растворения, иначе растворяется ~130 мс). «Картинки нет» —
 // включаем, и окно уводит Windows своей анимацией. Мигания нет ни так, ни так.
 //
-// Живёт в чужом процессе: только Windows, никаких исключений и памяти из кучи, ничего не держит
+// Открытие и закрытие окна (ui/WindowTransition): [M] Mac ведёт окно в 0.98 размера — настоящее окно Windows масштабировать
+// нельзя, но его можно спрятать (DWMWA_CLOAK — только из своего процесса, поэтому здесь), а оболочка показывает на его месте
+// живую картинку (эскиз DWM). Перед показом — WM_WINDOWPOSCHANGING с SWP_SHOWWINDOW (крючок WH_CALLWNDPROC), перед закрытием —
+// HCBT_DESTROYWND, перед скрытием — SWP_HIDEWINDOW (Discord и Chromium прячут окно раньше, чем закрыть). Прячем на ответ
+// оболочки, и время вышло — окно видно, что бы ни случилось с оболочкой: снимает прятанье свой поток (unhide), он не ждёт
+// ни поток окна, ни оболочку. Эскиз жив, только пока живо само окно, поэтому закрытие ждёт конца анимации здесь же: программа
+// закрывается на ~0.13 с позже, и этого не видно — её окна на экране уже нет.
+//
+// Живёт в чужом процессе: только Windows, никаких исключений, ничего не держит
 #include <windows.h>
 #include <dwmapi.h>
 #include "HookProtocol.h"
 
 namespace {
 
-UINT g_message = 0;
+UINT g_message = 0, g_transition = 0;
 
 bool minimizing(int cmd) {
     return cmd == SW_MINIMIZE || cmd == SW_SHOWMINIMIZED || cmd == SW_SHOWMINNOACTIVE || cmd == SW_FORCEMINIMIZE;
+}
+
+HWND gateWindow() { return FindWindowExW(HWND_MESSAGE, nullptr, tahoehook::kGateClass, nullptr); }
+
+// Окно, у которого есть что анимировать: верхнего уровня, не панель инструментов и не всплывающее без рамки (меню, подсказки).
+// Своя рамка Electron, Telegram и Steam — без WS_CAPTION, но растягивается или с кнопками; оболочка проверит остальное
+bool transitionWindow(HWND hwnd) {
+    const LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE), ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    if ((style & WS_CHILD) || (ex & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) || GetAncestor(hwnd, GA_ROOT) != hwnd) return false;
+    return (style & WS_CAPTION) == WS_CAPTION || (style & (WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX));
+}
+
+void setCloak(HWND hwnd, BOOL on) { DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, &on, sizeof(on)); }
+
+bool cloaked(HWND hwnd) {
+    DWORD c = 0;
+    return SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &c, sizeof(c))) && c != 0;
+}
+
+struct Unhide {
+    HWND hwnd;
+    DWORD ms;
+    bool closing;
+    HMODULE self; // библиотеку держит сам поток: пока он спит, Windows может её выгрузить (снятие крючка)
+};
+
+// Снять прятанье: через ms или раньше, когда оболочка скажет (открытие ждёт, пока программа дорисует окно, — сколько, заранее не
+// известно), а у закрытия — ещё и когда окна уже нет на экране (иначе оно мелькнуло бы между концом анимации и скрытием).
+// Спрятанное окно без этого потока осталось бы невидимым навсегда
+DWORD WINAPI unhideThread(void* param) {
+    const Unhide u = *static_cast<Unhide*>(param);
+    HeapFree(GetProcessHeap(), 0, param);
+    if (u.closing) {
+        Sleep(u.ms);
+    } else {
+        for (const ULONGLONG end = GetTickCount64() + u.ms; GetTickCount64() < end && !GetPropW(u.hwnd, tahoehook::kRevealProp);) Sleep(2);
+    }
+    for (int i = 0; u.closing && i < 60 && IsWindow(u.hwnd) && IsWindowVisible(u.hwnd); ++i) Sleep(5);
+    if (IsWindow(u.hwnd)) {
+        setCloak(u.hwnd, FALSE);
+        RemovePropW(u.hwnd, tahoehook::kRevealProp);
+    }
+    FreeLibraryAndExitThread(u.self, 0);
+}
+
+// Спрятать окно на ms и запустить поток, который вернёт его. Поток не запустился — не прячем
+bool hideFor(HWND hwnd, DWORD ms, bool closing) {
+    auto* u = static_cast<Unhide*>(HeapAlloc(GetProcessHeap(), 0, sizeof(Unhide)));
+    if (!u) return false;
+    HMODULE self = nullptr;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&unhideThread), &self)) {
+        HeapFree(GetProcessHeap(), 0, u);
+        return false;
+    }
+    *u = Unhide{hwnd, ms, closing, self};
+    RemovePropW(hwnd, tahoehook::kRevealProp);
+    setCloak(hwnd, TRUE);
+    HANDLE t = CreateThread(nullptr, 0, unhideThread, u, 0, nullptr);
+    if (!t) {
+        setCloak(hwnd, FALSE);
+        FreeLibrary(self);
+        HeapFree(GetProcessHeap(), 0, u);
+        return false;
+    }
+    CloseHandle(t);
+    return true;
+}
+
+// Ждать, отвечая на присланные окну сообщения: так же ждёт SendMessageTimeout. Иначе оболочка, спросив окно, ждала бы вместе с ним
+void waitAnswering(DWORD ms) {
+    const ULONGLONG end = GetTickCount64() + ms;
+    for (;;) {
+        const ULONGLONG now = GetTickCount64();
+        if (now >= end) return;
+        if (MsgWaitForMultipleObjects(0, nullptr, FALSE, (DWORD)(end - now), QS_SENDMESSAGE) == WAIT_OBJECT_0) {
+            MSG m;
+            PeekMessageW(&m, nullptr, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+        }
+    }
+}
+
+void setTransitions(HWND hwnd, BOOL off) { DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &off, sizeof(off)); }
+
+void transition(HWND hwnd, tahoehook::Transition what) {
+    // Уже спрятано (нами, оболочкой, другой рабочий стол) — не наше дело
+    if (!transitionWindow(hwnd) || cloaked(hwnd)) return;
+    HWND gate = gateWindow();
+    if (!gate) return;
+    if (!g_transition) g_transition = RegisterWindowMessageW(tahoehook::kTransitionMessage);
+    DWORD_PTR reply = tahoehook::kTransitionLeave;
+    if (!SendMessageTimeoutW(gate, g_transition, reinterpret_cast<WPARAM>(hwnd), what, SMTO_NORMAL | SMTO_ABORTIFHUNG,
+                             tahoehook::kTransitionTimeoutMs, &reply) ||
+        reply == tahoehook::kTransitionLeave)
+        return;
+    setTransitions(hwnd, TRUE);
+    if (reply == tahoehook::kTransitionNone) return;
+    const DWORD ms = (DWORD)(reply < (DWORD_PTR)tahoehook::kTransitionMaxMs ? reply : tahoehook::kTransitionMaxMs);
+    if (hideFor(hwnd, ms, what == tahoehook::kClosing) && what == tahoehook::kClosing) waitAnswering(ms);
 }
 
 } // namespace
@@ -31,7 +137,7 @@ extern "C" LRESULT CALLBACK tahoeCbt(int code, WPARAM wp, LPARAM lp) {
         // Только окно верхнего уровня, которое сейчас на экране (дочерние «сворачиваются» внутри своих окон — MDI)
         if (IsWindowVisible(hwnd) && !IsIconic(hwnd) && GetAncestor(hwnd, GA_ROOT) == hwnd) {
             if (!g_message) g_message = RegisterWindowMessageW(tahoehook::kMinimizingMessage);
-            if (HWND gate = FindWindowExW(HWND_MESSAGE, nullptr, tahoehook::kGateClass, nullptr)) {
+            if (HWND gate = gateWindow()) {
                 // Сворачивают чужое окно (Проводник — Win+D): анимации окна отсюда вовремя не выключить — оболочке сказать
                 DWORD pid = 0;
                 GetWindowThreadProcessId(hwnd, &pid);
@@ -45,6 +151,22 @@ extern "C" LRESULT CALLBACK tahoeCbt(int code, WPARAM wp, LPARAM lp) {
                     DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &off, sizeof(off));
                 }
             }
+        }
+    } else if (code == HCBT_DESTROYWND) {
+        HWND hwnd = reinterpret_cast<HWND>(wp);
+        if (IsWindowVisible(hwnd) && !IsIconic(hwnd)) transition(hwnd, tahoehook::kClosing);
+    }
+    return CallNextHookEx(nullptr, code, wp, lp);
+}
+
+// WM_WINDOWPOSCHANGING приходит и от ShowWindow, и от SetWindowPos, пока окно ещё не появилось и не исчезло
+extern "C" LRESULT CALLBACK tahoeCallWnd(int code, WPARAM wp, LPARAM lp) {
+    if (code == HC_ACTION) {
+        const auto* c = reinterpret_cast<const CWPSTRUCT*>(lp);
+        if (c->message == WM_WINDOWPOSCHANGING && c->lParam) {
+            const UINT flags = reinterpret_cast<const WINDOWPOS*>(c->lParam)->flags;
+            if ((flags & SWP_SHOWWINDOW) && !IsWindowVisible(c->hwnd)) transition(c->hwnd, tahoehook::kOpening);
+            else if ((flags & SWP_HIDEWINDOW) && IsWindowVisible(c->hwnd) && !IsIconic(c->hwnd)) transition(c->hwnd, tahoehook::kClosing);
         }
     }
     return CallNextHookEx(nullptr, code, wp, lp);

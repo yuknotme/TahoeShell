@@ -1894,6 +1894,95 @@ void App::startSelfTest() {
         g_foreign.stop();
     }});
 
+    section("window-transition");
+    // [M] Открытие и закрытие окон, как у Mac (ui/WindowTransition, hook/MinimizeHook.cpp): окно прячется в своём процессе, на
+    // его месте — живая картинка. «Чужое» окно на крючке закрывается в трей и появляется снова; запись экрана по кадрам
+    // показывает то же, что пользователь: окно гаснет постепенно и появляется чуть меньше своего размера, сразу непрозрачным
+    auto wtPlayed = std::make_shared<int>(0);
+    auto wtRect = std::make_shared<RECT>();
+    auto wtHide = std::make_shared<double>(0.0);
+    auto wtShow = std::make_shared<double>(0.0);
+    constexpr COLORREF kWtColor = RGB(230, 30, 200);
+    S.push_back({100, [=]() mutable { clickForForeground(); }});
+    S.push_back({300, [=]() mutable {
+        const RECT& mr = dockMonitor_.rect;
+        *wtRect = RECT{mr.left + 300, mr.top + 160, mr.left + 900, mr.top + 560};
+        if (g_foreign.start(*wtRect, kWtColor)) {
+            check(gate_.hookThread(GetWindowThreadProcessId(g_foreign.hwnd(), nullptr)), "the window's thread is on the hook");
+            activateWindowNow(g_foreign.hwnd());
+        }
+    }});
+    S.push_back({700, [=]() mutable {
+        *wtPlayed = transition_.played();
+        g_testProbe.start(dockMonitor_.handle, *wtRect, 2);
+        *wtHide = g_testProbe.nowMs();
+        g_foreign.hide();
+    }});
+    S.push_back({70, [=]() mutable {
+        check(transition_.overlayOf(g_foreign.hwnd()) != nullptr, "closing: the window's live picture stands in its place");
+        DWORD cloaked = 0;
+        DwmGetWindowAttribute(g_foreign.hwnd(), DWMWA_CLOAKED, &cloaked, sizeof(cloaked));
+        check(cloaked != 0, "…and the window itself is hidden for that moment");
+    }});
+    S.push_back({500, [=]() mutable {
+        HWND w = g_foreign.hwnd();
+        check(!IsWindowVisible(w), "…the window went away");
+        DWORD cloaked = 1;
+        DwmGetWindowAttribute(w, DWMWA_CLOAKED, &cloaked, sizeof(cloaked));
+        check(cloaked == 0, "…and it is not left hidden: showing it again would show nothing");
+        check(transition_.played() == *wtPlayed + 1 && !transition_.active(), "…the animation played to its end");
+        *wtShow = g_testProbe.nowMs();
+        g_foreign.show();
+    }});
+    S.push_back({110, [=]() mutable { check(transition_.overlayOf(g_foreign.hwnd()) != nullptr, "opening: the live picture stands in the window's place"); }});
+    S.push_back({500, [=]() mutable {
+        g_testProbe.stop();
+        HWND w = g_foreign.hwnd();
+        DWORD cloaked = 1;
+        DwmGetWindowAttribute(w, DWMWA_CLOAKED, &cloaked, sizeof(cloaked));
+        check(IsWindowVisible(w) && cloaked == 0, "…the window is back on the screen");
+        check(transition_.played() == *wtPlayed + 2 && !transition_.active(), "…the animation played to its end");
+        const RECT r = *wtRect;
+        const POINT mid{(r.left + r.right) / 2, (r.top + r.bottom) / 2};
+        const uint32_t want = (uint32_t)((GetRValue(kWtColor) << 16) | (GetGValue(kWtColor) << 8) | GetBValue(kWtColor));
+        auto close = [](uint32_t a, uint32_t b, int tol) {
+            return std::abs((int)((a >> 16) & 255) - (int)((b >> 16) & 255)) + std::abs((int)((a >> 8) & 255) - (int)((b >> 8) & 255)) +
+                       std::abs((int)(a & 255) - (int)(b & 255)) <= tol;
+        };
+        // Закрытие: между окном и фоном — кадры с промежуточным цветом, а не один скачок
+        const auto frames = g_testProbe.frames();
+        uint32_t back = 0;
+        for (const auto& f : frames)
+            if (f.ms > *wtShow - 40 && f.ms < *wtShow) back = g_testProbe.colorAt(f, mid);
+        int between = 0;
+        for (const auto& f : frames) {
+            const uint32_t c = g_testProbe.colorAt(f, mid);
+            if (f.ms > *wtHide && f.ms < *wtShow && !close(c, want, 24) && !close(c, back, 24)) ++between;
+        }
+        check(between >= 5, "closing: the window fades over several frames (" + std::to_string(between) + " in between)");
+        // Открытие: в первом кадре окно уже непрозрачное и меньше своего размера, а дальше дорастает
+        RECT vis = r; // край окна на экране: у окна с рамкой он внутри GetWindowRect (невидимая рамка)
+        DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &vis, sizeof(vis));
+        bool first = true, opaque = false, smaller = false, grown = false;
+        for (const auto& f : frames) {
+            if (f.ms < *wtShow) continue;
+            const uint32_t c = g_testProbe.colorAt(f, mid);
+            if (close(c, back, 24)) continue;
+            const uint32_t rim = g_testProbe.colorAt(f, POINT{vis.left + 2, mid.y});
+            if (first) {
+                first = false;
+                opaque = close(c, want, 24);
+                smaller = !close(rim, want, 60);
+            }
+            grown = close(rim, want, 60);
+        }
+        check(opaque, "opening: the first frame of the window is fully opaque");
+        check(smaller, "…a little smaller than the window");
+        check(grown, "…and it grows to the window's size");
+        gate_.unhookThread(GetWindowThreadProcessId(w, nullptr));
+        g_foreign.stop();
+    }});
+
     section("dock-hide");
     // «Скрыть» [M] (⌘H у Mac): окна программы исчезают без миниатюр в Dock, щелчок по значку возвращает их. «Чужое» окно
     // в своём потоке — как настоящая программа

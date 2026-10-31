@@ -215,6 +215,19 @@ void Surface::setOffset(float x, float y) {
     commit();
 }
 
+void Surface::setAppearance(float scale, float opacity) {
+    std::lock_guard lock(compLock());
+    if (!visual_ || !dcomp_) return;
+    visual_->SetTransform(D2D1::Matrix3x2F::Scale(scale, scale, D2D1::Point2F(wantW_ / 2.0f, wantH_ / 2.0f)));
+    if (!effect_) dcomp_->CreateEffectGroup(&effect_);
+    if (effect_) {
+        effect_->SetOpacity(opacity);
+        // В покое эффекта нет: он заставляет композитор рисовать окно через промежуточную поверхность
+        visual_->SetEffect(opacity < 1 ? effect_.Get() : nullptr);
+    }
+    commit();
+}
+
 void Surface::setContentVisible(bool on) {
     std::lock_guard lock(compLock());
     if (!visual_ || !dcomp_) return;

@@ -69,6 +69,7 @@ public:
     std::function<Page(const std::string& pageId)> buildPage;
     std::function<std::string(const std::string& pageId)> sideOf;   // какой раздел подсветить для страницы
     std::function<std::vector<SearchHit>(const std::wstring&)> search;
+    bool animateShowClose = true;  // окно появляется и уходит с анимацией (проверки и снимки — нет)
     std::function<void()> onClosed;                                 // окно закрыли — приложение завершается
     std::function<bool()> onBeforeMinimize; // окно сейчас свернут: оболочка готовит «Джинн» (true — ждать WM_APP_GENIE_READY)
     std::function<void(const std::string& pageId)> onPageShown;     // открыли страницу (службы этой панели — в работу)
@@ -454,6 +455,17 @@ public:
     bool imagesPending() const { return !imagesPending_.empty(); } // снимок ждёт картинки
 private:
     ComPtr<ID2D1PathGeometry> squircle_;
+    // [M] Открытие и закрытие, как у окон программ (motion.windowTransition, refs-2): окно своё, спрятать и показать картинку не нужно —
+    // масштаб и прозрачность задаёт композитор, и окну, и его тени. Начало — с первым нарисованным кадром: он самый долгий
+    enum class Appear { None, Waiting, Opening, Closing };
+    Appear appearing_ = Appear::None;
+    Spring appear_{0};
+    double appearAge_ = 0;
+    int appearRenders_ = 0;     // сколько кадров нарисовано, пока окно ждёт появления
+    ULONGLONG appearSince_ = 0; // когда окно начало ждать
+    void setAppearance(float scale, float opacity);
+    void startAppear(Appear what);
+    void closeNow();
     Spring titleShown_{0};       // заголовок в панели инструментов (появляется, когда шапка уехала)
     Spring edgeShown_{0};        // эффект края (содержимое ушло под панель инструментов)
     Spring sideEdge_{0};

@@ -4,11 +4,13 @@
 // заданием планировщика с наивысшими правами и сам запускает 32-битного помощника с теми же правами). Крючок — на
 // поток, а не на всю систему: только окна программ, без игр (античит), без самой оболочки.
 //
-// Окна — сразу все (EnumWindows) и каждое новое (EVENT_OBJECT_SHOW). Живёт, пока жива оболочка (её процесс — по окну
+// Окна — сразу все (EnumWindows) и каждое новое (EVENT_OBJECT_CREATE, ещё до показа: крючок должен успеть к открытию
+// первого окна программы; и EVENT_OBJECT_SHOW). Живёт, пока жива оболочка (её процесс — по окну
 // шлюза); второй такой же помощник не запускается (мьютекс). Журнал — %LOCALAPPDATA%\TahoeShell\hookhost-<разрядность>-<роль>.txt
 #include <windows.h>
 #include <shlobj.h>
 #include <cstdarg>
+#include <dwmapi.h>
 #include <cstdio>
 #include <cwchar>
 #include <string>
@@ -29,9 +31,12 @@ constexpr wchar_t kDll[] = L"TahoeHook32.dll";
 FILE* g_log = nullptr;
 bool g_elevated = false; // роль: программы администратора
 HMODULE g_dll = nullptr;
-HOOKPROC g_proc = nullptr;
+HOOKPROC g_proc = nullptr, g_wndProc = nullptr;
 DWORD g_shellPid = 0;
-std::unordered_map<DWORD, HHOOK> g_hooks;     // поток → крючок
+struct ThreadHooks {
+    HHOOK cbt = nullptr, wnd = nullptr;
+};
+std::unordered_map<DWORD, ThreadHooks> g_hooks; // поток → крючки
 std::unordered_map<DWORD, bool> g_processOk; // процесс → брать ли его окна (решается один раз)
 int g_failures = 0;
 
@@ -70,7 +75,8 @@ bool gamePath(std::wstring path) {
     for (auto& c : path) c = (wchar_t)towlower(c);
     static const wchar_t* const kFolders[] = {L"\\steamapps\\", L"\\epic games\\", L"\\riot games\\", L"\\battle.net\\", L"\\ea games\\",
                                               L"\\electronic arts\\", L"\\ubisoft game launcher\\games\\", L"\\gog galaxy\\games\\",
-                                              L"\\xboxgames\\", L"\\rockstar games\\", L"\\wargaming.net\\"};
+                                              L"\\xboxgames\\", L"\\rockstar games\\", L"\\wargaming.net\\",
+                                              L"\\riot vanguard\\", L"\\easyanticheat", L"\\battleye\\", L"\\faceit"};
     for (const wchar_t* f : kFolders)
         if (path.find(f) != std::wstring::npos) return true;
     return false;
@@ -101,8 +107,16 @@ bool processOk(DWORD pid) {
 }
 
 // Окно программы: верхнего уровня, не панель инструментов, своё (без владельца) или явно для панели задач
-bool appWindow(HWND hwnd) {
-    if (GetAncestor(hwnd, GA_ROOT) != hwnd || !IsWindowVisible(hwnd)) return false;
+// Только что созданное окно видно ещё не бывало: [M] служебные окна (OLE, IME, GDI+) заводят все программы, и у игры вне папок
+// магазинов такое окно появляется в том же потоке раньше окна движка — крючок попал бы в игру. Поэтому до показа берём только окна
+// с рамкой, как у окна программы (см. transitionWindow в hook/MinimizeHook.cpp)
+bool framedWindow(HWND hwnd) {
+    const LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+    return !(style & WS_CHILD) && ((style & WS_CAPTION) == WS_CAPTION || (style & (WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX)));
+}
+
+bool appWindow(HWND hwnd, bool created = false) {
+    if (GetAncestor(hwnd, GA_ROOT) != hwnd || !(created ? framedWindow(hwnd) : IsWindowVisible(hwnd))) return false;
     const LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
     if (ex & WS_EX_TOOLWINDOW) return false;
     if (GetWindow(hwnd, GW_OWNER) && !(ex & WS_EX_APPWINDOW)) return false;
@@ -139,10 +153,11 @@ bool explorerProcess(DWORD pid) {
     return known[pid] = yes;
 }
 
-void consider(HWND hwnd) {
+void consider(HWND hwnd, bool created = false) {
     DWORD pid = 0;
     const DWORD tid = GetWindowThreadProcessId(hwnd, &pid);
-    if (!appWindow(hwnd) && !(shellWindow(hwnd) && explorerProcess(pid))) return;
+    const bool app = appWindow(hwnd, created), shell = !app && shellWindow(hwnd) && explorerProcess(pid);
+    if (!app && !shell) return;
     if (!tid || pid == GetCurrentProcessId() || pid == g_shellPid || g_hooks.count(tid) || !processOk(pid)) return;
     HHOOK h = SetWindowsHookExW(WH_CBT, g_proc, g_dll, tid);
     if (!h) {
@@ -150,7 +165,8 @@ void consider(HWND hwnd) {
         g_processOk[pid] = false; // не пробовать на каждом окне
         return;
     }
-    g_hooks[tid] = h;
+    // Потоку рабочего стола и панели задач открытие и закрытие окон не нужны
+    g_hooks[tid] = ThreadHooks{h, app ? SetWindowsHookExW(WH_CALLWNDPROC, g_wndProc, g_dll, tid) : nullptr};
     // Название — латиницей (журнал — в кодировке ANSI: эмодзи и кириллица в %ls обрывали строку)
     wchar_t title[96] = L"", cls[64] = L"";
     GetWindowTextW(hwnd, title, (int)std::size(title));
@@ -174,14 +190,24 @@ void prune() {
             ++it;
             continue;
         }
-        UnhookWindowsHookEx(it->second);
+        UnhookWindowsHookEx(it->second.cbt);
+        if (it->second.wnd) UnhookWindowsHookEx(it->second.wnd);
         it = g_hooks.erase(it);
     }
     g_processOk.clear();
 }
 
-void CALLBACK onShow(HWINEVENTHOOK, DWORD, HWND hwnd, LONG idObject, LONG idChild, DWORD, DWORD) {
-    if (idObject == OBJID_WINDOW && idChild == CHILDID_SELF && hwnd) consider(hwnd);
+void CALLBACK onShow(HWINEVENTHOOK, DWORD event, HWND hwnd, LONG idObject, LONG idChild, DWORD, DWORD) {
+    if (idObject != OBJID_WINDOW || idChild != CHILDID_SELF || !hwnd) return;
+    const bool created = event == EVENT_OBJECT_CREATE;
+    // [M] Анимация открытия Windows выключается и из другого процесса, если успеть до показа (прототип: по EVENT_OBJECT_CREATE
+    // окно появилось одним кадром, даже когда показ идёт сразу за созданием) — поэтому раньше всего остального: крючок
+    // к такому показу не успевает, и окно просто появится сразу. Чужого в процесс не приносит: играм тоже можно
+    if (created && GetAncestor(hwnd, GA_ROOT) == hwnd && framedWindow(hwnd)) {
+        BOOL off = TRUE;
+        DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &off, sizeof(off));
+    }
+    consider(hwnd, created);
 }
 
 BOOL CALLBACK enumProc(HWND hwnd, LPARAM) {
@@ -273,7 +299,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR cmd, int) {
     const std::wstring dll = hookCopy(exeDir() + kDll, dataDir);
     g_dll = LoadLibraryW(dll.c_str());
     g_proc = g_dll ? reinterpret_cast<HOOKPROC>(GetProcAddress(g_dll, tahoehook::kHookProc)) : nullptr;
-    if (!g_proc) {
+    g_wndProc = g_dll ? reinterpret_cast<HOOKPROC>(GetProcAddress(g_dll, tahoehook::kWndHookProc)) : nullptr;
+    if (!g_proc || !g_wndProc) {
         log("cannot load %ls: %lu - exit", dll.c_str(), GetLastError());
         return 0;
     }
@@ -294,6 +321,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR cmd, int) {
     }
     EnumWindows(enumProc, 0);
     HWINEVENTHOOK show = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, nullptr, onShow, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+    HWINEVENTHOOK create = SetWinEventHook(EVENT_OBJECT_CREATE, EVENT_OBJECT_CREATE, nullptr, onShow, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
     // Раз в минуту — убрать из списка потоки, которых больше нет (по таймеру: события «поток завершился» у Windows нет)
     SetTimer(nullptr, 1, 60 * 1000, nullptr);
     for (;;) {
@@ -308,7 +336,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR cmd, int) {
     }
 done:
     if (show) UnhookWinEvent(show);
-    for (auto& [tid, h] : g_hooks) UnhookWindowsHookEx(h);
+    if (create) UnhookWinEvent(create);
+    for (auto& [tid, h] : g_hooks) {
+        UnhookWindowsHookEx(h.cbt);
+        if (h.wnd) UnhookWindowsHookEx(h.wnd);
+    }
     log("TahoeShell closed - %zu hooks removed, exit", g_hooks.size());
     return 0;
 }

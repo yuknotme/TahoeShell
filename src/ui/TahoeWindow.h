@@ -38,6 +38,7 @@ protected:
     float titleHeight() const;    // px
     float trafficCy() const;      // середина светофора по высоте, px
     float appearScale(float a) const; // масштаб окна при появлении и уходе (motion.windows)
+    float appearOpacity(float a) const { return isOpen() ? 1.0f : a; } // [M] E1, E7: окно появляется сразу непрозрачным, гаснет только при уходе
     float shadowExtentPt() const override; // гауссова тень окна (desktopWindows.shadow)
     ID2D1SolidColorBrush* col(Color c, float a);
     ComPtr<ID2D1Bitmap> makeBitmap(const struct IconImage& img); // картинка значка → D2D (в потоке интерфейса)

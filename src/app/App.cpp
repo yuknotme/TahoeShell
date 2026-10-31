@@ -282,6 +282,10 @@ Dock::Env App::dockEnv(Dock* dock) {
         return captures_.frameLooksBlank(h) ? 2 : 1;
     };
     env.frameBlank = [this](HWND h) { return captures_.get(h) && captures_.frameLooksBlank(h); };
+    env.quitting = [this](HWND h) {
+        DWORD pid = 0;
+        if (GetWindowThreadProcessId(h, &pid)) transition_.quitting(pid);
+    };
     env.windowGrid = [this](HWND h, const RECT& part, std::vector<uint8_t>& grid) {
         RECT wr{}, vis{};
         if (!GetWindowRect(h, &wr)) return false;
@@ -682,6 +686,7 @@ bool App::init() {
     if (!wnd_) return false;
     taskbarCreatedMsg_ = RegisterWindowMessageW(L"TaskbarCreated");
     gate_.create([this](HWND w, bool foreign) { return onMinimizing(w, foreign); });
+    gate_.onTransition = [this](HWND w, LPARAM what) { return onWindowTransition(w, what); };
     InputHooks::get().start(wnd_);
 
     if (!dev_.create()) {
@@ -690,6 +695,11 @@ bool App::init() {
     }
     dev_.lostNotify = wnd_;
     dev_.commitNotify = wnd_; // кадры окон — одним Commit в конце кадра (render/Surface)
+    transition_.init(dev_, cfg_, [this] { requestFrame(); });
+    transition_.setCapture([this](HWND h) { captures_.want(h); }, [this](HWND h) -> uint64_t {
+        const WindowCapture* c = captures_.get(h);
+        return c ? c->frameCount() : 0;
+    });
     design().init(&dev_, &cfg_);
     if (!glass_.init(dev_, opts_.shaderDir)) TLOG("app: glass shader failed");
     shaderTime_ = fileWriteTime(glass_.shaderPath());
@@ -1178,6 +1188,7 @@ void App::shutdown() {
     for (auto& w : infos_) w->destroy();
     setAboutComputerHook(nullptr);
     about_.destroy();
+    transition_.destroy();
     expose_.destroy();
     infos_.clear();
     viewOptions_.destroy();
@@ -1314,6 +1325,7 @@ void App::frame() {
     anim |= viewOptions_.tick(dt);
     anim |= about_.tick(dt);
     anim |= quickLook_.tick(dt);
+    anim |= transition_.tick();
     anim |= expose_.tick(dt);
     // Режим правки Пункта управления: экран темнеет вместе с появлением пустых ячеек, над затемнением — только
     // Пункт управления, галерея и элемент «в руке»
@@ -1343,6 +1355,7 @@ void App::frame() {
     viewOptions_.render();
     about_.render();
     quickLook_.render();
+    transition_.render();
     expose_.render();
 
     part("other renders");
