@@ -664,6 +664,7 @@ bool App::init() {
     if (!opts_.accent.empty()) cfg_.forceAccent(narrow(opts_.accent));
     if (!opts_.iconStyle.empty()) cfg_.forceIconAppearance(narrow(opts_.iconStyle));
     if (!opts_.backdropImage.empty()) Backdrop::setWallpaperOverride(opts_.backdropImage);
+    if (opts_.noUser) cfg_.ignoreUserForTest(true);
     if (!cfg_.load(opts_.configDir)) TLOG("app: config incomplete, using defaults where missing");
     appleicons::load(opts_.configDir); // значки Apple из выгрузки с Mac (если она есть)
     appcategories::load(opts_.configDir); // категории программ для плашек «Приложений» Spotlight

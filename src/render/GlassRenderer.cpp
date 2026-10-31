@@ -38,6 +38,7 @@ struct alignas(16) GlassCB {
     float blob[4];     // сколько кругов
     float quad[4];     // что закрашивать (x, y, w, h): форма вместе с кругами; w = 0 — rect
     float region[4];   // окрашивание обоями: доля оттенка, уровень mip среднего цвета
+    float rim3[4];     // кромка-свет: сила, доля белого, ослабление над ярким стеклом
 };
 static_assert(sizeof(GlassCB) % 16 == 0);
 
@@ -284,6 +285,9 @@ void GlassRenderer::draw(ID3D11RenderTargetView* rtv, UINT surfaceW, UINT surfac
     cb.labB[1] = style.labTintB;
     cb.labB[2] = style.labChromaLight;
     cb.labB[3] = std::max(0.0f, style.rimPlus);
+    cb.rim3[0] = std::max(0.0f, style.rimLight);
+    cb.rim3[1] = std::clamp(style.rimLightWhite, 0.0f, 1.0f);
+    cb.rim3[2] = std::clamp(style.rimLightFade, 0.0f, 1.0f);
     if (style.regionTint > 0) {
         const float regionPx = style.regionBlur > 0 ? style.regionBlur * scale : std::max(s.rect.w, s.rect.h);
         cb.region[0] = style.regionTint;

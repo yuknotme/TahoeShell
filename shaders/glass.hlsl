@@ -51,6 +51,7 @@ cbuffer Glass : register(b0)
                             // до shadowRadius), z — насколько контур тени шире формы (px, < 0 — уже)
     float4 quad;            // что закрашивает шейдер (x, y, w, h); w = 0 — прямоугольник формы (rect)
     float4 region;          // окрашивание обоями: x — доля оттенка обоев под окном, y — уровень mip их среднего цвета
+    float4 rim3;            // кромка-свет: сила (0 — нет), доля белого, ослабление над ярким стеклом
 };
 
 Texture2D bgTex : register(t0);
@@ -451,6 +452,13 @@ float4 PSMain(VSOut input) : SV_Target
     // у тёмного стекла кромка — светлая линия даже над чёрным фоном и не выгорает над светлым
     float k = saturate(light.z * s);
     float3 rimC = lerp(edge + k, 1.0 - (1.0 - edge) * (1.0 - k), lens.w);
+    // Кромка-свет [M] Dock в тёмном оформлении: прибавка с оттенком стекла, слабее над ярким стеклом — над чистым зелёным синий
+    // канал кромки не растёт, над тёмно-фиолетовым она светлая (rimLight в Config.h)
+    if (rim3.x > 0.0)
+    {
+        float top = max(max(edge.r, max(edge.g, edge.b)), 1e-3);
+        rimC = edge + rim3.x * (1.0 - rim3.z * saturate(edgeLuma)) * (rim3.y + (1.0 - rim3.y) * edge / top);
+    }
     float rimMix = saturate(extra.x * band * s);
     c = lerp(c, rimC, rimMix);
     c *= 1.0 - rim2.w * inner;

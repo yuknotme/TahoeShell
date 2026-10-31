@@ -61,6 +61,7 @@ struct Args {
     std::wstring selfTest;
     std::wstring genieLab;   // --genie-lab <папка>: как сворачивается окно, которое программа сворачивает сама (src/app/GenieLab)
     std::wstring selfTestOnly; // --only genie,spotlight: из самопроверки — только эти разделы (быстрая проверка)
+    bool noUser = false;     // --no-user: без личных настроек (снимки для сравнения с Mac)
     std::wstring appearance; // --appearance light|dark: оформление поверх настроек (только в памяти — для проверок)
     std::wstring lang;       // --lang ru|en: язык интерфейса поверх настроек (снимки и проверки по умолчанию — русский)
     std::wstring accent;     // --accent purple|red|…: цвет акцента поверх настроек (только в памяти — для проверок)
@@ -120,6 +121,7 @@ Args parseArgs() {
         else if (s == L"--genie-lab" && i + 1 < argc) a.genieLab = argv[++i];
         else if (s == L"--only" && i + 1 < argc) a.selfTestOnly = argv[++i];
         else if (s == L"--appearance" && i + 1 < argc) a.appearance = argv[++i];
+        else if (s == L"--no-user") a.noUser = true;
         else if (s == L"--lang" && i + 1 < argc) a.lang = argv[++i];
         else if (s == L"--accent" && i + 1 < argc) a.accent = argv[++i];
         else if (s == L"--icon-style" && i + 1 < argc) a.iconStyle = argv[++i];
@@ -741,6 +743,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     AppOptions opts{args.configDir, args.shaderDir, args.snapshot, args.hover, args.openMenu, args.exitAfter, args.selfTest, args.appearance,
                     args.backdrop, args.desktopMenu, args.openCc, args.lang, args.accent, args.iconStyle, args.openSwitcher, args.genieLab,
                     args.selfTestOnly};
+    opts.noUser = args.noUser;
     int code = 0;
     {
         App app;

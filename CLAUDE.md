@@ -32,6 +32,7 @@ C++/WinRT (из Windows SDK) для Windows.Graphics.Capture. Внешних з�
   → out.png (Dock), out-menubar.png, out-menu.png, out-cc.png (+ out-cc.txt — где окно на экране), out-about.png.
   `--backdrop` — стекло видит эту картинку вместо рабочего стола (сравнение с Mac на тех же обоях). Работает, только
   пока основной TahoeShell остановлен (`.\stop.ps1`).
+- `--no-user` — стандартные настройки `config/` без личных (user.json): снимок Dock размера Mac для сравнения.
 - Живой экран как его видит пользователь: `TahoeShell.exe --grab-screen out.png` (Windows.Graphics.Capture).
   Скриншоты удалённого управления и GDI окна TahoeShell (DirectComposition) не видят.
   При `screenCapture: "hidden"` обычные скриншоты наши окна не видят (WDA_EXCLUDEFROMCAPTURE).

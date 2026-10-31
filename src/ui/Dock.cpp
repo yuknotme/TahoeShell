@@ -365,7 +365,7 @@ bool Dock::create(const Env& env, const MonitorInfo& monitor) {
     createWindows();
     watchTrash();
     backdrop_ = env.backdrop;
-    if (backdrop_) backdropRegion_ = backdrop_->addRegion([this] { lumaDirty_ = true; markDirty(); });
+    if (backdrop_) backdropRegion_ = backdrop_->addRegion([this] { markDirty(); });
     env_.dev->d2d->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), &brush_);
     ghost_.init(*env.dev, *env.cfg, env.requestFrame);
     genie_.init(*env.dev, *env.cfg, env.requestFrame);
@@ -408,7 +408,7 @@ void Dock::setMonitor(const MonitorInfo& monitor, Backdrop* backdrop) {
     monitor_ = monitor;
     if (backdrop != backdrop_) {
         backdrop_ = backdrop;
-        backdropRegion_ = backdrop_ ? backdrop_->addRegion([this] { lumaDirty_ = true; markDirty(); }) : -1;
+        backdropRegion_ = backdrop_ ? backdrop_->addRegion([this] { markDirty(); }) : -1;
     }
     const bool recolor = colorLayer_.setMonitor(*env_.dev, *env_.cfg, monitor.device);
     applyConfig();
@@ -1352,16 +1352,19 @@ void Dock::layout() {
     }
     const float icon = iconPt();
     const float padV = std::min(t.paddingVRatio * icon, t.paddingVMax), padH = std::min(t.paddingHRatio * icon, t.paddingHMax);
-    const float slot = pt(icon * (1 + t.gapRatio)); // иконка + промежуток (Tahoe: 0.31 от иконки)
+    // Иконка + промежуток (Tahoe: 0.31 от иконки). [M] Всё на целых точках экрана: у Mac значки и края плашки стоят ровно по пикселям.
+    // На половине точки боковая кромка расплывалась на два ряда — шире и бледнее верхней. Зазор чётный: значок ровно посередине места
+    const float gapPx = 2.0f * std::round(pt(icon * t.gapRatio) * 0.5f);
+    const float slot = pt(icon) + gapPx;
 
     std::vector<float> widths(items_.size());
     float total = 0;
     for (size_t i = 0; i < items_.size(); ++i) {
-        float base = items_[i]->kind == PinnedEntry::Kind::Separator ? pt(icon * t.separatorSlot) : slot;
+        float base = items_[i]->kind == PinnedEntry::Kind::Separator ? std::round(pt(icon * t.separatorSlot)) : slot;
         widths[i] = base * (float)std::max(0.0, items_[i]->slot.value());
         total += widths[i];
     }
-    const float restLeft = (axisFrom_ + axisTo_) * 0.5f - total * 0.5f;
+    const float restLeft = std::floor((axisFrom_ + axisTo_) * 0.5f - total * 0.5f);
 
     // Магнификация: масштаб — cos² от расстояния до курсора; позиции — интеграл масштаба,
     // поэтому точка под курсором неподвижна, а соседи раздвигаются в обе стороны.
@@ -1403,7 +1406,7 @@ void Dock::layout() {
         float a = X(c - widths[i] * 0.5f), b = X(c + widths[i] * 0.5f);
         it.slotLeft = a;
         it.slotRight = b;
-        const float visible = (b - a) / (1 + t.gapRatio);
+        const float visible = (b - a) * pt(icon) / slot;
         const float lift = (float)bounceOffset(it); // подскок — от края экрана
         it.centerU = (a + b) * 0.5f;
         it.size = visible;
@@ -1413,10 +1416,10 @@ void Dock::layout() {
         const float tile = visible / t.iconFraction;
         it.iconRect = RectF{it.visibleRect.cx() - tile * 0.5f, it.visibleRect.cy() - tile * 0.5f, tile, tile};
     }
-    const float extra = pt(padH - t.gapRatio * 0.5f * icon);
+    const float extra = pt(padH) - gapPx * 0.5f;
     if (items_.empty()) minEdge = maxEdge = (axisFrom_ + axisTo_) * 0.5f;
-    platU0_ = X(minEdge) - extra;
-    platU1_ = X(maxEdge) + extra;
+    platU0_ = std::round(X(minEdge) - extra);
+    platU1_ = std::round(X(maxEdge) + extra);
     platV0_ = platV0;
     platV1_ = platV0 + platterH;
     platter_ = toWindow(platU0_, platU1_, platV0_, platV1_);
@@ -1509,37 +1512,6 @@ void Dock::render(const std::wstring& fpsText) {
     auto* d2d = env_.dev->d2d.Get();
     const UINT W = surface_.width(), H = surface_.height();
 
-    // Точки под иконками: тёмные на светлой плашке, светлые на тёмной (пороги с гистерезисом, как у строки меню).
-    // Не чаще 4 раз в секунду (под живыми обоями фон меняется каждый кадр) и без ожидания GPU: замер ставится в очередь,
-    // ответ — в одном из следующих кадров (render/Readback.h)
-    if (dotsLuma_.pending()) {
-        float rgb[3] = {};
-        int n = 0;
-        if (dotsLuma_.read(*env_.dev, [&rgb, &n](const uint8_t* data, UINT pitch, UINT w, UINT h) {
-                for (UINT y = 0; y < h; ++y)
-                    for (UINT x = 0; x < w; ++x, ++n)
-                        for (int c = 0; c < 3; ++c) rgb[c] += data[(size_t)y * pitch + x * 4 + (2 - c)] / 255.0f; // BGRA
-            }) && n > 0) {
-            float l = (0.2126f * rgb[0] + 0.7152f * rgb[1] + 0.0722f * rgb[2]) / (float)n;
-            l = l + (1 - l) * style.tint.a * style.tint.r; // стекло высветляет фон тинтом
-            const bool was = darkDots_;
-            if (l > theme.menuBar.darkTextAbove) darkDots_ = true;
-            else if (l < theme.menuBar.lightTextBelow) darkDots_ = false;
-            if (darkDots_ != was) dirty_ = true; // точки — уже другим цветом в следующем кадре
-        } else if (dotsLuma_.pending()) {
-            dirty_ = true; // ещё в пути — спросить в следующем кадре
-        }
-    } else if (lumaDirty_ && backdrop_ && backdropRegion_ >= 0 && t.showDots && GetTickCount64() - lumaCheckedAt_ > 250) {
-        lumaDirty_ = false;
-        lumaCheckedAt_ = GetTickCount64();
-        ++g_stats.lumaReads;
-        const RECT pr{(LONG)platter_.x, (LONG)platter_.y, (LONG)platter_.right(), (LONG)platter_.bottom()};
-        ID3D11Texture2D* tex = nullptr;
-        UINT level = 0;
-        D3D11_BOX box{};
-        if (backdrop_->regionMip(backdropRegion_, pr, 8, tex, level, box) && dotsLuma_.copy(*env_.dev, tex, level, box)) dirty_ = true;
-    }
-
     BackdropView bg;
     if (backdrop_ && backdropRegion_ >= 0) {
         SIZE bgSize = backdrop_->regionSize(backdropRegion_);
@@ -1558,15 +1530,22 @@ void Dock::render(const std::wstring& fpsText) {
     d2d->BeginDraw();
     d2d->SetTransform(D2D1::Matrix3x2F::Identity());
 
+    // [M] Тёмное оформление: разделитель и точки — свет, прибавленный к стеклу (стекло +67 и +123 в каждом канале и над тёмными,
+    // и над яркими обоями). В светлом — цвета палитры
+    const bool addLight = env_.cfg->isDark();
     // Разделитель — поперёк Dock
     for (auto& it : items_) {
         if (it->kind != PinnedEntry::Kind::Separator || it->dragging || it->landing) continue;
         const float cu = (it->slotLeft + it->slotRight) * 0.5f, cv = (platV0_ + platV1_) * 0.5f;
-        const float len = pt(iconPt()) * t.separatorHeightFraction, half = pt(t.separatorWidth) * 0.5f;
-        Color sc = pal.separator;
+        const float len = pt(iconPt()) * t.separatorHeightFraction, width = std::max(1.0f, std::round(pt(t.separatorWidth)));
+        Color sc = addLight ? Color{1, 1, 1, t.separatorAddDark} : pal.separator;
         sc.a *= (float)std::clamp(it->slot.value(), 0.0, 1.0);
         brush_->SetColor(toD2D(sc));
-        d2d->FillRectangle(toD2D(toWindow(cu - half, cu + half, cv - len * 0.5f, cv + len * 0.5f)), brush_.Get());
+        if (addLight) d2d->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_ADD);
+        // На целых точках экрана [M]: у Mac линия ровно в 1 px, а не размытая на два
+        const float u0 = std::round(cu - width * 0.5f);
+        d2d->FillRectangle(toD2D(toWindow(u0, u0 + width, cv - len * 0.5f, cv + len * 0.5f)), brush_.Get());
+        d2d->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
     }
     // Иконки
     for (auto& it : items_) {
@@ -1586,12 +1565,14 @@ void Dock::render(const std::wstring& fpsText) {
     for (auto& it : items_) {
         float a = (float)it->dot.value();
         if (a < 0.002f || it->dragging || it->landing || !t.showDots) continue;
-        Color c = darkDots_ ? pal.dotOnLight : pal.dot;
+        Color c = addLight ? Color{1, 1, 1, t.dotAddDark} : pal.dot; // [M] цвет — по оформлению, а не по обоям под плашкой
         c.a *= a;
         brush_->SetColor(toD2D(c));
-        // Точка — между значком и краем экрана
+        if (addLight) d2d->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_ADD);
+        // Точка — между значком и краем экрана, по целым точкам (у Mac — ровный круг 4 × 4 px)
         const float rr = pt(t.dotSize) * 0.5f;
-        d2d->FillEllipse(D2D1::Ellipse(toWindow(it->centerU, platV0_ + pt(t.dotOffset)), rr, rr), brush_.Get());
+        d2d->FillEllipse(D2D1::Ellipse(toWindow(std::round(it->centerU), platV0_ + pt(t.dotOffset)), rr, rr), brush_.Get());
+        d2d->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
     }
     if (!fpsText.empty() && fpsFormat_) {
         brush_->SetColor(D2D1::ColorF(1, 1, 1, 0.9f));

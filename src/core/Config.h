@@ -59,6 +59,10 @@ struct GlassStyle {
     // «Системных настроек» Mac (тёмное, несжатые снимки над тремя обоями): в sRGB кромка ровно вдвое ярче стекла рядом по
     // каждому каналу — над фиолетовыми обоями фиолетовая, над синими синяя
     float rimPlus = 0.0f;
+    // Кромка-свет [M] Dock в тёмном оформлении (снимки Mac 31.10.2026, двое обоев, верх и низ плашки): к цвету стекла прибавляется
+    // rimLight с оттенком стекла (rimLightWhite — доля белого, остальное — цвет стекла по самому яркому каналу), тем слабее,
+    // чем ярче стекло (rimLightFade). 0 — кромка по формулам выше
+    float rimLight = 0.0f, rimLightWhite = 0.5f, rimLightFade = 0.0f;
     // Подъём тёмного: над чёрным стекло светлеет на lift, с ростом яркости фона добавка гаснет (ширина liftWidth)
     float lift = 0.0f, liftWidth = 0.12f;
     // Вибрантность: > 0 — насыщенность добавляется тем сильнее, чем бледнее цвет (степень); 0 — ровно для всех цветов
@@ -91,7 +95,6 @@ struct GlassStyle {
 
 struct Palette {
     Color dot{1, 1, 1, 0.62f};
-    Color dotOnLight{0, 0, 0, 0.55f};  // точка на светлой плашке
     Color separator{1, 1, 1, 0.22f};
     Color tooltipText{1, 1, 1, 0.92f};
     Color plateTop{0.2f, 0.2f, 0.2f, 1};
@@ -265,6 +268,8 @@ struct DockTheme {
     float dotSize = 4;
     float dotOffset = 6;
     float separatorWidth = 1;
+    // [M] Тёмное оформление: точка и разделитель — свет, прибавленный к стеклу (0 — цвет палитры)
+    float dotAddDark = 0.482f, separatorAddDark = 0.263f;
     float separatorHeightFraction = 1.29f;
     float separatorSlot = 0.58f;
     float plateContent = 0.76f;

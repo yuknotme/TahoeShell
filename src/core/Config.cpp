@@ -98,6 +98,9 @@ void readGlass(const Json& j, GlassStyle& g) {
     readF(j["rimLod"], g.rimLod);
     readF(j["rimScreen"], g.rimScreen);
     readF(j["rimPlus"], g.rimPlus);
+    readF(j["rimLight"], g.rimLight);
+    readF(j["rimLightWhite"], g.rimLightWhite);
+    readF(j["rimLightFade"], g.rimLightFade);
     readF(j["lift"], g.lift);
     readF(j["liftWidth"], g.liftWidth);
     readF(j["vibrance"], g.vibrance);
@@ -164,7 +167,6 @@ void readVibrant(const Json& j, VibrantColors& v) {
 void readPalette(const Json& j, Palette& p) {
     if (!j.isObject()) return;
     readColor(j["dot"], p.dot);
-    readColor(j["dotOnLight"], p.dotOnLight);
     readColor(j["separator"], p.separator);
     readColor(j["tooltipText"], p.tooltipText);
     readColor(j["plateTop"], p.plateTop);
@@ -395,6 +397,8 @@ bool Config::load(const std::wstring& dir) {
         readF(d["dotSize"], dt.dotSize);
         readF(d["dotOffset"], dt.dotOffset);
         readF(d["separatorWidth"], dt.separatorWidth);
+        readF(d["dotAddDark"], dt.dotAddDark);
+        readF(d["separatorAddDark"], dt.separatorAddDark);
         readF(d["separatorHeightFraction"], dt.separatorHeightFraction);
         readF(d["separatorSlot"], dt.separatorSlot);
         readF(d["plateContent"], dt.plateContent);
@@ -983,6 +987,9 @@ bool Config::load(const std::wstring& dir) {
         readF(tg["tintBoost"], th.tooltipGlass.tintBoost);
         readF(tg["bezel"], th.tooltipGlass.bezel);
         readF(tg["refraction"], th.tooltipGlass.refraction);
+        // Материал самого Dock — поверх общей основы: от неё уже взяли меню, Пункт управления, переключатель
+        readGlass(t.at("glass.dockDark"), th.glassDark);
+        readGlass(t.at("glass.dockLight"), th.glassLight);
         readPalette(t.at("colors.dark"), th.dark);
         readVibrant(t.at("vibrant.lightContent"), th.vibrantLight);
         readVibrant(t.at("vibrant.darkContent"), th.vibrantDark);

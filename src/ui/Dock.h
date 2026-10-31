@@ -6,7 +6,6 @@
 #include "platform/IconLoader.h"
 #include "platform/Monitors.h"
 #include "platform/WindowTracker.h"
-#include "render/Readback.h"
 #include "render/Backdrop.h"
 #include "render/ColorProfile.h"
 #include "render/GlassRenderer.h"
@@ -478,10 +477,6 @@ private:
     float resizeStartSize_ = 0;
     float resizeStartV_ = 0;          // где нажали (v — от края экрана)
     // Точки под иконками: тёмные на светлой плашке, светлые на тёмной (по яркости фона под плашкой)
-    bool darkDots_ = false;
-    bool lumaDirty_ = true;
-    ULONGLONG lumaCheckedAt_ = 0;
-    GpuReadback dotsLuma_; // яркость фона под плашкой — без ожидания GPU (render/Readback.h)
     Spring magnify_{0};
     // Автоскрытие: 0 — Dock виден, 1 — спрятан за краем экрана
     Spring hide_{0};

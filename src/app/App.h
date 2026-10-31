@@ -68,6 +68,7 @@ struct AppOptions {
     std::wstring openSwitcher;
     std::wstring genieLabDir; // --genie-lab: проверка сворачивания без предупреждения (src/app/GenieLab), итог в эту папку
     std::wstring selfTestOnly; // --only genie,spotlight: из самопроверки — только эти разделы (по началу имени)
+    bool noUser = false;       // --no-user: стандартные настройки config/ без личных (снимки для сравнения с Mac)
 };
 
 // Проверки (GenieLab.cpp): право вывести чужое окно вперёд — щелчок SendInput по своему окошку под неподвижным курсором.
