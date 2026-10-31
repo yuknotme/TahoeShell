@@ -347,6 +347,9 @@ bool Config::load(const std::wstring& dir) {
         th.cornerExponent = std::clamp(th.cornerExponent, 2.0f, 5.0f);
         readF(t["scrollLine"], th.scrollLine);
         readB(t["desktopMenu"], th.desktopMenu);
+        for (auto [key, out] : {std::pair{"active", &th.windowShadowActive}, std::pair{"inactive", &th.windowShadowInactive}})
+            if (const Json& ws = t["windowShadow"][key]; ws.isArray() && ws.size() == out->size())
+                for (size_t i = 0; i < out->size(); ++i) (*out)[i] = (float)ws[(int)i].num();
         for (const auto& [model, file] : t["colorProfiles"].fields())
             if (file.isString() && !file.str().empty()) th.colorProfiles.emplace_back(widen(model), widen(file.str()));
         th.titleDoubleClick = t["titleDoubleClick"].str("zoom");

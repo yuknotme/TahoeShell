@@ -1634,6 +1634,7 @@ void App::updateLayersOnce() {
         if (!GetWindowRect(w.hwnd, &l.rect)) continue;
         l.frame = l.rect;
         DwmGetWindowAttribute(w.hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &l.frame, sizeof(l.frame));
+        Backdrop::describeShadow(l, cfg_, w.hwnd == tracker_.foreground());
         layers.push_back(l);
     }
     // «Погружение»: развёрнутое окно под строкой меню, которого нет на панели задач (у части программ главное окно

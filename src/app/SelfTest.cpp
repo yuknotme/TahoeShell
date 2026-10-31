@@ -1983,6 +1983,39 @@ void App::startSelfTest() {
         g_foreign.stop();
     }});
 
+    section("window-shadow");
+    // [M] Тень окна рисует композитор, в захват окна она не попадает: фон стекла рисует её сам (Backdrop::drawShadow). Окно над Dock
+    // до плашки не достаёт — на неё падает только тень, и по кадрам экрана плашка темнеет
+    auto wsPoint = std::make_shared<POINT>();
+    auto wsWindow = std::make_shared<RECT>();
+    S.push_back({100, [=]() mutable { clickForForeground(); }});
+    S.push_back({300, [=]() mutable {
+        const RECT pr = dock_.platterScreenRect();
+        *wsPoint = POINT{(pr.left + pr.right) / 2, pr.top + 6};
+        *wsWindow = RECT{pr.left + 40, pr.top - 330, pr.right - 40, pr.top - 4};
+        g_testProbe.start(dockMonitor_.handle, dockMonitor_.rect, 2);
+    }});
+    S.push_back({300, [=]() mutable {
+        if (g_foreign.start(*wsWindow, RGB(120, 120, 120))) activateWindowNow(g_foreign.hwnd());
+    }});
+    S.push_back({900, [=]() mutable {
+        g_testProbe.stop();
+        const auto frames = g_testProbe.frames();
+        if (Backdrop::wallpaperOverridden()) {
+            note("window shadow under the Dock: skipped with --backdrop (no window captures)");
+        } else if (frames.size() >= 2) {
+            auto sum = [&](const ScreenProbe::Frame& f) {
+                const uint32_t c = g_testProbe.colorAt(f, *wsPoint);
+                return (int)((c >> 16) & 255) + (int)((c >> 8) & 255) + (int)(c & 255);
+            };
+            const int before = sum(frames.front()), after = sum(frames.back());
+            note("glass at the top of the Dock: " + std::to_string(before) + " without a window above it, " + std::to_string(after) + " in its shadow");
+            check(after < before * 0.95, "a window's shadow darkens the Dock glass under it");
+        }
+        g_foreign.stop();
+    }});
+    S.push_back({400, [=]() mutable { requestFrame(); }});
+
     section("dock-hide");
     // «Скрыть» [M] (⌘H у Mac): окна программы исчезают без миниатюр в Dock, щелчок по значку возвращает их. «Чужое» окно
     // в своём потоке — как настоящая программа

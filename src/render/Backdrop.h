@@ -2,8 +2,11 @@
 #include "platform/IconLoader.h"
 #include "render/Device.h"
 
+#include <array>
+
 namespace tahoe {
 
+class Config;
 class WindowCaptures;
 
 // Окно поверх обоев в составном фоне: полный прямоугольник (как GetWindowRect, его размер у кадра захвата)
@@ -12,6 +15,9 @@ struct BackdropLayer {
     HWND hwnd = nullptr;
     RECT rect{};
     RECT frame{};
+    // Тень окна: её рисует композитор, в захват окна она не попадает, и стекло её не видело. Две гауссовы тени
+    // {непрозрачность, сигма px, сдвиг вниз px}; нули — тени нет (Backdrop::describeShadow)
+    std::array<float, 6> shadow{};
 };
 
 // Захват одного монитора (Windows.Graphics.Capture) и вырезка областей под нашими панелями.
@@ -44,6 +50,9 @@ public:
     // Самопроверка: кадры этого окна сверяются, как кадры рабочего стола (nullptr — снова как обычные окна)
     static void setAmbientWindowForTest(HWND hwnd);
     void setLayers(const std::vector<BackdropLayer>& layers); // все окна экрана, верхнее первым
+    // Заполнить тень слоя. [M] Тень есть у окон с рамкой, которую рисует композитор (DWMWA_NCRENDERING_ENABLED), и она одна на всех:
+    // обычные окна и окна со своей рамкой (Chromium, Electron) не различаются; у окон без рамки и у развёрнутых её нет
+    static void describeShadow(BackdropLayer& layer, const Config& cfg, bool active);
     std::vector<HWND> neededWindows() const;                  // окна под областями стекла — их захваты нужны
     bool compositeMode() const;
     void reloadWallpaper(); // обои сменились (WM_SETTINGCHANGE)

@@ -804,6 +804,9 @@ struct Theme {
     // Цветовые профили мониторов (как у macOS): код модели → файл ICC в папке config. Содержимое окон пересчитывается
     // из sRGB в профиль монитора; без профиля — цвета уходят на монитор как есть
     std::vector<std::pair<std::wstring, std::wstring>> colorProfiles;
+    // Тень окон Windows в фоне стекла: две гауссовы тени {непрозрачность, сигма px, сдвиг вниз px}
+    std::array<float, 6> windowShadowActive{0.175f, 12.6f, -0.6f, 0.229f, 19.1f, 33.5f};
+    std::array<float, 6> windowShadowInactive{0.158f, 6.6f, 1.7f, 0.139f, 18.6f, 35.4f};
 };
 
 struct Motion {

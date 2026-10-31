@@ -1,4 +1,5 @@
 #include "render/Backdrop.h"
+#include "core/Config.h"
 #include "core/Log.h"
 #include "core/Stats.h"
 #include "platform/WindowCapture.h"
@@ -108,7 +109,9 @@ struct Backdrop::Impl {
     ULONGLONG sigArmedAt = 0;
     ComPtr<ID3D11VertexShader> blitVs;
     ComPtr<ID3D11PixelShader> blitPs;
+    ComPtr<ID3D11PixelShader> shadowPs;
     ComPtr<ID3D11Buffer> blitCb;
+    ComPtr<ID3D11Buffer> shadowCb;
     ComPtr<ID3D11SamplerState> blitSampler;
     ComPtr<ID3D11BlendState> blitBlend, blitOpaque;
     ComPtr<ID3D11RasterizerState> blitRaster;
@@ -120,7 +123,8 @@ struct Backdrop::Impl {
     bool buildWallpaper();
     bool initBlit();
     void blitLayer(Region& r, const RECT& regionScreen, const BackdropLayer& l, ID3D11Texture2D* tex, SIZE content, POINT shift);
-    void drawQuad(Region& r, const float cb[8], ID3D11ShaderResourceView* srv, ID3D11BlendState* blend);
+    void drawShadow(Region& r, const RECT& regionScreen, const BackdropLayer& l);
+    void drawQuad(Region& r, const float cb[8], ID3D11ShaderResourceView* srv, ID3D11BlendState* blend, ID3D11PixelShader* ps = nullptr);
     void extendEdges(Region& r);
     uint32_t updateComposite();
 
@@ -450,7 +454,34 @@ VSOut VSMain(uint id : SV_VertexID) {
 Texture2D tex : register(t0);
 SamplerState smp : register(s0);
 float4 PSMain(VSOut i) : SV_Target { return tex.Sample(smp, i.uv); }
+// Тень окна: box — окно в координатах области, key и ambient — непрозрачность, сигма, сдвиг вниз
+cbuffer Shadow : register(b1) { float4 box; float4 key; float4 ambient; };
+float erfApprox(float x) {
+    float s = sign(x), a = abs(x);
+    float y = 1 + (0.278393 + (0.230389 + 0.078108 * (a * a)) * a) * a;
+    y *= y;
+    return s - s / (y * y);
+}
+float shadowOf(float2 p, float4 s) {
+    if (s.x <= 0) return 0;
+    float k = 1 / (1.41421 * s.y);
+    float2 q = p - float2(0, s.z);
+    float2 e = 0.5 * (float2(erfApprox((q.x - box.x) * k), erfApprox((q.y - box.y) * k)) -
+                      float2(erfApprox((q.x - box.z) * k), erfApprox((q.y - box.w) * k)));
+    return s.x * e.x * e.y;
+}
+float4 PSShadow(VSOut i) : SV_Target {
+    return float4(0, 0, 0, 1 - (1 - shadowOf(i.pos.xy, key)) * (1 - shadowOf(i.pos.xy, ambient)));
+}
 )";
+
+// Насколько тень окна выходит за него, px (дальше — меньше 1/255)
+LONG shadowReach(const BackdropLayer& l) {
+    float reach = 0;
+    for (size_t i = 0; i < 6; i += 3)
+        if (l.shadow[i] > 0) reach = std::max(reach, l.shadow[i + 1] * 3.2f + std::abs(l.shadow[i + 2]));
+    return (LONG)std::ceil(reach);
+}
 } // namespace
 
 bool Backdrop::Impl::initBlit() {
@@ -462,8 +493,9 @@ bool Backdrop::Impl::initBlit() {
         if (FAILED(hr)) TLOG("backdrop: blit %s failed: %s", entry, err ? (const char*)err->GetBufferPointer() : "?");
         return SUCCEEDED(hr);
     };
-    ComPtr<ID3DBlob> vsb, psb;
-    if (!build("VSMain", "vs_5_0", vsb) || !build("PSMain", "ps_5_0", psb)) return false;
+    ComPtr<ID3DBlob> vsb, psb, sdb;
+    if (!build("VSMain", "vs_5_0", vsb) || !build("PSMain", "ps_5_0", psb) || !build("PSShadow", "ps_5_0", sdb)) return false;
+    if (FAILED(dev->d3d->CreatePixelShader(sdb->GetBufferPointer(), sdb->GetBufferSize(), nullptr, &shadowPs))) return false;
     if (FAILED(dev->d3d->CreateVertexShader(vsb->GetBufferPointer(), vsb->GetBufferSize(), nullptr, &blitVs))) return false;
     if (FAILED(dev->d3d->CreatePixelShader(psb->GetBufferPointer(), psb->GetBufferSize(), nullptr, &blitPs))) return false;
     D3D11_BUFFER_DESC bd{};
@@ -472,6 +504,8 @@ bool Backdrop::Impl::initBlit() {
     bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
     dev->d3d->CreateBuffer(&bd, nullptr, &blitCb);
+    bd.ByteWidth = 48;
+    dev->d3d->CreateBuffer(&bd, nullptr, &shadowCb);
     D3D11_SAMPLER_DESC sd{};
     sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
     sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
@@ -494,7 +528,7 @@ bool Backdrop::Impl::initBlit() {
     rd.FillMode = D3D11_FILL_SOLID;
     rd.CullMode = D3D11_CULL_NONE;
     dev->d3d->CreateRasterizerState(&rd, &blitRaster);
-    return blitCb && blitSampler && blitBlend && blitOpaque && blitRaster;
+    return blitCb && shadowCb && blitSampler && blitBlend && blitOpaque && blitRaster;
 }
 
 void Backdrop::Impl::blitLayer(Region& r, const RECT& regionScreen, const BackdropLayer& l, ID3D11Texture2D* tex, SIZE content,
@@ -597,7 +631,29 @@ void Backdrop::Impl::extendEdges(Region& r) {
     }
 }
 
-void Backdrop::Impl::drawQuad(Region& r, const float cb[8], ID3D11ShaderResourceView* srv, ID3D11BlendState* blend) {
+// Тень окна — прямо под его кадром, поверх всего, что ниже: как у композитора
+void Backdrop::Impl::drawShadow(Region& r, const RECT& regionScreen, const BackdropLayer& l) {
+    const LONG reach = shadowReach(l);
+    if (reach <= 0) return;
+    RECT area = l.frame, part{};
+    InflateRect(&area, reach, reach);
+    if (!IntersectRect(&part, &area, &regionScreen)) return;
+    const float ox = (float)regionScreen.left, oy = (float)regionScreen.top;
+    const float sc[12] = {l.frame.left - ox, l.frame.top - oy, l.frame.right - ox, l.frame.bottom - oy,
+                          l.shadow[0], l.shadow[1], l.shadow[2], 0,
+                          l.shadow[3], l.shadow[4], l.shadow[5], 0};
+    auto* ctx = dev->ctx.Get();
+    D3D11_MAPPED_SUBRESOURCE m{};
+    if (FAILED(ctx->Map(shadowCb.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
+    memcpy(m.pData, sc, sizeof(sc));
+    ctx->Unmap(shadowCb.Get(), 0);
+    ctx->PSSetConstantBuffers(1, 1, shadowCb.GetAddressOf());
+    const float cb[8] = {(part.left - ox) * 2.0f / r.w - 1.0f, 1.0f - (part.top - oy) * 2.0f / r.h,
+                         (part.right - ox) * 2.0f / r.w - 1.0f, 1.0f - (part.bottom - oy) * 2.0f / r.h, 0, 0, 1, 1};
+    drawQuad(r, cb, nullptr, blitBlend.Get(), shadowPs.Get());
+}
+
+void Backdrop::Impl::drawQuad(Region& r, const float cb[8], ID3D11ShaderResourceView* srv, ID3D11BlendState* blend, ID3D11PixelShader* ps) {
     if (!r.rtv) {
         D3D11_RENDER_TARGET_VIEW_DESC vd{};
         vd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -620,7 +676,7 @@ void Backdrop::Impl::drawQuad(Region& r, const float cb[8], ID3D11ShaderResource
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
     ctx->IASetInputLayout(nullptr);
     ctx->VSSetShader(blitVs.Get(), nullptr, 0);
-    ctx->PSSetShader(blitPs.Get(), nullptr, 0);
+    ctx->PSSetShader(ps ? ps : blitPs.Get(), nullptr, 0);
     ctx->VSSetConstantBuffers(0, 1, blitCb.GetAddressOf());
     ID3D11ShaderResourceView* s = srv;
     ctx->PSSetShaderResources(0, 1, &s);
@@ -647,10 +703,17 @@ uint32_t Backdrop::Impl::updateComposite() {
         OffsetRect(&rs, monitorRect.left, monitorRect.top);
         // Рабочий стол и окна под областью, снизу вверх (без окна-владельца области и того, что над ним)
         std::vector<const BackdropLayer*> hit;
-        if (desktopLayer.hwnd) hit.push_back(&desktopLayer);
+        std::vector<const BackdropLayer*> order; // что рисовать, снизу вверх: ещё и окна, от которых сюда падает только тень
+        if (desktopLayer.hwnd) {
+            hit.push_back(&desktopLayer);
+            order.push_back(&desktopLayer);
+        }
         for (size_t k = layers.size(), top = hiddenTop(r, layers); k-- > top;) {
-            RECT tmp;
+            RECT tmp, area = layers[k].frame;
+            const LONG reach = shadowReach(layers[k]);
+            InflateRect(&area, reach, reach);
             if (IntersectRect(&tmp, &layers[k].frame, &rs)) hit.push_back(&layers[k]);
+            if (IntersectRect(&tmp, &area, &rs)) order.push_back(&layers[k]);
         }
         // Что важно в области: её «окно наблюдения» (например, плашка Dock) или вся область
         RECT interest = rs;
@@ -691,7 +754,8 @@ uint32_t Backdrop::Impl::updateComposite() {
             continue;
         }
         if (!copyRegionRaw(r)) continue;
-        for (auto* l : hit) {
+        for (auto* l : order) {
+            drawShadow(r, rs, *l);
             WindowCapture* c = captures ? captures->get(l->hwnd) : nullptr;
             if (c && c->texture()) blitLayer(r, rs, *l, c->texture(), c->size(), c->shift());
         }
@@ -724,16 +788,27 @@ bool Backdrop::startComposite(Device& dev, HMONITOR monitor, const RECT& monitor
     return impl_->composite;
 }
 
+void Backdrop::describeShadow(BackdropLayer& layer, const Config& cfg, bool active) {
+    BOOL frame = FALSE;
+    if (FAILED(DwmGetWindowAttribute(layer.hwnd, DWMWA_NCRENDERING_ENABLED, &frame, sizeof(frame))) || !frame || IsZoomed(layer.hwnd)) return;
+    const std::array<float, 6>& s = active ? cfg.theme().windowShadowActive : cfg.theme().windowShadowInactive;
+    const float k = (float)GetDpiForWindow(layer.hwnd) / 96.0f;
+    layer.shadow = {s[0], s[1] * k, s[2] * k, s[3], s[4] * k, s[5] * k};
+}
+
 void Backdrop::setLayers(const std::vector<BackdropLayer>& layers) {
     auto& s = *impl_;
     std::vector<BackdropLayer> mine;
     for (auto& l : layers) {
-        RECT tmp;
-        if (IntersectRect(&tmp, &l.frame, &s.monitorRect)) mine.push_back(l);
+        RECT tmp, area = l.frame;
+        const LONG reach = shadowReach(l);
+        InflateRect(&area, reach, reach); // окно на соседнем мониторе: сюда может падать только его тень
+        if (IntersectRect(&tmp, &area, &s.monitorRect)) mine.push_back(l);
     }
     bool same = mine.size() == s.layers.size();
     for (size_t i = 0; same && i < mine.size(); ++i)
-        same = mine[i].hwnd == s.layers[i].hwnd && EqualRect(&mine[i].rect, &s.layers[i].rect) && EqualRect(&mine[i].frame, &s.layers[i].frame);
+        same = mine[i].hwnd == s.layers[i].hwnd && EqualRect(&mine[i].rect, &s.layers[i].rect) && EqualRect(&mine[i].frame, &s.layers[i].frame) &&
+               mine[i].shadow == s.layers[i].shadow;
     if (same) return;
     s.layers = std::move(mine);
     s.layersChanged = true;

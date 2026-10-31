@@ -542,6 +542,7 @@ void PrefsApp::updateLayers() {
         if (!GetWindowRect(h, &l.rect)) continue;
         l.frame = l.rect;
         DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &l.frame, sizeof(l.frame));
+        Backdrop::describeShadow(l, cfg_, h == GetForegroundWindow());
         layers.push_back(l);
     }
     std::vector<HWND> keep;
