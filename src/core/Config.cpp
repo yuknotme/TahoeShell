@@ -1146,6 +1146,10 @@ bool Config::load(const std::wstring& dir) {
         readSpring(m.at("controlCenter.edit.badges"), mo.controlCenter.edit);
         readSpring(m.at("controlCenter.edit.slots"), mo.controlCenter.editSlots);
         readD(m.at("controlCenter.edit.slotsDelay"), mo.controlCenter.editSlotsDelay);
+        readSpring(m.at("controlCenter.edit.galleryOpen"), mo.controlCenter.galleryOpen);
+        readSpring(m.at("controlCenter.edit.galleryClose"), mo.controlCenter.galleryClose);
+        readD(m.at("controlCenter.edit.galleryScale"), mo.controlCenter.galleryScale);
+        mo.controlCenter.galleryScale = std::clamp(mo.controlCenter.galleryScale, 0.5, 1.0);
         readSpring(m.at("controlCenter.edit.move"), mo.controlCenter.move);
         readSpring(m.at("controlCenter.edit.lift"), mo.controlCenter.lift);
         readSpring(m.at("controlCenter.edit.remove"), mo.controlCenter.remove);

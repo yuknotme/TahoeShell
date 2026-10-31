@@ -266,7 +266,8 @@ void ControlCenter::buildLayout() {
     width_ = total;
     // В режиме правки кнопки нет: сетка вместе с пустыми рядами — до самого низа
     const int gr = gridRows();
-    height_ = editRowsShown_ > 0 ? gr * (C + G) - G : gridBottom + bh;
+    restHeight_ = gridBottom + bh;
+    height_ = editRowsShown_ > 0 ? gr * (C + G) - G : restHeight_;
     syncOn(true);
 }
 
@@ -300,6 +301,11 @@ void ControlCenter::openAt(POINT anchorCenterTop, const MonitorInfo& monitor, Ba
     // Масштаб нужен до раскладки — show() ставит его, поэтому считаем размер в pt
     anchor_ = anchorCenterTop;
     const bool reopen = !isOpen();
+    if (!editing_ && editRowsShown_ > 0) { // закрыли, пока пустые ячейки таяли
+        editRowsShown_ = 0;
+        slotsT_.snap(0);
+        editT_.snap(0);
+    }
     menu_ = menu != Id::None;
     detail_ = detailShown_ = menu;
     detailT_.snap(menu_ ? 1.0 : 0.0); // меню — сразу готовая панель: перехода из плитки нет
@@ -470,6 +476,12 @@ bool ControlCenter::tickContent(double dt) {
         }
         anim = true;
     }
+    // «Готово»: окно сжимается, только когда пустые ячейки растаяли, — иначе край окна обрезал бы их на ходу
+    if (!editing_ && editRowsShown_ > 0 && slotsT_.resting() && slotsT_.value() < 0.01) {
+        editRowsShown_ = 0;
+        resize();
+        anim = true;
+    }
     if (landing_ != Id::None && lift_.resting() && lift_.value() < 0.01) landing_ = Id::None;
     // [M] rec16: ячейки удалённого модуля стоят пустыми, потом в них проявляются круги
     for (SlotCell& sc : slotCells_) {
@@ -522,11 +534,12 @@ void ControlCenter::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const
     const float t = detailShown_ != Id::None ? (float)std::clamp(detailT_.value(), 0.0, 1.2) : 0.0f;
     const float gridA = std::clamp(1.0f - t * 1.6f, 0.0f, 1.0f);
     cornerExponent_ = c.cornerExponent;
+    const float slotsA = (float)std::clamp(slotsT_.value(), 0.0, 1.0);
     // [M] Tahoe размывает фон за всем Пунктом управления — и между модулями (тестовые обои: σ ≈ 2.7 px в зазорах,
     // слабее в 12 px за модулями, на нет к ~40 px); у открытой подробной панели — только вокруг неё. Модули берут
     // фон сами (своё размытие), слой виден лишь между ними и вокруг
     if (c.backdropBlur > 0) {
-        RectF area{0, 0, width_, height_};
+        RectF area{0, 0, width_, lerpf(restHeight_, height_, slotsA)}; // край размытия едет вместе с пустыми ячейками
         if (detailShown_ != Id::None) area = lerpRect(area, detailShape(std::min(t, 1.0f)), std::clamp(t, 0.0f, 1.0f));
         area = animated(area, a);
         const float m = std::max(0.0f, std::min(pt(c.backdropMargin), margin() - 1.0f));
@@ -535,7 +548,6 @@ void ControlCenter::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const
                   pt(c.backdropFeather), a);
     }
     // [M] Режим правки: пустые ячейки — круги из своего стекла (лавандовые над синими обоями)
-    const float slotsA = (float)std::clamp(slotsT_.value(), 0.0, 1.0);
     auto inHand = [&](const Module& m) { return m.id != Id::None && ((m.id == moveId_ && moveLifted_) || m.id == previewHidden_); };
     if (slotsA > 0.002f && editRowsShown_ > 0) {
         const GlassStyle& ws = env_.cfg->editSlotGlass();
@@ -581,14 +593,14 @@ void ControlCenter::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const
         // Модуль, из которого растёт подробная панель, рисуется самой панелью
         if (detailShown_ != Id::None && m.id == detailShown_) continue;
         if (gridA <= 0.002f) continue;
-        if (m.id == Id::Edit && editing_) continue;
+        if (m.id == Id::Edit && editButtonHidden() >= 0.999f) continue;
         if (m.id == previewHidden_) continue; // элемент из галереи — его рисует «призрак»
         if (m.id == moveId_ && moveLifted_) {
             lifted = &m;
             continue;
         }
         float alpha = a * gridA;
-        if (m.id == Id::Edit) alpha *= 1.0f - (float)std::clamp(editT_.value(), 0.0, 1.0);
+        if (m.id == Id::Edit) alpha *= 1.0f - editButtonHidden();
         drawOne(m, alpha, false);
     }
     for (const Module& m : dying_) drawOne(m, a * (1.0f - (float)std::clamp(m.gone.value(), 0.0, 1.0)), false);
@@ -710,14 +722,14 @@ void ControlCenter::drawModules(ControlPainter& P, float a0, float gridA) {
         const Module& m = modules_[i];
         const bool source = detailShown_ != Id::None && m.id == detailShown_;
         if (source && srcA <= 0.002f) continue;
-        if (m.id == Id::Edit && editing_ && editA >= 0.999f) continue;
+        if (m.id == Id::Edit && editButtonHidden() >= 0.999f) continue;
         if (m.id == previewHidden_) continue;
         if (m.id == moveId_ && moveLifted_) {
             lifted = (int)i;
             continue;
         }
         float a = a0 * (source ? srcA : gridA);
-        if (m.id == Id::Edit) a *= 1.0f - editA;
+        if (m.id == Id::Edit) a *= 1.0f - editButtonHidden();
         drawOne(m, a, (int)i);
     }
     for (const Module& m : dying_) drawOne(m, a0 * (1.0f - (float)std::clamp(m.gone.value(), 0.0, 1.0)), -1);
@@ -1822,6 +1834,11 @@ float ControlCenter::editDim() const {
     return env_.cfg->theme().controlCenter.editDim * (float)std::clamp(slotsT_.value(), 0.0, 1.0);
 }
 
+// [M] rec14: после «Готово» кнопка проявляется поверх первого ряда пустых ячеек вместе с их таянием
+float ControlCenter::editButtonHidden() const {
+    return (float)std::clamp(std::max(editT_.value(), slotsT_.value()), 0.0, 1.0);
+}
+
 bool ControlCenter::contains(Id id) const {
     int rows = 0;
     for (const Placement& p : placeModules(&rows))
@@ -1857,7 +1874,6 @@ void ControlCenter::endEdit() {
     editT_.setTarget(0.0, mo.edit);
     slotsT_.setTarget(0.0, mo.editSlots);
     slotsWait_ = 0;
-    editRowsShown_ = 0;
     editSlots_.reset();
     previewSlots_.reset();
     dragBase_.clear();

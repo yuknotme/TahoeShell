@@ -2829,6 +2829,120 @@ void App::startSelfTest() {
         cfg_.setMenuBarControlModeForTest("display", "active");
         setMenuBarControl(ControlId::Display, false);
     }});
+    section("cc-edit");
+    // Режим правки по кадрам экрана: галерея и затемнение приходят плавно и вместе, «Готово» не обрезает пустые ячейки
+    auto ceTall = std::make_shared<LONG>(0);
+    auto ceWall = std::make_shared<POINT>();
+    auto ceCenter = std::make_shared<POINT>();
+    // Самый большой скачок цвета точки за один кадр записи — доля всего изменения (1 — изменилась разом); −1 — почти не менялась
+    auto ceJump = [](const ScreenProbe& probe, POINT p) {
+        const auto frames = probe.frames();
+        if (frames.size() < 2) return -1.0;
+        auto rgb = [&](const ScreenProbe::Frame& f) {
+            const uint32_t c = probe.colorAt(f, p);
+            return std::array<int, 3>{(int)(c >> 16) & 255, (int)(c >> 8) & 255, (int)c & 255};
+        };
+        auto gap = [](const std::array<int, 3>& a, const std::array<int, 3>& b) {
+            return std::abs(a[0] - b[0]) + std::abs(a[1] - b[1]) + std::abs(a[2] - b[2]);
+        };
+        const int total = gap(rgb(frames.front()), rgb(frames.back()));
+        if (total < 8) return -1.0;
+        int most = 0;
+        for (size_t i = 1; i < frames.size(); ++i) most = std::max(most, gap(rgb(frames[i - 1]), rgb(frames[i])));
+        return (double)most / total;
+    };
+    // Когда цвет точки прошёл половину пути, мс от начала записи; −1 — почти не менялся
+    auto ceMiddle = [](const ScreenProbe& probe, POINT p) {
+        const auto frames = probe.frames();
+        if (frames.size() < 2) return -1.0;
+        auto sum = [&](const ScreenProbe::Frame& f) {
+            const uint32_t c = probe.colorAt(f, p);
+            return (int)((c >> 16) & 255) + (int)((c >> 8) & 255) + (int)(c & 255);
+        };
+        const int from = sum(frames.front()), to = sum(frames.back());
+        if (std::abs(to - from) < 8) return -1.0;
+        for (const auto& f : frames)
+            if (std::abs(sum(f) - from) * 2 >= std::abs(to - from)) return f.ms;
+        return -1.0;
+    };
+    S.push_back({300, [=]() mutable {
+        if (!bars_.empty() && !cc_.isOpen()) toggleControlCenter(bars_.front().get());
+        requestFrame();
+    }});
+    S.push_back({500, [=]() mutable {
+        if (bars_.empty() || !cc_.isOpen()) return;
+        const MonitorInfo& m = bars_.front()->monitor();
+        *ceWall = POINT{m.rect.left + 120, (m.rect.top + m.rect.bottom) / 2};
+        g_testProbe.start(m.handle, m.rect, 2);
+    }});
+    S.push_back({150, [=]() mutable {
+        LARGE_INTEGER t0, t1;
+        QueryPerformanceCounter(&t0);
+        startEditingControls();
+        QueryPerformanceCounter(&t1);
+        note("«Edit Controls» took " + std::to_string((t1.QuadPart - t0.QuadPart) * 1000.0 / freq_.QuadPart) + " ms of the window thread");
+    }});
+    S.push_back({800, [=]() mutable {
+        g_testProbe.stop();
+        const RECT g = gallery_.contentRect();
+        *ceCenter = POINT{(g.left + g.right) / 2 + 100, (g.top + g.bottom) / 2};
+        check(gallery_.testAppear() > 0.999f && cc_.testSlots() > 0.99f, "the gallery and the empty cells have arrived");
+        if (cfg_.isDark()) check(gallery_.testLightTiles(), "dark appearance: the gallery's tile content is white, like its captions");
+        double jump = ceJump(g_testProbe, *ceCenter);
+        note("gallery appears: biggest change in one frame " + std::to_string(jump) + ", frames " + std::to_string(g_testProbe.frames().size()));
+        check(jump < 0.6, "the gallery does not pop up in one frame");
+        jump = ceJump(g_testProbe, *ceWall);
+        note("screen dims: biggest change in one frame " + std::to_string(jump));
+        check(jump < 0.6, "the screen does not dim in one frame");
+        const double galleryAt = ceMiddle(g_testProbe, *ceCenter), dimAt = ceMiddle(g_testProbe, *ceWall);
+        note("halfway: gallery at " + std::to_string(galleryAt) + " ms, dimming at " + std::to_string(dimAt) + " ms");
+        check(galleryAt >= 0 && dimAt >= 0 && std::abs(galleryAt - dimAt) < 150, "the screen dims together with the gallery, not after it");
+        gallery_.requestSnapshot(dir + L"cc-edit-gallery.png", nullptr);
+        cc_.requestSnapshot(dir + L"cc-edit-before-done.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({200, [=]() mutable {
+        const RECT r = cc_.contentRect();
+        *ceTall = r.bottom - r.top;
+        g_testProbe.start(bars_.front()->monitor().handle, bars_.front()->monitor().rect, 2);
+    }});
+    S.push_back({150, [=]() mutable {
+        LARGE_INTEGER t0, t1;
+        QueryPerformanceCounter(&t0);
+        if (gallery_.onDone) gallery_.onDone(); // «Готово»
+        QueryPerformanceCounter(&t1);
+        note("«Done» took " + std::to_string((t1.QuadPart - t0.QuadPart) * 1000.0 / freq_.QuadPart) + " ms of the window thread");
+    }});
+    S.push_back({70, [=]() mutable {
+        const RECT r = cc_.contentRect();
+        check(r.bottom - r.top == *ceTall, "«Done»: the panel keeps its size while the empty cells melt (the edge doesn't cut them)");
+        const float t = cc_.testSlots();
+        check(t > 0.02f && t < 0.98f, "«Done»: the empty cells melt gradually (" + std::to_string(t) + " after 70 ms)");
+        cc_.requestSnapshot(dir + L"cc-edit-melting.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({800, [=]() mutable {
+        g_testProbe.stop();
+        const RECT r = cc_.contentRect();
+        check(r.bottom - r.top < *ceTall, "…then the panel shrinks to its usual size");
+        check(cc_.editDim() <= 0 && !gallery_.isOpen() && !gallery_.visible(), "the screen is bright again and the gallery has gone");
+        double jump = ceJump(g_testProbe, *ceCenter);
+        note("gallery leaves: biggest change in one frame " + std::to_string(jump));
+        check(jump < 0.6, "the gallery does not vanish in one frame");
+        jump = ceJump(g_testProbe, *ceWall);
+        note("screen brightens: biggest change in one frame " + std::to_string(jump));
+        check(jump < 0.6, "the dimming does not end in one frame");
+        const auto frames = g_testProbe.frames();
+        double longest = 0;
+        for (size_t i = 1; i < frames.size(); ++i)
+            if (frames[i].ms < 400) longest = std::max(longest, frames[i].ms - frames[i - 1].ms);
+        note("after «Done»: longest pause between frames " + std::to_string(longest) + " ms");
+    }});
+    S.push_back({100, [=]() mutable {
+        if (!bars_.empty() && cc_.isOpen()) toggleControlCenter(bars_.front().get());
+        requestFrame();
+    }});
+
     section("desktop-menu");
     // 4з. Меню рабочего стола (правый клик — меню Finder): состав меню по данным (без Проводника), меню Windows фона
     // (только чтение), действия с файлами и окна «Свойства», «Параметры вида», «Быстрый просмотр» — во временной

@@ -859,11 +859,13 @@ struct Motion {
         // затем возврат с просадкой ~6 % ниже обычного и успокоение к ~0.6 с
         SpringParams endBounceUp{0.30, 1.0}, endBounceDown{0.45, 0.6};
         double endBounceAmplitude = 0.31;
-        // Режим правки [M] rec13: кружки «−» появляются сразу, пустые ячейки и затемнение экрана — через ~0.8 с после
-        // открытия галереи, за ~0.1 с. Модули при перестановке едут пружиной move, поднятый модуль — lift
-        SpringParams edit{0.12, 1.0}, editSlots{0.12, 1.0}, move{0.30, 0.86}, lift{0.16, 0.9}, remove{0.18, 1.0};
+        // Режим правки: кружки «−», пустые ячейки и затемнение экрана идут вместе с появлением галереи (galleryOpen,
+        // galleryClose, вырастает из galleryScale). Модули при перестановке едут пружиной move, поднятый модуль — lift
+        SpringParams edit{0.16, 1.0}, editSlots{0.32, 1.0}, move{0.30, 0.86}, lift{0.16, 0.9}, remove{0.18, 1.0};
         SpringParams resize{0.32, 0.9}; // смена размера модуля (меню «Размер»): форма перетекает, содержимое — сменяется
-        double editSlotsDelay = 0.8;
+        SpringParams galleryOpen{0.22, 1.0}, galleryClose{0.18, 1.0};
+        double galleryScale = 0.97;
+        double editSlotsDelay = 0;
         double slotsReappear = 1.0;  // [M] rec16: ячейки удалённого модуля пустеют и проявляются кругами через ~1 с
         double dragThreshold = 4;    // pt: столько надо сдвинуть мышь с зажатой кнопкой, чтобы модуль «оторвался»
     } controlCenter;

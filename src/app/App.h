@@ -287,6 +287,7 @@ private:
     ControlGhost ghost_;
     ScreenDim dim_;
     bool editingControls_ = false;
+    int softFrames_ = 0; // столько кадров шаг анимаций короткий (App::frame)
     MenuBar* ccBar_ = nullptr;                           // строка меню, под значком которой открыт Пункт управления
     VolumeHud hud_;
     StackPopup stack_;

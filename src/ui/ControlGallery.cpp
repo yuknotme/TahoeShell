@@ -40,12 +40,18 @@ void ControlGallery::openOn(const MonitorInfo& monitor, Backdrop* backdrop) {
     searchFocused_ = true; // [M] поиск сразу в фокусе — курсор ввода мигает в поле
     edit_.reset(L"");
     selectingText_ = false;
+    const auto& mo = env_.cfg->motion().controlCenter;
+    openSpring = &mo.galleryOpen;
+    closeSpring = &mo.galleryClose;
+    composedScale = (float)mo.galleryScale;
     show(RECT{left, top, left + w, top + h}, monitor, backdrop);
     updateBlink();
     width_ = (float)w;
     height_ = (float)h;
+    // В тёмном оформлении стекло галереи тёмное и над яркими обоями: содержимое плиток белое, как подписи рядом с ними.
+    // [M] В светлом над тёмными обоями — тоже белое (rec13), над светлыми — чёрное
     const float lum = backdropLuminance();
-    lightTiles_ = lum < 0 || lum < 0.62f;
+    lightTiles_ = env_.cfg->isDark() || lum < 0 || lum < 0.62f;
     layout();
     updateHitRegion();
     invalidate();

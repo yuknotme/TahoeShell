@@ -45,6 +45,7 @@ public:
     void testWheel(int delta);                  // колесо над содержимым (плавно)
     float testScrollShown() const { return scroll_.value() / scale(); } // видимая прокрутка, pt
     float testScrollTarget() const { return scroll_.target() / scale(); }
+    bool testLightTiles() const { return lightTiles_; }
     RECT testRect() const { return contentRect(); }
 
 protected:
@@ -115,7 +116,7 @@ private:
     bool active_ = true;
     CaretBlink blink_;
     static constexpr UINT_PTR kCaretTimer = 1;
-    bool lightTiles_ = true;              // белое содержимое плиток (над тёмным фоном)
+    bool lightTiles_ = true;              // белое содержимое плиток
 
     int hover_ = -1;                      // элемент под курсором («+» у него)
     Spring badgeT_{0};

@@ -218,6 +218,13 @@ void GlassPopup::show(const RECT& content, const MonitorInfo& monitor, Backdrop*
     if (!open_) {
         open_ = true;
         appear_.setTarget(1.0, openSpring ? *openSpring : env_.cfg->motion().controlCenter.open);
+        if (composedScale > 0) {
+            // Окно ещё не показано: композитор сразу получит его невидимым, а не прошлым кадром в полный размер
+            composedStage_ = 0;
+            composedWait_ = 0;
+            composedShown_ = -1;
+            showComposedAppear();
+        }
         g_openPopups.push_back(this);
         updateWatch();
     }
@@ -343,15 +350,32 @@ void GlassPopup::blurLayer(ID3D11RenderTargetView* rtv, UINT w, UINT h, const Ba
     env_.glass->draw(rtv, w, h, bg, st, s, scale_, GlassDebug::Off);
 }
 
+void GlassPopup::showComposedAppear() {
+    const float a = (float)clamp01(appear_.value());
+    if (a == composedShown_) return;
+    composedShown_ = a;
+    surface_.setAppearance(composedScale + (1.0f - composedScale) * a, a);
+}
+
 bool GlassPopup::tick(double dt) {
-    bool anim = appear_.step(dt);
-    anim |= tickContent(dt);
+    double appearDt = dt;
+    if (composedScale > 0 && open_ && composedStage_ < 2) {
+        // Первый кадр такого окна рисуется долго (раскладка, всё стекло): отсчёт — от него, иначе пружина проскочит начало.
+        // Кадр не вышел (устройство занято) — окно всё равно появится
+        composedWait_ += dt;
+        if (composedStage_ == 0 && composedWait_ > kComposedWait) composedStage_ = 1;
+        appearDt = composedStage_ == 0 ? 0 : std::min(dt, 1.0 / 240);
+        if (composedStage_ == 1) composedStage_ = 2;
+    }
+    const bool moved = appear_.step(appearDt);
+    const bool content = tickContent(dt);
+    if (composedScale > 0) showComposedAppear();
     if (!open_ && appear_.resting() && appear_.value() <= 0.002 && visual_ && IsWindowVisible(visual_)) {
         ShowWindow(visual_, SW_HIDE);
         if (backdrop_ && regions_.count(backdrop_)) backdrop_->setRegionRect(regions_[backdrop_], RECT{});
     }
-    if (anim) dirty_ = true;
-    return anim;
+    if (content || (moved && composedScale <= 0)) dirty_ = true;
+    return moved || content;
 }
 
 void GlassPopup::render() {
@@ -367,7 +391,7 @@ void GlassPopup::render() {
     const bool snapshotFrame = !snapshotPath_.empty(); // кадр со снимком (сохранение PNG) — не в счёт времени
     auto* d2d = env_.dev->d2d.Get();
     const UINT W = surface_.width(), H = surface_.height();
-    const float a = (float)clamp01(appear_.value());
+    const float a = composedScale > 0 ? 1.0f : (float)clamp01(appear_.value());
     ID3D11RenderTargetView* rtv = surface_.beginFrame();
     BackdropView bg;
     if (backdrop_ && regions_.count(backdrop_)) {
@@ -424,6 +448,7 @@ void GlassPopup::render() {
         }
     }
     surface_.present();
+    if (composedStage_ == 0) composedStage_ = 1;
     LARGE_INTEGER t1;
     QueryPerformanceCounter(&t1);
     QueryPerformanceFrequency(&freq);

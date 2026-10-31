@@ -1245,6 +1245,13 @@ void App::frame() {
     QueryPerformanceCounter(&now);
     const double gap = seconds(lastTick_, now, freq_);
     double dt = std::clamp(gap, 0.0, 0.05);
+    // Вход в режим правки и выход из него: поток занят (первый кадр галереи, смена фокуса), а анимации только что начались.
+    // Отсчёт — от первого свободного кадра: первый шаг в 50 мс проглатывал половину пути, и галерея разом теряла половину
+    // яркости (самопроверка cc-edit, по кадрам экрана)
+    if (softFrames_ > 0) {
+        --softFrames_;
+        dt = std::min(dt, 1.0 / 240);
+    }
     lastTick_ = now;
     // [M] Пользователь: «иногда сворачивание чуть подлагивает». Провал — промежуток больше 2.5 кадров экрана, пока играет
     // «Джинн»: в журнал — чем был занят поток (сообщение между кадрами или сам прошлый кадр)
@@ -1872,6 +1879,7 @@ void App::startEditingControls() {
     updateStats();
     if (HWND h = gallery_.inputWindow()) tracker_.excludeWindow(h);
     cc_.raise();
+    softFrames_ = 2;
     requestFrame();
 }
 
@@ -1886,6 +1894,7 @@ void App::finishEditingControls() {
     cc_.keepOpenAt = nullptr;
     // «Готово»: галерея закрывается, Пункт управления остаётся открытым уже в обычном виде (как в Tahoe)
     if (gallery_.isOpen()) gallery_.hide(true);
+    softFrames_ = 2;
     requestFrame();
 }
 

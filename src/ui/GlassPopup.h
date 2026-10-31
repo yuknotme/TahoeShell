@@ -60,6 +60,7 @@ public:
     void testMouse(UINT msg, float xPt, float yPt);
     bool testMode() const { return testMode_; } // самопроверка: ввод синтетический, систему не трогать
     bool testEvent() const { return testEvent_; } // это событие мыши — от самопроверки (testMouse), а не от пользователя
+    float testAppear() const { return (float)appear_.value(); } // появление: 0 — нет окна, 1 — готово
 
     // Закрывать по клику мимо (окно-исключение — например, значок в строке меню, который сам переключает)
     bool dismissOnOutsideClick = true;
@@ -86,6 +87,10 @@ public:
     // Пружины появления/исчезновения; nullptr — как у Пункта управления
     const SpringParams* openSpring = nullptr;
     const SpringParams* closeSpring = nullptr;
+    // Не 0 — появление и уход показывает композитор (Surface::setAppearance): окно вырастает из этого масштаба и проявляется,
+    // а кадр один и тот же. Для больших окон: стекло всех плиток не перерисовывается на каждый шаг анимации, и она идёт ровно.
+    // В drawGlass и drawContent тогда всегда appear = 1. Задать до show()
+    float composedScale = 0;
     std::wstring windowTitle = L"TahoeShell";
     bool windowTitleRaw = false; // заголовок уже на языке интерфейса (собран через lang::trf) — не переводить ещё раз
     void moveBy(int dx, int dy);
@@ -173,6 +178,8 @@ bool testMode_ = false;
     static LRESULT CALLBACK hitProc(HWND, UINT, WPARAM, LPARAM);
     static void updateWatch(); // нужны ли хуку нажатия кнопок
     void ensureWindows();
+    void showComposedAppear(); // composedScale: масштаб и прозрачность по appear_ — композитору
+    static constexpr double kComposedWait = 0.2;
 
     HWND visual_ = nullptr, hit_ = nullptr;
     Surface surface_;
@@ -196,6 +203,9 @@ bool testMode_ = false;
     bool open_ = false;
     bool dirty_ = false;
     bool trackingLeave_ = false;
+    int composedStage_ = 2;       // composedScale: 0 — ждём первый кадр, 1 — он готов, 2 — появление идёт
+    double composedWait_ = 0;     // сколько уже ждём первый кадр
+    float composedShown_ = -1;    // что уже отдано композитору
     std::vector<RECT> lastRects_;
     std::wstring snapshotPath_;
     std::function<void()> snapshotDone_;
