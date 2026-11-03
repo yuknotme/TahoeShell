@@ -202,6 +202,16 @@ bool WindowCapture::start(Device& dev, HWND hwnd, HWND notify, WPARAM tag, int m
     return ok;
 }
 
+RECT visibleFrame(HWND hwnd, const RECT& windowRect) {
+    RECT vis = windowRect;
+    if (FAILED(DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &vis, sizeof(vis)))) vis = windowRect;
+    if (GetPropW(hwnd, kVisualWindowProp)) {
+        const int m = (int)(INT_PTR)GetPropW(hwnd, kVisualMarginProp);
+        if (m > 0 && vis.right - vis.left > 2 * m && vis.bottom - vis.top > 2 * m) InflateRect(&vis, -m, -m);
+    }
+    return vis;
+}
+
 bool WindowCapture::begin(Device& dev, HWND hwnd, HWND notify, WPARAM tag, int minIntervalMs) {
     auto& s = *impl_;
     if (hwnd_ != hwnd) hwnd_ = hwnd; // поток окон читает window(), пока захват запускается в фоне — заранее задан тем же
@@ -215,7 +225,10 @@ bool WindowCapture::begin(Device& dev, HWND hwnd, HWND notify, WPARAM tag, int m
         winrt::check_hresult(CreateDirect3D11DeviceFromDXGIDevice(dev.dxgi.Get(), insp.put()));
         s.winrtDevice = insp.as<wdx::Direct3D11::IDirect3DDevice>();
         auto interop = winrt::get_activation_factory<wgc::GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
-        winrt::check_hresult(interop->CreateForWindow(hwnd, winrt::guid_of<wgc::GraphicsCaptureItem>(), winrt::put_abi(s.item)));
+        // Окно ввода оболочки пустое — снимаем его визуальное окно (тот же прямоугольник; GlassPopup)
+        HWND source = hwnd;
+        if (HWND v = (HWND)GetPropW(hwnd, kVisualWindowProp); v && IsWindow(v)) source = v;
+        winrt::check_hresult(interop->CreateForWindow(source, winrt::guid_of<wgc::GraphicsCaptureItem>(), winrt::put_abi(s.item)));
         s.size = s.item.Size();
         if (s.size.Width <= 0 || s.size.Height <= 0) return false;
         in->device = s.winrtDevice;

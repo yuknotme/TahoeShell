@@ -4,6 +4,18 @@
 
 namespace tahoe {
 
+// Окно оболочки из двух окон (ui/GlassPopup в режиме окна: «Разметка», «Свойства»): у окна ввода картинки нет, она — у
+// визуального окна; свойство окна ввода с этим именем — визуальное окно, его и снимает захват
+constexpr wchar_t kVisualWindowProp[] = L"TahoeShell.VisualWindow";
+// …и на сколько px его картинка шире самого окна с каждой стороны (поле под тень): «Джинн» и миниатюра берут окно без поля
+constexpr wchar_t kVisualMarginProp[] = L"TahoeShell.VisualMargin";
+// …и форма его углов: радиус (px × 100) и показатель суперэллипса (× 100) — «Джинн» обрезает картинку по ней (иначе из-за
+// угла выглядывает тень окна, она в кадре захвата есть)
+constexpr wchar_t kCornerRadiusProp[] = L"TahoeShell.CornerRadius";
+constexpr wchar_t kCornerExponentProp[] = L"TahoeShell.CornerExponent";
+// Видимая рамка окна на экране: DWMWA_EXTENDED_FRAME_BOUNDS (без невидимых рамок Windows), у окна оболочки — без поля под тень
+RECT visibleFrame(HWND hwnd, const RECT& windowRect);
+
 // Захват одного окна (Windows.Graphics.Capture, CreateForWindow): кадры приходят только когда окно
 // перерисовывается, текстура живёт на GPU. Нужен там, где стекло должно видеть окна под панелями,
 // а захват всего экрана увидел бы и сами панели (они видны на скриншотах), и для миниатюры окна,

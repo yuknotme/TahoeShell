@@ -2,6 +2,7 @@
 #include "core/Lang.h"
 #include "core/Log.h"
 #include "design/Design.h"
+#include "platform/Launcher.h"
 #include "render/Draw2D.h"
 
 #include <shlwapi.h>
@@ -123,6 +124,10 @@ bool MarkupWindow::open(const std::wstring& path, std::vector<uint8_t> bgra, UIN
     // Размер окна: картинка 1:1 (точка снимка — точка экрана), не больше screenFraction рабочей области
     const auto& m = env_.cfg->theme().markup;
     toolbarPt_ = m.toolbarHeight;
+    radiusPt_ = m.windowRadius;
+    trafficXPt_ = m.trafficX;
+    zoomable_ = true;
+    unzoomed_.reset();
     const float s = env_.cfg->scaleFor(monitor.scale);
     const float workW = (float)(monitor.work.right - monitor.work.left) / s, workH = (float)(monitor.work.bottom - monitor.work.top) / s;
     const float chromeH = m.toolbarHeight + m.toolsHeight + 2 * m.canvasPad, chromeW = 2 * m.canvasPad;
@@ -248,35 +253,26 @@ RectF MarkupWindow::barRect() const {
     const auto& m = env_.cfg->theme().markup;
     const Font f = design().font(m.barText, scale(), DWRITE_FONT_WEIGHT_MEDIUM);
     float w = 0;
-    if (!barText_.empty()) w += design().measureRaw(f, barText_) + pt(28);
-    const Font bf = design().font(m.barText, scale(), DWRITE_FONT_WEIGHT_SEMI_BOLD);
-    switch (bar_) {
-    case Bar::LiveText:
-        w += design().measure(bf, textFrom_ >= 0 ? L"Скопировать" : L"Скопировать весь текст") + pt(24);
-        if (scan_ && !scan_->codes.empty()) w += design().measure(bf, L"Открыть ссылку") + pt(24) + pt(4);
-        w += pt(8);
-        break;
-    case Bar::Translation:
-        w += design().measure(bf, showTranslation_ ? L"Оригинал" : L"Перевод") + design().measure(bf, L"Скопировать перевод") + 2 * pt(24) + pt(4) +
-             pt(m.barHeight - 8) + pt(12);
-        break;
-    default: break;
-    }
+    if (!barText_.empty()) w += std::ceil(design().measureRaw(f, barText_) + f.tracking) + pt(4) + pt(28);
+    // Кнопки — та же раскладка, что у barButtons (ширины по надписям)
+    for (const Button& b : barButtonsAt(RectF{0, 0, 0, pt(m.barHeight)})) w += b.r.w + pt(4);
+    if (bar_ == Bar::LiveText || bar_ == Bar::Translation) w += pt(8);
     const float h = pt(m.barHeight);
     w = std::min(w, canvas_.w);
     return RectF{canvas_.cx() - w / 2, canvas_.bottom() - pt(m.barBottom) - h, w, h};
 }
 
-std::vector<MarkupWindow::Button> MarkupWindow::barButtons() const {
+std::vector<MarkupWindow::Button> MarkupWindow::barButtons() const { return barButtonsAt(barRect()); }
+
+std::vector<MarkupWindow::Button> MarkupWindow::barButtonsAt(const RectF& r) const {
     std::vector<Button> out;
     if (bar_ != Bar::LiveText && bar_ != Bar::Translation) return out;
     const auto& m = env_.cfg->theme().markup;
-    const RectF r = barRect();
     const Font bf = design().font(m.barText, scale(), DWRITE_FONT_WEIGHT_SEMI_BOLD);
     const float h = r.h - pt(8), y = r.y + pt(4);
     float x = r.right() - pt(4);
     auto add = [&](int id, const std::wstring& label) {
-        const float w = label.empty() ? h : design().measure(bf, label) + pt(24);
+        const float w = label.empty() ? h : std::ceil(design().measure(bf, label) + bf.tracking) + pt(24);
         out.push_back(Button{id, RectF{x - w, y, w, h}, label.empty() ? "xmark" : nullptr, label});
         x -= w + pt(4);
     };
@@ -286,7 +282,8 @@ std::vector<MarkupWindow::Button> MarkupWindow::barButtons() const {
             const bool link = t.rfind(L"http://", 0) == 0 || t.rfind(L"https://", 0) == 0;
             add(kBarQr, link ? L"Открыть ссылку" : L"Скопировать QR-код");
         }
-        add(kBarCopyAll, textFrom_ >= 0 ? L"Скопировать" : L"Скопировать весь текст");
+        // Текста нет — нечего и копировать (плашка «Текст не найден» без кнопок)
+        if (scan_ && !scan_->lines.empty()) add(kBarCopyAll, textFrom_ >= 0 ? L"Скопировать" : L"Скопировать весь текст");
     } else {
         add(kBarClose, L"");
         add(kBarCopyTranslation, L"Скопировать перевод");
@@ -840,22 +837,27 @@ bool MarkupWindow::renderDocument(std::vector<uint8_t>& bgra, UINT& w, UINT& h) 
 // ───────────────────────────── кадр ─────────────────────────────
 
 void MarkupWindow::drawBody(ID2D1DeviceContext* d2d, float a) {
+    auto* f = env_.dev->d2dFactory.Get();
     const auto& m = env_.cfg->theme().markup;
     const Palette& pal = env_.cfg->palette();
     const bool dark = env_.cfg->isDark();
     D2D1_MATRIX_3X2_F base;
     d2d->GetTransform(&base);
-    auto* f = env_.dev->d2dFactory.Get();
 
     // Поле картинки (во всю ширину под панелью) и линия под панелью
     const float top0 = titleHeight() + pt(m.toolsHeight);
-    d2d->FillRectangle(D2D1::RectF(0, top0, width_, height_), col(pal.markupCanvas, a));
+    if (auto shape = makeContinuousRect(f, D2D1::RectF(0, 0, width_, height_), windowRadius(), env_.cfg->theme().cornerExponent)) {
+        // Поле — только внутри формы окна: квадратные нижние углы выходили за скругление окна и его кромку
+        d2d->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), shape.Get()), nullptr);
+        d2d->FillRectangle(D2D1::RectF(0, top0, width_, height_), col(pal.markupCanvas, a));
+        d2d->PopLayer();
+    }
     d2d->FillRectangle(D2D1::RectF(0, top0 - std::max(1.0f, std::round(pt(0.5f))), width_, top0), col(pal.groupSeparator, a));
 
     // Имя снимка и размер — справа от светофора [≈ заголовок панели инструментов Tahoe]
     {
         const auto& d = env_.cfg->theme().desktopWindows;
-        const float x = pt(d.trafficX) + 2 * pt(d.trafficPitch) + pt(d.traffic) / 2 + pt(18);
+        const float x = trafficX() + 2 * pt(d.trafficPitch) + pt(d.traffic) / 2 + pt(18);
         float right = width_;
         for (const Button& b : buttons_)
             if (b.r.y < titleHeight()) right = std::min(right, b.r.x);
@@ -884,8 +886,14 @@ void MarkupWindow::drawBody(ID2D1DeviceContext* d2d, float a) {
                 caps.push_back(RectF{b.r.x - pad, b.r.y - pad, b.r.w + 2 * pad, b.r.h + 2 * pad});
             }
         }
-        for (const RectF& c : caps)
+        for (const RectF& c : caps) {
             d2d->FillRoundedRectangle(D2D1::RoundedRect(toD2D(c), c.h / 2, c.h / 2), col(pal.toolbarButton, a));
+            // [≈ Tahoe] кромка капсулы: в светлом оформлении белая капсула на белой панели иначе не видна
+            const float lw = std::max(1.0f, std::round(pt(0.5f)));
+            d2d->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(c.x + lw / 2, c.y + lw / 2, c.right() - lw / 2, c.bottom() - lw / 2), c.h / 2 - lw / 2,
+                                                        c.h / 2 - lw / 2),
+                                      col(pal.groupSeparator, a), lw);
+        }
     }
     const Tool shownTool = tool_;
     for (const Button& b : buttons_) {
@@ -904,7 +912,7 @@ void MarkupWindow::drawBody(ID2D1DeviceContext* d2d, float a) {
             const float inset = pt(2);
             const RectF r{b.r.x + inset, b.r.y + inset, b.r.w - 2 * inset, b.r.h - 2 * inset};
             d2d->FillRoundedRectangle(D2D1::RoundedRect(toD2D(r), pt(m.buttonRadius), pt(m.buttonRadius)),
-                                      col(on ? pal.markupToolOn : pal.markupHover, a * (down ? 1.0f : 1.0f)));
+                                      col(on || down ? pal.markupToolOn : pal.markupHover, a));
         }
         Color ic = disabled ? pal.tertiaryLabel : (on ? pal.accent : pal.label);
         if (b.id == kColor) {
@@ -960,13 +968,20 @@ void MarkupWindow::drawBody(ID2D1DeviceContext* d2d, float a) {
                     parts.push_back(g.Get());
                 }
             }
+            // Строк нет (на картинке нет текста) — темнее вся. [M 02.11] Группа геометрий из пустого списка роняла оболочку:
+            // D2DFactory::CreateGeometryGroup читает массив по нулевому указателю (vector::data() пустого — nullptr), дамп
+            // crash.dmp пользователя — исключение c0000005 в CreateGeometryGroup+0x92 из MarkupWindow::drawBody
             ComPtr<ID2D1GeometryGroup> lines;
             ComPtr<ID2D1PathGeometry> rest;
             ComPtr<ID2D1GeometrySink> sink;
-            if (SUCCEEDED(f->CreateRectangleGeometry(region, &all)) && SUCCEEDED(f->CreateGeometryGroup(D2D1_FILL_MODE_WINDING, parts.data(), (UINT32)parts.size(), &lines)) &&
-                SUCCEEDED(f->CreatePathGeometry(&rest)) && SUCCEEDED(rest->Open(&sink)) &&
-                SUCCEEDED(all->CombineWithGeometry(lines.Get(), D2D1_COMBINE_MODE_EXCLUDE, nullptr, sink.Get())) && SUCCEEDED(sink->Close()))
+            if (parts.empty()) {
+                d2d->FillRectangle(region, dim.Get());
+            } else if (SUCCEEDED(f->CreateRectangleGeometry(region, &all)) &&
+                       SUCCEEDED(f->CreateGeometryGroup(D2D1_FILL_MODE_WINDING, parts.data(), (UINT32)parts.size(), &lines)) &&
+                       SUCCEEDED(f->CreatePathGeometry(&rest)) && SUCCEEDED(rest->Open(&sink)) &&
+                       SUCCEEDED(all->CombineWithGeometry(lines.Get(), D2D1_COMBINE_MODE_EXCLUDE, nullptr, sink.Get())) && SUCCEEDED(sink->Close())) {
                 d2d->FillGeometry(rest.Get(), dim.Get());
+            }
             if (textFrom_ >= 0 && textTo_ >= 0) {
                 const auto order = wordOrder();
                 const int lo = std::min(textFrom_, textTo_), hi = std::max(textFrom_, textTo_);
@@ -1066,7 +1081,7 @@ void MarkupWindow::drawBody(ID2D1DeviceContext* d2d, float a) {
         if (!barText_.empty()) {
             const Font fnt = design().font(m.barText, scale(), DWRITE_FONT_WEIGHT_MEDIUM, bb.empty() ? TextAlign::Center : TextAlign::Leading);
             design().drawTextRaw(d2d, fnt, barText_, D2D1::RectF(r.x + pt(14), r.y, bb.empty() ? r.right() - pt(14) : textRight, r.bottom()),
-                                 col(dark ? Color{1, 1, 1, 0.9f} : pal.label, a * bs));
+                                 col(dark ? Color{1, 1, 1, 0.9f} : pal.label, a * bs), false);
         }
         for (const Button& b : bb) {
             const bool hot = hover_ == b.id;
@@ -1099,7 +1114,52 @@ bool MarkupWindow::bodyTick(double dt) {
 
 // ───────────────────────────── мышь ─────────────────────────────
 
+void MarkupWindow::resizeTo(POINT now) {
+    // Новый прямоугольник окна от того, что было при нажатии, — не меньше 0.75 от minWidth × minHeight
+    const auto& mk = env_.cfg->theme().markup;
+    const LONG dx = now.x - sizeFrom_.x, dy = now.y - sizeFrom_.y;
+    RECT r = sizeRect_;
+    const LONG minW = (LONG)std::ceil(pt(mk.minWidth) * 0.75f), minH = (LONG)std::ceil(pt(mk.minHeight) * 0.75f);
+    if (sizing_ & 1) r.left = std::min(r.left + dx, r.right - minW);
+    if (sizing_ & 4) r.right = std::max(r.right + dx, r.left + minW);
+    if (sizing_ & 2) r.top = std::min(r.top + dy, r.bottom - minH);
+    if (sizing_ & 8) r.bottom = std::max(r.bottom + dy, r.top + minH);
+    const RECT cur = contentRect();
+    if (EqualRect(&r, &cur)) return;
+    reshow(r);
+    width_ = (float)(r.right - r.left);
+    height_ = (float)(r.bottom - r.top);
+    updateHitRegion();
+    unzoomed_.reset();
+    layout();
+    invalidate();
+}
+
+void MarkupWindow::testResize(int dx, int dy) {
+    sizing_ = 4 | 8;
+    sizeRect_ = contentRect();
+    sizeFrom_ = POINT{0, 0};
+    resizeTo(POINT{dx, dy});
+    sizing_ = 0;
+}
+
+unsigned MarkupWindow::edgeAt(POINT p) const {
+    // Полоса у края окна (как рамка изменения размера у окон Mac — снаружи её нет: окно без поля ввода за краем)
+    const float band = pt(5), x = (float)p.x, y = (float)p.y;
+    unsigned e = 0;
+    if (x < band) e |= 1;
+    if (x >= width_ - band) e |= 4;
+    if (y < band) e |= 2;
+    if (y >= height_ - band) e |= 8;
+    return e;
+}
+
 LPCWSTR MarkupWindow::cursorAt(POINT p) {
+    if (const unsigned e = sizing_ ? sizing_ : edgeAt(p)) {
+        if ((e & 1 && e & 2) || (e & 4 && e & 8)) return IDC_SIZENWSE;
+        if ((e & 4 && e & 2) || (e & 1 && e & 8)) return IDC_SIZENESW;
+        return e & 5 ? IDC_SIZEWE : IDC_SIZENS;
+    }
     if (buttonAt(p)) return nullptr;
     for (const Button& b : barButtons())
         if (b.r.contains((float)p.x, (float)p.y)) return nullptr;
@@ -1128,6 +1188,12 @@ bool MarkupWindow::bodyMouse(UINT msg, POINT p) {
         }
         return false;
     case WM_MOUSEMOVE: {
+        if (sizing_) {
+            POINT now;
+            GetCursorPos(&now);
+            resizeTo(now);
+            return true;
+        }
         int h = 0;
         if (const Button* b = buttonAt(p)) h = b->id;
         for (const Button& b : barButtons())
@@ -1217,6 +1283,12 @@ bool MarkupWindow::bodyMouse(UINT msg, POINT p) {
         return true;
     }
     case WM_LBUTTONDOWN: {
+        if (const unsigned e = edgeAt(p)) {
+            sizing_ = e;
+            GetCursorPos(&sizeFrom_);
+            sizeRect_ = contentRect();
+            return true;
+        }
         if (const Button* b = buttonAt(p)) {
             pressed_ = b->id;
             invalidate();
@@ -1319,6 +1391,10 @@ bool MarkupWindow::bodyMouse(UINT msg, POINT p) {
         return true;
     }
     case WM_LBUTTONUP: {
+        if (sizing_) {
+            sizing_ = 0;
+            return true;
+        }
         if (pressed_) {
             const int id = pressed_;
             pressed_ = 0;
@@ -1705,6 +1781,138 @@ void MarkupWindow::done() {
     hide(true);
 }
 
+void MarkupWindow::onActivated(bool active) {
+    TahoeWindow::onActivated(active);
+    if (active && onActive) onActive();
+}
+
+std::vector<MenuTitle> MarkupWindow::menuTitles() {
+    auto item = [](std::wstring title, const wchar_t* shortcut, std::function<void()> fn, bool enabled = true, bool checked = false) {
+        MenuItem m;
+        m.title = std::move(title);
+        m.raw = true;
+        if (shortcut) m.shortcut = shortcut;
+        m.action = std::move(fn);
+        m.enabled = enabled;
+        m.checked = checked;
+        return m;
+    };
+    std::vector<MenuTitle> out;
+    MenuTitle app;
+    app.title = lang::tr(L"Разметка");
+    app.bold = true;
+    app.build = [this, item] {
+        return std::vector<MenuItem>{item(lang::tr(L"Закрыть «Разметку»"), nullptr, [this] { hide(true); })};
+    };
+    out.push_back(std::move(app));
+    MenuTitle file;
+    file.title = lang::tr(L"Файл");
+    file.build = [this, item] {
+        std::vector<MenuItem> v;
+        v.push_back(item(lang::tr(L"Сохранить"), L"Ctrl+S", [this] { saveNow(); }));
+        v.push_back(item(lang::tr(L"Сохранить как…"), L"Ctrl+Shift+S", [this] { saveAs(); }));
+        v.push_back(MenuItem::sep());
+        v.push_back(item(lang::tr(L"Показать в Проводнике"), nullptr, [this] {
+            if (PIDLIST_ABSOLUTE pidl = ILCreateFromPathW(path_.c_str())) {
+                SHOpenFolderAndSelectItems(pidl, 0, nullptr, 0);
+                ILFree(pidl);
+            }
+        }, !path_.empty()));
+        v.push_back(item(lang::tr(L"Закрепить поверх окон"), L"Ctrl+D", [this] { press(kPin, POINT{}); }));
+        v.push_back(MenuItem::sep());
+        v.push_back(item(lang::tr(L"Готово"), L"Enter", [this] { done(); }));
+        v.push_back(item(lang::tr(L"Закрыть"), L"Ctrl+W", [this] { hide(true); }));
+        return v;
+    };
+    out.push_back(std::move(file));
+    MenuTitle edit;
+    edit.title = lang::tr(L"Правка");
+    edit.build = [this, item] {
+        std::vector<MenuItem> v;
+        v.push_back(item(lang::trc(L"меню", L"Отменить"), L"Ctrl+Z", [this] { undo(false); }, !undo_.empty()));
+        v.push_back(item(lang::tr(L"Повторить"), L"Ctrl+Shift+Z", [this] { undo(true); }, !redo_.empty()));
+        v.push_back(MenuItem::sep());
+        v.push_back(item(lang::tr(L"Скопировать"), L"Ctrl+C", [this] { copyImage(); }));
+        v.push_back(item(lang::tr(L"Удалить"), L"Delete", [this] {
+            if (selected_ >= 0 && selected_ < (int)shapes_.size()) {
+                pushUndo();
+                shapes_.erase(shapes_.begin() + selected_);
+                selected_ = -1;
+                invalidate();
+            }
+        }, selected_ >= 0));
+        v.push_back(MenuItem::sep());
+        v.push_back(item(lang::tr(L"Текст на снимке"), nullptr, [this] { toggleLiveText(); }, true, liveText_));
+        v.push_back(item(lang::tr(L"Перевести"), nullptr, [this] { press(kTranslate, POINT{}); }));
+        MenuItem hide = item(lang::tr(L"Скрыть личное"), nullptr, nullptr);
+        hide.children.push_back(item(lang::tr(L"Почты, телефоны и карты"), nullptr, [this] { applyPrivacy(PrivacyLevel::Basic); }, true,
+                                     privacy_ == PrivacyLevel::Basic));
+        hide.children.push_back(item(lang::tr(L"Ещё имена, адреса, коды и пароли"), nullptr, [this] { applyPrivacy(PrivacyLevel::Strict); }, true,
+                                     privacy_ == PrivacyLevel::Strict));
+        hide.children.push_back(item(lang::tr(L"Весь текст"), nullptr, [this] { applyPrivacy(PrivacyLevel::All); }, true, privacy_ == PrivacyLevel::All));
+        hide.children.push_back(MenuItem::sep());
+        hide.children.push_back(item(lang::tr(L"Не скрывать"), nullptr, [this] { applyPrivacy(PrivacyLevel::Off); }, privacy_ != PrivacyLevel::Off));
+        v.push_back(hide);
+        v.push_back(MenuItem::sep());
+        v.push_back(item(lang::tr(L"Вернуть исходный снимок"), nullptr, [this] {
+            pushUndo();
+            shapes_.clear();
+            crop_ = D2D1::RectF(0, 0, (float)imgW_, (float)imgH_);
+            privacy_ = PrivacyLevel::Off;
+            selected_ = -1;
+            layout();
+            invalidate();
+        }, !shapes_.empty()));
+        return v;
+    };
+    out.push_back(std::move(edit));
+    MenuTitle tools;
+    tools.title = lang::tr(L"Инструменты");
+    tools.build = [this, item] {
+        std::vector<MenuItem> v;
+        int group = 0;
+        for (const ToolInfo& t : kTools) {
+            if (t.group != group) {
+                v.push_back(MenuItem::sep());
+                group = t.group;
+            }
+            const std::wstring key(1, t.key);
+            MenuItem m = item(lang::tr(t.name), nullptr, [this, tool = t.tool] { setTool(tool); }, true, t.tool == tool_);
+            m.shortcut = key;
+            m.icon = t.symbol;
+            v.push_back(m);
+        }
+        return v;
+    };
+    out.push_back(std::move(tools));
+    MenuTitle win;
+    win.title = lang::tr(L"Окно");
+    win.build = [this, item] {
+        return std::vector<MenuItem>{item(lang::tr(L"Свернуть"), nullptr, [this] { minimizeWindow(inputWindow()); }),
+                                     item(lang::tr(unzoomed_ ? L"Вернуть размер" : L"Во весь экран"), nullptr, [this] { onZoom(); })};
+    };
+    out.push_back(std::move(win));
+    return out;
+}
+
+void MarkupWindow::onZoom() {
+    // [A] зелёная: окно на всю рабочую область монитора, ещё раз — как было
+    const RECT cur = contentRect();
+    RECT next = monitor_.work;
+    if (unzoomed_) {
+        next = *unzoomed_;
+        unzoomed_.reset();
+    } else {
+        unzoomed_ = cur;
+    }
+    reshow(next);
+    width_ = (float)(next.right - next.left);
+    height_ = (float)(next.bottom - next.top);
+    updateHitRegion();
+    layout();
+    invalidate();
+}
+
 void MarkupWindow::saveNow() {
     if (path_.empty()) { // снимок без файла (из закреплённого) — «Сохранить как…»
         saveAs();
@@ -1960,6 +2168,18 @@ void MarkupWindow::testDrag(D2D1_POINT_2F from, D2D1_POINT_2F to) {
 }
 
 void MarkupWindow::testClick(D2D1_POINT_2F at) { testDrag(at, at); }
+
+float MarkupWindow::testBarTextRoom() const {
+    const auto& m = env_.cfg->theme().markup;
+    const RectF r = barRect();
+    float right = r.right() - pt(14);
+    for (const Button& b : barButtons()) right = std::min(right, b.r.x - pt(6));
+    const Font f = design().font(m.barText, scale(), DWRITE_FONT_WEIGHT_MEDIUM);
+    auto lay = design().layoutRaw(f, barText_, 100000, f.lineHeight);
+    DWRITE_TEXT_METRICS tm{};
+    if (lay) lay->GetMetrics(&tm);
+    return (right - (r.x + pt(14))) - tm.widthIncludingTrailingWhitespace;
+}
 
 void MarkupWindow::testType(const std::wstring& text) {
     for (wchar_t c : text) bodyKey(WM_CHAR, c);

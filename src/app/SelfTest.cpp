@@ -5360,6 +5360,9 @@ void App::startSelfTest() {
     S.push_back({1300, [=]() mutable {
         check(captureState_ == CaptureState::Choosing, "loupe: the frozen screen is open");
         captureOverlay_.testMove(mkPointAt(0.5f, 0.5f));
+    }});
+    S.push_back({250, [=]() mutable {
+        saveScreenPng(dev_, monitors_.front().rect, dir + L"loupe-screen.png"); // лупа — на замёрзшем экране у курсора
         captureKey(3, 'C');
         check(copiedForTest_.size() == 7 && copiedForTest_[0] == L'#', "loupe: C copies the colour under the cursor (" + narrow(copiedForTest_) + ")");
         // Область — для «прошлой области» (Ctrl+Shift+Print Screen)
@@ -5453,6 +5456,133 @@ void App::startSelfTest() {
         cfg_.islandForTest() = IslandTheme{};
         island_.testReset();
         island_.configChanged();
+    }});
+    // [M 02.11, вылет у пользователя] Картинка без текста: Live Text вкл → распознавание → выкл → вкл, двойное нажатие подряд,
+    // перевод и «Скрыть личное» на ней же. Было: пустой список строк Live Text → CreateGeometryGroup(nullptr, 0) → чтение по
+    // нулевому адресу в d2d1 (дамп пользователя: D2DFactory::CreateGeometryGroup+0x92 из MarkupWindow::drawBody)
+    auto blankSource = std::make_shared<std::wstring>(dir + L"markup-blank.png");
+    S.push_back({200, [=]() mutable {
+        const UINT W = 544, H = 404;
+        std::vector<uint8_t> px((size_t)W * H * 4);
+        for (UINT y = 0; y < H; ++y)
+            for (UINT x = 0; x < W; ++x) {
+                uint8_t* p = px.data() + ((size_t)y * W + x) * 4;
+                p[0] = (uint8_t)(140 + 100 * x / W); // как обои Tahoe: плавный переход без надписей
+                p[1] = (uint8_t)(120 + 60 * y / H);
+                p[2] = (uint8_t)(230 - 80 * x / W);
+                p[3] = 255;
+            }
+        exportShot(px, W, H, *blankSource, false);
+    }});
+    S.push_back({700, [=]() mutable {
+        *markupWin = openMarkup(*blankSource);
+        check(*markupWin && (*markupWin)->isOpen(), "a picture without text opens in Markup");
+        if (*markupWin) (*markupWin)->testPress(MarkupWindow::kLiveText);
+    }});
+    S.push_back({900, [=]() mutable {
+        MarkupWindow* mw = *markupWin;
+        if (!mw) return;
+        check(mw->testScanReady() && mw->testTextLines() == 0 && mw->testLiveTextOn(), "Live Text on a picture without text: recognized, no lines, the window is drawn");
+        mw->requestSnapshot(dir + L"markup-blank-livetext.png", nullptr);
+        requestFrame();
+    }});
+    S.push_back({300, [=]() mutable {
+        MarkupWindow* mw = *markupWin;
+        if (!mw) return;
+        mw->testPress(MarkupWindow::kLiveText); // выкл
+        mw->testPress(MarkupWindow::kLiveText); // и сразу вкл — двойное нажатие подряд
+    }});
+    S.push_back({150, [=]() mutable {
+        MarkupWindow* mw = *markupWin;
+        if (!mw) return;
+        mw->testPress(MarkupWindow::kLiveText);
+        mw->testPress(MarkupWindow::kLiveText);
+        mw->testPress(MarkupWindow::kLiveText);
+        mw->testPress(MarkupWindow::kLiveText); // четыре подряд — снова включён
+    }});
+    S.push_back({300, [=]() mutable {
+        MarkupWindow* mw = *markupWin;
+        if (!mw) return;
+        check(mw->isOpen() && mw->testLiveTextOn(), "Live Text on / off / on and a quick double press: still drawing, no crash");
+        mw->testPress(MarkupWindow::kTranslate); // переводить нечего — без сети
+        check(mw->testBarText() == lang::tr(L"Переводить нечего"), "Translate on a picture without text: «Nothing to Translate»");
+    }});
+    S.push_back({300, [=]() mutable {
+        MarkupWindow* mw = *markupWin;
+        if (!mw) return;
+        mw->testPrivacy(PrivacyLevel::Basic);
+        check(mw->testBlurShapes() == 0 && mw->testBarText() == lang::tr(L"Личных данных не нашлось"), "Hide personal data on it: nothing found, nothing blurred");
+        mw->testPrivacy(PrivacyLevel::All);
+        check(mw->testBlurShapes() == 0, "…«all text» too");
+        // «Скопировано» — ширины хватает на английском и русском («Copi…» на английском)
+        mw->testPress(MarkupWindow::kCopy);
+        check(mw->testBarTextRoom() >= 0, "the «Copied» bar fits its text (" + std::to_string(mw->testBarTextRoom()) + " px to spare)");
+        mw->testPress(MarkupWindow::kLiveText);
+    }});
+    S.push_back({600, [=]() mutable {
+        MarkupWindow* mw = *markupWin;
+        if (!mw) return;
+        mw->requestSnapshot(dir + L"markup-window.png", nullptr);
+        requestFrame();
+        // Края тянутся, зелёная кнопка — на весь экран и обратно
+        const RECT r0 = mw->contentRect();
+        mw->testResize(120, 60);
+        const RECT r1 = mw->contentRect();
+        check(r1.right - r0.right == 120 && r1.bottom - r0.bottom == 60 && r1.left == r0.left, "Markup: dragging the corner resizes the window");
+        mw->testZoom();
+        const RECT r2 = mw->contentRect();
+        mw->testZoom();
+        const RECT r3 = mw->contentRect();
+        check(r2.right - r2.left > r1.right - r1.left && EqualRect(&r3, &r1), "Markup: the green button fills the screen and back");
+        // Строка меню, пока «Разметка» активна, — её меню (свои окна WinEvent не видит — окно сообщает само)
+        activateWindowNow(mw->inputWindow());
+        updateAppMenus(mw->inputWindow());
+        MenuBar* bar = primaryBar();
+        check(bar && bar->titleCount() >= 5 && bar->titleText(1) == lang::tr(L"Разметка"), "the menu bar shows Markup's menus while it is active");
+    }});
+    // «Джинн» своего окна: Dock снимает визуальное окно (у окна ввода картинки нет — было: окно «просто исчезало»)
+    S.push_back({900, [=]() mutable {
+        MarkupWindow* mw = *markupWin;
+        if (!mw) return;
+        captures_.want(mw->inputWindow());
+    }});
+    S.push_back({600, [=]() mutable {
+        MarkupWindow* mw = *markupWin;
+        if (!mw) return;
+        const WindowCapture* c = captures_.get(mw->inputWindow());
+        check(c && c->frameCount() > 0 && !captures_.frameLooksBlank(mw->inputWindow()), "the Markup window's capture shows its picture (not the empty input window)");
+        *shapesAt = (int)dock_.testInfo().windowItems;
+        cfg_.setMinimizeForTest();
+        const RECT wr = mw->contentRect();
+        note("markup window at " + std::to_string(wr.left) + "," + std::to_string(wr.top) + "-" + std::to_string(wr.right) + "," + std::to_string(wr.bottom));
+        minimizeWindow(mw->inputWindow()); // как жёлтая кнопка
+    }});
+    // Начало «Джинна»: картинка окна ещё на месте окна — её углы (за скруглением не должно быть тени окна)
+    S.push_back({30, [=]() mutable { saveScreenPng(dev_, dockMonitor_.rect, dir + L"genie-markup-start-screen.png"); }});
+    S.push_back({120, [=]() mutable {
+        if (Backdrop::wallpaperOverridden()) note("genie of Markup: skipped with --backdrop");
+        else check(dock_.testInfo().genie, "Markup minimizes into the Dock with the genie");
+        saveScreenPng(dev_, dockMonitor_.rect, dir + L"genie-markup-150ms-screen.png");
+    }});
+    S.push_back({1100, [=]() mutable {
+        MarkupWindow* mw = *markupWin;
+        if (!mw) return;
+        check(IsIconic(mw->inputWindow()) && !IsWindowVisible(mw->visualWindow()), "…the window is minimized, its picture hidden with it");
+        if (!Backdrop::wallpaperOverridden()) check((int)dock_.testInfo().windowItems == *shapesAt + 1, "…and its thumbnail is in the Dock");
+        activateWindow(mw->inputWindow()); // как щелчок по миниатюре
+    }});
+    S.push_back({150, [=]() mutable {
+        if (!Backdrop::wallpaperOverridden()) check(dock_.testInfo().genie, "restoring Markup from the Dock plays the genie backwards");
+        saveScreenPng(dev_, dockMonitor_.rect, dir + L"genie-markup-restore-150ms-screen.png");
+    }});
+    S.push_back({1100, [=]() mutable {
+        MarkupWindow* mw = *markupWin;
+        if (!mw) return;
+        check(!IsIconic(mw->inputWindow()) && IsWindowVisible(mw->visualWindow()), "…and Markup is back");
+        mw->testPress(MarkupWindow::kLiveText);
+        mw->testUndo(false);
+        mw->hide(false);
+        cfg_.setMinimizeForTest(false);
     }});
 
     section("island-downloads");

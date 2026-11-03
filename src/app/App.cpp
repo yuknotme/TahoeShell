@@ -307,7 +307,7 @@ Dock::Env App::dockEnv(Dock* dock) {
     env.windowGrid = [this](HWND h, const RECT& part, std::vector<uint8_t>& grid) {
         RECT wr{}, vis{};
         if (!GetWindowRect(h, &wr)) return false;
-        if (FAILED(DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &vis, sizeof(vis)))) vis = wr;
+        vis = visibleFrame(h, wr);
         return captures_.frameGrid(h, wr, vis, part, Dock::kRevealGridCols, Dock::kRevealGridRows, grid);
     };
     env.setUser = [this](const std::string& path, Json value) {
@@ -632,6 +632,26 @@ void App::updateAppMenus(HWND foreground) {
         for (auto& b : bars_)
             if (!foreground) foreground = topAppWindowOn(b->monitor().handle);
     }
+    // «Разметка» — своё окно оболочки со своим меню [≈ Mac]: логотип и её заголовки
+    if (foreground && pid == GetCurrentProcessId())
+        for (auto& m : markups_)
+            if (m->isOpen() && m->inputWindow() == foreground) {
+                if (menus_.tracking() && !trayMenu_.shown) menus_.closeAll(false);
+                menuWindow_ = foreground;
+                AppContext ctx;
+                ctx.hwnd = foreground;
+                ctx.app = identifyWindow(foreground);
+                ctx.name = lang::tr(L"Разметка");
+                std::vector<MenuTitle> titles;
+                auto base = provider_.build(ctx);
+                if (!base.empty()) titles.push_back(std::move(base.front())); // логотип
+                for (auto& t : m->menuTitles()) titles.push_back(std::move(t));
+                for (auto& b : bars_) {
+                    b->setDesktopActive(false);
+                    b->setTitles(titles);
+                }
+                return;
+            }
     if (skip) return;
     HWND root = foreground ? GetAncestor(foreground, GA_ROOTOWNER) : nullptr;
     if (!root) root = foreground;

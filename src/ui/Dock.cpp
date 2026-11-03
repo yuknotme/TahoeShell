@@ -156,8 +156,7 @@ constexpr int kThumbMax = 384;
 bool printWindowImage(HWND hwnd, IconImage& out) {
     RECT wr{};
     if (!GetWindowRect(hwnd, &wr) || IsIconic(hwnd)) return false;
-    RECT fb = wr;
-    DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &fb, sizeof(fb));
+    const RECT fb = visibleFrame(hwnd, wr);
     const int W = wr.right - wr.left, H = wr.bottom - wr.top;
     if (W <= 0 || H <= 0) return false;
     HDC screen = GetDC(nullptr);
@@ -3067,7 +3066,7 @@ bool Dock::prepareMinimize(HWND window, DWORD timeoutMs) {
     // Окно ещё на экране: где оно сейчас (развёрнутое — по рабочей области, без невидимых рамок)
     RECT wr{}, vis{};
     if (!why && !GetWindowRect(window, &wr)) why = "no window rect";
-    if (FAILED(DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &vis, sizeof(vis)))) vis = wr;
+    vis = visibleFrame(window, wr);
     if (!why) measureBorder(window, wr, vis);
     const RECT shown = onScreenPart(vis);
     ComPtr<ID3D11Texture2D> frame;
@@ -3195,7 +3194,7 @@ void Dock::armedMoved() {
     if (!w || w != armedPlaces_[0].hwnd || IsIconic(w)) return;
     RECT wr{}, vis{};
     if (!GetWindowRect(w, &wr)) return;
-    if (FAILED(DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &vis, sizeof(vis)))) vis = wr;
+    vis = visibleFrame(w, wr);
     armedPlaces_[0].wr = wr;
     armedPlaces_[0].vis = vis;
     measureBorder(w, wr, vis);
@@ -3276,7 +3275,7 @@ void Dock::preparedMoved() {
     if (!w || IsIconic(w) || genie_.active()) return;
     RECT wr{}, vis{};
     if (!GetWindowRect(w, &wr)) return;
-    if (FAILED(DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &vis, sizeof(vis)))) vis = wr;
+    vis = visibleFrame(w, wr);
     // Нажали не «Свернуть», а «Развернуть» (или окно сдвинули): картинка на старом месте не нужна — сразу прочь, а не через
     // 0.25 с после отпускания
     const RECT shown = onScreenPart(vis);

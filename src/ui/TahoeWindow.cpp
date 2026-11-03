@@ -2,6 +2,7 @@
 #include "design/Design.h"
 #include "platform/IconLoader.h"
 #include "platform/Launcher.h"
+#include "platform/WindowCapture.h"
 #include "render/Draw2D.h"
 
 namespace tahoe {
@@ -25,6 +26,9 @@ void TahoeWindow::openWindow(const MonitorInfo& monitor, SIZE sizePt, std::optio
     show(RECT{x, y, x + w, y + h}, monitor, backdrop);
     width_ = (float)w;
     height_ = (float)h;
+    // Форма углов — «Джинну» (свёрнутое окно — картинка по форме окна, без тени за углами)
+    SetPropW(inputWindow(), kCornerRadiusProp, (HANDLE)(INT_PTR)std::lround(windowRadius() * 100));
+    SetPropW(inputWindow(), kCornerExponentProp, (HANDLE)(INT_PTR)std::lround(env_.cfg->theme().cornerExponent * 100));
     updateHitRegion();
     invalidate();
 }
@@ -39,6 +43,10 @@ void TahoeWindow::setHeightPt(float hPt) {
     updateHitRegion();
     invalidate();
 }
+
+float TahoeWindow::windowRadius() const { return pt(radiusPt_ > 0 ? radiusPt_ : env_.cfg->theme().desktopWindows.radius); }
+
+float TahoeWindow::trafficX() const { return pt(trafficXPt_ > 0 ? trafficXPt_ : env_.cfg->theme().desktopWindows.trafficX); }
 
 float TahoeWindow::titleHeight() const {
     const auto& d = env_.cfg->theme().desktopWindows;
@@ -87,7 +95,7 @@ void TahoeWindow::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const B
     s.shadowSigma = d.shadow[1];
     s.shadowOffsetY = d.shadow[2];
     s.shadowSpread = d.shadow[3];
-    glassShape(rtv, w, h, bg, s, r, pt(d.radius) * k, appearOpacity(a), 0);
+    glassShape(rtv, w, h, bg, s, r, windowRadius() * k, appearOpacity(a), 0);
 }
 
 float TahoeWindow::shadowExtentPt() const {
@@ -116,7 +124,7 @@ void TahoeWindow::drawContent(ID2D1DeviceContext* d2d, float a) {
     // к боковой), углы — те же «непрерывные», что у стекла окна
     {
         const bool dark = env_.cfg->isDark();
-        const float r = P(d.radius), lw = std::max(1.0f, std::round(P(1)));
+        const float r = windowRadius(), lw = std::max(1.0f, std::round(P(1)));
         auto* f = env_.dev->d2dFactory.Get();
         if (auto out = makeContinuousRect(f, D2D1::RectF(-lw / 2, -lw / 2, width_ + lw / 2, height_ + lw / 2), r + lw / 2,
                                           env_.cfg->theme().cornerExponent))
@@ -146,9 +154,9 @@ void TahoeWindow::drawContent(ID2D1DeviceContext* d2d, float a) {
     // [M] Серые кнопки — полупрозрачные: обои под окном окрашивают их так же, как фон (88/72/40 над 48/36/10)
     const Color gray = dark ? Color{1, 1, 1, d.trafficGrayDark} : Color{0, 0, 0, d.trafficGrayLight};
     for (int i = 0; i < count; ++i) {
-        const float cx = P(d.trafficX) + i * P(d.trafficPitch);
-        // Зелёная («во весь экран») у этих окон недоступна — как у окон, которые нельзя развернуть
-        const bool disabled = i == 2 || (i == 1 && !minimizable_);
+        const float cx = trafficX() + i * P(d.trafficPitch);
+        // Зелёная («во весь экран») у этих окон недоступна — как у окон, которые нельзя развернуть (кроме zoomable_)
+        const bool disabled = (i == 2 && !zoomable_) || (i == 1 && !minimizable_);
         const bool lit = (active_ || trafficHover_) && !disabled;
         if (!lit) { // серая — ровная, без кромки
             d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), dia / 2, dia / 2), col(gray, a));
@@ -167,8 +175,25 @@ void TahoeWindow::drawContent(ID2D1DeviceContext* d2d, float a) {
         if (i == 0) {
             d2d->DrawLine(D2D1::Point2F(cx - k, cy - k), D2D1::Point2F(cx + k, cy + k), g, sw);
             d2d->DrawLine(D2D1::Point2F(cx - k, cy + k), D2D1::Point2F(cx + k, cy - k), g, sw);
-        } else {
+        } else if (i == 1) {
             d2d->DrawLine(D2D1::Point2F(cx - k * 1.2f, cy), D2D1::Point2F(cx + k * 1.2f, cy), g, sw);
+        } else {
+            // [A] зелёная — две стрелки по диагонали («во весь экран»)
+            ComPtr<ID2D1PathGeometry> geo;
+            ComPtr<ID2D1GeometrySink> sink;
+            const float q = dia * 0.24f, gap = dia * 0.05f;
+            if (SUCCEEDED(env_.dev->d2dFactory->CreatePathGeometry(&geo)) && SUCCEEDED(geo->Open(&sink))) {
+                sink->BeginFigure(D2D1::Point2F(cx - q, cy - q), D2D1_FIGURE_BEGIN_FILLED);
+                sink->AddLine(D2D1::Point2F(cx + q * 0.55f - gap, cy - q));
+                sink->AddLine(D2D1::Point2F(cx - q, cy + q * 0.55f - gap));
+                sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+                sink->BeginFigure(D2D1::Point2F(cx + q, cy + q), D2D1_FIGURE_BEGIN_FILLED);
+                sink->AddLine(D2D1::Point2F(cx - q * 0.55f + gap, cy + q));
+                sink->AddLine(D2D1::Point2F(cx + q, cy - q * 0.55f + gap));
+                sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+                sink->Close();
+                d2d->FillGeometry(geo.Get(), g);
+            }
         }
     }
     // Заголовок по центру: значок и текст (у панели — мельче и тусклее); у окна с панелью инструментов его рисует наследник
@@ -176,7 +201,7 @@ void TahoeWindow::drawContent(ID2D1DeviceContext* d2d, float a) {
     Font f = design().font(panel_ ? d.panelTitleSize : d.titleSize, scale(), DWRITE_FONT_WEIGHT_SEMI_BOLD);
     const float tw = titleRaw_ ? design().measureRaw(f, title_) : design().measure(f, title_);
     const float icon = titleIcon_ ? P(d.titleSize + 3) : 0, gap = titleIcon_ ? P(5) : 0;
-    const float x0 = std::max(P(d.trafficX) + P(d.trafficPitch) * count, (width_ - tw - icon - gap) / 2);
+    const float x0 = std::max(trafficX() + P(d.trafficPitch) * count, (width_ - tw - icon - gap) / 2);
     if (titleIcon_) d2d->DrawBitmap(titleIcon_.Get(), D2D1::RectF(x0, cy - icon / 2, x0 + icon, cy + icon / 2), a);
     const Color tc = panel_ || !active_ ? pal.tertiaryLabel : pal.secondaryLabel;
     const D2D1_RECT_F tr = D2D1::RectF(x0 + icon + gap, 0, width_ - P(8), titleHeight());
@@ -189,15 +214,17 @@ std::vector<RECT> TahoeWindow::hitRects() { return {RECT{0, 0, (LONG)std::ceil(w
 RectF TahoeWindow::trafficRect() const {
     const auto& d = env_.cfg->theme().desktopWindows;
     const int count = panel_ ? 1 : 3;
-    return RectF{pt(d.trafficX) - pt(d.traffic) / 2 - pt(3), trafficCy() - pt(d.traffic) / 2 - pt(3),
+    return RectF{trafficX() - pt(d.traffic) / 2 - pt(3), trafficCy() - pt(d.traffic) / 2 - pt(3),
                  pt(d.trafficPitch) * (count - 1) + pt(d.traffic) + pt(6), pt(d.traffic) + pt(6)};
 }
 
 int TahoeWindow::trafficAt(float x, float y) const {
     const auto& d = env_.cfg->theme().desktopWindows;
-    const int count = panel_ || !minimizable_ ? 1 : 2; // зелёная недоступна (и жёлтая, если окно не сворачивается)
+    // зелёная недоступна (кроме zoomable_), жёлтая — если окно не сворачивается
+    const int count = panel_ ? 1 : zoomable_ ? 3 : !minimizable_ ? 1 : 2;
     for (int i = 0; i < count; ++i) {
-        const float cx = pt(d.trafficX) + i * pt(d.trafficPitch), cy = trafficCy();
+        if (i == 1 && !minimizable_) continue;
+        const float cx = trafficX() + i * pt(d.trafficPitch), cy = trafficCy();
         if (std::hypot(x - cx, y - cy) <= pt(d.traffic) * 0.5f + pt(2)) return i;
     }
     return -1;
@@ -250,6 +277,7 @@ void TahoeWindow::onMouse(UINT msg, POINT p) {
             invalidate();
             if (trafficAt(fx, fy) == was) {
                 if (was == 0) hide(true);
+                else if (was == 2) onZoom();
                 else minimizeWindow(inputWindow()); // анимацию Windows — заранее выключить: «Джинн» свой
             }
             return;

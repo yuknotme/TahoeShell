@@ -1654,6 +1654,8 @@
   // нет — по соседним окнам оболочки]. Размеры — pt; толщины, кегли и размытие — точки картинки (снимок 100 % = экран)
   "markup": {
     "toolbarHeight": 52, "toolsHeight": 44, // верхняя панель (светофор — по центру её высоты) и строка инструментов
+    // [M] как окна «Системных настроек» (prefs.windowRadius, светофор 8 + 18): угол 32.5, светофор концентричен углу — в 26 от краёв
+    "windowRadius": 32.5, "trafficX": 26,
     "button": 30, "buttonIcon": 15, "buttonRadius": 8, "buttonGap": 2, "groupGap": 12,
     "doneHeight": 26, "donePad": 14, "doneText": 13, "titleSize": 13, "subtitleSize": 11,
     "canvasPad": 18, "minWidth": 760, "minHeight": 460, "screenFraction": 0.82,

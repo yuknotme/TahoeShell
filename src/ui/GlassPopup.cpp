@@ -1,4 +1,5 @@
 #include "platform/CaptureVisibility.h"
+#include "platform/WindowCapture.h"
 #include "ui/GlassPopup.h"
 #include "core/Lang.h"
 #include "core/Log.h"
@@ -143,6 +144,9 @@ void GlassPopup::ensureWindows() {
                                nullptr, nullptr, inst, this);
         visual_ = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                                   kVisualClass, L"", WS_POPUP, 0, 0, 1, 1, hit_, nullptr, inst, this);
+        // Окно ввода пустое (картинка — у визуального): «Джинн», миниатюра в Dock и стекло под окнами снимают визуальное
+        // (platform/WindowCapture, свойство kVisualWindowProp)
+        SetPropW(hit_, kVisualWindowProp, visual_);
     } else {
         const DWORD common = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP;
         visual_ = CreateWindowExW(common | WS_EX_LAYERED | WS_EX_TRANSPARENT, kVisualClass, L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, inst, this);
@@ -162,6 +166,9 @@ void GlassPopup::destroy() {
     hide(false);
     if (backdrop_ && regions_.count(backdrop_)) backdrop_->setRegionRect(regions_[backdrop_], RECT{});
     surface_.destroy();
+    if (hit_) {
+        for (const wchar_t* prop : {kVisualWindowProp, kVisualMarginProp, kCornerRadiusProp, kCornerExponentProp}) RemovePropW(hit_, prop);
+    }
     for (HWND w : {visual_, hit_})
         if (w) DestroyWindow(w);
     visual_ = hit_ = nullptr;
@@ -184,6 +191,7 @@ void GlassPopup::show(const RECT& content, const MonitorInfo& monitor, Backdrop*
     margin_ = std::max(margin_, std::ceil(shadowExtentPt() * scale_));
     content_ = content;
     int m = (int)margin_;
+    if (windowMode && hit_) SetPropW(hit_, kVisualMarginProp, (HANDLE)(INT_PTR)m); // «Джинн» и миниатюра — без поля под тень
     window_ = RECT{content.left - m, content.top - m, content.right + m, content.bottom + m};
     int w = window_.right - window_.left, h = window_.bottom - window_.top;
     for (HWND hw : {visual_, hit_})

@@ -1000,6 +1000,9 @@ struct AccentSwatch {
 // точки картинки (снимок при 100 % — как на экране)
 struct MarkupTheme {
     float toolbarHeight = 52;   // верхняя панель (светофор — по центру её высоты), [≈] панели инструментов Tahoe
+    // [M] окно с панелью инструментов Tahoe — как «Системные настройки»: угол 32.5 («непрерывный», у Apple 26), светофор
+    // концентричен углу — середина первой кнопки в 26 от левого края (и по центру панели высотой 52 — в 26 от верха)
+    float windowRadius = 32.5f, trafficX = 26;
     float toolsHeight = 44;     // строка инструментов под ней
     float button = 30, buttonIcon = 15, buttonRadius = 8, buttonGap = 2, groupGap = 12;
     float doneHeight = 26, donePad = 14, doneText = 13, titleSize = 13, subtitleSize = 11;
@@ -1015,7 +1018,7 @@ struct MarkupTheme {
     float textOverlay = 0.45f;                                         // Live Text: насколько темнеет картинка вокруг строк
     float pinCorner = 10, pinMin = 80;                                 // закреплённый снимок: угол и наименьшая сторона, pt
     template <class F> void eachFloat(F&& f) {
-        f("toolbarHeight", toolbarHeight); f("toolsHeight", toolsHeight); f("button", button); f("buttonIcon", buttonIcon);
+        f("toolbarHeight", toolbarHeight); f("windowRadius", windowRadius); f("trafficX", trafficX); f("toolsHeight", toolsHeight); f("button", button); f("buttonIcon", buttonIcon);
         f("buttonRadius", buttonRadius); f("buttonGap", buttonGap); f("groupGap", groupGap); f("doneHeight", doneHeight);
         f("donePad", donePad); f("doneText", doneText); f("titleSize", titleSize); f("subtitleSize", subtitleSize);
         f("canvasPad", canvasPad); f("minWidth", minWidth); f("minHeight", minHeight); f("screenFraction", screenFraction);

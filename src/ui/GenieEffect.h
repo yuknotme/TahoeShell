@@ -143,6 +143,7 @@ private:
     ComPtr<ID3D11ShaderResourceView> frameSrv_;
     RECT crop_{}, from_{}, to_{};
     float radius_ = 0; // скругление углов окна на экране, px (cornerRadius): по нему обрезаются углы картинки
+    float exponent_ = 2; // форма угла: 2 — дуга (Windows 11), больше — суперэллипс окон оболочки («непрерывный» угол)
     DockEdge edge_ = DockEdge::Bottom;
     double time_ = 0;
     bool active_ = false;

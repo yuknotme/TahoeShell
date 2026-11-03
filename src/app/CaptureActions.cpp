@@ -675,6 +675,7 @@ MarkupWindow* App::openMarkup(const std::wstring& path, std::vector<uint8_t> bgr
             recognizeText(std::move(px), pw, ph, cfg_.theme().island.ocrScale, wnd_, tag);
         };
         win->onTranslate = [this](std::vector<std::wstring> lines, WPARAM tag) { translateLines(std::move(lines), wnd_, tag); };
+        win->onActive = [this, win] { updateAppMenus(win->inputWindow()); };
     }
     win->activateOnShow = systemTouchAllowed(); // самопроверка: окно не отнимает фокус у пользователя
     win->setTesting(!systemTouchAllowed());

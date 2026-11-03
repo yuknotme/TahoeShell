@@ -1,4 +1,5 @@
 #include "ui/GenieEffect.h"
+#include "platform/WindowCapture.h"
 #include "platform/WindowAnimations.h"
 #include "core/Log.h"
 #include "platform/CaptureVisibility.h"
@@ -44,9 +45,10 @@ void avoidFullscreen(RECT& r) {
         (LPARAM)&r);
 }
 
-// alpha: x — прозрачность картинки, yz — размер кадра окна в px, w — скругление его углов в px (0 — прямые)
+// alpha: x — прозрачность картинки, yz — размер кадра окна в px, w — скругление его углов в px (0 — прямые); shape.x —
+// показатель угла (2 — дуга, у окон оболочки — суперэллипс |x|ⁿ + |y|ⁿ = rⁿ, как render/Draw2D makeContinuousRect)
 constexpr char kGenieHlsl[] = R"(
-cbuffer CB : register(b0) { float4 alpha; };
+cbuffer CB : register(b0) { float4 alpha; float4 shape; };
 struct VSIn { float2 pos : POSITION; float2 uv : TEXCOORD0; float2 local : TEXCOORD1; };
 struct VSOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; float2 local : TEXCOORD1; };
 VSOut VSMain(VSIn i) { VSOut o; o.pos = float4(i.pos, 0, 1); o.uv = i.uv; o.local = i.local; return o; }
@@ -66,7 +68,9 @@ float4 PSMain(VSOut i) : SV_Target {
     // заголовком — непрозрачный цвет окна), и из-под скруглённых углов окна был виден квадрат. Расстояние — в px кадра
     float2 px = i.local * alpha.yz;
     float2 inCorner = max(alpha.w - min(px, alpha.yz - px), 0);
-    cover *= alpha.w > 0 ? saturate(alpha.w - length(inCorner) + 0.5) : 1;
+    float n = max(shape.x, 1);
+    float dist = n == 2 ? length(inCorner) : pow(pow(inCorner.x, n) + pow(inCorner.y, n), 1 / n);
+    cover *= alpha.w > 0 ? saturate(alpha.w - dist + 0.5) : 1;
     float a = saturate((c.a - 0.02) / 0.08) * cover * alpha.x;
     return float4(c.rgb / max(c.a, 1e-4) * a, a);
 }
@@ -86,9 +90,15 @@ void setTransitions(HWND w, bool on) { winanim::setForWindow(w, on); }
 // сворачиванием из-под углов окна виден квадрат — в кадре захвата скругления нет (--genie-lab «corners»: у окна с рамкой
 // за углом полупрозрачный чёрный, a15–47; у окна со своим заголовком — непрозрачный цвет окна).
 // TAHOE_LAB_SQUARE_PICTURE — без скругления, как раньше (--genie-lab: сравнение «corner leak»)
-float cornerRadius(HWND w) {
+float cornerRadius(HWND w, float* exponent = nullptr) {
     static const bool square = GetEnvironmentVariableW(L"TAHOE_LAB_SQUARE_PICTURE", nullptr, 0) > 0;
+    if (exponent) *exponent = 2;
     if (!w || square || IsZoomed(w)) return 0;
+    // Окно оболочки (TahoeWindow): свой «непрерывный» угол — из свойств окна
+    if (const INT_PTR r = (INT_PTR)GetPropW(w, kCornerRadiusProp); r > 0) {
+        if (exponent) *exponent = std::max(1.0f, (float)(INT_PTR)GetPropW(w, kCornerExponentProp) / 100.0f);
+        return (float)r / 100.0f;
+    }
     WINDOWPLACEMENT wp{sizeof(wp)};
     if (IsIconic(w) && GetWindowPlacement(w, &wp) && (wp.flags & WPF_RESTORETOMAXIMIZED)) return 0;
     DWM_WINDOW_CORNER_PREFERENCE pref = DWMWCP_DEFAULT;
@@ -210,7 +220,7 @@ bool GenieEffect::ensurePipeline() {
     D3D11_SUBRESOURCE_DATA init{idx.data(), 0, 0};
     if (FAILED(d3d->CreateBuffer(&id, &init, &ib_))) return false;
     D3D11_BUFFER_DESC cd{};
-    cd.ByteWidth = 16;
+    cd.ByteWidth = 32;
     cd.Usage = D3D11_USAGE_DYNAMIC;
     cd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     cd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
@@ -323,7 +333,7 @@ bool GenieEffect::standBy(HWND window, ComPtr<ID3D11Texture2D> frame, const RECT
     frame_ = std::move(frame);
     frameSrv_ = std::move(srv);
     crop_ = crop;
-    radius_ = cornerRadius(window);
+    radius_ = cornerRadius(window, &exponent_);
     from_ = to_ = from;
     edge_ = DockEdge::Bottom;
     reverse_ = false;
@@ -557,7 +567,7 @@ bool GenieEffect::prepare(HWND window, ComPtr<ID3D11Texture2D> frame, const RECT
     frame_ = std::move(frame);
     frameSrv_ = std::move(srv);
     crop_ = crop;
-    radius_ = cornerRadius(window);
+    radius_ = cornerRadius(window, &exponent_);
     from_ = to_ = from;
     edge_ = DockEdge::Bottom;
     time_ = 0;
@@ -630,7 +640,7 @@ bool GenieEffect::startReverse(ComPtr<ID3D11Texture2D> frame, const RECT& crop, 
     frame_ = std::move(frame);
     frameSrv_ = std::move(srv);
     crop_ = crop;
-    radius_ = cornerRadius(window);
+    radius_ = cornerRadius(window, &exponent_);
     from_ = to;
     to_ = from;
     edge_ = edge;
@@ -665,7 +675,7 @@ void GenieEffect::start(ComPtr<ID3D11Texture2D> frame, const RECT& crop, const R
     frameSrv_.Reset();
     if (FAILED(dev_->d3d->CreateShaderResourceView(frame_.Get(), nullptr, &frameSrv_))) return;
     crop_ = crop;
-    radius_ = cornerRadius(window);
+    radius_ = cornerRadius(window, &exponent_);
     from_ = from;
     to_ = to;
     edge_ = edge;
@@ -824,8 +834,8 @@ bool GenieEffect::draw(ID3D11RenderTargetView* rtv, UINT w, UINT h, const RECT& 
     memcpy(m.pData, verts.data(), verts.size() * sizeof(float));
     ctx->Unmap(vb_.Get(), 0);
     // В самом конце картинка тает — её место уже заняла миниатюра в Dock
-    float alpha[4] = {t > (float)g.fadeStart ? 1.0f - (t - (float)g.fadeStart) / (1.0f - (float)g.fadeStart) : 1.0f,
-                      (float)std::max<LONG>(1, crop_.right - crop_.left), (float)std::max<LONG>(1, crop_.bottom - crop_.top), radius_};
+    float alpha[8] = {t > (float)g.fadeStart ? 1.0f - (t - (float)g.fadeStart) / (1.0f - (float)g.fadeStart) : 1.0f,
+                      (float)std::max<LONG>(1, crop_.right - crop_.left), (float)std::max<LONG>(1, crop_.bottom - crop_.top), radius_, exponent_, 0, 0, 0};
     if (FAILED(ctx->Map(cb_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return false;
     memcpy(m.pData, alpha, sizeof(alpha));
     ctx->Unmap(cb_.Get(), 0);
