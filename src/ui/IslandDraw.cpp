@@ -1213,10 +1213,23 @@ void Island::drawMediaPage(ID2D1DeviceContext* d2d, const RectF& r, float q, boo
     const float ty = ar.cy() - (th + px(t.textLineGap) + sh) * 0.5f;
     if (media_.has) {
         if (!peek) marqueeLive_ = false; // text() поднимет, если название не влезло и побежало
-        text(d2d, media_.title, tx - (1 - a1) * px(8), ty, tw, t.titleSize, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a1), true, TextAlign::Leading, false,
+        // Новая песня на виду: прежние подписи тают и чуть уходят вверх, новые проявляются снизу [≈ смена трека в «Музыке»]
+        // Прежняя уходит почти целиком до того, как проявится новая (вместе — пара кадров на самой малой яркости); тот же
+        // исполнитель — его строка не мигает
+        const float sw = peek ? 1.0f : clamp01((float)titleSwap_.value());
+        const bool swapping = sw < 0.999f && !prevTitle_.empty(), sameArtist = prevArtist_ == media_.artist;
+        if (swapping) {
+            const float oa = a1 * clamp01(1.0f - sw / 0.45f), dy = -px(4) * sw;
+            text(d2d, prevTitle_, tx, ty + dy, tw, t.titleSize, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(oa), true);
+            if (!sameArtist)
+                text(d2d, prevArtist_, tx, ty + th + px(t.textLineGap) + dy, tw, t.subtitleSize, DWRITE_FONT_WEIGHT_REGULAR, white(0.6f * oa));
+        }
+        const float na = a1 * (swapping ? clamp01((sw - 0.4f) / 0.6f) : 1.0f), ndy = swapping ? px(4) * (1 - sw) : 0.0f;
+        text(d2d, media_.title, tx - (1 - a1) * px(8), ty + ndy, tw, t.titleSize, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(na), true, TextAlign::Leading, false,
              peek ? -1.0f : (float)marqueeTime_);
-        text(d2d, media_.artist, tx - (1 - a1) * px(8), ty + th + px(t.textLineGap), tw, t.subtitleSize,
-             DWRITE_FONT_WEIGHT_REGULAR, white(0.6f * a1));
+        const float aa = swapping && sameArtist ? a1 : na, ady = swapping && sameArtist ? 0.0f : ndy;
+        text(d2d, media_.artist, tx - (1 - a1) * px(8), ty + th + px(t.textLineGap) + ady, tw, t.subtitleSize,
+             DWRITE_FONT_WEIGHT_REGULAR, white(0.6f * aa));
     } else {
         text(d2d, lang::tr(L"Ничего не играет"), tx, ar.cy() - th * 0.5f, tw, t.titleSize, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(0.6f * a1), false);
     }

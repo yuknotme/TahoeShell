@@ -558,6 +558,10 @@ private:
     // стоит, кадр прыгает на пиксель); картинка с дробным сдвигом едет ровно
     std::map<std::wstring, ComPtr<ID2D1Bitmap>> marqueeCache_;
     bool marqueeLive_ = false;     // название в плеере длиннее места — бежит (кадры нужны каждый раз, а не только по часам)
+    // Новая песня, пока плеер на виду: прежние название и исполнитель тают, новые проявляются (были — подменой в одном кадре)
+    std::wstring prevTitle_, prevArtist_;
+    Spring titleSwap_{1};
+    void trackSwap(const std::wstring& title, const std::wstring& artist); // перед сменой media_: запомнить прежние
     std::string testActions_;
     std::wstring accessibleName_;
     ULONGLONG lastFrameTick_ = 0;

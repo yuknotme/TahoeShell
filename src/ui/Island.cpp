@@ -805,6 +805,21 @@ void Island::setSuppressed(bool on) {
     apply();
 }
 
+void Island::trackSwap(const std::wstring& title, const std::wstring& artist) {
+    // Плеер на виду — прежние подписи тают, новые проявляются (пружиной смены обложки); не на виду — сразу новые
+    const bool shown = view_ == View::Expanded && page_ == Page::Media;
+    prevTitle_ = title;
+    prevArtist_ = artist;
+    titleSwap_.setEpsilon(0.002);
+    if (!shown) {
+        titleSwap_.snap(1);
+        return;
+    }
+    titleSwap_.snap(0);
+    titleSwap_.setTarget(1, spring(env_.cfg->motion().island.artFade));
+    invalidate();
+}
+
 bool Island::heroMedia(View v, int sub) const {
     if (v == View::Banner) {
         const Banner* b = bannerById(sub);
@@ -855,7 +870,7 @@ bool Island::tickContent(double dt) {
         anim = true;
     }
     for (Spring* s : {&w_, &h_, &radius_, &hover_, &press_, &magnet_, &swipeX_, &swipeY_, &bubbleR_, &bubbleX_, &seekGrow_, &artFade_, &hudLevel_, &bump_,
-                      &captureReady_, &btnPress_, &hudOld_, &hudNew_})
+                      &captureReady_, &btnPress_, &hudOld_, &hudNew_, &titleSwap_})
         anim |= s->step(dt);
     for (auto& g : hotGlow_) anim |= g.step(dt);
     {
@@ -1098,6 +1113,7 @@ void Island::mediaChanged(bool timelineOnly) {
     m.artwork.clear();
     m.artPixels.clear();
     m.has = usable;
+    if (newTrack && hadTrack) trackSwap(media_.title, media_.artist);
     media_ = std::move(m);
     const ULONGLONG now = GetTickCount64();
     HWND hit = inputWindow();
@@ -1172,6 +1188,7 @@ void Island::testSetMedia(MediaState m) {
     }
     const bool newTrack = m.has && media_.has && m.title != media_.title;
     m.artPixels.clear();
+    if (newTrack) trackSwap(media_.title, media_.artist);
     media_ = std::move(m);
     mediaWasActive_ = media_.has && media_.playing;
     mediaPausedAt_ = mediaLostAt_ = 0;
