@@ -367,6 +367,7 @@ private:
     std::string hitLog_;                          // что последним записано о форме окна ввода (журнал — только перемены)
     void armLeave(double seconds);                // свернуться, если курсор так и не придёт
     bool draggingOut_ = false;                    // файлы с полки тащат наружу — свою же полку не принимать
+    bool pressSettled_ = false;                   // нажатие пришлось на вид, который уже проявился целиком
     static constexpr UINT_PTR kTimerDragOut = 13; // пока тащат с полки: курсор ушёл с карточки — свернуться; кадры (pumpFrame)
     ULONGLONG lastShot_ = 0;
     void createEdge();

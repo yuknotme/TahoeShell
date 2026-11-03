@@ -4848,6 +4848,26 @@ void App::startSelfTest() {
         island_.testReset();
         island_.configChanged();
     }});
+    // Навели и сразу щёлкнули, чтобы раскрыть, а наведение раскрыло раньше: щелчок по раскрывающейся карточке — не «открыть
+    // программу музыки» (окно музыки вылезало само) [M 03.11]
+    S.push_back({600, [=]() mutable {
+        island_.testSetMedia(islandSong(L"Песня"));
+        const POINT c = island_.testPoint("center");
+        island_.testMouse(WM_MOUSEMOVE, (float)c.x, (float)c.y);
+    }});
+    S.push_back({260, [=]() mutable { // раскрытие идёт (наведение — 0.18 с), карточка ещё проявляется
+        const POINT a = island_.testPoint("art");
+        islandClick(a);
+    }});
+    S.push_back({900, [=]() mutable {
+        check(island_.testLog().find("open") == std::string::npos, "a click on the card while it opens from hover does not open the music app: " +
+                                                                       island_.testLog());
+        islandClick(island_.testPoint("art"));
+        check(island_.testLog().find("open") != std::string::npos, "…a click on the opened card does");
+        island_.testMouse(WM_MOUSELEAVE, -1, -1);
+        island_.testSetMedia(MediaState{});
+        island_.testReset();
+    }});
 
 
     section("island-scenarios");

@@ -1674,6 +1674,8 @@ void Island::onMouse(UINT msg, POINT p) {
     case WM_LBUTTONDOWN:
         pressed_ = hitAt(p);
         pressAt_ = p;
+        // Нажали по виду, который уже проявился целиком (а не по капсуле, которая как раз раскрывается от наведения)
+        pressSettled_ = !layers_.empty() && !layers_.back().leaving && layers_.back().view == view_ && layers_.back().presence.value() > 0.95;
         swipe_ = 0;
         swipeYRaw_ = 0;
         if (pressed_.kind == Hit::Body || pressed_.kind == Hit::Banner || pressed_.kind == Hit::Bubble) press_.setTarget(1, spring(mo.press));
@@ -1812,12 +1814,15 @@ void Island::act(const Hit& h, POINT) {
     case Hit::Body:
         if (view_ == View::Idle || view_ == View::Compact || view_ == View::Hud) {
             openExpanded(view_ == View::Compact ? pageFor(primary()) : pageFor(Act::None));
-        } else if (view_ == View::Expanded && page_ == Page::Media && media_.has) {
+        } else if (view_ == View::Expanded && page_ == Page::Media && media_.has && pressSettled_) {
+            // Программа музыки — только по карточке, нажатой уже раскрытой: навели и сразу щёлкнули, чтобы раскрыть, а
+            // наведение раскрыло раньше — такой щелчок окно музыки не открывает [M 03.11]
             if (testMedia_) testActions_ += "open ";
             else if (onOpenApp) onOpenApp(media_.appId);
         }
         break;
     case Hit::Art:
+        if (!pressSettled_) break;
         if (testMedia_ || testMode()) testActions_ += "open ";
         else if (onOpenApp) onOpenApp(media_.appId);
         break;

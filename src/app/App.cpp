@@ -2434,9 +2434,10 @@ bool App::openMediaApp(const std::wstring& appId) {
 void App::showVolumeHud() {
     MenuBar* bar = primaryBar();
     if (!bar) return;
-    // Громкость — в «Острове» (как у острова iPhone), если так выбрано
+    // Громкость — в «Острове» (как у острова iPhone), если так выбрано. Остров раскрыт (курсор над карточкой) — индикатором
+    // macOS под Пунктом управления: подсказка в раскрытом не видна (карточка главнее), и громкость менялась вслепую [M 03.11]
     const auto& it = cfg_.theme().island;
-    if (it.enabled && it.hudVolume) {
+    if (it.enabled && it.hudVolume && island_.view() != Island::View::Expanded) {
         island_.showHud(Island::Hud::Volume, audio_.volume(), audio_.muted(), audio_.deviceName());
         return;
     }
