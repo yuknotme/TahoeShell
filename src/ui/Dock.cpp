@@ -1249,6 +1249,7 @@ bool Dock::tick(double dt) {
         hide_.setTarget(0.0, m.autohideSlide);
     }
     if (hide_.step(dt)) anim = true;
+    anim |= springTick(dt);
     for (auto& it : items_) {
         it->age += dt;
         anim |= it->slot.step(dt);
@@ -1553,7 +1554,7 @@ void Dock::render(const std::wstring& fpsText) {
         const RectF& r = it->iconRect;
         if (r.w < 0.5f) continue;
         d2d->DrawBitmap(it->tile.Get(), toD2D(r), 1.0f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, nullptr);
-        float darken = (float)(it->press.value() * mo.pressDarken);
+        float darken = (float)(it->press.value() * mo.pressDarken) * springLit(*it);
         if (darken > 0.002f) {
             d2d->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
             brush_->SetColor(D2D1::ColorF(0, 0, 0, darken));
@@ -1656,6 +1657,30 @@ void Dock::render(const std::wstring& fpsText) {
     surface_.present();
 }
 
+DWORD Dock::testFileOver(int index, bool drop) {
+    layout();
+    if (index < 0 || index >= (int)items_.size()) return DROPEFFECT_NONE;
+    const D2D1_POINT_2F c = toWindow(items_[(size_t)index]->centerU, (platV0_ + platV1_) * 0.5f);
+    POINT p{(LONG)std::lround(c.x), (LONG)std::lround(c.y)};
+    ClientToScreen(hit_, &p);
+    // Файл, которого нет: бросок на значок программы открыл бы его ею — проверка бросает только на миниатюры
+    const std::vector<std::wstring> files{L"C:\\TahoeShell-selftest-no-such-file.txt"};
+    const DWORD effect = externalDragOver(POINTL{p.x, p.y}, files, drop);
+    if (drop) externalDragLeave();
+    return effect;
+}
+
+int Dock::testItemWithWindow(HWND window, bool thumbnail) {
+    for (size_t k = 0; k < items_.size(); ++k) {
+        const DockItem& it = *items_[k];
+        if (it.removing) continue;
+        if (thumbnail ? it.kind == PinnedEntry::Kind::Window && it.window == window
+                      : it.kind == PinnedEntry::Kind::App && std::find(it.windows.begin(), it.windows.end(), window) != it.windows.end())
+            return (int)k;
+    }
+    return -1;
+}
+
 void Dock::testEdge(bool touching) {
     if (touching) {
         edgeHover_ = true;
@@ -1698,6 +1723,9 @@ Dock::TestInfo Dock::testInfo() {
     t.standInTo = standInTo_;
     t.landing = landingItem_ != nullptr;
     t.backdropRegion = backdropRegion_;
+    t.springFired = springFired_;
+    for (size_t k = 0; k < items_.size(); ++k)
+        if (items_[k].get() == springItem_) t.springIndex = (int)k;
     for (auto& it : items_)
         if (it->kind == PinnedEntry::Kind::Window && !it->removing) ++t.windowItems;
     if (hoverIndex_ >= 0) t.hoverName = items_[hoverIndex_]->name();
@@ -2162,12 +2190,25 @@ DWORD Dock::externalDragOver(POINTL screen, const std::vector<std::wstring>& fil
         if (pu > it.centerU - it.size * 0.5f + inner && pu < it.centerU + it.size * 0.5f - inner) target = &it;
     }
     for (auto& it : items_) it->press.setTarget(it.get() == target ? 0.6 : 0.0, env_.cfg->motion().dock.press);
+    if (target != springItem_) {
+        // Новый значок под файлом — ожидание «пружины» заново (springTick); есть ли что делать — один раз (папка — диск)
+        springItem_ = target;
+        springTime_ = 0;
+        springFired_ = false;
+        springOk_ = target && springable(*target);
+    }
     markDirty();
-    DWORD effect = target ? (target->kind == PinnedEntry::Kind::Trash || target->kind == PinnedEntry::Kind::Stack ? DROPEFFECT_MOVE : DROPEFFECT_COPY)
-                          : DROPEFFECT_LINK;
+    // Миниатюра свёрнутого окна файл не принимает (у Mac тоже) — над ней только ждут, пока окно развернётся
+    DWORD effect = !target                                        ? DROPEFFECT_LINK
+                   : target->kind == PinnedEntry::Kind::Window   ? DROPEFFECT_NONE
+                   : target->kind == PinnedEntry::Kind::Trash || target->kind == PinnedEntry::Kind::Stack ? DROPEFFECT_MOVE
+                                                                  : DROPEFFECT_COPY;
     if (!drop) return effect;
+    springItem_ = nullptr;
 
-    if (target && target->kind == PinnedEntry::Kind::Stack) {
+    if (target && target->kind == PinnedEntry::Kind::Window) {
+        // ничего: файл бросили на миниатюру окна
+    } else if (target && target->kind == PinnedEntry::Kind::Stack) {
         // Файлы на стопку — переносим в эту папку (как на Mac)
         std::wstring list;
         for (auto& f : files) list += f + L'\0';
@@ -2233,10 +2274,99 @@ DWORD Dock::externalDragOver(POINTL screen, const std::vector<std::wstring>& fil
 }
 
 void Dock::externalDragLeave() {
+    springItem_ = nullptr;
+    springFired_ = false;
     for (auto& it : items_) it->press.setTarget(0.0, env_.cfg->motion().dock.press);
     hovering_ = false;
     magnify_.setTarget(0.0, env_.cfg->motion().dock.magnifyExit);
     markDirty();
+}
+
+// ─────────────────────── «пружинящие» значки (файл держат над значком) ───────────────────────
+//
+// [M] Как spring-loading у Mac: файл держат над значком Dock — значок темнеет (как нажатый), через springLoad.delay мигает и
+// срабатывает. Запущенная программа: одно окно — оно выходит вперёд (свёрнутое — разворачивается обратным «Джинном»), окон
+// несколько — «Показать все окна» (App Exposé, как у Mac), где так же держат файл над нужным окном (AppExpose). Миниатюра
+// свёрнутого окна — окно разворачивается. Папка и стопка — открывается окно папки. Не запущенная программа ничего не
+// делает (у Mac тоже): файл, брошенный на значок, откроется ею, как раньше.
+// Вперёд окно выводит activateWindow → activateWindowNow: во время перетаскивания передний план у программы-источника
+// (у неё захват мыши), и свой SetForegroundWindow Windows нам не даёт — помогает подключение к её очереди ввода
+// (AttachThreadInput), прототип 02.11.2026 (docs/architecture.md → «Пружинящие значки»)
+
+bool Dock::alive(const DockItem* it) const {
+    if (!it) return false;
+    for (auto& p : items_)
+        if (p.get() == it) return !it->removing;
+    return false;
+}
+
+bool Dock::springable(const DockItem& it) const {
+    switch (it.kind) {
+    case PinnedEntry::Kind::Window:
+        return it.window && IsWindow(it.window);
+    case PinnedEntry::Kind::Stack:
+        return !it.entry.launch.empty();
+    case PinnedEntry::Kind::App: {
+        if (it.running()) return true;
+        // Закреплённая папка (не программа) — как стопка
+        if (!it.entry.exe.empty() || it.entry.launch.empty() || !it.entry.aumid.empty()) return false;
+        const DWORD a = GetFileAttributesW(it.entry.launch.c_str());
+        return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+    }
+    default:
+        return false;
+    }
+}
+
+float Dock::springLit(const DockItem& it) const {
+    const auto& sl = env_.cfg->motion().dock.springLoad;
+    if (&it != springItem_ || springFired_ || springTime_ < sl.delay) return 1.0f;
+    // Мигание: каждый период — сначала погасший, потом снова тёмный (как папка Finder перед тем, как раскрыться)
+    const double phase = std::fmod(springTime_ - sl.delay, sl.blinkPeriod) / sl.blinkPeriod;
+    return phase < 0.5 ? 0.0f : 1.0f;
+}
+
+bool Dock::springTick(double dt) {
+    const auto& sl = env_.cfg->motion().dock.springLoad;
+    if (!springItem_ || springFired_ || !springOk_ || !sl.enabled) return false;
+    if (!alive(springItem_)) {
+        springItem_ = nullptr;
+        return false;
+    }
+    const bool wasLit = springLit(*springItem_) > 0.5f;
+    springTime_ += dt;
+    if (springTime_ >= sl.delay + sl.blinks * sl.blinkPeriod) {
+        springFired_ = true;
+        markDirty();
+        springAction(*springItem_);
+        return true;
+    }
+    if ((springLit(*springItem_) > 0.5f) != wasLit) markDirty();
+    return true; // время идёт — кадры нужны, пока ждём
+}
+
+void Dock::springAction(DockItem& it) {
+    TLOG("dock: spring-loaded %s (%zu windows)", narrow(it.name()).c_str(), it.windows.size());
+    if (it.kind == PinnedEntry::Kind::Window) {
+        activateWindow(it.window); // обратный «Джинн» из миниатюры, как по щелчку
+        return;
+    }
+    if (it.kind == PinnedEntry::Kind::Stack || (it.kind == PinnedEntry::Kind::App && !it.running())) {
+        // Папка: окно папки (у Mac — окно Finder), в него и бросают файл. Программа, что закрылась, пока ждали, — ничего
+        if (it.kind == PinnedEntry::Kind::App && !springable(it)) return;
+        allowForegroundDuringDrag();
+        openShellPath(it.entry.launch);
+        return;
+    }
+    if (it.kind != PinnedEntry::Kind::App) return;
+    if (showHidden(it.windows)) return; // скрытая программа («Скрыть») — её окна возвращаются
+    if (it.windows.size() == 1) {
+        activateWindow(it.windows.front());
+        return;
+    }
+    // Окон несколько — какое вперёд, выбирают в «Показать все окна» (у Mac — так же)
+    if (env_.showAllWindows) env_.showAllWindows(it.windows);
+    else activateWindows(it.windows);
 }
 
 // ───────────────────────────── перетаскивание ─────────────────────────────
