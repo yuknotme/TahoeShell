@@ -2356,9 +2356,13 @@ void App::keyboardChanged(WPARAM what) {
 
 void App::checkLayout() {
     layoutCheckPending_ = false;
-    // Раскладка — у активного окна (у потока оболочки она своя)
-    HWND fg = GetForegroundWindow();
-    const DWORD tid = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
+    // Раскладка — у окна, где началось сочетание (у потока оболочки она своя), а не у нынешнего активного: после Win+Пробел
+    // на миг активным бывает окно выбора языка Windows, Alt+Tab уводит в другое окно — их раскладки не «сменились»
+    DWORD tid = chordTid_;
+    if (!tid) {
+        HWND fg = GetForegroundWindow();
+        tid = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
+    }
     if (!tid) return;
     const HKL hkl = GetKeyboardLayout(tid);
     if (tid == chordTid_ && hkl == chordHkl_ && !layoutRetry_) {
@@ -2368,8 +2372,7 @@ void App::checkLayout() {
         return;
     }
     layoutRetry_ = false;
-    // Только то же окно, что в начале сочетания: Alt+Tab увёл в другое окно — его раскладка не «сменилась»
-    if (tid == chordTid_ && chordHkl_ && hkl != chordHkl_) {
+    if (tid == chordTid_ && chordHkl_ && hkl && hkl != chordHkl_) {
         wchar_t locale[LOCALE_NAME_MAX_LENGTH]{}, name[128]{};
         if (LCIDToLocaleName(MAKELCID(LOWORD((UINT_PTR)hkl), SORT_DEFAULT), locale, LOCALE_NAME_MAX_LENGTH, 0) &&
             GetLocaleInfoEx(locale, LOCALE_SNATIVELANGUAGENAME, name, 128)) {
