@@ -31,6 +31,8 @@
 #include "platform/MinimizeGate.h"
 #include "platform/Monitors.h"
 #include "platform/SearchService.h"
+#include "platform/TextRecognizer.h"
+#include "platform/Translator.h"
 #include "platform/Converter.h"
 #include "settings/PrefsApp.h"
 #include "setup/SetupApp.h"
@@ -103,6 +105,9 @@ struct Args {
     std::wstring appStoreCheck;            // --appstore-check <папка>: поиск значков App Store на известных программах (сеть)
     std::wstring searchCheck;              // --search-check <файл> <запрос>…: выдача Spotlight на запросы (настройка поиска)
     std::wstring noticeCheck;              // --notice-check <файл>: уведомления и куда ведёт нажатие на каждое («Остров»)
+    // --text-check <файл> <картинка> [--translate]: текст и QR-коды картинки (Live Text снимка) и, по желанию, перевод
+    std::wstring textCheck, textCheckImage;
+    bool textCheckTranslate = false;
     std::vector<std::wstring> searchQueries;
     std::vector<std::wstring> menuCheck;   // --menu-check <файл> <программа.exe|desktop> [«Меню>Пункт»…]: меню программы (app/MenuCheck)
 };
@@ -175,6 +180,11 @@ Args parseArgs() {
         }
         else if (s == L"--appstore-check" && i + 1 < argc) a.appStoreCheck = argv[++i];
         else if (s == L"--notice-check" && i + 1 < argc) a.noticeCheck = argv[++i];
+        else if (s == L"--text-check" && i + 2 < argc) {
+            a.textCheck = argv[++i];
+            a.textCheckImage = argv[++i];
+        }
+        else if (s == L"--translate") a.textCheckTranslate = true;
         else if (s == L"--search-check" && i + 1 < argc) {
             a.searchCheck = argv[++i];
             while (i + 1 < argc && std::wstring(argv[i + 1]).rfind(L"--", 0) != 0) a.searchQueries.push_back(argv[++i]);
@@ -690,6 +700,50 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         }
         search.stop();
         writeFileUtf8(args.searchCheck, out);
+        CoUninitialize();
+        return 0;
+    }
+    if (!args.textCheck.empty()) {
+        // Текст и QR-коды картинки — как «Скопировать текст» снимка (Windows OCR), и перевод (сеть) — в файл
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        logInit(appDataDir() + L"\\text-check-log.txt");
+        lang::configure(args.configDir, "ru");
+        if (!args.lang.empty()) lang::force(narrow(args.lang));
+        std::string out;
+        ComPtr<IWICImagingFactory> wic;
+        ComPtr<IWICBitmapDecoder> dec;
+        ComPtr<IWICBitmapFrameDecode> frame;
+        ComPtr<IWICFormatConverter> conv;
+        UINT w = 0, h = 0;
+        std::vector<uint8_t> px;
+        if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic))) &&
+            SUCCEEDED(wic->CreateDecoderFromFilename(args.textCheckImage.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnLoad, &dec)) &&
+            SUCCEEDED(dec->GetFrame(0, &frame)) && SUCCEEDED(wic->CreateFormatConverter(&conv)) &&
+            SUCCEEDED(conv->Initialize(frame.Get(), GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)) &&
+            SUCCEEDED(conv->GetSize(&w, &h)) && w && h) {
+            px.resize((size_t)w * h * 4);
+            conv->CopyPixels(nullptr, w * 4, (UINT)px.size(), px.data());
+        }
+        if (px.empty()) {
+            out = "картинка не прочитана\n";
+        } else {
+            const ULONGLONG t0 = GetTickCount64();
+            const TextScan scan = recognizeTextNow(px.data(), w, h, 2.0f);
+            out += "== текст (" + narrow(scan.language) + ", " + std::to_string(GetTickCount64() - t0) + " мс)\n";
+            std::vector<std::wstring> lines;
+            for (const TextLine& l : scan.lines) {
+                out += "  " + narrow(l.text) + "\n";
+                lines.push_back(l.text);
+            }
+            out += "== QR-коды\n";
+            for (const QrCode& c : scan.codes) out += "  " + narrow(c.text) + "\n";
+            if (args.textCheckTranslate) {
+                const Translation t = translateLinesNow(lines);
+                out += "== перевод " + narrow(t.from) + " -> " + narrow(t.to) + (t.ok ? "" : " — " + narrow(t.error)) + "\n";
+                for (const std::wstring& l : t.lines) out += "  " + narrow(l) + "\n";
+            }
+        }
+        writeFileUtf8(args.textCheck, out);
         CoUninitialize();
         return 0;
     }

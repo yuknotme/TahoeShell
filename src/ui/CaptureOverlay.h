@@ -35,6 +35,8 @@ public:
     std::function<void(const Pick&)> onPick;
     std::function<void(Mode)> onModeChanged; // Пробел: область ↔ окно
     std::function<void(bool)> onReady;       // снять можно кнопкой «Снять» (область выделена) — или уже нельзя
+    std::function<void(const std::wstring& hex)> onColor; // C при лупе: цвет точки под курсором («#RRGGBB»)
+    bool spaceToggles = true;                // Пробел — область ↔ окно (в режимах записи — нет)
 
     void init(Env env) { env_ = std::move(env); }
     void destroy();
@@ -46,7 +48,9 @@ public:
     bool isOpen() const { return open_; }
     void setMode(Mode m);
     Mode mode() const { return mode_; }
-    void key(UINT vk); // Return — снять (область, окно или экран под курсором), Пробел — область ↔ окно (Esc — у App)
+    // Return — снять (область, окно или экран под курсором), Пробел — область ↔ окно, C — цвет под лупой (Esc — у App)
+    void key(UINT vk);
+    RECT lastArea() const { return last_; } // прошлая снятая область (Ctrl+Shift+Print Screen — снять её же сразу)
     void shoot();      // кнопка «Снять»: выделенная область (окно, экран — под курсором)
     bool canShoot() const { return open_ && mode_ == Mode::Area && hasSel_ && drag_ == Drag::None; }
     RECT selected() const { return sel_; } // выделенная область (экран)
@@ -102,6 +106,8 @@ private:
     HWND insertAfter() const; // куда встать в z-порядке: под остров (нет его на экране — просто поверх всех)
     void invalidate();
     void drawScreen(Screen& s);
+    void drawLoupe(Screen& s); // [≈ Kadr «Лупа у курсора»] увеличенные точки, цвет и координаты под курсором
+    bool loupeOn() const;
 
     Env env_;
     std::vector<std::unique_ptr<Screen>> screens_;

@@ -42,11 +42,12 @@ void TahoeWindow::setHeightPt(float hPt) {
 
 float TahoeWindow::titleHeight() const {
     const auto& d = env_.cfg->theme().desktopWindows;
+    if (toolbarPt_ > 0) return pt(toolbarPt_);
     return pt(panel_ ? d.panelTitleHeight : d.titleHeight);
 }
 
 float TahoeWindow::trafficCy() const {
-    return panel_ ? titleHeight() / 2 : pt(env_.cfg->theme().desktopWindows.trafficY);
+    return panel_ || toolbarPt_ > 0 ? titleHeight() / 2 : pt(env_.cfg->theme().desktopWindows.trafficY);
 }
 
 float TahoeWindow::appearScale(float a) const {
@@ -170,7 +171,8 @@ void TahoeWindow::drawContent(ID2D1DeviceContext* d2d, float a) {
             d2d->DrawLine(D2D1::Point2F(cx - k * 1.2f, cy), D2D1::Point2F(cx + k * 1.2f, cy), g, sw);
         }
     }
-    // Заголовок по центру: значок и текст (у панели — мельче и тусклее)
+    // Заголовок по центру: значок и текст (у панели — мельче и тусклее); у окна с панелью инструментов его рисует наследник
+    if (toolbarPt_ > 0) return;
     Font f = design().font(panel_ ? d.panelTitleSize : d.titleSize, scale(), DWRITE_FONT_WEIGHT_SEMI_BOLD);
     const float tw = titleRaw_ ? design().measureRaw(f, title_) : design().measure(f, title_);
     const float icon = titleIcon_ ? P(d.titleSize + 3) : 0, gap = titleIcon_ ? P(5) : 0;

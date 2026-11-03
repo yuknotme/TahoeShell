@@ -185,6 +185,10 @@ void readPalette(const Json& j, Palette& p) {
     readColor(j["button"], p.button);
     readColor(j["groupSeparator"], p.groupSeparator);
     readColor(j["toolbarButton"], p.toolbarButton);
+    readColor(j["markupCanvas"], p.markupCanvas);
+    readColor(j["markupToolOn"], p.markupToolOn);
+    readColor(j["markupHover"], p.markupHover);
+    readColor(j["markupBar"], p.markupBar);
     readColor(j["trafficInactive"], p.trafficInactive);
     readColor(j["textSelection"], p.textSelection);
     readColor(j["textSelectionInactive"], p.textSelectionInactive);
@@ -906,7 +910,8 @@ bool Config::load(const std::wstring& dir) {
             readB(is["enabled"], i.enabled);
             for (auto [key, ptr] : std::initializer_list<std::pair<const char*, std::string*>>{
                      {"idle", &i.idle}, {"openOn", &i.openOn}, {"monitor", &i.monitor}, {"size", &i.size}, {"shelfMode", &i.shelfMode},
-                     {"captureSaveTo", &i.captureSaveTo}, {"captureMode", &i.captureMode}})
+                     {"captureSaveTo", &i.captureSaveTo}, {"captureMode", &i.captureMode}, {"capturePrivacy", &i.capturePrivacy},
+                     {"recordFormat", &i.recordFormat}})
                 if (is[key].isString()) *ptr = is[key].str();
             if (is["hotkey"].isString()) i.hotkey = widen(is["hotkey"].str());
             for (auto [key, ptr] : std::initializer_list<std::pair<const char*, bool*>>{
@@ -915,7 +920,8 @@ bool Config::load(const std::wstring& dir) {
                      {"downloads", &i.downloads}, {"screenshots", &i.screenshots}, {"charging", &i.charging}, {"privacy", &i.privacy},
                      {"split", &i.split}, {"sounds", &i.sounds}, {"peekOnTrackChange", &i.peekOnTrackChange},
                      {"replaceBanners", &i.replaceBanners}, {"replaceVolumeOsd", &i.replaceVolumeOsd}, {"captureKeys", &i.captureKeys},
-                     {"captureCursor", &i.captureCursor}})
+                     {"captureCursor", &i.captureCursor}, {"captureLoupe", &i.captureLoupe}, {"captureMarkup", &i.captureMarkup},
+                     {"recordAudio", &i.recordAudio}, {"recordMic", &i.recordMic}})
                 readB(is[key], *ptr);
             if (is["notifyBlocked"].isArray())
                 for (const Json& a : is["notifyBlocked"].items())
@@ -926,6 +932,10 @@ bool Config::load(const std::wstring& dir) {
             i.eachFloat([&](const char* key, float& v) { readF(is[key], v); });
             i.waveBars = std::clamp(i.waveBars, 1.0f, 9.0f);
             readF(is["captureTimer"], i.captureTimer);
+        }
+        {
+            const Json& mk = t["markup"];
+            th.markup.eachFloat([&](const char* key, float& v) { readF(mk[key], v); });
         }
 
         const Json& mb = t["menuBar"];
@@ -1255,6 +1265,14 @@ bool Config::load(const std::wstring& dir) {
                      {"marqueePause", &mi.marqueePause}, {"spin", &mi.spin}, {"waveAttack", &mi.waveAttack}, {"waveRelease", &mi.waveRelease},
                      {"waveCeilFall", &mi.waveCeilFall}, {"waveFloorRise", &mi.waveFloorRise}, {"waveStale", &mi.waveStale}})
                 readD(is[key], *ptr);
+        }
+        {
+            const Json& mk = m["markup"];
+            for (auto [key, ptr] : std::initializer_list<std::pair<const char*, SpringParams*>>{
+                     {"hover", &mo.markup.hover}, {"press", &mo.markup.press}, {"bar", &mo.markup.bar}, {"select", &mo.markup.select},
+                     {"pinZoom", &mo.markup.pinZoom}})
+                readSpring(mk[key], *ptr);
+            readD(mk["toastHold"], mo.markup.toastHold);
         }
         readSpring(m.at("windows.open"), mo.windows.open);
         readSpring(m.at("windows.close"), mo.windows.close);

@@ -592,12 +592,26 @@ void registerShellPanes(Registry& r) {
         p.groups.push_back(group(
             {
                 toggle("island.captureKeys", L"Снимок экрана в острове", [&is] { return is.captureKeys; }, flag("captureKeys"),
-                       L"Win+Shift+S и Print Screen — панель в острове вместо «Ножниц». Win+Shift+3 — весь экран сразу, Win+Shift+4 — область"),
+                       L"Win+Shift+S и Print Screen — панель в острове вместо «Ножниц». Win+Shift+3 — весь экран сразу, Win+Shift+4 — область, "
+                       L"Ctrl+Print Screen — активное окно, Ctrl+Shift+Print Screen — прошлая область"),
                 popup("island.captureSaveTo", L"Сохранять снимки в",
                       {opt("screenshots", L"Снимки экрана"), opt("desktop", L"Рабочий стол"), opt("documents", L"Документы"),
                        opt("clipboard", L"Только в буфер обмена")},
                       [&is] { return is.captureSaveTo; }, pick("captureSaveTo")),
                 toggle("island.captureCursor", L"Показывать указатель мыши на снимке", [&is] { return is.captureCursor; }, flag("captureCursor")),
+                toggle("island.captureLoupe", L"Лупа у курсора", [&is] { return is.captureLoupe; }, flag("captureLoupe"),
+                       L"Увеличение и цвет точки, пока выбираете область. C — цвет в буфер обмена"),
+                toggle("island.captureMarkup", L"Сразу открывать «Разметку»", [&is] { return is.captureMarkup; }, flag("captureMarkup"),
+                       L"После снимка — окно разметки вместо миниатюры в острове"),
+                popup("island.capturePrivacy", L"Скрывать личное на снимке",
+                      {opt("off", L"Нет"), opt("basic", L"Почты, телефоны и карты"), opt("strict", L"Ещё имена, адреса, коды и пароли"),
+                       opt("all", L"Весь текст")},
+                      [&is] { return is.capturePrivacy; }, pick("capturePrivacy")),
+                popup("island.recordFormat", L"Запись экрана", {opt("mp4", L"MP4 со звуком"), opt("gif", L"GIF без звука")},
+                      [&is] { return is.recordFormat; }, pick("recordFormat")),
+                toggle("island.recordAudio", L"Звук компьютера в записи", [&is] { return is.recordAudio; }, flag("recordAudio")),
+                toggle("island.recordMic", L"Микрофон в записи", [&is] { return is.recordMic; }, flag("recordMic"),
+                       L"Голос подмешивается к звуку компьютера"),
             },
             L"Снимок экрана"));
         // Замена окон Windows (platform/SystemOverrides): всё возвращается при выключении, выходе и падении оболочки

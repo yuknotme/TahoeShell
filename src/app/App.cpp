@@ -198,6 +198,8 @@ void App::destroyDisplays() {
     viewOptions_.dropBackdrops();
     quickLook_.dropBackdrops();
     for (auto& w : infos_) w->dropBackdrops();
+    for (auto& w : markups_) w->dropBackdrops();
+    for (auto& w : pins_) w->dropBackdrops();
     expose_.cancel();
     exposeRegions_.clear();
     wallBackdrops_.clear();
@@ -242,6 +244,8 @@ void App::checkMonitors(bool force) {
     rebind(viewOptions_);
     rebind(quickLook_);
     for (auto& w : infos_) rebind(*w);
+    for (auto& w : markups_) rebind(*w);
+    for (auto& w : pins_) rebind(*w);
     old.clear(); // старые захваты — после того как Dock переключился на новые
     menuWindow_ = nullptr;
     updateAppMenus(GetForegroundWindow());
@@ -1024,16 +1028,30 @@ bool App::init() {
         island_.captureBar((int)m, (int)cfg_.theme().island.captureTimer);
     };
     island_.onCaptureMode = [this](int m) {
-        static const char* names[3] = {"area", "window", "screen"};
-        setCaptureOption("captureMode", Json(std::string(names[std::clamp(m, 0, 2)])));
-        captureOverlay_.setMode((CaptureOverlay::Mode)std::clamp(m, 0, 2));
+        // 0–2 — снимок (область, окно, экран), 3–4 — запись экрана и области [≈ Mac ⌘⇧5]
+        static const char* names[5] = {"area", "window", "screen", "recordScreen", "recordArea"};
+        m = std::clamp(m, 0, 4);
+        setCaptureOption("captureMode", Json(std::string(names[m])));
+        captureOverlay_.spaceToggles = m < 3;
+        captureOverlay_.setMode(m == 3 ? CaptureOverlay::Mode::Screen : m == 4 ? CaptureOverlay::Mode::Area : (CaptureOverlay::Mode)m);
         island_.captureBar(m, (int)cfg_.theme().island.captureTimer);
     };
     island_.onCaptureTimer = [this](int seconds) {
         setCaptureOption("captureTimer", Json((double)seconds));
-        // Режим — тот, что на экране (Win+Shift+4 открывает область, даже если в настройках другой)
-        island_.captureBar(captureOverlay_.isOpen() ? (int)captureOverlay_.mode() : captureMode(), seconds);
+        // Режим — тот, что на экране (Win+Shift+4 открывает область, даже если в настройках другой; запись — из настроек)
+        int shown = captureOverlay_.isOpen() ? (int)captureOverlay_.mode() : captureMode();
+        if (captureMode() >= 3 && captureHow_ != 1 && captureHow_ != 5) shown = captureMode();
+        island_.captureBar(shown, seconds);
     };
+    island_.onRecordStop = [this] { stopRecording(); };
+    island_.onShotMarkup = [this](const std::wstring& path) { openMarkup(path); };
+    island_.onShotText = [this](const std::wstring& path) { shotText(path); };
+    island_.onShotPin = [this](const std::wstring& path) {
+        std::vector<uint8_t> px;
+        UINT w = 0, h = 0;
+        if (loadShot(path, px, w, h)) pinShot(std::move(px), w, h);
+    };
+    captureOverlay_.onColor = [this](const std::wstring& hex) { captureColor(hex); };
     island_.onCaptureOptions = [this](POINT at) { captureOptions(at); };
     island_.onCaptureCancel = [this] { cancelCapture(); };
     island_.onCaptureShoot = [this] { captureOverlay_.shoot(); };
@@ -1260,7 +1278,15 @@ void App::shutdown() {
     cc_.destroy();
     hud_.destroy();
     cancelCapture();
+    if (captureState_ == CaptureState::Recording) {
+        stopRecording();
+        recorder_.finish(4000); // запись при выходе — дописывается, не пропадает (деструктор отменил бы недописанную)
+    }
     captureOverlay_.destroy();
+    for (auto& m : markups_) m->destroy();
+    markups_.clear();
+    for (auto& p : pins_) p->destroy();
+    pins_.clear();
     InputHooks::get().setCaptureKeys(false);
     island_.shutdown();
     island_.destroy();
@@ -1426,6 +1452,8 @@ void App::frame() {
     anim |= stack_.tick(dt);
     anim |= trayPopup_.tick(dt);
     for (auto& w : infos_) anim |= w->tick(dt);
+    for (auto& w : markups_) anim |= w->tick(dt);
+    for (auto& w : pins_) anim |= w->tick(dt);
     anim |= viewOptions_.tick(dt);
     anim |= about_.tick(dt);
     anim |= quickLook_.tick(dt);
@@ -1458,6 +1486,8 @@ void App::frame() {
     stack_.render();
     trayPopup_.render();
     for (auto& w : infos_) w->render();
+    for (auto& w : markups_) w->render();
+    for (auto& w : pins_) w->render();
     viewOptions_.render();
     about_.render();
     quickLook_.render();
@@ -1491,6 +1521,8 @@ void App::frame() {
                    viewOptions_.needsRender() || quickLook_.needsRender() || about_.needsRender() || expose_.needsRender() ||
                    captureOverlay_.needsRender();
     for (auto& w : infos_) pending |= w->needsRender();
+    for (auto& w : markups_) pending |= w->needsRender();
+    for (auto& w : pins_) pending |= w->needsRender();
     for (auto& b : bars_) pending |= b->needsRender();
     // FPS-оверлей держит часы запущенными — иначе в простое кадров нет вовсе
     if (!anim && !pending && !cfg_.theme().fpsOverlay) clock_.setRunning(false);
@@ -2506,6 +2538,15 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP_CAPTURE_SAVED:
         captureSaved(lp);
         return 0;
+    case WM_APP_RECORD_DONE:
+        recordDone(lp);
+        return 0;
+    case WM_APP_TEXT_FOUND:
+        textFound(wp, lp);
+        return 0;
+    case WM_APP_TRANSLATED:
+        translated(wp, lp);
+        return 0;
     case WM_APP_MEDIA:
         island_.mediaChanged(wp == 1);
         if (wp == 1) return 0; // только положение в треке — оно нужно одному «Острову»
@@ -2739,6 +2780,11 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
                 if (v == L"capture" || v == L"countdown" || v == L"capture-ready") island_.captureBar(0, 5); // панель снимка экрана (без замёрзшего экрана)
                 if (v == L"capture-ready") island_.captureReady(true); // область выделена — «Снять»
                 if (v == L"countdown") island_.captureCountdown(5);
+                if (v == L"capture-record") { // панель в режиме «запись области», область выделена — «Записать»
+                    island_.captureBar(4, 0);
+                    island_.captureReady(true);
+                }
+                if (v == L"recording") island_.recordStarted(); // идёт запись: точка, время, «стоп»
                 if (v == L"hud") island_.showHud(Island::Hud::Volume, 0.62f, false, L"");
                 if (v == L"download") {
                     DownloadItem d;

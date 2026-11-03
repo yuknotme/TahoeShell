@@ -274,6 +274,10 @@
     "captureMode": "area",       // area — область, window — окно, screen — весь экран
     "captureTimer": 0,           // таймер перед снимком, с (0, 5, 10)
     "captureCursor": false,      // указатель мыши на снимке
+    // Из Kadr: лупа с цветом точки у курсора (C — цвет в буфер), «Разметка» сразу после снимка, скрывать личное при
+    // копировании (off | basic | strict | all); запись экрана: mp4 (со звуком) | gif (без звука), звук компьютера, микрофон
+    "captureLoupe": false, "captureMarkup": false, "capturePrivacy": "off",
+    "recordFormat": "mp4", "recordAudio": true, "recordMic": false,
     "volumeStep": 0.0625,        // [A] шаг громкости macOS — 1/16
     "volumeFineStep": 0.015625,  // [A] ⌥⇧ (Alt+Shift) — четверть шага
     "notifyBlocked": [],
@@ -396,7 +400,7 @@
     "photoBadgeOut": 2,
     "photoBadgeGap": 1.5,
     // [≈ Mac ⌘⇧5] «Снимок экрана»: панель в острове — ширина, высота, отсчёт таймера (уже), кнопка режима, подсказка (pt)
-    "captureWidth": 468,
+    "captureWidth": 560,
     "captureHeight": 56,
     "countdownWidth": 248,
     "captureSegment": 40,
@@ -414,6 +418,12 @@
     "captureHandle": 4,
     "captureShotPad": 16,
     "captureShotText": 13,
+    // [≈ Kadr] лупа у курсора: сторона 120 pt, увеличение 10, подпись цвета 11 pt; между снимками и записью в панели — 14 pt;
+    // запись в острове (красная точка, время, «стоп») — 236 pt
+    "captureLoupeSize": 120, "captureLoupeZoom": 10, "captureLoupeText": 11, "captureRecordGap": 14, "recordWidth": 236,
+    // Распознавание текста: картинка увеличивается в 2 раза (замер 02.11: текст 10 pt Segoe UI без увеличения — с ошибками в
+    // каждой строке, вдвое крупнее — без ошибок, ≈20 мс); запись — 30 к/с MP4, 15 к/с GIF, GIF не шире 960
+    "ocrScale": 2, "recordFps": 30, "recordGifFps": 15, "recordGifWidth": 960,
     "timerBig": 34,
     "ring": 2.6,
     "timerRingWidth": 4,
@@ -1640,6 +1650,23 @@
   // [M] s8: нажатие на ручку (и в 2 pt от неё) берёт ручку — она не прыгает к курсору; нажатие на полосу ставит ручку
   // центром под курсор. Цвета стекла — colors.light/dark.knobGlass*, пружина — motion.slider.knobGlass
   "slider": { "grabSlop": 2 },
+  // «Разметка» снимка экрана (ui/MarkupWindow) и закреплённый снимок (ui/PinnedShot) [≈ окно разметки Mac; эталона Tahoe
+  // нет — по соседним окнам оболочки]. Размеры — pt; толщины, кегли и размытие — точки картинки (снимок 100 % = экран)
+  "markup": {
+    "toolbarHeight": 52, "toolsHeight": 44, // верхняя панель (светофор — по центру её высоты) и строка инструментов
+    "button": 30, "buttonIcon": 15, "buttonRadius": 8, "buttonGap": 2, "groupGap": 12,
+    "doneHeight": 26, "donePad": 14, "doneText": 13, "titleSize": 13, "subtitleSize": 11,
+    "canvasPad": 18, "minWidth": 760, "minHeight": 460, "screenFraction": 0.82,
+    "handle": 4.5, "hitSlop": 6,
+    "width1": 2, "width2": 4, "width3": 8, "width4": 14,   // толщины: тонкая, средняя, толстая, очень толстая
+    "blurWeak": 5, "blurMedium": 10, "blurStrong": 20,     // размытие, σ: слабое, среднее, сильное («Скрыть личное» — сильное)
+    "highlighterAlpha": 0.38, "highlighterWidth": 4,       // маркер: прозрачность и толщина (× толщины линии)
+    "textSmall": 16, "textMedium": 24, "textLarge": 36,    // кегль текста
+    "stepRadius": 14, "loupeZoom": 2, "arrowHead": 4.5,    // нумерация (радиус при средней толщине), лупа, наконечник (× толщины)
+    "barHeight": 34, "barText": 12, "barRadius": 17, "barBottom": 16, // плашка снизу: Live Text, перевод, «Скопировано»
+    "textOverlay": 0.45,                                   // Live Text: картинка вокруг строк темнеет
+    "pinCorner": 10, "pinMin": 80                          // закреплённый снимок: угол, наименьшая сторона
+  },
   "desktopWindows": {
     // [M] «Об этом Mac»: светофор — кнопки 14, центры в 16.5 / 39.5 / 62.5 от края и в 15.5 от верха; серые кнопки
     // (недоступная, окно не в фокусе) полупрозрачные — белый 0.21 в тёмном (на Mac 110/87/74 над фоном 65/42/30), чёрный
@@ -1768,6 +1795,9 @@
       "button": [0.25, 0.25, 0.26, 1.0],
       "groupSeparator": [1.0, 1.0, 1.0, 0.07],
       "toolbarButton": [0.22, 0.22, 0.235, 1.0],
+      // [≈] «Разметка» снимка: поле под картинкой темнее окна, плашки инструментов — как наведение в панелях Tahoe
+      "markupCanvas": [0.075, 0.075, 0.08, 1.0], "markupToolOn": [1.0, 1.0, 1.0, 0.14], "markupHover": [1.0, 1.0, 1.0, 0.07],
+      "markupBar": [0.15, 0.15, 0.16, 0.94],
       "trafficInactive": [0.30, 0.30, 0.31, 1.0],
       // [≈] Выделенный текст в поле ввода (NSColor.selectedTextBackgroundColor тёмного оформления, 63/99/139) и в окне не в
       // фокусе (unemphasized, 70/70/70); при другом акценте — его оттенок
@@ -1812,6 +1842,8 @@
       "button": [0.894, 0.894, 0.894, 1.0],
       "groupSeparator": [0.0, 0.0, 0.0, 0.045],
       "toolbarButton": [1.0, 1.0, 1.0, 1.0],          // [M] капсула «назад / вперёд» 254–255 на фоне 251
+      "markupCanvas": [0.925, 0.925, 0.93, 1.0], "markupToolOn": [0.0, 0.0, 0.0, 0.1], "markupHover": [0.0, 0.0, 0.0, 0.05],
+      "markupBar": [0.985, 0.985, 0.985, 0.95],
       "trafficInactive": [0.85, 0.85, 0.85, 1.0],
       // [≈] Выделенный текст (selectedTextBackgroundColor светлого оформления, 179/215/255; не в фокусе — 220/220/220)
       "textSelection": [0.702, 0.843, 1.0, 1.0],

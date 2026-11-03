@@ -24,7 +24,7 @@ class Island : public GlassPopup {
 public:
     enum class View { None, Idle, Compact, Hud, Banner, Expanded, Drop, Capture };
     enum class Page { Media, Shelf, Notices, Timer };
-    enum class Hud { Volume, Brightness, Layout, CapsLock };
+    enum class Hud { Volume, Brightness, Layout, CapsLock, Info }; // Info — значок «текст» и подпись («Текст скопирован»)
     enum class BannerKind { Notice, Track, Download, Screenshot, Charging, LowBattery, TimerDone, Shelf };
     enum class Act { None, Media, Timer, Stopwatch, Download, Privacy };
 
@@ -59,9 +59,14 @@ public:
     void showHud(Hud kind, float level, bool muted, const std::wstring& text);
     // ours — свой снимок (ui/CaptureOverlay): путь как есть, подпись — куда сохранён; иначе — снимок «Ножниц»
     void screenshotSaved(const std::wstring& path, bool ours = false, const std::wstring& where = {});
-    // «Снимок экрана» (App, ui/CaptureOverlay): панель режимов вместо всего остального — область, окно, экран (mode 0…2),
-    // таймер (0, 5, 10 с), «Параметры»; countdown — отсчёт таймера перед снимком (секунд всего); captureEnd — панели нет
+    // «Снимок экрана» (App, ui/CaptureOverlay): панель режимов вместо всего остального — область, окно, экран, запись экрана,
+    // запись области (mode 0…4), таймер (0, 5, 10 с), «Параметры»; countdown — отсчёт таймера перед снимком (секунд всего);
+    // captureEnd — панели нет
     void captureBar(int mode, int timer);
+    // Идёт запись экрана: остров — красная точка, время и «стоп» (пока не recordEnded); нажатие на «стоп» — onRecordStop
+    void recordStarted();
+    void recordEnded();
+    bool recording() const { return capture_.recording; }
     // Область выделена — справа в панели выезжает «Снять» (подсказка уходит); снять больше нечего — уезжает обратно
     void captureReady(bool on);
     void captureCountdown(double seconds);
@@ -74,7 +79,11 @@ public:
     std::function<void(int seconds)> onCaptureTimer;
     std::function<void(POINT screen)> onCaptureOptions;
     std::function<void()> onCaptureCancel;
-    std::function<void()> onCaptureShoot; // «Снять»
+    std::function<void()> onCaptureShoot; // «Снять» / «Записать»
+    std::function<void()> onRecordStop;   // «Стоп» записи экрана
+    // Баннер снимка [≈ миниатюра снимка у Mac]: нажатие — «Разметка», кнопки — «Скопировать текст» и «⋯» (закрепить, в
+    // Проводнике, на полку, удалить); у записи экрана — как раньше: открыть, в Проводнике, на полку
+    std::function<void(const std::wstring& path)> onShotMarkup, onShotText, onShotPin;
     void openPage(Page page, bool focus = false);
     void toggleFromKeyboard();
     bool clipboardChanged();                       // WM_CLIPBOARDUPDATE окна полосы: снимок экрана?
@@ -246,7 +255,8 @@ private:
     void drawTimerPage(ID2D1DeviceContext* d2d, const RectF& r, float q);
     void drawDrop(ID2D1DeviceContext* d2d, const RectF& r, float q);
     void drawCapture(ID2D1DeviceContext* d2d, const RectF& r, float q, int sub);
-    // Кнопки панели снимка: 0 — закрыть, 1…3 — режимы, 4 — таймер, 5 — «Параметры» (отсчёт: 0 — отменить)
+    // Кнопки панели снимка: 0 — закрыть, 1…3 — режимы снимка, 4 — таймер, 5 — «Параметры», 6 — «Снять» / «Записать»,
+    // 7…8 — запись экрана и области (отсчёт: 0 — отменить; запись: 0 — «стоп»)
     std::vector<RectF> captureButtons(const RectF& r, int sub) const;
     void collectGlass(std::vector<GlassItem>& out);
     void glassForLayer(const Layer& l, const RectF& r, float q, std::vector<GlassItem>& out);
@@ -355,7 +365,7 @@ private:
     Spring seekGrow_{0}, artFade_{1};
     Spring hudLevel_{0};           // полоска громкости едет к новому уровню
     Spring bump_{0};               // «толчок» (ещё одно уведомление той же программы): вырез на миг раздаётся
-    Spring hotGlow_[8];
+    Spring hotGlow_[10];
     // Координатор: у острова одна цель (view_, sub_), форма — три пружины одной цели и одних параметров; содержимое —
     // слоями, и новый слой проявляется, только когда прежние ушли и форма прошла revealAt пути (tickContent)
     Shape shapeFrom_{};            // форма в момент последней смены цели — от неё считается путь
@@ -444,9 +454,14 @@ private:
         bool ready = false;        // область выделена — кнопка «Снять»
         ULONGLONG end = 0;         // когда снимок (GetTickCount64)
         double total = 0;          // отсчёт всего, с
+        bool recording = false;    // идёт запись экрана
+        ULONGLONG recordStart = 0; // когда началась (GetTickCount64)
     } capture_;
+    bool shotIsVideo(const Banner& b) const;   // баннер снимка — запись экрана (видео), а не картинка
+    void shotMenu(const std::wstring& path, POINT screen); // «⋯» баннера снимка
     Spring captureReady_{0};       // «Снять» выезжает (0…1): ширина кнопки, сдвиг «Параметров» и таймера, уход подсказки
     float shotButtonWidth() const;
+    bool recordMode() const { return capture_.mode >= 3; } // режим панели — запись
 
     // Окно-полоса у края (простой «при наведении», приём файлов, буфер обмена)
     HWND edge_ = nullptr;

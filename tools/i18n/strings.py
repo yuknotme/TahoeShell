@@ -14,7 +14,9 @@ SKIP_FILES = {"SelfTest.cpp", "PrefsSelfTest.cpp", "PrefsClickAll.cpp", "PrefsVe
               # окна и «программы» для проверок (заголовки и пункты чужого меню — не строки интерфейса)
               "TestTrayApp.cpp", "GenieLab.cpp", "ForeignWindow.cpp", "TestWindowApp.cpp",
               # таблицы имён для поиска Spotlight на обоих языках (по ним находят, в интерфейсе не показываются)
-              "SystemSearch.cpp", "Converter.cpp"}
+              "SystemSearch.cpp", "Converter.cpp",
+              # «Скрыть личное»: имена и слова адресов (по ним ищут, не показываются); ошибки записи экрана — только журнал
+              "PrivacyScan.cpp", "ScreenRecorder.cpp"}
 SKIP_CALLS = ("TLOG", "LOGF", "sandboxBlocks", "fwprintf", "OutputDebugString")
 # Не переводятся: русские падежи дат, формы множественного числа, подстроки поиска, ключи мест (lang::trc)
 SKIP = {"января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря",

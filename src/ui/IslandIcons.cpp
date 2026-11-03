@@ -128,6 +128,9 @@ const char* islandSymbol(IslandIcon icon, float level) {
     case IslandIcon::ShotWindow: return "macwindow";
     case IslandIcon::ShotScreen: return "menubar.dock.rectangle";
     case IslandIcon::More: return "ellipsis";
+    case IslandIcon::RecordScreen: return "menubar.dock.rectangle.badge.record";
+    case IslandIcon::RecordArea: return "rectangle.dashed.badge.record";
+    case IslandIcon::TextScan: return "text.viewfinder";
     }
     return nullptr;
 }
