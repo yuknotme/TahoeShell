@@ -9,7 +9,8 @@ enum class IslandIcon {
     Play, Pause, Backward, Forward, Note, Bell, Tray, Timer, Stopwatch,
     Speaker, SpeakerMute, Sun, Globe, CapsLock, Battery, Bolt, Download, Camera, Mic, Video,
     Close, Plus, Folder, Copy, Zip, Trash, Open, Check, Doc, Gear, Stop,
-    ShotArea, ShotWindow, ShotScreen, More // «Снимок экрана»: область, окно, весь экран, «Параметры»
+    ShotArea, ShotWindow, ShotScreen, More, // «Снимок экрана»: область, окно, весь экран, «Параметры»
+    RecordScreen, RecordArea, TextScan       // запись экрана и области, «Скопировать текст»
 };
 
 // level — для Speaker (0..1, сколько дуг), Battery (заряд); weight — множитель толщины линий

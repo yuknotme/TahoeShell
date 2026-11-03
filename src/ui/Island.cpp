@@ -17,7 +17,7 @@ namespace tahoe {
 namespace {
 
 constexpr UINT_PTR kTimerHover = 1, kTimerLeave = 2, kTimerGone = 4, kTimerWave = 5, kTimerTick = 6, kTimerBanner = 7, kTimerHud = 8,
-                   kTimerFinish = 9, kTimerRaise = 10, kTimerVerify = 11;
+                   kTimerFinish = 9, kTimerRaise = 10, kTimerVerify = 11, kTimerRecord = 12;
 constexpr UINT kVerifyMs = 700; // проверка «остров сверху и ловит мышь» — когда форма уже улеглась
 
 UINT ms(double seconds) { return (UINT)std::max(1.0, seconds * 1000.0); }
@@ -69,7 +69,7 @@ float Island::contentW() const {
     const auto& t = env_.cfg->theme().island;
     const float widest = std::max({t.mediaWidth, t.shelfWidth, t.notesWidth, t.timerWidth, t.bannerWidth, t.shotWidth, t.peekWidth,
                                    t.dropWidth, t.hudWidth, t.layoutWidth, t.chargeWidth, t.compactWidth + 2 * (t.compactHeight + t.bubbleGap),
-                                   t.captureWidth, t.countdownWidth});
+                                   t.captureWidth, t.countdownWidth, t.recordWidth});
     return 2.0f * std::ceil(px(widest + 2 * t.overflow) * 0.5f);
 }
 
@@ -94,9 +94,10 @@ Island::Shape Island::shapeFor(View v, int sub) const {
     case View::None: return Shape{even(t.idleWidth * t.hiddenScale), 0, px(t.radiusCompact)};
     case View::Idle: return Shape{even(t.idleWidth), ch, px(t.radiusCompact)};
     case View::Compact: return Shape{even(primary() == Act::Privacy ? t.privacyWidth : t.compactWidth), ch, px(t.radiusCompact)};
-    case View::Hud: return Shape{even((Hud)sub == Hud::Layout ? t.layoutWidth : t.hudWidth), ch, px(t.radiusCompact)};
+    case View::Hud: return Shape{even((Hud)sub == Hud::Layout || (Hud)sub == Hud::Info ? t.layoutWidth : t.hudWidth), ch, px(t.radiusCompact)};
     case View::Drop: return Shape{even(t.dropWidth), std::round(px(t.dropHeight)), px(t.radiusBanner)};
-    case View::Capture: return Shape{even(sub == 1 ? t.countdownWidth : t.captureWidth), std::round(px(t.captureHeight)), px(t.radiusBanner)};
+    case View::Capture:
+        return Shape{even(sub == 1 ? t.countdownWidth : sub == 2 ? t.recordWidth : t.captureWidth), std::round(px(t.captureHeight)), px(t.radiusBanner)};
     case View::Banner: {
         const Banner* b = nullptr;
         for (const Banner& x : banners_)
@@ -291,8 +292,8 @@ Island::View Island::wantedView(int& sub) const {
     sub = 0;
     if (!t.enabled || !haveMonitor_) return View::None;
     // Снимок экрана — главнее всего, и над полноэкранной программой тоже (строка меню уехала, а снимать её можно)
-    if (capture_.on) {
-        sub = capture_.counting ? 1 : 0;
+    if (capture_.on || capture_.recording) {
+        sub = capture_.recording ? 2 : capture_.counting ? 1 : 0;
         return View::Capture;
     }
     if (suppressed_) return View::None;
@@ -727,7 +728,7 @@ bool Island::tickWave(double dt) {
 
 void Island::onTimer(UINT_PTR id) {
     HWND hit = inputWindow();
-    if (id != kTimerTick && id != kTimerWave) KillTimer(hit, id);
+    if (id != kTimerTick && id != kTimerWave && id != kTimerRecord) KillTimer(hit, id);
     switch (id) {
     case kTimerHover:
         // Наведение раскрывает, только если есть что показать; нечего — вырез просто чуть раздаётся под курсором
@@ -745,6 +746,7 @@ void Island::onTimer(UINT_PTR id) {
         }
         break;
     case kTimerGone: apply(); break;
+    case kTimerRecord: invalidate(); break; // время записи
     case kTimerWave:
         KillTimer(hit, kTimerWave);
         waveLive_ = false;
@@ -1013,6 +1015,26 @@ void Island::nextBanner() {
     apply();
 }
 
+void Island::recordStarted() {
+    capture_.on = false;
+    capture_.counting = false;
+    capture_.recording = true;
+    capture_.recordStart = GetTickCount64();
+    textCache_.clear();
+    apply();
+    keepOnTop("record");
+    // Время записи — раз в секунду (кадр только тогда: цифры не меняются чаще)
+    if (HWND hit = inputWindow()) SetTimer(hit, kTimerRecord, 1000, nullptr);
+}
+
+void Island::recordEnded() {
+    if (!capture_.recording) return;
+    capture_.recording = false;
+    capture_.recordStart = 0;
+    if (HWND hit = inputWindow()) KillTimer(hit, kTimerRecord);
+    apply();
+}
+
 void Island::dismissBanner() {
     KillTimer(inputWindow(), kTimerBanner);
     nextBanner();
@@ -1025,7 +1047,7 @@ void Island::showHud(Hud kind, float level, bool muted, const std::wstring& text
     const bool same = hud_.on && hud_.kind == kind && view_ == View::Hud;
     if (same) hudLevel_.setTarget(muted ? 0 : level, spring(env_.cfg->motion().island.level));
     else hudLevel_.snap(muted ? 0 : level);
-    if (same && (kind == Hud::Layout || kind == Hud::CapsLock) && text != hud_.text) textCache_.clear();
+    if (same && (kind == Hud::Layout || kind == Hud::CapsLock || kind == Hud::Info) && text != hud_.text) textCache_.clear();
     hud_.on = true;
     hud_.kind = kind;
     hud_.level = level;
@@ -1274,7 +1296,7 @@ void Island::onMouse(UINT msg, POINT p) {
         const Hit now = hitAt(p);
         if (!(now == hot_)) {
             hot_ = now;
-            for (int i = 0; i < 8; ++i) hotGlow_[i].setTarget(hot_.kind == Hit::Button && hot_.index == i ? 1 : 0, spring(mo.hover));
+            for (int i = 0; i < 10; ++i) hotGlow_[i].setTarget(hot_.kind == Hit::Button && hot_.index == i ? 1 : 0, spring(mo.hover));
             seekGrow_.setTarget(hot_.kind == Hit::Seek ? 1 : 0, spring(mo.hover));
             invalidate();
         }
@@ -1456,8 +1478,15 @@ void Island::act(const Hit& h, POINT) {
             dismissBanner();
             openExpanded(Page::Media);
             return;
-        case BannerKind::Download:
         case BannerKind::Screenshot:
+            // [≈ Mac] миниатюра снимка — в «Разметку»; запись экрана — открыть
+            if (!shotIsVideo(b) && !b.path.empty()) {
+                testActions_ += "markup ";
+                if (onShotMarkup) onShotMarkup(b.path);
+                break;
+            }
+            [[fallthrough]];
+        case BannerKind::Download:
             if (testMode()) testActions_ += "open ";
             else if (!b.path.empty()) openShellPath(b.path);
             break;
@@ -1472,8 +1501,15 @@ void Island::act(const Hit& h, POINT) {
     }
     case Hit::Thumb:
         if (!banners_.empty() && !banners_.front().path.empty()) {
-            if (testMode()) testActions_ += "open ";
-            else openShellPath(banners_.front().path);
+            const Banner& b = banners_.front();
+            if (b.kind == BannerKind::Screenshot && !shotIsVideo(b)) {
+                testActions_ += "markup ";
+                if (onShotMarkup) onShotMarkup(b.path);
+            } else if (testMode()) {
+                testActions_ += "open ";
+            } else {
+                openShellPath(b.path);
+            }
         }
         dismissBanner();
         break;
@@ -1481,10 +1517,14 @@ void Island::act(const Hit& h, POINT) {
         const int i = h.index;
         if (view_ == View::Capture) {
             testActions_ += "capture" + std::to_string(i) + " ";
-            if (capture_.counting || i == 0) {
+            if (capture_.recording) {
+                if (i == 0 && onRecordStop) onRecordStop();
+            } else if (capture_.counting || i == 0) {
                 if (onCaptureCancel) onCaptureCancel();
             } else if (i >= 1 && i <= 3) {
                 if (onCaptureMode) onCaptureMode(i - 1);
+            } else if (i == 7 || i == 8) {
+                if (onCaptureMode) onCaptureMode(i - 4); // 3 — запись экрана, 4 — запись области
             } else if (i == 4) {
                 const int next = capture_.timer == 0 ? 5 : capture_.timer == 5 ? 10 : 0; // как у Mac: нет → 5 с → 10 с
                 if (onCaptureTimer) onCaptureTimer(next);
@@ -1499,6 +1539,21 @@ void Island::act(const Hit& h, POINT) {
         }
         if (view_ == View::Banner && !banners_.empty()) {
             const Banner b = banners_.front();
+            if (b.kind == BannerKind::Screenshot && !shotIsVideo(b) && !b.path.empty()) {
+                // Снимок: «Скопировать текст» (Live Text) и «⋯»; меню держит баннер, пока открыто
+                if (i == 0) {
+                    testActions_ += "text ";
+                    if (onShotText) onShotText(b.path);
+                } else {
+                    testActions_ += "shotmenu ";
+                    const RECT c = contentRect();
+                    const auto buttons = bannerButtons(designRect(layers_.back()), b);
+                    if (buttons.size() > 1) shotMenu(b.path, POINT{c.left + (LONG)buttons[1].x, c.top + (LONG)(buttons[1].bottom() + px(6))});
+                    break;
+                }
+                dismissBanner();
+                break;
+            }
             if ((b.kind == BannerKind::Download || b.kind == BannerKind::Screenshot) && !b.path.empty()) {
                 if (i == 0) {
                     if (testMode()) testActions_ += "reveal ";

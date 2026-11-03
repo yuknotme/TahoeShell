@@ -155,9 +155,20 @@ void CaptureOverlay::setMode(Mode m) {
 
 void CaptureOverlay::key(UINT vk) {
     if (!open_) return;
+    if (vk == 'C') {
+        // Цвет точки под курсором — в буфер (лупа показывает его)
+        if (!loupeOn()) return;
+        uint8_t px[4];
+        if (testPixel(cursor_, px) && onColor) {
+            wchar_t hex[16];
+            swprintf_s(hex, L"#%02X%02X%02X", px[2], px[1], px[0]);
+            onColor(hex);
+        }
+        return;
+    }
     if (vk == VK_SPACE) {
         // Как ⌘⇧4 + Пробел у Mac: область ↔ окно (пока тянут область — нет)
-        if (drag_ != Drag::None) return;
+        if (drag_ != Drag::None || !spaceToggles) return;
         const Mode next = mode_ == Mode::Window ? Mode::Area : Mode::Window;
         setMode(next);
         if (onModeChanged) onModeChanged(next);
@@ -291,6 +302,7 @@ void CaptureOverlay::mouse(UINT msg, POINT p) {
     switch (msg) {
     case WM_MOUSEMOVE: {
         cursor_ = p;
+        if (loupeOn()) invalidate(); // лупа идёт за курсором
         if (mode_ == Mode::Area && drag_ != Drag::None) {
             dragTo(p);
             break;
@@ -546,9 +558,71 @@ void CaptureOverlay::drawScreen(Screen& s) {
         brush_->SetColor(D2D1::ColorF(1, 1, 1, 1));
         design().drawTextRaw(d2d, design().font(t.captureLabel, s.scale, DWRITE_FONT_WEIGHT_MEDIUM, TextAlign::Center), size, label, brush_.Get(), false);
     }
+    if (loupeOn() && PtInRect(&s.frame.rect, cursor_)) drawLoupe(s);
     d2d->EndDraw();
     d2d->SetTarget(nullptr);
     s.surface.present();
+}
+
+bool CaptureOverlay::loupeOn() const { return open_ && mode_ == Mode::Area && env_.cfg->theme().island.captureLoupe; }
+
+void CaptureOverlay::drawLoupe(Screen& s) {
+    // Квадрат со скруглёнными углами справа снизу от курсора (у края — с другой стороны): точки кадра крупно, без сглаживания,
+    // тонкая сетка, точка под курсором — в рамке; ниже — «#RRGGBB» и координаты (C — цвет в буфер)
+    const auto& t = env_.cfg->theme().island;
+    auto* d2d = env_.dev->d2d.Get();
+    const RECT& m = s.frame.rect;
+    const float L = std::round(t.captureLoupeSize * s.scale), Z = std::max(2.0f, std::round(t.captureLoupeZoom * s.scale));
+    int n = std::max(3, (int)(L / Z));
+    if (n % 2 == 0) --n;
+    const float side = n * Z;
+    const float cx = (float)(cursor_.x - m.left), cy = (float)(cursor_.y - m.top);
+    const float W = (float)s.frame.width, H = (float)s.frame.height, off = std::round(20 * s.scale), labelH = std::round(t.captureLoupeText * s.scale * 2.2f);
+    float x = cx + off, y = cy + off;
+    if (x + side > W) x = cx - off - side;
+    if (y + side + labelH > H) y = cy - off - side - labelH;
+    const D2D1_RECT_F box = D2D1::RectF(x, y, x + side, y + side);
+    const float radius = std::round(side * 0.12f);
+    auto* f = env_.dev->d2dFactory.Get();
+    ComPtr<ID2D1RoundedRectangleGeometry> clip;
+    f->CreateRoundedRectangleGeometry(D2D1::RoundedRect(box, radius, radius), &clip);
+    brush_->SetColor(D2D1::ColorF(0, 0, 0, 0.35f));
+    d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(box.left - 1, box.top, box.right + 1, box.bottom + 3), radius + 1, radius + 1), brush_.Get());
+    d2d->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), clip.Get()), nullptr);
+    const int sx = (int)cx - n / 2, sy = (int)cy - n / 2;
+    if (s.bitmap)
+        d2d->DrawBitmap(s.bitmap.Get(), box, 1.0f, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+                        D2D1::RectF((float)sx, (float)sy, (float)(sx + n), (float)(sy + n)));
+    brush_->SetColor(D2D1::ColorF(1, 1, 1, 0.08f));
+    for (int i = 1; i < n; ++i) {
+        d2d->FillRectangle(D2D1::RectF(box.left + i * Z, box.top, box.left + i * Z + 1, box.bottom), brush_.Get());
+        d2d->FillRectangle(D2D1::RectF(box.left, box.top + i * Z, box.right, box.top + i * Z + 1), brush_.Get());
+    }
+    const D2D1_RECT_F mid = D2D1::RectF(box.left + (n / 2) * Z, box.top + (n / 2) * Z, box.left + (n / 2 + 1) * Z, box.top + (n / 2 + 1) * Z);
+    brush_->SetColor(D2D1::ColorF(0, 0, 0, 0.8f));
+    d2d->DrawRectangle(D2D1::RectF(mid.left - 1, mid.top - 1, mid.right + 1, mid.bottom + 1), brush_.Get(), 1);
+    brush_->SetColor(D2D1::ColorF(1, 1, 1, 1));
+    d2d->DrawRectangle(mid, brush_.Get(), 1);
+    d2d->PopLayer();
+    brush_->SetColor(D2D1::ColorF(1, 1, 1, 0.85f));
+    d2d->DrawRoundedRectangle(D2D1::RoundedRect(box, radius, radius), brush_.Get(), std::max(1.0f, s.scale));
+    // Подпись: цвет и координаты
+    uint8_t px[4]{};
+    testPixel(cursor_, px);
+    wchar_t label[64];
+    swprintf_s(label, L"#%02X%02X%02X   %ld, %ld", px[2], px[1], px[0], cursor_.x - m.left, cursor_.y - m.top);
+    const Font font = design().font(t.captureLoupeText, s.scale, DWRITE_FONT_WEIGHT_MEDIUM, TextAlign::Center);
+    const float lw = std::max(side, design().measureRaw(font, label) + labelH);
+    const D2D1_RECT_F lr = D2D1::RectF(box.left + side / 2 - lw / 2, box.bottom + std::round(6 * s.scale), box.left + side / 2 + lw / 2,
+                                       box.bottom + std::round(6 * s.scale) + labelH);
+    brush_->SetColor(D2D1::ColorF(0, 0, 0, 0.72f));
+    d2d->FillRoundedRectangle(D2D1::RoundedRect(lr, labelH / 2, labelH / 2), brush_.Get());
+    // Кружок цвета слева
+    const float dot = labelH * 0.42f;
+    brush_->SetColor(D2D1::ColorF(px[2] / 255.0f, px[1] / 255.0f, px[0] / 255.0f, 1));
+    d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(lr.left + labelH * 0.55f, (lr.top + lr.bottom) / 2), dot / 2, dot / 2), brush_.Get());
+    brush_->SetColor(D2D1::ColorF(1, 1, 1, 1));
+    design().drawTextRaw(d2d, font, label, D2D1::RectF(lr.left + labelH * 0.5f, lr.top, lr.right, lr.bottom), brush_.Get(), false);
 }
 
 // ───────────────────────── вырезка ─────────────────────────

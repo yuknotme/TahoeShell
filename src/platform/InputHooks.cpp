@@ -155,20 +155,24 @@ int InputHooks::captureKey(WPARAM wp, const KBDLLHOOKSTRUCT& k) {
     if (stalled()) return -1; // интерфейс завис — клавиши Windows, как было
     const bool down = wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN;
     const DWORD vk = k.vkCode;
-    if (captureSession_ && !menu_ && (vk == VK_ESCAPE || vk == VK_RETURN || vk == VK_SPACE)) {
+    if (captureSession_ && !menu_ && (vk == VK_ESCAPE || vk == VK_RETURN || vk == VK_SPACE || vk == 'C')) {
         if (down) post(WM_APP_CAPTURE_KEY, 3, vk);
         return 1;
     }
     if (!captureKeys_) return -1;
     const bool win = ((GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000) != 0;
     const bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-    const bool ctrlAlt = ((GetAsyncKeyState(VK_CONTROL) | GetAsyncKeyState(VK_MENU)) & 0x8000) != 0 || (k.flags & LLKHF_ALTDOWN);
-    if (ctrlAlt) return -1;
+    const bool ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+    const bool alt = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0 || (k.flags & LLKHF_ALTDOWN);
+    if (alt || (ctrl && vk != VK_SNAPSHOT)) return -1; // Alt+Print Screen — Windows, как было
     int action = -1;
     if (win && shift && (vk == 'S' || vk == '5')) action = 0;
     else if (win && shift && vk == '4') action = 1;
     else if (win && shift && vk == '3') action = 2;
-    else if (vk == VK_SNAPSHOT) action = win ? 2 : 0;
+    // [≈ Kadr] Ctrl+Print Screen — активное окно сразу, Ctrl+Shift+Print Screen — прошлая область сразу, Shift+Print Screen —
+    // экран под курсором (как Win+Shift+3)
+    else if (vk == VK_SNAPSHOT && ctrl) action = shift ? 5 : 4;
+    else if (vk == VK_SNAPSHOT) action = win || shift ? 2 : 0;
     if (action < 0) return -1;
     // Нажатие — действие (повтор при удержании — нет); отпускание — тоже наше. Пришло одно отпускание без нажатия: у Print
     // Screen так бывает на некоторых клавиатурах — действие по нему. У остальных — нет: нажатие ушло окну администратора

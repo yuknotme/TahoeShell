@@ -93,9 +93,12 @@ enum : UINT {
     WM_APP_PRIVACY,         // «Остров»: микрофон или камера начали или перестали работать (platform/IslandSources)
     WM_APP_SCREENSHOT,      // «Остров»: снимок экрана сохранён во временный файл (lParam — new std::wstring путь)
     WM_APP_MEDIAKEY,        // клавиша громкости или музыки (хук; wParam — VK, lParam 1 — мелкий шаг): Windows её не получила
-    WM_APP_CAPTURE_KEY,     // «Снимок экрана»: из хука — сочетание (wParam 0 панель, 1 область, 2 весь экран) или клавиша панели (3, lParam — VK)
+    WM_APP_CAPTURE_KEY,     // «Снимок экрана»: из хука — сочетание (wParam 0 панель, 1 область, 2 весь экран, 4 активное окно, 5 прошлая область) или клавиша панели (3, lParam — VK)
     WM_APP_CAPTURE,         // «Снимок экрана»: мониторы сняты (platform/ScreenFreeze; wParam — зачем, lParam — new std::vector<FrozenScreen>)
     WM_APP_CAPTURE_SAVED,   // «Снимок экрана»: файл записан (lParam — new CaptureSaved, App)
+    WM_APP_RECORD_DONE,     // «Запись экрана»: файл дописан или запись не вышла (lParam — new RecordResult, platform/ScreenRecorder)
+    WM_APP_TEXT_FOUND,      // распознавание текста готово (wParam — номер запроса, lParam — new TextScan, platform/TextRecognizer)
+    WM_APP_TRANSLATED,      // перевод готов (wParam — номер запроса, lParam — new Translation, platform/Translator)
 };
 
 struct RectF {

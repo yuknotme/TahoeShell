@@ -9,6 +9,7 @@
 
 #include <shellapi.h>
 #include <shlobj.h>
+#include <shlwapi.h>
 #include <wincodec.h>
 
 namespace tahoe {
@@ -644,7 +645,7 @@ void Island::captureBar(int mode, int timer) {
         capture_.ready = false;
         captureReady_.snap(0);
     }
-    capture_.mode = std::clamp(mode, 0, 2);
+    capture_.mode = std::clamp(mode, 0, 4);
     capture_.timer = timer;
     capture_.counting = false;
     if (!was) expanded_ = keyboard_ = false; // раскрытый остров уступает панели
@@ -671,8 +672,59 @@ void Island::captureCountdown(double seconds) {
 
 void Island::captureEnd() {
     if (!capture_.on) return;
+    const bool rec = capture_.recording;
+    const ULONGLONG start = capture_.recordStart;
     capture_ = {};
+    capture_.recording = rec;
+    capture_.recordStart = start;
     apply();
+}
+
+bool Island::shotIsVideo(const Banner& b) const {
+    const wchar_t* ext = PathFindExtensionW(b.path.c_str());
+    return ext && (_wcsicmp(ext, L".mp4") == 0 || _wcsicmp(ext, L".gif") == 0);
+}
+
+void Island::shotMenu(const std::wstring& path, POINT screen) {
+    // [≈ меню миниатюры снимка у Mac] разметка, текст, закрепить; Проводник, полка; удалить (в Корзину)
+    auto item = [](const wchar_t* title, const char* icon, std::function<void()> fn) {
+        MenuItem m;
+        m.title = lang::tr(title);
+        m.raw = true;
+        m.icon = icon;
+        m.action = std::move(fn);
+        return m;
+    };
+    std::vector<MenuItem> items;
+    items.push_back(item(L"Разметка", "pencil.tip.crop.circle", [this, path] { if (onShotMarkup) onShotMarkup(path); dismissBanner(); }));
+    items.push_back(item(L"Скопировать текст", "text.viewfinder", [this, path] { if (onShotText) onShotText(path); dismissBanner(); }));
+    items.push_back(item(L"Закрепить поверх окон", "pin", [this, path] { if (onShotPin) onShotPin(path); dismissBanner(); }));
+    items.push_back(MenuItem::sep());
+    items.push_back(item(L"Показать в Проводнике", "folder", [this, path] {
+        if (testMode()) testActions_ += "reveal ";
+        else revealInExplorer(path);
+        dismissBanner();
+    }));
+    items.push_back(item(L"Положить на полку", "tray.and.arrow.down", [this, path] {
+        shelfAdd({path});
+        dismissBanner();
+    }));
+    items.push_back(MenuItem::sep());
+    items.push_back(item(L"Удалить", "trash", [this, path] {
+        // В Корзину (можно вернуть), как «Удалить» у миниатюры Mac
+        if (!testMode()) {
+            std::wstring from = path;
+            from.push_back(L'\0');
+            SHFILEOPSTRUCTW op{};
+            op.wFunc = FO_DELETE;
+            op.pFrom = from.c_str();
+            op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI;
+            SHFileOperationW(&op);
+        }
+        testActions_ += "delete ";
+        dismissBanner();
+    }));
+    if (onMenu) onMenu(std::move(items), screen);
 }
 
 void Island::setCaptureExcluded(bool on) {
@@ -740,6 +792,11 @@ POINT Island::testPoint(const char* what) const {
         const auto tiles = tileRects(r);
         const int i = std::atoi(w.c_str() + 4);
         if (i >= 0 && i < (int)tiles.size()) return pt_(tiles[i].cx(), tiles[i].cy());
+    }
+    if (w.rfind("bannerButton", 0) == 0 && !banners_.empty()) {
+        const auto buttons = bannerButtons(r, banners_.front());
+        const int i = std::atoi(w.c_str() + 12);
+        if (i >= 0 && i < (int)buttons.size()) return pt_(buttons[i].cx(), buttons[i].cy());
     }
     if (w.rfind("button", 0) == 0) {
         const auto buttons = buttonRects(r, page_);

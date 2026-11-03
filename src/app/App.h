@@ -20,10 +20,13 @@
 #include "platform/SystemStats.h"
 #include "platform/ClipboardHistory.h"
 #include "platform/SearchService.h"
+#include "platform/ScreenRecorder.h"
 #include "ui/ControlCenter.h"
 #include "ui/ControlGallery.h"
 #include "ui/DesktopMenu.h"
 #include "ui/InfoWindow.h"
+#include "ui/MarkupWindow.h"
+#include "ui/PinnedShot.h"
 #include "ui/AboutWindow.h"
 #include "ui/AppExpose.h"
 #include "ui/CaptureOverlay.h"
@@ -230,9 +233,10 @@ private:
     void mediaKey(DWORD vk, bool fine);            // клавиша громкости или музыки, которую Windows не получила (WM_APP_MEDIAKEY)
     ULONGLONG mediaKeyAt_ = 0;                     // когда её нажимали: сигнал громкости — один, из mediaKey
     // «Снимок экрана» в острове (docs/architecture.md → «Снимок экрана в острове»): how — 0 панель (режим из настроек), 1 —
-    // панель в режиме «область», 2 — весь экран под курсором сразу. Замёрзший экран (freezeScreens, остров исключён из
-    // захвата) → выбор (CaptureOverlay, панель в острове) → таймер → снимок → файл, буфер обмена, баннер в острове
-    enum class CaptureState { Idle, Freezing, Choosing, Counting, Shooting };
+    // панель в режиме «область», 2 — весь экран под курсором сразу, 4 — активное окно сразу, 5 — прошлая область сразу.
+    // Замёрзший экран (freezeScreens, остров исключён из захвата) → выбор (CaptureOverlay, панель в острове) → таймер →
+    // снимок → файл, буфер обмена, баннер в острове; режимы записи — запись экрана (ScreenRecorder) до «стоп»
+    enum class CaptureState { Idle, Freezing, Choosing, Counting, Shooting, Recording };
     CaptureState captureState_ = CaptureState::Idle;
     int captureHow_ = 0;
     CaptureOverlay::Pick capturePick_;
@@ -253,7 +257,30 @@ private:
     bool captureTimer(UINT_PTR id);                // будильники снимка (WM_TIMER); false — не его
     void captureOptions(POINT at);                 // меню «Параметры» панели снимка
     void setCaptureOption(const char* key, Json value);
-    int captureMode() const;                       // 0 область, 1 окно, 2 экран — из настроек
+    int captureMode() const;                       // 0 область, 1 окно, 2 экран, 3 запись экрана, 4 запись области — из настроек
+    bool recordPending_ = false;                   // таймер идёт перед записью (а не снимком)
+    ScreenRecorder recorder_;
+    std::wstring recordWhere_;                     // подпись баннера записи («Сохранена в …»)
+    std::wstring recordSavedForTest_;              // самопроверка: куда легла последняя запись
+    void startRecording(const CaptureOverlay::Pick& pick);
+    void stopRecording();
+    void recordDone(LPARAM result);                // WM_APP_RECORD_DONE
+    // Перенесённое из Kadr (docs/architecture.md → «Снимок экрана в острове»): «Разметка», закреплённые снимки, текст со
+    // снимка (Windows OCR), перевод, файл и буфер обмена из разметки
+    std::vector<std::unique_ptr<MarkupWindow>> markups_;
+    std::vector<std::unique_ptr<PinnedShot>> pins_;
+    MarkupWindow* openMarkup(const std::wstring& path, std::vector<uint8_t> bgra = {}, UINT w = 0, UINT h = 0);
+    void pinShot(std::vector<uint8_t> bgra, UINT w, UINT h, std::optional<RECT> at = std::nullopt);
+    // Картинка — в файл (path не пуст, .png или .jpg; перезаписывается) и (или) в буфер обмена; кодирование — в фоне
+    void exportShot(std::vector<uint8_t> bgra, UINT w, UINT h, std::wstring path, bool clipboard);
+    void copyText(const std::wstring& text);       // текст — в буфер обмена (самопроверка — только в журнал теста)
+    void shotText(const std::wstring& path);       // «Скопировать текст» баннера: распознать файл, текст — в буфер
+    void textFound(WPARAM tag, LPARAM scan);       // WM_APP_TEXT_FOUND: 0 — баннер, иначе окно разметки с этим номером
+    void translated(WPARAM tag, LPARAM result);    // WM_APP_TRANSLATED
+    void captureColor(const std::wstring& hex);    // C при лупе — цвет в буфер
+    bool loadShot(const std::wstring& path, std::vector<uint8_t>& bgra, UINT& w, UINT& h); // картинка файла (WIC)
+    std::vector<std::wstring> recentShots(size_t max) const; // последние снимки в папке сохранения
+    std::wstring copiedForTest_;                   // самопроверка: что ушло бы в буфер обмена текстом
     bool captureEnabled() const;                   // снимки — наши (иначе «Ножницы» Windows)
     bool systemTouchAllowed() const;               // самопроверка и снимки систему не трогают (реестр, хук клавиш)
     std::unordered_map<DWORD, HKL> layouts_;       // раскладка у потока окна (смена окна меняет раскладку без клавиш)

@@ -26,6 +26,8 @@ protected:
     ComPtr<ID2D1Bitmap> titleIcon_; // значок слева от заголовка
     bool panel_ = false;            // панель: только «закрыть», мелкий серый заголовок («Параметры вида»)
     bool minimizable_ = true;       // false — жёлтая кнопка серая и не нажимается (как у «Об этом Mac»)
+    // > 0 — вместо строки заголовка панель инструментов такой высоты (pt): светофор по центру её высоты («Разметка»)
+    float toolbarPt_ = 0;
     // Цвет фона вместо palette.windowBackground (у «Об этом компьютере» — с оттенком обоев); пусто — обычный
     std::optional<Color> background_;
     float width_ = 0, height_ = 0;  // px

@@ -294,14 +294,15 @@ LRESULT CALLBACK captureKeyProc(int code, WPARAM wp, LPARAM lp) {
     if (!flags) return CallNextHookEx(nullptr, code, wp, lp);
     auto held = [](int v) { return (GetAsyncKeyState(v) & 0x8000) != 0; };
     const bool win = held(VK_LWIN) || held(VK_RWIN), shift = held(VK_SHIFT);
-    const bool ctrlAlt = held(VK_CONTROL) || held(VK_MENU) || (k->flags & LLKHF_ALTDOWN);
+    const bool ctrl = held(VK_CONTROL), alt = held(VK_MENU) || (k->flags & LLKHF_ALTDOWN);
     int action = -1;
-    if ((flags & tahoehook::kCaptureSessionOn) && (vk == VK_ESCAPE || vk == VK_RETURN || vk == VK_SPACE)) action = 3;
-    else if ((flags & tahoehook::kCaptureKeysOn) && !ctrlAlt) {
+    if ((flags & tahoehook::kCaptureSessionOn) && (vk == VK_ESCAPE || vk == VK_RETURN || vk == VK_SPACE || vk == 'C')) action = 3;
+    else if ((flags & tahoehook::kCaptureKeysOn) && !alt && (!ctrl || vk == VK_SNAPSHOT)) {
         if (win && shift && (vk == 'S' || vk == '5')) action = 0;
         else if (win && shift && vk == '4') action = 1;
         else if (win && shift && vk == '3') action = 2;
-        else if (vk == VK_SNAPSHOT) action = win ? 2 : 0;
+        else if (vk == VK_SNAPSHOT && ctrl) action = shift ? 5 : 4; // активное окно / прошлая область — как в оболочке
+        else if (vk == VK_SNAPSHOT) action = win || shift ? 2 : 0;
     }
     if (action < 0 || !foregroundElevated()) return CallNextHookEx(nullptr, code, wp, lp);
     if (g_keySwallowed != vk) { // не повтор при удержании

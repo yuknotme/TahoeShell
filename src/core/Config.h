@@ -116,6 +116,8 @@ struct Palette {
     Color button{0.25f, 0.25f, 0.26f, 1};           // кнопка и кружок кнопки выбора в группе строк
     Color groupSeparator{1, 1, 1, 0.07f};           // линия между строками группы
     Color toolbarButton{0.22f, 0.22f, 0.235f, 1};   // кнопки панели инструментов окна («назад / вперёд»)
+    // «Разметка» снимка (ui/MarkupWindow): поле под картинкой, плашка выбранного инструмента и наведения, плашка снизу
+    Color markupCanvas{0.075f, 0.075f, 0.08f, 1}, markupToolOn{1, 1, 1, 0.14f}, markupHover{1, 1, 1, 0.07f}, markupBar{0.15f, 0.15f, 0.16f, 0.94f};
     Color trafficInactive{0.30f, 0.30f, 0.31f, 1};  // светофор окна не в фокусе
     // Выделенный текст в поле ввода (ui/TextEdit.h): в окне в фокусе — оттенок акцента, не в фокусе — серый
     Color textSelection{0.247f, 0.388f, 0.545f, 1}, textSelectionInactive{0.275f, 0.275f, 0.275f, 1};
@@ -706,6 +708,11 @@ struct IslandTheme {
     bool captureKeys = true, captureCursor = false;
     std::string captureSaveTo = "screenshots", captureMode = "area";
     float captureTimer = 0;
+    // Перенесённое из Kadr (docs/architecture.md → «Снимок экрана в острове»): лупа с цветом точки у курсора, разметка сразу
+    // после снимка, скрывать личное при копировании (off | basic | strict | all); запись экрана — формат (mp4 | gif), звук
+    // компьютера, микрофон
+    bool captureLoupe = false, captureMarkup = false, recordAudio = true, recordMic = false;
+    std::string capturePrivacy = "off", recordFormat = "mp4";
     float volumeStep = 0.0625f;      // [A] macOS: 16 шагов громкости
     float volumeFineStep = 0.015625f; // [A] macOS: ⌥⇧ — четверть шага (64 шага)
     std::vector<std::wstring> notifyBlocked; // AUMID программ, чьи уведомления остров не показывает
@@ -817,9 +824,15 @@ struct IslandTheme {
     float badge = 16;
     float rowIcon = 32;
     float photoBadge = 0.45f, photoBadgeOut = 2, photoBadgeGap = 1.5f;
-    float captureWidth = 468, captureHeight = 56, countdownWidth = 248, captureSegment = 40, captureHint = 13;
+    float captureWidth = 560, captureHeight = 56, countdownWidth = 248, captureSegment = 40, captureHint = 13;
     float captureDim = 0.28f, captureTint = 0.22f, captureBorder = 1, captureLabel = 12, captureCorner = 8;
     float captureGrip = 10, captureHandle = 4, captureShotPad = 16, captureShotText = 13;
+    // Лупа у курсора (Kadr): сторона captureLoupeSize pt, увеличение captureLoupeZoom, подпись цвета captureLoupeText;
+    // разделитель снимков и записи в панели captureRecordGap; запись в острове — ширина recordWidth
+    float captureLoupeSize = 120, captureLoupeZoom = 10, captureLoupeText = 11, captureRecordGap = 14, recordWidth = 236;
+    // Распознавание текста: картинка увеличивается в ocrScale раз (мелкий текст экрана Windows читает плохо); запись —
+    // кадров в секунду MP4 и GIF, ширина GIF не больше recordGifWidth
+    float ocrScale = 2, recordFps = 30, recordGifFps = 15, recordGifWidth = 960;
     float timerBig = 34;
     float ring = 2.6f;
     float timerRingWidth = 4;
@@ -955,6 +968,15 @@ struct IslandTheme {
         f("captureHandle", captureHandle);
         f("captureShotPad", captureShotPad);
         f("captureShotText", captureShotText);
+        f("captureLoupeSize", captureLoupeSize);
+        f("captureLoupeZoom", captureLoupeZoom);
+        f("captureLoupeText", captureLoupeText);
+        f("captureRecordGap", captureRecordGap);
+        f("recordWidth", recordWidth);
+        f("ocrScale", ocrScale);
+        f("recordFps", recordFps);
+        f("recordGifFps", recordGifFps);
+        f("recordGifWidth", recordGifWidth);
         f("timerBig", timerBig);
         f("ring", ring);
         f("timerRingWidth", timerRingWidth);
@@ -971,6 +993,39 @@ struct IslandTheme {
 struct AccentSwatch {
     std::string key;
     Color color;
+};
+
+// «Разметка» снимка экрана (ui/MarkupWindow, docs/motion-spec.md → «Разметка») [≈ окно разметки Mac: миниатюра снимка →
+// «Разметка»; эталона Tahoe на Mac пользователя нет — по соседним окнам оболочки]. Размеры — pt, толщины и кегли фигур —
+// точки картинки (снимок при 100 % — как на экране)
+struct MarkupTheme {
+    float toolbarHeight = 52;   // верхняя панель (светофор — по центру её высоты), [≈] панели инструментов Tahoe
+    float toolsHeight = 44;     // строка инструментов под ней
+    float button = 30, buttonIcon = 15, buttonRadius = 8, buttonGap = 2, groupGap = 12;
+    float doneHeight = 26, donePad = 14, doneText = 13, titleSize = 13, subtitleSize = 11;
+    float canvasPad = 18;        // поле вокруг картинки
+    float minWidth = 760, minHeight = 460, screenFraction = 0.82f;
+    float handle = 4.5f, hitSlop = 6;
+    float width1 = 2, width2 = 4, width3 = 8, width4 = 14;            // толщины линий
+    float blurWeak = 5, blurMedium = 10, blurStrong = 20;              // сила размытия (σ, точки картинки)
+    float highlighterAlpha = 0.38f, highlighterWidth = 4;              // маркер: прозрачность и толщина (× толщины)
+    float textSmall = 16, textMedium = 24, textLarge = 36;             // кегль текста
+    float stepRadius = 14, loupeZoom = 2, arrowHead = 4.5f;            // нумерация, лупа (во сколько раз), наконечник (× толщины)
+    float barHeight = 34, barText = 12, barRadius = 17, barBottom = 16; // плашка снизу (Live Text, перевод, «Скопировано»)
+    float textOverlay = 0.45f;                                         // Live Text: насколько темнеет картинка вокруг строк
+    float pinCorner = 10, pinMin = 80;                                 // закреплённый снимок: угол и наименьшая сторона, pt
+    template <class F> void eachFloat(F&& f) {
+        f("toolbarHeight", toolbarHeight); f("toolsHeight", toolsHeight); f("button", button); f("buttonIcon", buttonIcon);
+        f("buttonRadius", buttonRadius); f("buttonGap", buttonGap); f("groupGap", groupGap); f("doneHeight", doneHeight);
+        f("donePad", donePad); f("doneText", doneText); f("titleSize", titleSize); f("subtitleSize", subtitleSize);
+        f("canvasPad", canvasPad); f("minWidth", minWidth); f("minHeight", minHeight); f("screenFraction", screenFraction);
+        f("handle", handle); f("hitSlop", hitSlop); f("width1", width1); f("width2", width2); f("width3", width3); f("width4", width4);
+        f("blurWeak", blurWeak); f("blurMedium", blurMedium); f("blurStrong", blurStrong); f("highlighterAlpha", highlighterAlpha);
+        f("highlighterWidth", highlighterWidth); f("textSmall", textSmall); f("textMedium", textMedium); f("textLarge", textLarge);
+        f("stepRadius", stepRadius); f("loupeZoom", loupeZoom); f("arrowHead", arrowHead); f("barHeight", barHeight);
+        f("barText", barText); f("barRadius", barRadius); f("barBottom", barBottom); f("textOverlay", textOverlay);
+        f("pinCorner", pinCorner); f("pinMin", pinMin);
+    }
 };
 
 struct Theme {
@@ -996,6 +1051,7 @@ struct Theme {
     DockTheme dock;
     MenuBarTheme menuBar;
     IslandTheme island;
+    MarkupTheme markup;
     MenuTheme menu;
     GlassStyle glassDark, glassLight;
     GlassStyle menuGlassDark, menuGlassLight;
@@ -1233,6 +1289,11 @@ struct Motion {
         double progressTick = 0.25, notifyPoll = 3.0, notifyPollFast = 1.0, marqueeSpeed = 30.0, marqueePause = 1.5, spin = 1.1;
         double waveAttack = 0.018, waveRelease = 0.09, waveCeilFall = 1.2, waveFloorRise = 2.4, waveStale = 0.2;
     } island;
+    // «Разметка» снимка (ui/MarkupWindow) и закреплённый снимок (ui/PinnedShot)
+    struct {
+        SpringParams hover{0.15, 1.0}, press{0.08, 1.0}, bar{0.30, 0.86}, select{0.18, 1.0}, pinZoom{0.22, 1.0};
+        double toastHold = 1.6; // «Скопировано» держится, с
+    } markup;
     // «Системные настройки» (src/settings, docs/motion-spec.md → «Системные настройки»)
     struct {
         SpringParams sheetOpen{0.30, 0.90}, sheetClose{0.22, 1.0}; // лист и предупреждение: появление и уход
