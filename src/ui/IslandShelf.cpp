@@ -723,6 +723,7 @@ void Island::captureBar(int mode, int timer) {
     capture_.counting = false;
     if (!was) expanded_ = keyboard_ = false; // раскрытый остров уступает панели
     textCache_.clear();
+    marqueeCache_.clear();
     apply();
     keepOnTop("capture");
 }
@@ -837,6 +838,13 @@ void Island::testSetArtFile(const std::wstring& path, MediaState& media) const {
     }
 }
 
+float Island::shelfMaxScroll() const {
+    const auto& t = env_.cfg->theme().island;
+    const int n = shownDownloads() + (int)shelf_.size();
+    const float content = n * px(t.tile) + std::max(0, n - 1) * px(t.tileGap);
+    return std::max(0.0f, content - ((float)w_.target() - 2 * px(t.margin)));
+}
+
 POINT Island::testPoint(const char* what) const {
     const auto& t = env_.cfg->theme().island;
     const float k = 1.0f / scale();
@@ -862,6 +870,10 @@ POINT Island::testPoint(const char* what) const {
     }
     if (w == "clear") {
         const RectF c = clearRect(r, layers_.empty() ? page_ : (Page)layers_.back().sub);
+        return pt_(c.cx(), c.cy());
+    }
+    if (w == "arrow0" || w == "arrow1") { // «‹ ›» у краёв полки (видны, когда ряд длиннее и курсор над полкой)
+        const RectF c = shelfArrowRect(r, w.back() - '0');
         return pt_(c.cx(), c.cy());
     }
     if (w.rfind("untile", 0) == 0) { // «×» плитки (видна у плитки под курсором)

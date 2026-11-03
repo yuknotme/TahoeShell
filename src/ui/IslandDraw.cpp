@@ -32,6 +32,11 @@ std::wstring clockText(double seconds, bool tenths = false) {
     return buf;
 }
 
+// Обратный отсчёт и «сколько осталось» — с округлением вверх, как у «Часов» и плеера Apple: минутный таймер начинается с «1:00»,
+// последняя секунда — «0:01», и на нуле сразу сигнал (с округлением вниз «0:00» стояло секунду до сигнала [M живая запись
+// 03.11]); прошло и осталось у песни в сумме — её длина
+std::wstring countdownText(double seconds) { return clockText(std::ceil(std::max(0.0, seconds) - 0.001)); }
+
 std::wstring sizeText(uint64_t bytes) {
     wchar_t buf[40];
     const double mb = bytes / 1048576.0;
@@ -115,19 +120,53 @@ void Island::text(ID2D1DeviceContext* d2d, const std::wstring& s, float x, float
         it->second->GetMetrics(&tm);
         const float overflow = tm.widthIncludingTrailingWhitespace - w;
         if (overflow > 1) {
-            // Бегущая строка: пауза — к концу — пауза — обратно (плавно, без рывков на концах)
+            // Бегущая строка [A «Музыка» Apple]: пауза, пока начало на месте, — влево с постоянной скоростью; за концом, через
+            // промежуток, — снова начало; оно приходит на место — круг замкнулся, пауза (было «туда-обратно»)
             const auto& mo = env_.cfg->motion().island;
-            const float travel = overflow / std::max(1.0f, px((float)mo.marqueeSpeed));
+            const float textW = tm.widthIncludingTrailingWhitespace;
+            const float loop = textW + px(env_.cfg->theme().island.marqueeGap);
+            const float speed = std::max(1.0f, px((float)mo.marqueeSpeed));
             const float pause = (float)mo.marqueePause;
-            const float period = 2 * (travel + pause);
-            float t = std::fmod(marquee, period);
-            float k = t < pause ? 0 : t < pause + travel ? (t - pause) / travel : t < 2 * pause + travel ? 1 : 1 - (t - 2 * pause - travel) / travel;
-            k = k * k * (3 - 2 * k);
-            // Края тают [A iOS], а не режутся: с той стороны, где текст спрятан, и тем сильнее, чем больше спрятано —
-            // в начале левый край чёткий, как у обычной строки, в конце — правый
+            const float t = std::fmod(marquee, pause + loop / speed);
+            const float shift = t < pause ? 0.0f : std::min(loop, (t - pause) * speed);
+            // Края тают [A iOS], а не режутся: правый — пока за ним текст, левый — пока за ним спрятано начало (у конца круга
+            // начало подходит к краю — левый край снова чёткий, как у обычной строки)
             const D2D1_RECT_F box = D2D1::RectF(x, y - 2, x + w, y + f.lineHeight + 2);
-            const float fw = std::min(px(env_.cfg->theme().island.titleFade), w * 0.25f), shift = overflow * k;
-            const float lf = clamp01(shift / std::max(1.0f, fw)), rf = clamp01((overflow - shift) / std::max(1.0f, fw));
+            const float fw = std::min(px(env_.cfg->theme().island.titleFade), w * 0.25f);
+            const float lf = clamp01(std::min(shift, loop - shift) / std::max(1.0f, fw)), rf = 1.0f;
+            // Строка едет — картинкой с дробным сдвигом (текст Direct2D встаёт на целые пиксели — ступеньки); стоит — текстом
+            ComPtr<ID2D1Bitmap> strip;
+            if (shift > 0.01f) {
+                const std::wstring bkey = key + L'#' + std::to_wstring((int)(c.r * 255)) + L',' + std::to_wstring((int)(c.g * 255)) + L',' +
+                                          std::to_wstring((int)(c.b * 255));
+                auto bt = marqueeCache_.find(bkey);
+                if (bt == marqueeCache_.end()) {
+                    if (marqueeCache_.size() > 8) marqueeCache_.clear();
+                    ComPtr<ID2D1BitmapRenderTarget> rt;
+                    if (SUCCEEDED(d2d->CreateCompatibleRenderTarget(D2D1::SizeF(std::ceil(textW) + 4, std::ceil(f.lineHeight) + 4), &rt))) {
+                        ComPtr<IDWriteRenderingParams> params;
+                        d2d->GetTextRenderingParams(&params);
+                        rt->SetTextRenderingParams(params.Get());
+                        rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+                        rt->BeginDraw();
+                        rt->Clear(D2D1::ColorF(0, 0, 0, 0));
+                        brush_->SetColor(D2D1::ColorF(c.r, c.g, c.b, 1));
+                        rt->DrawTextLayout(D2D1::Point2F(2, 2), it->second.Get(), brush_.Get());
+                        ComPtr<ID2D1Bitmap> b;
+                        if (SUCCEEDED(rt->EndDraw()) && SUCCEEDED(rt->GetBitmap(&b))) bt = marqueeCache_.emplace(bkey, b).first;
+                        brush_->SetColor(c);
+                    }
+                }
+                if (bt != marqueeCache_.end()) strip = bt->second;
+            }
+            auto draw = [&](float dx) {
+                if (strip) {
+                    const D2D1_SIZE_F sz = strip->GetSize();
+                    d2d->DrawBitmap(strip.Get(), D2D1::RectF(dx - 2, y - 2, dx - 2 + sz.width, y - 2 + sz.height), c.a, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+                } else {
+                    d2d->DrawTextLayout(D2D1::Point2F(dx, y), it->second.Get(), brush_.Get());
+                }
+            };
             const D2D1_GRADIENT_STOP stops[4] = {{0, D2D1::ColorF(0, 0, 0, 1 - lf)}, {fw / w, D2D1::ColorF(0, 0, 0, 1)},
                                                  {1 - fw / w, D2D1::ColorF(0, 0, 0, 1)}, {1, D2D1::ColorF(0, 0, 0, 1 - rf)}};
             ComPtr<ID2D1GradientStopCollection> stopList;
@@ -137,11 +176,13 @@ void Island::text(ID2D1DeviceContext* d2d, const std::wstring& s, float x, float
                                                          stopList.Get(), &mask))) {
                 d2d->PushLayer(D2D1::LayerParameters1(box, nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), 1.0f, mask.Get()),
                                nullptr);
-                d2d->DrawTextLayout(D2D1::Point2F(x - shift, y), it->second.Get(), brush_.Get());
+                draw(x - shift);
+                if (shift > 0.01f) draw(x - shift + loop);
                 d2d->PopLayer();
             } else {
                 d2d->PushAxisAlignedClip(box, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-                d2d->DrawTextLayout(D2D1::Point2F(x - shift, y), it->second.Get(), brush_.Get());
+                draw(x - shift);
+                if (shift > 0.01f) draw(x - shift + loop);
                 d2d->PopAxisAlignedClip();
             }
             return;
@@ -395,6 +436,15 @@ RectF Island::tilePlate(const RectF& tile) const {
     return RectF{tile.cx() - s * 0.5f, tile.y, s, s};
 }
 
+RectF Island::shelfArrowRect(const RectF& r, int side) const {
+    // У краёв ряда, по высоте — посередине значков; поверх тающего края
+    const auto& t = env_.cfg->theme().island;
+    const float d = px(t.shelfArrow);
+    const float cy = pageTop() + px(t.tileIcon + 2 * t.tilePad) * 0.5f;
+    const float cx = side == 0 ? r.x + px(t.margin) * 0.5f + d * 0.5f : r.right() - px(t.margin) * 0.5f - d * 0.5f;
+    return RectF{cx - d * 0.5f, cy - d * 0.5f, d, d};
+}
+
 RectF Island::tileCloseRect(const RectF& tile) const {
     // [M макет пользователя 03.11] «×» — кружок на правом верхнем углу подложки, середина — на 4 внутрь по диагонали
     const auto& t = env_.cfg->theme().island;
@@ -625,6 +675,8 @@ Island::Hit Island::hitAt(POINT p) const {
         case Page::Shelf: {
             const auto tiles = tileRects(r);
             const bool inRow = x >= r.x + px(t.margin) - px(6) && x <= r.right() - px(t.margin) + px(6);
+            for (int side = 0; side < 2; ++side)
+                if (shelfArrow_[side].value() > 0.5 && inside(shelfArrowRect(r, side), px(2))) return Hit{Hit::ShelfArrow, side};
             // «×» — у плитки под курсором (видна только у неё; кружок выходит за плитку — его край тоже её)
             if (inRow && (hot_.kind == Hit::Tile || hot_.kind == Hit::TileClose) && hot_.index >= 0 && hot_.index < (int)tiles.size() &&
                 inside(tileCloseRect(tiles[hot_.index]), px(2)))
@@ -966,7 +1018,7 @@ void Island::drawCompact(ID2D1DeviceContext* d2d, const RectF& s, float q) {
     case Act::Timer: {
         const double rem = timerRemaining();
         ring(d2d, lead, cy, px(t.artCompact) * 0.42f, px(t.ring), (float)(rem / std::max(1.0, timerTotal_)), withAlpha(t.orange, 1), a0);
-        text(d2d, clockText(rem), right - px(64), cy - px(t.titleSize) * 0.62f, px(64), t.titleSize - 1, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+        text(d2d, countdownText(rem), right - px(64), cy - px(t.titleSize) * 0.62f, px(64), t.titleSize - 1, DWRITE_FONT_WEIGHT_SEMI_BOLD,
              withAlpha(t.orange, a1 * (timerPaused_ >= 0 ? 0.6f : 1.0f)), true, TextAlign::Trailing, true);
         break;
     }
@@ -1116,7 +1168,7 @@ void Island::drawMediaPage(ID2D1DeviceContext* d2d, const RectF& r, float q, boo
                                   brush_.Get());
         const float ty2 = py - px(t.timeSize) * 0.66f;
         text(d2d, clockText(pos), r.x + m, ty2, px(t.timeWidth), t.timeSize, DWRITE_FONT_WEIGHT_MEDIUM, white(0.6f * a2), true, TextAlign::Leading, true);
-        text(d2d, L"-" + clockText(media_.duration - pos), r.right() - m - px(t.timeWidth), ty2, px(t.timeWidth), t.timeSize, DWRITE_FONT_WEIGHT_MEDIUM,
+        text(d2d, L"-" + countdownText(media_.duration - std::floor(pos)), r.right() - m - px(t.timeWidth), ty2, px(t.timeWidth), t.timeSize, DWRITE_FONT_WEIGHT_MEDIUM,
              white(0.6f * a2), true, TextAlign::Trailing, true);
     } else {
         // Плеер не сообщает длину (радио, видео в браузере) — полосы нет, только тонкая черта
@@ -1199,13 +1251,13 @@ void Island::drawClear(ID2D1DeviceContext* d2d, const RectF& r, float q, Page pa
          white((0.55f + 0.45f * hv) * stage(q, 1)), true, TextAlign::Center);
 }
 
-void Island::closeBadge(ID2D1DeviceContext* d2d, const RectF& r, bool hot, float alpha) {
+void Island::closeBadge(ID2D1DeviceContext* d2d, const RectF& r, bool hot, float alpha, IslandIcon glyph) {
     // Кружок «×» — непрозрачный серый (лежит поверх значка и подложки), под курсором светлее [≈ «×» уведомлений macOS]
     if (alpha <= 0.003f) return;
     const float g = hot ? 0.34f : 0.24f;
     brush_->SetColor(D2D1::ColorF(g, g, g + 0.01f, alpha));
     d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(r.cx(), r.cy()), r.w * 0.5f, r.h * 0.5f), brush_.Get());
-    icon(d2d, IslandIcon::Close, r.cx(), r.cy(), r.w * 0.5f, white(0.92f * alpha), 1, 1.3f);
+    icon(d2d, glyph, r.cx(), r.cy(), r.w * 0.5f, white(0.92f * alpha), 1, 1.3f);
 }
 
 void Island::drawShelfPage(ID2D1DeviceContext* d2d, const RectF& r, float q) {
@@ -1224,7 +1276,8 @@ void Island::drawShelfPage(ID2D1DeviceContext* d2d, const RectF& r, float q) {
     {
         const int n = shownDownloads() + (int)shelf_.size();
         const float content = n * px(t.tile) + std::max(0, n - 1) * px(t.tileGap), room = r.w - 2 * m;
-        const float bw = box.right - box.left, fw = std::min(px(t.titleFade) * 2, bw * 0.2f);
+        // Край тает на полплитки: значок у края заметно уходит в тень — видно, что ряд дальше продолжается
+        const float bw = box.right - box.left, fw = std::min(px(t.tile) * 0.5f, bw * 0.2f);
         const float shown = (float)shelfScrollShown_.value();
         const float lf = clamp01(shown / std::max(1.0f, fw)), rf = clamp01((content - room - shown) / std::max(1.0f, fw));
         ComPtr<ID2D1GradientStopCollection> stops;
@@ -1316,6 +1369,16 @@ void Island::drawShelfPage(ID2D1DeviceContext* d2d, const RectF& r, float q) {
         d2d->SetTransform(was);
     }
     d2d->PopLayer();
+    // Ряд длиннее полки — у края, где спрятаны плитки, под курсором «‹ ›» [≈ ряды App Store и «Музыки» на Mac]: щелчок — на
+    // страницу дальше (колесо и тачпад тоже листают); нажатый чуть сжимается, как «×»
+    for (int side = 0; side < 2; ++side) {
+        const float a = clamp01((float)shelfArrow_[side].value()) * stage(q, 1);
+        if (a <= 0.003f) continue;
+        const RectF c = shelfArrowRect(r, side);
+        const float k = 1.0f - 0.14f * pressOf(Hit::ShelfArrow, side);
+        closeBadge(d2d, RectF{c.cx() - c.w * k * 0.5f, c.cy() - c.h * k * 0.5f, c.w * k, c.h * k},
+                   hot_.kind == Hit::ShelfArrow && hot_.index == side, a, side == 0 ? IslandIcon::ChevronLeft : IslandIcon::ChevronRight);
+    }
 }
 
 void Island::drawNoticesPage(ID2D1DeviceContext* d2d, const RectF& r, float q) {
@@ -1389,7 +1452,7 @@ void Island::drawTimerPage(ID2D1DeviceContext* d2d, const RectF& r, float q) {
         const float tx = r.x + m + 2 * rr + px(16);
         text(d2d, timer ? lang::tr(L"Таймер") : lang::tr(L"Секундомер"), tx, cy - px(t.timerBig) * 0.5f - px(13), px(160), t.captionSize, DWRITE_FONT_WEIGHT_SEMI_BOLD,
              withAlpha(t.orange, 0.9f * a1), false);
-        roundedDigits(d2d, timer ? clockText(rem) : clockText(stopwatchElapsed(), true), tx, cy - px(t.timerBig) * 0.5f, px(220), t.timerBig,
+        roundedDigits(d2d, timer ? countdownText(rem) : clockText(stopwatchElapsed(), true), tx, cy - px(t.timerBig) * 0.5f, px(220), t.timerBig,
                       white((paused ? 0.55f : 1.0f) * a1));
         const auto buttons = buttonRects(r, Page::Timer);
         const float a2 = stage(q, 2);

@@ -33,6 +33,7 @@ Island::Island() {
         s->setEpsilon(0.002);
     for (auto& g : hotGlow_) g.setEpsilon(0.002);
     for (auto& g : tabHot_) g.setEpsilon(0.002);
+    for (auto& g : shelfArrow_) g.setEpsilon(0.002);
 }
 
 Island::~Island() = default;
@@ -796,6 +797,7 @@ void Island::setSuppressed(bool on) {
 
 void Island::configChanged() {
     textCache_.clear();
+    marqueeCache_.clear();
     nameCache_.clear();
     iconCache_.clear();
     iconTile_.clear();
@@ -891,10 +893,33 @@ bool Island::tickContent(double dt) {
         const SpringParams& sc = spring(env_.cfg->motion().scroll);
         if (shelfScrollShown_.target() != shelfScroll_) shelfScrollShown_.setTarget(shelfScroll_, sc);
         if (noticeScrollShown_.target() != noticeScroll_) noticeScrollShown_.setTarget(noticeScroll_, sc);
+        bool rowMoves = !shelfScrollShown_.resting() || !noticeScrollShown_.resting();
         anim |= shelfScrollShown_.step(dt);
         anim |= noticeScrollShown_.step(dt);
         for (auto& g : tabHot_) anim |= g.step(dt);
-        for (auto& it : shelf_) anim |= it.slot.step(dt);
+        for (auto& it : shelf_) {
+            rowMoves |= !it.slot.resting();
+            anim |= it.slot.step(dt);
+        }
+        // Ряд поехал под неподвижным курсором (колесо, «‹ ›», убрали плитку или уведомление) — подсветка и «×» у того, что теперь
+        // под курсором [M живая запись 03.11: оставались у плитки, которая уже уехала]
+        if (rowMoves && inside_ && view_ == View::Expanded && pressed_.kind == Hit::None && !seeking_ && !testMode()) {
+            POINT c{};
+            GetCursorPos(&c);
+            if (HWND hit = inputWindow(); hit && ScreenToClient(hit, &c)) {
+                c.x -= (LONG)margin();
+                c.y -= (LONG)margin();
+                onMouse(WM_MOUSEMOVE, c);
+            }
+        }
+        // «‹ ›» полки: курсор над полкой, а с той стороны спрятаны плитки
+        const bool on = view_ == View::Expanded && page_ == Page::Shelf && inside_;
+        const float most = shelfMaxScroll();
+        const double arrow[2] = {on && shelfScroll_ > 0.5f ? 1.0 : 0.0, on && shelfScroll_ < most - 0.5f ? 1.0 : 0.0};
+        for (int side = 0; side < 2; ++side) {
+            if (shelfArrow_[side].target() != arrow[side]) shelfArrow_[side].setTarget(arrow[side], spring(mo.hover));
+            anim |= shelfArrow_[side].step(dt);
+        }
     }
     // Счётчик для самопроверки: два слоя заметно видны в одном кадре — хореография нарушена
     {
@@ -920,6 +945,8 @@ bool Island::tickContent(double dt) {
     if (view_ == View::Expanded && page_ == Page::Media && media_.has) {
         marqueeTime_ += dt;
         anim = true;
+    } else {
+        marqueeTime_ = 0; // плеер снова на виду — название с начала и с паузы, а не с середины пути
     }
     if (view_ != View::None && primary() == Act::Download) {
         spin_ += dt / std::max(0.2, mo.spin);
@@ -1061,6 +1088,7 @@ void Island::mediaChanged(bool timelineOnly) {
     }
     if (newTrack) {
         textCache_.clear();
+        marqueeCache_.clear();
         marqueeTime_ = 0;
         if (hadTrack && media_.playing && t.peekOnTrackChange && t.media && !expanded_) {
             const double hold = env_.cfg->motion().island.peekHold;
@@ -1123,6 +1151,7 @@ void Island::testSetMedia(MediaState m) {
     mediaWasActive_ = media_.has && media_.playing;
     mediaPausedAt_ = mediaLostAt_ = 0;
     textCache_.clear();
+    marqueeCache_.clear();
     if (newTrack && media_.playing && env_.cfg->theme().island.peekOnTrackChange && !expanded_) {
         Banner b;
         b.kind = BannerKind::Track;
@@ -1291,6 +1320,7 @@ void Island::recordStarted() {
     capture_.recording = true;
     capture_.recordStart = GetTickCount64();
     textCache_.clear();
+    marqueeCache_.clear();
     apply();
     keepOnTop("record");
     // Время записи — раз в секунду (кадр только тогда: цифры не меняются чаще)
@@ -1494,6 +1524,7 @@ void Island::testNotice(const Notice& in) {
             b.notice = n;
             ++b.count;
             textCache_.clear();
+            marqueeCache_.clear();
             if (b.visibleSince) {
                 const double hold = env_.cfg->motion().island.bannerHold;
                 b.hold = hold + (double)(GetTickCount64() - b.visibleSince) / 1000.0;
@@ -1624,7 +1655,7 @@ void Island::onMouse(UINT msg, POINT p) {
         swipeYRaw_ = 0;
         if (pressed_.kind == Hit::Body || pressed_.kind == Hit::Banner || pressed_.kind == Hit::Bubble) press_.setTarget(1, spring(mo.press));
         if (pressed_.kind == Hit::Button || pressed_.kind == Hit::Preset || pressed_.kind == Hit::Clear || pressed_.kind == Hit::Tab ||
-            pressed_.kind == Hit::TileClose || pressed_.kind == Hit::RowClose) {
+            pressed_.kind == Hit::TileClose || pressed_.kind == Hit::RowClose || pressed_.kind == Hit::ShelfArrow) {
             pressGlass_ = pressed_;
             btnPress_.setTarget(1, spring(mo.buttonDown));
         }
@@ -1692,7 +1723,12 @@ void Island::onMouse(UINT msg, POINT p) {
         items.push_back(item(L"Настройки острова…", "gearshape", [this] {
             if (onOpenSettings) onOpenSettings();
         }));
-        onMenu(std::move(items), screen);
+        // Меню, а не раскрытие: наведение успело взвести раскрытие — карточка вылезала из-под меню [M живая запись 03.11].
+        // Свёрнутый — меню под вырезом, как у значков строки меню Mac (было поверх капсулы, у курсора); раскрытый — у курсора
+        KillTimer(hit, kTimerHover);
+        POINT at = screen;
+        if (view_ != View::Expanded) at = toScreen((float)p.x, shapeRect().h + px(5));
+        onMenu(std::move(items), at);
         break;
     }
     case WM_MOUSEWHEEL: {
@@ -1710,10 +1746,7 @@ void Island::onMouse(UINT msg, POINT p) {
             }
         } else if (view_ == View::Expanded && page_ == Page::Shelf) {
             // Ряд шире полки — прокрутка (по нынешней ширине формы: с переключателем страниц она общая на все)
-            const int n = shownDownloads() + (int)shelf_.size();
-            const float content = n * px(t.tile) + std::max(0, n - 1) * px(t.tileGap);
-            const float maxScroll = std::max(0.0f, content - ((float)w_.target() - 2 * px(t.margin)));
-            shelfScroll_ = std::clamp(shelfScroll_ - delta * px(t.tile + t.tileGap), 0.0f, maxScroll);
+            shelfScroll_ = std::clamp(shelfScroll_ - delta * px(t.tile + t.tileGap), 0.0f, shelfMaxScroll());
             invalidate();
         } else if (view_ == View::Expanded && page_ == Page::Notices) {
             const float maxScroll = std::max(0.0f, (float)history_.size() - t.notesRows) * px(t.notesRow);
@@ -1723,8 +1756,19 @@ void Island::onMouse(UINT msg, POINT p) {
         break;
     }
     case WM_MOUSEHWHEEL: {
-        // Горизонтальная прокрутка (тачпад двумя пальцами, наклон колеса) — листает страницы
+        // Горизонтальная прокрутка (тачпад двумя пальцами, наклон колеса) — листает страницы. Над рядом полки, который длиннее
+        // её, — прокручивает ряд, как любой горизонтальный ряд у Apple [M 03.11: свайп по полке перелистывал на уведомления]
         if (view_ != View::Expanded) break;
+        {
+            POINT c{};
+            GetCursorPos(&c);
+            const bool inBand = (float)(c.y - contentRect().top) - topGap() < pageTop();
+            if (page_ == Page::Shelf && !inBand && shelfMaxScroll() > 0.5f) {
+                shelfScroll_ = std::clamp(shelfScroll_ + (float)p.x / WHEEL_DELTA * px(t.tile + t.tileGap), 0.0f, shelfMaxScroll());
+                invalidate();
+                break;
+            }
+        }
         wheelAcc_ += (float)p.x / WHEEL_DELTA;
         if (std::abs(wheelAcc_) >= 1) {
             flipPage(wheelAcc_ > 0 ? 1 : -1);
@@ -1762,6 +1806,16 @@ void Island::act(const Hit& h, POINT) {
     case Hit::Tab: {
         const auto ps = pages();
         if (h.index >= 0 && h.index < (int)ps.size()) showPage(ps[h.index]);
+        break;
+    }
+    case Hit::ShelfArrow: {
+        // На страницу ряда дальше: сколько плиток видно целиком, без одной — она остаётся на виду (видно, откуда пришли)
+        const auto& t = env_.cfg->theme().island;
+        const float step = px(t.tile + t.tileGap), room = (float)w_.target() - 2 * px(t.margin);
+        const float n = std::max(1.0f, std::floor((room + px(t.tileGap)) / step) - 1);
+        shelfScroll_ = std::clamp(shelfScroll_ + (h.index == 0 ? -n : n) * step, 0.0f, shelfMaxScroll());
+        testActions_ += "shelf-scroll ";
+        invalidate();
         break;
     }
     case Hit::TileClose:

@@ -201,7 +201,7 @@ private:
         uint64_t iconRequest = 0;
     };
     struct Hit {                   // что под курсором
-        enum Kind { None, Body, Tab, Clear, Button, Seek, Tile, TileClose, Row, RowClose, Banner, Bubble, Preset, Thumb, Art } kind = None;
+        enum Kind { None, Body, Tab, Clear, Button, Seek, Tile, TileClose, ShelfArrow, Row, RowClose, Banner, Bubble, Preset, Thumb, Art } kind = None;
         int index = 0;
         bool operator==(const Hit& o) const { return kind == o.kind && index == o.index; }
     };
@@ -261,7 +261,8 @@ private:
     Shape pageShape(Page p) const;       // размер страницы по содержимому, без шапки
     RectF tabTrack(const RectF& s, float n) const;  // дорожка переключателя на n сегментов (s — нынешняя форма), px
     RectF tabRect(const RectF& s, int i) const;      // сегмент i
-    void closeBadge(ID2D1DeviceContext* d2d, const RectF& r, bool hot, float alpha); // кружок «×» (убрать плитку, уведомление)
+    // Кружок «×» (убрать плитку, уведомление) или «‹ ›» (листать полку)
+    void closeBadge(ID2D1DeviceContext* d2d, const RectF& r, bool hot, float alpha, IslandIcon glyph = IslandIcon::Close);
     void markSeen();                     // открытая страница просмотрена — синяя точка на её значке гаснет
     int unseen_ = 0;                     // страницы с новым (бит на страницу): файл лёг на полку, пока смотрели другое
     float shapeProgress() const;         // путь формы к цели: 0 — только начала, 1 — на месте
@@ -296,6 +297,8 @@ private:
     std::vector<RectF> presetRects(const RectF& r) const;
     RectF tilePlate(const RectF& tile) const;          // подложка под значком плитки полки
     RectF tileCloseRect(const RectF& tile) const;      // «×» в углу подложки — убрать с полки
+    RectF shelfArrowRect(const RectF& r, int side) const; // «‹» (0) и «›» (1) у краёв ряда полки
+    float shelfMaxScroll() const;                      // насколько ряд длиннее полки (0 — помещается)
     RectF clearRect(const RectF& r, Page page) const;   // «Очистить» справа в шапке (полка, уведомления); пусто — нет
     void shelfLayout(bool snap = false);                // места плиток в ряду (загрузки — первыми) и их число
     // Имя файла в две строки [≈ Finder]: по словам; не помещается — конец первой строки «…», во второй — конец имени
@@ -413,6 +416,7 @@ private:
     Spring tabN_{0};               // сколько сегментов (дорожка меняет ширину плавно)
     Spring tabHot_[4];             // подсветка сегмента под курсором
     Spring clearHot_{0};           // «Очистить» под курсором: стекло проявляется, текст белеет
+    Spring shelfArrow_[2];         // «‹ ›» у краёв полки: видны, пока курсор над полкой, а с той стороны есть спрятанные плитки
     Spring header_{0};             // шапка есть (0…1): содержимое страницы опускается вместе с формой
     Spring headerShow_{0};         // шапка видна (прозрачность): не мигает при смене страниц
     Spring shelfCount_{0};         // плиток в ряду (полка сужается плавно, ряд посередине)
@@ -529,6 +533,9 @@ private:
     // Стекло: чёрный фон для шейдера (сквозь кнопки видно чёрный вырез)
     ComPtr<ID3D11ShaderResourceView> blackSrv_;
     std::map<std::wstring, ComPtr<IDWriteTextLayout>> textCache_;
+    // Бегущая строка — картинкой: Direct2D ставит текст на целые пиксели, и строка ехала ступеньками (0.45 px за кадр — кадр
+    // стоит, кадр прыгает на пиксель); картинка с дробным сдвигом едет ровно
+    std::map<std::wstring, ComPtr<ID2D1Bitmap>> marqueeCache_;
     std::string testActions_;
     std::wstring accessibleName_;
     ULONGLONG lastFrameTick_ = 0;

@@ -40,6 +40,7 @@ constexpr UINT_PTR kTimerSnapshotCc = 7; // снимок: Пункт управ�
 constexpr UINT_PTR kTimerSnapshotQuit = 8; // снимок: страховка — выйти, даже если какое-то окно так и не перерисовалось
 constexpr UINT_PTR kTimerSnapshotHover = 42; // снимок: курсор над точкой острова — когда вид проявился (шапка, плитки)
 constexpr UINT_PTR kTimerDemoQuit = 43;      // --island-demo: время вышло
+constexpr UINT_PTR kTimerDemoPeek = 44;      // --island-demo peek: песня сменилась (баннер новой песни)
 constexpr int kHotkeyQuit = 1;
 constexpr int kHotkeySpotlight = 2;     // сочетание из настроек
 constexpr int kHotkeySpotlightAlt = 3;  // запасное, пока сочетание из настроек занято другой программой
@@ -2926,7 +2927,8 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
                 // Несколько страниц (музыка, полка, уведомления) — шапка с переключателем; пришло ещё одно уведомление, пока
                 // раскрыта музыка, — синяя точка у колокольчика
                 if (opts_.islandDemo) {
-                    // Живая проверка: остров как в жизни — свёрнут, страницы ждут курсора
+                    // Живая проверка: остров как в жизни — свёрнут, страницы ждут курсора; «peek» — песня сменится сама
+                    if (v == L"peek") SetTimer(wnd_, kTimerDemoPeek, 2500, nullptr);
                 } else if (v == L"tabs") {
                     island_.testOpen(V::Expanded, P::Media);
                     Notice more;
@@ -2973,6 +2975,17 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             KillTimer(wnd_, kTimerSnapshotQuit);
             TLOG("snapshot: not every window rendered in 5 s — exiting anyway");
             PostMessageW(wnd_, WM_CLOSE, 0, 0);
+        } else if (wp == kTimerDemoPeek) {
+            KillTimer(wnd_, kTimerDemoPeek);
+            MediaState next;
+            next.has = next.playing = next.canPrevious = next.canNext = next.canSeek = true;
+            next.title = lang::tr(L"Следующая песня");
+            next.artist = lang::tr(L"Исполнитель");
+            next.duration = 187;
+            next.positionAt = GetTickCount64();
+            next.artworkSerial = 2;
+            if (!opts_.islandArt.empty()) island_.testSetArtFile(opts_.islandArt, next);
+            island_.testSetMedia(std::move(next));
         } else if (wp == kTimerDemoQuit) {
             KillTimer(wnd_, kTimerDemoQuit);
             TLOG("island demo: time is up");

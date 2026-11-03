@@ -133,6 +133,8 @@ const char* islandSymbol(IslandIcon icon, float level) {
     case IslandIcon::TextScan: return "text.viewfinder";
     case IslandIcon::Inbox: return "tray";
     case IslandIcon::BellLine: return "bell";
+    case IslandIcon::ChevronLeft: return "chevron.left";
+    case IslandIcon::ChevronRight: return "chevron.right";
     }
     return nullptr;
 }
@@ -340,6 +342,14 @@ void drawIslandIcon(ID2D1DeviceContext* d2d, ID2D1Factory1* f, IslandIcon icon, 
     case IslandIcon::Plus:
         pen.line(-0.62f, 0, 0.62f, 0);
         pen.line(0, -0.62f, 0, 0.62f);
+        break;
+    case IslandIcon::ChevronLeft:
+        pen.line(0.22f, -0.58f, -0.3f, 0);
+        pen.line(-0.3f, 0, 0.22f, 0.58f);
+        break;
+    case IslandIcon::ChevronRight:
+        pen.line(-0.22f, -0.58f, 0.3f, 0);
+        pen.line(0.3f, 0, -0.22f, 0.58f);
         break;
     case IslandIcon::Check:
         pen.line(-0.6f, 0.02f, -0.16f, 0.46f);
