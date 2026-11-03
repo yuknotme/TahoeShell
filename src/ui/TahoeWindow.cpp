@@ -155,8 +155,8 @@ void TahoeWindow::drawContent(ID2D1DeviceContext* d2d, float a) {
     const Color gray = dark ? Color{1, 1, 1, d.trafficGrayDark} : Color{0, 0, 0, d.trafficGrayLight};
     for (int i = 0; i < count; ++i) {
         const float cx = trafficX() + i * P(d.trafficPitch);
-        // Зелёная («во весь экран») у этих окон недоступна — как у окон, которые нельзя развернуть (кроме zoomable_)
-        const bool disabled = (i == 2 && !zoomable_) || (i == 1 && !minimizable_);
+        // Зелёная («во весь экран») у этих окон недоступна — как у окон, которые нельзя развернуть
+        const bool disabled = i == 2 || (i == 1 && !minimizable_);
         const bool lit = (active_ || trafficHover_) && !disabled;
         if (!lit) { // серая — ровная, без кромки
             d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), dia / 2, dia / 2), col(gray, a));
@@ -175,25 +175,8 @@ void TahoeWindow::drawContent(ID2D1DeviceContext* d2d, float a) {
         if (i == 0) {
             d2d->DrawLine(D2D1::Point2F(cx - k, cy - k), D2D1::Point2F(cx + k, cy + k), g, sw);
             d2d->DrawLine(D2D1::Point2F(cx - k, cy + k), D2D1::Point2F(cx + k, cy - k), g, sw);
-        } else if (i == 1) {
-            d2d->DrawLine(D2D1::Point2F(cx - k * 1.2f, cy), D2D1::Point2F(cx + k * 1.2f, cy), g, sw);
         } else {
-            // [A] зелёная — две стрелки по диагонали («во весь экран»)
-            ComPtr<ID2D1PathGeometry> geo;
-            ComPtr<ID2D1GeometrySink> sink;
-            const float q = dia * 0.24f, gap = dia * 0.05f;
-            if (SUCCEEDED(env_.dev->d2dFactory->CreatePathGeometry(&geo)) && SUCCEEDED(geo->Open(&sink))) {
-                sink->BeginFigure(D2D1::Point2F(cx - q, cy - q), D2D1_FIGURE_BEGIN_FILLED);
-                sink->AddLine(D2D1::Point2F(cx + q * 0.55f - gap, cy - q));
-                sink->AddLine(D2D1::Point2F(cx - q, cy + q * 0.55f - gap));
-                sink->EndFigure(D2D1_FIGURE_END_CLOSED);
-                sink->BeginFigure(D2D1::Point2F(cx + q, cy + q), D2D1_FIGURE_BEGIN_FILLED);
-                sink->AddLine(D2D1::Point2F(cx - q * 0.55f + gap, cy + q));
-                sink->AddLine(D2D1::Point2F(cx + q, cy - q * 0.55f + gap));
-                sink->EndFigure(D2D1_FIGURE_END_CLOSED);
-                sink->Close();
-                d2d->FillGeometry(geo.Get(), g);
-            }
+            d2d->DrawLine(D2D1::Point2F(cx - k * 1.2f, cy), D2D1::Point2F(cx + k * 1.2f, cy), g, sw);
         }
     }
     // Заголовок по центру: значок и текст (у панели — мельче и тусклее); у окна с панелью инструментов его рисует наследник
@@ -220,10 +203,8 @@ RectF TahoeWindow::trafficRect() const {
 
 int TahoeWindow::trafficAt(float x, float y) const {
     const auto& d = env_.cfg->theme().desktopWindows;
-    // зелёная недоступна (кроме zoomable_), жёлтая — если окно не сворачивается
-    const int count = panel_ ? 1 : zoomable_ ? 3 : !minimizable_ ? 1 : 2;
+    const int count = panel_ || !minimizable_ ? 1 : 2; // зелёная недоступна (и жёлтая, если окно не сворачивается)
     for (int i = 0; i < count; ++i) {
-        if (i == 1 && !minimizable_) continue;
         const float cx = trafficX() + i * pt(d.trafficPitch), cy = trafficCy();
         if (std::hypot(x - cx, y - cy) <= pt(d.traffic) * 0.5f + pt(2)) return i;
     }
@@ -277,7 +258,6 @@ void TahoeWindow::onMouse(UINT msg, POINT p) {
             invalidate();
             if (trafficAt(fx, fy) == was) {
                 if (was == 0) hide(true);
-                else if (was == 2) onZoom();
                 else minimizeWindow(inputWindow()); // анимацию Windows — заранее выключить: «Джинн» свой
             }
             return;

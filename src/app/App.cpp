@@ -740,6 +740,9 @@ bool App::init() {
         const WindowCapture* c = captures_.get(h);
         return c ? c->frameCount() : 0;
     });
+    // Окно оболочки («Разметка», «Свойства») вышло на экран со своим первым кадром: захват, который не запустился, пока его
+    // картинки ещё не было, — сейчас (иначе свёрнутое сразу окно уходило в Dock без «Джинна»)
+    GlassPopup::onPictureShown = [this](HWND h) { captures_.retry(h); };
     design().init(&dev_, &cfg_);
     if (!glass_.init(dev_, opts_.shaderDir)) TLOG("app: glass shader failed");
     shaderTime_ = fileWriteTime(glass_.shaderPath());

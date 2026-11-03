@@ -127,6 +127,13 @@ bool preMinimizeRects(HWND hwnd, RECT& windowRect, RECT& visible) {
         fb.left += border;
         fb.right -= border;
         fb.bottom -= border;
+        // Окно оболочки (GlassPopup: «Разметка», «Свойства») — поле под тень со всех четырёх сторон, и сверху тоже
+        // (visibleFrame). [M] Видео пользователя 02.11: обратный «Джинн» кончался на 89 px выше окна, картинка вытянута по
+        // высоте — в следующем кадре окно «подгонялось» под свой размер
+        if (const int m = (int)(INT_PTR)GetPropW(hwnd, kVisualMarginProp); m > 0 && GetPropW(hwnd, kVisualWindowProp)) {
+            fb = wr;
+            InflateRect(&fb, -m, -m);
+        }
     }
     if (fb.right <= fb.left + 8 || fb.bottom <= fb.top + 8) return false;
     windowRect = wr;

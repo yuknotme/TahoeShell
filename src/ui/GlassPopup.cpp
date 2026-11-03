@@ -14,6 +14,8 @@ constexpr wchar_t kHitClass[] = L"TahoeShell.PopupInput";
 std::vector<GlassPopup*> g_openPopups;
 }
 
+std::function<void(HWND)> GlassPopup::onPictureShown;
+
 LRESULT CALLBACK GlassPopup::visualProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_NCHITTEST) return HTTRANSPARENT;
     if (msg == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
@@ -465,6 +467,7 @@ void GlassPopup::render() {
     if (showPending_) {
         showPending_ = false; // первый кадр отдан композитору — теперь окно на экран
         ShowWindow(visual_, SW_SHOWNOACTIVATE);
+        if (windowMode && onPictureShown) onPictureShown(hit_);
     }
     if (composedStage_ == 0) composedStage_ = 1;
     LARGE_INTEGER t1;

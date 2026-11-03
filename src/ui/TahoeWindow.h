@@ -31,8 +31,6 @@ protected:
     // > 0 — свой угол окна и середина первой кнопки светофора от левого края (pt): у окна с панелью инструментов Tahoe угол
     // больше, а светофор концентричен ему («Системные настройки»: угол 32.5, светофор в 26 от краёв)
     float radiusPt_ = 0, trafficXPt_ = 0;
-    bool zoomable_ = false;         // зелёная кнопка работает (onZoom): окно на весь экран и обратно
-    virtual void onZoom() {}
     float windowRadius() const;     // px
     float trafficX() const;         // px
     // Цвет фона вместо palette.windowBackground (у «Об этом компьютере» — с оттенком обоев); пусто — обычный

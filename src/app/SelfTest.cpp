@@ -5524,16 +5524,6 @@ void App::startSelfTest() {
         if (!mw) return;
         mw->requestSnapshot(dir + L"markup-window.png", nullptr);
         requestFrame();
-        // Края тянутся, зелёная кнопка — на весь экран и обратно
-        const RECT r0 = mw->contentRect();
-        mw->testResize(120, 60);
-        const RECT r1 = mw->contentRect();
-        check(r1.right - r0.right == 120 && r1.bottom - r0.bottom == 60 && r1.left == r0.left, "Markup: dragging the corner resizes the window");
-        mw->testZoom();
-        const RECT r2 = mw->contentRect();
-        mw->testZoom();
-        const RECT r3 = mw->contentRect();
-        check(r2.right - r2.left > r1.right - r1.left && EqualRect(&r3, &r1), "Markup: the green button fills the screen and back");
         // Строка меню, пока «Разметка» активна, — её меню (свои окна WinEvent не видит — окно сообщает само)
         activateWindowNow(mw->inputWindow());
         updateAppMenus(mw->inputWindow());

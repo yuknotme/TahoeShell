@@ -47,8 +47,6 @@ public:
     void testKey(WPARAM vk);
     void testUndo(bool redo) { undo(redo); }
     void testPress(int id) { press(id, POINT{}); }
-    void testResize(int dx, int dy); // как протяжка правого нижнего угла на dx, dy (px)
-    void testZoom() { onZoom(); }
     bool testLiveTextOn() const { return liveText_; }
     std::wstring testBarText() const { return bar_ == Bar::None ? std::wstring() : barText_; }
     float testBarTextRoom() const;  // ширина под текст плашки минус ширина текста (≥ 0 — помещается), px
@@ -77,7 +75,6 @@ protected:
     bool bodyTick(double dt) override;
     LPCWSTR cursorAt(POINT local) override;
     void onHide() override;
-    void onZoom() override;          // зелёная: окно на всю рабочую область и обратно
     void onActivated(bool active) override;
 
 private:
@@ -195,13 +192,7 @@ private:
     float viewScale_ = 1, viewX_ = 0, viewY_ = 0;
     int hover_ = 0, pressed_ = 0;
     POINT mouse_{-1, -1};
-    std::optional<RECT> unzoomed_;   // окно до зелёной кнопки (развёрнуто — есть)
-    // Края окна тянут, как у любого окна Mac: какие края (1 лево, 2 верх, 4 право, 8 низ), откуда и каким было окно
-    unsigned edgeAt(POINT p) const;
-    void resizeTo(POINT cursor);     // протяжка края: курсор сейчас (экран)
-    unsigned sizing_ = 0;
-    POINT sizeFrom_{};
-    RECT sizeRect_{};
+    // Размер окна не меняется — ни краёв, ни зелёной кнопки: [M] пользователь 02.11 — «этому окну не очень нужно»
 
     // Live Text, перевод, «Скрыть личное»
     WPARAM tag_ = 0;

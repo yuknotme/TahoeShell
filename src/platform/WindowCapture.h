@@ -28,6 +28,9 @@ public:
     // пока не вернулся, к захвату не обращаться: итог — startResult()
     bool start(Device& dev, HWND hwnd, HWND notify, WPARAM tag, int minIntervalMs = 0);
     int startResult() const { return startResult_.load(); } // 0 — ещё запускается, 1 — идёт, −1 — не вышло
+    // Не вышло, потому что окно оболочки ещё ждёт свой первый кадр (визуальное окно скрыто, GlassPopup): это не ошибка —
+    // снимать, когда окно выйдет на экран (WindowCaptures::retry)
+    bool sourceHidden() const { return sourceHidden_.load(); }
     void stop();
     HWND window() const { return hwnd_; }
     // В UI-потоке: забрать свежий кадр из пула; true — текстура обновилась
@@ -59,6 +62,7 @@ private:
     std::unique_ptr<Impl> impl_;
     HWND hwnd_ = nullptr;
     std::atomic<int> startResult_{0};
+    std::atomic<bool> sourceHidden_{false};
     POINT shift_{};
     SIZE shiftFor_{}; // для кадра какого размера посчитан сдвиг
     uint64_t frames_ = 0;
@@ -90,6 +94,10 @@ public:
     WindowCapture* get(HWND hwnd) const; // уже идущий захват (nullptr — ещё нет)
     void prune(const std::vector<HWND>& keep); // захваты окон не из списка — на остановку (после kGraceMs)
     void release(HWND hwnd);                   // захват этого окна больше не нужен — на остановку сразу
+    // Окно оболочки вышло на экран со своим первым кадром (GlassPopup::onPictureShown): если его захват был нужен и не
+    // запустился, пока окно ждало кадр, — запустить сейчас, без паузы после неудачи. [M] Иначе «Разметка», свёрнутая в первые
+    // секунды после открытия, уходила в Dock без «Джинна»: «no captured frame yet» (повтор ждал следующего события окон)
+    void retry(HWND hwnd);
     void service();                            // по WM_APP_WINCAPTURE(kService)
     bool fetchAll();                           // по WM_APP_WINCAPTURE(kFrames); true — есть новые кадры
     void clearDirty();                         // после того как все потребители учли свежие кадры

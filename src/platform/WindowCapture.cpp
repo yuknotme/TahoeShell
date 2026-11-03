@@ -228,6 +228,12 @@ bool WindowCapture::begin(Device& dev, HWND hwnd, HWND notify, WPARAM tag, int m
         // Окно ввода оболочки пустое — снимаем его визуальное окно (тот же прямоугольник; GlassPopup)
         HWND source = hwnd;
         if (HWND v = (HWND)GetPropW(hwnd, kVisualWindowProp); v && IsWindow(v)) source = v;
+        if (source != hwnd && !IsWindowVisible(source)) {
+            // Визуальное окно выходит на экран только со своим первым кадром — скрытое WGC не снимет (E_INVALIDARG)
+            sourceHidden_ = true;
+            TLOG("wincapture: %p waits for its picture window to show", (void*)hwnd);
+            return false;
+        }
         winrt::check_hresult(interop->CreateForWindow(source, winrt::guid_of<wgc::GraphicsCaptureItem>(), winrt::put_abi(s.item)));
         s.size = s.item.Size();
         if (s.size.Width <= 0 || s.size.Height <= 0) return false;
@@ -379,6 +385,13 @@ void WindowCaptures::want(HWND hwnd, int minIntervalMs) {
     postService();
 }
 
+void WindowCaptures::retry(HWND hwnd) {
+    failedAt_.erase(hwnd);
+    if (!dev_ || !hwnd || !lastWanted_.count(hwnd) || get(hwnd) || pendingFor(hwnd)) return; // не нужен, идёт или запускается
+    pending_.push_back(Pending{hwnd, 0});
+    postService();
+}
+
 void WindowCaptures::release(HWND hwnd) {
     kept_.erase(std::remove(kept_.begin(), kept_.end(), hwnd), kept_.end());
     lastWanted_.erase(hwnd);
@@ -448,7 +461,15 @@ void WindowCaptures::service() {
         starting_.erase(starting_.begin() + i);
         const HWND h = c->window();
         if (result < 0) {
-            failedAt_[h] = GetTickCount64(); // закрывать нечего — start() убрал за собой
+            // закрывать нечего — start() убрал за собой
+            if (!c->sourceHidden()) {
+                failedAt_[h] = GetTickCount64();
+                continue;
+            }
+            // Окно оболочки ждало первый кадр — не ошибка: снимать, когда выйдет на экран (retry). Уже вышло, пока
+            // запускались, — сразу ещё раз
+            const HWND v = (HWND)GetPropW(h, kVisualWindowProp);
+            if (v && IsWindowVisible(v) && lastWanted_.count(h)) pending_.push_back(Pending{h, 0});
             continue;
         }
         failedAt_.erase(h);

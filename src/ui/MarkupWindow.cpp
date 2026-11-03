@@ -126,8 +126,6 @@ bool MarkupWindow::open(const std::wstring& path, std::vector<uint8_t> bgra, UIN
     toolbarPt_ = m.toolbarHeight;
     radiusPt_ = m.windowRadius;
     trafficXPt_ = m.trafficX;
-    zoomable_ = true;
-    unzoomed_.reset();
     const float s = env_.cfg->scaleFor(monitor.scale);
     const float workW = (float)(monitor.work.right - monitor.work.left) / s, workH = (float)(monitor.work.bottom - monitor.work.top) / s;
     const float chromeH = m.toolbarHeight + m.toolsHeight + 2 * m.canvasPad, chromeW = 2 * m.canvasPad;
@@ -1114,52 +1112,7 @@ bool MarkupWindow::bodyTick(double dt) {
 
 // ───────────────────────────── мышь ─────────────────────────────
 
-void MarkupWindow::resizeTo(POINT now) {
-    // Новый прямоугольник окна от того, что было при нажатии, — не меньше 0.75 от minWidth × minHeight
-    const auto& mk = env_.cfg->theme().markup;
-    const LONG dx = now.x - sizeFrom_.x, dy = now.y - sizeFrom_.y;
-    RECT r = sizeRect_;
-    const LONG minW = (LONG)std::ceil(pt(mk.minWidth) * 0.75f), minH = (LONG)std::ceil(pt(mk.minHeight) * 0.75f);
-    if (sizing_ & 1) r.left = std::min(r.left + dx, r.right - minW);
-    if (sizing_ & 4) r.right = std::max(r.right + dx, r.left + minW);
-    if (sizing_ & 2) r.top = std::min(r.top + dy, r.bottom - minH);
-    if (sizing_ & 8) r.bottom = std::max(r.bottom + dy, r.top + minH);
-    const RECT cur = contentRect();
-    if (EqualRect(&r, &cur)) return;
-    reshow(r);
-    width_ = (float)(r.right - r.left);
-    height_ = (float)(r.bottom - r.top);
-    updateHitRegion();
-    unzoomed_.reset();
-    layout();
-    invalidate();
-}
-
-void MarkupWindow::testResize(int dx, int dy) {
-    sizing_ = 4 | 8;
-    sizeRect_ = contentRect();
-    sizeFrom_ = POINT{0, 0};
-    resizeTo(POINT{dx, dy});
-    sizing_ = 0;
-}
-
-unsigned MarkupWindow::edgeAt(POINT p) const {
-    // Полоса у края окна (как рамка изменения размера у окон Mac — снаружи её нет: окно без поля ввода за краем)
-    const float band = pt(5), x = (float)p.x, y = (float)p.y;
-    unsigned e = 0;
-    if (x < band) e |= 1;
-    if (x >= width_ - band) e |= 4;
-    if (y < band) e |= 2;
-    if (y >= height_ - band) e |= 8;
-    return e;
-}
-
 LPCWSTR MarkupWindow::cursorAt(POINT p) {
-    if (const unsigned e = sizing_ ? sizing_ : edgeAt(p)) {
-        if ((e & 1 && e & 2) || (e & 4 && e & 8)) return IDC_SIZENWSE;
-        if ((e & 4 && e & 2) || (e & 1 && e & 8)) return IDC_SIZENESW;
-        return e & 5 ? IDC_SIZEWE : IDC_SIZENS;
-    }
     if (buttonAt(p)) return nullptr;
     for (const Button& b : barButtons())
         if (b.r.contains((float)p.x, (float)p.y)) return nullptr;
@@ -1188,12 +1141,6 @@ bool MarkupWindow::bodyMouse(UINT msg, POINT p) {
         }
         return false;
     case WM_MOUSEMOVE: {
-        if (sizing_) {
-            POINT now;
-            GetCursorPos(&now);
-            resizeTo(now);
-            return true;
-        }
         int h = 0;
         if (const Button* b = buttonAt(p)) h = b->id;
         for (const Button& b : barButtons())
@@ -1283,12 +1230,6 @@ bool MarkupWindow::bodyMouse(UINT msg, POINT p) {
         return true;
     }
     case WM_LBUTTONDOWN: {
-        if (const unsigned e = edgeAt(p)) {
-            sizing_ = e;
-            GetCursorPos(&sizeFrom_);
-            sizeRect_ = contentRect();
-            return true;
-        }
         if (const Button* b = buttonAt(p)) {
             pressed_ = b->id;
             invalidate();
@@ -1391,10 +1332,6 @@ bool MarkupWindow::bodyMouse(UINT msg, POINT p) {
         return true;
     }
     case WM_LBUTTONUP: {
-        if (sizing_) {
-            sizing_ = 0;
-            return true;
-        }
         if (pressed_) {
             const int id = pressed_;
             pressed_ = 0;
@@ -1888,29 +1825,10 @@ std::vector<MenuTitle> MarkupWindow::menuTitles() {
     MenuTitle win;
     win.title = lang::tr(L"Окно");
     win.build = [this, item] {
-        return std::vector<MenuItem>{item(lang::tr(L"Свернуть"), nullptr, [this] { minimizeWindow(inputWindow()); }),
-                                     item(lang::tr(unzoomed_ ? L"Вернуть размер" : L"Во весь экран"), nullptr, [this] { onZoom(); })};
+        return std::vector<MenuItem>{item(lang::tr(L"Свернуть"), nullptr, [this] { minimizeWindow(inputWindow()); })};
     };
     out.push_back(std::move(win));
     return out;
-}
-
-void MarkupWindow::onZoom() {
-    // [A] зелёная: окно на всю рабочую область монитора, ещё раз — как было
-    const RECT cur = contentRect();
-    RECT next = monitor_.work;
-    if (unzoomed_) {
-        next = *unzoomed_;
-        unzoomed_.reset();
-    } else {
-        unzoomed_ = cur;
-    }
-    reshow(next);
-    width_ = (float)(next.right - next.left);
-    height_ = (float)(next.bottom - next.top);
-    updateHitRegion();
-    layout();
-    invalidate();
 }
 
 void MarkupWindow::saveNow() {
