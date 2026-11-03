@@ -49,10 +49,13 @@ public:
         bool shown = false;
         int items = 0, minimized = 0, selected = -1;
         std::vector<RECT> rects; // где окна в раскладке (экран)
+        std::vector<HWND> hwnds; // какие это окна
     };
     TestInfo testInfo() const;
     void testKey(UINT vk) { onKey(vk); }
     void testClick(POINT screen);
+    void testFileOver(POINT screen) { fileOver(screen); } // файл из Проводника над этой точкой (без настоящей мыши)
+    void testFileLeave() { fileLeave(); }
 
 private:
     enum class State { Closed, Waiting, Opening, Open, Closing };
@@ -81,6 +84,11 @@ private:
     void startClose(HWND chosen);
     void finishClose();
     void setSelected(int index);
+    // Файл тащат над окнами [M]: держат над окном springLoad.delay и мигание рамки — окно выходит вперёд (как у Mac)
+    class DropTarget;
+    void fileOver(POINT screen);
+    void fileLeave();
+    bool springLit() const; // рамка выбранного окна не в «погасшей» половине мигания
 
     Env env_;
     HWND hwnd_ = nullptr;
@@ -100,6 +108,9 @@ private:
     bool chosenMinimized_ = false, activateAtEnd_ = false;
     bool dirty_ = false;
     bool showPending_ = false; // первый кадр нарисован скрытым — показать окно после него
+    DropTarget* dropTarget_ = nullptr;
+    int springItem_ = -1;      // окно, над которым держат файл
+    double springTime_ = 0;    // сколько держат, с
 };
 
 } // namespace tahoe

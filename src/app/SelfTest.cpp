@@ -2292,6 +2292,105 @@ void App::startSelfTest() {
         exWins->clear();
     }});
 
+    section("dock-spring");
+    // «Пружинящие» значки [M]: файл держат над значком — окно программы выходит вперёд. Без настоящей мыши: файл над
+    // значком — Dock::testFileOver (как DragOver Проводника), над окном в «Показать все окна» — AppExpose::testFileOver.
+    // Окна — свои тестовые (значок у них — программа TahoeShell)
+    auto spWins = std::make_shared<std::vector<HWND>>();
+    auto spIdx = std::make_shared<int>(-1);
+    const auto& springCfg = cfg_.motion().dock.springLoad;
+    const int springMs = (int)((springCfg.delay + springCfg.blinks * springCfg.blinkPeriod) * 1000);
+    auto spCenter = [](const RECT& r) { return POINT{(r.left + r.right) / 2, (r.top + r.bottom) / 2}; };
+    S.push_back({100, [=]() mutable { clickForForeground(); }}); // право вывести окно вперёд (замок переднего плана)
+    S.push_back({300, [=]() mutable {
+        HINSTANCE inst = GetModuleHandleW(nullptr);
+        const RECT& mr = dockMonitor_.rect;
+        const RECT rects[2] = {{160, 120, 900, 640}, {700, 200, 1400, 700}};
+        const wchar_t* titles[2] = {L"Spring One", L"Spring Two"};
+        for (int k = 0; k < 2; ++k) {
+            const RECT& r = rects[k];
+            HWND w = CreateWindowExW(0, L"TahoeShell.TestWindow", titles[k], WS_OVERLAPPEDWINDOW, mr.left + r.left, mr.top + r.top,
+                                     r.right - r.left, r.bottom - r.top, nullptr, nullptr, inst, nullptr);
+            ShowWindow(w, SW_SHOWNOACTIVATE);
+            spWins->push_back(w);
+            captures_.want(w);
+        }
+        activateWindowNow((*spWins)[0]); // второе окно — позади первого
+    }});
+    S.push_back({700, [=]() mutable {
+        *spIdx = dock_.testItemWithWindow((*spWins)[0], false);
+        check(*spIdx >= 0, "spring-loading: the test windows have an app icon in the Dock");
+        if (*spIdx >= 0) note("app icon: " + narrow(dock_.testInfo().names[(size_t)*spIdx]));
+        dock_.testFileOver(*spIdx);
+    }});
+    S.push_back({150, [=]() mutable {
+        const auto t = dock_.testInfo();
+        check(*spIdx >= 0 && t.springIndex == *spIdx && !t.springFired && !expose_.isOpen(),
+              "a file held over an app icon waits before springing (not at once)");
+        dock_.testFileOver(*spIdx); // Проводник повторяет DragOver
+    }});
+    S.push_back({springMs + 150, [=]() mutable {
+        check(dock_.testInfo().springFired, "…and springs after the delay");
+        check(expose_.isOpen(), "…an app with several windows shows them all (App Exposé, as on the Mac)");
+        dock_.testFileLeave(); // курсор ушёл с Dock на окна
+    }});
+    S.push_back({700, [=]() mutable {
+        const AppExpose::TestInfo ti = expose_.testInfo();
+        int k = -1;
+        for (size_t i = 0; i < ti.hwnds.size(); ++i)
+            if (ti.hwnds[i] == (*spWins)[1]) k = (int)i;
+        check(ti.shown && k >= 0, "…the window behind is in App Exposé");
+        if (k >= 0) {
+            expose_.testFileOver(spCenter(ti.rects[(size_t)k]));
+            *spIdx = k;
+        }
+    }});
+    S.push_back({150, [=]() mutable {
+        const AppExpose::TestInfo ti = expose_.testInfo();
+        check(ti.shown && ti.selected == *spIdx, "a file held over a window in App Exposé selects it and waits");
+        if (ti.shown && *spIdx >= 0 && *spIdx < (int)ti.rects.size()) expose_.testFileOver(spCenter(ti.rects[(size_t)*spIdx]));
+    }});
+    S.push_back({springMs + 500, [=]() mutable {
+        check(!expose_.isOpen() && GetForegroundWindow() == (*spWins)[1], "…then that window comes to the front");
+        expose_.testFileLeave();
+        // Одно окно, и оно свёрнуто: значок программы разворачивает его
+        DestroyWindow((*spWins)[0]);
+        ShowWindow((*spWins)[1], SW_MINIMIZE);
+    }});
+    S.push_back({1500, [=]() mutable {
+        check(IsIconic((*spWins)[1]) != FALSE, "spring-loading: the window is minimized");
+        *spIdx = dock_.testItemWithWindow((*spWins)[1], false);
+        check(*spIdx >= 0, "…its app icon is still in the Dock");
+        dock_.testFileOver(*spIdx);
+    }});
+    S.push_back({springMs + 1000, [=]() mutable {
+        check(!IsIconic((*spWins)[1]) && GetForegroundWindow() == (*spWins)[1],
+              "a file held over the icon of an app with one minimized window brings it back to the front");
+        check(!expose_.isOpen(), "…without App Exposé (one window)");
+        dock_.testFileLeave();
+        ShowWindow((*spWins)[1], SW_MINIMIZE);
+    }});
+    S.push_back({1500, [=]() mutable {
+        *spIdx = dock_.testItemWithWindow((*spWins)[1], true);
+        check(*spIdx >= 0, "spring-loading: the minimized window has a thumbnail in the Dock");
+        check(dock_.testFileOver(*spIdx) == DROPEFFECT_NONE, "…the thumbnail takes no file (it only waits)");
+    }});
+    S.push_back({150, [=]() mutable { dock_.testFileLeave(); }}); // ушли раньше срока
+    S.push_back({springMs + 300, [=]() mutable {
+        check(IsIconic((*spWins)[1]) != FALSE, "leaving the thumbnail before the delay does nothing");
+        const size_t before = dock_.testInfo().names.size();
+        dock_.testFileOver(*spIdx, true); // бросили на миниатюру
+        check(dock_.testInfo().names.size() == before && IsIconic((*spWins)[1]), "a file dropped on a thumbnail changes nothing");
+        dock_.testFileOver(*spIdx);
+    }});
+    S.push_back({springMs + 1000, [=]() mutable {
+        check(!IsIconic((*spWins)[1]) && GetForegroundWindow() == (*spWins)[1], "a file held over the thumbnail brings the window back");
+        dock_.testFileLeave();
+        for (HWND w : *spWins)
+            if (IsWindow(w)) DestroyWindow(w);
+        spWins->clear();
+    }});
+
     section("stacks");
     // 4д. Стопка «Загрузки» (если пользователь убрал её из Dock — сетка открывается напрямую)
     S.push_back({100, [=]() mutable {

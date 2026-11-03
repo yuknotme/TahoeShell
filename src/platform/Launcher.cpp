@@ -201,6 +201,19 @@ void activateWindowNow(HWND hwnd) {
         SetForegroundWindow(hwnd);
         AttachThreadInput(self, fgThread, FALSE);
     }
+    if (GetForegroundWindow() != hwnd && GetAncestor(GetForegroundWindow(), GA_ROOTOWNER) != hwnd) {
+        TLOG("activate: window %p not let in front (foreground %p) - raised inactive", (void*)hwnd, (void*)GetForegroundWindow());
+        SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+    }
+}
+
+void allowForegroundDuringDrag() {
+    // AllowSetForegroundWindow действует, только если право есть у нас самих — на время берём его у активного окна
+    HWND fg = GetForegroundWindow();
+    const DWORD fgThread = fg ? GetWindowThreadProcessId(fg, nullptr) : 0, self = GetCurrentThreadId();
+    const bool attached = fgThread && fgThread != self && AttachThreadInput(self, fgThread, TRUE);
+    AllowSetForegroundWindow(ASFW_ANY);
+    if (attached) AttachThreadInput(self, fgThread, FALSE);
 }
 
 void activateWindows(const std::vector<HWND>& windows) {

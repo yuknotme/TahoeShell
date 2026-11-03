@@ -1138,6 +1138,13 @@ bool Config::load(const std::wstring& dir) {
         readD(d["moveDelay"], md.moveDelay);
         readD(d.at("poof.duration"), md.poofDuration);
         readSpring(d.at("flyBack"), md.flyBack);
+        readB(d.at("springLoad.enabled"), md.springLoad.enabled);
+        readD(d.at("springLoad.delay"), md.springLoad.delay);
+        readD(d.at("springLoad.blinkPeriod"), md.springLoad.blinkPeriod);
+        readI(d.at("springLoad.blinks"), md.springLoad.blinks);
+        md.springLoad.delay = std::clamp(md.springLoad.delay, 0.0, 5.0);
+        md.springLoad.blinkPeriod = std::clamp(md.springLoad.blinkPeriod, 0.02, 1.0);
+        md.springLoad.blinks = std::clamp(md.springLoad.blinks, 0, 5);
         readB(d.at("genie.enabled"), md.genie.enabled);
         readD(d.at("genie.duration"), md.genie.duration);
         readD(d.at("genie.pullFraction"), md.genie.pullFraction);

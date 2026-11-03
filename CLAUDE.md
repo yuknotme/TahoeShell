@@ -43,7 +43,7 @@ C++/WinRT (из Windows SDK) для Windows.Graphics.Capture. Внешних з�
 - Самопроверка: `TahoeShell.exe --child --config <папка> --shaders <папка> --self-test <папка>\` → selftest.log и снимки
   всех окон (~5 мин). **Быстрая** — `--only genie,spotlight`: только эти разделы (по началу имени; «покой» в начале и итог —
   всегда), секунды вместо минут. Разделы: dock-hover, dock-menu, dock-drag, dock-autohide, immersive, dock-edges, dock-size,
-  control-center, tray, tray-menu, tray-foreign, taskbar, appbar, window-fit, jumplist, dock-settings-menu, dock-adopt, genie, minimize-hook, window-transition, window-shadow, dock-hide, switcher, expose, stacks, settings-app, cc-elements, cc-edit,
+  control-center, tray, tray-menu, tray-foreign, taskbar, appbar, window-fit, jumplist, dock-settings-menu, dock-adopt, genie, minimize-hook, window-transition, window-shadow, dock-hide, switcher, expose, dock-spring, stacks, settings-app, cc-elements, cc-edit,
   desktop-menu, menus, spotlight, menubar, dock-recents, window-prefs, leaks, about, island, island-scenarios, island-capture, island-downloads, island-film, flicker-scan, language; шагов и секунд у каждого —
   первая строка selftest.log. `flicker-scan` — запись экрана по кадрам, пока открываются и закрываются остров, снимок
   экрана, Пункт управления, Spotlight, меню, «Об этом ПК»: кадр-вспышка (не похож на соседей, а они — друг на друга) — ошибка,

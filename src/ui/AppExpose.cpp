@@ -41,7 +41,51 @@ void AppExpose::init(Env env) {
     g_expose = this;
 }
 
+// Файл из Проводника над окнами: сам файл сюда не бросить (это картинки окон) — держат над окном, пока оно не выйдет вперёд
+class AppExpose::DropTarget : public IDropTarget {
+public:
+    explicit DropTarget(AppExpose* owner) : owner_(owner) {}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override {
+        if (riid == IID_IUnknown || riid == IID_IDropTarget) {
+            *out = static_cast<IDropTarget*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *out = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs_; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG r = --refs_;
+        if (!r) delete this;
+        return r;
+    }
+    HRESULT STDMETHODCALLTYPE DragEnter(IDataObject*, DWORD, POINTL pt, DWORD* effect) override { return over(pt, effect); }
+    HRESULT STDMETHODCALLTYPE DragOver(DWORD, POINTL pt, DWORD* effect) override { return over(pt, effect); }
+    HRESULT STDMETHODCALLTYPE DragLeave() override {
+        owner_->fileLeave();
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE Drop(IDataObject*, DWORD, POINTL, DWORD* effect) override {
+        owner_->fileLeave();
+        *effect = DROPEFFECT_NONE;
+        return S_OK;
+    }
+
+private:
+    HRESULT over(POINTL pt, DWORD* effect) {
+        owner_->fileOver(POINT{pt.x, pt.y});
+        *effect = DROPEFFECT_NONE;
+        return S_OK;
+    }
+    AppExpose* owner_;
+    std::atomic<ULONG> refs_{1};
+};
+
 void AppExpose::destroy() {
+    if (hwnd_) RevokeDragDrop(hwnd_);
+    if (dropTarget_) dropTarget_->Release();
+    dropTarget_ = nullptr;
     surface_.destroy();
     if (hwnd_) DestroyWindow(hwnd_);
     hwnd_ = nullptr;
@@ -67,6 +111,8 @@ bool AppExpose::ensureWindow() {
                                 0, 0, 1, 1, nullptr, nullptr, inst, nullptr);
         if (!hwnd_) return false;
         capture::protect(hwnd_);
+        dropTarget_ = new DropTarget(this);
+        if (FAILED(RegisterDragDrop(hwnd_, dropTarget_))) TLOG("app expose: RegisterDragDrop failed");
         BOOL noTransitions = TRUE;
         DwmSetWindowAttribute(hwnd_, DWMWA_TRANSITIONS_FORCEDISABLED, &noTransitions, sizeof(noTransitions));
     }
@@ -178,7 +224,7 @@ bool AppExpose::open(const std::vector<HWND>& windows, const std::vector<HWND>& 
     takeBackground();
     layout();
     prevForeground_ = GetForegroundWindow();
-    selected_ = pressed_ = -1;
+    selected_ = pressed_ = springItem_ = -1;
     lastMouse_ = POINT{LONG_MIN, LONG_MIN};
     chosen_ = nullptr;
     chosenMinimized_ = activateAtEnd_ = showPending_ = false;
@@ -317,6 +363,28 @@ int AppExpose::itemAt(POINT p) const {
     return -1;
 }
 
+void AppExpose::fileOver(POINT screen) {
+    if (state_ != State::Open) return; // окна ещё едут в сетку
+    const int at = itemAt(POINT{screen.x - monitor_.rect.left, screen.y - monitor_.rect.top});
+    if (at != springItem_) {
+        springItem_ = at;
+        springTime_ = 0;
+        if (at >= 0 && env_.requestFrame) env_.requestFrame(); // tick отсчитывает ожидание
+    }
+    setSelected(at);
+}
+
+void AppExpose::fileLeave() {
+    springItem_ = -1;
+    if (state_ == State::Open) setSelected(-1);
+}
+
+bool AppExpose::springLit() const {
+    const auto& sl = env_.cfg->motion().dock.springLoad;
+    if (springItem_ < 0 || springItem_ != selected_ || springTime_ < sl.delay) return true;
+    return std::fmod(springTime_ - sl.delay, sl.blinkPeriod) / sl.blinkPeriod >= 0.5;
+}
+
 void AppExpose::setSelected(int index) {
     if (index == selected_) return;
     selected_ = index;
@@ -446,6 +514,21 @@ bool AppExpose::tick(double dt) {
         }
         return true;
     }
+    const auto& sl = env_.cfg->motion().dock.springLoad;
+    if (state_ == State::Open && springItem_ >= 0 && sl.enabled) {
+        // Держат файл над окном: ждём, мигаем рамкой — и окно вперёд
+        const bool wasLit = springLit();
+        springTime_ += dt;
+        if (springTime_ >= sl.delay + sl.blinks * sl.blinkPeriod) {
+            const int chosen = springItem_;
+            springItem_ = -1;
+            TLOG("app expose: spring-loaded window %d", chosen);
+            choose(chosen);
+            return true;
+        }
+        if (springLit() != wasLit) dirty_ = true;
+        return true;
+    }
     return false;
 }
 
@@ -503,7 +586,7 @@ void AppExpose::render() {
             brush_->SetColor(D2D1::ColorF(0.5f, 0.5f, 0.52f, 0.85f * a)); // картинки нет — карточка окна
             d2d->FillRoundedRectangle(D2D1::RoundedRect(toD2D(r), radius, radius), brush_.Get());
         }
-        if (i == selected_ && state_ == State::Open) {
+        if (i == selected_ && state_ == State::Open && springLit()) {
             const float bw = t.borderWidth * s, off = t.borderOffset * s + bw * 0.5f;
             const RectF br = inflate(r, off);
             brush_->SetColor(toD2D(env_.cfg->palette().accent));
@@ -583,6 +666,7 @@ AppExpose::TestInfo AppExpose::testInfo() const {
     for (const Item& it : items_) {
         ++ti.items;
         ti.minimized += it.minimized;
+        ti.hwnds.push_back(it.hwnd);
         ti.rects.push_back(RECT{(LONG)it.to.x + monitor_.rect.left, (LONG)it.to.y + monitor_.rect.top, (LONG)it.to.right() + monitor_.rect.left,
                                 (LONG)it.to.bottom() + monitor_.rect.top});
     }

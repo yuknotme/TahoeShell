@@ -253,11 +253,18 @@ public:
         RECT reverseTo{};                       // куда шёл последний обратный «Джинн» (место окна на экране)
         bool landing = false;          // отпущенная иконка ещё летит на место
         int backdropRegion = -1;       // область стекла Dock в Backdrop монитора
+        int springIndex = -1;          // значок, над которым держат файл («пружина»)
+        bool springFired = false;      // …и он уже сработал
     };
     TestInfo testInfo();
     // fractionX — доля длины плашки вдоль Dock; msg — WM_MOUSEMOVE / WM_MOUSELEAVE / WM_RBUTTONUP / WM_LBUTTONDOWN …
     void testMouse(UINT msg, float fractionX, float dyPt = 0); // dyPt — дальше от края экрана, чем центр плашки, на столько pt
     void testEdge(bool touching);                               // курсор у кромки экрана (автоскрытие)
+    // Файл из Проводника над значком index (середина сквиркла; drop — отпустили) и уход с Dock — без настоящей мыши
+    DWORD testFileOver(int index, bool drop = false);
+    void testFileLeave() { externalDragLeave(); }
+    // Значок с этим окном: программа (thumbnail = false) или миниатюра свёрнутого окна (true); −1 — нет
+    int testItemWithWindow(HWND window, bool thumbnail);
     void testBeginReveal();                                     // спрятанный Dock начинает выезжать (как по курсору у края)
     bool testEdgeCatches();                                     // курсор у края посередине Dock — над окном ввода (его форма)
     void setTestMode(bool on) { testMode_ = on; }
@@ -332,6 +339,12 @@ private:
     class DropTarget;
     DWORD externalDragOver(POINTL screen, const std::vector<std::wstring>& files, bool drop);
     void externalDragLeave();
+    // «Пружинящие» значки [M]: файл держат над значком — через springLoad.delay и мигание значок срабатывает (springAction)
+    bool springable(const DockItem& it) const;
+    void springAction(DockItem& it);
+    bool springTick(double dt);                  // true — ждём или мигаем (нужны кадры)
+    float springLit(const DockItem& it) const;   // 0 — значок в «погасшей» половине мигания, 1 — как обычно
+    bool alive(const DockItem* it) const;        // такой значок ещё в Dock (не удалён, пока ждали)
     void registerDrop();
     void revokeDrop();
     bool removable(const DockItem& it) const;
@@ -470,6 +483,10 @@ private:
     bool labNoUnderlay_ = false;
     ULONGLONG holdStandByUntil_ = 0; // картинку наготове до этого срока не перерисовывать (underlayPress)
     DropTarget* dropTarget_ = nullptr;
+    DockItem* springItem_ = nullptr; // значок, над которым держат файл (ждёт, мигает или уже сработал)
+    double springTime_ = 0;          // сколько держат, с
+    bool springFired_ = false;       // уже сработал — до ухода с него больше не срабатывает
+    bool springOk_ = false;          // значку есть что делать (springable — один раз, когда файл пришёл на него)
     bool tracking_ = false;
     bool fullscreenHidden_ = false;
     // Изменение размера за разделитель (как в macOS)
