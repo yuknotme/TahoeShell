@@ -387,7 +387,9 @@ bool InputHooks::onMouse(WPARAM wp, const MSLLHOOKSTRUCT& m) {
         stallBypass_ = true;
         TLOG("hooks: UI thread stalled, input released");
     }
-    const bool menu = menu_ && !stallBypass_ && !injected;
+    // Подложенные (свои SendInput оболочки) меню не трогают; в живой проверке острова (--island-demo) — трогают: щелчок по пункту
+    // меню острова — тот же путь, что у человека
+    const bool menu = menu_ && !stallBypass_ && (!injected || islandInjected_);
     if (bit && !injected) {
         // Отпускание — той же судьбы, что нажатие: нажатие проглочено — отпускание тоже. Иначе окно под курсором
         // получило бы отпускание без нажатия, а правое отпускание для Windows — «покажи своё меню»: так второй правый
@@ -556,7 +558,7 @@ bool InputHooks::onMouse(WPARAM wp, const MSLLHOOKSTRUCT& m) {
         if ((menu || (moves_ && !injected)) && !movePending_.exchange(true)) post(WM_APP_HOOK_MOUSE, wp, pt);
         return false;
     }
-    if (bit && !injected && (menu_ || popup_)) {
+    if (bit && (!injected || islandInjected_) && (menu_ || popup_)) {
         post(WM_APP_HOOK_MOUSE, wp, pt);
         if (menu) {
             if (down) swallowed_ |= bit;

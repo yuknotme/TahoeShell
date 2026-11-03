@@ -11,7 +11,8 @@ enum class IslandIcon {
     Close, Plus, Folder, Copy, Zip, Trash, Open, Check, Doc, Gear, Stop,
     ShotArea, ShotWindow, ShotScreen, More, // «Снимок экрана»: область, окно, весь экран, «Параметры»
     RecordScreen, RecordArea, TextScan,      // запись экрана и области, «Скопировать текст»
-    Inbox, BellLine                          // переключатель страниц: полка (лоток) и уведомления — контуром
+    Inbox, BellLine,                         // переключатель страниц: полка (лоток) и уведомления — контуром
+    ChevronLeft, ChevronRight                // «‹ ›» у края полки, когда ряд длиннее её
 };
 
 // level — для Speaker (0..1, сколько дуг), Battery (заряд); weight — множитель толщины линий

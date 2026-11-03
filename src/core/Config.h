@@ -794,6 +794,7 @@ struct IslandTheme {
     float captionSize = 11;
     float textLineGap = 2;
     float titleFade = 14;  // бегущее название тает у края, за которым спрятан текст
+    float marqueeGap = 32; // бегущая строка: промежуток, после которого снова начало названия
     float waveBars = 5;
     float waveCompactX = 12;
     float waveCompactHeight = 14;
@@ -834,6 +835,7 @@ struct IslandTheme {
     float tileLine = 13.5f; // строка имени (имя — в две строки, длинное — с многоточием в середине, расширение видно)
     float tilePad = 8;  // подложка под значком плитки — на столько шире значка с каждой стороны
     float tileClose = 18; // «×» в углу подложки под курсором — убрать с полки
+    float shelfArrow = 22; // «‹ ›» у края полки, когда ряд длиннее её
     float tileHover = 0.08f, tileSelect = 0.14f; // подложка под курсором и у выбранной — белый столько
     float iconBanner = 40;
     float iconRadius = 9;
@@ -941,6 +943,7 @@ struct IslandTheme {
         f("captionSize", captionSize);
         f("textLineGap", textLineGap);
         f("titleFade", titleFade);
+        f("marqueeGap", marqueeGap);
         f("waveBars", waveBars);
         f("waveCompactX", waveCompactX);
         f("waveCompactHeight", waveCompactHeight);
@@ -983,6 +986,7 @@ struct IslandTheme {
         f("tilePad", tilePad);
         f("tileLine", tileLine);
         f("tileClose", tileClose);
+        f("shelfArrow", shelfArrow);
         f("tileHover", tileHover);
         f("tileSelect", tileSelect);
         f("iconBanner", iconBanner);

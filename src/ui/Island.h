@@ -199,9 +199,13 @@ private:
         Notice n;
         ComPtr<ID2D1Bitmap1> icon;
         uint64_t iconRequest = 0;
+        // Место в списке — пружиной (убрали строку выше — съезжает на её место, пришла новая — сдвигается вниз), новая на
+        // открытой странице — проявляется [M живая запись 03.11: строки прыгали на место убранной в одном кадре]
+        Spring slot{0}, appear{1};
+        bool placed = false;
     };
     struct Hit {                   // что под курсором
-        enum Kind { None, Body, Tab, Clear, Button, Seek, Tile, TileClose, Row, RowClose, Banner, Bubble, Preset, Thumb, Art } kind = None;
+        enum Kind { None, Body, Tab, Clear, Button, Seek, Tile, TileClose, ShelfArrow, Row, RowClose, Banner, Bubble, Preset, Thumb, Art } kind = None;
         int index = 0;
         bool operator==(const Hit& o) const { return kind == o.kind && index == o.index; }
     };
@@ -261,7 +265,8 @@ private:
     Shape pageShape(Page p) const;       // размер страницы по содержимому, без шапки
     RectF tabTrack(const RectF& s, float n) const;  // дорожка переключателя на n сегментов (s — нынешняя форма), px
     RectF tabRect(const RectF& s, int i) const;      // сегмент i
-    void closeBadge(ID2D1DeviceContext* d2d, const RectF& r, bool hot, float alpha); // кружок «×» (убрать плитку, уведомление)
+    // Кружок «×» (убрать плитку, уведомление) или «‹ ›» (листать полку)
+    void closeBadge(ID2D1DeviceContext* d2d, const RectF& r, bool hot, float alpha, IslandIcon glyph = IslandIcon::Close);
     void markSeen();                     // открытая страница просмотрена — синяя точка на её значке гаснет
     int unseen_ = 0;                     // страницы с новым (бит на страницу): файл лёг на полку, пока смотрели другое
     float shapeProgress() const;         // путь формы к цели: 0 — только начала, 1 — на месте
@@ -296,8 +301,11 @@ private:
     std::vector<RectF> presetRects(const RectF& r) const;
     RectF tilePlate(const RectF& tile) const;          // подложка под значком плитки полки
     RectF tileCloseRect(const RectF& tile) const;      // «×» в углу подложки — убрать с полки
+    RectF shelfArrowRect(const RectF& r, int side) const; // «‹» (0) и «›» (1) у краёв ряда полки
+    float shelfMaxScroll() const;                      // насколько ряд длиннее полки (0 — помещается)
     RectF clearRect(const RectF& r, Page page) const;   // «Очистить» справа в шапке (полка, уведомления); пусто — нет
     void shelfLayout(bool snap = false);                // места плиток в ряду (загрузки — первыми) и их число
+    void noticeLayout();                                // места строк уведомлений (страница не на виду — сразу на месте)
     // Имя файла в две строки [≈ Finder]: по словам; не помещается — конец первой строки «…», во второй — конец имени
     // (расширение видно)
     std::pair<std::wstring, std::wstring> twoLineName(const std::wstring& name, float width, bool raw) const;
@@ -359,6 +367,7 @@ private:
     std::string hitLog_;                          // что последним записано о форме окна ввода (журнал — только перемены)
     void armLeave(double seconds);                // свернуться, если курсор так и не придёт
     bool draggingOut_ = false;                    // файлы с полки тащат наружу — свою же полку не принимать
+    bool pressSettled_ = false;                   // нажатие пришлось на вид, который уже проявился целиком
     static constexpr UINT_PTR kTimerDragOut = 13; // пока тащат с полки: курсор ушёл с карточки — свернуться; кадры (pumpFrame)
     ULONGLONG lastShot_ = 0;
     void createEdge();
@@ -413,6 +422,7 @@ private:
     Spring tabN_{0};               // сколько сегментов (дорожка меняет ширину плавно)
     Spring tabHot_[4];             // подсветка сегмента под курсором
     Spring clearHot_{0};           // «Очистить» под курсором: стекло проявляется, текст белеет
+    Spring shelfArrow_[2];         // «‹ ›» у краёв полки: видны, пока курсор над полкой, а с той стороны есть спрятанные плитки
     Spring header_{0};             // шапка есть (0…1): содержимое страницы опускается вместе с формой
     Spring headerShow_{0};         // шапка видна (прозрачность): не мигает при смене страниц
     Spring shelfCount_{0};         // плиток в ряду (полка сужается плавно, ряд посередине)
@@ -424,6 +434,21 @@ private:
     // Смена содержимого капсулы той же высоты (музыка, таймер, загрузка ↔ подсказки громкости и раскладки): форма меняет только
     // ширину — новое содержимое проявляется, как только ушло прежнее, не дожидаясь середины пути формы
     bool capsuleSwap_ = false;
+    // Обложка сквозь смену вида [M запись Apple v2, кадры 199–203]: капсула с музыкой ↔ раскрытый плеер — обложка не гаснет и
+    // не проявляется заново, а переезжает и растёт вместе с формой (рисует сам остров, виды свою пропускают — heroArt_)
+    bool heroPair_ = false;        // нынешняя смена формы — между двумя видами с обложкой (капсула, новая песня, плеер)
+    bool heroArt_ = false;         // в этом кадре обложку рисует остров
+    View heroFrom_ = View::None;   // откуда едет обложка (вид прежней цели формы)
+    int heroFromSub_ = 0;
+    Shape heroFromShape_{};        // и прежняя цель формы (баннера новой песни к этому времени может уже не быть в очереди)
+    bool shapeTrack_ = false;      // цель формы — баннер новой песни
+    bool heroMedia(View v, int sub) const;     // капсула с музыкой, баннер новой песни или страница плеера
+    struct HeroGeom {                          // где у вида обложка и волна (от нынешней формы)
+        RectF art;
+        float radius = 0, waveRight = 0, waveCy = 0, waveH = 0, waveBar = 0, waveGap = 0;
+    };
+    HeroGeom heroGeom(View v, int sub, const RectF& s) const;
+    void drawHeroArt(ID2D1DeviceContext* d2d, const std::function<void(float blurPx, const std::function<void()>&)>& paint);
     Shape pendingShape_{};
     double pendingWait_ = -1;      // сворачивание ждёт, пока уйдёт содержимое (сколько уже ждём, с; < 0 — не ждём)
     std::vector<Layer> layers_;
@@ -529,6 +554,14 @@ private:
     // Стекло: чёрный фон для шейдера (сквозь кнопки видно чёрный вырез)
     ComPtr<ID3D11ShaderResourceView> blackSrv_;
     std::map<std::wstring, ComPtr<IDWriteTextLayout>> textCache_;
+    // Бегущая строка — картинкой: Direct2D ставит текст на целые пиксели, и строка ехала ступеньками (0.45 px за кадр — кадр
+    // стоит, кадр прыгает на пиксель); картинка с дробным сдвигом едет ровно
+    std::map<std::wstring, ComPtr<ID2D1Bitmap>> marqueeCache_;
+    bool marqueeLive_ = false;     // название в плеере длиннее места — бежит (кадры нужны каждый раз, а не только по часам)
+    // Новая песня, пока плеер на виду: прежние название и исполнитель тают, новые проявляются (были — подменой в одном кадре)
+    std::wstring prevTitle_, prevArtist_;
+    Spring titleSwap_{1};
+    void trackSwap(const std::wstring& title, const std::wstring& artist); // перед сменой media_: запомнить прежние
     std::string testActions_;
     std::wstring accessibleName_;
     ULONGLONG lastFrameTick_ = 0;

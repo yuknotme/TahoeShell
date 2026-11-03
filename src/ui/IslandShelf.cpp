@@ -332,6 +332,27 @@ void Island::shelfRemove(const std::vector<int>& index) {
     apply();
 }
 
+void Island::noticeLayout() {
+    const auto& mo = env_.cfg->motion().island;
+    const bool shown = view_ == View::Expanded && page_ == Page::Notices;
+    for (size_t i = 0; i < history_.size(); ++i) {
+        NoticeRow& row = history_[i];
+        const double at = (double)i;
+        if (!row.placed) {
+            row.placed = true;
+            row.slot.setEpsilon(0.002);
+            row.appear.setEpsilon(0.002);
+            row.slot.snap(at);
+            row.appear.snap(shown ? 0 : 1);
+            if (shown) row.appear.setTarget(1, spring(mo.tile));
+        } else if (!shown) {
+            row.slot.snap(at);
+        } else if (row.slot.target() != at) {
+            row.slot.setTarget(at, spring(mo.tileSlide));
+        }
+    }
+}
+
 void Island::shelfLayout(bool snap) {
     // Места плиток: загрузки — первыми, файлы — за ними; плитка съезжает к своему месту пружиной (убрали соседнюю, закончилась
     // загрузка), число плиток в ряду — тоже (ряд посередине узкой полки сдвигается плавно)
@@ -723,6 +744,7 @@ void Island::captureBar(int mode, int timer) {
     capture_.counting = false;
     if (!was) expanded_ = keyboard_ = false; // раскрытый остров уступает панели
     textCache_.clear();
+    marqueeCache_.clear();
     apply();
     keepOnTop("capture");
 }
@@ -837,6 +859,13 @@ void Island::testSetArtFile(const std::wstring& path, MediaState& media) const {
     }
 }
 
+float Island::shelfMaxScroll() const {
+    const auto& t = env_.cfg->theme().island;
+    const int n = shownDownloads() + (int)shelf_.size();
+    const float content = n * px(t.tile) + std::max(0, n - 1) * px(t.tileGap);
+    return std::max(0.0f, content - ((float)w_.target() - 2 * px(t.margin)));
+}
+
 POINT Island::testPoint(const char* what) const {
     const auto& t = env_.cfg->theme().island;
     const float k = 1.0f / scale();
@@ -862,6 +891,10 @@ POINT Island::testPoint(const char* what) const {
     }
     if (w == "clear") {
         const RectF c = clearRect(r, layers_.empty() ? page_ : (Page)layers_.back().sub);
+        return pt_(c.cx(), c.cy());
+    }
+    if (w == "arrow0" || w == "arrow1") { // «‹ ›» у краёв полки (видны, когда ряд длиннее и курсор над полкой)
+        const RectF c = shelfArrowRect(r, w.back() - '0');
         return pt_(c.cx(), c.cy());
     }
     if (w.rfind("untile", 0) == 0) { // «×» плитки (видна у плитки под курсором)

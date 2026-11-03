@@ -40,6 +40,7 @@ constexpr UINT_PTR kTimerSnapshotCc = 7; // снимок: Пункт управ�
 constexpr UINT_PTR kTimerSnapshotQuit = 8; // снимок: страховка — выйти, даже если какое-то окно так и не перерисовалось
 constexpr UINT_PTR kTimerSnapshotHover = 42; // снимок: курсор над точкой острова — когда вид проявился (шапка, плитки)
 constexpr UINT_PTR kTimerDemoQuit = 43;      // --island-demo: время вышло
+constexpr UINT_PTR kTimerDemoPeek = 44;      // --island-demo peek: песня сменилась (баннер новой песни)
 constexpr int kHotkeyQuit = 1;
 constexpr int kHotkeySpotlight = 2;     // сочетание из настроек
 constexpr int kHotkeySpotlightAlt = 3;  // запасное, пока сочетание из настроек занято другой программой
@@ -2355,9 +2356,13 @@ void App::keyboardChanged(WPARAM what) {
 
 void App::checkLayout() {
     layoutCheckPending_ = false;
-    // Раскладка — у активного окна (у потока оболочки она своя)
-    HWND fg = GetForegroundWindow();
-    const DWORD tid = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
+    // Раскладка — у окна, где началось сочетание (у потока оболочки она своя), а не у нынешнего активного: после Win+Пробел
+    // на миг активным бывает окно выбора языка Windows, Alt+Tab уводит в другое окно — их раскладки не «сменились»
+    DWORD tid = chordTid_;
+    if (!tid) {
+        HWND fg = GetForegroundWindow();
+        tid = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
+    }
     if (!tid) return;
     const HKL hkl = GetKeyboardLayout(tid);
     if (tid == chordTid_ && hkl == chordHkl_ && !layoutRetry_) {
@@ -2367,8 +2372,7 @@ void App::checkLayout() {
         return;
     }
     layoutRetry_ = false;
-    // Только то же окно, что в начале сочетания: Alt+Tab увёл в другое окно — его раскладка не «сменилась»
-    if (tid == chordTid_ && chordHkl_ && hkl != chordHkl_) {
+    if (tid == chordTid_ && chordHkl_ && hkl && hkl != chordHkl_) {
         wchar_t locale[LOCALE_NAME_MAX_LENGTH]{}, name[128]{};
         if (LCIDToLocaleName(MAKELCID(LOWORD((UINT_PTR)hkl), SORT_DEFAULT), locale, LOCALE_NAME_MAX_LENGTH, 0) &&
             GetLocaleInfoEx(locale, LOCALE_SNATIVELANGUAGENAME, name, 128)) {
@@ -2433,9 +2437,10 @@ bool App::openMediaApp(const std::wstring& appId) {
 void App::showVolumeHud() {
     MenuBar* bar = primaryBar();
     if (!bar) return;
-    // Громкость — в «Острове» (как у острова iPhone), если так выбрано
+    // Громкость — в «Острове» (как у острова iPhone), если так выбрано. Остров раскрыт (курсор над карточкой) — индикатором
+    // macOS под Пунктом управления: подсказка в раскрытом не видна (карточка главнее), и громкость менялась вслепую [M 03.11]
     const auto& it = cfg_.theme().island;
-    if (it.enabled && it.hudVolume) {
+    if (it.enabled && it.hudVolume && island_.view() != Island::View::Expanded) {
         island_.showHud(Island::Hud::Volume, audio_.volume(), audio_.muted(), audio_.deviceName());
         return;
     }
@@ -2863,6 +2868,33 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
                     }
                     island_.testShelfAdd(names);
                 }
+                if (v == L"notices-many") {
+                    // Уведомлений больше, чем строк на странице: видно ли, что ниже есть ещё
+                    const wchar_t* who[5][3] = {{L"Telegram", L"Анна", L"Созвон через 10 минут"}, {L"Discord", L"Сервер · общий", L"Кто сегодня играет?"},
+                                                {L"Почта", L"Билеты", L"Ваш заказ подтверждён"}, {L"Telegram", L"Мама", L"Позвони, как будешь свободен"},
+                                                {L"Discord", L"Друзья", L"Новое сообщение"}};
+                    for (int i = 0; i < 5; ++i) {
+                        Notice n;
+                        n.id = 20 + i;
+                        n.aumid = i % 2 ? L"com.squirrel.Discord.Discord" : L"TelegramDesktop";
+                        n.app = lang::tr(who[i][0]);
+                        n.title = lang::tr(who[i][1]);
+                        n.body = lang::tr(who[i][2]);
+                        n.time = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+                        island_.testNotice(n);
+                    }
+                    island_.testReset();
+                    for (int i = 0; i < 5; ++i) {
+                        Notice n;
+                        n.id = 20 + i;
+                        n.aumid = i % 2 ? L"com.squirrel.Discord.Discord" : L"TelegramDesktop";
+                        n.app = lang::tr(who[i][0]);
+                        n.title = lang::tr(who[i][1]);
+                        n.body = lang::tr(who[i][2]);
+                        n.time = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+                        island_.testNotice(n);
+                    }
+                }
                 if (v == L"notices" || v == L"banner" || v == L"tabs") {
                     Notice anna;
                     anna.id = 1;
@@ -2926,7 +2958,8 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
                 // Несколько страниц (музыка, полка, уведомления) — шапка с переключателем; пришло ещё одно уведомление, пока
                 // раскрыта музыка, — синяя точка у колокольчика
                 if (opts_.islandDemo) {
-                    // Живая проверка: остров как в жизни — свёрнут, страницы ждут курсора
+                    // Живая проверка: остров как в жизни — свёрнут, страницы ждут курсора; «peek» — песня сменится сама
+                    if (v == L"peek") SetTimer(wnd_, kTimerDemoPeek, 2500, nullptr);
                 } else if (v == L"tabs") {
                     island_.testOpen(V::Expanded, P::Media);
                     Notice more;
@@ -2943,7 +2976,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
                     island_.testShelfAdd({exe, opts_.configDir, opts_.configDir + L"\\theme.json"});
                     island_.testOpen(V::Expanded, P::Shelf);
                 }
-                else if (v == L"notices") island_.testOpen(V::Expanded, P::Notices);
+                else if (v == L"notices" || v == L"notices-many") island_.testOpen(V::Expanded, P::Notices);
                 else if (v == L"timer" || v == L"picker") island_.testOpen(V::Expanded, P::Timer);
                 else if (v == L"drop") island_.testOpen(V::Drop);
                 else if (v == L"peek") {
@@ -2973,6 +3006,17 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             KillTimer(wnd_, kTimerSnapshotQuit);
             TLOG("snapshot: not every window rendered in 5 s — exiting anyway");
             PostMessageW(wnd_, WM_CLOSE, 0, 0);
+        } else if (wp == kTimerDemoPeek) {
+            KillTimer(wnd_, kTimerDemoPeek);
+            MediaState next;
+            next.has = next.playing = next.canPrevious = next.canNext = next.canSeek = true;
+            next.title = lang::tr(L"Следующая песня");
+            next.artist = lang::tr(L"Исполнитель");
+            next.duration = 187;
+            next.positionAt = GetTickCount64();
+            next.artworkSerial = 2;
+            if (!opts_.islandArt.empty()) island_.testSetArtFile(opts_.islandArt, next);
+            island_.testSetMedia(std::move(next));
         } else if (wp == kTimerDemoQuit) {
             KillTimer(wnd_, kTimerDemoQuit);
             TLOG("island demo: time is up");
