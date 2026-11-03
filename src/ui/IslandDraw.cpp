@@ -120,6 +120,7 @@ void Island::text(ID2D1DeviceContext* d2d, const std::wstring& s, float x, float
         it->second->GetMetrics(&tm);
         const float overflow = tm.widthIncludingTrailingWhitespace - w;
         if (overflow > 1) {
+            marqueeLive_ = true;
             // Бегущая строка [A «Музыка» Apple]: пауза, пока начало на месте, — влево с постоянной скоростью; за концом, через
             // промежуток, — снова начало; оно приходит на место — круг замкнулся, пауза (было «туда-обратно»)
             const auto& mo = env_.cfg->motion().island;
@@ -1211,6 +1212,7 @@ void Island::drawMediaPage(ID2D1DeviceContext* d2d, const RectF& r, float q, boo
     const float th = px(t.titleSize) * 1.3f, sh = px(t.subtitleSize) * 1.3f;
     const float ty = ar.cy() - (th + px(t.textLineGap) + sh) * 0.5f;
     if (media_.has) {
+        if (!peek) marqueeLive_ = false; // text() поднимет, если название не влезло и побежало
         text(d2d, media_.title, tx - (1 - a1) * px(8), ty, tw, t.titleSize, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a1), true, TextAlign::Leading, false,
              peek ? -1.0f : (float)marqueeTime_);
         text(d2d, media_.artist, tx - (1 - a1) * px(8), ty + th + px(t.textLineGap), tw, t.subtitleSize,

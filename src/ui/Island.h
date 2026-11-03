@@ -557,6 +557,7 @@ private:
     // Бегущая строка — картинкой: Direct2D ставит текст на целые пиксели, и строка ехала ступеньками (0.45 px за кадр — кадр
     // стоит, кадр прыгает на пиксель); картинка с дробным сдвигом едет ровно
     std::map<std::wstring, ComPtr<ID2D1Bitmap>> marqueeCache_;
+    bool marqueeLive_ = false;     // название в плеере длиннее места — бежит (кадры нужны каждый раз, а не только по часам)
     std::string testActions_;
     std::wstring accessibleName_;
     ULONGLONG lastFrameTick_ = 0;
