@@ -430,9 +430,18 @@ private:
     bool capsuleSwap_ = false;
     // Обложка сквозь смену вида [M запись Apple v2, кадры 199–203]: капсула с музыкой ↔ раскрытый плеер — обложка не гаснет и
     // не проявляется заново, а переезжает и растёт вместе с формой (рисует сам остров, виды свою пропускают — heroArt_)
-    bool heroPair_ = false;        // нынешняя смена формы — между капсулой с музыкой и плеером
+    bool heroPair_ = false;        // нынешняя смена формы — между двумя видами с обложкой (капсула, новая песня, плеер)
     bool heroArt_ = false;         // в этом кадре обложку рисует остров
-    bool heroMedia(View v, int sub) const;     // капсула с музыкой или страница плеера
+    View heroFrom_ = View::None;   // откуда едет обложка (вид прежней цели формы)
+    int heroFromSub_ = 0;
+    Shape heroFromShape_{};        // и прежняя цель формы (баннера новой песни к этому времени может уже не быть в очереди)
+    bool shapeTrack_ = false;      // цель формы — баннер новой песни
+    bool heroMedia(View v, int sub) const;     // капсула с музыкой, баннер новой песни или страница плеера
+    struct HeroGeom {                          // где у вида обложка и волна (от нынешней формы)
+        RectF art;
+        float radius = 0, waveRight = 0, waveCy = 0, waveH = 0, waveBar = 0, waveGap = 0;
+    };
+    HeroGeom heroGeom(View v, int sub, const RectF& s) const;
     void drawHeroArt(ID2D1DeviceContext* d2d, const std::function<void(float blurPx, const std::function<void()>&)>& paint);
     Shape pendingShape_{};
     double pendingWait_ = -1;      // сворачивание ждёт, пока уйдёт содержимое (сколько уже ждём, с; < 0 — не ждём)

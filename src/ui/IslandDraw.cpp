@@ -980,28 +980,48 @@ void Island::drawContent(ID2D1DeviceContext* d2d, float) {
     d2d->SetTransform(outer);
 }
 
-void Island::drawHeroArt(ID2D1DeviceContext* d2d, const std::function<void(float blurPx, const std::function<void()>&)>& paint) {
-    // Где обложка в капсуле и где в плеере — от нынешней формы; между ними — по доле пути высоты формы (та же пружина, что
-    // у формы: обложка едет вместе с краями). Посередине пути — чуть размыта, как у Apple
+Island::HeroGeom Island::heroGeom(View v, int sub, const RectF& s) const {
+    // Как в drawCompact и drawMediaPage: капсула — обложка у торца, волна у другого; баннер новой песни и плеер — обложка в
+    // углу на поле, волна у правого поля на её высоте
     const auto& t = env_.cfg->theme().island;
+    HeroGeom g;
+    if (v == View::Compact) {
+        const float ac = px(t.artCompact);
+        g.art = RectF{s.x + px(t.artCompactInset), activeH() * 0.5f - ac * 0.5f, ac, ac};
+        g.radius = px(t.artCompactRadius);
+        g.waveRight = s.right() - px(t.waveCompactX);
+        if (t.privacy && (privacy_.mic || privacy_.camera)) g.waveRight -= px(t.dot) + px(8); // левее точки микрофона
+        g.waveCy = activeH() * 0.5f;
+        g.waveH = px(t.waveCompactHeight), g.waveBar = px(t.waveCompactBar), g.waveGap = px(t.waveCompactGap);
+        return g;
+    }
+    const bool peek = v == View::Banner;
+    const float m = px(t.margin), as = peek ? px(48) : px(t.art);
+    g.art = RectF{s.x + m, peek ? m : pageTop(), as, as};
+    g.radius = peek ? px(std::max(0.0f, t.radiusBanner - t.margin)) : px(t.artRadius);
+    g.waveRight = s.right() - m;
+    g.waveCy = g.art.cy();
+    g.waveH = px(t.waveHeight), g.waveBar = px(t.waveBar), g.waveGap = px(t.waveGap);
+    return g;
+}
+
+void Island::drawHeroArt(ID2D1DeviceContext* d2d, const std::function<void(float blurPx, const std::function<void()>&)>& paint) {
+    // Где обложка у прежнего вида и где у нового — от нынешней формы; между ними — по доле пути высоты формы (та же пружина,
+    // что у формы: обложка едет вместе с краями). Посередине пути — чуть размыта, как у Apple
     const RectF s = shapeRect();
-    const float hc = activeH(), he = shapeFor(View::Expanded, (int)Page::Media).h;
-    const float p = he > hc + 1 ? clamp01((s.h - hc) / (he - hc)) : (view_ == View::Expanded ? 1.0f : 0.0f);
-    const float ac = px(t.artCompact), ae = px(t.art);
-    const RectF rc{s.x + px(t.artCompactInset), activeH() * 0.5f - ac * 0.5f, ac, ac};
-    const RectF re{s.x + px(t.margin), pageTop(), ae, ae};
-    const RectF ar{lerp(rc.x, re.x, p), lerp(rc.y, re.y, p), lerp(ac, ae, p), lerp(ac, ae, p)};
-    const float radius = lerp(px(t.artCompactRadius), px(t.artRadius), p);
+    // Куда — цель формы (сворачивание, ждущее уходящее содержимое, — его цель ещё в pendingShape_)
+    const Shape to = pendingWait_ >= 0 ? pendingShape_ : Shape{(float)w_.target(), (float)h_.target(), (float)radius_.target()};
+    const float h0 = heroFromShape_.h, h1 = to.h, w0 = heroFromShape_.w, w1 = to.w;
+    const float p = std::abs(h1 - h0) > 1 ? clamp01((s.h - h0) / (h1 - h0)) : std::abs(w1 - w0) > 1 ? clamp01((s.w - w0) / (w1 - w0)) : 1.0f;
+    const HeroGeom a = heroGeom(heroFrom_, heroFromSub_, s), b = heroGeom(view_, sub_, s);
+    const RectF ar{lerp(a.art.x, b.art.x, p), lerp(a.art.y, b.art.y, p), lerp(a.art.w, b.art.w, p), lerp(a.art.h, b.art.h, p)};
+    const float radius = lerp(a.radius, b.radius, p);
     const float fade = clamp01((float)artFade_.value());
-    // Волна — тоже сквозь смену: из правого торца капсулы — к правому полю плеера, на высоте обложки
-    float cr = s.right() - px(t.waveCompactX);
-    if (t.privacy && (privacy_.mic || privacy_.camera)) cr -= px(t.dot) + px(8); // в капсуле волна — левее точки микрофона
-    const float wr = lerp(cr, s.right() - px(t.margin), p), wy = lerp(activeH() * 0.5f, re.cy(), p);
     paint(px(2.5f) * std::sin(3.14159265f * p), [&] {
         if (fade < 0.995f && artOld_) art(d2d, artOld_.Get(), ar, radius, 1.0f);
         art(d2d, art_.Get(), ar, radius, art_ ? fade : 1.0f);
-        wave(d2d, wr, wy, lerp(px(t.waveCompactHeight), px(t.waveHeight), p), lerp(px(t.waveCompactBar), px(t.waveBar), p),
-             lerp(px(t.waveCompactGap), px(t.waveGap), p), 1.0f);
+        wave(d2d, lerp(a.waveRight, b.waveRight, p), lerp(a.waveCy, b.waveCy, p), lerp(a.waveH, b.waveH, p), lerp(a.waveBar, b.waveBar, p),
+             lerp(a.waveGap, b.waveGap, p), 1.0f);
     });
 }
 
@@ -1180,7 +1200,7 @@ void Island::drawMediaPage(ID2D1DeviceContext* d2d, const RectF& r, float q, boo
     const float fade = clamp01((float)artFade_.value());
     // Концентрично углу карточки: баннер новой песни — его угол минус поле, раскрытый — artRadius (= radiusExpanded − margin)
     const float ar_r = peek ? px(std::max(0.0f, t.radiusBanner - t.margin)) : px(t.artRadius);
-    if (peek || !heroArt_) { // сквозь смену вида обложку плеера рисует остров (drawHeroArt)
+    if (!heroArt_) { // сквозь смену вида обложку рисует остров (drawHeroArt)
         if (fade < 0.995f && artOld_) art(d2d, artOld_.Get(), ar, ar_r, a0);
         art(d2d, art_.Get(), ar, ar_r, a0 * (art_ ? fade : 1.0f));
     }
@@ -1197,7 +1217,7 @@ void Island::drawMediaPage(ID2D1DeviceContext* d2d, const RectF& r, float q, boo
     } else {
         text(d2d, lang::tr(L"Ничего не играет"), tx, ar.cy() - th * 0.5f, tw, t.titleSize, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(0.6f * a1), false);
     }
-    if (peek || !heroArt_) wave(d2d, r.right() - m, ar.cy(), px(t.waveHeight), px(t.waveBar), px(t.waveGap), a1);
+    if (!heroArt_) wave(d2d, r.right() - m, ar.cy(), px(t.waveHeight), px(t.waveBar), px(t.waveGap), a1);
     if (peek) return;
     // Полоса положения: время — моноширинные цифры; под курсором полоса толще (как ползунки Tahoe)
     const float py = top + as + px(t.progressGap);

@@ -662,8 +662,14 @@ void Island::retarget() {
     if (swap) capsuleSwap_ = true;
     else if (view_ != shapeView_ || sub_ != shapeSub_) capsuleSwap_ = false;
     // Обложка — сквозь смену капсулы с музыкой и плеера (в обе стороны); другая смена — без неё
-    if (view_ != shapeView_ || sub_ != shapeSub_)
-        heroPair_ = heroMedia(view_, sub_) && heroMedia(shapeView_, shapeSub_) && view_ != shapeView_;
+    if (view_ != shapeView_ || sub_ != shapeSub_) {
+        const bool fromMedia = shapeView_ == View::Banner ? shapeTrack_ : heroMedia(shapeView_, shapeSub_);
+        heroPair_ = heroMedia(view_, sub_) && fromMedia && view_ != shapeView_;
+        heroFrom_ = shapeView_;
+        heroFromSub_ = shapeSub_;
+        heroFromShape_ = aim;
+    }
+    shapeTrack_ = view_ == View::Banner && heroMedia(view_, sub_);
     const bool inPlace = (view_ == shapeView_ && (sub_ == shapeSub_ || view_ == View::Expanded) && view_ != View::None) || swap;
     shapeView_ = view_;
     shapeSub_ = sub_;
@@ -799,6 +805,10 @@ void Island::setSuppressed(bool on) {
 }
 
 bool Island::heroMedia(View v, int sub) const {
+    if (v == View::Banner) {
+        const Banner* b = bannerById(sub);
+        return b && b->kind == BannerKind::Track;
+    }
     return (v == View::Compact && primary() == Act::Media) || (v == View::Expanded && (Page)sub == Page::Media && media_.has);
 }
 
@@ -1849,8 +1859,9 @@ void Island::act(const Hit& h, POINT) {
         switch (b.kind) {
         case BannerKind::Notice: openNotice(b.notice); break;
         case BannerKind::Track:
-            dismissBanner();
+            // Сначала плеер, потом баннер прочь: иначе на миг цель формы — капсула, и обложка ехала не из баннера, а из неё
             openExpanded(Page::Media);
+            dismissBanner();
             return;
         case BannerKind::Screenshot:
             // [≈ Mac] миниатюра снимка — в «Разметку»; запись экрана — открыть
