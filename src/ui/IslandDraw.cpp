@@ -462,7 +462,8 @@ RectF Island::rowCloseRect(const RectF& row) const {
 
 RectF Island::rowRect(const RectF& r, int i) const {
     const auto& t = env_.cfg->theme().island;
-    return RectF{r.x + px(8), pageTop() + i * px(t.notesRow) - (float)noticeScrollShown_.value(), r.w - 2 * px(8), px(t.notesRow)};
+    const float at = i >= 0 && i < (int)history_.size() && history_[i].placed ? (float)history_[i].slot.value() : (float)i;
+    return RectF{r.x + px(8), pageTop() + at * px(t.notesRow) - (float)noticeScrollShown_.value(), r.w - 2 * px(8), px(t.notesRow)};
 }
 
 const Island::Banner* Island::bannerById(int id) const {
@@ -1476,7 +1477,7 @@ void Island::drawNoticesPage(ID2D1DeviceContext* d2d, const RectF& r, float q) {
         const RectF rr = rowRect(r, (int)i);
         if (rr.bottom() < top || rr.y > r.h) continue;
         NoticeRow& row = history_[i];
-        const float a = stage(q, 1 + std::min((int)i, 5));
+        const float a = stage(q, 1 + std::min((int)i, 5)) * clamp01((float)row.appear.value());
         const bool hot = (hot_.kind == Hit::Row || hot_.kind == Hit::RowClose) && hot_.index == (int)i;
         // Под курсором — плоская подложка, как у плиток полки (стекло — у кнопок)
         if (hot) {

@@ -199,6 +199,10 @@ private:
         Notice n;
         ComPtr<ID2D1Bitmap1> icon;
         uint64_t iconRequest = 0;
+        // Место в списке — пружиной (убрали строку выше — съезжает на её место, пришла новая — сдвигается вниз), новая на
+        // открытой странице — проявляется [M живая запись 03.11: строки прыгали на место убранной в одном кадре]
+        Spring slot{0}, appear{1};
+        bool placed = false;
     };
     struct Hit {                   // что под курсором
         enum Kind { None, Body, Tab, Clear, Button, Seek, Tile, TileClose, ShelfArrow, Row, RowClose, Banner, Bubble, Preset, Thumb, Art } kind = None;
@@ -301,6 +305,7 @@ private:
     float shelfMaxScroll() const;                      // насколько ряд длиннее полки (0 — помещается)
     RectF clearRect(const RectF& r, Page page) const;   // «Очистить» справа в шапке (полка, уведомления); пусто — нет
     void shelfLayout(bool snap = false);                // места плиток в ряду (загрузки — первыми) и их число
+    void noticeLayout();                                // места строк уведомлений (страница не на виду — сразу на месте)
     // Имя файла в две строки [≈ Finder]: по словам; не помещается — конец первой строки «…», во второй — конец имени
     // (расширение видно)
     std::pair<std::wstring, std::wstring> twoLineName(const std::wstring& name, float width, bool raw) const;

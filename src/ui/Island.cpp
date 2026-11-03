@@ -490,6 +490,7 @@ void Island::apply(bool) {
         markSeen();
     }
     shelfLayout();
+    noticeLayout();
     retarget();
     updateHit();
     updateGap();
@@ -917,6 +918,11 @@ bool Island::tickContent(double dt) {
         for (auto& it : shelf_) {
             rowMoves |= !it.slot.resting();
             anim |= it.slot.step(dt);
+        }
+        for (auto& row : history_) {
+            rowMoves |= !row.slot.resting();
+            anim |= row.slot.step(dt);
+            anim |= row.appear.step(dt);
         }
         // Ряд поехал под неподвижным курсором (колесо, «‹ ›», убрали плитку или уведомление) — подсветка и «×» у того, что теперь
         // под курсором [M живая запись 03.11: оставались у плитки, которая уже уехала]

@@ -332,6 +332,27 @@ void Island::shelfRemove(const std::vector<int>& index) {
     apply();
 }
 
+void Island::noticeLayout() {
+    const auto& mo = env_.cfg->motion().island;
+    const bool shown = view_ == View::Expanded && page_ == Page::Notices;
+    for (size_t i = 0; i < history_.size(); ++i) {
+        NoticeRow& row = history_[i];
+        const double at = (double)i;
+        if (!row.placed) {
+            row.placed = true;
+            row.slot.setEpsilon(0.002);
+            row.appear.setEpsilon(0.002);
+            row.slot.snap(at);
+            row.appear.snap(shown ? 0 : 1);
+            if (shown) row.appear.setTarget(1, spring(mo.tile));
+        } else if (!shown) {
+            row.slot.snap(at);
+        } else if (row.slot.target() != at) {
+            row.slot.setTarget(at, spring(mo.tileSlide));
+        }
+    }
+}
+
 void Island::shelfLayout(bool snap) {
     // Места плиток: загрузки — первыми, файлы — за ними; плитка съезжает к своему месту пружиной (убрали соседнюю, закончилась
     // загрузка), число плиток в ряду — тоже (ряд посередине узкой полки сдвигается плавно)
