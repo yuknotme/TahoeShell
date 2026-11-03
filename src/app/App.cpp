@@ -2864,6 +2864,33 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
                     }
                     island_.testShelfAdd(names);
                 }
+                if (v == L"notices-many") {
+                    // Уведомлений больше, чем строк на странице: видно ли, что ниже есть ещё
+                    const wchar_t* who[5][3] = {{L"Telegram", L"Анна", L"Созвон через 10 минут"}, {L"Discord", L"Сервер · общий", L"Кто сегодня играет?"},
+                                                {L"Почта", L"Билеты", L"Ваш заказ подтверждён"}, {L"Telegram", L"Мама", L"Позвони, как будешь свободен"},
+                                                {L"Discord", L"Друзья", L"Новое сообщение"}};
+                    for (int i = 0; i < 5; ++i) {
+                        Notice n;
+                        n.id = 20 + i;
+                        n.aumid = i % 2 ? L"com.squirrel.Discord.Discord" : L"TelegramDesktop";
+                        n.app = lang::tr(who[i][0]);
+                        n.title = lang::tr(who[i][1]);
+                        n.body = lang::tr(who[i][2]);
+                        n.time = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+                        island_.testNotice(n);
+                    }
+                    island_.testReset();
+                    for (int i = 0; i < 5; ++i) {
+                        Notice n;
+                        n.id = 20 + i;
+                        n.aumid = i % 2 ? L"com.squirrel.Discord.Discord" : L"TelegramDesktop";
+                        n.app = lang::tr(who[i][0]);
+                        n.title = lang::tr(who[i][1]);
+                        n.body = lang::tr(who[i][2]);
+                        n.time = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+                        island_.testNotice(n);
+                    }
+                }
                 if (v == L"notices" || v == L"banner" || v == L"tabs") {
                     Notice anna;
                     anna.id = 1;
@@ -2945,7 +2972,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
                     island_.testShelfAdd({exe, opts_.configDir, opts_.configDir + L"\\theme.json"});
                     island_.testOpen(V::Expanded, P::Shelf);
                 }
-                else if (v == L"notices") island_.testOpen(V::Expanded, P::Notices);
+                else if (v == L"notices" || v == L"notices-many") island_.testOpen(V::Expanded, P::Notices);
                 else if (v == L"timer" || v == L"picker") island_.testOpen(V::Expanded, P::Timer);
                 else if (v == L"drop") island_.testOpen(V::Drop);
                 else if (v == L"peek") {

@@ -661,6 +661,9 @@ void Island::retarget() {
     const bool swap = capsule(view_) && capsule(shapeView_) && (view_ != shapeView_ || sub_ != shapeSub_);
     if (swap) capsuleSwap_ = true;
     else if (view_ != shapeView_ || sub_ != shapeSub_) capsuleSwap_ = false;
+    // Обложка — сквозь смену капсулы с музыкой и плеера (в обе стороны); другая смена — без неё
+    if (view_ != shapeView_ || sub_ != shapeSub_)
+        heroPair_ = heroMedia(view_, sub_) && heroMedia(shapeView_, shapeSub_) && view_ != shapeView_;
     const bool inPlace = (view_ == shapeView_ && (sub_ == shapeSub_ || view_ == View::Expanded) && view_ != View::None) || swap;
     shapeView_ = view_;
     shapeSub_ = sub_;
@@ -793,6 +796,10 @@ void Island::setSuppressed(bool on) {
     suppressed_ = on;
     if (on) expanded_ = keyboard_ = dropping_ = false;
     apply();
+}
+
+bool Island::heroMedia(View v, int sub) const {
+    return (v == View::Compact && primary() == Act::Media) || (v == View::Expanded && (Page)sub == Page::Media && media_.has);
 }
 
 void Island::configChanged() {
