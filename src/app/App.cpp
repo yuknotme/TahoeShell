@@ -870,7 +870,8 @@ bool App::init() {
     cc_.onModulesChanged = [this](std::vector<ModuleSlot> slots) { saveModules(std::move(slots)); };
     cc_.onModuleMenu = [this](ControlId id, ControlSize size, POINT at) { showModuleMenu(id, size, at); };
     // Правый клик по рабочему столу — меню Finder (своё меню, свои потоки для Проводника)
-    desktopMenu_.init(DesktopMenu::Env{wnd_, &menus_, [this](POINT p) { return barAt(p); }, [this] { requestFrame(); }});
+    desktopMenu_.init(DesktopMenu::Env{wnd_, &menus_, [this](POINT p, MonitorInfo& m, Backdrop*& b) { return menuPlaceAt(p, m, b); },
+                                       [this] { requestFrame(); }});
     desktopMenu_.onGetInfo = [this](const std::wstring& p) { showInfo(p); };
     desktopMenu_.onViewOptions = [this] {
         POINT c;
@@ -1997,6 +1998,23 @@ MenuBar* App::barAt(POINT screen) const {
     return bars_.empty() ? nullptr : bars_.front().get();
 }
 
+bool App::menuPlaceAt(POINT screen, MonitorInfo& monitor, Backdrop*& backdrop) const {
+    // Монитор под точкой (или ближайший), даже без строки меню на нём: фон стекла у каждого монитора свой
+    const HMONITOR nearest = MonitorFromPoint(screen, MONITOR_DEFAULTTONEAREST);
+    for (size_t i = 0; i < monitors_.size() && i < backdrops_.size(); ++i)
+        if (PtInRect(&monitors_[i].rect, screen) || monitors_[i].handle == nearest) {
+            monitor = monitors_[i];
+            backdrop = backdrops_[i].get();
+            return true;
+        }
+    if (MenuBar* bar = barAt(screen)) {
+        monitor = bar->monitor();
+        backdrop = bar->backdrop();
+        return true;
+    }
+    return false;
+}
+
 void App::startEditingControls() {
     if (editingControls_) {
         if (gallery_.isOpen()) SetForegroundWindow(gallery_.inputWindow());
@@ -2587,7 +2605,8 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_APP_DESKTOP_RCLICK:
         InputHooks::get().acknowledge();
-        desktopMenu_.rightClick(POINT{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)}, wp == 1); // 1 — клавиша меню или Shift+F10
+        if (wp == 2) desktopMenu_.passedToWindows((int)lp); // хук отдал клик Windows сам — только в журнал
+        else desktopMenu_.rightClick(POINT{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)}, wp == 1); // 1 — клавиша меню или Shift+F10
         return 0;
     case WM_APP_DESKTOP:
         desktopMenu_.onWorker(lp);

@@ -410,9 +410,11 @@ bool InputHooks::onMouse(WPARAM wp, const MSLLHOOKSTRUCT& m) {
         }
     }
     // Правый клик по рабочему столу — наше меню, даже если какое-то меню уже открыто: оно закрывается, новое
-    // открывается у курсора (как у Finder и Windows)
-    if (wp == WM_RBUTTONDOWN && desktop_ && !injected && !stalled() && (GetAsyncKeyState(VK_SHIFT) & 0x8000) == 0 &&
-        !(desktopBusy && desktopBusy()) && desktopAt(m.pt)) {
+    // открывается у курсора (как у Finder и Windows). Показать его некому (интерфейс завис, Проводник не отвечает) —
+    // клик Windows, как без TahoeShell, а потоку интерфейса — почему (в журнал)
+    const bool desktopPress = wp == WM_RBUTTONDOWN && desktop_ && !injected && (GetAsyncKeyState(VK_SHIFT) & 0x8000) == 0 && desktopAt(m.pt);
+    if (desktopPress && (stalled() || (desktopBusy && desktopBusy()))) PostMessageW(target_, WM_APP_DESKTOP_RCLICK, 2, stalled() ? 1 : 2);
+    else if (desktopPress) {
         swallowed_ |= kRight;
         rightDesktop_ = true;
         rightDown_ = m.pt;

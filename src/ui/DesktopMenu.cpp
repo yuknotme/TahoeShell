@@ -128,18 +128,38 @@ void DesktopMenu::onWorker(LPARAM data) {
 
 void DesktopMenu::iconAt(POINT pt, std::function<void(bool icon)> done) {
     desk_.post([this, pt, done] {
-        const bool icon = viewD_.attach() && viewD_.hitTest(pt) >= 0;
+        const bool icon = viewD_.attach() && viewD_.hitTest(pt).index >= 0;
         postUi([done, icon] { done(icon); });
-    });
+    }, "icon at");
 }
+
+namespace {
+DesktopMenu* g_watched = nullptr; // для таймера сторожа (TIMERPROC без своих данных); меню рабочего стола одно
+constexpr UINT_PTR kWatchTimer = 0x7D35;
+
+const char* stageName(int s) {
+    switch (s) {
+    case 0: return "queued for the desktop thread";
+    case 1: return "asking Explorer";
+    case 2: return "reading the icons";
+    case 3: return "sent to the interface thread";
+    default: return "?";
+    }
+}
+} // namespace
 
 void DesktopMenu::rightClick(POINT pt, bool keyboard) {
     const uint64_t serial = ++serial_;
+    // Сторож: меню этого клика не открылось за kNoMenuMs — клик отдаётся Windows (её меню), а не пропадает
+    pending_ = Pending{serial, pt, keyboard, GetTickCount64()};
+    stage_ = 0;
+    g_watched = this;
+    SetTimer(env_.appWindow, kWatchTimer, kNoMenuMs, &DesktopMenu::watchTimer);
     if (testContext) {
         Context c;
         c.serial = serial;
         c.point = pt;
-        if (!testContext(c)) return;
+        if (!testContext(c)) return; // «рабочий стол не отвечает» — ответа нет, сработает сторож
         if (c.items.empty()) { // меню Windows фона — настоящее (только читается): проверка «Меню Windows ›»
             std::lock_guard lock(nmutex_);
             nclick_ = serial;
@@ -151,17 +171,26 @@ void DesktopMenu::rightClick(POINT pt, bool keyboard) {
         return;
     }
     desk_.post([this, serial, pt, keyboard] {
-        if (serial != serial_) return; // уже щёлкнули ещё раз — этот клик не нужен
+        if (serial != serial_) return; // уже щёлкнули ещё раз (или сторож отдал клик Windows) — этот клик не нужен
+        const ULONGLONG t0 = GetTickCount64();
+        stage_ = 1;
         Context c;
         c.serial = serial;
         c.point = pt;
         c.ok = viewD_.attach();
         if (c.ok) {
+            stage_ = 2;
+            // Окна рабочего стола — в журнал, когда сменились (первый клик, Проводник перезапущен, живые обои)
+            if (viewD_.windows().list != loggedList_) {
+                loggedList_ = viewD_.windows().list;
+                TLOG("desktop: %s", desk::describeWindows(viewD_.windows()).c_str());
+            }
             // Как в Windows и Finder: щелчок заканчивает переименование (имя сохраняется) и делает рабочий стол
             // активным — клавиши дальше (Delete, Enter, F2) идут ему, а не окну, что было перед ним
             viewD_.commitRename();
             activateDesktop(viewD_.windows());
             std::vector<int> sel = viewD_.selection();
+            std::string how = "menu key";
             if (keyboard) {
                 // Клавиша меню — для выделенного: меню у первого выделенного значка
                 if (!sel.empty()) {
@@ -171,11 +200,12 @@ void DesktopMenu::rightClick(POINT pt, bool keyboard) {
             } else {
                 // Как Windows: щелчок по значку вне выделения выделяет только его, по выделенному — оставляет
                 // выделение, по пустому месту — снимает его
-                const int hit = viewD_.hitTest(pt);
-                if (hit >= 0) {
-                    if (std::find(sel.begin(), sel.end(), hit) == sel.end()) {
-                        viewD_.select(hit, false);
-                        sel = {hit};
+                const desk::Hit hit = viewD_.hitTest(pt);
+                how = hit.describe();
+                if (hit.index >= 0) {
+                    if (std::find(sel.begin(), sel.end(), hit.index) == sel.end()) {
+                        viewD_.select(hit.index, false);
+                        sel = {hit.index};
                     }
                 } else {
                     if (!sel.empty()) viewD_.deselectAll();
@@ -185,6 +215,12 @@ void DesktopMenu::rightClick(POINT pt, bool keyboard) {
             for (int i : sel) c.items.push_back(viewD_.item(i));
             c.view = viewD_.info();
             c.owner = viewD_.windows().top;
+            // Что под щелчком и как нашли — по этой строке видно, почему меню оказалось не тем (второй ПК: «Свойства»
+            // открывали рабочий стол — меню фона вместо меню значка)
+            std::wstring first;
+            if (!c.items.empty()) first = L", first '" + c.items.front().name + L"'" + (c.items.front().path.empty() ? L" (no path)" : L"");
+            TLOG("desktop: right click at %ld,%ld: %s; %zu selected%s in %llu ms", pt.x, pt.y, how.c_str(), c.items.size(), narrow(first).c_str(),
+                 GetTickCount64() - t0);
             // Меню Windows для этих значков соберётся, только если понадобится
             std::lock_guard lock(nmutex_);
             nclick_ = serial;
@@ -193,25 +229,73 @@ void DesktopMenu::rightClick(POINT pt, bool keyboard) {
         c.desktopPath = desk::desktopPath();
         c.clipboardFiles = shellops::clipboardHasFiles();
         c.widgets = widgetsInstalled();
+        stage_ = 3;
         postUi([this, c, keyboard] {
-            if (c.serial != serial_) return; // уже щёлкнули ещё раз
+            if (c.serial != serial_) return; // уже щёлкнули ещё раз или сторож уже отдал клик Windows
             if (!c.ok) {
                 TLOG("desktop: Explorer desktop not found, click goes to Windows");
-                replayToWindows(keyboard);
+                giveToWindows(keyboard);
                 return;
             }
             openMenu(c);
         });
-    });
+    }, "right click");
 }
 
 void DesktopMenu::openMenu(const Context& c) {
-    if (!c.ok || !env_.menus || !env_.barAt) return;
-    MenuBar* bar = env_.barAt(c.point);
-    if (!bar) return;
+    if (!c.ok || !env_.menus || !env_.placeAt) return;
+    const bool watched = pending_.serial == c.serial, keyboard = pending_.keyboard;
+    if (watched) {
+        pending_ = {};
+        KillTimer(env_.appWindow, kWatchTimer);
+    }
+    MonitorInfo monitor;
+    Backdrop* backdrop = nullptr;
+    // Монитор под щелчком, даже если на нём нет строки меню (строка меню только на главном): прежде меню вставало на
+    // мониторе первой строки меню — у края другого экрана, а у щелчка не было ничего
+    if (!env_.placeAt(c.point, monitor, backdrop)) {
+        TLOG("desktop: no monitor for the menu at %ld,%ld, click goes to Windows", c.point.x, c.point.y);
+        if (watched) giveToWindows(keyboard);
+        return;
+    }
     TLOG("desktop: menu for %zu item(s) at %ld,%ld", c.items.size(), c.point.x, c.point.y);
     // Как контекстное меню macOS: левый верхний угол — у курсора; не влезает вправо — правый верхний
-    env_.menus->openAt(build(c), c.point, bar->monitor(), bar->backdrop(), MenuPlace::Below, c.point.x);
+    env_.menus->openAt(build(c), c.point, monitor, backdrop, MenuPlace::Below, c.point.x);
+}
+
+void CALLBACK DesktopMenu::watchTimer(HWND hwnd, UINT, UINT_PTR id, DWORD) {
+    KillTimer(hwnd, id);
+    if (g_watched) g_watched->watchFired();
+}
+
+void DesktopMenu::watchFired() {
+    const Pending p = pending_;
+    pending_ = {};
+    if (!p.serial || p.serial != serial_) return; // меню открылось или уже щёлкнули ещё раз (у того свой сторож)
+    ++serial_; // ответ, если всё-таки придёт, не нужен: меню будет Windows
+    ++watchFired_;
+    TLOG("desktop: no menu %llu ms after the right click (%s; %s), click goes to Windows", GetTickCount64() - p.at, stageName(stage_),
+         desk_.describe().c_str());
+    // Курсор ушёл от места щелчка — повторять щелчок там, где он теперь, нельзя: он пришёлся бы другому окну
+    POINT cur{};
+    GetCursorPos(&cur);
+    const bool moved = std::abs(cur.x - p.point.x) > GetSystemMetrics(SM_CXDRAG) * 2 || std::abs(cur.y - p.point.y) > GetSystemMetrics(SM_CYDRAG) * 2;
+    if (!p.keyboard && moved && !testReplay) {
+        TLOG("desktop: the cursor has moved away, the click is dropped");
+        return;
+    }
+    giveToWindows(p.keyboard);
+}
+
+void DesktopMenu::giveToWindows(bool keyboard) {
+    if (testReplay) return testReplay(keyboard);
+    replayToWindows(keyboard);
+}
+
+void DesktopMenu::passedToWindows(int reason) {
+    // Хук сразу отдал правый клик Windows: показывать наше меню было некому
+    if (reason == 1) TLOG("desktop: right click went to Windows: the interface thread is not answering");
+    else TLOG("desktop: right click went to Windows: %s", desk_.describe().c_str());
 }
 
 // ───────────────────────────── состав меню ─────────────────────────────
@@ -285,10 +369,13 @@ std::vector<MenuItem> DesktopMenu::build(const Context& c) {
         // ── значки [M] rec17 ──
         const desk::Item& f = c.items.front();
         const bool multi = c.items.size() > 1;
-        bool allFs = true, anyFolder = false, allFiles = true;
+        bool allFs = true, anyFolder = false, allFiles = true, allRename = true;
         std::vector<std::wstring> paths, parsing;
+        std::vector<int> indexes;
         for (const desk::Item& it : c.items) {
             allFs &= it.fileSystem && !it.path.empty();
+            allRename &= it.canRename;
+            indexes.push_back(it.index);
             anyFolder |= it.folder;
             allFiles &= !it.folder && it.fileSystem;
             paths.push_back(it.path);
@@ -329,7 +416,14 @@ std::vector<MenuItem> DesktopMenu::build(const Context& c) {
             if (!onGetInfo) return;
             for (size_t i = 0; i < parsing.size() && i < 8; ++i) onGetInfo(parsing[i]); // как Finder — окно на каждый
         }));
-        if (!multi && allFs) m.push_back(item(L"Переименовать", "pencil", [this, idx = f.index] { rename(idx); }));
+        // «Переименовать» — имя правится прямо под значком, как у Finder. Несколько — как F2 Проводника: одно имя всем с
+        // номерами «Имя (1)», «Имя (2)»… (у Finder — окно «Переименовать объекты»; у Windows такого окна нет)
+        if (allRename) {
+            MenuItem ren = item(multi ? lang::trf(L"Переименовать {0}…", {objects(c.items.size())}) : L"Переименовать", "pencil",
+                                [this, indexes] { rename(indexes); });
+            ren.raw = multi; // уже переведено, внутри — число
+            m.push_back(std::move(ren));
+        }
         if (allFs) {
             const std::wstring zipTitle = multi ? lang::trf(L"Сжать {0}", {objects(c.items.size())}) : lang::trf(L"Сжать файл {0}", {lang::quoted(f.name)});
             MenuItem zip = item(zipTitle, "doc.zipper", [this, paths] {
@@ -624,12 +718,14 @@ void DesktopMenu::newFolder(POINT at) {
     });
 }
 
-void DesktopMenu::rename(int index) {
-    desk_.post([this, index] {
-        if (!viewD_.attach()) return;
+void DesktopMenu::rename(std::vector<int> indexes) {
+    desk_.post([this, indexes] {
+        if (indexes.empty() || !viewD_.attach()) return;
+        // Ввод с клавиатуры — полю имени: рабочий стол — активное окно
         activateDesktop(viewD_.windows());
-        viewD_.rename(index);
-    });
+        const bool ok = indexes.size() == 1 ? viewD_.rename(indexes.front()) : viewD_.renameSelection();
+        TLOG("desktop: rename of %zu item(s) %s", indexes.size(), ok ? "started" : "did not start");
+    }, "rename");
 }
 
 void DesktopMenu::selectAfter(std::vector<std::wstring> paths) {
@@ -652,44 +748,44 @@ void DesktopMenu::selectAfter(std::vector<std::wstring> paths) {
 void DesktopMenu::setSort(desk::SortKey key, bool keep) {
     desk_.post([this, key, keep] {
         if (viewD_.attach()) viewD_.setSort(key, keep);
-    });
+    }, "sort");
 }
 
 void DesktopMenu::setAutoArrange(bool on) {
     desk_.post([this, on] {
         if (viewD_.attach()) viewD_.setAutoArrange(on);
-    });
+    }, "auto arrange");
 }
 
 void DesktopMenu::setSnapToGrid(bool on) {
     desk_.post([this, on] {
         if (viewD_.attach()) viewD_.setSnapToGrid(on);
-    });
+    }, "snap to grid");
 }
 
 void DesktopMenu::setIconSize(int px) {
     desk_.post([this, px] {
         if (viewD_.attach()) viewD_.setIconSize(px);
-    });
+    }, "icon size");
 }
 
 void DesktopMenu::setIconsHidden(bool hidden) {
     desk_.post([this, hidden] {
         if (viewD_.attach()) viewD_.setIconsHidden(hidden);
-    });
+    }, "hide icons");
 }
 
 void DesktopMenu::cleanUp() {
     desk_.post([this] {
         if (viewD_.attach()) viewD_.cleanUp();
-    });
+    }, "clean up");
 }
 
 void DesktopMenu::viewInfo(std::function<void(desk::ViewInfo)> done) {
     desk_.post([this, done] {
         const desk::ViewInfo vi = viewD_.attach() ? viewD_.info() : desk::ViewInfo{};
         postUi([done, vi] { done(vi); });
-    });
+    }, "view info");
 }
 
 } // namespace tahoe

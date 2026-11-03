@@ -32,7 +32,7 @@
         { "title": "Закрыть окно", "keys": "Ctrl+W", "icon": "xmark", "needs": "window" },
         "-",
         { "title": "Свойства", "finder": "get-info", "icon": "info.circle" },
-        { "title": "Переименовать", "keys": "F2", "icon": "pencil", "needs": "selection-one" },
+        { "title": "Переименовать", "keys": "F2", "icon": "pencil", "needs": "selection" },
         { "title": "Сжать", "finder": "compress", "icon": "archivebox", "needs": "files" },
         { "title": "Дублировать", "finder": "duplicate", "icon": "plus.square.on.square", "needs": "files" },
         { "title": "Создать псевдоним", "finder": "alias", "icon": "arrowshape.turn.up.right", "needs": "files" },

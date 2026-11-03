@@ -181,6 +181,7 @@ private:
     void updateStats(); // опрашивать датчики «Системы», только пока её показания где-то видны
     void controlsStateChanged();                                  // состояния элементов сменились — перерисовать их везде
     MenuBar* barAt(POINT screen) const;
+    bool menuPlaceAt(POINT screen, MonitorInfo& monitor, Backdrop*& backdrop) const; // меню у точки — и где нет строки меню
     void toggleTrayPopup(MenuBar* bar);
     // Меню значка трея — нашим стеклом (src/app/TrayMenus.cpp, platform/NativeMenus)
     void trayPress(MenuBar* bar, bool inPopup, const TrayIcon& icon, bool right, const RECT& rect);

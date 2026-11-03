@@ -18,6 +18,8 @@ Windows findWindows();
 bool isDesktopWindow(HWND hwnd, const Windows& w);
 // Клавиатура у рабочего стола: он — активное окно, фокус — в значках (не в поле переименования). Без COM — для хука
 bool desktopHasKeyboard();
+// Для журнала: где представление, масштаб и режим масштаба списка значков, права Проводника, мониторы
+std::string describeWindows(const Windows& w);
 
 // Сортировка значков (как «Сортировать» на Mac и «Сортировка» в Windows)
 enum class SortKey { None, Name, Kind, DateOpened, DateAdded, DateModified, DateCreated, Size };
@@ -30,8 +32,21 @@ struct Item {
     bool folder = false;       // папка (или то, что открывается как папка: «Корзина», «Этот компьютер»)
     bool fileSystem = false;   // настоящий файл или папка на диске
     bool link = false;         // ярлык (.lnk)
+    bool canRename = false;    // Проводник разрешает переименовать (SFGAO_CANRENAME: файлы, папки, «Этот компьютер»…)
     bool selected = false;
     RECT icon{}, label{};      // экранные координаты значка и подписи (приблизительно — по раскладке Проводника)
+};
+
+// Что под точкой: итог и ответ каждого способа — по журналу видно, какой способ на этом ПК не работает
+struct Hit {
+    static constexpr int kNoAnswer = -2;
+    int index = -1;            // итог: значок или −1 — пустое место
+    int msaa = kNoAnswer;      // MSAA списка значков (accHitTest): значок, −1 — пустое место списка, kNoAnswer — не ответил
+    int place = kNoAnswer;     // по местам значков у вида Проводника (IFolderView): значок, −1 — нет, kNoAnswer — не искали
+    int hot = kNoAnswer;       // «горячий» значок списка (LVM_GETHOTITEM — под курсором, как его видит сам Проводник)
+    int msaaShift = -1;        // насколько прямоугольники MSAA расходятся с местами у вида Проводника, px (−1 — не сравнить)
+    const char* by = "none";   // чей ответ взят
+    std::string describe() const;
 };
 
 struct ViewInfo {
@@ -55,12 +70,20 @@ public:
     bool renamePidl(PCUITEMID_CHILD pidl);
     bool positionPidl(PCUITEMID_CHILD pidl, POINT screen);
     void selectPidls(const std::vector<PITEMID_CHILD>& pidls);
-    int hitTest(POINT screen);                 // значок под точкой (экран) или −1
-    int hitTestByPosition(POINT screen);       // то же по местам значков из вида Проводника (если MSAA не ответил)
+    // Значок под точкой (экран). Как ответил бы сам список значков: MSAA; не ответил, разошёлся с видом Проводника или
+    // сказал «пусто», когда Проводник сам подсвечивает значок под курсором, — «горячий» значок и места значков
+    Hit hitTest(POINT screen);
+    int hitTestByPosition(POINT screen);       // по местам значков из вида Проводника (IFolderView)
+    RECT placeRect(int index);                 // значок с подписью на экране по виду Проводника (место + шаг сетки)
+    bool itemPosition(int index, POINT& client); // место значка у вида Проводника (клиентские координаты списка)
     std::vector<int> selection();
     void select(int index, bool keepOthers);   // выделить (и сделать текущим)
     void deselectAll();
-    bool rename(int index);                    // подпись значка — в редактирование (как F2)
+    bool rename(int index);                    // подпись значка — в редактирование (как F2), выделение — только он
+    // «Переименовать» для выделенного (нескольких) — как F2 Проводника: подпись значка с фокусом — в редактирование,
+    // введённое имя Проводник даёт всем выделенным с номерами («Отчёт (1)», «Отчёт (2)»…). false — Проводник не начал
+    bool renameSelection();
+    bool renaming();                           // открыто поле имени у значка
     bool commitRename();                       // идёт переименование — закончить, как Enter (имя сохраняется)
     RECT itemRect(int index);                  // значок с подписью на экране (MSAA); пусто — не нашли
     bool positionItem(const std::wstring& path, POINT screen); // поставить значок файла в точку экрана
@@ -77,6 +100,9 @@ public:
     void refresh();
     // Контекстное меню Windows: у фона (indexes пуст) или у значков
     ComPtr<IContextMenu> contextMenu(const std::vector<int>& indexes);
+    // Самопроверка: вид папки в своём окне (IExplorerBrowser со списком SysListView32, как у рабочего стола) вместо
+    // рабочего стола — его не трогаем
+    bool attachTo(IShellView* view);
 
 private:
     void folderFlags(DWORD mask, DWORD flags);

@@ -128,6 +128,147 @@ void registerTestWindowClass() {
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     RegisterClassExW(&wc);
 }
+
+// Что под точкой на настоящем рабочем столе — только чтение (выделение и значки не трогаем). У значков на экране —
+// середина, левый и правый край: ответ hitTest и одних мест у вида Проводника против прямоугольника MSAA
+struct DesktopHitResult {
+    std::atomic<bool> done{false};
+    int icons = 0, points = 0, hitOk = 0, placeOk = 0, oldPlaceOk = 0;
+    std::string windows, firstMiss;
+};
+void desktopHitCheck(std::shared_ptr<DesktopHitResult> r) {
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    {
+        desk::View v;
+        if (v.attach()) {
+            r->windows = desk::describeWindows(v.windows());
+            const desk::ViewInfo vi = v.info();
+            for (const desk::Item& it : v.items()) {
+                const RECT mr = v.itemRect(it.index);
+                if (mr.right <= mr.left || r->icons >= 8) continue;
+                const POINT c{(mr.left + mr.right) / 2, (mr.top + it.icon.bottom) / 2};
+                if (!MonitorFromPoint(c, MONITOR_DEFAULTTONULL)) continue;
+                ++r->icons;
+                POINT pos{};
+                v.itemPosition(it.index, pos);
+                ClientToScreen(v.windows().list, &pos);
+                for (POINT p : {c, POINT{mr.left + 2, c.y}, POINT{mr.right - 3, c.y}}) {
+                    ++r->points;
+                    const desk::Hit h = v.hitTest(p);
+                    const int place = v.hitTestByPosition(p);
+                    if (h.index == it.index) ++r->hitOk;
+                    else if (r->firstMiss.empty()) r->firstMiss = "#" + std::to_string(it.index) + ": " + h.describe();
+                    if (place == it.index) ++r->placeOk;
+                    // Прежнее правило: место у вида — угол клетки (на деле — угол картинки значка)
+                    if (p.x >= pos.x && p.x < pos.x + vi.spacing.cx && p.y >= pos.y && p.y < pos.y + vi.spacing.cy) ++r->oldPlaceOk;
+                }
+            }
+        }
+    }
+    CoUninitialize();
+    r->done = true;
+}
+
+// «Переименовать» в своём окне папки (IExplorerBrowser со списком SysListView32 — как у рабочего стола) во временной
+// папке: один значок — поле имени под ним, Enter — новое имя; два выделенных — как F2 Проводника, оба с номерами
+struct RenameResult {
+    std::atomic<bool> done{false};
+    bool listView = false, singleEdit = false, single = false, multiEdit = false, multi = false;
+    int selected = 0; // выделено перед «Переименовать» для нескольких
+    std::wstring files;
+};
+void renameCheck(std::wstring dir, std::shared_ptr<RenameResult> r) {
+    namespace fs = std::filesystem;
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    OleInitialize(nullptr);
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    for (const wchar_t* n : {L"первый.txt", L"второй.txt", L"третий.txt"}) writeAll(dir + L"\\" + n, "TahoeShell");
+    auto pump = [](DWORD ms, const std::function<bool()>& done) {
+        const ULONGLONG end = GetTickCount64() + ms;
+        while (!done() && GetTickCount64() < end) {
+            MsgWaitForMultipleObjects(0, nullptr, FALSE, 20, QS_ALLINPUT);
+            MSG m;
+            while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
+                TranslateMessage(&m);
+                DispatchMessageW(&m);
+            }
+        }
+        return done();
+    };
+    // Окно за краем экрана: значков и ввода никто не видит; панель задач и Dock его не показывают
+    HWND host = CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", L"TahoeShell rename test", WS_POPUP | WS_VISIBLE, -6000, -6000, 640, 480, nullptr,
+                                nullptr, GetModuleHandleW(nullptr), nullptr);
+    ComPtr<IExplorerBrowser> eb;
+    PIDLIST_ABSOLUTE pidl = nullptr;
+    if (host && SUCCEEDED(CoCreateInstance(CLSID_ExplorerBrowser, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&eb))) &&
+        SUCCEEDED(SHParseDisplayName(dir.c_str(), nullptr, &pidl, 0, nullptr))) {
+        RECT rc{0, 0, 640, 480};
+        FOLDERSETTINGS fs{FVM_ICON, FWF_NOWEBVIEW};
+        ComPtr<IFolderViewOptions> fvo;
+        if (SUCCEEDED(eb.As(&fvo))) fvo->SetFolderViewOptions(FVO_VISTALAYOUT, FVO_VISTALAYOUT); // список, как у рабочего стола
+        eb->Initialize(host, &rc, &fs);
+        eb->SetOptions(EBO_NOBORDER);
+        eb->BrowseToIDList(pidl, SBSP_ABSOLUTE);
+        ComPtr<IShellView> sv;
+        ComPtr<IFolderView2> fv;
+        pump(5000, [&] {
+            int n = 0;
+            if (!sv && SUCCEEDED(eb->GetCurrentView(IID_PPV_ARGS(&sv)))) sv.As(&fv);
+            return fv && SUCCEEDED(fv->ItemCount(SVGIO_ALLVIEW, &n)) && n == 3;
+        });
+        desk::View v;
+        r->listView = sv && v.attachTo(sv.Get());
+        auto indexOf = [&](const std::wstring& name) {
+            for (const desk::Item& it : v.items())
+                if (it.path == dir + L"\\" + name) return it.index;
+            return -1;
+        };
+        // Имя в поле — без расширения, если Проводник их прячет; с расширением — расширение оставляем (иначе Windows
+        // спрашивает, точно ли менять расширение)
+        auto type = [&](const std::wstring& base) {
+            HWND edit = FindWindowExW(v.windows().list, nullptr, L"Edit", nullptr);
+            wchar_t cur[260] = L"";
+            GetWindowTextW(edit, cur, 259);
+            const std::wstring now = cur;
+            SetWindowTextW(edit, (base + (now.size() > 4 && now.substr(now.size() - 4) == L".txt" ? L".txt" : L"")).c_str());
+            PostMessageW(edit, WM_KEYDOWN, VK_RETURN, 0x001C0001);
+            PostMessageW(edit, WM_KEYUP, VK_RETURN, 0xC01C0001);
+        };
+        if (r->listView) {
+            const int a = indexOf(L"первый.txt");
+            r->singleEdit = a >= 0 && v.rename(a) && pump(1000, [&] { return v.renaming(); });
+            if (r->singleEdit) type(L"переименован");
+            r->single = pump(3000, [&] { return fs::exists(dir + L"\\переименован.txt") && !fs::exists(dir + L"\\первый.txt"); });
+            pump(500, [&] { return indexOf(L"переименован.txt") >= 0; });
+            const int b = indexOf(L"второй.txt"), c = indexOf(L"третий.txt");
+            if (b >= 0 && c >= 0) {
+                // Как выделяет несколько сам вид (View::selectPidls): первый — с фокусом, остальные — к нему
+                std::vector<PITEMID_CHILD> two;
+                for (int i : {b, c}) {
+                    PITEMID_CHILD p = nullptr;
+                    if (SUCCEEDED(fv->Item(i, &p)) && p) two.push_back(p);
+                }
+                v.selectPidls(two);
+                for (PITEMID_CHILD p : two) CoTaskMemFree(p);
+                pump(300, [&] { return v.selection().size() == 2; });
+                r->selected = (int)v.selection().size();
+                r->multiEdit = v.renameSelection();
+                if (r->multiEdit) type(L"пара");
+            }
+            r->multi = pump(3000, [&] { return fs::exists(dir + L"\\пара (1).txt") && fs::exists(dir + L"\\пара (2).txt"); });
+        }
+        for (const auto& e : fs::directory_iterator(dir, ec)) r->files += (r->files.empty() ? L"" : L", ") + e.path().filename().wstring();
+        eb->Destroy();
+    }
+    if (pidl) CoTaskMemFree(pidl);
+    eb.Reset();
+    if (host) DestroyWindow(host);
+    fs::remove_all(dir, ec); // только свои временные файлы
+    OleUninitialize();
+    CoUninitialize();
+    r->done = true;
+}
 } // namespace
 
 void App::startSelfTest() {
@@ -3012,6 +3153,7 @@ void App::startSelfTest() {
         it.path = it.parsing = tmp + L"\\" + name;
         it.folder = folder;
         it.fileSystem = true;
+        it.canRename = true;
         return it;
     };
     struct ShellOpsResult {
@@ -3079,8 +3221,8 @@ void App::startSelfTest() {
         const auto t2 = menuTitles(desktopMenu_.build(two));
         check(has(t2, lang::trf(L"Сжать {0}", {items2(2)})) && has(t2, L"Создать псевдонимы") &&
                   has(t2, lang::trf(L"Быстрый просмотр ({0})", {L"2"})) && has(t2, lang::trf(L"Скопировать {0}", {items2(2)})) &&
-                  !has(t2, L"Переименовать"),
-              "two items: «Сжать 2 объекта», «Быстрый просмотр (2)», no Rename");
+                  has(t2, lang::trf(L"Переименовать {0}…", {items2(2)})) && !has(t2, L"Переименовать"),
+              "two items: «Сжать 2 объекта», «Быстрый просмотр (2)», «Переименовать 2 объекта…»");
         if (MenuBar* bar = barAt(bg.point)) menus_.openAt(desktopMenu_.build(bg), bg.point, bar->monitor(), bar->backdrop(), MenuPlace::Below, bg.point.x);
     }});
     S.push_back({400, [=]() mutable {
@@ -3234,6 +3376,48 @@ void App::startSelfTest() {
         std::error_code ec;
         fs::remove_all(tmp, ec); // только свои временные файлы
     }});
+    // [M] Второй ПК пользователя: правый щелчок по значку открывал меню рабочего стола («Свойства» — рабочего стола),
+    // «Переименовать» не было. Что под точкой — на настоящем рабочем столе (только чтение); «Переименовать» — в своём
+    // окне папки во временной папке
+    auto hits = std::make_shared<DesktopHitResult>();
+    auto ren = std::make_shared<RenameResult>();
+    S.push_back({100, [=]() mutable {
+        std::thread(desktopHitCheck, hits).detach();
+        std::thread(renameCheck, tmp + L"-rename", ren).detach();
+        // Меню — на мониторе под щелчком, и там, где нет строки меню
+        bool ok = !monitors_.empty();
+        for (const MonitorInfo& m : monitors_) {
+            MonitorInfo got;
+            Backdrop* b = nullptr;
+            ok &= menuPlaceAt(POINT{(m.rect.left + m.rect.right) / 2, (m.rect.top + m.rect.bottom) / 2}, got, b) && got.handle == m.handle;
+        }
+        check(ok, "the desktop menu opens on the monitor under the click (" + std::to_string(monitors_.size()) + " monitor(s))");
+        DesktopMenu::Context bin;
+        bin.ok = true;
+        bin.items = {testItem(L"Корзина", true)};
+        bin.items[0].canRename = false;
+        check(!has(menuTitles(desktopMenu_.build(bin)), L"Переименовать"), "no «Rename» for what Explorer cannot rename");
+    }});
+    S.push_back({6000, [=]() mutable {
+        note(hits->windows);
+        if (!hits->done) {
+            check(false, "the desktop hit test finishes");
+        } else if (hits->icons == 0) {
+            note("no desktop icons on screen: hit test skipped");
+        } else {
+            note("desktop hit test: " + std::to_string(hits->icons) + " icon(s), " + std::to_string(hits->points) + " point(s): hitTest " +
+                 std::to_string(hits->hitOk) + ", places alone " + std::to_string(hits->placeOk) + ", the old place rule " +
+                 std::to_string(hits->oldPlaceOk));
+            check(hits->hitOk == hits->points, "right click on an icon (middle, left and right edge) finds that icon" +
+                                                   (hits->firstMiss.empty() ? std::string() : " — " + hits->firstMiss));
+            check(hits->placeOk == hits->points, "…and so do the icon places alone (used when MSAA does not agree with Explorer)");
+        }
+        note("rename test files: " + narrow(ren->files) + " (" + std::to_string(ren->selected) + " selected for the second rename)");
+        check(ren->done && ren->listView, "rename test: a folder view with the desktop's list control");
+        check(ren->singleEdit && ren->single, "«Rename»: the name field opens under the icon, Enter renames the file");
+        check(ren->selected == 2, "both selected icons are seen as selected (a right click on either keeps the selection)");
+        check(ren->multiEdit && ren->multi, "«Rename 2 Items…»: like F2 in Explorer, both get the name with numbers");
+    }});
     section("menus");
     // 4и. Правый клик дважды подряд, щелчок мимо меню, клавиша меню, «нажал — повёл — отпустил» — через ту же логику,
     // что у хуков (что под кликом — подставляет самопроверка, Проводник не трогаем). Отпускание кнопки после нажатия,
@@ -3337,10 +3521,46 @@ void App::startSelfTest() {
                   "a menu opened low stands right above the Dock, not on it");
         }
         menus_.closeAll(false);
+    }});
+    // [M] Второй ПК пользователя: правый клик иногда «залипал» — ни нашего меню, ни меню Windows. Рабочий стол не ответил —
+    // через kNoMenuMs щелчок уходит Windows; пока поток рабочего стола занят, хук сразу отдаёт щелчок Windows
+    auto replays = std::make_shared<int>(0);
+    auto fired = std::make_shared<int>(0);
+    S.push_back({200, [=]() mutable {
+        InputHooks& h = InputHooks::get();
+        desktopMenu_.testReplay = [replays](bool) { ++*replays; };
+        desktopMenu_.testContext = [](DesktopMenu::Context&) { return false; }; // рабочий стол не отвечает
+        *fired = desktopMenu_.testWatchFired();
+        check(h.testMouse(WM_RBUTTONDOWN, ra) && h.testMouse(WM_RBUTTONUP, ra), "a right click on a desktop that does not answer is taken first");
+    }});
+    S.push_back({(int)DesktopMenu::kNoMenuMs + 300, [=]() mutable {
+        check(menus_.depth() == 0 && desktopMenu_.testWatchFired() == *fired + 1 && *replays == 1,
+              "…no menu after " + std::to_string(DesktopMenu::kNoMenuMs) + " ms: the click goes to Windows (its menu), not lost");
+        desktopMenu_.testContext = [tmp](DesktopMenu::Context& c) {
+            c.ok = true;
+            c.desktopPath = tmp;
+            return true;
+        };
+        desktopMenu_.testBlock(DesktopMenu::kNoMenuMs + 900); // поток рабочего стола занят — как с Проводником, который не отвечает
+    }});
+    S.push_back({(int)DesktopMenu::kNoMenuMs + 200, [=]() mutable {
+        InputHooks& h = InputHooks::get();
+        check(desktopMenu_.busy() && !h.testMouse(WM_RBUTTONDOWN, ra) && !h.testMouse(WM_RBUTTONUP, ra),
+              "while the desktop thread is stuck, a right click goes straight to Windows");
+    }});
+    S.push_back({1200, [=]() mutable {
+        InputHooks& h = InputHooks::get();
+        check(!desktopMenu_.busy() && h.testMouse(WM_RBUTTONDOWN, ra) && h.testMouse(WM_RBUTTONUP, ra),
+              "…when it is free again, a right click is TahoeShell's again");
+    }});
+    S.push_back({350, [=]() mutable {
+        check(menus_.depth() == 1 && *replays == 1, "…and opens the Finder menu (the watchdog stays quiet)");
+        menus_.closeAll(false);
         InputHooks& h = InputHooks::get();
         h.testDesktopAt = nullptr;
         h.testDesktopKeys = nullptr;
         desktopMenu_.testContext = nullptr;
+        desktopMenu_.testReplay = nullptr;
     }});
     // Меню строки меню открывается на нажатии, и это нажатие уже ушло строке меню — его отпускание тоже ей, хоть меню
     // и открыто. Проглоти хук отпускание — Windows считала бы кнопку зажатой над строкой меню и отдала бы ей следующий
