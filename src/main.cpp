@@ -18,6 +18,8 @@
 
 #pragma comment(lib, "setupapi.lib")
 #include "core/Paths.h"
+#include "platform/NotificationService.h"
+#include "platform/SystemOverrides.h"
 #include "platform/Taskbar.h"
 #include "platform/WindowAnimations.h"
 #include "platform/Autostart.h"
@@ -73,9 +75,11 @@ struct Args {
     std::vector<std::wstring> videoFrames; // --video-frames и всё после него
     std::wstring desktopProbe;             // --desktop-probe <файл>: что видно о рабочем столе (без изменений)
     std::wstring desktopMenu;              // --desktop-menu x,y[,folder|sort]: меню рабочего стола перед снимком
+    std::wstring openIsland, islandArt;    // --open-island [compact|peek|expanded], --island-art картинка: «Остров» перед снимком
     std::wstring openCc;                   // --open-cc [wifi|sound|display|bluetooth|ethernet|stats]: Пункт управления перед снимком
     std::wstring openSwitcher;             // --open-switcher [имя,имя…]: переключатель программ перед снимком
     std::wstring grabScreen;               // --grab-screen <png>: снимок монитора через Windows.Graphics.Capture
+    int screenshot = -1;                   // --screenshot [0|1|2|cancel]: работающей оболочке — снимок экрана в острове (панель, область, весь экран; отмена — 3)
     std::wstring testTrayApp;              // --test-tray-app <журнал>: «программа» со значками трея для самопроверки
     std::vector<std::wstring> testWindow;  // --test-window <x> <y> <w> <h> [fullmax]: «программа» с окном (самопроверка window-fit)
     std::vector<std::wstring> displayPosition; // --display-position <\\.\DISPLAYn> <x> <y>: расставить мониторы (как «Дисплеи»)
@@ -98,6 +102,7 @@ struct Args {
     std::wstring importMacIconsTo;         //   в выгрузку значков Apple или в другую папку (проверка)
     std::wstring appStoreCheck;            // --appstore-check <папка>: поиск значков App Store на известных программах (сеть)
     std::wstring searchCheck;              // --search-check <файл> <запрос>…: выдача Spotlight на запросы (настройка поиска)
+    std::wstring noticeCheck;              // --notice-check <файл>: уведомления и куда ведёт нажатие на каждое («Остров»)
     std::vector<std::wstring> searchQueries;
     std::vector<std::wstring> menuCheck;   // --menu-check <файл> <программа.exe|desktop> [«Меню>Пункт»…]: меню программы (app/MenuCheck)
 };
@@ -131,9 +136,16 @@ Args parseArgs() {
         else if (s == L"--elevated-helper" && i + 1 < argc) a.elevatedHelper = argv[++i];
         else if (s == L"--desktop-probe" && i + 1 < argc) a.desktopProbe = argv[++i];
         else if (s == L"--desktop-menu" && i + 1 < argc) a.desktopMenu = argv[++i];
+        else if (s == L"--open-island") a.openIsland = (i + 1 < argc && argv[i + 1][0] != L'-') ? argv[++i] : L"compact";
+        else if (s == L"--island-art" && i + 1 < argc) a.islandArt = argv[++i];
         else if (s == L"--open-cc") a.openCc = (i + 1 < argc && argv[i + 1][0] != L'-') ? argv[++i] : L"grid";
         else if (s == L"--open-switcher") a.openSwitcher = (i + 1 < argc && argv[i + 1][0] != L'-') ? argv[++i] : L"*";
         else if (s == L"--grab-screen" && i + 1 < argc) a.grabScreen = argv[++i];
+        else if (s == L"--screenshot") {
+            a.screenshot = 0;
+            if (i + 1 < argc && iswdigit(argv[i + 1][0])) a.screenshot = _wtoi(argv[++i]);
+            else if (i + 1 < argc && wcscmp(argv[i + 1], L"cancel") == 0) a.screenshot = 3, ++i;
+        }
         else if (s == L"--test-tray-app" && i + 1 < argc) a.testTrayApp = argv[++i];
         else if (s == L"--test-window" && i + 4 < argc) {
             a.testWindow = {argv[i + 1], argv[i + 2], argv[i + 3], argv[i + 4]};
@@ -162,6 +174,7 @@ Args parseArgs() {
             if (i + 1 < argc && argv[i + 1][0] != L'-') a.importMacIconsTo = argv[++i];
         }
         else if (s == L"--appstore-check" && i + 1 < argc) a.appStoreCheck = argv[++i];
+        else if (s == L"--notice-check" && i + 1 < argc) a.noticeCheck = argv[++i];
         else if (s == L"--search-check" && i + 1 < argc) {
             a.searchCheck = argv[++i];
             while (i + 1 < argc && std::wstring(argv[i + 1]).rfind(L"--", 0) != 0) a.searchQueries.push_back(argv[++i]);
@@ -333,6 +346,7 @@ int runWatchdog(const Args& args) {
         // и повторный возврат «по умолчанию» выключал пользователю автоскрытие панели задач (выход после потери устройства)
         if (Taskbar::needsRestore()) Taskbar::restoreFromDisk();
         winanim::restoreFromDisk(); // анимация сворачивания Windows, если рабочий процесс выключил её и не вернул
+        sysover::restoreAll();      // баннеры уведомлений Windows (перезапущенный экземпляр выключит их снова)
         // Журнал упавшего экземпляра — рядом: перезапущенный начнёт log.txt заново
         CopyFileW((appDataDir() + L"\\log.txt").c_str(), (appDataDir() + L"\\log-crash.txt").c_str(), FALSE);
         // Перезапускаем только после настоящего падения (код исключения), не после «Снять задачу»
@@ -543,6 +557,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     if (args.restoreTaskbar) {
         Taskbar::restoreFromDisk();
         winanim::restoreFromDisk();
+        sysover::restoreAll(); // и всё, что «Остров» менял в Windows
         return 0;
     }
     if (!args.videoFrames.empty()) {
@@ -603,6 +618,16 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     }
     // Снимок монитора как у «Ножниц» — с окнами DirectComposition (src/app/ScreenGrab.cpp)
     if (!args.grabScreen.empty()) return runScreenGrab(args.grabScreen);
+    if (args.screenshot >= 0) {
+        // Снимок экрана в острове — как Win+Shift+S (0), Win+Shift+4 (1), Win+Shift+3 (2): проверка без клавиатуры
+        // (подложенные нажатия хук оболочки не берёт)
+        HWND h = FindWindowW(L"TahoeShell.App", nullptr);
+        if (!h) return 1;
+        const std::string json = "{\"cmd\":\"screenshot\",\"how\":" + std::to_string(std::clamp(args.screenshot, 0, 3)) + "}";
+        COPYDATASTRUCT cd{0x54534853, (DWORD)json.size(), (PVOID)json.data()};
+        DWORD_PTR res = 0;
+        return SendMessageTimeoutW(h, WM_COPYDATA, 0, (LPARAM)&cd, SMTO_ABORTIFHUNG, 3000, &res) && res ? 0 : 2;
+    }
     if (!args.testTrayApp.empty()) return runTestTrayApp(args.testTrayApp);
     if (args.testWindow.size() >= 4)
         return runTestWindowApp(_wtoi(args.testWindow[0].c_str()), _wtoi(args.testWindow[1].c_str()), _wtoi(args.testWindow[2].c_str()),
@@ -665,6 +690,24 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         }
         search.stop();
         writeFileUtf8(args.searchCheck, out);
+        CoUninitialize();
+        return 0;
+    }
+    if (!args.noticeCheck.empty()) {
+        // Уведомления Центра уведомлений и куда повело бы нажатие на каждое (без нажатия) — «Остров», docs/architecture.md
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        logInit(appDataDir() + L"\\notice-check-log.txt");
+        NotificationService notices;
+        notices.start(nullptr, 60);
+        std::vector<Notice> list;
+        for (int i = 0; i < 100 && list.empty(); ++i) {
+            Sleep(50);
+            list = notices.current();
+        }
+        notices.stop();
+        std::string out = "уведомлений: " + std::to_string(list.size()) + "\n";
+        for (const Notice& n : list) out += NotificationService::describe(n.id, n.aumid) + "\n";
+        writeFileUtf8(args.noticeCheck, out);
         CoUninitialize();
         return 0;
     }
@@ -734,7 +777,16 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     }
 
     HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\TahoeShell.Child");
-    if (GetLastError() == ERROR_ALREADY_EXISTS) return 0;
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        // Второй TahoeShell не запускается. Самопроверке, снимку, лаборатории — внятно, а не молча с кодом 0 и без журнала
+        // (параллельные сессии Claude проверяют по очереди — tools/test-slot.ps1)
+        const bool tool = !args.selfTest.empty() || !args.snapshot.empty() || !args.genieLab.empty();
+        if (!args.selfTest.empty())
+            writeFileUtf8(args.selfTest + L"\\selftest.log",
+                          "TahoeShell уже запущен (оболочка пользователя или другая проверка) — самопроверка не начиналась. Очередь — "
+                          "tools\\test-slot.ps1\n");
+        return tool ? 5 : 0;
+    }
     installCrashHandlers();
     logInit(appDataDir() + L"\\log.txt");
     keepResponsive();
@@ -744,6 +796,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
                     args.backdrop, args.desktopMenu, args.openCc, args.lang, args.accent, args.iconStyle, args.openSwitcher, args.genieLab,
                     args.selfTestOnly};
     opts.noUser = args.noUser;
+    opts.openIsland = args.openIsland;
+    opts.islandArt = args.islandArt;
     int code = 0;
     {
         App app;

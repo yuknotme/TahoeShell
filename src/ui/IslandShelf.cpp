@@ -1,0 +1,766 @@
+// «Остров»: полка файлов (приём перетаскиванием, вынос наружу, действия), окно-полоса у края экрана, снимки экрана
+#include "ui/Island.h"
+#include "core/Lang.h"
+#include "core/Log.h"
+#include "core/Paths.h"
+#include "platform/CaptureVisibility.h"
+#include "platform/Launcher.h"
+#include "platform/ShellOps.h"
+
+#include <shellapi.h>
+#include <shlobj.h>
+#include <wincodec.h>
+
+namespace tahoe {
+
+namespace {
+
+constexpr wchar_t kEdgeClass[] = L"TahoeShell.IslandEdge";
+constexpr UINT_PTR kEdgeReveal = 1;
+
+std::wstring fileName(const std::wstring& path) {
+    const size_t slash = path.find_last_of(L"\\/");
+    std::wstring name = slash == std::wstring::npos ? path : path.substr(slash + 1);
+    return name.empty() ? path : name;
+}
+
+std::wstring exeOfPid(DWORD pid) {
+    std::wstring name;
+    if (HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+        wchar_t buf[MAX_PATH];
+        DWORD n = MAX_PATH;
+        if (QueryFullProcessImageNameW(h, 0, buf, &n)) name = buf;
+        CloseHandle(h);
+    }
+    return toLower(fileName(name));
+}
+
+} // namespace
+
+// Приём файлов, перетаскиваемых к острову (OLE): файлы — ссылками, оригиналы остаются на месте
+class IslandDropTarget : public IDropTarget {
+public:
+    explicit IslandDropTarget(Island* owner) : owner_(owner) {}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override {
+        if (riid == IID_IUnknown || riid == IID_IDropTarget) {
+            *out = static_cast<IDropTarget*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *out = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs_; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        const ULONG r = --refs_;
+        if (!r) delete this;
+        return r;
+    }
+    HRESULT STDMETHODCALLTYPE DragEnter(IDataObject* data, DWORD, POINTL pt, DWORD* effect) override {
+        accepted_ = false;
+        if (owner_->draggingOut_ || !owner_->env_.cfg->theme().island.shelf || !owner_->env_.cfg->theme().island.enabled) {
+            *effect = DROPEFFECT_NONE;
+            return S_OK;
+        }
+        FORMATETC fmt{CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+        STGMEDIUM med{};
+        std::vector<std::wstring> paths;
+        if (SUCCEEDED(data->GetData(&fmt, &med))) {
+            if (HDROP drop = (HDROP)GlobalLock(med.hGlobal)) {
+                const UINT n = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+                for (UINT i = 0; i < n && i < 500; ++i) {
+                    wchar_t buf[MAX_PATH * 4];
+                    if (DragQueryFileW(drop, i, buf, (UINT)std::size(buf))) paths.push_back(buf);
+                }
+                GlobalUnlock(med.hGlobal);
+            }
+            ReleaseStgMedium(&med);
+        }
+        if (paths.empty()) {
+            *effect = DROPEFFECT_NONE;
+            return S_OK;
+        }
+        accepted_ = true;
+        owner_->dropPaths_ = std::move(paths);
+        owner_->beginDrop();
+        owner_->dropOver(POINT{pt.x, pt.y});
+        *effect = DROPEFFECT_COPY;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE DragOver(DWORD, POINTL pt, DWORD* effect) override {
+        if (!accepted_) {
+            *effect = DROPEFFECT_NONE;
+            return S_OK;
+        }
+        owner_->dropOver(POINT{pt.x, pt.y});
+        *effect = DROPEFFECT_COPY;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE DragLeave() override {
+        if (accepted_) owner_->endDrop(false, {});
+        accepted_ = false;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE Drop(IDataObject*, DWORD, POINTL, DWORD* effect) override {
+        if (!accepted_) {
+            *effect = DROPEFFECT_NONE;
+            return S_OK;
+        }
+        accepted_ = false;
+        owner_->endDrop(true, owner_->dropPaths_);
+        *effect = DROPEFFECT_COPY;
+        return S_OK;
+    }
+
+private:
+    Island* owner_;
+    std::atomic<ULONG> refs_{1};
+    bool accepted_ = false;
+};
+
+// ───────────────────────── окно-полоса у края ─────────────────────────
+
+LRESULT CALLBACK Island::edgeProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_NCCREATE) SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)reinterpret_cast<CREATESTRUCTW*>(lp)->lpCreateParams);
+    auto self = reinterpret_cast<Island*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (!self) return DefWindowProcW(hwnd, msg, wp, lp);
+    switch (msg) {
+    case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
+    case WM_MOUSEMOVE:
+        // Простой «при наведении»: курсор упёрся в верх посередине — вырез выплывает
+        if (self->env_.cfg->theme().island.idle == "hover" && !self->revealed_ && self->view_ == View::None)
+            SetTimer(hwnd, kEdgeReveal, (UINT)std::max(1.0, self->env_.cfg->motion().island.revealDelay * 1000), nullptr);
+        return 0;
+    case WM_TIMER:
+        if (wp == kEdgeReveal) {
+            KillTimer(hwnd, kEdgeReveal);
+            POINT c{};
+            RECT r{};
+            GetCursorPos(&c);
+            GetWindowRect(hwnd, &r);
+            InflateRect(&r, 0, 6);
+            if (PtInRect(&r, c)) {
+                self->revealed_ = true;
+                self->apply();
+                self->armLeave(self->env_.cfg->motion().island.leaveDelay * 4);
+            }
+        }
+        return 0;
+    case WM_CLIPBOARDUPDATE:
+        self->clipboardChanged();
+        return 0;
+    case WM_APP_SCREENSHOT: {
+        std::unique_ptr<std::wstring> path(reinterpret_cast<std::wstring*>(lp));
+        if (path) self->screenshotSaved(*path);
+        return 0;
+    }
+    default: break;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+void Island::createEdge() {
+    static bool registered = false;
+    HINSTANCE inst = GetModuleHandleW(nullptr);
+    if (!registered) {
+        WNDCLASSEXW wc{sizeof(wc)};
+        wc.lpfnWndProc = edgeProc;
+        wc.hInstance = inst;
+        wc.lpszClassName = kEdgeClass;
+        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        RegisterClassExW(&wc);
+        registered = true;
+    }
+    if (edge_) return;
+    edge_ = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP, kEdgeClass, L"", WS_POPUP, 0, 0, 1, 1, nullptr,
+                            nullptr, inst, this);
+    if (!edge_) return;
+    AddClipboardFormatListener(edge_);
+    edgeDrop_ = new IslandDropTarget(this);
+    if (FAILED(RegisterDragDrop(edge_, edgeDrop_))) TLOG("island: edge RegisterDragDrop failed");
+}
+
+void Island::updateEdge() {
+    // Окно ввода острова принимает файлы само; полоса — пока выреза нет на экране
+    if (HWND hit = inputWindow(); hit && !drop_) {
+        drop_ = new IslandDropTarget(this);
+        if (FAILED(RegisterDragDrop(hit, drop_))) TLOG("island: RegisterDragDrop failed");
+    }
+    if (!edge_) return;
+    const auto& t = env_.cfg->theme().island;
+    const bool want = t.enabled && !suppressed_ && haveMonitor_ && view_ == View::None && (t.idle == "hover" || t.shelf);
+    if (!want) {
+        if (IsWindowVisible(edge_)) ShowWindow(edge_, SW_HIDE);
+        return;
+    }
+    const float s = env_.cfg->scaleFor(monitor_.scale) * t.sizeScale();
+    const int w = (int)std::lround((t.idleWidth + 2 * t.gapPadding) * s), h = std::max(2, (int)std::lround(2 * monitor_.scale));
+    const int x = monitor_.rect.left + ((monitor_.rect.right - monitor_.rect.left) - w) / 2;
+    SetWindowPos(edge_, HWND_TOPMOST, x, monitor_.rect.top, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+}
+
+void Island::shutdown() {
+    saveShelf();
+    if (HWND hit = inputWindow(); hit && drop_) RevokeDragDrop(hit);
+    if (drop_) drop_->Release();
+    drop_ = nullptr;
+    if (edge_) {
+        RevokeDragDrop(edge_);
+        RemoveClipboardFormatListener(edge_);
+        DestroyWindow(edge_);
+        edge_ = nullptr;
+    }
+    if (edgeDrop_) edgeDrop_->Release();
+    edgeDrop_ = nullptr;
+}
+
+void Island::testReset() {
+    banners_.clear();
+    hud_.on = false;
+    timerTotal_ = 0;
+    timerPaused_ = -1;
+    stopwatchOn_ = stopwatchRunning_ = false;
+    shelf_.clear();
+    history_.clear();
+    photoCache_.clear();
+    downloads_.clear();
+    expanded_ = dropping_ = revealed_ = false;
+    testActions_.clear();
+    apply();
+}
+
+void Island::armLeave(double seconds) {
+    if (HWND hit = inputWindow()) SetTimer(hit, 2 /*kTimerLeave*/, (UINT)std::max(1.0, seconds * 1000), nullptr);
+}
+
+// ───────────────────────── приём файлов ─────────────────────────
+
+void Island::beginDrop() {
+    dropping_ = true;
+    apply();
+}
+
+void Island::dropOver(POINT screen) {
+    // Вырез тянется к курсору, «примагничивая» файл, — не дальше magnet
+    const auto& t = env_.cfg->theme().island;
+    const float mid = (float)(monitor_.rect.left + monitor_.rect.right) * 0.5f;
+    const float pull = std::clamp(((float)screen.x - mid) * 0.12f, -px(t.magnet), px(t.magnet));
+    magnet_.setTarget(pull, spring(env_.cfg->motion().island.magnet));
+    invalidate();
+}
+
+void Island::endDrop(bool dropped, const std::vector<std::wstring>& paths) {
+    dropping_ = false;
+    magnet_.setTarget(0, spring(env_.cfg->motion().island.magnet));
+    if (dropped && !paths.empty()) {
+        shelfAdd(paths);
+        // Полка раскрывается — файлы влетают на неё; курсор ушёл — свернётся
+        expanded_ = true;
+        page_ = Page::Shelf;
+        apply();
+        armLeave(env_.cfg->motion().island.leaveDelay * 5);
+    } else {
+        apply();
+    }
+    dropPaths_.clear();
+}
+
+// ───────────────────────── полка ─────────────────────────
+
+void Island::shelfAdd(const std::vector<std::wstring>& paths) {
+    int added = 0;
+    for (const std::wstring& p : paths) {
+        if (p.empty()) continue;
+        if (std::any_of(shelf_.begin(), shelf_.end(), [&](const ShelfItem& it) { return _wcsicmp(it.path.c_str(), p.c_str()) == 0; })) continue;
+        ShelfItem it;
+        it.path = p;
+        it.name = fileName(p);
+        const DWORD attr = GetFileAttributesW(p.c_str());
+        it.dir = attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY);
+        it.missing = attr == INVALID_FILE_ATTRIBUTES;
+        it.appear.setEpsilon(0.002);
+        it.appear.snap(0);
+        it.appear.setTarget(1, spring(env_.cfg->motion().island.tile));
+        shelf_.push_back(std::move(it));
+        ++added;
+    }
+    if (shelf_.size() > 200) shelf_.erase(shelf_.begin(), shelf_.begin() + (shelf_.size() - 200));
+    // Новые — видны: прокрутка к концу
+    const auto& t = env_.cfg->theme().island;
+    const float content = (float)shelf_.size() * px(t.tile + t.tileGap);
+    shelfScroll_ = std::max(0.0f, content - (px(t.shelfWidth) - 2 * px(t.margin)));
+    if (testMode()) testActions_ += "shelf+" + std::to_string(added) + " ";
+    saveShelf();
+    apply();
+}
+
+void Island::testShelfAdd(const std::vector<std::wstring>& paths) { shelfAdd(paths); }
+
+void Island::testShelfClear() {
+    shelf_.clear();
+    shelfScroll_ = 0;
+    apply();
+}
+
+std::vector<int> Island::shelfSelection() const {
+    std::vector<int> out;
+    for (size_t i = 0; i < shelf_.size(); ++i)
+        if (shelf_[i].selected) out.push_back((int)i);
+    return out;
+}
+
+void Island::shelfRemove(const std::vector<int>& index) {
+    std::vector<int> sorted = index;
+    std::sort(sorted.rbegin(), sorted.rend());
+    for (int i : sorted)
+        if (i >= 0 && i < (int)shelf_.size()) shelf_.erase(shelf_.begin() + i);
+    shelfScroll_ = 0;
+    saveShelf();
+    apply();
+}
+
+void Island::shelfAction(int which) {
+    if (shelf_.empty()) return;
+    std::vector<int> sel = shelfSelection();
+    if (sel.empty())
+        for (size_t i = 0; i < shelf_.size(); ++i) sel.push_back((int)i); // ничего не выбрано — все
+    std::vector<std::wstring> paths;
+    for (int i : sel)
+        if (!shelf_[i].missing) paths.push_back(shelf_[i].path);
+    static const char* names[] = {"open", "reveal", "path", "zip", "remove", "clear"};
+    if (testMode()) {
+        testActions_ += std::string(names[std::clamp(which, 0, 5)]) + " ";
+        if (which == 4) shelfRemove(sel);
+        if (which == 5) testShelfClear();
+        return;
+    }
+    switch (which) {
+    case 0:
+        if (paths.size() > 10) paths.resize(10); // не открыть случайно сотню окон
+        shellops::open(paths);
+        break;
+    case 1:
+        if (!paths.empty()) revealInExplorer(paths.front());
+        break;
+    case 2: shellops::copyPathsAsText(paths); break;
+    case 3: {
+        const std::wstring zip = shellops::compress(paths);
+        if (!zip.empty()) {
+            shelfAdd({zip});
+            revealInExplorer(zip);
+        }
+        break;
+    }
+    case 4: shelfRemove(sel); break;
+    case 5:
+        shelf_.clear();
+        shelfScroll_ = 0;
+        saveShelf();
+        apply();
+        break;
+    }
+}
+
+void Island::shelfMenu(int index, POINT screen) {
+    if (index < 0 || index >= (int)shelf_.size() || !onMenu) return;
+    if (!shelf_[index].selected) {
+        for (auto& it : shelf_) it.selected = false;
+        shelf_[index].selected = true;
+        invalidate();
+    }
+    auto item = [](const wchar_t* title, const char* icon, std::function<void()> fn, bool enabled = true) {
+        MenuItem m;
+        m.title = lang::tr(title);
+        m.raw = true;
+        m.icon = icon;
+        m.action = std::move(fn);
+        m.enabled = enabled;
+        return m;
+    };
+    const bool missing = shelf_[index].missing;
+    std::vector<MenuItem> items{
+        item(L"Открыть", "arrow.up.forward.app", [this] { shelfAction(0); }, !missing),
+        item(L"Показать в Проводнике", "folder", [this] { shelfAction(1); }, !missing),
+        item(L"Скопировать путь", "doc.on.doc", [this] { shelfAction(2); }, !missing),
+        item(L"Сжать в ZIP", "doc.zipper", [this] { shelfAction(3); }, !missing),
+    };
+    MenuItem sep;
+    sep.separator = true;
+    items.push_back(sep);
+    items.push_back(item(L"Убрать с полки", "xmark", [this] { shelfAction(4); }));
+    items.push_back(item(L"Очистить полку", "trash", [this] { shelfAction(5); }));
+    onMenu(std::move(items), screen);
+}
+
+void Island::shelfDragOut(int index) {
+    if (index < 0 || index >= (int)shelf_.size()) return;
+    // Тащат выбранные (если плитка среди них) или одну эту
+    std::vector<int> pick;
+    if (shelf_[index].selected) pick = shelfSelection();
+    else pick.push_back(index);
+    std::vector<std::wstring> paths;
+    for (int i : pick)
+        if (!shelf_[i].missing && GetFileAttributesW(shelf_[i].path.c_str()) != INVALID_FILE_ATTRIBUTES) paths.push_back(shelf_[i].path);
+        else shelf_[i].missing = true; // исходник удалили, пока файл лежал на полке
+    if (paths.empty()) {
+        invalidate();
+        return;
+    }
+    dragOutPaths(paths);
+}
+
+void Island::dragOutPath(const std::wstring& path) {
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) return;
+    if (testMode()) {
+        testActions_ += "dragfile ";
+        return;
+    }
+    KillTimer(inputWindow(), 7 /*kTimerBanner*/); // баннер ждёт, пока файл несут
+    dragOutPaths({path});
+    dismissBanner();
+}
+
+void Island::dragOutPaths(const std::vector<std::wstring>& paths) {
+    std::vector<PIDLIST_ABSOLUTE> pidls;
+    for (const std::wstring& path : paths) {
+        PIDLIST_ABSOLUTE p = nullptr;
+        if (SUCCEEDED(SHParseDisplayName(path.c_str(), nullptr, &p, 0, nullptr)) && p) pidls.push_back(p);
+    }
+    if (pidls.empty()) return;
+    if (testMode()) {
+        testActions_ += "drag" + std::to_string(pidls.size()) + " ";
+        for (auto p : pidls) CoTaskMemFree(p);
+        return;
+    }
+    ComPtr<IShellItemArray> items;
+    ComPtr<IDataObject> data;
+    HRESULT hr = SHCreateShellItemArrayFromIDLists((UINT)pidls.size(), const_cast<PCIDLIST_ABSOLUTE_ARRAY>(pidls.data()), &items);
+    for (auto p : pidls) CoTaskMemFree(p);
+    if (FAILED(hr) || FAILED(items->BindToHandler(nullptr, BHID_DataObject, IID_PPV_ARGS(&data)))) return;
+    // Копировать или перемещать — как выбрано на полке (Проводник берёт это из «Preferred DropEffect»)
+    const bool move = env_.cfg->theme().island.shelfMode == "move";
+    if (HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, sizeof(DWORD))) {
+        *(DWORD*)GlobalLock(g) = move ? DROPEFFECT_MOVE : DROPEFFECT_COPY;
+        GlobalUnlock(g);
+        FORMATETC fmt{(CLIPFORMAT)RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT), nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+        STGMEDIUM med{TYMED_HGLOBAL};
+        med.hGlobal = g;
+        if (FAILED(data->SetData(&fmt, &med, TRUE))) GlobalFree(g);
+    }
+    if (GetCapture()) ReleaseCapture();
+    draggingOut_ = true;
+    DWORD effect = DROPEFFECT_NONE;
+    // Картинку перетаскиваемого (значки файлов) рисует сама оболочка Windows
+    SHDoDragDrop(inputWindow(), data.Get(), nullptr, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK, &effect);
+    draggingOut_ = false;
+    // Перенесли — оригиналов больше нет: с полки прочь
+    bool changed = false;
+    for (int i = (int)shelf_.size() - 1; i >= 0; --i)
+        if (GetFileAttributesW(shelf_[i].path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+            shelf_.erase(shelf_.begin() + i);
+            changed = true;
+        }
+    if (changed) saveShelf();
+    inside_ = false;
+    armLeave(env_.cfg->motion().island.leaveDelay);
+    apply();
+}
+
+void Island::loadShelf() {
+    if (shelfLoaded_) return;
+    shelfLoaded_ = true;
+    if (!env_.cfg->theme().island.shelfPersist) return;
+    const Json root = Json::parse(readFileUtf8(appDataDir() + L"\\island-shelf.json"));
+    for (const Json& p : root["items"].items()) {
+        if (!p.isString()) continue;
+        ShelfItem it;
+        it.path = widen(p.str());
+        it.name = fileName(it.path);
+        const DWORD attr = GetFileAttributesW(it.path.c_str());
+        it.missing = attr == INVALID_FILE_ATTRIBUTES;
+        it.dir = !it.missing && (attr & FILE_ATTRIBUTE_DIRECTORY);
+        if (it.missing) continue; // удалённое за время, пока оболочка не работала, — не показываем
+        it.appear.snap(1);
+        shelf_.push_back(std::move(it));
+    }
+}
+
+void Island::saveShelf() {
+    if (testMode() || testMedia_) return;
+    const std::wstring path = appDataDir() + L"\\island-shelf.json";
+    if (!env_.cfg->theme().island.shelfPersist) {
+        DeleteFileW(path.c_str());
+        return;
+    }
+    Json root = Json::object();
+    Json items = Json::array();
+    for (const ShelfItem& it : shelf_) items.push(Json(narrow(it.path)));
+    root.setPath("items", std::move(items));
+    writeFileUtf8(path, root.dump());
+}
+
+void Island::requestIcon(ShelfItem& item) { item.icon = fileIcon(item.path); }
+
+void Island::shelfRefresh() {
+    // Исходники могли удалить или переименовать, пока файлы лежали на полке: такие плитки — тусклые, с «!»
+    bool changed = false;
+    for (ShelfItem& it : shelf_) {
+        const bool missing = GetFileAttributesW(it.path.c_str()) == INVALID_FILE_ATTRIBUTES;
+        if (missing != it.missing) {
+            it.missing = missing;
+            it.icon.Reset();
+            changed = true;
+        }
+    }
+    if (changed) invalidate();
+}
+
+// ───────────────────────── снимки экрана ─────────────────────────
+
+bool Island::clipboardChanged() {
+    const auto& t = env_.cfg->theme().island;
+    if (!t.enabled || !t.screenshots) return false;
+    // Снимок положили «Ножницы» (Win+Shift+S): владелец буфера — их процесс
+    DWORD pid = 0;
+    if (HWND owner = GetClipboardOwner()) GetWindowThreadProcessId(owner, &pid);
+    const std::wstring exe = pid ? exeOfPid(pid) : std::wstring();
+    if (exe != L"screenclippinghost.exe" && exe != L"snippingtool.exe") return false;
+    const ULONGLONG now = GetTickCount64();
+    if (now - lastShot_ < 1500) return false; // «Ножницы» кладут картинку в нескольких видах подряд
+    if (!IsClipboardFormatAvailable(CF_DIB) && !IsClipboardFormatAvailable(CF_DIBV5)) return false;
+    std::vector<uint8_t> dib;
+    for (int attempt = 0; attempt < 5 && dib.empty(); ++attempt) {
+        if (!OpenClipboard(edge_)) {
+            Sleep(20);
+            continue;
+        }
+        HANDLE h = GetClipboardData(CF_DIB);
+        if (h) {
+            if (const void* p = GlobalLock(h)) {
+                const SIZE_T n = GlobalSize(h);
+                dib.assign((const uint8_t*)p, (const uint8_t*)p + n);
+                GlobalUnlock(h);
+            }
+        }
+        CloseClipboard();
+    }
+    if (dib.size() < sizeof(BITMAPINFOHEADER)) return false;
+    lastShot_ = now;
+    HWND notify = edge_;
+    // Файл снимка — в своём потоке: PNG во весь экран пишется десятки мс
+    std::thread([dib = std::move(dib), notify] {
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        const auto* bi = reinterpret_cast<const BITMAPINFOHEADER*>(dib.data());
+        const int w = bi->biWidth, h = std::abs(bi->biHeight);
+        const bool bottomUp = bi->biHeight > 0;
+        const int bpp = bi->biBitCount;
+        size_t offset = bi->biSize + (bi->biCompression == BI_BITFIELDS && bi->biSize == sizeof(BITMAPINFOHEADER) ? 12 : 0) + bi->biClrUsed * 4;
+        const size_t stride = ((size_t)w * bpp + 31) / 32 * 4;
+        std::wstring out;
+        if (w > 0 && h > 0 && (bpp == 32 || bpp == 24) && offset + stride * h <= dib.size()) {
+            std::vector<uint8_t> px((size_t)w * h * 4);
+            for (int y = 0; y < h; ++y) {
+                const uint8_t* src = dib.data() + offset + stride * (bottomUp ? h - 1 - y : y);
+                uint8_t* dst = px.data() + (size_t)y * w * 4;
+                for (int x = 0; x < w; ++x) {
+                    dst[x * 4 + 0] = src[x * (bpp / 8) + 0];
+                    dst[x * 4 + 1] = src[x * (bpp / 8) + 1];
+                    dst[x * 4 + 2] = src[x * (bpp / 8) + 2];
+                    dst[x * 4 + 3] = 255;
+                }
+            }
+            // Имя — как у Mac: «Снимок экрана 2026-11-02 в 01.23.45»
+            SYSTEMTIME st;
+            GetLocalTime(&st);
+            wchar_t name[128];
+            swprintf_s(name, lang::tr(L"Снимок экрана %04d-%02d-%02d в %02d.%02d.%02d.png").c_str(), st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute,
+                       st.wSecond);
+            wchar_t temp[MAX_PATH];
+            GetTempPathW(MAX_PATH, temp);
+            const std::wstring dir = std::wstring(temp) + L"TahoeShell";
+            CreateDirectoryW(dir.c_str(), nullptr);
+            const std::wstring path = dir + L"\\" + name;
+            ComPtr<IWICImagingFactory> wic;
+            ComPtr<IWICBitmap> bmp;
+            ComPtr<IWICStream> stream;
+            ComPtr<IWICBitmapEncoder> enc;
+            ComPtr<IWICBitmapFrameEncode> frame;
+            if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic))) &&
+                SUCCEEDED(wic->CreateBitmapFromMemory(w, h, GUID_WICPixelFormat32bppBGRA, w * 4, (UINT)px.size(), px.data(), &bmp)) &&
+                SUCCEEDED(wic->CreateStream(&stream)) && SUCCEEDED(stream->InitializeFromFilename(path.c_str(), GENERIC_WRITE)) &&
+                SUCCEEDED(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &enc)) && SUCCEEDED(enc->Initialize(stream.Get(), WICBitmapEncoderNoCache)) &&
+                SUCCEEDED(enc->CreateNewFrame(&frame, nullptr)) && SUCCEEDED(frame->Initialize(nullptr)) && SUCCEEDED(frame->SetSize(w, h))) {
+                WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGRA;
+                frame->SetPixelFormat(&fmt);
+                if (SUCCEEDED(frame->WriteSource(bmp.Get(), nullptr)) && SUCCEEDED(frame->Commit()) && SUCCEEDED(enc->Commit())) out = path;
+            }
+        }
+        if (!out.empty()) PostMessageW(notify, WM_APP_SCREENSHOT, 0, (LPARAM) new std::wstring(out));
+        CoUninitialize();
+    }).detach();
+    return true;
+}
+
+void Island::screenshotSaved(const std::wstring& path, bool ours, const std::wstring& where) {
+    // «Ножницы» сами сохраняют снимок в «Снимки экрана» — тогда на него и показываем (свой временный — запасной)
+    std::wstring shown = path;
+    shotWhere_ = ours ? where : std::wstring();
+    PWSTR dir = nullptr;
+    if (!ours && SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Screenshots, 0, nullptr, &dir))) {
+        WIN32_FIND_DATAW fd;
+        const std::wstring folder = dir;
+        HANDLE h = FindFirstFileW((folder + L"\\*.png").c_str(), &fd);
+        FILETIME newest{};
+        std::wstring best;
+        if (h != INVALID_HANDLE_VALUE) {
+            do {
+                if (CompareFileTime(&fd.ftLastWriteTime, &newest) > 0) {
+                    newest = fd.ftLastWriteTime;
+                    best = folder + L"\\" + fd.cFileName;
+                }
+            } while (FindNextFileW(h, &fd));
+            FindClose(h);
+        }
+        FILETIME nowFt;
+        GetSystemTimeAsFileTime(&nowFt);
+        const ULONGLONG age = ((ULONGLONG)nowFt.dwHighDateTime << 32 | nowFt.dwLowDateTime) - ((ULONGLONG)newest.dwHighDateTime << 32 | newest.dwLowDateTime);
+        if (!best.empty() && age < 10ull * 10000000ull) shown = best;
+    }
+    CoTaskMemFree(dir);
+    shotPath_ = shown;
+    shotBitmap_.Reset();
+    if (svc_.icons) iconWait_[svc_.icons->request(L"thumb:" + path, 256)] = L"shot";
+    Banner b;
+    b.kind = BannerKind::Screenshot;
+    b.path = shown;
+    b.hold = env_.cfg->motion().island.shotHold;
+    pushBanner(std::move(b));
+}
+
+void Island::captureBar(int mode, int timer) {
+    const bool was = capture_.on;
+    capture_.on = true;
+    if (!was) {
+        capture_.ready = false;
+        captureReady_.snap(0);
+    }
+    capture_.mode = std::clamp(mode, 0, 2);
+    capture_.timer = timer;
+    capture_.counting = false;
+    if (!was) expanded_ = keyboard_ = false; // раскрытый остров уступает панели
+    textCache_.clear();
+    apply();
+    keepOnTop("capture");
+}
+
+void Island::captureReady(bool on) {
+    if (on == capture_.ready) return;
+    capture_.ready = on;
+    // Панель только что появилась — сразу как есть (прошлая область уже выделена); иначе — выезжает пружиной
+    if (layers_.empty() || layers_.back().view != View::Capture || layers_.back().presence.value() < 0.05) captureReady_.snap(on ? 1 : 0);
+    else captureReady_.setTarget(on ? 1 : 0, spring(env_.cfg->motion().island.captureReady));
+    invalidate();
+}
+
+void Island::captureCountdown(double seconds) {
+    capture_.counting = true;
+    capture_.total = seconds;
+    capture_.end = GetTickCount64() + (ULONGLONG)(seconds * 1000.0);
+    apply();
+}
+
+void Island::captureEnd() {
+    if (!capture_.on) return;
+    capture_ = {};
+    apply();
+}
+
+void Island::setCaptureExcluded(bool on) {
+    // [M] Исключение из захвата действует на кадр, составленный после вызова (снимок начинают после него)
+    for (HWND h : {visualWindow(), inputWindow(), edge_})
+        if (h) SetWindowDisplayAffinity(h, on || !capture::visible() ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE);
+}
+
+// ───────────────────────── самопроверка ─────────────────────────
+
+void Island::testSetArtFile(const std::wstring& path, MediaState& media) const {
+    // Как в службе музыки: квадрат из середины, разобранный заранее, и его живой цвет
+    IWICImagingFactory* wic = env_.dev->wic.Get();
+    ComPtr<IWICBitmapDecoder> dec;
+    ComPtr<IWICBitmapFrameDecode> frame;
+    if (!wic || FAILED(wic->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnLoad, &dec))) return;
+    if (FAILED(dec->GetFrame(0, &frame))) return;
+    UINT w = 0, h = 0;
+    frame->GetSize(&w, &h);
+    if (!w || !h) return;
+    const UINT side = std::min(w, h), out = 224;
+    const WICRect middle{(INT)((w - side) / 2), (INT)((h - side) / 2), (INT)side, (INT)side};
+    ComPtr<IWICBitmapClipper> clip;
+    ComPtr<IWICBitmapScaler> scaler;
+    ComPtr<IWICFormatConverter> conv;
+    if (FAILED(wic->CreateBitmapClipper(&clip)) || FAILED(clip->Initialize(frame.Get(), &middle))) return;
+    if (FAILED(wic->CreateBitmapScaler(&scaler)) || FAILED(scaler->Initialize(clip.Get(), out, out, WICBitmapInterpolationModeHighQualityCubic))) return;
+    if (FAILED(wic->CreateFormatConverter(&conv)) ||
+        FAILED(conv->Initialize(scaler.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)))
+        return;
+    media.artPixels.resize((size_t)out * out * 4);
+    if (SUCCEEDED(conv->CopyPixels(nullptr, out * 4, (UINT)media.artPixels.size(), media.artPixels.data()))) {
+        media.artSide = out;
+        mediaArtTint(media.artPixels, media.artTint);
+    } else {
+        media.artPixels.clear();
+    }
+}
+
+POINT Island::testPoint(const char* what) const {
+    const auto& t = env_.cfg->theme().island;
+    const float k = 1.0f / scale();
+    auto pt_ = [&](float x, float y) { return POINT{(LONG)std::lround(x * k), (LONG)std::lround(y * k)}; };
+    const RectF r = layers_.empty() ? shapeRect() : designRect(layers_.back());
+    const std::string w = what;
+    const float band = std::round(px(t.compactHeight));
+    if (w == "center") return pt_(contentW() * 0.5f, band * 0.5f);
+    if (w == "bubble") return pt_(shapeRect().right() + (float)bubbleX_.value(), band * 0.5f);
+    if (w.rfind("dot", 0) == 0) {
+        const RectF dr = dotRect(r, std::atoi(w.c_str() + 3), (int)pages().size());
+        return pt_(dr.cx(), dr.cy());
+    }
+    if (w == "clear") {
+        const RectF c = clearRect(r);
+        return pt_(c.cx(), c.cy());
+    }
+    const float progressY = px(t.contentTop) + px(t.art) + px(20);
+    if (w == "prev" || w == "play" || w == "next") {
+        const int i = w == "prev" ? 0 : w == "play" ? 1 : 2;
+        return pt_(r.cx() + (i - 1) * px(t.controlSkipDX), progressY + px(32));
+    }
+    if (w == "seek") return pt_(r.cx(), progressY);
+    if (w == "art") return pt_(r.x + px(t.margin) + px(t.art) * 0.5f, px(t.contentTop) + px(t.art) * 0.5f);
+    if (w.rfind("tile", 0) == 0) {
+        const auto tiles = tileRects(r);
+        const int i = std::atoi(w.c_str() + 4);
+        if (i >= 0 && i < (int)tiles.size()) return pt_(tiles[i].cx(), tiles[i].cy());
+    }
+    if (w.rfind("button", 0) == 0) {
+        const auto buttons = buttonRects(r, page_);
+        const int i = std::atoi(w.c_str() + 6);
+        if (i >= 0 && i < (int)buttons.size()) return pt_(buttons[i].cx(), buttons[i].cy());
+    }
+    if (w.rfind("capture", 0) == 0) {
+        const auto buttons = captureButtons(r, layers_.empty() ? 0 : layers_.back().sub);
+        const int i = std::atoi(w.c_str() + 7);
+        if (i >= 0 && i < (int)buttons.size()) return pt_(buttons[i].cx(), buttons[i].cy());
+    }
+    if (w.rfind("preset", 0) == 0) {
+        const auto presets = presetRects(r);
+        const int i = std::atoi(w.c_str() + 6);
+        if (i >= 0 && i < (int)presets.size()) return pt_(presets[i].cx(), presets[i].cy());
+    }
+    if (w.rfind("row", 0) == 0) {
+        const RectF rr = rowRect(r, std::atoi(w.c_str() + 3));
+        return pt_(rr.cx(), rr.cy());
+    }
+    return pt_(r.cx(), r.h * 0.5f);
+}
+
+} // namespace tahoe

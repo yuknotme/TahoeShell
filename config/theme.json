@@ -252,6 +252,177 @@
     "controlSymbol": 14            // [≈] символ элемента, кегль (как значки состояния справа)
   },
 
+  // «Остров»: чёрный вырез у верхнего края (ui/Island, docs/motion-spec.md → «Остров»). Настоящего Dynamic Island в macOS
+  // нет: в Tahoe Live Activities с iPhone показываются в строке меню в тех же видах, что на острове iPhone, размеры — iOS.
+  // Эталона на Mac пользователя нет: [A] — руководство Apple (Human Interface Guidelines → Live Activities), [≈] — оценка.
+  // Поведение (вкл., простой, раскрытие, функции) — «Системные настройки» → «Остров», в user.json
+  "island": {
+    "enabled": true,
+    "idle": "always",            // в простое: always | hover (выплывает при наведении) | events (только для событий)
+    "openOn": "hover",           // раскрытие: hover | click
+    "monitor": "primary",        // primary | cursor
+    "size": "medium",            // small | medium | large
+    "shelfMode": "copy",         // файлы с полки: copy | move
+    "hotkey": "Ctrl+Alt+Shift+I", // раскрыть / свернуть с клавиатуры
+    "media": true, "notifications": true, "notifyPreview": true, "shelf": true, "shelfPersist": true, "timer": true,
+    "hudVolume": true, "hudKeyboard": true, "downloads": true, "screenshots": true, "charging": true, "privacy": true,
+    "split": true, "sounds": true, "peekOnTrackChange": true,
+    "replaceBanners": true,      // баннеры Windows у программ выключаются (ShowBanner = 0), при выходе — как было
+    "replaceVolumeOsd": true,    // клавиши громкости и музыки — оболочке: индикатор и медиа-панель Windows не появляются
+    "captureKeys": true,         // Win+Shift+S, Print Screen, Win+Shift+3/4/5 — снимок экрана в острове вместо «Ножниц»
+    "captureSaveTo": "screenshots", // куда: screenshots | desktop | documents | clipboard (только в буфер обмена)
+    "captureMode": "area",       // area — область, window — окно, screen — весь экран
+    "captureTimer": 0,           // таймер перед снимком, с (0, 5, 10)
+    "captureCursor": false,      // указатель мыши на снимке
+    "volumeStep": 0.0625,        // [A] шаг громкости macOS — 1/16
+    "volumeFineStep": 0.015625,  // [A] ⌥⇧ (Alt+Shift) — четверть шага
+    "notifyBlocked": [],
+    "orange": [1.0, 0.624, 0.039, 1], "green": [0.188, 0.82, 0.345, 1], "red": [1.0, 0.271, 0.227, 1], // [A] системные цвета Apple (тёмное оформление)
+    "compactHeight": 29,  // [≈] как строка меню: низ выреза — её низ (theme.menuBar.height)
+    "idleWidth": 188,  // [≈] пустой вырез в простое — чуть уже, чем с музыкой, как вырез MacBook (~200)
+    "compactWidth": 216,  // [≈] с событием: слева обложка или значок, справа волна или время; середина пустая, как над камерой
+    "privacyWidth": 120,
+    "hudWidth": 290,  // [≈] громкость, Caps Lock: вырез раздаётся вбок (как остров iPhone при беззвучном режиме)
+    "layoutWidth": 320,
+    "bannerWidth": 384,  // [A] уведомление: ширина экрана iPhone 371–408; высота — под две строки текста (кратно 4)
+    "bannerHeight": 72,
+    "shotWidth": 404,
+    "shotHeight": 96,
+    "chargeWidth": 330,
+    "chargeHeight": 56,
+    "peekWidth": 372,  // [A] короткий развёрнутый вид — 84 pt высоты (у нас 80 — сетка 4 pt)
+    "peekHeight": 80,
+    "mediaWidth": 420,  // [≈] раскрытый вид: сверху полоса выреза (точки страниц), под ней — одна страница
+    "mediaHeight": 172,
+    "shelfWidth": 472,     // полка: ширина — по плиткам, не шире этой (дальше — прокрутка)
+    "shelfMinWidth": 260,  // и не уже этой: точки страниц посередине и «Очистить всё» справа
+    "shelfHeight": 124,
+    "notesWidth": 420,
+    "notesRow": 52,
+    "notesRows": 3,      // видно строк уведомлений (остальные — прокруткой)
+    "timerWidth": 420,
+    "timerHeight": 120,
+    "pickerHeight": 96,  // таймер не идёт: выбор времени — одна строка капсул
+    "dropWidth": 400,
+    "dropHeight": 112,
+    "overflow": 48,  // запас окна вокруг самой большой формы — под перелёт пружины и «каплю»
+    "hiddenScale": 0.7,
+    "shoulder": 8,  // [≈] вогнутые «плечи», которыми вырез перетекает в верхний край
+    "radiusCompact": 10,  // [≈] нижние углы; внутренние элементы — концентрично: радиус минус отступ
+    "radiusBanner": 26,
+    "radiusExpanded": 32,
+    "gapPadding": 12,
+    "margin": 16,  // [≈] поле содержимого, кратно 4
+    "hoverGrowWidth": 8,
+    "hoverGrowHeight": 1.5,
+    "squeeze": 0.965,  // [≈] нажатие: вырез чуть сжимается
+    "magnet": 26,  // [≈] файл тащат к острову: он тянется к курсору не дальше стольких pt
+    "bubbleGap": 7,
+    "goo": 11,  // [≈] ширина перемычки «капли»: вторая активность отпочковывается
+    "blur": 8,  // [≈] содержимое появляется из размытия стольких px, масштаба scaleFrom, по прозрачности
+    "scaleFrom": 0.9,
+    // [≈] тень раскрытого; у закрытого её нет — он как часть экрана. Одна на все виды: набирается за первые shadowRamp pt
+    // роста над закрытым (раньше — до высоты peekHeight, и у панели снимка, баннера и раскрытого она была разной темноты;
+    // 0.32 / 14 — «слишком сильная», пользователь)
+    "shadowOpacity": 0.16,
+    "shadowSigma": 10,
+    "shadowOffsetY": 4,
+    "shadowRamp": 12,
+    "rimOpacity": 0.07,  // [≈] едва заметная внутренняя кромка: вырез виден и на чёрных обоях
+    "rimWidth": 1,
+    "contentTop": 32,  // раскрытый: содержимое — ниже полосы выреза (её высота — compactHeight)
+    "pageDot": 6,      // [A] точки страниц, как у iOS: текущая белая, остальные — pageDotDim
+    "pageDotGap": 8,
+    "pageDotDim": 0.35,
+    "clearHeight": 22, // капсула «Очистить» в полосе выреза
+    "clearText": 11,
+    "clearPad": 10,
+    "artCompact": 19,
+    "artCompactRadius": 5,
+    "artCompactX": 9,
+    "art": 56,  // [≈] обложка в развёрнутом виде
+    "artRadius": 12,
+    "textGap": 12,
+    "titleSize": 15,
+    "subtitleSize": 13,
+    "captionSize": 11,
+    "textLineGap": 2,
+    "waveBars": 5,
+    "waveCompactX": 11,
+    "waveCompactHeight": 14,
+    "waveCompactBar": 2.5,
+    "waveCompactGap": 2,
+    "waveHeight": 22,
+    "waveBar": 3,
+    "waveGap": 2.5,
+    "waveFloorDb": -62,  // [≈] волна по настоящему звуку: тише — столбик лежит
+    "waveRangeDb": 52,
+    "waveTiltDb": 3,
+    "waveGamma": 1.2,
+    "waveMinRange": 0.12,
+    "progressHeight": 5,
+    "progressHeightHover": 8,
+    "progressHit": 12,
+    "timeSize": 11,
+    "timeWidth": 40,
+    "timeGap": 8,
+    "controlSkipDX": 64,
+    "controlPlaySize": 26,
+    "controlSkipSize": 22,
+    "controlHit": 20,
+    "pressScale": 0.86,
+    "hoverCircle": 0.12,
+    "disabledAlpha": 0.3,
+    "button": 32,  // [≈] круглая стеклянная кнопка
+    "buttonIcon": 14,
+    "buttonPressGrow": 0.14,  // [≈ Liquid Glass] нажатая стеклянная кнопка раздувается на эту долю высоты
+    "buttonGlow": 0.42,       // свечение стекла под курсором (на 0.8 кнопка белела, значок терялся)
+    "buttonPressGlow": 0.6,   // нажатая — светится сильнее на столько (доля полного свечения)
+    "timerButton": 44,  // [A] таймер iPhone: крупные круглые кнопки — пауза (оранжевая) и отмена
+    "timerRing": 48,
+    "presetHeight": 44,
+    "capsuleText": 12,
+    "tile": 76,  // [≈] плитка файла на полке
+    "tileIcon": 48,
+    "tileGap": 4,
+    "tileName": 6,
+    "iconBanner": 40,
+    "iconRadius": 9,
+    "badge": 16,  // [A] красный кружок с числом на значке (сгруппированные уведомления)
+    "rowIcon": 32,
+    // [A] фото отправителя (сообщения iOS): значок программы в правом нижнем углу — доля стороны фото, на сколько pt выходит
+    // за край (при значке 40, меньшие — пропорционально) и прорезь вокруг него в фото
+    "photoBadge": 0.45,
+    "photoBadgeOut": 2,
+    "photoBadgeGap": 1.5,
+    // [≈ Mac ⌘⇧5] «Снимок экрана»: панель в острове — ширина, высота, отсчёт таймера (уже), кнопка режима, подсказка (pt)
+    "captureWidth": 468,
+    "captureHeight": 56,
+    "countdownWidth": 248,
+    "captureSegment": 40,
+    "captureHint": 13,
+    // Замёрзший экран: затемнение вокруг выбранного [≈ «Ножницы»], подкраска окна под курсором акцентом [≈ Mac], рамка области
+    // (pt), подпись размера (pt), углы окна Windows 11 (pt — у снимка окна они прозрачные)
+    "captureDim": 0.28,
+    "captureTint": 0.22,
+    "captureBorder": 1,
+    "captureLabel": 12,
+    "captureCorner": 8,
+    // [≈ Mac ⌘⇧5] выделенная область остаётся на экране: за край в пределах captureGrip (pt) её растягивают, ручки — белые
+    // кружки радиуса captureHandle (pt); кнопка «Снять» в панели — поле по бокам и размер подписи (pt)
+    "captureGrip": 10,
+    "captureHandle": 4,
+    "captureShotPad": 16,
+    "captureShotText": 13,
+    "timerBig": 34,
+    "ring": 2.6,
+    "timerRingWidth": 4,
+    "hudBar": 92,
+    "hudBarHeight": 5,
+    "hudIcon": 16,
+    "dot": 6
+  },
+
   "menu": {
     // [M] Mac пользователя 1:1 (rec18 — меню рабочего стола, rec19 — «Файл» Finder; tools/compare/menu-layout.py,
     // от края стекла, контур 1 px — снаружи): шаг строк 24, разделитель 11, текст с 39, центр значков 24.5, шеврон
@@ -758,6 +929,27 @@
     // Apple. Руководство Apple (cc-full.png, ранний Tahoe 26) с этим расходится (там насыщенность ×1.6 и почти без
     // тени) — главный эталон живой Mac. Материал (тинт, насыщенность, сжатие яркости) — по несжатым снимкам Mac,
     // см. «light» ниже; кадр видео на оранжевых обоях просил голубой оттенок, но у видео сдвинут синий канал
+    // «Остров» [≈]: кнопки, вкладки и плитки — тёмное стекло над чёрным вырезом (основа — тёмное стекло модулей Пункта
+    // управления; одно на обе темы — остров всегда чёрный). Сквозь него видно только чёрное, поэтому работают кромка-свет и
+    // материал: залитая серая кнопка (≈ #3A3A3C, как «×» таймера и кнопки звонка в Dynamic Island iPhone), блик по краю
+    // только там, где край «ловит» свет. Ровная кромка по всему краю (rimBase 0.22) делала капсулы контурными — пустая
+    // «обводка» вместо кнопки (пользователь: «странная кнопка справа сверху»)
+    "island": {
+      "tint": [1.0, 1.0, 1.0, 0.18],
+      "adaptAmountDark": 0.18,
+      "saturation": 1.0,
+      "blur": 4.0,
+      "blurRatio": 0,
+      "bezelMax": 12,
+      "thickness": 18,
+      "specular": 0.5,
+      "rim": 0.7,
+      "rimBase": 0.0,
+      "outline": [1, 1, 1, 0.05],
+      "shadowRadius": 6,
+      "shadowOpacity": 0.25,
+      "shadowOffsetY": 1
+    },
     "control": {
       "light": {
         // [M] три PNG Mac на тестовых обоях (сетка модулей, панели Wi-Fi и «Дисплей»; tools/compare/tune-cc-test.py):

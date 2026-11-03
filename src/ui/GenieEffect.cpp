@@ -25,6 +25,25 @@ constexpr int kVertexFloats = 6; // позиция, координаты в ка
 constexpr double kRevealS = 0.05, kReverseHoldS = 0.6;
 constexpr UINT WM_WATCH_WINDOW = WM_APP + 1; // потоку сторожа: следить за сдвигами окна lParam
 
+// [M] Окно эффекта готово заранее (видимое и пустое) и с полями накрывало монитор целиком — Windows принимала его за
+// полноэкранную программу (SHQueryUserNotificationState → QUNS_BUSY, пока работает оболочка): гасила свои баннеры
+// уведомлений, включала «Не беспокоить в полноэкранном режиме». Верхний ряд пикселей монитора не накрываем — он под
+// строкой меню, «Джинна» там не видно (опыт 02.11.2026: окно с top+1 — сразу QUNS_ACCEPTS_NOTIFICATIONS)
+void avoidFullscreen(RECT& r) {
+    // Каждый монитор, который окно накрыло бы целиком, — без верхнего ряда
+    EnumDisplayMonitors(
+        nullptr, nullptr,
+        [](HMONITOR m, HDC, LPRECT, LPARAM lp) -> BOOL {
+            RECT& b = *reinterpret_cast<RECT*>(lp);
+            MONITORINFO mi{sizeof(mi)};
+            if (GetMonitorInfoW(m, &mi) && b.left <= mi.rcMonitor.left && b.top <= mi.rcMonitor.top && b.right >= mi.rcMonitor.right &&
+                b.bottom >= mi.rcMonitor.bottom)
+                b.top = mi.rcMonitor.top + 1;
+            return TRUE;
+        },
+        (LPARAM)&r);
+}
+
 // alpha: x — прозрачность картинки, yz — размер кадра окна в px, w — скругление его углов в px (0 — прямые)
 constexpr char kGenieHlsl[] = R"(
 cbuffer CB : register(b0) { float4 alpha; };
@@ -266,6 +285,7 @@ void GenieEffect::stage(const RECT& from, const RECT& area) {
     RECT bounds;
     UnionRect(&bounds, &from, &area);
     InflateRect(&bounds, 4, 4);
+    avoidFullscreen(bounds);
     if (hwnd_ && staged_ && EqualRect(&bounds, &bounds_)) return;
     dropStandBy(); // картинка нарисована для прежнего места
     dropUnderlay();
@@ -530,6 +550,7 @@ bool GenieEffect::prepare(HWND window, ComPtr<ID3D11Texture2D> frame, const RECT
     RECT bounds;
     UnionRect(&bounds, &from, &area);
     InflateRect(&bounds, 4, 4);
+    avoidFullscreen(bounds);
     mark(-1);
     if (!ensureWindow(bounds)) return false;
     mark(0);
@@ -555,7 +576,9 @@ bool GenieEffect::launch(HWND window, const RECT& to, DockEdge edge) {
     RECT need, bounds;
     UnionRect(&need, &from_, &to);
     InflateRect(&need, 4, 4);
+    avoidFullscreen(need);
     UnionRect(&bounds, &bounds_, &need);
+    avoidFullscreen(bounds);
     if (!EqualRect(&bounds, &bounds_) && !ensureWindow(bounds)) return false;
     to_ = to;
     edge_ = edge;
@@ -601,6 +624,7 @@ bool GenieEffect::startReverse(ComPtr<ID3D11Texture2D> frame, const RECT& crop, 
     RECT bounds;
     UnionRect(&bounds, &from, &to);
     InflateRect(&bounds, 4, 4);
+    avoidFullscreen(bounds);
     if (!ensureWindow(bounds)) return false;
     // Сетка — та же, что у сворачивания (from_ — окно, to_ — место в Dock); время идёт от конца к началу
     frame_ = std::move(frame);
@@ -648,6 +672,7 @@ void GenieEffect::start(ComPtr<ID3D11Texture2D> frame, const RECT& crop, const R
     RECT bounds;
     UnionRect(&bounds, &from, &to);
     InflateRect(&bounds, 4, 4);
+    avoidFullscreen(bounds);
     if (!ensureWindow(bounds)) return;
     // Окно не готовили заранее (программа свернула себя сама): Windows ещё ~0.2 с растворяет его на месте, под картинкой
     tookPrepared_ = false;

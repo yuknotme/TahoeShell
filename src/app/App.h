@@ -11,6 +11,7 @@
 #include "render/FrameClock.h"
 #include "render/GlassRenderer.h"
 #include "platform/AudioService.h"
+#include "platform/AudioSpectrum.h"
 #include "platform/BrightnessService.h"
 #include "platform/ConnectivityService.h"
 #include "platform/MediaService.h"
@@ -25,10 +26,12 @@
 #include "ui/InfoWindow.h"
 #include "ui/AboutWindow.h"
 #include "ui/AppExpose.h"
+#include "ui/CaptureOverlay.h"
 #include "ui/ViewOptionsWindow.h"
 #include "ui/ControlGhost.h"
 #include "ui/Controls.h"
 #include "ui/Dock.h"
+#include "ui/Island.h"
 #include "ui/ScreenDim.h"
 #include "ui/Spotlight.h"
 #include "ui/AppSwitcher.h"
@@ -69,6 +72,9 @@ struct AppOptions {
     std::wstring genieLabDir; // --genie-lab: проверка сворачивания без предупреждения (src/app/GenieLab), итог в эту папку
     std::wstring selfTestOnly; // --only genie,spotlight: из самопроверки — только эти разделы (по началу имени)
     bool noUser = false;       // --no-user: стандартные настройки config/ без личных (снимки для сравнения с Mac)
+    // --open-island [compact|peek|expanded]: перед снимком показать «Остров» с примером песни (--island-art картинка —
+    // её обложка); снимок — <снимок>-island.png. В конце: поля выше заполняются по порядку (main.cpp)
+    std::wstring openIsland, islandArt;
 };
 
 // Проверки (GenieLab.cpp): право вывести чужое окно вперёд — щелчок SendInput по своему окошку под неподвижным курсором.
@@ -217,6 +223,42 @@ private:
     void showSpotlightApps(); // Spotlight → «Программы» (как «Приложения» у Mac Tahoe вместо Launchpad)
     void runSpotlightAction(const std::string& action);
     void showVolumeHud();
+    MenuBar* primaryBar() const;                   // строка меню основного монитора
+    MenuBar* barFor(HMONITOR monitor) const;       // строка меню монитора (нет — основная)
+    void syncIslandServices();                     // источники «Острова» (уведомления, загрузки, микрофон) — по настройкам
+    void keyboardChanged(WPARAM what);             // Caps Lock или, может быть, раскладка (WM_APP_KEYBOARD)
+    void mediaKey(DWORD vk, bool fine);            // клавиша громкости или музыки, которую Windows не получила (WM_APP_MEDIAKEY)
+    ULONGLONG mediaKeyAt_ = 0;                     // когда её нажимали: сигнал громкости — один, из mediaKey
+    // «Снимок экрана» в острове (docs/architecture.md → «Снимок экрана в острове»): how — 0 панель (режим из настроек), 1 —
+    // панель в режиме «область», 2 — весь экран под курсором сразу. Замёрзший экран (freezeScreens, остров исключён из
+    // захвата) → выбор (CaptureOverlay, панель в острове) → таймер → снимок → файл, буфер обмена, баннер в острове
+    enum class CaptureState { Idle, Freezing, Choosing, Counting, Shooting };
+    CaptureState captureState_ = CaptureState::Idle;
+    int captureHow_ = 0;
+    CaptureOverlay::Pick capturePick_;
+    CaptureOverlay captureOverlay_;
+    std::wstring captureSavedForTest_;             // самопроверка: куда лёг последний снимок
+    void beginCapture(int how, UINT delayMs = 0);  // delayMs — сначала уйти Пункту управления, Spotlight
+    void captureFreeze(WPARAM tag);                // tag 1 — для выбора, 2 — после таймера (снимок как есть)
+    void captureFrozen(WPARAM tag, std::vector<FrozenScreen>& frames);
+    void capturePicked(const CaptureOverlay::Pick& pick);
+    void finishCapture(std::vector<uint8_t> bgra, UINT w, UINT h);
+    void captureSaved(LPARAM result);              // файл записан (WM_APP_CAPTURE_SAVED): буфер обмена и баннер
+    void cancelCapture();
+    void captureKey(WPARAM what, LPARAM vk);       // из хука (WM_APP_CAPTURE_KEY) или от помощника администратора (шлюз)
+    // Идёт выбор снимка: Esc, Return, Пробел — наши (хук оболочки и, над окнами администратора, хук помощника)
+    void setCaptureSession(bool on);
+    void syncCaptureGate();                        // что брать помощнику администратора (свойство шлюза)
+    bool captureSessionOn_ = false;
+    bool captureTimer(UINT_PTR id);                // будильники снимка (WM_TIMER); false — не его
+    void captureOptions(POINT at);                 // меню «Параметры» панели снимка
+    void setCaptureOption(const char* key, Json value);
+    int captureMode() const;                       // 0 область, 1 окно, 2 экран — из настроек
+    bool captureEnabled() const;                   // снимки — наши (иначе «Ножницы» Windows)
+    bool systemTouchAllowed() const;               // самопроверка и снимки систему не трогают (реестр, хук клавиш)
+    std::unordered_map<DWORD, HKL> layouts_;       // раскладка у потока окна (смена окна меняет раскладку без клавиш)
+    void syncIsland();                             // «Остров» — на основном мониторе, под ним место в строке меню
+    bool openMediaApp(const std::wstring& appId);  // программа, которая играет, — вперёд (нет её окна — false)
     void setCcActive(bool active);                 // меню значка TahoeShell (стеклянное)
     void setUserFlag(const std::string& path, bool value);
     std::wstring autostartCommand() const;
@@ -270,6 +312,11 @@ private:
     MinimizeGate gate_;                                  // крючок сворачивания в программах (hook/) спрашивает оболочку
     WindowCaptures captures_;                            // захваты окон под панелями (составной фон) и активного окна
     AudioService audio_;
+    AudioSpectrum spectrum_;                             // звук по частотам для волны «Острова»
+    NotificationService notices_;                        // уведомления Windows для «Острова»
+    DownloadWatcher downloadWatch_;                      // папка «Загрузки» для «Острова»
+    PrivacyWatcher privacyWatch_;                        // микрофон и камера для «Острова»
+    bool noticesOn_ = false, downloadsOn_ = false, privacyOn_ = false, bannersOn_ = false;
     BrightnessService brightness_;
     ConnectivityService net_;
     MediaService media_;
@@ -291,6 +338,7 @@ private:
     int softFrames_ = 0; // столько кадров шаг анимаций короткий (App::frame)
     MenuBar* ccBar_ = nullptr;                           // строка меню, под значком которой открыт Пункт управления
     VolumeHud hud_;
+    Island island_;                                      // вырез вверху экрана с тем, что сейчас происходит
     StackPopup stack_;
     TrayPins trayPins_;
     TrayPopup trayPopup_;

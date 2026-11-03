@@ -6,6 +6,7 @@
 #include "app/ForeignWindow.h"
 #include "app/ScreenProbe.h"
 #include "core/Log.h"
+#include "core/Paths.h"
 #include "core/Lang.h"
 #include "core/Stats.h"
 #include "ui/MenuActions.h"
@@ -904,6 +905,8 @@ void App::startSelfTest() {
     }});
     S.push_back({500, [=]() mutable {
         check(!cc_.isOpen(), "Control Center closes on second click");
+        // Индикатор громкости Mac (у Пункта управления): «Остров» громкость не забирает — только в памяти
+        cfg_.islandForTest().hudVolume = false;
         showVolumeHud();
     }});
     S.push_back({500, [=]() mutable {
@@ -911,7 +914,15 @@ void App::startSelfTest() {
         hud_.requestSnapshot(dir + L"hud.png", nullptr);
         requestFrame();
     }});
-    S.push_back({2000, [=]() mutable { check(!hud_.isOpen(), "volume HUD hides by itself"); }});
+    S.push_back({2000, [=]() mutable {
+        check(!hud_.isOpen(), "volume HUD hides by itself");
+        cfg_.islandForTest().hudVolume = true;
+        showVolumeHud(); // теперь — в «Острове»
+    }});
+    S.push_back({400, [=]() mutable {
+        check(!hud_.isOpen() && (!cfg_.theme().island.enabled || island_.view() == Island::View::Hud), "with the island, volume shows inside it");
+        island_.testReset();
+    }});
 
     section("tray");
     // 4г+. Полоса скрытых значков: наше окно трея — первое, шеврон, подсказка, закрепление (только в памяти —
@@ -4160,6 +4171,979 @@ void App::startSelfTest() {
         about_.hide(false);
     }});
     S.push_back({300, [=]() mutable { check(!about_.isOpen(), "About window closes"); }});
+    section("island");
+    // «Остров»: простой (всегда / при наведении / только события), музыка в вырезе, раскрытие и вкладки, кнопки, таймер с
+    // «каплей», уведомления (группировка, смахивание), полка, подсказка громкости, загрузка, приём файлов, выключение.
+    // Всё своё: музыка, уведомления, файлы на полке (только в памяти) — программы и файлы пользователя не трогаем
+    auto islandSong = [](const wchar_t* title) {
+        MediaState m;
+        m.has = m.playing = m.canPrevious = m.canNext = m.canSeek = true;
+        m.title = title;
+        m.artist = L"Исполнитель";
+        m.position = 30;
+        m.duration = 200;
+        m.positionAt = GetTickCount64();
+        m.artworkSerial = 1;
+        return m;
+    };
+    auto islandClick = [this](POINT p) {
+        island_.testMouse(WM_MOUSEMOVE, (float)p.x, (float)p.y);
+        island_.testMouse(WM_LBUTTONDOWN, (float)p.x, (float)p.y);
+        island_.testMouse(WM_LBUTTONUP, (float)p.x, (float)p.y);
+    };
+    auto islandShoot = [=](const wchar_t* name) {
+        island_.requestSnapshot(dir + name, nullptr);
+        requestFrame();
+    };
+    S.push_back({100, [=]() mutable {
+        cfg_.islandForTest() = IslandTheme{};
+        cfg_.islandForTest().idle = "events";
+        island_.testSetMedia(MediaState{});
+        island_.testReset();
+    }});
+    S.push_back({1500, [=]() mutable {
+        check(!island_.isOpen(), "idle «only events», nothing happens — no island at all");
+        check(!primaryBar() || primaryBar()->centerGap() == 0, "no island — the menu bar keeps its middle");
+        cfg_.islandForTest().idle = "always";
+        island_.configChanged();
+    }});
+    S.push_back({1000, [=]() mutable {
+        const auto& th = cfg_.theme().island;
+        check(island_.isOpen() && island_.view() == Island::View::Idle, "idle «always» — an empty notch, like a MacBook");
+        check(std::abs(island_.testWidth() - th.idleWidth) <= 1 && std::abs(island_.testHeight() - th.compactHeight) <= 1, "idle notch has its size");
+        islandShoot(L"island-idle.png");
+        island_.testSetMedia(islandSong(L"Песня один"));
+        island_.testSetWave(0.8f);
+    }});
+    S.push_back({1100, [=]() mutable {
+        const auto& th = cfg_.theme().island;
+        check(island_.view() == Island::View::Compact, "music plays — compact view");
+        check(std::abs(island_.testWidth() - th.compactWidth) <= 1, "compact notch has its size");
+        check(!primaryBar() || primaryBar()->centerGap() > 0, "menu bar leaves room for the notch");
+        const RECT r = island_.contentRect();
+        const MonitorInfo& mon = primaryBar()->monitor();
+        check((r.left + r.right) / 2 == (mon.rect.left + mon.rect.right) / 2 && r.top == mon.rect.top, "notch sits at the top in the middle of the main monitor");
+        islandShoot(L"island-compact.png");
+    }});
+    S.push_back({200, [=]() mutable { const POINT c = island_.testPoint("center"); island_.testMouse(WM_MOUSEMOVE, (float)c.x, (float)c.y); }});
+    S.push_back({1400, [=]() mutable {
+        const auto& th = cfg_.theme().island;
+        check(island_.view() == Island::View::Expanded && island_.page() == Island::Page::Media, "cursor on the notch opens the music page");
+        check(std::abs(island_.testWidth() - th.mediaWidth) <= 1 && std::abs(island_.testHeight() - th.mediaHeight) <= 1, "music page has its size");
+        check(island_.testResting(), "the spring settles in under 1.4 s (Apple: no longer than 2 s)");
+        check(island_.testPageCount() == 1, "only music has something to show — one page, no page dots");
+        islandShoot(L"island-media.png");
+        islandClick(island_.testPoint("prev"));
+        islandClick(island_.testPoint("play"));
+        islandClick(island_.testPoint("next"));
+        islandClick(island_.testPoint("seek"));
+        check(island_.testLog() == "previous play next seek ", "music buttons and the progress bar work: " + island_.testLog());
+        islandClick(island_.testPoint("art"));
+        check(island_.testLog().find("open") != std::string::npos, "the artwork opens the player");
+        islandClick(island_.testPoint("play")); // музыка снова играет
+        island_.testShelfAdd({exeDir() + L"\\TahoeShell.exe", opts_.configDir, opts_.configDir + L"\\theme.json"});
+    }});
+    S.push_back({500, [=]() mutable {
+        check(island_.testPageCount() == 2, "files on the shelf — a second page (two dots)");
+        islandClick(island_.testPoint("dot1"));
+    }});
+    S.push_back({900, [=]() mutable {
+        const auto& th = cfg_.theme().island;
+        check(island_.page() == Island::Page::Shelf, "the second dot is the shelf");
+        check(island_.testShelfCount() == 3 && std::abs(island_.testHeight() - th.shelfHeight) <= 1, "files land on the shelf, the page has its size");
+        check(island_.testVisibleLayers() == 1, "page switch: only one page is visible at a time");
+        islandShoot(L"island-shelf.png");
+        islandClick(island_.testPoint("tile0"));
+        island_.testMouse(WM_LBUTTONDOWN, (float)island_.testPoint("tile1").x, (float)island_.testPoint("tile1").y);
+        island_.testMouse(WM_MOUSEMOVE, (float)island_.testPoint("tile1").x + 20, (float)island_.testPoint("tile1").y + 20);
+        island_.testMouse(WM_LBUTTONUP, (float)island_.testPoint("tile1").x + 20, (float)island_.testPoint("tile1").y + 20);
+        check(island_.testLog().find("drag1") != std::string::npos, "a shelf tile can be dragged out");
+        islandClick(island_.testPoint("tile2"));
+        SendMessageW(island_.inputWindow(), WM_KEYDOWN, VK_DELETE, 0); // Delete — убрать выбранное
+        check(island_.testShelfCount() == 2, "Delete takes the selected file off the shelf");
+        Notice n;
+        n.id = 5;
+        n.aumid = L"TelegramDesktop";
+        n.app = L"Telegram";
+        n.title = L"Анна";
+        n.body = L"Созвон через 10 минут";
+        island_.testNotice(n);
+    }});
+    S.push_back({500, [=]() mutable {
+        check(island_.view() == Island::View::Expanded && island_.testBannerCount() == 1, "a notification while the island is open waits in the queue");
+        check(island_.testPageCount() == 3, "notification history is a third page");
+        islandClick(island_.testPoint("dot2"));
+    }});
+    S.push_back({900, [=]() mutable {
+        check(island_.page() == Island::Page::Notices, "the third dot is notifications");
+        islandShoot(L"island-notices.png");
+    }});
+    S.push_back({200, [=]() mutable {
+        // Шагом позже: снимок страницы выше — до щелчков (иначе на нём уходящее содержимое)
+        islandClick(island_.testPoint("row0"));
+        check(island_.testLog().find("notice") != std::string::npos, "a notification row opens its app");
+        islandClick(island_.testPoint("clear"));
+    }});
+    S.push_back({900, [=]() mutable {
+        check(island_.page() != Island::Page::Notices && island_.testPageCount() == 2, "«Clear» empties the history — the page goes away");
+        island_.openPage(Island::Page::Timer);
+    }});
+    S.push_back({900, [=]() mutable {
+        const auto& th = cfg_.theme().island;
+        check(island_.page() == Island::Page::Timer && std::abs(island_.testHeight() - th.pickerHeight) <= 1, "Timer from Control Center: four capsules to pick");
+        islandShoot(L"island-timer-presets.png");
+        islandClick(island_.testPoint("preset0")); // 1 мин
+    }});
+    S.push_back({900, [=]() mutable {
+        const auto& th = cfg_.theme().island;
+        check(island_.testLog().find("timer") != std::string::npos, "a timer preset starts the timer");
+        check(std::abs(island_.testHeight() - th.timerHeight) <= 1, "running timer page has its size");
+        islandShoot(L"island-timer.png");
+        island_.testMouse(WM_MOUSELEAVE, -1, -1);
+    }});
+    S.push_back({1500, [=]() mutable {
+        check(island_.view() == Island::View::Banner, "the waiting notification shows once the island folds");
+        // Смахнуть вверх — втянуть обратно в вырез
+        const POINT c = island_.testPoint("center");
+        island_.testMouse(WM_MOUSEMOVE, (float)c.x, (float)c.y + 20);
+        island_.testMouse(WM_LBUTTONDOWN, (float)c.x, (float)c.y + 20);
+        island_.testMouse(WM_MOUSEMOVE, (float)c.x, (float)c.y - 30);
+        island_.testMouse(WM_LBUTTONUP, (float)c.x, (float)c.y - 30);
+        island_.testMouse(WM_MOUSELEAVE, -1, -1);
+        check(island_.testLog().find("swipe") != std::string::npos && island_.testBannerCount() == 0, "swiping a banner up tucks it into the notch");
+    }});
+    S.push_back({1300, [=]() mutable {
+        check(island_.view() == Island::View::Compact, "cursor left — the island folds back");
+        check(island_.testBubble(), "two activities: the second one buds off as a bubble");
+        islandShoot(L"island-split.png");
+        island_.testReset();
+        Notice n;
+        n.id = 7;
+        n.aumid = L"TelegramDesktop";
+        n.app = L"Telegram";
+        n.title = L"Анна";
+        n.body = L"Созвон через 10 минут";
+        n.time = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+        for (int i = 0; i < 3; ++i) island_.testNotice(n);
+        n.aumid = L"com.squirrel.Discord.Discord";
+        n.app = L"Discord";
+        island_.testNotice(n);
+    }});
+    S.push_back({1000, [=]() mutable {
+        check(island_.view() == Island::View::Banner, "a notification shows as a banner");
+        check(island_.testBannerCount() == 2, "notifications of one app are grouped, others queue: " + std::to_string(island_.testBannerCount()));
+        islandShoot(L"island-banner.png");
+        const POINT c = island_.testPoint("center");
+        island_.testMouse(WM_MOUSEMOVE, (float)c.x, (float)c.y);
+        island_.testMouse(WM_LBUTTONDOWN, (float)c.x, (float)c.y);
+        island_.testMouse(WM_MOUSEMOVE, (float)c.x + 90, (float)c.y);
+        island_.testMouse(WM_LBUTTONUP, (float)c.x + 90, (float)c.y);
+        island_.testMouse(WM_MOUSELEAVE, -1, -1);
+        check(island_.testLog().find("swipe") != std::string::npos && island_.testBannerCount() == 1, "a swipe dismisses the banner, the next one waits");
+    }});
+    S.push_back({900, [=]() mutable {
+        island_.testReset();
+        island_.showHud(Island::Hud::Volume, 0.6f, false, L"");
+    }});
+    S.push_back({500, [=]() mutable {
+        const auto& th = cfg_.theme().island;
+        check(island_.view() == Island::View::Hud && std::abs(island_.testWidth() - th.hudWidth) <= 1, "volume shows inside the island");
+        island_.testResetOverlap();
+        for (int i = 1; i <= 6; ++i) island_.showHud(Island::Hud::Volume, 0.6f + i * 0.0625f, false, L""); // клавишу держат
+    }});
+    S.push_back({400, [=]() mutable {
+        check(island_.view() == Island::View::Hud && island_.testVisibleLayers() == 1 && island_.testOverlapFrames() == 0,
+              "holding the volume key changes the bar in place — no re-animation");
+        islandShoot(L"island-hud.png");
+    }});
+    S.push_back({1800, [=]() mutable {
+        check(island_.view() != Island::View::Hud, "the volume hint goes away by itself");
+        DownloadItem d;
+        d.key = L"selftest";
+        d.name = L"file.zip";
+        d.bytes = 12u << 20;
+        d.changedAt = GetTickCount64();
+        island_.testDownload(d);
+    }});
+    S.push_back({800, [=]() mutable {
+        check(island_.view() == Island::View::Compact, "a download in progress shows in the notch");
+        islandShoot(L"island-download.png");
+        // Раскрытая полка с одной загрузкой — по своим плиткам, а не во всю ширину полки
+        island_.testOpen(Island::View::Expanded, Island::Page::Shelf);
+    }});
+    S.push_back({900, [=]() mutable {
+        const auto& th = cfg_.theme().island;
+        check(island_.view() == Island::View::Expanded && std::abs(island_.testWidth() - th.shelfMinWidth) <= 2,
+              "the shelf with one download is as narrow as it can be (" + std::to_string((int)island_.testWidth()) + " pt)");
+        islandShoot(L"island-download-shelf.png");
+        island_.testMouse(WM_MOUSELEAVE, -1, -1);
+        island_.testOpen(Island::View::Compact);
+    }});
+    S.push_back({700, [=]() mutable {
+        DownloadItem d;
+        d.key = L"selftest";
+        d.name = L"file.zip";
+        d.path = opts_.configDir + L"\\theme.json";
+        d.bytes = 12u << 20;
+        d.done = true;
+        island_.testDownload(d);
+    }});
+    S.push_back({900, [=]() mutable {
+        check(island_.view() == Island::View::Banner, "a finished download shows a banner");
+        islandShoot(L"island-download-done.png");
+        island_.testReset();
+        island_.testOpen(Island::View::Drop);
+    }});
+    S.push_back({900, [=]() mutable {
+        check(island_.view() == Island::View::Drop, "dragging files to the island opens the drop pocket");
+        islandShoot(L"island-drop.png");
+        island_.testOpen(Island::View::Compact);
+    }});
+    // Стресс: курсор туда-сюда, нажатия во время анимации, уведомления, громкость, смена песни, перетаскивание файла — всё
+    // вперемешку и быстрее анимаций. Содержимое двух видов не должно появиться вместе ни в одном кадре
+    S.push_back({600, [=]() mutable {
+        island_.testReset();
+        island_.testSetMedia(islandSong(L"Песня один"));
+        island_.testShelfAdd({opts_.configDir + L"\\theme.json"});
+        island_.testResetOverlap();
+    }});
+    for (int round = 0; round < 3; ++round) {
+        S.push_back({70, [=]() mutable { const POINT c = island_.testPoint("center"); island_.testMouse(WM_MOUSEMOVE, (float)c.x, (float)c.y); }});
+        S.push_back({120, [=]() mutable { island_.testMouse(WM_MOUSELEAVE, -1, -1); }});
+        S.push_back({60, [=]() mutable {
+            const POINT c = island_.testPoint("center");
+            island_.testMouse(WM_MOUSEMOVE, (float)c.x, (float)c.y);
+            islandClick(c);
+        }});
+        S.push_back({90, [=]() mutable {
+            Notice n;
+            n.id = 100 + round;
+            n.aumid = round % 2 ? L"com.squirrel.Discord.Discord" : L"TelegramDesktop";
+            n.app = round % 2 ? L"Discord" : L"Telegram";
+            n.title = L"Сообщение";
+            n.body = L"Текст";
+            island_.testNotice(n);
+            island_.showHud(Island::Hud::Volume, 0.3f + round * 0.1f, false, L"");
+        }});
+        S.push_back({50, [=]() mutable { island_.testSetMedia(islandSong(round % 2 ? L"Песня два" : L"Песня три")); }});
+        S.push_back({80, [=]() mutable { island_.testOpen(Island::View::Drop); }});
+        S.push_back({110, [=]() mutable {
+            island_.testOpen(Island::View::Expanded, Island::Page::Shelf);
+            islandClick(island_.testPoint("dot0"));
+        }});
+        S.push_back({90, [=]() mutable { island_.testMouse(WM_MOUSELEAVE, -1, -1); island_.testOpen(Island::View::Compact); }});
+    }
+    S.push_back({2600, [=]() mutable {
+        check(island_.testOverlapFrames() == 0, "stress: content of two views never shows together (frames with overlap: " +
+                                                     std::to_string(island_.testOverlapFrames()) + ", max " + std::to_string(island_.testOverlapMax()) + ")");
+        check(island_.isOpen() && island_.view() != Island::View::None, "stress: the island is still there and answers");
+    }});
+    S.push_back({4500, [=]() mutable {
+        check(island_.testResting() && island_.testVisibleLayers() <= 1, "stress: everything comes to rest with one view");
+        island_.testReset();
+        island_.testSetMedia(islandSong(L"Песня один"));
+    }});
+    // Строка меню легла над островом (её поднимают при смене настроек, тем, мониторов) — мышь всё равно у острова, и он
+    // сам поднимается обратно
+    S.push_back({800, [=]() mutable {
+        MenuBar* bar = primaryBar();
+        HWND hit = island_.inputWindow();
+        if (!bar || !hit) return;
+        SetWindowPos(bar->window(), HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        const RECT c = island_.contentRect();
+        const POINT p{c.left + (LONG)std::lround(island_.testPoint("center").x * island_.scale()), c.top + 6};
+        const LRESULT ht = SendMessageW(bar->window(), WM_NCHITTEST, 0, MAKELPARAM(p.x, p.y));
+        check(ht == HTTRANSPARENT, "menu bar over the island lets the mouse through to it");
+    }});
+    S.push_back({400, [=]() mutable {
+        MenuBar* bar = primaryBar();
+        HWND hit = island_.inputWindow();
+        if (!bar || !hit) return;
+        int order = 0, barAt = -1, islandAt = -1;
+        for (HWND w = GetTopWindow(nullptr); w && (barAt < 0 || islandAt < 0); w = GetWindow(w, GW_HWNDNEXT), ++order) {
+            if (w == bar->window()) barAt = order;
+            if (w == hit) islandAt = order;
+        }
+        check(islandAt >= 0 && barAt >= 0 && islandAt < barAt, "the island raised itself above the menu bar again");
+        cfg_.islandForTest().enabled = false;
+        island_.configChanged();
+    }});
+    S.push_back({900, [=]() mutable {
+        check(!island_.isOpen() || island_.view() == Island::View::None, "switched off in Settings — no island even with music");
+        cfg_.islandForTest() = IslandTheme{};
+        island_.testSetMedia(MediaState{});
+        island_.testReset();
+        island_.configChanged();
+    }});
+
+
+    section("island-scenarios");
+    // Сценарии вокруг острова: исходник с полки удалили, музыка без обложки и закрытый плеер, поток уведомлений, уведомление во
+    // время перетаскивания, перечитывание настроек и смена темы, перезапуск Проводника, пробуждение, смена мониторов, второй
+    // монитор, размер. Система не трогается: события — те же сообщения, что шлёт Windows, окну оболочки
+    auto scenarioSong = [](const wchar_t* title) {
+        MediaState m;
+        m.has = m.playing = m.canPrevious = m.canNext = m.canSeek = true;
+        m.title = title;
+        m.artist = L"Исполнитель";
+        m.position = 30;
+        m.duration = 200;
+        m.positionAt = GetTickCount64();
+        m.artworkSerial = 7;
+        return m;
+    };
+    auto scenarioNotice = [](int i, const wchar_t* aumid) {
+        Notice n;
+        n.id = 500 + i;
+        n.aumid = aumid;
+        n.app = aumid;
+        n.title = L"Сообщение " + std::to_wstring(i);
+        n.body = L"Текст уведомления";
+        return n;
+    };
+    // Уведомления выключили и включили в настройках — служба снова сверяет список (раньше поток выходил сразу после запуска)
+    auto noticesWereAlive = std::make_shared<bool>(false);
+    S.push_back({200, [=]() mutable {
+        cfg_.islandForTest() = IslandTheme{};
+        syncIslandServices();
+    }});
+    S.push_back({1200, [=]() mutable {
+        *noticesWereAlive = notices_.alive();
+        cfg_.islandForTest().notifications = false;
+        syncIslandServices();
+        cfg_.islandForTest().notifications = true;
+        syncIslandServices();
+    }});
+    S.push_back({1500, [=]() mutable {
+        if (*noticesWereAlive) check(notices_.alive(), "notifications off and on again in Settings — the island still reads them");
+        else TLOG("SKIP notifications restart: no access to notifications on this PC");
+    }});
+    // Фото отправителя: адрес из тоста → файл → круг на баннере со значком программы в углу
+    S.push_back({100, [=]() mutable {
+        const ToastImage tg = toastImage("<toast launch=\"a\"><visual><binding template=\"ToastGeneric\"><text>A</text><image placement=\"appLogoOverride\" "
+                                         "hint-crop=\"circle\" src=\"file:///C:/Users/Some%20One/AppData/Roaming/Telegram%20Desktop/tdata/temp/u.png\"/>"
+                                         "</binding></visual></toast>");
+        check(tg.round && toastImagePath(tg.src, L"TelegramDesktop") == L"C:\\Users\\Some One\\AppData\\Roaming\\Telegram Desktop\\tdata\\temp\\u.png",
+              "sender photo: a Telegram-style toast gives a file path and a circle");
+        const ToastImage attached = toastImage("<toast><visual><binding template=\"ToastGeneric\"><image src=\"file:///C:/a.png\"/>"
+                                               "<image placement=\"hero\" src=\"file:///C:/b.png\"/></binding></visual></toast>");
+        check(attached.src.empty(), "an attached picture or a hero image is not a sender photo");
+        const ToastImage legacy = toastImage("<toast><visual><binding template=\"ToastImageAndText02\"><image id=\"1\" src=\"C:\\pic.png\"/></binding></visual></toast>");
+        check(legacy.src == L"C:\\pic.png" && !legacy.round, "an old toast template: its picture is the photo");
+        wchar_t local[MAX_PATH] = L"";
+        GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH);
+        check(toastImagePath(L"ms-appdata:///local/a%20b.png", L"Pkg_x!App") == std::wstring(local) + L"\\Packages\\Pkg_x\\LocalState\\a b.png" &&
+                  toastImagePath(L"https://example.com/a.png", L"Pkg_x!App").empty() && toastImagePath(L"ms-appdata:///local/../x.png", L"Pkg_x!App").empty(),
+              "packaged app data maps to its folder; web addresses and «..» do not");
+        Notice n = scenarioNotice(40, L"TelegramDesktop");
+        wchar_t win[MAX_PATH] = L"C:\\Windows";
+        GetWindowsDirectoryW(win, MAX_PATH);
+        if (!noticePhotoFromFile(std::wstring(win) + L"\\Web\\Wallpaper\\Windows\\img0.jpg", true, n)) {
+            TLOG("SKIP sender photo banner: no Windows wallpaper img0.jpg on this PC");
+            return;
+        }
+        check(n.photoSide > 0 && n.photo.size() == (size_t)n.photoSide * n.photoSide * 4, "a picture file becomes a square photo");
+        cfg_.islandForTest() = IslandTheme{};
+        island_.testReset();
+        island_.testNotice(n);
+    }});
+    S.push_back({900, [=]() mutable {
+        if (island_.testBannerCount() == 0) return; // фото не загрузилось — сказано выше
+        check(island_.view() == Island::View::Banner && island_.testPhotos() >= 1, "a banner with a sender photo draws the photo");
+        islandShoot(L"island-banner-photo.png");
+    }});
+    S.push_back({200, [=]() mutable {
+        cfg_.islandForTest() = IslandTheme{};
+        island_.testSetMedia(MediaState{});
+        island_.testReset();
+        island_.configChanged();
+        const std::wstring temp = dir + L"island-temp.txt";
+        writeFileUtf8(temp, "temp");
+        island_.testShelfAdd({temp, opts_.configDir + L"\\theme.json"});
+        DeleteFileW(temp.c_str());
+        island_.testOpen(Island::View::Expanded, Island::Page::Shelf);
+    }});
+    S.push_back({900, [=]() mutable {
+        check(island_.testShelfMissing() == 1 && island_.testShelfCount() == 2, "a deleted source stays on the shelf as a dimmed tile with «!»");
+        island_.testReset();
+        island_.testSetMedia(scenarioSong(L"Очень длинное название песни, которое не помещается в остров целиком и бежит строкой"));
+        island_.testOpen(Island::View::Expanded, Island::Page::Media);
+    }});
+    S.push_back({900, [=]() mutable {
+        check(island_.view() == Island::View::Expanded && island_.page() == Island::Page::Media, "music without artwork and with a long title opens fine");
+        island_.testSetMedia(MediaState{}); // плеер закрыли посреди песни
+        island_.testOpen(Island::View::Compact);
+    }});
+    S.push_back({1000, [=]() mutable {
+        check(island_.view() == Island::View::Idle, "player closed mid-track — the music goes away, the notch stays empty");
+        island_.testReset();
+        for (int i = 0; i < 15; ++i) island_.testNotice(scenarioNotice(i, (L"App" + std::to_wstring(i)).c_str()));
+    }});
+    S.push_back({500, [=]() mutable {
+        check(island_.view() == Island::View::Banner && island_.testBannerCount() <= 12, "a flood of 15 apps: banners queue, at most 12 wait (" +
+                                                                                          std::to_string(island_.testBannerCount()) + ")");
+        island_.testReset();
+        for (int i = 0; i < 12; ++i) island_.testNotice(scenarioNotice(i, L"TelegramDesktop"));
+    }});
+    S.push_back({500, [=]() mutable {
+        check(island_.testBannerCount() == 1 && island_.testFrontBannerCount() == 12, "12 messages from one app — one banner with a badge of 12");
+        islandShoot(L"island-banner-badge.png");
+        island_.testReset();
+        island_.testOpen(Island::View::Drop);
+        island_.testNotice(scenarioNotice(1, L"TelegramDesktop"));
+    }});
+    S.push_back({500, [=]() mutable {
+        check(island_.view() == Island::View::Drop && island_.testBannerCount() == 1, "a notification while files are dragged waits");
+        island_.testOpen(Island::View::Compact); // файлы бросили
+    }});
+    S.push_back({900, [=]() mutable {
+        check(island_.view() == Island::View::Banner, "…and shows once the drop is over");
+        island_.testReset();
+        reloadConfig(); // как правка в «Системных настройках»: строка меню встаёт заново
+    }});
+    S.push_back({400, [=]() mutable {
+        check(island_.isOpen() && island_.testOnTop(), "after a settings reload the island stays above the menu bar");
+        SendMessageW(wnd_, WM_SETTINGCHANGE, 0, (LPARAM)L"ImmersiveColorSet"); // смена темы
+    }});
+    S.push_back({400, [=]() mutable {
+        check(island_.isOpen() && island_.testOnTop(), "after a theme change the island stays above the menu bar");
+        if (taskbarCreatedMsg_) SendMessageW(wnd_, taskbarCreatedMsg_, 0, 0); // Проводник перезапустился
+    }});
+    S.push_back({500, [=]() mutable {
+        check(island_.isOpen() && island_.testOnTop(), "after Explorer restarts the island is still on top");
+        SendMessageW(wnd_, WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC, 0); // пробуждение после сна
+    }});
+    S.push_back({400, [=]() mutable {
+        check(island_.isOpen() && island_.testOnTop(), "after waking up from sleep the island is on top");
+        SendMessageW(wnd_, WM_DISPLAYCHANGE, 32, MAKELPARAM(GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN))); // мониторы
+    }});
+    S.push_back({1600, [=]() mutable {
+        check(island_.isOpen() && island_.view() != Island::View::None && island_.testOnTop(), "after a display change the island is back on top");
+        // Второй монитор: «тот, где курсор» — остров на мониторе курсора
+        if (monitors_.size() > 1) {
+            HMONITOR other = nullptr;
+            for (const MonitorInfo& m : monitors_)
+                if (!m.primary) other = m.handle;
+            island_.cursorMonitor = [other] { return other; };
+            cfg_.islandForTest().monitor = "cursor";
+            cfg_.islandForTest().enabled = false;
+            island_.configChanged();
+        }
+    }});
+    S.push_back({700, [=]() mutable {
+        if (monitors_.size() < 2) return;
+        cfg_.islandForTest().enabled = true;
+        island_.configChanged();
+    }});
+    S.push_back({900, [=]() mutable {
+        if (monitors_.size() < 2) return;
+        const RECT r = island_.contentRect();
+        const POINT c{(r.left + r.right) / 2, r.top + 4};
+        bool onOther = false;
+        for (const MonitorInfo& m : monitors_)
+            if (!m.primary && PtInRect(&m.rect, c)) onOther = true;
+        check(onOther, "«the monitor with the pointer»: the island moves to the second monitor");
+        islandShoot(L"island-monitor2.png");
+        island_.cursorMonitor = [] {
+            POINT p{};
+            GetCursorPos(&p);
+            return MonitorFromPoint(p, MONITOR_DEFAULTTOPRIMARY);
+        };
+        cfg_.islandForTest() = IslandTheme{};
+        cfg_.islandForTest().enabled = false;
+        island_.configChanged();
+    }});
+    S.push_back({700, [=]() mutable {
+        cfg_.islandForTest().enabled = true;
+        cfg_.islandForTest().size = "large";
+        island_.configChanged();
+    }});
+    S.push_back({900, [=]() mutable {
+        const auto& th = cfg_.theme().island;
+        check(island_.isOpen() && std::abs(island_.testWidth() - th.idleWidth * 1.12f) <= 2, "size «Large» scales the notch (" +
+                                                                                           std::to_string(island_.testWidth()) + ")");
+        RECT r = island_.contentRect();
+        const MonitorInfo* primary = nullptr;
+        for (const MonitorInfo& m : monitors_)
+            if (m.primary) primary = &m;
+        check(primary && PtInRect(&primary->rect, POINT{(r.left + r.right) / 2, r.top + 4}), "back on the main monitor");
+        cfg_.islandForTest() = IslandTheme{};
+        island_.configChanged();
+    }});
+    S.push_back({600, [=]() mutable {
+        check(island_.isOpen() && island_.testOnTop(), "after all scenarios the island answers and is on top");
+        island_.testSetMedia(MediaState{});
+        island_.testReset();
+    }});
+
+    section("island-capture");
+    // Снимок экрана в острове (src/app/CaptureActions.cpp): замёрзший экран без острова, панель над ним, режимы, выделение,
+    // файл; таймер и Esc. Сочетание — как из хука (captureKey), мышь по замёрзшему экрану — «как от человека» (CaptureOverlay)
+    auto pointAt = [this](float fx, float fy) {
+        const RECT r = island_.contentRect();
+        const MonitorInfo* m = nullptr;
+        for (const MonitorInfo& x : monitors_)
+            if (PtInRect(&x.rect, POINT{(r.left + r.right) / 2, r.top + 2})) m = &x;
+        if (!m) m = &monitors_.front();
+        return POINT{m->rect.left + (LONG)((m->rect.right - m->rect.left) * fx), m->rect.top + (LONG)((m->rect.bottom - m->rect.top) * fy)};
+    };
+    S.push_back({200, [=]() mutable {
+        cancelCapture();
+        cfg_.islandForTest() = IslandTheme{};
+        cfg_.islandForTest().idle = "always"; // вырез на месте — на замёрзшем кадре его быть не должно
+        island_.testSetMedia(MediaState{});
+        island_.testReset();
+        island_.configChanged();
+        // Отпустили Shift — остров проверяет раскладку (WM_APP_KEYBOARD). Не отметит, что разобрал, — страховка хука через
+        // 1,5 с сочтёт интерфейс зависшим и отдаст Win+Shift+S «Ножницам» (так было у пользователя)
+        InputHooks::get().setIslandKeys(true);
+        InputHooks::get().testKey(WM_KEYUP, VK_LSHIFT);
+    }});
+    S.push_back({1800, [=]() mutable {
+        check(!InputHooks::get().testStalled(), "after Shift is released the hook still takes the screenshot keys (no false stall)");
+        syncIslandServices();
+    }});
+    S.push_back({300, [=]() mutable {
+        check(island_.isOpen() && island_.view() == Island::View::Idle, "before the shot the notch is on screen");
+        // Запись экрана по кадрам — шагом раньше снимка (start держит поток ~50 мс): верх выреза посередине
+        const RECT r = island_.contentRect();
+        const LONG cx = (r.left + r.right) / 2;
+        const HMONITOR mon = MonitorFromPoint(POINT{cx, r.top + 2}, MONITOR_DEFAULTTOPRIMARY);
+        g_testProbe.start(mon, RECT{cx - 80, r.top, cx + 80, r.top + 16}, 1);
+    }});
+    S.push_back({300, [=]() mutable {
+        captureSavedForTest_.clear();
+        captureKey(0, 0); // Win+Shift+S
+    }});
+    S.push_back({1300, [=]() mutable {
+        g_testProbe.stop();
+        // [M видео пользователя 02.11] Замёрзший экран встаёт под остров одной командой: ни в одном кадре после его появления
+        // верх выреза не пропадает (на замёрзшем кадре острова нет — пропавший вырез «мигал цветом» обоев)
+        const double shown = captureOverlay_.testShownQpc() ? g_testProbe.msAtQpc(captureOverlay_.testShownQpc()) : 1e9;
+        const RECT r = island_.contentRect();
+        const LONG cx = (r.left + r.right) / 2;
+        int after = 0, lit = 0;
+        for (const auto& f : g_testProbe.frames()) {
+            if (f.ms < shown) continue;
+            ++after;
+            bool black = true;
+            for (int dx = -40; dx <= 40; dx += 10) {
+                const uint32_t c = g_testProbe.colorAt(f, POINT{cx + dx, r.top + 4});
+                black = black && ((c >> 16) & 255) < 24 && ((c >> 8) & 255) < 24 && (c & 255) < 24;
+            }
+            lit += black ? 0 : 1;
+        }
+        check(after > 0 && lit == 0, "opening the toolbar: the notch stays black in every frame (" + std::to_string(lit) + " of " +
+                                         std::to_string(after) + " frames without it)");
+        check(captureState_ == CaptureState::Choosing && captureOverlay_.testShown(), "Win+Shift+S freezes the screen");
+        check(island_.view() == Island::View::Capture, "the island turns into the screenshot toolbar");
+        bool above = false; // окно ввода острова — выше замёрзшего экрана
+        if (HWND hit = island_.inputWindow(); hit && !captureOverlay_.windows().empty())
+            for (HWND w = GetWindow(hit, GW_HWNDNEXT); w && !above; w = GetWindow(w, GW_HWNDNEXT)) above = w == captureOverlay_.windows().front();
+        check(above, "the toolbar is above the frozen screen");
+        // Острова на кадре нет: там, где вырез, — не сплошной чёрный (окна острова исключены из захвата, пока снимали)
+        int black = 0, total = 0;
+        for (int x = -60; x <= 60; x += 6) {
+            uint8_t px[4];
+            if (!captureOverlay_.testPixel(POINT{(r.left + r.right) / 2 + x, r.top + 5}, px)) continue;
+            ++total;
+            black += px[0] < 3 && px[1] < 3 && px[2] < 3;
+        }
+        check(total > 0 && black < total, "the island is not on the frozen picture (" + std::to_string(black) + " of " + std::to_string(total) + " black)");
+        islandShoot(L"island-capture.png");
+        islandClick(island_.testPoint("capture2")); // «Окно»
+    }});
+    S.push_back({600, [=]() mutable {
+        check(captureOverlay_.mode() == CaptureOverlay::Mode::Window && cfg_.theme().island.captureMode == "window", "the window button switches the mode");
+        captureKey(3, VK_SPACE); // Пробел — обратно к области, как у Mac
+    }});
+    S.push_back({400, [=]() mutable {
+        check(captureOverlay_.mode() == CaptureOverlay::Mode::Area, "Space switches window ↔ area");
+        captureOverlay_.testDrag(pointAt(0.30f, 0.30f), pointAt(0.30f, 0.30f)); // щелчок без протяжки — ничего
+        check(captureState_ == CaptureState::Choosing && !captureOverlay_.canShoot(), "a click without dragging selects nothing");
+        // [M ⌘⇧5] Отпустили — область остаётся с ручками, снимает «Снять»
+        const POINT a = pointAt(0.25f, 0.25f), b = pointAt(0.45f, 0.40f);
+        captureOverlay_.testDrag(a, b);
+        const RECT s = captureOverlay_.selected();
+        check(captureState_ == CaptureState::Choosing && captureOverlay_.canShoot() && s.left == a.x && s.top == a.y && s.right == b.x && s.bottom == b.y,
+              "releasing the selection keeps it on screen (no shot yet)");
+        check(island_.testCaptureReady(), "the toolbar offers Capture once an area is selected");
+        // Правый нижний угол — тянуть дальше; середина — сдвинуть
+        check(captureOverlay_.testCursor(b) == IDC_SIZENWSE && captureOverlay_.testCursor(pointAt(0.35f, 0.25f)) == IDC_SIZENS &&
+                  captureOverlay_.testCursor(pointAt(0.35f, 0.32f)) == IDC_SIZEALL && captureOverlay_.testCursor(pointAt(0.8f, 0.8f)) == IDC_CROSS,
+              "cursor over the selection: corner, edge, inside, outside");
+        captureOverlay_.testDrag(b, pointAt(0.55f, 0.50f));
+        const POINT mid = pointAt(0.40f, 0.37f), moved = POINT{mid.x + 20, mid.y + 10};
+        captureOverlay_.testDrag(mid, moved);
+    }});
+    S.push_back({500, [=]() mutable {
+        const POINT a = pointAt(0.25f, 0.25f), b = pointAt(0.55f, 0.50f);
+        const RECT s = captureOverlay_.selected();
+        check(captureState_ == CaptureState::Choosing && s.left == a.x + 20 && s.top == a.y + 10 && s.right == b.x + 20 && s.bottom == b.y + 10,
+              "dragging the corner resizes the area, dragging inside moves it");
+        islandShoot(L"island-capture-ready.png");
+    }});
+    S.push_back({300, [=]() mutable {
+        islandClick(island_.testPoint("capture6")); // «Снять» (шагом позже: снимок панели выше — ещё с ней)
+        check(captureState_ == CaptureState::Idle && !captureOverlay_.isOpen() && island_.view() != Island::View::Capture,
+              "Capture takes the shot and the toolbar goes away");
+    }});
+    S.push_back({1500, [=]() mutable {
+        // Файл — в папке самопроверки, его размер — как у области
+        const POINT a = pointAt(0.25f, 0.25f), b = pointAt(0.55f, 0.50f);
+        UINT w = 0, h = 0;
+        if (!captureSavedForTest_.empty()) {
+            ComPtr<IWICBitmapDecoder> dec;
+            ComPtr<IWICBitmapFrameDecode> frame;
+            if (SUCCEEDED(dev_.wic->CreateDecoderFromFilename(captureSavedForTest_.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec)) &&
+                SUCCEEDED(dec->GetFrame(0, &frame)))
+                frame->GetSize(&w, &h);
+        }
+        check(w == (UINT)(b.x - a.x) && h == (UINT)(b.y - a.y), "the area shot is saved with its size (" + std::to_string(w) + "x" + std::to_string(h) + ")");
+        check(island_.view() == Island::View::Banner, "the island shows the shot as a banner");
+        islandShoot(L"island-capture-done.png");
+    }});
+    S.push_back({300, [=]() mutable {
+        // Таймер: отсчёт, потом снимок того, что выбрали
+        island_.testReset();
+        cfg_.islandForTest().captureTimer = 2;
+        captureSavedForTest_.clear();
+        captureKey(1, 0); // Win+Shift+4 — сразу область
+    }});
+    S.push_back({1300, [=]() mutable {
+        check(captureState_ == CaptureState::Choosing && captureOverlay_.mode() == CaptureOverlay::Mode::Area, "Win+Shift+4 opens the area mode");
+        captureOverlay_.testDrag(pointAt(0.40f, 0.40f), pointAt(0.50f, 0.50f));
+    }});
+    S.push_back({600, [=]() mutable {
+        check(captureState_ == CaptureState::Counting && island_.view() == Island::View::Capture && !captureOverlay_.isOpen(),
+              "with the timer the frozen screen goes away and the island counts down");
+        islandShoot(L"island-capture-countdown.png");
+    }});
+    S.push_back({2500, [=]() mutable {
+        check(!captureSavedForTest_.empty() && captureState_ == CaptureState::Idle, "after the countdown the shot is taken");
+        cfg_.islandForTest().captureTimer = 0;
+        island_.testReset();
+        captureKey(0, 0);
+    }});
+    S.push_back({1300, [=]() mutable {
+        check(captureState_ == CaptureState::Choosing, "the toolbar opens again");
+        // [M] Как у Mac: прошлая область снова выделена — поправить и снять ещё раз
+        const RECT s = captureOverlay_.selected(), want{pointAt(0.40f, 0.40f).x, pointAt(0.40f, 0.40f).y, pointAt(0.50f, 0.50f).x, pointAt(0.50f, 0.50f).y};
+        check(captureOverlay_.canShoot() && EqualRect(&s, &want) && island_.testCaptureReady(), "the last area is selected again");
+        captureKey(3, VK_ESCAPE);
+        check(captureState_ == CaptureState::Idle && !captureOverlay_.isOpen() && island_.view() != Island::View::Capture, "Esc cancels the screenshot");
+        cfg_.islandForTest() = IslandTheme{};
+        island_.configChanged();
+    }});
+
+    section("island-downloads");
+    // Слежение за «Загрузками» (DownloadWatcher) на своей временной папке — цепочки файлов, как их делают браузеры. Видео /
+    // жалоба пользователя 02.11: «идут две загрузки, хотя я не знаю какие», «скачалось — а из острова не пропало»
+    {
+        auto dl = std::make_shared<DownloadWatcher>();
+        const std::wstring ddir = std::filesystem::temp_directory_path().wstring() + L"TahoeShellDownloads-" + std::to_wstring(GetCurrentProcessId());
+        auto put = [ddir](const std::wstring& name, size_t bytes) {
+            std::ofstream(std::filesystem::path(ddir + L"\\" + name), std::ios::binary | std::ios::app) << std::string(bytes, 'x');
+        };
+        auto move = [ddir, dl](const std::wstring& from, const std::wstring& to) {
+            MoveFileExW((ddir + L"\\" + from).c_str(), (ddir + L"\\" + to).c_str(), MOVEFILE_REPLACE_EXISTING);
+            dl->testChange(FILE_ACTION_RENAMED_OLD_NAME, from);
+            dl->testChange(FILE_ACTION_RENAMED_NEW_NAME, to);
+        };
+        auto find = [](const std::vector<DownloadItem>& v, auto pred) {
+            for (const DownloadItem& d : v)
+                if (pred(d)) return d;
+            return DownloadItem{};
+        };
+        // Что вернуло слежение — в журнал (по проверке не понять, что не так)
+        auto show = [=](const char* step, const std::vector<DownloadItem>& v) mutable {
+            std::string s = std::string(step) + ":";
+            for (const DownloadItem& d : v)
+                s += " [" + narrow(d.name) + " " + std::to_string(d.bytes) + (d.done ? " done" : "") + (d.gone ? " gone" : "") + (d.changedAt ? "" : " idle") + "]";
+            note(s);
+        };
+        S.push_back({100, [=]() mutable {
+            std::filesystem::remove_all(ddir);
+            std::filesystem::create_directories(ddir);
+            put(L"old.zip.crdownload", 3000); // хвост загрузки, брошенной до запуска
+            put(L"notes.tmp", 10);
+            dl->testStart(ddir);
+            check(dl->take().empty(), "downloads: leftovers from before the start are not shown");
+            // Chrome: «Unconfirmed 123.crdownload» → «Kadr-Setup.exe.crdownload» → «Kadr-Setup.exe»
+            put(L"Unconfirmed 123456.crdownload", 4000);
+            put(L"notes.tmp", 10);
+            dl->testRescan();
+            const auto a = dl->take();
+            show("chrome-1", a);
+            const DownloadItem u = find(a, [](const DownloadItem& d) { return !d.done && !d.gone; });
+            check(a.size() == 1 && u.name.empty() && u.bytes == 4000 && u.changedAt, "downloads: Chrome's «Unconfirmed» file is one download, name not known yet (.tmp ignored)");
+            move(L"Unconfirmed 123456.crdownload", L"Kadr-Setup.exe.crdownload");
+            put(L"Kadr-Setup.exe.crdownload", 2000);
+            dl->testRescan();
+            const auto b = dl->take();
+            show("chrome-2", b);
+            const DownloadItem n = find(b, [](const DownloadItem& d) { return !d.done && !d.gone; });
+            check(b.size() == 1 && n.key == u.key && n.name == L"Kadr-Setup.exe" && n.bytes == 6000, "downloads: Chrome's rename keeps the same download and learns its name");
+            move(L"Kadr-Setup.exe.crdownload", L"Kadr-Setup.exe");
+            dl->testRescan();
+            const auto c = dl->take();
+            show("chrome-3", c);
+            const DownloadItem f = find(c, [](const DownloadItem& d) { return d.done; });
+            check(c.size() == 1 && f.key == u.key && f.done && f.name == L"Kadr-Setup.exe" && f.bytes == 6000, "downloads: Chrome's last rename finishes it");
+            // Firefox / Zen: пустой «f.zip» заранее и «f.zip.part»; в конце .part заменяет пустой
+            put(L"f.zip", 0);
+            put(L"f.zip.part", 5000);
+            dl->testRescan();
+            const auto d1 = dl->take();
+            show("firefox-1", d1);
+            check(d1.size() == 1 && d1.front().name == L"f.zip" && !d1.front().done, "downloads: Firefox's .part is a download (its empty placeholder is not)");
+            move(L"f.zip.part", L"f.zip");
+            dl->testRescan();
+            const auto d2 = dl->take();
+            show("firefox-2", d2);
+            check(d2.size() == 1 && d2.front().done && d2.front().bytes == 5000, "downloads: Firefox's rename over the placeholder finishes it");
+            // Отмена: временный удалён, настоящего нет
+            put(L"c.bin.crdownload", 700);
+            dl->testRescan();
+            dl->take();
+            DeleteFileW((ddir + L"\\c.bin.crdownload").c_str());
+            dl->testChange(FILE_ACTION_REMOVED, L"c.bin.crdownload");
+            dl->testRescan();
+            const auto e = dl->take();
+            show("cancel", e);
+            check(e.size() == 1 && e.front().gone && !e.front().done, "downloads: a cancelled download goes away (no banner)");
+            // Хвост ожил — браузер продолжил загрузку
+            put(L"old.zip.crdownload", 1000);
+            dl->testRescan();
+            const auto g = dl->take();
+            check(g.size() == 1 && g.front().name == L"old.zip" && g.front().changedAt, "downloads: a leftover that grows again shows up");
+        }});
+        S.push_back({100, [=]() mutable {
+            // Остров: замершая загрузка (не росла дольше downloadStale) — не на виду и уходит
+            island_.testReset();
+            DownloadItem d;
+            d.key = L"stale";
+            d.name = L"paused.iso";
+            d.bytes = 1u << 20;
+            d.changedAt = GetTickCount64() - (ULONGLONG)(cfg_.motion().island.downloadStale * 1000) - 1000;
+            island_.testDownload(d);
+            check(island_.testShownDownloads() == 0, "downloads: a download that stopped growing is not shown");
+            island_.testReset();
+            std::error_code ec;
+            std::filesystem::remove_all(ddir, ec);
+        }});
+    }
+
+    section("island-film");
+    // Покадрово (снимок раз в ~35 мс): появление, раскрытие, сворачивание, «капля», баннер и его смахивание — для глаз
+    // (docs/motion-spec.md → «Остров»). Проверка — что анимация вообще идёт и успокаивается
+    auto islandFilm = [&](const std::string& name, int frames) {
+        for (int i = 0; i < frames; ++i)
+            S.push_back({35, [=]() mutable {
+                wchar_t file[96];
+                swprintf_s(file, L"film-%s-%02d.png", widen(name).c_str(), i);
+                island_.requestSnapshot(dir + file, nullptr);
+                requestFrame();
+            }});
+    };
+    S.push_back({100, [=]() mutable {
+        cfg_.islandForTest() = IslandTheme{};
+        cfg_.islandForTest().idle = "events";
+        island_.testSetMedia(MediaState{});
+        island_.testReset();
+    }});
+    S.push_back({1200, [=]() mutable {
+        MediaState m;
+        m.has = m.playing = m.canPrevious = m.canNext = m.canSeek = true;
+        m.title = L"Песня";
+        m.artist = L"Исполнитель";
+        m.duration = 200;
+        m.artworkSerial = 1;
+        island_.testSetMedia(m);
+        island_.testSetWave(0.8f);
+    }});
+    islandFilm("appear", 16);
+    S.push_back({500, [=]() mutable { const POINT c = island_.testPoint("center"); island_.testMouse(WM_MOUSEMOVE, (float)c.x, (float)c.y); }});
+    S.push_back({170, [] {}});
+    islandFilm("open", 18);
+    S.push_back({600, [=]() mutable { island_.testMouse(WM_MOUSELEAVE, -1, -1); }});
+    S.push_back({290, [] {}});
+    islandFilm("close", 16);
+    S.push_back({600, [=]() mutable { island_.testTimer(300); }});
+    islandFilm("split", 18);
+    S.push_back({600, [=]() mutable {
+        Notice n;
+        n.id = 9;
+        n.aumid = L"TelegramDesktop";
+        n.app = L"Telegram";
+        n.title = L"Анна";
+        n.body = L"Созвон через 10 минут";
+        island_.testNotice(n);
+    }});
+    islandFilm("banner", 18);
+    S.push_back({600, [=]() mutable {
+        const POINT c = island_.testPoint("center");
+        island_.testMouse(WM_MOUSEMOVE, (float)c.x, (float)c.y);
+        island_.testMouse(WM_LBUTTONDOWN, (float)c.x, (float)c.y);
+        island_.testMouse(WM_MOUSEMOVE, (float)c.x + 90, (float)c.y);
+        island_.testMouse(WM_LBUTTONUP, (float)c.x + 90, (float)c.y);
+        island_.testMouse(WM_MOUSELEAVE, -1, -1);
+    }});
+    islandFilm("swipe", 16);
+    S.push_back({800, [=]() mutable {
+        check(island_.testResting(), "after all transitions the island comes to rest");
+        cfg_.islandForTest() = IslandTheme{};
+        island_.testSetMedia(MediaState{});
+        island_.testReset();
+        island_.configChanged();
+    }});
+
+    section("flicker-scan");
+    // Вспышки по кадрам экрана (видео пользователя 02.11: остров на кадр пропадал при открытии снимка экрана). Вспышка — кадр,
+    // который заметно отличается и от предыдущего, и от следующего, а те двое почти одинаковы; анимация так не выглядит — в
+    // ней соседние кадры меняются в одну сторону. Сцены — открыть и закрыть окна оболочки; яркость — по клеткам сетки
+    // 24 × 14 главного монитора (запись — каждая 8-я точка). Найденные кадры — flash-<сцена>-N.png (до, кадр, после)
+    auto flashStart = [=]() mutable {
+        if (bars_.empty()) return;
+        const MonitorInfo& m = bars_.front()->monitor();
+        g_testProbe.start(m.handle, m.rect, 8);
+    };
+    // focus — где проверяемое окно (экран): клетки только там. За окнами у пользователя бывает видео (превью в браузере) —
+    // его кадры тоже «вспыхивают»
+    auto flashScan = [=](const std::string& scene, RECT focus) mutable {
+        g_testProbe.stop();
+        const auto frames = g_testProbe.frames();
+        constexpr int GX = 24, GY = 14;
+        std::array<bool, GX * GY> inFocus{};
+        if (!frames.empty() && !bars_.empty()) {
+            const RECT& mon = bars_.front()->monitor().rect;
+            const int fw = frames.front().w, fh = frames.front().h;
+            InflateRect(&focus, 8, 8);
+            for (int c = 0; c < GX * GY; ++c) {
+                // Клетка c в точках экрана
+                const LONG x0 = mon.left + (c % GX) * fw / GX * 8, x1 = mon.left + ((c % GX) + 1) * fw / GX * 8;
+                const LONG y0 = mon.top + (c / GX) * fh / GY * 8, y1 = mon.top + ((c / GX) + 1) * fh / GY * 8;
+                inFocus[c] = x1 > focus.left && x0 < focus.right && y1 > focus.top && y0 < focus.bottom;
+            }
+        }
+        std::vector<std::array<float, GX * GY>> grid(frames.size());
+        for (size_t i = 0; i < frames.size(); ++i) {
+            const auto& f = frames[i];
+            std::array<float, GX * GY> sum{};
+            std::array<int, GX * GY> n{};
+            for (int y = 0; y < f.h; ++y)
+                for (int x = 0; x < f.w; ++x) {
+                    const uint8_t* p = &f.bgra[((size_t)y * f.w + x) * 4];
+                    const int c = std::min(GX - 1, x * GX / std::max(1, f.w)) + std::min(GY - 1, y * GY / std::max(1, f.h)) * GX;
+                    sum[c] += (float)p[0] + p[1] + p[2];
+                    ++n[c];
+                }
+            for (int c = 0; c < GX * GY; ++c) grid[i][c] = n[c] ? sum[c] / n[c] : 0;
+        }
+        int flashes = 0;
+        std::string at;
+        for (size_t i = 1; i + 1 < frames.size(); ++i) {
+            int cells = 0, cell = -1;
+            for (int c = 0; c < GX * GY; ++c) {
+                if (!inFocus[c]) continue;
+                const float a = std::abs(grid[i][c] - grid[i - 1][c]), b = std::abs(grid[i][c] - grid[i + 1][c]);
+                const float e = std::abs(grid[i - 1][c] - grid[i + 1][c]);
+                if (a > 30 && b > 30 && e < 0.25f * std::min(a, b)) {
+                    ++cells;
+                    if (cell < 0) cell = c;
+                }
+            }
+            if (!cells) continue;
+            ++flashes;
+            if (at.size() < 200) at += " " + std::to_string((int)frames[i].ms) + "ms@" + std::to_string(cell % GX) + "," + std::to_string(cell / GX) + "x" + std::to_string(cells);
+            if (flashes <= 3) {
+                // До, кадр, после — рядом
+                const auto& f = frames[i];
+                std::vector<uint8_t> strip((size_t)f.w * 3 * f.h * 4);
+                for (int k = 0; k < 3; ++k) {
+                    const auto& g = frames[i - 1 + k];
+                    if (g.w != f.w || g.h != f.h) continue;
+                    for (int y = 0; y < f.h; ++y)
+                        memcpy(&strip[((size_t)y * f.w * 3 + (size_t)k * f.w) * 4], &g.bgra[(size_t)y * f.w * 4], (size_t)f.w * 4);
+                }
+                for (size_t q = 3; q < strip.size(); q += 4) strip[q] = 255;
+                writePngFile(dev_, strip, (UINT)f.w * 3, (UINT)f.h, dir + L"flash-" + widen(scene) + L"-" + std::to_wstring(flashes) + L".png");
+            }
+        }
+        note("flicker-scan " + scene + ": " + std::to_string(frames.size()) + " frames" + (at.empty() ? "" : ", flashes at" + at));
+        check(frames.size() > 10 && flashes == 0, "flicker-scan " + scene + ": no single-frame flashes (" + std::to_string(flashes) + ")");
+    };
+    // Остров: музыка в вырезе, раскрытие и обратно, уведомление, громкость
+    S.push_back({100, [=]() mutable {
+        cfg_.islandForTest() = IslandTheme{};
+        cfg_.islandForTest().idle = "always";
+        island_.testReset();
+        island_.configChanged();
+        island_.testSetMedia(islandSong(L"Песня один"));
+        island_.testSetWave(0.6f);
+    }});
+    S.push_back({1200, [=]() mutable { flashStart(); }});
+    S.push_back({300, [=]() mutable { const POINT c = island_.testPoint("center"); island_.testMouse(WM_MOUSEMOVE, (float)c.x, (float)c.y); }});
+    S.push_back({1000, [=]() mutable { island_.testMouse(WM_MOUSELEAVE, -1, -1); }});
+    S.push_back({900, [=]() mutable {
+        Notice n;
+        n.id = 31;
+        n.aumid = L"TelegramDesktop";
+        n.app = L"Telegram";
+        n.title = L"Анна";
+        n.body = L"Созвон через 10 минут";
+        island_.testNotice(n);
+    }});
+    S.push_back({1000, [=]() mutable { island_.showHud(Island::Hud::Volume, 0.5f, false, L""); }});
+    S.push_back({1300, [=]() mutable { flashScan("island", island_.contentRect()); }});
+    // Снимок экрана: панель и отмена
+    S.push_back({200, [=]() mutable { flashStart(); }});
+    S.push_back({300, [=]() mutable { captureKey(0, 0); }});
+    S.push_back({1200, [=]() mutable { captureKey(3, VK_ESCAPE); }});
+    S.push_back({800, [=]() mutable { flashScan("screenshot", island_.contentRect()); }});
+    // Пункт управления, Spotlight, меню строки меню, «Об этом компьютере» — где окно, запоминается, пока оно открыто
+    auto where = std::make_shared<RECT>();
+    S.push_back({200, [=]() mutable { flashStart(); }});
+    S.push_back({300, [=]() mutable { if (!bars_.empty()) toggleControlCenter(bars_.front().get()); }});
+    S.push_back({900, [=]() mutable {
+        *where = cc_.contentRect();
+        if (!bars_.empty() && cc_.isOpen()) toggleControlCenter(bars_.front().get());
+    }});
+    S.push_back({800, [=]() mutable { flashScan("control-center", *where); }});
+    S.push_back({200, [=]() mutable { flashStart(); }});
+    S.push_back({300, [=]() mutable { toggleSpotlight(); }});
+    S.push_back({900, [=]() mutable {
+        *where = spotlight_.contentRect();
+        if (spotlight_.isOpen()) toggleSpotlight();
+    }});
+    S.push_back({800, [=]() mutable { flashScan("spotlight", *where); }});
+    // Меню: сначала как после выбора пункта — открыто, пункт подсвечен, закрыто сразу (так мелькало прошлое меню)
+    S.push_back({200, [=]() mutable { if (!bars_.empty()) menus_.openFromBar(bars_.front().get(), 0); }});
+    S.push_back({500, [=]() mutable {
+        menus_.testKey(VK_UP);
+        menus_.closeAll(false);
+    }});
+    S.push_back({300, [=]() mutable { flashStart(); }});
+    S.push_back({300, [=]() mutable { if (!bars_.empty()) menus_.openFromBar(bars_.front().get(), 0); }});
+    S.push_back({700, [=]() mutable {
+        if (auto* p = menus_.panelAt(0)) *where = p->contentRect();
+        menus_.testKey(VK_ESCAPE);
+    }});
+    S.push_back({700, [=]() mutable { flashScan("menu", *where); }});
+    S.push_back({200, [=]() mutable { flashStart(); }});
+    S.push_back({300, [=]() mutable { runBuiltinAction("about-computer", nullptr, &tracker_); }});
+    S.push_back({900, [=]() mutable {
+        *where = about_.contentRect();
+        about_.hide(true);
+    }});
+    S.push_back({800, [=]() mutable {
+        flashScan("about", *where);
+        cfg_.islandForTest() = IslandTheme{};
+        island_.testSetMedia(MediaState{});
+        island_.testReset();
+        island_.configChanged();
+    }});
+
     section("language");
     // Язык на лету (как после смены в Настройках): строка меню перечитывает настройки — часы сразу на другом языке
     S.push_back({300, [=]() mutable {

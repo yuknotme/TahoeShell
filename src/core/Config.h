@@ -685,6 +685,288 @@ struct SliderTheme {
     float grabSlop = 2; // нажатие ближе стольких pt к ручке берёт ручку (она не прыгает к курсору), дальше — ставит под курсор
 };
 
+// «Остров» (ui/Island; числа и откуда они — config/theme.json → island, docs/motion-spec.md → «Остров»)
+struct IslandTheme {
+    // Поведение — «Системные настройки» → «Остров» (user.json → theme.island)
+    bool enabled = true;
+    std::string idle = "always";         // в простое: always — вырез на месте, hover — выплывает при наведении, events — только для событий
+    std::string openOn = "hover";        // раскрытие: hover — курсором, click — нажатием
+    std::string monitor = "primary";     // primary — на основном мониторе, cursor — на мониторе с курсором
+    std::string size = "medium";         // small | medium | large
+    std::string shelfMode = "copy";      // что делать с файлами, которые забирают с полки: copy | move
+    std::wstring hotkey = L"Ctrl+Alt+Shift+I"; // раскрыть или свернуть с клавиатуры ("" — нет)
+    bool media = true, notifications = true, notifyPreview = true, shelf = true, shelfPersist = true, timer = true, hudVolume = true,
+         hudKeyboard = true, downloads = true, screenshots = true, charging = true, privacy = true, split = true, sounds = true,
+         peekOnTrackChange = true;
+    // Замена системного: баннеры уведомлений Windows выключаются у программ (ShowBanner = 0, с откатом), клавиши громкости
+    // и музыки обрабатывает оболочка — индикатор громкости и медиа-панель Windows не появляются
+    bool replaceBanners = true, replaceVolumeOsd = true;
+    // «Снимок экрана» (ui/CaptureOverlay): Win+Shift+S, Print Screen и Win+Shift+3/4/5 — панель в острове вместо «Ножниц»; куда
+    // сохранять (screenshots | desktop | documents | clipboard — только в буфер), режим (area | window | screen), таймер, с
+    bool captureKeys = true, captureCursor = false;
+    std::string captureSaveTo = "screenshots", captureMode = "area";
+    float captureTimer = 0;
+    float volumeStep = 0.0625f;      // [A] macOS: 16 шагов громкости
+    float volumeFineStep = 0.015625f; // [A] macOS: ⌥⇧ — четверть шага (64 шага)
+    std::vector<std::wstring> notifyBlocked; // AUMID программ, чьи уведомления остров не показывает
+    Color orange{1.0f, 0.624f, 0.039f, 1}, green{0.188f, 0.82f, 0.345f, 1}, red{1.0f, 0.271f, 0.227f, 1}; // [A] системные цвета (тёмное)
+    float compactHeight = 29;
+    float idleWidth = 188;
+    float compactWidth = 216;
+    float privacyWidth = 120;
+    float hudWidth = 290;
+    float layoutWidth = 320;
+    float bannerWidth = 384;
+    float bannerHeight = 72;
+    float shotWidth = 404;
+    float shotHeight = 96;
+    float chargeWidth = 330;
+    float chargeHeight = 56;
+    float peekWidth = 372;
+    float peekHeight = 80;
+    float mediaWidth = 420;
+    float mediaHeight = 172;
+    float shelfWidth = 472, shelfMinWidth = 260;
+    float shelfHeight = 124;
+    float notesWidth = 420;
+    float notesRow = 52;
+    float notesRows = 3;
+    float timerWidth = 420;
+    float timerHeight = 120;
+    float pickerHeight = 96;
+    float dropWidth = 400;
+    float dropHeight = 112;
+    float overflow = 48;
+    float hiddenScale = 0.7f;
+    float shoulder = 8;
+    float radiusCompact = 10;
+    float radiusBanner = 26;
+    float radiusExpanded = 32;
+    float gapPadding = 12;
+    float margin = 16;
+    float hoverGrowWidth = 8;
+    float hoverGrowHeight = 1.5f;
+    float squeeze = 0.965f;
+    float magnet = 26;
+    float bubbleGap = 7;
+    float goo = 11;
+    float blur = 8;
+    float scaleFrom = 0.9f;
+    float shadowOpacity = 0.16f;
+    float shadowSigma = 10;
+    float shadowOffsetY = 4;
+    float shadowRamp = 12; // тень набирается за столько pt роста над закрытым — одна на все виды
+    float rimOpacity = 0.07f;
+    float rimWidth = 1;
+    float contentTop = 32;       // раскрытый: содержимое — ниже полосы выреза
+    float pageDot = 6;
+    float pageDotGap = 8;
+    float pageDotDim = 0.35f;
+    float clearHeight = 22;
+    float clearText = 11;
+    float clearPad = 10;
+    float artCompact = 19;
+    float artCompactRadius = 5;
+    float artCompactX = 9;
+    float art = 56;
+    float artRadius = 12;
+    float textGap = 12;
+    float titleSize = 15;
+    float subtitleSize = 13;
+    float captionSize = 11;
+    float textLineGap = 2;
+    float waveBars = 5;
+    float waveCompactX = 11;
+    float waveCompactHeight = 14;
+    float waveCompactBar = 2.5f;
+    float waveCompactGap = 2;
+    float waveHeight = 22;
+    float waveBar = 3;
+    float waveGap = 2.5f;
+    float waveFloorDb = -62;
+    float waveRangeDb = 52;
+    float waveTiltDb = 3;
+    float waveGamma = 1.2f;
+    float waveMinRange = 0.12f;
+    float progressHeight = 5;
+    float progressHeightHover = 8;
+    float progressHit = 12;
+    float timeSize = 11;
+    float timeWidth = 40;
+    float timeGap = 8;
+    float controlSkipDX = 64;
+    float controlPlaySize = 26;
+    float controlSkipSize = 22;
+    float controlHit = 20;
+    float pressScale = 0.86f;
+    float buttonPressGrow = 0.14f, buttonGlow = 0.42f, buttonPressGlow = 0.6f;
+    float hoverCircle = 0.12f;
+    float disabledAlpha = 0.3f;
+    float button = 32;
+    float buttonIcon = 14;
+    float timerButton = 44;
+    float timerRing = 48;
+    float presetHeight = 44;
+    float capsuleText = 12;
+    float tile = 76;
+    float tileIcon = 48;
+    float tileGap = 4;
+    float tileName = 6;
+    float iconBanner = 40;
+    float iconRadius = 9;
+    float badge = 16;
+    float rowIcon = 32;
+    float photoBadge = 0.45f, photoBadgeOut = 2, photoBadgeGap = 1.5f;
+    float captureWidth = 468, captureHeight = 56, countdownWidth = 248, captureSegment = 40, captureHint = 13;
+    float captureDim = 0.28f, captureTint = 0.22f, captureBorder = 1, captureLabel = 12, captureCorner = 8;
+    float captureGrip = 10, captureHandle = 4, captureShotPad = 16, captureShotText = 13;
+    float timerBig = 34;
+    float ring = 2.6f;
+    float timerRingWidth = 4;
+    float hudBar = 92;
+    float hudBarHeight = 5;
+    float hudIcon = 16;
+    float dot = 6;
+
+    template <class F> void eachFloat(F&& f) {
+        f("compactHeight", compactHeight);
+        f("idleWidth", idleWidth);
+        f("compactWidth", compactWidth);
+        f("privacyWidth", privacyWidth);
+        f("hudWidth", hudWidth);
+        f("layoutWidth", layoutWidth);
+        f("bannerWidth", bannerWidth);
+        f("bannerHeight", bannerHeight);
+        f("shotWidth", shotWidth);
+        f("shotHeight", shotHeight);
+        f("chargeWidth", chargeWidth);
+        f("chargeHeight", chargeHeight);
+        f("peekWidth", peekWidth);
+        f("peekHeight", peekHeight);
+        f("mediaWidth", mediaWidth);
+        f("mediaHeight", mediaHeight);
+        f("shelfWidth", shelfWidth);
+        f("shelfMinWidth", shelfMinWidth);
+        f("shelfHeight", shelfHeight);
+        f("notesWidth", notesWidth);
+        f("notesRow", notesRow);
+        f("notesRows", notesRows);
+        f("timerWidth", timerWidth);
+        f("timerHeight", timerHeight);
+        f("pickerHeight", pickerHeight);
+        f("dropWidth", dropWidth);
+        f("dropHeight", dropHeight);
+        f("overflow", overflow);
+        f("hiddenScale", hiddenScale);
+        f("shoulder", shoulder);
+        f("radiusCompact", radiusCompact);
+        f("radiusBanner", radiusBanner);
+        f("radiusExpanded", radiusExpanded);
+        f("gapPadding", gapPadding);
+        f("margin", margin);
+        f("hoverGrowWidth", hoverGrowWidth);
+        f("hoverGrowHeight", hoverGrowHeight);
+        f("squeeze", squeeze);
+        f("magnet", magnet);
+        f("bubbleGap", bubbleGap);
+        f("goo", goo);
+        f("blur", blur);
+        f("scaleFrom", scaleFrom);
+        f("shadowOpacity", shadowOpacity);
+        f("shadowSigma", shadowSigma);
+        f("shadowOffsetY", shadowOffsetY);
+        f("shadowRamp", shadowRamp);
+        f("rimOpacity", rimOpacity);
+        f("rimWidth", rimWidth);
+        f("contentTop", contentTop);
+        f("pageDot", pageDot);
+        f("pageDotGap", pageDotGap);
+        f("pageDotDim", pageDotDim);
+        f("clearHeight", clearHeight);
+        f("clearText", clearText);
+        f("clearPad", clearPad);
+        f("artCompact", artCompact);
+        f("artCompactRadius", artCompactRadius);
+        f("artCompactX", artCompactX);
+        f("art", art);
+        f("artRadius", artRadius);
+        f("textGap", textGap);
+        f("titleSize", titleSize);
+        f("subtitleSize", subtitleSize);
+        f("captionSize", captionSize);
+        f("textLineGap", textLineGap);
+        f("waveBars", waveBars);
+        f("waveCompactX", waveCompactX);
+        f("waveCompactHeight", waveCompactHeight);
+        f("waveCompactBar", waveCompactBar);
+        f("waveCompactGap", waveCompactGap);
+        f("waveHeight", waveHeight);
+        f("waveBar", waveBar);
+        f("waveGap", waveGap);
+        f("waveFloorDb", waveFloorDb);
+        f("waveRangeDb", waveRangeDb);
+        f("waveTiltDb", waveTiltDb);
+        f("waveGamma", waveGamma);
+        f("waveMinRange", waveMinRange);
+        f("progressHeight", progressHeight);
+        f("progressHeightHover", progressHeightHover);
+        f("progressHit", progressHit);
+        f("timeSize", timeSize);
+        f("timeWidth", timeWidth);
+        f("timeGap", timeGap);
+        f("controlSkipDX", controlSkipDX);
+        f("controlPlaySize", controlPlaySize);
+        f("controlSkipSize", controlSkipSize);
+        f("controlHit", controlHit);
+        f("pressScale", pressScale);
+        f("buttonPressGrow", buttonPressGrow);
+        f("buttonGlow", buttonGlow);
+        f("buttonPressGlow", buttonPressGlow);
+        f("hoverCircle", hoverCircle);
+        f("disabledAlpha", disabledAlpha);
+        f("button", button);
+        f("buttonIcon", buttonIcon);
+        f("timerButton", timerButton);
+        f("timerRing", timerRing);
+        f("presetHeight", presetHeight);
+        f("capsuleText", capsuleText);
+        f("tile", tile);
+        f("tileIcon", tileIcon);
+        f("tileGap", tileGap);
+        f("tileName", tileName);
+        f("iconBanner", iconBanner);
+        f("iconRadius", iconRadius);
+        f("badge", badge);
+        f("rowIcon", rowIcon);
+        f("photoBadge", photoBadge);
+        f("photoBadgeOut", photoBadgeOut);
+        f("photoBadgeGap", photoBadgeGap);
+        f("captureWidth", captureWidth);
+        f("captureHeight", captureHeight);
+        f("countdownWidth", countdownWidth);
+        f("captureSegment", captureSegment);
+        f("captureHint", captureHint);
+        f("captureDim", captureDim);
+        f("captureTint", captureTint);
+        f("captureBorder", captureBorder);
+        f("captureLabel", captureLabel);
+        f("captureCorner", captureCorner);
+        f("captureGrip", captureGrip);
+        f("captureHandle", captureHandle);
+        f("captureShotPad", captureShotPad);
+        f("captureShotText", captureShotText);
+        f("timerBig", timerBig);
+        f("ring", ring);
+        f("timerRingWidth", timerRingWidth);
+        f("volumeStep", volumeStep);
+        f("volumeFineStep", volumeFineStep);
+        f("hudBar", hudBar);
+        f("hudBarHeight", hudBarHeight);
+        f("hudIcon", hudIcon);
+        f("dot", dot);
+    }
+    float sizeScale() const { return size == "small" ? 0.9f : size == "large" ? 1.12f : 1.0f; }
+};
 // Акцент (Оформление → Тема → Цвет): ключ и цвет кружка [M] s5
 struct AccentSwatch {
     std::string key;
@@ -713,6 +995,7 @@ struct Theme {
     TypographyTheme typography;
     DockTheme dock;
     MenuBarTheme menuBar;
+    IslandTheme island;
     MenuTheme menu;
     GlassStyle glassDark, glassLight;
     GlassStyle menuGlassDark, menuGlassLight;
@@ -724,6 +1007,7 @@ struct Theme {
     GlassStyle editSlotGlassDark, editSlotGlassLight;           // пустые ячейки Пункта управления в режиме правки
     GlassStyle editBadgeGlassDark, editBadgeGlassLight;         // кружки «−» у модулей в режиме правки
     GlassStyle switcherGlassDark, switcherGlassLight;           // переключатель программ (Alt+Tab)
+    GlassStyle islandGlass;                                     // кнопки и вкладки «Острова» — тёмное стекло над чёрным
     ControlCenterTheme controlCenter;
     SliderTheme slider;
     GalleryTheme gallery;
@@ -930,6 +1214,25 @@ struct Motion {
     struct {
         SpringParams knobGlass{0.12, 1.0};
     } slider;
+    // «Остров» (ui/Island, docs/motion-spec.md → «Остров»)
+    struct {
+        SpringParams appear{0.40, 0.80}, vanish{0.30, 1.0}, open{0.45, 0.78}, close{0.38, 0.90}, bubble{0.50, 0.70};
+        SpringParams contentIn{0.30, 0.90}, contentOut{0.12, 1.0}, hover{0.15, 0.86}, press{0.08, 1.0}, magnet{0.25, 0.80};
+        SpringParams tile{0.35, 0.75}, artFade{0.30, 1.0}, reduced{0.12, 1.0}, level{0.20, 1.0}, bump{0.30, 0.55};
+        SpringParams captureDim{0.20, 1.0}; // «Снимок экрана»: замёрзший экран темнеет
+        SpringParams captureReady{0.32, 0.82}; // кнопка «Снять» выезжает в панели, когда область выделена
+        SpringParams buttonDown{0.10, 1.0}, buttonUp{0.38, 0.55}; // стеклянная кнопка раздувается под пальцем и пружинит обратно
+        SpringParams captureHandles{0.18, 1.0}; // ручки рамки проявляются, когда область отпустили
+        double hoverDelay = 0.18, leaveDelay = 0.30, revealDelay = 0.06, contentDelay = 0.13, collapseDelay = 0.06, cascade = 0.03;
+        // Хореография: новое содержимое — когда прежнее ушло (contentGone) и форма прошла revealAt пути; сворачивание формы
+        // ждёт, пока уходящее содержимое не станет прозрачнее collapseAt (но не дольше collapseMax)
+        double revealAt = 0.65, contentGone = 0.02, collapseAt = 0.3, collapseMax = 0.16;
+        double bannerHold = 4.5, bannerHoldQueued = 2.2, hudHold = 1.5, peekHold = 3.0, shotHold = 6.0, chargeHold = 2.5, pausedHold = 30.0,
+               goneDelay = 1.0;
+        double downloadStale = 30.0; // загрузка не растёт столько секунд — пауза или брошена: из острова уходит (растёт снова — вернётся)
+        double progressTick = 0.25, notifyPoll = 3.0, notifyPollFast = 1.0, marqueeSpeed = 30.0, marqueePause = 1.5, spin = 1.1;
+        double waveAttack = 0.018, waveRelease = 0.09, waveCeilFall = 1.2, waveFloorRise = 2.4, waveStale = 0.2;
+    } island;
     // «Системные настройки» (src/settings, docs/motion-spec.md → «Системные настройки»)
     struct {
         SpringParams sheetOpen{0.30, 0.90}, sheetClose{0.22, 1.0}; // лист и предупреждение: появление и уход
@@ -1007,6 +1310,8 @@ public:
         theme_.revealDesktopOnClick = reveal;
         theme_.hotCorners = std::move(corners);
     }
+    void setIslandEnabledForTest(bool on) { theme_.island.enabled = on; }
+    IslandTheme& islandForTest() { return theme_.island; } // самопроверка: только в памяти
     void setMenuBarControlsForTest(std::vector<std::string> list) { theme_.menuBar.controls = std::move(list); }
     void setMenuBarControlModeForTest(const std::string& key, std::string mode) { theme_.menuBar.controlModes[key] = std::move(mode); }
     // Самопроверка «Джинна»: эффект включён и окно сворачивается в Dock (или в значок программы), что бы ни стояло в
@@ -1036,6 +1341,7 @@ public:
     const GlassStyle& editSlotGlass() const { return isDark() ? theme_.editSlotGlassDark : theme_.editSlotGlassLight; }
     const GlassStyle& editBadgeGlass() const { return isDark() ? theme_.editBadgeGlassDark : theme_.editBadgeGlassLight; }
     const GlassStyle& switcherGlass() const { return isDark() ? theme_.switcherGlassDark : theme_.switcherGlassLight; }
+    const GlassStyle& islandGlass() const { return theme_.islandGlass; }
     const GlassStyle& prefsColumnGlass(bool active = true) const {
         if (!active) return isDark() ? theme_.prefsColumnGlassDarkInactive : theme_.prefsColumnGlassLightInactive;
         return isDark() ? theme_.prefsColumnGlassDark : theme_.prefsColumnGlassLight;

@@ -53,6 +53,10 @@ LRESULT CALLBACK MenuBar::wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 LRESULT MenuBar::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
+    case WM_NCHITTEST:
+        // Над строкой — «Остров»: мышь ему, а не строке (окна одного потока — Windows спросит следующее под строкой)
+        if (env_.passThrough && env_.passThrough(POINT{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)})) return HTTRANSPARENT;
+        break;
     case WM_MOUSEACTIVATE:
         return MA_NOACTIVATE;
     case WM_LBUTTONDOWN:
@@ -166,6 +170,7 @@ void MenuBar::positionWindow() {
     int monW = monitor_.rect.right - monitor_.rect.left;
     int h = (int)height_;
     SetWindowPos(hwnd_, HWND_TOPMOST, monitor_.rect.left, monitor_.rect.top, monW, h, SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    if (env_.raised) env_.raised(); // строка снова наверху — «Остров» поднимается над ней
     if (!surface_.hwnd()) surface_.create(*env_.dev, hwnd_, monW, h);
     else surface_.resize(monW, h);
     content_.Reset();
@@ -202,6 +207,13 @@ void MenuBar::setFullscreenHidden(bool hidden) {
     if (hidden == fullscreenHidden_) return;
     fullscreenHidden_ = hidden;
     markDirty(); // что делать — решает tick() по режиму автоскрытия
+}
+
+void MenuBar::setCenterGap(float px) {
+    if (px == centerGap_) return;
+    centerGap_ = px;
+    layoutDirty_ = true;
+    markDirty();
 }
 
 void MenuBar::setDesktopActive(bool on) {
@@ -618,6 +630,8 @@ void MenuBar::layout() {
     const auto& mb = env_.cfg->theme().menuBar;
     const float W = (float)surface_.width(), H = height_;
     const float pad = pt(mb.itemPaddingH);
+    // Вырез «Острова»: на него не заходят ни значки, ни заголовки — как у MacBook, перепрыгивают на другую сторону
+    const float gapLeft = (W - centerGap_) * 0.5f, gapRight = gapLeft + centerGap_;
 
     // Справа налево: часы, Пункт управления, Spotlight. Ширина места = «чернила» значка + поля
     status_.clear();
@@ -626,6 +640,7 @@ void MenuBar::layout() {
         StatusSlot s;
         s.kind = kind;
         s.w = contentW + pt(mb.statusSpacing) * 2;
+        if (centerGap_ > 0 && right > gapLeft && right - s.w < gapRight) right = gapLeft;
         s.x = right - s.w;
         s.layout = layout;
         right = s.x;
@@ -685,6 +700,7 @@ void MenuBar::layout() {
         float content = t.logo && design().hasSymbols() ? design().symbolSize("apple.logo", pt(mb.logoFontSize)).width
                                                        : design().measureRaw(f, t.title);
         float w = content + pad * 2;
+        if (centerGap_ > 0 && x < gapRight && x + w > gapLeft) x = gapRight;
         if (x + w > right - pt(16)) break;
         slots_[i].x = x;
         slots_[i].w = w;

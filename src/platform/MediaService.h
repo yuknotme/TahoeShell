@@ -10,12 +10,30 @@ struct MediaState {
     bool has = false;
     std::wstring title, artist, appId;
     bool playing = false;
+    bool canPrevious = false, canNext = false, canSeek = false;
+    double position = 0, duration = 0; // положение и длина трека, с; duration 0 — программа их не сообщает
+    ULONGLONG positionAt = 0;          // когда положение было таким (GetTickCount64)
     std::vector<uint8_t> artwork;  // закодированная картинка обложки (PNG/JPEG) — декодирует UI
     uint64_t artworkSerial = 0;
+    // Обложка, уже разобранная в потоке службы: квадрат из её середины (PBGRA), artSide × artSide; пусто — нет обложки.
+    // На потоке окон разбор большой обложки стоил бы кадров посреди анимации
+    std::vector<uint8_t> artPixels;
+    UINT artSide = 0;
+    float artTint[3] = {1, 1, 1};      // самый живой цвет обложки (sRGB 0..1), белый — обложка бесцветная
+
+    // Положение сейчас: программа сообщает его редко, между сообщениями оно идёт по часам
+    double positionNow() const {
+        if (!playing || !positionAt) return position;
+        const double p = position + (double)(GetTickCount64() - positionAt) / 1000.0;
+        return duration > 0 && p > duration ? duration : p;
+    }
 };
 
+// Самый живой цвет обложки (PBGRA) — цвет волны «Острова», как у Now Playing; бесцветная обложка — out не меняется
+void mediaArtTint(const std::vector<uint8_t>& pbgra, float out[3]);
+
 // «Что сейчас играет» — системное управление медиа Windows (SMTC): Spotify, браузеры, плееры.
-// Свой MTA-поток; изменения → WM_APP_MEDIA окну notify.
+// Свой MTA-поток; изменения → WM_APP_MEDIA окну notify (wParam = 1 — сменилось только положение в треке).
 class MediaService {
 public:
     void start(HWND notify);
@@ -24,10 +42,11 @@ public:
     void playPause();
     void next();
     void previous();
+    void seek(double seconds);
 
 private:
     void worker();
-    enum Cmd { None, PlayPause, Next, Prev };
+    enum Cmd { None, PlayPause, Next, Prev, Seek };
 
     HWND notify_ = nullptr;
     std::thread thread_;
@@ -35,7 +54,8 @@ private:
     std::condition_variable cv_;
     MediaState state_;
     Cmd cmd_ = None;
-    bool refresh_ = true, quit_ = false;
+    double seekTo_ = 0;
+    bool refresh_ = true, timeline_ = false, quit_ = false;
 };
 
 } // namespace tahoe

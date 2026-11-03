@@ -17,11 +17,14 @@
 #include "platform/CaptureVisibility.h"
 #include "platform/InputHooks.h"
 #include "platform/JumpLists.h"
+#include "platform/SystemOverrides.h"
 #include "platform/WindowAnimations.h"
 #include "platform/UiSounds.h"
 #include "settings/WinSettings.h"
 #include "ui/MenuActions.h"
 #include "platform/Monitors.h"
+
+#include <filesystem>
 
 namespace tahoe {
 
@@ -39,6 +42,9 @@ constexpr int kHotkeyQuit = 1;
 constexpr int kHotkeySpotlight = 2;     // сочетание из настроек
 constexpr int kHotkeySpotlightAlt = 3;  // запасное, пока сочетание из настроек занято другой программой
 constexpr int kHotkeyRestart = 4;
+constexpr int kHotkeyIsland = 6;      // раскрыть / свернуть «Остров» (theme.island.hotkey)
+constexpr UINT_PTR kTimerKeyboard = 40; // раскладка меняется у окна чуть позже клавиши
+constexpr UINT_PTR kTimerCaps = 41;
 constexpr UINT_PTR kTimerDockMove = 11;   // курсор задержался у края другого монитора — Dock переезжает (moveDockTo)
 constexpr UINT_PTR kTimerHotkeyRetry = 10; // сочетание Spotlight занято — попробовать снова (событие «освободилось» нет)
 // Проводник перезапустился, сменились мониторы, вышли из сна: рабочую область он пересчитывает не сразу — резерв строки
@@ -157,6 +163,12 @@ void App::createDisplays() {
     };
     env.appWindow = wnd_;
     env.requestFrame = [this] { requestFrame(); };
+    // «Остров» лежит над строкой меню: строка пропускает к нему мышь и, встав наверх заново, поднимает его обратно
+    env.passThrough = [this](POINT p) { return island_.ownsScreenPoint(p); };
+    env.raised = [this] {
+        if (captureOverlay_.isOpen()) captureOverlay_.raise(); // замёрзший экран — над строкой меню, остров — над ним
+        island_.keepOnTop("menu bar raised");
+    };
     for (size_t i = 0; i < monitors_.size(); ++i) {
         if (!monitors_[i].primary && !cfg_.theme().menuBar.allMonitors) continue;
         auto bar = std::make_unique<MenuBar>();
@@ -164,6 +176,7 @@ void App::createDisplays() {
         tracker_.excludeWindow(bar->window());
         bars_.push_back(std::move(bar));
     }
+    syncIsland();
 }
 
 void App::destroyDisplays() {
@@ -174,6 +187,7 @@ void App::destroyDisplays() {
     ghost_.forgetBackdrops();
     ccBar_ = nullptr;
     hud_.forgetBackdrops();
+    island_.forgetBackdrops();
     switcher_.forgetBackdrops();
     stack_.forgetBackdrops();
     trayPopup_.forgetBackdrops();
@@ -688,6 +702,7 @@ bool App::init() {
     taskbarCreatedMsg_ = RegisterWindowMessageW(L"TaskbarCreated");
     gate_.create([this](HWND w, bool foreign) { return onMinimizing(w, foreign); });
     gate_.onTransition = [this](HWND w, LPARAM what) { return onWindowTransition(w, what); };
+    gate_.onCaptureKey = [this](WPARAM what, LPARAM vk) { captureKey(what, vk); };
     InputHooks::get().start(wnd_);
 
     if (!dev_.create()) {
@@ -763,6 +778,7 @@ bool App::init() {
     brightness_.start(wnd_);
     net_.start(wnd_);
     media_.start(wnd_);
+    spectrum_.start(wnd_);
     GlassPopup::Env popupEnv{&dev_, &cfg_, &glass_, [this] { requestFrame(); }};
     cc_.init(popupEnv);
     // Пункт управления подбирали по несжатым снимкам Mac, пересчитывая наш кадр в профиль монитора, — значит, и на экране
@@ -957,6 +973,72 @@ bool App::init() {
     stack_.setIconLoader(&icons_);
     hud_.init(popupEnv);
     hud_.onHidden = [this] { setCcActive(cc_.isOpen()); };
+    island_.init(popupEnv);
+    island_.setServices(Island::Services{&media_, &spectrum_, &icons_, &notices_, &downloadWatch_, &privacyWatch_});
+    island_.initShape(opts_.shaderDir);
+    island_.onGapChanged = [this](HMONITOR monitor, float px) {
+        for (auto& b : bars_)
+            if (b->monitor().handle == monitor) b->setCenterGap(px);
+    };
+    island_.onOpenApp = [this](const std::wstring& appId) { openMediaApp(appId); };
+    island_.onOpenNotice = [this](const Notice& n) { NotificationService::activate(n, wnd_); };
+    island_.onNoticeApp = [this](const std::wstring& aumid) {
+        if (bannersOn_) sysover::suppressBannerFor(aumid); // новая программа: со следующего уведомления — только в острове
+    };
+    island_.onOpenSettings = [this] { showSettings(L"island"); };
+    island_.onMenu = [this](std::vector<MenuItem> items, POINT at) {
+        const HMONITOR h = MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST);
+        for (const MonitorInfo& m : monitors_)
+            if (m.handle == h) menus_.openAt(std::move(items), at, m, backdropFor(h), MenuPlace::Below);
+    };
+    island_.cursorMonitor = [] {
+        POINT c{};
+        GetCursorPos(&c);
+        return MonitorFromPoint(c, MONITOR_DEFAULTTOPRIMARY);
+    };
+    island_.monitorInfo = [this](HMONITOR h) {
+        for (const MonitorInfo& m : monitors_)
+            if (m.handle == h) return m;
+        return MonitorInfo{};
+    };
+    // «Таймер» и «Секундомер» Пункта управления — страница таймера острова, а не «Часы» Windows
+    controls_.intercept = [this](ControlId id) {
+        const auto& t = cfg_.theme().island;
+        if ((id == ControlId::Screenshot || id == ControlId::ScreenshotFull) && captureEnabled()) {
+            // Снимок экрана — в острове; сначала уходит Пункт управления (на снимке его быть не должно)
+            if (cc_.isOpen()) cc_.hide(false);
+            beginCapture(id == ControlId::Screenshot ? 0 : 2, 300);
+            return true;
+        }
+        if (!t.enabled || !t.timer || (id != ControlId::Timer && id != ControlId::Stopwatch)) return false;
+        island_.openPage(Island::Page::Timer);
+        return true;
+    };
+    // «Снимок экрана»: замёрзший экран и панель режимов в острове (src/app/CaptureActions.cpp)
+    captureOverlay_.init(CaptureOverlay::Env{&dev_, &cfg_, [this] { requestFrame(); }, [this] { island_.keepOnTop("capture"); },
+                                             [this] { return island_.visualWindow(); }});
+    captureOverlay_.onPick = [this](const CaptureOverlay::Pick& p) { capturePicked(p); };
+    captureOverlay_.onModeChanged = [this](CaptureOverlay::Mode m) {
+        static const char* names[3] = {"area", "window", "screen"};
+        setCaptureOption("captureMode", Json(std::string(names[(int)m])));
+        island_.captureBar((int)m, (int)cfg_.theme().island.captureTimer);
+    };
+    island_.onCaptureMode = [this](int m) {
+        static const char* names[3] = {"area", "window", "screen"};
+        setCaptureOption("captureMode", Json(std::string(names[std::clamp(m, 0, 2)])));
+        captureOverlay_.setMode((CaptureOverlay::Mode)std::clamp(m, 0, 2));
+        island_.captureBar(m, (int)cfg_.theme().island.captureTimer);
+    };
+    island_.onCaptureTimer = [this](int seconds) {
+        setCaptureOption("captureTimer", Json((double)seconds));
+        // Режим — тот, что на экране (Win+Shift+4 открывает область, даже если в настройках другой)
+        island_.captureBar(captureOverlay_.isOpen() ? (int)captureOverlay_.mode() : captureMode(), seconds);
+    };
+    island_.onCaptureOptions = [this](POINT at) { captureOptions(at); };
+    island_.onCaptureCancel = [this] { cancelCapture(); };
+    island_.onCaptureShoot = [this] { captureOverlay_.shoot(); };
+    captureOverlay_.onReady = [this](bool on) { island_.captureReady(on); };
+    syncIslandServices();
     // Переключатель программ (Alt+Tab ≈ Cmd+Tab): клавиши — из хука, программы и значки — из Dock
     switcher_.init(popupEnv);
     switcher_.onActivate = [this](const AppSwitcher::App& a) { activateSwitcherApp(a); };
@@ -1177,6 +1259,14 @@ void App::shutdown() {
     dim_.destroy();
     cc_.destroy();
     hud_.destroy();
+    cancelCapture();
+    captureOverlay_.destroy();
+    InputHooks::get().setCaptureKeys(false);
+    island_.shutdown();
+    island_.destroy();
+    // Что меняли в Windows ради острова — как было (баннеры уведомлений); хук клавиш уходит вместе с InputHooks
+    if (bannersOn_) sysover::restoreBanners();
+    bannersOn_ = false;
     switcher_.destroy();
     spotlight_.destroy();
     clipboard_.stop();
@@ -1208,6 +1298,10 @@ void App::shutdown() {
     desktopMenu_.shutdown();
     uiamenu::Reader::get().stop();
     finder::stop();
+    spectrum_.stop();
+    notices_.stop();
+    downloadWatch_.stop();
+    privacyWatch_.stop();
     media_.stop();
     net_.stop();
     brightness_.stop();
@@ -1325,6 +1419,8 @@ void App::frame() {
     anim |= gallery_.tick(dt);
     anim |= ghost_.tick(dt);
     anim |= hud_.tick(dt);
+    if (MenuBar* bar = barFor(island_.monitorHandle())) island_.setSuppressed(!bar->barShown()); // строка меню уехала — вырез с ней
+    anim |= island_.tick(dt);
     anim |= switcher_.tick(dt);
     anim |= spotlight_.tick(dt);
     anim |= stack_.tick(dt);
@@ -1335,6 +1431,7 @@ void App::frame() {
     anim |= quickLook_.tick(dt);
     anim |= transition_.tick();
     anim |= expose_.tick(dt);
+    anim |= captureOverlay_.tick(dt);
     // Режим правки Пункта управления: экран темнеет вместе с появлением пустых ячеек, над затемнением — только
     // Пункт управления, галерея и элемент «в руке»
     dim_.set(cc_.editDim(), [this] {
@@ -1355,6 +1452,7 @@ void App::frame() {
     gallery_.render();
     ghost_.render();
     hud_.render();
+    island_.render();
     switcher_.render();
     spotlight_.render();
     stack_.render();
@@ -1365,6 +1463,7 @@ void App::frame() {
     quickLook_.render();
     transition_.render();
     expose_.render();
+    captureOverlay_.render();
 
     part("other renders");
     LARGE_INTEGER end;
@@ -1386,10 +1485,11 @@ void App::frame() {
             statTime_ = statWork_ = statWorkMax_ = 0;
         }
     }
-    bool pending = std::any_of(extraDocks_.begin(), extraDocks_.end(), [](auto& d) { return d->needsRender(); }) || dock_.needsRender() || menus_.needsRender() || cc_.needsRender() || hud_.needsRender() || spotlight_.needsRender() ||
+    bool pending = std::any_of(extraDocks_.begin(), extraDocks_.end(), [](auto& d) { return d->needsRender(); }) || dock_.needsRender() || menus_.needsRender() || cc_.needsRender() || hud_.needsRender() || island_.needsRender() || spotlight_.needsRender() ||
                    switcher_.needsRender() ||
                    stack_.needsRender() || trayPopup_.needsRender() || gallery_.needsRender() || ghost_.needsRender() ||
-                   viewOptions_.needsRender() || quickLook_.needsRender() || about_.needsRender() || expose_.needsRender();
+                   viewOptions_.needsRender() || quickLook_.needsRender() || about_.needsRender() || expose_.needsRender() ||
+                   captureOverlay_.needsRender();
     for (auto& w : infos_) pending |= w->needsRender();
     for (auto& b : bars_) pending |= b->needsRender();
     // FPS-оверлей держит часы запущенными — иначе в простое кадров нет вовсе
@@ -1405,6 +1505,8 @@ void App::reloadConfig() {
     applyAppleIconSettings(cfg_);
     syncAppStoreIcons();
     design().reload();
+    island_.configChanged();
+    syncIslandServices();
     uisound::setEnabled(cfg_.theme().uiSounds, cfg_.theme().volumeFeedback);
     if (cfg_.theme().captureVisible != wasVisible) {
         // Видимость на скриншотах сменилась — меняем и окна, и источник фона для стекла
@@ -1415,6 +1517,7 @@ void App::reloadConfig() {
     if (CompareFileTime(&t, &shaderTime_) != 0) {
         shaderTime_ = t;
         glass_.reloadShader();
+        island_.reloadShader();
     }
     menus_.closeAll(false);
     provider_.load(opts_.configDir, &cfg_, &tracker_);
@@ -1516,7 +1619,7 @@ bool App::onShellCommand(const std::string& json) {
     // Список значков трея нужен настройкам сразу (они читают файл после ответа) — пишется здесь же: только чтение
     if (cmd == "exportTray") return exportTray(widen(j["path"].str("")));
     if (cmd != "reload" && cmd != "editControls" && cmd != "quit" && cmd != "restart" && cmd != "trayPin" && cmd != "desktopIcons" && cmd != "dockLive" &&
-        cmd != "prepareMinimize")
+        cmd != "prepareMinimize" && cmd != "screenshot")
         return false;
     // Остальное — после WM_COPYDATA: он приходит и посреди ожидания COM, когда наш код может быть на полпути
     PostMessageW(wnd_, WM_APP_SHELLCMD, 0, (LPARAM) new std::string(json));
@@ -1545,6 +1648,11 @@ void App::runShellCommand(const std::string& json) {
         }
     } else if (cmd == "editControls") {
         startEditingControls();
+    } else if (cmd == "screenshot") {
+        // TahoeShell.exe --screenshot [0|1|2|cancel]
+        const int how = (int)j["how"].num(0);
+        if (how == 3) cancelCapture();
+        else if (captureEnabled()) beginCapture(how);
     } else if (cmd == "quit") {
         PostMessageW(wnd_, WM_CLOSE, 0, 0);
     } else if (cmd == "restart") {
@@ -1767,6 +1875,7 @@ void App::runSpotlightAction(const std::string& action) {
         return;
     }
     if (action == "tahoe-settings") showSettings(L"dock");
+    else if (action == "screenshot" && captureEnabled()) beginCapture(0, 300); // сначала уходит Spotlight
     else if (action == "screenshot") sendKeys(parseKeys(L"Win+Shift+S"));
     else runBuiltinAction(action, GetForegroundWindow(), &tracker_);
 }
@@ -2071,11 +2180,122 @@ void App::controlsStateChanged() {
     cc_.devicesChanged();
 }
 
-void App::showVolumeHud() {
-    if (bars_.empty()) return;
+MenuBar* App::primaryBar() const {
+    if (bars_.empty()) return nullptr;
     MenuBar* bar = bars_.front().get();
     for (auto& b : bars_)
         if (b->monitor().primary) bar = b.get();
+    return bar;
+}
+
+MenuBar* App::barFor(HMONITOR monitor) const {
+    for (auto& b : bars_)
+        if (b->monitor().handle == monitor) return b.get();
+    return primaryBar();
+}
+
+void App::syncIsland() {
+    MenuBar* bar = primaryBar();
+    if (!bar) return;
+    island_.setMonitor(bar->monitor());
+}
+
+void App::syncIslandServices() {
+    // Источники «Острова» работают, только пока их функции включены
+    const auto& t = cfg_.theme().island;
+    const bool notices = t.enabled && t.notifications, downloads = t.enabled && t.downloads, privacy = t.enabled && t.privacy;
+    if (notices && !noticesOn_) notices_.start(wnd_, cfg_.motion().island.notifyPoll);
+    if (!notices && noticesOn_) notices_.stop();
+    // Баннеры Windows выключены — их появление больше не будит сверку списка: сверка чаще (другого события у программы без
+    // пакета нет — docs/architecture.md → «Остров»)
+    if (notices) notices_.setPoll(notices && t.replaceBanners && systemTouchAllowed() ? cfg_.motion().island.notifyPollFast : cfg_.motion().island.notifyPoll);
+    if (downloads && !downloadsOn_) downloadWatch_.start(wnd_);
+    if (!downloads && downloadsOn_) downloadWatch_.stop();
+    if (privacy && !privacyOn_) privacyWatch_.start(wnd_);
+    if (!privacy && privacyOn_) privacyWatch_.stop();
+    noticesOn_ = notices;
+    downloadsOn_ = downloads;
+    privacyOn_ = privacy;
+    InputHooks::get().setIslandKeys(t.enabled && t.hudKeyboard);
+    // Замена системного (platform/SystemOverrides): баннеры Windows — у программ выключены, пока остров показывает уведомления
+    // сам; клавиши громкости и музыки — у оболочки (индикатор громкости Windows не появляется). Выключили — как было
+    const bool banners = notices && t.replaceBanners && systemTouchAllowed();
+    if (banners && !bannersOn_) sysover::applyBanners();
+    if (!banners && (bannersOn_ || (systemTouchAllowed() && sysover::bannersOverridden()))) sysover::restoreBanners();
+    bannersOn_ = banners;
+    InputHooks::get().setMediaKeys(t.replaceVolumeOsd && systemTouchAllowed());
+    // Снимок экрана в острове: Win+Shift+S и Print Screen — наши, пока функция включена (выключили — снова «Ножницы»)
+    InputHooks::get().setCaptureKeys(captureEnabled() && systemTouchAllowed());
+    if (!captureEnabled() && captureState_ != CaptureState::Idle) cancelCapture();
+    syncCaptureGate(); // над окнами администратора — помощник администратора
+    // Сочетание «раскрыть остров»
+    UnregisterHotKey(wnd_, kHotkeyIsland);
+    if (t.enabled && !t.hotkey.empty()) {
+        const KeyCombo k = parseKeys(t.hotkey);
+        const UINT mods = (k.ctrl ? MOD_CONTROL : 0) | (k.alt ? MOD_ALT : 0) | (k.shift ? MOD_SHIFT : 0) | (k.win ? MOD_WIN : 0) | MOD_NOREPEAT;
+        if (k.valid() && !RegisterHotKey(wnd_, kHotkeyIsland, mods, k.vk)) TLOG("island: hotkey %s is busy", narrow(t.hotkey).c_str());
+    }
+}
+
+void App::keyboardChanged(WPARAM what) {
+    SetTimer(wnd_, what == 1 ? kTimerCaps : kTimerKeyboard, 80, nullptr);
+}
+
+bool App::systemTouchAllowed() const { return opts_.selfTestDir.empty() && opts_.snapshotPath.empty(); }
+
+void App::mediaKey(DWORD vk, bool fine) {
+    const auto& t = cfg_.theme().island;
+    mediaKeyAt_ = GetTickCount64();
+    switch (vk) {
+    case VK_VOLUME_UP:
+    case VK_VOLUME_DOWN: {
+        // [A] Шаги macOS: 1/16 громкости (⌥⇧ — 1/64), по сетке шагов; «громче» снимает «без звука»
+        const float step = std::clamp(fine ? t.volumeFineStep : t.volumeStep, 0.005f, 0.5f);
+        const float steps = std::round(1.0f / step);
+        const float was = audio_.volume();
+        const float v = std::clamp(std::round(was * steps) + (vk == VK_VOLUME_UP ? 1.0f : -1.0f), 0.0f, steps) / steps;
+        if (vk == VK_VOLUME_UP && audio_.muted()) audio_.setMuted(false);
+        if (std::abs(v - was) > 0.0001f) audio_.setVolume(v);
+        uisound::volumeFeedback();
+        // Свои изменения громкости AudioService подсказкой не отмечает (WM_APP_AUDIO 1 — это ползунок Пункта управления):
+        // подсказка — отсюда, и когда громкость упёрлась в 0 или 100 % (у Mac — тоже)
+        if (!cc_.isOpen()) showVolumeHud();
+        break;
+    }
+    case VK_VOLUME_MUTE:
+        audio_.setMuted(!audio_.muted());
+        if (!cc_.isOpen()) showVolumeHud();
+        break;
+    case VK_MEDIA_PLAY_PAUSE:
+    case VK_MEDIA_STOP: media_.playPause(); break;
+    case VK_MEDIA_NEXT_TRACK: media_.next(); break;
+    case VK_MEDIA_PREV_TRACK: media_.previous(); break;
+    default: break;
+    }
+}
+
+bool App::openMediaApp(const std::wstring& appId) {
+    // Windows называет программу по-разному: AppUserModelID («…ZuneMusic»), имя exe («Spotify.exe»), часть имени («Chrome»)
+    const std::wstring id = toLower(appId);
+    for (const TrackedWindow& w : tracker_.windows()) {
+        const std::wstring exe = std::filesystem::path(w.app.exePath).stem().wstring();
+        if (toLower(w.app.aumid) == id || (!exe.empty() && id.find(toLower(exe)) != std::wstring::npos)) {
+            activateWindow(w.hwnd);
+            return true;
+        }
+    }
+    return false;
+}
+
+void App::showVolumeHud() {
+    MenuBar* bar = primaryBar();
+    if (!bar) return;
+    // Громкость — в «Острове» (как у острова iPhone), если так выбрано
+    const auto& it = cfg_.theme().island;
+    if (it.enabled && it.hudVolume) {
+        island_.showHud(Island::Hud::Volume, audio_.volume(), audio_.muted(), audio_.deviceName());
+        return;
+    }
     RECT icon = bar->statusScreenRect(MenuBar::Status::ControlCenter);
     POINT anchor{(icon.left + icon.right) / 2, bar->screenBottom() + (LONG)std::round(cfg_.theme().controlCenter.offsetY * bar->scale())};
     hud_.showVolume(anchor, bar->monitor(), bar->backdrop(), audio_.volume(), audio_.muted(), audio_.deviceName());
@@ -2137,6 +2357,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         // Новый Проводник не знает наш резерв места: развёрнутые окна дошли бы до края экрана, под строку меню и Dock
         AppBar::verifyAll("taskbar created");
         SetTimer(wnd_, kTimerAppBarCheck, kAppBarCheckMs, nullptr);
+        island_.keepOnTop("explorer restarted"); // новая панель задач Проводника — «поверх всех» и выше нас
         return 0;
     }
     switch (msg) {
@@ -2158,16 +2379,19 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_APP_HOT_CORNER:
         InputHooks::get().acknowledge();
+        if (captureState_ != CaptureState::Idle) return 0; // снимают экран — углы и края молчат (иначе Dock встал бы над замёрзшим экраном)
         hotCorner((int)wp, lp != 0);
         return 0;
     case WM_APP_TOP_EDGE: {
         InputHooks::get().acknowledge();
+        if (captureState_ != CaptureState::Idle) return 0;
         const POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         for (auto& b : bars_) b->edgeHover(wp != 0 && PtInRect(&b->monitor().rect, p));
         return 0;
     }
     case WM_APP_DOCK_EDGE: {
         InputHooks::get().acknowledge();
+        if (wp && captureState_ != CaptureState::Idle) return 0; // снимают экран — спрятанный Dock не выезжает
         const size_t zone = wp ? (size_t)wp - 1 : SIZE_MAX;
         Dock* touched = zone < dockEdgeDocks_.size() ? dockEdgeDocks_[zone] : nullptr;
         forDocks([touched](Dock& d) { d.edgeTouch(&d == touched); });
@@ -2228,17 +2452,64 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             cc_.audioSessionsChanged(); // программа начала / перестала звучать — «Громкость программ»
             return 0;
         }
-        if (wp == 2) audio_.attachDefault();
-        else if (wp == 0 && !cc_.isOpen()) {
+        if (wp == 2) {
+            audio_.attachDefault();
+            spectrum_.deviceChanged();
+        } else if (wp == 0 && !cc_.isOpen()) {
             showVolumeHud(); // громкость меняли клавишами или другой программой
-            // Сигнал громкости — только на клавиши (как у Mac), не на изменения из других программ
-            if ((GetAsyncKeyState(VK_VOLUME_UP) | GetAsyncKeyState(VK_VOLUME_DOWN)) & 0x8000) uisound::volumeFeedback();
+            // Сигнал громкости — только на клавиши (как у Mac), не на изменения из других программ; клавиши, которые взяла
+            // оболочка (mediaKey), сигнал уже дали
+            if (GetTickCount64() - mediaKeyAt_ > 400 && ((GetAsyncKeyState(VK_VOLUME_UP) | GetAsyncKeyState(VK_VOLUME_DOWN)) & 0x8000))
+                uisound::volumeFeedback();
         }
         cc_.invalidate();
         for (auto& b : bars_) b->controlsChanged(); // «Звук» в строке меню — символ по громкости
         gallery_.refresh();
         return 0;
+    case WM_APP_SPECTRUM:
+        island_.spectrumChanged();
+        return 0;
+    case WM_APP_NOTIFY:
+        if (wp == 2) {
+            // Уведомление не знает, куда вести (или активатор отказал): программу — вперёд, не запущена — запустить
+            std::unique_ptr<std::wstring> aumid(reinterpret_cast<std::wstring*>(lp));
+            if (aumid && !openMediaApp(*aumid))
+                ShellExecuteW(nullptr, L"open", (L"shell:AppsFolder\\" + *aumid).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            return 0;
+        }
+        island_.noticesChanged(wp == 1);
+        return 0;
+    case WM_APP_DOWNLOAD:
+        island_.downloadsChanged();
+        return 0;
+    case WM_APP_PRIVACY:
+        island_.privacyChanged();
+        return 0;
+    case WM_APP_KEYBOARD:
+        // Разобрано — иначе страховка хука через 1,5 с сочла бы интерфейс зависшим и отдала бы Windows все клавиши
+        // (Win+Shift+S открывал «Ножницы» после каждого отпускания Shift или Win)
+        InputHooks::get().acknowledge();
+        keyboardChanged(wp);
+        return 0;
+    case WM_APP_MEDIAKEY:
+        InputHooks::get().acknowledge();
+        mediaKey((DWORD)wp, lp == 1);
+        return 0;
+    case WM_APP_CAPTURE_KEY:
+        captureKey(wp, lp);
+        return 0;
+    case WM_APP_CAPTURE: {
+        std::unique_ptr<std::vector<FrozenScreen>> frames(reinterpret_cast<std::vector<FrozenScreen>*>(lp));
+        if (frames) captureFrozen(wp, *frames);
+        return 0;
+    }
+    case WM_APP_CAPTURE_SAVED:
+        captureSaved(lp);
+        return 0;
     case WM_APP_MEDIA:
+        island_.mediaChanged(wp == 1);
+        if (wp == 1) return 0; // только положение в треке — оно нужно одному «Острову»
+        InputHooks::get().setMediaSession(media_.state().has); // клавиши музыки — оболочке, пока есть что переключать
         cc_.mediaChanged();
         gallery_.refresh();
         for (auto& b : bars_) b->controlsChanged(); // «Исполняется», «Звук» «во время использования» — появляются, пока играет
@@ -2251,10 +2522,14 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         gallery_.refresh();
         return 0;
     case WM_POWERBROADCAST:
-        if (wp == PBT_APMPOWERSTATUSCHANGE) controlsStateChanged(); // заряд, питание от сети — «Аккумулятор»
+        if (wp == PBT_APMPOWERSTATUSCHANGE) {
+            controlsStateChanged(); // заряд, питание от сети — «Аккумулятор»
+            island_.powerChanged(); // подключили зарядку, заряд кончается — баннер острова
+        }
         if (wp == PBT_APMRESUMEAUTOMATIC) {
             brightness_.reprobe(); // после сна монитор отвечает на DDC/CI заново
             SetTimer(wnd_, kTimerAppBarCheck, kAppBarCheckMs, nullptr);
+            island_.keepOnTop("resume");
         }
         return TRUE;
     case WM_APP_DEVICES:
@@ -2305,18 +2580,46 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         icons_.deliver([this](uint64_t id, IconImage img) {
             bool dock = false;
             forDocks([&](Dock& d) { dock = dock || d.onIconReady(id, img); });
-            if (!dock && !stack_.onIconReady(id, img)) spotlight_.onIconReady(id, img);
+            if (!dock && !island_.iconReady(id, img) && !stack_.onIconReady(id, img)) spotlight_.onIconReady(id, img);
         });
         return 0;
     case WM_HOTKEY:
         if (wp == kHotkeyQuit) PostMessageW(wnd_, WM_CLOSE, 0, 0);
         if (wp == kHotkeyRestart) restart();
         if (wp == kHotkeySpotlight || wp == kHotkeySpotlightAlt) toggleSpotlight();
+        if (wp == kHotkeyIsland) island_.toggleFromKeyboard();
         return 0;
     case WM_TIMER:
+        if (captureTimer(wp)) return 0;
         if (wp == kTimerReload) {
             KillTimer(wnd_, kTimerReload);
             reloadConfig();
+        } else if (wp == kTimerKeyboard || wp == kTimerCaps) {
+            KillTimer(wnd_, wp);
+            // Состояние клавиатуры — у активного окна (у потока оболочки оно своё): на миг присоединиться к его вводу
+            HWND fg = GetForegroundWindow();
+            const DWORD tid = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
+            if (wp == kTimerCaps) {
+                const DWORD self = GetCurrentThreadId();
+                const bool attached = tid && tid != self && AttachThreadInput(self, tid, TRUE);
+                const bool on = (GetKeyState(VK_CAPITAL) & 1) != 0;
+                if (attached) AttachThreadInput(self, tid, FALSE);
+                island_.showHud(Island::Hud::CapsLock, on ? 1.0f : 0.0f, false, on ? lang::tr(L"Caps Lock включён") : lang::tr(L"Caps Lock выключен"));
+            } else if (tid) {
+                const HKL hkl = GetKeyboardLayout(tid);
+                auto seen = layouts_.find(tid);
+                if (seen != layouts_.end() && seen->second != hkl) {
+                    wchar_t locale[LOCALE_NAME_MAX_LENGTH]{}, name[128]{};
+                    if (LCIDToLocaleName(MAKELCID(LOWORD((UINT_PTR)hkl), SORT_DEFAULT), locale, LOCALE_NAME_MAX_LENGTH, 0) &&
+                        GetLocaleInfoEx(locale, LOCALE_SNATIVELANGUAGENAME, name, 128)) {
+                        std::wstring s = name;
+                        if (!s.empty()) s[0] = (wchar_t)towupper(s[0]);
+                        island_.showHud(Island::Hud::Layout, 0, false, s);
+                    }
+                }
+                if (layouts_.size() > 256) layouts_.clear();
+                layouts_[tid] = hkl;
+            }
         } else if (wp == kTimerDockMove) {
             KillTimer(wnd_, kTimerDockMove);
             if (HMONITOR to = dockMoveTo_) {
@@ -2389,6 +2692,79 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
                 switcherMonitor_ = dockMonitor_;
                 switcher_.begin(std::move(apps), dockMonitor_, backdropFor(dockMonitor_.handle), 1);
             }
+            // «Остров» с примером: своя «музыка», уведомления, полка — системные не мешают
+            if (!opts_.openIsland.empty()) {
+                MediaState demo;
+                demo.has = demo.playing = demo.canPrevious = demo.canNext = demo.canSeek = true;
+                demo.title = lang::tr(L"Тестовая песня с длинным названием");
+                demo.artist = lang::tr(L"Исполнитель");
+                demo.position = 72;
+                demo.duration = 214;
+                demo.positionAt = GetTickCount64();
+                demo.artworkSerial = 1;
+                if (!opts_.islandArt.empty()) island_.testSetArtFile(opts_.islandArt, demo);
+                island_.testReset();
+                island_.testSetMedia(std::move(demo));
+                island_.testReset();
+                island_.testSetWave(0.8f);
+                const std::wstring& v = opts_.openIsland;
+                const std::wstring exe = exeDir() + L"\\TahoeShell.exe";
+                if (v == L"shelf" || v == L"drop") island_.testShelfAdd({exe, opts_.configDir, opts_.configDir + L"\\theme.json"});
+                if (v == L"notices" || v == L"banner") {
+                    Notice anna;
+                    anna.id = 1;
+                    anna.aumid = L"TelegramDesktop";
+                    anna.app = L"Telegram";
+                    anna.title = lang::tr(L"Анна");
+                    anna.body = lang::tr(L"Созвон через 10 минут, ссылку пришлю сюда");
+                    anna.time = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+                    // --island-art — и фото Анны: так Telegram кладёт фото отправителя (круг)
+                    if (!opts_.islandArt.empty()) noticePhotoFromFile(opts_.islandArt, true, anna);
+                    island_.testNotice(anna);
+                    if (v == L"notices") {
+                        Notice n;
+                        n.id = 2;
+                        n.aumid = L"com.squirrel.Discord.Discord";
+                        n.app = L"Discord";
+                        n.title = lang::tr(L"Сервер · общий");
+                        n.body = lang::tr(L"Кто сегодня играет?");
+                        n.time = anna.time;
+                        island_.testNotice(n);
+                        island_.testReset();
+                        island_.testNotice(n);
+                        island_.testNotice(anna);
+                    }
+                }
+                if (v == L"timer" || v == L"split") island_.testTimer(4 * 60 + 59);
+                if (v == L"capture" || v == L"countdown" || v == L"capture-ready") island_.captureBar(0, 5); // панель снимка экрана (без замёрзшего экрана)
+                if (v == L"capture-ready") island_.captureReady(true); // область выделена — «Снять»
+                if (v == L"countdown") island_.captureCountdown(5);
+                if (v == L"hud") island_.showHud(Island::Hud::Volume, 0.62f, false, L"");
+                if (v == L"download") {
+                    DownloadItem d;
+                    d.key = L"demo";
+                    d.name = L"Tahoe.zip";
+                    d.bytes = 34u << 20;
+                    d.changedAt = GetTickCount64();
+                    island_.testDownload(d);
+                }
+                using V = Island::View;
+                using P = Island::Page;
+                if (v == L"expanded" || v == L"media") island_.testOpen(V::Expanded, P::Media);
+                else if (v == L"shelf") island_.testOpen(V::Expanded, P::Shelf);
+                else if (v == L"notices") island_.testOpen(V::Expanded, P::Notices);
+                else if (v == L"timer" || v == L"picker") island_.testOpen(V::Expanded, P::Timer);
+                else if (v == L"drop") island_.testOpen(V::Drop);
+                else if (v == L"peek") {
+                    MediaState next;
+                    next.has = next.playing = true;
+                    next.title = lang::tr(L"Следующая песня");
+                    next.artist = lang::tr(L"Исполнитель");
+                    next.artworkSerial = 1;
+                    if (!opts_.islandArt.empty()) island_.testSetArtFile(opts_.islandArt, next);
+                    island_.testSetMedia(std::move(next));
+                } else island_.testOpen(V::Compact);
+            }
             // Пункт управления (сравнение с Mac на тех же обоях): сетка — сразу, подробная панель — когда сетка встала
             if (!opts_.openCc.empty() && !bars_.empty()) {
                 if (!cc_.isOpen()) toggleControlCenter(bars_.front().get());
@@ -2447,7 +2823,8 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             const bool cc = cc_.isOpen();
             const bool sw = switcher_.panelShown();
             const bool about = about_.isOpen();
-            auto remaining = std::make_shared<int>((sub ? 4 : 3) + (cc ? 1 : 0) + (sw ? 1 : 0) + (about ? 1 : 0));
+            const bool island = island_.isOpen();
+            auto remaining = std::make_shared<int>((sub ? 4 : 3) + (cc ? 1 : 0) + (sw ? 1 : 0) + (about ? 1 : 0) + (island ? 1 : 0));
             if (opts_.exitAfter) SetTimer(wnd_, kTimerSnapshotQuit, 5000, nullptr);
             auto done = [this, remaining] {
                 if (--*remaining == 0 && opts_.exitAfter) PostMessageW(wnd_, WM_CLOSE, 0, 0);
@@ -2470,6 +2847,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
                 }
             }
             if (about) about_.requestSnapshot(base + L"-about.png", done);
+            if (island) island_.requestSnapshot(base + L"-island.png", done);
             if (cc) {
                 cc_.requestSnapshot(base + L"-cc.png", done);
                 if (FILE* f = nullptr; _wfopen_s(&f, (base + L"-cc.txt").c_str(), L"w") == 0 && f) {

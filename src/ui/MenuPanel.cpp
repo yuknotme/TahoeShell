@@ -165,7 +165,11 @@ void MenuPanel::open(std::vector<MenuItem> items, POINT anchor, int flipRightX, 
     open_ = true;
     opacity_.snap(0);
     opacity_.setTarget(1, env_.cfg->motion().menu.open);
-    ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+    // [M] flicker-scan: на экран — только со своим первым кадром. Закрытое сразу (выбрали пункт) меню прячется с прошлой
+    // картинкой в полную непрозрачность, после смены размера поверхность пуста — композитор успевал показать это кадром
+    // раньше нового: при открытии мелькало прошлое меню с подсвеченным пунктом
+    if (IsWindowVisible(hwnd_)) ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+    else showPending_ = true;
     markDirty();
 }
 
@@ -178,6 +182,7 @@ void MenuPanel::replace(std::vector<MenuItem> items, POINT anchor, int flipRight
 void MenuPanel::close(bool animated) {
     if (!open_ && !visible()) return;
     open_ = false;
+    showPending_ = false;
     blinkDone_ = nullptr;
     if (animated) {
         opacity_.setTarget(0, env_.cfg->motion().menu.close);
@@ -261,7 +266,7 @@ bool MenuPanel::tick(double dt) {
 }
 
 void MenuPanel::render() {
-    if (!dirty_ || !hwnd_ || !surface_.hwnd() || !IsWindowVisible(hwnd_)) {
+    if (!dirty_ || !hwnd_ || !surface_.hwnd() || (!IsWindowVisible(hwnd_) && !showPending_)) {
         dirty_ = false;
         return;
     }
@@ -392,6 +397,10 @@ void MenuPanel::render() {
         }
     }
     surface_.present();
+    if (showPending_) {
+        showPending_ = false; // первый кадр отдан композитору — теперь окно на экран
+        ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+    }
 }
 
 } // namespace tahoe

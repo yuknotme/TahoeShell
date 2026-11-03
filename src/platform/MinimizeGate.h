@@ -14,6 +14,10 @@ public:
     bool create(std::function<LRESULT(HWND, bool)> onMinimizing);
     // Окно вот-вот появится или исчезнет: (окно, tahoehook::Transition) → ответ крючку (ui/WindowTransition)
     std::function<LRESULT(HWND, LPARAM)> onTransition;
+    // Сочетание снимка экрана над окном администратора — от помощника администратора (hook/HookProtocol.h, kCaptureKeyMessage):
+    // (что, VK) — как WM_APP_CAPTURE_KEY. setCaptureFlags — что ему брать (tahoehook::CaptureFlags, свойство шлюза)
+    std::function<void(WPARAM, LPARAM)> onCaptureKey;
+    void setCaptureFlags(UINT_PTR flags);
     void destroy();
     void startHosts();                  // помощники (обычные; и администратора — если его задание создано)
     static bool elevatedInstalled();    // задание помощника администратора есть
@@ -25,7 +29,8 @@ public:
 private:
     static LRESULT CALLBACK wndProc(HWND, UINT, WPARAM, LPARAM);
     HWND hwnd_ = nullptr;
-    UINT message_ = 0, transition_ = 0;
+    UINT message_ = 0, transition_ = 0, captureKey_ = 0;
+    UINT_PTR captureFlags_ = 0;
     std::function<LRESULT(HWND, bool)> onMinimizing_;
     HMODULE dll_ = nullptr;
     struct OwnHooks {

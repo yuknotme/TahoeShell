@@ -259,6 +259,77 @@ std::wstring hookCopy(const std::wstring& src, const std::wstring& dataDir) {
     return dst;
 }
 
+// ─── «Снимок экрана» над окнами администратора (HookProtocol.h → kCaptureKeyMessage) ───
+// Хук клавиатуры оболочки нажатий в окна администратора не видит: Win+Shift+S там доставался «Ножницам». Здесь (права
+// администратора) — свой хук: пока впереди окно администратора и оболочка этого хочет (свойство шлюза), сочетания снимка
+// наши — шлюзу, Windows их не получает. Впереди обычное окно — ничего не трогаем: там всё делает хук оболочки. Свой поток:
+// хук должен отвечать мгновенно, а основной поток ставит крючки в программы
+
+HWND g_gate = nullptr;
+UINT g_captureMsg = 0;
+DWORD g_keySwallowed = 0; // клавиша, чьё нажатие наше, — её отпускание тоже
+
+bool foregroundElevated() {
+    DWORD pid = 0;
+    if (HWND fg = GetForegroundWindow()) GetWindowThreadProcessId(fg, &pid);
+    if (!pid) return false;
+    HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!proc) return true; // и нам не открыть — оболочке тем более
+    const bool high = integrityOf(proc) >= SECURITY_MANDATORY_HIGH_RID;
+    CloseHandle(proc);
+    return high;
+}
+
+LRESULT CALLBACK captureKeyProc(int code, WPARAM wp, LPARAM lp) {
+    if (code != HC_ACTION) return CallNextHookEx(nullptr, code, wp, lp);
+    const auto* k = reinterpret_cast<const KBDLLHOOKSTRUCT*>(lp);
+    const DWORD vk = k->vkCode;
+    const bool down = wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN;
+    if (!down && g_keySwallowed == vk) { // отпускание нашего нажатия — тоже наше, кто бы ни был впереди
+        g_keySwallowed = 0;
+        return 1;
+    }
+    if (k->flags & LLKHF_INJECTED || !down) return CallNextHookEx(nullptr, code, wp, lp);
+    const UINT_PTR flags = g_gate ? reinterpret_cast<UINT_PTR>(GetPropW(g_gate, tahoehook::kCaptureProp)) : 0;
+    if (!flags) return CallNextHookEx(nullptr, code, wp, lp);
+    auto held = [](int v) { return (GetAsyncKeyState(v) & 0x8000) != 0; };
+    const bool win = held(VK_LWIN) || held(VK_RWIN), shift = held(VK_SHIFT);
+    const bool ctrlAlt = held(VK_CONTROL) || held(VK_MENU) || (k->flags & LLKHF_ALTDOWN);
+    int action = -1;
+    if ((flags & tahoehook::kCaptureSessionOn) && (vk == VK_ESCAPE || vk == VK_RETURN || vk == VK_SPACE)) action = 3;
+    else if ((flags & tahoehook::kCaptureKeysOn) && !ctrlAlt) {
+        if (win && shift && (vk == 'S' || vk == '5')) action = 0;
+        else if (win && shift && vk == '4') action = 1;
+        else if (win && shift && vk == '3') action = 2;
+        else if (vk == VK_SNAPSHOT) action = win ? 2 : 0;
+    }
+    if (action < 0 || !foregroundElevated()) return CallNextHookEx(nullptr, code, wp, lp);
+    if (g_keySwallowed != vk) { // не повтор при удержании
+        if (win) {
+            // Win отпустят «пустым» — иначе Windows откроет меню «Пуск» (как в хуке оболочки)
+            INPUT in[2]{};
+            in[0].type = in[1].type = INPUT_KEYBOARD;
+            in[0].ki.wVk = in[1].ki.wVk = 0xE8;
+            in[1].ki.dwFlags = KEYEVENTF_KEYUP;
+            SendInput(2, in, sizeof(INPUT));
+        }
+        PostMessageW(g_gate, g_captureMsg, (WPARAM)action, (LPARAM)vk);
+    }
+    g_keySwallowed = vk;
+    return 1;
+}
+
+DWORD WINAPI captureKeysThread(void*) {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+    HHOOK hook = SetWindowsHookExW(WH_KEYBOARD_LL, captureKeyProc, GetModuleHandleW(nullptr), 0);
+    log(hook ? "screenshot keys over administrator windows: hook set" : "screenshot keys: hook failed (%lu)", GetLastError());
+    MSG m;
+    while (GetMessageW(&m, nullptr, 0, 0) > 0) {
+    }
+    if (hook) UnhookWindowsHookEx(hook);
+    return 0;
+}
+
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR cmd, int) {
@@ -318,6 +389,12 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR cmd, int) {
         } else {
             log("cannot start TahoeHookHost32.exe: %lu", GetLastError());
         }
+    }
+    // Снимок экрана над окнами администратора — один раз, у 64-битного помощника администратора
+    if (g_elevated && kBits == 64) {
+        g_gate = gate;
+        g_captureMsg = RegisterWindowMessageW(tahoehook::kCaptureKeyMessage);
+        if (HANDLE t = CreateThread(nullptr, 0, captureKeysThread, nullptr, 0, nullptr)) CloseHandle(t);
     }
     EnumWindows(enumProc, 0);
     HWINEVENTHOOK show = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, nullptr, onShow, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);

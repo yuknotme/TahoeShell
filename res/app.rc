@@ -4,6 +4,7 @@
 
 // Ищется по include-путям (CMake передаёт shaders/ через target_include_directories)
 IDR_GLASS_HLSL RCDATA "glass.hlsl"
+IDR_ISLAND_HLSL RCDATA "island.hlsl"
 
 // Сведения о программе: «Свойства → Подробно», Диспетчер задач, запрос SmartScreen — «TahoeShell», а не имя файла
 VS_VERSION_INFO VERSIONINFO

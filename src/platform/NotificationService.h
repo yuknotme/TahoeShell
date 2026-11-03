@@ -1,0 +1,79 @@
+#pragma once
+#include "common.h"
+
+#include <condition_variable>
+#include <deque>
+#include <thread>
+
+namespace tahoe {
+
+// Уведомление Windows (то, что показано в Центре уведомлений)
+struct Notice {
+    uint32_t id = 0;
+    std::wstring aumid, app;          // программа: AppUserModelID и имя
+    std::wstring title, body;         // первая строка (отправитель, заголовок) и остальные
+    int64_t time = 0;                 // когда пришло: мс от 1970 (UTC)
+    std::vector<uint8_t> logo;        // значок программы от Windows (PBGRA, logoSide²), если она его отдаёт
+    UINT logoSide = 0;
+    float accent[3] = {1, 1, 1};      // цвет программы — самый живой цвет значка
+    std::vector<uint8_t> photo;       // фото отправителя из тоста (PBGRA, photoSide², квадрат из середины), если программа его кладёт
+    UINT photoSide = 0;
+    bool photoRound = false;          // программа просила круг (hint-crop="circle"); иначе — скруглённый квадрат
+};
+
+// Картинка тоста на месте значка программы — так Telegram, Discord и браузеры кладут фото отправителя:
+// <image placement="appLogoOverride" src="…" hint-crop="circle"/>, у старых шаблонов (ToastImageAndText…) — первая <image>
+struct ToastImage {
+    std::wstring src;                 // адрес как в тосте (пусто — картинки нет)
+    bool round = false;
+};
+ToastImage toastImage(const std::string& xml);
+// Адрес картинки → файл: file:///…, путь на диске, ms-appdata:/// упакованной программы. Сеть и ms-appx (картинки из
+// установки программы — её же значок, не фото) — пусто
+std::wstring toastImagePath(const std::wstring& src, const std::wstring& aumid);
+// Фото из файла → n.photo (квадрат из середины); false — не картинка или слишком мелкая (растянутая — размытое пятно)
+bool noticePhotoFromFile(const std::wstring& path, bool round, Notice& n);
+
+// Уведомления Windows через UserNotificationListener (Центр уведомлений). Доступ — с разрешения Windows «Доступ к
+// уведомлениям» (обычной программе без пакета его даёт общий переключатель). Событие «пришло новое» Windows отдаёт только
+// упакованным программам — у нас его нет (Element not found): новые узнаём сверкой списка. Сверка — по событию появления
+// окна-баннера Windows (ShellExperienceHost) и, на случай выключенных баннеров, раз в pollSeconds в своём потоке.
+// Новые и ушедшие — WM_APP_NOTIFY окну notify; забрать — take()
+class NotificationService {
+public:
+    void start(HWND notify, double pollSeconds);
+    void stop();
+    void setPoll(double seconds);
+    bool available() const { return available_; }        // доступ есть
+    bool alive() const { return alive_; }                 // поток сверки работает (самопроверка: переживает выкл./вкл.)
+    void take(std::vector<Notice>& added, std::vector<uint32_t>& removed);
+    std::vector<Notice> current();                        // всё, что сейчас в Центре уведомлений (история при запуске)
+    void remove(uint32_t id);                             // убрать из Центра уведомлений
+    void refresh();                                       // сверить сейчас
+    // Нажали на уведомление — как нажатие на баннер Windows: открыть то, на что оно ведёт (чат, письмо). Адрес (launch
+    // и activationType тоста) — из базы уведомлений Windows (wpndatabase.db, читает системная winsqlite3.dll); протокол —
+    // ShellExecute, у программы свой активатор COM (CustomActivator, ToastActivatorCLSID ярлыка) — INotificationActivationCallback,
+    // упакованная — запуск с этими аргументами. Не вышло — WM_APP_NOTIFY (wParam 2, lParam — new std::wstring AUMID):
+    // тогда просто программу вперёд. В своём потоке: поиск ярлыка и запуск COM-сервера могут занять доли секунды
+    static void activate(const Notice& n, HWND notify);
+    // Проверка без нажатия (--notice-check): куда повело бы уведомление — launch, activationType, активатор
+    static std::string describe(uint32_t id, const std::wstring& aumid);
+
+private:
+    void worker();
+    void sync(bool initial);
+    static void CALLBACK winEvent(HWINEVENTHOOK, DWORD event, HWND hwnd, LONG obj, LONG child, DWORD thread, DWORD time);
+
+    HWND notify_ = nullptr;
+    std::thread thread_;
+    std::atomic<DWORD> threadId_ = 0;
+    std::mutex mutex_;
+    std::vector<Notice> added_, all_;
+    std::vector<uint32_t> removed_, toRemove_;
+    std::vector<uint32_t> seen_;
+    double poll_ = 3.0;
+    bool quit_ = false, pending_ = false;
+    std::atomic<bool> available_ = false, alive_ = false;
+};
+
+} // namespace tahoe

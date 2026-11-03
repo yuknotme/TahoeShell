@@ -70,18 +70,19 @@ LRESULT CALLBACK GlassPopup::hitProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
     case WM_MOUSEMOVE:
     case WM_LBUTTONUP:
     case WM_RBUTTONUP:
-    case WM_MOUSEWHEEL: {
+    case WM_MOUSEWHEEL:
+    case WM_MOUSEHWHEEL: {
         if (msg == WM_MOUSEMOVE && !self->trackingLeave_) {
             TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, hwnd, 0};
             self->trackingLeave_ = TrackMouseEvent(&tme) != FALSE;
         }
         POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
-        if (msg == WM_MOUSEWHEEL) ScreenToClient(hwnd, &p);
+        if (msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL) ScreenToClient(hwnd, &p);
         p.x -= (LONG)self->margin_;
         p.y -= (LONG)self->margin_;
-        if (msg == WM_MOUSEWHEEL) {
-            // колесо: wParam передаём через y-координату не трогаем — onMouse получает дельту в x
-            self->onMouse(WM_MOUSEWHEEL, POINT{GET_WHEEL_DELTA_WPARAM(wp), 0});
+        if (msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL) {
+            // колесо: onMouse получает дельту в x (точку курсора окно узнает само)
+            self->onMouse(msg, POINT{GET_WHEEL_DELTA_WPARAM(wp), 0});
         } else {
             self->onMouse(msg, p);
         }
@@ -228,7 +229,11 @@ void GlassPopup::show(const RECT& content, const MonitorInfo& monitor, Backdrop*
         g_openPopups.push_back(this);
         updateWatch();
     }
-    ShowWindow(visual_, SW_SHOWNOACTIVATE);
+    // Окно картинки — на экран только со своим первым кадром: в поверхности ещё прошлый (окно спрятали сразу, без анимации, —
+    // в полную непрозрачность) или пусто после смены размера, и композитор успевал вывести его — кадр «мигания» [M]
+    // flicker-scan. У окон с непрозрачностью композитора (composedScale) прошлый кадр и так невидим
+    if (IsWindowVisible(visual_) || composedScale > 0) ShowWindow(visual_, SW_SHOWNOACTIVATE);
+    else showPending_ = true;
     if ((windowMode || takesFocus) && activateOnShow) {
         ShowWindow(hit_, SW_SHOW);
         SetForegroundWindow(hit_);
@@ -260,6 +265,7 @@ void GlassPopup::moveBy(int dx, int dy) {
 void GlassPopup::hide(bool animated) {
     if (!open_) return;
     open_ = false;
+    showPending_ = false;
     onHide();
     g_openPopups.erase(std::remove(g_openPopups.begin(), g_openPopups.end(), this), g_openPopups.end());
     updateWatch();
@@ -380,7 +386,7 @@ bool GlassPopup::tick(double dt) {
 
 void GlassPopup::render() {
     if (!dirty_) return;
-    if (!visual_ || !surface_.hwnd() || !IsWindowVisible(visual_)) {
+    if (!visual_ || !surface_.hwnd() || (!IsWindowVisible(visual_) && !showPending_)) {
         dirty_ = false;
         return;
     }
@@ -448,6 +454,10 @@ void GlassPopup::render() {
         }
     }
     surface_.present();
+    if (showPending_) {
+        showPending_ = false; // первый кадр отдан композитору — теперь окно на экран
+        ShowWindow(visual_, SW_SHOWNOACTIVATE);
+    }
     if (composedStage_ == 0) composedStage_ = 1;
     LARGE_INTEGER t1;
     QueryPerformanceCounter(&t1);

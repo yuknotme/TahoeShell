@@ -101,6 +101,7 @@ private:
     std::function<void()> blinkDone_;
     double blinkTime_ = 0;
     bool dirty_ = false;
+    bool showPending_ = false; // окно — на экран со своим первым кадром (см. open)
     std::wstring snapshotPath_;
     std::function<void()> snapshotDone_;
 };

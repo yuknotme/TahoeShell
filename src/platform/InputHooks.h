@@ -69,6 +69,19 @@ public:
     // Windows — ↑ или ↓: окна выбранной программы («Показать все окна»), переключатель закрывается, Alt больше не держим
     enum class SwitcherKey : WPARAM { Next = 1, Prev, Commit, Cancel, Quit, Hide, Windows };
     void setAppSwitcher(bool on);
+    // «Остров»: отпускание Caps Lock и клавиш смены раскладки — WM_APP_KEYBOARD (wParam 1 — Caps Lock, 2 — проверить раскладку)
+    void setIslandKeys(bool on);
+    // Клавиши громкости и музыки — оболочке (индикатор громкости и медиа-панель Windows не появляются): нажатие глотается и
+    // уходит в поток интерфейса — WM_APP_MEDIAKEY (wParam — VK, lParam — 1, если зажаты Alt и Shift: мелкий шаг, как ⌥⇧ у Mac).
+    // Клавиши музыки глотаются, только пока есть что ими переключать (setMediaSession); интерфейс завис — всё уходит Windows
+    void setMediaKeys(bool on);
+    void setMediaSession(bool on) { mediaSession_ = on; }
+    // «Снимок экрана» в острове: Win+Shift+S и Win+Shift+5, Print Screen — панель (WM_APP_CAPTURE_KEY, wParam 0); Win+Shift+4 —
+    // сразу область (1); Win+Shift+3, Win+Print Screen — весь экран (2). «Ножницы» Windows их не получают; Win отпустят «пустым»
+    // (клавиша 0xE8), чтобы не открылось меню «Пуск». Alt+Print Screen и Ctrl+… — Windows, как было
+    void setCaptureKeys(bool on);
+    // Идёт выбор снимка: Esc, Return и Пробел — наши (wParam 3, lParam — VK), пока не открыто меню
+    void setCaptureSession(bool on);
     // «Джинн» (ui/GenieEffect::prepare): окно вот-вот свернут — анимацию Windows выключить заранее. В поток интерфейса —
     // WM_APP_MINIMIZE_SOON: wParam 0 — левое нажатие у правого верхнего угла окна (lParam — точка; кнопка ли это
     // «Свернуть», спросит поток интерфейса — WM_NCHITTEST), 2 — его отпускание, 1 — Win+↓ (сворачивает активное окно),
@@ -91,6 +104,7 @@ public:
     // (зовётся из потока интерфейса — только пока человек не трогает мышь)
     bool testMouse(WPARAM wp, POINT pt);
     bool testKey(WPARAM wp, DWORD vk, bool alt = false); // alt — Alt держат (флаг LLKHF_ALTDOWN, как у настоящего)
+    bool testStalled() const { return stalled(); }        // страховка сочла интерфейс зависшим (клавиши уходят Windows)
     std::function<bool(POINT)> testDesktopAt;
     std::function<bool()> testDesktopKeys;
 
@@ -127,7 +141,9 @@ private:
     DWORD modPending_ = 0;              // только поток хуков: нажат модификатор-сочетание, других клавиш ещё не было
     unsigned shortcutSwallowed_ = 0;    // кнопка мыши сочетания: её отпускание тоже наше
     std::atomic<bool> title_{false}, wallpaper_{false};
-    std::atomic<bool> switcher_{false}, minimize_{false};
+    std::atomic<bool> switcher_{false}, minimize_{false}, islandKeys_{false}, mediaKeys_{false}, mediaSession_{false};
+    std::atomic<bool> captureKeys_{false}, captureSession_{false};
+    int captureKey(WPARAM wp, const KBDLLHOOKSTRUCT& k); // −1 — не снимка; 0 — пропустить; 1 — проглотить
     std::atomic<HWND> armed_{nullptr};
     void letWindowsAnimate(HWND window); // поток хуков: анимации Windows у окна — включить, интерфейсу — wParam 3
     bool switching_ = false;            // только поток хуков: Alt+Tab нажали, Alt ещё держат

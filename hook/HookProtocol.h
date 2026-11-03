@@ -45,4 +45,13 @@ constexpr UINT kGateTimeoutMs = 250;
 // Задание планировщика: помощник с правами администратора (крючок в программы администратора)
 constexpr wchar_t kElevatedTask[] = L"TahoeShell Elevated";
 
+// «Снимок экрана» в острове над окнами администратора. Хук клавиатуры оболочки (обычные права) их нажатий не видит — Windows
+// не пускает (UIPI), и Win+Shift+S над Диспетчером задач уходил «Ножницам». Помощник администратора (64-битный) держит свой
+// хук клавиатуры и, пока впереди окно администратора, берёт сочетания снимка себе и сообщает шлюзу (PostMessage):
+// RegisterWindowMessage, wParam — что (0 панель, 1 область, 2 весь экран, 3 клавиша панели), lParam — VK. Что брать — свойство
+// шлюза kCaptureProp (CaptureFlags): сочетания у оболочки; идёт выбор снимка (Esc, Return, Пробел)
+constexpr wchar_t kCaptureKeyMessage[] = L"TahoeShell.CaptureKey";
+constexpr wchar_t kCaptureProp[] = L"TahoeShell.CaptureKeys";
+enum CaptureFlags : UINT_PTR { kCaptureKeysOn = 1, kCaptureSessionOn = 2 };
+
 } // namespace tahoehook

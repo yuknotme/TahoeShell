@@ -58,6 +58,8 @@ void registerSidebar(Registry& r) {
     add("menubar", L"Строка меню", apple("ControlCenterSettings.appex", icon("switch.2", tint::gray, 0.6f)), 2,
         {L"пункт управления", L"трей", L"значки", L"часы", L"control center", L"menu bar", L"tray", L"clock", L"status bar",
          L"системный трей", L"значки трея"});
+    add("island", L"Остров", icon("capsule.fill", tint::black, 0.58f), 2,
+        {L"вырез", L"dynamic island", L"остров", L"полка", L"shelf", L"notch", L"live activities", L"уведомления", L"таймер", L"timer"});
     add("accessibility", L"Универсальный доступ", apple("AccessibilitySettingsExtension.appex", icon("tahoe.accessibility", tint::blue, 0.66f)), 2,
         {L"специальные возможности", L"лупа", L"диктор", L"контраст", L"движение", L"прозрачность", L"залипание", L"accessibility", L"zoom", L"magnifier", L"narrator", L"contrast", L"reduce motion", L"увеличение", L"экранная лупа"});
     add("spotlight", L"Spotlight", apple("SpotlightPreferenceExtension.appex", icon("magnifyingglass", tint::blue, 0.62f)), 2,

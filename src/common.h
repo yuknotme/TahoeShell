@@ -86,6 +86,16 @@ enum : UINT {
     WM_APP_STATS,           // новые показания «Системы» (platform/SystemStats)
     WM_APP_NATIVEMENU,      // меню значка трея (platform/NativeMenus: wParam — событие, lParam — номер ожидания)
     WM_APP_COMMIT,          // отложенный Commit общего устройства DirectComposition (render/Device::deferCommit)
+    WM_APP_SPECTRUM,        // новые уровни звука для волны «Острова» (platform/AudioSpectrum)
+    WM_APP_KEYBOARD,        // «Остров»: из хука клавиатуры — Caps Lock (wParam 1) или, может быть, сменилась раскладка (2)
+    WM_APP_NOTIFY,          // «Остров»: пришли или ушли уведомления Windows (platform/NotificationService)
+    WM_APP_DOWNLOAD,        // «Остров»: загрузка в папке «Загрузки» идёт или закончилась (platform/IslandSources)
+    WM_APP_PRIVACY,         // «Остров»: микрофон или камера начали или перестали работать (platform/IslandSources)
+    WM_APP_SCREENSHOT,      // «Остров»: снимок экрана сохранён во временный файл (lParam — new std::wstring путь)
+    WM_APP_MEDIAKEY,        // клавиша громкости или музыки (хук; wParam — VK, lParam 1 — мелкий шаг): Windows её не получила
+    WM_APP_CAPTURE_KEY,     // «Снимок экрана»: из хука — сочетание (wParam 0 панель, 1 область, 2 весь экран) или клавиша панели (3, lParam — VK)
+    WM_APP_CAPTURE,         // «Снимок экрана»: мониторы сняты (platform/ScreenFreeze; wParam — зачем, lParam — new std::vector<FrozenScreen>)
+    WM_APP_CAPTURE_SAVED,   // «Снимок экрана»: файл записан (lParam — new CaptureSaved, App)
 };
 
 struct RectF {

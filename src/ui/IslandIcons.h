@@ -1,0 +1,19 @@
+#pragma once
+#include "common.h"
+
+namespace tahoe {
+
+// Значки «Острова»: символы SF из SF Pro (как во всей оболочке, design().drawSymbol); нет шрифта — свои линии того же вида
+// (скруглённые концы и стыки). size — сторона квадрата значка, px
+enum class IslandIcon {
+    Play, Pause, Backward, Forward, Note, Bell, Tray, Timer, Stopwatch,
+    Speaker, SpeakerMute, Sun, Globe, CapsLock, Battery, Bolt, Download, Camera, Mic, Video,
+    Close, Plus, Folder, Copy, Zip, Trash, Open, Check, Doc, Gear, Stop,
+    ShotArea, ShotWindow, ShotScreen, More // «Снимок экрана»: область, окно, весь экран, «Параметры»
+};
+
+// level — для Speaker (0..1, сколько дуг), Battery (заряд); weight — множитель толщины линий
+void drawIslandIcon(ID2D1DeviceContext* d2d, ID2D1Factory1* factory, IslandIcon icon, D2D1_POINT_2F center, float size,
+                    ID2D1Brush* brush, float level = 1.0f, float weight = 1.0f);
+
+} // namespace tahoe

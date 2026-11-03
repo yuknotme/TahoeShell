@@ -40,7 +40,19 @@ LRESULT CALLBACK MinimizeGate::wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
     }
     if (g_gate && hwnd == g_gate->hwnd_ && msg == g_gate->transition_ && g_gate->transition_)
         return g_gate->onTransition ? g_gate->onTransition(reinterpret_cast<HWND>(wp), lp) : tahoehook::kTransitionLeave;
+    if (g_gate && hwnd == g_gate->hwnd_ && msg == g_gate->captureKey_ && g_gate->captureKey_) {
+        if (g_gate->onCaptureKey) g_gate->onCaptureKey(wp, lp);
+        return 0;
+    }
     return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+void MinimizeGate::setCaptureFlags(UINT_PTR flags) {
+    if (flags == captureFlags_) return;
+    captureFlags_ = flags;
+    if (!hwnd_) return;
+    if (flags) SetPropW(hwnd_, tahoehook::kCaptureProp, reinterpret_cast<HANDLE>(flags));
+    else RemovePropW(hwnd_, tahoehook::kCaptureProp);
 }
 
 bool MinimizeGate::create(std::function<LRESULT(HWND, bool)> onMinimizing) {
@@ -48,6 +60,7 @@ bool MinimizeGate::create(std::function<LRESULT(HWND, bool)> onMinimizing) {
     onMinimizing_ = std::move(onMinimizing);
     message_ = RegisterWindowMessageW(tahoehook::kMinimizingMessage);
     transition_ = RegisterWindowMessageW(tahoehook::kTransitionMessage);
+    captureKey_ = RegisterWindowMessageW(tahoehook::kCaptureKeyMessage);
     WNDCLASSEXW wc{sizeof(wc)};
     wc.lpfnWndProc = wndProc;
     wc.hInstance = GetModuleHandleW(nullptr);
@@ -71,7 +84,10 @@ void MinimizeGate::destroy() {
         if (h.wnd) UnhookWindowsHookEx(h.wnd);
     }
     own_.clear();
-    if (hwnd_) DestroyWindow(hwnd_);
+    if (hwnd_) {
+        RemovePropW(hwnd_, tahoehook::kCaptureProp);
+        DestroyWindow(hwnd_);
+    }
     hwnd_ = nullptr;
     g_gate = nullptr;
 }

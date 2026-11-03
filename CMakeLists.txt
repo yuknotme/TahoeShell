@@ -48,7 +48,7 @@ target_link_options(TahoeShell PRIVATE /DEBUG /MAP /OPT:REF /OPT:ICF)
 
 # Шейдер вшивается в exe как ресурс (res/app.rc) — пересобирать при изменении.
 set_property(SOURCE res/app.rc APPEND PROPERTY OBJECT_DEPENDS
-    ${CMAKE_SOURCE_DIR}/shaders/glass.hlsl)
+    ${CMAKE_SOURCE_DIR}/shaders/glass.hlsl ${CMAKE_SOURCE_DIR}/shaders/island.hlsl)
 
 # Крючок сворачивания в программах (hook/): 64-битный — здесь же, 32-битный — отдельной сборкой Win32. Всё — рядом с exe
 target_include_directories(TahoeShell PRIVATE hook)

@@ -69,6 +69,8 @@ inline bool sizeAllowed(const ControlInfo& c, ControlSize s) { return (c.sizes >
 
 class Controls {
 public:
+    // Перехват действия элемента (true — сделано): «Таймер» и «Секундомер» открывают страницу таймера «Острова»
+    std::function<bool(ControlId)> intercept;
     struct Services {
         AudioService* audio = nullptr;
         BrightnessService* brightness = nullptr;

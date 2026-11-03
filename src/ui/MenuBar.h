@@ -44,6 +44,11 @@ public:
         std::function<void(MenuBar*, ControlId, POINT)> onControlMenu;  // правый клик: меню «Убрать из строки меню»
         HWND appWindow = nullptr;
         std::function<void()> requestFrame;
+        // Точка экрана принадлежит окну, нарисованному поверх строки («Остров»): строка пропускает мышь к нему
+        // (WM_NCHITTEST → HTTRANSPARENT), даже если сама оказалась над ним в z-порядке
+        std::function<bool(POINT)> passThrough;
+        // Строка заново встала «поверх всех» (положение, настройки, тема): то, что должно лежать над ней, поднимается снова
+        std::function<void()> raised;
     };
 
     enum class Status { Tray, TrayMore, Spotlight, ControlCenter, Clock, Control };
@@ -61,6 +66,9 @@ public:
     void applyConfig();
     void setTitles(std::vector<MenuTitle> titles);
     void setFullscreenHidden(bool hidden);
+    // Место посередине строки под вырез «Острова», px: заголовки и значки его обтекают, как вырез MacBook; 0 — места не нужно
+    void setCenterGap(float px);
+    float centerGap() const { return centerGap_; }
     // Автоскрытие (theme.menuBar.autohide): активен ли рабочий стол (режим "desktop"), курсор у верхнего края этого
     // монитора (хук мыши), нужно ли сейчас прятать строку (тогда App включает хук верхнего края)
     void setDesktopActive(bool on);
@@ -174,6 +182,7 @@ private:
                (s.kind == Status::Tray && trayActive_ && s.trayUid == trayActive_);
     }
     bool fullscreenHidden_ = false;   // на мониторе полноэкранная программа
+    float centerGap_ = 0;
     // Автоскрытие: 0 — строка на месте, 1 — уехала вверх (окно спрятано)
     Spring hide_{0};
     bool desktopActive_ = false, edgeHover_ = false, hovering_ = false, trackingLeave_ = false;

@@ -1,0 +1,464 @@
+#pragma once
+#include "platform/AudioSpectrum.h"
+#include "platform/IconLoader.h"
+#include "platform/IslandSources.h"
+#include "platform/MediaService.h"
+#include "platform/NotificationService.h"
+#include "design/Design.h"
+#include "render/IslandShape.h"
+#include "ui/GlassPopup.h"
+#include "ui/IslandIcons.h"
+#include "ui/MenuModel.h"
+
+#include <deque>
+
+namespace tahoe {
+
+// «Остров»: чёрный вырез у верхнего края экрана, как у MacBook, с тем, что сейчас происходит (Live Activities Apple).
+// Виды: простой (пустой вырез — «всегда», «при наведении» или нет совсем), компактный (событие: слева значок, справа
+// время или волна; второе событие — отдельной «каплей»), подсказка (громкость, раскладка, Caps Lock), баннер (уведомление,
+// новая песня, загрузка, снимок экрана, зарядка — сам сворачивается), раскрытый (вкладки: музыка, полка, уведомления,
+// таймер) и приём файлов. Форма — шейдер (render/IslandShape), содержимое — D2D поверх, кнопки — стекло (glass.island).
+// Окно постоянного размера; меняется нарисованная форма и окно ввода по ней. Подробности — docs/architecture.md → «Остров»
+class Island : public GlassPopup {
+public:
+    enum class View { None, Idle, Compact, Hud, Banner, Expanded, Drop, Capture };
+    enum class Page { Media, Shelf, Notices, Timer };
+    enum class Hud { Volume, Brightness, Layout, CapsLock };
+    enum class BannerKind { Notice, Track, Download, Screenshot, Charging, LowBattery, TimerDone, Shelf };
+    enum class Act { None, Media, Timer, Stopwatch, Download, Privacy };
+
+    struct Services {
+        MediaService* media = nullptr;
+        AudioSpectrum* spectrum = nullptr;
+        IconLoader* icons = nullptr;
+        NotificationService* notices = nullptr;
+        DownloadWatcher* downloads = nullptr;
+        PrivacyWatcher* privacy = nullptr;
+    };
+
+    Island();
+    ~Island() override;
+    void setServices(const Services& s) { svc_ = s; }
+    void initShape(const std::wstring& shaderDir);
+    void shutdown();                               // до destroy(): приём файлов, буфер обмена, окно-полоса
+    HMONITOR monitorHandle() const { return haveMonitor_ ? monitor_.handle : nullptr; }
+    void reloadShader() { shape_.reloadShader(); }
+    void setMonitor(const MonitorInfo& monitor);   // основной монитор (или монитор курсора — App)
+    void setSuppressed(bool on);                   // строка меню уехала (полноэкранная программа)
+    void configChanged();
+
+    // События
+    void mediaChanged(bool timelineOnly);
+    void spectrumChanged();
+    bool iconReady(uint64_t id, const IconImage& img);
+    void noticesChanged(bool initial);
+    void downloadsChanged();
+    void privacyChanged();
+    void powerChanged();
+    void showHud(Hud kind, float level, bool muted, const std::wstring& text);
+    // ours — свой снимок (ui/CaptureOverlay): путь как есть, подпись — куда сохранён; иначе — снимок «Ножниц»
+    void screenshotSaved(const std::wstring& path, bool ours = false, const std::wstring& where = {});
+    // «Снимок экрана» (App, ui/CaptureOverlay): панель режимов вместо всего остального — область, окно, экран (mode 0…2),
+    // таймер (0, 5, 10 с), «Параметры»; countdown — отсчёт таймера перед снимком (секунд всего); captureEnd — панели нет
+    void captureBar(int mode, int timer);
+    // Область выделена — справа в панели выезжает «Снять» (подсказка уходит); снять больше нечего — уезжает обратно
+    void captureReady(bool on);
+    void captureCountdown(double seconds);
+    void captureEnd();
+    bool captureShown() const { return capture_.on; }
+    bool testCaptureReady() const { return capture_.ready; }
+    // Окна острова — не на снимке экрана (WDA_EXCLUDEFROMCAPTURE), пока снимают; потом — как велит screenCapture
+    void setCaptureExcluded(bool on);
+    std::function<void(int mode)> onCaptureMode;
+    std::function<void(int seconds)> onCaptureTimer;
+    std::function<void(POINT screen)> onCaptureOptions;
+    std::function<void()> onCaptureCancel;
+    std::function<void()> onCaptureShoot; // «Снять»
+    void openPage(Page page, bool focus = false);
+    void toggleFromKeyboard();
+    bool clipboardChanged();                       // WM_CLIPBOARDUPDATE окна полосы: снимок экрана?
+
+    // Мышь и z-порядок. Строку меню и другие окна «поверх всех» поднимают заново (настройки, мониторы, тема) — тогда они
+    // ложатся над островом, и курсор до него не доходит. Строка меню пропускает мышь в точках острова, а остров
+    // сам поднимается обратно
+    bool ownsScreenPoint(POINT screen);            // точка — в форме острова или в его полосе у края
+    void keepOnTop(const char* why);               // окна острова — снова над всеми «поверх всех»
+
+    std::function<void(HMONITOR, float px)> onGapChanged;            // место посередине строки меню (0 — не нужно)
+    std::function<void(const std::wstring& appId)> onOpenApp;        // программа музыки или уведомления — вперёд
+    std::function<void(const std::wstring& aumid)> onNoticeApp;      // программа впервые прислала уведомление (не в самопроверке)
+    std::function<void(const Notice&)> onOpenNotice;                 // нажали на уведомление — открыть то, на что оно ведёт
+    std::function<void(std::vector<MenuItem>, POINT)> onMenu;        // контекстное меню (MenuController)
+    std::function<void()> onOpenSettings;                            // «Системные настройки» → «Остров»
+    std::function<HMONITOR()> cursorMonitor;                         // монитор под курсором (настройка «монитор с курсором»)
+    std::function<MonitorInfo(HMONITOR)> monitorInfo;
+
+    // Самопроверка и снимки
+    View view() const { return view_; }
+    Page page() const { return page_; }
+    float testWidth() const { return (float)w_.value() / scale(); }
+    float testHeight() const { return (float)h_.value() / scale(); }
+    bool testResting() const;
+    float testGap() const { return gap_; }
+    POINT testPoint(const char* what) const;       // где элемент (pt от содержимого): "center", "play", "prev", "next", "seek", "tab0".."tab3", "tile0"
+    const std::string& testLog() const { return testActions_; }
+    void testSetMedia(MediaState media);
+    void testSetArtFile(const std::wstring& path, MediaState& media) const;
+    void testSetWave(float level);
+    void testOpen(View view, Page page = Page::Media);
+    void testNotice(const Notice& n);
+    void testShelfAdd(const std::vector<std::wstring>& paths);
+    void testShelfClear();
+    void testTimer(double seconds);
+    void testDownload(const DownloadItem& d);
+    int testShownDownloads() const { return shownDownloads(); }
+    void testReset();                              // баннеры, подсказка, таймер, полка, история — пусто
+    int testShelfCount() const { return (int)shelf_.size(); }
+    int testShelfMissing() const { return (int)std::count_if(shelf_.begin(), shelf_.end(), [](const ShelfItem& it) { return it.missing; }); }
+    int testFrontBannerCount() const { return banners_.empty() ? 0 : banners_.front().count; }
+    bool testOnTop() const;                        // окно ввода острова — над строкой меню (z-порядок)
+    int testBannerCount() const { return (int)banners_.size(); }
+    int testPhotos() const { return (int)photoCache_.size(); } // фото отправителей, что уже рисовались
+    bool testBubble() const { return bubbleR_.target() > 0.5; }
+    float testBubbleGoo() const;                   // как далеко «капля» от выреза (0 — слита)
+    // Хореография: сколько кадров содержимое двух видов было видно одновременно (должно быть 0) и самое большое наложение
+    int testOverlapFrames() const { return overlapFrames_; }
+    float testOverlapMax() const { return overlapMax_; }
+    void testResetOverlap() { overlapFrames_ = 0; overlapMax_ = 0; }
+    int testPageCount() const { return (int)pages().size(); }
+    int testVisibleLayers() const;                 // слоёв содержимого с заметной прозрачностью сейчас
+    void testStep(double dt) { tickContent(dt); }  // шаг анимации без кадра (стресс-проверка хореографии)
+
+protected:
+    void drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, float appear) override;
+    void drawContent(ID2D1DeviceContext* d2d, float appear) override;
+    std::vector<RECT> hitRects() override;
+    void onMouse(UINT msg, POINT local) override;
+    LPCWSTR cursorAt(POINT) override { return nullptr; }
+    bool onKeyMsg(UINT msg, WPARAM wp) override;
+    bool tickContent(double dt) override;
+    void onTimer(UINT_PTR id) override;
+    void onHide() override;
+    void onActivated(bool active) override;
+    float shadowExtentPt() const override;
+
+private:
+    friend class IslandDropTarget;
+    // ── геометрия и виды ──
+    struct Shape {
+        float w = 0, h = 0, radius = 0;
+    };
+    struct Layer {                 // содержимое одного вида: появляется и уходит своей пружиной
+        View view = View::None;
+        int sub = 0;               // страница, номер баннера, вид подсказки
+        Spring presence{0};
+        double delay = 0;          // через сколько начать появляться, с
+        bool leaving = false;
+        float w = 0, h = 0;        // размер вида (px)
+        // Вид на экране сменил размер сам (на полке прибавилась плитка, у уведомлений — строка): раскладка — по нынешней
+        // форме, едет вместе с ней (а не прыгает)
+        bool fluid = false;
+    };
+    struct Banner {
+        BannerKind kind = BannerKind::Notice;
+        int id = 0;
+        Notice notice;             // уведомление
+        int count = 1;             // сколько уведомлений программы сгруппировано
+        std::wstring title, text, path;
+        uint64_t bytes = 0;
+        float level = 0;
+        bool shown = false;
+        double hold = 0;           // сколько ещё держаться на экране, с (время идёт, только пока баннер виден)
+        ULONGLONG visibleSince = 0; // когда стал виден (0 — сейчас не виден: его заслонила подсказка или раскрытый остров)
+    };
+    struct ShelfItem {
+        std::wstring path, name;
+        bool dir = false, missing = false;
+        uint64_t iconRequest = 0;
+        ComPtr<ID2D1Bitmap1> icon;
+        Spring appear{1};
+        bool selected = false;
+    };
+    struct NoticeRow {
+        Notice n;
+        ComPtr<ID2D1Bitmap1> icon;
+        uint64_t iconRequest = 0;
+    };
+    struct Hit {                   // что под курсором
+        enum Kind { None, Body, Dot, Clear, Button, Seek, Tile, Row, RowClose, Banner, Bubble, Preset, Thumb, Art } kind = None;
+        int index = 0;
+        bool operator==(const Hit& o) const { return kind == o.kind && index == o.index; }
+    };
+    struct GlassItem {             // стеклянная кнопка / вкладка / плитка: рисуется в drawGlass, подписи — в drawContent
+        RectF r;
+        float radius = 0, alpha = 1, glow = 0;
+        Color tint{0, 0, 0, 0};
+    };
+
+    float px(float pt) const { return pt * scale() * env_.cfg->theme().island.sizeScale(); }
+    float contentW() const;
+    float contentH() const;
+    Shape shapeFor(View v, int sub) const;
+    Shape targetShape() const;
+    float centerX() const { return contentW() * 0.5f + (float)magnet_.value(); }
+    RectF shapeRect() const;       // нынешняя форма (с наведением и нажатием), px содержимого
+    RectF designRect(const Layer& l) const; // вид слоя своего размера, сверху посередине нынешней формы
+    void place();
+    void apply(bool animate = true); // пересчитать вид и форму по состоянию
+    View wantedView(int& sub) const;
+    void setView(View v, int sub);
+    void retarget();
+    void updateHit();
+    void updateGap();
+    void syncSpectrum();
+    void syncTimers();
+    bool hiddenIdle() const;       // в простое острова нет (настройка «при наведении» / «только события»)
+    bool reducedMotion() const;
+    const SpringParams& spring(const SpringParams& normal) const;
+
+    // ── активности и страницы ──
+    std::vector<Act> activities() const; // по важности
+    Act primary() const;
+    bool mediaActive() const;
+    double timerRemaining() const;
+    double stopwatchElapsed() const;
+    Page pageFor(Act a) const;
+    // Страницы раскрытого острова — только те, которым есть что показать (точки сверху, как у iOS); пусто — раскрывать нечего
+    std::vector<Page> pages() const;
+    bool hasPage(Page p) const;
+    void openExpanded(Page preferred);   // раскрыть на странице (или первой, что есть); страниц нет — только «толчок»
+    void flipPage(int delta);            // соседняя страница (колесо над полосой, ← →, точки)
+    float shapeProgress() const;         // путь формы к цели: 0 — только начала, 1 — на месте
+
+    // ── содержимое ──
+    void drawLayer(ID2D1DeviceContext* d2d, Layer& l);
+    void drawLayerContent(ID2D1DeviceContext* d2d, const Layer& l, const RectF& r, float q);
+    void drawCompact(ID2D1DeviceContext* d2d, const RectF& s, float q);
+    void drawBubble(ID2D1DeviceContext* d2d, float q);
+    void drawHudView(ID2D1DeviceContext* d2d, const RectF& s, float q, int kind);
+    void drawBanner(ID2D1DeviceContext* d2d, const RectF& r, float q, int id);
+    void drawExpanded(ID2D1DeviceContext* d2d, const RectF& r, float q, Page page);
+    void drawDots(ID2D1DeviceContext* d2d, const RectF& r, float q, Page page);
+    void drawMediaPage(ID2D1DeviceContext* d2d, const RectF& r, float q, bool peek);
+    void drawShelfPage(ID2D1DeviceContext* d2d, const RectF& r, float q);
+    void drawNoticesPage(ID2D1DeviceContext* d2d, const RectF& r, float q);
+    void drawTimerPage(ID2D1DeviceContext* d2d, const RectF& r, float q);
+    void drawDrop(ID2D1DeviceContext* d2d, const RectF& r, float q);
+    void drawCapture(ID2D1DeviceContext* d2d, const RectF& r, float q, int sub);
+    // Кнопки панели снимка: 0 — закрыть, 1…3 — режимы, 4 — таймер, 5 — «Параметры» (отсчёт: 0 — отменить)
+    std::vector<RectF> captureButtons(const RectF& r, int sub) const;
+    void collectGlass(std::vector<GlassItem>& out);
+    void glassForLayer(const Layer& l, const RectF& r, float q, std::vector<GlassItem>& out);
+    std::vector<RectF> buttonRects(const RectF& r, Page page) const; // кнопки страницы (px содержимого)
+    std::vector<RectF> bannerButtons(const RectF& r, const Banner& b) const;
+    std::vector<RectF> tileRects(const RectF& r) const;
+    float shelfStart(const RectF& r) const; // где начинается ряд плиток полки (посередине, если не заполняют)
+    std::vector<RectF> presetRects(const RectF& r) const;
+    RectF dotRect(const RectF& r, int i, int n) const;  // точка страницы i из n — в полосе выреза посередине
+    RectF clearRect(const RectF& r) const;              // «Очистить» в полосе выреза справа (полка, уведомления); пусто — нет
+    RectF rowRect(const RectF& r, int i) const;         // строка уведомления i
+    const Banner* bannerById(int id) const;
+    Hit hitAt(POINT p) const;
+    void text(ID2D1DeviceContext* d2d, const std::wstring& s, float x, float y, float w, float size, DWRITE_FONT_WEIGHT weight, D2D1_COLOR_F c,
+              bool raw = true, TextAlign align = TextAlign::Leading, bool tabular = false, float marquee = -1);
+    float textWidth(const std::wstring& s, float size, DWRITE_FONT_WEIGHT weight, bool raw = true) const;
+    // Крупные цифры (таймер, секундомер) — SF Pro Rounded с моноширинными цифрами, как у таймера iPhone
+    void roundedDigits(ID2D1DeviceContext* d2d, const std::wstring& s, float x, float y, float w, float size, D2D1_COLOR_F c);
+    ComPtr<IDWriteTextFormat> roundedFormat_;
+    float roundedSize_ = 0;
+    void shelfRefresh();                          // файлы полки ещё на месте? (открыли полку, вынесли файл)
+    void icon(ID2D1DeviceContext* d2d, IslandIcon i, float x, float y, float size, D2D1_COLOR_F c, float level = 1, float weight = 1);
+    void art(ID2D1DeviceContext* d2d, ID2D1Bitmap* bmp, const RectF& r, float radius, float alpha, IslandIcon fallback = IslandIcon::Note);
+    void wave(ID2D1DeviceContext* d2d, float right, float cy, float maxH, float bar, float gap, float alpha);
+    void ring(ID2D1DeviceContext* d2d, float cx, float cy, float r, float width, float progress, D2D1_COLOR_F c, float alpha, bool spin = false);
+    ComPtr<ID2D1Bitmap1> bitmap(const std::vector<uint8_t>& pbgra, UINT w, UINT h);
+    ComPtr<ID2D1Bitmap1> bitmap(const IconImage& img);
+    float stage(float q, int index) const; // каскад: элемент index появляется чуть позже
+    bool tickWave(double dt);
+    ComPtr<ID2D1Effect> blur_;            // размытие появляющегося содержимого
+
+    // ── действия ──
+    void act(const Hit& h, POINT p);
+    void mediaCommand(int which);
+    void startTimer(double seconds);
+    void startStopwatch();
+    void stopTimer();
+    void finishTimer();
+    void pushBanner(Banner b);
+    void nextBanner();
+    void dismissBanner();
+    void bannerVisible(bool visible);              // первый баннер показан / заслонён: его время идёт только пока он виден
+    void bump();                                    // «толчок» выреза: ещё одно событие в том же виде
+    void openNotice(const Notice& n);
+    void removeNotice(uint32_t id);
+    bool noticeAllowed(const Notice& n) const;
+    void shelfAdd(const std::vector<std::wstring>& paths);
+    void shelfRemove(const std::vector<int>& index);
+    void shelfAction(int which);                     // 0 открыть, 1 в Проводнике, 2 путь, 3 ZIP, 4 убрать, 5 очистить
+    std::vector<int> shelfSelection() const;
+    void shelfDragOut(int index);
+    void dragOutPath(const std::wstring& path);   // файл из баннера (загрузка, снимок) — перетащить куда угодно
+    void dragOutPaths(const std::vector<std::wstring>& paths);
+    void shelfMenu(int index, POINT screen);
+    void loadShelf();
+    void saveShelf();
+    void requestIcon(ShelfItem& item);
+    void playSound(const wchar_t* name);
+    void beginDrop();
+    void dropOver(POINT screen);
+    void endDrop(bool dropped, const std::vector<std::wstring>& paths);
+    void setTitleForAccessibility();
+    void verifyReachable();                       // форма улеглась: остров сверху и ловит мышь? нет — поднять и записать в журнал
+    std::string hitLog_;                          // что последним записано о форме окна ввода (журнал — только перемены)
+    void armLeave(double seconds);                // свернуться, если курсор так и не придёт
+    bool draggingOut_ = false;                    // файлы с полки тащат наружу — свою же полку не принимать
+    ULONGLONG lastShot_ = 0;
+    void createEdge();
+    void updateEdge();
+    static LRESULT CALLBACK edgeProc(HWND, UINT, WPARAM, LPARAM);
+
+    Services svc_;
+    IslandShape shape_;
+    MonitorInfo monitor_{};        // где остров сейчас
+    MonitorInfo home_{};           // основной монитор (setMonitor); «тот, где курсор» — выбирается при появлении
+    bool haveMonitor_ = false;
+    MonitorInfo targetMonitor() const;
+    bool suppressed_ = false;
+    View view_ = View::None;
+    int sub_ = 0;
+    Page page_ = Page::Media;
+    bool expanded_ = false;        // раскрыт (наведением, нажатием, клавиатурой)
+    bool keyboard_ = false;        // раскрыт с клавиатуры — у окна фокус
+    bool revealed_ = false;        // простой «при наведении»: курсор у края — вырез выплыл
+    bool inside_ = false;
+    bool dropping_ = false;
+    Hit hot_, pressed_;
+    // [≈ Liquid Glass] Нажатая стеклянная кнопка раздувается и светлеет, отпустили — пружинит обратно; pressGlass_ —
+    // чья капсула (остаётся, пока пружина не вернётся)
+    Hit pressGlass_;
+    Spring btnPress_{0};
+    float pressOf(Hit::Kind kind, int index) const {
+        return pressGlass_.kind == kind && pressGlass_.index == index ? std::max(0.0f, (float)btnPress_.value()) : 0.0f;
+    }
+    POINT pressAt_{};
+    float swipe_ = 0;              // смахивание баннера, px
+    bool seeking_ = false;
+    float seekFraction_ = 0;
+    float swipeYRaw_ = 0;          // баннер тянут вверх — обратно в вырез, px
+    float shelfScroll_ = 0, noticeScroll_ = 0;
+    float wheelAcc_ = 0;           // колесо над полосой выреза листает страницы — по целому щелчку
+
+    Spring w_{0}, h_{0}, radius_{0};
+    Spring hover_{0}, press_{0}, magnet_{0}, swipeX_{0}, swipeY_{0};
+    Spring bubbleR_{0}, bubbleX_{0};
+    Spring seekGrow_{0}, artFade_{1};
+    Spring hudLevel_{0};           // полоска громкости едет к новому уровню
+    Spring bump_{0};               // «толчок» (ещё одно уведомление той же программы): вырез на миг раздаётся
+    Spring hotGlow_[8];
+    // Координатор: у острова одна цель (view_, sub_), форма — три пружины одной цели и одних параметров; содержимое —
+    // слоями, и новый слой проявляется, только когда прежние ушли и форма прошла revealAt пути (tickContent)
+    Shape shapeFrom_{};            // форма в момент последней смены цели — от неё считается путь
+    Shape pendingShape_{};
+    double pendingWait_ = -1;      // сворачивание ждёт, пока уйдёт содержимое (сколько уже ждём, с; < 0 — не ждём)
+    std::vector<Layer> layers_;
+    int overlapFrames_ = 0;        // шаги, когда два слоя видны вместе (хореография нарушена)
+    float overlapMax_ = 0;
+    bool timerPicker_ = false;     // страницу таймера открыли нарочно (Пункт управления, меню) — выбор времени
+    float gap_ = 0;
+    HMONITOR gapMonitor_ = nullptr;
+
+    // Музыка
+    MediaState media_;
+    bool testMedia_ = false;
+    ULONGLONG mediaPausedAt_ = 0;
+    ComPtr<ID2D1Bitmap1> art_, artOld_;
+    ComPtr<ID2D1BitmapBrush1> artBrush_;
+    uint64_t artSerial_ = 0;
+    D2D1_COLOR_F tint_ = D2D1::ColorF(1, 1, 1, 1);
+    static constexpr int kMaxBars = 9;
+    float barLevel_[kMaxBars]{}, barTarget_[kMaxBars]{}, barCeil_[kMaxBars]{}, barFloor_[kMaxBars]{};
+    ULONGLONG spectrumAt_ = 0;
+    bool waveLive_ = false, testWave_ = false;
+    double marquee_ = 0, marqueeTime_ = 0;
+
+    // Таймер и секундомер
+    double timerTotal_ = 0;
+    ULONGLONG timerEnd_ = 0;
+    double timerPaused_ = -1;      // ≥ 0 — на паузе, осталось столько
+    ULONGLONG stopwatchStart_ = 0;
+    double stopwatchAcc_ = 0;
+    bool stopwatchRunning_ = false, stopwatchOn_ = false;
+    double spin_ = 0;
+
+    // Загрузки, приватность, питание
+    std::vector<DownloadItem> downloads_;  // идут (готовые и отменённые — сразу прочь)
+    // Загрузка на виду: растёт (не дольше downloadStale назад) и есть что показать — имя или байты
+    bool downloadShown(const DownloadItem& d) const;
+    int shownDownloads() const;
+    bool pruneDownloads(); // замершие — прочь (true — что-то убрали)
+    PrivacyWatcher::State privacy_;
+    bool acOnline_ = true;
+    int lastBattery_ = -1;
+
+    // Баннеры, подсказка, уведомления
+    std::deque<Banner> banners_;
+    int bannerSerial_ = 0;
+    struct {
+        bool on = false;
+        Hud kind = Hud::Volume;
+        float level = 0;
+        bool muted = false;
+        std::wstring text;
+        double hold = 0;
+    } hud_;
+    std::vector<NoticeRow> history_;
+    // Значки: запрос IconLoader → ключ («app:<AUMID>», «file:<путь>», «shot»), готовые — по ключу; вид плитки — по ключу
+    std::map<uint64_t, std::wstring> iconWait_;
+    std::map<std::wstring, ComPtr<ID2D1Bitmap1>> iconCache_;
+    std::map<std::wstring, int> iconTile_;
+    ID2D1Bitmap1* appIcon(const Notice& n);       // значок программы уведомления (запросит, если нет)
+    // Фото отправителя (как сообщения iOS): круг или скруглённый квадрат на месте значка ir, значок программы app — в углу,
+    // фото под ним вырезано. Фото нет — false (тогда рисуют значок). fill — во сколько раз плитка значка больше видимой части
+    bool drawPhoto(ID2D1DeviceContext* d2d, const Notice& n, ID2D1Bitmap1* app, const RectF& ir, float fill, float alpha);
+    std::map<uint32_t, ComPtr<ID2D1Bitmap1>> photoCache_; // по номеру уведомления
+    ID2D1Bitmap1* fileIcon(const std::wstring& path);
+    void rememberApp(const Notice& n);            // программы, что присылали уведомления, — для «Системных настроек»
+    std::vector<std::wstring> knownApps_;
+    ULONGLONG mediaLostAt_ = 0;   // программа музыки пропала (смена трека тоже ненадолго «теряет» её)
+    bool mediaWasActive_ = false;
+
+    // Полка
+    std::vector<ShelfItem> shelf_;
+    bool shelfLoaded_ = false;
+    std::vector<std::wstring> dropPaths_;
+
+    // Снимки экрана
+    std::wstring shotPath_;
+    std::wstring shotWhere_;       // подпись баннера своего снимка: «Сохранён в …» / «Скопирован в буфер обмена»
+    ComPtr<ID2D1Bitmap1> shotBitmap_;
+    struct {
+        bool on = false;           // панель снимка на острове
+        int mode = 0, timer = 0;
+        bool counting = false;     // идёт отсчёт таймера
+        bool ready = false;        // область выделена — кнопка «Снять»
+        ULONGLONG end = 0;         // когда снимок (GetTickCount64)
+        double total = 0;          // отсчёт всего, с
+    } capture_;
+    Spring captureReady_{0};       // «Снять» выезжает (0…1): ширина кнопки, сдвиг «Параметров» и таймера, уход подсказки
+    float shotButtonWidth() const;
+
+    // Окно-полоса у края (простой «при наведении», приём файлов, буфер обмена)
+    HWND edge_ = nullptr;
+    class IslandDropTarget* drop_ = nullptr;
+    class IslandDropTarget* edgeDrop_ = nullptr;
+
+    // Стекло: чёрный фон для шейдера (сквозь кнопки видно чёрный вырез)
+    ComPtr<ID3D11ShaderResourceView> blackSrv_;
+    std::map<std::wstring, ComPtr<IDWriteTextLayout>> textCache_;
+    std::string testActions_;
+    std::wstring accessibleName_;
+    ULONGLONG lastFrameTick_ = 0;
+};
+
+} // namespace tahoe

@@ -368,6 +368,7 @@ bool Controls::leavesPanel(ControlId id) const {
 // ───────────────────────────── действия ─────────────────────────────
 
 bool Controls::perform(ControlId id) {
+    if (intercept && intercept(id)) return true;
     const ConnectivityState net = svc_.net ? svc_.net->state() : ConnectivityState{};
     switch (id) {
     case ControlId::WiFi:

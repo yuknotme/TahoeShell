@@ -470,6 +470,9 @@ bool Config::load(const std::wstring& dir) {
         th.switcherGlassLight = th.glassLight;
         readGlass(t.at("glass.switcher.dark"), th.switcherGlassDark);
         readGlass(t.at("glass.switcher.light"), th.switcherGlassLight);
+        // «Остров» всегда чёрный — его стекло одно на обе темы: основа — тёмное стекло модулей Пункта управления
+        th.islandGlass = th.controlGlassDark;
+        readGlass(t.at("glass.island"), th.islandGlass);
         // Плитки галереи, пустые ячейки и кружки «−» — стекло Пункта управления со своим материалом
         for (auto [key, dark, light] : {std::tuple{"galleryTile", &th.galleryTileGlassDark, &th.galleryTileGlassLight},
                                         std::tuple{"editSlot", &th.editSlotGlassDark, &th.editSlotGlassLight},
@@ -897,6 +900,34 @@ bool Config::load(const std::wstring& dir) {
         sk.maxRows = std::clamp(sk.maxRows, 1, 10);
         sk.maxItems = std::clamp(sk.maxItems, 1, 500);
 
+        {
+            const Json& is = t["island"];
+            auto& i = th.island;
+            readB(is["enabled"], i.enabled);
+            for (auto [key, ptr] : std::initializer_list<std::pair<const char*, std::string*>>{
+                     {"idle", &i.idle}, {"openOn", &i.openOn}, {"monitor", &i.monitor}, {"size", &i.size}, {"shelfMode", &i.shelfMode},
+                     {"captureSaveTo", &i.captureSaveTo}, {"captureMode", &i.captureMode}})
+                if (is[key].isString()) *ptr = is[key].str();
+            if (is["hotkey"].isString()) i.hotkey = widen(is["hotkey"].str());
+            for (auto [key, ptr] : std::initializer_list<std::pair<const char*, bool*>>{
+                     {"media", &i.media}, {"notifications", &i.notifications}, {"notifyPreview", &i.notifyPreview}, {"shelf", &i.shelf},
+                     {"shelfPersist", &i.shelfPersist}, {"timer", &i.timer}, {"hudVolume", &i.hudVolume}, {"hudKeyboard", &i.hudKeyboard},
+                     {"downloads", &i.downloads}, {"screenshots", &i.screenshots}, {"charging", &i.charging}, {"privacy", &i.privacy},
+                     {"split", &i.split}, {"sounds", &i.sounds}, {"peekOnTrackChange", &i.peekOnTrackChange},
+                     {"replaceBanners", &i.replaceBanners}, {"replaceVolumeOsd", &i.replaceVolumeOsd}, {"captureKeys", &i.captureKeys},
+                     {"captureCursor", &i.captureCursor}})
+                readB(is[key], *ptr);
+            if (is["notifyBlocked"].isArray())
+                for (const Json& a : is["notifyBlocked"].items())
+                    if (a.isString()) i.notifyBlocked.push_back(widen(a.str()));
+            readColor(is["orange"], i.orange);
+            readColor(is["green"], i.green);
+            readColor(is["red"], i.red);
+            i.eachFloat([&](const char* key, float& v) { readF(is[key], v); });
+            i.waveBars = std::clamp(i.waveBars, 1.0f, 9.0f);
+            readF(is["captureTimer"], i.captureTimer);
+        }
+
         const Json& mb = t["menuBar"];
         auto& b = th.menuBar;
         readF(mb["height"], b.height);
@@ -1202,6 +1233,29 @@ bool Config::load(const std::wstring& dir) {
         sb.liquidTime = std::max(sb.liquidTime, 0.01);
         sb.glyphTime = std::max(sb.glyphTime, 0.01);
         readD(m.at("appSwitcher.showDelay"), mo.appSwitcher.showDelay);
+        {
+            const Json& is = m["island"];
+            auto& mi = mo.island;
+            for (auto [key, ptr] : std::initializer_list<std::pair<const char*, SpringParams*>>{
+                     {"appear", &mi.appear}, {"vanish", &mi.vanish}, {"open", &mi.open}, {"close", &mi.close}, {"bubble", &mi.bubble},
+                     {"contentIn", &mi.contentIn}, {"contentOut", &mi.contentOut}, {"hover", &mi.hover}, {"press", &mi.press},
+                     {"magnet", &mi.magnet}, {"tile", &mi.tile}, {"artFade", &mi.artFade}, {"reduced", &mi.reduced},
+                     {"level", &mi.level}, {"bump", &mi.bump}, {"captureDim", &mi.captureDim},
+                     {"captureReady", &mi.captureReady}, {"captureHandles", &mi.captureHandles}, {"buttonDown", &mi.buttonDown},
+                     {"buttonUp", &mi.buttonUp}})
+                readSpring(is[key], *ptr);
+            for (auto [key, ptr] : std::initializer_list<std::pair<const char*, double*>>{
+                     {"hoverDelay", &mi.hoverDelay}, {"leaveDelay", &mi.leaveDelay}, {"revealDelay", &mi.revealDelay},
+                     {"contentDelay", &mi.contentDelay}, {"collapseDelay", &mi.collapseDelay}, {"cascade", &mi.cascade},
+                     {"revealAt", &mi.revealAt}, {"contentGone", &mi.contentGone}, {"collapseAt", &mi.collapseAt},
+                     {"collapseMax", &mi.collapseMax}, {"bannerHoldQueued", &mi.bannerHoldQueued},
+                     {"bannerHold", &mi.bannerHold}, {"hudHold", &mi.hudHold}, {"peekHold", &mi.peekHold}, {"shotHold", &mi.shotHold},
+                     {"chargeHold", &mi.chargeHold}, {"pausedHold", &mi.pausedHold}, {"goneDelay", &mi.goneDelay}, {"downloadStale", &mi.downloadStale},
+                     {"progressTick", &mi.progressTick}, {"notifyPoll", &mi.notifyPoll}, {"notifyPollFast", &mi.notifyPollFast}, {"marqueeSpeed", &mi.marqueeSpeed},
+                     {"marqueePause", &mi.marqueePause}, {"spin", &mi.spin}, {"waveAttack", &mi.waveAttack}, {"waveRelease", &mi.waveRelease},
+                     {"waveCeilFall", &mi.waveCeilFall}, {"waveFloorRise", &mi.waveFloorRise}, {"waveStale", &mi.waveStale}})
+                readD(is[key], *ptr);
+        }
         readSpring(m.at("windows.open"), mo.windows.open);
         readSpring(m.at("windows.close"), mo.windows.close);
         readD(m.at("windows.openScale"), mo.windows.openScale);

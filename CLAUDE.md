@@ -28,20 +28,26 @@ C++/WinRT (из Windows SDK) для Windows.Graphics.Capture. Внешних з�
   (рабочий процесс выходит с `kExitRestart`, watchdog сразу запускает новый).
 - `.\stop.ps1` — штатно закрыть запущенный TahoeShell (нужно перед пересборкой: exe занят).
 - Проверка картинки без мыши: `TahoeShell.exe --child --config <папка> --shaders <папка> --snapshot out.png
-  [--hover 0.5] [--open-menu N] [--open-cc [wifi|sound|display|bluetooth|ethernet|stats|about]] [--backdrop обои.png] --exit-after`
-  → out.png (Dock), out-menubar.png, out-menu.png, out-cc.png (+ out-cc.txt — где окно на экране), out-about.png.
+  [--hover 0.5] [--open-menu N] [--open-cc [wifi|sound|display|bluetooth|ethernet|stats|about]] [--backdrop обои.png]
+  [--open-island compact|media|peek|shelf|notices|banner|timer|picker|split|hud|download|drop|capture|capture-ready|countdown [--island-art обложка.png]] --exit-after`
+  → out.png (Dock), out-menubar.png, out-menu.png, out-cc.png (+ out-cc.txt — где окно на экране), out-about.png,
+  out-island.png («Остров» с примером песни).
   `--backdrop` — стекло видит эту картинку вместо рабочего стола (сравнение с Mac на тех же обоях). Работает, только
   пока основной TahoeShell остановлен (`.\stop.ps1`).
 - `--no-user` — стандартные настройки `config/` без личных (user.json): снимок Dock размера Mac для сравнения.
 - Живой экран как его видит пользователь: `TahoeShell.exe --grab-screen out.png` (Windows.Graphics.Capture).
+- Снимок экрана в острове в работающей оболочке без клавиатуры (подложенные нажатия Win+Shift+S её хук не берёт):
+  `TahoeShell.exe --screenshot [0|1|2|cancel]` — панель, область, весь экран, отмена (`docs/architecture.md` → «Остров»).
   Скриншоты удалённого управления и GDI окна TahoeShell (DirectComposition) не видят.
   При `screenCapture: "hidden"` обычные скриншоты наши окна не видят (WDA_EXCLUDEFROMCAPTURE).
 - Самопроверка: `TahoeShell.exe --child --config <папка> --shaders <папка> --self-test <папка>\` → selftest.log и снимки
   всех окон (~5 мин). **Быстрая** — `--only genie,spotlight`: только эти разделы (по началу имени; «покой» в начале и итог —
   всегда), секунды вместо минут. Разделы: dock-hover, dock-menu, dock-drag, dock-autohide, immersive, dock-edges, dock-size,
   control-center, tray, tray-menu, tray-foreign, taskbar, appbar, window-fit, jumplist, dock-settings-menu, dock-adopt, genie, minimize-hook, window-transition, window-shadow, dock-hide, switcher, expose, stacks, settings-app, cc-elements, cc-edit,
-  desktop-menu, menus, spotlight, menubar, dock-recents, window-prefs, leaks, about, language; шагов и секунд у каждого —
-  первая строка selftest.log. `tray-menu` сам запускает «программу» со значками трея (`--test-tray-app <журнал>`, отдельный
+  desktop-menu, menus, spotlight, menubar, dock-recents, window-prefs, leaks, about, island, island-scenarios, island-capture, island-downloads, island-film, flicker-scan, language; шагов и секунд у каждого —
+  первая строка selftest.log. `flicker-scan` — запись экрана по кадрам, пока открываются и закрываются остров, снимок
+  экрана, Пункт управления, Spotlight, меню, «Об этом ПК»: кадр-вспышка (не похож на соседей, а они — друг на друга) — ошибка,
+  он в `flash-<сцена>-N.png` (до, кадр, после). `tray-menu` сам запускает «программу» со значками трея (`--test-tray-app <журнал>`, отдельный
   процесс с меню Win32), чужие значки не трогает; `tray-foreign` открывает меню Discord, Steam, EarTrumpet, если они
   запущены (у Steam выбирает «Friends»); `appbar` на миг отнимает у Проводника резерв строки меню; `taskbar` на миг выключает
   автоскрытие панели задач (как «Параметры» Windows) и ждёт, что оболочка включит его снова.
@@ -61,6 +67,30 @@ C++/WinRT (из Windows SDK) для Windows.Graphics.Capture. Внешних з�
   она задевает (`--only`, на английском — язык ПК пользователя), и лаборатория с `TAHOE_LAB_ONLY`, если менялся «Джинн».
   Полная самопроверка — только если быстрая показала серьёзную поломку (пользователь: «если что-то ломается сильно —
   уже потом полную»).
+- **Параллельные сессии** (пользователь даёт несколько несвязанных задач сразу): главная сессия заводит по сессии на задачу,
+  каждую — в своей копии проекта (git worktree, своя ветка). Задачи, которые трогают одни и те же файлы (одно окно, один
+  класс), — в одну сессию, иначе конфликты при слиянии. В копии:
+  - сборка — своя папка: `cmake -S . -B build-wt`, потом `--build build-wt --config Release --target TahoeShell` (первый
+    раз — с нуля, ~3–5 мин); `--config` и `--shaders` — из копии;
+  - всё, что запускает TahoeShell (самопроверка, снимки, лаборатория), — **только** через очередь
+    `& tools\test-slot.ps1 -Exe <TahoeShell.exe копии> -Arguments @(...)`: TahoeShell может работать только один, и без
+    очереди вторая проверка сразу выходит (код 5, в selftest.log — «уже запущен»). Скрипт сам останавливает оболочку
+    пользователя и запускает обратно; `stop.ps1` и `schtasks` руками — нельзя;
+  - нельзя: копировать свою сборку в основной `build\Release`, проверять настоящим курсором и `--grab-screen` оболочку
+    пользователя, коммитить в main (коммит в main — выпуск). Коммит — в свою ветку; в отчёте — что сделано и что проверено.
+  Главная сессия смотрит изменения каждой ветки, сливает, прогоняет общую быструю самопроверку, ставит пользователю и
+  проверяет вживую; выпуск — только когда пользователь попросит.
+  Модель — всегда Opus (пользователь: все агенты на Opus). Усилие (effort) — по задаче (пользователь: Max для них лишний):
+  - `xhigh` — причина неизвестна или их несколько: мигания, гонки, тайминги, отрисовка (DComp, WGC, стекло), хуки и права
+    администратора, задачи через несколько подсистем, баг, который уже чинили и он вернулся;
+  - `high` — обычный баг в понятном месте (логика окна, раскладка, поведение настройки) — по умолчанию;
+  - `medium` — механическое и ясное: текст и перевод, число в config, документация, поиск по коду только для чтения;
+  - `max` — не по умолчанию: только задаче, которую сессия на `xhigh` вернула без найденной причины (повтор), или если
+    пользователь попросит. Сессия застряла — поднять ей усилие (`set_session_effort`), а не начинать заново.
+- «Остров»: куда ведёт нажатие на каждое уведомление Центра уведомлений (адрес из базы Windows, активатор программы) —
+  `TahoeShell.exe --notice-check out.txt`, без нажатий. Что остров меняет в Windows (баннеры уведомлений у программ, клавиши
+  громкости) — `docs/architecture.md` → «Остров» → «Вместо окон Windows»; откат — при выходе, `--restore-taskbar` и кнопкой в
+  настройках. Пока работает самопроверка или снимки, остров систему не трогает.
 - Выдача Spotlight: `TahoeShell.exe --config <папка> --search-check out.txt "запрос" …` → первые результаты с баллами
   (`docs/architecture.md` → «Spotlight: поиск»).
 - Меню строки меню для запущенной программы (как их соберёт оболочка — профиль, Win32-меню, UI Automation, Finder):

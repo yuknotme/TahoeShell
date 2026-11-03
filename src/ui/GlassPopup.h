@@ -202,6 +202,7 @@ bool testMode_ = false;
     RECT window_{}, content_{};
     bool open_ = false;
     bool dirty_ = false;
+    bool showPending_ = false; // показ ждёт первого кадра (см. show)
     bool trackingLeave_ = false;
     int composedStage_ = 2;       // composedScale: 0 — ждём первый кадр, 1 — он готов, 2 — появление идёт
     double composedWait_ = 0;     // сколько уже ждём первый кадр

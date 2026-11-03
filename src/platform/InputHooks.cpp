@@ -7,6 +7,28 @@ namespace tahoe {
 namespace {
 constexpr UINT kMsgUpdate = WM_APP + 1; // потоку хуков: поставить/снять хуки по флагам
 unsigned heldButtons();
+
+// Впереди окно программы с правами выше наших (администратора): её нажатий хук не видит — Windows не пускает (UIPI)
+bool foregroundElevated() {
+    DWORD pid = 0;
+    if (HWND fg = GetForegroundWindow()) GetWindowThreadProcessId(fg, &pid);
+    if (!pid || pid == GetCurrentProcessId()) return false;
+    HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!proc) return true;
+    bool high = true; // токен не открыть — права выше наших
+    HANDLE token = nullptr;
+    if (OpenProcessToken(proc, TOKEN_QUERY, &token)) {
+        BYTE buf[64];
+        DWORD n = 0;
+        if (GetTokenInformation(token, TokenIntegrityLevel, buf, sizeof(buf), &n)) {
+            PSID sid = reinterpret_cast<TOKEN_MANDATORY_LABEL*>(buf)->Label.Sid;
+            high = *GetSidSubAuthority(sid, *GetSidSubAuthorityCount(sid) - 1) >= SECURITY_MANDATORY_HIGH_RID;
+        }
+        CloseHandle(token);
+    }
+    CloseHandle(proc);
+    return high;
+}
 }
 
 InputHooks& InputHooks::get() {
@@ -109,6 +131,67 @@ void InputHooks::setAppSwitcher(bool on) {
     if (threadId_) PostThreadMessageW(threadId_, kMsgUpdate, 0, 0);
 }
 
+void InputHooks::setIslandKeys(bool on) {
+    islandKeys_ = on;
+    if (threadId_) PostThreadMessageW(threadId_, kMsgUpdate, 0, 0);
+}
+
+void InputHooks::setMediaKeys(bool on) {
+    mediaKeys_ = on;
+    if (threadId_) PostThreadMessageW(threadId_, kMsgUpdate, 0, 0);
+}
+
+void InputHooks::setCaptureKeys(bool on) {
+    captureKeys_ = on;
+    if (threadId_) PostThreadMessageW(threadId_, kMsgUpdate, 0, 0);
+}
+
+void InputHooks::setCaptureSession(bool on) {
+    captureSession_ = on;
+    if (threadId_) PostThreadMessageW(threadId_, kMsgUpdate, 0, 0);
+}
+
+int InputHooks::captureKey(WPARAM wp, const KBDLLHOOKSTRUCT& k) {
+    if (stalled()) return -1; // интерфейс завис — клавиши Windows, как было
+    const bool down = wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN;
+    const DWORD vk = k.vkCode;
+    if (captureSession_ && !menu_ && (vk == VK_ESCAPE || vk == VK_RETURN || vk == VK_SPACE)) {
+        if (down) post(WM_APP_CAPTURE_KEY, 3, vk);
+        return 1;
+    }
+    if (!captureKeys_) return -1;
+    const bool win = ((GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000) != 0;
+    const bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+    const bool ctrlAlt = ((GetAsyncKeyState(VK_CONTROL) | GetAsyncKeyState(VK_MENU)) & 0x8000) != 0 || (k.flags & LLKHF_ALTDOWN);
+    if (ctrlAlt) return -1;
+    int action = -1;
+    if (win && shift && (vk == 'S' || vk == '5')) action = 0;
+    else if (win && shift && vk == '4') action = 1;
+    else if (win && shift && vk == '3') action = 2;
+    else if (vk == VK_SNAPSHOT) action = win ? 2 : 0;
+    if (action < 0) return -1;
+    // Нажатие — действие (повтор при удержании — нет); отпускание — тоже наше. Пришло одно отпускание без нажатия: у Print
+    // Screen так бывает на некоторых клавиатурах — действие по нему. У остальных — нет: нажатие ушло окну администратора
+    // (его нажатий хук не видит), Windows уже открыла «Ножницы» — а наша панель открывалась поверх них по отпусканию S
+    if (!down && keySwallowed_ != vk && (vk != VK_SNAPSHOT || foregroundElevated())) return -1;
+    if (down || keySwallowed_ != vk) {
+        if (keySwallowed_ != vk) {
+            if (win && !testing_) {
+                INPUT in[2]{};
+                in[0].type = in[1].type = INPUT_KEYBOARD;
+                in[0].ki.wVk = in[1].ki.wVk = 0xE8;
+                in[1].ki.dwFlags = KEYEVENTF_KEYUP;
+                SendInput(2, in, sizeof(INPUT));
+            }
+            post(WM_APP_CAPTURE_KEY, (WPARAM)action, 0);
+        }
+        keySwallowed_ = down ? vk : 0;
+        return 1;
+    }
+    keySwallowed_ = 0;
+    return 1;
+}
+
 void InputHooks::setMinimizeWatch(bool on) {
     minimize_ = on;
     if (threadId_) PostThreadMessageW(threadId_, kMsgUpdate, 0, 0);
@@ -139,7 +222,7 @@ void InputHooks::updateHooks() {
     // Клавиатура: пока открыто меню, и всегда при своём меню рабочего стола (клавиша меню, Shift+F10)
     const bool wantMouse = menu_ || popup_ || moves_ || desktop_ || corners_ || topEdge_ || dockEdgesOn_ || title_ || wallpaper_ ||
                            mouseShortcuts_ || minimize_,
-               wantKeys = menu_ || desktop_ || keyShortcuts_ || switcher_ || minimize_;
+               wantKeys = menu_ || desktop_ || keyShortcuts_ || switcher_ || minimize_ || islandKeys_ || mediaKeys_ || captureKeys_ || captureSession_;
     if (wantMouse && !mouse_) {
         mouse_ = SetWindowsHookExW(WH_MOUSE_LL, mouseProc, inst, 0);
         swallowed_ = 0; // без хука отпускания могли пройти мимо — старые отметки не в счёт
@@ -540,7 +623,31 @@ int InputHooks::switcherKey(WPARAM wp, const KBDLLHOOKSTRUCT& k) {
 }
 
 bool InputHooks::onKey(WPARAM wp, const KBDLLHOOKSTRUCT& k) {
+    // Громкость и музыка — до проверки «впрыснуто»: такие нажатия шлют и программы клавиатур (G Hub, Synapse), и мультимедийные
+    // кнопки через драйверы. Windows их не получает — её индикатора нет; громкость меняет оболочка (шаги как у Mac)
+    if (mediaKeys_ && !stalled()) {
+        const DWORD vk = k.vkCode;
+        const bool volume = vk == VK_VOLUME_UP || vk == VK_VOLUME_DOWN || vk == VK_VOLUME_MUTE;
+        const bool media = vk == VK_MEDIA_PLAY_PAUSE || vk == VK_MEDIA_NEXT_TRACK || vk == VK_MEDIA_PREV_TRACK || vk == VK_MEDIA_STOP;
+        if (volume || (media && mediaSession_)) {
+            if (wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN) {
+                const bool fine = ((GetAsyncKeyState(VK_MENU) & GetAsyncKeyState(VK_SHIFT)) & 0x8000) != 0;
+                if (!testing_) post(WM_APP_MEDIAKEY, vk, fine ? 1 : 0);
+            }
+            return true;
+        }
+    }
     if (k.flags & LLKHF_INJECTED) return false;
+    // «Остров»: Caps Lock и смена раскладки (Alt+Shift, Ctrl+Shift, Win+Пробел…) — по отпусканию клавиши; что сменилось,
+    // решает поток интерфейса (раскладка меняется у окна чуть позже нажатия)
+    if (islandKeys_ && (wp == WM_KEYUP || wp == WM_SYSKEYUP)) {
+        const DWORD vk = k.vkCode;
+        if (vk == VK_CAPITAL) post(WM_APP_KEYBOARD, 1, 0);
+        else if (vk == VK_LSHIFT || vk == VK_RSHIFT || vk == VK_SHIFT || vk == VK_LMENU || vk == VK_RMENU || vk == VK_MENU ||
+                 vk == VK_LCONTROL || vk == VK_RCONTROL || vk == VK_CONTROL || vk == VK_SPACE || vk == VK_LWIN || vk == VK_RWIN)
+            post(WM_APP_KEYBOARD, 2, 0);
+    }
+    if (const int c = captureKey(wp, k); c >= 0) return c != 0;
     if (const int s = switcherKey(wp, k); s >= 0) return s != 0;
     // Win+↓ сворачивает активное окно — анимацию Windows выключить заранее (см. setMinimizeWatch); клавиша — дальше
     if (minimize_ && (wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN) && ((GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000) &&

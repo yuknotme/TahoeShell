@@ -3,6 +3,7 @@
 #include "core/Log.h"
 #include "core/Paths.h"
 #include "platform/Autostart.h"
+#include "platform/SystemOverrides.h"
 #include "render/Draw2D.h"
 #include "settings/PrefsBuild.h"
 #include "core/Lang.h"
@@ -517,6 +518,113 @@ void registerShellPanes(Registry& r) {
         // [M] s8: внизу «Сочетания клавиш…», «Активные углы…» и «?»
         p.buttons.push_back({L"Сочетания клавиш…", [c] { missionShortcutsSheet(c); }});
         p.buttons.push_back({L"Активные углы…", [c] { hotCornersSheet(c); }});
+        return p;
+    });
+
+    // ───────────── Остров (вырез вверху экрана, ui/Island) ─────────────
+    r.page("island", [](const Ctx& c) {
+        const IslandTheme& is = c.theme().island;
+        Page p;
+        p.title = L"Остров";
+        p.toolbarTitleAlways = true;
+        auto flag = [c](std::string key) { return [c, key](bool on) { c.setUser("theme.island." + key, Json(on)); }; };
+        auto pick = [c](std::string key) { return [c, key](const std::string& v) { c.setUser("theme.island." + key, Json(v)); }; };
+        p.groups.push_back(group({header(L"Остров", icon("capsule.fill", tint::black, 0.58f),
+                                         L"Вырез вверху экрана показывает то, что происходит сейчас: музыку, уведомления, таймер, загрузки и файлы "
+                                         L"на полке. Наведите на него курсор — он раскроется; перетащите к нему файлы — они лягут на полку.")}));
+        p.groups.push_back(group({
+            toggle("island.enabled", L"Показывать остров", [&is] { return is.enabled; }, flag("enabled")),
+            popup("island.idle", L"Когда ничего не происходит",
+                  {opt("always", L"Показывать вырез всегда"), opt("hover", L"Выплывать при наведении"), opt("events", L"Скрывать")},
+                  [&is] { return is.idle; }, pick("idle")),
+            popup("island.open", L"Раскрывать", {opt("hover", L"При наведении"), opt("click", L"По нажатию")}, [&is] { return is.openOn; },
+                  pick("openOn")),
+            popup("island.monitor", L"Монитор", {opt("primary", L"Основной"), opt("cursor", L"Тот, где курсор")}, [&is] { return is.monitor; },
+                  pick("monitor")),
+            segmented("island.size", L"Размер", {opt("small", L"Мелкий"), opt("medium", L"Средний"), opt("large", L"Крупный")}, [&is] { return is.size; },
+                      pick("size")),
+            toggle("island.split", L"Второе событие — отдельной «каплей»", [&is] { return is.split; }, flag("split")),
+            toggle("island.sounds", L"Звуки острова", [&is] { return is.sounds; }, flag("sounds"), L"Звонок, когда таймер закончился"),
+        }));
+        p.groups.push_back(group(
+            {
+                toggle("island.media", L"Музыка и видео", [&is] { return is.media; }, flag("media"), L"Обложка, волна по настоящему звуку, управление и перемотка"),
+                toggle("island.peek", L"Показывать новую песню", [&is] { return is.peekOnTrackChange; }, flag("peekOnTrackChange")),
+                toggle("island.notifications", L"Уведомления", [&is] { return is.notifications; }, flag("notifications")),
+                toggle("island.shelf", L"Полка для файлов", [&is] { return is.shelf; }, flag("shelf"), L"Перетащите файлы к острову, чтобы держать их под рукой"),
+                toggle("island.timer", L"Таймер и секундомер", [&is] { return is.timer; }, flag("timer")),
+                toggle("island.volume", L"Громкость", [&is] { return is.hudVolume; }, flag("hudVolume"), L"Вместо индикатора у Пункта управления"),
+                toggle("island.keyboard", L"Раскладка клавиатуры и Caps Lock", [&is] { return is.hudKeyboard; }, flag("hudKeyboard")),
+                toggle("island.downloads", L"Загрузки", [&is] { return is.downloads; }, flag("downloads"), L"Файлы, которые появляются в папке «Загрузки»"),
+                toggle("island.screenshots", L"Снимки экрана", [&is] { return is.screenshots; }, flag("screenshots"), L"Миниатюра после снимка"),
+                toggle("island.charging", L"Зарядка и низкий заряд", [&is] { return is.charging; }, flag("charging")),
+                toggle("island.privacy", L"Микрофон и камера", [&is] { return is.privacy; }, flag("privacy"), L"Точка в вырезе, пока они работают"),
+            },
+            L"Что показывать"));
+        {
+            // Программы, присылавшие уведомления (остров записывает их в island-apps.json): выключенная — без баннеров
+            std::vector<Row> rows;
+            rows.push_back(toggle("island.preview", L"Показывать текст уведомлений", [&is] { return is.notifyPreview; }, flag("notifyPreview")));
+            const Json apps = Json::parse(readFileUtf8(appDataDir() + L"\\island-apps.json"));
+            for (const Json& a : apps.items()) {
+                const std::wstring aumid = widen(a["aumid"].str("")), name = widen(a["name"].str(""));
+                if (aumid.empty()) continue;
+                Row row = toggle(
+                    "island.app." + narrow(aumid), name,
+                    [c, aumid] {
+                        for (const auto& b : c.theme().island.notifyBlocked)
+                            if (_wcsicmp(b.c_str(), aumid.c_str()) == 0) return false;
+                        return true;
+                    },
+                    [c, aumid](bool on) {
+                        Json list = Json::array();
+                        for (const auto& b : c.theme().island.notifyBlocked)
+                            if (_wcsicmp(b.c_str(), aumid.c_str()) != 0) list.push(Json(narrow(b)));
+                        if (!on) list.push(Json(narrow(aumid)));
+                        c.setUser("theme.island.notifyBlocked", std::move(list));
+                    });
+                row.icon = appIcon(L"shell:AppsFolder\\" + aumid, name, {}, aumid);
+                rows.push_back(std::move(row));
+            }
+            p.groups.push_back(group(std::move(rows), L"Уведомления"));
+        }
+        // Снимок экрана (src/app/CaptureActions.cpp): сочетания — у оболочки, пока она работает; выключили — снова «Ножницы»
+        p.groups.push_back(group(
+            {
+                toggle("island.captureKeys", L"Снимок экрана в острове", [&is] { return is.captureKeys; }, flag("captureKeys"),
+                       L"Win+Shift+S и Print Screen — панель в острове вместо «Ножниц». Win+Shift+3 — весь экран сразу, Win+Shift+4 — область"),
+                popup("island.captureSaveTo", L"Сохранять снимки в",
+                      {opt("screenshots", L"Снимки экрана"), opt("desktop", L"Рабочий стол"), opt("documents", L"Документы"),
+                       opt("clipboard", L"Только в буфер обмена")},
+                      [&is] { return is.captureSaveTo; }, pick("captureSaveTo")),
+                toggle("island.captureCursor", L"Показывать указатель мыши на снимке", [&is] { return is.captureCursor; }, flag("captureCursor")),
+            },
+            L"Снимок экрана"));
+        // Замена окон Windows (platform/SystemOverrides): всё возвращается при выключении, выходе и падении оболочки
+        p.groups.push_back(group(
+            {
+                toggle("island.replaceBanners", L"Уведомления — только в острове", [&is] { return is.replaceBanners; }, flag("replaceBanners"),
+                       L"Баннеры Windows у программ выключаются, в Центре уведомлений всё остаётся. Выключили или вышли — как было"),
+                toggle("island.replaceVolume", L"Громкость и музыка — только в острове", [&is] { return is.replaceVolumeOsd; }, flag("replaceVolumeOsd"),
+                       L"Клавиши громкости и музыки обрабатывает оболочка — индикатор и медиа-панель Windows не появляются"),
+                button("island.restoreWindows", L"Окна Windows", L"Восстановить по умолчанию",
+                       [c] {
+                           c.setUser("theme.island.replaceBanners", Json(false));
+                           c.setUser("theme.island.replaceVolumeOsd", Json(false));
+                           sysover::restoreAll();
+                       },
+                       L"Вернуть баннеры уведомлений, индикатор громкости и медиа-панель Windows"),
+                button("island.windowsNotifications", L"Уведомления Windows", L"Открыть…", [c] { c.openWindows(L"ms-settings:notifications"); }),
+            },
+            L"Вместо окон Windows"));
+        p.groups.push_back(group(
+            {
+                toggle("island.shelfPersist", L"Помнить полку после перезапуска", [&is] { return is.shelfPersist; }, flag("shelfPersist")),
+                popup("island.shelfMode", L"Файлы, которые забирают с полки", {opt("copy", L"Копируются"), opt("move", L"Перемещаются")},
+                      [&is] { return is.shelfMode; }, pick("shelfMode")),
+                info("island.hotkey", L"Раскрыть остров с клавиатуры", is.hotkey.empty() ? std::wstring(L"—") : is.hotkey),
+            },
+            L"Полка и клавиатура"));
         return p;
     });
 
