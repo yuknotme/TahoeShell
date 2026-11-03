@@ -68,14 +68,14 @@ const SpringParams& Island::spring(const SpringParams& normal) const {
 float Island::contentW() const {
     const auto& t = env_.cfg->theme().island;
     const float widest = std::max({t.mediaWidth, t.shelfWidth, t.notesWidth, t.timerWidth, t.bannerWidth, t.shotWidth, t.peekWidth,
-                                   t.dropWidth, t.hudWidth, t.layoutWidth, t.chargeWidth, t.compactWidth + 2 * (t.compactHeight + t.bubbleGap),
+                                   t.dropWidth, t.hudWidth, t.layoutWidth, t.chargeWidth, t.compactWidth + 2 * (t.activeHeight + t.bubbleGap),
                                    t.captureWidth, t.countdownWidth, t.recordWidth});
     return 2.0f * std::ceil(px(widest + 2 * t.overflow) * 0.5f);
 }
 
 float Island::contentH() const {
     const auto& t = env_.cfg->theme().island;
-    const float notes = t.contentTop + t.notesRows * t.notesRow + 12;
+    const float notes = t.contentTop + t.notesRows * t.notesRow + t.footerHeight;
     const float tallest = std::max({t.mediaHeight, t.shelfHeight, t.timerHeight, t.pickerHeight, t.bannerHeight, t.shotHeight, t.peekHeight,
                                     t.dropHeight, notes, t.captureHeight});
     return std::ceil(px(tallest + t.overflow));
@@ -93,11 +93,31 @@ Island::Shape Island::shapeFor(View v, int sub) const {
     switch (v) {
     case View::None: return Shape{even(t.idleWidth * t.hiddenScale), 0, px(t.radiusCompact)};
     case View::Idle: return Shape{even(t.idleWidth), ch, px(t.radiusCompact)};
-    case View::Compact: return Shape{even(primary() == Act::Privacy ? t.privacyWidth : t.compactWidth), ch, px(t.radiusCompact)};
-    case View::Hud: return Shape{even((Hud)sub == Hud::Layout || (Hud)sub == Hud::Info ? t.layoutWidth : t.hudWidth), ch, px(t.radiusCompact)};
-    case View::Drop: return Shape{even(t.dropWidth), std::round(px(t.dropHeight)), px(t.radiusBanner)};
-    case View::Capture:
-        return Shape{even(sub == 1 ? t.countdownWidth : sub == 2 ? t.recordWidth : t.captureWidth), std::round(px(t.captureHeight)), px(t.radiusBanner)};
+    // Капсула с делом — выше пустой (activeHeight): обложке и значкам нужны пиксели; торцы — полукруги (радиус — половина)
+    case View::Compact: return Shape{even(primary() == Act::Privacy ? t.privacyWidth : t.compactWidth), activeH(), activeH() * 0.5f};
+    case View::Hud: {
+        // Капсула раздаётся вбок ровно под содержимое (как в drawHudView): отступ, значок, hudGap, полоска или текст, отступ;
+        // не уже пустой капсулы, не шире hudWidth / layoutWidth. [M] Было — всегда 220/240: язык «слишком тонкий и длинный»
+        const Hud k = (Hud)sub;
+        const bool bar = k == Hud::Volume || k == Hud::Brightness;
+        const std::wstring label = k == Hud::CapsLock ? std::wstring(L"Caps Lock") : hud_.text;
+        // У текста — запас 2 px: DirectWrite округляет иначе, и «Русский» обрезался многоточием
+        const float content = bar ? px(t.hudBar) : std::ceil(textWidth(label, t.subtitleSize, DWRITE_FONT_WEIGHT_SEMI_BOLD)) + px(2);
+        const float need = px(t.artCompactX) + px(t.artCompact) + px(t.hudGap) + content + px(t.waveCompactX);
+        const float most = px(k == Hud::Layout || k == Hud::Info ? t.layoutWidth : t.hudWidth);
+        const float w = std::clamp(need, std::min(px(t.idleWidth), most), most);
+        return Shape{2.0f * std::round(w * 0.5f), activeH(), activeH() * 0.5f};
+    }
+    // Концентрично («близость к телу»): у капсул ниже круглая кнопка или кольцо на том же поле со всех сторон — угол = половина
+    // высоты (торцы-полукруги), как у панели снимка экрана и записи на Mac и «Зарядки» острова iPhone
+    case View::Drop: {
+        const float h = std::round(px(t.dropHeight));
+        return Shape{2.0f * std::round(dropFit(h) * 0.5f), h, h * 0.5f};
+    }
+    case View::Capture: {
+        const float h = std::round(px(t.captureHeight));
+        return Shape{even(sub == 1 ? t.countdownWidth : sub == 2 ? t.recordWidth : t.captureWidth), h, h * 0.5f};
+    }
     case View::Banner: {
         const Banner* b = nullptr;
         for (const Banner& x : banners_)
@@ -105,9 +125,18 @@ Island::Shape Island::shapeFor(View v, int sub) const {
         const BannerKind k = b ? b->kind : BannerKind::Notice;
         if (k == BannerKind::Track) return Shape{even(t.peekWidth), std::round(px(t.peekHeight)), px(t.radiusBanner)};
         if (k == BannerKind::Screenshot) return Shape{even(t.shotWidth), std::round(px(t.shotHeight)), px(t.radiusBanner)};
-        if (k == BannerKind::Charging || k == BannerKind::LowBattery || k == BannerKind::Shelf)
-            return Shape{even(t.chargeWidth), std::round(px(t.chargeHeight)), px(t.radiusBanner)};
-        return Shape{even(t.bannerWidth), std::round(px(t.bannerHeight)), px(t.radiusBanner)};
+        if (k == BannerKind::Charging || k == BannerKind::LowBattery) {
+            const float h = std::round(px(t.chargeHeight));
+            return Shape{b ? 2.0f * std::round(bannerFit(*b) * 0.5f) : even(t.chargeWidth), h, h * 0.5f};
+        }
+        if (k == BannerKind::Shelf) {
+            const float h = std::round(px(t.dropHeight));
+            return Shape{even(t.dropWidth), h, h * 0.5f};
+        }
+        // «Остров 2.0»: ширина — по содержимому (bannerFit — те же шрифты и отступы, что в drawBanner), от bannerMinWidth до
+        // bannerWidth: короткое «Анна — ок» не растягивается на всю ширину
+        const float w = b ? bannerFit(*b) : px(t.bannerWidth);
+        return Shape{2.0f * std::round(w * 0.5f), std::round(px(t.bannerHeight)), px(t.radiusBanner)};
     }
     case View::Expanded:
         switch ((Page)sub) {
@@ -119,11 +148,30 @@ Island::Shape Island::shapeFor(View v, int sub) const {
             const float need = 2 * t.margin + n * t.tile + std::max(0, n - 1) * t.tileGap;
             return Shape{even(std::clamp(need, std::min(t.shelfMinWidth, t.shelfWidth), t.shelfWidth)), std::round(px(t.shelfHeight)), px(t.radiusExpanded)};
         }
-        case Page::Timer:
-            return Shape{even(t.timerWidth), std::round(px(timerTotal_ > 0 || stopwatchOn_ ? t.timerHeight : t.pickerHeight)), px(t.radiusExpanded)};
+        case Page::Timer: {
+            if (timerTotal_ > 0 || stopwatchOn_) return Shape{even(t.timerWidth), std::round(px(t.timerHeight)), px(t.radiusExpanded)};
+            // Выбор времени — по подписям (как presetRects): три капсулы минут по самой широкой («15 мин» на языке интерфейса),
+            // «Секундомер» со значком, промежутки; не уже timerWidth. [M] При 300 капсулы минут сжимались почти в кружки
+            const float pad = px(14), gap = px(8);
+            const float minW = std::ceil(textWidth(lang::tr(L"15 мин"), t.capsuleText, DWRITE_FONT_WEIGHT_SEMI_BOLD)) + 2 * pad;
+            const float sw = px(14) + px(6) + std::ceil(textWidth(lang::tr(L"Секундомер"), t.capsuleText, DWRITE_FONT_WEIGHT_SEMI_BOLD)) + 2 * pad;
+            const float need = 2 * px(t.margin) + 3 * minW + sw + 3 * gap;
+            const float w = std::max(need, px(t.timerWidth));
+            return Shape{2.0f * std::round(w * 0.5f), std::round(px(t.pickerHeight)), px(t.radiusExpanded)};
+        }
         case Page::Notices: {
             const int rows = std::clamp((int)history_.size(), 1, (int)t.notesRows);
-            return Shape{even(t.notesWidth), std::round(px(t.contentTop + rows * t.notesRow + 12)), px(t.radiusExpanded)};
+            // Ширина — по самой длинной строке (как drawNoticesPage: поле, значок, 12; заголовок — и место под «когда» 48, текст —
+            // во всю ширину; справа 8 + 8), от bannerMinWidth до notesWidth — как у баннера; запас 2 px на округление DirectWrite
+            float textW = 0;
+            for (const NoticeRow& row : history_) {
+                const std::wstring title = row.n.title.empty() ? row.n.app : row.n.title;
+                const std::wstring body = t.notifyPreview && !row.n.body.empty() ? row.n.body : row.n.app;
+                textW = std::max({textW, textWidth(title, 13, DWRITE_FONT_WEIGHT_SEMI_BOLD) + px(48), textWidth(body, 12, DWRITE_FONT_WEIGHT_REGULAR)});
+            }
+            const float need = px(t.margin) + px(t.rowIcon) + px(12) + std::ceil(textW) + px(2) + px(8 + 8);
+            const float w = std::clamp(need, px(std::min(t.bannerMinWidth, t.notesWidth)), px(t.notesWidth));
+            return Shape{2.0f * std::round(w * 0.5f), std::round(px(t.contentTop + rows * t.notesRow + t.footerHeight)), px(t.radiusExpanded)};
         }
         }
     }
@@ -152,6 +200,22 @@ RectF Island::shapeRect() const {
     const float h = std::max(0.0f, ((float)h_.value() + px(t.hoverGrowHeight) * (grow + bump) + (float)std::min(0.0, swipeY_.value())) * squeeze);
     const float cx = centerX() + (float)swipeX_.value();
     return RectF{cx - w * 0.5f, 0, w, h};
+}
+
+float Island::topGap() const { return std::round(px(env_.cfg->theme().island.capsuleGap)); }
+
+float Island::activeH() const { return std::round(px(env_.cfg->theme().island.activeHeight)); }
+
+float Island::shapeTop(float h) const {
+    const float gap = topGap();
+    if (gap <= 0) return 0;
+    const float ch = std::round(px(env_.cfg->theme().island.compactHeight));
+    return gap + std::max(0.0f, (ch - h) * 0.5f);
+}
+
+POINT Island::toScreen(float x, float y) const {
+    const RECT c = contentRect();
+    return POINT{c.left + (LONG)std::lround(x), c.top + (LONG)std::lround(y + topGap())};
 }
 
 RectF Island::designRect(const Layer& l) const {
@@ -372,7 +436,8 @@ void Island::verifyReachable() {
     const RECT c = contentRect();
     const RectF s = shapeRect();
     if (s.h < 4) return;
-    RECT shape{c.left + (LONG)s.x, c.top, c.left + (LONG)s.right(), c.top + (LONG)s.h};
+    const LONG y0 = c.top + (LONG)shapeTop(s.h);
+    RECT shape{c.left + (LONG)s.x, y0, c.left + (LONG)s.right(), y0 + (LONG)s.h};
     // Журнал: форма окна ввода — при каждой перемене (а не в каждом кадре анимации)
     char line[160];
     snprintf(line, sizeof(line), "view %d.%d hit %ldx%ld at %ld,%ld", (int)view_, sub_, shape.right - shape.left, shape.bottom - shape.top, shape.left,
@@ -480,7 +545,11 @@ void Island::retarget() {
     }
     const bool appear = h_.value() < 0.5 && s.h > 0;
     const bool growing = s.w * std::max(s.h, 1.0f) > (float)(w_.target() * std::max(h_.target(), 1.0));
-    const bool changed = s.w != (float)w_.target() || s.h != (float)h_.target() || s.radius != (float)radius_.target();
+    // Отложенное сворачивание — тоже цель формы: сравниваем с ним. Иначе баннер того же размера, пришедший, пока прежний
+    // уходил (сворачивание ждёт его содержимое), «ничего не менял» — и форма потом всё равно сжималась до простой
+    // капсулы с баннером внутри (самопроверка: «view 4.24 hit 95x24»)
+    const Shape aim = pendingWait_ >= 0 ? pendingShape_ : Shape{(float)w_.target(), (float)h_.target(), (float)radius_.target()};
+    const bool changed = s.w != aim.w || s.h != aim.h || s.radius != aim.radius;
     const SpringParams& sp = spring(view_ == View::None ? mo.vanish : appear ? mo.appear : growing ? mo.open : mo.close);
     // Уходящее содержимое ещё видно? Тогда сворачивание формы ждёт его (содержимое уходит первым)
     float leavingMax = 0;
@@ -500,7 +569,7 @@ void Island::retarget() {
     // Вторая активность — «каплей» справа от выреза
     const auto acts = activities();
     const bool split = t.split && view_ == View::Compact && acts.size() >= 2;
-    const float r = std::round(px(t.compactHeight)) * 0.5f;
+    const float r = activeH() * 0.5f;
     bubbleR_.setTarget(split ? r : 0, spring(mo.bubble));
     bubbleX_.setTarget(split ? px(t.bubbleGap) + r : 0, spring(mo.bubble));
     if (!dropping_) magnet_.setTarget(0, spring(mo.magnet));
@@ -517,12 +586,15 @@ std::vector<RECT> Island::hitRects() {
     if (view_ == View::None || !isOpen()) return out;
     const RectF s = shapeRect();
     if (s.h < 2) return out;
-    // Скруглённые углы — двумя прямоугольниками: углы почти не ловят нажатий мимо формы
+    // Скруглённые углы — двумя прямоугольниками: углы почти не ловят нажатий мимо формы. Отдельная форма («Остров 2.0») —
+    // со своим верхом (shapeTop) и скруглена сверху тоже; вырез — от верха экрана, скруглён только снизу
     const float r = std::min((float)radius_.value(), s.h * 0.5f) * 0.3f;
-    out.push_back(RECT{(LONG)std::floor(s.x), 0, (LONG)std::ceil(s.right()), (LONG)std::ceil(s.h - r)});
-    out.push_back(RECT{(LONG)std::floor(s.x + r), 0, (LONG)std::ceil(s.right() - r), (LONG)std::ceil(s.h)});
+    const float y0 = shapeTop(s.h), y1 = y0 + s.h;
+    const bool detached = topGap() > 0;
+    out.push_back(RECT{(LONG)std::floor(s.x), (LONG)std::floor(detached ? y0 + r : y0), (LONG)std::ceil(s.right()), (LONG)std::ceil(y1 - r)});
+    out.push_back(RECT{(LONG)std::floor(s.x + r), (LONG)std::floor(y0), (LONG)std::ceil(s.right() - r), (LONG)std::ceil(y1)});
     if (bubbleR_.value() > 2) {
-        const float bx = s.right() + (float)bubbleX_.value(), by = s.h * 0.5f, br = (float)bubbleR_.value();
+        const float bx = s.right() + (float)bubbleX_.value(), by = topGap() + std::min(s.h, activeH()) * 0.5f, br = (float)bubbleR_.value();
         out.push_back(RECT{(LONG)(bx - br), (LONG)(by - br), (LONG)(bx + br), (LONG)(by + br)});
     }
     return out;
@@ -652,6 +724,21 @@ bool Island::tickContent(double dt) {
                       &captureReady_, &btnPress_})
         anim |= s->step(dt);
     for (auto& g : hotGlow_) anim |= g.step(dt);
+    {
+        // Кнопки плеера серые, только если «нельзя» держится buttonOffDelay: при смене трека программа на миг их выключает
+        const auto& t = env_.cfg->theme().island;
+        const bool can[3] = {!media_.has || media_.canPrevious, true, !media_.has || media_.canNext};
+        const ULONGLONG now = GetTickCount64();
+        for (int i = 0; i < 3; ++i) {
+            if (can[i]) ctlOffAt_[i] = 0;
+            else if (!ctlOffAt_[i]) ctlOffAt_[i] = now;
+            const bool off = ctlOffAt_[i] && (double)(now - ctlOffAt_[i]) >= mo.buttonOffDelay * 1000.0;
+            const double want = off ? t.disabledAlpha : 1.0;
+            if (ctlAlpha_[i].target() != want) ctlAlpha_[i].setTarget(want, spring(mo.hover));
+            anim |= ctlAlpha_[i].step(dt);
+            if (ctlOffAt_[i] && !off && view_ == View::Expanded) anim = true; // дождаться и показать серую
+        }
+    }
     for (auto& it : shelf_) anim |= it.appear.step(dt);
     // Содержимое — одно за раз: новый слой проявляется, когда остальные прозрачнее contentGone и форма прошла revealAt
     // пути (или уже на месте). Вернувшийся вид, пока виден другой, сначала тоже уходит — двух видов вместе не бывает
@@ -779,6 +866,7 @@ void Island::onTimer(UINT_PTR id) {
 void Island::mediaChanged(bool timelineOnly) {
     if (testMedia_ || !svc_.media) return;
     MediaState m = svc_.media->state();
+    takeTimeline(m);
     if (timelineOnly) {
         media_.position = m.position;
         media_.duration = m.duration;
@@ -838,6 +926,32 @@ void Island::mediaChanged(bool timelineOnly) {
         }
     }
     apply();
+}
+
+void Island::takeTimeline(MediaState& m) {
+    // Программа (Spotify, браузер) сообщает положение с запозданием и рывками. После своей перемотки полоса не прыгает назад
+    // на прежнее место, пока программа не догонит (не дольше seekSettle); расхождение с нашими часами меньше positionSlack —
+    // не дрожит. Другой трек — как есть
+    if (!media_.has || m.title != media_.title || m.artist != media_.artist) {
+        seekAt_ = 0;
+        return;
+    }
+    const auto& mo = env_.cfg->motion().island;
+    const ULONGLONG now = GetTickCount64();
+    const double mine = media_.positionNow(), theirs = m.positionNow();
+    const double off = std::abs(theirs - mine);
+    bool keep = false;
+    if (seekAt_ && (double)(now - seekAt_) < mo.seekSettle * 1000.0) {
+        if (off > mo.positionSlack) keep = true; // ещё старое место — ждём
+        else seekAt_ = 0;                        // догнала
+    } else {
+        seekAt_ = 0;
+        keep = m.playing && media_.playing && off < mo.positionSlack;
+    }
+    if (keep) {
+        m.position = mine;
+        m.positionAt = now;
+    }
 }
 
 void Island::testSetMedia(MediaState m) {
@@ -1053,8 +1167,12 @@ void Island::showHud(Hud kind, float level, bool muted, const std::wstring& text
     hud_.level = level;
     hud_.muted = muted;
     hud_.text = text;
-    if (same) invalidate();
-    else apply();
+    if (same) {
+        retarget(); // ширина — по тексту (shapeFor): другой язык — капсула едет к своей ширине, без нового появления
+        invalidate();
+    } else {
+        apply();
+    }
     if (HWND hit = inputWindow()) SetTimer(hit, kTimerHud, ms(env_.cfg->motion().island.hudHold), nullptr);
 }
 
@@ -1080,6 +1198,14 @@ void Island::powerChanged() {
     }
     acOnline_ = ac;
     lastBattery_ = level;
+}
+
+void Island::testCharging(float level) {
+    Banner b;
+    b.kind = BannerKind::Charging;
+    b.level = level;
+    b.hold = env_.cfg->motion().island.chargeHold;
+    pushBanner(std::move(b));
 }
 
 void Island::privacyChanged() {
@@ -1249,7 +1375,8 @@ void Island::onMouse(UINT msg, POINT p) {
     const auto& mo = env_.cfg->motion().island;
     const auto& t = env_.cfg->theme().island;
     HWND hit = inputWindow();
-    const float band = std::round(px(t.compactHeight));
+    // Раскладка — от верха экрана без зазора «Острова 2.0» (topGap): точку окна — туда же. У колеса в p — дельта, не точка
+    if (msg != WM_MOUSEWHEEL && msg != WM_MOUSEHWHEEL && msg != WM_MOUSELEAVE) p.y -= (LONG)topGap();
     switch (msg) {
     case WM_MOUSEMOVE: {
         if (!inside_) {
@@ -1342,6 +1469,7 @@ void Island::onMouse(UINT msg, POINT p) {
             else if (svc_.media) svc_.media->seek(to);
             media_.position = to;
             media_.positionAt = GetTickCount64();
+            seekAt_ = media_.positionAt; // пока программа не догонит — полоса стоит на новом месте (takeTimeline)
             seekGrow_.setTarget(hot_.kind == Hit::Seek ? 1 : 0, spring(mo.hover));
         } else if (was.kind == Hit::Banner && (std::abs(swipe_) > px(48) || swipeYRaw_ < -px(20))) {
             // Смахнули: вбок — уходит в сторону, вверх — втягивается в вырез
@@ -1363,7 +1491,7 @@ void Island::onMouse(UINT msg, POINT p) {
     }
     case WM_RBUTTONUP: {
         const Hit h = hitAt(p);
-        const POINT screen{(LONG)(contentRect().left + p.x), (LONG)(contentRect().top + p.y)};
+        const POINT screen = toScreen((float)p.x, (float)p.y);
         if (h.kind == Hit::Tile) {
             shelfMenu(h.index, screen);
             break;
@@ -1393,9 +1521,11 @@ void Island::onMouse(UINT msg, POINT p) {
         const float delta = (float)p.x / WHEEL_DELTA;
         POINT c{};
         GetCursorPos(&c);
-        const bool inBand = (float)(c.y - contentRect().top) < band;
+        // Нижняя полоса — у точек страниц («Остров 2.0»: полосы сверху больше нет)
+        const RectF form = shapeRect();
+        const bool inBand = (float)(c.y - contentRect().top) - topGap() > form.h - 2 * px(t.pageDotBottom);
         if (view_ == View::Expanded && (inBand || page_ == Page::Media || page_ == Page::Timer)) {
-            // Над полосой выреза (и на страницах без прокрутки) колесо листает страницы — по целому щелчку
+            // У точек страниц (и на страницах без прокрутки) колесо листает страницы — по целому щелчку
             wheelAcc_ += delta;
             if (std::abs(wheelAcc_) >= 1) {
                 flipPage(wheelAcc_ > 0 ? -1 : 1);
@@ -1530,8 +1660,7 @@ void Island::act(const Hit& h, POINT) {
                 if (onCaptureTimer) onCaptureTimer(next);
             } else if (i == 5 && onCaptureOptions && !layers_.empty()) {
                 const auto buttons = captureButtons(designRect(layers_.back()), 0);
-                const RECT c = contentRect();
-                onCaptureOptions(POINT{c.left + (LONG)buttons[5].x, c.top + (LONG)(buttons[5].bottom() + px(6))});
+                onCaptureOptions(toScreen(buttons[5].x, buttons[5].bottom() + px(6)));
             } else if (i == 6 && capture_.ready) {
                 if (onCaptureShoot) onCaptureShoot();
             }
@@ -1546,9 +1675,8 @@ void Island::act(const Hit& h, POINT) {
                     if (onShotText) onShotText(b.path);
                 } else {
                     testActions_ += "shotmenu ";
-                    const RECT c = contentRect();
                     const auto buttons = bannerButtons(designRect(layers_.back()), b);
-                    if (buttons.size() > 1) shotMenu(b.path, POINT{c.left + (LONG)buttons[1].x, c.top + (LONG)(buttons[1].bottom() + px(6))});
+                    if (buttons.size() > 1) shotMenu(b.path, toScreen(buttons[1].x, buttons[1].bottom() + px(6)));
                     break;
                 }
                 dismissBanner();

@@ -22,8 +22,12 @@ try {
     catch [System.Threading.AbandonedMutexException] { $got = $true } # прошлый владелец упал — слот наш
     if (-not $got) { throw "test slot: waited $TimeoutMin min, still busy" }
     "test slot: waited $([int]$wait.Elapsed.TotalSeconds) s"
-    & (Join-Path $root 'stop.ps1')
-    for ($i = 0; $i -lt 50 -and (Get-Process TahoeShell -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 100 }
+    # Оболочку, которую только что запустил прошлый прогон (schtasks — асинхронно), просьба закрыться может не застать: окно
+    # ещё не создано. Поэтому — повторять, пока процессов нет (до 15 с); иначе следующий запуск сразу выходит с кодом 5
+    for ($i = 0; $i -lt 150 -and (Get-Process TahoeShell -ErrorAction SilentlyContinue); $i++) {
+        if ($i % 10 -eq 0) { & (Join-Path $root 'stop.ps1') | Out-Null }
+        Start-Sleep -Milliseconds 100
+    }
     $run = [Diagnostics.Stopwatch]::StartNew()
     $p = Start-Process -FilePath $Exe -ArgumentList $Arguments -PassThru -Wait
     "test slot: exit $($p.ExitCode) after $([int]$run.Elapsed.TotalSeconds) s"

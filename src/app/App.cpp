@@ -2828,6 +2828,8 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
                 }
                 if (v == L"recording") island_.recordStarted(); // идёт запись: точка, время, «стоп»
                 if (v == L"hud") island_.showHud(Island::Hud::Volume, 0.62f, false, L"");
+                if (v == L"layout") island_.showHud(Island::Hud::Layout, 1, false, L"Русский"); // подсказка раскладки (имя языка на нём самом)
+                if (v == L"caps") island_.showHud(Island::Hud::CapsLock, 1, false, L"");
                 if (v == L"download") {
                     DownloadItem d;
                     d.key = L"demo";
@@ -2836,6 +2838,19 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
                     d.changedAt = GetTickCount64();
                     island_.testDownload(d);
                 }
+                if (v == L"download-done") { // загрузка закончилась — баннер с файлом
+                    DownloadItem d;
+                    d.key = L"demo";
+                    d.name = L"Tahoe.zip";
+                    d.bytes = 34u << 20;
+                    d.done = true;
+                    d.path = exe;
+                    island_.testDownload(d);
+                }
+                if (v == L"charging") island_.testCharging(0.64f);
+                // Готовый снимок: миниатюра — из --island-art (любая картинка), подпись — как у настоящего («Сохранён в …»)
+                if (v == L"shot")
+                    island_.screenshotSaved(opts_.islandArt.empty() ? exe : opts_.islandArt, true, lang::trf(L"Сохранён в «{0}»", {L"Screenshots"}));
                 using V = Island::View;
                 using P = Island::Page;
                 if (v == L"expanded" || v == L"media") island_.testOpen(V::Expanded, P::Media);

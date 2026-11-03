@@ -1,13 +1,15 @@
-// «Остров» (ui/Island, render/IslandShape): силуэт выреза одним расстоянием до края (SDF).
-// - Тело — прямоугольник с «непрерывными» нижними углами (суперэллипс), уходящий за верхний край экрана.
-// - Вогнутые «плечи» сами получаются плавным слиянием тела с верхним краем экрана (полуплоскостью над ним).
+// «Остров» (ui/Island, render/IslandShape): силуэт одним расстоянием до края (SDF).
+// - «Остров 2.0» (docs/island-2.md): отдельная форма с зазором от верхнего края экрана (viewport.w > 0) — все углы
+//   скруглены «непрерывно», компактный вид — капсула (радиус — половина высоты); с краем экрана не сливается.
+// - Зазора нет — прежний вырез: тело уходит за верхний край, вогнутые «плечи» — плавное слияние тела с краем экрана
+//   (полуплоскостью над ним).
 // - Вторая активность — круг, плавно слитый с телом («капля»): пока он рядом, между ними перемычка, отъехал — оторвался.
 // - Тень — от тела и круга, без края экрана (иначе вдоль всего верха легла бы полоса). Тонкая внутренняя кромка.
 // Всё в пикселях поверхности; выход — с премультиплицированной альфой.
 
 cbuffer IslandCB : register(b0)
 {
-    float4 viewport;   // ширина, высота поверхности; верх экрана в поверхности (px); —
+    float4 viewport;   // ширина, высота поверхности; верх экрана в поверхности (px); верх формы от верха экрана (px, 0 — вырез)
     float4 body;       // середина x, ширина, высота (низ, px от верха экрана), сдвиг вниз всего острова (px)
     float4 corner;     // радиус нижних углов, показатель суперэллипса, ширина «плеч», —
     float4 bubble;     // круг: x, y (px поверхности), радиус (0 — нет), ширина перемычки
@@ -48,30 +50,39 @@ float4 PSMain(VSOut i) : SV_Target
 {
     float2 p = i.pos.xy;
     float top = viewport.z + body.w;      // верх экрана (с общим сдвигом: появление «из-за края»)
+    bool detached = viewport.w > 0.0;     // отдельная форма с зазором («Остров 2.0»), иначе — вырез у края
+    float y0 = top + viewport.w;          // верх формы
     float w = max(body.y, 0.5), h = max(body.z, 0.0);
-    float r = min(corner.x, min(w * 0.5, h));
-    // Тело: от далеко за верхним краем до низа выреза
-    float spanTop = top - h - r - 4.0;
-    float2 c = float2(body.x, (spanTop + top + h) * 0.5);
-    float2 half_ = float2(w * 0.5, (top + h - spanTop) * 0.5);
-    float dBody = h > 0.25 ? sdSuperRect(p - c, half_, r, corner.y) : 1e4;
+    float r = detached ? min(corner.x, min(w, h) * 0.5) : min(corner.x, min(w * 0.5, h));
+    // Тело: отдельная форма — ровно от верха до низа; вырез — от далеко за верхним краем до низа
+    float spanTop = detached ? y0 : top - h - r - 4.0;
+    float2 c = float2(body.x, (spanTop + y0 + h) * 0.5);
+    float2 half_ = float2(w * 0.5, (y0 + h - spanTop) * 0.5);
+    // Капсула (скругление — половина высоты) — торцы ровными полукругами, как у Apple; пока скругление меньше — «непрерывные»
+    // углы. Переход плавный (за 4 px разницы): при раскрытии форма не меняется скачком
+    float n = detached ? lerp(2.0, corner.y, saturate((min(w, h) * 0.5 - r) / 4.0)) : corner.y;
+    float dBody = h > 0.25 ? sdSuperRect(p - c, half_, r, n) : 1e4;
     float dCircle = bubble.z > 0.25 ? length(p - bubble.xy) - bubble.z : 1e4;
     float dShape = smin(dBody, dCircle, bubble.w);
-    // Плечи: слияние с полуплоскостью над экраном (y < top)
-    float dEdge = p.y - top;
-    float k = h > 0.25 ? min(corner.z, h * 0.5) : 0.0;
-    float d = smin(dShape, dEdge, k);
+    // Плечи (только у выреза): слияние с полуплоскостью над экраном (y < top). У отдельной формы края экрана в расстоянии нет
+    // вовсе — иначе у самого верха экрана легла бы волосяная полоса
+    float d = dShape;
+    if (!detached) {
+        float dEdge = p.y - top;
+        float k = h > 0.25 ? min(corner.z, h * 0.5) : 0.0;
+        d = smin(dShape, dEdge, k);
+    }
 
     float a = saturate(0.5 - d);
     if (p.y < top) a = 0.0;               // выше экрана ничего не рисуем (на снимках там пусто)
-    // Кромка: тонкая светлая линия по внутреннему краю — бока и низ, не верх
-    float rimA = rim.x * saturate(1.0 - abs(d + rim.y * 0.5) / max(rim.y * 0.5, 0.5)) * saturate((p.y - top - 2.0) / 3.0);
+    // Кромка: тонкая светлая линия по внутреннему краю — у выреза бока и низ (не верх), у отдельной формы — вся
+    float rimA = rim.x * saturate(1.0 - abs(d + rim.y * 0.5) / max(rim.y * 0.5, 0.5)) * (detached ? 1.0 : saturate((p.y - top - 2.0) / 3.0));
     float3 col = lerp(fill.rgb, float3(1, 1, 1), rimA);
 
     // Тень — от тела и круга (без края экрана), мягкая, вниз
     float dS = smin(dBody, dCircle, bubble.w);
     float2 ps = p - float2(0, shadow.z);
-    float dSh = smin(h > 0.25 ? sdSuperRect(ps - c, half_, r, corner.y) : 1e4, bubble.z > 0.25 ? length(ps - bubble.xy) - bubble.z : 1e4, bubble.w);
+    float dSh = smin(h > 0.25 ? sdSuperRect(ps - c, half_, r, n) : 1e4, bubble.z > 0.25 ? length(ps - bubble.xy) - bubble.z : 1e4, bubble.w);
     float sh = shadow.x * exp(-max(dSh, 0.0) * max(dSh, 0.0) / max(2.0 * shadow.y * shadow.y, 1.0)) * saturate((p.y - top) / max(shadow.y, 1.0));
     sh *= dS > -1.0 ? 1.0 : 0.0;
 

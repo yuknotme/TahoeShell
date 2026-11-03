@@ -4652,6 +4652,9 @@ void App::startSelfTest() {
         check(island_.view() == Island::View::Banner, "a notification shows as a banner");
         check(island_.testBannerCount() == 2, "notifications of one app are grouped, others queue: " + std::to_string(island_.testBannerCount()));
         islandShoot(L"island-banner.png");
+    }});
+    // Снимок делается на следующем кадре — смахивание (и любое «дальше») только после него, иначе на снимке пустая форма
+    S.push_back({300, [=]() mutable {
         const POINT c = island_.testPoint("center");
         island_.testMouse(WM_MOUSEMOVE, (float)c.x, (float)c.y);
         island_.testMouse(WM_LBUTTONDOWN, (float)c.x, (float)c.y);
@@ -4666,7 +4669,10 @@ void App::startSelfTest() {
     }});
     S.push_back({500, [=]() mutable {
         const auto& th = cfg_.theme().island;
-        check(island_.view() == Island::View::Hud && std::abs(island_.testWidth() - th.hudWidth) <= 1, "volume shows inside the island");
+        // Ширина — по содержимому («Остров 2.0»): отступ, значок, hudGap, полоска, отступ — не уже пустой капсулы, не шире hudWidth
+        const float want = std::clamp(th.artCompactX + th.artCompact + th.hudGap + th.hudBar + th.waveCompactX, std::min(th.idleWidth, th.hudWidth), th.hudWidth);
+        check(island_.view() == Island::View::Hud && std::abs(island_.testWidth() - want) <= 1.5f,
+              "volume shows inside the island, as wide as the speaker and the bar (" + std::to_string((int)island_.testWidth()) + " pt)");
         island_.testResetOverlap();
         for (int i = 1; i <= 6; ++i) island_.showHud(Island::Hud::Volume, 0.6f + i * 0.0625f, false, L""); // клавишу держат
     }});
@@ -4710,6 +4716,8 @@ void App::startSelfTest() {
     S.push_back({900, [=]() mutable {
         check(island_.view() == Island::View::Banner, "a finished download shows a banner");
         islandShoot(L"island-download-done.png");
+    }});
+    S.push_back({300, [=]() mutable {
         island_.testReset();
         island_.testOpen(Island::View::Drop);
     }});
@@ -4906,7 +4914,12 @@ void App::startSelfTest() {
     }});
     S.push_back({500, [=]() mutable {
         check(island_.testBannerCount() == 1 && island_.testFrontBannerCount() == 12, "12 messages from one app — one banner with a badge of 12");
+        // Прежний баннер того же размера ещё уходил, а его сворачивание ждало — новый не должен сжаться до простой капсулы
+        check(std::abs(island_.testHeight() - cfg_.theme().island.bannerHeight) <= 1,
+              "a banner that arrives while the previous one leaves keeps the banner size (" + std::to_string((int)island_.testHeight()) + " pt high)");
         islandShoot(L"island-banner-badge.png");
+    }});
+    S.push_back({300, [=]() mutable {
         island_.testReset();
         island_.testOpen(Island::View::Drop);
         island_.testNotice(scenarioNotice(1, L"TelegramDesktop"));
@@ -5041,13 +5054,16 @@ void App::startSelfTest() {
         const double shown = captureOverlay_.testShownQpc() ? g_testProbe.msAtQpc(captureOverlay_.testShownQpc()) : 1e9;
         const RECT r = island_.contentRect();
         const LONG cx = (r.left + r.right) / 2;
+        // Середина капсулы по высоте («Остров 2.0»: капсула — с зазором от верха экрана) и в пределах пустой капсулы по ширине
+        const auto& it = cfg_.theme().island;
+        const LONG cy = r.top + (LONG)std::lround((it.capsuleGap + it.compactHeight * 0.5f) * island_.scale());
         int after = 0, lit = 0;
         for (const auto& f : g_testProbe.frames()) {
             if (f.ms < shown) continue;
             ++after;
             bool black = true;
-            for (int dx = -40; dx <= 40; dx += 10) {
-                const uint32_t c = g_testProbe.colorAt(f, POINT{cx + dx, r.top + 4});
+            for (int dx = -30; dx <= 30; dx += 10) {
+                const uint32_t c = g_testProbe.colorAt(f, POINT{cx + dx, cy});
                 black = black && ((c >> 16) & 255) < 24 && ((c >> 8) & 255) < 24 && (c & 255) < 24;
             }
             lit += black ? 0 : 1;

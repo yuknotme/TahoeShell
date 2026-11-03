@@ -9,6 +9,7 @@ class IslandShape {
 public:
     struct Params {
         float screenTop = 0;              // где верхний край экрана в поверхности, px
+        float shapeTop = 0;               // верх формы от верха экрана, px: > 0 — отдельная форма с зазором, 0 — вырез у края
         float centerX = 0, width = 0, height = 0, drop = 0; // drop — сдвиг вниз всего острова (уход «за край»)
         float radius = 0, exponent = 2.6f, shoulder = 0;
         float bubbleX = 0, bubbleY = 0, bubbleR = 0, goo = 0;

@@ -29,7 +29,7 @@ C++/WinRT (из Windows SDK) для Windows.Graphics.Capture. Внешних з�
 - `.\stop.ps1` — штатно закрыть запущенный TahoeShell (нужно перед пересборкой: exe занят).
 - Проверка картинки без мыши: `TahoeShell.exe --child --config <папка> --shaders <папка> --snapshot out.png
   [--hover 0.5] [--open-menu N] [--open-cc [wifi|sound|display|bluetooth|ethernet|stats|about]] [--backdrop обои.png]
-  [--open-island compact|media|peek|shelf|notices|banner|timer|picker|split|hud|download|drop|capture|capture-ready|capture-record|countdown|recording [--island-art обложка.png]] --exit-after`
+  [--open-island compact|media|peek|shelf|notices|banner|timer|picker|split|hud|layout|caps|download|download-done|drop|charging|shot|capture|capture-ready|capture-record|countdown|recording [--island-art обложка.png]] --exit-after`
   → out.png (Dock), out-menubar.png, out-menu.png, out-cc.png (+ out-cc.txt — где окно на экране), out-about.png,
   out-island.png («Остров» с примером песни).
   `--backdrop` — стекло видит эту картинку вместо рабочего стола (сравнение с Mac на тех же обоях). Работает, только

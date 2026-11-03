@@ -93,7 +93,7 @@ void IslandShape::draw(ID3D11RenderTargetView* rtv, UINT width, UINT height, con
     if (!vs_ || !ps_ || !rtv || p.height <= 0.05f) return;
     auto* ctx = dev_->ctx.Get();
     IslandCB cb{};
-    const float vp[4] = {(float)width, (float)height, p.screenTop, 0};
+    const float vp[4] = {(float)width, (float)height, p.screenTop, p.shapeTop};
     const float body[4] = {p.centerX, p.width, p.height, p.drop};
     const float corner[4] = {p.radius, p.exponent, p.shoulder, 0};
     const float bubble[4] = {p.bubbleX, p.bubbleY, p.bubbleR, p.goo};

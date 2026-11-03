@@ -1270,7 +1270,8 @@ bool Config::load(const std::wstring& dir) {
                      {"chargeHold", &mi.chargeHold}, {"pausedHold", &mi.pausedHold}, {"goneDelay", &mi.goneDelay}, {"downloadStale", &mi.downloadStale},
                      {"progressTick", &mi.progressTick}, {"notifyPoll", &mi.notifyPoll}, {"notifyPollFast", &mi.notifyPollFast}, {"marqueeSpeed", &mi.marqueeSpeed},
                      {"marqueePause", &mi.marqueePause}, {"spin", &mi.spin}, {"waveAttack", &mi.waveAttack}, {"waveRelease", &mi.waveRelease},
-                     {"waveCeilFall", &mi.waveCeilFall}, {"waveFloorRise", &mi.waveFloorRise}, {"waveStale", &mi.waveStale}})
+                     {"waveCeilFall", &mi.waveCeilFall}, {"waveFloorRise", &mi.waveFloorRise}, {"waveStale", &mi.waveStale},
+                     {"seekSettle", &mi.seekSettle}, {"positionSlack", &mi.positionSlack}, {"buttonOffDelay", &mi.buttonOffDelay}})
                 readD(is[key], *ptr);
         }
         {

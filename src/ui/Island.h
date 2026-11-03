@@ -121,6 +121,7 @@ public:
     void testShelfClear();
     void testTimer(double seconds);
     void testDownload(const DownloadItem& d);
+    void testCharging(float level);                // баннер «Зарядка» (как при подключении питания)
     int testShownDownloads() const { return shownDownloads(); }
     void testReset();                              // баннеры, подсказка, таймер, полка, история — пусто
     int testShelfCount() const { return (int)shelf_.size(); }
@@ -212,6 +213,14 @@ private:
     Shape targetShape() const;
     float centerX() const { return contentW() * 0.5f + (float)magnet_.value(); }
     RectF shapeRect() const;       // нынешняя форма (с наведением и нажатием), px содержимого
+    // «Остров 2.0»: зазор от верха экрана до формы, px (0 — прежний вырез у края). Раскладка видов — по-прежнему от y = 0;
+    // рисование, кнопки стекла, окно ввода, мышь и точки для меню сдвигаются на него одним переносом (drawContent,
+    // drawGlass, hitRects, onMouse, toScreen)
+    float topGap() const;
+    // Верх формы высоты h от верха экрана, px: ниже капсулы (появление, уход) форма растёт от середины полосы капсулы
+    float shapeTop(float h) const;
+    float activeH() const;  // высота капсулы с делом (activeHeight), px
+    POINT toScreen(float x, float y) const; // точка раскладки (px содержимого) → экран, с зазором
     RectF designRect(const Layer& l) const; // вид слоя своего размера, сверху посередине нынешней формы
     void place();
     void apply(bool animate = true); // пересчитать вид и форму по состоянию
@@ -262,11 +271,15 @@ private:
     void glassForLayer(const Layer& l, const RectF& r, float q, std::vector<GlassItem>& out);
     std::vector<RectF> buttonRects(const RectF& r, Page page) const; // кнопки страницы (px содержимого)
     std::vector<RectF> bannerButtons(const RectF& r, const Banner& b) const;
+    float bannerFit(const Banner& b) const;  // ширина баннера по содержимому (как его рисует drawBanner), px
+    float dropFit(float h) const;            // ширина приёма файлов высотой h по содержимому, px
     std::vector<RectF> tileRects(const RectF& r) const;
     float shelfStart(const RectF& r) const; // где начинается ряд плиток полки (посередине, если не заполняют)
     std::vector<RectF> presetRects(const RectF& r) const;
-    RectF dotRect(const RectF& r, int i, int n) const;  // точка страницы i из n — в полосе выреза посередине
-    RectF clearRect(const RectF& r) const;              // «Очистить» в полосе выреза справа (полка, уведомления); пусто — нет
+    RectF dotRect(const RectF& r, int i, int n) const;  // точка страницы i из n — внизу посередине
+    float footerY(const RectF& r, Page page) const;     // середина нижней полосы страницы (точки, «Очистить всё»)
+    RectF tilePlate(const RectF& tile) const;          // подложка под значком плитки полки
+    RectF clearRect(const RectF& r) const;              // «Очистить всё» внизу справа (полка, уведомления); пусто — нет
     RectF rowRect(const RectF& r, int i) const;         // строка уведомления i
     const Banner* bannerById(int id) const;
     Hit hitAt(POINT p) const;
@@ -355,6 +368,11 @@ private:
     float swipe_ = 0;              // смахивание баннера, px
     bool seeking_ = false;
     float seekFraction_ = 0;
+    ULONGLONG seekAt_ = 0;         // своя перемотка: пока программа не догнала (seekSettle) — положение наше
+    void takeTimeline(MediaState& m); // положение от программы — без рывков назад и мелкой дрожи (positionSlack)
+    // Кнопки плеера: яркость (серая — «нельзя») пружиной; «нельзя» — с какого времени (короткое — не показываем)
+    Spring ctlAlpha_[3] = {Spring{1}, Spring{1}, Spring{1}};
+    ULONGLONG ctlOffAt_[3] = {};
     float swipeYRaw_ = 0;          // баннер тянут вверх — обратно в вырез, px
     float shelfScroll_ = 0, noticeScroll_ = 0;
     float wheelAcc_ = 0;           // колесо над полосой выреза листает страницы — по целому щелчку

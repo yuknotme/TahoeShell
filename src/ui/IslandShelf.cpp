@@ -767,12 +767,13 @@ void Island::testSetArtFile(const std::wstring& path, MediaState& media) const {
 POINT Island::testPoint(const char* what) const {
     const auto& t = env_.cfg->theme().island;
     const float k = 1.0f / scale();
-    auto pt_ = [&](float x, float y) { return POINT{(LONG)std::lround(x * k), (LONG)std::lround(y * k)}; };
+    // Точка окна (как у настоящей мыши): раскладка + зазор «Острова 2.0» (onMouse вычитает его обратно)
+    auto pt_ = [&](float x, float y) { return POINT{(LONG)std::lround(x * k), (LONG)std::lround((y + topGap()) * k)}; };
     const RectF r = layers_.empty() ? shapeRect() : designRect(layers_.back());
     const std::string w = what;
     const float band = std::round(px(t.compactHeight));
     if (w == "center") return pt_(contentW() * 0.5f, band * 0.5f);
-    if (w == "bubble") return pt_(shapeRect().right() + (float)bubbleX_.value(), band * 0.5f);
+    if (w == "bubble") return pt_(shapeRect().right() + (float)bubbleX_.value(), activeH() * 0.5f);
     if (w.rfind("dot", 0) == 0) {
         const RectF dr = dotRect(r, std::atoi(w.c_str() + 3), (int)pages().size());
         return pt_(dr.cx(), dr.cy());
@@ -781,10 +782,10 @@ POINT Island::testPoint(const char* what) const {
         const RectF c = clearRect(r);
         return pt_(c.cx(), c.cy());
     }
-    const float progressY = px(t.contentTop) + px(t.art) + px(20);
+    const float progressY = px(t.contentTop) + px(t.art) + px(t.progressGap);
     if (w == "prev" || w == "play" || w == "next") {
         const int i = w == "prev" ? 0 : w == "play" ? 1 : 2;
-        return pt_(r.cx() + (i - 1) * px(t.controlSkipDX), progressY + px(32));
+        return pt_(r.cx() + (i - 1) * px(t.controlSkipDX), progressY + px(t.controlsGap));
     }
     if (w == "seek") return pt_(r.cx(), progressY);
     if (w == "art") return pt_(r.x + px(t.margin) + px(t.art) * 0.5f, px(t.contentTop) + px(t.art) * 0.5f);

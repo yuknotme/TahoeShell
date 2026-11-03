@@ -717,42 +717,47 @@ struct IslandTheme {
     float volumeFineStep = 0.015625f; // [A] macOS: ⌥⇧ — четверть шага (64 шага)
     std::vector<std::wstring> notifyBlocked; // AUMID программ, чьи уведомления остров не показывает
     Color orange{1.0f, 0.624f, 0.039f, 1}, green{0.188f, 0.82f, 0.345f, 1}, red{1.0f, 0.271f, 0.227f, 1}; // [A] системные цвета (тёмное)
-    float compactHeight = 29;
-    float idleWidth = 188;
-    float compactWidth = 216;
+    float compactHeight = 24;
+    float activeHeight = 30;  // капсула с делом (музыка, таймер, загрузка, подсказки) — выше пустой
+    float capsuleGap = 4; // «Остров 2.0»: зазор от верха экрана до формы (0 — прежний вырез у края с «плечами»)
+    float idleWidth = 96;
+    float compactWidth = 172;
     float privacyWidth = 120;
-    float hudWidth = 290;
-    float layoutWidth = 320;
+    float hudWidth = 220;
+    float layoutWidth = 240;
+    float hudGap = 12; // подсказка: между значком и полоской или текстом
     float bannerWidth = 384;
+    float bannerMinWidth = 300; // ширина баннера уведомления — по тексту, от этой до bannerWidth
     float bannerHeight = 72;
     float shotWidth = 404;
     float shotHeight = 96;
-    float chargeWidth = 330;
-    float chargeHeight = 56;
-    float peekWidth = 372;
+    float chargeWidth = 330;  // «Зарядка»: капсула по содержимому, не шире
+    float chargeHeight = 36;
+    float chargeBattery = 28; // и батарейка в ней
+    float peekWidth = 300;
     float peekHeight = 80;
-    float mediaWidth = 420;
-    float mediaHeight = 172;
+    float mediaWidth = 300;
+    float mediaHeight = 162;
     float shelfWidth = 472, shelfMinWidth = 260;
-    float shelfHeight = 124;
+    float shelfHeight = 128;
     float notesWidth = 420;
     float notesRow = 52;
     float notesRows = 3;
-    float timerWidth = 420;
-    float timerHeight = 120;
-    float pickerHeight = 96;
-    float dropWidth = 400;
-    float dropHeight = 112;
+    float timerWidth = 300;
+    float timerHeight = 104;
+    float pickerHeight = 80;
+    float dropWidth = 300;  // приём файлов: капсула по содержимому, не шире
+    float dropHeight = 56;
     float overflow = 48;
     float hiddenScale = 0.7f;
     float shoulder = 8;
-    float radiusCompact = 10;
-    float radiusBanner = 26;
-    float radiusExpanded = 32;
+    float radiusCompact = 11;
+    float radiusBanner = 25;   // концентрично: значок (угол 9) + поле 16
+    float radiusExpanded = 28; // концентрично: обложка (угол 12) + поле 16
     float gapPadding = 12;
     float margin = 16;
-    float hoverGrowWidth = 8;
-    float hoverGrowHeight = 1.5f;
+    float hoverGrowWidth = 5;
+    float hoverGrowHeight = 1;
     float squeeze = 0.965f;
     float magnet = 26;
     float bubbleGap = 7;
@@ -765,46 +770,51 @@ struct IslandTheme {
     float shadowRamp = 12; // тень набирается за столько pt роста над закрытым — одна на все виды
     float rimOpacity = 0.07f;
     float rimWidth = 1;
-    float contentTop = 32;       // раскрытый: содержимое — ниже полосы выреза
+    float contentTop = 16;       // раскрытый: содержимое — от верхнего поля («Остров 2.0»: полосы сверху нет)
     float pageDot = 6;
     float pageDotGap = 8;
     float pageDotDim = 0.35f;
-    float clearHeight = 22;
+    float clearHeight = 20;
+    float footerHeight = 32;  // полоса снизу у полки и уведомлений: точки и «Очистить всё»
+    float pageDotBottom = 9; // точки страниц — внизу (середина от низа), только при наведении
+    float clearSize = 22;    // «Очистить всё» — круглая кнопка × в правом верхнем углу при наведении
     float clearText = 11;
     float clearPad = 10;
-    float artCompact = 19;
-    float artCompactRadius = 5;
-    float artCompactX = 9;
-    float art = 56;
+    float artCompact = 22;
+    float artCompactRadius = 9;
+    float artCompactX = 4;
+    float art = 52;
     float artRadius = 12;
+    float progressGap = 20, controlsGap = 38; // плеер: полоса — под обложкой, кнопки — под полосой
     float textGap = 12;
-    float titleSize = 15;
-    float subtitleSize = 13;
+    float titleSize = 13;
+    float subtitleSize = 12;
     float captionSize = 11;
     float textLineGap = 2;
+    float titleFade = 14;  // бегущее название тает у края, за которым спрятан текст
     float waveBars = 5;
-    float waveCompactX = 11;
+    float waveCompactX = 12;
     float waveCompactHeight = 14;
-    float waveCompactBar = 2.5f;
-    float waveCompactGap = 2;
-    float waveHeight = 22;
-    float waveBar = 3;
-    float waveGap = 2.5f;
+    float waveCompactBar = 3;
+    float waveCompactGap = 2.5f;
+    float waveHeight = 16;
+    float waveBar = 2.5f;
+    float waveGap = 2;
     float waveFloorDb = -62;
     float waveRangeDb = 52;
     float waveTiltDb = 3;
     float waveGamma = 1.2f;
     float waveMinRange = 0.12f;
-    float progressHeight = 5;
-    float progressHeightHover = 8;
+    float progressHeight = 4;
+    float progressHeightHover = 7;
     float progressHit = 12;
-    float timeSize = 11;
-    float timeWidth = 40;
+    float timeSize = 10;
+    float timeWidth = 34;
     float timeGap = 8;
-    float controlSkipDX = 64;
-    float controlPlaySize = 26;
-    float controlSkipSize = 22;
-    float controlHit = 20;
+    float controlSkipDX = 54;
+    float controlPlaySize = 30;
+    float controlSkipSize = 28;
+    float controlHit = 24;
     float pressScale = 0.86f;
     float buttonPressGrow = 0.14f, buttonGlow = 0.42f, buttonPressGlow = 0.6f;
     float hoverCircle = 0.12f;
@@ -818,7 +828,9 @@ struct IslandTheme {
     float tile = 76;
     float tileIcon = 48;
     float tileGap = 4;
-    float tileName = 6;
+    float tileName = 4;
+    float tileLabel = 16; // строка имени под подложкой (у выбранной — синяя капсула, как в Finder)
+    float tilePad = 6;  // подложка под значком плитки — на столько шире значка с каждой стороны
     float iconBanner = 40;
     float iconRadius = 9;
     float badge = 16;
@@ -836,24 +848,29 @@ struct IslandTheme {
     float timerBig = 34;
     float ring = 2.6f;
     float timerRingWidth = 4;
-    float hudBar = 92;
+    float hudBar = 100;
     float hudBarHeight = 5;
-    float hudIcon = 16;
+    float hudIcon = 17;
     float dot = 6;
 
     template <class F> void eachFloat(F&& f) {
         f("compactHeight", compactHeight);
+        f("activeHeight", activeHeight);
+        f("capsuleGap", capsuleGap);
         f("idleWidth", idleWidth);
         f("compactWidth", compactWidth);
         f("privacyWidth", privacyWidth);
         f("hudWidth", hudWidth);
         f("layoutWidth", layoutWidth);
+        f("hudGap", hudGap);
         f("bannerWidth", bannerWidth);
+        f("bannerMinWidth", bannerMinWidth);
         f("bannerHeight", bannerHeight);
         f("shotWidth", shotWidth);
         f("shotHeight", shotHeight);
         f("chargeWidth", chargeWidth);
         f("chargeHeight", chargeHeight);
+        f("chargeBattery", chargeBattery);
         f("peekWidth", peekWidth);
         f("peekHeight", peekHeight);
         f("mediaWidth", mediaWidth);
@@ -896,6 +913,9 @@ struct IslandTheme {
         f("pageDotGap", pageDotGap);
         f("pageDotDim", pageDotDim);
         f("clearHeight", clearHeight);
+        f("pageDotBottom", pageDotBottom);
+        f("footerHeight", footerHeight);
+        f("clearSize", clearSize);
         f("clearText", clearText);
         f("clearPad", clearPad);
         f("artCompact", artCompact);
@@ -903,11 +923,14 @@ struct IslandTheme {
         f("artCompactX", artCompactX);
         f("art", art);
         f("artRadius", artRadius);
+        f("progressGap", progressGap);
+        f("controlsGap", controlsGap);
         f("textGap", textGap);
         f("titleSize", titleSize);
         f("subtitleSize", subtitleSize);
         f("captionSize", captionSize);
         f("textLineGap", textLineGap);
+        f("titleFade", titleFade);
         f("waveBars", waveBars);
         f("waveCompactX", waveCompactX);
         f("waveCompactHeight", waveCompactHeight);
@@ -947,6 +970,8 @@ struct IslandTheme {
         f("tileIcon", tileIcon);
         f("tileGap", tileGap);
         f("tileName", tileName);
+        f("tilePad", tilePad);
+        f("tileLabel", tileLabel);
         f("iconBanner", iconBanner);
         f("iconRadius", iconRadius);
         f("badge", badge);
@@ -1282,8 +1307,8 @@ struct Motion {
     } slider;
     // «Остров» (ui/Island, docs/motion-spec.md → «Остров»)
     struct {
-        SpringParams appear{0.40, 0.80}, vanish{0.30, 1.0}, open{0.45, 0.78}, close{0.38, 0.90}, bubble{0.50, 0.70};
-        SpringParams contentIn{0.30, 0.90}, contentOut{0.12, 1.0}, hover{0.15, 0.86}, press{0.08, 1.0}, magnet{0.25, 0.80};
+        SpringParams appear{0.40, 0.80}, vanish{0.30, 1.0}, open{0.35, 0.80}, close{0.47, 0.89}, bubble{0.50, 0.70};
+        SpringParams contentIn{0.24, 0.90}, contentOut{0.12, 1.0}, hover{0.15, 0.86}, press{0.08, 1.0}, magnet{0.25, 0.80};
         SpringParams tile{0.35, 0.75}, artFade{0.30, 1.0}, reduced{0.12, 1.0}, level{0.20, 1.0}, bump{0.30, 0.55};
         SpringParams captureDim{0.20, 1.0}; // «Снимок экрана»: замёрзший экран темнеет
         SpringParams captureReady{0.32, 0.82}; // кнопка «Снять» выезжает в панели, когда область выделена
@@ -1292,12 +1317,16 @@ struct Motion {
         double hoverDelay = 0.18, leaveDelay = 0.30, revealDelay = 0.06, contentDelay = 0.13, collapseDelay = 0.06, cascade = 0.03;
         // Хореография: новое содержимое — когда прежнее ушло (contentGone) и форма прошла revealAt пути; сворачивание формы
         // ждёт, пока уходящее содержимое не станет прозрачнее collapseAt (но не дольше collapseMax)
-        double revealAt = 0.65, contentGone = 0.02, collapseAt = 0.3, collapseMax = 0.16;
+        double revealAt = 0.5, contentGone = 0.02, collapseAt = 0.6, collapseMax = 0.08;
         double bannerHold = 4.5, bannerHoldQueued = 2.2, hudHold = 1.5, peekHold = 3.0, shotHold = 6.0, chargeHold = 2.5, pausedHold = 30.0,
                goneDelay = 1.0;
         double downloadStale = 30.0; // загрузка не растёт столько секунд — пауза или брошена: из острова уходит (растёт снова — вернётся)
         double progressTick = 0.25, notifyPoll = 3.0, notifyPollFast = 1.0, marqueeSpeed = 30.0, marqueePause = 1.5, spin = 1.1;
         double waveAttack = 0.018, waveRelease = 0.09, waveCeilFall = 1.2, waveFloorRise = 2.4, waveStale = 0.2;
+        // Полоса положения: после своей перемотки — ждать, пока программа догонит (не дольше seekSettle, с); расхождения с
+        // нашими часами меньше positionSlack, с, — не дёргать полосу. Кнопка плеера серая, только если «нельзя» дольше
+        // buttonOffDelay, с (при смене трека программа на миг их выключает)
+        double seekSettle = 3.0, positionSlack = 0.75, buttonOffDelay = 0.5;
     } island;
     // «Разметка» снимка (ui/MarkupWindow) и закреплённый снимок (ui/PinnedShot)
     struct {
