@@ -27,9 +27,12 @@ UINT ms(double seconds) { return (UINT)std::max(1.0, seconds * 1000.0); }
 Island::Island() {
     dismissOnOutsideClick = false;
     windowTitle = L"Остров";
-    for (Spring* s : {&w_, &h_, &radius_, &magnet_, &swipeX_, &swipeY_, &bubbleR_, &bubbleX_}) s->setEpsilon(0.05);
-    for (Spring* s : {&hover_, &press_, &seekGrow_, &artFade_, &hudLevel_, &bump_}) s->setEpsilon(0.002);
+    for (Spring* s : {&w_, &h_, &radius_, &magnet_, &swipeX_, &swipeY_, &bubbleR_, &bubbleX_, &shelfScrollShown_, &noticeScrollShown_}) s->setEpsilon(0.05);
+    for (Spring* s : {&hover_, &press_, &seekGrow_, &artFade_, &hudLevel_, &bump_, &hudOld_, &hudNew_, &tabX_, &tabN_, &clearHot_, &header_, &headerShow_,
+                      &shelfCount_})
+        s->setEpsilon(0.002);
     for (auto& g : hotGlow_) g.setEpsilon(0.002);
+    for (auto& g : tabHot_) g.setEpsilon(0.002);
 }
 
 Island::~Island() = default;
@@ -69,15 +72,17 @@ float Island::contentW() const {
     const auto& t = env_.cfg->theme().island;
     const float widest = std::max({t.mediaWidth, t.shelfWidth, t.notesWidth, t.timerWidth, t.bannerWidth, t.shotWidth, t.peekWidth,
                                    t.dropWidth, t.hudWidth, t.layoutWidth, t.chargeWidth, t.compactWidth + 2 * (t.activeHeight + t.bubbleGap),
-                                   t.captureWidth, t.countdownWidth, t.recordWidth});
+                                   t.captureWidth, t.countdownWidth, t.recordWidth, t.tabsMaxWidth});
     return 2.0f * std::ceil(px(widest + 2 * t.overflow) * 0.5f);
 }
 
 float Island::contentH() const {
     const auto& t = env_.cfg->theme().island;
-    const float notes = t.contentTop + t.notesRows * t.notesRow + t.footerHeight;
-    const float tallest = std::max({t.mediaHeight, t.shelfHeight, t.timerHeight, t.pickerHeight, t.bannerHeight, t.shotHeight, t.peekHeight,
-                                    t.dropHeight, notes, t.captureHeight});
+    // Раскрытые страницы — с шапкой (переключатель страниц, «Очистить»)
+    const float header = t.tabInset + t.tabHeight + t.headerGap - t.contentTop;
+    const float notes = t.contentTop + t.notesRows * t.notesRow + t.notesBottom;
+    const float tallest = std::max({std::max({t.mediaHeight, t.shelfHeight, t.timerHeight, t.pickerHeight, notes}) + header, t.bannerHeight, t.shotHeight,
+                                    t.peekHeight, t.dropHeight, t.captureHeight});
     return std::ceil(px(tallest + t.overflow));
 }
 
@@ -138,47 +143,106 @@ Island::Shape Island::shapeFor(View v, int sub) const {
         const float w = b ? bannerFit(*b) : px(t.bannerWidth);
         return Shape{2.0f * std::round(w * 0.5f), std::round(px(t.bannerHeight)), px(t.radiusBanner)};
     }
-    case View::Expanded:
-        switch ((Page)sub) {
-        case Page::Media: return Shape{even(t.mediaWidth), std::round(px(t.mediaHeight)), px(t.radiusExpanded)};
-        case Page::Shelf: {
-            // Ширина — по плиткам (загрузки и файлы): не уже shelfMinWidth (точки страниц и «Очистить всё»), не шире shelfWidth
-            // (дальше — прокрутка). Раньше — всегда shelfWidth: две загрузки в огромном острове
-            const int n = shownDownloads() + (int)shelf_.size();
-            const float need = 2 * t.margin + n * t.tile + std::max(0, n - 1) * t.tileGap;
-            return Shape{even(std::clamp(need, std::min(t.shelfMinWidth, t.shelfWidth), t.shelfWidth)), std::round(px(t.shelfHeight)), px(t.radiusExpanded)};
+    case View::Expanded: {
+        // Страница по содержимому; с шапкой — выше на неё. Страниц несколько — одна ширина на все (самая широкая, не шире
+        // tabsMaxWidth): переключатель в шапке не уезжает из-под курсора при смене страницы, меняется только высота
+        const Page page = (Page)sub;
+        Shape ps = pageShape(page);
+        const auto all = pages();
+        if (all.size() >= 2) {
+            float w = 0;
+            for (Page p : all) w = std::max(w, pageShape(p).w);
+            // Шапке нужно место: переключатель, «Очистить», промежуток
+            const float clearW = std::ceil(textWidth(lang::trc(L"остров", L"Очистить"), t.clearText, DWRITE_FONT_WEIGHT_SEMI_BOLD, true)) + px(2) + 2 * px(t.clearPad);
+            w = std::max(w, tabTrack(RectF{}, (float)all.size()).w + clearW + 2 * px(t.tabInset) + px(t.margin));
+            ps.w = 2.0f * std::round(std::min(w, px(t.tabsMaxWidth)) * 0.5f); // шире — полка и уведомления прокручиваются
         }
-        case Page::Timer: {
-            if (timerTotal_ > 0 || stopwatchOn_) return Shape{even(t.timerWidth), std::round(px(t.timerHeight)), px(t.radiusExpanded)};
-            // Выбор времени — по подписям (как presetRects): три капсулы минут по самой широкой («15 мин» на языке интерфейса),
-            // «Секундомер» со значком, промежутки; не уже timerWidth. [M] При 300 капсулы минут сжимались почти в кружки
-            const float pad = px(14), gap = px(8);
-            const float minW = std::ceil(textWidth(lang::tr(L"15 мин"), t.capsuleText, DWRITE_FONT_WEIGHT_SEMI_BOLD)) + 2 * pad;
-            const float sw = px(14) + px(6) + std::ceil(textWidth(lang::tr(L"Секундомер"), t.capsuleText, DWRITE_FONT_WEIGHT_SEMI_BOLD)) + 2 * pad;
-            const float need = 2 * px(t.margin) + 3 * minW + sw + 3 * gap;
-            const float w = std::max(need, px(t.timerWidth));
-            return Shape{2.0f * std::round(w * 0.5f), std::round(px(t.pickerHeight)), px(t.radiusExpanded)};
-        }
-        case Page::Notices: {
-            const int rows = std::clamp((int)history_.size(), 1, (int)t.notesRows);
-            // Ширина — по самой длинной строке (как drawNoticesPage: поле, значок, 12; заголовок — и место под «когда» 48, текст —
-            // во всю ширину; справа 8 + 8), от bannerMinWidth до notesWidth — как у баннера; запас 2 px на округление DirectWrite
-            float textW = 0;
-            for (const NoticeRow& row : history_) {
-                const std::wstring title = row.n.title.empty() ? row.n.app : row.n.title;
-                const std::wstring body = t.notifyPreview && !row.n.body.empty() ? row.n.body : row.n.app;
-                textW = std::max({textW, textWidth(title, 13, DWRITE_FONT_WEIGHT_SEMI_BOLD) + px(48), textWidth(body, 12, DWRITE_FONT_WEIGHT_REGULAR)});
-            }
-            const float need = px(t.margin) + px(t.rowIcon) + px(12) + std::ceil(textW) + px(2) + px(8 + 8);
-            const float w = std::clamp(need, px(std::min(t.bannerMinWidth, t.notesWidth)), px(t.notesWidth));
-            return Shape{2.0f * std::round(w * 0.5f), std::round(px(t.contentTop + rows * t.notesRow + t.footerHeight)), px(t.radiusExpanded)};
-        }
-        }
+        if (headerFor(page)) ps.h += headerExtra();
+        ps.radius = px(t.radiusExpanded);
+        return ps;
+    }
     }
     return Shape{};
 }
 
 Island::Shape Island::targetShape() const { return shapeFor(view_, sub_); }
+
+Island::Shape Island::pageShape(Page page) const {
+    const auto& t = env_.cfg->theme().island;
+    auto even = [this](float v) { return 2.0f * std::round(px(v) * 0.5f); };
+    switch (page) {
+    case Page::Media: return Shape{even(t.mediaWidth), std::round(px(t.mediaHeight)), 0};
+    case Page::Shelf: {
+        // Ширина — по плиткам (загрузки и файлы): не уже shelfMinWidth (шапка с «Очистить»), не шире shelfWidth (дальше —
+        // прокрутка). Раньше — всегда shelfWidth: две загрузки в огромном острове
+        const int n = shownDownloads() + (int)shelf_.size();
+        const float need = 2 * t.margin + n * t.tile + std::max(0, n - 1) * t.tileGap;
+        return Shape{even(std::clamp(need, std::min(t.shelfMinWidth, t.shelfWidth), t.shelfWidth)), std::round(px(t.shelfHeight)), 0};
+    }
+    case Page::Timer: {
+        if (timerTotal_ > 0 || stopwatchOn_) return Shape{even(t.timerWidth), std::round(px(t.timerHeight)), 0};
+        // Выбор времени — по подписям (как presetRects): три капсулы минут по самой широкой («15 мин» на языке интерфейса),
+        // «Секундомер» со значком, промежутки; не уже timerWidth. [M] При 300 капсулы минут сжимались почти в кружки
+        const float pad = px(14), gap = px(8);
+        const float minW = std::ceil(textWidth(lang::tr(L"15 мин"), t.capsuleText, DWRITE_FONT_WEIGHT_SEMI_BOLD)) + 2 * pad;
+        const float sw = px(14) + px(6) + std::ceil(textWidth(lang::tr(L"Секундомер"), t.capsuleText, DWRITE_FONT_WEIGHT_SEMI_BOLD)) + 2 * pad;
+        const float need = 2 * px(t.margin) + 3 * minW + sw + 3 * gap;
+        const float w = std::max(need, px(t.timerWidth));
+        return Shape{2.0f * std::round(w * 0.5f), std::round(px(t.pickerHeight)), 0};
+    }
+    case Page::Notices: {
+        const int rows = std::clamp((int)history_.size(), 1, (int)t.notesRows);
+        // Ширина — по самой длинной строке (как drawNoticesPage: поле, значок, 12; заголовок — и место под «когда» 48, текст —
+        // во всю ширину; справа 8 + 8), от bannerMinWidth до notesWidth — как у баннера; запас 2 px на округление DirectWrite
+        float textW = 0;
+        for (const NoticeRow& row : history_) {
+            const std::wstring title = row.n.title.empty() ? row.n.app : row.n.title;
+            const std::wstring body = t.notifyPreview && !row.n.body.empty() ? row.n.body : row.n.app;
+            textW = std::max({textW, textWidth(title, 13, DWRITE_FONT_WEIGHT_SEMI_BOLD) + px(48), textWidth(body, 12, DWRITE_FONT_WEIGHT_REGULAR)});
+        }
+        const float need = px(t.margin) + px(t.rowIcon) + px(12) + std::ceil(textW) + px(2) + px(8 + 8);
+        const float w = std::clamp(need, px(std::min(t.bannerMinWidth, t.notesWidth)), px(t.notesWidth));
+        return Shape{2.0f * std::round(w * 0.5f), std::round(px(t.contentTop + rows * t.notesRow + t.notesBottom)), 0};
+    }
+    }
+    return Shape{};
+}
+
+bool Island::headerFor(Page page) const {
+    // Страниц несколько — переключатель; у полки и уведомлений — «Очистить» и при одной странице
+    return pages().size() >= 2 || page == Page::Shelf || page == Page::Notices;
+}
+
+float Island::headerExtra() const {
+    const auto& t = env_.cfg->theme().island;
+    return std::round(px(t.tabInset + t.tabHeight + t.headerGap - t.contentTop));
+}
+
+float Island::pageTop() const { return px(env_.cfg->theme().island.contentTop) + (float)header_.value() * headerExtra(); }
+
+RectF Island::tabTrack(const RectF& s, float n) const {
+    const auto& t = env_.cfg->theme().island;
+    const float in = px(t.tabThumbInset);
+    return RectF{s.x + px(t.tabInset), px(t.tabInset), n * px(t.tabSegment) + 2 * in, px(t.tabHeight)};
+}
+
+RectF Island::tabRect(const RectF& s, int i) const {
+    const auto& t = env_.cfg->theme().island;
+    const RectF tr = tabTrack(s, 0);
+    const float in = px(t.tabThumbInset);
+    return RectF{tr.x + in + i * px(t.tabSegment), tr.y + in, px(t.tabSegment), tr.h - 2 * in};
+}
+
+void Island::markSeen() {
+    if (view_ == View::Expanded) unseen_ &= ~(1 << (int)page_);
+}
+
+void Island::showPage(Page p) {
+    if (p == page_ || !hasPage(p)) return;
+    page_ = p;
+    noticeScroll_ = 0;
+    apply();
+}
 
 float Island::shapeProgress() const {
     // Доля пути от формы при смене цели к новой (по ширине и высоте — по отстающей); перелёт пружины считается «на месте»
@@ -294,6 +358,7 @@ bool Island::hasPage(Page p) const {
 }
 
 void Island::openExpanded(Page preferred) {
+    if (suppressed_) return; // над полноэкранной программой видна только подсказка — раскрывать некуда
     const auto ps = pages();
     if (ps.empty()) {
         bump(); // раскрывать нечего — вырез только отзывается
@@ -314,9 +379,7 @@ void Island::flipPage(int delta) {
         bump(); // дальше страниц нет — упирается
         return;
     }
-    page_ = ps[i];
-    noticeScroll_ = 0;
-    apply();
+    showPage(ps[i]);
 }
 
 void Island::bump() {
@@ -360,7 +423,16 @@ Island::View Island::wantedView(int& sub) const {
         sub = capture_.recording ? 2 : capture_.counting ? 1 : 0;
         return View::Capture;
     }
-    if (suppressed_) return View::None;
+    if (suppressed_) {
+        // Полноэкранная программа: строка меню и вырез ушли. Подсказки громкости, яркости, раскладки и Caps Lock — всё равно, на
+        // время подсказки, как у острова iPhone над видео: индикаторы Windows заменены, и без них громкость в полноэкранном видео
+        // менялась вслепую [M 03.11]
+        if (hud_.on) {
+            sub = (int)hud_.kind;
+            return View::Hud;
+        }
+        return View::None;
+    }
     if (dropping_) return View::Drop;
     if (expanded_) {
         sub = (int)page_;
@@ -389,7 +461,34 @@ void Island::apply(bool) {
     if (!expanded_ && !(timerTotal_ > 0 || stopwatchOn_)) timerPicker_ = false;
     int sub = 0;
     const View v = wantedView(sub);
+    const bool wasExpanded = view_ == View::Expanded;
     setView(v, sub);
+    if (view_ == View::Expanded) {
+        // Шапка: появилась вторая страница (или ушла) — содержимое опускается вместе с формой той же пружиной. Раскрылись только
+        // что — сразу на месте (содержимое и так проявляется заново)
+        const double want = headerFor(page_) ? 1.0 : 0.0;
+        const auto& mo = env_.cfg->motion().island;
+        if (!wasExpanded) {
+            header_.snap(want);
+            // Раскрылись — прокрутка сразу на месте (содержимое и так проявляется заново)
+            shelfScrollShown_.snap(shelfScroll_);
+            noticeScrollShown_.snap(noticeScroll_);
+        }
+        else if (header_.target() != want) header_.setTarget(want, spring(mo.open));
+        // «Таблетка» переключателя — к открытой странице; раскрылись только что — сразу там
+        const auto ps = pages();
+        const auto at = std::find(ps.begin(), ps.end(), page_);
+        const double index = at == ps.end() ? 0.0 : (double)(at - ps.begin());
+        if (!wasExpanded || headerShow_.value() < 0.05) {
+            tabX_.snap(index);
+            tabN_.snap((double)ps.size());
+        } else {
+            if (tabX_.target() != index) tabX_.setTarget(index, spring(mo.tab));
+            if (tabN_.target() != (double)ps.size()) tabN_.setTarget((double)ps.size(), spring(mo.tab));
+        }
+        markSeen();
+    }
+    shelfLayout();
     retarget();
     updateHit();
     updateGap();
@@ -550,12 +649,26 @@ void Island::retarget() {
     // капсулы с баннером внутри (самопроверка: «view 4.24 hit 95x24»)
     const Shape aim = pendingWait_ >= 0 ? pendingShape_ : Shape{(float)w_.target(), (float)h_.target(), (float)radius_.target()};
     const bool changed = s.w != aim.w || s.h != aim.h || s.radius != aim.radius;
-    const SpringParams& sp = spring(view_ == View::None ? mo.vanish : appear ? mo.appear : growing ? mo.open : mo.close);
+    // Тот же вид сменил размер на месте (другой язык, плитка на полке, строка уведомлений, шапка страниц) — пружиной раскрытия в
+    // обе стороны: «сворачивание» (0.47) — для ухода вида, а сжатие на 6 pt им тянулось треть секунды, и содержимое плыло
+    // Смена страницы раскрытого (вкладкой, колесом, клавишами) — тоже «на месте»: карточка уже открыта, меняется только её
+    // высота, и сворачиванию ждать уходящую страницу незачем
+    // Капсула той же высоты сменила содержимое (музыка → громкость, раскладка → музыка) — тоже на месте [M живая запись 03.11:
+    // Alt+Shift при музыке — 0.1 с пустой капсулы, чёткое имя языка только через 0.3 с после нажатия: сжатие шло пружиной
+    // сворачивания, а подсказка ждала половину его пути]
+    auto capsule = [](View v) { return v == View::Compact || v == View::Hud; };
+    const bool swap = capsule(view_) && capsule(shapeView_) && (view_ != shapeView_ || sub_ != shapeSub_);
+    if (swap) capsuleSwap_ = true;
+    else if (view_ != shapeView_ || sub_ != shapeSub_) capsuleSwap_ = false;
+    const bool inPlace = (view_ == shapeView_ && (sub_ == shapeSub_ || view_ == View::Expanded) && view_ != View::None) || swap;
+    shapeView_ = view_;
+    shapeSub_ = sub_;
+    const SpringParams& sp = spring(view_ == View::None ? mo.vanish : appear ? mo.appear : growing || inPlace ? mo.open : mo.close);
     // Уходящее содержимое ещё видно? Тогда сворачивание формы ждёт его (содержимое уходит первым)
     float leavingMax = 0;
     for (const Layer& l : layers_)
         if (l.leaving) leavingMax = std::max(leavingMax, (float)l.presence.value());
-    if (changed && !growing && !appear && view_ != View::None && leavingMax > mo.collapseAt && !reducedMotion()) {
+    if (changed && !growing && !appear && !inPlace && view_ != View::None && leavingMax > mo.collapseAt && !reducedMotion()) {
         pendingShape_ = s;
         if (pendingWait_ < 0) pendingWait_ = 0;
     } else if (changed) {
@@ -683,6 +796,7 @@ void Island::setSuppressed(bool on) {
 
 void Island::configChanged() {
     textCache_.clear();
+    nameCache_.clear();
     iconCache_.clear();
     iconTile_.clear();
     photoCache_.clear();
@@ -721,7 +835,7 @@ bool Island::tickContent(double dt) {
         anim = true;
     }
     for (Spring* s : {&w_, &h_, &radius_, &hover_, &press_, &magnet_, &swipeX_, &swipeY_, &bubbleR_, &bubbleX_, &seekGrow_, &artFade_, &hudLevel_, &bump_,
-                      &captureReady_, &btnPress_})
+                      &captureReady_, &btnPress_, &hudOld_, &hudNew_})
         anim |= s->step(dt);
     for (auto& g : hotGlow_) anim |= g.step(dt);
     {
@@ -742,13 +856,17 @@ bool Island::tickContent(double dt) {
     for (auto& it : shelf_) anim |= it.appear.step(dt);
     // Содержимое — одно за раз: новый слой проявляется, когда остальные прозрачнее contentGone и форма прошла revealAt
     // пути (или уже на месте). Вернувшийся вид, пока виден другой, сначала тоже уходит — двух видов вместе не бывает
-    const bool shapeReady = pendingWait_ < 0 && (shapeProgress() >= mo.revealAt || (w_.resting() && h_.resting()));
+    // Смена страницы в открытой карточке (шапка на месте) — новая страница проявляется, как только ушла прежняя: форме идти
+    // половину пути незачем, она и так открыта [M живая запись 03.11: между страницами было 100 мс пустой карточки]
+    const bool pageSwitch = view_ == View::Expanded && headerShow_.value() > 0.5;
+    const bool shapeReady = pendingWait_ < 0 && (pageSwitch || capsuleSwap_ || shapeProgress() >= mo.revealAt || (w_.resting() && h_.resting()));
+    const float gone = (float)(pageSwitch || capsuleSwap_ ? mo.swapGone : mo.contentGone);
     for (Layer& l : layers_) {
         if (l.leaving) continue;
         float others = 0;
         for (const Layer& o : layers_)
             if (&o != &l) others = std::max(others, (float)o.presence.value());
-        const bool clear = others <= mo.contentGone;
+        const bool clear = others <= gone;
         if (clear && shapeReady && l.presence.target() < 0.5) l.presence.setTarget(1, spring(mo.contentIn));
         else if (!clear && l.presence.target() > 0.5) l.presence.setTarget(0, spring(mo.contentOut));
         anim |= l.presence.target() > 0.5 && l.presence.value() < 0.999;
@@ -757,6 +875,26 @@ bool Island::tickContent(double dt) {
         anim |= it->presence.step(dt);
         if (it->leaving && it->presence.resting() && it->presence.value() <= 0.003) it = layers_.erase(it);
         else ++it;
+    }
+    // Шапка (переключатель страниц) — своим слоем поверх страниц: проявляется вместе с первой страницей раскрытого острова и
+    // остаётся, пока страницы сменяют друг друга (не мигает между ними); уходит, когда остров сворачивается
+    {
+        const bool want = view_ == View::Expanded && headerFor(page_);
+        bool pageIn = false;
+        for (const Layer& l : layers_)
+            if (!l.leaving && l.view == View::Expanded && l.presence.target() > 0.5) pageIn = true;
+        if (want && headerShow_.target() < 0.5 && (pageIn || headerShow_.value() > 0.5)) headerShow_.setTarget(1, spring(mo.contentIn));
+        else if (!want && headerShow_.target() > 0.5) headerShow_.setTarget(0, spring(mo.contentOut));
+        anim |= headerShow_.step(dt);
+        for (Spring* s : {&tabX_, &tabN_, &clearHot_, &header_, &shelfCount_}) anim |= s->step(dt);
+        // Прокрутка полки и уведомлений: колесо, новая плитка в конце ряда — видимое положение догоняет цель
+        const SpringParams& sc = spring(env_.cfg->motion().scroll);
+        if (shelfScrollShown_.target() != shelfScroll_) shelfScrollShown_.setTarget(shelfScroll_, sc);
+        if (noticeScrollShown_.target() != noticeScroll_) noticeScrollShown_.setTarget(noticeScroll_, sc);
+        anim |= shelfScrollShown_.step(dt);
+        anim |= noticeScrollShown_.step(dt);
+        for (auto& g : tabHot_) anim |= g.step(dt);
+        for (auto& it : shelf_) anim |= it.slot.step(dt);
     }
     // Счётчик для самопроверки: два слоя заметно видны в одном кадре — хореография нарушена
     {
@@ -770,7 +908,8 @@ bool Island::tickContent(double dt) {
                 second = p;
             }
         }
-        if (second > 0.05f) {
+        // Видны — прозрачнее 0.15 размытое содержимое не различить (смена на месте начинается при swapGone)
+        if (second > std::max(0.05f, (float)mo.swapGone + 0.03f)) {
             ++overlapFrames_;
             overlapMax_ = std::max(overlapMax_, second);
         }
@@ -815,8 +954,25 @@ bool Island::tickWave(double dt) {
 
 void Island::onTimer(UINT_PTR id) {
     HWND hit = inputWindow();
-    if (id != kTimerTick && id != kTimerWave && id != kTimerRecord) KillTimer(hit, id);
+    if (id != kTimerTick && id != kTimerWave && id != kTimerRecord && id != kTimerDragOut) KillTimer(hit, id);
     switch (id) {
+    case kTimerDragOut: {
+        if (!draggingOut_) {
+            KillTimer(hit, kTimerDragOut);
+            break;
+        }
+        // Файл с полки вынесли за карточку — остров сворачивается, как стопка в Dock у Mac: видно, куда бросить (раскрытая
+        // карточка закрывала верх экрана до самого отпускания [M живая запись 03.11])
+        POINT p{};
+        GetCursorPos(&p);
+        if (expanded_ && !ownsScreenPoint(p)) {
+            expanded_ = keyboard_ = false;
+            inside_ = false;
+            apply();
+        }
+        if (pumpFrame) pumpFrame();
+        break;
+    }
     case kTimerHover:
         // Наведение раскрывает, только если есть что показать; нечего — вырез просто чуть раздаётся под курсором
         if (inside_ && !expanded_ && (view_ == View::Idle || view_ == View::Compact) && !pages().empty())
@@ -1156,12 +1312,27 @@ void Island::dismissBanner() {
 
 void Island::showHud(Hud kind, float level, bool muted, const std::wstring& text) {
     const auto& t = env_.cfg->theme().island;
-    if (!t.enabled || suppressed_ || !haveMonitor_) return;
+    if (!t.enabled || !haveMonitor_) return; // и над полноэкранной программой (wantedView)
     // Частые события (громкость клавишей, раскладка) — тот же вид меняется на месте: полоска едет, вид не перерисовывается
     const bool same = hud_.on && hud_.kind == kind && view_ == View::Hud;
-    if (same) hudLevel_.setTarget(muted ? 0 : level, spring(env_.cfg->motion().island.level));
+    const auto& mo = env_.cfg->motion().island;
+    if (same) hudLevel_.setTarget(muted ? 0 : level, spring(mo.level));
     else hudLevel_.snap(muted ? 0 : level);
-    if (same && (kind == Hud::Layout || kind == Hud::CapsLock || kind == Hud::Info) && text != hud_.text) textCache_.clear();
+    if (same && (kind == Hud::Layout || kind == Hud::Info) && text != hud_.text) {
+        // Другой язык на месте: прежняя подпись тает, новая проявляется вслед (не подменяется в том же кадре). Если прежняя
+        // ещё и не проявилась толком (языки листают быстро) — уходит та, что видна больше
+        if (hudNew_.value() >= hudOld_.value()) {
+            hud_.prevText = hud_.text;
+            hudOld_.snap(std::max(0.0, hudNew_.value()));
+        }
+        hudOld_.setTarget(0, spring(mo.contentOut));
+        hudNew_.snap(0);
+        hudNew_.setTarget(1, spring(mo.contentIn));
+    } else if (!same) {
+        hud_.prevText.clear();
+        hudOld_.snap(0);
+        hudNew_.snap(1);
+    }
     hud_.on = true;
     hud_.kind = kind;
     hud_.level = level;
@@ -1310,6 +1481,8 @@ void Island::testNotice(const Notice& in) {
     rememberApp(n);
     history_.insert(history_.begin(), NoticeRow{n});
     if (history_.size() > 20) history_.resize(20);
+    // Пришло, пока раскрыта другая страница, — синяя точка на значке уведомлений в переключателе
+    if (view_ == View::Expanded && page_ != Page::Notices) unseen_ |= 1 << (int)Page::Notices;
     // Список уведомлений открыт — новое появляется в нём, баннер не нужен
     if (!noticeAllowed(n) || (expanded_ && page_ == Page::Notices && view_ == View::Expanded)) {
         apply();
@@ -1424,6 +1597,8 @@ void Island::onMouse(UINT msg, POINT p) {
         if (!(now == hot_)) {
             hot_ = now;
             for (int i = 0; i < 10; ++i) hotGlow_[i].setTarget(hot_.kind == Hit::Button && hot_.index == i ? 1 : 0, spring(mo.hover));
+            for (int i = 0; i < 4; ++i) tabHot_[i].setTarget(hot_.kind == Hit::Tab && hot_.index == i ? 1 : 0, spring(mo.hover));
+            clearHot_.setTarget(hot_.kind == Hit::Clear ? 1 : 0, spring(mo.hover));
             seekGrow_.setTarget(hot_.kind == Hit::Seek ? 1 : 0, spring(mo.hover));
             invalidate();
         }
@@ -1436,6 +1611,8 @@ void Island::onMouse(UINT msg, POINT p) {
         hover_.setTarget(0, spring(mo.hover));
         seekGrow_.setTarget(0, spring(mo.hover));
         for (auto& g : hotGlow_) g.setTarget(0, spring(mo.hover));
+        for (auto& g : tabHot_) g.setTarget(0, spring(mo.hover));
+        clearHot_.setTarget(0, spring(mo.hover));
         KillTimer(hit, kTimerHover);
         if ((expanded_ && !keyboard_) || revealed_) SetTimer(hit, kTimerLeave, ms(mo.leaveDelay), nullptr);
         invalidate();
@@ -1446,7 +1623,8 @@ void Island::onMouse(UINT msg, POINT p) {
         swipe_ = 0;
         swipeYRaw_ = 0;
         if (pressed_.kind == Hit::Body || pressed_.kind == Hit::Banner || pressed_.kind == Hit::Bubble) press_.setTarget(1, spring(mo.press));
-        if (pressed_.kind == Hit::Button || pressed_.kind == Hit::Preset || pressed_.kind == Hit::Clear) {
+        if (pressed_.kind == Hit::Button || pressed_.kind == Hit::Preset || pressed_.kind == Hit::Clear || pressed_.kind == Hit::Tab ||
+            pressed_.kind == Hit::TileClose || pressed_.kind == Hit::RowClose) {
             pressGlass_ = pressed_;
             btnPress_.setTarget(1, spring(mo.buttonDown));
         }
@@ -1521,19 +1699,20 @@ void Island::onMouse(UINT msg, POINT p) {
         const float delta = (float)p.x / WHEEL_DELTA;
         POINT c{};
         GetCursorPos(&c);
-        // Нижняя полоса — у точек страниц («Остров 2.0»: полосы сверху больше нет)
-        const RectF form = shapeRect();
-        const bool inBand = (float)(c.y - contentRect().top) - topGap() > form.h - 2 * px(t.pageDotBottom);
+        // Над шапкой (переключатель страниц) — листает страницы
+        const bool inBand = (float)(c.y - contentRect().top) - topGap() < pageTop();
         if (view_ == View::Expanded && (inBand || page_ == Page::Media || page_ == Page::Timer)) {
-            // У точек страниц (и на страницах без прокрутки) колесо листает страницы — по целому щелчку
+            // Над шапкой (и на страницах без прокрутки) колесо листает страницы — по целому щелчку
             wheelAcc_ += delta;
             if (std::abs(wheelAcc_) >= 1) {
                 flipPage(wheelAcc_ > 0 ? -1 : 1);
                 wheelAcc_ = 0;
             }
         } else if (view_ == View::Expanded && page_ == Page::Shelf) {
-            const float content = (float)shelf_.size() * px(t.tile + t.tileGap);
-            const float maxScroll = std::max(0.0f, content - (px(t.shelfWidth) - 2 * px(t.margin)));
+            // Ряд шире полки — прокрутка (по нынешней ширине формы: с переключателем страниц она общая на все)
+            const int n = shownDownloads() + (int)shelf_.size();
+            const float content = n * px(t.tile) + std::max(0, n - 1) * px(t.tileGap);
+            const float maxScroll = std::max(0.0f, content - ((float)w_.target() - 2 * px(t.margin)));
             shelfScroll_ = std::clamp(shelfScroll_ - delta * px(t.tile + t.tileGap), 0.0f, maxScroll);
             invalidate();
         } else if (view_ == View::Expanded && page_ == Page::Notices) {
@@ -1559,7 +1738,9 @@ void Island::onMouse(UINT msg, POINT p) {
 
 void Island::act(const Hit& h, POINT) {
     // Нажатие — только по виду, который уже проявился: во время смены вида кнопки прежнего не срабатывают
-    if (h.kind != Hit::Body && h.kind != Hit::Bubble && !layers_.empty() && layers_.back().presence.value() < 0.5) return;
+    // (Переключатель страниц — в шапке, она не уходит при смене страницы: его нажатия работают и тогда)
+    const bool tabLive = h.kind == Hit::Tab && headerShow_.value() > 0.5;
+    if (h.kind != Hit::Body && h.kind != Hit::Bubble && !tabLive && !layers_.empty() && layers_.back().presence.value() < 0.5) return;
     switch (h.kind) {
     case Hit::Body:
         if (view_ == View::Idle || view_ == View::Compact || view_ == View::Hud) {
@@ -1578,15 +1759,17 @@ void Island::act(const Hit& h, POINT) {
         openExpanded(a.size() >= 2 ? pageFor(a[1]) : page_);
         break;
     }
-    case Hit::Dot: {
+    case Hit::Tab: {
         const auto ps = pages();
-        if (h.index >= 0 && h.index < (int)ps.size() && ps[h.index] != page_) {
-            page_ = ps[h.index];
-            noticeScroll_ = 0;
-            apply();
-        }
+        if (h.index >= 0 && h.index < (int)ps.size()) showPage(ps[h.index]);
         break;
     }
+    case Hit::TileClose:
+        if (h.index >= 0 && h.index < (int)shelf_.size()) {
+            testActions_ += "untile ";
+            shelfRemove({h.index});
+        }
+        break;
     case Hit::Clear:
         if (page_ == Page::Shelf) {
             testActions_ += "clear ";

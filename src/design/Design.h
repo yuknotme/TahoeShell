@@ -57,11 +57,14 @@ public:
     // SF Symbols: код по имени ("wifi", "speaker.wave.2.fill"); 0 — нет такого
     UINT32 symbolCode(std::string_view name) const;
     bool hasSymbols() const { return symbolsOk_; }
-    // Символ с центром в точке; sizePx — кегль (как у текста рядом), weight — толщина линий
+    // Символ с центром в точке; sizePx — кегль (как у текста рядом), weight — толщина линий.
+    // По горизонтали — середина «чернил» или (byAdvance) середина ширины глифа: в ней Apple заложила оптический центр
+    // [M SF Pro: у play.fill слева 255 ед. пустоты, справа 39 — треугольник сдвинут вправо на 7 % ширины, у forward.fill —
+    // на 3.8 %, у speaker.fill справа место под «волны»]. По «чернилам» треугольник в круге кажется сдвинутым влево
     void drawSymbol(ID2D1DeviceContext* d2d, std::string_view name, D2D1_POINT_2F center, float sizePx, ID2D1Brush* brush,
-                    DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_REGULAR);
+                    DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_REGULAR, bool byAdvance = false);
     void drawSymbol(ID2D1DeviceContext* d2d, UINT32 code, D2D1_POINT_2F center, float sizePx, ID2D1Brush* brush,
-                    DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_REGULAR);
+                    DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_REGULAR, bool byAdvance = false);
     // Размер «чернил» символа (для раскладки), px
     D2D1_SIZE_F symbolSize(std::string_view name, float sizePx, DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_REGULAR);
 

@@ -217,6 +217,7 @@ void Island::shutdown() {
 
 void Island::testReset() {
     banners_.clear();
+    unseen_ = 0;
     hud_.on = false;
     timerTotal_ = 0;
     timerPaused_ = -1;
@@ -282,14 +283,20 @@ void Island::shelfAdd(const std::vector<std::wstring>& paths) {
         it.appear.setEpsilon(0.002);
         it.appear.snap(0);
         it.appear.setTarget(1, spring(env_.cfg->motion().island.tile));
+        // Новая плитка — сразу на своём месте (влетает масштабом), а не едет туда из начала ряда
+        it.slot.setEpsilon(0.002);
+        it.slot.snap((double)(shownDownloads() + (int)shelf_.size()));
         shelf_.push_back(std::move(it));
         ++added;
     }
     if (shelf_.size() > 200) shelf_.erase(shelf_.begin(), shelf_.begin() + (shelf_.size() - 200));
-    // Новые — видны: прокрутка к концу
+    // Новые — видны: прокрутка к концу (ширина полки — какой она будет: своя или общая для нескольких страниц)
     const auto& t = env_.cfg->theme().island;
-    const float content = (float)shelf_.size() * px(t.tile + t.tileGap);
-    shelfScroll_ = std::max(0.0f, content - (px(t.shelfWidth) - 2 * px(t.margin)));
+    const int n = shownDownloads() + (int)shelf_.size();
+    const float content = n * px(t.tile) + std::max(0, n - 1) * px(t.tileGap);
+    shelfScroll_ = std::max(0.0f, content - (shapeFor(View::Expanded, (int)Page::Shelf).w - 2 * px(t.margin)));
+    // Легло, пока смотрят другое (или остров свёрнут), — синяя точка на значке полки в переключателе
+    if (added && !(view_ == View::Expanded && page_ == Page::Shelf)) unseen_ |= 1 << (int)Page::Shelf;
     if (testMode()) testActions_ += "shelf+" + std::to_string(added) + " ";
     saveShelf();
     apply();
@@ -315,9 +322,70 @@ void Island::shelfRemove(const std::vector<int>& index) {
     std::sort(sorted.rbegin(), sorted.rend());
     for (int i : sorted)
         if (i >= 0 && i < (int)shelf_.size()) shelf_.erase(shelf_.begin() + i);
-    shelfScroll_ = 0;
+    // Прокрутка — не дальше нового конца ряда (а не в начало: убрали плитку в конце — соседние остаются на виду)
+    const auto& t = env_.cfg->theme().island;
+    const int n = shownDownloads() + (int)shelf_.size();
+    const float content = n * px(t.tile) + std::max(0, n - 1) * px(t.tileGap);
+    shelfScroll_ = std::clamp(shelfScroll_, 0.0f, std::max(0.0f, content - ((float)w_.target() - 2 * px(t.margin))));
+    hot_ = Hit{}; // под курсором теперь соседняя плитка — её подсветит следующее движение мыши
     saveShelf();
     apply();
+}
+
+void Island::shelfLayout(bool snap) {
+    // Места плиток: загрузки — первыми, файлы — за ними; плитка съезжает к своему месту пружиной (убрали соседнюю, закончилась
+    // загрузка), число плиток в ряду — тоже (ряд посередине узкой полки сдвигается плавно)
+    const auto& mo = env_.cfg->motion().island;
+    const int downloads = shownDownloads();
+    for (size_t i = 0; i < shelf_.size(); ++i) {
+        const double at = (double)(downloads + (int)i);
+        if (snap) shelf_[i].slot.snap(at);
+        else if (shelf_[i].slot.target() != at) shelf_[i].slot.setTarget(at, spring(mo.tileSlide));
+    }
+    const double n = (double)(downloads + (int)shelf_.size());
+    if (snap || shelfCount_.value() < 0.5) shelfCount_.snap(n);
+    else if (shelfCount_.target() != n) shelfCount_.setTarget(n, spring(mo.tileSlide));
+}
+
+std::pair<std::wstring, std::wstring> Island::twoLineName(const std::wstring& name, float width, bool raw) const {
+    const auto& t = env_.cfg->theme().island;
+    const float size = t.captionSize;
+    const std::wstring key = name + L'\x1f' + std::to_wstring((int)width) + (raw ? L"r" : L"");
+    if (auto it = nameCache_.find(key); it != nameCache_.end()) return it->second;
+    if (nameCache_.size() > 400) nameCache_.clear();
+    auto fits = [&](const std::wstring& str) { return textWidth(str, size, DWRITE_FONT_WEIGHT_MEDIUM, raw) <= width; };
+    auto done = [&](std::wstring a, std::wstring b) { return nameCache_[key] = {std::move(a), std::move(b)}; };
+    if (fits(name)) return done(name, std::wstring());
+    // Вторая строка не влезает — «…» в её середине, конец имени (расширение и несколько знаков перед ним) виден
+    const size_t dot = name.find_last_of(L'.');
+    auto squeeze = [&](const std::wstring& rest) {
+        if (fits(rest)) return rest;
+        size_t keep = dot != std::wstring::npos && name.size() - dot < rest.size() ? name.size() - dot : 0;
+        while (keep + 1 < rest.size() && textWidth(rest.substr(rest.size() - keep - 1), size, DWRITE_FONT_WEIGHT_MEDIUM, raw) <= width * 0.5f) ++keep;
+        // Конец — не с точки и не с пробела: «экра…05.png», а не «экра….05.png»
+        while (keep > 1 && (rest[rest.size() - keep] == L'.' || rest[rest.size() - keep] == L' ') && rest.size() - keep != dot - (name.size() - rest.size())) --keep;
+        const std::wstring tail = rest.substr(rest.size() - keep);
+        size_t head = 0;
+        while (head + keep < rest.size() && fits(rest.substr(0, head + 1) + L"…" + tail)) ++head;
+        return rest.substr(0, head) + L"…" + tail;
+    };
+    // [≈ Finder] Первая строка — самое длинное начало до переноса (после пробела, «_», «-» и перед расширением), что влезает;
+    // вторая — остальное
+    for (size_t i = name.size() - 1; i >= 1; --i) {
+        const wchar_t prev = name[i - 1];
+        if (!(prev == L' ' || prev == L'_' || prev == L'-' || (dot != std::wstring::npos && i == dot))) continue;
+        std::wstring first = name.substr(0, i);
+        while (!first.empty() && first.back() == L' ') first.pop_back();
+        if (first.empty() || !fits(first)) continue;
+        std::wstring rest = name.substr(i);
+        while (!rest.empty() && rest.front() == L' ') rest.erase(rest.begin());
+        return done(first, squeeze(rest));
+    }
+    // Переноса нет — по буквам: первая строка — сколько влезает
+    size_t head = 0;
+    while (head < name.size() && fits(name.substr(0, head + 1))) ++head;
+    head = std::max<size_t>(head, 1);
+    return done(name.substr(0, head), squeeze(name.substr(head)));
 }
 
 void Island::shelfAction(int which) {
@@ -451,9 +519,12 @@ void Island::dragOutPaths(const std::vector<std::wstring>& paths) {
     if (GetCapture()) ReleaseCapture();
     draggingOut_ = true;
     DWORD effect = DROPEFFECT_NONE;
+    // Пока тащат: курсор ушёл с карточки — свернуться, кадры — по таймеру (Island::onTimer, kTimerDragOut)
+    SetTimer(inputWindow(), kTimerDragOut, USER_TIMER_MINIMUM, nullptr);
     // Картинку перетаскиваемого (значки файлов) рисует сама оболочка Windows
     SHDoDragDrop(inputWindow(), data.Get(), nullptr, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK, &effect);
     draggingOut_ = false;
+    KillTimer(inputWindow(), kTimerDragOut);
     // Перенесли — оригиналов больше нет: с полки прочь
     bool changed = false;
     for (int i = (int)shelf_.size() - 1; i >= 0; --i)
@@ -482,6 +553,8 @@ void Island::loadShelf() {
         it.dir = !it.missing && (attr & FILE_ATTRIBUTE_DIRECTORY);
         if (it.missing) continue; // удалённое за время, пока оболочка не работала, — не показываем
         it.appear.snap(1);
+        it.slot.setEpsilon(0.002);
+        it.slot.snap((double)shelf_.size());
         shelf_.push_back(std::move(it));
     }
 }
@@ -774,21 +847,38 @@ POINT Island::testPoint(const char* what) const {
     const float band = std::round(px(t.compactHeight));
     if (w == "center") return pt_(contentW() * 0.5f, band * 0.5f);
     if (w == "bubble") return pt_(shapeRect().right() + (float)bubbleX_.value(), activeH() * 0.5f);
-    if (w.rfind("dot", 0) == 0) {
-        const RectF dr = dotRect(r, std::atoi(w.c_str() + 3), (int)pages().size());
-        return pt_(dr.cx(), dr.cy());
+    // Сегмент переключателя страниц в шапке ("tab1"; "dot1" — прежнее имя, точек больше нет)
+    if (w.rfind("tab", 0) == 0 || w.rfind("dot", 0) == 0) {
+        // "tab@shelf" — по имени страницы (номер зависит от того, какие страницы сейчас есть)
+        int i = std::atoi(w.c_str() + 3);
+        if (w.rfind("tab@", 0) == 0) {
+            const std::string name = w.substr(4);
+            const Page want = name == "shelf" ? Page::Shelf : name == "notices" ? Page::Notices : name == "timer" ? Page::Timer : Page::Media;
+            const auto ps = pages();
+            i = (int)(std::find(ps.begin(), ps.end(), want) - ps.begin());
+        }
+        const RectF tr = tabRect(shapeRect(), i);
+        return pt_(tr.cx(), tr.cy());
     }
     if (w == "clear") {
-        const RectF c = clearRect(r);
+        const RectF c = clearRect(r, layers_.empty() ? page_ : (Page)layers_.back().sub);
         return pt_(c.cx(), c.cy());
     }
-    const float progressY = px(t.contentTop) + px(t.art) + px(t.progressGap);
+    if (w.rfind("untile", 0) == 0) { // «×» плитки (видна у плитки под курсором)
+        const auto tiles = tileRects(r);
+        const int i = std::atoi(w.c_str() + 6);
+        if (i >= 0 && i < (int)tiles.size()) {
+            const RectF c = tileCloseRect(tiles[i]);
+            return pt_(c.cx(), c.cy());
+        }
+    }
+    const float progressY = pageTop() + px(t.art) + px(t.progressGap);
     if (w == "prev" || w == "play" || w == "next") {
         const int i = w == "prev" ? 0 : w == "play" ? 1 : 2;
         return pt_(r.cx() + (i - 1) * px(t.controlSkipDX), progressY + px(t.controlsGap));
     }
     if (w == "seek") return pt_(r.cx(), progressY);
-    if (w == "art") return pt_(r.x + px(t.margin) + px(t.art) * 0.5f, px(t.contentTop) + px(t.art) * 0.5f);
+    if (w == "art") return pt_(r.x + px(t.margin) + px(t.art) * 0.5f, pageTop() + px(t.art) * 0.5f);
     if (w.rfind("tile", 0) == 0) {
         const auto tiles = tileRects(r);
         const int i = std::atoi(w.c_str() + 4);

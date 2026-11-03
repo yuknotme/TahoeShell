@@ -70,8 +70,12 @@ public:
     // Windows — ↑ или ↓: окна выбранной программы («Показать все окна»), переключатель закрывается, Alt больше не держим
     enum class SwitcherKey : WPARAM { Next = 1, Prev, Commit, Cancel, Quit, Hide, Windows };
     void setAppSwitcher(bool on);
-    // «Остров»: отпускание Caps Lock и клавиш смены раскладки — WM_APP_KEYBOARD (wParam 1 — Caps Lock, 2 — проверить раскладку)
+    // «Остров»: отпускание Caps Lock и клавиш смены раскладки — WM_APP_KEYBOARD (wParam 1 — Caps Lock, 2 — проверить раскладку);
+    // первая клавиша сочетания нажата — wParam 3 (запомнить раскладку до смены)
     void setIslandKeys(bool on);
+    // Живая проверка острова (--island-demo): подложенные нажатия смены раскладки тоже считаются (обычно хук их пропускает —
+    // свои SendInput оболочки). Windows раскладку меняет и от них — путь от клавиши до подсказки тот же, что у человека
+    void setIslandInjected(bool on) { islandInjected_ = on; }
     // Клавиши громкости и музыки — оболочке (индикатор громкости и медиа-панель Windows не появляются): нажатие глотается и
     // уходит в поток интерфейса — WM_APP_MEDIAKEY (wParam — VK, lParam — 1, если зажаты Alt и Shift: мелкий шаг, как ⌥⇧ у Mac).
     // Клавиши музыки глотаются, только пока есть что ими переключать (setMediaSession); интерфейс завис — всё уходит Windows
@@ -143,6 +147,7 @@ private:
     unsigned shortcutSwallowed_ = 0;    // кнопка мыши сочетания: её отпускание тоже наше
     std::atomic<bool> title_{false}, wallpaper_{false};
     std::atomic<bool> switcher_{false}, minimize_{false}, islandKeys_{false}, mediaKeys_{false}, mediaSession_{false};
+    std::atomic<bool> islandInjected_{false};
     std::atomic<bool> captureKeys_{false}, captureSession_{false};
     int captureKey(WPARAM wp, const KBDLLHOOKSTRUCT& k); // −1 — не снимка; 0 — пропустить; 1 — проглотить
     std::atomic<HWND> armed_{nullptr};

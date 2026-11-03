@@ -35,6 +35,10 @@ C++/WinRT (из Windows SDK) для Windows.Graphics.Capture. Внешних з�
   `--backdrop` — стекло видит эту картинку вместо рабочего стола (сравнение с Mac на тех же обоях). Работает, только
   пока основной TahoeShell остановлен (`.\stop.ps1`).
 - `--no-user` — стандартные настройки `config/` без личных (user.json): снимок Dock размера Mac для сравнения.
+- Живая проверка острова курсором и записью экрана: `TahoeShell.exe --child --config <папка> --shaders <папка> --island-demo
+  [tabs|shelf|…] [--demo-seconds N] [--island-art обложка.png]` — обычная работа с примером (музыка, полка, уведомления), без
+  снимка; уведомления и загрузки Windows не читаются (в истории пользователя личное), систему не трогает; подложенные
+  Alt+Shift (не Win+Пробел — его Windows от SendInput не выполняет) острову видны. Запуск — через `tools\test-slot.ps1`.
 - Живой экран как его видит пользователь: `TahoeShell.exe --grab-screen out.png` (Windows.Graphics.Capture).
 - Снимок экрана в острове в работающей оболочке без клавиатуры (подложенные нажатия Win+Shift+S её хук не берёт):
   `TahoeShell.exe --screenshot [0|1|2|cancel]` — панель, область, весь экран, отмена (`docs/architecture.md` → «Остров»).

@@ -131,6 +131,8 @@ const char* islandSymbol(IslandIcon icon, float level) {
     case IslandIcon::RecordScreen: return "menubar.dock.rectangle.badge.record";
     case IslandIcon::RecordArea: return "rectangle.dashed.badge.record";
     case IslandIcon::TextScan: return "text.viewfinder";
+    case IslandIcon::Inbox: return "tray";
+    case IslandIcon::BellLine: return "bell";
     }
     return nullptr;
 }
@@ -138,9 +140,11 @@ const char* islandSymbol(IslandIcon icon, float level) {
 void drawIslandIcon(ID2D1DeviceContext* d2d, ID2D1Factory1* f, IslandIcon icon, D2D1_POINT_2F c, float size, ID2D1Brush* b, float level,
                     float weight) {
     if (!d2d || !f || !b || size <= 0.5f) return;
-    // Символы SF из шрифта SF Pro — как во всей оболочке; нет шрифта — свои линии того же вида
+    // Символы SF из шрифта SF Pro — как во всей оболочке; нет шрифта — свои линии того же вида. По горизонтали — по ширине
+    // глифа, как у Apple: «▶», «◀◀ ▶▶» в круге подсветки — по оптическому центру, а не по «чернилам» (иначе кажутся сдвинутыми),
+    // динамик не прыгает, когда пропадают «волны»
     if (const char* sym = islandSymbol(icon, level); sym && design().hasSymbols() && design().symbolCode(sym)) {
-        design().drawSymbol(d2d, sym, c, size * 0.86f, b, weight > 1.05f ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_MEDIUM);
+        design().drawSymbol(d2d, sym, c, size * 0.86f, b, weight > 1.05f ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_MEDIUM, true);
         return;
     }
     const Pen pen{d2d, f, b, c, size, std::max(1.0f, size * 0.085f * weight)};
@@ -172,7 +176,8 @@ void drawIslandIcon(ID2D1DeviceContext* d2d, ID2D1Factory1* f, IslandIcon icon, 
         pen.line(-0.04f, -0.78f, 0.52f, -0.56f);
         pen.line(0.52f, -0.56f, 0.52f, -0.2f);
         break;
-    case IslandIcon::Bell: {
+    case IslandIcon::Bell:
+    case IslandIcon::BellLine: {
         Path path(f, c, size);
         path.begin(-0.62f, 0.42f, false);
         path.bezier(-0.48f, 0.3f, -0.52f, 0.1f, -0.52f, -0.14f);
@@ -185,7 +190,8 @@ void drawIslandIcon(ID2D1DeviceContext* d2d, ID2D1Factory1* f, IslandIcon icon, 
         pen.line(-0.16f, 0.66f, 0.16f, 0.66f);
         break;
     }
-    case IslandIcon::Tray: {
+    case IslandIcon::Tray:
+    case IslandIcon::Inbox: {
         Path path(f, c, size);
         path.begin(-0.78f, 0.05f, false);
         path.line(-0.5f, -0.6f);

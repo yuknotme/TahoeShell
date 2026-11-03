@@ -643,16 +643,26 @@ bool InputHooks::onKey(WPARAM wp, const KBDLLHOOKSTRUCT& k) {
             return true;
         }
     }
-    if (k.flags & LLKHF_INJECTED) return false;
+    const bool injected = (k.flags & LLKHF_INJECTED) != 0;
+    if (injected && !islandInjected_) return false;
     // «Остров»: Caps Lock и смена раскладки (Alt+Shift, Ctrl+Shift, Win+Пробел…) — по отпусканию клавиши; что сменилось,
     // решает поток интерфейса (раскладка меняется у окна чуть позже нажатия)
-    if (islandKeys_ && (wp == WM_KEYUP || wp == WM_SYSKEYUP)) {
+    if (islandKeys_) {
         const DWORD vk = k.vkCode;
-        if (vk == VK_CAPITAL) post(WM_APP_KEYBOARD, 1, 0);
-        else if (vk == VK_LSHIFT || vk == VK_RSHIFT || vk == VK_SHIFT || vk == VK_LMENU || vk == VK_RMENU || vk == VK_MENU ||
-                 vk == VK_LCONTROL || vk == VK_RCONTROL || vk == VK_CONTROL || vk == VK_SPACE || vk == VK_LWIN || vk == VK_RWIN)
-            post(WM_APP_KEYBOARD, 2, 0);
+        const bool chord = vk == VK_LSHIFT || vk == VK_RSHIFT || vk == VK_SHIFT || vk == VK_LMENU || vk == VK_RMENU || vk == VK_MENU ||
+                           vk == VK_LCONTROL || vk == VK_RCONTROL || vk == VK_CONTROL || vk == VK_SPACE || vk == VK_LWIN || vk == VK_RWIN;
+        if (wp == WM_KEYUP || wp == WM_SYSKEYUP) {
+            if (vk == VK_CAPITAL) post(WM_APP_KEYBOARD, 1, 0);
+            else if (chord) post(WM_APP_KEYBOARD, 2, 0);
+        } else if (chord) {
+            // Первая клавиша сочетания (остальные отпущены; у автоповтора она сама уже нажата — хук видит состояние до
+            // этого нажатия): раскладку до смены — запомнить (wParam 3)
+            auto held = [](int v) { return (GetAsyncKeyState(v) & 0x8000) != 0; };
+            if (!held(VK_SHIFT) && !held(VK_CONTROL) && !held(VK_MENU) && !held(VK_LWIN) && !held(VK_RWIN) && !held(VK_SPACE))
+                post(WM_APP_KEYBOARD, 3, 0);
+        }
     }
+    if (injected) return false; // подложенные — только для острова (--island-demo)
     if (const int c = captureKey(wp, k); c >= 0) return c != 0;
     if (const int s = switcherKey(wp, k); s >= 0) return s != 0;
     // Win+↓ сворачивает активное окно — анимацию Windows выключить заранее (см. setMinimizeWatch); клавиша — дальше

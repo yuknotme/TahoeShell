@@ -37,7 +37,8 @@ bool reallyFullscreen(const RECT& mon) {
         if (SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof(cloaked))) && cloaked) continue;
         wchar_t cls[32]{};
         GetClassNameW(h, cls, 32);
-        if (!wcscmp(cls, L"Progman") || !wcscmp(cls, L"WorkerW")) return false; // дальше — только рабочий стол
+        // дальше — только рабочий стол (DesktopMagicOwner — его владелец на время смены языка, App.cpp → isDesktopWindow)
+        if (!wcscmp(cls, L"Progman") || !wcscmp(cls, L"WorkerW") || !wcscmp(cls, L"DesktopMagicOwner")) return false;
         RECT r{};
         if (!GetWindowRect(h, &r)) continue;
         if (r.left <= mon.left && r.top <= mon.top && r.right >= mon.right && r.bottom >= mon.bottom) return true;

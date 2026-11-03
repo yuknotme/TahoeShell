@@ -38,6 +38,8 @@ constexpr UINT_PTR kTimerTrayResync = 5;
 constexpr UINT_PTR kTimerControls = 6;   // лупа, экранный диктор… включаются не сразу — состояние перечитываем позже
 constexpr UINT_PTR kTimerSnapshotCc = 7; // снимок: Пункт управления уже открыт — открыть подробную панель
 constexpr UINT_PTR kTimerSnapshotQuit = 8; // снимок: страховка — выйти, даже если какое-то окно так и не перерисовалось
+constexpr UINT_PTR kTimerSnapshotHover = 42; // снимок: курсор над точкой острова — когда вид проявился (шапка, плитки)
+constexpr UINT_PTR kTimerDemoQuit = 43;      // --island-demo: время вышло
 constexpr int kHotkeyQuit = 1;
 constexpr int kHotkeySpotlight = 2;     // сочетание из настроек
 constexpr int kHotkeySpotlightAlt = 3;  // запасное, пока сочетание из настроек занято другой программой
@@ -74,8 +76,11 @@ bool isDesktopWindow(HWND hwnd) {
     if (!hwnd) return true;
     wchar_t cls[64] = {};
     GetClassNameW(hwnd, cls, (int)std::size(cls));
+    // [M 03.11] DesktopMagicOwner — окно Проводника во все мониторы без заголовка: на ≈ 0.3 с смены языка (Win+Пробел), пока
+    // активен рабочий стол, Windows делает его владельцем Progman, и корень активного окна — оно. Им не было в списке: «во весь
+    // монитор, без заголовка» — полноэкранная программа, строка меню пряталась на 1.5 с и уводила остров с подсказкой языка
     return wcscmp(cls, L"Progman") == 0 || wcscmp(cls, L"WorkerW") == 0 || wcscmp(cls, L"Shell_TrayWnd") == 0 ||
-           wcscmp(cls, L"Shell_SecondaryTrayWnd") == 0;
+           wcscmp(cls, L"Shell_SecondaryTrayWnd") == 0 || wcscmp(cls, L"DesktopMagicOwner") == 0;
 }
 
 // Раз в 5 с (только когда что-то происходит) пишем в лог, чем был занят процесс
@@ -1014,6 +1019,14 @@ bool App::init() {
         if (bannersOn_) sysover::suppressBannerFor(aumid); // новая программа: со следующего уведомления — только в острове
     };
     island_.onOpenSettings = [this] { showSettings(L"island"); };
+    island_.pumpFrame = [this] {
+        // Внутри цикла перетаскивания Windows (файл с полки острова): кадр, если часы его ждут; сам в себя — никогда
+        if (framePumping_ || WaitForSingleObject(clock_.tickEvent(), 0) != WAIT_OBJECT_0) return;
+        framePumping_ = true;
+        frame();
+        dev_.flushCommit();
+        framePumping_ = false;
+    };
     island_.onMenu = [this](std::vector<MenuItem> items, POINT at) {
         const HMONITOR h = MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST);
         for (const MonitorInfo& m : monitors_)
@@ -1221,6 +1234,11 @@ bool App::init() {
     checkMonitors();
     watchFiles();
     if (!opts_.snapshotPath.empty()) SetTimer(wnd_, kTimerSnapshot, 3000, nullptr);
+    if (opts_.islandDemo) {
+        SetTimer(wnd_, kTimerSnapshot, 1500, nullptr); // пример в остров — как перед снимком, но без снимка
+        SetTimer(wnd_, kTimerDemoQuit, (UINT)opts_.demoSeconds * 1000, nullptr);
+        InputHooks::get().setIslandInjected(true);
+    }
     if (!opts_.selfTestDir.empty()) startSelfTest();
     else if (!opts_.genieLabDir.empty()) startGenieLab();
     // Крючок сворачивания — в программы пользователя (проверки свои окна ставят на крючок сами)
@@ -2276,7 +2294,9 @@ void App::syncIsland() {
 void App::syncIslandServices() {
     // Источники «Острова» работают, только пока их функции включены
     const auto& t = cfg_.theme().island;
-    const bool notices = t.enabled && t.notifications, downloads = t.enabled && t.downloads, privacy = t.enabled && t.privacy;
+    // Живая проверка (--island-demo): уведомления и загрузки — только пример, настоящие (личные) не читаются
+    const bool notices = t.enabled && t.notifications && !opts_.islandDemo, downloads = t.enabled && t.downloads && !opts_.islandDemo,
+               privacy = t.enabled && t.privacy;
     if (notices && !noticesOn_) notices_.start(wnd_, cfg_.motion().island.notifyPoll);
     if (!notices && noticesOn_) notices_.stop();
     // Баннеры Windows выключены — их появление больше не будит сверку списка: сверка чаще (другого события у программы без
@@ -2311,10 +2331,60 @@ void App::syncIslandServices() {
 }
 
 void App::keyboardChanged(WPARAM what) {
-    SetTimer(wnd_, what == 1 ? kTimerCaps : kTimerKeyboard, 80, nullptr);
+    if (what == 3) {
+        // Началось сочетание: раскладка до него. Проверка после прошлого отпускания ещё ждёт (печатают быстро) — сначала она:
+        // иначе новая раскладка запомнилась бы как прежняя и подсказка пропала бы [M: Alt+Shift меняет раскладку через ≈ 10 мс
+        // после отпускания Shift]
+        if (layoutCheckPending_) {
+            KillTimer(wnd_, kTimerKeyboard);
+            checkLayout();
+        }
+        HWND fg = GetForegroundWindow();
+        chordTid_ = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
+        chordHkl_ = chordTid_ ? GetKeyboardLayout(chordTid_) : nullptr;
+        return;
+    }
+    // Раскладка: [M 03.11] Alt+Shift меняет её через ≈ 10 мс после отпускания — проверка через 40 мс (было 80: имя языка
+    // появлялось на глаз позже нажатия); не сменилась — ещё раз через 110 (Win+Пробел и Windows под нагрузкой медленнее)
+    if (what == 2) {
+        layoutCheckPending_ = true;
+        layoutRetry_ = false;
+    }
+    SetTimer(wnd_, what == 1 ? kTimerCaps : kTimerKeyboard, what == 1 ? 80 : 40, nullptr);
 }
 
-bool App::systemTouchAllowed() const { return opts_.selfTestDir.empty() && opts_.snapshotPath.empty(); }
+void App::checkLayout() {
+    layoutCheckPending_ = false;
+    // Раскладка — у активного окна (у потока оболочки она своя)
+    HWND fg = GetForegroundWindow();
+    const DWORD tid = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
+    if (!tid) return;
+    const HKL hkl = GetKeyboardLayout(tid);
+    if (tid == chordTid_ && hkl == chordHkl_ && !layoutRetry_) {
+        layoutRetry_ = true;
+        layoutCheckPending_ = true;
+        SetTimer(wnd_, kTimerKeyboard, 110, nullptr);
+        return;
+    }
+    layoutRetry_ = false;
+    // Только то же окно, что в начале сочетания: Alt+Tab увёл в другое окно — его раскладка не «сменилась»
+    if (tid == chordTid_ && chordHkl_ && hkl != chordHkl_) {
+        wchar_t locale[LOCALE_NAME_MAX_LENGTH]{}, name[128]{};
+        if (LCIDToLocaleName(MAKELCID(LOWORD((UINT_PTR)hkl), SORT_DEFAULT), locale, LOCALE_NAME_MAX_LENGTH, 0) &&
+            GetLocaleInfoEx(locale, LOCALE_SNATIVELANGUAGENAME, name, 128)) {
+            // Имя языка — с заглавной, как у Mac («Русский»). towupper в C-локали знает только латиницу (было
+            // «русский»); CharUpperBuffW — по таблицам Windows для любого алфавита
+            std::wstring s = name;
+            if (!s.empty()) CharUpperBuffW(s.data(), 1);
+            island_.showHud(Island::Hud::Layout, 0, false, s);
+        }
+    }
+    // Дальше в том же сочетании (Alt держат, Shift — ещё раз) — от этой
+    chordTid_ = tid;
+    chordHkl_ = hkl;
+}
+
+bool App::systemTouchAllowed() const { return opts_.selfTestDir.empty() && opts_.snapshotPath.empty() && !opts_.islandDemo; }
 
 void App::mediaKey(DWORD vk, bool fine) {
     const auto& t = cfg_.theme().island;
@@ -2677,32 +2747,19 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == kTimerReload) {
             KillTimer(wnd_, kTimerReload);
             reloadConfig();
-        } else if (wp == kTimerKeyboard || wp == kTimerCaps) {
+        } else if (wp == kTimerKeyboard) {
+            KillTimer(wnd_, wp);
+            checkLayout();
+        } else if (wp == kTimerCaps) {
             KillTimer(wnd_, wp);
             // Состояние клавиатуры — у активного окна (у потока оболочки оно своё): на миг присоединиться к его вводу
             HWND fg = GetForegroundWindow();
             const DWORD tid = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
-            if (wp == kTimerCaps) {
-                const DWORD self = GetCurrentThreadId();
-                const bool attached = tid && tid != self && AttachThreadInput(self, tid, TRUE);
-                const bool on = (GetKeyState(VK_CAPITAL) & 1) != 0;
-                if (attached) AttachThreadInput(self, tid, FALSE);
-                island_.showHud(Island::Hud::CapsLock, on ? 1.0f : 0.0f, false, on ? lang::tr(L"Caps Lock включён") : lang::tr(L"Caps Lock выключен"));
-            } else if (tid) {
-                const HKL hkl = GetKeyboardLayout(tid);
-                auto seen = layouts_.find(tid);
-                if (seen != layouts_.end() && seen->second != hkl) {
-                    wchar_t locale[LOCALE_NAME_MAX_LENGTH]{}, name[128]{};
-                    if (LCIDToLocaleName(MAKELCID(LOWORD((UINT_PTR)hkl), SORT_DEFAULT), locale, LOCALE_NAME_MAX_LENGTH, 0) &&
-                        GetLocaleInfoEx(locale, LOCALE_SNATIVELANGUAGENAME, name, 128)) {
-                        std::wstring s = name;
-                        if (!s.empty()) s[0] = (wchar_t)towupper(s[0]);
-                        island_.showHud(Island::Hud::Layout, 0, false, s);
-                    }
-                }
-                if (layouts_.size() > 256) layouts_.clear();
-                layouts_[tid] = hkl;
-            }
+            const DWORD self = GetCurrentThreadId();
+            const bool attached = tid && tid != self && AttachThreadInput(self, tid, TRUE);
+            const bool on = (GetKeyState(VK_CAPITAL) & 1) != 0;
+            if (attached) AttachThreadInput(self, tid, FALSE);
+            island_.showHud(Island::Hud::CapsLock, on ? 1.0f : 0.0f, false, on ? lang::tr(L"Caps Lock включён") : lang::tr(L"Caps Lock выключен"));
         } else if (wp == kTimerDockMove) {
             KillTimer(wnd_, kTimerDockMove);
             if (HMONITOR to = dockMoveTo_) {
@@ -2792,8 +2849,21 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
                 island_.testSetWave(0.8f);
                 const std::wstring& v = opts_.openIsland;
                 const std::wstring exe = exeDir() + L"\\TahoeShell.exe";
-                if (v == L"shelf" || v == L"drop") island_.testShelfAdd({exe, opts_.configDir, opts_.configDir + L"\\theme.json"});
-                if (v == L"notices" || v == L"banner") {
+                if (v == L"shelf" || v == L"drop" || v == L"tabs")
+                    island_.testShelfAdd({exe, opts_.configDir, opts_.configDir + L"\\theme.json", opts_.configDir + L"\\lang\\en.json"});
+                if (v == L"shelf") {
+                    // Длинные имена — как у снимков и документов (перенос в две строки, «…» в середине): пустые файлы во временной папке
+                    wchar_t temp[MAX_PATH]{};
+                    GetTempPathW(MAX_PATH, temp);
+                    std::vector<std::wstring> names;
+                    for (const wchar_t* n : {L"Снимок экрана 2026-11-03 в 14.32.05.png", L"Договор аренды квартиры 2026.pdf"}) {
+                        const std::wstring p = std::wstring(temp) + lang::tr(n);
+                        CloseHandle(CreateFileW(p.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+                        names.push_back(p);
+                    }
+                    island_.testShelfAdd(names);
+                }
+                if (v == L"notices" || v == L"banner" || v == L"tabs") {
                     Notice anna;
                     anna.id = 1;
                     anna.aumid = L"TelegramDesktop";
@@ -2853,8 +2923,26 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
                     island_.screenshotSaved(opts_.islandArt.empty() ? exe : opts_.islandArt, true, lang::trf(L"Сохранён в «{0}»", {L"Screenshots"}));
                 using V = Island::View;
                 using P = Island::Page;
-                if (v == L"expanded" || v == L"media") island_.testOpen(V::Expanded, P::Media);
+                // Несколько страниц (музыка, полка, уведомления) — шапка с переключателем; пришло ещё одно уведомление, пока
+                // раскрыта музыка, — синяя точка у колокольчика
+                if (opts_.islandDemo) {
+                    // Живая проверка: остров как в жизни — свёрнут, страницы ждут курсора
+                } else if (v == L"tabs") {
+                    island_.testOpen(V::Expanded, P::Media);
+                    Notice more;
+                    more.id = 3;
+                    more.aumid = L"TelegramDesktop";
+                    more.app = L"Telegram";
+                    more.title = lang::tr(L"Анна");
+                    more.body = lang::tr(L"Созвон через 10 минут, ссылку пришлю сюда");
+                    island_.testNotice(more);
+                } else if (v == L"expanded" || v == L"media") island_.testOpen(V::Expanded, P::Media);
                 else if (v == L"shelf") island_.testOpen(V::Expanded, P::Shelf);
+                else if (v == L"shelf1") { // полка — единственная страница (музыки нет): в шапке её название и «Очистить»
+                    island_.testSetMedia(MediaState{});
+                    island_.testShelfAdd({exe, opts_.configDir, opts_.configDir + L"\\theme.json"});
+                    island_.testOpen(V::Expanded, P::Shelf);
+                }
                 else if (v == L"notices") island_.testOpen(V::Expanded, P::Notices);
                 else if (v == L"timer" || v == L"picker") island_.testOpen(V::Expanded, P::Timer);
                 else if (v == L"drop") island_.testOpen(V::Drop);
@@ -2867,6 +2955,10 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
                     if (!opts_.islandArt.empty()) island_.testSetArtFile(opts_.islandArt, next);
                     island_.testSetMedia(std::move(next));
                 } else island_.testOpen(V::Compact);
+                // Курсор над точкой (кнопка, плитка, «×», вкладка): подсветка под курсором — на снимке. Позже, когда вид
+                // проявился: переключатель в шапке ловит мышь, только когда шапка видна
+                if (!opts_.islandHover.empty()) SetTimer(wnd_, kTimerSnapshotHover, 350, nullptr);
+                if (opts_.islandDemo) return 0;
             }
             // Пункт управления (сравнение с Mac на тех же обоях): сетка — сразу, подробная панель — когда сетка встала
             if (!opts_.openCc.empty() && !bars_.empty()) {
@@ -2881,6 +2973,16 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             KillTimer(wnd_, kTimerSnapshotQuit);
             TLOG("snapshot: not every window rendered in 5 s — exiting anyway");
             PostMessageW(wnd_, WM_CLOSE, 0, 0);
+        } else if (wp == kTimerDemoQuit) {
+            KillTimer(wnd_, kTimerDemoQuit);
+            TLOG("island demo: time is up");
+            PostMessageW(wnd_, WM_CLOSE, 0, 0);
+        } else if (wp == kTimerSnapshotHover) {
+            KillTimer(wnd_, kTimerSnapshotHover);
+            for (int i = 0; i < 2; ++i) { // второй раз — уже над тем, что появилось под курсором («×» плитки)
+                const POINT h = island_.testPoint(narrow(opts_.islandHover).c_str());
+                island_.testMouse(WM_MOUSEMOVE, (float)h.x, (float)h.y);
+            }
         } else if (wp == kTimerSnapshotCc) {
             KillTimer(wnd_, kTimerSnapshotCc);
             using Id = ControlCenter::Id;

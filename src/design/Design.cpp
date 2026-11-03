@@ -325,18 +325,18 @@ const Design::Glyph& Design::glyph(UINT32 code, DWRITE_FONT_WEIGHT weight) {
 }
 
 void Design::drawSymbol(ID2D1DeviceContext* d2d, std::string_view name, D2D1_POINT_2F center, float sizePx, ID2D1Brush* brush,
-                        DWRITE_FONT_WEIGHT weight) {
-    drawSymbol(d2d, symbolCode(name), center, sizePx, brush, weight);
+                        DWRITE_FONT_WEIGHT weight, bool byAdvance) {
+    drawSymbol(d2d, symbolCode(name), center, sizePx, brush, weight, byAdvance);
 }
 
 void Design::drawSymbol(ID2D1DeviceContext* d2d, UINT32 code, D2D1_POINT_2F center, float sizePx, ID2D1Brush* brush,
-                        DWRITE_FONT_WEIGHT weight) {
+                        DWRITE_FONT_WEIGHT weight, bool byAdvance) {
     if (!code || !symbolsOk_) return;
     const Glyph& g = glyph(code, weight);
     IDWriteFontFace* face = symbolFace(weight);
     if (!g.ok || !face) return;
-    // Центр «чернил» глифа — в заданную точку
-    float ox = center.x - (g.inkLeft + g.inkRight) * 0.5f * sizePx;
+    // Центр «чернил» глифа (или середина его ширины — оптический центр Apple) — в заданную точку
+    float ox = center.x - (byAdvance ? g.advance : g.inkLeft + g.inkRight) * 0.5f * sizePx;
     float oy = center.y + (g.inkTop + g.inkBottom) * 0.5f * sizePx;
     DWRITE_GLYPH_RUN run{};
     run.fontFace = face;

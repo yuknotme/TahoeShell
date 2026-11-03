@@ -78,6 +78,9 @@ struct Args {
     std::wstring desktopProbe;             // --desktop-probe <файл>: что видно о рабочем столе (без изменений)
     std::wstring desktopMenu;              // --desktop-menu x,y[,folder|sort]: меню рабочего стола перед снимком
     std::wstring openIsland, islandArt;    // --open-island [compact|peek|expanded], --island-art картинка: «Остров» перед снимком
+    std::wstring islandHover;              // --island-hover точка (play, tile0, untile0, tab1, clear…): курсор над ней на снимке
+    bool islandDemo = false;               // --island-demo [вид]: пример в острове без снимка — живая проверка курсором
+    int demoSeconds = 60;                  // --demo-seconds N: столько работает --island-demo
     std::wstring openCc;                   // --open-cc [wifi|sound|display|bluetooth|ethernet|stats]: Пункт управления перед снимком
     std::wstring openSwitcher;             // --open-switcher [имя,имя…]: переключатель программ перед снимком
     std::wstring grabScreen;               // --grab-screen <png>: снимок монитора через Windows.Graphics.Capture
@@ -143,6 +146,11 @@ Args parseArgs() {
         else if (s == L"--desktop-menu" && i + 1 < argc) a.desktopMenu = argv[++i];
         else if (s == L"--open-island") a.openIsland = (i + 1 < argc && argv[i + 1][0] != L'-') ? argv[++i] : L"compact";
         else if (s == L"--island-art" && i + 1 < argc) a.islandArt = argv[++i];
+        else if (s == L"--island-hover" && i + 1 < argc) a.islandHover = argv[++i];
+        else if (s == L"--island-demo") {
+            a.islandDemo = true;
+            a.openIsland = (i + 1 < argc && argv[i + 1][0] != L'-') ? argv[++i] : L"tabs";
+        } else if (s == L"--demo-seconds" && i + 1 < argc) a.demoSeconds = _wtoi(argv[++i]);
         else if (s == L"--open-cc") a.openCc = (i + 1 < argc && argv[i + 1][0] != L'-') ? argv[++i] : L"grid";
         else if (s == L"--open-switcher") a.openSwitcher = (i + 1 < argc && argv[i + 1][0] != L'-') ? argv[++i] : L"*";
         else if (s == L"--grab-screen" && i + 1 < argc) a.grabScreen = argv[++i];
@@ -852,6 +860,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     opts.noUser = args.noUser;
     opts.openIsland = args.openIsland;
     opts.islandArt = args.islandArt;
+    opts.islandHover = args.islandHover;
+    opts.islandDemo = args.islandDemo;
+    opts.demoSeconds = std::max(5, args.demoSeconds);
     int code = 0;
     {
         App app;

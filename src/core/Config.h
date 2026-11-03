@@ -716,7 +716,7 @@ struct IslandTheme {
     float volumeStep = 0.0625f;      // [A] macOS: 16 шагов громкости
     float volumeFineStep = 0.015625f; // [A] macOS: ⌥⇧ — четверть шага (64 шага)
     std::vector<std::wstring> notifyBlocked; // AUMID программ, чьи уведомления остров не показывает
-    Color orange{1.0f, 0.624f, 0.039f, 1}, green{0.188f, 0.82f, 0.345f, 1}, red{1.0f, 0.271f, 0.227f, 1}; // [A] системные цвета (тёмное)
+    Color orange{1.0f, 0.624f, 0.039f, 1}, green{0.188f, 0.82f, 0.345f, 1}, red{1.0f, 0.271f, 0.227f, 1}, blue{0.039f, 0.518f, 1.0f, 1}; // [A] системные цвета (тёмное)
     float compactHeight = 24;
     float activeHeight = 30;  // капсула с делом (музыка, таймер, загрузка, подсказки) — выше пустой
     float capsuleGap = 4; // «Остров 2.0»: зазор от верха экрана до формы (0 — прежний вырез у края с «плечами»)
@@ -771,18 +771,20 @@ struct IslandTheme {
     float rimOpacity = 0.07f;
     float rimWidth = 1;
     float contentTop = 16;       // раскрытый: содержимое — от верхнего поля («Остров 2.0»: полосы сверху нет)
-    float pageDot = 6;
-    float pageDotGap = 8;
-    float pageDotDim = 0.35f;
-    float clearHeight = 20;
-    float footerHeight = 32;  // полоса снизу у полки и уведомлений: точки и «Очистить всё»
-    float pageDotBottom = 9; // точки страниц — внизу (середина от низа), только при наведении
-    float clearSize = 22;    // «Очистить всё» — круглая кнопка × в правом верхнем углу при наведении
-    float clearText = 11;
-    float clearPad = 10;
+    // Шапка раскрытого (03.11, вместо точек страниц): слева переключатель страниц значками (капсула tabHeight в tabInset от
+    // углов — концентрично углу карточки), справа — «Очистить» той же высоты; содержимое — на headerGap ниже
+    float tabHeight = 28, tabInset = 14, tabSegment = 36, tabThumbInset = 3, tabIcon = 14, tabBadge = 6, headerGap = 10;
+    float tabTrack = 0.09f;      // дорожка переключателя — белый столько
+    float tabDim = 0.55f;        // значок невыбранной страницы
+    float tabsMaxWidth = 400;    // страниц несколько — одна ширина на все (переключатель не уезжает из-под курсора), не шире
+    float notesBottom = 8;       // уведомления: поле под последней строкой
+    float clearText = 12;
+    float clearPad = 12;
     float artCompact = 22;
-    float artCompactRadius = 9;
+    float artCompactRadius = 5.5f;
+    float artCompactInset = 6;   // обложка в капсуле — от торца (значки — в центре полукруга, artCompactX)
     float artCompactX = 4;
+    float artRim = 0.08f;        // тонкая светлая кромка обложки: тёмная не сливается с чёрным
     float art = 52;
     float artRadius = 12;
     float progressGap = 20, controlsGap = 38; // плеер: полоса — под обложкой, кнопки — под полосой
@@ -828,9 +830,11 @@ struct IslandTheme {
     float tile = 76;
     float tileIcon = 48;
     float tileGap = 4;
-    float tileName = 4;
-    float tileLabel = 16; // строка имени под подложкой (у выбранной — синяя капсула, как в Finder)
-    float tilePad = 6;  // подложка под значком плитки — на столько шире значка с каждой стороны
+    float tileName = 5;   // от подложки до имени
+    float tileLine = 13.5f; // строка имени (имя — в две строки, длинное — с многоточием в середине, расширение видно)
+    float tilePad = 8;  // подложка под значком плитки — на столько шире значка с каждой стороны
+    float tileClose = 18; // «×» в углу подложки под курсором — убрать с полки
+    float tileHover = 0.08f, tileSelect = 0.14f; // подложка под курсором и у выбранной — белый столько
     float iconBanner = 40;
     float iconRadius = 9;
     float badge = 16;
@@ -909,18 +913,24 @@ struct IslandTheme {
         f("rimOpacity", rimOpacity);
         f("rimWidth", rimWidth);
         f("contentTop", contentTop);
-        f("pageDot", pageDot);
-        f("pageDotGap", pageDotGap);
-        f("pageDotDim", pageDotDim);
-        f("clearHeight", clearHeight);
-        f("pageDotBottom", pageDotBottom);
-        f("footerHeight", footerHeight);
-        f("clearSize", clearSize);
+        f("tabHeight", tabHeight);
+        f("tabInset", tabInset);
+        f("tabSegment", tabSegment);
+        f("tabThumbInset", tabThumbInset);
+        f("tabIcon", tabIcon);
+        f("tabBadge", tabBadge);
+        f("headerGap", headerGap);
+        f("tabTrack", tabTrack);
+        f("tabDim", tabDim);
+        f("tabsMaxWidth", tabsMaxWidth);
+        f("notesBottom", notesBottom);
         f("clearText", clearText);
         f("clearPad", clearPad);
         f("artCompact", artCompact);
         f("artCompactRadius", artCompactRadius);
+        f("artCompactInset", artCompactInset);
         f("artCompactX", artCompactX);
+        f("artRim", artRim);
         f("art", art);
         f("artRadius", artRadius);
         f("progressGap", progressGap);
@@ -971,7 +981,10 @@ struct IslandTheme {
         f("tileGap", tileGap);
         f("tileName", tileName);
         f("tilePad", tilePad);
-        f("tileLabel", tileLabel);
+        f("tileLine", tileLine);
+        f("tileClose", tileClose);
+        f("tileHover", tileHover);
+        f("tileSelect", tileSelect);
         f("iconBanner", iconBanner);
         f("iconRadius", iconRadius);
         f("badge", badge);
@@ -1314,10 +1327,13 @@ struct Motion {
         SpringParams captureReady{0.32, 0.82}; // кнопка «Снять» выезжает в панели, когда область выделена
         SpringParams buttonDown{0.10, 1.0}, buttonUp{0.38, 0.55}; // стеклянная кнопка раздувается под пальцем и пружинит обратно
         SpringParams captureHandles{0.18, 1.0}; // ручки рамки проявляются, когда область отпустили
+        SpringParams tab{0.30, 0.82};       // «таблетка» переключателя страниц едет к выбранной
+        SpringParams tileSlide{0.32, 0.86}; // плитки полки съезжают на место убранной
         double hoverDelay = 0.18, leaveDelay = 0.30, revealDelay = 0.06, contentDelay = 0.13, collapseDelay = 0.06, cascade = 0.03;
         // Хореография: новое содержимое — когда прежнее ушло (contentGone) и форма прошла revealAt пути; сворачивание формы
         // ждёт, пока уходящее содержимое не станет прозрачнее collapseAt (но не дольше collapseMax)
-        double revealAt = 0.5, contentGone = 0.02, collapseAt = 0.6, collapseMax = 0.08;
+        // Смена на месте (страница открытой карточки, содержимое капсулы той же высоты) — новое, когда прежнее прозрачнее swapGone
+        double revealAt = 0.5, contentGone = 0.02, swapGone = 0.12, collapseAt = 0.6, collapseMax = 0.08;
         double bannerHold = 4.5, bannerHoldQueued = 2.2, hudHold = 1.5, peekHold = 3.0, shotHold = 6.0, chargeHold = 2.5, pausedHold = 30.0,
                goneDelay = 1.0;
         double downloadStale = 30.0; // загрузка не растёт столько секунд — пауза или брошена: из острова уходит (растёт снова — вернётся)

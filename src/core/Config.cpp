@@ -929,6 +929,7 @@ bool Config::load(const std::wstring& dir) {
             readColor(is["orange"], i.orange);
             readColor(is["green"], i.green);
             readColor(is["red"], i.red);
+            readColor(is["blue"], i.blue);
             i.eachFloat([&](const char* key, float& v) { readF(is[key], v); });
             i.waveBars = std::clamp(i.waveBars, 1.0f, 9.0f);
             readF(is["captureTimer"], i.captureTimer);
@@ -1259,12 +1260,12 @@ bool Config::load(const std::wstring& dir) {
                      {"magnet", &mi.magnet}, {"tile", &mi.tile}, {"artFade", &mi.artFade}, {"reduced", &mi.reduced},
                      {"level", &mi.level}, {"bump", &mi.bump}, {"captureDim", &mi.captureDim},
                      {"captureReady", &mi.captureReady}, {"captureHandles", &mi.captureHandles}, {"buttonDown", &mi.buttonDown},
-                     {"buttonUp", &mi.buttonUp}})
+                     {"buttonUp", &mi.buttonUp}, {"tab", &mi.tab}, {"tileSlide", &mi.tileSlide}})
                 readSpring(is[key], *ptr);
             for (auto [key, ptr] : std::initializer_list<std::pair<const char*, double*>>{
                      {"hoverDelay", &mi.hoverDelay}, {"leaveDelay", &mi.leaveDelay}, {"revealDelay", &mi.revealDelay},
                      {"contentDelay", &mi.contentDelay}, {"collapseDelay", &mi.collapseDelay}, {"cascade", &mi.cascade},
-                     {"revealAt", &mi.revealAt}, {"contentGone", &mi.contentGone}, {"collapseAt", &mi.collapseAt},
+                     {"revealAt", &mi.revealAt}, {"contentGone", &mi.contentGone}, {"swapGone", &mi.swapGone}, {"collapseAt", &mi.collapseAt},
                      {"collapseMax", &mi.collapseMax}, {"bannerHoldQueued", &mi.bannerHoldQueued},
                      {"bannerHold", &mi.bannerHold}, {"hudHold", &mi.hudHold}, {"peekHold", &mi.peekHold}, {"shotHold", &mi.shotHold},
                      {"chargeHold", &mi.chargeHold}, {"pausedHold", &mi.pausedHold}, {"goneDelay", &mi.goneDelay}, {"downloadStale", &mi.downloadStale},

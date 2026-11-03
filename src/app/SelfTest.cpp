@@ -4550,7 +4550,7 @@ void App::startSelfTest() {
         check(island_.view() == Island::View::Expanded && island_.page() == Island::Page::Media, "cursor on the notch opens the music page");
         check(std::abs(island_.testWidth() - th.mediaWidth) <= 1 && std::abs(island_.testHeight() - th.mediaHeight) <= 1, "music page has its size");
         check(island_.testResting(), "the spring settles in under 1.4 s (Apple: no longer than 2 s)");
-        check(island_.testPageCount() == 1, "only music has something to show — one page, no page dots");
+        check(island_.testPageCount() == 1, "only music has something to show — one page, no page switcher");
         islandShoot(L"island-media.png");
         islandClick(island_.testPoint("prev"));
         islandClick(island_.testPoint("play"));
@@ -4563,13 +4563,24 @@ void App::startSelfTest() {
         island_.testShelfAdd({exeDir() + L"\\TahoeShell.exe", opts_.configDir, opts_.configDir + L"\\theme.json"});
     }});
     S.push_back({500, [=]() mutable {
-        check(island_.testPageCount() == 2, "files on the shelf — a second page (two dots)");
-        islandClick(island_.testPoint("dot1"));
+        const auto& th = cfg_.theme().island;
+        const float header = th.tabInset + th.tabHeight + th.headerGap - th.contentTop;
+        check(island_.testPageCount() == 2, "files on the shelf — a second page: a switcher with two icons in the header");
+        check(std::abs(island_.testHeight() - (th.mediaHeight + header)) <= 1, "the header pushes the music page down — the island grows by it");
+        check(island_.testUnseen(Island::Page::Shelf), "files landed while music was open — a blue dot on the shelf icon");
+        islandWidth_ = island_.testWidth();
+        islandShoot(L"island-tabs.png");
     }});
+    // Снимок — на следующем кадре: щёлкать по вкладке — шагом позже
+    S.push_back({200, [=]() mutable { islandClick(island_.testPoint("tab1")); }});
     S.push_back({900, [=]() mutable {
         const auto& th = cfg_.theme().island;
-        check(island_.page() == Island::Page::Shelf, "the second dot is the shelf");
-        check(island_.testShelfCount() == 3 && std::abs(island_.testHeight() - th.shelfHeight) <= 1, "files land on the shelf, the page has its size");
+        const float header = th.tabInset + th.tabHeight + th.headerGap - th.contentTop;
+        check(island_.page() == Island::Page::Shelf, "the second icon is the shelf");
+        check(!island_.testUnseen(Island::Page::Shelf), "the shelf is seen — its blue dot is gone");
+        check(std::abs(island_.testWidth() - islandWidth_) <= 1, "pages share one width — the switcher stays under the cursor (" +
+                                                                    std::to_string((int)islandWidth_) + " / " + std::to_string((int)island_.testWidth()) + " pt)");
+        check(island_.testShelfCount() == 3 && std::abs(island_.testHeight() - (th.shelfHeight + header)) <= 1, "files land on the shelf, the page has its size");
         check(island_.testVisibleLayers() == 1, "page switch: only one page is visible at a time");
         islandShoot(L"island-shelf.png");
         islandClick(island_.testPoint("tile0"));
@@ -4580,6 +4591,12 @@ void App::startSelfTest() {
         islandClick(island_.testPoint("tile2"));
         SendMessageW(island_.inputWindow(), WM_KEYDOWN, VK_DELETE, 0); // Delete — убрать выбранное
         check(island_.testShelfCount() == 2, "Delete takes the selected file off the shelf");
+        // «×» в углу плитки под курсором — убрать её с полки (сначала курсор на плитку: «×» видна только у неё)
+        island_.testShelfAdd({opts_.configDir + L"\\motion.json"});
+        const POINT tile = island_.testPoint("tile2");
+        island_.testMouse(WM_MOUSEMOVE, (float)tile.x, (float)tile.y);
+        islandClick(island_.testPoint("untile2"));
+        check(island_.testShelfCount() == 2 && island_.testLog().find("untile") != std::string::npos, "the «×» on a hovered tile takes it off the shelf");
         Notice n;
         n.id = 5;
         n.aumid = L"TelegramDesktop";
@@ -4591,10 +4608,13 @@ void App::startSelfTest() {
     S.push_back({500, [=]() mutable {
         check(island_.view() == Island::View::Expanded && island_.testBannerCount() == 1, "a notification while the island is open waits in the queue");
         check(island_.testPageCount() == 3, "notification history is a third page");
-        islandClick(island_.testPoint("dot2"));
+        check(island_.testUnseen(Island::Page::Notices), "it came while the shelf was open — a blue dot on the bell");
+        // Вкладку нажимают, пока прежняя страница ещё уходит, — переключатель всё равно отвечает (он в шапке, она не уходит)
+        islandClick(island_.testPoint("tab0"));
+        islandClick(island_.testPoint("tab2"));
     }});
     S.push_back({900, [=]() mutable {
-        check(island_.page() == Island::Page::Notices, "the third dot is notifications");
+        check(island_.page() == Island::Page::Notices, "the third icon is notifications — the switcher answers even mid-transition");
         islandShoot(L"island-notices.png");
     }});
     S.push_back({200, [=]() mutable {
@@ -4609,14 +4629,16 @@ void App::startSelfTest() {
     }});
     S.push_back({900, [=]() mutable {
         const auto& th = cfg_.theme().island;
-        check(island_.page() == Island::Page::Timer && std::abs(island_.testHeight() - th.pickerHeight) <= 1, "Timer from Control Center: four capsules to pick");
+        const float header = th.tabInset + th.tabHeight + th.headerGap - th.contentTop;
+        check(island_.page() == Island::Page::Timer && std::abs(island_.testHeight() - (th.pickerHeight + header)) <= 1, "Timer from Control Center: four capsules to pick");
         islandShoot(L"island-timer-presets.png");
-        islandClick(island_.testPoint("preset0")); // 1 мин
     }});
+    S.push_back({200, [=]() mutable { islandClick(island_.testPoint("preset0")); }}); // 1 мин — после снимка выбора
     S.push_back({900, [=]() mutable {
         const auto& th = cfg_.theme().island;
         check(island_.testLog().find("timer") != std::string::npos, "a timer preset starts the timer");
-        check(std::abs(island_.testHeight() - th.timerHeight) <= 1, "running timer page has its size");
+        const float header = th.tabInset + th.tabHeight + th.headerGap - th.contentTop;
+        check(std::abs(island_.testHeight() - (th.timerHeight + header)) <= 1, "running timer page has its size");
         islandShoot(L"island-timer.png");
         island_.testMouse(WM_MOUSELEAVE, -1, -1);
     }});
@@ -4635,6 +4657,9 @@ void App::startSelfTest() {
         check(island_.view() == Island::View::Compact, "cursor left — the island folds back");
         check(island_.testBubble(), "two activities: the second one buds off as a bubble");
         islandShoot(L"island-split.png");
+    }});
+    // Снимок — на следующем кадре: сбрасывать остров — шагом позже (иначе на снимке уже без таймера)
+    S.push_back({200, [=]() mutable {
         island_.testReset();
         Notice n;
         n.id = 7;
@@ -4681,8 +4706,29 @@ void App::startSelfTest() {
               "holding the volume key changes the bar in place — no re-animation");
         islandShoot(L"island-hud.png");
     }});
+    // Смена раскладки на месте: подпись сменяется плавно (прежняя тает, новая проявляется), капсула едет к новой ширине без
+    // нового появления; [M видео 03.11] раньше «русский» вставал сразу и 100 мс был «русск…»
+    S.push_back({1800, [=]() mutable {
+        island_.testReset();
+        island_.showHud(Island::Hud::Layout, 0, false, L"Русский");
+    }});
+    S.push_back({600, [=]() mutable {
+        islandWidth_ = island_.testWidth();
+        island_.testResetOverlap();
+        island_.showHud(Island::Hud::Layout, 0, false, L"English");
+    }});
+    S.push_back({90, [=]() mutable { islandShoot(L"island-layout-swap.png"); }}); // посреди смены: прежняя тает, новая проявляется
+    S.push_back({500, [=]() mutable {
+        check(island_.view() == Island::View::Hud && island_.testVisibleLayers() == 1 && island_.testOverlapFrames() == 0,
+              "another layout changes the hint in place — no re-animation of the island");
+        check(island_.testResting(), "the capsule settles to the new width within half a second");
+        check(island_.testWidth() <= islandWidth_ + 0.5f, "«English» is not wider than «Русский» (" + std::to_string((int)islandWidth_) + " → " +
+                                                              std::to_string((int)island_.testWidth()) + " pt)");
+        islandShoot(L"island-layout.png");
+    }});
     S.push_back({1800, [=]() mutable {
         check(island_.view() != Island::View::Hud, "the volume hint goes away by itself");
+        island_.testSetMedia(MediaState{}); // полка одна (без музыки) — своей ширины, а не общей ширины нескольких страниц
         DownloadItem d;
         d.key = L"selftest";
         d.name = L"file.zip";
@@ -4756,7 +4802,7 @@ void App::startSelfTest() {
         S.push_back({80, [=]() mutable { island_.testOpen(Island::View::Drop); }});
         S.push_back({110, [=]() mutable {
             island_.testOpen(Island::View::Expanded, Island::Page::Shelf);
-            islandClick(island_.testPoint("dot0"));
+            islandClick(island_.testPoint("tab0"));
         }});
         S.push_back({90, [=]() mutable { island_.testMouse(WM_MOUSELEAVE, -1, -1); island_.testOpen(Island::View::Compact); }});
     }
@@ -5745,7 +5791,35 @@ void App::startSelfTest() {
         island_.testMouse(WM_MOUSELEAVE, -1, -1);
     }});
     islandFilm("swipe", 16);
-    S.push_back({800, [=]() mutable {
+    // Смена раскладки на месте: прежняя подпись тает, новая проявляется, капсула едет к своей ширине
+    S.push_back({900, [=]() mutable { island_.showHud(Island::Hud::Layout, 0, false, L"Русский"); }});
+    S.push_back({500, [=]() mutable { island_.showHud(Island::Hud::Layout, 0, false, L"English"); }});
+    islandFilm("layout", 14);
+    // Страницы вкладками: раскрыта музыка, на полке файлы — нажатие на значок полки в шапке (шапка не мигает, «таблетка» едет)
+    S.push_back({1700, [=]() mutable {
+        island_.testShelfAdd({opts_.configDir + L"\\theme.json", opts_.configDir + L"\\motion.json", opts_.configDir});
+        const POINT c = island_.testPoint("center");
+        island_.testMouse(WM_MOUSEMOVE, (float)c.x, (float)c.y);
+    }});
+    S.push_back({900, [=]() mutable {
+        const POINT p = island_.testPoint("tab@shelf");
+        island_.testMouse(WM_MOUSEMOVE, (float)p.x, (float)p.y);
+        island_.testMouse(WM_LBUTTONDOWN, (float)p.x, (float)p.y);
+        island_.testMouse(WM_LBUTTONUP, (float)p.x, (float)p.y);
+    }});
+    islandFilm("tabs", 18);
+    // «×» плитки: плитка уходит, соседние съезжают на её место
+    S.push_back({600, [=]() mutable {
+        const POINT p = island_.testPoint("tile0");
+        island_.testMouse(WM_MOUSEMOVE, (float)p.x, (float)p.y);
+        const POINT x = island_.testPoint("untile0");
+        island_.testMouse(WM_MOUSEMOVE, (float)x.x, (float)x.y);
+        island_.testMouse(WM_LBUTTONDOWN, (float)x.x, (float)x.y);
+        island_.testMouse(WM_LBUTTONUP, (float)x.x, (float)x.y);
+    }});
+    islandFilm("untile", 14);
+    S.push_back({200, [=]() mutable { island_.testMouse(WM_MOUSELEAVE, -1, -1); }});
+    S.push_back({1200, [=]() mutable {
         check(island_.testResting(), "after all transitions the island comes to rest");
         cfg_.islandForTest() = IslandTheme{};
         island_.testSetMedia(MediaState{});

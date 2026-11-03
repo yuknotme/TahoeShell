@@ -77,7 +77,12 @@ struct AppOptions {
     bool noUser = false;       // --no-user: стандартные настройки config/ без личных (снимки для сравнения с Mac)
     // --open-island [compact|peek|expanded]: перед снимком показать «Остров» с примером песни (--island-art картинка —
     // её обложка); снимок — <снимок>-island.png. В конце: поля выше заполняются по порядку (main.cpp)
-    std::wstring openIsland, islandArt;
+    std::wstring openIsland, islandArt, islandHover;
+    // --island-demo [вид] [--demo-seconds N]: обычная работа (без снимка) с тем же примером в острове — музыка, полка,
+    // уведомления — для живой проверки настоящим курсором и записью экрана. Уведомления и загрузки Windows не читаются (в
+    // истории пользователя — личное), система не трогается (баннеры, клавиши громкости); выход — через N с (60)
+    bool islandDemo = false;
+    int demoSeconds = 60;
 };
 
 // Проверки (GenieLab.cpp): право вывести чужое окно вперёд — щелчок SendInput по своему окошку под неподвижным курсором.
@@ -231,6 +236,7 @@ private:
     MenuBar* barFor(HMONITOR monitor) const;       // строка меню монитора (нет — основная)
     void syncIslandServices();                     // источники «Острова» (уведомления, загрузки, микрофон) — по настройкам
     void keyboardChanged(WPARAM what);             // Caps Lock или, может быть, раскладка (WM_APP_KEYBOARD)
+    void checkLayout();                            // сменилась ли раскладка активного окна с начала сочетания — подсказка
     void mediaKey(DWORD vk, bool fine);            // клавиша громкости или музыки, которую Windows не получила (WM_APP_MEDIAKEY)
     ULONGLONG mediaKeyAt_ = 0;                     // когда её нажимали: сигнал громкости — один, из mediaKey
     // «Снимок экрана» в острове (docs/architecture.md → «Снимок экрана в острове»): how — 0 панель (режим из настроек), 1 —
@@ -284,7 +290,14 @@ private:
     std::wstring copiedForTest_;                   // самопроверка: что ушло бы в буфер обмена текстом
     bool captureEnabled() const;                   // снимки — наши (иначе «Ножницы» Windows)
     bool systemTouchAllowed() const;               // самопроверка и снимки систему не трогают (реестр, хук клавиш)
-    std::unordered_map<DWORD, HKL> layouts_;       // раскладка у потока окна (смена окна меняет раскладку без клавиш)
+    // Раскладка активного окна в начале сочетания клавиш (первая из Shift, Alt, Ctrl, Win, Пробел нажата): с ней сравнивается
+    // раскладка после отпускания. [M 03.11] Раньше — с запомненной у потока после прошлой проверки: первая смена в окне (после
+    // запуска оболочки, в каждом новом окне) не показывалась, а раскладка, сменённая без клавиш, давала ложную подсказку
+    DWORD chordTid_ = 0;
+    HKL chordHkl_ = nullptr;
+    bool layoutCheckPending_ = false;
+    bool framePumping_ = false;                    // кадр из цикла перетаскивания (Island::pumpFrame) — не входить второй раз
+    bool layoutRetry_ = false;                     // раскладка ещё та же — проверить ещё раз чуть позже (одна попытка)
     void syncIsland();                             // «Остров» — на основном мониторе, под ним место в строке меню
     bool openMediaApp(const std::wstring& appId);  // программа, которая играет, — вперёд (нет её окна — false)
     void setCcActive(bool active);                 // меню значка TahoeShell (стеклянное)
@@ -379,6 +392,7 @@ private:
     // Самопроверка: свои программы вместо запущенных; выбор только записывается (настоящие окна не трогаем)
     std::function<std::vector<AppSwitcher::App>()> switcherTestApps_;
     std::string switcherLog_;
+    float islandWidth_ = 0;                              // самопроверка острова: ширина на прошлом шаге (сравнить на следующем)
     SearchService search_;
     ClipboardHistory clipboard_;                         // журнал буфера обмена Windows — Spotlight → «Буфер обмена»
     DeviceLists devices_;

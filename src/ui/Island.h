@@ -101,6 +101,9 @@ public:
     std::function<void(std::vector<MenuItem>, POINT)> onMenu;        // контекстное меню (MenuController)
     std::function<void()> onOpenSettings;                            // «Системные настройки» → «Остров»
     std::function<HMONITOR()> cursorMonitor;                         // монитор под курсором (настройка «монитор с курсором»)
+    // Кадр, если пора: главный цикл стоит, пока Windows ведёт перетаскивание файла с полки (SHDoDragDrop — свой цикл
+    // сообщений), а остров в это время сворачивается
+    std::function<void()> pumpFrame;
     std::function<MonitorInfo(HMONITOR)> monitorInfo;
 
     // Самопроверка и снимки
@@ -137,6 +140,7 @@ public:
     float testOverlapMax() const { return overlapMax_; }
     void testResetOverlap() { overlapFrames_ = 0; overlapMax_ = 0; }
     int testPageCount() const { return (int)pages().size(); }
+    bool testUnseen(Page p) const { return (unseen_ & (1 << (int)p)) != 0; } // синяя точка «новое» у значка страницы
     int testVisibleLayers() const;                 // слоёв содержимого с заметной прозрачностью сейчас
     void testStep(double dt) { tickContent(dt); }  // шаг анимации без кадра (стресс-проверка хореографии)
 
@@ -188,6 +192,7 @@ private:
         uint64_t iconRequest = 0;
         ComPtr<ID2D1Bitmap1> icon;
         Spring appear{1};
+        Spring slot{0};            // место в ряду (номер плитки): убрали соседнюю — съезжает, а не прыгает
         bool selected = false;
     };
     struct NoticeRow {
@@ -196,7 +201,7 @@ private:
         uint64_t iconRequest = 0;
     };
     struct Hit {                   // что под курсором
-        enum Kind { None, Body, Dot, Clear, Button, Seek, Tile, Row, RowClose, Banner, Bubble, Preset, Thumb, Art } kind = None;
+        enum Kind { None, Body, Tab, Clear, Button, Seek, Tile, TileClose, Row, RowClose, Banner, Bubble, Preset, Thumb, Art } kind = None;
         int index = 0;
         bool operator==(const Hit& o) const { return kind == o.kind && index == o.index; }
     };
@@ -242,11 +247,23 @@ private:
     double timerRemaining() const;
     double stopwatchElapsed() const;
     Page pageFor(Act a) const;
-    // Страницы раскрытого острова — только те, которым есть что показать (точки сверху, как у iOS); пусто — раскрывать нечего
+    // Страницы раскрытого острова — только те, которым есть что показать; пусто — раскрывать нечего
     std::vector<Page> pages() const;
     bool hasPage(Page p) const;
     void openExpanded(Page preferred);   // раскрыть на странице (или первой, что есть); страниц нет — только «толчок»
-    void flipPage(int delta);            // соседняя страница (колесо над полосой, ← →, точки)
+    void flipPage(int delta);            // соседняя страница (переключатель в шапке, колесо, ← →)
+    void showPage(Page p);               // открыть страницу (переключатель, колесо, клавиши)
+    // Шапка раскрытого (03.11, вместо точек): страниц несколько — переключатель значками слева; у полки и уведомлений — ещё
+    // «Очистить» справа (и тогда, если страница одна — её название слева). Содержимое страницы — ниже шапки (pageTop)
+    bool headerFor(Page p) const;
+    float headerExtra() const;           // на сколько шапка опускает содержимое, px
+    float pageTop() const;               // верх содержимого страницы (с шапкой — ниже неё; едет вместе с формой), px
+    Shape pageShape(Page p) const;       // размер страницы по содержимому, без шапки
+    RectF tabTrack(const RectF& s, float n) const;  // дорожка переключателя на n сегментов (s — нынешняя форма), px
+    RectF tabRect(const RectF& s, int i) const;      // сегмент i
+    void closeBadge(ID2D1DeviceContext* d2d, const RectF& r, bool hot, float alpha); // кружок «×» (убрать плитку, уведомление)
+    void markSeen();                     // открытая страница просмотрена — синяя точка на её значке гаснет
+    int unseen_ = 0;                     // страницы с новым (бит на страницу): файл лёг на полку, пока смотрели другое
     float shapeProgress() const;         // путь формы к цели: 0 — только начала, 1 — на месте
 
     // ── содержимое ──
@@ -257,7 +274,8 @@ private:
     void drawHudView(ID2D1DeviceContext* d2d, const RectF& s, float q, int kind);
     void drawBanner(ID2D1DeviceContext* d2d, const RectF& r, float q, int id);
     void drawExpanded(ID2D1DeviceContext* d2d, const RectF& r, float q, Page page);
-    void drawDots(ID2D1DeviceContext* d2d, const RectF& r, float q, Page page);
+    void drawHeader(ID2D1DeviceContext* d2d, float alpha);  // переключатель страниц (или название страницы) — поверх слоёв
+    void drawClear(ID2D1DeviceContext* d2d, const RectF& r, float q, Page page); // «Очистить» справа в шапке
     void drawMediaPage(ID2D1DeviceContext* d2d, const RectF& r, float q, bool peek);
     void drawShelfPage(ID2D1DeviceContext* d2d, const RectF& r, float q);
     void drawNoticesPage(ID2D1DeviceContext* d2d, const RectF& r, float q);
@@ -276,11 +294,16 @@ private:
     std::vector<RectF> tileRects(const RectF& r) const;
     float shelfStart(const RectF& r) const; // где начинается ряд плиток полки (посередине, если не заполняют)
     std::vector<RectF> presetRects(const RectF& r) const;
-    RectF dotRect(const RectF& r, int i, int n) const;  // точка страницы i из n — внизу посередине
-    float footerY(const RectF& r, Page page) const;     // середина нижней полосы страницы (точки, «Очистить всё»)
     RectF tilePlate(const RectF& tile) const;          // подложка под значком плитки полки
-    RectF clearRect(const RectF& r) const;              // «Очистить всё» внизу справа (полка, уведомления); пусто — нет
+    RectF tileCloseRect(const RectF& tile) const;      // «×» в углу подложки — убрать с полки
+    RectF clearRect(const RectF& r, Page page) const;   // «Очистить» справа в шапке (полка, уведомления); пусто — нет
+    void shelfLayout(bool snap = false);                // места плиток в ряду (загрузки — первыми) и их число
+    // Имя файла в две строки [≈ Finder]: по словам; не помещается — конец первой строки «…», во второй — конец имени
+    // (расширение видно)
+    std::pair<std::wstring, std::wstring> twoLineName(const std::wstring& name, float width, bool raw) const;
+    mutable std::map<std::wstring, std::pair<std::wstring, std::wstring>> nameCache_; // имя и ширина → две строки (меряется раз)
     RectF rowRect(const RectF& r, int i) const;         // строка уведомления i
+    RectF rowCloseRect(const RectF& row) const;         // её «×» (под курсором)
     const Banner* bannerById(int id) const;
     Hit hitAt(POINT p) const;
     void text(ID2D1DeviceContext* d2d, const std::wstring& s, float x, float y, float w, float size, DWRITE_FONT_WEIGHT weight, D2D1_COLOR_F c,
@@ -336,6 +359,7 @@ private:
     std::string hitLog_;                          // что последним записано о форме окна ввода (журнал — только перемены)
     void armLeave(double seconds);                // свернуться, если курсор так и не придёт
     bool draggingOut_ = false;                    // файлы с полки тащат наружу — свою же полку не принимать
+    static constexpr UINT_PTR kTimerDragOut = 13; // пока тащат с полки: курсор ушёл с карточки — свернуться; кадры (pumpFrame)
     ULONGLONG lastShot_ = 0;
     void createEdge();
     void updateEdge();
@@ -374,7 +398,8 @@ private:
     Spring ctlAlpha_[3] = {Spring{1}, Spring{1}, Spring{1}};
     ULONGLONG ctlOffAt_[3] = {};
     float swipeYRaw_ = 0;          // баннер тянут вверх — обратно в вырез, px
-    float shelfScroll_ = 0, noticeScroll_ = 0;
+    float shelfScroll_ = 0, noticeScroll_ = 0; // куда прокручены полка и уведомления (цель)
+    Spring shelfScrollShown_{0}, noticeScrollShown_{0}; // что видно: догоняет цель пружиной scroll.wheel [дизайн-система: прокрутка плавная]
     float wheelAcc_ = 0;           // колесо над полосой выреза листает страницы — по целому щелчку
 
     Spring w_{0}, h_{0}, radius_{0};
@@ -384,9 +409,21 @@ private:
     Spring hudLevel_{0};           // полоска громкости едет к новому уровню
     Spring bump_{0};               // «толчок» (ещё одно уведомление той же программы): вырез на миг раздаётся
     Spring hotGlow_[10];
+    Spring tabX_{0};               // «таблетка» переключателя: номер выбранной страницы (едет пружиной)
+    Spring tabN_{0};               // сколько сегментов (дорожка меняет ширину плавно)
+    Spring tabHot_[4];             // подсветка сегмента под курсором
+    Spring clearHot_{0};           // «Очистить» под курсором: стекло проявляется, текст белеет
+    Spring header_{0};             // шапка есть (0…1): содержимое страницы опускается вместе с формой
+    Spring headerShow_{0};         // шапка видна (прозрачность): не мигает при смене страниц
+    Spring shelfCount_{0};         // плиток в ряду (полка сужается плавно, ряд посередине)
     // Координатор: у острова одна цель (view_, sub_), форма — три пружины одной цели и одних параметров; содержимое —
     // слоями, и новый слой проявляется, только когда прежние ушли и форма прошла revealAt пути (tickContent)
     Shape shapeFrom_{};            // форма в момент последней смены цели — от неё считается путь
+    View shapeView_ = View::None;  // для какого вида поставлена цель формы (тот же вид — размер меняется «на месте»)
+    int shapeSub_ = 0;
+    // Смена содержимого капсулы той же высоты (музыка, таймер, загрузка ↔ подсказки громкости и раскладки): форма меняет только
+    // ширину — новое содержимое проявляется, как только ушло прежнее, не дожидаясь середины пути формы
+    bool capsuleSwap_ = false;
     Shape pendingShape_{};
     double pendingWait_ = -1;      // сворачивание ждёт, пока уйдёт содержимое (сколько уже ждём, с; < 0 — не ждём)
     std::vector<Layer> layers_;
@@ -401,7 +438,6 @@ private:
     bool testMedia_ = false;
     ULONGLONG mediaPausedAt_ = 0;
     ComPtr<ID2D1Bitmap1> art_, artOld_;
-    ComPtr<ID2D1BitmapBrush1> artBrush_;
     uint64_t artSerial_ = 0;
     D2D1_COLOR_F tint_ = D2D1::ColorF(1, 1, 1, 1);
     static constexpr int kMaxBars = 9;
@@ -438,8 +474,12 @@ private:
         float level = 0;
         bool muted = false;
         std::wstring text;
+        std::wstring prevText;     // прежняя подпись (другой язык): тает, пока новая проявляется
         double hold = 0;
     } hud_;
+    // Смена подписи на месте [≈ contentTransition Apple]: прежняя уходит (hudOld_ → 0), новая проявляется (hudNew_ → 1) —
+    // когда прежняя почти ушла. [M видео пользователя 03.11: «русский» вставал сразу, в узкой капсуле — «русск…», потом прыгал]
+    Spring hudOld_{0}, hudNew_{1};
     std::vector<NoticeRow> history_;
     // Значки: запрос IconLoader → ключ («app:<AUMID>», «file:<путь>», «shot»), готовые — по ключу; вид плитки — по ключу
     std::map<uint64_t, std::wstring> iconWait_;
