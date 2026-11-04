@@ -1265,7 +1265,7 @@ bool Config::load(const std::wstring& dir) {
                      {"captureReady", &mi.captureReady}, {"captureHandles", &mi.captureHandles}, {"buttonDown", &mi.buttonDown},
                      {"buttonUp", &mi.buttonUp}, {"tab", &mi.tab}, {"tileSlide", &mi.tileSlide}, {"glyphIn", &mi.glyphIn},
                      {"glyphFade", &mi.glyphFade}, {"tickLit", &mi.tickLit}, {"tickFade", &mi.tickFade}, {"artPause", &mi.artPause},
-                     {"artDim", &mi.artDim}})
+                     {"artDim", &mi.artDim}, {"artFlip", &mi.artFlip}, {"skipBounce", &mi.skipBounce}})
                 readSpring(is[key], *ptr);
             for (auto [key, ptr] : std::initializer_list<std::pair<const char*, double*>>{
                      {"hoverDelay", &mi.hoverDelay}, {"leaveDelay", &mi.leaveDelay}, {"revealDelay", &mi.revealDelay},
@@ -1278,7 +1278,10 @@ bool Config::load(const std::wstring& dir) {
                      {"marqueePause", &mi.marqueePause}, {"spin", &mi.spin}, {"waveAttack", &mi.waveAttack}, {"waveRelease", &mi.waveRelease},
                      {"waveCeilFall", &mi.waveCeilFall}, {"waveFloorRise", &mi.waveFloorRise}, {"waveStale", &mi.waveStale},
                      {"seekSettle", &mi.seekSettle}, {"positionSlack", &mi.positionSlack}, {"buttonOffDelay", &mi.buttonOffDelay},
-                     {"glyphOut", &mi.glyphOut}, {"glyphFrom", &mi.glyphFrom}, {"glyphDim", &mi.glyphDim}, {"tickHold", &mi.tickHold}})
+                     {"glyphOut", &mi.glyphOut}, {"glyphFrom", &mi.glyphFrom}, {"glyphDim", &mi.glyphDim}, {"tickHold", &mi.tickHold},
+                     {"flipBlurHold", &mi.flipBlurHold}, {"flipBlurFade", &mi.flipBlurFade}, {"flipWashFade", &mi.flipWashFade},
+                     {"skipShift", &mi.skipShift}, {"skipKick", &mi.skipKick}, {"skipOut", &mi.skipOut},
+                     {"skipIn", &mi.skipIn}, {"skipFrom", &mi.skipFrom}, {"skipDim", &mi.skipDim}, {"skipGlow", &mi.skipGlow}})
                 readD(is[key], *ptr);
         }
         {

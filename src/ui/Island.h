@@ -121,6 +121,8 @@ public:
     POINT testPoint(const char* what) const;       // где элемент (pt от содержимого): "center", "play", "prev", "next", "seek", "tab0".."tab3", "tile0"
     const std::string& testLog() const { return testActions_; }
     void testSetMedia(MediaState media);
+    bool testFlipping() const { return flipping_; }
+    void testSetDemo(bool on) { testDemo_ = on; } // --island-demo: «назад/вперёд» меняют пример песни (с другой обложкой)
     void testSetArtFile(const std::wstring& path, MediaState& media) const;
     void testSetWave(float level);
     void testOpen(View view, Page page = Page::Media);
@@ -500,6 +502,10 @@ private:
     // Музыка
     MediaState media_;
     bool testMedia_ = false;
+    bool testDemo_ = false;
+    int testTrack_ = 0;
+    std::vector<uint8_t> testArtPixels_; // обложка примера: из неё — обложки «других песен» примера
+    UINT testArtSide_ = 0;
     ULONGLONG mediaPausedAt_ = 0;
     ComPtr<ID2D1Bitmap1> art_, artOld_;
     uint64_t artSerial_ = 0;
@@ -544,6 +550,29 @@ private:
     void glyphNow(float& scale, float& alpha) const;
     RectF pausedArt(const RectF& r, bool compact) const; // обложка сейчас: на паузе — меньше от середины
     float pausedDim(bool compact) const;                 // и во сколько темнее
+    // Смена песни в плеере [M IMG_3036]: обложка переворачивается вокруг вертикали (artFlip_: 0 → 1 = 180°, с перелётом);
+    // «вперёд» — влево (flipDir_ 1), «назад» — вправо (−1). До середины видна прежняя (flipFrom_), за серединой — новая: из
+    // размытия и света от flipBackAt_. Новая смена посреди переворота — с того угла и скорости, что на экране
+    Spring artFlip_{1};
+    bool flipping_ = false;
+    int flipDir_ = 1;
+    ULONGLONG flipBackAt_ = 0;
+    ComPtr<ID2D1Bitmap1> flipFrom_;
+    ComPtr<ID2D1Effect> flipBorder_, flipBlur_, flipPersp_;
+    int skipDir_ = 0;                        // какую кнопку нажали последней: 1 — «вперёд», −1 — «назад» (куда переворачивать)
+    ULONGLONG skipCmdAt_ = 0, trackAt_ = 0;  // когда нажали; когда сменилась песня (обложка приходит позже названия)
+    void startArtFlip(int dir);
+    bool tickArtFlip(double dt);
+    void drawArtFlip(ID2D1DeviceContext* d2d, const RectF& r, float radius, float alpha);
+    // Обложка с размытием внутри формы (края чёткие) и светом поверх — для переворота
+    void artSoft(ID2D1DeviceContext* d2d, ID2D1Bitmap* bmp, const RectF& r, float radius, float alpha, float blurPx, float wash);
+    ComPtr<ID2D1PathGeometry> artShape(const RectF& r, float radius) const;
+    // Кнопки «назад/вперёд» [M IMG_3036]: отпустили — передний треугольник сжимается к острию и гаснет, задний переезжает на
+    // его место, сзади вырастает новый (skipAt_, за skipShift); потом символ подпрыгивает (skipBounce_)
+    ULONGLONG skipAt_[2] = {0, 0};
+    bool skipKicked_[2] = {true, true};
+    Spring skipBounce_[2];
+    void drawSkip(ID2D1DeviceContext* d2d, int button, float x, float y, float size, D2D1_COLOR_F c);
     static constexpr int kMaxBars = 9;
     float barLevel_[kMaxBars]{}, barTarget_[kMaxBars]{}, barCeil_[kMaxBars]{}, barFloor_[kMaxBars]{};
     ULONGLONG spectrumAt_ = 0;

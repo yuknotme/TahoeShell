@@ -34,7 +34,8 @@ Island::Island() {
     for (auto& g : hotGlow_) g.setEpsilon(0.002);
     for (auto& g : tabHot_) g.setEpsilon(0.002);
     for (auto& g : shelfArrow_) g.setEpsilon(0.002);
-    for (Spring* s : {&pick_, &timerMode_, &startHot_, &pauseK_, &artPause_, &glyphScale_, &glyphAlpha_}) s->setEpsilon(0.002);
+    for (Spring* s : {&pick_, &timerMode_, &startHot_, &pauseK_, &artPause_, &glyphScale_, &glyphAlpha_, &artFlip_, &skipBounce_[0], &skipBounce_[1]})
+        s->setEpsilon(0.002);
 }
 
 Island::~Island() = default;
@@ -1010,6 +1011,7 @@ bool Island::tickContent(double dt) {
         }
         for (Spring* sp : {&glyphScale_, &glyphAlpha_, &pauseK_, &artPause_, &timerMode_, &startHot_, &pick_}) anim |= sp->step(dt);
         anim |= tickRulerGlow(dt);
+        anim |= tickArtFlip(dt);
         if (GetTickCount64() < rollUntil_) anim = true; // цифры катятся
         // Ряд поехал под неподвижным курсором (колесо, «‹ ›», убрали плитку или уведомление) — подсветка и «×» у того, что теперь
         // под курсором [M живая запись 03.11: оставались у плитки, которая уже уехала]
@@ -1177,13 +1179,23 @@ void Island::mediaChanged(bool timelineOnly) {
     const bool usable = m.has && !m.title.empty();
     const bool newTrack = usable && (m.title != media_.title || m.artist != media_.artist);
     const bool hadTrack = media_.has && !media_.title.empty();
+    const ULONGLONG at = GetTickCount64();
+    if (newTrack && hadTrack) trackAt_ = at;
     if (m.artworkSerial != artSerial_) {
         artSerial_ = m.artworkSerial;
         artOld_ = art_;
         art_ = m.artPixels.empty() ? nullptr : bitmap(m.artPixels, m.artSide, m.artSide);
         setArtTints(m);
-        artFade_.snap(0);
-        artFade_.setTarget(1, spring(env_.cfg->motion().island.artFade));
+        // [M IMG_3036] плеер на виду и песня сменилась (обложка приходит позже названия) — переворот: «назад» — вправо,
+        // остальное (в том числе следующая песня сама) — влево; иначе — растворение
+        if (hadTrack && (newTrack || at - trackAt_ < 3000) && view_ == View::Expanded && page_ == Page::Media && !reducedMotion()) {
+            startArtFlip(at - skipCmdAt_ < 4000 ? skipDir_ : 1);
+        } else {
+            flipping_ = false;
+            flipFrom_.Reset();
+            artFade_.snap(0);
+            artFade_.setTarget(1, spring(env_.cfg->motion().island.artFade));
+        }
     }
     const bool wasPlaying = media_.has && media_.playing;
     m.artwork.clear();
@@ -1257,12 +1269,20 @@ void Island::takeTimeline(MediaState& m) {
 
 void Island::testSetMedia(MediaState m) {
     testMedia_ = true;
+    const bool newTrack = m.has && media_.has && m.title != media_.title;
+    if (!m.artPixels.empty()) {
+        testArtPixels_ = m.artPixels;
+        testArtSide_ = m.artSide;
+    }
     if (m.artworkSerial != artSerial_ || !m.artPixels.empty()) {
         artSerial_ = m.artworkSerial;
+        artOld_ = art_;
         art_ = m.artPixels.empty() ? nullptr : bitmap(m.artPixels, m.artSide, m.artSide);
         setArtTints(m);
+        if (newTrack && view_ == View::Expanded && page_ == Page::Media && !reducedMotion())
+            startArtFlip(GetTickCount64() - skipCmdAt_ < 4000 ? skipDir_ : 1);
+        else flipping_ = false;
     }
-    const bool newTrack = m.has && media_.has && m.title != media_.title;
     m.artPixels.clear();
     if (newTrack) trackSwap(media_.title, media_.artist);
     media_ = std::move(m);
@@ -1345,13 +1365,87 @@ bool Island::tickRulerGlow(double dt) {
     return anim;
 }
 
+void Island::startArtFlip(int dir) {
+    // Уже переворачивается — новая смена с того угла и скорости, что на экране: видимая сторона становится прежней (за
+    // серединой это обложка, что была новой, — она уже в artOld_)
+    double from = 0, vel = 0;
+    ComPtr<ID2D1Bitmap1> face = artOld_;
+    if (flipping_) {
+        const double v = artFlip_.value();
+        const bool back = v >= 0.5;
+        from = (back ? v - 1.0 : v) * flipDir_ / dir;
+        vel = artFlip_.velocity() * flipDir_ / dir;
+        if (!back) face = flipFrom_;
+    }
+    flipFrom_ = face;
+    flipDir_ = dir;
+    flipping_ = true;
+    flipBackAt_ = 0;
+    artFlip_.snap(from);
+    artFlip_.setTarget(1, spring(env_.cfg->motion().island.artFlip));
+    if (vel != 0) artFlip_.setVelocity(vel);
+    artFade_.snap(1); // капсула и смена вида — сразу с новой
+    invalidate();
+}
+
+bool Island::tickArtFlip(double dt) {
+    // Переворот обложки; кнопки «назад/вперёд»: треугольники — по времени (skipAt_), потом толчок подпрыгивания
+    const auto& mo = env_.cfg->motion().island;
+    const ULONGLONG now = GetTickCount64();
+    bool anim = false;
+    for (int k = 0; k < 2; ++k) {
+        const double el = skipAt_[k] ? (double)(now - skipAt_[k]) / 1000.0 : 1e9;
+        if (el < mo.skipShift + 5.0 * mo.skipGlow) anim = true; // треугольники и разгорание нового
+        if (el >= mo.skipShift && !skipKicked_[k]) {
+            skipKicked_[k] = true;
+            skipBounce_[k].setTarget(0, spring(mo.skipBounce));
+            skipBounce_[k].setVelocity(mo.skipKick);
+        }
+        anim |= skipBounce_[k].step(dt);
+    }
+    if (!flipping_) return anim;
+    artFlip_.step(dt);
+    if (!flipBackAt_ && artFlip_.value() >= 0.5) flipBackAt_ = now;
+    const double settle = std::max(mo.flipBlurHold + mo.flipBlurFade, mo.flipWashFade);
+    if (artFlip_.resting() && flipBackAt_ && (double)(now - flipBackAt_) >= settle * 1000.0) {
+        flipping_ = false;
+        flipFrom_.Reset();
+    }
+    return true;
+}
+
 void Island::mediaCommand(int which) {
     const char* name = which == 0 ? "previous" : which == 1 ? "play" : "next";
+    if (which != 1 && (testMedia_ || (which == 0 ? media_.canPrevious : media_.canNext))) {
+        // [M IMG_3036] треугольники сменяются, когда отпустили; обложка новой песни перевернётся в ту же сторону
+        const int k = which == 0 ? 0 : 1;
+        skipAt_[k] = GetTickCount64();
+        skipKicked_[k] = false;
+        skipDir_ = which == 0 ? -1 : 1;
+        skipCmdAt_ = skipAt_[k];
+        invalidate();
+    }
     if (testMedia_) {
         testActions_ += std::string(name) + " ";
         if (which == 1) {
             media_.playing = !media_.playing;
             apply();
+        } else if (testDemo_) {
+            // Пример (--island-demo): другая песня с другой обложкой (каналы цвета по кругу) — переворот вживую
+            MediaState next = media_;
+            ++testTrack_;
+            next.title = media_.title.substr(0, media_.title.find(L" #")) + L" #" + std::to_wstring(testTrack_);
+            next.position = 0;
+            next.positionAt = GetTickCount64();
+            next.artworkSerial = artSerial_ + 1;
+            next.artPixels = testArtPixels_;
+            next.artSide = testArtSide_;
+            for (size_t p = 0; p + 3 < next.artPixels.size(); p += 4) {
+                const uint8_t b = next.artPixels[p], g = next.artPixels[p + 1], r = next.artPixels[p + 2];
+                if (testTrack_ % 2) next.artPixels[p] = g, next.artPixels[p + 1] = r, next.artPixels[p + 2] = b;
+                else next.artPixels[p] = r, next.artPixels[p + 1] = b, next.artPixels[p + 2] = g;
+            }
+            testSetMedia(std::move(next));
         }
         return;
     }

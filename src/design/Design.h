@@ -65,6 +65,9 @@ public:
                     DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_REGULAR, bool byAdvance = false);
     void drawSymbol(ID2D1DeviceContext* d2d, UINT32 code, D2D1_POINT_2F center, float sizePx, ID2D1Brush* brush,
                     DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_REGULAR, bool byAdvance = false);
+    // Где «чернила» символа, нарисованного drawSymbol с теми же центром, кеглем, толщиной и byAdvance, px
+    D2D1_RECT_F symbolInk(std::string_view name, D2D1_POINT_2F center, float sizePx, DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_REGULAR,
+                          bool byAdvance = false);
     // Размер «чернил» символа (для раскладки), px
     D2D1_SIZE_F symbolSize(std::string_view name, float sizePx, DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_REGULAR);
 

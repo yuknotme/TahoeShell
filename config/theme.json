@@ -404,6 +404,10 @@
     "art": 53,
     "artRadius": 13.4,
     "artPausedScale": 0.805, "artPausedDim": 0.46, "artCompactPausedScale": 0.82, "artCompactPausedDim": 0.55,
+    // [M IMG_3036] переворот обложки при смене песни: перспектива слабая — ближний край выше дальнего на ≈ 3 % (глубина 32
+    // стороны обложки); прежняя к ребру размывается до 0.8 (3 px @3x), новая выходит размытой 2.5 (8–10 px @3x) и светлее на
+    // 0.28 белого (на кадрах +60…+95 из 255) — движение в motion.json (artFlip, flipBlur*, flipWashFade)
+    "flipDepth": 32, "flipBlurOld": 0.8, "flipBlurNew": 2.5, "flipWash": 0.28,
     "progressGap": 20,
     "controlsGap": 34,
     "mediaInset": 18, "mediaTop": 19, "mediaTextGap": 15, "mediaTitle": 14, "mediaArtist": 14,

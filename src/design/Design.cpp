@@ -348,6 +348,16 @@ void Design::drawSymbol(ID2D1DeviceContext* d2d, UINT32 code, D2D1_POINT_2F cent
     d2d->DrawGlyphRun(D2D1::Point2F(ox, oy), &run, brush, DWRITE_MEASURING_MODE_NATURAL);
 }
 
+D2D1_RECT_F Design::symbolInk(std::string_view name, D2D1_POINT_2F center, float sizePx, DWRITE_FONT_WEIGHT weight, bool byAdvance) {
+    UINT32 code = symbolCode(name);
+    if (!code || !symbolsOk_) return {center.x, center.y, center.x, center.y};
+    const Glyph& g = glyph(code, weight);
+    // Как в drawSymbol: начало глифа и базовая линия
+    const float ox = center.x - (byAdvance ? g.advance : g.inkLeft + g.inkRight) * 0.5f * sizePx;
+    const float oy = center.y + (g.inkTop + g.inkBottom) * 0.5f * sizePx;
+    return {ox + g.inkLeft * sizePx, oy - g.inkTop * sizePx, ox + g.inkRight * sizePx, oy - g.inkBottom * sizePx};
+}
+
 D2D1_SIZE_F Design::symbolSize(std::string_view name, float sizePx, DWRITE_FONT_WEIGHT weight) {
     UINT32 code = symbolCode(name);
     if (!code || !symbolsOk_) return {0, 0};

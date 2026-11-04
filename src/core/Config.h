@@ -790,6 +790,9 @@ struct IslandTheme {
     float artRadius = 13.4f;
     // На паузе обложка меньше и темнее: в плеере и в капсуле — свои доли
     float artPausedScale = 0.805f, artPausedDim = 0.46f, artCompactPausedScale = 0.82f, artCompactPausedDim = 0.55f;
+    // Переворот обложки при смене песни: перспектива — глубина в сторонах обложки; размытие прежней на ребре и новой сразу
+    // после ребра, px; свет новой (прибавка к яркости, доля белого)
+    float flipDepth = 32, flipBlurOld = 0.8f, flipBlurNew = 2.5f, flipWash = 0.28f;
     float progressGap = 20, controlsGap = 34; // плеер: полоса — под обложкой, кнопки — под полосой
     float textGap = 12;
     float titleSize = 13;
@@ -958,6 +961,10 @@ struct IslandTheme {
         f("artPausedDim", artPausedDim);
         f("artCompactPausedScale", artCompactPausedScale);
         f("artCompactPausedDim", artCompactPausedDim);
+        f("flipDepth", flipDepth);
+        f("flipBlurOld", flipBlurOld);
+        f("flipBlurNew", flipBlurNew);
+        f("flipWash", flipWash);
         f("progressGap", progressGap);
         f("controlsGap", controlsGap);
         f("textGap", textGap);
@@ -1401,6 +1408,17 @@ struct Motion {
         double glyphOut = 0.075, glyphFrom = 0.34, glyphDim = 0.45;
         // Обложка на паузе [M IMG_3028]: уменьшается с отскоком (artPause) и темнеет (artDim), при «играть» — обратно
         SpringParams artPause{0.42, 0.62}, artDim{0.29, 0.78};
+        // Смена песни в плеере [M IMG_3036]: обложка переворачивается (artFlip — 180° с перелётом); новая сторона — из размытия
+        // (держится flipBlurHold, с, потом уходит за flipBlurFade) и света (уходит за flipWashFade)
+        SpringParams artFlip{0.77, 0.70};
+        double flipBlurHold = 0.15, flipBlurFade = 0.45, flipWashFade = 0.38;
+        // Кнопки «назад/вперёд» [M IMG_3036]: треугольники сменяются за skipShift, с, потом символ подпрыгивает (skipBounce,
+        // толчок skipKick — пик ≈ 5 %)
+        // Передний треугольник гаснет к доле пути skipOut; новый растёт с доли skipIn от точки за основанием (skipFrom — доли
+        // треугольника)
+        // Новый встаёт на место тусклее на skipDim и разгорается (постоянная времени skipGlow, с)
+        double skipShift = 0.2, skipKick = 1.54, skipOut = 0.62, skipIn = 0.1, skipFrom = 0.27, skipDim = 0.36, skipGlow = 0.115;
+        SpringParams skipBounce{0.5, 0.85};
         // Линейка таймера [M IMG_3027]: деление под указателем, пока линейку двигают, вспыхивает (tickLit) и гаснет (tickFade);
         // колесо и щелчок «держат» её столько, с (tickHold)
         SpringParams tickLit{0.157, 1.0}, tickFade{0.34, 1.0};

@@ -401,6 +401,152 @@ void Island::art(ID2D1DeviceContext* d2d, ID2D1Bitmap* bmp, const RectF& r, floa
     }
 }
 
+ComPtr<ID2D1PathGeometry> Island::artShape(const RectF& r, float radius) const {
+    // Как в art(): «непрерывные» углы, у круга — дуга
+    const float half = std::min(r.w, r.h) * 0.5f;
+    const float ex = env_.cfg->theme().cornerExponent;
+    const float n = 2.0f + (ex - 2.0f) * clamp01((half - radius) / std::max(1.0f, px(4)));
+    return makeContinuousRect(env_.dev->d2dFactory.Get(), D2D1::RectF(r.x, r.y, r.right(), r.bottom()), std::min(radius, half), n);
+}
+
+void Island::artSoft(ID2D1DeviceContext* d2d, ID2D1Bitmap* bmp, const RectF& r, float radius, float alpha, float blurPx, float wash) {
+    if (alpha <= 0.003f || r.w < 1) return;
+    if (!bmp || (blurPx < 0.3f && wash < 0.003f)) {
+        art(d2d, bmp, r, radius, alpha);
+        return;
+    }
+    ComPtr<ID2D1PathGeometry> shape = artShape(r, radius);
+    if (!shape) return;
+    if (!flipBorder_ && SUCCEEDED(d2d->CreateEffect(CLSID_D2D1Border, &flipBorder_))) {
+        flipBorder_->SetValue(D2D1_BORDER_PROP_EDGE_MODE_X, D2D1_BORDER_EDGE_MODE_CLAMP);
+        flipBorder_->SetValue(D2D1_BORDER_PROP_EDGE_MODE_Y, D2D1_BORDER_EDGE_MODE_CLAMP);
+        if (SUCCEEDED(d2d->CreateEffect(CLSID_D2D1GaussianBlur, &flipBlur_))) flipBlur_->SetInputEffect(0, flipBorder_.Get());
+    }
+    // [M IMG_3036] у Apple размыто только внутри обложки, края чёткие: картинка продолжена за края (Border), размыта и
+    // обрезана формой; свет — прибавкой поверх, внутри той же формы
+    d2d->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), shape.Get(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), alpha), nullptr);
+    const D2D1_SIZE_F bs = bmp->GetSize();
+    if (blurPx >= 0.3f && flipBlur_ && bs.width > 0 && bs.height > 0) {
+        D2D1_MATRIX_3X2_F base;
+        d2d->GetTransform(&base);
+        flipBorder_->SetInput(0, bmp);
+        flipBlur_->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, blurPx * bs.width / r.w); // в точках картинки (рисуется уменьшенной)
+        d2d->SetTransform(D2D1::Matrix3x2F::Scale(r.w / bs.width, r.h / bs.height) * D2D1::Matrix3x2F::Translation(r.x, r.y) * base);
+        const D2D1_RECT_F src = D2D1::RectF(0, 0, bs.width, bs.height);
+        d2d->DrawImage(flipBlur_.Get(), nullptr, &src, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+        d2d->SetTransform(base);
+        // Вход не отвязывать: список команд переворота ссылается на эффект и рисуется позже (отвязанный — «неверная схема
+        // эффектов», кадр не рисовался весь) — отвязывает drawArtFlip
+    } else {
+        d2d->DrawBitmap(bmp, D2D1::RectF(r.x, r.y, r.right(), r.bottom()), 1.0f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+    }
+    if (wash >= 0.003f) {
+        brush_->SetColor(white(wash));
+        d2d->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_ADD);
+        d2d->FillRectangle(D2D1::RectF(r.x, r.y, r.right(), r.bottom()), brush_.Get());
+        d2d->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
+    }
+    d2d->PopLayer();
+}
+
+void Island::drawArtFlip(ID2D1DeviceContext* d2d, const RectF& r, float radius, float alpha) {
+    // [M IMG_3036 по кадрам] видимая сторона: до середины — прежняя (от 0 к ребру, к ребру чуть размывается), за серединой —
+    // новая (от ребра к 0 и чуть дальше): из размытия и света, они уходят по времени с середины (flipBackAt_)
+    const auto& t = env_.cfg->theme().island;
+    const auto& mo = env_.cfg->motion().island;
+    const double v = artFlip_.value();
+    const bool back = v >= 0.5;
+    const float deg = (float)(180.0 * (back ? v - 1.0 : v)) * (float)flipDir_;
+    ID2D1Bitmap* bmp = back ? art_.Get() : flipFrom_.Get();
+    float blurPx = 0, wash = 0;
+    if (!back) {
+        blurPx = px(t.flipBlurOld) * std::abs(std::sin(deg * 3.14159265f / 180.0f));
+    } else {
+        const float u = flipBackAt_ ? (float)((double)(GetTickCount64() - flipBackAt_) / 1000.0) : 0.0f;
+        blurPx = px(t.flipBlurNew) * (1.0f - smooth((float)mo.flipBlurHold, (float)(mo.flipBlurHold + mo.flipBlurFade), u));
+        wash = t.flipWash * (1.0f - smooth(0.0f, (float)mo.flipWashFade, u));
+    }
+    if (!flipPersp_) d2d->CreateEffect(CLSID_D2D13DPerspectiveTransform, &flipPersp_);
+    ComPtr<ID2D1CommandList> list;
+    ComPtr<ID2D1Image> target;
+    if (std::abs(deg) < 0.05f || !flipPersp_ || FAILED(d2d->CreateCommandList(&list))) {
+        artSoft(d2d, bmp, r, radius, alpha, blurPx, wash);
+        return;
+    }
+    // Сторона — в список команд (в точках экрана), потом поворот вокруг её вертикали с перспективой: «вперёд» — к вам идёт
+    // правый край, «назад» — левый [M: ближний край выше дальнего на ≈ 3 % — глубина flipDepth сторон обложки]
+    D2D1_MATRIX_3X2_F base;
+    d2d->GetTransform(&base);
+    d2d->GetTarget(&target);
+    d2d->SetTarget(list.Get());
+    artSoft(d2d, bmp, r, radius, alpha, blurPx, wash);
+    d2d->SetTarget(target.Get());
+    list->Close();
+    const float cx = r.cx() * base._11 + r.cy() * base._21 + base._31, cy = r.cx() * base._12 + r.cy() * base._22 + base._32;
+    const float side = r.w * std::hypot(base._11, base._12);
+    flipPersp_->SetInput(0, list.Get());
+    flipPersp_->SetValue(D2D1_3DPERSPECTIVETRANSFORM_PROP_INTERPOLATION_MODE, D2D1_3DPERSPECTIVETRANSFORM_INTERPOLATION_MODE_ANISOTROPIC);
+    flipPersp_->SetValue(D2D1_3DPERSPECTIVETRANSFORM_PROP_DEPTH, std::max(1.0f, side * t.flipDepth));
+    flipPersp_->SetValue(D2D1_3DPERSPECTIVETRANSFORM_PROP_PERSPECTIVE_ORIGIN, D2D1::Vector2F(cx, cy));
+    flipPersp_->SetValue(D2D1_3DPERSPECTIVETRANSFORM_PROP_ROTATION_ORIGIN, D2D1::Vector3F(cx, cy, 0));
+    // Знак: у эффекта положительный угол уводит правый край от вас (проверено по кадрам записи)
+    flipPersp_->SetValue(D2D1_3DPERSPECTIVETRANSFORM_PROP_ROTATION, D2D1::Vector3F(0, -deg, 0));
+    d2d->SetTransform(D2D1::Matrix3x2F::Identity());
+    d2d->DrawImage(flipPersp_.Get());
+    d2d->SetTransform(base);
+    flipPersp_->SetInput(0, nullptr);
+    if (flipBorder_) flipBorder_->SetInput(0, nullptr);
+}
+
+void Island::drawSkip(ID2D1DeviceContext* d2d, int button, float x, float y, float size, D2D1_COLOR_F c) {
+    // [M IMG_3036 по кадрам] «назад/вперёд», когда отпустили: передний треугольник сжимается к своему острию и гаснет, задний
+    // переезжает на его место (u^1.2 — разгон в начале), сзади вырастает новый — от точки чуть за своим основанием, тусклее, к
+    // концу разгорается; потом символ подпрыгивает (skipBounce_). Треугольники — половины символа SF (по середине «чернил»)
+    const int k = button == 0 ? 0 : 1;
+    const IslandIcon ic = button == 0 ? IslandIcon::Backward : IslandIcon::Forward;
+    const auto& mo = env_.cfg->motion().island;
+    size *= 1.0f + (float)skipBounce_[k].value();
+    const double el = skipAt_[k] ? (double)(GetTickCount64() - skipAt_[k]) / 1000.0 : 1e9;
+    const float u = (float)(el / std::max(0.01, mo.skipShift));
+    // Новый треугольник встаёт на место тусклее (skipDim) и разгорается (skipGlow)
+    const float glow = u < 1.0f ? 1.0f - (float)mo.skipDim : 1.0f - (float)mo.skipDim * (float)std::exp(-(el - mo.skipShift) / std::max(0.01, mo.skipGlow));
+    const char* sym = islandSymbol(ic);
+    if ((u >= 1.0f && glow > 0.995f) || reducedMotion() || !sym || !design().hasSymbols()) {
+        icon(d2d, ic, x, y, size, c);
+        return;
+    }
+    const D2D1_RECT_F ink = design().symbolInk(sym, D2D1::Point2F(x, y), size * kIslandSymbolScale, DWRITE_FONT_WEIGHT_MEDIUM, true);
+    const float d = button == 2 ? 1.0f : -1.0f; // куда смотрят острия
+    const float mid = (ink.left + ink.right) * 0.5f, tri = (ink.right - ink.left) * 0.5f, cy = (ink.top + ink.bottom) * 0.5f;
+    // Разрез — чуть ближе к заднему: основание переднего начинается на волос раньше середины, иначе его полоска уезжала с задним
+    const float cut = mid - d * 0.06f * tri, top = ink.top - size, bottom = ink.bottom + size;
+    const D2D1_RECT_F front = d > 0 ? D2D1::RectF(cut, top, ink.right + size, bottom) : D2D1::RectF(ink.left - size, top, cut, bottom);
+    const D2D1_RECT_F rear = d > 0 ? D2D1::RectF(ink.left - size, top, cut, bottom) : D2D1::RectF(cut, top, ink.right + size, bottom);
+    D2D1_MATRIX_3X2_F base;
+    d2d->GetTransform(&base);
+    auto piece = [&](const D2D1_RECT_F& clip, const D2D1_MATRIX_3X2_F& m, float a) {
+        if (a <= 0.003f) return;
+        d2d->SetTransform(m * base);
+        d2d->PushAxisAlignedClip(clip, D2D1_ANTIALIAS_MODE_ALIASED);
+        D2D1_COLOR_F cc = c;
+        cc.a *= a;
+        icon(d2d, ic, x, y, size, cc);
+        d2d->PopAxisAlignedClip();
+        d2d->SetTransform(base);
+    };
+    if (u >= 1.0f) { // переехали: передний — на месте, новый сзади разгорается
+        piece(front, D2D1::IdentityMatrix(), 1.0f);
+        piece(rear, D2D1::IdentityMatrix(), glow);
+        return;
+    }
+    const float out = std::pow(clamp01(1.0f - u / (float)mo.skipOut), 1.1f);
+    if (out > 0.12f) piece(front, D2D1::Matrix3x2F::Scale(out, out, D2D1::Point2F(d > 0 ? ink.right : ink.left, cy)), out);
+    piece(rear, D2D1::Matrix3x2F::Translation(d * tri * std::pow(u, 1.2f), 0), 1.0f);
+    const float in = clamp01((u - (float)mo.skipIn) / (1.0f - (float)mo.skipIn));
+    const float ax = (d > 0 ? ink.left : ink.right) - d * (float)mo.skipFrom * tri;
+    if (in > 0.01f) piece(rear, D2D1::Matrix3x2F::Scale(in, in, D2D1::Point2F(ax, cy)), in * (1.0f - (float)mo.skipDim * in));
+}
+
 void Island::wave(ID2D1DeviceContext* d2d, float right, float cy, float maxH, float bar, float gap, float alpha) {
     const int n = std::clamp((int)env_.cfg->theme().island.waveBars, 1, kMaxBars);
     float x = right - ((float)n * bar + (float)(n - 1) * gap);
@@ -1393,7 +1539,9 @@ void Island::drawMediaPage(ID2D1DeviceContext* d2d, const RectF& r, float q, boo
     // [M iOS 27, IMG_3028] на паузе обложка плеера меньше и темнее (баннер новой песни — какая есть)
     const float dim = peek ? 1.0f : pausedDim(false);
     const RectF artNow = peek ? g.art : pausedArt(g.art, false);
-    if (!heroArt_) { // сквозь смену вида обложку рисует остров (drawHeroArt)
+    if (!heroArt_ && !peek && flipping_) { // [M IMG_3036] новая песня — обложка переворачивается
+        drawArtFlip(d2d, artNow, ar_r, a0 * dim);
+    } else if (!heroArt_) { // сквозь смену вида обложку рисует остров (drawHeroArt)
         if (fade < 0.995f && artOld_) art(d2d, artOld_.Get(), artNow, ar_r, a0 * dim);
         art(d2d, art_.Get(), artNow, ar_r, a0 * dim * (art_ ? fade : 1.0f));
     }
@@ -1468,8 +1616,7 @@ void Island::drawMediaPage(ID2D1DeviceContext* d2d, const RectF& r, float q, boo
             const float s1 = px(t.controlPlaySize) * gs * (swapping && !held ? 1.0f : k);
             icon(d2d, shownPlaying_ ? IslandIcon::Pause : IslandIcon::Play, bx, cy, s1, withAlpha(Color{c.r, c.g, c.b, c.a}, ga));
         } else {
-            const IslandIcon ic = i == 0 ? IslandIcon::Backward : i == 2 ? IslandIcon::Forward : media_.playing ? IslandIcon::Pause : IslandIcon::Play;
-            icon(d2d, ic, bx, cy, size, c);
+            drawSkip(d2d, i, bx, cy, size, c);
         }
     }
     // [M IMG_3028] справа от кнопок — вывод звука (у Apple — AirPlay): меню «Звук» с устройствами и громкостью

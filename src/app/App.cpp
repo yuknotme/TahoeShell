@@ -2972,6 +2972,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
                 // раскрыта музыка, — синяя точка у колокольчика
                 if (opts_.islandDemo) {
                     // Живая проверка: остров как в жизни — свёрнут, страницы ждут курсора; «peek» — песня сменится сама
+                    island_.testSetDemo(true);
                     if (v == L"peek") SetTimer(wnd_, kTimerDemoPeek, 2500, nullptr);
                 } else if (v == L"tabs") {
                     island_.testOpen(V::Expanded, P::Media);

@@ -147,7 +147,7 @@ void drawIslandIcon(ID2D1DeviceContext* d2d, ID2D1Factory1* f, IslandIcon icon, 
     // глифа, как у Apple: «▶», «◀◀ ▶▶» в круге подсветки — по оптическому центру, а не по «чернилам» (иначе кажутся сдвинутыми),
     // динамик не прыгает, когда пропадают «волны»
     if (const char* sym = islandSymbol(icon, level); sym && design().hasSymbols() && design().symbolCode(sym)) {
-        design().drawSymbol(d2d, sym, c, size * 0.86f, b, weight > 1.05f ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_MEDIUM, true);
+        design().drawSymbol(d2d, sym, c, size * kIslandSymbolScale, b, weight > 1.05f ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_MEDIUM, true);
         return;
     }
     const Pen pen{d2d, f, b, c, size, std::max(1.0f, size * 0.085f * weight)};

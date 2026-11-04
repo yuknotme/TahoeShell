@@ -4560,6 +4560,21 @@ void App::startSelfTest() {
         islandClick(island_.testPoint("art"));
         check(island_.testLog().find("open") != std::string::npos, "the artwork opens the player");
         islandClick(island_.testPoint("play")); // музыка снова играет
+        // [M IMG_3036] новая песня, пока плеер на виду, — обложка переворачивается (кадры переворота рисуются: 04.11 эффект с
+        // отвязанным входом ронял весь кадр — остров пропадал)
+        MediaState two = islandSong(L"Песня два");
+        two.artworkSerial = 2;
+        island_.testSetMedia(two);
+    }});
+    S.push_back({150, [=]() mutable {
+        check(island_.testFlipping(), "a new song while the player is open — the artwork flips");
+        islandShoot(L"island-flip.png");
+    }});
+    S.push_back({1100, [=]() mutable {
+        check(!island_.testFlipping() && island_.view() == Island::View::Expanded, "the flip ends by itself, the player stays open");
+        island_.testSetMedia(islandSong(L"Песня один"));
+    }});
+    S.push_back({1100, [=]() mutable {
         island_.testShelfAdd({exeDir() + L"\\TahoeShell.exe", opts_.configDir, opts_.configDir + L"\\theme.json"});
     }});
     S.push_back({500, [=]() mutable {
