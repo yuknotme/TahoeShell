@@ -754,7 +754,7 @@ struct IslandTheme {
     float shoulder = 8;
     float radiusCompact = 11;
     float radiusBanner = 48;   // [M iOS 27] один угол на все раскрытые виды; ниже двойного — капсула
-    float radiusNotice = 26;   // баннер уведомления — карточка с умеренными углами, не капсула [A баннеры iOS / macOS]
+    float radiusNotice = 48;   // баннер уведомления: угол — как у раскрытого (при раскрытии углы не меняются)
     float bannerHoverGrow = 0.03f; // баннер под курсором подрастает на эту долю (как капсула при наведении)
     float radiusExpanded = 48;
     float gapPadding = 12;

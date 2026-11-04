@@ -494,6 +494,15 @@ private:
     };
     HeroGeom heroGeom(View v, int sub, const RectF& s) const;
     void drawHeroArt(ID2D1DeviceContext* d2d, const std::function<void(float blurPx, const std::function<void()>&)>& paint);
+    float heroProgress() const; // доля пути формы от прежнего вида к новому (как едут края)
+    // Баннер уведомления раскрылся в список: значок, имя, текст и «когда» едут с краями формы в свою строку списка (heroRow_),
+    // как обложка у плеера; пока едут, их рисует остров, а не баннер и не строка
+    bool heroNotice_ = false, heroNotes_ = false;
+    int heroRow_ = 0;
+    Notice heroNote_;
+    void drawHeroNotice(ID2D1DeviceContext* d2d, const std::function<void(float blurPx, const std::function<void()>&)>& paint);
+    // Размер формы под курсором: капсула и баннер подрастают (наведение); без «толчка» и нажатия
+    void grownSize(View v, float& w, float& h) const;
     Shape pendingShape_{};
     double pendingWait_ = -1;      // сворачивание ждёт, пока уйдёт содержимое (сколько уже ждём, с; < 0 — не ждём)
     std::vector<Layer> layers_;

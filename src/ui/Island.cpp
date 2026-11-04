@@ -252,17 +252,29 @@ float Island::shapeProgress() const {
 
 RectF Island::shapeRect() const {
     const auto& t = env_.cfg->theme().island;
-    const bool compactView = view_ == View::Idle || view_ == View::Compact || view_ == View::Hud;
-    const float grow = compactView ? clamp01((float)hover_.value()) : 0.0f;
     const float squeeze = 1.0f - (1.0f - t.squeeze) * clamp01((float)press_.value());
     const float bump = (float)bump_.value(); // «толчок»: вырез на миг раздаётся и возвращается
-    // Баннер под курсором подрастает (на пружине наведения — с лёгким перелётом): видно, что он отзывается [04.11: «навёлся —
-    // ничего не происходит, непонятно»]
-    const float bannerGrow = view_ == View::Banner ? 1.0f + t.bannerHoverGrow * std::max(0.0f, (float)hover_.value()) : 1.0f;
-    const float w = std::max(1.0f, ((float)w_.value() * bannerGrow + px(t.hoverGrowWidth) * (grow + bump)) * squeeze);
-    const float h = std::max(0.0f, ((float)h_.value() * bannerGrow + px(t.hoverGrowHeight) * (grow + bump) + (float)std::min(0.0, swipeY_.value())) * squeeze);
+    float gw = (float)w_.value(), gh = (float)h_.value();
+    grownSize(view_, gw, gh);
+    const float w = std::max(1.0f, (gw + px(t.hoverGrowWidth) * bump) * squeeze);
+    const float h = std::max(0.0f, (gh + px(t.hoverGrowHeight) * bump + (float)std::min(0.0, swipeY_.value())) * squeeze);
     const float cx = centerX() + (float)swipeX_.value();
     return RectF{cx - w * 0.5f, 0, w, h};
+}
+
+void Island::grownSize(View v, float& w, float& h) const {
+    // Капсула под курсором раздаётся на hoverGrow*, баннер — на долю bannerHoverGrow (на пружине наведения — с лёгким
+    // перелётом): видно, что отзывается [04.11: «навёлся — ничего не происходит, непонятно»]
+    const auto& t = env_.cfg->theme().island;
+    const float hv = (float)hover_.value();
+    if (v == View::Idle || v == View::Compact || v == View::Hud) {
+        w += px(t.hoverGrowWidth) * clamp01(hv);
+        h += px(t.hoverGrowHeight) * clamp01(hv);
+    } else if (v == View::Banner) {
+        const float k = 1.0f + t.bannerHoverGrow * std::max(0.0f, hv);
+        w *= k;
+        h *= k;
+    }
 }
 
 float Island::topGap() const { return std::round(px(env_.cfg->theme().island.capsuleGap)); }
@@ -667,6 +679,29 @@ void Island::retarget() {
         heroFrom_ = shapeView_;
         heroFromSub_ = shapeSub_;
         heroFromShape_ = aim;
+        // Под курсором прежний вид был подросшим (капсула, баннер): у нового подроста нет — форма едет с того размера, что на
+        // экране [M запись 04.11 14:06: баннер в начале раскрытия сжимался на свои 3 % и только потом рос]
+        float w0 = (float)w_.value(), h0 = (float)h_.value(), w1 = w0, h1 = h0;
+        grownSize(shapeView_, w0, h0);
+        grownSize(view_, w1, h1);
+        if (std::abs(w0 - w1) > 0.25f || std::abs(h0 - h1) > 0.25f) {
+            const double vw = w_.velocity(), vh = h_.velocity();
+            w_.snap(w_.value() + (w0 - w1));
+            h_.snap(h_.value() + (h0 - h1));
+            w_.setVelocity(vw);
+            h_.setVelocity(vh);
+        }
+        // Баннер уведомления → список: его содержимое едет в свою строку
+        heroNotice_ = false;
+        const Banner* from = shapeView_ == View::Banner ? bannerById(shapeSub_) : nullptr;
+        if (from && from->kind == BannerKind::Notice && view_ == View::Expanded && (Page)sub_ == Page::Notices) {
+            for (size_t i = 0; i < history_.size() && i < (size_t)t.notesRows; ++i)
+                if (history_[i].n.id == from->notice.id) {
+                    heroNotice_ = true;
+                    heroRow_ = (int)i;
+                    heroNote_ = from->notice;
+                }
+        }
     }
     shapeTrack_ = view_ == View::Banner && heroMedia(view_, sub_);
     const bool inPlace = (view_ == shapeView_ && (sub_ == shapeSub_ || view_ == View::Expanded) && view_ != View::None) || swap;
@@ -1123,6 +1158,15 @@ void Island::onTimer(UINT_PTR id) {
             openExpanded(view_ == View::Compact ? pageFor(primary()) : pageFor(Act::None));
         // Баннер: уведомление — во весь список уведомлений, новая песня — в плеер (сначала вид, потом баннер прочь, как по нажатию)
         if (Page page = Page::Media; inside_ && !expanded_ && view_ == View::Banner && bannerPage(page)) {
+            // [M запись 04.11 14:06] навели на одно уведомление — в списке первым было другое: программа уже сняла показанное
+            // (Telegram заменяет свои уведомления), а баннер его ещё показывал. Показанное — в списке, по времени
+            if (page == Page::Notices && !banners_.empty()) {
+                const Notice& n = banners_.front().notice;
+                if (std::none_of(history_.begin(), history_.end(), [&](const NoticeRow& r) { return r.n.id == n.id; })) {
+                    auto at = std::find_if(history_.begin(), history_.end(), [&](const NoticeRow& r) { return r.n.time < n.time; });
+                    history_.insert(at, NoticeRow{n});
+                }
+            }
             openExpanded(page);
             dismissBanner();
         }
@@ -1764,6 +1808,7 @@ void Island::testNotice(const Notice& in) {
     if (n.time <= 0) // время не сообщили — пришло сейчас
         n.time = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     rememberApp(n);
+    history_.erase(std::remove_if(history_.begin(), history_.end(), [&](const NoticeRow& r) { return r.n.id == n.id; }), history_.end());
     history_.insert(history_.begin(), NoticeRow{n});
     if (history_.size() > 20) history_.resize(20);
     // Пришло, пока раскрыта другая страница, — синяя точка на значке уведомлений в переключателе

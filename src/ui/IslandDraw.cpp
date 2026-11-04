@@ -1258,15 +1258,25 @@ void Island::drawContent(ID2D1DeviceContext* d2d, float) {
     };
     const bool reduced = reducedMotion();
     // Обложка сквозь смену капсулы с музыкой и плеера: пока форма едет или новый вид ещё проявляется — её рисует остров
-    heroArt_ = false;
-    if (heroPair_ && !reduced && heroMedia(view_, sub_)) {
+    heroArt_ = heroNotes_ = false;
+    {
         bool settled = w_.resting() && h_.resting();
         for (const Layer& l : layers_)
             if (!l.leaving && l.view == view_ && l.sub == sub_ && l.presence.value() < 0.98) settled = false;
         for (const Layer& l : layers_)
             if (l.leaving && l.presence.value() > 0.02) settled = false;
-        if (settled) heroPair_ = false;
-        else heroArt_ = true;
+        if (heroPair_ && !reduced && heroMedia(view_, sub_)) {
+            if (settled) heroPair_ = false;
+            else heroArt_ = true;
+        }
+        // Баннер уведомления → список: пока едут края, содержимое баннера едет в свою строку (как обложка у плеера)
+        if (heroNotice_ && !reduced && view_ == View::Expanded && page_ == Page::Notices && heroRow_ < (int)history_.size() &&
+            history_[heroRow_].n.id == heroNote_.id) {
+            if (settled) heroNotice_ = false;
+            else heroNotes_ = true;
+        } else {
+            heroNotice_ = false;
+        }
     }
     for (Layer& l : layers_) {
         const float q = clamp01((float)l.presence.value());
@@ -1282,6 +1292,11 @@ void Island::drawContent(ID2D1DeviceContext* d2d, float) {
         D2D1_MATRIX_3X2_F base;
         d2d->GetTransform(&base);
         drawHeroArt(d2d, [&](float blurPx, const std::function<void()>& fn) { paint(blurPx, base, fn); });
+    }
+    if (heroNotes_) {
+        D2D1_MATRIX_3X2_F base;
+        d2d->GetTransform(&base);
+        drawHeroNotice(d2d, [&](float blurPx, const std::function<void()>& fn) { paint(blurPx, base, fn); });
     }
     // Шапка раскрытого — поверх страниц, без масштаба (приколота к углу формы); проявляется из размытия вместе с первой страницей
     if (const float hs = clamp01((float)headerShow_.value()); hs > 0.004f) {
@@ -1328,14 +1343,62 @@ Island::HeroGeom Island::heroGeom(View v, int sub, const RectF& s) const {
     return g;
 }
 
+float Island::heroProgress() const {
+    // По доле пути высоты формы (та же пружина, что у формы: содержимое едет вместе с краями); куда — цель формы
+    // (сворачивание, ждущее уходящее содержимое, — его цель ещё в pendingShape_)
+    const RectF s = shapeRect();
+    const Shape to = pendingWait_ >= 0 ? pendingShape_ : Shape{(float)w_.target(), (float)h_.target(), (float)radius_.target()};
+    const float h0 = heroFromShape_.h, h1 = to.h, w0 = heroFromShape_.w, w1 = to.w;
+    return std::abs(h1 - h0) > 1 ? clamp01((s.h - h0) / (h1 - h0)) : std::abs(w1 - w0) > 1 ? clamp01((s.w - w0) / (w1 - w0)) : 1.0f;
+}
+
+void Island::drawHeroNotice(ID2D1DeviceContext* d2d, const std::function<void(float blurPx, const std::function<void()>&)>& paint) {
+    // Как в drawBanner и drawNoticesPage: баннер — значок на поле, посередине высоты баннера, имя 14 и текст 13; строка — значок
+    // rowIcon на поле, имя 13 и текст 12. Между ними — по доле пути формы, размер шрифта — масштабом (кэш текста — по кеглю)
+    const auto& t = env_.cfg->theme().island;
+    const RectF s = shapeRect();
+    const float p = heroProgress(), m = px(t.margin);
+    const Notice& n = heroNote_;
+    const float bcy = std::round(px(t.bannerHeight)) * 0.5f, bis = px(t.iconBanner);
+    const RectF rr = rowRect(RectF{s.x, 0, s.w, s.h}, heroRow_);
+    const float ris = px(t.rowIcon);
+    const RectF ir{s.x + m, lerp(bcy - bis * 0.5f, rr.cy() - ris * 0.5f, p), lerp(bis, ris, p), lerp(bis, ris, p)};
+    const float cy = lerp(bcy, rr.cy(), p);
+    const float tx = ir.right() + px(12);
+    const float right = lerp(s.right() - m, rr.right() - px(8), p);
+    const float ks = lerp(1.0f, 13.0f / 14.0f, p), kb = lerp(1.0f, 12.0f / 13.0f, p);
+    const std::wstring title = n.title.empty() ? n.app : n.title;
+    const std::wstring body = t.notifyPreview && !n.body.empty() ? n.body : n.app;
+    const float titleY = cy - lerp(px(18), px(17), p), bodyY = cy + px(1);
+    paint(px(1.5f) * std::sin(3.14159265f * p), [&] {
+        ID2D1Bitmap1* app = appIcon(n);
+        const float fill = lerp(1.18f, 1.15f, p);
+        if (!drawPhoto(d2d, n, app, ir, fill, 1.0f)) {
+            if (app) {
+                const float fs = ir.w * fill;
+                d2d->DrawBitmap(app, D2D1::RectF(ir.cx() - fs * 0.5f, ir.cy() - fs * 0.5f, ir.cx() + fs * 0.5f, ir.cy() + fs * 0.5f), 1.0f,
+                                D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+            } else {
+                icon(d2d, IslandIcon::Bell, ir.cx(), ir.cy(), ir.w * 0.5f, white(0.7f));
+            }
+        }
+        D2D1_MATRIX_3X2_F base;
+        d2d->GetTransform(&base);
+        const float timeW = px(48), tw = right - timeW - px(4) - tx, bw = right - tx;
+        d2d->SetTransform(D2D1::Matrix3x2F::Scale(ks, ks, D2D1::Point2F(tx, titleY)) * base);
+        text(d2d, title, tx, titleY, tw / ks, 14, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(1));
+        d2d->SetTransform(D2D1::Matrix3x2F::Scale(kb, kb, D2D1::Point2F(tx, bodyY)) * base);
+        text(d2d, body, tx, bodyY, bw / kb, 13, DWRITE_FONT_WEIGHT_REGULAR, white(lerp(0.65f, 0.6f, p)), true);
+        d2d->SetTransform(base);
+        text(d2d, agoText(n.time), right - timeW, cy - px(17), timeW, t.captionSize, DWRITE_FONT_WEIGHT_REGULAR, white(0.45f), false, TextAlign::Trailing);
+    });
+}
+
 void Island::drawHeroArt(ID2D1DeviceContext* d2d, const std::function<void(float blurPx, const std::function<void()>&)>& paint) {
     // Где обложка у прежнего вида и где у нового — от нынешней формы; между ними — по доле пути высоты формы (та же пружина,
     // что у формы: обложка едет вместе с краями). Посередине пути — чуть размыта, как у Apple
     const RectF s = shapeRect();
-    // Куда — цель формы (сворачивание, ждущее уходящее содержимое, — его цель ещё в pendingShape_)
-    const Shape to = pendingWait_ >= 0 ? pendingShape_ : Shape{(float)w_.target(), (float)h_.target(), (float)radius_.target()};
-    const float h0 = heroFromShape_.h, h1 = to.h, w0 = heroFromShape_.w, w1 = to.w;
-    const float p = std::abs(h1 - h0) > 1 ? clamp01((s.h - h0) / (h1 - h0)) : std::abs(w1 - w0) > 1 ? clamp01((s.w - w0) / (w1 - w0)) : 1.0f;
+    const float p = heroProgress();
     const HeroGeom a = heroGeom(heroFrom_, heroFromSub_, s), b = heroGeom(view_, sub_, s);
     const RectF ar{lerp(a.art.x, b.art.x, p), lerp(a.art.y, b.art.y, p), lerp(a.art.w, b.art.w, p), lerp(a.art.h, b.art.h, p)};
     const float radius = lerp(a.radius, b.radius, p), dim = lerp(a.dim, b.dim, p);
@@ -1888,6 +1951,7 @@ void Island::drawNoticesPage(ID2D1DeviceContext* d2d, const RectF& r, float q) {
         const RectF rr = rowRect(r, (int)i);
         if (rr.bottom() < top || rr.y > r.h) continue;
         NoticeRow& row = history_[i];
+        if (heroNotes_ && (int)i == heroRow_) continue; // её содержимое едет из баннера (drawHeroNotice)
         const float a = stage(q, 1 + std::min((int)i, 5)) * clamp01((float)row.appear.value());
         const bool hot = (hot_.kind == Hit::Row || hot_.kind == Hit::RowClose) && hot_.index == (int)i;
         // Под курсором — плоская подложка, как у плиток полки (стекло — у кнопок); у углов карточки — концентрично им [M запись
@@ -2215,6 +2279,7 @@ void Island::drawBanner(ID2D1DeviceContext* d2d, const RectF& r, float q, int id
         // [A] Как уведомление iOS: значок программы (у сообщений — фото отправителя со значком в углу), заголовок и текст;
         // справа сверху — когда. Ещё уведомления той же программы — красный кружок с числом на значке
         const Notice& n = b.notice;
+        if (heroNotes_ && n.id == heroNote_.id) break; // едет в строку списка (drawHeroNotice)
         const RectF ir{r.x + m, cy - is * 0.5f, is, is};
         ID2D1Bitmap1* app = appIcon(n);
         const float fill = 1.18f; // у плитки Apple — поля сетки
