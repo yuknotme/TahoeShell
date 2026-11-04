@@ -279,8 +279,12 @@ void Island::grownSize(View v, float& w, float& h) const {
 
 float Island::bannerScale() const {
     // [пользователь 04.11, запись 14:24: росла только ширина — «расширяется влево и вправо, странно»] баннер под курсором — чуть
-    // больше весь, во все стороны: форма от своей середины, содержимое тем же масштабом
-    return view_ == View::Banner ? 1.0f + env_.cfg->theme().island.bannerHoverGrow * std::max(0.0f, (float)hover_.value()) : 1.0f;
+    // больше весь, во все стороны: форма от своей середины, содержимое тем же масштабом. Только у баннеров без кнопок
+    // (уведомление, новая песня): стеклянные круги кнопок рисуются отдельно и не растут — у снимка экрана и загрузки значки
+    // уезжали из своих кругов [M запись 04.11 14:40]
+    const Banner* b = view_ == View::Banner ? bannerById(sub_) : nullptr;
+    if (!b || (b->kind != BannerKind::Notice && b->kind != BannerKind::Track)) return 1.0f;
+    return 1.0f + env_.cfg->theme().island.bannerHoverGrow * std::max(0.0f, (float)hover_.value());
 }
 
 float Island::topGap() const { return std::round(px(env_.cfg->theme().island.capsuleGap)); }
@@ -690,7 +694,8 @@ void Island::retarget() {
         // Под курсором прежний вид был подросшим (капсула, баннер): у нового подроста нет — форма едет с того размера, что на
         // экране [M запись 04.11 14:06: баннер в начале раскрытия сжимался на свои 3 % и только потом рос]
         float w0 = (float)w_.value(), h0 = (float)h_.value(), w1 = w0, h1 = h0;
-        heroScale_ = shapeView_ == View::Banner ? 1.0f + t.bannerHoverGrow * std::max(0.0f, (float)hover_.value()) : 1.0f;
+        const Banner* was = shapeView_ == View::Banner ? bannerById(shapeSub_) : nullptr;
+        heroScale_ = was && (was->kind == BannerKind::Notice || was->kind == BannerKind::Track) ? 1.0f + t.bannerHoverGrow * std::max(0.0f, (float)hover_.value()) : 1.0f;
         if (shapeView_ == View::Banner) w0 *= heroScale_, h0 *= heroScale_;
         else grownSize(shapeView_, w0, h0);
         grownSize(view_, w1, h1);
