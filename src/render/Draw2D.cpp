@@ -26,24 +26,41 @@ ComPtr<ID2D1PathGeometry> makeSquircle(ID2D1Factory1* factory, float size, float
 }
 
 ComPtr<ID2D1PathGeometry> makeContinuousRect(ID2D1Factory1* factory, D2D1_RECT_F r, float radius, float exponent, int corners) {
+    // Как было: один радиус — не больше половины меньшей стороны, и у части углов тоже
+    radius = std::max(0.0f, std::min(radius, std::min(r.right - r.left, r.bottom - r.top) * 0.5f));
+    const float radii[4] = {corners & 1 ? radius : 0, corners & 2 ? radius : 0, corners & 4 ? radius : 0, corners & 8 ? radius : 0};
+    return makeContinuousRect(factory, r, radii, exponent);
+}
+
+ComPtr<ID2D1PathGeometry> makeContinuousRect(ID2D1Factory1* factory, D2D1_RECT_F r, const float radii[4], float exponent) {
     ComPtr<ID2D1PathGeometry> geo;
     if (FAILED(factory->CreatePathGeometry(&geo))) return geo;
     ComPtr<ID2D1GeometrySink> sink;
     geo->Open(&sink);
-    const float rad = std::max(0.0f, std::min(radius, std::min(r.right - r.left, r.bottom - r.top) * 0.5f));
+    // У каждого угла свой радиус; соседние вместе — не больше стороны (у одинаковых — не больше половины меньшей стороны)
+    const float w = r.right - r.left, h = r.bottom - r.top;
+    float rad[4];
+    for (int k = 0; k < 4; ++k) rad[k] = std::max(0.0f, std::min(radii[k], std::min(w, h)));
+    auto fitPair = [](float& a, float& b, float side) {
+        if (a + b > side && a + b > 0) {
+            const float k = side / (a + b);
+            a *= k, b *= k;
+        }
+    };
+    fitPair(rad[0], rad[1], w), fitPair(rad[3], rad[2], w), fitPair(rad[0], rad[3], h), fitPair(rad[1], rad[2], h);
     const double e = 2.0 / std::max(1.0f, exponent);
     const int steps = 16;
     // Углы по часовой стрелке: центр скругления и направления осей (dx, dy — от центра к краям)
-    struct Corner { float cx, cy, sx, sy; double a0; int bit; };
-    const Corner cs[4] = {{r.left + rad, r.top + rad, -1, -1, kPi, 1},
-                          {r.right - rad, r.top + rad, 1, -1, kPi * 1.5, 2},
-                          {r.right - rad, r.bottom - rad, 1, 1, 0, 4},
-                          {r.left + rad, r.bottom - rad, -1, 1, kPi * 0.5, 8}};
+    struct Corner { float cx, cy, sx, sy; double a0; };
+    const Corner cs[4] = {{r.left + rad[0], r.top + rad[0], -1, -1, kPi},
+                          {r.right - rad[1], r.top + rad[1], 1, -1, kPi * 1.5},
+                          {r.right - rad[2], r.bottom - rad[2], 1, 1, 0},
+                          {r.left + rad[3], r.bottom - rad[3], -1, 1, kPi * 0.5}};
     const D2D1_POINT_2F sharp[4] = {{r.left, r.top}, {r.right, r.top}, {r.right, r.bottom}, {r.left, r.bottom}};
     bool begun = false;
     for (int k = 0; k < 4; ++k) {
         const Corner& c = cs[k];
-        if (!(corners & c.bit) || rad <= 0.01f) {
+        if (rad[k] <= 0.01f) {
             if (!begun) sink->BeginFigure(sharp[k], D2D1_FIGURE_BEGIN_FILLED), begun = true;
             else sink->AddLine(sharp[k]);
             continue;
@@ -53,8 +70,8 @@ ComPtr<ID2D1PathGeometry> makeContinuousRect(ID2D1Factory1* factory, D2D1_RECT_F
             const double t = (double)i / steps * kPi * 0.5;
             const double u = c.a0 + t;
             const double cu = std::cos(u), su = std::sin(u);
-            const float x = c.cx + (float)(rad * std::copysign(std::pow(std::abs(cu), e), cu));
-            const float y = c.cy + (float)(rad * std::copysign(std::pow(std::abs(su), e), su));
+            const float x = c.cx + (float)(rad[k] * std::copysign(std::pow(std::abs(cu), e), cu));
+            const float y = c.cy + (float)(rad[k] * std::copysign(std::pow(std::abs(su), e), su));
             const D2D1_POINT_2F p{x, y};
             if (!begun) sink->BeginFigure(p, D2D1_FIGURE_BEGIN_FILLED), begun = true;
             else sink->AddLine(p);

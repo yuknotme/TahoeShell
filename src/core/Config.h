@@ -717,6 +717,7 @@ struct IslandTheme {
     float volumeFineStep = 0.015625f; // [A] macOS: ⌥⇧ — четверть шага (64 шага)
     std::vector<std::wstring> notifyBlocked; // AUMID программ, чьи уведомления остров не показывает
     Color orange{1.0f, 0.624f, 0.039f, 1}, green{0.188f, 0.82f, 0.345f, 1}, red{1.0f, 0.271f, 0.227f, 1}, blue{0.039f, 0.518f, 1.0f, 1}; // [A] системные цвета (тёмное)
+    Color timerOrange{0.996f, 0.529f, 0.157f, 1}; // [M iOS 27, IMG_3027] оранжевый таймера (цифры, деления, кнопки) — краснее системного
     float compactHeight = 24;
     float activeHeight = 30;  // капсула с делом (музыка, таймер, загрузка, подсказки) — выше пустой
     float capsuleGap = 4; // «Остров 2.0»: зазор от верха экрана до формы (0 — прежний вырез у края с «плечами»)
@@ -736,24 +737,26 @@ struct IslandTheme {
     float chargeBattery = 28; // и батарейка в ней
     float peekWidth = 300;
     float peekHeight = 80;
-    float mediaWidth = 300;
+    float mediaWidth = 330;
     float mediaHeight = 162;
     float shelfWidth = 472, shelfMinWidth = 260;
     float shelfHeight = 128;
     float notesWidth = 420;
     float notesRow = 52;
     float notesRows = 3;
-    float timerWidth = 300;
-    float timerHeight = 104;
-    float pickerHeight = 80;
+    float timerWidth = 330;
+    float timerHeight = 72;
+    float pickerHeight = 145;
     float dropWidth = 300;  // приём файлов: капсула по содержимому, не шире
     float dropHeight = 56;
     float overflow = 48;
     float hiddenScale = 0.7f;
     float shoulder = 8;
     float radiusCompact = 11;
-    float radiusBanner = 25;   // концентрично: значок (угол 9) + поле 16
-    float radiusExpanded = 28; // концентрично: обложка (угол 12) + поле 16
+    float radiusBanner = 48;   // [M iOS 27] один угол на все раскрытые виды; ниже двойного — капсула
+    float radiusNotice = 48;   // баннер уведомления: угол — как у раскрытого (при раскрытии углы не меняются)
+    float bannerHoverGrow = 0.04f; // баннер под курсором — больше весь на эту долю, от середины (форма и содержимое)
+    float radiusExpanded = 48;
     float gapPadding = 12;
     float margin = 16;
     float hoverGrowWidth = 5;
@@ -784,10 +787,15 @@ struct IslandTheme {
     float artCompactRadius = 5.5f;
     float artCompactInset = 6;   // обложка в капсуле — от торца (значки — в центре полукруга, artCompactX)
     float artCompactX = 4;
-    float artRim = 0.08f;        // тонкая светлая кромка обложки: тёмная не сливается с чёрным
-    float art = 52;
-    float artRadius = 12;
-    float progressGap = 20, controlsGap = 38; // плеер: полоса — под обложкой, кнопки — под полосой
+    float artRim = 0;            // тонкая светлая кромка обложки (у Apple её нет — 0)
+    float art = 53;
+    float artRadius = 13.4f;
+    // На паузе обложка меньше и темнее: в плеере и в капсуле — свои доли
+    float artPausedScale = 0.805f, artPausedDim = 0.46f, artCompactPausedScale = 0.82f, artCompactPausedDim = 0.55f;
+    // Переворот обложки при смене песни: перспектива — глубина в сторонах обложки; размытие прежней на ребре и новой сразу
+    // после ребра, px; свет новой (прибавка к яркости, доля белого)
+    float flipDepth = 32, flipBlurOld = 0.8f, flipBlurNew = 2.5f, flipWash = 0.28f;
+    float progressGap = 20, controlsGap = 34; // плеер: полоса — под обложкой, кнопки — под полосой
     float textGap = 12;
     float titleSize = 13;
     float subtitleSize = 12;
@@ -795,32 +803,32 @@ struct IslandTheme {
     float textLineGap = 2;
     float titleFade = 14;  // бегущее название тает у края, за которым спрятан текст
     float marqueeGap = 32; // бегущая строка: промежуток, после которого снова начало названия
-    float waveBars = 5;
+    float waveBars = 6;
     float waveCompactX = 12;
     float waveCompactHeight = 14;
     float waveCompactBar = 3;
     float waveCompactGap = 2.5f;
-    float waveHeight = 16;
-    float waveBar = 2.5f;
-    float waveGap = 2;
+    float waveHeight = 21;
+    float waveBar = 1.9f;
+    float waveGap = 1.5f;
     float waveFloorDb = -62;
     float waveRangeDb = 52;
     float waveTiltDb = 3;
     float waveGamma = 1.2f;
     float waveMinRange = 0.12f;
-    float progressHeight = 4;
-    float progressHeightHover = 7;
+    float progressHeight = 5.5f;
+    float progressHeightHover = 8;
     float progressHit = 12;
     float timeSize = 10;
-    float timeWidth = 34;
-    float timeGap = 8;
-    float controlSkipDX = 54;
-    float controlPlaySize = 30;
-    float controlSkipSize = 28;
-    float controlHit = 24;
-    float pressScale = 0.86f;
+    float timeWidth = 26;
+    float timeGap = 6;
+    float controlSkipDX = 64;
+    float controlPlaySize = 37;
+    float controlSkipSize = 24.5f;
+    float controlHit = 19;
+    float pressScale = 0.82f;
     float buttonPressGrow = 0.14f, buttonGlow = 0.42f, buttonPressGlow = 0.6f;
-    float hoverCircle = 0.12f;
+    float hoverCircle = 0.09f;
     float disabledAlpha = 0.3f;
     float button = 32;
     float buttonIcon = 14;
@@ -851,13 +859,29 @@ struct IslandTheme {
     // Распознавание текста: картинка увеличивается в ocrScale раз (мелкий текст экрана Windows читает плохо); запись —
     // кадров в секунду MP4 и GIF, ширина GIF не больше recordGifWidth
     float ocrScale = 2, recordFps = 30, recordGifFps = 15, recordGifWidth = 960;
-    float timerBig = 34;
+    float timerBig = 33;
     float ring = 2.6f;
     float timerRingWidth = 4;
     float hudBar = 100;
     float hudBarHeight = 5;
     float hudIcon = 17;
     float dot = 6;
+    // [M iOS 27, записи пользователя IMG_3027/3028, × 0.8: плеер iPhone 412 × 203 pt ↔ наш 330 × 162] раскрытый плеер
+    float mediaInset = 18, mediaTop = 19, mediaTextGap = 15, mediaTitle = 14, mediaArtist = 14;
+    float plateRadius = 12;      // подложки плиток полки и строк уведомлений (не концентрично карточке — как у Apple)
+    float peekArtRadius = 12, shotThumbRadius = 10;
+    // Таймер iOS 27: выбор времени — линейка (деление на минуту, подписи через 5, указатель посередине), «Запустить таймер»
+    // слева внизу, крупное время справа; идёт — капсула: пауза и отмена слева, «Таймер» и время справа
+    float rulerPitch = 8, rulerTick = 2.4f, rulerTickY = 48.5f, rulerTickH = 27.5f, rulerLabelSize = 12, rulerLabelY = 37;
+    float rulerPointerY = 81.5f, rulerPointerW = 9.6f, rulerPointerH = 8.5f, rulerFade = 34, rulerDim = 0.36f, rulerMax = 120,
+          rulerDefault = 15;
+    // Горящее деление [M IMG_3027]: к цвету прибавляется свет rulerLit × вспышку (сначала желтеет, потом белеет), вокруг — ореол:
+    // гауссово пятно с сигмой rulerHalo, яркость rulerHaloAlpha, цвет rulerHaloColor
+    Color rulerLit{2.6f, 1.65f, 0.85f, 1}, rulerHaloColor{1.0f, 0.79f, 0.64f, 1};
+    float rulerHalo = 5.3f, rulerHaloAlpha = 1.05f;
+    float startX = 20, startY = 93, startH = 32, startPad = 16, startText = 14, startFill = 0.14f;
+    float timeRight = 25, pickBaseline = 121, runBaseline = 47, runLabel = 14;
+    float runButton = 40, runFirstX = 34, runGap = 6, runGlyph = 19, runTint = 0.31f, runFill = 0.18f;
 
     template <class F> void eachFloat(F&& f) {
         f("compactHeight", compactHeight);
@@ -897,6 +921,8 @@ struct IslandTheme {
         f("shoulder", shoulder);
         f("radiusCompact", radiusCompact);
         f("radiusBanner", radiusBanner);
+        f("radiusNotice", radiusNotice);
+        f("bannerHoverGrow", bannerHoverGrow);
         f("radiusExpanded", radiusExpanded);
         f("gapPadding", gapPadding);
         f("margin", margin);
@@ -935,6 +961,14 @@ struct IslandTheme {
         f("artRim", artRim);
         f("art", art);
         f("artRadius", artRadius);
+        f("artPausedScale", artPausedScale);
+        f("artPausedDim", artPausedDim);
+        f("artCompactPausedScale", artCompactPausedScale);
+        f("artCompactPausedDim", artCompactPausedDim);
+        f("flipDepth", flipDepth);
+        f("flipBlurOld", flipBlurOld);
+        f("flipBlurNew", flipBlurNew);
+        f("flipWash", flipWash);
         f("progressGap", progressGap);
         f("controlsGap", controlsGap);
         f("textGap", textGap);
@@ -1028,6 +1062,45 @@ struct IslandTheme {
         f("hudBarHeight", hudBarHeight);
         f("hudIcon", hudIcon);
         f("dot", dot);
+        f("mediaInset", mediaInset);
+        f("mediaTop", mediaTop);
+        f("mediaTextGap", mediaTextGap);
+        f("mediaTitle", mediaTitle);
+        f("mediaArtist", mediaArtist);
+        f("plateRadius", plateRadius);
+        f("peekArtRadius", peekArtRadius);
+        f("shotThumbRadius", shotThumbRadius);
+        f("rulerPitch", rulerPitch);
+        f("rulerTick", rulerTick);
+        f("rulerTickY", rulerTickY);
+        f("rulerTickH", rulerTickH);
+        f("rulerLabelSize", rulerLabelSize);
+        f("rulerLabelY", rulerLabelY);
+        f("rulerPointerY", rulerPointerY);
+        f("rulerPointerW", rulerPointerW);
+        f("rulerPointerH", rulerPointerH);
+        f("rulerFade", rulerFade);
+        f("rulerDim", rulerDim);
+        f("rulerMax", rulerMax);
+        f("rulerDefault", rulerDefault);
+        f("rulerHalo", rulerHalo);
+        f("rulerHaloAlpha", rulerHaloAlpha);
+        f("startX", startX);
+        f("startY", startY);
+        f("startH", startH);
+        f("startPad", startPad);
+        f("startText", startText);
+        f("startFill", startFill);
+        f("timeRight", timeRight);
+        f("pickBaseline", pickBaseline);
+        f("runBaseline", runBaseline);
+        f("runLabel", runLabel);
+        f("runButton", runButton);
+        f("runFirstX", runFirstX);
+        f("runGap", runGap);
+        f("runGlyph", runGlyph);
+        f("runTint", runTint);
+        f("runFill", runFill);
     }
     float sizeScale() const { return size == "small" ? 0.9f : size == "large" ? 1.12f : 1.0f; }
 };
@@ -1324,7 +1397,7 @@ struct Motion {
     } slider;
     // «Остров» (ui/Island, docs/motion-spec.md → «Остров»)
     struct {
-        SpringParams appear{0.40, 0.80}, vanish{0.30, 1.0}, open{0.35, 0.80}, close{0.47, 0.89}, bubble{0.50, 0.70};
+        SpringParams appear{0.40, 0.80}, vanish{0.30, 1.0}, open{0.47, 0.84}, close{0.40, 0.94}, bubble{0.50, 0.70};
         SpringParams contentIn{0.24, 0.90}, contentOut{0.12, 1.0}, hover{0.15, 0.86}, press{0.08, 1.0}, magnet{0.25, 0.80};
         SpringParams tile{0.35, 0.75}, artFade{0.30, 1.0}, reduced{0.12, 1.0}, level{0.20, 1.0}, bump{0.30, 0.55};
         SpringParams captureDim{0.20, 1.0}; // «Снимок экрана»: замёрзший экран темнеет
@@ -1333,11 +1406,33 @@ struct Motion {
         SpringParams captureHandles{0.18, 1.0}; // ручки рамки проявляются, когда область отпустили
         SpringParams tab{0.30, 0.82};       // «таблетка» переключателя страниц едет к выбранной
         SpringParams tileSlide{0.32, 0.86}; // плитки полки съезжают на место убранной
+        // «Пауза ↔ играть» [M IMG_3028]: прежний символ за glyphOut, с, сжимается до glyphFrom и тускнеет до glyphDim; новый
+        // растёт из glyphFrom (glyphIn, перелёт ≈ 12 %) и разгорается (glyphFade)
+        SpringParams glyphIn{0.40, 0.56}, glyphFade{0.52, 1.0};
+        double glyphOut = 0.075, glyphFrom = 0.34, glyphDim = 0.45;
+        // Обложка на паузе [M IMG_3028]: уменьшается с отскоком (artPause) и темнеет (artDim), при «играть» — обратно
+        SpringParams artPause{0.42, 0.62}, artDim{0.29, 0.78};
+        // Смена песни в плеере [M IMG_3036]: обложка переворачивается (artFlip — 180° с перелётом); новая сторона — из размытия
+        // (держится flipBlurHold, с, потом уходит за flipBlurFade) и света (уходит за flipWashFade)
+        SpringParams artFlip{0.77, 0.70};
+        double flipBlurHold = 0.15, flipBlurFade = 0.45, flipWashFade = 0.38;
+        // Кнопки «назад/вперёд» [M IMG_3036]: треугольники сменяются за skipShift, с, потом символ подпрыгивает (skipBounce,
+        // толчок skipKick — пик ≈ 5 %)
+        // Передний треугольник гаснет к доле пути skipOut; новый растёт с доли skipIn от точки за основанием (skipFrom — доли
+        // треугольника)
+        // Новый встаёт на место тусклее на skipDim и разгорается (постоянная времени skipGlow, с)
+        double skipShift = 0.2, skipKick = 1.54, skipOut = 0.62, skipIn = 0.1, skipFrom = 0.27, skipDim = 0.36, skipGlow = 0.115;
+        SpringParams skipBounce{0.5, 0.85};
+        // Линейка таймера [M IMG_3027]: деление под указателем, пока линейку двигают, вспыхивает (tickLit) и гаснет (tickFade);
+        // колесо и щелчок «держат» её столько, с (tickHold)
+        SpringParams tickLit{0.157, 1.0}, tickFade{0.34, 1.0};
+        double tickHold = 0.35;
         double hoverDelay = 0.18, leaveDelay = 0.30, revealDelay = 0.06, contentDelay = 0.13, collapseDelay = 0.06, cascade = 0.03;
         // Хореография: новое содержимое — когда прежнее ушло (contentGone) и форма прошла revealAt пути; сворачивание формы
         // ждёт, пока уходящее содержимое не станет прозрачнее collapseAt (но не дольше collapseMax)
         // Смена на месте (страница открытой карточки, содержимое капсулы той же высоты) — новое, когда прежнее прозрачнее swapGone
         double revealAt = 0.5, contentGone = 0.02, swapGone = 0.12, collapseAt = 0.6, collapseMax = 0.08;
+        double startHold = 2.7;             // запустили таймер — идущий раскрыт столько, с
         double bannerHold = 4.5, bannerHoldQueued = 2.2, hudHold = 1.5, peekHold = 3.0, shotHold = 6.0, chargeHold = 2.5, pausedHold = 30.0,
                goneDelay = 1.0;
         double downloadStale = 30.0; // загрузка не растёт столько секунд — пауза или брошена: из острова уходит (растёт снова — вернётся)

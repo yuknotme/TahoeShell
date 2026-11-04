@@ -10,6 +10,7 @@
 #include "ui/IslandIcons.h"
 #include "ui/MenuModel.h"
 
+#include <array>
 #include <deque>
 
 namespace tahoe {
@@ -85,6 +86,7 @@ public:
     // Проводнике, на полку, удалить); у записи экрана — как раньше: открыть, в Проводнике, на полку
     std::function<void(const std::wstring& path)> onShotMarkup, onShotText, onShotPin;
     void openPage(Page page, bool focus = false);
+    void openStopwatch();          // Пункт управления → «Секундомер»: сразу идёт, страница таймера раскрыта
     void toggleFromKeyboard();
     bool clipboardChanged();                       // WM_CLIPBOARDUPDATE окна полосы: снимок экрана?
 
@@ -100,6 +102,7 @@ public:
     std::function<void(const Notice&)> onOpenNotice;                 // нажали на уведомление — открыть то, на что оно ведёт
     std::function<void(std::vector<MenuItem>, POINT)> onMenu;        // контекстное меню (MenuController)
     std::function<void()> onOpenSettings;                            // «Системные настройки» → «Остров»
+    std::function<void(POINT)> onAudioOutput;                        // плеер: вывод звука — меню «Звук» под кнопкой
     std::function<HMONITOR()> cursorMonitor;                         // монитор под курсором (настройка «монитор с курсором»)
     // Кадр, если пора: главный цикл стоит, пока Windows ведёт перетаскивание файла с полки (SHDoDragDrop — свой цикл
     // сообщений), а остров в это время сворачивается
@@ -108,6 +111,8 @@ public:
 
     // Самопроверка и снимки
     View view() const { return view_; }
+    double testPick() const { return pick_.target(); } // минуты на линейке таймера
+    double testTimerTotal() const { return timerTotal_; }
     Page page() const { return page_; }
     float testWidth() const { return (float)w_.value() / scale(); }
     float testHeight() const { return (float)h_.value() / scale(); }
@@ -116,6 +121,8 @@ public:
     POINT testPoint(const char* what) const;       // где элемент (pt от содержимого): "center", "play", "prev", "next", "seek", "tab0".."tab3", "tile0"
     const std::string& testLog() const { return testActions_; }
     void testSetMedia(MediaState media);
+    bool testFlipping() const { return flipping_; }
+    void testSetDemo(bool on) { testDemo_ = on; } // --island-demo: «назад/вперёд» меняют пример песни (с другой обложкой)
     void testSetArtFile(const std::wstring& path, MediaState& media) const;
     void testSetWave(float level);
     void testOpen(View view, Page page = Page::Media);
@@ -205,7 +212,7 @@ private:
         bool placed = false;
     };
     struct Hit {                   // что под курсором
-        enum Kind { None, Body, Tab, Clear, Button, Seek, Tile, TileClose, ShelfArrow, Row, RowClose, Banner, Bubble, Preset, Thumb, Art } kind = None;
+        enum Kind { None, Body, Tab, Clear, Button, Seek, Tile, TileClose, ShelfArrow, Row, RowClose, Banner, Bubble, Preset, Ruler, Thumb, Art } kind = None;
         int index = 0;
         bool operator==(const Hit& o) const { return kind == o.kind && index == o.index; }
     };
@@ -293,12 +300,23 @@ private:
     void collectGlass(std::vector<GlassItem>& out);
     void glassForLayer(const Layer& l, const RectF& r, float q, std::vector<GlassItem>& out);
     std::vector<RectF> buttonRects(const RectF& r, Page page) const; // кнопки страницы (px содержимого)
+    std::array<RectF, 2> runButtons(const RectF& r) const;            // пауза и отмена идущего таймера (и уходящего отменённого)
     std::vector<RectF> bannerButtons(const RectF& r, const Banner& b) const;
     float bannerFit(const Banner& b) const;  // ширина баннера по содержимому (как его рисует drawBanner), px
     float dropFit(float h) const;            // ширина приёма файлов высотой h по содержимому, px
     std::vector<RectF> tileRects(const RectF& r) const;
     float shelfStart(const RectF& r) const; // где начинается ряд плиток полки (посередине, если не заполняют)
-    std::vector<RectF> presetRects(const RectF& r) const;
+    std::vector<RectF> presetRects(const RectF& r) const; // таймер не идёт: «Запустить таймер» (одна кнопка)
+    RectF rulerRect(const RectF& r) const;                // линейка выбора времени (подписи, деления, указатель)
+    float pageY0() const;                                 // верх страницы под шапкой (0 — шапки нет)
+    void drawRuler(ID2D1DeviceContext* d2d, const RectF& r, float a);
+    struct MediaGeom {                                    // раскладка раскрытого плеера (как у iOS 27, × 0.8)
+        RectF art;
+        float textX = 0, textW = 0, titleBase = 0, artistBase = 0, waveRight = 0, waveCy = 0;
+        float progressY = 0, trackX0 = 0, trackX1 = 0, timeLeftX = 0, timeRightX = 0, controlsY = 0;
+    };
+    MediaGeom mediaGeom(const RectF& r) const;
+    RectF outputRect(const RectF& r) const;               // плеер: кнопка вывода звука справа от кнопок
     RectF tilePlate(const RectF& tile) const;          // подложка под значком плитки полки
     RectF tileCloseRect(const RectF& tile) const;      // «×» в углу подложки — убрать с полки
     RectF shelfArrowRect(const RectF& r, int side) const; // «‹» (0) и «›» (1) у краёв ряда полки
@@ -312,15 +330,41 @@ private:
     mutable std::map<std::wstring, std::pair<std::wstring, std::wstring>> nameCache_; // имя и ширина → две строки (меряется раз)
     RectF rowRect(const RectF& r, int i) const;         // строка уведомления i
     RectF rowCloseRect(const RectF& row) const;         // её «×» (под курсором)
+    // Подложка внутри карточки — концентрично её углам: у угла карточки угол подложки = угол карточки минус отступ, в
+    // середине — inner [A: вложенное повторяет внешнее]
+    ComPtr<ID2D1PathGeometry> innerPlate(const RectF& plate, const RectF& card, float cardRadius, float inner) const;
     const Banner* bannerById(int id) const;
     Hit hitAt(POINT p) const;
     void text(ID2D1DeviceContext* d2d, const std::wstring& s, float x, float y, float w, float size, DWRITE_FONT_WEIGHT weight, D2D1_COLOR_F c,
               bool raw = true, TextAlign align = TextAlign::Leading, bool tabular = false, float marquee = -1);
     float textWidth(const std::wstring& s, float size, DWRITE_FONT_WEIGHT weight, bool raw = true) const;
     // Крупные цифры (таймер, секундомер) — SF Pro Rounded с моноширинными цифрами, как у таймера iPhone
-    void roundedDigits(ID2D1DeviceContext* d2d, const std::wstring& s, float x, float y, float w, float size, D2D1_COLOR_F c);
+    void roundedDigits(ID2D1DeviceContext* d2d, const std::wstring& s, float x, float y, float w, float size, D2D1_COLOR_F c,
+                       DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_MEDIUM, TextAlign align = TextAlign::Leading);
+    // Строка по базовой линии (а не по верху строки): подписи разных кеглей на одной линии, как у Apple
+    void textAt(ID2D1DeviceContext* d2d, const std::wstring& s, float x, float baseline, float w, float size, DWRITE_FONT_WEIGHT weight,
+                D2D1_COLOR_F c, TextAlign align = TextAlign::Leading, bool tabular = false, float marquee = -1);
+    float baselineOf(float size, DWRITE_FONT_WEIGHT weight) const; // от верха строки text() до базовой линии, px
+    // Время, где цифры меняются «прокруткой» [A iOS: numericText — изменившиеся цифры уезжают вниз, новые приходят сверху]:
+    // по правому краю, по базовой линии; id — своё место (у каждого места — прежняя строка и начало смены). Ширина строки.
+    // roll = false — меняется сразу (линейка таймера: [M IMG_3027] цифры при выборе времени не катятся)
+    float rollText(ID2D1DeviceContext* d2d, int id, const std::wstring& s, float right, float baseline, float size, DWRITE_FONT_WEIGHT weight,
+                   D2D1_COLOR_F c, bool roll = true);
+    struct Roll {
+        std::wstring cur, prev;
+        ULONGLONG at = 0;
+        ULONGLONG drawn = 0; // когда рисовали: давно не было на экране — новое значение встаёт сразу, без прокрутки от старого
+    };
+    // Знак в размытии (смена цифр [M IMG_3027: уходящая цифра размывается, новая проясняется]); sigma — px
+    void blurredText(ID2D1DeviceContext* d2d, const std::wstring& s, float x, float y, float w, float size, DWRITE_FONT_WEIGHT weight,
+                     D2D1_COLOR_F c, float sigma);
+    std::map<int, Roll> rolls_;
+    ULONGLONG rollUntil_ = 0;                  // пока цифры катятся — кадры
+    mutable std::map<int, float> baselines_;   // baselineOf: по кеглю и толщине
+    void setArtTints(const MediaState& m);     // два цвета волны — сверху и снизу обложки
     ComPtr<IDWriteTextFormat> roundedFormat_;
     float roundedSize_ = 0;
+    int roundedWeight_ = 0;
     void shelfRefresh();                          // файлы полки ещё на месте? (открыли полку, вынесли файл)
     void icon(ID2D1DeviceContext* d2d, IslandIcon i, float x, float y, float size, D2D1_COLOR_F c, float level = 1, float weight = 1);
     void art(ID2D1DeviceContext* d2d, ID2D1Bitmap* bmp, const RectF& r, float radius, float alpha, IslandIcon fallback = IslandIcon::Note);
@@ -340,6 +384,7 @@ private:
     void stopTimer();
     void finishTimer();
     void pushBanner(Banner b);
+    bool bannerPage(Page& out) const; // во что раскрывается баннер, если курсор на нём задержался (уведомления, плеер); нечего — false
     void nextBanner();
     void dismissBanner();
     void bannerVisible(bool visible);              // первый баннер показан / заслонён: его время идёт только пока он виден
@@ -445,10 +490,21 @@ private:
     bool heroMedia(View v, int sub) const;     // капсула с музыкой, баннер новой песни или страница плеера
     struct HeroGeom {                          // где у вида обложка и волна (от нынешней формы)
         RectF art;
-        float radius = 0, waveRight = 0, waveCy = 0, waveH = 0, waveBar = 0, waveGap = 0;
+        float radius = 0, waveRight = 0, waveCy = 0, waveH = 0, waveBar = 0, waveGap = 0, dim = 1;
     };
     HeroGeom heroGeom(View v, int sub, const RectF& s) const;
     void drawHeroArt(ID2D1DeviceContext* d2d, const std::function<void(float blurPx, const std::function<void()>&)>& paint);
+    float heroProgress() const; // доля пути формы от прежнего вида к новому (как едут края)
+    // Баннер уведомления раскрылся в список: значок, имя, текст и «когда» едут с краями формы в свою строку списка (heroRow_),
+    // как обложка у плеера; пока едут, их рисует остров, а не баннер и не строка
+    bool heroNotice_ = false, heroNotes_ = false;
+    int heroRow_ = 0;
+    Notice heroNote_;
+    void drawHeroNotice(ID2D1DeviceContext* d2d, const std::function<void(float blurPx, const std::function<void()>&)>& paint);
+    // Размер формы под курсором: капсула и баннер подрастают (наведение); без «толчка» и нажатия
+    void grownSize(View v, float& w, float& h) const;
+    float bannerScale() const;  // баннер под курсором — больше целиком, от середины (форма и содержимое), 1 — нет
+    float heroScale_ = 1;       // каким был баннер, когда раскрылся (с него начинается перелёт содержимого)
     Shape pendingShape_{};
     double pendingWait_ = -1;      // сворачивание ждёт, пока уйдёт содержимое (сколько уже ждём, с; < 0 — не ждём)
     std::vector<Layer> layers_;
@@ -461,10 +517,77 @@ private:
     // Музыка
     MediaState media_;
     bool testMedia_ = false;
+    bool testDemo_ = false;
+    int testTrack_ = 0;
+    std::vector<uint8_t> testArtPixels_; // обложка примера: из неё — обложки «других песен» примера
+    UINT testArtSide_ = 0;
     ULONGLONG mediaPausedAt_ = 0;
     ComPtr<ID2D1Bitmap1> art_, artOld_;
     uint64_t artSerial_ = 0;
     D2D1_COLOR_F tint_ = D2D1::ColorF(1, 1, 1, 1);
+    D2D1_COLOR_F tint2_ = D2D1::ColorF(0.6f, 0.6f, 0.6f, 1); // [M iOS 27] волна — сверху цвет верха обложки, снизу — её низа
+    // Таймер iOS 27: значение линейки, мин (пружиной — едет к целому после отпускания), перетаскивание; переход «выбор → идёт»
+    Spring pick_{15};
+    bool pickInit_ = false;        // линейка ещё не открывалась — начать с rulerDefault
+    ULONGLONG holdOpenUntil_ = 0;  // [M iOS 27] запустили таймер — идущий держится раскрытым (подтверждение), даже если курсор ушёл
+    bool rulerDrag_ = false, rulerMoved_ = false;
+    float rulerX0_ = 0, wheelPick_ = 0;
+    double rulerV0_ = 0;
+    Spring timerMode_{0};          // 0 — выбор времени, 1 — таймер идёт: содержимое сменяется на месте
+    Spring startHot_{0};           // «Запустить таймер» под курсором
+    // [M IMG_3027] Вспышка делений: пока линейку двигают, деление под указателем загорается (оранжевый → жёлтый → белый, с
+    // ореолом), прежние гаснут — быстро двигают: хвост жёлтых, медленно — одно белое. Колесо и щелчок «двигают» до конца
+    // пружины и ещё tickHold (rulerNudge_)
+    std::vector<Spring> tickGlow_;
+    bool rulerNudge_ = false;
+    ULONGLONG rulerNudgeAt_ = 0;
+    ComPtr<ID2D1Bitmap1> tickHalo_;
+    float tickHaloKey_ = 0;
+    bool tickRulerGlow(double dt);
+    ID2D1Bitmap1* tickHalo(float tw, float th);
+    void nudgeRuler() {
+        rulerNudge_ = true;
+        rulerNudgeAt_ = GetTickCount64();
+    }
+    // Идущий таймер, каким его видно в последний раз: отменили — уходящая капсула так и уходит (не сменяется линейкой)
+    struct {
+        bool timer = true, paused = false;
+        std::wstring time;
+    } runShown_;
+    // Плеер: смена «пауза ↔ играть» [M IMG_3028 по кадрам]: прежний символ за glyphOut сжимается и тускнеет (glyphPhase_ 1),
+    // новый растёт из glyphFrom с перелётом и разгорается (glyphScale_, glyphAlpha_). Смена посреди смены — с того, что на
+    // экране, без скачка. На паузе обложка меньше (artPause_, с отскоком — без зажима в 0…1) и темнее (pauseK_)
+    Spring glyphScale_{1}, glyphAlpha_{1}, pauseK_{0}, artPause_{0};
+    bool shownPlaying_ = true;     // какой символ нарисован: пауза — когда играет
+    int glyphPhase_ = 0;
+    ULONGLONG glyphAt_ = 0;
+    float glyphOut0_ = 1, glyphOutA0_ = 1; // с какого размера и яркости прежний символ начал уходить
+    void glyphNow(float& scale, float& alpha) const;
+    RectF pausedArt(const RectF& r, bool compact) const; // обложка сейчас: на паузе — меньше от середины
+    float pausedDim(bool compact) const;                 // и во сколько темнее
+    // Смена песни в плеере [M IMG_3036]: обложка переворачивается вокруг вертикали (artFlip_: 0 → 1 = 180°, с перелётом);
+    // «вперёд» — влево (flipDir_ 1), «назад» — вправо (−1). До середины видна прежняя (flipFrom_), за серединой — новая: из
+    // размытия и света от flipBackAt_. Новая смена посреди переворота — с того угла и скорости, что на экране
+    Spring artFlip_{1};
+    bool flipping_ = false;
+    int flipDir_ = 1;
+    ULONGLONG flipBackAt_ = 0;
+    ComPtr<ID2D1Bitmap1> flipFrom_;
+    ComPtr<ID2D1Effect> flipBorder_, flipBlur_, flipPersp_;
+    int skipDir_ = 0;                        // какую кнопку нажали последней: 1 — «вперёд», −1 — «назад» (куда переворачивать)
+    ULONGLONG skipCmdAt_ = 0, trackAt_ = 0;  // когда нажали; когда сменилась песня (обложка приходит позже названия)
+    void startArtFlip(int dir);
+    bool tickArtFlip(double dt);
+    void drawArtFlip(ID2D1DeviceContext* d2d, const RectF& r, float radius, float alpha);
+    // Обложка с размытием внутри формы (края чёткие) и светом поверх — для переворота
+    void artSoft(ID2D1DeviceContext* d2d, ID2D1Bitmap* bmp, const RectF& r, float radius, float alpha, float blurPx, float wash);
+    ComPtr<ID2D1PathGeometry> artShape(const RectF& r, float radius) const;
+    // Кнопки «назад/вперёд» [M IMG_3036]: отпустили — передний треугольник сжимается к острию и гаснет, задний переезжает на
+    // его место, сзади вырастает новый (skipAt_, за skipShift); потом символ подпрыгивает (skipBounce_)
+    ULONGLONG skipAt_[2] = {0, 0};
+    bool skipKicked_[2] = {true, true};
+    Spring skipBounce_[2];
+    void drawSkip(ID2D1DeviceContext* d2d, int button, float x, float y, float size, D2D1_COLOR_F c);
     static constexpr int kMaxBars = 9;
     float barLevel_[kMaxBars]{}, barTarget_[kMaxBars]{}, barCeil_[kMaxBars]{}, barFloor_[kMaxBars]{};
     ULONGLONG spectrumAt_ = 0;

@@ -135,6 +135,7 @@ const char* islandSymbol(IslandIcon icon, float level) {
     case IslandIcon::BellLine: return "bell";
     case IslandIcon::ChevronLeft: return "chevron.left";
     case IslandIcon::ChevronRight: return "chevron.right";
+    case IslandIcon::AirPlay: return "airplayaudio";
     }
     return nullptr;
 }
@@ -146,7 +147,7 @@ void drawIslandIcon(ID2D1DeviceContext* d2d, ID2D1Factory1* f, IslandIcon icon, 
     // глифа, как у Apple: «▶», «◀◀ ▶▶» в круге подсветки — по оптическому центру, а не по «чернилам» (иначе кажутся сдвинутыми),
     // динамик не прыгает, когда пропадают «волны»
     if (const char* sym = islandSymbol(icon, level); sym && design().hasSymbols() && design().symbolCode(sym)) {
-        design().drawSymbol(d2d, sym, c, size * 0.86f, b, weight > 1.05f ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_MEDIUM, true);
+        design().drawSymbol(d2d, sym, c, size * kIslandSymbolScale, b, weight > 1.05f ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_MEDIUM, true);
         return;
     }
     const Pen pen{d2d, f, b, c, size, std::max(1.0f, size * 0.085f * weight)};
@@ -350,6 +351,11 @@ void drawIslandIcon(ID2D1DeviceContext* d2d, ID2D1Factory1* f, IslandIcon icon, 
     case IslandIcon::ChevronRight:
         pen.line(-0.22f, -0.58f, 0.3f, 0);
         pen.line(0.3f, 0, -0.22f, 0.58f);
+        break;
+    case IslandIcon::AirPlay:
+        pen.line(-0.5f, 0.75f, 0.5f, 0.75f);
+        pen.line(-0.5f, 0.75f, 0, 0.2f);
+        pen.line(0.5f, 0.75f, 0, 0.2f);
         break;
     case IslandIcon::Check:
         pen.line(-0.6f, 0.02f, -0.16f, 0.46f);

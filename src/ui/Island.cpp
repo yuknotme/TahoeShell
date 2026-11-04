@@ -34,6 +34,8 @@ Island::Island() {
     for (auto& g : hotGlow_) g.setEpsilon(0.002);
     for (auto& g : tabHot_) g.setEpsilon(0.002);
     for (auto& g : shelfArrow_) g.setEpsilon(0.002);
+    for (Spring* s : {&pick_, &timerMode_, &startHot_, &pauseK_, &artPause_, &glyphScale_, &glyphAlpha_, &artFlip_, &skipBounce_[0], &skipBounce_[1]})
+        s->setEpsilon(0.002);
 }
 
 Island::~Island() = default;
@@ -142,7 +144,7 @@ Island::Shape Island::shapeFor(View v, int sub) const {
         // «Остров 2.0»: ширина — по содержимому (bannerFit — те же шрифты и отступы, что в drawBanner), от bannerMinWidth до
         // bannerWidth: короткое «Анна — ок» не растягивается на всю ширину
         const float w = b ? bannerFit(*b) : px(t.bannerWidth);
-        return Shape{2.0f * std::round(w * 0.5f), std::round(px(t.bannerHeight)), px(t.radiusBanner)};
+        return Shape{2.0f * std::round(w * 0.5f), std::round(px(t.bannerHeight)), px(k == BannerKind::Notice ? t.radiusNotice : t.radiusBanner)};
     }
     case View::Expanded: {
         // Страница по содержимому; с шапкой — выше на неё. Страниц несколько — одна ширина на все (самая широкая, не шире
@@ -180,17 +182,10 @@ Island::Shape Island::pageShape(Page page) const {
         const float need = 2 * t.margin + n * t.tile + std::max(0, n - 1) * t.tileGap;
         return Shape{even(std::clamp(need, std::min(t.shelfMinWidth, t.shelfWidth), t.shelfWidth)), std::round(px(t.shelfHeight)), 0};
     }
-    case Page::Timer: {
-        if (timerTotal_ > 0 || stopwatchOn_) return Shape{even(t.timerWidth), std::round(px(t.timerHeight)), 0};
-        // Выбор времени — по подписям (как presetRects): три капсулы минут по самой широкой («15 мин» на языке интерфейса),
-        // «Секундомер» со значком, промежутки; не уже timerWidth. [M] При 300 капсулы минут сжимались почти в кружки
-        const float pad = px(14), gap = px(8);
-        const float minW = std::ceil(textWidth(lang::tr(L"15 мин"), t.capsuleText, DWRITE_FONT_WEIGHT_SEMI_BOLD)) + 2 * pad;
-        const float sw = px(14) + px(6) + std::ceil(textWidth(lang::tr(L"Секундомер"), t.capsuleText, DWRITE_FONT_WEIGHT_SEMI_BOLD)) + 2 * pad;
-        const float need = 2 * px(t.margin) + 3 * minW + sw + 3 * gap;
-        const float w = std::max(need, px(t.timerWidth));
-        return Shape{2.0f * std::round(w * 0.5f), std::round(px(t.pickerHeight)), 0};
-    }
+    case Page::Timer:
+        // [M iOS 27] идёт — капсула timerHeight (угол карточки больше половины высоты — торцы полукругами); не идёт — карточка
+        // с линейкой pickerHeight
+        return Shape{even(t.timerWidth), std::round(px(timerTotal_ > 0 || stopwatchOn_ ? t.timerHeight : t.pickerHeight)), 0};
     case Page::Notices: {
         const int rows = std::clamp((int)history_.size(), 1, (int)t.notesRows);
         // Ширина — по самой длинной строке (как drawNoticesPage: поле, значок, 12; заголовок — и место под «когда» 48, текст —
@@ -257,14 +252,35 @@ float Island::shapeProgress() const {
 
 RectF Island::shapeRect() const {
     const auto& t = env_.cfg->theme().island;
-    const bool compactView = view_ == View::Idle || view_ == View::Compact || view_ == View::Hud;
-    const float grow = compactView ? clamp01((float)hover_.value()) : 0.0f;
     const float squeeze = 1.0f - (1.0f - t.squeeze) * clamp01((float)press_.value());
     const float bump = (float)bump_.value(); // «толчок»: вырез на миг раздаётся и возвращается
-    const float w = std::max(1.0f, ((float)w_.value() + px(t.hoverGrowWidth) * (grow + bump)) * squeeze);
-    const float h = std::max(0.0f, ((float)h_.value() + px(t.hoverGrowHeight) * (grow + bump) + (float)std::min(0.0, swipeY_.value())) * squeeze);
+    float gw = (float)w_.value(), gh = (float)h_.value();
+    grownSize(view_, gw, gh);
+    const float w = std::max(1.0f, (gw + px(t.hoverGrowWidth) * bump) * squeeze);
+    const float h = std::max(0.0f, (gh + px(t.hoverGrowHeight) * bump + (float)std::min(0.0, swipeY_.value())) * squeeze);
     const float cx = centerX() + (float)swipeX_.value();
     return RectF{cx - w * 0.5f, 0, w, h};
+}
+
+void Island::grownSize(View v, float& w, float& h) const {
+    // Капсула под курсором раздаётся на hoverGrow*, баннер — на долю bannerHoverGrow (на пружине наведения — с лёгким
+    // перелётом): видно, что отзывается [04.11: «навёлся — ничего не происходит, непонятно»]
+    const auto& t = env_.cfg->theme().island;
+    const float hv = (float)hover_.value();
+    if (v == View::Idle || v == View::Compact || v == View::Hud) {
+        w += px(t.hoverGrowWidth) * clamp01(hv);
+        h += px(t.hoverGrowHeight) * clamp01(hv);
+    } else if (v == View::Banner) {
+        const float k = bannerScale();
+        w *= k;
+        h *= k;
+    }
+}
+
+float Island::bannerScale() const {
+    // [пользователь 04.11, запись 14:24: росла только ширина — «расширяется влево и вправо, странно»] баннер под курсором — чуть
+    // больше весь, во все стороны: форма от своей середины, содержимое тем же масштабом
+    return view_ == View::Banner ? 1.0f + env_.cfg->theme().island.bannerHoverGrow * std::max(0.0f, (float)hover_.value()) : 1.0f;
 }
 
 float Island::topGap() const { return std::round(px(env_.cfg->theme().island.capsuleGap)); }
@@ -275,7 +291,9 @@ float Island::shapeTop(float h) const {
     const float gap = topGap();
     if (gap <= 0) return 0;
     const float ch = std::round(px(env_.cfg->theme().island.compactHeight));
-    return gap + std::max(0.0f, (ch - h) * 0.5f);
+    // Баннер под курсором растёт от середины — и вверх, на половину прибавки (в зазор над ним)
+    const float lift = std::min(gap - 1.0f, std::max(0.0f, (bannerScale() - 1.0f) * (float)h_.value() * 0.5f));
+    return gap + std::max(0.0f, (ch - h) * 0.5f) - lift;
 }
 
 POINT Island::toScreen(float x, float y) const {
@@ -669,6 +687,31 @@ void Island::retarget() {
         heroFrom_ = shapeView_;
         heroFromSub_ = shapeSub_;
         heroFromShape_ = aim;
+        // Под курсором прежний вид был подросшим (капсула, баннер): у нового подроста нет — форма едет с того размера, что на
+        // экране [M запись 04.11 14:06: баннер в начале раскрытия сжимался на свои 3 % и только потом рос]
+        float w0 = (float)w_.value(), h0 = (float)h_.value(), w1 = w0, h1 = h0;
+        heroScale_ = shapeView_ == View::Banner ? 1.0f + t.bannerHoverGrow * std::max(0.0f, (float)hover_.value()) : 1.0f;
+        if (shapeView_ == View::Banner) w0 *= heroScale_, h0 *= heroScale_;
+        else grownSize(shapeView_, w0, h0);
+        grownSize(view_, w1, h1);
+        if (std::abs(w0 - w1) > 0.25f || std::abs(h0 - h1) > 0.25f) {
+            const double vw = w_.velocity(), vh = h_.velocity();
+            w_.snap(w_.value() + (w0 - w1));
+            h_.snap(h_.value() + (h0 - h1));
+            w_.setVelocity(vw);
+            h_.setVelocity(vh);
+        }
+        // Баннер уведомления → список: его содержимое едет в свою строку
+        heroNotice_ = false;
+        const Banner* from = shapeView_ == View::Banner ? bannerById(shapeSub_) : nullptr;
+        if (from && from->kind == BannerKind::Notice && view_ == View::Expanded && (Page)sub_ == Page::Notices) {
+            for (size_t i = 0; i < history_.size() && i < (size_t)t.notesRows; ++i)
+                if (history_[i].n.id == from->notice.id) {
+                    heroNotice_ = true;
+                    heroRow_ = (int)i;
+                    heroNote_ = from->notice;
+                }
+        }
     }
     shapeTrack_ = view_ == View::Banner && heroMedia(view_, sub_);
     const bool inPlace = (view_ == shapeView_ && (sub_ == shapeSub_ || view_ == View::Expanded) && view_ != View::None) || swap;
@@ -786,7 +829,7 @@ void Island::setMonitor(const MonitorInfo& monitor) {
         if (m.artworkSerial != artSerial_) {
             artSerial_ = m.artworkSerial;
             art_ = m.artPixels.empty() ? nullptr : bitmap(m.artPixels, m.artSide, m.artSide);
-            tint_ = D2D1::ColorF(m.artTint[0], m.artTint[1], m.artTint[2], 1);
+            setArtTints(m);
         }
         m.artwork.clear();
         m.artPixels.clear();
@@ -803,6 +846,30 @@ void Island::setSuppressed(bool on) {
     suppressed_ = on;
     if (on) expanded_ = keyboard_ = dropping_ = false;
     apply();
+}
+
+void Island::setArtTints(const MediaState& m) {
+    // [M iOS 27, IMG_3028] волна — сверху цвет верха обложки, снизу — её низа; обложка бесцветная — белый сверху, серый снизу
+    tint_ = D2D1::ColorF(m.artTint[0], m.artTint[1], m.artTint[2], 1);
+    tint2_ = D2D1::ColorF(m.artTint[0] * 0.6f, m.artTint[1] * 0.6f, m.artTint[2] * 0.6f, 1);
+    if (m.artPixels.empty() || m.artSide < 2 || m.artPixels.size() < (size_t)m.artSide * m.artSide * 4) return;
+    const size_t half = (size_t)m.artSide * 4 * (m.artSide / 2);
+    const std::vector<uint8_t> top(m.artPixels.begin(), m.artPixels.begin() + half), bottom(m.artPixels.begin() + half, m.artPixels.end());
+    float a[3] = {1, 1, 1}, b[3] = {1, 1, 1};
+    mediaArtTint(top, a);
+    mediaArtTint(bottom, b);
+    auto white = [](const float c[3]) { return c[0] >= 0.999f && c[1] >= 0.999f && c[2] >= 0.999f; };
+    const bool aw = white(a), bw = white(b);
+    if (aw && bw) {
+        tint_ = D2D1::ColorF(0.95f, 0.95f, 0.95f, 1);
+        tint2_ = D2D1::ColorF(0.5f, 0.5f, 0.52f, 1);
+    } else {
+        const float* t0 = aw ? b : a;
+        const float* t1 = bw ? a : b;
+        const float k = bw ? 0.6f : 1.0f; // низ бесцветный — тот же цвет, темнее
+        tint_ = D2D1::ColorF(t0[0], t0[1], t0[2], 1);
+        tint2_ = D2D1::ColorF(t1[0] * k, t1[1] * k, t1[2] * k, 1);
+    }
 }
 
 void Island::trackSwap(const std::wstring& title, const std::wstring& artist) {
@@ -939,6 +1006,61 @@ bool Island::tickContent(double dt) {
             anim |= row.slot.step(dt);
             anim |= row.appear.step(dt);
         }
+        // Плеер: «пауза ↔ играть» — замена символа, если плеер на виду; на паузе обложка меньше и темнее (artPause_, pauseK_)
+        {
+            const ULONGLONG now = GetTickCount64();
+            const bool shown = view_ == View::Expanded && page_ == Page::Media && !reducedMotion();
+            if (!shown) {
+                shownPlaying_ = media_.playing;
+                glyphPhase_ = 0;
+                glyphScale_.snap(1);
+                glyphAlpha_.snap(1);
+            } else if (glyphPhase_ == 0 && media_.playing != shownPlaying_) {
+                // Прежний символ уходит с того размера, какой сейчас на экране (нажатый — меньше)
+                glyphNow(glyphOut0_, glyphOutA0_);
+                const bool held = pressGlass_.kind == Hit::Button && pressGlass_.index == 1;
+                glyphOut0_ *= 1.0f - (1.0f - env_.cfg->theme().island.pressScale) * (held ? std::max(0.0f, (float)btnPress_.value()) : 0.0f);
+                glyphPhase_ = 1;
+                glyphAt_ = now;
+            }
+            if (glyphPhase_ == 1) {
+                if (media_.playing == shownPlaying_) {
+                    // Вернули, пока прежний уходил, — он и вырастает обратно
+                    glyphPhase_ = 0;
+                    glyphScale_.snap(std::max((double)mo.glyphFrom, std::min(glyphScale_.value(), (double)glyphOut0_)));
+                    glyphScale_.setTarget(1, spring(mo.glyphIn));
+                    glyphAlpha_.setTarget(1, spring(mo.glyphFade));
+                } else if ((double)(now - glyphAt_) >= mo.glyphOut * 1000.0) {
+                    shownPlaying_ = media_.playing;
+                    glyphPhase_ = 0;
+                    glyphScale_.snap(mo.glyphFrom);
+                    glyphScale_.setTarget(1, spring(mo.glyphIn));
+                    glyphAlpha_.snap(mo.glyphDim);
+                    glyphAlpha_.setTarget(1, spring(mo.glyphFade));
+                }
+                anim = true;
+            }
+        }
+        if (pauseK_.target() != (media_.playing ? 0.0 : 1.0)) {
+            pauseK_.setTarget(media_.playing ? 0 : 1, spring(mo.artDim));
+            artPause_.setTarget(media_.playing ? 0 : 1, spring(mo.artPause));
+        }
+        // Таймер: «выбор → идёт» на виду — сменой на месте, иначе сразу
+        // [M запись пользователя 04.11: отменили крестиком — уходящая капсула на миг становилась линейкой] Таймер кончился, а его
+        // страница ещё уходит, — она так и уходит идущей; выбор — когда страницы не видно
+        const double running = timerTotal_ > 0 || stopwatchOn_ ? 1.0 : 0.0;
+        if (timerMode_.target() != running) {
+            const bool onTimer = view_ == View::Expanded && page_ == Page::Timer;
+            bool timerShown = false;
+            for (const Layer& l : layers_)
+                if (l.view == View::Expanded && (Page)l.sub == Page::Timer && l.presence.value() > 0.003) timerShown = true;
+            if (onTimer && !reducedMotion()) timerMode_.setTarget(running, spring(mo.contentIn));
+            else if (onTimer || !timerShown) timerMode_.snap(running);
+        }
+        for (Spring* sp : {&glyphScale_, &glyphAlpha_, &pauseK_, &artPause_, &timerMode_, &startHot_, &pick_}) anim |= sp->step(dt);
+        anim |= tickRulerGlow(dt);
+        anim |= tickArtFlip(dt);
+        if (GetTickCount64() < rollUntil_) anim = true; // цифры катятся
         // Ряд поехал под неподвижным курсором (колесо, «‹ ›», убрали плитку или уведомление) — подсветка и «×» у того, что теперь
         // под курсором [M живая запись 03.11: оставались у плитки, которая уже уехала]
         if (rowMoves && inside_ && view_ == View::Expanded && pressed_.kind == Hit::None && !seeking_ && !testMode()) {
@@ -1044,9 +1166,27 @@ void Island::onTimer(UINT_PTR id) {
         // Наведение раскрывает, только если есть что показать; нечего — вырез просто чуть раздаётся под курсором
         if (inside_ && !expanded_ && (view_ == View::Idle || view_ == View::Compact) && !pages().empty())
             openExpanded(view_ == View::Compact ? pageFor(primary()) : pageFor(Act::None));
+        // Баннер: уведомление — во весь список уведомлений, новая песня — в плеер (сначала вид, потом баннер прочь, как по нажатию)
+        if (Page page = Page::Media; inside_ && !expanded_ && view_ == View::Banner && bannerPage(page)) {
+            // [M запись 04.11 14:06] навели на одно уведомление — в списке первым было другое: программа уже сняла показанное
+            // (Telegram заменяет свои уведомления), а баннер его ещё показывал. Показанное — в списке, по времени
+            if (page == Page::Notices && !banners_.empty()) {
+                const Notice& n = banners_.front().notice;
+                if (std::none_of(history_.begin(), history_.end(), [&](const NoticeRow& r) { return r.n.id == n.id; })) {
+                    auto at = std::find_if(history_.begin(), history_.end(), [&](const NoticeRow& r) { return r.n.time < n.time; });
+                    history_.insert(at, NoticeRow{n});
+                }
+            }
+            openExpanded(page);
+            dismissBanner();
+        }
         break;
     case kTimerLeave:
-        if (!inside_ && !seeking_ && !keyboard_ && expanded_) {
+        if (const ULONGLONG now = GetTickCount64(); expanded_ && now < holdOpenUntil_) {
+            SetTimer(hit, kTimerLeave, (UINT)std::max<ULONGLONG>(1, holdOpenUntil_ - now), nullptr);
+            break;
+        }
+        if (!inside_ && !seeking_ && !rulerDrag_ && !keyboard_ && expanded_) {
             expanded_ = false;
             apply();
         }
@@ -1101,13 +1241,23 @@ void Island::mediaChanged(bool timelineOnly) {
     const bool usable = m.has && !m.title.empty();
     const bool newTrack = usable && (m.title != media_.title || m.artist != media_.artist);
     const bool hadTrack = media_.has && !media_.title.empty();
+    const ULONGLONG at = GetTickCount64();
+    if (newTrack && hadTrack) trackAt_ = at;
     if (m.artworkSerial != artSerial_) {
         artSerial_ = m.artworkSerial;
         artOld_ = art_;
         art_ = m.artPixels.empty() ? nullptr : bitmap(m.artPixels, m.artSide, m.artSide);
-        tint_ = D2D1::ColorF(m.artTint[0], m.artTint[1], m.artTint[2], 1);
-        artFade_.snap(0);
-        artFade_.setTarget(1, spring(env_.cfg->motion().island.artFade));
+        setArtTints(m);
+        // [M IMG_3036] плеер на виду и песня сменилась (обложка приходит позже названия) — переворот: «назад» — вправо,
+        // остальное (в том числе следующая песня сама) — влево; иначе — растворение
+        if (hadTrack && (newTrack || at - trackAt_ < 3000) && view_ == View::Expanded && page_ == Page::Media && !reducedMotion()) {
+            startArtFlip(at - skipCmdAt_ < 4000 ? skipDir_ : 1);
+        } else {
+            flipping_ = false;
+            flipFrom_.Reset();
+            artFade_.snap(0);
+            artFade_.setTarget(1, spring(env_.cfg->motion().island.artFade));
+        }
     }
     const bool wasPlaying = media_.has && media_.playing;
     m.artwork.clear();
@@ -1181,12 +1331,20 @@ void Island::takeTimeline(MediaState& m) {
 
 void Island::testSetMedia(MediaState m) {
     testMedia_ = true;
+    const bool newTrack = m.has && media_.has && m.title != media_.title;
+    if (!m.artPixels.empty()) {
+        testArtPixels_ = m.artPixels;
+        testArtSide_ = m.artSide;
+    }
     if (m.artworkSerial != artSerial_ || !m.artPixels.empty()) {
         artSerial_ = m.artworkSerial;
+        artOld_ = art_;
         art_ = m.artPixels.empty() ? nullptr : bitmap(m.artPixels, m.artSide, m.artSide);
-        tint_ = D2D1::ColorF(m.artTint[0], m.artTint[1], m.artTint[2], 1);
+        setArtTints(m);
+        if (newTrack && view_ == View::Expanded && page_ == Page::Media && !reducedMotion())
+            startArtFlip(GetTickCount64() - skipCmdAt_ < 4000 ? skipDir_ : 1);
+        else flipping_ = false;
     }
-    const bool newTrack = m.has && media_.has && m.title != media_.title;
     m.artPixels.clear();
     if (newTrack) trackSwap(media_.title, media_.artist);
     media_ = std::move(m);
@@ -1244,13 +1402,112 @@ void Island::spectrumChanged() {
     invalidate();
 }
 
+bool Island::tickRulerGlow(double dt) {
+    // Деление под указателем горит, пока линейку двигают (тянут, колесо, щелчок); остальные гаснут. Пружина — у каждого
+    // своя: прошедшие указатель догорают хвостом
+    const auto& t = env_.cfg->theme().island;
+    const auto& mo = env_.cfg->motion().island;
+    const int n = std::max(1, (int)t.rulerMax) + 1;
+    if ((int)tickGlow_.size() != n) {
+        tickGlow_.assign(n, Spring{0});
+        for (Spring& g : tickGlow_) g.setEpsilon(0.003);
+    }
+    const ULONGLONG now = GetTickCount64();
+    if (rulerNudge_ && pick_.resting() && (double)(now - rulerNudgeAt_) >= mo.tickHold * 1000.0) rulerNudge_ = false;
+    const bool picker = view_ == View::Expanded && page_ == Page::Timer && timerTotal_ <= 0 && !stopwatchOn_;
+    const bool moving = picker && !reducedMotion() && (rulerDrag_ || rulerNudge_);
+    const int cur = moving ? (int)std::lround(std::clamp(pick_.value(), 0.0, (double)(n - 1))) : -1;
+    bool anim = rulerNudge_;
+    for (int i = 0; i < n; ++i) {
+        Spring& g = tickGlow_[i];
+        const double want = i == cur ? 1.0 : 0.0;
+        if (g.target() != want) g.setTarget(want, spring(want > 0 ? mo.tickLit : mo.tickFade));
+        anim |= g.step(dt);
+    }
+    return anim;
+}
+
+void Island::startArtFlip(int dir) {
+    // Уже переворачивается — новая смена с того угла и скорости, что на экране: видимая сторона становится прежней (за
+    // серединой это обложка, что была новой, — она уже в artOld_)
+    double from = 0, vel = 0;
+    ComPtr<ID2D1Bitmap1> face = artOld_;
+    if (flipping_) {
+        const double v = artFlip_.value();
+        const bool back = v >= 0.5;
+        from = (back ? v - 1.0 : v) * flipDir_ / dir;
+        vel = artFlip_.velocity() * flipDir_ / dir;
+        if (!back) face = flipFrom_;
+    }
+    flipFrom_ = face;
+    flipDir_ = dir;
+    flipping_ = true;
+    flipBackAt_ = 0;
+    artFlip_.snap(from);
+    artFlip_.setTarget(1, spring(env_.cfg->motion().island.artFlip));
+    if (vel != 0) artFlip_.setVelocity(vel);
+    artFade_.snap(1); // капсула и смена вида — сразу с новой
+    invalidate();
+}
+
+bool Island::tickArtFlip(double dt) {
+    // Переворот обложки; кнопки «назад/вперёд»: треугольники — по времени (skipAt_), потом толчок подпрыгивания
+    const auto& mo = env_.cfg->motion().island;
+    const ULONGLONG now = GetTickCount64();
+    bool anim = false;
+    for (int k = 0; k < 2; ++k) {
+        const double el = skipAt_[k] ? (double)(now - skipAt_[k]) / 1000.0 : 1e9;
+        if (el < mo.skipShift + 5.0 * mo.skipGlow) anim = true; // треугольники и разгорание нового
+        if (el >= mo.skipShift && !skipKicked_[k]) {
+            skipKicked_[k] = true;
+            skipBounce_[k].setTarget(0, spring(mo.skipBounce));
+            skipBounce_[k].setVelocity(mo.skipKick);
+        }
+        anim |= skipBounce_[k].step(dt);
+    }
+    if (!flipping_) return anim;
+    artFlip_.step(dt);
+    if (!flipBackAt_ && artFlip_.value() >= 0.5) flipBackAt_ = now;
+    const double settle = std::max(mo.flipBlurHold + mo.flipBlurFade, mo.flipWashFade);
+    if (artFlip_.resting() && flipBackAt_ && (double)(now - flipBackAt_) >= settle * 1000.0) {
+        flipping_ = false;
+        flipFrom_.Reset();
+    }
+    return true;
+}
+
 void Island::mediaCommand(int which) {
     const char* name = which == 0 ? "previous" : which == 1 ? "play" : "next";
+    if (which != 1 && (testMedia_ || (which == 0 ? media_.canPrevious : media_.canNext))) {
+        // [M IMG_3036] треугольники сменяются, когда отпустили; обложка новой песни перевернётся в ту же сторону
+        const int k = which == 0 ? 0 : 1;
+        skipAt_[k] = GetTickCount64();
+        skipKicked_[k] = false;
+        skipDir_ = which == 0 ? -1 : 1;
+        skipCmdAt_ = skipAt_[k];
+        invalidate();
+    }
     if (testMedia_) {
         testActions_ += std::string(name) + " ";
         if (which == 1) {
             media_.playing = !media_.playing;
             apply();
+        } else if (testDemo_) {
+            // Пример (--island-demo): другая песня с другой обложкой (каналы цвета по кругу) — переворот вживую
+            MediaState next = media_;
+            ++testTrack_;
+            next.title = media_.title.substr(0, media_.title.find(L" #")) + L" #" + std::to_wstring(testTrack_);
+            next.position = 0;
+            next.positionAt = GetTickCount64();
+            next.artworkSerial = artSerial_ + 1;
+            next.artPixels = testArtPixels_;
+            next.artSide = testArtSide_;
+            for (size_t p = 0; p + 3 < next.artPixels.size(); p += 4) {
+                const uint8_t b = next.artPixels[p], g = next.artPixels[p + 1], r = next.artPixels[p + 2];
+                if (testTrack_ % 2) next.artPixels[p] = g, next.artPixels[p + 1] = r, next.artPixels[p + 2] = b;
+                else next.artPixels[p] = r, next.artPixels[p + 1] = b, next.artPixels[p + 2] = g;
+            }
+            testSetMedia(std::move(next));
         }
         return;
     }
@@ -1267,6 +1524,7 @@ void Island::mediaCommand(int which) {
 
 void Island::startTimer(double seconds) {
     if (testMode()) testActions_ += "timer ";
+    timerPicker_ = false; // отменили — остров сворачивается (как у Apple), а не возвращается к выбору
     timerTotal_ = seconds;
     timerEnd_ = GetTickCount64() + (ULONGLONG)(seconds * 1000.0);
     timerPaused_ = -1;
@@ -1375,6 +1633,15 @@ void Island::recordEnded() {
     capture_.recordStart = 0;
     if (HWND hit = inputWindow()) KillTimer(hit, kTimerRecord);
     apply();
+}
+
+bool Island::bannerPage(Page& out) const {
+    if (banners_.empty()) return false;
+    const BannerKind k = banners_.front().kind;
+    if (k != BannerKind::Notice && k != BannerKind::Track) return false;
+    out = k == BannerKind::Notice ? Page::Notices : Page::Media;
+    const auto ps = pages();
+    return std::find(ps.begin(), ps.end(), out) != ps.end();
 }
 
 void Island::dismissBanner() {
@@ -1551,6 +1818,7 @@ void Island::testNotice(const Notice& in) {
     if (n.time <= 0) // время не сообщили — пришло сейчас
         n.time = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     rememberApp(n);
+    history_.erase(std::remove_if(history_.begin(), history_.end(), [&](const NoticeRow& r) { return r.n.id == n.id; }), history_.end());
     history_.insert(history_.begin(), NoticeRow{n});
     if (history_.size() > 20) history_.resize(20);
     // Пришло, пока раскрыта другая страница, — синяя точка на значке уведомлений в переключателе
@@ -1629,14 +1897,31 @@ void Island::onMouse(UINT msg, POINT p) {
             inside_ = true;
             hover_.setTarget(1, spring(mo.hover));
             KillTimer(hit, kTimerLeave);
-            if (!expanded_ && t.openOn == "hover" && (view_ == View::Idle || view_ == View::Compact)) SetTimer(hit, kTimerHover, ms(mo.hoverDelay), nullptr);
+            // Баннер уведомления и новой песни — как капсула с музыкой: подрастает, задержался курсор — раскрывается целиком
+            Page page = Page::Media;
+            if (!expanded_ && t.openOn == "hover" && (view_ == View::Idle || view_ == View::Compact || (view_ == View::Banner && bannerPage(page))))
+                SetTimer(hit, kTimerHover, ms(mo.hoverDelay), nullptr);
             invalidate();
         }
         if (seeking_) {
             const RectF r = layers_.empty() ? shapeRect() : designRect(layers_.back());
-            const float a = r.x + px(t.margin + t.timeWidth + t.timeGap), b = r.right() - px(t.margin + t.timeWidth + t.timeGap);
-            seekFraction_ = b > a ? clamp01(((float)p.x - a) / (b - a)) : 0;
+            const MediaGeom g = mediaGeom(r);
+            seekFraction_ = g.trackX1 > g.trackX0 ? clamp01(((float)p.x - g.trackX0) / (g.trackX1 - g.trackX0)) : 0;
             invalidate();
+            break;
+        }
+        if (rulerDrag_) {
+            // Линейка едет за курсором (тянут влево — время больше), за краями — с сопротивлением
+            const float dx = (float)p.x - rulerX0_;
+            if (std::abs(dx) > 3) rulerMoved_ = true;
+            if (rulerMoved_) {
+                double v = rulerV0_ - dx / std::max(1.0f, px(t.rulerPitch));
+                const double hi = std::max(1.0f, t.rulerMax);
+                if (v < 1) v = 1 - (1 - v) * 0.3;
+                if (v > hi) v = hi + (v - hi) * 0.3;
+                pick_.snap(v);
+                invalidate();
+            }
             break;
         }
         if (pressed_.kind != Hit::None && ((GetKeyState(VK_LBUTTON) & 0x8000) || testEvent())) {
@@ -1672,6 +1957,7 @@ void Island::onMouse(UINT msg, POINT p) {
             for (int i = 0; i < 10; ++i) hotGlow_[i].setTarget(hot_.kind == Hit::Button && hot_.index == i ? 1 : 0, spring(mo.hover));
             for (int i = 0; i < 4; ++i) tabHot_[i].setTarget(hot_.kind == Hit::Tab && hot_.index == i ? 1 : 0, spring(mo.hover));
             clearHot_.setTarget(hot_.kind == Hit::Clear ? 1 : 0, spring(mo.hover));
+            startHot_.setTarget(hot_.kind == Hit::Preset ? 1 : 0, spring(mo.hover));
             seekGrow_.setTarget(hot_.kind == Hit::Seek ? 1 : 0, spring(mo.hover));
             invalidate();
         }
@@ -1686,6 +1972,7 @@ void Island::onMouse(UINT msg, POINT p) {
         for (auto& g : hotGlow_) g.setTarget(0, spring(mo.hover));
         for (auto& g : tabHot_) g.setTarget(0, spring(mo.hover));
         clearHot_.setTarget(0, spring(mo.hover));
+        startHot_.setTarget(0, spring(mo.hover));
         KillTimer(hit, kTimerHover);
         if ((expanded_ && !keyboard_) || revealed_) SetTimer(hit, kTimerLeave, ms(mo.leaveDelay), nullptr);
         invalidate();
@@ -1708,6 +1995,13 @@ void Island::onMouse(UINT msg, POINT p) {
             seekGrow_.setTarget(1, spring(mo.hover));
             onMouse(WM_MOUSEMOVE, p);
         }
+        if (pressed_.kind == Hit::Ruler) {
+            rulerDrag_ = true;
+            rulerMoved_ = false;
+            rulerX0_ = (float)p.x;
+            rulerV0_ = pick_.value();
+            pick_.snap(rulerV0_);
+        }
         invalidate();
         break;
     case WM_LBUTTONUP: {
@@ -1715,6 +2009,20 @@ void Island::onMouse(UINT msg, POINT p) {
         btnPress_.setTarget(0, spring(mo.buttonUp));
         const Hit was = pressed_;
         pressed_ = Hit{};
+        if (rulerDrag_) {
+            // Отпустили — к ближайшей минуте пружиной; просто щелчок — к делению под курсором
+            rulerDrag_ = false;
+            double v = pick_.value();
+            if (!rulerMoved_) {
+                const RectF r = layers_.empty() ? shapeRect() : designRect(layers_.back());
+                v += ((float)p.x - r.cx()) / std::max(1.0f, px(t.rulerPitch));
+                nudgeRuler(); // линейка едет к делению — деления под указателем вспыхивают по пути
+            }
+            pick_.setTarget(std::clamp(std::round(v), 1.0, (double)std::max(1.0f, t.rulerMax)), spring(mo.tab));
+            if (testMode()) testActions_ += "ruler ";
+            invalidate();
+            break;
+        }
         if (seeking_) {
             seeking_ = false;
             const double to = seekFraction_ * media_.duration;
@@ -1761,6 +2069,7 @@ void Island::onMouse(UINT msg, POINT p) {
         };
         std::vector<MenuItem> items;
         if (t.timer) items.push_back(item(L"Таймер", "timer", [this] { openPage(Page::Timer); }));
+        if (t.timer) items.push_back(item(L"Секундомер", "stopwatch", [this] { openStopwatch(); }));
         if (t.shelf && !shelf_.empty()) items.push_back(item(L"Полка", "tray.and.arrow.down", [this] { openExpanded(Page::Shelf); }));
         if (t.notifications && !history_.empty()) items.push_back(item(L"Уведомления", "bell", [this] { openExpanded(Page::Notices); }));
         if (!items.empty()) items.push_back(MenuItem::sep());
@@ -1781,7 +2090,17 @@ void Island::onMouse(UINT msg, POINT p) {
         GetCursorPos(&c);
         // Над шапкой (переключатель страниц) — листает страницы
         const bool inBand = (float)(c.y - contentRect().top) - topGap() < pageTop();
-        if (view_ == View::Expanded && (inBand || page_ == Page::Media || page_ == Page::Timer)) {
+        if (view_ == View::Expanded && page_ == Page::Timer && !(timerTotal_ > 0 || stopwatchOn_) && !inBand) {
+            // Выбор времени: колесо крутит линейку — по минуте за щелчок (вниз — больше)
+            wheelPick_ += delta;
+            const double step = std::trunc(wheelPick_);
+            if (step != 0) {
+                wheelPick_ -= (float)step;
+                pick_.setTarget(std::clamp(std::round(pick_.target()) - step, 1.0, (double)std::max(1.0f, t.rulerMax)), spring(mo.tab));
+                nudgeRuler();
+                invalidate();
+            }
+        } else if (view_ == View::Expanded && (inBand || page_ == Page::Media || page_ == Page::Timer)) {
             // Над шапкой (и на страницах без прокрутки) колесо листает страницы — по целому щелчку
             wheelAcc_ += delta;
             if (std::abs(wheelAcc_) >= 1) {
@@ -1807,6 +2126,17 @@ void Island::onMouse(UINT msg, POINT p) {
             POINT c{};
             GetCursorPos(&c);
             const bool inBand = (float)(c.y - contentRect().top) - topGap() < pageTop();
+            if (page_ == Page::Timer && !(timerTotal_ > 0 || stopwatchOn_) && !inBand) {
+                wheelPick_ += (float)p.x / WHEEL_DELTA;
+                const double step = std::trunc(wheelPick_);
+                if (step != 0) {
+                    wheelPick_ -= (float)step;
+                    pick_.setTarget(std::clamp(std::round(pick_.target()) + step, 1.0, (double)std::max(1.0f, t.rulerMax)), spring(mo.tab));
+                    nudgeRuler();
+                    invalidate();
+                }
+                break;
+            }
             if (page_ == Page::Shelf && !inBand && shelfMaxScroll() > 0.5f) {
                 shelfScroll_ = std::clamp(shelfScroll_ + (float)p.x / WHEEL_DELTA * px(t.tile + t.tileGap), 0.0f, shelfMaxScroll());
                 invalidate();
@@ -1980,7 +2310,18 @@ void Island::act(const Hit& h, POINT) {
         }
         if (view_ != View::Expanded) break;
         switch (page_) {
-        case Page::Media: mediaCommand(i); break;
+        case Page::Media:
+            if (i == 3) {
+                // Вывод звука — меню «Звук» под кнопкой (устройства и громкость), как AirPlay у Apple
+                testActions_ += "output ";
+                if (onAudioOutput && !testMode() && !layers_.empty()) {
+                    const RectF o = outputRect(designRect(layers_.back()));
+                    onAudioOutput(toScreen(o.cx(), o.bottom() + px(6)));
+                }
+            } else {
+                mediaCommand(i);
+            }
+            break;
         case Page::Timer:
             if (timerTotal_ > 0) {
                 if (i == 0) { // пауза / продолжить
@@ -2008,7 +2349,7 @@ void Island::act(const Hit& h, POINT) {
                 } else {
                     stopwatchOn_ = stopwatchRunning_ = false;
                     stopwatchAcc_ = 0;
-                    timerPicker_ = true; // остановили — снова выбор времени
+                    timerPicker_ = false; // остановили — как отмена таймера: остров сворачивается
                 }
                 apply();
             }
@@ -2018,9 +2359,12 @@ void Island::act(const Hit& h, POINT) {
         break;
     }
     case Hit::Preset: {
-        static const double presets[] = {60, 300, 900};
-        if (h.index >= 0 && h.index < 3) startTimer(presets[h.index]);
-        else startStopwatch();
+        // «Запустить таймер» — на время с линейки (целые минуты)
+        startTimer(std::clamp(std::round(pick_.target()), 1.0, (double)std::max(1.0f, env_.cfg->theme().island.rulerMax)) * 60.0);
+        // [M IMG_3027] у Apple идущий таймер после запуска держится раскрытым ≈ 2.7 с; капсула меньше выбора — курсор часто
+        // уже за ней, и без этого карточка сворачивалась сразу
+        holdOpenUntil_ = GetTickCount64() + (ULONGLONG)(env_.cfg->motion().island.startHold * 1000.0);
+        armLeave(env_.cfg->motion().island.startHold);
         break;
     }
     case Hit::Tile: {
@@ -2105,8 +2449,21 @@ void Island::toggleFromKeyboard() {
     }
 }
 
+void Island::openStopwatch() {
+    if (!env_.cfg->theme().island.timer) return;
+    if (!stopwatchOn_) startStopwatch();
+    openExpanded(Page::Timer);
+}
+
 void Island::openPage(Page page, bool focus) {
-    if (page == Page::Timer) timerPicker_ = true;
+    if (page == Page::Timer && !(timerTotal_ > 0 || stopwatchOn_)) {
+        timerPicker_ = true;
+        timerMode_.snap(0);
+        if (!pickInit_) {
+            pickInit_ = true;
+            pick_.snap(std::clamp(std::round((double)env_.cfg->theme().island.rulerDefault), 1.0, (double)std::max(1.0f, env_.cfg->theme().island.rulerMax)));
+        }
+    }
     keyboard_ = focus;
     openExpanded(page);
     if (focus && expanded_)

@@ -4560,6 +4560,21 @@ void App::startSelfTest() {
         islandClick(island_.testPoint("art"));
         check(island_.testLog().find("open") != std::string::npos, "the artwork opens the player");
         islandClick(island_.testPoint("play")); // музыка снова играет
+        // [M IMG_3036] новая песня, пока плеер на виду, — обложка переворачивается (кадры переворота рисуются: 04.11 эффект с
+        // отвязанным входом ронял весь кадр — остров пропадал)
+        MediaState two = islandSong(L"Песня два");
+        two.artworkSerial = 2;
+        island_.testSetMedia(two);
+    }});
+    S.push_back({150, [=]() mutable {
+        check(island_.testFlipping(), "a new song while the player is open — the artwork flips");
+        islandShoot(L"island-flip.png");
+    }});
+    S.push_back({1100, [=]() mutable {
+        check(!island_.testFlipping() && island_.view() == Island::View::Expanded, "the flip ends by itself, the player stays open");
+        island_.testSetMedia(islandSong(L"Песня один"));
+    }});
+    S.push_back({1100, [=]() mutable {
         island_.testShelfAdd({exeDir() + L"\\TahoeShell.exe", opts_.configDir, opts_.configDir + L"\\theme.json"});
     }});
     S.push_back({500, [=]() mutable {
@@ -4630,19 +4645,39 @@ void App::startSelfTest() {
     S.push_back({900, [=]() mutable {
         const auto& th = cfg_.theme().island;
         const float header = th.tabInset + th.tabHeight + th.headerGap - th.contentTop;
-        check(island_.page() == Island::Page::Timer && std::abs(island_.testHeight() - (th.pickerHeight + header)) <= 1, "Timer from Control Center: four capsules to pick");
+        check(island_.page() == Island::Page::Timer && std::abs(island_.testHeight() - (th.pickerHeight + header)) <= 1,
+              "Timer from Control Center: a ruler and «Start Timer» (iOS 27)");
+        check(std::abs(island_.testPick() - th.rulerDefault) < 0.01, "the ruler starts at " + std::to_string((int)th.rulerDefault) + " min");
         islandShoot(L"island-timer-presets.png");
     }});
-    S.push_back({200, [=]() mutable { islandClick(island_.testPoint("preset0")); }}); // 1 мин — после снимка выбора
+    // Щелчок на 5 делений правее указателя — линейка едет туда; протянули на 3 деления влево — ещё +3
+    S.push_back({200, [=]() mutable { islandClick(island_.testPoint("ruler+5")); }});
+    S.push_back({500, [=]() mutable {
+        const auto& th = cfg_.theme().island;
+        check(std::abs(island_.testPick() - (th.rulerDefault + 5)) < 0.01, "a click on the ruler picks that minute: " + std::to_string(island_.testPick()));
+        const POINT a = island_.testPoint("ruler"), b = island_.testPoint("ruler-3");
+        island_.testMouse(WM_MOUSEMOVE, (float)a.x, (float)a.y);
+        island_.testMouse(WM_LBUTTONDOWN, (float)a.x, (float)a.y);
+        island_.testMouse(WM_MOUSEMOVE, (float)(a.x + b.x) * 0.5f, (float)a.y);
+        island_.testMouse(WM_MOUSEMOVE, (float)b.x, (float)a.y);
+        island_.testMouse(WM_LBUTTONUP, (float)b.x, (float)a.y);
+    }});
+    S.push_back({500, [=]() mutable {
+        const auto& th = cfg_.theme().island;
+        check(std::abs(island_.testPick() - (th.rulerDefault + 8)) < 0.01, "dragging the ruler left adds minutes: " + std::to_string(island_.testPick()));
+        islandClick(island_.testPoint("start"));
+    }});
     S.push_back({900, [=]() mutable {
         const auto& th = cfg_.theme().island;
-        check(island_.testLog().find("timer") != std::string::npos, "a timer preset starts the timer");
+        check(island_.testLog().find("timer") != std::string::npos && std::abs(island_.testTimerTotal() - (th.rulerDefault + 8) * 60) < 1,
+              "«Start Timer» starts the timer for the picked minutes");
         const float header = th.tabInset + th.tabHeight + th.headerGap - th.contentTop;
         check(std::abs(island_.testHeight() - (th.timerHeight + header)) <= 1, "running timer page has its size");
         islandShoot(L"island-timer.png");
         island_.testMouse(WM_MOUSELEAVE, -1, -1);
     }});
-    S.push_back({1500, [=]() mutable {
+    // Запущенный таймер держится раскрытым startHold (подтверждение, как у Apple) — потом сворачивается
+    S.push_back({1500 + (int)(cfg_.motion().island.startHold * 1000), [=]() mutable {
         check(island_.view() == Island::View::Banner, "the waiting notification shows once the island folds");
         // Смахнуть вверх — втянуть обратно в вырез
         const POINT c = island_.testPoint("center");
@@ -4657,6 +4692,17 @@ void App::startSelfTest() {
         check(island_.view() == Island::View::Compact, "cursor left — the island folds back");
         check(island_.testBubble(), "two activities: the second one buds off as a bubble");
         islandShoot(L"island-split.png");
+    }});
+    // [M запись пользователя 04.11] Крестик идущего таймера: остров уходит с капсулой, какой она была (не линейкой); уходящую
+    // капсулу рисовали по кнопкам остановленного таймера — их нет, оболочка падала
+    S.push_back({200, [=]() mutable { island_.openPage(Island::Page::Timer); }});
+    S.push_back({900, [=]() mutable {
+        check(island_.page() == Island::Page::Timer && island_.testTimerTotal() > 0, "the running timer opens from the island");
+        islandClick(island_.testPoint("button1"));
+    }});
+    S.push_back({700, [=]() mutable {
+        check(island_.testTimerTotal() == 0 && island_.page() != Island::Page::Timer, "the cross cancels the timer and its page goes away");
+        island_.testMouse(WM_MOUSELEAVE, -1, -1);
     }});
     // Снимок — на следующем кадре: сбрасывать остров — шагом позже (иначе на снимке уже без таймера)
     S.push_back({200, [=]() mutable {
@@ -4687,6 +4733,17 @@ void App::startSelfTest() {
         island_.testMouse(WM_LBUTTONUP, (float)c.x + 90, (float)c.y);
         island_.testMouse(WM_MOUSELEAVE, -1, -1);
         check(island_.testLog().find("swipe") != std::string::npos && island_.testBannerCount() == 1, "a swipe dismisses the banner, the next one waits");
+    }});
+    // Курсор задержался на баннере уведомления — раскрывается список уведомлений, как капсула с музыкой — плеер [04.11:
+    // «навёлся — ничего не происходит»]
+    S.push_back({500, [=]() mutable {
+        const POINT c = island_.testPoint("center");
+        island_.testMouse(WM_MOUSEMOVE, (float)c.x, (float)c.y);
+    }});
+    S.push_back({800, [=]() mutable {
+        check(island_.view() == Island::View::Expanded && island_.page() == Island::Page::Notices,
+              "the cursor stays on a notification banner — the notifications list opens");
+        island_.testMouse(WM_MOUSELEAVE, -1, -1);
     }});
     S.push_back({900, [=]() mutable {
         island_.testReset();

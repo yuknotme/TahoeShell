@@ -444,7 +444,7 @@ void GlassPopup::render() {
     const double tContent = lap();
     addTarget_ = nullptr;
     contentTarget_ = nullptr;
-    contentColor_.end(d2d, surface_.d2dTarget());
+    if (const HRESULT hr = contentColor_.end(d2d, surface_.d2dTarget()); FAILED(hr)) TLOG("popup: drawing failed 0x%08x", (unsigned)hr);
     const double tLayer = lap();
     d2d->SetTransform(D2D1::Matrix3x2F::Identity());
     d2d->SetTarget(nullptr);
