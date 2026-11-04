@@ -26,6 +26,8 @@ ComPtr<ID2D1PathGeometry> makeSquircle(ID2D1Factory1* factory, float size, float
 }
 
 ComPtr<ID2D1PathGeometry> makeContinuousRect(ID2D1Factory1* factory, D2D1_RECT_F r, float radius, float exponent, int corners) {
+    // Как было: один радиус — не больше половины меньшей стороны, и у части углов тоже
+    radius = std::max(0.0f, std::min(radius, std::min(r.right - r.left, r.bottom - r.top) * 0.5f));
     const float radii[4] = {corners & 1 ? radius : 0, corners & 2 ? radius : 0, corners & 4 ? radius : 0, corners & 8 ? radius : 0};
     return makeContinuousRect(factory, r, radii, exponent);
 }
