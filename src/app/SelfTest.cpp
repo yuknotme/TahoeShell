@@ -4678,6 +4678,17 @@ void App::startSelfTest() {
         check(island_.testBubble(), "two activities: the second one buds off as a bubble");
         islandShoot(L"island-split.png");
     }});
+    // [M запись пользователя 04.11] Крестик идущего таймера: остров уходит с капсулой, какой она была (не линейкой); уходящую
+    // капсулу рисовали по кнопкам остановленного таймера — их нет, оболочка падала
+    S.push_back({200, [=]() mutable { island_.openPage(Island::Page::Timer); }});
+    S.push_back({900, [=]() mutable {
+        check(island_.page() == Island::Page::Timer && island_.testTimerTotal() > 0, "the running timer opens from the island");
+        islandClick(island_.testPoint("button1"));
+    }});
+    S.push_back({700, [=]() mutable {
+        check(island_.testTimerTotal() == 0 && island_.page() != Island::Page::Timer, "the cross cancels the timer and its page goes away");
+        island_.testMouse(WM_MOUSELEAVE, -1, -1);
+    }});
     // Снимок — на следующем кадре: сбрасывать остров — шагом позже (иначе на снимке уже без таймера)
     S.push_back({200, [=]() mutable {
         island_.testReset();

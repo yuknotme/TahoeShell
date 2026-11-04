@@ -437,7 +437,7 @@
     "controlPlaySize": 37,
     "controlSkipSize": 24.5,
     "controlHit": 19,
-    "pressScale": 0.86,
+    "pressScale": 0.82,  // [M IMG_3028] нажатый символ плеера — 0.82 размера (101 → 83 px за 0.13 с)
     "hoverCircle": 0.09,
     "disabledAlpha": 0.3,
     "button": 32,  // [≈] круглая стеклянная кнопка
@@ -507,6 +507,9 @@
     "timerBig": 33,
     "rulerPitch": 8, "rulerTick": 2.4, "rulerTickY": 48.5, "rulerTickH": 27.5, "rulerLabelSize": 12, "rulerLabelY": 37,
     "rulerPointerY": 81.5, "rulerPointerW": 9.6, "rulerPointerH": 8.5, "rulerFade": 34, "rulerDim": 0.36, "rulerMax": 120, "rulerDefault": 15,
+    // [M IMG_3027 по кадрам] деление под указателем, пока линейку двигают: к цвету прибавляется свет rulerLit × вспышку (оранжевый
+    // 254/135/40 → жёлтый 255/253/130 → белый; гаснет обратно через жёлтый), вокруг — ореол: в щели у деления 47/37/30, в 5 px — 26
+    "rulerLit": [2.6, 1.65, 0.85], "rulerHalo": 5.3, "rulerHaloAlpha": 1.05, "rulerHaloColor": [1.0, 0.79, 0.64],
     "startX": 20, "startY": 93, "startH": 32, "startPad": 16, "startText": 14, "startFill": 0.14,
     "timeRight": 25, "pickBaseline": 121, "runBaseline": 47, "runLabel": 14,
     "runButton": 40, "runFirstX": 34, "runGap": 6, "runGlyph": 19, "runTint": 0.31, "runFill": 0.18,

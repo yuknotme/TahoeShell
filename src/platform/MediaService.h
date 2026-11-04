@@ -1,6 +1,7 @@
 #pragma once
 #include "common.h"
 
+#include <chrono>
 #include <condition_variable>
 #include <thread>
 
@@ -46,7 +47,8 @@ public:
 
 private:
     void worker();
-    enum Cmd { None, PlayPause, Next, Prev, Seek };
+    void holdPending(MediaState& s); // под замком: пока программа не подтвердила нажатие — показываем нажатое
+    enum Cmd { None, Play, Pause, Next, Prev, Seek };
 
     HWND notify_ = nullptr;
     std::thread thread_;
@@ -56,6 +58,11 @@ private:
     Cmd cmd_ = None;
     double seekTo_ = 0;
     bool refresh_ = true, timeline_ = false, quit_ = false;
+    // [M запись пользователя 04.11.2026] После «пауза/играть» программа (браузер, Spotify) ещё до 1 с сообщает прежнее
+    // состояние — значок менялся трижды: нажатое → прежнее → нажатое. Нажатое держится, пока программа его не подтвердит
+    // (или не пройдёт kPendingMs — тогда верим программе)
+    bool pending_ = false, pendingPlaying_ = false;
+    std::chrono::steady_clock::time_point pendingUntil_{};
 };
 
 } // namespace tahoe

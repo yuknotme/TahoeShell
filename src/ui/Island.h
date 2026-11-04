@@ -10,6 +10,7 @@
 #include "ui/IslandIcons.h"
 #include "ui/MenuModel.h"
 
+#include <array>
 #include <deque>
 
 namespace tahoe {
@@ -297,6 +298,7 @@ private:
     void collectGlass(std::vector<GlassItem>& out);
     void glassForLayer(const Layer& l, const RectF& r, float q, std::vector<GlassItem>& out);
     std::vector<RectF> buttonRects(const RectF& r, Page page) const; // кнопки страницы (px содержимого)
+    std::array<RectF, 2> runButtons(const RectF& r) const;            // пауза и отмена идущего таймера (и уходящего отменённого)
     std::vector<RectF> bannerButtons(const RectF& r, const Banner& b) const;
     float bannerFit(const Banner& b) const;  // ширина баннера по содержимому (как его рисует drawBanner), px
     float dropFit(float h) const;            // ширина приёма файлов высотой h по содержимому, px
@@ -339,13 +341,18 @@ private:
                 D2D1_COLOR_F c, TextAlign align = TextAlign::Leading, bool tabular = false, float marquee = -1);
     float baselineOf(float size, DWRITE_FONT_WEIGHT weight) const; // от верха строки text() до базовой линии, px
     // Время, где цифры меняются «прокруткой» [A iOS: numericText — изменившиеся цифры уезжают вниз, новые приходят сверху]:
-    // по правому краю, по базовой линии; id — своё место (у каждого места — прежняя строка и начало смены). Ширина строки
+    // по правому краю, по базовой линии; id — своё место (у каждого места — прежняя строка и начало смены). Ширина строки.
+    // roll = false — меняется сразу (линейка таймера: [M IMG_3027] цифры при выборе времени не катятся)
     float rollText(ID2D1DeviceContext* d2d, int id, const std::wstring& s, float right, float baseline, float size, DWRITE_FONT_WEIGHT weight,
-                   D2D1_COLOR_F c);
+                   D2D1_COLOR_F c, bool roll = true);
     struct Roll {
         std::wstring cur, prev;
         ULONGLONG at = 0;
+        ULONGLONG drawn = 0; // когда рисовали: давно не было на экране — новое значение встаёт сразу, без прокрутки от старого
     };
+    // Знак в размытии (смена цифр [M IMG_3027: уходящая цифра размывается, новая проясняется]); sigma — px
+    void blurredText(ID2D1DeviceContext* d2d, const std::wstring& s, float x, float y, float w, float size, DWRITE_FONT_WEIGHT weight,
+                     D2D1_COLOR_F c, float sigma);
     std::map<int, Roll> rolls_;
     ULONGLONG rollUntil_ = 0;                  // пока цифры катятся — кадры
     mutable std::map<int, float> baselines_;   // baselineOf: по кеглю и толщине
@@ -507,10 +514,34 @@ private:
     double rulerV0_ = 0;
     Spring timerMode_{0};          // 0 — выбор времени, 1 — таймер идёт: содержимое сменяется на месте
     Spring startHot_{0};           // «Запустить таймер» под курсором
-    // Плеер: смена «пауза ↔ играть» [M IMG_3028: прежний символ сжимается и гаснет, новый вырастает из 0.3]; на паузе обложка
-    // темнее, в капсуле — ещё и меньше (pauseK_)
-    Spring playSwap_{1}, pauseK_{0};
-    bool lastPlaying_ = true, swapFromPlaying_ = true;
+    // [M IMG_3027] Вспышка делений: пока линейку двигают, деление под указателем загорается (оранжевый → жёлтый → белый, с
+    // ореолом), прежние гаснут — быстро двигают: хвост жёлтых, медленно — одно белое. Колесо и щелчок «двигают» до конца
+    // пружины и ещё tickHold (rulerNudge_)
+    std::vector<Spring> tickGlow_;
+    bool rulerNudge_ = false;
+    ULONGLONG rulerNudgeAt_ = 0;
+    ComPtr<ID2D1Bitmap1> tickHalo_;
+    float tickHaloKey_ = 0;
+    bool tickRulerGlow(double dt);
+    ID2D1Bitmap1* tickHalo(float tw, float th);
+    void nudgeRuler() {
+        rulerNudge_ = true;
+        rulerNudgeAt_ = GetTickCount64();
+    }
+    // Идущий таймер, каким его видно в последний раз: отменили — уходящая капсула так и уходит (не сменяется линейкой)
+    struct {
+        bool timer = true, paused = false;
+        std::wstring time;
+    } runShown_;
+    // Плеер: смена «пауза ↔ играть» [M IMG_3028 по кадрам]: прежний символ за glyphOut сжимается и тускнеет (glyphPhase_ 1),
+    // новый растёт из glyphFrom с перелётом и разгорается (glyphScale_, glyphAlpha_). Смена посреди смены — с того, что на
+    // экране, без скачка. На паузе обложка темнее, в капсуле — ещё и меньше (pauseK_)
+    Spring glyphScale_{1}, glyphAlpha_{1}, pauseK_{0};
+    bool shownPlaying_ = true;     // какой символ нарисован: пауза — когда играет
+    int glyphPhase_ = 0;
+    ULONGLONG glyphAt_ = 0;
+    float glyphOut0_ = 1, glyphOutA0_ = 1; // с какого размера и яркости прежний символ начал уходить
+    void glyphNow(float& scale, float& alpha) const;
     static constexpr int kMaxBars = 9;
     float barLevel_[kMaxBars]{}, barTarget_[kMaxBars]{}, barCeil_[kMaxBars]{}, barFloor_[kMaxBars]{};
     ULONGLONG spectrumAt_ = 0;

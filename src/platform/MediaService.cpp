@@ -16,6 +16,8 @@ namespace streams = winrt::Windows::Storage::Streams;
 namespace {
 
 constexpr UINT kArtSide = 224; // сторона разобранной обложки, px: самая крупная в «Острове» — 56 pt, с запасом на масштаб 400 %
+// Сколько нажатое «пауза/играть» держится без подтверждения программы [M 04.11: браузер подтверждал через ≈ 1 с]
+constexpr auto kPending = std::chrono::milliseconds(2500);
 
 } // namespace
 
@@ -116,11 +118,27 @@ MediaState MediaService::state() const {
 
 void MediaService::playPause() {
     std::lock_guard lock(mutex_);
-    cmd_ = PlayPause;
     state_.position = state_.positionNow(); // с этого места положение идёт (или стоит) по новому состоянию
     state_.positionAt = GetTickCount64();
     state_.playing = !state_.playing; // сразу меняем значок, подтверждение придёт событием
+    // Команда — нужное состояние, а не «переключить»: два быстрых нажатия, пока первое ещё не ушло, — одно правильное
+    cmd_ = state_.playing ? Play : Pause;
+    pending_ = true;
+    pendingPlaying_ = state_.playing;
+    pendingUntil_ = std::chrono::steady_clock::now() + kPending;
     cv_.notify_one();
+}
+
+void MediaService::holdPending(MediaState& s) {
+    if (!pending_) return;
+    if (!s.has || s.title != state_.title || s.playing == pendingPlaying_ || std::chrono::steady_clock::now() >= pendingUntil_) {
+        pending_ = false; // подтвердила (или так и не ответила — верим ей)
+        return;
+    }
+    // Ещё прежнее: показываем нажатое, положение — как шло у нас с нажатия
+    s.position = state_.positionNow();
+    s.positionAt = GetTickCount64();
+    s.playing = pendingPlaying_;
 }
 
 void MediaService::next() {
@@ -175,7 +193,13 @@ void MediaService::worker() {
         bool timelineOnly;
         {
             std::unique_lock lock(mutex_);
-            cv_.wait(lock, [&] { return quit_ || refresh_ || timeline_ || cmd_ != None; });
+            auto ready = [&] { return quit_ || refresh_ || timeline_ || cmd_ != None; };
+            // Нажатое ждёт подтверждения: программа так и не ответила — перечитать её состояние, когда срок выйдет
+            if (pending_) {
+                if (!cv_.wait_until(lock, pendingUntil_, ready)) refresh_ = true;
+            } else {
+                cv_.wait(lock, ready);
+            }
             if (quit_) break;
             cmd = cmd_;
             cmd_ = None;
@@ -194,6 +218,7 @@ void MediaService::worker() {
                 readTimeline(session, t);
                 {
                     std::lock_guard lock(mutex_);
+                    if (pending_ && t.playing != pendingPlaying_) continue; // положение — ещё прежнего состояния
                     state_.position = t.position;
                     state_.duration = t.duration;
                     state_.positionAt = t.positionAt;
@@ -216,7 +241,15 @@ void MediaService::worker() {
                 }
             }
             if (session) {
-                if (cmd == PlayPause) session.TryTogglePlayPauseAsync().get();
+                if (cmd == Play || cmd == Pause) {
+                    // Нужное состояние; программа не умеет отдельно «играть»/«пауза» (отказала) — переключить, если ещё не то
+                    const bool ok = cmd == Play ? session.TryPlayAsync().get() : session.TryPauseAsync().get();
+                    if (!ok) {
+                        auto info = session.GetPlaybackInfo();
+                        const bool now = info && info.PlaybackStatus() == smtc::GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
+                        if (now != (cmd == Play)) session.TryTogglePlayPauseAsync().get();
+                    }
+                }
                 else if (cmd == Next) session.TrySkipNextAsync().get();
                 else if (cmd == Prev) session.TrySkipPreviousAsync().get();
                 else if (cmd == Seek) {
@@ -271,6 +304,7 @@ void MediaService::worker() {
             }
             {
                 std::lock_guard lock(mutex_);
+                holdPending(s);
                 state_ = std::move(s);
             }
             PostMessageW(notify_, WM_APP_MEDIA, 0, 0);

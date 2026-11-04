@@ -931,6 +931,8 @@ bool Config::load(const std::wstring& dir) {
             readColor(is["red"], i.red);
             readColor(is["blue"], i.blue);
             readColor(is["timerOrange"], i.timerOrange);
+            readColor(is["rulerLit"], i.rulerLit);
+            readColor(is["rulerHaloColor"], i.rulerHaloColor);
             i.eachFloat([&](const char* key, float& v) { readF(is[key], v); });
             i.waveBars = std::clamp(i.waveBars, 1.0f, 9.0f);
             readF(is["captureTimer"], i.captureTimer);
@@ -1261,7 +1263,8 @@ bool Config::load(const std::wstring& dir) {
                      {"magnet", &mi.magnet}, {"tile", &mi.tile}, {"artFade", &mi.artFade}, {"reduced", &mi.reduced},
                      {"level", &mi.level}, {"bump", &mi.bump}, {"captureDim", &mi.captureDim},
                      {"captureReady", &mi.captureReady}, {"captureHandles", &mi.captureHandles}, {"buttonDown", &mi.buttonDown},
-                     {"buttonUp", &mi.buttonUp}, {"tab", &mi.tab}, {"tileSlide", &mi.tileSlide}})
+                     {"buttonUp", &mi.buttonUp}, {"tab", &mi.tab}, {"tileSlide", &mi.tileSlide}, {"glyphIn", &mi.glyphIn},
+                     {"glyphFade", &mi.glyphFade}, {"tickLit", &mi.tickLit}, {"tickFade", &mi.tickFade}})
                 readSpring(is[key], *ptr);
             for (auto [key, ptr] : std::initializer_list<std::pair<const char*, double*>>{
                      {"hoverDelay", &mi.hoverDelay}, {"leaveDelay", &mi.leaveDelay}, {"revealDelay", &mi.revealDelay},
@@ -1273,7 +1276,8 @@ bool Config::load(const std::wstring& dir) {
                      {"progressTick", &mi.progressTick}, {"notifyPoll", &mi.notifyPoll}, {"notifyPollFast", &mi.notifyPollFast}, {"marqueeSpeed", &mi.marqueeSpeed},
                      {"marqueePause", &mi.marqueePause}, {"spin", &mi.spin}, {"waveAttack", &mi.waveAttack}, {"waveRelease", &mi.waveRelease},
                      {"waveCeilFall", &mi.waveCeilFall}, {"waveFloorRise", &mi.waveFloorRise}, {"waveStale", &mi.waveStale},
-                     {"seekSettle", &mi.seekSettle}, {"positionSlack", &mi.positionSlack}, {"buttonOffDelay", &mi.buttonOffDelay}})
+                     {"seekSettle", &mi.seekSettle}, {"positionSlack", &mi.positionSlack}, {"buttonOffDelay", &mi.buttonOffDelay},
+                     {"glyphOut", &mi.glyphOut}, {"glyphFrom", &mi.glyphFrom}, {"glyphDim", &mi.glyphDim}, {"tickHold", &mi.tickHold}})
                 readD(is[key], *ptr);
         }
         {

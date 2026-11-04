@@ -819,7 +819,7 @@ struct IslandTheme {
     float controlPlaySize = 37;
     float controlSkipSize = 24.5f;
     float controlHit = 19;
-    float pressScale = 0.86f;
+    float pressScale = 0.82f;
     float buttonPressGrow = 0.14f, buttonGlow = 0.42f, buttonPressGlow = 0.6f;
     float hoverCircle = 0.09f;
     float disabledAlpha = 0.3f;
@@ -868,6 +868,10 @@ struct IslandTheme {
     float rulerPitch = 8, rulerTick = 2.4f, rulerTickY = 48.5f, rulerTickH = 27.5f, rulerLabelSize = 12, rulerLabelY = 37;
     float rulerPointerY = 81.5f, rulerPointerW = 9.6f, rulerPointerH = 8.5f, rulerFade = 34, rulerDim = 0.36f, rulerMax = 120,
           rulerDefault = 15;
+    // Горящее деление [M IMG_3027]: к цвету прибавляется свет rulerLit × вспышку (сначала желтеет, потом белеет), вокруг — ореол:
+    // гауссово пятно с сигмой rulerHalo, яркость rulerHaloAlpha, цвет rulerHaloColor
+    Color rulerLit{2.6f, 1.65f, 0.85f, 1}, rulerHaloColor{1.0f, 0.79f, 0.64f, 1};
+    float rulerHalo = 5.3f, rulerHaloAlpha = 1.05f;
     float startX = 20, startY = 93, startH = 32, startPad = 16, startText = 14, startFill = 0.14f;
     float timeRight = 25, pickBaseline = 121, runBaseline = 47, runLabel = 14;
     float runButton = 40, runFirstX = 34, runGap = 6, runGlyph = 19, runTint = 0.31f, runFill = 0.18f;
@@ -1062,6 +1066,8 @@ struct IslandTheme {
         f("rulerDim", rulerDim);
         f("rulerMax", rulerMax);
         f("rulerDefault", rulerDefault);
+        f("rulerHalo", rulerHalo);
+        f("rulerHaloAlpha", rulerHaloAlpha);
         f("startX", startX);
         f("startY", startY);
         f("startH", startH);
@@ -1383,6 +1389,14 @@ struct Motion {
         SpringParams captureHandles{0.18, 1.0}; // ручки рамки проявляются, когда область отпустили
         SpringParams tab{0.30, 0.82};       // «таблетка» переключателя страниц едет к выбранной
         SpringParams tileSlide{0.32, 0.86}; // плитки полки съезжают на место убранной
+        // «Пауза ↔ играть» [M IMG_3028]: прежний символ за glyphOut, с, сжимается до glyphFrom и тускнеет до glyphDim; новый
+        // растёт из glyphFrom (glyphIn, перелёт ≈ 12 %) и разгорается (glyphFade)
+        SpringParams glyphIn{0.40, 0.56}, glyphFade{0.52, 1.0};
+        double glyphOut = 0.075, glyphFrom = 0.34, glyphDim = 0.45;
+        // Линейка таймера [M IMG_3027]: деление под указателем, пока линейку двигают, вспыхивает (tickLit) и гаснет (tickFade);
+        // колесо и щелчок «держат» её столько, с (tickHold)
+        SpringParams tickLit{0.157, 1.0}, tickFade{0.34, 1.0};
+        double tickHold = 0.35;
         double hoverDelay = 0.18, leaveDelay = 0.30, revealDelay = 0.06, contentDelay = 0.13, collapseDelay = 0.06, cascade = 0.03;
         // Хореография: новое содержимое — когда прежнее ушло (contentGone) и форма прошла revealAt пути; сворачивание формы
         // ждёт, пока уходящее содержимое не станет прозрачнее collapseAt (но не дольше collapseMax)

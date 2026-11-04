@@ -214,24 +214,58 @@ void Island::textAt(ID2D1DeviceContext* d2d, const std::wstring& s, float x, flo
     text(d2d, s, x, baseline - baselineOf(size, weight), w, size, weight, c, true, align, tabular, marquee);
 }
 
+void Island::blurredText(ID2D1DeviceContext* d2d, const std::wstring& s, float x, float y, float w, float size, DWRITE_FONT_WEIGHT weight,
+                         D2D1_COLOR_F c, float sigma) {
+    if (c.a <= 0.003f) return;
+    ComPtr<ID2D1CommandList> list;
+    ComPtr<ID2D1Image> old;
+    ComPtr<ID2D1Effect> fx;
+    if (sigma < 0.3f || FAILED(d2d->CreateCommandList(&list)) || FAILED(d2d->CreateEffect(CLSID_D2D1GaussianBlur, &fx))) {
+        text(d2d, s, x, y, w, size, weight, c, true, TextAlign::Leading, true);
+        return;
+    }
+    // Как размытие слоя (paint в drawContent): записать с нынешним переносом, нарисовать размытое без него
+    D2D1_MATRIX_3X2_F m;
+    d2d->GetTransform(&m);
+    d2d->GetTarget(&old);
+    d2d->SetTarget(list.Get());
+    text(d2d, s, x, y, w, size, weight, c, true, TextAlign::Leading, true);
+    d2d->SetTarget(old.Get());
+    list->Close();
+    fx->SetInput(0, list.Get());
+    fx->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, sigma);
+    fx->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_SOFT);
+    d2d->SetTransform(D2D1::Matrix3x2F::Identity());
+    d2d->DrawImage(fx.Get());
+    d2d->SetTransform(m);
+}
+
 float Island::rollText(ID2D1DeviceContext* d2d, int id, const std::wstring& s, float right, float baseline, float size, DWRITE_FONT_WEIGHT weight,
-                       D2D1_COLOR_F c) {
+                       D2D1_COLOR_F c, bool roll) {
     if (s.empty()) return 0;
     Roll& r = rolls_[id];
     const ULONGLONG now = GetTickCount64();
+    // [M запись пользователя 04.11: идущий таймер появлялся с «15:58» прошлого таймера и прокручивал его к «25:00»] Место,
+    // которого не было на экране, встаёт сразу
+    const bool fresh = !r.drawn || now - r.drawn > 250;
+    r.drawn = now;
     if (r.cur != s) {
-        if (!r.cur.empty() && !reducedMotion()) {
+        if (!r.cur.empty() && roll && !fresh && !reducedMotion()) {
             r.prev = r.cur;
             r.at = now;
-            rollUntil_ = std::max(rollUntil_, now + 420);
+            rollUntil_ = std::max(rollUntil_, now + 320);
         } else {
             r.prev.clear();
         }
         r.cur = s;
     }
-    const float p = r.prev.empty() ? 1.0f : clamp01((float)(now - r.at) / 380.0f);
-    if (p >= 1.0f) r.prev.clear();
-    const float e = 1.0f - (1.0f - p) * (1.0f - p) * (1.0f - p);
+    if (!roll) r.prev.clear();
+    // [M IMG_3027 по кадрам] прежняя цифра за ≈ 0.08 с уходит вниз, размываясь и тая; новая с 0.05 с приходит сверху из размытия
+    // и встаёт к ≈ 0.27 с
+    const float tms = r.prev.empty() ? 1e9f : (float)(now - r.at);
+    if (tms >= 300.0f) r.prev.clear();
+    const float uo = clamp01(tms / 90.0f), un = clamp01((tms - 50.0f) / 220.0f);
+    const float eo = uo * uo, en = 1.0f - (1.0f - un) * (1.0f - un) * (1.0f - un);
     Font f = design().font(size, scale() * env_.cfg->theme().island.sizeScale(), weight);
     // Места знаков — по раскладке всей строки с моноширинными цифрами: соседние не сдвигаются, когда меняется одна
     auto layoutOf = [&](const std::wstring& str, std::vector<float>& xs) -> float {
@@ -264,24 +298,25 @@ float Island::rollText(ID2D1DeviceContext* d2d, int id, const std::wstring& s, f
         text(d2d, s, x0, y, width + px(2), size, weight, c, true, TextAlign::Leading, true);
         return width;
     }
-    const float dy = px(size) * 0.3f;
+    const float dy = px(size) * 0.28f, blurMax = px(size) * 0.09f;
+    D2D1_COLOR_F co = c, cn = c;
+    co.a *= 1.0f - uo;
+    cn.a *= clamp01(un * 2.5f);
     if (r.prev.size() != s.size() || xs.size() != s.size()) {
         // Другая длина («10:00» → «9:59»): строки сменяются целиком
         std::vector<float> xp;
         const float wp = layoutOf(r.prev, xp);
-        D2D1_COLOR_F co = c, cn = c;
-        co.a *= (1 - e) * (1 - e);
-        cn.a *= e;
-        if (co.a > 0.003f) text(d2d, r.prev, right - wp, y + dy * e, wp + px(2), size, weight, co, true, TextAlign::Leading, true);
-        text(d2d, s, x0, y - dy * (1 - e), width + px(2), size, weight, cn, true, TextAlign::Leading, true);
+        if (uo < 1.0f) blurredText(d2d, r.prev, right - wp, y + dy * eo, wp + px(2), size, weight, co, blurMax * uo);
+        blurredText(d2d, s, x0, y - dy * (1 - en), width + px(2), size, weight, cn, blurMax * (1 - en));
         return width;
     }
     for (size_t i = 0; i < s.size(); ++i) {
         if (s[i] == r.prev[i]) {
             glyph(s[i], x0 + xs[i], y, 1);
         } else {
-            glyph(r.prev[i], x0 + xs[i], y + dy * e, clamp01(1 - e * 1.6f));
-            glyph(s[i], x0 + xs[i], y - dy * (1 - e), clamp01((e - 0.15f) / 0.85f));
+            const std::wstring was(1, r.prev[i]), now1(1, s[i]);
+            if (uo < 1.0f) blurredText(d2d, was, x0 + xs[i], y + dy * eo, px(size) * 1.2f, size, weight, co, blurMax * uo);
+            blurredText(d2d, now1, x0 + xs[i], y - dy * (1 - en), px(size) * 1.2f, size, weight, cn, blurMax * (1 - en));
         }
     }
     return width;
@@ -583,15 +618,20 @@ const Island::Banner* Island::bannerById(int id) const {
 }
 
 std::vector<RectF> Island::buttonRects(const RectF& r, Page page) const {
-    const auto& t = env_.cfg->theme().island;
     std::vector<RectF> out;
     if (page == Page::Timer && (timerTotal_ > 0 || stopwatchOn_)) {
-        // [M iOS 27] таймер идёт — слева два круга: пауза (оранжевым) и отмена (серым), посередине капсулы по высоте
-        const float d = px(t.runButton), cy = pageY0() + px(t.timerHeight) * 0.5f, x0 = r.x + px(t.runFirstX);
-        out.push_back(RectF{x0 - d * 0.5f, cy - d * 0.5f, d, d});
-        out.push_back(RectF{x0 + d + px(t.runGap) - d * 0.5f, cy - d * 0.5f, d, d});
+        const auto run = runButtons(r);
+        out.assign(run.begin(), run.end());
     }
     return out;
+}
+
+std::array<RectF, 2> Island::runButtons(const RectF& r) const {
+    // [M iOS 27] таймер идёт — слева два круга: пауза (оранжевым) и отмена (серым), посередине капсулы по высоте. Рисуются и у
+    // уходящей капсулы отменённого таймера (нажимать их тогда нельзя — buttonRects пуст)
+    const auto& t = env_.cfg->theme().island;
+    const float d = px(t.runButton), cy = pageY0() + px(t.timerHeight) * 0.5f, x0 = r.x + px(t.runFirstX);
+    return {RectF{x0 - d * 0.5f, cy - d * 0.5f, d, d}, RectF{x0 + d + px(t.runGap) - d * 0.5f, cy - d * 0.5f, d, d}};
 }
 
 float Island::pageY0() const { return (float)header_.value() * headerExtra(); }
@@ -1401,9 +1441,9 @@ void Island::drawMediaPage(ID2D1DeviceContext* d2d, const RectF& r, float q, boo
     }
     // Кнопки — символы без кругов; под курсором — тихий круг, нажатая — круг ярче и символ меньше (btnPress_: вниз быстро,
     // обратно с отскоком); серая — только если «нельзя» держится (ctlAlpha_, buttonOffDelay). «Пауза ↔ играть» [M IMG_3028]:
-    // прежний символ сжимается и гаснет, новый вырастает из 0.3 (playSwap_)
+    // прежний символ сжимается и тускнеет, новый растёт с перелётом и разгорается (glyphNow); пока идёт смена, нажатие символ
+    // не сжимает — смена начинается с нажатого размера
     const float cy = g.controlsY;
-    const float swp = clamp01((float)playSwap_.value());
     for (int i = 0; i < 3; ++i) {
         const float bx = r.cx() + (i - 1) * px(t.controlSkipDX);
         const float hover = clamp01((float)hotGlow_[i].value()), press = pressOf(Hit::Button, i);
@@ -1417,11 +1457,13 @@ void Island::drawMediaPage(ID2D1DeviceContext* d2d, const RectF& r, float q, boo
         }
         const float size = px(i == 1 ? t.controlPlaySize : t.controlSkipSize) * k;
         const D2D1_COLOR_F c = white((float)ctlAlpha_[i].value() * stage(q, 3 + i));
-        if (i == 1 && swp < 0.999f) {
-            const float out = clamp01(swp / 0.35f), in = clamp01((swp - 0.2f) / 0.8f);
-            const IslandIcon was = swapFromPlaying_ ? IslandIcon::Pause : IslandIcon::Play;
-            if (out < 1.0f) icon(d2d, was, bx, cy, size * (1.0f - 0.7f * out), withAlpha(Color{c.r, c.g, c.b, c.a}, 1.0f - out));
-            icon(d2d, media_.playing ? IslandIcon::Pause : IslandIcon::Play, bx, cy, size * (0.3f + 0.7f * in), withAlpha(Color{c.r, c.g, c.b, c.a}, clamp01(in * 1.6f)));
+        if (i == 1) {
+            float gs = 1, ga = 1;
+            glyphNow(gs, ga);
+            const bool held = pressed_.kind == Hit::Button && pressed_.index == 1;
+            const bool swapping = glyphPhase_ == 1 || !glyphScale_.resting();
+            const float s1 = px(t.controlPlaySize) * gs * (swapping && !held ? 1.0f : k);
+            icon(d2d, shownPlaying_ ? IslandIcon::Pause : IslandIcon::Play, bx, cy, s1, withAlpha(Color{c.r, c.g, c.b, c.a}, ga));
         } else {
             const IslandIcon ic = i == 0 ? IslandIcon::Backward : i == 2 ? IslandIcon::Forward : media_.playing ? IslandIcon::Pause : IslandIcon::Play;
             icon(d2d, ic, bx, cy, size, c);
@@ -1437,6 +1479,21 @@ void Island::drawMediaPage(ID2D1DeviceContext* d2d, const RectF& r, float q, boo
         }
         icon(d2d, IslandIcon::AirPlay, o.cx(), o.cy(), px(t.controlSkipSize) * 0.8f * (1.0f - (1.0f - t.pressScale) * press), white(0.55f * stage(q, 6)));
     }
+}
+
+void Island::glyphNow(float& scale, float& alpha) const {
+    // Символ «пауза/играть» сейчас: уходит — от размера, с которого начал, к glyphFrom (плавно в начале и в конце, как у Apple),
+    // иначе — пружины роста и яркости
+    const auto& mo = env_.cfg->motion().island;
+    if (glyphPhase_ == 1) {
+        const float u = clamp01((float)((double)(GetTickCount64() - glyphAt_) / std::max(1.0, mo.glyphOut * 1000.0)));
+        const float e = u * u * (3.0f - 2.0f * u);
+        scale = glyphOut0_ + ((float)mo.glyphFrom - glyphOut0_) * e;
+        alpha = glyphOutA0_ + ((float)mo.glyphDim - glyphOutA0_) * e;
+        return;
+    }
+    scale = std::max(0.0f, (float)glyphScale_.value());
+    alpha = clamp01((float)glyphAlpha_.value());
 }
 
 RectF Island::outputRect(const RectF& r) const {
@@ -1701,6 +1758,32 @@ void Island::drawNoticesPage(ID2D1DeviceContext* d2d, const RectF& r, float q) {
     d2d->PopLayer();
 }
 
+ID2D1Bitmap1* Island::tickHalo(float tw, float th) {
+    // Ореол горящего деления: размытое гауссом деление (произведение двух размытых отрезков), один раз на размер
+    const auto& t = env_.cfg->theme().island;
+    const float sg = std::max(0.5f, px(t.rulerHalo));
+    const float key = tw * 7919.0f + th * 31.0f + sg + t.rulerHaloAlpha * 0.37f + t.rulerHaloColor.g;
+    if (tickHalo_ && tickHaloKey_ == key) return tickHalo_.Get();
+    const UINT W = (UINT)std::ceil(tw + 6 * sg), H = (UINT)std::ceil(th + 6 * sg);
+    const float k = 1.0f / (sg * 1.41421356f);
+    auto blur = [&](float d, float half) { return 0.5f * (std::erf((d + half) * k) - std::erf((d - half) * k)); };
+    std::vector<uint8_t> px_((size_t)W * H * 4);
+    for (UINT y = 0; y < H; ++y) {
+        const float by = blur((float)y + 0.5f - H * 0.5f, th * 0.5f);
+        for (UINT x = 0; x < W; ++x) {
+            const float al = clamp01(t.rulerHaloAlpha * blur((float)x + 0.5f - W * 0.5f, tw * 0.5f) * by);
+            uint8_t* p = &px_[((size_t)y * W + x) * 4];
+            p[0] = (uint8_t)std::lround(255.0f * al * t.rulerHaloColor.b);
+            p[1] = (uint8_t)std::lround(255.0f * al * t.rulerHaloColor.g);
+            p[2] = (uint8_t)std::lround(255.0f * al * t.rulerHaloColor.r);
+            p[3] = (uint8_t)std::lround(255.0f * al);
+        }
+    }
+    tickHalo_ = bitmap(px_, W, H);
+    tickHaloKey_ = key;
+    return tickHalo_.Get();
+}
+
 void Island::drawRuler(ID2D1DeviceContext* d2d, const RectF& r, float a) {
     // [M iOS 27, IMG_3027] деление на минуту, подписи через 5; до указателя (посередине) — ярко, дальше — rulerDim; края тают
     const auto& t = env_.cfg->theme().island;
@@ -1713,7 +1796,7 @@ void Island::drawRuler(ID2D1DeviceContext* d2d, const RectF& r, float a) {
     ComPtr<ID2D1LinearGradientBrush> mask;
     const D2D1_GRADIENT_STOP g[4] = {{0, D2D1::ColorF(0, 0, 0, 0)}, {fade / (R - L), D2D1::ColorF(0, 0, 0, 1)}, {1 - fade / (R - L), D2D1::ColorF(0, 0, 0, 1)},
                                      {1, D2D1::ColorF(0, 0, 0, 0)}};
-    const D2D1_RECT_F clip = D2D1::RectF(L, box.y, R, top + th + px(1));
+    const D2D1_RECT_F clip = D2D1::RectF(L, box.y, R, top + th + px(4)); // ниже делений — край ореола
     if (SUCCEEDED(d2d->CreateGradientStopCollection(g, 4, &stops)) &&
         SUCCEEDED(d2d->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(L, 0), D2D1::Point2F(R, 0)), stops.Get(), &mask)))
         d2d->PushLayer(D2D1::LayerParameters1(clip, nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), 1.0f, mask.Get()), nullptr);
@@ -1721,10 +1804,25 @@ void Island::drawRuler(ID2D1DeviceContext* d2d, const RectF& r, float a) {
         d2d->PushLayer(D2D1::LayerParameters1(clip), nullptr);
     const int lo = std::max(0, (int)std::floor(v - (cx - L) / pitch) - 1), hi = std::min((int)t.rulerMax, (int)std::ceil(v + (R - cx) / pitch) + 1);
     const double lit = std::floor(v + 0.5);
+    // Вспышка делений (tickGlow_): сначала ореолы, поверх — сами деления
+    auto glowOf = [&](int i) { return i >= 0 && i < (int)tickGlow_.size() ? clamp01((float)tickGlow_[i].value()) : 0.0f; };
+    for (int i = lo; i <= hi; ++i) {
+        const float gl = glowOf(i);
+        if (gl <= 0.01f) continue;
+        if (ID2D1Bitmap1* halo = tickHalo(tw, th)) {
+            const D2D1_SIZE_F hs = halo->GetSize();
+            const float x = cx + (float)(i - v) * pitch, hy = top + th * 0.5f;
+            d2d->DrawBitmap(halo, D2D1::RectF(x - hs.width * 0.5f, hy - hs.height * 0.5f, x + hs.width * 0.5f, hy + hs.height * 0.5f), gl * a,
+                            D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+        }
+    }
     for (int i = lo; i <= hi; ++i) {
         const float x = cx + (float)(i - v) * pitch;
         const float k = i <= lit ? 1.0f : t.rulerDim;
-        brush_->SetColor(withAlpha(t.timerOrange, k * a));
+        // На чёрном острове: цвет деления — оранжевый × k; горящее — плюс свет rulerLit × вспышку (желтеет, потом белеет)
+        const float gl = glowOf(i);
+        brush_->SetColor(D2D1::ColorF(std::min(1.0f, t.timerOrange.r * k + gl * t.rulerLit.r), std::min(1.0f, t.timerOrange.g * k + gl * t.rulerLit.g),
+                                      std::min(1.0f, t.timerOrange.b * k + gl * t.rulerLit.b), a));
         d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x - tw * 0.5f, top, x + tw * 0.5f, top + th), tw * 0.5f, tw * 0.5f), brush_.Get());
         if (i % 5 == 0)
             roundedDigits(d2d, std::to_wstring(i), x - px(20), y0 + px(t.rulerLabelY) - px(t.rulerLabelSize) * 0.6f, px(40), t.rulerLabelSize,
@@ -1768,14 +1866,17 @@ void Island::drawTimerPage(ID2D1DeviceContext* d2d, const RectF& r, float q) {
         d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bb.x, bb.y, bb.right(), bb.bottom()), bb.h * 0.5f, bb.h * 0.5f), brush_.Get());
         textAt(d2d, lang::tr(L"Запустить таймер"), bb.x, bb.cy() + px(t.startText * k) * 0.36f, bb.w, t.startText * k, DWRITE_FONT_WEIGHT_SEMI_BOLD,
                withAlpha(t.timerOrange, a), TextAlign::Center);
+        // [M IMG_3027] время при выборе меняется сразу — без прокрутки
         const int mins = (int)std::lround(std::clamp(pick_.value(), 1.0, (double)t.rulerMax));
         rollText(d2d, 2, clockText(mins * 60.0), r.right() - px(t.timeRight), y0 + px(t.pickBaseline), t.timerBig, DWRITE_FONT_WEIGHT_REGULAR,
-                 withAlpha(t.timerOrange, a));
+                 withAlpha(t.timerOrange, a), false);
     }
-    if (ra > 0.004f && (timerTotal_ > 0 || stopwatchOn_)) {
-        const bool timer = timerTotal_ > 0;
-        const bool paused = timer ? timerPaused_ >= 0 : !stopwatchRunning_;
-        const auto buttons = buttonRects(r, Page::Timer);
+    // Идёт — как есть; отменили, а капсула ещё уходит, — какой её видели последней (runShown_), а не линейка
+    const bool running = timerTotal_ > 0 || stopwatchOn_;
+    if (ra > 0.004f && (running || !runShown_.time.empty())) {
+        const bool timer = running ? timerTotal_ > 0 : runShown_.timer;
+        const bool paused = running ? (timer ? timerPaused_ >= 0 : !stopwatchRunning_) : runShown_.paused;
+        const auto buttons = runButtons(r);
         // Кнопки — плоские тонированные круги, как у Apple (не стекло): под курсором — светлее, нажатая — чуть меньше
         for (int i = 0; i < 2; ++i) {
             const float a = ra * stage(q, 1 + i);
@@ -1790,7 +1891,8 @@ void Island::drawTimerPage(ID2D1DeviceContext* d2d, const RectF& r, float q) {
         // Время и подпись — на одной базовой линии, цифры сменяются прокруткой
         const float a = ra * stage(q, 2);
         const float base = y0 + px(t.runBaseline), right = r.right() - px(t.timeRight);
-        const std::wstring time = timer ? countdownText(timerRemaining()) : clockText(stopwatchElapsed(), true);
+        const std::wstring time = !running ? runShown_.time : timer ? countdownText(timerRemaining()) : clockText(stopwatchElapsed(), true);
+        if (running) runShown_ = {timer, paused, time};
         const float tw = rollText(d2d, 1, time, right, base, t.timerBig, DWRITE_FONT_WEIGHT_REGULAR, withAlpha(t.timerOrange, a));
         const float lr = right - tw - px(9);
         textAt(d2d, lang::tr(timer ? L"Таймер" : L"Секундомер"), lr - px(160), base, px(160), t.runLabel, DWRITE_FONT_WEIGHT_SEMI_BOLD, withAlpha(t.timerOrange, a),
