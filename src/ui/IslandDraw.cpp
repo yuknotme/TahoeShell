@@ -1286,7 +1286,11 @@ void Island::drawContent(ID2D1DeviceContext* d2d, float) {
         d2d->GetTransform(&base);
         const RectF r = designRect(l);
         const float k = reduced ? 1.0f : t.scaleFrom + (1 - t.scaleFrom) * q;
-        paint(reduced ? 0 : px(t.blur) * (1 - q) * 0.5f, D2D1::Matrix3x2F::Scale(k, k, D2D1::Point2F(r.cx(), 0)) * base, [&] { drawLayer(d2d, l); });
+        // Баннер под курсором — больше весь (как форма, от середины); уходящий — каким был, когда раскрылся
+        const float hk = l.view != View::Banner ? 1.0f : !l.leaving && view_ == View::Banner ? bannerScale() : l.leaving ? heroScale_ : 1.0f;
+        paint(reduced ? 0 : px(t.blur) * (1 - q) * 0.5f,
+              D2D1::Matrix3x2F::Scale(hk, hk, D2D1::Point2F(r.cx(), r.h * 0.5f)) * D2D1::Matrix3x2F::Scale(k, k, D2D1::Point2F(r.cx(), 0)) * base,
+              [&] { drawLayer(d2d, l); });
     }
     if (heroArt_) {
         D2D1_MATRIX_3X2_F base;
@@ -1359,17 +1363,18 @@ void Island::drawHeroNotice(ID2D1DeviceContext* d2d, const std::function<void(fl
     const RectF s = shapeRect();
     const float p = heroProgress(), m = px(t.margin);
     const Notice& n = heroNote_;
-    const float bcy = std::round(px(t.bannerHeight)) * 0.5f, bis = px(t.iconBanner);
+    // Баннер мог быть увеличен под курсором (heroScale_, от середины) — перелёт начинается с того, что было на экране
+    const float k0 = heroScale_, bcy = std::round(px(t.bannerHeight)) * 0.5f, bis = px(t.iconBanner) * k0;
     const RectF rr = rowRect(RectF{s.x, 0, s.w, s.h}, heroRow_);
     const float ris = px(t.rowIcon);
-    const RectF ir{s.x + m, lerp(bcy - bis * 0.5f, rr.cy() - ris * 0.5f, p), lerp(bis, ris, p), lerp(bis, ris, p)};
+    const RectF ir{s.x + lerp(m * k0, m, p), lerp(bcy - bis * 0.5f, rr.cy() - ris * 0.5f, p), lerp(bis, ris, p), lerp(bis, ris, p)};
     const float cy = lerp(bcy, rr.cy(), p);
-    const float tx = ir.right() + px(12);
-    const float right = lerp(s.right() - m, rr.right() - px(8), p);
-    const float ks = lerp(1.0f, 13.0f / 14.0f, p), kb = lerp(1.0f, 12.0f / 13.0f, p);
+    const float tx = ir.right() + lerp(px(12) * k0, px(12), p);
+    const float right = lerp(s.right() - m * k0, rr.right() - px(8), p);
+    const float ks = lerp(k0, 13.0f / 14.0f, p), kb = lerp(k0, 12.0f / 13.0f, p);
     const std::wstring title = n.title.empty() ? n.app : n.title;
     const std::wstring body = t.notifyPreview && !n.body.empty() ? n.body : n.app;
-    const float titleY = cy - lerp(px(18), px(17), p), bodyY = cy + px(1);
+    const float titleY = cy - lerp(px(18) * k0, px(17), p), bodyY = cy + lerp(px(1) * k0, px(1), p);
     paint(px(1.5f) * std::sin(3.14159265f * p), [&] {
         ID2D1Bitmap1* app = appIcon(n);
         const float fill = lerp(1.18f, 1.15f, p);

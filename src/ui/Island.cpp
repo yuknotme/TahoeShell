@@ -271,10 +271,16 @@ void Island::grownSize(View v, float& w, float& h) const {
         w += px(t.hoverGrowWidth) * clamp01(hv);
         h += px(t.hoverGrowHeight) * clamp01(hv);
     } else if (v == View::Banner) {
-        const float k = 1.0f + t.bannerHoverGrow * std::max(0.0f, hv);
+        const float k = bannerScale();
         w *= k;
         h *= k;
     }
+}
+
+float Island::bannerScale() const {
+    // [пользователь 04.11, запись 14:24: росла только ширина — «расширяется влево и вправо, странно»] баннер под курсором — чуть
+    // больше весь, во все стороны: форма от своей середины, содержимое тем же масштабом
+    return view_ == View::Banner ? 1.0f + env_.cfg->theme().island.bannerHoverGrow * std::max(0.0f, (float)hover_.value()) : 1.0f;
 }
 
 float Island::topGap() const { return std::round(px(env_.cfg->theme().island.capsuleGap)); }
@@ -285,7 +291,9 @@ float Island::shapeTop(float h) const {
     const float gap = topGap();
     if (gap <= 0) return 0;
     const float ch = std::round(px(env_.cfg->theme().island.compactHeight));
-    return gap + std::max(0.0f, (ch - h) * 0.5f);
+    // Баннер под курсором растёт от середины — и вверх, на половину прибавки (в зазор над ним)
+    const float lift = std::min(gap - 1.0f, std::max(0.0f, (bannerScale() - 1.0f) * (float)h_.value() * 0.5f));
+    return gap + std::max(0.0f, (ch - h) * 0.5f) - lift;
 }
 
 POINT Island::toScreen(float x, float y) const {
@@ -682,7 +690,9 @@ void Island::retarget() {
         // Под курсором прежний вид был подросшим (капсула, баннер): у нового подроста нет — форма едет с того размера, что на
         // экране [M запись 04.11 14:06: баннер в начале раскрытия сжимался на свои 3 % и только потом рос]
         float w0 = (float)w_.value(), h0 = (float)h_.value(), w1 = w0, h1 = h0;
-        grownSize(shapeView_, w0, h0);
+        heroScale_ = shapeView_ == View::Banner ? 1.0f + t.bannerHoverGrow * std::max(0.0f, (float)hover_.value()) : 1.0f;
+        if (shapeView_ == View::Banner) w0 *= heroScale_, h0 *= heroScale_;
+        else grownSize(shapeView_, w0, h0);
         grownSize(view_, w1, h1);
         if (std::abs(w0 - w1) > 0.25f || std::abs(h0 - h1) > 0.25f) {
             const double vw = w_.velocity(), vh = h_.velocity();

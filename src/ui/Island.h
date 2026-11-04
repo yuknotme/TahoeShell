@@ -503,6 +503,8 @@ private:
     void drawHeroNotice(ID2D1DeviceContext* d2d, const std::function<void(float blurPx, const std::function<void()>&)>& paint);
     // Размер формы под курсором: капсула и баннер подрастают (наведение); без «толчка» и нажатия
     void grownSize(View v, float& w, float& h) const;
+    float bannerScale() const;  // баннер под курсором — больше целиком, от середины (форма и содержимое), 1 — нет
+    float heroScale_ = 1;       // каким был баннер, когда раскрылся (с него начинается перелёт содержимого)
     Shape pendingShape_{};
     double pendingWait_ = -1;      // сворачивание ждёт, пока уйдёт содержимое (сколько уже ждём, с; < 0 — не ждём)
     std::vector<Layer> layers_;
