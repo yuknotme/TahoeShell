@@ -905,13 +905,26 @@ POINT Island::testPoint(const char* what) const {
             return pt_(c.cx(), c.cy());
         }
     }
-    const float progressY = pageTop() + px(t.art) + px(t.progressGap);
+    const MediaGeom mg = mediaGeom(r);
     if (w == "prev" || w == "play" || w == "next") {
         const int i = w == "prev" ? 0 : w == "play" ? 1 : 2;
-        return pt_(r.cx() + (i - 1) * px(t.controlSkipDX), progressY + px(t.controlsGap));
+        return pt_(r.cx() + (i - 1) * px(t.controlSkipDX), mg.controlsY);
     }
-    if (w == "seek") return pt_(r.cx(), progressY);
-    if (w == "art") return pt_(r.x + px(t.margin) + px(t.art) * 0.5f, pageTop() + px(t.art) * 0.5f);
+    if (w == "seek") return pt_(r.cx(), mg.progressY);
+    if (w == "art") return pt_(mg.art.cx(), mg.art.cy());
+    if (w == "start") {
+        const RectF b = presetRects(r)[0];
+        return pt_(b.cx(), b.cy());
+    }
+    if (w == "ruler") { // середина линейки (указатель), "ruler+N" — на N делений правее
+        const RectF rr = rulerRect(r);
+        const float dx = w.size() > 5 ? (float)std::atof(w.c_str() + 5) * px(t.rulerPitch) : 0.0f;
+        return pt_(r.cx() + dx, rr.y + rr.h * 0.6f);
+    }
+    if (w.rfind("ruler", 0) == 0) {
+        const RectF rr = rulerRect(r);
+        return pt_(r.cx() + (float)std::atof(w.c_str() + 5) * px(t.rulerPitch), rr.y + rr.h * 0.6f);
+    }
     if (w.rfind("tile", 0) == 0) {
         const auto tiles = tileRects(r);
         const int i = std::atoi(w.c_str() + 4);

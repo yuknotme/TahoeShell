@@ -1020,6 +1020,18 @@ bool App::init() {
         if (bannersOn_) sysover::suppressBannerFor(aumid); // новая программа: со следующего уведомления — только в острове
     };
     island_.onOpenSettings = [this] { showSettings(L"island"); };
+    island_.onAudioOutput = [this](POINT at) {
+        // Плеер острова → вывод звука: меню «Звук» (как у значка строки меню) под кнопкой; остров остаётся раскрытым под ним
+        MenuBar* bar = barAt(at);
+        if (!bar) bar = primaryBar();
+        if (!bar) return;
+        if (cc_.isOpen()) cc_.hide(false);
+        menus_.closeAll(false);
+        hud_.hide(false);
+        cc_.openMenu(ControlId::Sound, at, bar->monitor(), bar->backdrop());
+        ccBar_ = bar;
+        setCcActive(true);
+    };
     island_.pumpFrame = [this] {
         // Внутри цикла перетаскивания Windows (файл с полки острова): кадр, если часы его ждут; сам в себя — никогда
         if (framePumping_ || WaitForSingleObject(clock_.tickEvent(), 0) != WAIT_OBJECT_0) return;
@@ -1053,7 +1065,8 @@ bool App::init() {
             return true;
         }
         if (!t.enabled || !t.timer || (id != ControlId::Timer && id != ControlId::Stopwatch)) return false;
-        island_.openPage(Island::Page::Timer);
+        if (id == ControlId::Stopwatch) island_.openStopwatch(); // секундомер — сразу идёт (в выборе таймера iOS 27 его нет)
+        else island_.openPage(Island::Page::Timer);
         return true;
     };
     // «Снимок экрана»: замёрзший экран и панель режимов в острове (src/app/CaptureActions.cpp)
@@ -2977,6 +2990,12 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
                     island_.testOpen(V::Expanded, P::Shelf);
                 }
                 else if (v == L"notices" || v == L"notices-many") island_.testOpen(V::Expanded, P::Notices);
+                else if (v == L"timer1" || v == L"picker1") { // таймер — единственная страница (музыки нет): без шапки, как у Apple
+                    island_.testSetMedia(MediaState{});
+                    if (v == L"timer1") island_.testTimer(14 * 60 + 59.5);
+                    else island_.openPage(Island::Page::Timer);
+                    island_.testOpen(V::Expanded, P::Timer);
+                }
                 else if (v == L"timer" || v == L"picker") island_.testOpen(V::Expanded, P::Timer);
                 else if (v == L"drop") island_.testOpen(V::Drop);
                 else if (v == L"peek") {

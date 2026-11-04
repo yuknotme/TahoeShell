@@ -4630,13 +4630,32 @@ void App::startSelfTest() {
     S.push_back({900, [=]() mutable {
         const auto& th = cfg_.theme().island;
         const float header = th.tabInset + th.tabHeight + th.headerGap - th.contentTop;
-        check(island_.page() == Island::Page::Timer && std::abs(island_.testHeight() - (th.pickerHeight + header)) <= 1, "Timer from Control Center: four capsules to pick");
+        check(island_.page() == Island::Page::Timer && std::abs(island_.testHeight() - (th.pickerHeight + header)) <= 1,
+              "Timer from Control Center: a ruler and «Start Timer» (iOS 27)");
+        check(std::abs(island_.testPick() - th.rulerDefault) < 0.01, "the ruler starts at " + std::to_string((int)th.rulerDefault) + " min");
         islandShoot(L"island-timer-presets.png");
     }});
-    S.push_back({200, [=]() mutable { islandClick(island_.testPoint("preset0")); }}); // 1 мин — после снимка выбора
+    // Щелчок на 5 делений правее указателя — линейка едет туда; протянули на 3 деления влево — ещё +3
+    S.push_back({200, [=]() mutable { islandClick(island_.testPoint("ruler+5")); }});
+    S.push_back({500, [=]() mutable {
+        const auto& th = cfg_.theme().island;
+        check(std::abs(island_.testPick() - (th.rulerDefault + 5)) < 0.01, "a click on the ruler picks that minute: " + std::to_string(island_.testPick()));
+        const POINT a = island_.testPoint("ruler"), b = island_.testPoint("ruler-3");
+        island_.testMouse(WM_MOUSEMOVE, (float)a.x, (float)a.y);
+        island_.testMouse(WM_LBUTTONDOWN, (float)a.x, (float)a.y);
+        island_.testMouse(WM_MOUSEMOVE, (float)(a.x + b.x) * 0.5f, (float)a.y);
+        island_.testMouse(WM_MOUSEMOVE, (float)b.x, (float)a.y);
+        island_.testMouse(WM_LBUTTONUP, (float)b.x, (float)a.y);
+    }});
+    S.push_back({500, [=]() mutable {
+        const auto& th = cfg_.theme().island;
+        check(std::abs(island_.testPick() - (th.rulerDefault + 8)) < 0.01, "dragging the ruler left adds minutes: " + std::to_string(island_.testPick()));
+        islandClick(island_.testPoint("start"));
+    }});
     S.push_back({900, [=]() mutable {
         const auto& th = cfg_.theme().island;
-        check(island_.testLog().find("timer") != std::string::npos, "a timer preset starts the timer");
+        check(island_.testLog().find("timer") != std::string::npos && std::abs(island_.testTimerTotal() - (th.rulerDefault + 8) * 60) < 1,
+              "«Start Timer» starts the timer for the picked minutes");
         const float header = th.tabInset + th.tabHeight + th.headerGap - th.contentTop;
         check(std::abs(island_.testHeight() - (th.timerHeight + header)) <= 1, "running timer page has its size");
         islandShoot(L"island-timer.png");

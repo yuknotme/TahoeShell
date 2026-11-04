@@ -12,7 +12,8 @@ enum class IslandIcon {
     ShotArea, ShotWindow, ShotScreen, More, // «Снимок экрана»: область, окно, весь экран, «Параметры»
     RecordScreen, RecordArea, TextScan,      // запись экрана и области, «Скопировать текст»
     Inbox, BellLine,                         // переключатель страниц: полка (лоток) и уведомления — контуром
-    ChevronLeft, ChevronRight                // «‹ ›» у края полки, когда ряд длиннее её
+    ChevronLeft, ChevronRight,               // «‹ ›» у края полки, когда ряд длиннее её
+    AirPlay                                  // вывод звука (плеер): меню «Звук» с устройствами
 };
 
 // level — для Speaker (0..1, сколько дуг), Battery (заряд); weight — множитель толщины линий
