@@ -34,7 +34,7 @@ Island::Island() {
     for (auto& g : hotGlow_) g.setEpsilon(0.002);
     for (auto& g : tabHot_) g.setEpsilon(0.002);
     for (auto& g : shelfArrow_) g.setEpsilon(0.002);
-    for (Spring* s : {&pick_, &timerMode_, &startHot_, &pauseK_, &glyphScale_, &glyphAlpha_}) s->setEpsilon(0.002);
+    for (Spring* s : {&pick_, &timerMode_, &startHot_, &pauseK_, &artPause_, &glyphScale_, &glyphAlpha_}) s->setEpsilon(0.002);
 }
 
 Island::~Island() = default;
@@ -957,7 +957,7 @@ bool Island::tickContent(double dt) {
             anim |= row.slot.step(dt);
             anim |= row.appear.step(dt);
         }
-        // Плеер: «пауза ↔ играть» — замена символа, если плеер на виду; на паузе обложка темнеет (pauseK_)
+        // Плеер: «пауза ↔ играть» — замена символа, если плеер на виду; на паузе обложка меньше и темнее (artPause_, pauseK_)
         {
             const ULONGLONG now = GetTickCount64();
             const bool shown = view_ == View::Expanded && page_ == Page::Media && !reducedMotion();
@@ -992,7 +992,10 @@ bool Island::tickContent(double dt) {
                 anim = true;
             }
         }
-        if (pauseK_.target() != (media_.playing ? 0.0 : 1.0)) pauseK_.setTarget(media_.playing ? 0 : 1, spring(mo.artFade));
+        if (pauseK_.target() != (media_.playing ? 0.0 : 1.0)) {
+            pauseK_.setTarget(media_.playing ? 0 : 1, spring(mo.artDim));
+            artPause_.setTarget(media_.playing ? 0 : 1, spring(mo.artPause));
+        }
         // Таймер: «выбор → идёт» на виду — сменой на месте, иначе сразу
         // [M запись пользователя 04.11: отменили крестиком — уходящая капсула на миг становилась линейкой] Таймер кончился, а его
         // страница ещё уходит, — она так и уходит идущей; выбор — когда страницы не видно
@@ -1005,7 +1008,7 @@ bool Island::tickContent(double dt) {
             if (onTimer && !reducedMotion()) timerMode_.setTarget(running, spring(mo.contentIn));
             else if (onTimer || !timerShown) timerMode_.snap(running);
         }
-        for (Spring* sp : {&glyphScale_, &glyphAlpha_, &pauseK_, &timerMode_, &startHot_, &pick_}) anim |= sp->step(dt);
+        for (Spring* sp : {&glyphScale_, &glyphAlpha_, &pauseK_, &artPause_, &timerMode_, &startHot_, &pick_}) anim |= sp->step(dt);
         anim |= tickRulerGlow(dt);
         if (GetTickCount64() < rollUntil_) anim = true; // цифры катятся
         // Ряд поехал под неподвижным курсором (колесо, «‹ ›», убрали плитку или уведомление) — подсветка и «×» у того, что теперь

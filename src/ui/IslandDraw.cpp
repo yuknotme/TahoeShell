@@ -389,7 +389,7 @@ void Island::art(ID2D1DeviceContext* d2d, ID2D1Bitmap* bmp, const RectF& r, floa
     d2d->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), shape.Get()), nullptr);
     d2d->DrawBitmap(bmp, D2D1::RectF(r.x, r.y, r.right(), r.bottom()), alpha, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
     d2d->PopLayer();
-    // Тонкая светлая кромка [≈ обложки Apple в тёмном оформлении]: тёмная обложка не сливается с чёрным островом
+    // Тонкая светлая кромка (artRim; у Apple её нет [M IMG_3028] — по умолчанию 0)
     const float rim = env_.cfg->theme().island.artRim;
     if (rim > 0.001f) {
         ComPtr<ID2D1PathGeometry> edge = makeContinuousRect(env_.dev->d2dFactory.Get(), D2D1::RectF(r.x + 0.5f, r.y + 0.5f, r.right() - 0.5f, r.bottom() - 0.5f),
@@ -1146,8 +1146,9 @@ Island::HeroGeom Island::heroGeom(View v, int sub, const RectF& s) const {
     HeroGeom g;
     if (v == View::Compact) {
         const float ac = px(t.artCompact);
-        g.art = RectF{s.x + px(t.artCompactInset), activeH() * 0.5f - ac * 0.5f, ac, ac};
+        g.art = pausedArt(RectF{s.x + px(t.artCompactInset), activeH() * 0.5f - ac * 0.5f, ac, ac}, true);
         g.radius = px(t.artCompactRadius);
+        g.dim = pausedDim(true);
         g.waveRight = s.right() - px(t.waveCompactX);
         if (t.privacy && (privacy_.mic || privacy_.camera)) g.waveRight -= px(t.dot) + px(8); // левее точки микрофона
         g.waveCy = activeH() * 0.5f;
@@ -1163,8 +1164,9 @@ Island::HeroGeom Island::heroGeom(View v, int sub, const RectF& s) const {
         g.waveCy = g.art.cy();
     } else {
         const MediaGeom mg = mediaGeom(s);
-        g.art = mg.art;
+        g.art = pausedArt(mg.art, false);
         g.radius = px(t.artRadius);
+        g.dim = pausedDim(false);
         g.waveRight = mg.waveRight;
         g.waveCy = mg.waveCy;
     }
@@ -1182,11 +1184,11 @@ void Island::drawHeroArt(ID2D1DeviceContext* d2d, const std::function<void(float
     const float p = std::abs(h1 - h0) > 1 ? clamp01((s.h - h0) / (h1 - h0)) : std::abs(w1 - w0) > 1 ? clamp01((s.w - w0) / (w1 - w0)) : 1.0f;
     const HeroGeom a = heroGeom(heroFrom_, heroFromSub_, s), b = heroGeom(view_, sub_, s);
     const RectF ar{lerp(a.art.x, b.art.x, p), lerp(a.art.y, b.art.y, p), lerp(a.art.w, b.art.w, p), lerp(a.art.h, b.art.h, p)};
-    const float radius = lerp(a.radius, b.radius, p);
+    const float radius = lerp(a.radius, b.radius, p), dim = lerp(a.dim, b.dim, p);
     const float fade = clamp01((float)artFade_.value());
     paint(px(2.5f) * std::sin(3.14159265f * p), [&] {
-        if (fade < 0.995f && artOld_) art(d2d, artOld_.Get(), ar, radius, 1.0f);
-        art(d2d, art_.Get(), ar, radius, art_ ? fade : 1.0f);
+        if (fade < 0.995f && artOld_) art(d2d, artOld_.Get(), ar, radius, dim);
+        art(d2d, art_.Get(), ar, radius, dim * (art_ ? fade : 1.0f));
         wave(d2d, lerp(a.waveRight, b.waveRight, p), lerp(a.waveCy, b.waveCy, p), lerp(a.waveH, b.waveH, p), lerp(a.waveBar, b.waveBar, p),
              lerp(a.waveGap, b.waveGap, p), 1.0f);
     });
@@ -1236,9 +1238,8 @@ void Island::drawCompact(ID2D1DeviceContext* d2d, const RectF& s, float q) {
         // [M v2 кадры 140–190] обложка — скруглённый квадрат с отступом от торца (не «в центре полукруга», как значки): угол
         // ≈ 0.25 стороны, как у обложек Apple, — картинка видна до углов; по диагонали до края капсулы ≈ 3 px
         // [M iOS 27, IMG_3028] на паузе обложка в капсуле темнее и меньше
-        const float pk = clamp01((float)pauseK_.value()), as = px(t.artCompact) * (1.0f - 0.18f * pk), dim = 1.0f - 0.45f * pk;
-        const float acx = s.x + px(t.artCompactInset) + px(t.artCompact) * 0.5f;
-        const RectF ar{acx - as * 0.5f, cy - as * 0.5f, as, as};
+        const float ac = px(t.artCompact), dim = pausedDim(true);
+        const RectF ar = pausedArt(RectF{s.x + px(t.artCompactInset), cy - ac * 0.5f, ac, ac}, true);
         const float fade = clamp01((float)artFade_.value());
         if (!heroArt_) { // сквозь смену вида обложку рисует остров (drawHeroArt)
             if (fade < 0.995f && artOld_) art(d2d, artOld_.Get(), ar, px(t.artCompactRadius), a0 * dim);
@@ -1389,10 +1390,12 @@ void Island::drawMediaPage(ID2D1DeviceContext* d2d, const RectF& r, float q, boo
     const float a0 = stage(q, 0), a1 = stage(q, 1), a2 = stage(q, 2), a3 = stage(q, 3);
     const float fade = clamp01((float)artFade_.value());
     const float ar_r = peek ? px(t.peekArtRadius) : px(t.artRadius);
-    const float dim = 1.0f - 0.45f * clamp01((float)pauseK_.value()); // [M] на паузе обложка темнее
+    // [M iOS 27, IMG_3028] на паузе обложка плеера меньше и темнее (баннер новой песни — какая есть)
+    const float dim = peek ? 1.0f : pausedDim(false);
+    const RectF artNow = peek ? g.art : pausedArt(g.art, false);
     if (!heroArt_) { // сквозь смену вида обложку рисует остров (drawHeroArt)
-        if (fade < 0.995f && artOld_) art(d2d, artOld_.Get(), g.art, ar_r, a0 * dim);
-        art(d2d, art_.Get(), g.art, ar_r, a0 * dim * (art_ ? fade : 1.0f));
+        if (fade < 0.995f && artOld_) art(d2d, artOld_.Get(), artNow, ar_r, a0 * dim);
+        art(d2d, art_.Get(), artNow, ar_r, a0 * dim * (art_ ? fade : 1.0f));
     }
     if (media_.has) {
         if (!peek) marqueeLive_ = false; // text() поднимет, если название не влезло и побежало
@@ -1479,6 +1482,19 @@ void Island::drawMediaPage(ID2D1DeviceContext* d2d, const RectF& r, float q, boo
         }
         icon(d2d, IslandIcon::AirPlay, o.cx(), o.cy(), px(t.controlSkipSize) * 0.8f * (1.0f - (1.0f - t.pressScale) * press), white(0.55f * stage(q, 6)));
     }
+}
+
+RectF Island::pausedArt(const RectF& r, bool compact) const {
+    // [M IMG_3028 по кадрам] обложка уменьшается от середины; пружина с перелётом — на «играть» чуть больше своего размера
+    const auto& t = env_.cfg->theme().island;
+    const float k = 1.0f - (1.0f - (compact ? t.artCompactPausedScale : t.artPausedScale)) * (float)artPause_.value();
+    const float w = r.w * k, h = r.h * k;
+    return RectF{r.cx() - w * 0.5f, r.cy() - h * 0.5f, w, h};
+}
+
+float Island::pausedDim(bool compact) const {
+    const auto& t = env_.cfg->theme().island;
+    return 1.0f - (1.0f - (compact ? t.artCompactPausedDim : t.artPausedDim)) * clamp01((float)pauseK_.value());
 }
 
 void Island::glyphNow(float& scale, float& alpha) const {

@@ -1264,7 +1264,8 @@ bool Config::load(const std::wstring& dir) {
                      {"level", &mi.level}, {"bump", &mi.bump}, {"captureDim", &mi.captureDim},
                      {"captureReady", &mi.captureReady}, {"captureHandles", &mi.captureHandles}, {"buttonDown", &mi.buttonDown},
                      {"buttonUp", &mi.buttonUp}, {"tab", &mi.tab}, {"tileSlide", &mi.tileSlide}, {"glyphIn", &mi.glyphIn},
-                     {"glyphFade", &mi.glyphFade}, {"tickLit", &mi.tickLit}, {"tickFade", &mi.tickFade}})
+                     {"glyphFade", &mi.glyphFade}, {"tickLit", &mi.tickLit}, {"tickFade", &mi.tickFade}, {"artPause", &mi.artPause},
+                     {"artDim", &mi.artDim}})
                 readSpring(is[key], *ptr);
             for (auto [key, ptr] : std::initializer_list<std::pair<const char*, double*>>{
                      {"hoverDelay", &mi.hoverDelay}, {"leaveDelay", &mi.leaveDelay}, {"revealDelay", &mi.revealDelay},

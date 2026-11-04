@@ -484,7 +484,7 @@ private:
     bool heroMedia(View v, int sub) const;     // капсула с музыкой, баннер новой песни или страница плеера
     struct HeroGeom {                          // где у вида обложка и волна (от нынешней формы)
         RectF art;
-        float radius = 0, waveRight = 0, waveCy = 0, waveH = 0, waveBar = 0, waveGap = 0;
+        float radius = 0, waveRight = 0, waveCy = 0, waveH = 0, waveBar = 0, waveGap = 0, dim = 1;
     };
     HeroGeom heroGeom(View v, int sub, const RectF& s) const;
     void drawHeroArt(ID2D1DeviceContext* d2d, const std::function<void(float blurPx, const std::function<void()>&)>& paint);
@@ -535,13 +535,15 @@ private:
     } runShown_;
     // Плеер: смена «пауза ↔ играть» [M IMG_3028 по кадрам]: прежний символ за glyphOut сжимается и тускнеет (glyphPhase_ 1),
     // новый растёт из glyphFrom с перелётом и разгорается (glyphScale_, glyphAlpha_). Смена посреди смены — с того, что на
-    // экране, без скачка. На паузе обложка темнее, в капсуле — ещё и меньше (pauseK_)
-    Spring glyphScale_{1}, glyphAlpha_{1}, pauseK_{0};
+    // экране, без скачка. На паузе обложка меньше (artPause_, с отскоком — без зажима в 0…1) и темнее (pauseK_)
+    Spring glyphScale_{1}, glyphAlpha_{1}, pauseK_{0}, artPause_{0};
     bool shownPlaying_ = true;     // какой символ нарисован: пауза — когда играет
     int glyphPhase_ = 0;
     ULONGLONG glyphAt_ = 0;
     float glyphOut0_ = 1, glyphOutA0_ = 1; // с какого размера и яркости прежний символ начал уходить
     void glyphNow(float& scale, float& alpha) const;
+    RectF pausedArt(const RectF& r, bool compact) const; // обложка сейчас: на паузе — меньше от середины
+    float pausedDim(bool compact) const;                 // и во сколько темнее
     static constexpr int kMaxBars = 9;
     float barLevel_[kMaxBars]{}, barTarget_[kMaxBars]{}, barCeil_[kMaxBars]{}, barFloor_[kMaxBars]{};
     ULONGLONG spectrumAt_ = 0;

@@ -785,9 +785,11 @@ struct IslandTheme {
     float artCompactRadius = 5.5f;
     float artCompactInset = 6;   // обложка в капсуле — от торца (значки — в центре полукруга, artCompactX)
     float artCompactX = 4;
-    float artRim = 0.08f;        // тонкая светлая кромка обложки: тёмная не сливается с чёрным
+    float artRim = 0;            // тонкая светлая кромка обложки (у Apple её нет — 0)
     float art = 53;
-    float artRadius = 8;
+    float artRadius = 13.4f;
+    // На паузе обложка меньше и темнее: в плеере и в капсуле — свои доли
+    float artPausedScale = 0.805f, artPausedDim = 0.46f, artCompactPausedScale = 0.82f, artCompactPausedDim = 0.55f;
     float progressGap = 20, controlsGap = 34; // плеер: полоса — под обложкой, кнопки — под полосой
     float textGap = 12;
     float titleSize = 13;
@@ -862,7 +864,7 @@ struct IslandTheme {
     // [M iOS 27, записи пользователя IMG_3027/3028, × 0.8: плеер iPhone 412 × 203 pt ↔ наш 330 × 162] раскрытый плеер
     float mediaInset = 18, mediaTop = 19, mediaTextGap = 15, mediaTitle = 14, mediaArtist = 14;
     float plateRadius = 12;      // подложки плиток полки и строк уведомлений (не концентрично карточке — как у Apple)
-    float peekArtRadius = 7, shotThumbRadius = 10;
+    float peekArtRadius = 12, shotThumbRadius = 10;
     // Таймер iOS 27: выбор времени — линейка (деление на минуту, подписи через 5, указатель посередине), «Запустить таймер»
     // слева внизу, крупное время справа; идёт — капсула: пауза и отмена слева, «Таймер» и время справа
     float rulerPitch = 8, rulerTick = 2.4f, rulerTickY = 48.5f, rulerTickH = 27.5f, rulerLabelSize = 12, rulerLabelY = 37;
@@ -952,6 +954,10 @@ struct IslandTheme {
         f("artRim", artRim);
         f("art", art);
         f("artRadius", artRadius);
+        f("artPausedScale", artPausedScale);
+        f("artPausedDim", artPausedDim);
+        f("artCompactPausedScale", artCompactPausedScale);
+        f("artCompactPausedDim", artCompactPausedDim);
         f("progressGap", progressGap);
         f("controlsGap", controlsGap);
         f("textGap", textGap);
@@ -1393,6 +1399,8 @@ struct Motion {
         // растёт из glyphFrom (glyphIn, перелёт ≈ 12 %) и разгорается (glyphFade)
         SpringParams glyphIn{0.40, 0.56}, glyphFade{0.52, 1.0};
         double glyphOut = 0.075, glyphFrom = 0.34, glyphDim = 0.45;
+        // Обложка на паузе [M IMG_3028]: уменьшается с отскоком (artPause) и темнеет (artDim), при «играть» — обратно
+        SpringParams artPause{0.42, 0.62}, artDim{0.29, 0.78};
         // Линейка таймера [M IMG_3027]: деление под указателем, пока линейку двигают, вспыхивает (tickLit) и гаснет (tickFade);
         // колесо и щелчок «держат» её столько, с (tickHold)
         SpringParams tickLit{0.157, 1.0}, tickFade{0.34, 1.0};
