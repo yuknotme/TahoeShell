@@ -4661,7 +4661,8 @@ void App::startSelfTest() {
         islandShoot(L"island-timer.png");
         island_.testMouse(WM_MOUSELEAVE, -1, -1);
     }});
-    S.push_back({1500, [=]() mutable {
+    // Запущенный таймер держится раскрытым startHold (подтверждение, как у Apple) — потом сворачивается
+    S.push_back({1500 + (int)(cfg_.motion().island.startHold * 1000), [=]() mutable {
         check(island_.view() == Island::View::Banner, "the waiting notification shows once the island folds");
         // Смахнуть вверх — втянуть обратно в вырез
         const POINT c = island_.testPoint("center");
