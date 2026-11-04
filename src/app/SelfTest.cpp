@@ -4734,6 +4734,17 @@ void App::startSelfTest() {
         island_.testMouse(WM_MOUSELEAVE, -1, -1);
         check(island_.testLog().find("swipe") != std::string::npos && island_.testBannerCount() == 1, "a swipe dismisses the banner, the next one waits");
     }});
+    // Курсор задержался на баннере уведомления — раскрывается список уведомлений, как капсула с музыкой — плеер [04.11:
+    // «навёлся — ничего не происходит»]
+    S.push_back({500, [=]() mutable {
+        const POINT c = island_.testPoint("center");
+        island_.testMouse(WM_MOUSEMOVE, (float)c.x, (float)c.y);
+    }});
+    S.push_back({800, [=]() mutable {
+        check(island_.view() == Island::View::Expanded && island_.page() == Island::Page::Notices,
+              "the cursor stays on a notification banner — the notifications list opens");
+        island_.testMouse(WM_MOUSELEAVE, -1, -1);
+    }});
     S.push_back({900, [=]() mutable {
         island_.testReset();
         island_.showHud(Island::Hud::Volume, 0.6f, false, L"");

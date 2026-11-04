@@ -144,7 +144,7 @@ Island::Shape Island::shapeFor(View v, int sub) const {
         // «Остров 2.0»: ширина — по содержимому (bannerFit — те же шрифты и отступы, что в drawBanner), от bannerMinWidth до
         // bannerWidth: короткое «Анна — ок» не растягивается на всю ширину
         const float w = b ? bannerFit(*b) : px(t.bannerWidth);
-        return Shape{2.0f * std::round(w * 0.5f), std::round(px(t.bannerHeight)), px(t.radiusBanner)};
+        return Shape{2.0f * std::round(w * 0.5f), std::round(px(t.bannerHeight)), px(k == BannerKind::Notice ? t.radiusNotice : t.radiusBanner)};
     }
     case View::Expanded: {
         // Страница по содержимому; с шапкой — выше на неё. Страниц несколько — одна ширина на все (самая широкая, не шире
@@ -256,8 +256,11 @@ RectF Island::shapeRect() const {
     const float grow = compactView ? clamp01((float)hover_.value()) : 0.0f;
     const float squeeze = 1.0f - (1.0f - t.squeeze) * clamp01((float)press_.value());
     const float bump = (float)bump_.value(); // «толчок»: вырез на миг раздаётся и возвращается
-    const float w = std::max(1.0f, ((float)w_.value() + px(t.hoverGrowWidth) * (grow + bump)) * squeeze);
-    const float h = std::max(0.0f, ((float)h_.value() + px(t.hoverGrowHeight) * (grow + bump) + (float)std::min(0.0, swipeY_.value())) * squeeze);
+    // Баннер под курсором подрастает (на пружине наведения — с лёгким перелётом): видно, что он отзывается [04.11: «навёлся —
+    // ничего не происходит, непонятно»]
+    const float bannerGrow = view_ == View::Banner ? 1.0f + t.bannerHoverGrow * std::max(0.0f, (float)hover_.value()) : 1.0f;
+    const float w = std::max(1.0f, ((float)w_.value() * bannerGrow + px(t.hoverGrowWidth) * (grow + bump)) * squeeze);
+    const float h = std::max(0.0f, ((float)h_.value() * bannerGrow + px(t.hoverGrowHeight) * (grow + bump) + (float)std::min(0.0, swipeY_.value())) * squeeze);
     const float cx = centerX() + (float)swipeX_.value();
     return RectF{cx - w * 0.5f, 0, w, h};
 }
@@ -1118,6 +1121,11 @@ void Island::onTimer(UINT_PTR id) {
         // Наведение раскрывает, только если есть что показать; нечего — вырез просто чуть раздаётся под курсором
         if (inside_ && !expanded_ && (view_ == View::Idle || view_ == View::Compact) && !pages().empty())
             openExpanded(view_ == View::Compact ? pageFor(primary()) : pageFor(Act::None));
+        // Баннер: уведомление — во весь список уведомлений, новая песня — в плеер (сначала вид, потом баннер прочь, как по нажатию)
+        if (Page page = Page::Media; inside_ && !expanded_ && view_ == View::Banner && bannerPage(page)) {
+            openExpanded(page);
+            dismissBanner();
+        }
         break;
     case kTimerLeave:
         if (const ULONGLONG now = GetTickCount64(); expanded_ && now < holdOpenUntil_) {
@@ -1573,6 +1581,15 @@ void Island::recordEnded() {
     apply();
 }
 
+bool Island::bannerPage(Page& out) const {
+    if (banners_.empty()) return false;
+    const BannerKind k = banners_.front().kind;
+    if (k != BannerKind::Notice && k != BannerKind::Track) return false;
+    out = k == BannerKind::Notice ? Page::Notices : Page::Media;
+    const auto ps = pages();
+    return std::find(ps.begin(), ps.end(), out) != ps.end();
+}
+
 void Island::dismissBanner() {
     KillTimer(inputWindow(), kTimerBanner);
     nextBanner();
@@ -1825,7 +1842,10 @@ void Island::onMouse(UINT msg, POINT p) {
             inside_ = true;
             hover_.setTarget(1, spring(mo.hover));
             KillTimer(hit, kTimerLeave);
-            if (!expanded_ && t.openOn == "hover" && (view_ == View::Idle || view_ == View::Compact)) SetTimer(hit, kTimerHover, ms(mo.hoverDelay), nullptr);
+            // Баннер уведомления и новой песни — как капсула с музыкой: подрастает, задержался курсор — раскрывается целиком
+            Page page = Page::Media;
+            if (!expanded_ && t.openOn == "hover" && (view_ == View::Idle || view_ == View::Compact || (view_ == View::Banner && bannerPage(page))))
+                SetTimer(hit, kTimerHover, ms(mo.hoverDelay), nullptr);
             invalidate();
         }
         if (seeking_) {

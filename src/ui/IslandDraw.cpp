@@ -744,6 +744,14 @@ RectF Island::tileCloseRect(const RectF& tile) const {
     return RectF{p.right() - px(4) - d * 0.5f, p.y + px(4) - d * 0.5f, d, d};
 }
 
+ComPtr<ID2D1PathGeometry> Island::innerPlate(const RectF& p, const RectF& card, float cardRadius, float inner) const {
+    const float R = std::min(cardRadius, std::min(card.w, card.h) * 0.5f);
+    const float gl = p.x - card.x, gr = card.right() - p.right(), gt = p.y - card.y, gb = card.bottom() - p.bottom();
+    auto at = [&](float gx, float gy) { return std::max(inner, R - std::max(gx, gy)); };
+    const float radii[4] = {at(gl, gt), at(gr, gt), at(gr, gb), at(gl, gb)};
+    return makeContinuousRect(env_.dev->d2dFactory.Get(), D2D1::RectF(p.x, p.y, p.right(), p.bottom()), radii, env_.cfg->theme().cornerExponent);
+}
+
 RectF Island::rowCloseRect(const RectF& row) const {
     // «×» строки — на месте «когда», на строке заголовка (посередине строки он наезжал на текст под заголовком)
     const auto& t = env_.cfg->theme().island;
@@ -1882,10 +1890,10 @@ void Island::drawNoticesPage(ID2D1DeviceContext* d2d, const RectF& r, float q) {
         NoticeRow& row = history_[i];
         const float a = stage(q, 1 + std::min((int)i, 5)) * clamp01((float)row.appear.value());
         const bool hot = (hot_.kind == Hit::Row || hot_.kind == Hit::RowClose) && hot_.index == (int)i;
-        // Под курсором — плоская подложка, как у плиток полки (стекло — у кнопок)
+        // Под курсором — плоская подложка, как у плиток полки (стекло — у кнопок); у углов карточки — концентрично им [M запись
+        // 04.11: подложка нижней строки с углом 12 вылезала за скругление острова и обрезалась им]
         if (hot) {
-            if (ComPtr<ID2D1PathGeometry> g = makeContinuousRect(env_.dev->d2dFactory.Get(), D2D1::RectF(rr.x, rr.y, rr.right(), rr.bottom()), inner,
-                                                                 env_.cfg->theme().cornerExponent)) {
+            if (ComPtr<ID2D1PathGeometry> g = innerPlate(rr, RectF{r.x, 0, r.w, r.h}, px(t.radiusExpanded), inner)) {
                 brush_->SetColor(white(t.tileHover * a));
                 d2d->FillGeometry(g.Get(), brush_.Get());
             }

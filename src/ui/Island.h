@@ -330,6 +330,9 @@ private:
     mutable std::map<std::wstring, std::pair<std::wstring, std::wstring>> nameCache_; // имя и ширина → две строки (меряется раз)
     RectF rowRect(const RectF& r, int i) const;         // строка уведомления i
     RectF rowCloseRect(const RectF& row) const;         // её «×» (под курсором)
+    // Подложка внутри карточки — концентрично её углам: у угла карточки угол подложки = угол карточки минус отступ, в
+    // середине — inner [A: вложенное повторяет внешнее]
+    ComPtr<ID2D1PathGeometry> innerPlate(const RectF& plate, const RectF& card, float cardRadius, float inner) const;
     const Banner* bannerById(int id) const;
     Hit hitAt(POINT p) const;
     void text(ID2D1DeviceContext* d2d, const std::wstring& s, float x, float y, float w, float size, DWRITE_FONT_WEIGHT weight, D2D1_COLOR_F c,
@@ -381,6 +384,7 @@ private:
     void stopTimer();
     void finishTimer();
     void pushBanner(Banner b);
+    bool bannerPage(Page& out) const; // во что раскрывается баннер, если курсор на нём задержался (уведомления, плеер); нечего — false
     void nextBanner();
     void dismissBanner();
     void bannerVisible(bool visible);              // первый баннер показан / заслонён: его время идёт только пока он виден

@@ -9,6 +9,9 @@ ComPtr<ID2D1PathGeometry> makeSquircle(ID2D1Factory1* factory, float size, float
 // Прямоугольник с «непрерывными» углами (суперэллипс степени exponent, 2 — обычная дуга), как у стекла.
 // corners — какие углы скруглять: 1 — левый верхний, 2 — правый верхний, 4 — правый нижний, 8 — левый нижний
 ComPtr<ID2D1PathGeometry> makeContinuousRect(ID2D1Factory1* factory, D2D1_RECT_F r, float radius, float exponent, int corners = 15);
+// То же, у каждого угла свой радиус: левый верхний, правый верхний, правый нижний, левый нижний (вложенное концентрично углу
+// внешнего — у края большой, в середине маленький)
+ComPtr<ID2D1PathGeometry> makeContinuousRect(ID2D1Factory1* factory, D2D1_RECT_F r, const float radii[4], float exponent);
 
 // Зажатая ручка ползунка [M]: белая «таблетка» (knobW × knobH, может быть и вертикальной) вырастает в стеклянный
 // скруглённый прямоугольник того же центра; g — 0 (таблетка) … 1 (стекло), переход — плавный рост формы и перекрёстное
