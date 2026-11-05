@@ -18,6 +18,9 @@ namespace {
 
 constexpr UINT_PTR kTimerHover = 1, kTimerLeave = 2, kTimerGone = 4, kTimerWave = 5, kTimerTick = 6, kTimerBanner = 7, kTimerHud = 8,
                    kTimerFinish = 9, kTimerRaise = 10, kTimerVerify = 11, kTimerRecord = 12;
+// Разбудить кадр в назначенный миг вместо кадров подряд: конец паузы бегущей строки, кнопка плеера посерела (13 — DragOut,
+// 14–15 — плашка «вживую»)
+constexpr UINT_PTR kTimerMarquee = 16, kTimerCtlOff = 17;
 constexpr UINT kVerifyMs = 700; // проверка «остров сверху и ловит мышь» — когда форма уже улеглась
 
 UINT ms(double seconds) { return (UINT)std::max(1.0, seconds * 1000.0); }
@@ -66,9 +69,13 @@ void Island::initShape(const std::wstring& shaderDir) {
 }
 
 bool Island::reducedMotion() const {
-    BOOL anim = TRUE;
-    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &anim, 0);
-    return !anim;
+    // Настройка Windows читается раз и до её смены (settingsChanged): спрашивали систему 5–10 раз за кадр [аудит 05.11]
+    if (reducedCache_ < 0) {
+        BOOL anim = TRUE;
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &anim, 0);
+        reducedCache_ = anim ? 0 : 1;
+    }
+    return reducedCache_ == 1;
 }
 
 const SpringParams& Island::spring(const SpringParams& normal) const {
@@ -422,7 +429,7 @@ void Island::flipPage(int delta) {
 void Island::bump() {
     if (reducedMotion()) return;
     bump_.setParams(env_.cfg->motion().island.bump);
-    bump_.setVelocity(30.0); // толчок: пик ~0.75 «наведения» (≈6 pt вширь), пружина с отскоком сама вернёт к нулю
+    bump_.setVelocity(env_.cfg->motion().island.bumpKick); // толчок: пик ~0.75 «наведения» (≈6 pt вширь), пружина с отскоком сама вернёт к нулю
     invalidate();
 }
 
@@ -699,7 +706,8 @@ void Island::retarget() {
     // Капсула той же высоты сменила содержимое (музыка → громкость, раскладка → музыка) — тоже на месте [M живая запись 03.11:
     // Alt+Shift при музыке — 0.1 с пустой капсулы, чёткое имя языка только через 0.3 с после нажатия: сжатие шло пружиной
     // сворачивания, а подсказка ждала половину его пути]
-    auto capsule = [](View v) { return v == View::Compact || v == View::Hud; };
+    // Пустой вырез — тоже капсула: громкость и язык из него — сразу, без ожидания, пока «уйдёт» невидимое [аудит 05.11]
+    auto capsule = [](View v) { return v == View::Idle || v == View::Compact || v == View::Hud; };
     const bool swap = capsule(view_) && capsule(shapeView_) && (view_ != shapeView_ || sub_ != shapeSub_);
     if (swap) capsuleSwap_ = true;
     else if (view_ != shapeView_ || sub_ != shapeSub_) capsuleSwap_ = false;
@@ -900,13 +908,22 @@ void Island::setArtTints(const MediaState& m) {
 void Island::trackSwap(const std::wstring& title, const std::wstring& artist) {
     // Плеер на виду — прежние подписи тают, новые проявляются (пружиной смены обложки); не на виду — сразу новые
     const bool shown = view_ == View::Expanded && page_ == Page::Media;
-    prevTitle_ = title;
-    prevArtist_ = artist;
     titleSwap_.setEpsilon(0.002);
     if (!shown) {
+        prevTitle_ = title;
+        prevArtist_ = artist;
         titleSwap_.snap(1);
         return;
     }
+    // Смена ещё идёт, а новая подпись не проявилась (листают подряд): уходит та, что на виду, — прежняя, своим ходом.
+    // [аудит 05.11] Иначе невиданная промежуточная песня вспыхивала на кадр во всю яркость
+    const auto& t = env_.cfg->theme().island;
+    if (titleSwap_.value() < 1.0 && !titleSwap_.resting() && titleSwap_.value() < t.titleSwapIn) {
+        invalidate();
+        return;
+    }
+    prevTitle_ = title;
+    prevArtist_ = artist;
     titleSwap_.snap(0);
     titleSwap_.setTarget(1, spring(env_.cfg->motion().island.artFade));
     invalidate();
@@ -922,6 +939,8 @@ bool Island::heroMedia(View v, int sub) const {
 
 void Island::configChanged() {
     textCache_.clear();
+    widthCache_.clear();
+    ++layoutGen_;
     marqueeCache_.clear();
     nameCache_.clear();
     iconCache_.clear();
@@ -977,10 +996,30 @@ bool Island::tickContent(double dt) {
             const double want = off ? t.disabledAlpha : 1.0;
             if (ctlAlpha_[i].target() != want) ctlAlpha_[i].setTarget(want, spring(mo.hover));
             anim |= ctlAlpha_[i].step(dt);
-            if (ctlOffAt_[i] && !off && view_ == View::Expanded) anim = true; // дождаться и показать серую
+            // Дождаться и показать серую — таймером, а не кадрами подряд [аудит 05.11]
+            if (ctlOffAt_[i] && !off && view_ == View::Expanded)
+                SetTimer(inputWindow(), kTimerCtlOff, (UINT)std::max<LONGLONG>(1, (LONGLONG)(mo.buttonOffDelay * 1000.0) - (LONGLONG)(now - ctlOffAt_[i])) + 5, nullptr);
         }
     }
-    for (auto& it : shelf_) anim |= it.appear.step(dt);
+    for (size_t i = 0; i < shelf_.size(); ++i) {
+        ShelfItem& it = shelf_[i];
+        anim |= it.appear.step(dt);
+        // Наведение — пружиной, как у остальных кнопок острова [аудит 05.11: подложка и «×» включались в кадр]
+        const double want = (hot_.kind == Hit::Tile || hot_.kind == Hit::TileClose) && hot_.index == (int)i ? 1.0 : 0.0;
+        if (it.hover.target() != want) it.hover.setTarget(want, spring(mo.hover));
+        anim |= it.hover.step(dt);
+    }
+    // Уходящие плитки и строки тают и удаляются
+    for (auto& g : shelfGhosts_) anim |= g.fade.step(dt);
+    for (auto& g : rowGhosts_) anim |= g.fade.step(dt);
+    std::erase_if(shelfGhosts_, [](const ShelfGhost& g) { return g.fade.value() < 0.01; });
+    std::erase_if(rowGhosts_, [](const RowGhost& g) { return g.fade.value() < 0.01; });
+    for (size_t i = 0; i < history_.size(); ++i) {
+        NoticeRow& row = history_[i];
+        const double want = (hot_.kind == Hit::Row || hot_.kind == Hit::RowClose) && hot_.index == (int)i ? 1.0 : 0.0;
+        if (row.hover.target() != want) row.hover.setTarget(want, spring(mo.hover));
+        anim |= row.hover.step(dt);
+    }
     // Содержимое — одно за раз: новый слой проявляется, когда остальные прозрачнее contentGone и форма прошла revealAt
     // пути (или уже на месте). Вернувшийся вид, пока виден другой, сначала тоже уходит — двух видов вместе не бывает
     // Смена страницы в открытой карточке (шапка на месте) — новая страница проявляется, как только ушла прежняя: форме идти
@@ -1129,14 +1168,21 @@ bool Island::tickContent(double dt) {
     anim |= tickWave(dt);
     // Бегущая строка длинного названия и кольцо загрузки — только пока их видно
     if (view_ == View::Expanded && page_ == Page::Media && media_.has) {
-        marqueeTime_ += dt;
+        // Время — по часам, а не по шагу кадра: на паузе кадров нет, шаг первого кадра после простоя ограничен
+        const auto now = std::chrono::steady_clock::now();
+        marqueeTime_ += marqueeAt_.time_since_epoch().count() ? std::chrono::duration<double>(now - marqueeAt_).count() : dt;
+        marqueeAt_ = now;
         // Кадры подряд — только пока бежит длинное название; короткое стоит, время трека обновляют часы (kTimerTick) — в
-        // простое раскрытого плеера ноль кадров, а не 240 в секунду
+        // простое раскрытого плеера ноль кадров, а не 240 в секунду. На паузе бегущей строки — тоже ноль: разбудит таймер
         if (marqueeLive_) anim = true;
+        else if (marqueeWait_ > 0) SetTimer(inputWindow(), kTimerMarquee, (UINT)std::ceil(marqueeWait_ * 1000) + 5, nullptr);
     } else {
         marqueeTime_ = 0; // плеер снова на виду — название с начала и с паузы, а не с середины пути
+        marqueeAt_ = {};
     }
-    if (view_ != View::None && primary() == Act::Download) {
+    // Кольцо загрузки видно только в капсуле (и её пузыре) и на плитках полки — кадры только там [аудит 05.11: и в баннере, и в
+    // уведомлениях крутило 240 кадров в секунду впустую]
+    if ((view_ == View::Compact || (view_ == View::Expanded && page_ == Page::Shelf)) && primary() == Act::Download) {
         spin_ += dt / std::max(0.2, mo.spin);
         anim = true;
     }
@@ -1172,6 +1218,7 @@ void Island::onTimer(UINT_PTR id) {
     if (id != kTimerTick && id != kTimerWave && id != kTimerRecord && id != kTimerDragOut) KillTimer(hit, id);
     switch (id) {
     case 14: // kTimerLiveTip (IslandLive.cpp): курсор задержался на кнопке плашки — кадр для подсказки
+    case 15: // kTimerLiveToast: сообщению под плашкой пора гаснуть
         invalidate();
         break;
     case kTimerDragOut: {
@@ -1226,6 +1273,8 @@ void Island::onTimer(UINT_PTR id) {
         break;
     case kTimerGone: apply(); break;
     case kTimerRecord: invalidate(); break; // время записи
+    case kTimerMarquee:
+    case kTimerCtlOff: invalidate(); break;
     case kTimerWave:
         KillTimer(hit, kTimerWave);
         waveLive_ = false;
@@ -1308,6 +1357,8 @@ void Island::mediaChanged(bool timelineOnly) {
     }
     if (newTrack) {
         textCache_.clear();
+        widthCache_.clear();
+        ++layoutGen_;
         marqueeCache_.clear();
         marqueeTime_ = 0;
         if (hadTrack && media_.playing && t.peekOnTrackChange && t.media && !expanded_) {
@@ -1380,6 +1431,8 @@ void Island::testSetMedia(MediaState m) {
     mediaWasActive_ = media_.has && media_.playing;
     mediaPausedAt_ = mediaLostAt_ = 0;
     textCache_.clear();
+    widthCache_.clear();
+    ++layoutGen_;
     marqueeCache_.clear();
     if (newTrack && media_.playing && env_.cfg->theme().island.peekOnTrackChange && !expanded_) {
         Banner b;
@@ -1648,6 +1701,8 @@ void Island::recordStarted() {
     capture_.recording = true;
     capture_.recordStart = GetTickCount64();
     textCache_.clear();
+    widthCache_.clear();
+    ++layoutGen_;
     marqueeCache_.clear();
     apply();
     keepOnTop("record");
@@ -1863,6 +1918,8 @@ void Island::testNotice(const Notice& in) {
             b.notice = n;
             ++b.count;
             textCache_.clear();
+            widthCache_.clear();
+            ++layoutGen_;
             marqueeCache_.clear();
             if (b.visibleSince) {
                 const double hold = env_.cfg->motion().island.bannerHold;
@@ -1907,6 +1964,14 @@ void Island::openNotice(const Notice& n) {
 }
 
 void Island::removeNotice(uint32_t id) {
+    if (view_ == View::Expanded && page_ == Page::Notices && !reducedMotion())
+        for (const NoticeRow& r : history_)
+            if (r.n.id == id) {
+                RowGhost g{r, r.placed ? (float)r.slot.value() : (float)(&r - history_.data())};
+                g.row.hover.snap(0);
+                g.fade.setTarget(0, spring(env_.cfg->motion().island.tileOut));
+                rowGhosts_.push_back(std::move(g));
+            }
     history_.erase(std::remove_if(history_.begin(), history_.end(), [&](const NoticeRow& r) { return r.n.id == id; }), history_.end());
     if (svc_.notices && !testMode() && !testMedia_) svc_.notices->remove(id);
     apply();
@@ -1959,12 +2024,18 @@ void Island::onMouse(UINT msg, POINT p) {
             if ((pressed_.kind == Hit::Tile || pressed_.kind == Hit::Thumb) && (std::abs(dx) > slop || std::abs(dy) > slop)) {
                 const Hit was = pressed_;
                 pressed_ = Hit{};
-                press_.setTarget(0, spring(mo.press));
+                press_.setTarget(0, spring(mo.pressUp));
+                btnPress_.setTarget(0, spring(mo.buttonUp));
                 if (was.kind == Hit::Tile) shelfDragOut(was.index);
                 else if (!banners_.empty() && !banners_.front().path.empty()) dragOutPath(banners_.front().path); // файл из баннера — куда угодно
                 break;
             }
             if (pressed_.kind == Hit::Banner && (std::abs(dx) > slop || dy < -slop)) {
+                // Скорость руки — по двум последним положениям, сглаженная (Windows шлёт движения неровно)
+                const auto now = std::chrono::steady_clock::now();
+                const double gap = swipeAt_.time_since_epoch().count() ? std::chrono::duration<double>(now - swipeAt_).count() : 0.0;
+                const float wasX = swipe_, wasY = swipeYRaw_;
+                swipeAt_ = now;
                 // Баннер тянут: вбок — уходит в сторону, вверх — «втягивается» обратно в вырез
                 if (std::abs(dx) >= -dy) {
                     swipe_ = (float)dx;
@@ -1974,6 +2045,12 @@ void Island::onMouse(UINT msg, POINT p) {
                     swipeYRaw_ = (float)std::min(0, dy);
                     swipeY_.snap(swipeYRaw_ * 0.6f); // с сопротивлением, как резинка
                     swipe_ = 0;
+                }
+                if (gap > 0.001 && gap < 0.1) {
+                    swipeVelX_ = 0.6f * (float)((swipe_ - wasX) / gap) + 0.4f * swipeVelX_;
+                    swipeVelY_ = 0.6f * (float)((swipeYRaw_ - wasY) / gap) + 0.4f * swipeVelY_;
+                } else if (gap >= 0.1) {
+                    swipeVelX_ = swipeVelY_ = 0; // рука стояла — броска нет
                 }
                 updateHit();
                 invalidate();
@@ -2014,8 +2091,10 @@ void Island::onMouse(UINT msg, POINT p) {
         swipe_ = 0;
         swipeYRaw_ = 0;
         if (pressed_.kind == Hit::Body || pressed_.kind == Hit::Banner || pressed_.kind == Hit::Bubble) press_.setTarget(1, spring(mo.press));
+        // Плитка, строка и обложка — тоже отзываются нажатием (чуть сжимаются) [аудит 05.11: самые нажимаемые — «мёртвые»]
         if (pressed_.kind == Hit::Button || pressed_.kind == Hit::Preset || pressed_.kind == Hit::Clear || pressed_.kind == Hit::Tab ||
-            pressed_.kind == Hit::TileClose || pressed_.kind == Hit::RowClose || pressed_.kind == Hit::ShelfArrow) {
+            pressed_.kind == Hit::TileClose || pressed_.kind == Hit::RowClose || pressed_.kind == Hit::ShelfArrow || pressed_.kind == Hit::Tile ||
+            pressed_.kind == Hit::Row || pressed_.kind == Hit::Art) {
             pressGlass_ = pressed_;
             btnPress_.setTarget(1, spring(mo.buttonDown));
         }
@@ -2034,7 +2113,8 @@ void Island::onMouse(UINT msg, POINT p) {
         invalidate();
         break;
     case WM_LBUTTONUP: {
-        press_.setTarget(0, spring(mo.press));
+        // Отпустили — своей, мягче нажатия, пружиной [аудит 05.11: одна пружина туда и обратно — механично рядом с кнопками]
+        press_.setTarget(0, spring(mo.pressUp));
         btnPress_.setTarget(0, spring(mo.buttonUp));
         const Hit was = pressed_;
         pressed_ = Hit{};
@@ -2061,21 +2141,35 @@ void Island::onMouse(UINT msg, POINT p) {
             media_.positionAt = GetTickCount64();
             seekAt_ = media_.positionAt; // пока программа не догонит — полоса стоит на новом месте (takeTimeline)
             seekGrow_.setTarget(hot_.kind == Hit::Seek ? 1 : 0, spring(mo.hover));
-        } else if (was.kind == Hit::Banner && (std::abs(swipe_) > px(48) || swipeYRaw_ < -px(20))) {
-            // Смахнули: вбок — уходит в сторону, вверх — втягивается в вырез
-            if (std::abs(swipe_) > px(48)) swipeX_.setTarget(swipe_ > 0 ? px(160) : -px(160), spring(mo.close));
+        } else if (was.kind == Hit::Banner &&
+                   (std::abs(swipe_) > px(48) || swipeYRaw_ < -px(20) ||
+                    (std::abs(swipe_) > px(8) && std::abs(swipeVelX_) > px((float)mo.swipeFlick) && swipeVelX_ * swipe_ > 0) ||
+                    (swipeYRaw_ < -px(8) && swipeVelY_ < -px((float)mo.swipeFlick)))) {
+            // Смахнули (или бросили — короче порога, но быстро): остров — вырез, улететь ему некуда — форма уходит дальше с
+            // той скоростью, с какой её бросили, и пружиной возвращается, сжимаясь, к середине. Следующий баннер очереди — с
+            // середины [аудит 05.11: цель «на 160 вбок» сразу перебивалась, а при очереди так и оставалась — следующий баннер
+            // вставал сдвинутым]
+            swipeX_.setVelocity(swipeVelX_);
+            swipeY_.setVelocity(swipeVelY_ * 0.6f);
             if (testMode()) testActions_ += "swipe ";
             dismissBanner();
+            swipeX_.setTarget(0, spring(mo.close));
+            swipeY_.setTarget(0, spring(mo.close));
         } else if (was.kind != Hit::None && hitAt(p) == was) {
             swipeX_.setTarget(0, spring(mo.close));
             swipeY_.setTarget(0, spring(mo.close));
             act(was, p);
         } else {
+            // Отпустили, не смахнув, — назад с той скоростью, с какой отпустили
+            swipeX_.setVelocity(swipeVelX_);
+            swipeY_.setVelocity(swipeVelY_ * 0.6f);
             swipeX_.setTarget(0, spring(mo.close));
             swipeY_.setTarget(0, spring(mo.close));
         }
         swipe_ = 0;
         swipeYRaw_ = 0;
+        swipeVelX_ = swipeVelY_ = 0;
+        swipeAt_ = {};
         invalidate();
         break;
     }

@@ -13,6 +13,8 @@
 #include "ui/MenuModel.h"
 
 #include <array>
+#include <chrono>
+#include <unordered_map>
 #include <deque>
 
 namespace tahoe {
@@ -50,6 +52,7 @@ public:
     void setMonitor(const MonitorInfo& monitor);   // основной монитор (или монитор курсора — App)
     void setSuppressed(bool on);                   // строка меню уехала (полноэкранная программа)
     void configChanged();
+    void settingsChanged() { reducedCache_ = -1; } // WM_SETTINGCHANGE: настройки Windows (анимация) перечитать
 
     // События
     void mediaChanged(bool timelineOnly);
@@ -246,6 +249,7 @@ private:
         ComPtr<ID2D1Bitmap1> icon;
         Spring appear{1};
         Spring slot{0};            // место в ряду (номер плитки): убрали соседнюю — съезжает, а не прыгает
+        Spring hover{0};           // под курсором (подложка и «×» проявляются, а не включаются в кадр)
         bool selected = false;
     };
     struct NoticeRow {
@@ -255,6 +259,7 @@ private:
         // Место в списке — пружиной (убрали строку выше — съезжает на её место, пришла новая — сдвигается вниз), новая на
         // открытой странице — проявляется [M живая запись 03.11: строки прыгали на место убранной в одном кадре]
         Spring slot{0}, appear{1};
+        Spring hover{0}; // под курсором: подложка и «×» вместо времени — проявляются
         bool placed = false;
     };
     struct Hit {                   // что под курсором
@@ -295,6 +300,7 @@ private:
     void syncTimers();
     bool hiddenIdle() const;       // в простое острова нет (настройка «при наведении» / «только события»)
     bool reducedMotion() const;
+    mutable int reducedCache_ = -1; // «Показывать анимацию» Windows выключено: 1, включено: 0, не читали: −1
     const SpringParams& spring(const SpringParams& normal) const;
 
     // ── активности и страницы ──
@@ -349,6 +355,7 @@ private:
     float bannerFit(const Banner& b) const;  // ширина баннера по содержимому (как его рисует drawBanner), px
     float dropFit(float h) const;            // ширина приёма файлов высотой h по содержимому, px
     std::vector<RectF> tileRects(const RectF& r) const;
+    RectF tileAt(const RectF& r, float slot) const;     // плитка на месте slot (у уходящей — её последнее место)
     float shelfStart(const RectF& r) const; // где начинается ряд плиток полки (посередине, если не заполняют)
     std::vector<RectF> presetRects(const RectF& r) const; // таймер не идёт: «Запустить таймер» (одна кнопка)
     RectF rulerRect(const RectF& r) const;                // линейка выбора времени (подписи, деления, указатель)
@@ -373,6 +380,7 @@ private:
     std::pair<std::wstring, std::wstring> twoLineName(const std::wstring& name, float width, bool raw) const;
     mutable std::map<std::wstring, std::pair<std::wstring, std::wstring>> nameCache_; // имя и ширина → две строки (меряется раз)
     RectF rowRect(const RectF& r, int i) const;         // строка уведомления i
+    RectF rowAt(const RectF& r, float slot) const;      // строка на месте slot (у уходящей — её последнее место)
     RectF rowCloseRect(const RectF& row) const;         // её «×» (под курсором)
     // Подложка внутри карточки — концентрично её углам: у угла карточки угол подложки = угол карточки минус отступ, в
     // середине — inner [A: вложенное повторяет внешнее]
@@ -496,6 +504,9 @@ private:
     Spring ctlAlpha_[3] = {Spring{1}, Spring{1}, Spring{1}};
     ULONGLONG ctlOffAt_[3] = {};
     float swipeYRaw_ = 0;          // баннер тянут вверх — обратно в вырез, px
+    // Скорость руки, пока тянут баннер (px/с, сглажено): отпустили — форма летит с ней, бросок короче порога — тоже смахивает
+    float swipeVelX_ = 0, swipeVelY_ = 0;
+    std::chrono::steady_clock::time_point swipeAt_{};
     float shelfScroll_ = 0, noticeScroll_ = 0; // куда прокручены полка и уведомления (цель)
     Spring shelfScrollShown_{0}, noticeScrollShown_{0}; // что видно: догоняет цель пружиной scroll.wheel [дизайн-система: прокрутка плавная]
     float wheelAcc_ = 0;           // колесо над полосой выреза листает страницы — по целому щелчку
@@ -691,6 +702,19 @@ private:
 
     // Полка
     std::vector<ShelfItem> shelf_;
+    // Убранные на виду плитки и строки — тают на своём месте (fade → 0), потом удаляются; в раскладке и нажатиях их нет
+    struct ShelfGhost {
+        ShelfItem item;
+        float slot = 0;
+        Spring fade{1};
+    };
+    struct RowGhost {
+        NoticeRow row;
+        float slot = 0;
+        Spring fade{1};
+    };
+    std::vector<ShelfGhost> shelfGhosts_;
+    std::vector<RowGhost> rowGhosts_;
     bool shelfLoaded_ = false;
     std::vector<std::wstring> dropPaths_;
 
@@ -757,6 +781,7 @@ private:
     std::array<Spring, kLiveIds> liveHover_;  // наведение на кнопки плашки
     std::array<Spring, 48> popHover_;         // на пункты окошка
     int liveHot_ = 0;              // кнопка под курсором
+    ULONGLONG liveTipSeenAt_ = 0;  // когда подсказка последний раз была видна («прогрев» — liveTipWarm)
     ULONGLONG liveHotSince_ = 0;   // с какого времени (подсказка — после liveTipDelay)
     int liveTipId_ = 0;            // подсказка какой кнопки
     int liveTipMuted_ = 0;
@@ -769,7 +794,24 @@ private:
     std::vector<std::wstring> liveCaptions_;       // и их подписи (время)
     bool liveBackdrop_ = false;    // окну дан рабочий стол под ним (place)
     bool liveLogged_ = false;      // кнопки плашки — в журнале (один раз за снимок)
+    void backdropChanged() override;
     LiveBar liveBar(const RectF& r) const;
+    LiveBar liveBarBuild(const RectF& r) const;
+    // Раскладка плашки — по её состоянию; одна и та же нужна десяткам мест за кадр (форма, стекло, кадр, нажатия) — без
+    // пересчёта и замеров текста [аудит 05.11: ~20 раскладок за кадр, и в каждом виде острова — через contentW]
+    struct LiveBarKey {
+        float x = 0, unit = 0;
+        int tool = 0, width = 0, censor = 0, shape = 0, blur = 0;
+        bool translated = false, canUndo = false, canRedo = false;
+        float color[4] = {};
+        size_t thumbs = 0;
+        uint64_t gen = 0, langGen = 0;
+        bool operator==(const LiveBarKey&) const = default;
+    };
+    mutable LiveBarKey liveBarKey_[2];
+    mutable LiveBar liveBarMemo_[2];
+    mutable bool liveBarHave_[2] = {};
+    mutable uint64_t layoutGen_ = 1; // настройки, язык, масштаб сменились — кэши раскладки и замеров недействительны
     const LiveItem* liveItem(const LiveBar& bar, int id) const;
     LivePop livePopLayout(const LiveBar& bar, LivePopKind kind, int anchor) const;
     LiquidMorph livePopNow(const LivePop& pop, const PopSlot& slot) const;
@@ -815,12 +857,20 @@ private:
     ComPtr<ID3D11RenderTargetView> popBgRtv_;
     ComPtr<ID3D11ShaderResourceView> popBgSrv_;
     ComPtr<ID3D11Texture2D> frozenTex_; // замёрзший экран под плашкой «вживую» (captureBackdrop)
+    // Фон окошек над замёрзшим экраном — тот же, пока не сменились экран, место окна и форма острова: не копировать и не
+    // пересчитывать уровни каждый кадр [аудит 05.11]
+    const void* popBgFrom_ = nullptr;
+    D3D11_BOX popBgBox_{};
+    IslandShape::Params popBgShape_{};
     RECT frozenRect_{};
     std::map<std::wstring, ComPtr<IDWriteTextLayout>> textCache_;
+    mutable std::unordered_map<std::wstring, float> widthCache_; // замеры textWidth (новый IDWriteTextLayout на каждый — дорого)
     // Бегущая строка — картинкой: Direct2D ставит текст на целые пиксели, и строка ехала ступеньками (0.45 px за кадр — кадр
     // стоит, кадр прыгает на пиксель); картинка с дробным сдвигом едет ровно
     std::map<std::wstring, ComPtr<ID2D1Bitmap>> marqueeCache_;
     bool marqueeLive_ = false;     // название в плеере длиннее места — бежит (кадры нужны каждый раз, а не только по часам)
+    double marqueeWait_ = 0;       // ... стоит на паузе ещё столько, с — кадров не надо, разбудит таймер [аудит 05.11]
+    std::chrono::steady_clock::time_point marqueeAt_{}; // время бегущей строки — по часам (между кадрами в паузе — простой)
     // Новая песня, пока плеер на виду: прежние название и исполнитель тают, новые проявляются (были — подменой в одном кадре)
     std::wstring prevTitle_, prevArtist_;
     Spring titleSwap_{1};

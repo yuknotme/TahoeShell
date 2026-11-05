@@ -246,7 +246,7 @@ void Island::dropOver(POINT screen) {
     // Вырез тянется к курсору, «примагничивая» файл, — не дальше magnet
     const auto& t = env_.cfg->theme().island;
     const float mid = (float)(monitor_.rect.left + monitor_.rect.right) * 0.5f;
-    const float pull = std::clamp(((float)screen.x - mid) * 0.12f, -px(t.magnet), px(t.magnet));
+    const float pull = std::clamp(((float)screen.x - mid) * t.magnetPull, -px(t.magnet), px(t.magnet));
     magnet_.setTarget(pull, spring(env_.cfg->motion().island.magnet));
     invalidate();
 }
@@ -320,8 +320,18 @@ std::vector<int> Island::shelfSelection() const {
 void Island::shelfRemove(const std::vector<int>& index) {
     std::vector<int> sorted = index;
     std::sort(sorted.rbegin(), sorted.rend());
+    const bool shown = view_ == View::Expanded && page_ == Page::Shelf && !reducedMotion();
     for (int i : sorted)
-        if (i >= 0 && i < (int)shelf_.size()) shelf_.erase(shelf_.begin() + i);
+        if (i >= 0 && i < (int)shelf_.size()) {
+            if (shown) {
+                ShelfGhost g{shelf_[i], (float)shelf_[i].slot.value()};
+                g.item.hover.snap(0);
+                g.item.selected = false;
+                g.fade.setTarget(0, spring(env_.cfg->motion().island.tileOut));
+                shelfGhosts_.push_back(std::move(g));
+            }
+            shelf_.erase(shelf_.begin() + i);
+        }
     // Прокрутка — не дальше нового конца ряда (а не в начало: убрали плитку в конце — соседние остаются на виду)
     const auto& t = env_.cfg->theme().island;
     const int n = shownDownloads() + (int)shelf_.size();

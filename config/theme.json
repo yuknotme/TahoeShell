@@ -357,7 +357,18 @@
     "margin": 16,  // [≈] поле содержимого, кратно 4
     "hoverGrowWidth": 5,  // [M v2 кадры 185–197] наведение: капсула подрастает ≈ на 5 % и получает тень
     "hoverGrowHeight": 1,
-    "squeeze": 0.965,  // [≈] нажатие: вырез чуть сжимается
+    "squeeze": 0.965,  // [≈] нажатие: вырез чуть сжимается (и содержимое вместе с ним)
+    // Нажатая кнопка сжимается: маленькая круглая («×», «‹ ›», вкладка, кнопки таймера) — на pressShrink, широкая (плитка,
+    // строка, обложка, «Запустить») — на pressShrinkWide
+    "pressShrink": 0.12, "pressShrinkWide": 0.06,
+    // Смена названия песни: прежнее тает к titleSwapOut хода, новое проявляется с titleSwapIn, сдвиг — titleSwapRise pt
+    "titleSwapOut": 0.45, "titleSwapIn": 0.4, "titleSwapRise": 4,
+    // Плитка полки влетает из масштаба tileFrom; файл тащат — вырез тянется на magnetPull расстояния до курсора
+    "tileFrom": 0.6, "magnetPull": 0.12,
+    // Цифры таймера уходят вниз на rollDrop кегля, размываясь до rollBlur кегля; смена вида: обложка и уведомление по пути
+    // размываются до heroArtBlur / heroNoticeBlur pt (сильнее всего — на середине)
+    "rollDrop": 0.28, "rollBlur": 0.09, "heroArtBlur": 2.5, "heroNoticeBlur": 1.5,
+    "rowGoneScale": 0.96, // убранная строка уведомлений, тая, сжимается до такого масштаба
     "magnet": 26,  // [≈] файл тащат к острову: он тянется к курсору не дальше стольких pt
     "bubbleGap": 7,
     "goo": 11,  // [≈] ширина перемычки «капли»: вторая активность отпочковывается
@@ -528,7 +539,10 @@
     // плашкой — «должно прям сжиматься, форма меняться, как вода»]. Содержимое проявляется между livePopContentFrom и
     // livePopContentTo — из размытого (livePopBlur pt) в чёткое
     "livePopSeed": 0.5, "livePopDrop": 1.6, "livePopDropTall": 0.92, "livePopDropGap": 0.12, "livePopDropAt": 0.4,
-    "livePopNeck": 0.75, "livePopNeckReach": 1.6, "livePopGulp": 0.16, "livePopGulpTo": 0.25, "livePopBounce": 0.9,
+    "livePopNeck": 0.75, "livePopNeckReach": 1.6, "livePopGulp": 0.16, "livePopGulpTo": 0.25, "livePopBounce": 0.7,
+    // Капсула под кнопкой окошка проявляется до хода livePopAnchorFade (одной кривой в обе стороны); окошко ловит нажатия с
+    // хода livePopClickable; наведённая кнопка плашки — стекло силы liveHoverGlass; подсказка поднимается на liveTipRise pt
+    "livePopAnchorFade": 0.22, "livePopClickable": 0.6, "liveHoverGlass": 0.45, "liveTipRise": 4,
     "livePopContentFrom": 0.55, "livePopContentTo": 0.95, "livePopBlur": 8,
     // Окошко и его кнопка — одна фигура, два материала (граница — край острова): над островом — стекло кнопок острова, за
     // краем — стекло Пункта управления [пользователь 04.11: «используй уже существующий шейдер стекла»; 05.11: кнопка ловила
