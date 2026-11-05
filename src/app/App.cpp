@@ -2935,7 +2935,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
                 }
                 if (v == L"timer" || v == L"split") island_.testTimer(4 * 60 + 59);
                 if (v == L"capture" || v == L"countdown" || v == L"capture-ready") island_.captureBar(0, 5); // панель снимка экрана (без замёрзшего экрана)
-                if (v == L"capture-live") island_.captureLive(25); // плашка снимка «вживую» (макет)
+                if (v == L"capture-live" || v == L"capture-live-style") island_.captureLive(25, v == L"capture-live-style"); // плашка снимка «вживую» (макет)
                 if (v == L"capture-ready") island_.captureReady(true); // область выделена — «Снять»
                 if (v == L"countdown") island_.captureCountdown(5);
                 if (v == L"capture-record") { // панель в режиме «запись области», область выделена — «Записать»

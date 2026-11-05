@@ -65,7 +65,7 @@ public:
     // captureEnd — панели нет
     void captureBar(int mode, int timer);
     // Плашка снимка «вживую» [≈ Kadr]: все инструменты и действия сразу (макет 04.11); recent — сколько недавних снимков
-    void captureLive(int recent);
+    void captureLive(int recent, bool styleOpen = false);
     // Идёт запись экрана: остров — красная точка, время и «стоп» (пока не recordEnded); нажатие на «стоп» — onRecordStop
     void recordStarted();
     void recordEnded();
@@ -666,20 +666,22 @@ private:
         ULONGLONG recordStart = 0; // когда началась (GetTickCount64)
         bool live = false;         // плашка «вживую»: инструменты и действия сразу
         int tool = 0, recent = 0;  // выбранный инструмент, недавних снимков
+        bool styleOpen = false;    // выдвинут ряд цвета и толщины
     } capture_;
-    // Плашка «вживую»: кнопки по рядам и группам (как рисуются: стекло — в glassForLayer, значки и подписи — в drawCapture)
+    // Плашка «вживую»: что где (рисует drawCapture — подложки плоские, стекла нет)
+    enum class LiveKind { Group, Tool, Icon, Label, Well, Recents, Divider, Swatch, Segment };
     struct LiveItem {
+        LiveKind kind = LiveKind::Icon;
         RectF r;
         const char* symbol = nullptr;
-        std::wstring label, badge;
-        int row = 0, group = 0;
-        bool chevron = false, selected = false, primary = false, dim = false, tool = false;
-        Color iconTint{0, 0, 0, 0};    // цвет значка (запись — красный); a = 0 — белый
+        std::wstring label;
+        bool selected = false, primary = false, dim = false, muted = false, variants = false;
+        Color color{0, 0, 0, 0};   // точка и свотч цвета
+        float value = 0;           // толщина: колодец, сегмент
     };
     struct LiveBar {
         std::vector<LiveItem> items;
-        std::vector<RectF> groups;     // стеклянные дорожки групп (инструменты; «Цензура», отмена, цвет)
-        float width = 0;
+        float width = 0, height = 0;
     };
     LiveBar liveBar(const RectF& r) const;
     void symbol(ID2D1DeviceContext* d2d, const char* name, float x, float y, float size, D2D1_COLOR_F c, bool bold = false);

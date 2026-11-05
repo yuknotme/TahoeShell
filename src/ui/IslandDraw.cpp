@@ -912,116 +912,107 @@ std::vector<RectF> Island::captureButtons(const RectF& r, int sub) const {
 }
 
 Island::LiveBar Island::liveBar(const RectF& r) const {
-    // [≈ Kadr, по-Apple] верхний ряд: инструменты одной дорожкой слева; «Цензура», отмена/повтор, цвет — группами справа.
-    // Нижний: действия капсулами (значок и подпись) слева, «Копировать ↵» — справа. Ширина — по более длинному ряду
+    // [дизайн пользователя из Claude Design, 04.11, с поправками] верхний ряд — разметка: инструменты дорожкой, колодец цвета и
+    // толщины, «Цензура», справа отмена и повтор; нижний — результат: «×», недавние, дорожка действий, справа «Сохранить» и
+    // главное «Копировать». Ряд цвета и толщины выдвигается третьим (остров растёт, а не открывает окно). Ширина — не меньше
+    // liveBarWidth; лишнее — пустое место посередине рядов
     const auto& t = env_.cfg->theme().island;
     LiveBar bar;
-    const float pad = px(t.liveBarPad), row = px(t.liveBarRow), sp = px(t.liveBarSpace), gg = px(t.liveBarGroupGap);
-    const float tool = px(t.liveBarTool), chev = px(t.liveBarChevron), lp = px(t.liveBarLabelPad), is = px(t.liveBarIcon);
-    auto label = [&](const std::wstring& s) { return std::ceil(textWidth(s, t.liveBarText, DWRITE_FONT_WEIGHT_SEMI_BOLD, false)) + px(2); };
-    auto labelled = [&](const std::wstring& s, bool chevron, const std::wstring& badge) {
-        float w = lp + is + px(6) + label(s) + lp;
-        if (!badge.empty()) w += px(6) + std::ceil(textWidth(badge, 10.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, false)) + px(12);
-        if (chevron) w += chev;
-        return w;
+    const float pad = px(t.liveBarPad), row = px(t.liveBarRow), gap = px(t.liveBarGap), sp = px(t.liveBarSpace);
+    const float in = px(t.liveBarInset), tool = px(t.liveBarTool), ib = px(t.liveBarIconButton), is = px(t.liveBarIcon);
+    auto tw = [&](const std::wstring& s) { return std::ceil(textWidth(s, t.liveBarText, DWRITE_FONT_WEIGHT_SEMI_BOLD, false)) + px(2); };
+    static const char* tools[] = {"cursorarrow", "arrow.up.right", "rectangle", "pencil", "textformat", "1.circle", "checkerboard.rectangle", "ellipsis"};
+    const int nTools = (int)std::size(tools);
+    // У инструментов с вариантами (фигуры, размытие) — шеврон рядом со значком, кнопка шире [≈ кнопки-меню панелей macOS]
+    const float chev = px(10);
+    const float toolsW = 2 * in + nTools * tool + 2 * chev + (nTools - 1) * px(2);
+    const float wellW = px(7) + px(22) + px(7) + px(18) + px(7) + px(10) + px(10);
+    const float row1 = toolsW + sp + wellW + sp + row + sp + 2 * ib + px(2);
+    const std::wstring count = capture_.recent > 0 ? std::to_wstring(capture_.recent) : std::wstring();
+    const float recW = px(6) + px(30) + (count.empty() ? 0.0f : px(8) + tw(count)) + px(10);
+    const float actsW = 2 * in + 4 * tool + 2 * px(2) + px(7);
+    const std::wstring save = lang::tr(L"Сохранить"), copy = lang::tr(L"Копировать");
+    const float saveW = px(11) + is + px(6) + tw(save) + px(6) + px(10) + px(10);
+    const float copyW = px(16) + tw(copy) + px(8) + px(12) + px(12);
+    const float row2 = ib + sp + recW + sp + actsW + sp + saveW + sp + copyW;
+    bar.width = std::max(px(t.liveBarWidth), std::max(row1, row2) + 2 * pad);
+    bar.height = 2 * pad + 2 * row + gap + (capture_.styleOpen ? gap + row : 0.0f);
+    // Ряд цвета и толщины выдвигается сразу под верхним (у своей кнопки), ряд результата уезжает ниже
+    const float x0 = r.x + pad, x1 = r.x + bar.width - pad, y0 = pad, y2 = pad + row + gap;
+    const float y1 = capture_.styleOpen ? y2 + row + gap : y2;
+    auto add = [&](LiveKind k, RectF rc, const char* sym = nullptr) -> LiveItem& {
+        LiveItem it;
+        it.kind = k;
+        it.r = rc;
+        it.symbol = sym;
+        bar.items.push_back(it);
+        return bar.items.back();
     };
-    const float y0 = pad, y1 = pad + row + px(t.liveBarGap);
-    // Верхний ряд, слева — инструменты
-    struct Tool { const char* sym; bool chevron; };
-    static const Tool tools[] = {{"cursorarrow", false}, {"arrow.up.right", false}, {"square", true}, {"pencil", false},
-                                 {"character.textbox", false}, {"1.circle", false}, {"checkerboard.rectangle", true}, {"ellipsis", false}};
-    float x = r.x + pad;
-    const float g0 = x;
-    for (int i = 0; i < (int)std::size(tools); ++i) {
-        LiveItem it;
-        it.symbol = tools[i].sym;
-        it.chevron = tools[i].chevron;
-        it.tool = true;
+    // Верхний ряд — разметка
+    add(LiveKind::Group, RectF{x0, y0, toolsW, row});
+    float tx = x0 + in;
+    for (int i = 0; i < nTools; ++i) {
+        const bool variants = i == 2 || i == 6; // фигуры, размытие — повторное нажатие: варианты
+        LiveItem& it = add(LiveKind::Tool, RectF{tx, y0 + in, tool + (variants ? chev : 0.0f), tool}, tools[i]);
         it.selected = i == capture_.tool;
-        it.r = RectF{x, y0, tool + (it.chevron ? chev : 0.0f), row};
-        it.group = 0;
-        x += it.r.w;
-        bar.items.push_back(it);
+        it.variants = variants;
+        tx += it.r.w + px(2);
     }
-    bar.groups.push_back(RectF{g0, y0, x - g0, row});
-    float row1 = x - r.x - pad;
-    // Справа — «Цензура», отмена и повтор, цвет и толщина (каждая группа — своей дорожкой)
-    std::vector<LiveItem> right;
-    {
-        LiveItem c;
-        c.symbol = "shield.lefthalf.filled";
-        c.label = lang::tr(L"Цензура");
-        c.r.w = labelled(c.label, false, L"");
-        c.group = 1;
-        right.push_back(c);
-        LiveItem u, rd;
-        u.symbol = "arrow.uturn.backward", rd.symbol = "arrow.uturn.forward";
-        u.r.w = rd.r.w = tool;
-        u.group = rd.group = 2;
-        rd.dim = true; // повторять нечего
-        right.push_back(u);
-        right.push_back(rd);
-        LiveItem col;
-        col.label = L"3 px";
-        col.chevron = true;
-        col.r.w = lp + px(14) + px(6) + label(col.label) + chev + lp * 0.5f;
-        col.group = 3;
-        col.iconTint = Color{1, 0.231f, 0.188f, 1}; // точка цвета
-        right.push_back(col);
+    LiveItem& well = add(LiveKind::Well, RectF{x0 + toolsW + sp, y0, wellW, row});
+    well.color = Color{1, 0.271f, 0.227f, 1};
+    well.value = 3;
+    well.selected = capture_.styleOpen;
+    add(LiveKind::Icon, RectF{well.r.right() + sp, y0, row, row}, "shield.lefthalf.filled");
+    LiveItem& redo = add(LiveKind::Icon, RectF{x1 - ib, y0 + (row - ib) * 0.5f, ib, ib}, "arrow.uturn.forward");
+    redo.dim = true; // повторять нечего
+    add(LiveKind::Icon, RectF{x1 - 2 * ib - px(2), y0 + (row - ib) * 0.5f, ib, ib}, "arrow.uturn.backward");
+    // Нижний ряд — результат
+    LiveItem& close = add(LiveKind::Icon, RectF{x0, y1 + (row - ib) * 0.5f, ib, ib}, "xmark");
+    close.muted = true;
+    LiveItem& rec = add(LiveKind::Recents, RectF{x0 + ib + sp, y1, recW, row});
+    rec.label = count;
+    const float ax = rec.r.right() + sp;
+    add(LiveKind::Group, RectF{ax, y1, actsW, row});
+    float x = ax + in;
+    add(LiveKind::Tool, RectF{x, y1 + in, tool, tool}, "record");
+    x += tool + px(2);
+    add(LiveKind::Tool, RectF{x, y1 + in, tool, tool}, "pin");
+    x += tool + px(3);
+    add(LiveKind::Divider, RectF{x, y1 + (row - px(18)) * 0.5f, px(1), px(18)});
+    x += px(4);
+    add(LiveKind::Tool, RectF{x, y1 + in, tool, tool}, "text.viewfinder");
+    x += tool + px(2);
+    add(LiveKind::Tool, RectF{x, y1 + in, tool, tool}, "character.bubble");
+    LiveItem& cp = add(LiveKind::Label, RectF{x1 - copyW, y1, copyW, row});
+    cp.label = copy;
+    cp.primary = true;
+    LiveItem& sv = add(LiveKind::Label, RectF{x1 - copyW - sp - saveW, y1, saveW, row}, "square.and.arrow.down");
+    sv.label = save;
+    sv.variants = true;
+    // Выдвижной ряд — цвет и толщина (посередине)
+    if (capture_.styleOpen) {
+        static const Color palette[] = {{1, 0.271f, 0.227f, 1}, {1, 0.624f, 0.039f, 1}, {1, 0.839f, 0.039f, 1},
+                                        {0.188f, 0.82f, 0.345f, 1}, {0.039f, 0.518f, 1, 1}, {1, 1, 1, 1}};
+        const float sw = px(t.liveBarSwatch), sg = px(10), seg = px(64), segH = row - 2 * in;
+        const float swatchesW = 6 * sw + 5 * sg, segsW = 2 * in + 3 * seg + 2 * px(2);
+        float sx = r.x + (bar.width - (swatchesW + px(32) + segsW)) * 0.5f;
+        for (int i = 0; i < 6; ++i) {
+            LiveItem& s = add(LiveKind::Swatch, RectF{sx + i * (sw + sg), y2 + (row - sw) * 0.5f, sw, sw});
+            s.color = palette[i];
+            s.selected = i == 0;
+        }
+        sx += swatchesW + px(16);
+        add(LiveKind::Divider, RectF{sx, y2 + (row - px(18)) * 0.5f, px(1), px(18)});
+        sx += px(16);
+        add(LiveKind::Group, RectF{sx, y2, segsW, row});
+        static const float widths[] = {2, 3, 5};
+        for (int i = 0; i < 3; ++i) {
+            LiveItem& g = add(LiveKind::Segment, RectF{sx + in + i * (seg + px(2)), y2 + in, seg, segH});
+            g.value = widths[i];
+            g.label = lang::trf(L"{0} pt", {std::to_wstring((int)widths[i])});
+            g.selected = i == 1;
+        }
     }
-    float rightW = 0;
-    for (size_t i = 0; i < right.size(); ++i) rightW += right[i].r.w + (i && right[i].group != right[i - 1].group ? gg : 0.0f);
-    row1 += gg * 2 + rightW;
-    // Нижний ряд: действия
-    struct Act { const char* sym; const wchar_t* label; bool chevron; bool badge; };
-    static const Act acts[] = {{"record.circle", L"Запись", false, false}, {"clock.arrow.circlepath", L"Недавние", false, true},
-                               {"pin", L"Закрепить", false, false},     {"text.viewfinder", L"Текст", false, false},
-                               {"character.bubble", L"Перевести", false, false}, {"square.and.arrow.down", L"Сохранить", true, false}};
-    std::vector<LiveItem> bottom;
-    for (const Act& a : acts) {
-        LiveItem it;
-        it.symbol = a.sym;
-        it.label = lang::tr(a.label);
-        it.chevron = a.chevron;
-        if (a.badge && capture_.recent > 0) it.badge = std::to_wstring(capture_.recent);
-        it.r.w = labelled(it.label, it.chevron, it.badge);
-        it.row = 1;
-        if (std::string_view(a.sym) == "record.circle") it.iconTint = t.red;
-        bottom.push_back(it);
-    }
-    LiveItem copy;
-    copy.symbol = "doc.on.doc";
-    copy.label = lang::tr(L"Копировать");
-    copy.primary = true;
-    copy.row = 1;
-    copy.r.w = labelled(copy.label, false, L"") + px(18); // и «↵»
-    float row2 = 0;
-    for (const LiveItem& it : bottom) row2 += it.r.w + sp;
-    row2 += gg * 2 + copy.r.w;
-    bar.width = std::max(row1, row2) + 2 * pad;
-    // Расстановка: правые группы — к правому полю
-    const float right0 = r.x + bar.width - pad;
-    float rx = right0 - rightW;
-    for (size_t i = 0; i < right.size(); ++i) {
-        if (i && right[i].group != right[i - 1].group) rx += gg;
-        right[i].r = RectF{rx, y0, right[i].r.w, row};
-        rx += right[i].r.w;
-    }
-    for (int g = 1; g <= 3; ++g) {
-        float gx0 = 1e9f, gx1 = -1e9f;
-        for (const LiveItem& it : right)
-            if (it.group == g) gx0 = std::min(gx0, it.r.x), gx1 = std::max(gx1, it.r.right());
-        bar.groups.push_back(RectF{gx0, y0, gx1 - gx0, row});
-    }
-    for (LiveItem& it : right) bar.items.push_back(it);
-    float bx = r.x + pad;
-    for (LiveItem& it : bottom) {
-        it.r = RectF{bx, y1, it.r.w, row};
-        bx += it.r.w + sp;
-        bar.items.push_back(it);
-    }
-    copy.r = RectF{right0 - copy.r.w, y1, copy.r.w, row};
-    bar.items.push_back(copy);
     return bar;
 }
 
@@ -1205,20 +1196,7 @@ void Island::glassForLayer(const Layer& l, const RectF& r, float q, std::vector<
                 capsule(buttons[i], stage(q, 2 + (int)i), (float)hotGlow_[i].value(), Color{0, 0, 0, 0}, pressOf(Hit::Button, (int)i));
         }
     } else if (l.view == View::Capture && l.sub == 3) {
-        // Плашка «вживую»: дорожки групп верхнего ряда; выбранный инструмент — капсула акцента внутри; действия — капсулами,
-        // «Копировать» — цвета акцента
-        const LiveBar bar = liveBar(r);
-        for (size_t g = 0; g < bar.groups.size(); ++g) capsule(bar.groups[g], stage(q, 1 + (int)g), 0.0f);
-        int k = 0;
-        for (const LiveItem& it : bar.items) {
-            const float s = stage(q, 2 + std::min(k++, 8));
-            if (it.tool && it.selected) {
-                const float ins = px(3);
-                capsule(RectF{it.r.x + ins, it.r.y + ins, it.r.w - 2 * ins, it.r.h - 2 * ins}, s, 0.0f, env_.cfg->palette().accent);
-            } else if (it.row == 1) {
-                capsule(it.r, s, 0.0f, it.primary ? env_.cfg->palette().accent : Color{0, 0, 0, 0});
-            }
-        }
+        // Плашка «вживую» — без стекла: плоские подложки рисует drawCapture [≈ кнопки острова iOS 27]
     } else if (l.view == View::Capture) {
         const auto buttons = captureButtons(r, l.sub);
         if (l.sub == 1 || l.sub == 2) {
@@ -2304,42 +2282,113 @@ void Island::drawDrop(ID2D1DeviceContext* d2d, const RectF& r, float q) {
 void Island::drawCapture(ID2D1DeviceContext* d2d, const RectF& r, float q, int sub) {
     const auto& t = env_.cfg->theme().island;
     if (sub == 3) {
-        // Плашка «вживую»: значок (SF), подпись, «▾», счётчик; «Копировать» — со значком клавиши Return
+        // Плашка «вживую»: подложки — белым 8 % без кромок; выбранное и главное — цветом акцента
         const LiveBar bar = liveBar(r);
-        const float is = px(t.liveBarIcon), lp = px(t.liveBarLabelPad), chev = px(t.liveBarChevron);
+        const Color accent = env_.cfg->palette().accent;
+        const float is = px(t.liveBarIcon);
+        auto pill = [&](const RectF& rc, D2D1_COLOR_F c) {
+            brush_->SetColor(c);
+            const float rr = std::min(rc.w, rc.h) * 0.5f;
+            d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rc.x, rc.y, rc.right(), rc.bottom()), rr, rr), brush_.Get());
+        };
+        auto label = [&](const std::wstring& s, float x, float cy, D2D1_COLOR_F c, bool tabular = false) {
+            const float w = std::ceil(textWidth(s, t.liveBarText, DWRITE_FONT_WEIGHT_SEMI_BOLD, tabular)) + px(2);
+            text(d2d, s, x, cy - px(t.liveBarText) * 0.62f, w + px(2), t.liveBarText, DWRITE_FONT_WEIGHT_SEMI_BOLD, c, tabular);
+            return w;
+        };
         int k = 0;
         for (const LiveItem& it : bar.items) {
-            const float a = stage(q, 2 + std::min(k++, 8));
-            const float cy = it.r.cy();
-            const D2D1_COLOR_F ic = it.iconTint.a > 0 ? withAlpha(it.iconTint, a) : white((it.dim ? 0.32f : 0.92f) * a);
-            if (it.label.empty()) { // кнопка-значок (инструмент, отмена)
-                const float cx = it.chevron ? it.r.x + (it.r.w - chev) * 0.5f + px(2) : it.r.cx();
-                symbol(d2d, it.symbol, cx, cy, is, it.selected ? white(a) : ic);
-                if (it.chevron) symbol(d2d, "chevron.down", it.r.right() - chev * 0.5f - px(3), cy + px(1), px(7.5f), white(0.55f * a), true);
-                continue;
+            const float a = stage(q, 1 + std::min(k++ / 4, 6));
+            const float cx = it.r.cx(), cy = it.r.cy();
+            switch (it.kind) {
+            case LiveKind::Group: pill(it.r, white(0.08f * a)); break;
+            case LiveKind::Divider:
+                brush_->SetColor(white(0.14f * a));
+                d2d->FillRectangle(D2D1::RectF(it.r.x, it.r.y, it.r.right(), it.r.bottom()), brush_.Get());
+                break;
+            case LiveKind::Tool:
+            case LiveKind::Icon: {
+                if (it.selected) pill(it.r, withAlpha(accent, a));
+                const D2D1_COLOR_F c = white((it.selected ? 1.0f : it.dim ? 0.3f : it.muted ? 0.6f : 0.86f) * a);
+                if (std::string_view(it.symbol) == "record") { // кольцо и красная точка
+                    brush_->SetColor(c);
+                    d2d->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), px(7), px(7)), brush_.Get(), px(1.6f));
+                    brush_->SetColor(withAlpha(t.red, a));
+                    d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), px(3.6f), px(3.6f)), brush_.Get());
+                } else if (it.variants) {
+                    // Значок и шеврон рядом [≈ кнопки-меню панелей macOS]: варианты — повторным нажатием
+                    const float gx = it.r.x + px(t.liveBarTool) * 0.5f + px(1);
+                    symbol(d2d, it.symbol, gx, cy, is, c);
+                    symbol(d2d, "chevron.down", it.r.right() - px(9), cy + px(1), px(7), white((it.selected ? 0.85f : 0.5f) * a), true);
+                } else {
+                    symbol(d2d, it.symbol, cx, cy, std::string_view(it.symbol) == "xmark" ? is * 0.82f : is, c);
+                }
+                break;
             }
-            float x = it.r.x + lp;
-            if (it.symbol) {
-                symbol(d2d, it.symbol, x + is * 0.5f, cy, is, ic);
-            } else { // цвет — точка
-                brush_->SetColor(withAlpha(it.iconTint, a));
-                d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x + px(7), cy), px(7), px(7)), brush_.Get());
-                brush_->SetColor(white(0.35f * a));
-                d2d->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(x + px(7), cy), px(7), px(7)), brush_.Get(), px(1));
+            case LiveKind::Well: {
+                pill(it.r, white((it.selected ? 0.18f : 0.08f) * a));
+                const float dx = it.r.x + px(7) + px(11);
+                brush_->SetColor(white(0.45f * a));
+                d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(dx, cy), px(12), px(12)), brush_.Get());
+                brush_->SetColor(D2D1::ColorF(0, 0, 0, a));
+                d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(dx, cy), px(11), px(11)), brush_.Get());
+                brush_->SetColor(withAlpha(it.color, a));
+                d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(dx, cy), px(9.5f), px(9.5f)), brush_.Get());
+                const float bx = dx + px(11) + px(7), bh = px(it.value);
+                pill(RectF{bx, cy - bh * 0.5f, px(18), bh}, white(0.85f * a));
+                symbol(d2d, "chevron.down", bx + px(18) + px(7) + px(5), cy + px(1), px(7.5f), white(0.6f * a), true);
+                break;
             }
-            x += (it.symbol ? is : px(14)) + px(6);
-            const float lw = std::ceil(textWidth(it.label, t.liveBarText, DWRITE_FONT_WEIGHT_SEMI_BOLD, false)) + px(2);
-            text(d2d, it.label, x, cy - px(t.liveBarText) * 0.62f, lw + px(2), t.liveBarText, DWRITE_FONT_WEIGHT_SEMI_BOLD, white((it.dim ? 0.4f : 0.95f) * a), false);
-            x += lw;
-            if (!it.badge.empty()) {
-                const float bw = std::ceil(textWidth(it.badge, 10.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, false)) + px(12), bh = px(17);
-                const D2D1_RECT_F br = D2D1::RectF(x + px(6), cy - bh * 0.5f, x + px(6) + bw, cy + bh * 0.5f);
-                brush_->SetColor(white(0.16f * a));
-                d2d->FillRoundedRectangle(D2D1::RoundedRect(br, bh * 0.5f, bh * 0.5f), brush_.Get());
-                text(d2d, it.badge, br.left, cy - px(10.5f) * 0.62f, bw, 10.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(0.85f * a), true, TextAlign::Center, true);
+            case LiveKind::Recents: {
+                pill(it.r, white(0.08f * a));
+                // Стопка из двух миниатюр недавних снимков
+                const float tx = it.r.x + px(6), ty = cy - px(12);
+                auto thumb = [&](float x, float y, float w, float h, D2D1_COLOR_F fill, float ring) {
+                    const D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(D2D1::RectF(x, y, x + w, y + h), px(4), px(4));
+                    brush_->SetColor(fill);
+                    d2d->FillRoundedRectangle(rr, brush_.Get());
+                    brush_->SetColor(white(ring * a));
+                    d2d->DrawRoundedRectangle(rr, brush_.Get(), px(1));
+                };
+                thumb(tx + px(6), ty, px(22), px(16), D2D1::ColorF(0.227f, 0.227f, 0.243f, a), 0.18f);
+                thumb(tx, ty + px(6), px(24), px(17), D2D1::ColorF(0.29f, 0.353f, 0.451f, a), 0.3f);
+                if (!it.label.empty()) label(it.label, tx + px(30) + px(8), cy, white(0.9f * a), true);
+                break;
             }
-            if (it.chevron) symbol(d2d, "chevron.down", it.r.right() - lp * 0.5f - chev * 0.5f, cy + px(1), px(7.5f), white(0.55f * a), true);
-            if (it.primary) symbol(d2d, "return", it.r.right() - lp - px(7), cy, px(12), white(0.8f * a), true);
+            case LiveKind::Label: {
+                pill(it.r, it.primary ? withAlpha(accent, a) : white(0.08f * a));
+                float lx = it.r.x + (it.primary ? px(16) : px(11));
+                if (it.symbol) {
+                    symbol(d2d, it.symbol, lx + is * 0.5f, cy, is * 0.95f, white(0.9f * a));
+                    lx += is + px(6);
+                }
+                lx += label(it.label, lx, cy, white(a));
+                if (it.variants) symbol(d2d, "chevron.down", lx + px(6) + px(5), cy + px(1), px(7.5f), white(0.55f * a), true);
+                if (it.primary) symbol(d2d, "return", lx + px(8) + px(6), cy, px(12), white(0.65f * a), true);
+                break;
+            }
+            case LiveKind::Swatch: {
+                const float rr = it.r.w * 0.5f;
+                if (it.selected) {
+                    brush_->SetColor(white(a));
+                    d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rr + px(4), rr + px(4)), brush_.Get());
+                    brush_->SetColor(D2D1::ColorF(0, 0, 0, a));
+                    d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rr + px(2), rr + px(2)), brush_.Get());
+                }
+                brush_->SetColor(withAlpha(it.color, a));
+                d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rr, rr), brush_.Get());
+                break;
+            }
+            case LiveKind::Segment: {
+                if (it.selected) pill(it.r, withAlpha(accent, a));
+                const D2D1_COLOR_F c = white((it.selected ? 1.0f : 0.86f) * a);
+                const float lw = std::ceil(textWidth(it.label, 11.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, false)) + px(2);
+                const float bw = px(16), total = bw + px(6) + lw, sx = cx - total * 0.5f;
+                pill(RectF{sx, cy - px(it.value) * 0.5f, bw, px(it.value)}, c);
+                text(d2d, it.label, sx + bw + px(6), cy - px(11.5f) * 0.62f, lw + px(2), 11.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, c, false);
+                break;
+            }
+            }
         }
         return;
     }
