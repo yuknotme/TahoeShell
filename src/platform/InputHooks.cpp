@@ -151,11 +151,20 @@ void InputHooks::setCaptureSession(bool on) {
     if (threadId_) PostThreadMessageW(threadId_, kMsgUpdate, 0, 0);
 }
 
+namespace {
+bool ownForeground() {
+    DWORD pid = 0;
+    if (HWND fg = GetForegroundWindow()) GetWindowThreadProcessId(fg, &pid);
+    return pid == GetCurrentProcessId();
+}
+} // namespace
+
 int InputHooks::captureKey(WPARAM wp, const KBDLLHOOKSTRUCT& k) {
     if (stalled()) return -1; // интерфейс завис — клавиши Windows, как было
     const bool down = wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN;
     const DWORD vk = k.vkCode;
-    if (captureSession_ && !menu_ && (vk == VK_ESCAPE || vk == VK_RETURN || vk == VK_SPACE || vk == 'C')) {
+    // Впереди своё окно (замёрзший экран «вживую» взял клавиатуру) — клавиши ему самому: в тексте на снимке нужны и C, и пробел
+    if (captureSession_ && !menu_ && (vk == VK_ESCAPE || vk == VK_RETURN || vk == VK_SPACE || vk == 'C') && !ownForeground()) {
         if (down) post(WM_APP_CAPTURE_KEY, 3, vk);
         return 1;
     }

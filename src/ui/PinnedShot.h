@@ -19,7 +19,6 @@ public:
     // Картинка (BGRA, обычная альфа) — по центру монитора или в rect (экран, физические точки: где её сняли)
     void pin(std::vector<uint8_t> bgra, UINT w, UINT h, const MonitorInfo& monitor, Backdrop* backdrop, std::optional<RECT> at = std::nullopt);
     std::function<void(std::vector<uint8_t> bgra, UINT w, UINT h)> onCopy;
-    std::function<void(std::vector<uint8_t> bgra, UINT w, UINT h)> onMarkup;
     std::function<void(std::vector<MenuItem>, POINT)> onMenu;
     std::function<void()> onClosed;
     float testZoom() const { return zoom_; }

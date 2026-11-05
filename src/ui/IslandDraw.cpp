@@ -1,6 +1,7 @@
 // «Остров»: рисование видов, стекло кнопок, раскладка и попадания (ui/Island.h)
 #include "ui/Island.h"
 #include "core/Lang.h"
+#include "core/Log.h"
 #include "design/Design.h"
 #include "platform/AppleIcons.h"
 #include "render/Draw2D.h"
@@ -873,153 +874,11 @@ float Island::dropFit(float h) const {
     return std::clamp(need, std::min(px(t.idleWidth), px(t.dropWidth)), px(t.dropWidth));
 }
 
-float Island::shotButtonWidth() const {
+RectF Island::recordStopButton(const RectF& r) const {
+    // На одном поле от края со всех сторон: круг концентричен торцу капсулы
     const auto& t = env_.cfg->theme().island;
-    return std::ceil(textWidth(lang::tr(recordMode() ? L"Записать" : L"Снять"), t.captureShotText, DWRITE_FONT_WEIGHT_SEMI_BOLD, false)) +
-           2 * px(t.captureShotPad);
-}
-
-std::vector<RectF> Island::captureButtons(const RectF& r, int sub) const {
-    // [≈ Mac ⌘⇧5] слева — закрыть и три режима, справа — таймер, «Параметры» и «Снять» (выезжает, когда область выделена:
-    // кнопки слева от неё отъезжают, подсказка уходит); между ними — подсказка. Номера: 0 закрыть, 1–3 режимы, 4 таймер,
-    // 5 «Параметры», 6 «Снять» (ширина 0 — её нет)
-    // Крайние кнопки — на одном поле от края со всех сторон: их круг концентричен торцу капсулы
-    const auto& t = env_.cfg->theme().island;
-    std::vector<RectF> out;
-    const float bs = px(t.button), cy = r.h * 0.5f, top = cy - bs * 0.5f, m = top;
-    if (sub == 1 || sub == 2) {
-        out.push_back(RectF{r.right() - m - bs, top, bs, bs});
-        return out;
-    }
-    out.push_back(RectF{r.x + m, top, bs, bs});
-    const float seg = px(t.captureSegment), x0 = out[0].right() + px(14);
-    for (int k = 0; k < 3; ++k) out.push_back(RectF{x0 + k * (seg + px(4)), top, seg, bs});
-    // [≈ Mac ⌘⇧5] запись экрана и области — отдельной группой после режимов снимка
-    const float x1 = out[3].right() + px(t.captureRecordGap);
-    RectF rec[2];
-    for (int k = 0; k < 2; ++k) rec[k] = RectF{x1 + k * (seg + px(4)), top, seg, bs};
-    const float ready = std::max(0.0f, (float)captureReady_.value());
-    const float sw = ready > 0.001f ? shotButtonWidth() * ready : 0.0f;
-    const RectF shot{r.right() - m - sw, top, sw, bs};
-    const RectF options{shot.x - px(8) * std::min(1.0f, ready) - bs, top, bs, bs};
-    const float tw = capture_.timer > 0 ? px(62) : bs;
-    out.push_back(RectF{options.x - px(8) - tw, top, tw, bs});
-    out.push_back(options);
-    out.push_back(shot);
-    out.push_back(rec[0]);
-    out.push_back(rec[1]);
-    return out;
-}
-
-Island::LiveBar Island::liveBar(const RectF& r) const {
-    // [дизайн пользователя из Claude Design, 04.11, с поправками] верхний ряд — разметка: инструменты дорожкой, колодец цвета и
-    // толщины, «Цензура», справа отмена и повтор; нижний — результат: «×», недавние, дорожка действий, справа «Сохранить» и
-    // главное «Копировать». Ряд цвета и толщины выдвигается третьим (остров растёт, а не открывает окно). Ширина — не меньше
-    // liveBarWidth; лишнее — пустое место посередине рядов
-    const auto& t = env_.cfg->theme().island;
-    LiveBar bar;
-    const float pad = px(t.liveBarPad), row = px(t.liveBarRow), gap = px(t.liveBarGap), sp = px(t.liveBarSpace);
-    const float in = px(t.liveBarInset), tool = px(t.liveBarTool), ib = px(t.liveBarIconButton), is = px(t.liveBarIcon);
-    auto tw = [&](const std::wstring& s) { return std::ceil(textWidth(s, t.liveBarText, DWRITE_FONT_WEIGHT_SEMI_BOLD, false)) + px(2); };
-    static const char* tools[] = {"cursorarrow", "arrow.up.right", "rectangle", "pencil", "textformat", "1.circle", "checkerboard.rectangle", "ellipsis"};
-    const int nTools = (int)std::size(tools);
-    // У инструментов с вариантами (фигуры, размытие) — шеврон рядом со значком, кнопка шире [≈ кнопки-меню панелей macOS]
-    const float chev = px(10);
-    const float toolsW = 2 * in + nTools * tool + 2 * chev + (nTools - 1) * px(2);
-    const float wellW = px(7) + px(22) + px(7) + px(18) + px(7) + px(10) + px(10);
-    const float row1 = toolsW + sp + wellW + sp + row + sp + 2 * ib + px(2);
-    const std::wstring count = capture_.recent > 0 ? std::to_wstring(capture_.recent) : std::wstring();
-    const float recW = px(6) + px(30) + (count.empty() ? 0.0f : px(8) + tw(count)) + px(10);
-    const float actsW = 2 * in + 4 * tool + 2 * px(2) + px(7);
-    const std::wstring save = lang::tr(L"Сохранить"), copy = lang::tr(L"Копировать");
-    const float saveW = px(11) + is + px(6) + tw(save) + px(6) + px(10) + px(10);
-    const float copyW = px(16) + tw(copy) + px(8) + px(12) + px(12);
-    const float row2 = ib + sp + recW + sp + actsW + sp + saveW + sp + copyW;
-    bar.width = std::max(px(t.liveBarWidth), std::max(row1, row2) + 2 * pad);
-    bar.height = 2 * pad + 2 * row + gap + (capture_.styleOpen ? gap + row : 0.0f);
-    // Ряд цвета и толщины выдвигается сразу под верхним (у своей кнопки), ряд результата уезжает ниже
-    const float x0 = r.x + pad, x1 = r.x + bar.width - pad, y0 = pad, y2 = pad + row + gap;
-    const float y1 = capture_.styleOpen ? y2 + row + gap : y2;
-    auto add = [&](LiveKind k, RectF rc, const char* sym = nullptr) -> LiveItem& {
-        LiveItem it;
-        it.kind = k;
-        it.r = rc;
-        it.symbol = sym;
-        bar.items.push_back(it);
-        return bar.items.back();
-    };
-    // Верхний ряд — разметка
-    add(LiveKind::Group, RectF{x0, y0, toolsW, row});
-    float tx = x0 + in;
-    for (int i = 0; i < nTools; ++i) {
-        const bool variants = i == 2 || i == 6; // фигуры, размытие — повторное нажатие: варианты
-        LiveItem& it = add(LiveKind::Tool, RectF{tx, y0 + in, tool + (variants ? chev : 0.0f), tool}, tools[i]);
-        it.selected = i == capture_.tool;
-        it.variants = variants;
-        tx += it.r.w + px(2);
-    }
-    LiveItem& well = add(LiveKind::Well, RectF{x0 + toolsW + sp, y0, wellW, row});
-    well.color = Color{1, 0.271f, 0.227f, 1};
-    well.value = 3;
-    well.selected = capture_.styleOpen;
-    add(LiveKind::Icon, RectF{well.r.right() + sp, y0, row, row}, "shield.lefthalf.filled");
-    LiveItem& redo = add(LiveKind::Icon, RectF{x1 - ib, y0 + (row - ib) * 0.5f, ib, ib}, "arrow.uturn.forward");
-    redo.dim = true; // повторять нечего
-    add(LiveKind::Icon, RectF{x1 - 2 * ib - px(2), y0 + (row - ib) * 0.5f, ib, ib}, "arrow.uturn.backward");
-    // Нижний ряд — результат
-    LiveItem& close = add(LiveKind::Icon, RectF{x0, y1 + (row - ib) * 0.5f, ib, ib}, "xmark");
-    close.muted = true;
-    LiveItem& rec = add(LiveKind::Recents, RectF{x0 + ib + sp, y1, recW, row});
-    rec.label = count;
-    const float ax = rec.r.right() + sp;
-    add(LiveKind::Group, RectF{ax, y1, actsW, row});
-    float x = ax + in;
-    add(LiveKind::Tool, RectF{x, y1 + in, tool, tool}, "record");
-    x += tool + px(2);
-    add(LiveKind::Tool, RectF{x, y1 + in, tool, tool}, "pin");
-    x += tool + px(3);
-    add(LiveKind::Divider, RectF{x, y1 + (row - px(18)) * 0.5f, px(1), px(18)});
-    x += px(4);
-    add(LiveKind::Tool, RectF{x, y1 + in, tool, tool}, "text.viewfinder");
-    x += tool + px(2);
-    add(LiveKind::Tool, RectF{x, y1 + in, tool, tool}, "character.bubble");
-    LiveItem& cp = add(LiveKind::Label, RectF{x1 - copyW, y1, copyW, row});
-    cp.label = copy;
-    cp.primary = true;
-    LiveItem& sv = add(LiveKind::Label, RectF{x1 - copyW - sp - saveW, y1, saveW, row}, "square.and.arrow.down");
-    sv.label = save;
-    sv.variants = true;
-    // Выдвижной ряд — цвет и толщина (посередине)
-    if (capture_.styleOpen) {
-        static const Color palette[] = {{1, 0.271f, 0.227f, 1}, {1, 0.624f, 0.039f, 1}, {1, 0.839f, 0.039f, 1},
-                                        {0.188f, 0.82f, 0.345f, 1}, {0.039f, 0.518f, 1, 1}, {1, 1, 1, 1}};
-        const float sw = px(t.liveBarSwatch), sg = px(10), seg = px(64), segH = row - 2 * in;
-        const float swatchesW = 6 * sw + 5 * sg, segsW = 2 * in + 3 * seg + 2 * px(2);
-        float sx = r.x + (bar.width - (swatchesW + px(32) + segsW)) * 0.5f;
-        for (int i = 0; i < 6; ++i) {
-            LiveItem& s = add(LiveKind::Swatch, RectF{sx + i * (sw + sg), y2 + (row - sw) * 0.5f, sw, sw});
-            s.color = palette[i];
-            s.selected = i == 0;
-        }
-        sx += swatchesW + px(16);
-        add(LiveKind::Divider, RectF{sx, y2 + (row - px(18)) * 0.5f, px(1), px(18)});
-        sx += px(16);
-        add(LiveKind::Group, RectF{sx, y2, segsW, row});
-        static const float widths[] = {2, 3, 5};
-        for (int i = 0; i < 3; ++i) {
-            LiveItem& g = add(LiveKind::Segment, RectF{sx + in + i * (seg + px(2)), y2 + in, seg, segH});
-            g.value = widths[i];
-            g.label = lang::trf(L"{0} pt", {std::to_wstring((int)widths[i])});
-            g.selected = i == 1;
-        }
-    }
-    return bar;
-}
-
-void Island::symbol(ID2D1DeviceContext* d2d, const char* name, float x, float y, float size, D2D1_COLOR_F c, bool bold) {
-    if (!name || c.a <= 0.003f) return;
-    brush_->SetColor(c);
-    design().drawSymbol(d2d, name, D2D1::Point2F(x, y), size, brush_.Get(), bold ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_MEDIUM, true);
+    const float bs = px(t.button), top = r.h * 0.5f - bs * 0.5f;
+    return RectF{r.right() - top - bs, top, bs, bs};
 }
 
 float Island::shelfStart(const RectF& r) const {
@@ -1064,9 +923,8 @@ Island::Hit Island::hitAt(POINT p) const {
     auto inside = [&](const RectF& q, float pad = 0) { return q.w > 0 && x >= q.x - pad && x < q.right() + pad && y >= q.y - pad && y < q.bottom() + pad; };
     switch (view_) {
     case View::Capture: {
-        const auto buttons = captureButtons(r, l.sub);
-        for (size_t i = 0; i < buttons.size(); ++i)
-            if (inside(buttons[i], px(2))) return Hit{Hit::Button, (int)i};
+        if (l.sub == 3) return liveHit(r, p); // плашка «вживую» (IslandLive.cpp)
+        if (inside(recordStopButton(r), px(2))) return Hit{Hit::Button, 0};
         return Hit{Hit::None, 0};
     }
     case View::Banner: {
@@ -1196,30 +1054,10 @@ void Island::glassForLayer(const Layer& l, const RectF& r, float q, std::vector<
                 capsule(buttons[i], stage(q, 2 + (int)i), (float)hotGlow_[i].value(), Color{0, 0, 0, 0}, pressOf(Hit::Button, (int)i));
         }
     } else if (l.view == View::Capture && l.sub == 3) {
-        // Плашка «вживую» — без стекла: плоские подложки рисует drawCapture [≈ кнопки острова iOS 27]
+        liveGlass(r, q, out); // плашка «вживую» (IslandLive.cpp)
     } else if (l.view == View::Capture) {
-        const auto buttons = captureButtons(r, l.sub);
-        if (l.sub == 1 || l.sub == 2) {
-            // Отсчёт — «отменить»; запись — «стоп» (стекло красное, как кнопка записи)
-            capsule(buttons[0], a, (float)hotGlow_[0].value(), l.sub == 2 ? t.red : Color{0, 0, 0, 0}, pressOf(Hit::Button, 0));
-            return;
-        }
-        for (size_t i = 0; i < buttons.size(); ++i) {
-            const float glow = (float)hotGlow_[std::min<size_t>(i, 9)].value();
-            const float s = stage(q, 1 + (int)i);
-            const float press = pressOf(Hit::Button, (int)i);
-            if ((i >= 1 && i <= 3) || i == 7 || i == 8) {
-                // Режим: выбранный — стекло, остальные — только под курсором
-                const bool chosen = (i >= 7 ? (int)i - 4 : (int)i - 1) == capture_.mode;
-                if (chosen || glow > 0.01f || press > 0.01f) capsule(buttons[i], s * (chosen ? 1.0f : std::max(glow, press) * 0.6f), glow, Color{0, 0, 0, 0}, press);
-            } else if (i == 6) {
-                // «Снять» — главное действие: стекло цвета акцента [≈ кнопки Liquid Glass по умолчанию]; «Записать» — красное
-                if (buttons[i].w > px(4))
-                    capsule(buttons[i], s * std::min(1.0f, (float)captureReady_.value()), glow, recordMode() ? t.red : env_.cfg->palette().accent, press);
-            } else {
-                capsule(buttons[i], s, glow, i == 4 && capture_.timer > 0 ? t.orange : Color{0, 0, 0, 0}, press);
-            }
-        }
+        // Запись — «стоп» (стекло красное, как кнопка записи)
+        capsule(recordStopButton(r), a, (float)hotGlow_[0].value(), t.red, pressOf(Hit::Button, 0));
     } else if (l.view == View::Drop) {
         // Круглая стеклянная подложка значка полки (раньше — стекло во всю карточку: «рамка в рамке», выглядело дёшево)
         // — в центре торца капсулы (концентрично), как в drawDrop
@@ -1262,7 +1100,7 @@ void Island::collectGlass(std::vector<GlassItem>& out) {
     }
 }
 
-void Island::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView&, float) {
+void Island::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, float) {
     const auto& t = env_.cfg->theme().island;
     const RectF s = shapeRect();
     if (s.h < 0.5f) return;
@@ -1297,18 +1135,27 @@ void Island::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const Backdr
     // Кнопки, капсулы, выбранное — тёмное стекло над чёрным (сквозь него — чёрный вырез)
     std::vector<GlassItem> items;
     collectGlass(items);
-    if (items.empty() || !blackSrv_) return;
+    if (!blackSrv_) return;
     const BackdropView black{blackSrv_.Get(), 4, 4, 0, 0};
     const GlassStyle& style = env_.cfg->islandGlass();
-    for (const GlassItem& g : items) {
-        if (g.alpha <= 0.01f || g.r.w < 2) continue;
+    auto item = [&](const GlassItem& g) {
+        if (g.alpha <= 0.01f || g.r.w < 2) return;
         const RectF r{g.r.x, g.r.y + gap, g.r.w, g.r.h}; // раскладка — без зазора (topGap), стекло — на экране
         // Свечение под курсором — мягкое: на 0.8 кнопка белела, и значок на ней терялся
         GlassGlow glow{r.cx(), r.cy(), std::max(r.w, r.h) * 0.7f, g.glow * t.buttonGlow};
         GlassStyle st = style;
         if (g.tint.a > 0) st.tint = Color{g.tint.r, g.tint.g, g.tint.b, 0.55f}; // оранжевая кнопка таймера, как у Apple
         glassShape(rtv, w, h, black, st, r, g.radius, g.alpha, 1.0f, g.glow > 0.01f ? &glow : nullptr);
-    }
+    };
+    // Окошки плашки «вживую» (вместе со своей кнопкой — одно стекло) лежат поверх того, что ниже их кнопки
+    const bool live = capture_.on && capture_.live && view_ == View::Capture && !layers_.empty();
+    float split = 1e9f;
+    if (live && livePopShown(0)) split = livePopLayout(liveBar(designRect(layers_.back())), pop_[0].kind, pop_[0].anchor).anchor.bottom();
+    for (const GlassItem& g : items)
+        if (g.r.y >= split) item(g);
+    if (live) drawLivePopGlass(rtv, w, h, bg, gap, p);
+    for (const GlassItem& g : items)
+        if (g.r.y < split) item(g);
 }
 
 // ───────────────────────── содержимое ─────────────────────────
@@ -1415,6 +1262,7 @@ void Island::drawContent(ID2D1DeviceContext* d2d, float) {
         d2d->GetTransform(&base);
         drawHeroNotice(d2d, [&](float blurPx, const std::function<void()>& fn) { paint(blurPx, base, fn); });
     }
+    drawLivePop(d2d); // окошко цвета и толщины — поверх острова, вне его формы
     // Шапка раскрытого — поверх страниц, без масштаба (приколота к углу формы); проявляется из размытия вместе с первой страницей
     if (const float hs = clamp01((float)headerShow_.value()); hs > 0.004f) {
         D2D1_MATRIX_3X2_F base;
@@ -1693,7 +1541,7 @@ void Island::drawHudView(ID2D1DeviceContext* d2d, const RectF& s, float q, int k
         label(hud_.text, white(a1));
         break;
     case Hud::Info:
-        icon(d2d, IslandIcon::TextScan, lead, cy, px(t.hudIcon), white(a0));
+        icon(d2d, hud_.icon, lead, cy, px(t.hudIcon), white(a0));
         label(hud_.text, white(a1));
         break;
     case Hud::CapsLock:
@@ -2282,194 +2130,25 @@ void Island::drawDrop(ID2D1DeviceContext* d2d, const RectF& r, float q) {
 void Island::drawCapture(ID2D1DeviceContext* d2d, const RectF& r, float q, int sub) {
     const auto& t = env_.cfg->theme().island;
     if (sub == 3) {
-        // Плашка «вживую»: подложки — белым 8 % без кромок; выбранное и главное — цветом акцента
-        const LiveBar bar = liveBar(r);
-        const Color accent = env_.cfg->palette().accent;
-        const float is = px(t.liveBarIcon);
-        auto pill = [&](const RectF& rc, D2D1_COLOR_F c) {
-            brush_->SetColor(c);
-            const float rr = std::min(rc.w, rc.h) * 0.5f;
-            d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rc.x, rc.y, rc.right(), rc.bottom()), rr, rr), brush_.Get());
-        };
-        auto label = [&](const std::wstring& s, float x, float cy, D2D1_COLOR_F c, bool tabular = false) {
-            const float w = std::ceil(textWidth(s, t.liveBarText, DWRITE_FONT_WEIGHT_SEMI_BOLD, tabular)) + px(2);
-            text(d2d, s, x, cy - px(t.liveBarText) * 0.62f, w + px(2), t.liveBarText, DWRITE_FONT_WEIGHT_SEMI_BOLD, c, tabular);
-            return w;
-        };
-        int k = 0;
-        for (const LiveItem& it : bar.items) {
-            const float a = stage(q, 1 + std::min(k++ / 4, 6));
-            const float cx = it.r.cx(), cy = it.r.cy();
-            switch (it.kind) {
-            case LiveKind::Group: pill(it.r, white(0.08f * a)); break;
-            case LiveKind::Divider:
-                brush_->SetColor(white(0.14f * a));
-                d2d->FillRectangle(D2D1::RectF(it.r.x, it.r.y, it.r.right(), it.r.bottom()), brush_.Get());
-                break;
-            case LiveKind::Tool:
-            case LiveKind::Icon: {
-                if (it.selected) pill(it.r, withAlpha(accent, a));
-                const D2D1_COLOR_F c = white((it.selected ? 1.0f : it.dim ? 0.3f : it.muted ? 0.6f : 0.86f) * a);
-                if (std::string_view(it.symbol) == "record") { // кольцо и красная точка
-                    brush_->SetColor(c);
-                    d2d->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), px(7), px(7)), brush_.Get(), px(1.6f));
-                    brush_->SetColor(withAlpha(t.red, a));
-                    d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), px(3.6f), px(3.6f)), brush_.Get());
-                } else if (it.variants) {
-                    // Значок и шеврон рядом [≈ кнопки-меню панелей macOS]: варианты — повторным нажатием
-                    const float gx = it.r.x + px(t.liveBarTool) * 0.5f + px(1);
-                    symbol(d2d, it.symbol, gx, cy, is, c);
-                    symbol(d2d, "chevron.down", it.r.right() - px(9), cy + px(1), px(7), white((it.selected ? 0.85f : 0.5f) * a), true);
-                } else {
-                    symbol(d2d, it.symbol, cx, cy, std::string_view(it.symbol) == "xmark" ? is * 0.82f : is, c);
-                }
-                break;
-            }
-            case LiveKind::Well: {
-                pill(it.r, white((it.selected ? 0.18f : 0.08f) * a));
-                const float dx = it.r.x + px(7) + px(11);
-                brush_->SetColor(white(0.45f * a));
-                d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(dx, cy), px(12), px(12)), brush_.Get());
-                brush_->SetColor(D2D1::ColorF(0, 0, 0, a));
-                d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(dx, cy), px(11), px(11)), brush_.Get());
-                brush_->SetColor(withAlpha(it.color, a));
-                d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(dx, cy), px(9.5f), px(9.5f)), brush_.Get());
-                const float bx = dx + px(11) + px(7), bh = px(it.value);
-                pill(RectF{bx, cy - bh * 0.5f, px(18), bh}, white(0.85f * a));
-                symbol(d2d, "chevron.down", bx + px(18) + px(7) + px(5), cy + px(1), px(7.5f), white(0.6f * a), true);
-                break;
-            }
-            case LiveKind::Recents: {
-                pill(it.r, white(0.08f * a));
-                // Стопка из двух миниатюр недавних снимков
-                const float tx = it.r.x + px(6), ty = cy - px(12);
-                auto thumb = [&](float x, float y, float w, float h, D2D1_COLOR_F fill, float ring) {
-                    const D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(D2D1::RectF(x, y, x + w, y + h), px(4), px(4));
-                    brush_->SetColor(fill);
-                    d2d->FillRoundedRectangle(rr, brush_.Get());
-                    brush_->SetColor(white(ring * a));
-                    d2d->DrawRoundedRectangle(rr, brush_.Get(), px(1));
-                };
-                thumb(tx + px(6), ty, px(22), px(16), D2D1::ColorF(0.227f, 0.227f, 0.243f, a), 0.18f);
-                thumb(tx, ty + px(6), px(24), px(17), D2D1::ColorF(0.29f, 0.353f, 0.451f, a), 0.3f);
-                if (!it.label.empty()) label(it.label, tx + px(30) + px(8), cy, white(0.9f * a), true);
-                break;
-            }
-            case LiveKind::Label: {
-                pill(it.r, it.primary ? withAlpha(accent, a) : white(0.08f * a));
-                float lx = it.r.x + (it.primary ? px(16) : px(11));
-                if (it.symbol) {
-                    symbol(d2d, it.symbol, lx + is * 0.5f, cy, is * 0.95f, white(0.9f * a));
-                    lx += is + px(6);
-                }
-                lx += label(it.label, lx, cy, white(a));
-                if (it.variants) symbol(d2d, "chevron.down", lx + px(6) + px(5), cy + px(1), px(7.5f), white(0.55f * a), true);
-                if (it.primary) symbol(d2d, "return", lx + px(8) + px(6), cy, px(12), white(0.65f * a), true);
-                break;
-            }
-            case LiveKind::Swatch: {
-                const float rr = it.r.w * 0.5f;
-                if (it.selected) {
-                    brush_->SetColor(white(a));
-                    d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rr + px(4), rr + px(4)), brush_.Get());
-                    brush_->SetColor(D2D1::ColorF(0, 0, 0, a));
-                    d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rr + px(2), rr + px(2)), brush_.Get());
-                }
-                brush_->SetColor(withAlpha(it.color, a));
-                d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rr, rr), brush_.Get());
-                break;
-            }
-            case LiveKind::Segment: {
-                if (it.selected) pill(it.r, withAlpha(accent, a));
-                const D2D1_COLOR_F c = white((it.selected ? 1.0f : 0.86f) * a);
-                const float lw = std::ceil(textWidth(it.label, 11.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, false)) + px(2);
-                const float bw = px(16), total = bw + px(6) + lw, sx = cx - total * 0.5f;
-                pill(RectF{sx, cy - px(it.value) * 0.5f, bw, px(it.value)}, c);
-                text(d2d, it.label, sx + bw + px(6), cy - px(11.5f) * 0.62f, lw + px(2), 11.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, c, false);
-                break;
-            }
-            }
-        }
+        drawLiveBar(d2d, r, q); // плашка «вживую» (IslandLive.cpp)
         return;
     }
-    const auto buttons = captureButtons(r, sub);
+    // Идёт запись [≈ индикатор записи iPhone и «стоп» в строке меню Mac]: красная точка, «Запись экрана» и время, «стоп»
+    const RectF stop = recordStopButton(r);
     const float cy = r.h * 0.5f;
-    if (sub == 2) {
-        // Идёт запись [≈ индикатор записи iPhone и «стоп» в строке меню Mac]: красная точка, «Запись экрана» и время, «стоп»
-        const double secs = capture_.recordStart ? (double)(GetTickCount64() - capture_.recordStart) / 1000.0 : 0.0;
-        const float a0 = stage(q, 0), a1 = stage(q, 1);
-        const float rr = px(7), cx = r.x + cy; // точка — в центре торца капсулы (концентрично)
-        brush_->SetColor(withAlpha(t.red, a0 * (((int)secs % 2) == 0 ? 1.0f : 0.55f))); // мигает раз в секунду
-        d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rr, rr), brush_.Get());
-        const float tx = cx + rr + px(12), tw = buttons[0].x - px(10) - tx;
-        wchar_t time[32];
-        const int total = (int)secs;
-        swprintf_s(time, total >= 3600 ? L"%d:%02d:%02d" : L"%d:%02d", total >= 3600 ? total / 3600 : total / 60, total >= 3600 ? (total / 60) % 60 : total % 60,
-                   total % 60);
-        text(d2d, lang::tr(L"Запись экрана"), tx, cy - px(18), tw, 14, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a1), false);
-        text(d2d, time, tx, cy + px(1), tw, 12, DWRITE_FONT_WEIGHT_REGULAR, white(0.6f * a1), true, TextAlign::Leading, true);
-        icon(d2d, IslandIcon::Stop, buttons[0].cx(), buttons[0].cy(), px(t.buttonIcon - 3), white(0.95f * stage(q, 2)));
-        return;
-    }
-    if (sub == 1) {
-        // Отсчёт таймера [A — таймер iPhone]: оранжевое кольцо с секундами, «Снимок экрана» и «через N с», справа — отмена
-        const double left = capture_.end > GetTickCount64() ? (double)(capture_.end - GetTickCount64()) / 1000.0 : 0.0;
-        const float rr = px(15), cx = r.x + cy; // кольцо — в центре торца капсулы (концентрично)
-        const float a0 = stage(q, 0), a1 = stage(q, 1);
-        ring(d2d, cx, cy, rr - px(1.5f), px(3), (float)(left / std::max(0.1, capture_.total)), withAlpha(t.orange, 1), a0);
-        const std::wstring secs = std::to_wstring((int)std::ceil(left));
-        text(d2d, secs, cx - rr, cy - px(13) * 0.62f, 2 * rr, 13, DWRITE_FONT_WEIGHT_SEMI_BOLD, withAlpha(t.orange, a0), true, TextAlign::Center, true);
-        const float tx = cx + rr + px(12), tw = buttons[0].x - px(10) - tx;
-        text(d2d, lang::tr(recordMode() ? L"Запись экрана" : L"Снимок экрана"), tx, cy - px(18), tw, 14, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a1), false);
-        text(d2d, lang::trf(L"через {0} с", {secs}), tx, cy + px(1), tw, 12, DWRITE_FONT_WEIGHT_REGULAR, white(0.6f * a1), true);
-        icon(d2d, IslandIcon::Close, buttons[0].cx(), buttons[0].cy(), px(t.buttonIcon - 2), white(0.92f * stage(q, 2)), 1, 1.2f);
-        return;
-    }
-    icon(d2d, IslandIcon::Close, buttons[0].cx(), buttons[0].cy(), px(t.buttonIcon - 2), white(0.92f * stage(q, 1)), 1, 1.2f);
-    static const IslandIcon modes[3] = {IslandIcon::ShotArea, IslandIcon::ShotWindow, IslandIcon::ShotScreen};
-    for (int k = 0; k < 3; ++k) {
-        const RectF& b = buttons[1 + k];
-        const bool chosen = k == capture_.mode;
-        icon(d2d, modes[k], b.cx(), b.cy(), px(t.buttonIcon + 6), white((chosen ? 1.0f : 0.6f) * stage(q, 2 + k)));
-    }
-    // Запись экрана и области — после тонкой черты
-    {
-        const float lx = (buttons[3].right() + buttons[7].x) * 0.5f;
-        brush_->SetColor(white(0.18f * stage(q, 4)));
-        d2d->FillRectangle(D2D1::RectF(lx - 0.5f, cy - px(10), lx + 0.5f, cy + px(10)), brush_.Get());
-        static const IslandIcon recs[2] = {IslandIcon::RecordScreen, IslandIcon::RecordArea};
-        for (int k = 0; k < 2; ++k) {
-            const RectF& b = buttons[7 + k];
-            const bool chosen = 3 + k == capture_.mode;
-            icon(d2d, recs[k], b.cx(), b.cy(), px(t.buttonIcon + 6), white((chosen ? 1.0f : 0.6f) * stage(q, 5 + k)));
-        }
-    }
-    // Подсказка — что делать в этом режиме; область выделена — подсказка уходит, кнопки справа отъезжают под «Снять»
-    // (ширина подсказки — как без «Снять»: раскладка не меняется на ходу)
-    static const wchar_t* hints[5] = {L"Выделите область", L"Выберите окно", L"Выберите экран", L"Выберите экран", L"Выделите область"};
-    const float ready = std::clamp((float)captureReady_.value(), 0.0f, 1.0f);
-    const float hx = buttons[8].right() + px(14), hw = buttons[4].x + (buttons[6].w + px(8) * ready) - px(10) - hx;
-    if (hw > px(20))
-        text(d2d, lang::tr(hints[capture_.mode]), hx, cy - px(t.captureHint) * 0.62f, hw, t.captureHint, DWRITE_FONT_WEIGHT_MEDIUM,
-             white(0.6f * stage(q, 5) * (1 - std::min(1.0f, ready * 2))), false);
-    if (buttons[6].w > px(4)) {
-        const RectF& sb = buttons[6];
-        const float la = stage(q, 8) * std::clamp((ready - 0.45f) / 0.55f, 0.0f, 1.0f);
-        text(d2d, lang::tr(recordMode() ? L"Записать" : L"Снять"), sb.x, sb.cy() - px(t.captureShotText) * 0.62f, sb.w, t.captureShotText,
-             DWRITE_FONT_WEIGHT_SEMI_BOLD, white(la), false, TextAlign::Center);
-    }
-    // Таймер: без него — только значок; с ним — значок и «5 с» оранжевым
-    const RectF& tb = buttons[4];
-    const float a4 = stage(q, 6);
-    if (capture_.timer > 0) {
-        const D2D1_COLOR_F c = withAlpha(t.orange, a4);
-        icon(d2d, IslandIcon::Timer, tb.x + px(16), tb.cy(), px(t.buttonIcon), c);
-        text(d2d, lang::trf(L"{0} с", {std::to_wstring(capture_.timer)}), tb.x + px(26), tb.cy() - px(12) * 0.62f, tb.right() - px(6) - (tb.x + px(26)), 12,
-             DWRITE_FONT_WEIGHT_SEMI_BOLD, c, true, TextAlign::Center, true);
-    } else {
-        icon(d2d, IslandIcon::Timer, tb.cx(), tb.cy(), px(t.buttonIcon), white(0.9f * a4));
-    }
-    icon(d2d, IslandIcon::More, buttons[5].cx(), buttons[5].cy(), px(t.buttonIcon), white(0.9f * stage(q, 7)));
+    const double secs = capture_.recordStart ? (double)(GetTickCount64() - capture_.recordStart) / 1000.0 : 0.0;
+    const float a0 = stage(q, 0), a1 = stage(q, 1);
+    const float rr = px(7), cx = r.x + cy; // точка — в центре торца капсулы (концентрично)
+    brush_->SetColor(withAlpha(t.red, a0 * (((int)secs % 2) == 0 ? 1.0f : 0.55f))); // мигает раз в секунду
+    d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rr, rr), brush_.Get());
+    const float tx = cx + rr + px(12), tw = stop.x - px(10) - tx;
+    wchar_t time[32];
+    const int total = (int)secs;
+    swprintf_s(time, total >= 3600 ? L"%d:%02d:%02d" : L"%d:%02d", total >= 3600 ? total / 3600 : total / 60, total >= 3600 ? (total / 60) % 60 : total % 60,
+               total % 60);
+    text(d2d, lang::tr(L"Запись экрана"), tx, cy - px(18), tw, 14, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a1), false);
+    text(d2d, time, tx, cy + px(1), tw, 12, DWRITE_FONT_WEIGHT_REGULAR, white(0.6f * a1), true, TextAlign::Leading, true);
+    icon(d2d, IslandIcon::Stop, stop.cx(), stop.cy(), px(t.buttonIcon - 3), white(0.95f * stage(q, 2)));
 }
 
 void Island::drawBanner(ID2D1DeviceContext* d2d, const RectF& r, float q, int id) {

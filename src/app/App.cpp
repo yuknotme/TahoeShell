@@ -204,7 +204,6 @@ void App::destroyDisplays() {
     viewOptions_.dropBackdrops();
     quickLook_.dropBackdrops();
     for (auto& w : infos_) w->dropBackdrops();
-    for (auto& w : markups_) w->dropBackdrops();
     for (auto& w : pins_) w->dropBackdrops();
     expose_.cancel();
     exposeRegions_.clear();
@@ -250,7 +249,6 @@ void App::checkMonitors(bool force) {
     rebind(viewOptions_);
     rebind(quickLook_);
     for (auto& w : infos_) rebind(*w);
-    for (auto& w : markups_) rebind(*w);
     for (auto& w : pins_) rebind(*w);
     old.clear(); // старые захваты — после того как Dock переключился на новые
     menuWindow_ = nullptr;
@@ -638,26 +636,6 @@ void App::updateAppMenus(HWND foreground) {
         for (auto& b : bars_)
             if (!foreground) foreground = topAppWindowOn(b->monitor().handle);
     }
-    // «Разметка» — своё окно оболочки со своим меню [≈ Mac]: логотип и её заголовки
-    if (foreground && pid == GetCurrentProcessId())
-        for (auto& m : markups_)
-            if (m->isOpen() && m->inputWindow() == foreground) {
-                if (menus_.tracking() && !trayMenu_.shown) menus_.closeAll(false);
-                menuWindow_ = foreground;
-                AppContext ctx;
-                ctx.hwnd = foreground;
-                ctx.app = identifyWindow(foreground);
-                ctx.name = lang::tr(L"Разметка");
-                std::vector<MenuTitle> titles;
-                auto base = provider_.build(ctx);
-                if (!base.empty()) titles.push_back(std::move(base.front())); // логотип
-                for (auto& t : m->menuTitles()) titles.push_back(std::move(t));
-                for (auto& b : bars_) {
-                    b->setDesktopActive(false);
-                    b->setTitles(titles);
-                }
-                return;
-            }
     if (skip) return;
     HWND root = foreground ? GetAncestor(foreground, GA_ROOTOWNER) : nullptr;
     if (!root) root = foreground;
@@ -1010,6 +988,7 @@ bool App::init() {
     island_.init(popupEnv);
     island_.setServices(Island::Services{&media_, &spectrum_, &icons_, &notices_, &downloadWatch_, &privacyWatch_});
     island_.initShape(opts_.shaderDir);
+    island_.backdropFor = [this](HMONITOR monitor) { return backdropFor(monitor); };
     island_.onGapChanged = [this](HMONITOR monitor, float px) {
         for (auto& b : bars_)
             if (b->monitor().handle == monitor) b->setCenterGap(px);
@@ -1069,33 +1048,11 @@ bool App::init() {
         else island_.openPage(Island::Page::Timer);
         return true;
     };
-    // «Снимок экрана»: замёрзший экран и панель режимов в острове (src/app/CaptureActions.cpp)
+    // «Снимок экрана»: замёрзший экран и плашка «вживую» в острове (src/app/CaptureActions.cpp)
     captureOverlay_.init(CaptureOverlay::Env{&dev_, &cfg_, [this] { requestFrame(); }, [this] { island_.keepOnTop("capture"); },
                                              [this] { return island_.visualWindow(); }});
     captureOverlay_.onPick = [this](const CaptureOverlay::Pick& p) { capturePicked(p); };
-    captureOverlay_.onModeChanged = [this](CaptureOverlay::Mode m) {
-        static const char* names[3] = {"area", "window", "screen"};
-        setCaptureOption("captureMode", Json(std::string(names[(int)m])));
-        island_.captureBar((int)m, (int)cfg_.theme().island.captureTimer);
-    };
-    island_.onCaptureMode = [this](int m) {
-        // 0–2 — снимок (область, окно, экран), 3–4 — запись экрана и области [≈ Mac ⌘⇧5]
-        static const char* names[5] = {"area", "window", "screen", "recordScreen", "recordArea"};
-        m = std::clamp(m, 0, 4);
-        setCaptureOption("captureMode", Json(std::string(names[m])));
-        captureOverlay_.spaceToggles = m < 3;
-        captureOverlay_.setMode(m == 3 ? CaptureOverlay::Mode::Screen : m == 4 ? CaptureOverlay::Mode::Area : (CaptureOverlay::Mode)m);
-        island_.captureBar(m, (int)cfg_.theme().island.captureTimer);
-    };
-    island_.onCaptureTimer = [this](int seconds) {
-        setCaptureOption("captureTimer", Json((double)seconds));
-        // Режим — тот, что на экране (Win+Shift+4 открывает область, даже если в настройках другой; запись — из настроек)
-        int shown = captureOverlay_.isOpen() ? (int)captureOverlay_.mode() : captureMode();
-        if (captureMode() >= 3 && captureHow_ != 1 && captureHow_ != 5) shown = captureMode();
-        island_.captureBar(shown, seconds);
-    };
     island_.onRecordStop = [this] { stopRecording(); };
-    island_.onShotMarkup = [this](const std::wstring& path) { openMarkup(path); };
     island_.onShotText = [this](const std::wstring& path) { shotText(path); };
     island_.onShotPin = [this](const std::wstring& path) {
         std::vector<uint8_t> px;
@@ -1103,10 +1060,11 @@ bool App::init() {
         if (loadShot(path, px, w, h)) pinShot(std::move(px), w, h);
     };
     captureOverlay_.onColor = [this](const std::wstring& hex) { captureColor(hex); };
-    island_.onCaptureOptions = [this](POINT at) { captureOptions(at); };
-    island_.onCaptureCancel = [this] { cancelCapture(); };
-    island_.onCaptureShoot = [this] { captureOverlay_.shoot(); };
-    captureOverlay_.onReady = [this](bool on) { island_.captureReady(on); };
+    // «Вживую»: разметка поменялась — плашке; клавиши, которые не взяла разметка; нажатие мимо окошка плашки — закрыть его
+    captureOverlay_.onLiveChanged = [this] { liveState(); };
+    captureOverlay_.onLiveKey = [this](UINT vk, bool ctrl, bool shift) { return liveKey(vk, ctrl, shift); };
+    captureOverlay_.onLivePress = [this] { return island_.closeLivePopover(); };
+    island_.onLiveAction = [this](Island::LiveAction act, int value) { liveAction(act, value); };
     syncIslandServices();
     // Переключатель программ (Alt+Tab ≈ Cmd+Tab): клавиши — из хука, программы и значки — из Dock
     switcher_.init(popupEnv);
@@ -1255,8 +1213,9 @@ bool App::init() {
     }
     if (!opts_.selfTestDir.empty()) startSelfTest();
     else if (!opts_.genieLabDir.empty()) startGenieLab();
-    // Крючок сворачивания — в программы пользователя (проверки свои окна ставят на крючок сами)
-    else if (opts_.snapshotPath.empty()) gate_.startHosts();
+    // Крючок сворачивания — в программы пользователя (проверки свои окна ставят на крючок сами). Живая проверка острова
+    // (--island-demo) — без него: сборка из другой папки просила бы Windows заново создать задание администратора (окно UAC)
+    else if (opts_.snapshotPath.empty() && !opts_.islandDemo) gate_.startHosts();
     TLOG("app: started on %s, %d Hz, scale %.2f, %zu monitors", narrow(dockMonitor_.device).c_str(), dockMonitor_.refreshHz,
          dockMonitor_.scale, monitors_.size());
     return true;
@@ -1339,8 +1298,6 @@ void App::shutdown() {
         recorder_.finish(4000); // запись при выходе — дописывается, не пропадает (деструктор отменил бы недописанную)
     }
     captureOverlay_.destroy();
-    for (auto& m : markups_) m->destroy();
-    markups_.clear();
     for (auto& p : pins_) p->destroy();
     pins_.clear();
     InputHooks::get().setCaptureKeys(false);
@@ -1508,7 +1465,6 @@ void App::frame() {
     anim |= stack_.tick(dt);
     anim |= trayPopup_.tick(dt);
     for (auto& w : infos_) anim |= w->tick(dt);
-    for (auto& w : markups_) anim |= w->tick(dt);
     for (auto& w : pins_) anim |= w->tick(dt);
     anim |= viewOptions_.tick(dt);
     anim |= about_.tick(dt);
@@ -1542,7 +1498,6 @@ void App::frame() {
     stack_.render();
     trayPopup_.render();
     for (auto& w : infos_) w->render();
-    for (auto& w : markups_) w->render();
     for (auto& w : pins_) w->render();
     viewOptions_.render();
     about_.render();
@@ -1577,7 +1532,6 @@ void App::frame() {
                    viewOptions_.needsRender() || quickLook_.needsRender() || about_.needsRender() || expose_.needsRender() ||
                    captureOverlay_.needsRender();
     for (auto& w : infos_) pending |= w->needsRender();
-    for (auto& w : markups_) pending |= w->needsRender();
     for (auto& w : pins_) pending |= w->needsRender();
     for (auto& b : bars_) pending |= b->needsRender();
     // FPS-оверлей держит часы запущенными — иначе в простое кадров нет вовсе
@@ -1707,7 +1661,7 @@ bool App::onShellCommand(const std::string& json) {
     // Список значков трея нужен настройкам сразу (они читают файл после ответа) — пишется здесь же: только чтение
     if (cmd == "exportTray") return exportTray(widen(j["path"].str("")));
     if (cmd != "reload" && cmd != "editControls" && cmd != "quit" && cmd != "restart" && cmd != "trayPin" && cmd != "desktopIcons" && cmd != "dockLive" &&
-        cmd != "prepareMinimize" && cmd != "screenshot")
+        cmd != "prepareMinimize" && cmd != "screenshot" && cmd != "liveKey")
         return false;
     // Остальное — после WM_COPYDATA: он приходит и посреди ожидания COM, когда наш код может быть на полпути
     PostMessageW(wnd_, WM_APP_SHELLCMD, 0, (LPARAM) new std::string(json));
@@ -1736,6 +1690,13 @@ void App::runShellCommand(const std::string& json) {
         }
     } else if (cmd == "editControls") {
         startEditingControls();
+    } else if (cmd == "liveKey") {
+        // TahoeShell.exe --live-key <клавиша> [ctrl] [shift] | --live-type <текст> — как с клавиатуры у замёрзшего экрана
+        if (captureState_ == CaptureState::Live) {
+            const std::string text = j["text"].str("");
+            for (char ch : text) captureOverlay_.testChar((wchar_t)(unsigned char)ch);
+            if (const UINT vk = (UINT)j["vk"].num(0)) captureOverlay_.testKey(vk, j["ctrl"].boolean(false), j["shift"].boolean(false));
+        }
     } else if (cmd == "screenshot") {
         // TahoeShell.exe --screenshot [0|1|2|cancel]
         const int how = (int)j["how"].num(0);
@@ -2934,13 +2895,24 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
                     }
                 }
                 if (v == L"timer" || v == L"split") island_.testTimer(4 * 60 + 59);
-                if (v == L"capture" || v == L"countdown" || v == L"capture-ready") island_.captureBar(0, 5); // панель снимка экрана (без замёрзшего экрана)
-                if (v == L"capture-live" || v == L"capture-live-style") island_.captureLive(25, v == L"capture-live-style"); // плашка снимка «вживую» (макет)
-                if (v == L"capture-ready") island_.captureReady(true); // область выделена — «Снять»
-                if (v == L"countdown") island_.captureCountdown(5);
-                if (v == L"capture-record") { // панель в режиме «запись области», область выделена — «Записать»
-                    island_.captureBar(4, 0);
-                    island_.captureReady(true);
+                if (v.rfind(L"capture-live", 0) == 0) {
+                    // Плашка снимка «вживую» с примером состояния; -style, -shapes … -recents — окошко открыто; film — окошко цвета
+                    // по кадрам
+                    Island::LiveState st;
+                    st.tool = (int)MarkupDoc::Tool::Select;
+                    st.canUndo = true;
+                    std::vector<Island::LiveThumb> recents;
+                    for (int i = 0; i < 4; ++i) recents.push_back(Island::LiveThumb{{}, 0, 0, L"14:0" + std::to_wstring(5 - i)});
+                    static const std::pair<const wchar_t*, int> pops[] = {{L"-style", 1}, {L"-shapes", 2}, {L"-blur", 3}, {L"-more", 4},
+                                                                          {L"-censor", 5}, {L"-record", 6}, {L"-recents", 7}};
+                    int open = 0;
+                    for (const auto& [suffix, k] : pops)
+                        if (v == std::wstring(L"capture-live") + suffix) open = k;
+                    if (open == 2) st.tool = (int)MarkupDoc::Tool::Rect;
+                    if (open == 3) st.tool = (int)MarkupDoc::Tool::Blur;
+                    island_.captureLive(st);
+                    island_.captureLiveRecents(recents);
+                    if (open) island_.testLiveOpen(open);
                 }
                 if (v == L"recording") island_.recordStarted(); // идёт запись: точка, время, «стоп»
                 if (v == L"hud") island_.showHud(Island::Hud::Volume, 0.62f, false, L"");
@@ -3117,7 +3089,27 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
                 }
             }
             if (about) about_.requestSnapshot(base + L"-about.png", done);
-            if (island) island_.requestSnapshot(base + L"-island.png", done);
+            if (island && opts_.openIsland == L"capture-live-film") {
+                // Окошко цвета плашки «вживую» по кадрам (60 к/с): закрыто 0.67 с (остров успокаивается после появления),
+                // выплёскивается 0.8 с, держится, втягивается 0.6 с → -island-NNN.png
+                SetTimer(wnd_, kTimerSnapshotQuit, 30000, nullptr);
+                auto frame = std::make_shared<std::function<void(int)>>();
+                *frame = [this, base, done, frame](int i) {
+                    constexpr int kPre = 40, kOpen = 48, kHold = 4, kClose = 36;
+                    if (i >= kPre + kOpen + kHold + kClose) {
+                        done();
+                        return;
+                    }
+                    if (i < kPre) island_.testLivePop(false, 2.0f);
+                    else if (i < kPre + kOpen) island_.testLivePop(true, (i - kPre) / 60.0f);
+                    else if (i < kPre + kOpen + kHold) island_.testLivePop(true, 2.0f);
+                    else island_.testLivePop(false, (i - kPre - kOpen - kHold) / 60.0f);
+                    wchar_t name[32];
+                    swprintf_s(name, L"-island-%03d.png", i);
+                    island_.requestSnapshot(base + name, [frame, i] { (*frame)(i + 1); });
+                };
+                (*frame)(0);
+            } else if (island) island_.requestSnapshot(base + L"-island.png", done);
             if (cc) {
                 cc_.requestSnapshot(base + L"-cc.png", done);
                 if (FILE* f = nullptr; _wfopen_s(&f, (base + L"-cc.txt").c_str(), L"w") == 0 && f) {

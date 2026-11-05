@@ -1,11 +1,14 @@
 // «Снимок экрана» в острове (docs/architecture.md → «Снимок экрана в острове»): сочетания — из хука клавиатуры, замёрзший
 // экран — ui/CaptureOverlay, панель режимов и отсчёт — в острове, файл, буфер обмена и баннер с результатом — здесь.
-// Перенесённое из Kadr: запись экрана (platform/ScreenRecorder), «Разметка» (ui/MarkupWindow), закреплённые снимки
+// «Вживую» [≈ Kadr]: замёрзший экран с разметкой (ui/CaptureOverlay, ui/MarkupDoc), плашка в острове (ui/IslandLive.cpp).
+// Перенесённое из Kadr: запись экрана (platform/ScreenRecorder), закреплённые снимки
 // (ui/PinnedShot), текст со снимка (platform/TextRecognizer), перевод (platform/Translator), «Скрыть личное» (platform/PrivacyScan)
 #include "app/App.h"
 #include "core/Lang.h"
 #include "core/Log.h"
+#include "core/Paths.h"
 #include "platform/InputHooks.h"
+#include "platform/Launcher.h"
 #include "platform/PrivacyScan.h"
 #include "platform/ScreenFreeze.h"
 #include "platform/TextRecognizer.h"
@@ -23,7 +26,6 @@ namespace tahoe {
 
 namespace {
 
-constexpr UINT_PTR kTimerCaptureShot = 50;  // таймер панели снимка истёк — снимаем (или начинаем запись)
 constexpr UINT_PTR kTimerCaptureStart = 51; // Пункт управления или Spotlight ушли с экрана — замораживаем его
 
 // Записанный снимок — потоку интерфейса (WM_APP_CAPTURE_SAVED)
@@ -34,11 +36,8 @@ struct CaptureSaved {
     std::vector<uint8_t> bgra; // …и CF_DIB — для программ, которые PNG не берут
     UINT w = 0, h = 0;
     bool ok = false;
-    bool banner = true;        // баннер острова (новый снимок); картинка из «Разметки» — только файл и буфер обмена
-    bool markup = false;       // «Сразу открывать „Разметку“» — окно вместо баннера
+    bool banner = true;        // баннер острова (снимок сразу — сочетанием); «вживую», закреплённый — только файл и буфер обмена
 };
-
-const char* kModeNames[5] = {"area", "window", "screen", "recordScreen", "recordArea"};
 
 std::wstring knownFolder(REFKNOWNFOLDERID id) {
     PWSTR p = nullptr;
@@ -176,13 +175,6 @@ bool App::captureEnabled() const {
     return t.enabled && t.captureKeys;
 }
 
-int App::captureMode() const {
-    const std::string& m = cfg_.theme().island.captureMode;
-    for (int i = 0; i < 5; ++i)
-        if (m == kModeNames[i]) return i;
-    return 0;
-}
-
 void App::beginCapture(int how, UINT delayMs) {
     if (!cfg_.theme().island.enabled) return;
     // Идёт запись — то же сочетание её останавливает (Kadr: стоп — Print Screen; Mac — кнопка в строке меню)
@@ -208,7 +200,7 @@ void App::captureFreeze(WPARAM tag) {
 
 void App::captureFrozen(WPARAM tag, std::vector<FrozenScreen>& frames) {
     island_.setCaptureExcluded(false);
-    if (captureState_ != CaptureState::Freezing && captureState_ != CaptureState::Shooting) return; // отменили, пока снимали
+    if (captureState_ != CaptureState::Freezing) return; // отменили, пока снимали
     if (frames.empty()) {
         TLOG("screenshot: nothing captured");
         cancelCapture();
@@ -225,8 +217,8 @@ void App::captureFrozen(WPARAM tag, std::vector<FrozenScreen>& frames) {
         return CaptureOverlay::Pick{under->rect};
     };
     // Сразу, без выбора: весь экран, активное окно (Ctrl+Print Screen), прошлая область (Ctrl+Shift+Print Screen)
-    bool instant = tag == 2 || captureHow_ == 2;
-    if (tag != 2 && captureHow_ == 4) {
+    bool instant = captureHow_ == 2;
+    if (captureHow_ == 4) {
         // [≈ Kadr] активное окно — как его выбрали бы в режиме «окно»: рамка без тени, углы Windows 11 прозрачные
         capturePick_ = underCursor();
         if (HWND w = GetForegroundWindow()) {
@@ -244,13 +236,13 @@ void App::captureFrozen(WPARAM tag, std::vector<FrozenScreen>& frames) {
             }
         }
         instant = true;
-    } else if (tag != 2 && captureHow_ == 5) {
+    } else if (captureHow_ == 5) {
         const RECT last = captureOverlay_.lastArea();
         if (last.right - last.left >= 4 && last.bottom - last.top >= 4) {
             capturePick_ = CaptureOverlay::Pick{last};
             instant = true;
         }
-    } else if (tag != 2 && captureHow_ == 2) {
+    } else if (captureHow_ == 2) {
         capturePick_ = underCursor();
     }
     if (instant) {
@@ -260,38 +252,25 @@ void App::captureFrozen(WPARAM tag, std::vector<FrozenScreen>& frames) {
         else cancelCapture();
         return;
     }
-    // Win+Shift+4 и «прошлая область» без прошлой — область «отпустил — снимок» (⌘⇧4); панель — режим из настроек (⌘⇧5)
-    const int mode = captureHow_ == 1 || captureHow_ == 5 ? 0 : captureMode();
-    const CaptureOverlay::Mode om = mode == 3 ? CaptureOverlay::Mode::Screen : mode == 4 ? CaptureOverlay::Mode::Area : (CaptureOverlay::Mode)mode;
+    // Print Screen, Win+Shift+S, Win+Shift+5, Пункт управления, Spotlight — «вживую» [≈ Kadr]
+    if (captureHow_ == 0) {
+        openLive(frames);
+        return;
+    }
+    // Win+Shift+4 и «прошлая область» без прошлой — область «отпустил — снимок» (⌘⇧4; Пробел — окно)
     captureState_ = CaptureState::Choosing;
-    captureOverlay_.spaceToggles = mode < 3; // запись: Пробел не переключает на окно
-    captureOverlay_.open(std::move(frames), om, captureHow_ == 1);
+    captureOverlay_.spaceToggles = true;
+    captureOverlay_.open(std::move(frames), CaptureOverlay::Mode::Area, captureHow_ == 1);
     if (!captureOverlay_.isOpen()) {
         cancelCapture();
         return;
     }
-    island_.captureBar(mode, (int)cfg_.theme().island.captureTimer);
-    island_.captureReady(captureOverlay_.canShoot());
-    setCaptureSession(true);
+    setCaptureSession(true); // остров — как был: протянул и отпустил — снимок
+
 }
 
 void App::capturePicked(const CaptureOverlay::Pick& pick) {
     capturePick_ = pick;
-    const int timer = (int)cfg_.theme().island.captureTimer;
-    const bool record = captureHow_ != 1 && captureHow_ != 5 && captureMode() >= 3;
-    if (timer > 0) {
-        // Таймер: замёрзший экран уходит — снимок (или запись) через timer секунд, как он будет тогда (меню успеют открыть)
-        captureOverlay_.close();
-        captureState_ = CaptureState::Counting;
-        recordPending_ = record;
-        island_.captureCountdown(timer);
-        SetTimer(wnd_, kTimerCaptureShot, (UINT)timer * 1000, nullptr);
-        return;
-    }
-    if (record) {
-        startRecording(pick);
-        return;
-    }
     std::vector<uint8_t> px;
     UINT w = 0, h = 0;
     if (captureOverlay_.crop(pick.rect, pick.corner, px, w, h)) finishCapture(std::move(px), w, h);
@@ -299,19 +278,16 @@ void App::capturePicked(const CaptureOverlay::Pick& pick) {
 }
 
 void App::cancelCapture() {
-    KillTimer(wnd_, kTimerCaptureShot);
     KillTimer(wnd_, kTimerCaptureStart);
     captureOverlay_.close();
     island_.captureEnd();
     setCaptureSession(false);
-    recordPending_ = false;
     if (captureState_ == CaptureState::Recording) return; // запись останавливает только «стоп» (stopRecording)
     if (captureState_ != CaptureState::Idle) TLOG("screenshot: cancelled");
     captureState_ = CaptureState::Idle;
 }
 
 void App::finishCapture(std::vector<uint8_t> bgra, UINT w, UINT h) {
-    KillTimer(wnd_, kTimerCaptureShot);
     captureOverlay_.close();
     island_.captureEnd();
     setCaptureSession(false);
@@ -325,21 +301,19 @@ void App::finishCapture(std::vector<uint8_t> bgra, UINT w, UINT h) {
     }
     const std::wstring path = freeName(dir, L"Снимок экрана %04d-%02d-%02d в %02d.%02d.%02d.png", L".png");
     const bool clipboard = systemTouchAllowed();
-    const bool markup = cfg_.theme().island.captureMarkup;
     // [≈ Kadr «Скрывать данные при копировании»] почты, телефоны, карты… размываются до файла и буфера обмена
     const PrivacyLevel privacy = privacyLevel(cfg_.theme().island.capturePrivacy);
     const float ocrScale = cfg_.theme().island.ocrScale;
     HWND notify = wnd_;
     TLOG("screenshot: %ux%u -> file%s%s", w, h, clipboard ? " and clipboard" : "", privacy != PrivacyLevel::Off ? ", private data hidden" : "");
     // PNG во весь экран кодируется десятки мс — в своём потоке
-    std::thread([bgra = std::move(bgra), w, h, path, where, clipboard, notify, markup, privacy, ocrScale]() mutable {
+    std::thread([bgra = std::move(bgra), w, h, path, where, clipboard, notify, privacy, ocrScale]() mutable {
         CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         auto* r = new CaptureSaved;
         r->path = path;
         r->where = where;
         r->w = w;
         r->h = h;
-        r->markup = markup;
         if (privacy != PrivacyLevel::Off) {
             const TextScan scan = recognizeTextNow(bgra.data(), w, h, ocrScale);
             const auto rects = privacyRects(scan, privacy);
@@ -387,34 +361,15 @@ void App::captureSaved(LPARAM lp) {
         }
         CloseClipboard();
     }
-    if (!r->banner) return; // из «Разметки»: файл и буфер — без нового баннера
+    if (!r->banner) return; // «вживую», закреплённый снимок: файл и буфер — без нового баннера
     captureSavedForTest_ = r->path;
-    // Kadr: после снимка — сразу редактор; у нас — «Разметка» вместо миниатюры (параметр в «⋯»)
-    if (r->markup && openMarkup(r->path)) return;
     island_.screenshotSaved(r->path, true, r->where);
 }
 
 bool App::captureTimer(UINT_PTR id) {
-    if (id == kTimerCaptureStart) {
-        KillTimer(wnd_, id);
-        if (captureState_ == CaptureState::Freezing) captureFreeze(1);
-        return true;
-    }
-    if (id != kTimerCaptureShot) return false;
+    if (id != kTimerCaptureStart) return false;
     KillTimer(wnd_, id);
-    if (captureState_ != CaptureState::Counting) return true;
-    // Выбранное окно могли сдвинуть, пока шёл отсчёт, — где оно сейчас
-    RECT r{};
-    if (capturePick_.window && IsWindow(capturePick_.window) &&
-        SUCCEEDED(DwmGetWindowAttribute(capturePick_.window, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof(r))) && r.right > r.left)
-        capturePick_.rect = r;
-    if (recordPending_) {
-        recordPending_ = false;
-        startRecording(capturePick_);
-        return true;
-    }
-    captureState_ = CaptureState::Shooting;
-    captureFreeze(2);
+    if (captureState_ == CaptureState::Freezing) captureFreeze(1);
     return true;
 }
 
@@ -424,7 +379,8 @@ void App::captureKey(WPARAM what, LPARAM vk) {
         beginCapture((int)what);
         return;
     }
-    if (vk == VK_ESCAPE) cancelCapture();
+    if (captureState_ == CaptureState::Live) liveKey((UINT)vk, false, false);
+    else if (vk == VK_ESCAPE) cancelCapture();
     else if (captureState_ == CaptureState::Choosing) captureOverlay_.key((UINT)vk);
 }
 
@@ -446,12 +402,9 @@ void App::setCaptureOption(const char* key, Json value) {
     // В памяти — сразу (панель и замёрзший экран меняются без перечитывания настроек); в user.json — на следующий раз
     auto& is = cfg_.islandForTest();
     const std::string k = key;
-    if (k == "captureMode") is.captureMode = value.str("area");
-    else if (k == "captureTimer") is.captureTimer = (float)value.num(0);
-    else if (k == "captureSaveTo") is.captureSaveTo = value.str("screenshots");
+    if (k == "captureSaveTo") is.captureSaveTo = value.str("screenshots");
     else if (k == "captureCursor") is.captureCursor = value.boolean(false);
     else if (k == "captureLoupe") is.captureLoupe = value.boolean(false);
-    else if (k == "captureMarkup") is.captureMarkup = value.boolean(false);
     else if (k == "capturePrivacy") is.capturePrivacy = value.str("off");
     else if (k == "recordFormat") is.recordFormat = value.str("mp4");
     else if (k == "recordAudio") is.recordAudio = value.boolean(true);
@@ -460,96 +413,379 @@ void App::setCaptureOption(const char* key, Json value) {
     if (k == "captureLoupe") captureOverlay_.raise(); // лупа появится сразу (перерисовка по мыши)
 }
 
-std::vector<std::wstring> App::recentShots(size_t max) const {
-    // Последние снимки в папке сохранения (у Mac — на рабочем столе): картинки, новые первыми
-    std::wstring where;
-    const std::wstring dir = captureFolder(cfg_.theme().island.captureSaveTo, where);
+// ───────────────────────────── «вживую» [≈ Kadr] ─────────────────────────────
+
+namespace {
+
+// Миниатюра «Недавних»: вписана в 256 × 160 усреднением (обычная альфа → премультиплицированная)
+Island::LiveThumb makeThumb(const std::vector<uint8_t>& bgra, UINT w, UINT h) {
+    Island::LiveThumb t;
+    if (!w || !h || bgra.size() < (size_t)w * h * 4) return t;
+    const float k = std::min(1.0f, std::min(256.0f / w, 160.0f / h));
+    t.w = std::max(1u, (UINT)std::lround(w * k));
+    t.h = std::max(1u, (UINT)std::lround(h * k));
+    t.pbgra.resize((size_t)t.w * t.h * 4);
+    for (UINT y = 0; y < t.h; ++y) {
+        const UINT sy0 = (UINT)((uint64_t)y * h / t.h), sy1 = std::max(sy0 + 1, (UINT)((uint64_t)(y + 1) * h / t.h));
+        for (UINT x = 0; x < t.w; ++x) {
+            const UINT sx0 = (UINT)((uint64_t)x * w / t.w), sx1 = std::max(sx0 + 1, (UINT)((uint64_t)(x + 1) * w / t.w));
+            uint32_t sum[4]{}, n = 0;
+            // Не больше 8 × 8 точек на точку миниатюры — быстро и без ряби
+            const UINT stepX = std::max(1u, (sx1 - sx0) / 8), stepY = std::max(1u, (sy1 - sy0) / 8);
+            for (UINT sy = sy0; sy < sy1; sy += stepY)
+                for (UINT sx = sx0; sx < sx1; sx += stepX, ++n) {
+                    const uint8_t* p = bgra.data() + ((size_t)sy * w + sx) * 4;
+                    const uint32_t a = p[3];
+                    sum[0] += p[0] * a / 255, sum[1] += p[1] * a / 255, sum[2] += p[2] * a / 255, sum[3] += a;
+                }
+            uint8_t* o = t.pbgra.data() + ((size_t)y * t.w + x) * 4;
+            for (int c = 0; c < 4; ++c) o[c] = (uint8_t)(sum[c] / std::max(1u, n));
+        }
+    }
+    return t;
+}
+
+std::wstring recentFolder() {
+    const std::wstring dir = appDataDir() + L"\\recent";
+    CreateDirectoryW(dir.c_str(), nullptr);
+    return dir;
+}
+
+std::wstring timeCaption(const FILETIME& ft) {
+    FILETIME local{};
+    SYSTEMTIME st{};
+    FileTimeToLocalFileTime(&ft, &local);
+    FileTimeToSystemTime(&local, &st);
+    wchar_t s[16];
+    swprintf_s(s, L"%d:%02d", st.wHour, st.wMinute);
+    return s;
+}
+
+} // namespace
+
+void App::openLive(std::vector<FrozenScreen>& frames) {
+    // Print Screen, Win+Shift+S [≈ Kadr]: со старта — окно под курсором; плашка со всеми инструментами — в острове
+    captureState_ = CaptureState::Live;
+    liveShown_ = Island::LiveState{};
+    captureOverlay_.openLive(std::move(frames));
+    if (!captureOverlay_.isOpen()) {
+        cancelCapture();
+        return;
+    }
+    MarkupDoc& doc = captureOverlay_.doc();
+    doc.setColor(Island::kLivePalette[std::clamp(liveColor_, 0, 5)]);
+    doc.onToast = [this](const std::wstring& text) { island_.liveToast(text); };
+    doc.onCopyText = [this](const std::wstring& text) { copyText(text); };
+    doc.onRecognize = [this](std::vector<uint8_t> px, UINT w, UINT h, WPARAM tag) { recognizeText(std::move(px), w, h, cfg_.theme().island.ocrScale, wnd_, tag); };
+    doc.onTranslate = [this](std::vector<std::wstring> lines, WPARAM tag) { translateLines(std::move(lines), wnd_, tag); };
+    liveLoadRecents();
+    Island::LiveState st = liveStateNow();
+    island_.captureLive(st);
+    liveShown_ = st;
+    liveSendRecents();
+    setCaptureSession(true);
+    captureOverlay_.focus();
+    TLOG("screenshot: live");
+}
+
+Island::LiveState App::liveStateNow() {
+    MarkupDoc& d = captureOverlay_.doc();
+    const auto& t = cfg_.theme().island;
+    Island::LiveState st;
+    st.tool = (int)d.tool();
+    st.blurKind = (int)d.blurKind();
+    st.colorValue = d.color();
+    st.color = -1;
+    for (int i = 0; i < 6; ++i)
+        if (std::abs(Island::kLivePalette[i].r - st.colorValue.r) + std::abs(Island::kLivePalette[i].g - st.colorValue.g) +
+                std::abs(Island::kLivePalette[i].b - st.colorValue.b) < 0.02f)
+            st.color = i;
+    st.width = d.widthIndex();
+    st.textStyle = (int)d.textStyle();
+    st.blurStrength = d.blurStrength();
+    st.censor = (int)d.privacy();
+    st.canUndo = d.canUndo();
+    st.canRedo = d.canRedo();
+    st.translated = d.translationShown();
+    st.busy = d.translating();
+    st.recordAudio = t.recordAudio;
+    st.recordMic = t.recordMic;
+    st.saveTo = t.captureSaveTo == "desktop" ? 1 : t.captureSaveTo == "documents" ? 2 : 0;
+    st.loupe = t.captureLoupe;
+    return st;
+}
+
+void App::liveState() {
+    // Плашке — только когда её вид меняется (разметка зовёт на каждое движение мыши)
+    if (captureState_ != CaptureState::Live) return;
+    const Island::LiveState st = liveStateNow();
+    if (st == liveShown_) return;
+    liveShown_ = st;
+    island_.captureLiveState(st);
+}
+
+void App::liveLoadRecents() {
+    // [≈ Kadr «Недавние»] снимки, скопированные и сохранённые из живого снимка, — файлами в папке данных; миниатюры — один раз
+    if (liveRecentsLoaded_) return;
+    liveRecentsLoaded_ = true;
     std::vector<std::pair<ULONGLONG, std::wstring>> found;
-    for (const wchar_t* mask : {L"\\*.png", L"\\*.jpg"}) {
-        WIN32_FIND_DATAW fd;
-        HANDLE h = FindFirstFileW((dir + mask).c_str(), &fd);
-        if (h == INVALID_HANDLE_VALUE) continue;
-        do {
-            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
-            found.push_back({(ULONGLONG)fd.ftLastWriteTime.dwHighDateTime << 32 | fd.ftLastWriteTime.dwLowDateTime, dir + L"\\" + fd.cFileName});
-        } while (FindNextFileW(h, &fd));
+    WIN32_FIND_DATAW fd;
+    const std::wstring dir = recentFolder();
+    HANDLE h = FindFirstFileW((dir + L"\\*.png").c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do found.push_back({(ULONGLONG)fd.ftLastWriteTime.dwHighDateTime << 32 | fd.ftLastWriteTime.dwLowDateTime, dir + L"\\" + fd.cFileName});
+        while (FindNextFileW(h, &fd));
         FindClose(h);
     }
     std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
-    std::vector<std::wstring> out;
-    for (size_t i = 0; i < found.size() && out.size() < max; ++i) out.push_back(found[i].second);
-    return out;
+    for (size_t i = 0; i < found.size(); ++i) {
+        if (i >= kLiveRecentMax) {
+            DeleteFileW(found[i].second.c_str());
+            continue;
+        }
+        LiveRecent r;
+        r.path = found[i].second;
+        FILETIME ft{(DWORD)found[i].first, (DWORD)(found[i].first >> 32)};
+        r.thumb.caption = timeCaption(ft);
+        if (i < 6) { // в окошке видно 6 — их миниатюры сразу
+            std::vector<uint8_t> px;
+            UINT w = 0, h2 = 0;
+            if (loadShot(r.path, px, w, h2)) {
+                const std::wstring caption = r.thumb.caption;
+                r.thumb = makeThumb(px, w, h2);
+                r.thumb.caption = caption;
+            }
+        }
+        liveRecents_.push_back(std::move(r));
+    }
 }
 
-void App::captureOptions(POINT at) {
-    const auto& t = cfg_.theme().island;
-    auto item = [](const wchar_t* title, const char* icon, bool checked, std::function<void()> fn) {
-        MenuItem m;
-        m.title = lang::tr(title);
-        m.raw = true;
-        m.icon = icon ? icon : "";
-        m.checked = checked;
-        m.action = std::move(fn);
-        return m;
-    };
-    std::vector<MenuItem> items;
-    // [≈ Mac ⌘⇧5 → «Параметры»]: куда сохранить, указатель на снимке; из Kadr — лупа, разметка сразу, скрывать личное,
-    // запись (формат, звук, микрофон) и недавние снимки
-    items.push_back(MenuItem::section(L"Сохранять в"));
-    static const std::pair<const char*, const wchar_t*> places[] = {
-        {"screenshots", L"Снимки экрана"}, {"desktop", L"Рабочий стол"}, {"documents", L"Документы"}, {"clipboard", L"Только в буфер обмена"}};
-    for (const auto& [key, title] : places) {
-        const std::string k = key;
-        items.push_back(item(title, nullptr, t.captureSaveTo == k, [this, k] { setCaptureOption("captureSaveTo", Json(k)); }));
+void App::liveSendRecents() {
+    std::vector<Island::LiveThumb> thumbs;
+    for (const LiveRecent& r : liveRecents_) thumbs.push_back(r.thumb);
+    island_.captureLiveRecents(thumbs);
+}
+
+void App::liveRemember(const std::vector<uint8_t>& bgra, UINT w, UINT h) {
+    if (!systemTouchAllowed()) return; // самопроверка и снимки — «Недавние» пользователя не трогают
+    liveLoadRecents();
+    LiveRecent r;
+    r.path = freeName(recentFolder(), L"%04d-%02d-%02d %02d.%02d.%02d.png", L".png");
+    r.thumb = makeThumb(bgra, w, h);
+    FILETIME ft{};
+    GetSystemTimeAsFileTime(&ft);
+    r.thumb.caption = timeCaption(ft);
+    liveRecents_.insert(liveRecents_.begin(), r);
+    while (liveRecents_.size() > kLiveRecentMax) {
+        DeleteFileW(liveRecents_.back().path.c_str());
+        liveRecents_.pop_back();
     }
-    items.push_back(MenuItem::sep());
-    items.push_back(MenuItem::section(L"Параметры"));
-    items.push_back(item(L"Показывать указатель мыши", nullptr, t.captureCursor, [this] {
-        setCaptureOption("captureCursor", Json(!cfg_.theme().island.captureCursor));
-    }));
-    items.push_back(item(L"Лупа у курсора", nullptr, t.captureLoupe, [this] { setCaptureOption("captureLoupe", Json(!cfg_.theme().island.captureLoupe)); }));
-    items.push_back(item(L"Сразу открывать «Разметку»", nullptr, t.captureMarkup, [this] {
-        setCaptureOption("captureMarkup", Json(!cfg_.theme().island.captureMarkup));
-    }));
-    {
-        MenuItem hide = item(L"Скрывать личное", nullptr, t.capturePrivacy != "off", nullptr);
-        static const std::pair<const char*, const wchar_t*> levels[] = {
-            {"off", L"Нет"}, {"basic", L"Почты, телефоны и карты"}, {"strict", L"Ещё имена, адреса, коды и пароли"}, {"all", L"Весь текст"}};
-        for (const auto& [key, title] : levels) {
-            const std::string k = key;
-            hide.children.push_back(item(title, nullptr, t.capturePrivacy == k, [this, k] { setCaptureOption("capturePrivacy", Json(k)); }));
+    // PNG — в фоне (десятки мс во весь экран)
+    std::thread([bgra, w, h, path = r.path]() {
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        std::vector<uint8_t> png;
+        if (encodeImage(bgra, w, h, png)) writeFile(path, png, true);
+        CoUninitialize();
+    }).detach();
+}
+
+void App::liveFinish() {
+    captureOverlay_.close();
+    island_.captureEnd();
+    setCaptureSession(false);
+    captureState_ = CaptureState::Idle;
+}
+
+bool App::liveExport(std::vector<uint8_t>& bgra, UINT& w, UINT& h) {
+    // Выделенное с разметкой; выделения нет — окно под курсором (по рабочему столу — монитор) [≈ Kadr]
+    return captureOverlay_.exportSelection(bgra, w, h);
+}
+
+void App::liveCopy() {
+    std::vector<uint8_t> px;
+    UINT w = 0, h = 0;
+    if (!liveExport(px, w, h)) return;
+    TLOG("screenshot: live copy %ux%u", w, h);
+    liveRemember(px, w, h);
+    liveFinish();
+    captureSavedForTest_.clear();
+    exportShot(std::move(px), w, h, std::wstring(), true);
+    island_.showHud(Island::Hud::Info, 0, false, lang::tr(L"Скопировано"), IslandIcon::Copy);
+}
+
+void App::liveSave(bool as) {
+    std::vector<uint8_t> px;
+    UINT w = 0, h = 0;
+    if (!liveExport(px, w, h)) return;
+    std::wstring where;
+    std::string saveTo = cfg_.theme().island.captureSaveTo;
+    if (saveTo == "clipboard") saveTo = "screenshots"; // «только в буфер» — у «Сохранить» папка всё равно нужна
+    std::wstring dir = captureFolder(saveTo, where);
+    if (!opts_.selfTestDir.empty()) {
+        dir = opts_.selfTestDir;
+        while (!dir.empty() && (dir.back() == L'\\' || dir.back() == L'/')) dir.pop_back();
+    }
+    std::wstring path = freeName(dir, L"Снимок экрана %04d-%02d-%02d в %02d.%02d.%02d.png", L".png");
+    liveRemember(px, w, h);
+    liveFinish(); // [≈ Kadr] «Сохранить как…» — сначала уходит замёрзший экран, потом окно выбора файла
+    if (as) {
+        if (!systemTouchAllowed()) return;
+        ComPtr<IFileSaveDialog> dlg;
+        if (FAILED(CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) return;
+        const std::wstring png = lang::tr(L"Картинка PNG"), jpg = lang::tr(L"Картинка JPEG");
+        const COMDLG_FILTERSPEC types[] = {{png.c_str(), L"*.png"}, {jpg.c_str(), L"*.jpg;*.jpeg"}};
+        dlg->SetFileTypes(2, types);
+        dlg->SetDefaultExtension(L"png");
+        dlg->SetFileName(PathFindFileNameW(path.c_str()));
+        ComPtr<IShellItem> folder;
+        if (SUCCEEDED(SHCreateItemFromParsingName(dir.c_str(), nullptr, IID_PPV_ARGS(&folder)))) dlg->SetFolder(folder.Get());
+        if (FAILED(dlg->Show(nullptr))) return;
+        ComPtr<IShellItem> item;
+        PWSTR chosen = nullptr;
+        if (FAILED(dlg->GetResult(&item)) || FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &chosen))) return;
+        path = chosen;
+        CoTaskMemFree(chosen);
+        SHFILEINFOW sfi{};
+        const std::wstring folderPath = path.substr(0, path.find_last_of(L"\\/"));
+        where = lang::trf(L"Сохранён в «{0}»", {SHGetFileInfoW(folderPath.c_str(), 0, &sfi, sizeof(sfi), SHGFI_DISPLAYNAME) ? sfi.szDisplayName : folderPath});
+    }
+    TLOG("screenshot: live save %ux%u", w, h);
+    captureSavedForTest_ = path;
+    exportShot(std::move(px), w, h, path, false);
+    island_.showHud(Island::Hud::Info, 0, false, where, IslandIcon::Folder);
+}
+
+void App::livePin() {
+    // [≈ Kadr «Поверх окон»] снимок — окном поверх всех, там же, где выделение
+    std::vector<uint8_t> px;
+    UINT w = 0, h = 0;
+    if (!liveExport(px, w, h)) return;
+    const RECT at = captureOverlay_.selectionRect();
+    liveRemember(px, w, h);
+    liveFinish();
+    pinShot(std::move(px), w, h, at);
+}
+
+void App::liveOcr() {
+    // [≈ Kadr «Текст»] распознать выделенное (размытое уже размыто — не прочитается), весь текст — в буфер, закрыть
+    std::vector<uint8_t> px;
+    UINT w = 0, h = 0;
+    if (!liveExport(px, w, h)) return;
+    liveFinish();
+    island_.showHud(Island::Hud::Info, 0, false, lang::tr(L"Распознаю текст…"));
+    recognizeText(std::move(px), w, h, cfg_.theme().island.ocrScale, wnd_, 0);
+}
+
+void App::liveRecord() {
+    // [≈ Kadr «Запись области»] выделенное (нет — окно под курсором) пишется вживую, без разметки
+    if (!captureOverlay_.ensureSelection()) return;
+    CaptureOverlay::Pick pick{captureOverlay_.selectionRect(), captureOverlay_.selectionWindow(), 0};
+    if (pick.rect.right - pick.rect.left < 16 || pick.rect.bottom - pick.rect.top < 16) {
+        island_.liveToast(lang::tr(L"Область слишком мала для записи"));
+        return;
+    }
+    startRecording(pick); // замёрзший экран и плашка уходят там же
+}
+
+void App::liveRecent(int index) {
+    // Недавний снимок — снова в буфер обмена, замёрзший экран уходит
+    if (index < 0 || index >= (int)liveRecents_.size()) return;
+    std::vector<uint8_t> px;
+    UINT w = 0, h = 0;
+    if (!loadShot(liveRecents_[index].path, px, w, h)) {
+        island_.liveToast(lang::tr(L"Снимок не найден"));
+        return;
+    }
+    liveFinish();
+    exportShot(std::move(px), w, h, std::wstring(), true);
+    island_.showHud(Island::Hud::Info, 0, false, lang::tr(L"Скопировано"), IslandIcon::Copy);
+}
+
+void App::liveAction(Island::LiveAction a, int v) {
+    using A = Island::LiveAction;
+    if (captureState_ != CaptureState::Live) return;
+    MarkupDoc& d = captureOverlay_.doc();
+    switch (a) {
+    case A::Tool:
+        if (v >= 100) {
+            d.setBlurKind((MarkupDoc::BlurKind)std::clamp(v - 100, 0, 3));
+            captureOverlay_.setTool(MarkupDoc::Tool::Blur);
+        } else {
+            captureOverlay_.setTool((MarkupDoc::Tool)v);
         }
-        items.push_back(hide);
+        break;
+    case A::Color:
+        liveColor_ = std::clamp(v, 0, 5);
+        d.setColor(Island::kLivePalette[liveColor_]);
+        break;
+    case A::Width: d.setWidthIndex(v); break;
+    case A::TextStyle: d.setTextStyle((MarkupDoc::TextStyle)std::clamp(v, 0, 3)); break;
+    case A::BlurStrength: d.setBlurStrength(v); break;
+    case A::Censor:
+        if (!captureOverlay_.ensureSelection()) break;
+        d.applyPrivacy((PrivacyLevel)std::clamp(v, 0, 3));
+        break;
+    case A::Undo: d.undo(false); break;
+    case A::Redo: d.undo(true); break;
+    case A::Close: cancelCapture(); return;
+    case A::Recent: liveRecent(v); return;
+    case A::Record: liveRecord(); return;
+    case A::RecordAudio: setCaptureOption("recordAudio", Json(v != 0)); break;
+    case A::RecordMic: setCaptureOption("recordMic", Json(v != 0)); break;
+    case A::Pin: livePin(); return;
+    case A::Ocr: liveOcr(); return;
+    case A::Translate:
+        if (!captureOverlay_.ensureSelection()) break;
+        d.toggleTranslation();
+        break;
+    case A::Save: liveSave(false); return;
+    case A::SaveAs: liveSave(true); return;
+    case A::Copy: liveCopy(); return;
+    case A::SaveTo: {
+        static const char* places[3] = {"screenshots", "desktop", "documents"};
+        setCaptureOption("captureSaveTo", Json(std::string(places[std::clamp(v, 0, 2)])));
+        break;
     }
-    items.push_back(MenuItem::sep());
-    items.push_back(MenuItem::section(L"Запись экрана"));
-    items.push_back(item(L"MP4 со звуком", nullptr, t.recordFormat != "gif", [this] { setCaptureOption("recordFormat", Json(std::string("mp4"))); }));
-    items.push_back(item(L"GIF без звука", nullptr, t.recordFormat == "gif", [this] { setCaptureOption("recordFormat", Json(std::string("gif"))); }));
-    MenuItem audio = item(L"Звук компьютера", nullptr, t.recordAudio, [this] { setCaptureOption("recordAudio", Json(!cfg_.theme().island.recordAudio)); });
-    audio.enabled = t.recordFormat != "gif";
-    items.push_back(audio);
-    MenuItem mic = item(L"Микрофон", nullptr, t.recordMic, [this] { setCaptureOption("recordMic", Json(!cfg_.theme().island.recordMic)); });
-    mic.enabled = t.recordFormat != "gif";
-    items.push_back(mic);
-    // Недавние снимки — открыть в «Разметке» [≈ Kadr «Недавние»]
-    const auto recent = recentShots(8);
-    if (!recent.empty()) {
-        items.push_back(MenuItem::sep());
-        MenuItem rec = item(L"Недавние снимки", "clock.arrow.circlepath", false, nullptr);
-        for (const std::wstring& path : recent) {
-            MenuItem m;
-            m.title = PathFindFileNameW(path.c_str());
-            m.raw = true;
-            m.icon = "photo";
-            m.action = [this, path] {
-                cancelCapture();
-                openMarkup(path);
-            };
-            rec.children.push_back(m);
+    case A::Loupe: setCaptureOption("captureLoupe", Json(v != 0)); break;
+    }
+    captureOverlay_.focus(); // клавиатура — снова замёрзшему экрану (нажатие по острову её не берёт, но на всякий случай)
+    liveState();
+}
+
+bool App::liveKey(UINT vk, bool ctrl, bool shift) {
+    if (captureState_ != CaptureState::Live) return false;
+    if (vk == VK_ESCAPE) {
+        // [≈ Kadr] шаг за шагом: окошко острова, разметка (текст, фигура, инструмент), потом закрыть
+        if (island_.closeLivePopover()) return true;
+        if (captureOverlay_.escape()) {
+            liveState();
+            return true;
         }
-        items.push_back(rec);
+        cancelCapture();
+        return true;
     }
-    if (const MonitorInfo* m = monitorAtPoint(monitors_, at)) menus_.openAt(std::move(items), at, *m, backdropFor(m->handle), MenuPlace::Below);
+    if (vk == VK_RETURN && !ctrl) {
+        liveCopy();
+        return true;
+    }
+    if (ctrl) {
+        switch (vk) {
+        case 'C':
+            if (shift) liveOcr();
+            else liveCopy();
+            return true;
+        case 'S': liveSave(shift); return true;
+        case 'T': liveAction(Island::LiveAction::Translate, 0); return true;
+        case 'D': livePin(); return true;
+        case 'H': island_.toggleLivePopover(7); return true;
+        default: return false;
+        }
+    }
+    if (vk >= '1' && vk <= '6') {
+        liveAction(Island::LiveAction::Color, (int)(vk - '1'));
+        return true;
+    }
+    return false;
 }
 
 // ───────────────────────────── запись экрана ─────────────────────────────
@@ -590,7 +826,7 @@ void App::startRecording(const CaptureOverlay::Pick& pick) {
         TLOG("record: did not start: %ls", error.c_str());
         island_.setCaptureExcluded(false);
         captureState_ = CaptureState::Idle;
-        island_.showHud(Island::Hud::Info, 0, false, lang::tr(L"Запись не началась"));
+        island_.showHud(Island::Hud::Info, 0, false, lang::tr(L"Запись не началась"), IslandIcon::RecordArea);
         return;
     }
     TLOG("record: started %ldx%ld %s", r.right - r.left, r.bottom - r.top, gif ? "gif" : "mp4");
@@ -612,7 +848,7 @@ void App::recordDone(LPARAM lp) {
     if (!r || r->cancelled) return;
     if (!r->ok) {
         TLOG("record: failed: %ls", r->error.c_str());
-        island_.showHud(Island::Hud::Info, 0, false, lang::tr(L"Запись не удалась"));
+        island_.showHud(Island::Hud::Info, 0, false, lang::tr(L"Запись не удалась"), IslandIcon::RecordArea);
         return;
     }
     TLOG("record: %ux%u, %.1f s", r->width, r->height, r->seconds);
@@ -635,7 +871,7 @@ void App::recordDone(LPARAM lp) {
     island_.screenshotSaved(r->path, true, recordWhere_);
 }
 
-// ───────────────────────────── «Разметка», закреплённые снимки, текст ─────────────────────────────
+// ───────────────────────────── закреплённые снимки, текст ─────────────────────────────
 
 bool App::loadShot(const std::wstring& path, std::vector<uint8_t>& bgra, UINT& w, UINT& h) {
     ComPtr<IWICBitmapDecoder> dec;
@@ -650,42 +886,6 @@ bool App::loadShot(const std::wstring& path, std::vector<uint8_t>& bgra, UINT& w
     return SUCCEEDED(conv->CopyPixels(nullptr, w * 4, (UINT)bgra.size(), bgra.data()));
 }
 
-MarkupWindow* App::openMarkup(const std::wstring& path, std::vector<uint8_t> bgra, UINT w, UINT h) {
-    // Окно на снимок (уже открыто — вперёд), не больше 8
-    for (auto& m : markups_)
-        if (m->isOpen() && !path.empty() && _wcsicmp(m->path().c_str(), path.c_str()) == 0) {
-            SetForegroundWindow(m->inputWindow());
-            return m.get();
-        }
-    MarkupWindow* win = nullptr;
-    for (auto& m : markups_)
-        if (!m->isOpen() && !m->visible()) win = m.get();
-    if (!win) {
-        if (markups_.size() >= 8) return nullptr;
-        markups_.push_back(std::make_unique<MarkupWindow>());
-        win = markups_.back().get();
-        win->init(popupEnv_);
-        win->onPopupMenu = [this](std::vector<MenuItem> items, POINT at) {
-            if (const MonitorInfo* m = monitorAtPoint(monitors_, at)) menus_.openAt(std::move(items), at, *m, backdropFor(m->handle), MenuPlace::Below);
-        };
-        win->onPin = [this](std::vector<uint8_t> px, UINT pw, UINT ph) { pinShot(std::move(px), pw, ph); };
-        win->onExport = [this](std::vector<uint8_t> px, UINT pw, UINT ph, std::wstring file, bool clip) { exportShot(std::move(px), pw, ph, std::move(file), clip); };
-        win->onCopyText = [this](const std::wstring& text) { copyText(text); };
-        win->onRecognize = [this](std::vector<uint8_t> px, UINT pw, UINT ph, WPARAM tag) {
-            recognizeText(std::move(px), pw, ph, cfg_.theme().island.ocrScale, wnd_, tag);
-        };
-        win->onTranslate = [this](std::vector<std::wstring> lines, WPARAM tag) { translateLines(std::move(lines), wnd_, tag); };
-        win->onActive = [this, win] { updateAppMenus(win->inputWindow()); };
-    }
-    win->activateOnShow = systemTouchAllowed(); // самопроверка: окно не отнимает фокус у пользователя
-    win->setTesting(!systemTouchAllowed());
-    POINT c{};
-    GetCursorPos(&c);
-    const MonitorInfo* m = monitorAtPoint(monitors_, c);
-    if (!m || !win->open(path, std::move(bgra), w, h, *m)) return nullptr;
-    return win;
-}
-
 void App::pinShot(std::vector<uint8_t> bgra, UINT w, UINT h, std::optional<RECT> at) {
     PinnedShot* pin = nullptr;
     for (auto& p : pins_)
@@ -693,14 +893,13 @@ void App::pinShot(std::vector<uint8_t> bgra, UINT w, UINT h, std::optional<RECT>
     if (!pin) {
         // [≈ Kadr] не больше 20 сразу
         if (pins_.size() >= 20) {
-            island_.showHud(Island::Hud::Info, 0, false, lang::tr(L"Закреплено 20 — закройте один"));
+            island_.showHud(Island::Hud::Info, 0, false, lang::tr(L"Закреплено 20 — закройте один"), IslandIcon::ShotArea);
             return;
         }
         pins_.push_back(std::make_unique<PinnedShot>());
         pin = pins_.back().get();
         pin->init(popupEnv_);
         pin->onCopy = [this](std::vector<uint8_t> px, UINT pw, UINT ph) { exportShot(std::move(px), pw, ph, std::wstring(), true); };
-        pin->onMarkup = [this](std::vector<uint8_t> px, UINT pw, UINT ph) { openMarkup(std::wstring(), std::move(px), pw, ph); };
         pin->onMenu = [this](std::vector<MenuItem> items, POINT p) {
             if (const MonitorInfo* m = monitorAtPoint(monitors_, p)) menus_.openAt(std::move(items), p, *m, backdropFor(m->handle), MenuPlace::Below);
         };
@@ -732,7 +931,7 @@ void App::exportShot(std::vector<uint8_t> bgra, UINT w, UINT h, std::wstring pat
             const bool jpeg = ext && (_wcsicmp(ext, L".jpg") == 0 || _wcsicmp(ext, L".jpeg") == 0);
             std::vector<uint8_t> jpg;
             r->ok = jpeg ? encodeImage(bgra, w, h, jpg, GUID_ContainerFormatJpeg) && writeFile(path, jpg, true) : pngOk && writeFile(path, png, true);
-            TLOG("markup: %ux%u saved %s", w, h, r->ok ? "ok" : "FAILED");
+            TLOG("screenshot: %ux%u saved %s", w, h, r->ok ? "ok" : "FAILED");
         }
         if (clipboard && pngOk) {
             r->png = std::move(png);
@@ -783,26 +982,20 @@ void App::textFound(WPARAM tag, LPARAM lp) {
         }
         return;
     }
-    for (auto& m : markups_)
-        if (m->tag() == tag) {
-            m->textFound(std::move(*scan));
-            return;
-        }
+    if (captureOverlay_.live()) captureOverlay_.doc().textFound(tag, std::move(*scan));
+    liveState();
 }
 
 void App::translated(WPARAM tag, LPARAM lp) {
     std::unique_ptr<Translation> t(reinterpret_cast<Translation*>(lp));
     if (!t) return;
-    for (auto& m : markups_)
-        if (m->tag() == tag) {
-            m->translated(std::move(*t));
-            return;
-        }
+    if (captureOverlay_.live()) captureOverlay_.doc().translated(tag, std::move(*t));
+    liveState();
 }
 
 void App::captureColor(const std::wstring& hex) {
     copyText(hex);
-    island_.showHud(Island::Hud::Info, 0, false, lang::trf(L"Цвет {0} скопирован", {hex}));
+    island_.showHud(Island::Hud::Info, 0, false, lang::trf(L"Цвет {0} скопирован", {hex}), IslandIcon::Copy);
 }
 
 } // namespace tahoe

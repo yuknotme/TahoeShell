@@ -339,8 +339,11 @@ void GlassPopup::glassShape(ID3D11RenderTargetView* rtv, UINT w, UINT h, const B
     if (vibrantDisplay && displayTxOn_) s.toDisplay = &displayTx_;
     if (blobs) {
         s.blobCount = std::min(blobs->count, 4);
-        for (int i = 0; i < s.blobCount; ++i)
-            s.blobs[i] = GlassShape::Blob{blobs->blob[i].x + margin_, blobs->blob[i].y + margin_, blobs->blob[i].r, blobs->blob[i].k};
+        for (int i = 0; i < s.blobCount; ++i) {
+            s.blobs[i] = blobs->blob[i];
+            s.blobs[i].x += margin_;
+            s.blobs[i].y += margin_;
+        }
     }
     env_.glass->draw(rtv, w, h, bg, style, s, scale_, GlassDebug::Off);
 }

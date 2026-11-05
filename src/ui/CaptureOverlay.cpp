@@ -1,6 +1,7 @@
 #include "ui/CaptureOverlay.h"
 #include "core/Log.h"
 #include "design/Design.h"
+#include "platform/Launcher.h"
 
 #include <shellscalingapi.h>
 
@@ -44,6 +45,7 @@ void CaptureOverlay::open(std::vector<FrozenScreen> frames, Mode mode, bool quic
     static bool registered = false;
     if (!registered) {
         WNDCLASSEXW wc{sizeof(wc)};
+        wc.style = CS_DBLCLKS; // «вживую»: двойной щелчок — скопировать
         wc.lpfnWndProc = wndProc;
         wc.hInstance = inst;
         wc.hCursor = nullptr; // WM_SETCURSOR: перекрестье или рука — по режиму
@@ -53,14 +55,25 @@ void CaptureOverlay::open(std::vector<FrozenScreen> frames, Mode mode, bool quic
     }
     collectWindows(); // до своих окон: они встанут сверху
     mode_ = mode;
+    const bool live = mode == Mode::Live;
+    doc_.init(env_.dev, env_.cfg);
+    doc_.release();
+    doc_.onChanged = [this] { liveChanged(); };
+    if (live) doc_.setTool(MarkupDoc::Tool::Select); // [≈ Kadr] каждый снимок — с «Выбора»
+    selAuto_ = hoverShown_ = false;
+    docScreen_ = -1;
+    selWindow_ = nullptr;
+    selCorner_ = 0;
+    docPress_ = newClick_ = false;
     for (FrozenScreen& f : frames) {
         auto s = std::make_unique<Screen>();
         s->frame = std::move(f);
         const RECT& r = s->frame.rect;
         UINT dx = 96, dy = 96;
         if (SUCCEEDED(GetDpiForMonitor(s->frame.monitor, MDT_EFFECTIVE_DPI, &dx, &dy))) s->scale = env_.cfg->scaleFor((float)dx / 96.0f);
-        // Не активируется: фокус остаётся у программы пользователя, клавиши — из хука (App)
-        s->hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP, kClass, L"TahoeShell Screenshot", WS_POPUP,
+        // Не активируется: фокус остаётся у программы пользователя, клавиши — из хука (App). «Вживую» — активируется:
+        // клавиши инструментов и набор текста приходят окну
+        s->hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | (live ? 0 : WS_EX_NOACTIVATE) | WS_EX_NOREDIRECTIONBITMAP, kClass, L"TahoeShell Screenshot", WS_POPUP,
                                   r.left, r.top, r.right - r.left, r.bottom - r.top, nullptr, nullptr, inst, nullptr);
         if (!s->hwnd) continue;
         BOOL noTransitions = TRUE;
@@ -82,7 +95,8 @@ void CaptureOverlay::open(std::vector<FrozenScreen> frames, Mode mode, bool quic
     // [M] Прошлая область — снова выделена (у Mac ⌘⇧5 так же): поправить и снять ещё раз. Только целиком на одном мониторе
     hasSel_ = false;
     selScreen_ = -1;
-    if (!quick_ && last_.right - last_.left >= 4 && last_.bottom - last_.top >= 4)
+    // «Вживую» [≈ Kadr] — со старта окно под курсором, прошлой области нет
+    if (!quick_ && !live && last_.right - last_.left >= 4 && last_.bottom - last_.top >= 4)
         for (int i = 0; i < (int)screens_.size(); ++i) {
             RECT in{};
             if (IntersectRect(&in, &last_, &screens_[i]->frame.rect) && EqualRect(&in, &last_)) {
@@ -92,7 +106,6 @@ void CaptureOverlay::open(std::vector<FrozenScreen> frames, Mode mode, bool quic
                 break;
             }
         }
-    ready_ = canShoot(); // App спросит canShoot() сам, когда покажет панель
     GetCursorPos(&cursor_);
     dim_.snap(0);
     dim_.setEpsilon(0.002);
@@ -103,8 +116,14 @@ void CaptureOverlay::open(std::vector<FrozenScreen> frames, Mode mode, bool quic
     invalidate();
 }
 
+void CaptureOverlay::openLive(std::vector<FrozenScreen> frames) { open(std::move(frames), Mode::Live, false); }
+
 void CaptureOverlay::close() {
     if (open_) TLOG("screenshot: overlay closed after %d frames, dim %.2f", frames_, dim_.value());
+    doc_.release();
+    docScreen_ = -1;
+    selWindow_ = nullptr;
+    docPress_ = false;
     frames_ = 0;
     if (GetCapture() && std::any_of(screens_.begin(), screens_.end(), [](const auto& s) { return s->hwnd == GetCapture(); })) ReleaseCapture();
     for (auto& s : screens_) {
@@ -113,15 +132,8 @@ void CaptureOverlay::close() {
     }
     screens_.clear();
     windows_.clear();
-    open_ = pressed_ = hasSel_ = ready_ = false;
+    open_ = pressed_ = hasSel_ = false;
     drag_ = Drag::None;
-}
-
-void CaptureOverlay::readyChanged() {
-    const bool r = canShoot();
-    if (r == ready_) return;
-    ready_ = r;
-    if (onReady) onReady(r);
 }
 
 void CaptureOverlay::shoot() {
@@ -150,7 +162,6 @@ void CaptureOverlay::setMode(Mode m) {
     if (GetCapture()) ReleaseCapture();
     mouse(WM_MOUSEMOVE, cursor_);
     invalidate();
-    readyChanged();
 }
 
 void CaptureOverlay::key(UINT vk) {
@@ -171,7 +182,6 @@ void CaptureOverlay::key(UINT vk) {
         if (drag_ != Drag::None || !spaceToggles) return;
         const Mode next = mode_ == Mode::Window ? Mode::Area : Mode::Window;
         setMode(next);
-        if (onModeChanged) onModeChanged(next);
     } else if (vk == VK_RETURN) {
         shoot();
     }
@@ -232,6 +242,7 @@ unsigned CaptureOverlay::gripAt(POINT p) const {
     // Край выделения под точкой: в полосе ±captureGrip от линии края (у маленькой области — не дальше трети её стороны,
     // иначе середину было бы не ухватить)
     if (!hasSel_ || quick_ || selScreen_ < 0 || selScreen_ >= (int)screens_.size()) return 0;
+    if (mode_ == Mode::Live && (doc_.tool() != MarkupDoc::Tool::Select || doc_.hasSelection())) return 0; // [≈ Kadr] края — только «Выбором»
     const float scale = screens_[selScreen_]->scale;
     const RECT& r = sel_;
     const LONG gx = std::max(2L, std::min((LONG)std::lround(env_.cfg->theme().island.captureGrip * scale), (r.right - r.left) / 3));
@@ -247,7 +258,24 @@ unsigned CaptureOverlay::gripAt(POINT p) const {
 }
 
 LPCWSTR CaptureOverlay::cursorAt(POINT p) const {
-    if (mode_ != Mode::Area) return IDC_HAND;
+    if (mode_ == Mode::Live) {
+        // Разметка решает первой (на выделении или у своей фигуры); «Выбор» — края тянут, середина двигает выделение
+        if (docPress_) return doc_.cursorAt(toDoc(p)) ? doc_.cursorAt(toDoc(p)) : IDC_CROSS;
+        if (drag_ == Drag::Move) return IDC_SIZEALL;
+        if (hasSel_ && drag_ == Drag::None && docScreen_ >= 0) {
+            const D2D1_POINT_2F d = toDoc(p);
+            const D2D1_RECT_F a = docArea();
+            const bool inside = d.x >= a.left && d.x <= a.right && d.y >= a.top && d.y <= a.bottom;
+            if (doc_.tool() == MarkupDoc::Tool::Select) {
+                if (LPCWSTR c = doc_.cursorAt(d)) return c;
+            } else if (inside) {
+                return doc_.cursorAt(d);
+            }
+        }
+        if (doc_.tool() != MarkupDoc::Tool::Select && !(hasSel_ && drag_ == Drag::Resize)) return IDC_CROSS;
+    } else if (mode_ != Mode::Area) {
+        return IDC_HAND;
+    }
     unsigned grip = drag_ == Drag::Resize ? grip_ : drag_ == Drag::None ? gripAt(p) : 0;
     if (drag_ == Drag::Move || (drag_ == Drag::None && !grip && hasSel_ && !quick_ && PtInRect(&sel_, p))) return IDC_SIZEALL;
     if ((grip & kGripL && grip & kGripT) || (grip & kGripR && grip & kGripB)) return IDC_SIZENWSE;
@@ -299,6 +327,10 @@ void CaptureOverlay::dragTo(POINT p) {
 
 void CaptureOverlay::mouse(UINT msg, POINT p) {
     if (!open_) return;
+    if (mode_ == Mode::Live) {
+        liveMouse(msg, p);
+        return;
+    }
     switch (msg) {
     case WM_MOUSEMOVE: {
         cursor_ = p;
@@ -336,7 +368,6 @@ void CaptureOverlay::mouse(UINT msg, POINT p) {
                 capture = pressScreen_;
             }
             if (capture >= 0 && capture < (int)screens_.size()) SetCapture(screens_[capture]->hwnd);
-            readyChanged(); // пока тянут — «Снять» ждёт
             invalidate();
         }
         break;
@@ -360,7 +391,6 @@ void CaptureOverlay::mouse(UINT msg, POINT p) {
                 break;
             }
             if (hasSel_) handles_.setTarget(1, env_.cfg->motion().island.captureHandles);
-            readyChanged();
             invalidate();
         } else if (mode_ == Mode::Window) {
             const int w = windowAt(p);
@@ -384,7 +414,13 @@ void CaptureOverlay::pick(const Pick& p) {
 LRESULT CaptureOverlay::onMessage(Screen& s, UINT msg, WPARAM wp, LPARAM lp) {
     auto screenPoint = [&](LPARAM l) { return POINT{s.frame.rect.left + GET_X_LPARAM(l), s.frame.rect.top + GET_Y_LPARAM(l)}; };
     switch (msg) {
-    case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
+    case WM_MOUSEACTIVATE: return mode_ == Mode::Live ? MA_ACTIVATE : MA_NOACTIVATE;
+    case WM_KEYDOWN:
+    case WM_SYSKEYDOWN:
+    case WM_KEYUP:
+    case WM_CHAR:
+        if (mode_ == Mode::Live && liveKey(msg, wp)) return 0;
+        break;
     case WM_SETCURSOR: {
         POINT p{};
         GetCursorPos(&p);
@@ -393,20 +429,26 @@ LRESULT CaptureOverlay::onMessage(Screen& s, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_MOUSEMOVE:
     case WM_LBUTTONDOWN:
-    case WM_LBUTTONUP: {
+    case WM_LBUTTONDBLCLK:
+    case WM_LBUTTONUP:
+    case WM_RBUTTONUP: {
         // Захват мыши у окна одного монитора: точки за его краем приходят от него же — координаты окна, не экрана
-        mouse(msg, screenPoint(lp));
+        if (mode_ != Mode::Live && msg == WM_RBUTTONUP) return 0;
+        mouse(mode_ != Mode::Live && msg == WM_LBUTTONDBLCLK ? WM_LBUTTONDOWN : msg, screenPoint(lp));
         if (msg != WM_MOUSEMOVE || drag_ != Drag::None) SetCursor(LoadCursorW(nullptr, cursorAt(screenPoint(lp))));
         return 0;
     }
     case WM_CAPTURECHANGED:
+        if (docPress_ && (HWND)lp != s.hwnd) {
+            docPress_ = pressed_ = false;
+            doc_.cancelDrag();
+        }
         if (drag_ != Drag::None && (HWND)lp != s.hwnd) {
             // Мышь отняли посреди протяжки — как было до нажатия
             hasSel_ = grabbedHas_;
             sel_ = grabbed_;
             drag_ = Drag::None;
             pressed_ = false;
-            readyChanged();
             invalidate();
         }
         return 0;
@@ -424,9 +466,11 @@ void CaptureOverlay::invalidate() {
 
 bool CaptureOverlay::tick(double dt) {
     if (!open_) return false;
-    if (dim_.resting() && handles_.resting()) return false;
+    const bool hover = !(hoverL_.resting() && hoverT_.resting() && hoverR_.resting() && hoverB_.resting());
+    if (dim_.resting() && handles_.resting() && !hover) return false;
     dim_.step(dt);
     handles_.step(dt);
+    for (Spring* sp : {&hoverL_, &hoverT_, &hoverR_, &hoverB_}) sp->step(dt);
     for (auto& s : screens_) s->dirty = true;
     return true;
 }
@@ -444,6 +488,7 @@ HWND CaptureOverlay::insertAfter() const {
 
 void CaptureOverlay::render() {
     if (!open_) return;
+    if (mode_ == Mode::Live && needsRender()) doc_.prepare();
     for (auto& s : screens_) {
         if (!s->dirty || !s->surface.ready()) continue;
         s->dirty = false;
@@ -479,6 +524,10 @@ void CaptureOverlay::drawScreen(Screen& s) {
     D2D1_RECT_F clear{0, 0, 0, 0};
     float corner = 0;
     const int index = (int)(std::find_if(screens_.begin(), screens_.end(), [&](const auto& x) { return x.get() == &s; }) - screens_.begin());
+    if (mode_ == Mode::Live) {
+        drawLive(s, index);
+        return;
+    }
     if (mode_ == Mode::Area && hasSel_ && selScreen_ == index) {
         clear = D2D1::RectF((float)(sel_.left - m.left), (float)(sel_.top - m.top), (float)(sel_.right - m.left), (float)(sel_.bottom - m.top));
     } else if (mode_ == Mode::Window && hotWindow_ >= 0) {
@@ -564,7 +613,109 @@ void CaptureOverlay::drawScreen(Screen& s) {
     s.surface.present();
 }
 
-bool CaptureOverlay::loupeOn() const { return open_ && mode_ == Mode::Area && env_.cfg->theme().island.captureLoupe; }
+void CaptureOverlay::drawLive(Screen& s, int index) {
+    // «Вживую» [≈ Kadr]: вокруг выделенного (или окна под курсором) экран темнее; рамка — снаружи (снимок не закрывает): белая
+    // 1.5 pt и тёмная 1 pt под ней; на выделенном — разметка; ручки — у «Выбора», размер — у угла
+    const auto& t = env_.cfg->theme().island;
+    auto* d2d = env_.dev->d2d.Get();
+    auto* f = env_.dev->d2dFactory.Get();
+    const RECT& m = s.frame.rect;
+    const float W = (float)s.frame.width, H = (float)s.frame.height;
+    D2D1_RECT_F clear{0, 0, 0, 0};
+    float corner = 0;
+    const bool mine = hasSel_ && selScreen_ == index;
+    if (mine) {
+        clear = D2D1::RectF((float)(sel_.left - m.left), (float)(sel_.top - m.top), (float)(sel_.right - m.left), (float)(sel_.bottom - m.top));
+        corner = selCorner_;
+    } else if (!hasSel_ && hoverShown_) {
+        const RECT h{(LONG)std::lround(hoverL_.value()), (LONG)std::lround(hoverT_.value()), (LONG)std::lround(hoverR_.value()), (LONG)std::lround(hoverB_.value())};
+        const RECT in = intersect(h, m);
+        if (in.right > in.left && in.bottom > in.top) {
+            clear = D2D1::RectF((float)(in.left - m.left), (float)(in.top - m.top), (float)(in.right - m.left), (float)(in.bottom - m.top));
+            if (hotWindow_ >= 0 && hotWindow_ < (int)windows_.size() && hoverL_.resting() && hoverR_.resting()) corner = windows_[hotWindow_].corner;
+        }
+    }
+    const bool none = clear.right <= clear.left || clear.bottom <= clear.top;
+    brush_->SetColor(D2D1::ColorF(0, 0, 0, t.captureDim * (float)dim_.value()));
+    ComPtr<ID2D1Geometry> hole;
+    if (!none) {
+        if (corner > 0) {
+            ComPtr<ID2D1RoundedRectangleGeometry> g;
+            f->CreateRoundedRectangleGeometry(D2D1::RoundedRect(clear, corner, corner), &g);
+            hole = g;
+        } else {
+            ComPtr<ID2D1RectangleGeometry> g;
+            f->CreateRectangleGeometry(clear, &g);
+            hole = g;
+        }
+    }
+    if (none || !hole) {
+        d2d->FillRectangle(D2D1::RectF(0, 0, W, H), brush_.Get());
+    } else {
+        ComPtr<ID2D1RectangleGeometry> all;
+        ComPtr<ID2D1PathGeometry> rest;
+        ComPtr<ID2D1GeometrySink> sink;
+        if (SUCCEEDED(f->CreateRectangleGeometry(D2D1::RectF(0, 0, W, H), &all)) && SUCCEEDED(f->CreatePathGeometry(&rest)) && SUCCEEDED(rest->Open(&sink)) &&
+            SUCCEEDED(all->CombineWithGeometry(hole.Get(), D2D1_COMBINE_MODE_EXCLUDE, nullptr, sink.Get())) && SUCCEEDED(sink->Close()))
+            d2d->FillGeometry(rest.Get(), brush_.Get());
+    }
+    // Разметка — на выделенном (её картинка — кадр этого монитора: точки поверхности = точки картинки)
+    if (mine && docScreen_ == index) doc_.draw(d2d, clear, 1.0f);
+    if (!none) {
+        // Рамка — снаружи: тёмная 1 pt (видна на белом), поверх неё белая 1.5 pt
+        const float bw = std::max(1.0f, std::round(t.captureBorder * 1.5f * s.scale)), ow = std::max(1.0f, std::round(s.scale));
+        auto frame = [&](float out, float width, D2D1_COLOR_F c) {
+            const D2D1_RECT_F r = D2D1::RectF(clear.left - out, clear.top - out, clear.right + out, clear.bottom + out);
+            brush_->SetColor(c);
+            if (corner > 0) d2d->DrawRoundedRectangle(D2D1::RoundedRect(r, corner + out, corner + out), brush_.Get(), width);
+            else d2d->DrawRectangle(r, brush_.Get(), width);
+        };
+        frame(bw + ow * 0.5f, ow, D2D1::ColorF(0, 0, 0, 0.6f * (float)dim_.value()));
+        frame(bw * 0.5f, bw, D2D1::ColorF(1, 1, 1, (float)dim_.value()));
+        // Ручки — у «Выбора», пока фигура не выбрана [≈ Kadr]; белые кружки с тёмным ободком [M ⌘⇧5]
+        const float ha = (float)handles_.value();
+        if (mine && drag_ != Drag::New && doc_.tool() == MarkupDoc::Tool::Select && !doc_.hasSelection() && ha > 0.01f) {
+            const float hr = t.captureHandle * s.scale * (0.6f + 0.4f * ha);
+            const float cx = (clear.left + clear.right) * 0.5f, cy = (clear.top + clear.bottom) * 0.5f;
+            const bool midX = clear.right - clear.left > hr * 8, midY = clear.bottom - clear.top > hr * 8;
+            std::vector<D2D1_POINT_2F> pts{{clear.left, clear.top}, {clear.right, clear.top}, {clear.left, clear.bottom}, {clear.right, clear.bottom}};
+            if (midX) pts.insert(pts.end(), {{cx, clear.top}, {cx, clear.bottom}});
+            if (midY) pts.insert(pts.end(), {{clear.left, cy}, {clear.right, cy}});
+            for (const auto& c : pts) {
+                brush_->SetColor(D2D1::ColorF(0, 0, 0, 0.28f * ha));
+                d2d->FillEllipse(D2D1::Ellipse(c, hr + ow, hr + ow), brush_.Get());
+                brush_->SetColor(D2D1::ColorF(1, 1, 1, ha));
+                d2d->FillEllipse(D2D1::Ellipse(c, hr, hr), brush_.Get());
+            }
+        }
+        // Размер в точках — у правого нижнего угла (снаружи, если внизу есть место); у подсветки окна — тоже [≈ Kadr]
+        const RECT shown = mine ? sel_ : RECT{(LONG)std::lround(hoverL_.value()), (LONG)std::lround(hoverT_.value()), (LONG)std::lround(hoverR_.value()),
+                                              (LONG)std::lround(hoverB_.value())};
+        wchar_t size[48];
+        swprintf_s(size, L"%ld × %ld", shown.right - shown.left, shown.bottom - shown.top);
+        const Font font = design().font(t.captureLabel, s.scale, DWRITE_FONT_WEIGHT_MEDIUM);
+        const float tw = design().measureRaw(font, size);
+        const float ph = std::round(font.size * 1.7f), pw = std::round(tw + font.size * 1.2f), gap = std::round(6 * s.scale);
+        float x = clear.right - pw, y = clear.bottom + gap + bw;
+        if (y + ph > H) y = clear.bottom - gap - ph;
+        x = std::clamp(x, gap, W - pw - gap);
+        const D2D1_RECT_F label = D2D1::RectF(x, y, x + pw, y + ph);
+        brush_->SetColor(D2D1::ColorF(0, 0, 0, 0.62f));
+        d2d->FillRoundedRectangle(D2D1::RoundedRect(label, ph * 0.5f, ph * 0.5f), brush_.Get());
+        brush_->SetColor(D2D1::ColorF(1, 1, 1, 1));
+        design().drawTextRaw(d2d, design().font(t.captureLabel, s.scale, DWRITE_FONT_WEIGHT_MEDIUM, TextAlign::Center), size, label, brush_.Get(), false);
+    }
+    if (loupeOn() && PtInRect(&s.frame.rect, cursor_)) drawLoupe(s);
+    d2d->EndDraw();
+    d2d->SetTarget(nullptr);
+    s.surface.present();
+}
+
+bool CaptureOverlay::loupeOn() const {
+    if (!open_ || !env_.cfg->theme().island.captureLoupe) return false;
+    if (mode_ == Mode::Live) return doc_.tool() == MarkupDoc::Tool::Select && !doc_.hasSelection() && (!hasSel_ || drag_ != Drag::None);
+    return mode_ == Mode::Area;
+}
 
 void CaptureOverlay::drawLoupe(Screen& s) {
     // Квадрат со скруглёнными углами справа снизу от курсора (у края — с другой стороны): точки кадра крупно, без сглаживания,
@@ -623,6 +774,351 @@ void CaptureOverlay::drawLoupe(Screen& s) {
     d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(lr.left + labelH * 0.55f, (lr.top + lr.bottom) / 2), dot / 2, dot / 2), brush_.Get());
     brush_->SetColor(D2D1::ColorF(1, 1, 1, 1));
     design().drawTextRaw(d2d, font, label, D2D1::RectF(lr.left + labelH * 0.5f, lr.top, lr.right, lr.bottom), brush_.Get(), false);
+}
+
+// ───────────────────────── «вживую» ─────────────────────────
+
+D2D1_POINT_2F CaptureOverlay::toDoc(POINT p) const {
+    if (docScreen_ < 0 || docScreen_ >= (int)screens_.size()) return D2D1::Point2F((float)p.x, (float)p.y);
+    const RECT& m = screens_[docScreen_]->frame.rect;
+    return D2D1::Point2F((float)(p.x - m.left), (float)(p.y - m.top));
+}
+
+D2D1_RECT_F CaptureOverlay::docArea() const {
+    if (!hasSel_ || docScreen_ < 0 || docScreen_ >= (int)screens_.size()) return D2D1::RectF();
+    const RECT& m = screens_[docScreen_]->frame.rect;
+    return D2D1::RectF((float)(sel_.left - m.left), (float)(sel_.top - m.top), (float)(sel_.right - m.left), (float)(sel_.bottom - m.top));
+}
+
+RECT CaptureOverlay::hoverTarget() const {
+    if (hotWindow_ >= 0 && hotWindow_ < (int)windows_.size()) {
+        // Окно — в пределах монитора под курсором (разметка — на одном мониторе)
+        const int si = screenAt(cursor_);
+        return si >= 0 ? intersect(windows_[hotWindow_].rect, screens_[si]->frame.rect) : windows_[hotWindow_].rect;
+    }
+    if (hotScreen_ >= 0 && hotScreen_ < (int)screens_.size()) return screens_[hotScreen_]->frame.rect;
+    return RECT{};
+}
+
+void CaptureOverlay::liveChanged() {
+    invalidate();
+    if (onLiveChanged) onLiveChanged();
+}
+
+void CaptureOverlay::select(const RECT& r, int screen, HWND window, float corner) {
+    if (screen < 0 || screen >= (int)screens_.size() || r.right - r.left < 1 || r.bottom - r.top < 1) return;
+    hasSel_ = true;
+    sel_ = r;
+    selScreen_ = screen;
+    selWindow_ = window;
+    // Окно, обрезанное краем монитора, — с прямыми углами
+    RECT in{};
+    selCorner_ = window && IntersectRect(&in, &r, &screens_[screen]->frame.rect) && EqualRect(&in, &r) ? corner : 0.0f;
+    if (screen != docScreen_) {
+        // Разметка — на мониторе выделения: картинка — его замёрзший кадр (фигуры с прежнего монитора не переносятся)
+        const FrozenScreen& f = screens_[screen]->frame;
+        doc_.setImage(f.bgra, f.width, f.height, screens_[screen]->scale);
+        docScreen_ = screen;
+    }
+    const RECT& m = screens_[screen]->frame.rect;
+    doc_.areaChanged(RECT{r.left - m.left, r.top - m.top, r.right - m.left, r.bottom - m.top});
+    hotWindow_ = hotScreen_ = -1;
+    handles_.setTarget(1, env_.cfg->motion().island.captureHandles);
+    liveChanged();
+}
+
+bool CaptureOverlay::ensureSelection() {
+    if (!open_ || mode_ != Mode::Live) return false;
+    if (hasSel_) return true;
+    // [≈ Kadr] Return, Ctrl+C, Ctrl+S без выделения — окно под курсором (по рабочему столу — монитор)
+    const int si = screenAt(cursor_);
+    const int w = windowAt(cursor_);
+    if (si < 0) return false;
+    selAuto_ = true;
+    if (w >= 0) select(intersect(windows_[w].rect, screens_[si]->frame.rect), si, windows_[w].hwnd, windows_[w].corner);
+    else select(screens_[si]->frame.rect, si, nullptr, 0);
+    return hasSel_;
+}
+
+bool CaptureOverlay::selectMonitorUnderCursor() {
+    const int si = screenAt(cursor_);
+    if (si < 0) return false;
+    selAuto_ = true;
+    select(screens_[si]->frame.rect, si, nullptr, 0);
+    return true;
+}
+
+bool CaptureOverlay::exportSelection(std::vector<uint8_t>& bgra, UINT& w, UINT& h) {
+    if (!ensureSelection() || docScreen_ < 0) return false;
+    const RECT& m = screens_[docScreen_]->frame.rect;
+    last_ = sel_; // Ctrl+Shift+Print Screen — эта же область сразу
+    return doc_.render(RECT{sel_.left - m.left, sel_.top - m.top, sel_.right - m.left, sel_.bottom - m.top}, selCorner_, bgra, w, h);
+}
+
+void CaptureOverlay::setTool(MarkupDoc::Tool t) {
+    doc_.setTool(t);
+    liveChanged();
+}
+
+bool CaptureOverlay::escape() {
+    // [≈ Kadr] шаг за шагом: протяжка, набор текста, выбранная фигура, инструмент — потом уже закрыть
+    if (docPress_) {
+        docPress_ = pressed_ = false;
+        doc_.cancelDrag();
+        if (GetCapture()) ReleaseCapture();
+        liveChanged();
+        return true;
+    }
+    if (drag_ != Drag::None) {
+        hasSel_ = grabbedHas_;
+        sel_ = grabbed_;
+        drag_ = Drag::None;
+        pressed_ = false;
+        if (GetCapture()) ReleaseCapture();
+        liveChanged();
+        return true;
+    }
+    if (doc_.liveTextOn()) {
+        doc_.toggleLiveText();
+        return true;
+    }
+    if (doc_.deselect()) return true;
+    if (doc_.tool() != MarkupDoc::Tool::Select) {
+        setTool(MarkupDoc::Tool::Select);
+        return true;
+    }
+    return false;
+}
+
+void CaptureOverlay::focus() {
+    if (!open_ || mode_ != Mode::Live) return;
+    const int si = std::max(0, screenAt(cursor_));
+    if (si >= (int)screens_.size() || !screens_[si]->hwnd) return;
+    activateWindowNow(screens_[si]->hwnd);
+    const HWND fg = GetForegroundWindow();
+    const bool ours = std::any_of(screens_.begin(), screens_.end(), [fg](const auto& s) { return s->hwnd == fg; });
+    TLOG("screenshot: live keyboard %s", ours ? "taken" : "NOT taken (keys only through the hook)");
+}
+
+void CaptureOverlay::liveMouse(UINT msg, POINT p) {
+    using Tool = MarkupDoc::Tool;
+    const Tool tool = doc_.tool();
+    const int under = screenAt(p);
+    const float scale = under >= 0 ? screens_[under]->scale : 1.0f;
+    switch (msg) {
+    case WM_MOUSEMOVE: {
+        cursor_ = p;
+        if (docPress_) {
+            doc_.drag(toDoc(p));
+            break;
+        }
+        if (drag_ != Drag::None) {
+            if (drag_ == Drag::New && newClick_) {
+                // [≈ Kadr] 3 точки — уже протяжка (иначе отпустили — щелчок: окно или монитор)
+                if (std::max(std::abs(p.x - press_.x), std::abs(p.y - press_.y)) < (LONG)std::lround(3 * scale)) break;
+                newClick_ = false;
+            }
+            dragTo(p);
+            break;
+        }
+        if (!hasSel_) {
+            // Выделения нет — подсвечено окно под курсором (по рабочему столу — монитор)
+            const int w = windowAt(p), sc = w < 0 ? under : -1;
+            if (w != hotWindow_ || sc != hotScreen_) {
+                hotWindow_ = w;
+                hotScreen_ = sc;
+                const RECT t = hoverTarget();
+                const auto& sp = env_.cfg->motion().island.captureHover;
+                if (!hoverShown_) {
+                    hoverL_.snap(t.left), hoverT_.snap(t.top), hoverR_.snap(t.right), hoverB_.snap(t.bottom);
+                    hoverShown_ = true;
+                } else {
+                    hoverL_.setTarget(t.left, sp), hoverT_.setTarget(t.top, sp), hoverR_.setTarget(t.right, sp), hoverB_.setTarget(t.bottom, sp);
+                }
+                invalidate();
+            }
+        }
+        if (loupeOn()) invalidate();
+        break;
+    }
+    case WM_LBUTTONDOWN: {
+        // [≈ Kadr] открыто окошко плашки — нажатие только закрывает его
+        if (onLivePress && onLivePress()) break;
+        pressed_ = true;
+        press_ = p;
+        cursor_ = p;
+        // Рисуют, а выделения ещё нет — окно под курсором (или монитор) становится выделением, и сразу рисуем
+        if (!hasSel_ && tool != Tool::Select) ensureSelection();
+        // Разметка — первой: на выделении рисуют, «Выбором» берут фигуру; мимо выделения инструмент рисования молчит [≈ Kadr]
+        if (hasSel_ && docScreen_ >= 0) {
+            if (doc_.press(toDoc(p), docArea())) {
+                docPress_ = true;
+                SetCapture(screens_[docScreen_]->hwnd);
+                break;
+            }
+            if (tool != Tool::Select) {
+                pressed_ = false;
+                break;
+            }
+        }
+        // «Выбор»: края — растянуть, внутри своей области — сдвинуть, мимо (и внутри окна или монитора) — новая область,
+        // щелчок — окно или монитор
+        grabbed_ = sel_;
+        grabbedHas_ = hasSel_;
+        dragMoved_ = true; // протяжку ждёт newClick_ (порог 3 точки)
+        grip_ = hasSel_ ? gripAt(p) : 0;
+        int capture = selScreen_;
+        if (grip_) {
+            drag_ = Drag::Resize;
+        } else if (hasSel_ && !selAuto_ && PtInRect(&sel_, p)) {
+            drag_ = Drag::Move;
+        } else {
+            pressScreen_ = under;
+            if (pressScreen_ < 0) {
+                pressed_ = false;
+                break;
+            }
+            drag_ = Drag::New;
+            newClick_ = true;
+            pressWindow_ = windowAt(p);
+            capture = pressScreen_;
+        }
+        if (capture >= 0 && capture < (int)screens_.size()) SetCapture(screens_[capture]->hwnd);
+        invalidate();
+        break;
+    }
+    case WM_LBUTTONUP: {
+        if (!pressed_) break;
+        pressed_ = false;
+        if (docPress_) {
+            docPress_ = false;
+            doc_.release(toDoc(p));
+            if (GetCapture()) ReleaseCapture();
+            liveChanged();
+            break;
+        }
+        if (drag_ == Drag::None) break;
+        const Drag was = drag_;
+        const bool click = was == Drag::New && newClick_;
+        if (!click) dragTo(p);
+        drag_ = Drag::None;
+        newClick_ = false;
+        if (GetCapture()) ReleaseCapture();
+        if (click) {
+            // Щелчок: окно под точкой — выделено, по рабочему столу — монитор
+            const int si = pressScreen_;
+            selAuto_ = true;
+            if (pressWindow_ >= 0 && pressWindow_ < (int)windows_.size())
+                select(intersect(windows_[pressWindow_].rect, screens_[si]->frame.rect), si, windows_[pressWindow_].hwnd, windows_[pressWindow_].corner);
+            else select(screens_[si]->frame.rect, si, nullptr, 0);
+            break;
+        }
+        const bool big = sel_.right - sel_.left >= 4 && sel_.bottom - sel_.top >= 4;
+        if (!big) {
+            // Полоска в пару точек — как было до нажатия
+            hasSel_ = grabbedHas_;
+            sel_ = grabbed_;
+            liveChanged();
+            break;
+        }
+        // Своя область (протянули, растянули, сдвинули) — уже не окно: двигается и без скруглённых углов
+        selAuto_ = false;
+        select(sel_, selScreen_, nullptr, 0);
+        break;
+    }
+    case WM_LBUTTONDBLCLK:
+        // [≈ Kadr, ShareX] двойной щелчок «Выбором» внутри выделения — скопировать и закрыть
+        if (tool == Tool::Select && hasSel_ && PtInRect(&sel_, p) && !doc_.hitTest(toDoc(p)) && onLiveKey) {
+            pressed_ = false;
+            drag_ = Drag::None;
+            if (GetCapture()) ReleaseCapture();
+            onLiveKey(VK_RETURN, false, false);
+        } else {
+            liveMouse(WM_LBUTTONDOWN, p);
+        }
+        break;
+    case WM_RBUTTONUP:
+        // [≈ Kadr] правая кнопка — один шаг Esc
+        if (onLiveKey) onLiveKey(VK_ESCAPE, false, false);
+        break;
+    default: break;
+    }
+}
+
+bool CaptureOverlay::liveKey(UINT msg, WPARAM wp) {
+    const bool ctrl = GetKeyState(VK_CONTROL) < 0, shift = GetKeyState(VK_SHIFT) < 0;
+    if (msg == WM_CHAR) {
+        liveChar((wchar_t)wp, ctrl);
+        return true;
+    }
+    if (msg == WM_KEYUP) return true;
+    if (msg != WM_KEYDOWN && msg != WM_SYSKEYDOWN) return false;
+    return liveKeyDown((UINT)wp, ctrl, shift);
+}
+
+void CaptureOverlay::liveChar(wchar_t c, bool ctrl) {
+    if (!ctrl || c == 22) doc_.character(c); // Ctrl+буква — не текст (кроме Ctrl+V)
+}
+
+bool CaptureOverlay::liveKeyDown(UINT vk, bool ctrl, bool shift) {
+    using Tool = MarkupDoc::Tool;
+    if (doc_.editingText()) {
+        // [≈ Kadr] набор текста: Return — закончить (следующий — скопировать), Shift+Return — новая строка; Esc и Ctrl+S —
+        // закончить и дальше (App); остальное — тексту (WM_CHAR)
+        if (vk == VK_RETURN && !shift) {
+            doc_.finishText();
+            liveChanged();
+            return true;
+        }
+        if (vk == VK_ESCAPE || (ctrl && vk == 'S')) {
+            doc_.finishText();
+            liveChanged();
+            return onLiveKey ? onLiveKey(vk, ctrl, shift) : true;
+        }
+        doc_.keyDown(vk, ctrl, shift);
+        return true;
+    }
+    if (ctrl && vk == 'A') return selectMonitorUnderCursor();
+    // Отмена, повтор, удалить фигуру, [ ] — разметке
+    if (hasSel_ && doc_.keyDown(vk, ctrl, shift)) {
+        liveChanged();
+        return true;
+    }
+    // Esc, Return, Ctrl+C/S/… — App (сначала окошки острова, потом шаги Esc)
+    if (vk == VK_ESCAPE || vk == VK_RETURN || ctrl) return onLiveKey ? onLiveKey(vk, ctrl, shift) : false;
+    // Стрелки [≈ Kadr]: выделение — на точку (Shift — на 10)
+    if (hasSel_ && (vk == VK_LEFT || vk == VK_RIGHT || vk == VK_UP || vk == VK_DOWN) && selScreen_ >= 0) {
+        const LONG step = shift ? 10 : 1;
+        const LONG dx = vk == VK_LEFT ? -step : vk == VK_RIGHT ? step : 0, dy = vk == VK_UP ? -step : vk == VK_DOWN ? step : 0;
+        const RECT& m = screens_[selScreen_]->frame.rect;
+        const LONG w = sel_.right - sel_.left, h = sel_.bottom - sel_.top;
+        const LONG x = std::clamp(sel_.left + dx, m.left, m.right - w), y = std::clamp(sel_.top + dy, m.top, m.bottom - h);
+        selAuto_ = false;
+        select(RECT{x, y, x + w, y + h}, selScreen_, nullptr, 0);
+        return true;
+    }
+    if (vk == 'C' && !shift) {
+        key('C'); // цвет точки под лупой — в буфер
+        return true;
+    }
+    // Инструменты [≈ Kadr: V A L R O P M G T N B E U I X; маркер — H]
+    struct K {
+        UINT vk;
+        Tool t;
+        int blur;
+    };
+    static const K keys[] = {{'V', Tool::Select, -1}, {'A', Tool::Arrow, -1},  {'L', Tool::Line, -1},  {'R', Tool::Rect, -1},
+                             {'O', Tool::Oval, -1},   {'P', Tool::Pen, -1},    {'M', Tool::Eraser, -1}, {'G', Tool::Loupe, -1},
+                             {'T', Tool::Text, -1},   {'N', Tool::Step, -1},   {'B', Tool::Blur, 0},    {'E', Tool::Blur, 1},
+                             {'U', Tool::Blur, 2},    {'I', Tool::Blur, 3},    {'X', Tool::Hide, -1},   {'H', Tool::Highlighter, -1}};
+    for (const K& k : keys)
+        if (k.vk == vk) {
+            if (k.blur >= 0) doc_.setBlurKind((MarkupDoc::BlurKind)k.blur);
+            setTool(k.t);
+            return true;
+        }
+    // Цвета 1–6 и прочее — App (палитра острова)
+    return onLiveKey ? onLiveKey(vk, ctrl, shift) : false;
 }
 
 // ───────────────────────── вырезка ─────────────────────────

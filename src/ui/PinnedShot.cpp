@@ -85,7 +85,7 @@ void PinnedShot::drawContent(ID2D1DeviceContext* d2d, float appear) {
     if (hv > 0.01f) {
         // [≈ Kadr] «×» в углу при наведении
         const RectF r = closeRect();
-        Color bg = pal.markupBar;
+        Color bg = pal.pinBar;
         bg.a *= hv * (closePressed_ ? 1.0f : 0.92f);
         brush_->SetColor(toD2D(bg));
         d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(r.cx(), r.cy()), r.w / 2, r.h / 2), brush_.Get());
@@ -98,11 +98,11 @@ void PinnedShot::drawContent(ID2D1DeviceContext* d2d, float appear) {
         // Масштаб и прозрачность после колеса — подпись снизу посередине
         wchar_t text[48];
         swprintf_s(text, L"%d %%  ·  %d %%", (int)std::lround(zoom_ * 100), (int)std::lround(opacity_ * 100));
-        const Font fnt = design().font(env_.cfg->theme().markup.barText, scale(), DWRITE_FONT_WEIGHT_MEDIUM, TextAlign::Center);
+        const Font fnt = design().font(env_.cfg->theme().markup.pinText, scale(), DWRITE_FONT_WEIGHT_MEDIUM, TextAlign::Center);
         const float tw = design().measureRaw(fnt, text) + pt(24), th = pt(26);
         const D2D1_RECT_F r = D2D1::RectF(W / 2 - tw / 2, H - th - pt(10), W / 2 + tw / 2, H - pt(10));
         const float la = (float)std::min(1.0, labelLeft_ / 0.3) * appear;
-        Color bg = pal.markupBar;
+        Color bg = pal.pinBar;
         bg.a *= la;
         brush_->SetColor(toD2D(bg));
         d2d->FillRoundedRectangle(D2D1::RoundedRect(r, th / 2, th / 2), brush_.Get());
@@ -178,7 +178,7 @@ void PinnedShot::onMouse(UINT msg, POINT p) {
         const ULONGLONG now = GetTickCount64();
         if (now - lastClick_ <= GetDoubleClickTime()) {
             lastClick_ = 0;
-            if (onMarkup) onMarkup(pixels_, w_, h_); // двойной щелчок — в «Разметку»
+            hide(); // [≈ Kadr] двойной щелчок — закрыть
             break;
         }
         lastClick_ = now;
@@ -264,7 +264,6 @@ void PinnedShot::menu(POINT screen) {
     std::vector<MenuItem> items;
     items.push_back(item(L"Скопировать", false, [this] { if (onCopy) onCopy(pixels_, w_, h_); }, "doc.on.doc"));
     items.back().shortcut = L"Ctrl+C";
-    items.push_back(item(L"Открыть в «Разметке»", false, [this] { if (onMarkup) onMarkup(pixels_, w_, h_); }, "pencil.tip.crop.circle"));
     items.push_back(MenuItem::sep());
     MenuItem zoom = item(L"Масштаб", false, nullptr, "plus.magnifyingglass");
     for (int z : {50, 100, 150, 200}) {

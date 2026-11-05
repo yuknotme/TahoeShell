@@ -6,6 +6,8 @@
 #include "platform/NotificationService.h"
 #include "design/Design.h"
 #include "render/IslandShape.h"
+#include "render/LiquidMorph.h"
+#include "ui/MarkupDoc.h"
 #include "ui/GlassPopup.h"
 #include "ui/IslandIcons.h"
 #include "ui/MenuModel.h"
@@ -25,7 +27,7 @@ class Island : public GlassPopup {
 public:
     enum class View { None, Idle, Compact, Hud, Banner, Expanded, Drop, Capture };
     enum class Page { Media, Shelf, Notices, Timer };
-    enum class Hud { Volume, Brightness, Layout, CapsLock, Info }; // Info — значок «текст» и подпись («Текст скопирован»)
+    enum class Hud { Volume, Brightness, Layout, CapsLock, Info }; // Info — значок и подпись («Текст скопирован», «Скопировано»)
     enum class BannerKind { Notice, Track, Download, Screenshot, Charging, LowBattery, TimerDone, Shelf };
     enum class Act { None, Media, Timer, Stopwatch, Download, Privacy };
 
@@ -57,36 +59,74 @@ public:
     void downloadsChanged();
     void privacyChanged();
     void powerChanged();
-    void showHud(Hud kind, float level, bool muted, const std::wstring& text);
+    // icon — значок сообщения (Hud::Info): «Скопировано» — копия, «Сохранено» — папка
+    void showHud(Hud kind, float level, bool muted, const std::wstring& text, IslandIcon icon = IslandIcon::TextScan);
     // ours — свой снимок (ui/CaptureOverlay): путь как есть, подпись — куда сохранён; иначе — снимок «Ножниц»
     void screenshotSaved(const std::wstring& path, bool ours = false, const std::wstring& where = {});
-    // «Снимок экрана» (App, ui/CaptureOverlay): панель режимов вместо всего остального — область, окно, экран, запись экрана,
-    // запись области (mode 0…4), таймер (0, 5, 10 с), «Параметры»; countdown — отсчёт таймера перед снимком (секунд всего);
-    // captureEnd — панели нет
-    void captureBar(int mode, int timer);
-    // Плашка снимка «вживую» [≈ Kadr]: все инструменты и действия сразу (макет 04.11); recent — сколько недавних снимков
-    void captureLive(int recent, bool styleOpen = false);
+    // Плашка снимка «вживую» [≈ Kadr; дизайн пользователя 04.11] (ui/IslandLive.cpp): все инструменты и действия сразу, окошки
+    // (цвет и толщина, фигуры, размытие, «⋯», цензура, запись, недавние) выплёскиваются из своих кнопок (render/LiquidMorph.h).
+    // Состояние разметки — от App (LiveState), нажатия — onLiveAction
+    enum class LiveAction {
+        Tool, Color, Width, TextStyle, BlurStrength, Censor, Undo, Redo, Close, Recent, Record, RecordAudio, RecordMic, Pin, Ocr, Translate,
+        Save, SaveAs, Copy, SaveTo, Loupe
+    };
+    struct LiveThumb {
+        std::vector<uint8_t> pbgra; // премультиплицированная альфа
+        UINT w = 0, h = 0;
+        std::wstring caption;       // «14:05»
+    };
+    struct LiveState {
+        int tool = 0;               // MarkupDoc::Tool
+        int blurKind = 0;           // MarkupDoc::BlurKind
+        int color = 0;              // номер в палитре плашки (−1 — не из неё)
+        Color colorValue{1, 0.271f, 0.227f, 1};
+        int width = 1;              // 0…2
+        int textStyle = 0;          // 0…3 — без фона, фон, обводка, выноска
+        int blurStrength = 1;       // 0…2
+        int censor = 0;             // 0…3 — без цензуры, лёгкая, жёсткая, полная
+        bool canUndo = false, canRedo = false;
+        bool translated = false;    // перевод показан
+        bool busy = false;          // распознаёт или переводит
+        bool recordAudio = true, recordMic = false;
+        int saveTo = 0;             // 0 — «Снимки экрана», 1 — рабочий стол, 2 — документы
+        bool loupe = false;         // лупа у курсора
+        bool operator==(const LiveState& o) const {
+            return tool == o.tool && blurKind == o.blurKind && color == o.color && colorValue.r == o.colorValue.r && colorValue.g == o.colorValue.g &&
+                   colorValue.b == o.colorValue.b && width == o.width && textStyle == o.textStyle && blurStrength == o.blurStrength && censor == o.censor &&
+                   canUndo == o.canUndo && canRedo == o.canRedo && translated == o.translated && busy == o.busy && recordAudio == o.recordAudio &&
+                   recordMic == o.recordMic && saveTo == o.saveTo && loupe == o.loupe;
+        }
+    };
+    static const Color kLivePalette[6]; // красный, оранжевый, жёлтый, зелёный, синий, белый
+    void captureLive(const LiveState& s);       // показать плашку
+    void captureLiveState(const LiveState& s);  // обновить (разметка поменялась)
+    void captureLiveRecents(const std::vector<LiveThumb>& thumbs); // «Недавние»: миниатюры, новые первыми
+    bool livePopoverOpen() const;
+    bool closeLivePopover();                    // Esc и нажатие по замёрзшему экрану: окошко открыто — закрыть (true)
+    void toggleLivePopover(int kind);           // клавиши: Ctrl+H — недавние (kind — как у testLiveOpen)
+    void liveToast(const std::wstring& text);   // сообщение под плашкой («Распознаю текст…», «Скрыто: 3») — пока идёт снимок
+    std::function<void(LiveAction, int value)> onLiveAction;
+    void testLivePop(bool opening, float t);    // снимки по кадрам: окошко цвета через t с после нажатия
+    void testLiveOpen(int kind);                // снимок макета: окошко kind (1 — цвет, 2 — фигуры … 7 — недавние) открыто
+    // Кнопки плашки «вживую» — номера Hit::Button; пункты открытого окошка — kLivePopBase + номер
+    enum LiveId : int {
+        kLiveSelect = 1, kLiveArrow, kLiveShapes, kLivePen, kLiveText, kLiveStep, kLiveBlur, kLiveMore, kLiveWell, kLiveCensor, kLiveUndo, kLiveRedo,
+        kLiveClose, kLiveRecents, kLiveRecord, kLivePin, kLiveOcr, kLiveTranslate, kLiveSave, kLiveSaveAs, kLiveCopy, kLiveIds, kLivePopBase = 100
+    };
+    void testLiveClick(int id) { liveClick(id); } // самопроверка: нажатие кнопки плашки (те же пути, что у мыши)
+    bool testLivePopover() const { return livePopoverOpen(); }
+    const LiveState& testLiveState() const { return live_; }
     // Идёт запись экрана: остров — красная точка, время и «стоп» (пока не recordEnded); нажатие на «стоп» — onRecordStop
     void recordStarted();
     void recordEnded();
     bool recording() const { return capture_.recording; }
-    // Область выделена — справа в панели выезжает «Снять» (подсказка уходит); снять больше нечего — уезжает обратно
-    void captureReady(bool on);
-    void captureCountdown(double seconds);
-    void captureEnd();
-    bool captureShown() const { return capture_.on; }
-    bool testCaptureReady() const { return capture_.ready; }
+    void captureEnd(); // плашки снимка больше нет (запись, если идёт, — остаётся)
     // Окна острова — не на снимке экрана (WDA_EXCLUDEFROMCAPTURE), пока снимают; потом — как велит screenCapture
     void setCaptureExcluded(bool on);
-    std::function<void(int mode)> onCaptureMode;
-    std::function<void(int seconds)> onCaptureTimer;
-    std::function<void(POINT screen)> onCaptureOptions;
-    std::function<void()> onCaptureCancel;
-    std::function<void()> onCaptureShoot; // «Снять» / «Записать»
     std::function<void()> onRecordStop;   // «Стоп» записи экрана
-    // Баннер снимка [≈ миниатюра снимка у Mac]: нажатие — «Разметка», кнопки — «Скопировать текст» и «⋯» (закрепить, в
-    // Проводнике, на полку, удалить); у записи экрана — как раньше: открыть, в Проводнике, на полку
-    std::function<void(const std::wstring& path)> onShotMarkup, onShotText, onShotPin;
+    // Баннер снимка [≈ миниатюра снимка у Mac]: нажатие — открыть, кнопки — «Скопировать текст» и «⋯» (закрепить, в
+    // Проводнике, на полку, удалить); у записи экрана — открыть, в Проводнике, на полку
+    std::function<void(const std::wstring& path)> onShotText, onShotPin;
     void openPage(Page page, bool focus = false);
     void openStopwatch();          // Пункт управления → «Секундомер»: сразу идёт, страница таймера раскрыта
     void toggleFromKeyboard();
@@ -99,6 +139,7 @@ public:
     void keepOnTop(const char* why);               // окна острова — снова над всеми «поверх всех»
 
     std::function<void(HMONITOR, float px)> onGapChanged;            // место посередине строки меню (0 — не нужно)
+    std::function<Backdrop*(HMONITOR)> backdropFor;                  // рабочий стол под окном: стекло окошка цвета плашки снимка
     std::function<void(const std::wstring& appId)> onOpenApp;        // программа музыки или уведомления — вперёд
     std::function<void(const std::wstring& aumid)> onNoticeApp;      // программа впервые прислала уведомление (не в самопроверке)
     std::function<void(const Notice&)> onOpenNotice;                 // нажали на уведомление — открыть то, на что оно ведёт
@@ -296,9 +337,7 @@ private:
     void drawTimerPage(ID2D1DeviceContext* d2d, const RectF& r, float q);
     void drawDrop(ID2D1DeviceContext* d2d, const RectF& r, float q);
     void drawCapture(ID2D1DeviceContext* d2d, const RectF& r, float q, int sub);
-    // Кнопки панели снимка: 0 — закрыть, 1…3 — режимы снимка, 4 — таймер, 5 — «Параметры», 6 — «Снять» / «Записать»,
-    // 7…8 — запись экрана и области (отсчёт: 0 — отменить; запись: 0 — «стоп»)
-    std::vector<RectF> captureButtons(const RectF& r, int sub) const;
+    RectF recordStopButton(const RectF& r) const; // запись экрана: «стоп» у правого торца
     void collectGlass(std::vector<GlassItem>& out);
     void glassForLayer(const Layer& l, const RectF& r, float q, std::vector<GlassItem>& out);
     std::vector<RectF> buttonRects(const RectF& r, Page page) const; // кнопки страницы (px содержимого)
@@ -623,6 +662,7 @@ private:
         Hud kind = Hud::Volume;
         float level = 0;
         bool muted = false;
+        IslandIcon icon = IslandIcon::TextScan; // значок сообщения (Info)
         std::wstring text;
         std::wstring prevText;     // прежняя подпись (другой язык): тает, пока новая проявляется
         double hold = 0;
@@ -656,40 +696,91 @@ private:
     std::wstring shotWhere_;       // подпись баннера своего снимка: «Сохранён в …» / «Скопирован в буфер обмена»
     ComPtr<ID2D1Bitmap1> shotBitmap_;
     struct {
-        bool on = false;           // панель снимка на острове
-        int mode = 0, timer = 0;
-        bool counting = false;     // идёт отсчёт таймера
-        bool ready = false;        // область выделена — кнопка «Снять»
-        ULONGLONG end = 0;         // когда снимок (GetTickCount64)
-        double total = 0;          // отсчёт всего, с
+        bool on = false;           // плашка снимка на острове
         bool recording = false;    // идёт запись экрана
         ULONGLONG recordStart = 0; // когда началась (GetTickCount64)
         bool live = false;         // плашка «вживую»: инструменты и действия сразу
-        int tool = 0, recent = 0;  // выбранный инструмент, недавних снимков
-        bool styleOpen = false;    // выдвинут ряд цвета и толщины
     } capture_;
-    // Плашка «вживую»: что где (рисует drawCapture — подложки плоские, стекла нет)
-    enum class LiveKind { Group, Tool, Icon, Label, Well, Recents, Divider, Swatch, Segment };
+    enum class LiveKind { Group, Tool, Icon, Label, Well, Recents, Divider };
     struct LiveItem {
         LiveKind kind = LiveKind::Icon;
         RectF r;
+        int id = 0;
         const char* symbol = nullptr;
         std::wstring label;
-        bool selected = false, primary = false, dim = false, muted = false, variants = false;
-        Color color{0, 0, 0, 0};   // точка и свотч цвета
-        float value = 0;           // толщина: колодец, сегмент
+        bool selected = false, primary = false, dim = false, active = false, variants = false;
+        Color color{0, 0, 0, 0};   // точка цвета
+        float value = 0;           // толщина
     };
     struct LiveBar {
         std::vector<LiveItem> items;
         float width = 0, height = 0;
     };
+    enum class LivePopKind { None, Style, Shapes, Blur, More, Censor, Record, Recents };
+    enum class PopKind { Swatch, Track, Segment, Item, Toggle, Button, Header, Thumb, Sep };
+    struct PopItem {
+        PopKind kind = PopKind::Item;
+        RectF r;
+        LiveAction action = LiveAction::Tool;
+        int value = 0;
+        const char* symbol = nullptr;
+        std::wstring label, sub, key;
+        bool selected = false;
+        Color color{0, 0, 0, 0};
+        float metric = 0;          // сегмент толщины: толщина полоски, pt
+        bool hoverable() const { return kind == PopKind::Swatch || kind == PopKind::Segment || kind == PopKind::Item || kind == PopKind::Toggle || kind == PopKind::Button || kind == PopKind::Thumb; }
+    };
+    struct LivePop {
+        LivePopKind kind = LivePopKind::None;
+        RectF anchor, rect;        // кнопка и окошко (раскрытое)
+        float radius = 0;
+        std::vector<PopItem> items;
+    };
+    struct PopSlot {
+        LivePopKind kind = LivePopKind::None;
+        int anchor = 0;            // номер кнопки, из которой выплёскивается
+        Spring p{0};               // 0 — в кнопке, 1 — раскрыто
+        Spring opening{1};         // ход: 1 — открывается, 0 — закрывается (у движка разные траектории)
+    };
+    LiveState live_;
+    PopSlot pop_[2];               // [0] — открытое (или открывается), [1] — закрывается (сменили окошко)
+    int liveShape_ = 5, liveBlur_ = 0, liveMore_ = 12; // что показывают кнопки с вариантами: фигура, размытие, инструмент «⋯»
+    std::array<Spring, kLiveIds> liveHover_;  // наведение на кнопки плашки
+    std::array<Spring, 48> popHover_;         // на пункты окошка
+    int liveHot_ = 0;              // кнопка под курсором
+    ULONGLONG liveHotSince_ = 0;   // с какого времени (подсказка — после liveTipDelay)
+    int liveTipId_ = 0;            // подсказка какой кнопки
+    Spring liveTip_{0};
+    std::wstring liveToastText_;   // сообщение под плашкой (вместо подсказки) — до liveToastUntil_
+    ULONGLONG liveToastUntil_ = 0;
+    Spring liveToastK_{0};
+    std::vector<ComPtr<ID2D1Bitmap1>> liveThumbs_; // миниатюры недавних
+    std::vector<std::wstring> liveCaptions_;       // и их подписи (время)
+    bool liveBackdrop_ = false;    // окну дан рабочий стол под ним (place)
+    bool liveLogged_ = false;      // кнопки плашки — в журнале (один раз за снимок)
     LiveBar liveBar(const RectF& r) const;
+    const LiveItem* liveItem(const LiveBar& bar, int id) const;
+    LivePop livePopLayout(const LiveBar& bar, LivePopKind kind, int anchor) const;
+    LiquidMorph livePopNow(const LivePop& pop, const PopSlot& slot) const;
+    bool livePopShown(int slot = 0) const;     // окошко видно: его кнопка и оно — одно стекло
+    void openLivePop(LivePopKind kind, int anchor);
+    void liveClick(int id);
+    void livePopClick(const PopItem& it);
+    Hit liveHit(const RectF& r, POINT p) const;
+    void liveGlass(const RectF& r, float q, std::vector<GlassItem>& out);
+    void drawLiveBar(ID2D1DeviceContext* d2d, const RectF& r, float q);
+    void drawLivePop(ID2D1DeviceContext* d2d);
+    void drawLivePopSlot(ID2D1DeviceContext* d2d, const LiveBar& bar, int slot);
+    void drawLiveTip(ID2D1DeviceContext* d2d);
+    void drawLivePopGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, float gap, const IslandShape::Params& shape);
+    BackdropView livePopBackdrop(const BackdropView& bg, const IslandShape::Params& shape);
+    bool liveTick(double dt);
+    std::vector<RECT> livePopHitRects() const;
+    std::wstring liveTip(int id) const;
+    bool liveTipCapsule(const LiveBar& bar, std::wstring& text, float& cx, float& shown) const; // что под плашкой: сообщение или подсказка
     void symbol(ID2D1DeviceContext* d2d, const char* name, float x, float y, float size, D2D1_COLOR_F c, bool bold = false);
     bool shotIsVideo(const Banner& b) const;   // баннер снимка — запись экрана (видео), а не картинка
     void shotMenu(const std::wstring& path, POINT screen); // «⋯» баннера снимка
-    Spring captureReady_{0};       // «Снять» выезжает (0…1): ширина кнопки, сдвиг «Параметров» и таймера, уход подсказки
-    float shotButtonWidth() const;
-    bool recordMode() const { return capture_.mode >= 3; } // режим панели — запись
 
     // Окно-полоса у края (простой «при наведении», приём файлов, буфер обмена)
     HWND edge_ = nullptr;
@@ -698,6 +789,10 @@ private:
 
     // Стекло: чёрный фон для шейдера (сквозь кнопки видно чёрный вырез)
     ComPtr<ID3D11ShaderResourceView> blackSrv_;
+    // Окошко цвета плашки «вживую»: рабочий стол под окном с нарисованным островом — фон его стекла (livePopBackdrop)
+    ComPtr<ID3D11Texture2D> popBg_;
+    ComPtr<ID3D11RenderTargetView> popBgRtv_;
+    ComPtr<ID3D11ShaderResourceView> popBgSrv_;
     std::map<std::wstring, ComPtr<IDWriteTextLayout>> textCache_;
     // Бегущая строка — картинкой: Direct2D ставит текст на целые пиксели, и строка ехала ступеньками (0.45 px за кадр — кадр
     // стоит, кадр прыгает на пиксель); картинка с дробным сдвигом едет ровно

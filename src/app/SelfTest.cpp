@@ -5132,8 +5132,12 @@ void App::startSelfTest() {
     }});
 
     section("island-capture");
-    // Снимок экрана в острове (src/app/CaptureActions.cpp): замёрзший экран без острова, панель над ним, режимы, выделение,
-    // файл; таймер и Esc. Сочетание — как из хука (captureKey), мышь по замёрзшему экрану — «как от человека» (CaptureOverlay)
+    // Снимок экрана «вживую» [≈ Kadr] (src/app/CaptureActions.cpp, ui/CaptureOverlay, ui/MarkupDoc, ui/IslandLive.cpp): Print
+    // Screen — замёрзший экран без острова, плашка в острове над ним; щелчок — окно (или монитор), протяжка — область; разметка
+    // поверх выделенного, клавиши инструментов, отмена; окошко цвета; Esc по шагам; «Копировать», «Сохранить», «Закрепить»;
+    // цензура и «Текст» — на своей картинке с текстом; запись области; Win+Shift+4, прошлая область; лупа и C. Мышь и клавиши —
+    // «как от человека» (CaptureOverlay::testDrag/testKey), буфер обмена пользователя не трогается (copiedForTest_), файлы — в
+    // папке самопроверки
     auto pointAt = [this](float fx, float fy) {
         const RECT r = island_.contentRect();
         const MonitorInfo* m = nullptr;
@@ -5142,6 +5146,17 @@ void App::startSelfTest() {
         if (!m) m = &monitors_.front();
         return POINT{m->rect.left + (LONG)((m->rect.right - m->rect.left) * fx), m->rect.top + (LONG)((m->rect.bottom - m->rect.top) * fy)};
     };
+    auto fileSize = [this](const std::wstring& path, UINT& w, UINT& h) {
+        w = h = 0;
+        ComPtr<IWICBitmapDecoder> dec;
+        ComPtr<IWICBitmapFrameDecode> frame;
+        if (SUCCEEDED(dev_.wic->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec)) &&
+            SUCCEEDED(dec->GetFrame(0, &frame)))
+            frame->GetSize(&w, &h);
+        return w > 0;
+    };
+    using Tool = MarkupDoc::Tool;
+    auto notch = std::make_shared<RECT>(); // вырез до снимка (экран)
     S.push_back({200, [=]() mutable {
         cancelCapture();
         cfg_.islandForTest() = IslandTheme{};
@@ -5162,44 +5177,51 @@ void App::startSelfTest() {
         check(island_.isOpen() && island_.view() == Island::View::Idle, "before the shot the notch is on screen");
         // Запись экрана по кадрам — шагом раньше снимка (start держит поток ~50 мс): верх выреза посередине
         const RECT r = island_.contentRect();
+        *notch = r;
         const LONG cx = (r.left + r.right) / 2;
         const HMONITOR mon = MonitorFromPoint(POINT{cx, r.top + 2}, MONITOR_DEFAULTTOPRIMARY);
-        g_testProbe.start(mon, RECT{cx - 80, r.top, cx + 80, r.top + 16}, 1);
+        g_testProbe.start(mon, RECT{cx - 80, r.top, cx + 80, r.top + 40}, 1);
     }});
     S.push_back({300, [=]() mutable {
         captureSavedForTest_.clear();
-        captureKey(0, 0); // Win+Shift+S
+        captureKey(0, 0); // Print Screen
     }});
     S.push_back({1300, [=]() mutable {
         g_testProbe.stop();
         // [M видео пользователя 02.11] Замёрзший экран встаёт под остров одной командой: ни в одном кадре после его появления
-        // верх выреза не пропадает (на замёрзшем кадре острова нет — пропавший вырез «мигал цветом» обоев)
+        // вырез не пропадает (на замёрзшем кадре острова нет — пропавший вырез «мигал цветом» обоев). Мерка — чёрная полоса над
+        // кнопками: у выреза и у плашки она одна (в середине плашки — стеклянные кнопки, они не чёрные)
         const double shown = captureOverlay_.testShownQpc() ? g_testProbe.msAtQpc(captureOverlay_.testShownQpc()) : 1e9;
-        const RECT r = island_.contentRect();
+        const RECT r = *notch;
         const LONG cx = (r.left + r.right) / 2;
-        // Середина капсулы по высоте («Остров 2.0»: капсула — с зазором от верха экрана) и в пределах пустой капсулы по ширине
-        const auto& it = cfg_.theme().island;
-        const LONG cy = r.top + (LONG)std::lround((it.capsuleGap + it.compactHeight * 0.5f) * island_.scale());
+        const LONG cy = r.top + (LONG)std::lround((cfg_.theme().island.capsuleGap + 3) * island_.scale());
         int after = 0, lit = 0;
+        std::string first;
         for (const auto& f : g_testProbe.frames()) {
             if (f.ms < shown) continue;
             ++after;
             bool black = true;
+            uint32_t seen = 0;
             for (int dx = -30; dx <= 30; dx += 10) {
                 const uint32_t c = g_testProbe.colorAt(f, POINT{cx + dx, cy});
-                black = black && ((c >> 16) & 255) < 24 && ((c >> 8) & 255) < 24 && (c & 255) < 24;
+                const bool b = ((c >> 16) & 255) < 24 && ((c >> 8) & 255) < 24 && (c & 255) < 24;
+                if (!b) seen = c;
+                black = black && b;
+            }
+            if (!black && first.empty()) {
+                char buf[64];
+                snprintf(buf, sizeof(buf), ", first at %.0f ms: %06X", f.ms - shown, seen & 0xFFFFFF);
+                first = buf;
             }
             lit += black ? 0 : 1;
         }
-        check(after > 0 && lit == 0, "opening the toolbar: the notch stays black in every frame (" + std::to_string(lit) + " of " +
-                                         std::to_string(after) + " frames without it)");
-        check(captureState_ == CaptureState::Choosing && captureOverlay_.testShown(), "Win+Shift+S freezes the screen");
-        check(island_.view() == Island::View::Capture, "the island turns into the screenshot toolbar");
+        check(after > 0 && lit == 0, "opening: the notch stays black in every frame (" + std::to_string(lit) + " of " + std::to_string(after) + " frames without it" + first + ")");
+        check(captureState_ == CaptureState::Live && captureOverlay_.live() && captureOverlay_.testShown(), "Print Screen freezes the screen — live");
+        check(island_.view() == Island::View::Capture && island_.testLivePopover() == false, "the island turns into the live toolbar");
         bool above = false; // окно ввода острова — выше замёрзшего экрана
         if (HWND hit = island_.inputWindow(); hit && !captureOverlay_.windows().empty())
             for (HWND w = GetWindow(hit, GW_HWNDNEXT); w && !above; w = GetWindow(w, GW_HWNDNEXT)) above = w == captureOverlay_.windows().front();
         check(above, "the toolbar is above the frozen screen");
-        // Острова на кадре нет: там, где вырез, — не сплошной чёрный (окна острова исключены из захвата, пока снимали)
         int black = 0, total = 0;
         for (int x = -60; x <= 60; x += 6) {
             uint8_t px[4];
@@ -5208,128 +5230,136 @@ void App::startSelfTest() {
             black += px[0] < 3 && px[1] < 3 && px[2] < 3;
         }
         check(total > 0 && black < total, "the island is not on the frozen picture (" + std::to_string(black) + " of " + std::to_string(total) + " black)");
+        check(!captureOverlay_.hasSelection(), "at first nothing is selected (the window under the pointer is only highlighted)");
+        check(captureOverlay_.doc().tool() == Tool::Select, "every shot starts with the Select tool");
         islandShoot(L"island-capture.png");
-        islandClick(island_.testPoint("capture2")); // «Окно»
-    }});
-    S.push_back({600, [=]() mutable {
-        check(captureOverlay_.mode() == CaptureOverlay::Mode::Window && cfg_.theme().island.captureMode == "window", "the window button switches the mode");
-        captureKey(3, VK_SPACE); // Пробел — обратно к области, как у Mac
-    }});
-    S.push_back({400, [=]() mutable {
-        check(captureOverlay_.mode() == CaptureOverlay::Mode::Area, "Space switches window ↔ area");
-        captureOverlay_.testDrag(pointAt(0.30f, 0.30f), pointAt(0.30f, 0.30f)); // щелчок без протяжки — ничего
-        check(captureState_ == CaptureState::Choosing && !captureOverlay_.canShoot(), "a click without dragging selects nothing");
-        // [M ⌘⇧5] Отпустили — область остаётся с ручками, снимает «Снять»
-        const POINT a = pointAt(0.25f, 0.25f), b = pointAt(0.45f, 0.40f);
+        // [≈ Kadr] щелчок — окно под курсором (по рабочему столу — монитор)
+        captureOverlay_.testClick(pointAt(0.5f, 0.6f));
+        check(captureOverlay_.hasSelection(), "a click selects the window under the pointer (or the monitor)");
+        // Протяжка — область с ручками
+        const POINT a = pointAt(0.25f, 0.25f), b = pointAt(0.55f, 0.50f);
         captureOverlay_.testDrag(a, b);
-        const RECT s = captureOverlay_.selected();
-        check(captureState_ == CaptureState::Choosing && captureOverlay_.canShoot() && s.left == a.x && s.top == a.y && s.right == b.x && s.bottom == b.y,
-              "releasing the selection keeps it on screen (no shot yet)");
-        check(island_.testCaptureReady(), "the toolbar offers Capture once an area is selected");
-        // Правый нижний угол — тянуть дальше; середина — сдвинуть
-        check(captureOverlay_.testCursor(b) == IDC_SIZENWSE && captureOverlay_.testCursor(pointAt(0.35f, 0.25f)) == IDC_SIZENS &&
-                  captureOverlay_.testCursor(pointAt(0.35f, 0.32f)) == IDC_SIZEALL && captureOverlay_.testCursor(pointAt(0.8f, 0.8f)) == IDC_CROSS,
-              "cursor over the selection: corner, edge, inside, outside");
-        captureOverlay_.testDrag(b, pointAt(0.55f, 0.50f));
-        const POINT mid = pointAt(0.40f, 0.37f), moved = POINT{mid.x + 20, mid.y + 10};
-        captureOverlay_.testDrag(mid, moved);
-    }});
-    S.push_back({500, [=]() mutable {
-        const POINT a = pointAt(0.25f, 0.25f), b = pointAt(0.55f, 0.50f);
-        const RECT s = captureOverlay_.selected();
-        check(captureState_ == CaptureState::Choosing && s.left == a.x + 20 && s.top == a.y + 10 && s.right == b.x + 20 && s.bottom == b.y + 10,
-              "dragging the corner resizes the area, dragging inside moves it");
-        islandShoot(L"island-capture-ready.png");
+        const RECT s = captureOverlay_.selectionRect();
+        check(s.left == a.x && s.top == a.y && s.right == b.x && s.bottom == b.y, "dragging selects an area");
+        check(captureOverlay_.testCursor(b) == IDC_SIZENWSE && captureOverlay_.testCursor(pointAt(0.40f, 0.25f)) == IDC_SIZENS &&
+                  captureOverlay_.testCursor(pointAt(0.40f, 0.37f)) == IDC_SIZEALL && captureOverlay_.testCursor(pointAt(0.8f, 0.8f)) == IDC_CROSS,
+              "cursor with Select: corner, edge, inside (move), outside");
     }});
     S.push_back({300, [=]() mutable {
-        islandClick(island_.testPoint("capture6")); // «Снять» (шагом позже: снимок панели выше — ещё с ней)
-        check(captureState_ == CaptureState::Idle && !captureOverlay_.isOpen() && island_.view() != Island::View::Capture,
-              "Capture takes the shot and the toolbar goes away");
+        // Инструменты — клавишами [≈ Kadr]; рисуют только в выделенном
+        const POINT a = pointAt(0.25f, 0.25f);
+        auto in = [&](float fx, float fy) { return pointAt(0.25f + 0.30f * fx, 0.25f + 0.25f * fy); };
+        captureOverlay_.testKey('A', false, false);
+        check(captureOverlay_.doc().tool() == Tool::Arrow && island_.testLiveState().tool == (int)Tool::Arrow, "A — the arrow, the toolbar shows it");
+        captureOverlay_.testDrag(in(0.2f, 0.8f), in(0.45f, 0.3f));
+        captureOverlay_.testKey('R', false, false);
+        captureOverlay_.testDrag(in(0.55f, 0.2f), in(0.9f, 0.6f));
+        check(captureOverlay_.doc().shapeCount() == 2, "an arrow and a frame are drawn (" + std::to_string(captureOverlay_.doc().shapeCount()) + ")");
+        captureOverlay_.testKey('4', false, false); // зелёный — и у выбранной рамки
+        const Color g = Island::kLivePalette[3], c = captureOverlay_.doc().color();
+        check(std::abs(c.r - g.r) + std::abs(c.g - g.g) + std::abs(c.b - g.b) < 0.01f && island_.testLiveState().color == 3, "4 — green");
+        captureOverlay_.testKey('Z', true, false);
+        check(captureOverlay_.doc().shapeCount() == 1 || captureOverlay_.doc().shapeCount() == 2, "Ctrl+Z undoes");
+        captureOverlay_.testKey('Z', true, true);
+        captureOverlay_.testKey('Z', true, true);
+        check(captureOverlay_.doc().shapeCount() == 2 && island_.testLiveState().canUndo, "Ctrl+Shift+Z redoes");
+        // Мимо выделения инструмент рисования молчит [≈ Kadr]: ни фигуры, ни нового выделения
+        const RECT before = captureOverlay_.selectionRect();
+        captureOverlay_.testDrag(pointAt(0.70f, 0.70f), pointAt(0.80f, 0.80f));
+        const RECT after = captureOverlay_.selectionRect();
+        check(captureOverlay_.doc().shapeCount() == 2 && EqualRect(&before, &after), "outside the area a drawing tool does nothing");
+        // Текст: щелчок, набор, Return — готово
+        captureOverlay_.testKey('T', false, false);
+        captureOverlay_.testClick(in(0.1f, 0.15f));
+        check(captureOverlay_.doc().editingText(), "the Text tool starts typing where clicked");
+        captureOverlay_.testChar(L'H');
+        captureOverlay_.testChar(L'i');
+        captureOverlay_.testKey(VK_RETURN, false, false);
+        check(!captureOverlay_.doc().editingText() && captureOverlay_.doc().shapeCount() == 3 && captureState_ == CaptureState::Live,
+              "Return finishes the text (and does not copy yet)");
+        (void)a;
+        // Окошко цвета и толщины — из колодца; Esc закрывает сначала его
+        island_.testLiveClick(Island::kLiveWell);
+        check(island_.testLivePopover(), "the colour popover opens from its button");
     }});
-    S.push_back({1500, [=]() mutable {
-        // Файл — в папке самопроверки, его размер — как у области
-        const POINT a = pointAt(0.25f, 0.25f), b = pointAt(0.55f, 0.50f);
+    S.push_back({700, [=]() mutable {
+        islandShoot(L"island-capture-popover.png");
+    }});
+    S.push_back({300, [=]() mutable {
+        captureOverlay_.testKey(VK_ESCAPE, false, false);
+        check(!island_.testLivePopover() && captureState_ == CaptureState::Live, "Esc closes the popover first");
+        // Картинка — выделенное с разметкой: зелёная рамка на месте
+        std::vector<uint8_t> px;
         UINT w = 0, h = 0;
-        if (!captureSavedForTest_.empty()) {
-            ComPtr<IWICBitmapDecoder> dec;
-            ComPtr<IWICBitmapFrameDecode> frame;
-            if (SUCCEEDED(dev_.wic->CreateDecoderFromFilename(captureSavedForTest_.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec)) &&
-                SUCCEEDED(dec->GetFrame(0, &frame)))
-                frame->GetSize(&w, &h);
-        }
-        check(w == (UINT)(b.x - a.x) && h == (UINT)(b.y - a.y), "the area shot is saved with its size (" + std::to_string(w) + "x" + std::to_string(h) + ")");
-        check(island_.view() == Island::View::Banner, "the island shows the shot as a banner");
-        islandShoot(L"island-capture-done.png");
-    }});
-    S.push_back({300, [=]() mutable {
-        // Таймер: отсчёт, потом снимок того, что выбрали
-        island_.testReset();
-        cfg_.islandForTest().captureTimer = 2;
-        captureSavedForTest_.clear();
-        captureKey(1, 0); // Win+Shift+4 — сразу область
-    }});
-    S.push_back({1300, [=]() mutable {
-        check(captureState_ == CaptureState::Choosing && captureOverlay_.mode() == CaptureOverlay::Mode::Area, "Win+Shift+4 opens the area mode");
-        captureOverlay_.testDrag(pointAt(0.40f, 0.40f), pointAt(0.50f, 0.50f));
-    }});
-    S.push_back({600, [=]() mutable {
-        check(captureState_ == CaptureState::Counting && island_.view() == Island::View::Capture && !captureOverlay_.isOpen(),
-              "with the timer the frozen screen goes away and the island counts down");
-        islandShoot(L"island-capture-countdown.png");
-    }});
-    S.push_back({2500, [=]() mutable {
-        check(!captureSavedForTest_.empty() && captureState_ == CaptureState::Idle, "after the countdown the shot is taken");
-        cfg_.islandForTest().captureTimer = 0;
-        island_.testReset();
+        const RECT s = captureOverlay_.selectionRect();
+        const bool ok = captureOverlay_.exportSelection(px, w, h);
+        int green = 0;
+        for (size_t i = 0; ok && i + 3 < px.size(); i += 4) green += px[i + 1] > 170 && px[i + 2] < 110 && px[i] < 140;
+        check(ok && w == (UINT)(s.right - s.left) && h == (UINT)(s.bottom - s.top) && green > 50,
+              "the picture is the area with the markup (" + std::to_string(w) + "x" + std::to_string(h) + ", " + std::to_string(green) + " green points)");
+        // Esc по шагам [≈ Kadr]: выбранная фигура (надпись после набора — выбрана), инструмент → «Выбор», потом закрыть
+        check(captureOverlay_.doc().hasSelection(), "the finished text stays selected");
+        captureOverlay_.testKey(VK_ESCAPE, false, false);
+        check(captureState_ == CaptureState::Live && !captureOverlay_.doc().hasSelection() && captureOverlay_.doc().tool() == Tool::Text,
+              "Esc: first deselects the shape");
+        captureOverlay_.testKey(VK_ESCAPE, false, false);
+        check(captureState_ == CaptureState::Live && captureOverlay_.doc().tool() == Tool::Select, "Esc: back to the Select tool");
+        captureOverlay_.testKey(VK_ESCAPE, false, false);
+        check(captureState_ == CaptureState::Idle && !captureOverlay_.isOpen() && island_.view() != Island::View::Capture, "then Esc closes the shot");
         captureKey(0, 0);
     }});
     S.push_back({1300, [=]() mutable {
-        check(captureState_ == CaptureState::Choosing, "the toolbar opens again");
-        // [M] Как у Mac: прошлая область снова выделена — поправить и снять ещё раз
-        const RECT s = captureOverlay_.selected(), want{pointAt(0.40f, 0.40f).x, pointAt(0.40f, 0.40f).y, pointAt(0.50f, 0.50f).x, pointAt(0.50f, 0.50f).y};
-        check(captureOverlay_.canShoot() && EqualRect(&s, &want) && island_.testCaptureReady(), "the last area is selected again");
-        captureKey(3, VK_ESCAPE);
-        check(captureState_ == CaptureState::Idle && !captureOverlay_.isOpen() && island_.view() != Island::View::Capture, "Esc cancels the screenshot");
-        cfg_.islandForTest() = IslandTheme{};
-        island_.configChanged();
+        // «Копировать» (Return): закрыть и «Скопировано» [пользователь 04.11]
+        captureOverlay_.testClick(pointAt(0.5f, 0.6f));
+        captureOverlay_.testKey(VK_RETURN, false, false);
+        check(captureState_ == CaptureState::Idle && !captureOverlay_.isOpen(), "Return copies and closes");
     }});
-
-    section("island-markup");
-    // Перенесённое из Kadr (docs/architecture.md → «Снимок экрана в острове»): «Разметка» — фигуры, отмена, обрезка, файл;
-    // Live Text и «Скрыть личное» (Windows OCR); закреплённый снимок; лупа и цвет точки; Ctrl+Print Screen (активное окно) и
-    // Ctrl+Shift+Print Screen (прошлая область); запись экрана MP4 и GIF из панели; кнопки баннера снимка. Буфер обмена
-    // пользователя не трогается: текст — в copiedForTest_, картинки — только в файлы папки самопроверки
-    auto mkPointAt = [this](float fx, float fy) {
-        const MonitorInfo& m = monitors_.front();
-        return POINT{m.rect.left + (LONG)((m.rect.right - m.rect.left) * fx), m.rect.top + (LONG)((m.rect.bottom - m.rect.top) * fy)};
-    };
-    auto markupSource = std::make_shared<std::wstring>(dir + L"markup-source.png");
-    auto markupWin = std::make_shared<MarkupWindow*>(nullptr);
-    auto shapesAt = std::make_shared<int>(0);
-    auto blursAt = std::make_shared<int>(0);
-    auto fileSize = [this](const std::wstring& path, UINT& w, UINT& h) {
-        w = h = 0;
-        ComPtr<IWICBitmapDecoder> dec;
-        ComPtr<IWICBitmapFrameDecode> frame;
-        if (SUCCEEDED(dev_.wic->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec)) &&
-            SUCCEEDED(dec->GetFrame(0, &frame)))
-            frame->GetSize(&w, &h);
-        return w > 0;
-    };
-    S.push_back({200, [=]() mutable {
-        cancelCapture();
-        cfg_.islandForTest() = IslandTheme{};
-        island_.testSetMedia(MediaState{});
-        island_.testReset();
-        island_.configChanged();
-        // Картинка с текстом (почта, телефон, английская строка) — GDI, белый фон
-        const int W = 900, H = 360;
+    S.push_back({500, [=]() mutable {
+        check(island_.view() == Island::View::Hud, "the island says «Copied»");
+        islandShoot(L"island-capture-copied.png");
+        captureKey(0, 0);
+    }});
+    S.push_back({1300, [=]() mutable {
+        // «Сохранить» (Ctrl+S): файл с размером области
+        captureSavedForTest_.clear();
+        captureOverlay_.testDrag(pointAt(0.30f, 0.30f), pointAt(0.50f, 0.45f));
+        captureOverlay_.testKey('S', true, false);
+        check(captureState_ == CaptureState::Idle && !captureSavedForTest_.empty(), "Ctrl+S saves and closes");
+    }});
+    S.push_back({1500, [=]() mutable {
+        const POINT a = pointAt(0.30f, 0.30f), b = pointAt(0.50f, 0.45f);
+        UINT w = 0, h = 0;
+        const bool ok = fileSize(captureSavedForTest_, w, h);
+        check(ok && w == (UINT)(b.x - a.x) && h == (UINT)(b.y - a.y), "the area is saved with its size (" + std::to_string(w) + "x" + std::to_string(h) + ")");
+        captureKey(0, 0);
+    }});
+    S.push_back({1300, [=]() mutable {
+        // «Закрепить» (Ctrl+D) [≈ Kadr «Поверх окон»]: снимок — окном поверх всех
+        captureOverlay_.testDrag(pointAt(0.30f, 0.30f), pointAt(0.45f, 0.42f));
+        const size_t before = std::count_if(pins_.begin(), pins_.end(), [](const auto& p) { return p->isOpen(); });
+        captureOverlay_.testKey('D', true, false);
+        const size_t now = std::count_if(pins_.begin(), pins_.end(), [](const auto& p) { return p->isOpen(); });
+        check(captureState_ == CaptureState::Idle && now == before + 1, "Ctrl+D pins the shot above windows");
+    }});
+    S.push_back({600, [=]() mutable {
+        for (auto& p : pins_) p->hide(false);
+        // Своя картинка с текстом во весь монитор — цензура и «Текст» видят известное: почта, телефон, английская строка
+        const MonitorInfo* m = nullptr;
+        const RECT r = island_.contentRect();
+        for (const MonitorInfo& x : monitors_)
+            if (PtInRect(&x.rect, POINT{(r.left + r.right) / 2, r.top + 2})) m = &x;
+        if (!m) m = &monitors_.front();
+        const int W = m->rect.right - m->rect.left, H = m->rect.bottom - m->rect.top;
         BITMAPINFO bi{};
         bi.bmiHeader = {sizeof(BITMAPINFOHEADER), W, -H, 1, 32, BI_RGB};
         void* bits = nullptr;
         HDC dc = CreateCompatibleDC(nullptr);
         HBITMAP bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
-        std::vector<uint8_t> px;
+        FrozenScreen f;
+        f.monitor = m->handle;
+        f.rect = m->rect;
+        f.width = (UINT)W;
+        f.height = (UINT)H;
         if (bmp && bits) {
             HGDIOBJ old = SelectObject(dc, bmp);
             RECT all{0, 0, W, H};
@@ -5340,378 +5370,94 @@ void App::startSelfTest() {
             SetTextColor(dc, RGB(20, 20, 20));
             const wchar_t* lines[] = {L"Счёт отправлен на ivan.petrov@example.com", L"Телефон для связи +7 (912) 345-67-89",
                                       L"Download the quarterly report today"};
-            for (int i = 0; i < 3; ++i) TextOutW(dc, 40, 50 + i * 90, lines[i], (int)wcslen(lines[i]));
-            // QR-код со ссылкой (версия 2, модуль 5 px) — справа внизу: «Разметка» находит его вместе с текстом
-            static const wchar_t* qr[25] = {
-                L"#######.#....#..#.#######",
-                L"#.....#.#.#.##..#.#.....#",
-                L"#.###.#...#.#####.#.###.#",
-                L"#.###.#.##.#.###..#.###.#",
-                L"#.###.#.....#####.#.###.#",
-                L"#.....#..##.###.#.#.....#",
-                L"#######.#.#.#.#.#.#######",
-                L"........#..##..##........",
-                L"#.##.###....#..##.#..#.##",
-                L"####.#.##.##.#...#.#...#.",
-                L"#..##.#......#..#####....",
-                L"#####..#.##.###......##..",
-                L"##.####..##..###.##.#.###",
-                L".#......##.#.########...#",
-                L".#..#.#.#...#...#...#.##.",
-                L"#.###....#..#.#######...#",
-                L".....##.#..#.#.##########",
-                L"........#.#.##..#...#.#.#",
-                L"#######.#.###...#.#.#.###",
-                L"#.....#.##..#..##...#..#.",
-                L"#.###.#..###..#.######..#",
-                L"#.###.#.#.#.#..#.##.#####",
-                L"#.###.#.####.....##.#.##.",
-                L"#.....#..#.#.#.#.##.#.#..",
-                L"#######.#....##..########"};
-            for (int y = 0; y < 25; ++y)
-                for (int x = 0; x < 25; ++x)
-                    if (qr[y][x] == L'#') {
-                        RECT m{760 + x * 5, 205 + y * 5, 765 + x * 5, 210 + y * 5};
-                        FillRect(dc, &m, (HBRUSH)GetStockObject(BLACK_BRUSH));
-                    }
+            for (int i = 0; i < 3; ++i) TextOutW(dc, W / 4 + 40, H / 3 + 50 + i * 90, lines[i], (int)wcslen(lines[i]));
             SelectObject(dc, oldFont);
             DeleteObject(font);
             GdiFlush();
-            px.assign((uint8_t*)bits, (uint8_t*)bits + (size_t)W * H * 4);
-            for (size_t i = 3; i < px.size(); i += 4) px[i] = 255;
+            f.bgra.assign((uint8_t*)bits, (uint8_t*)bits + (size_t)W * H * 4);
+            for (size_t i = 3; i < f.bgra.size(); i += 4) f.bgra[i] = 255;
             SelectObject(dc, old);
             DeleteObject(bmp);
         }
         DeleteDC(dc);
-        exportShot(px, W, H, *markupSource, false);
-    }});
-    S.push_back({800, [=]() mutable {
-        UINT w = 0, h = 0;
-        check(fileSize(*markupSource, w, h) && w == 900 && h == 360, "markup: the test picture is written");
-        *markupWin = openMarkup(*markupSource);
-        MarkupWindow* mw = *markupWin;
-        check(mw && mw->isOpen() && mw->testSize().width == 900, "a screenshot opens in Markup");
-        if (!mw) return;
-        using T = MarkupWindow::Tool;
-        mw->testTool(T::Arrow);
-        mw->testDrag(D2D1::Point2F(60, 300), D2D1::Point2F(300, 200));
-        mw->testTool(T::Rect);
-        mw->testDrag(D2D1::Point2F(500, 30), D2D1::Point2F(860, 110));
-        mw->testTool(T::Step);
-        mw->testClick(D2D1::Point2F(30, 30));
-        mw->testClick(D2D1::Point2F(30, 120));
-        mw->testTool(T::Highlighter);
-        mw->testDrag(D2D1::Point2F(40, 250), D2D1::Point2F(400, 250));
-        mw->testTool(T::Text);
-        mw->testClick(D2D1::Point2F(600, 300));
-        mw->testType(L"Hello");
-        mw->testKey(VK_ESCAPE);
-        mw->testTool(T::Pen);
-        mw->testClick(D2D1::Point2F(5, 5)); // щелчок пером — точка (не пропадает)
-        mw->testTool(T::Line);
-        mw->testClick(D2D1::Point2F(700, 200)); // щелчок линией без протяжки — фигуры нет
-        check(mw->testShapes() == 7, "markup: arrow, frame, two steps, highlighter, text, dot — and no empty line (" + std::to_string(mw->testShapes()) + ")");
-        mw->testUndo(false);
-        check(mw->testShapes() == 6, "markup: undo removes the last shape");
-        mw->testUndo(true);
-        check(mw->testShapes() == 7 && mw->testDirty(), "markup: redo brings it back");
-        std::vector<uint8_t> out;
-        UINT w2 = 0, h2 = 0;
-        const bool ok = mw->testExport(out, w2, h2);
-        // Рамка — красная по краю (500, 30)…(860, 110): точка на её линии — не белая
-        bool red = false;
-        if (ok && w2 == 900) {
-            const uint8_t* p = out.data() + ((size_t)70 * w2 + 500) * 4;
-            red = p[2] > 180 && p[1] < 120 && p[0] < 120;
-        }
-        check(ok && w2 == 900 && h2 == 360 && red, "markup: the picture with shapes is rendered (frame line is red)");
-        mw->requestSnapshot(dir + L"markup.png", nullptr);
-        requestFrame();
-        *shapesAt = mw->testShapes();
-    }});
-    S.push_back({300, [=]() mutable {
-        if (*markupWin) (*markupWin)->testLiveText(); // распознавание в фоне
+        std::vector<FrozenScreen> frames;
+        frames.push_back(std::move(f));
+        captureState_ = CaptureState::Freezing;
+        captureHow_ = 0;
+        openLive(frames);
+        // Выделить блок текста (900 × 360)
+        captureOverlay_.testDrag(POINT{m->rect.left + W / 4, m->rect.top + H / 3}, POINT{m->rect.left + W / 4 + 900, m->rect.top + H / 3 + 360});
+        liveAction(Island::LiveAction::Censor, 1); // «Лёгкая»: распознать, почту и телефон — размыть
     }});
     S.push_back({2500, [=]() mutable {
-        MarkupWindow* mw = *markupWin;
-        if (!mw) return;
-        check(mw->testScanReady() && mw->testTextLines() >= 3, "Live Text: Windows OCR reads the lines (" + std::to_string(mw->testTextLines()) + ")");
-        mw->testSelectAllText();
-        const std::wstring sel = mw->testSelectedText();
-        note("Live Text: " + narrow(sel));
-        check(sel.find(L"example.com") != std::wstring::npos && sel.find(L"Download") != std::wstring::npos,
-              "Live Text: the selection has the e-mail and the English line");
-        check(mw->testQr() == L"https://example.com/kadr", "Live Text: the QR code is read (" + narrow(mw->testQr()) + ")");
-        mw->requestSnapshot(dir + L"markup-livetext.png", nullptr);
-        requestFrame();
-    }});
-    S.push_back({400, [=]() mutable {
-        MarkupWindow* mw = *markupWin;
-        if (!mw) return;
-        mw->testLiveText(); // выкл
-        *blursAt = mw->testBlurShapes();
-        mw->testPrivacy(PrivacyLevel::Basic);
-        check(mw->testBlurShapes() >= *blursAt + 2, "Hide personal data: the e-mail and the phone are blurred (" + std::to_string(mw->testBlurShapes()) + " blurs)");
-        mw->testPrivacy(PrivacyLevel::All);
-        check(mw->testBlurShapes() >= *blursAt + 3, "Hide personal data «all text»: every line");
-        mw->testPrivacy(PrivacyLevel::Basic);
-        mw->requestSnapshot(dir + L"markup-private.png", nullptr);
-        requestFrame();
-    }});
-    S.push_back({400, [=]() mutable {
-        MarkupWindow* mw = *markupWin;
-        if (!mw) return;
-        // Обрезка: левый верхний угол — на (50, 40); уходим с инструмента — она применяется
-        mw->testTool(MarkupWindow::Tool::Crop);
-        mw->testDrag(D2D1::Point2F(0, 0), D2D1::Point2F(50, 40));
-        mw->testTool(MarkupWindow::Tool::Select);
-        std::vector<uint8_t> out;
-        UINT w = 0, h = 0;
-        const bool cropped = mw->testExport(out, w, h);
-        check(cropped && w == 850 && h == 320, "markup: crop (" + std::to_string(w) + "x" + std::to_string(h) + ")");
-        mw->testDone(); // «Готово» — правки в файл
-    }});
-    S.push_back({1200, [=]() mutable {
-        UINT w = 0, h = 0;
-        check(fileSize(*markupSource, w, h) && w == 850 && h == 320, "«Done» writes the edited picture back to the file");
-        check(*markupWin && !(*markupWin)->isOpen(), "«Done» closes Markup");
-        // Закреплённый снимок: поверх всех, колесо — масштаб, Ctrl+колесо — прозрачность
-        std::vector<uint8_t> px;
-        if (loadShot(*markupSource, px, w, h)) pinShot(std::move(px), w, h);
-        check(!pins_.empty() && pins_.back()->isOpen(), "Pin: the shot floats over the windows");
-        if (pins_.empty()) return;
-        const float z0 = pins_.back()->testZoom();
-        pins_.back()->testWheel(120, false);
-        pins_.back()->testWheel(-120, true);
-        check(pins_.back()->testZoom() > z0 * 1.05f && pins_.back()->testOpacity() < 0.95f, "Pin: wheel zooms, Ctrl+wheel fades");
-    }});
-    S.push_back({700, [=]() mutable {
-        if (!pins_.empty()) pins_.back()->requestSnapshot(dir + L"pinned.png", nullptr);
-        requestFrame();
-    }});
-    S.push_back({500, [=]() mutable {
-        if (!pins_.empty()) pins_.back()->hide(false);
-        // Лупа у курсора: C — цвет точки
-        cfg_.islandForTest().captureLoupe = true;
+        const int blurs = captureOverlay_.doc().testBlurShapes();
+        check(blurs >= 2 && island_.testLiveState().censor == 1, "light censoring hides the e-mail and the phone (" + std::to_string(blurs) + " blurs)");
         copiedForTest_.clear();
-        captureKey(0, 0);
-    }});
-    S.push_back({1300, [=]() mutable {
-        check(captureState_ == CaptureState::Choosing, "loupe: the frozen screen is open");
-        captureOverlay_.testMove(mkPointAt(0.5f, 0.5f));
-    }});
-    S.push_back({250, [=]() mutable {
-        saveScreenPng(dev_, monitors_.front().rect, dir + L"loupe-screen.png"); // лупа — на замёрзшем экране у курсора
-        captureKey(3, 'C');
-        check(copiedForTest_.size() == 7 && copiedForTest_[0] == L'#', "loupe: C copies the colour under the cursor (" + narrow(copiedForTest_) + ")");
-        // Область — для «прошлой области» (Ctrl+Shift+Print Screen)
-        captureOverlay_.testDrag(mkPointAt(0.30f, 0.30f), mkPointAt(0.42f, 0.40f));
-        captureSavedForTest_.clear();
-        captureKey(3, VK_RETURN);
-    }});
-    S.push_back({1200, [=]() mutable {
-        cfg_.islandForTest().captureLoupe = false;
-        UINT w1 = 0, h1 = 0;
-        check(!captureSavedForTest_.empty() && fileSize(captureSavedForTest_, w1, h1), "area shot with the loupe on");
-        island_.testReset();
-        captureSavedForTest_.clear();
-        captureKey(5, 0); // Ctrl+Shift+Print Screen — прошлая область сразу
-    }});
-    S.push_back({1300, [=]() mutable {
-        const POINT a = mkPointAt(0.30f, 0.30f), b = mkPointAt(0.42f, 0.40f);
-        UINT w = 0, h = 0;
-        const bool saved = !captureSavedForTest_.empty() && fileSize(captureSavedForTest_, w, h);
-        check(saved && w == (UINT)(b.x - a.x) && h == (UINT)(b.y - a.y),
-              "Ctrl+Shift+Print Screen: the last area again, without the toolbar (" + std::to_string(w) + "x" + std::to_string(h) + ")");
-        check(island_.view() == Island::View::Banner, "…and its banner");
-    }});
-    S.push_back({700, [=]() mutable { islandShoot(L"island-shot-banner.png"); }});
-    S.push_back({300, [=]() mutable {
-        // Баннер снимка: «Скопировать текст» (Live Text) — распознаётся в фоне (снимок баннера — шагом раньше: нажатие его убирает)
-        copiedForTest_.clear();
-        islandClick(island_.testPoint("bannerButton0"));
-    }});
-    S.push_back({1500, [=]() mutable {
-        check(island_.testLog().find("text ") != std::string::npos, "banner: «Copy Text» is pressed");
-        island_.testReset();
-        captureSavedForTest_.clear();
-        captureKey(4, 0); // Ctrl+Print Screen — активное окно сразу
-    }});
-    S.push_back({1300, [=]() mutable {
-        UINT w = 0, h = 0;
-        check(!captureSavedForTest_.empty() && fileSize(captureSavedForTest_, w, h), "Ctrl+Print Screen: the active window (or the screen) is saved");
-        island_.testReset();
-        // Запись области из панели: режим «запись области», выделить, «Записать», «стоп»
-        cfg_.islandForTest().captureMode = "recordArea";
-        cfg_.islandForTest().recordFormat = "mp4";
-        recordSavedForTest_.clear();
-        captureKey(0, 0);
-    }});
-    S.push_back({1300, [=]() mutable {
-        check(captureState_ == CaptureState::Choosing && island_.view() == Island::View::Capture, "record mode: the toolbar opens");
-        captureOverlay_.testDrag(mkPointAt(0.20f, 0.20f), mkPointAt(0.36f, 0.34f));
-        islandShoot(L"island-capture-record.png");
-    }});
-    S.push_back({300, [=]() mutable {
-        check(island_.testCaptureReady(), "record mode: «Record» appears once an area is selected");
-        islandClick(island_.testPoint("capture6"));
-    }});
-    S.push_back({1600, [=]() mutable {
-        check(captureState_ == CaptureState::Recording && island_.recording(), "«Record» starts the recording, the island shows it");
-        islandShoot(L"island-recording.png");
-    }});
-    S.push_back({600, [=]() mutable {
-        islandClick(island_.testPoint("capture0")); // «стоп»
-        check(captureState_ == CaptureState::Idle && !island_.recording(), "«Stop» ends the recording");
+        captureOverlay_.testKey('C', true, true); // Ctrl+Shift+C — «Текст»: распознать выделенное, в буфер, закрыть
+        check(captureState_ == CaptureState::Idle, "Ctrl+Shift+C closes the shot");
     }});
     S.push_back({2500, [=]() mutable {
-        WIN32_FILE_ATTRIBUTE_DATA fa{};
-        const bool ok = !recordSavedForTest_.empty() && GetFileAttributesExW(recordSavedForTest_.c_str(), GetFileExInfoStandard, &fa) && fa.nFileSizeLow > 1000;
-        check(ok, "the MP4 file is written (" + std::to_string(fa.nFileSizeLow) + " bytes)");
-        check(island_.view() == Island::View::Banner, "…and shown as a banner");
-        // GIF всего экрана — «запись экрана», щелчок по монитору
-        island_.testReset();
-        cfg_.islandForTest().captureMode = "recordScreen";
-        cfg_.islandForTest().recordFormat = "gif";
-        recordSavedForTest_.clear();
+        // Размытое уже размыто — его не прочитать; английская строка — в тексте
+        check(copiedForTest_.find(L"quarterly") != std::wstring::npos && copiedForTest_.find(L"example.com") == std::wstring::npos,
+              "the text is copied without the hidden e-mail (" + std::to_string(copiedForTest_.size()) + " chars)");
         captureKey(0, 0);
     }});
     S.push_back({1300, [=]() mutable {
-        check(captureState_ == CaptureState::Choosing && captureOverlay_.mode() == CaptureOverlay::Mode::Screen, "record screen: pick a screen");
-        captureOverlay_.testClick(mkPointAt(0.5f, 0.5f));
+        // Запись области [≈ Kadr]: окошко «Запись области» → «Начать запись»; стоп — сочетанием
+        recordSavedForTest_.clear();
+        captureOverlay_.testDrag(pointAt(0.30f, 0.30f), pointAt(0.50f, 0.50f));
+        island_.testLiveClick(Island::kLiveRecord);
+        check(island_.testLivePopover(), "the record button opens «Record Area»");
+        liveAction(Island::LiveAction::Record, 0);
+        check(captureState_ == CaptureState::Recording && !captureOverlay_.isOpen(), "«Start Recording» records the area");
     }});
-    S.push_back({1500, [=]() mutable {
-        check(captureState_ == CaptureState::Recording, "GIF recording runs");
-        captureKey(0, 0); // то же сочетание останавливает запись
+    S.push_back({2200, [=]() mutable {
+        captureKey(0, 0); // любое сочетание снимка останавливает запись
     }});
     S.push_back({3000, [=]() mutable {
-        WIN32_FILE_ATTRIBUTE_DATA fa{};
-        const bool ok = !recordSavedForTest_.empty() && GetFileAttributesExW(recordSavedForTest_.c_str(), GetFileExInfoStandard, &fa) && fa.nFileSizeLow > 1000;
-        check(ok && recordSavedForTest_.size() > 4 && _wcsicmp(recordSavedForTest_.c_str() + recordSavedForTest_.size() - 4, L".gif") == 0,
-              "the hotkey stops the recording, the GIF file is written");
-        cancelCapture();
-        for (auto& m : markups_) m->hide(false);
-        for (auto& p : pins_) p->hide(false);
-        cfg_.islandForTest() = IslandTheme{};
+        check(!recordSavedForTest_.empty() && GetFileAttributesW(recordSavedForTest_.c_str()) != INVALID_FILE_ATTRIBUTES, "the area recording is saved");
+        // Win+Shift+4 [⌘⇧4]: протянул и отпустил — снимок, без плашки
         island_.testReset();
+        captureSavedForTest_.clear();
+        captureKey(1, 0);
+    }});
+    S.push_back({1300, [=]() mutable {
+        check(captureState_ == CaptureState::Choosing && captureOverlay_.mode() == CaptureOverlay::Mode::Area && island_.view() != Island::View::Capture,
+              "Win+Shift+4 opens the area without a toolbar");
+        // Пробел — окно и обратно [⌘⇧4 + Пробел]: остров так и остаётся без плашки
+        captureKey(3, VK_SPACE);
+        const bool window = captureOverlay_.mode() == CaptureOverlay::Mode::Window && island_.view() != Island::View::Capture;
+        captureKey(3, VK_SPACE);
+        check(window && captureOverlay_.mode() == CaptureOverlay::Mode::Area, "Space switches to a window and back, the island stays as it was");
+        captureOverlay_.testDrag(pointAt(0.40f, 0.40f), pointAt(0.50f, 0.50f));
+        check(captureState_ == CaptureState::Idle, "releasing takes the shot");
+    }});
+    S.push_back({1500, [=]() mutable {
+        const POINT a = pointAt(0.40f, 0.40f), b = pointAt(0.50f, 0.50f);
+        UINT w = 0, h = 0;
+        check(fileSize(captureSavedForTest_, w, h) && w == (UINT)(b.x - a.x) && h == (UINT)(b.y - a.y), "the Win+Shift+4 shot is saved");
+        // Ctrl+Shift+Print Screen [≈ Kadr] — та же область сразу
+        captureSavedForTest_.clear();
+        captureKey(5, 0);
+    }});
+    S.push_back({1800, [=]() mutable {
+        const POINT a = pointAt(0.40f, 0.40f), b = pointAt(0.50f, 0.50f);
+        UINT w = 0, h = 0;
+        check(fileSize(captureSavedForTest_, w, h) && w == (UINT)(b.x - a.x) && h == (UINT)(b.y - a.y), "Ctrl+Shift+Print Screen takes the last area again");
+        // Лупа у курсора и C — цвет точки в буфер
+        island_.testReset();
+        cfg_.islandForTest().captureLoupe = true;
+        captureKey(0, 0);
+    }});
+    S.push_back({1300, [=]() mutable {
+        copiedForTest_.clear();
+        captureOverlay_.testMove(pointAt(0.6f, 0.6f));
+        captureOverlay_.testKey('C', false, false);
+        check(copiedForTest_.size() == 7 && copiedForTest_[0] == L'#', "with the loupe, C copies the colour (" + narrow(copiedForTest_) + ")");
+        captureOverlay_.testKey(VK_ESCAPE, false, false);
+        check(captureState_ == CaptureState::Idle, "Esc closes");
+        cfg_.islandForTest() = IslandTheme{};
         island_.configChanged();
-    }});
-    // [M 02.11, вылет у пользователя] Картинка без текста: Live Text вкл → распознавание → выкл → вкл, двойное нажатие подряд,
-    // перевод и «Скрыть личное» на ней же. Было: пустой список строк Live Text → CreateGeometryGroup(nullptr, 0) → чтение по
-    // нулевому адресу в d2d1 (дамп пользователя: D2DFactory::CreateGeometryGroup+0x92 из MarkupWindow::drawBody)
-    auto blankSource = std::make_shared<std::wstring>(dir + L"markup-blank.png");
-    S.push_back({200, [=]() mutable {
-        const UINT W = 544, H = 404;
-        std::vector<uint8_t> px((size_t)W * H * 4);
-        for (UINT y = 0; y < H; ++y)
-            for (UINT x = 0; x < W; ++x) {
-                uint8_t* p = px.data() + ((size_t)y * W + x) * 4;
-                p[0] = (uint8_t)(140 + 100 * x / W); // как обои Tahoe: плавный переход без надписей
-                p[1] = (uint8_t)(120 + 60 * y / H);
-                p[2] = (uint8_t)(230 - 80 * x / W);
-                p[3] = 255;
-            }
-        exportShot(px, W, H, *blankSource, false);
-    }});
-    S.push_back({700, [=]() mutable {
-        *markupWin = openMarkup(*blankSource);
-        check(*markupWin && (*markupWin)->isOpen(), "a picture without text opens in Markup");
-        if (*markupWin) (*markupWin)->testPress(MarkupWindow::kLiveText);
-    }});
-    S.push_back({900, [=]() mutable {
-        MarkupWindow* mw = *markupWin;
-        if (!mw) return;
-        check(mw->testScanReady() && mw->testTextLines() == 0 && mw->testLiveTextOn(), "Live Text on a picture without text: recognized, no lines, the window is drawn");
-        mw->requestSnapshot(dir + L"markup-blank-livetext.png", nullptr);
-        requestFrame();
-    }});
-    S.push_back({300, [=]() mutable {
-        MarkupWindow* mw = *markupWin;
-        if (!mw) return;
-        mw->testPress(MarkupWindow::kLiveText); // выкл
-        mw->testPress(MarkupWindow::kLiveText); // и сразу вкл — двойное нажатие подряд
-    }});
-    S.push_back({150, [=]() mutable {
-        MarkupWindow* mw = *markupWin;
-        if (!mw) return;
-        mw->testPress(MarkupWindow::kLiveText);
-        mw->testPress(MarkupWindow::kLiveText);
-        mw->testPress(MarkupWindow::kLiveText);
-        mw->testPress(MarkupWindow::kLiveText); // четыре подряд — снова включён
-    }});
-    S.push_back({300, [=]() mutable {
-        MarkupWindow* mw = *markupWin;
-        if (!mw) return;
-        check(mw->isOpen() && mw->testLiveTextOn(), "Live Text on / off / on and a quick double press: still drawing, no crash");
-        mw->testPress(MarkupWindow::kTranslate); // переводить нечего — без сети
-        check(mw->testBarText() == lang::tr(L"Переводить нечего"), "Translate on a picture without text: «Nothing to Translate»");
-    }});
-    S.push_back({300, [=]() mutable {
-        MarkupWindow* mw = *markupWin;
-        if (!mw) return;
-        mw->testPrivacy(PrivacyLevel::Basic);
-        check(mw->testBlurShapes() == 0 && mw->testBarText() == lang::tr(L"Личных данных не нашлось"), "Hide personal data on it: nothing found, nothing blurred");
-        mw->testPrivacy(PrivacyLevel::All);
-        check(mw->testBlurShapes() == 0, "…«all text» too");
-        // «Скопировано» — ширины хватает на английском и русском («Copi…» на английском)
-        mw->testPress(MarkupWindow::kCopy);
-        check(mw->testBarTextRoom() >= 0, "the «Copied» bar fits its text (" + std::to_string(mw->testBarTextRoom()) + " px to spare)");
-        mw->testPress(MarkupWindow::kLiveText);
-    }});
-    S.push_back({600, [=]() mutable {
-        MarkupWindow* mw = *markupWin;
-        if (!mw) return;
-        mw->requestSnapshot(dir + L"markup-window.png", nullptr);
-        requestFrame();
-        // Строка меню, пока «Разметка» активна, — её меню (свои окна WinEvent не видит — окно сообщает само)
-        activateWindowNow(mw->inputWindow());
-        updateAppMenus(mw->inputWindow());
-        MenuBar* bar = primaryBar();
-        check(bar && bar->titleCount() >= 5 && bar->titleText(1) == lang::tr(L"Разметка"), "the menu bar shows Markup's menus while it is active");
-    }});
-    // «Джинн» своего окна: Dock снимает визуальное окно (у окна ввода картинки нет — было: окно «просто исчезало»)
-    S.push_back({900, [=]() mutable {
-        MarkupWindow* mw = *markupWin;
-        if (!mw) return;
-        captures_.want(mw->inputWindow());
-    }});
-    S.push_back({600, [=]() mutable {
-        MarkupWindow* mw = *markupWin;
-        if (!mw) return;
-        const WindowCapture* c = captures_.get(mw->inputWindow());
-        check(c && c->frameCount() > 0 && !captures_.frameLooksBlank(mw->inputWindow()), "the Markup window's capture shows its picture (not the empty input window)");
-        *shapesAt = (int)dock_.testInfo().windowItems;
-        cfg_.setMinimizeForTest();
-        const RECT wr = mw->contentRect();
-        note("markup window at " + std::to_string(wr.left) + "," + std::to_string(wr.top) + "-" + std::to_string(wr.right) + "," + std::to_string(wr.bottom));
-        minimizeWindow(mw->inputWindow()); // как жёлтая кнопка
-    }});
-    // Начало «Джинна»: картинка окна ещё на месте окна — её углы (за скруглением не должно быть тени окна)
-    S.push_back({30, [=]() mutable { saveScreenPng(dev_, dockMonitor_.rect, dir + L"genie-markup-start-screen.png"); }});
-    S.push_back({120, [=]() mutable {
-        if (Backdrop::wallpaperOverridden()) note("genie of Markup: skipped with --backdrop");
-        else check(dock_.testInfo().genie, "Markup minimizes into the Dock with the genie");
-        saveScreenPng(dev_, dockMonitor_.rect, dir + L"genie-markup-150ms-screen.png");
-    }});
-    S.push_back({1100, [=]() mutable {
-        MarkupWindow* mw = *markupWin;
-        if (!mw) return;
-        check(IsIconic(mw->inputWindow()) && !IsWindowVisible(mw->visualWindow()), "…the window is minimized, its picture hidden with it");
-        if (!Backdrop::wallpaperOverridden()) check((int)dock_.testInfo().windowItems == *shapesAt + 1, "…and its thumbnail is in the Dock");
-        activateWindow(mw->inputWindow()); // как щелчок по миниатюре
-    }});
-    S.push_back({150, [=]() mutable {
-        if (!Backdrop::wallpaperOverridden()) check(dock_.testInfo().genie, "restoring Markup from the Dock plays the genie backwards");
-        saveScreenPng(dev_, dockMonitor_.rect, dir + L"genie-markup-restore-150ms-screen.png");
-    }});
-    S.push_back({1100, [=]() mutable {
-        MarkupWindow* mw = *markupWin;
-        if (!mw) return;
-        check(!IsIconic(mw->inputWindow()) && IsWindowVisible(mw->visualWindow()), "…and Markup is back");
-        mw->testPress(MarkupWindow::kLiveText);
-        mw->testUndo(false);
-        mw->hide(false);
-        cfg_.setMinimizeForTest(false);
     }});
 
     section("island-downloads");

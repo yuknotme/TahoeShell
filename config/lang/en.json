@@ -1845,5 +1845,31 @@
   "Закрыть «Разметку»": "Quit Markup",
   "Текст на снимке": "Live Text",
   "Перевести": "Translate",
-  "Инструменты": "Tools"
+  "Инструменты": "Tools",
+
+  // ── снимок «вживую» (ui/IslandLive.cpp, app/CaptureActions.cpp)
+  "Размыть область": "Blur Area",
+  "Размыть овал": "Blur Oval",
+  "Кисть размытия": "Blur Brush",
+  "Размыть вокруг": "Blur Around",
+  "Закрасить": "Redact",
+  "Без цензуры": "No Censoring",
+  "Лёгкая": "Light",
+  "Жёсткая": "Strict",
+  "Полная": "Full",
+  "Контакты и коды": "Contacts and codes",
+  "Плюс имена и адреса": "Plus names and addresses",
+  "Снимок как есть": "Screenshot as is",
+  "Запись области": "Record Area",
+  "Начать запись": "Start Recording",
+  "Снимков пока нет": "No Captures Yet",
+  "Фигуры": "Shapes",
+  "Ещё инструменты": "More Tools",
+  "Цвет и толщина": "Color and Width",
+  "Цензура": "Censor",
+  "Записать область": "Record Area",
+  "Область слишком мала для записи": "The Area Is Too Small to Record",
+  "Снимок не найден": "Capture Not Found",
+  "{0} pt": "{0} pt",
+  "Print Screen и Win+Shift+S — снимок «вживую» вместо «Ножниц»: окно под курсором, область, разметка до снимка. Win+Shift+3 — весь экран сразу, Win+Shift+4 — область, Ctrl+Print Screen — активное окно, Ctrl+Shift+Print Screen — прошлая область": "Print Screen and Win+Shift+S — a live screenshot instead of Snipping Tool: the window under the pointer, an area, markup before capturing. Win+Shift+3 — the whole screen at once, Win+Shift+4 — an area, Ctrl+Print Screen — the active window, Ctrl+Shift+Print Screen — the last area"
 }
