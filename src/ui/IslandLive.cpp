@@ -265,13 +265,14 @@ bool Island::liveTick(double dt) {
 // ───────────────────────── раскладка ─────────────────────────
 
 Island::LiveBar Island::liveBar(const RectF& r) const {
-    // Верхний ряд — разметка: инструменты дорожкой, колодец цвета и толщины, «Цензура», справа отмена и повтор; нижний —
-    // результат: «×», недавние, дорожка действий, справа «Сохранить» и главное «Копировать». Ширина — не меньше liveBarWidth;
-    // лишнее — пустое место посередине рядов
+    // Один ряд — пилюля острова [пользователь 05.11: два ряда капсул в капсулах «громоздко»; ≈ панель снимка экрана macOS и
+    // разметка iOS]: «×» | инструменты, цвет | отмена, повтор | цензура, запись, закрепить, текст, перевод | недавние,
+    // «Сохранить», главное «Копировать». Подложек у групп нет — группы разделяют только промежуток и тонкая черта; стекло —
+    // только у выбранного и наведённого и у «Копировать» (один акцент на поверхность)
     const auto& t = env_.cfg->theme().island;
     LiveBar bar;
-    const float pad = px(t.liveBarPad), row = px(t.liveBarRow), gap = px(t.liveBarGap), sp = px(t.liveBarSpace);
-    const float in = px(t.liveBarInset), tool = px(t.liveBarTool), ib = px(t.liveBarIconButton), is = px(t.liveBarIcon);
+    const float pad = px(t.liveBarPad), row = px(t.liveBarRow), sp = px(t.liveBarSpace);
+    const float tool = px(t.liveBarTool), step = tool + px(t.liveBarButtonGap);
     auto tw = [&](const std::wstring& s) { return std::ceil(textWidth(s, t.liveBarText, DWRITE_FONT_WEIGHT_SEMI_BOLD, false)) + px(2); };
     const int tl = live_.tool;
     struct Slot {
@@ -289,22 +290,10 @@ Island::LiveBar Island::liveBar(const RectF& r) const {
         {kLiveBlur, blurSymbol(liveBlur_), tl == (int)Tool::Blur, true},
         {kLiveMore, isMore(tl) ? moreSymbol(tl) : "ellipsis", isMore(tl), false},
     };
-    const int nTools = (int)std::size(slots);
-    // У инструментов с вариантами (фигуры, размытие) — шеврон рядом со значком, кнопка шире [≈ кнопки-меню панелей macOS]
+    // У кнопок с вариантами (фигуры, размытие, «Сохранить») — шеврон рядом со значком, кнопка шире [≈ кнопки-меню macOS]
     const float chev = px(10);
-    const float toolsW = 2 * in + nTools * tool + 2 * chev + (nTools - 1) * px(2);
-    const float wellW = px(7) + px(22) + px(7) + px(18) + px(7) + px(10) + px(10);
-    const float row1 = toolsW + sp + wellW + sp + row + sp + 2 * ib + px(2);
-    const std::wstring count = liveThumbs_.empty() ? std::wstring() : std::to_wstring(liveThumbs_.size());
-    const float recW = px(6) + px(30) + (count.empty() ? 0.0f : px(8) + tw(count)) + px(10);
-    const float actsW = 2 * in + 4 * tool + 2 * px(2) + px(7);
-    const std::wstring save = lang::tr(L"Сохранить"), copy = lang::tr(L"Копировать");
-    const float saveW = px(11) + is + px(6) + tw(save) + px(6) + px(10) + px(10);
-    const float copyW = px(16) + tw(copy) + px(8) + px(12) + px(12);
-    const float row2 = ib + sp + recW + sp + actsW + sp + saveW + sp + copyW;
-    bar.width = std::max(px(t.liveBarWidth), std::max(row1, row2) + 2 * pad);
-    bar.height = 2 * pad + 2 * row + gap;
-    const float x0 = r.x + pad, x1 = r.x + bar.width - pad, y0 = pad, y1 = pad + row + gap;
+    const float y = pad + (row - tool) * 0.5f;
+    float x = r.x + pad;
     auto add = [&](LiveKind k, RectF rc, int id = 0, const char* sym = nullptr) -> LiveItem& {
         LiveItem it;
         it.kind = k;
@@ -314,49 +303,59 @@ Island::LiveBar Island::liveBar(const RectF& r) const {
         bar.items.push_back(it);
         return bar.items.back();
     };
-    // Верхний ряд — разметка
-    add(LiveKind::Group, RectF{x0, y0, toolsW, row});
-    float tx = x0 + in;
+    auto button = [&](LiveKind k, int id, const char* sym, float w = 0) -> LiveItem& {
+        LiveItem& it = add(k, RectF{x, y, w > 0 ? w : tool, tool}, id, sym);
+        x += it.r.w + (step - tool);
+        return it;
+    };
+    // Граница групп: промежуток, черта, промежуток
+    auto divider = [&]() {
+        x += sp - (step - tool);
+        add(LiveKind::Divider, RectF{x, pad + (row - px(16)) * 0.5f, px(1), px(16)});
+        x += px(1) + sp;
+    };
+    button(LiveKind::Icon, kLiveClose, "xmark");
+    divider();
+    // Разметка
     for (const Slot& s : slots) {
-        LiveItem& it = add(LiveKind::Tool, RectF{tx, y0 + in, tool + (s.variants ? chev : 0.0f), tool}, s.id, s.symbol);
+        LiveItem& it = button(LiveKind::Tool, s.id, s.symbol, tool + (s.variants ? chev : 0.0f));
         it.selected = s.selected;
         it.variants = s.variants;
-        tx += it.r.w + px(2);
     }
-    LiveItem& well = add(LiveKind::Well, RectF{x0 + toolsW + sp, y0, wellW, row}, kLiveWell);
+    LiveItem& well = button(LiveKind::Well, kLiveWell, nullptr);
     well.color = live_.colorValue;
     const auto& m = env_.cfg->theme().markup;
     const float widths[3] = {m.width1, m.width2, m.width3};
     well.value = widths[std::clamp(live_.width, 0, 2)];
-    LiveItem& censor = add(LiveKind::Icon, RectF{well.r.right() + sp, y0, row, row}, kLiveCensor, "shield.lefthalf.filled");
-    censor.active = live_.censor > 0;
-    LiveItem& redo = add(LiveKind::Icon, RectF{x1 - ib, y0 + (row - ib) * 0.5f, ib, ib}, kLiveRedo, "arrow.uturn.forward");
-    redo.dim = !live_.canRedo;
-    LiveItem& undo = add(LiveKind::Icon, RectF{x1 - 2 * ib - px(2), y0 + (row - ib) * 0.5f, ib, ib}, kLiveUndo, "arrow.uturn.backward");
+    divider();
+    LiveItem& undo = button(LiveKind::Icon, kLiveUndo, "arrow.uturn.backward");
     undo.dim = !live_.canUndo;
-    // Нижний ряд — результат
-    add(LiveKind::Icon, RectF{x0, y1 + (row - ib) * 0.5f, ib, ib}, kLiveClose, "xmark");
-    LiveItem& rec = add(LiveKind::Recents, RectF{x0 + ib + sp, y1, recW, row}, kLiveRecents);
+    LiveItem& redo = button(LiveKind::Icon, kLiveRedo, "arrow.uturn.forward");
+    redo.dim = !live_.canRedo;
+    divider();
+    // Действия над снимком
+    LiveItem& censor = button(LiveKind::Tool, kLiveCensor, "shield.lefthalf.filled");
+    censor.active = live_.censor > 0;
+    button(LiveKind::Tool, kLiveRecord, "record");
+    button(LiveKind::Tool, kLivePin, "pin");
+    button(LiveKind::Tool, kLiveOcr, "text.viewfinder");
+    LiveItem& trn = button(LiveKind::Tool, kLiveTranslate, "character.bubble");
+    trn.active = live_.translated;
+    divider();
+    // Результат
+    const std::wstring count = liveThumbs_.empty() ? std::wstring() : std::to_wstring(liveThumbs_.size());
+    LiveItem& rec = button(LiveKind::Recents, kLiveRecents, nullptr, px(4) + px(30) + (count.empty() ? 0.0f : px(6) + tw(count)) + px(8));
     rec.label = count;
-    const float ax = rec.r.right() + sp;
-    add(LiveKind::Group, RectF{ax, y1, actsW, row});
-    float x = ax + in;
-    add(LiveKind::Tool, RectF{x, y1 + in, tool, tool}, kLiveRecord, "record");
-    x += tool + px(2);
-    add(LiveKind::Tool, RectF{x, y1 + in, tool, tool}, kLivePin, "pin");
-    x += tool + px(3);
-    add(LiveKind::Divider, RectF{x, y1 + (row - px(18)) * 0.5f, px(1), px(18)});
-    x += px(4);
-    add(LiveKind::Tool, RectF{x, y1 + in, tool, tool}, kLiveOcr, "text.viewfinder");
-    x += tool + px(2);
-    LiveItem& tr = add(LiveKind::Tool, RectF{x, y1 + in, tool, tool}, kLiveTranslate, "character.bubble");
-    tr.active = live_.translated;
-    LiveItem& cp = add(LiveKind::Label, RectF{x1 - copyW, y1, copyW, row}, kLiveCopy);
+    LiveItem& sv = button(LiveKind::Tool, kLiveSave, "square.and.arrow.down", tool + px(t.liveBarSaveChevron));
+    sv.variants = true;
+    const std::wstring copy = lang::tr(L"Копировать");
+    x += sp - (step - tool);
+    LiveItem& cp = button(LiveKind::Label, kLiveCopy, nullptr, px(14) + tw(copy) + px(14));
     cp.label = copy;
     cp.primary = true;
-    LiveItem& sv = add(LiveKind::Label, RectF{x1 - copyW - sp - saveW, y1, saveW, row}, kLiveSave, "square.and.arrow.down");
-    sv.label = save;
-    sv.variants = true;
+    x -= step - tool;
+    bar.width = std::max(px(t.liveBarWidth), x + pad - r.x);
+    bar.height = 2 * pad + row;
     return bar;
 }
 
@@ -688,7 +687,7 @@ Island::Hit Island::liveHit(const RectF& r, POINT p) const {
     for (const LiveItem& it : bar.items) {
         if (it.id == 0 || !RectF{it.r.x - px(2), it.r.y - px(2), it.r.w + px(4), it.r.h + px(4)}.contains(x, y)) continue;
         // «Сохранить» — справа шеврон: «Сохранить как…» [≈ Kadr]
-        if (it.id == kLiveSave && x > it.r.right() - px(26)) return Hit{Hit::Button, kLiveSaveAs};
+        if (it.id == kLiveSave && x > it.r.right() - px(env_.cfg->theme().island.liveBarSaveChevron) - px(2)) return Hit{Hit::Button, kLiveSaveAs};
         return Hit{Hit::Button, it.id};
     }
     return Hit{Hit::Body, 0};
@@ -821,17 +820,18 @@ void Island::liveGlass(const RectF& r, float q, std::vector<GlassItem>& out) {
                 const RectF lr = lensSnap_ ? it.r : RectF{(float)lensX_.value(), it.r.y, (float)lensW_.value(), it.r.h};
                 add(lr, s, 0.0f, Color{0, 0, 0, 0}, press);
             } else if (it.selected || it.active) add(it.r, s, 0.0f, Color{0, 0, 0, 0}, press);
-            else if (!it.dim && hv > 0.01f) add(it.r, s * 0.45f * hv, 0.0f, Color{0, 0, 0, 0}, press);
+            else if (!it.dim) {
+                // «Сохранить как…» — шеврон той же кнопки
+                const float hs = it.id == kLiveSave ? std::max(hv, (float)liveHover_[kLiveSaveAs].value()) : hv;
+                const float ps = it.id == kLiveSave ? std::max(press, pressOf(Hit::Button, kLiveSaveAs)) : press;
+                if (hs > 0.01f) add(it.r, s * 0.45f * hs, 0.0f, Color{0, 0, 0, 0}, ps);
+            }
             break;
         case LiveKind::Well:
-        case LiveKind::Recents: add(it.r, s, 0.3f * hv, Color{0, 0, 0, 0}, press); break;
-        case LiveKind::Label: {
-            // «Сохранить как…» — шеврон той же капсулы
-            const float hs = it.id == kLiveSave ? std::max(hv, (float)liveHover_[kLiveSaveAs].value()) : hv;
-            const float ps = it.id == kLiveSave ? std::max(press, pressOf(Hit::Button, kLiveSaveAs)) : press;
-            add(it.r, s, 0.3f * hs, it.primary ? env_.cfg->palette().accent : Color{0, 0, 0, 0}, ps);
+        case LiveKind::Recents:
+            if (hv > 0.01f) add(it.r, s * 0.45f * hv, 0.0f, Color{0, 0, 0, 0}, press);
             break;
-        }
+        case LiveKind::Label: add(it.r, s, 0.3f * hv, env_.cfg->palette().accent, press); break;
         default: break;
         }
     }
@@ -1035,8 +1035,7 @@ void Island::symbol(ID2D1DeviceContext* d2d, const char* name, float x, float y,
 }
 
 void Island::drawLiveBar(ID2D1DeviceContext* d2d, const RectF& r, float q) {
-    // Дорожки — белым 8 % без кромок; выбранное, колодец, недавние, «Сохранить», «Копировать» — стекло (liveGlass), здесь —
-    // значки и подписи
+    // Выбранное, наведённое и «Копировать» — стекло (liveGlass), здесь — значки, черты между группами и подписи
     const auto& t = env_.cfg->theme().island;
     const LiveBar bar = liveBar(r);
     if (!liveLogged_ && q > 0.99f) {
@@ -1050,11 +1049,6 @@ void Island::drawLiveBar(ID2D1DeviceContext* d2d, const RectF& r, float q) {
     }
     const Color accent = env_.cfg->palette().accent;
     const float is = px(t.liveBarIcon);
-    auto pill = [&](const RectF& rc, D2D1_COLOR_F c) {
-        brush_->SetColor(c);
-        const float rr = std::min(rc.w, rc.h) * 0.5f;
-        d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(rc.x, rc.y, rc.right(), rc.bottom()), rr, rr), brush_.Get());
-    };
     auto label = [&](const std::wstring& s, float x, float cy, D2D1_COLOR_F c, bool tabular = false) {
         const float w = std::ceil(textWidth(s, t.liveBarText, DWRITE_FONT_WEIGHT_SEMI_BOLD, tabular)) + px(2);
         text(d2d, s, x, cy - px(t.liveBarText) * 0.62f, w + px(2), t.liveBarText, DWRITE_FONT_WEIGHT_SEMI_BOLD, c, tabular);
@@ -1105,7 +1099,6 @@ void Island::drawLiveBar(ID2D1DeviceContext* d2d, const RectF& r, float q) {
             if ((it.r.y >= split) != lower || a <= 0.004f) continue;
             const float cx = it.r.cx(), cy = it.r.cy();
             switch (it.kind) {
-            case LiveKind::Group: pill(it.r, white(0.08f * a)); break;
             case LiveKind::Divider:
                 brush_->SetColor(white(0.14f * a));
                 d2d->FillRectangle(D2D1::RectF(it.r.x, it.r.y, it.r.right(), it.r.bottom()), brush_.Get());
@@ -1131,21 +1124,18 @@ void Island::drawLiveBar(ID2D1DeviceContext* d2d, const RectF& r, float q) {
                 break;
             }
             case LiveKind::Well: {
-                const float dx = it.r.x + px(7) + px(11);
-                brush_->SetColor(white(0.45f * a));
-                d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(dx, cy), px(12), px(12)), brush_.Get());
+                // Кружок цвета в тонком кольце [≈ кнопка цвета разметки macOS]; толщина — в окошке
+                brush_->SetColor(white(0.5f * a));
+                d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), px(10), px(10)), brush_.Get());
                 brush_->SetColor(D2D1::ColorF(0, 0, 0, a));
-                d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(dx, cy), px(11), px(11)), brush_.Get());
+                d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), px(9), px(9)), brush_.Get());
                 brush_->SetColor(withAlpha(it.color, a));
-                d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(dx, cy), px(9.5f), px(9.5f)), brush_.Get());
-                const float bx = dx + px(11) + px(7), bh = px(it.value);
-                pill(RectF{bx, cy - bh * 0.5f, px(18), bh}, white(0.85f * a));
-                symbol(d2d, "chevron.down", bx + px(18) + px(7) + px(5), cy + px(1), px(7.5f), white(0.6f * a), true);
+                d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), px(7.5f), px(7.5f)), brush_.Get());
                 break;
             }
             case LiveKind::Recents: {
                 // Стопка из двух миниатюр недавних снимков (есть — настоящие)
-                const float tx = it.r.x + px(6), ty = cy - px(12);
+                const float tx = it.r.x + px(4), ty = cy - px(12);
                 auto thumb = [&](float x, float y, float w, float h, D2D1_COLOR_F fill, float ring, ID2D1Bitmap1* bmp) {
                     const D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(D2D1::RectF(x, y, x + w, y + h), px(4), px(4));
                     brush_->SetColor(fill);
@@ -1167,18 +1157,11 @@ void Island::drawLiveBar(ID2D1DeviceContext* d2d, const RectF& r, float q) {
                 ID2D1Bitmap1* b1 = liveThumbs_.size() > 1 ? liveThumbs_[1].Get() : nullptr;
                 thumb(tx + px(6), ty, px(22), px(16), D2D1::ColorF(0.227f, 0.227f, 0.243f, a), 0.18f, b1);
                 thumb(tx, ty + px(6), px(24), px(17), D2D1::ColorF(0.29f, 0.353f, 0.451f, a), 0.3f, b0);
-                if (!it.label.empty()) label(it.label, tx + px(30) + px(8), cy, white(0.9f * a), true);
+                if (!it.label.empty()) label(it.label, tx + px(30) + px(6), cy, white(0.7f * a), true);
                 break;
             }
             case LiveKind::Label: {
-                float lx = it.r.x + (it.primary ? px(16) : px(11));
-                if (it.symbol) {
-                    symbol(d2d, it.symbol, lx + is * 0.5f, cy, is * 0.95f, white(0.9f * a));
-                    lx += is + px(6);
-                }
-                lx += label(it.label, lx, cy, white(a));
-                if (it.variants) symbol(d2d, "chevron.down", lx + px(6) + px(5), cy + px(1), px(7.5f), white((0.55f + 0.35f * (float)liveHover_[kLiveSaveAs].value()) * a), true);
-                if (it.primary) symbol(d2d, "return", lx + px(8) + px(6), cy, px(12), white(0.65f * a), true);
+                label(it.label, it.r.x + px(14), cy, white(a));
                 break;
             }
             }

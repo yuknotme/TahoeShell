@@ -852,14 +852,14 @@ struct IslandTheme {
     float captureHeight = 56; // запись экрана в острове: высота капсулы
     float captureDim = 0.28f, captureTint = 0.22f, captureBorder = 1, captureLabel = 12, captureCorner = 8;
     float captureGrip = 10, captureHandle = 4;
-    // Плашка снимка «вживую» [≈ панель Kadr, по-Apple]: ряды разметки и результата (и выдвижной ряд цвета и толщины); поле,
-    // высота ряда, между рядами, между элементами, поле дорожки, кнопка в дорожке, отдельная кнопка-значок, кегль подписи,
-    // кегль значка, наименьшая ширина, угол (протяжённость — концентрично: поле + половина ряда), свотч цвета
-    float liveBarPad = 8, liveBarRow = 38, liveBarGap = 6, liveBarSpace = 8, liveBarInset = 3, liveBarTool = 32, liveBarIconButton = 34;
-    float liveBarText = 13, liveBarIcon = 17, liveBarWidth = 640, liveBarRadius = 34, liveBarSwatch = 26;
+    // Плашка снимка «вживую» [≈ панель снимка экрана macOS, по-Apple]: один ряд-пилюля; поле, высота ряда, промежуток у черты
+    // между группами, между кнопками группы, кнопка, шеврон «Сохранить как…», кегль подписи, кегль значка, наименьшая ширина,
+    // угол (не больше половины высоты — пилюля), свотч цвета в окошке
+    float liveBarPad = 7, liveBarRow = 34, liveBarSpace = 7, liveBarButtonGap = 2, liveBarTool = 32, liveBarSaveChevron = 12;
+    float liveBarText = 13, liveBarIcon = 17, liveBarWidth = 0, liveBarRadius = 24, liveBarSwatch = 26;
     // Окошко цвета и толщины — стекло под колодцем, поверх острова: ширина, поле, между рядами, отступ от колодца, угол,
     // высота сегмента
-    float livePopWidth = 232, livePopPad = 12, livePopGap = 12, livePopOffset = 8, livePopRadius = 31.25f, livePopSegment = 30;
+    float livePopWidth = 232, livePopPad = 12, livePopGap = 12, livePopOffset = 3, livePopRadius = 31.25f, livePopSegment = 30;
     float livePopTrackRadius = 16.25f, livePopThumbRadius = 13.75f; // дорожка толщин и выбранная — концентрично углу окошка
     // Окошки-меню (фигуры, размытие, «⋯», цензура, запись) и недавние: ширина, строка, строка с подписью, поле, заголовок;
     // недавние — колонки, миниатюра (ширина, высота), между ними; окно острова — с запасом под самое высокое окошко
@@ -1064,11 +1064,10 @@ struct IslandTheme {
         f("captureHandle", captureHandle);
         f("liveBarPad", liveBarPad);
         f("liveBarRow", liveBarRow);
-        f("liveBarGap", liveBarGap);
         f("liveBarSpace", liveBarSpace);
-        f("liveBarInset", liveBarInset);
+        f("liveBarButtonGap", liveBarButtonGap);
+        f("liveBarSaveChevron", liveBarSaveChevron);
         f("liveBarTool", liveBarTool);
-        f("liveBarIconButton", liveBarIconButton);
         f("liveBarText", liveBarText);
         f("liveBarIcon", liveBarIcon);
         f("liveBarWidth", liveBarWidth);

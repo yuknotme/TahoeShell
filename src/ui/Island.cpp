@@ -94,9 +94,8 @@ float Island::contentH() const {
     const float notes = t.contentTop + t.notesRows * t.notesRow + t.notesBottom;
     const float tallest = std::max({std::max({t.mediaHeight, t.shelfHeight, t.timerHeight, t.pickerHeight, notes}) + header, t.bannerHeight, t.shotHeight,
                                     t.peekHeight, t.dropHeight, t.captureHeight,
-                                    2 * t.liveBarPad + 2 * t.liveBarRow + t.liveBarGap,
-                                    // окошки свисают за край острова (+ перелёт пружины и подсказка)
-                                    2 * t.liveBarPad + 2 * t.liveBarRow + t.liveBarGap + t.livePopOffset + t.livePopMaxHeight + 12});
+                                    // плашка «вживую»: окошки свисают за край острова (+ перелёт пружины и подсказка)
+                                    2 * t.liveBarPad + t.liveBarRow + t.livePopOffset + t.livePopMaxHeight + 12});
     return std::ceil(px(tallest + t.overflow));
 }
 
@@ -136,7 +135,7 @@ Island::Shape Island::shapeFor(View v, int sub) const {
     case View::Capture: {
         if (sub == 3) { // плашка «вживую»: по рядам; угол — концентричен капсулам ряда
             const LiveBar bar = liveBar(RectF{});
-            return Shape{2.0f * std::round(bar.width * 0.5f), std::round(bar.height), px(t.liveBarRadius)};
+            return Shape{2.0f * std::round(bar.width * 0.5f), std::round(bar.height), std::min(px(t.liveBarRadius), std::round(bar.height) * 0.5f)};
         }
         const float h = std::round(px(t.captureHeight)); // запись экрана (sub 2)
         return Shape{even(t.recordWidth), h, h * 0.5f};
