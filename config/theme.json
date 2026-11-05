@@ -493,6 +493,11 @@
     "photoBadgeOut": 2,
     "photoBadgeGap": 1.5,
     // [≈ Mac ⌘⇧5] «Снимок экрана»: панель в острове — ширина, высота, отсчёт таймера (уже), кнопка режима, подсказка (pt)
+    // Плашка снимка «вживую» (макет 04.11) [≈ панель Kadr по-Apple: стеклянные группы Liquid Glass]: верхний ряд — инструменты
+    // одной стеклянной дорожкой (выбранный — капсула акцента), справа «Цензура», отмена/повтор, цвет и толщина; нижний —
+    // действия капсулами со значком и подписью, справа главное — «Копировать ↵» цветом акцента
+    "liveBarPad": 14, "liveBarRow": 36, "liveBarGap": 8, "liveBarTool": 38, "liveBarChevron": 12, "liveBarLabelPad": 13,
+    "liveBarSpace": 6, "liveBarGroupGap": 12, "liveBarText": 13, "liveBarIcon": 16,
     "captureWidth": 560,
     "captureHeight": 56,
     "countdownWidth": 248,

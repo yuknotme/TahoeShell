@@ -853,6 +853,10 @@ struct IslandTheme {
     float captureWidth = 560, captureHeight = 56, countdownWidth = 248, captureSegment = 40, captureHint = 13;
     float captureDim = 0.28f, captureTint = 0.22f, captureBorder = 1, captureLabel = 12, captureCorner = 8;
     float captureGrip = 10, captureHandle = 4, captureShotPad = 16, captureShotText = 13;
+    // Плашка снимка «вживую» [≈ панель Kadr, по-Apple]: два ряда — инструменты и действия; поле, высота кнопки, между рядами,
+    // ширина кнопки-значка, прибавка за «▾», поле подписи, между кнопками и группами, кегль подписи и значка
+    float liveBarPad = 14, liveBarRow = 36, liveBarGap = 8, liveBarTool = 38, liveBarChevron = 12, liveBarLabelPad = 13;
+    float liveBarSpace = 6, liveBarGroupGap = 12, liveBarText = 13, liveBarIcon = 16;
     // Лупа у курсора (Kadr): сторона captureLoupeSize pt, увеличение captureLoupeZoom, подпись цвета captureLoupeText;
     // разделитель снимков и записи в панели captureRecordGap; запись в острове — ширина recordWidth
     float captureLoupeSize = 120, captureLoupeZoom = 10, captureLoupeText = 11, captureRecordGap = 14, recordWidth = 236;
@@ -1043,6 +1047,16 @@ struct IslandTheme {
         f("captureGrip", captureGrip);
         f("captureHandle", captureHandle);
         f("captureShotPad", captureShotPad);
+        f("liveBarPad", liveBarPad);
+        f("liveBarRow", liveBarRow);
+        f("liveBarGap", liveBarGap);
+        f("liveBarTool", liveBarTool);
+        f("liveBarChevron", liveBarChevron);
+        f("liveBarLabelPad", liveBarLabelPad);
+        f("liveBarSpace", liveBarSpace);
+        f("liveBarGroupGap", liveBarGroupGap);
+        f("liveBarText", liveBarText);
+        f("liveBarIcon", liveBarIcon);
         f("captureShotText", captureShotText);
         f("captureLoupeSize", captureLoupeSize);
         f("captureLoupeZoom", captureLoupeZoom);

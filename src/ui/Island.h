@@ -64,6 +64,8 @@ public:
     // запись области (mode 0…4), таймер (0, 5, 10 с), «Параметры»; countdown — отсчёт таймера перед снимком (секунд всего);
     // captureEnd — панели нет
     void captureBar(int mode, int timer);
+    // Плашка снимка «вживую» [≈ Kadr]: все инструменты и действия сразу (макет 04.11); recent — сколько недавних снимков
+    void captureLive(int recent);
     // Идёт запись экрана: остров — красная точка, время и «стоп» (пока не recordEnded); нажатие на «стоп» — onRecordStop
     void recordStarted();
     void recordEnded();
@@ -662,7 +664,25 @@ private:
         double total = 0;          // отсчёт всего, с
         bool recording = false;    // идёт запись экрана
         ULONGLONG recordStart = 0; // когда началась (GetTickCount64)
+        bool live = false;         // плашка «вживую»: инструменты и действия сразу
+        int tool = 0, recent = 0;  // выбранный инструмент, недавних снимков
     } capture_;
+    // Плашка «вживую»: кнопки по рядам и группам (как рисуются: стекло — в glassForLayer, значки и подписи — в drawCapture)
+    struct LiveItem {
+        RectF r;
+        const char* symbol = nullptr;
+        std::wstring label, badge;
+        int row = 0, group = 0;
+        bool chevron = false, selected = false, primary = false, dim = false, tool = false;
+        Color iconTint{0, 0, 0, 0};    // цвет значка (запись — красный); a = 0 — белый
+    };
+    struct LiveBar {
+        std::vector<LiveItem> items;
+        std::vector<RectF> groups;     // стеклянные дорожки групп (инструменты; «Цензура», отмена, цвет)
+        float width = 0;
+    };
+    LiveBar liveBar(const RectF& r) const;
+    void symbol(ID2D1DeviceContext* d2d, const char* name, float x, float y, float size, D2D1_COLOR_F c, bool bold = false);
     bool shotIsVideo(const Banner& b) const;   // баннер снимка — запись экрана (видео), а не картинка
     void shotMenu(const std::wstring& path, POINT screen); // «⋯» баннера снимка
     Spring captureReady_{0};       // «Снять» выезжает (0…1): ширина кнопки, сдвиг «Параметров» и таймера, уход подсказки

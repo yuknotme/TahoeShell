@@ -749,6 +749,16 @@ void Island::captureBar(int mode, int timer) {
     keepOnTop("capture");
 }
 
+void Island::captureLive(int recent) {
+    capture_.on = capture_.live = true;
+    capture_.recent = recent;
+    capture_.counting = false;
+    expanded_ = keyboard_ = false;
+    textCache_.clear();
+    apply();
+    keepOnTop("capture");
+}
+
 void Island::captureReady(bool on) {
     if (on == capture_.ready) return;
     capture_.ready = on;

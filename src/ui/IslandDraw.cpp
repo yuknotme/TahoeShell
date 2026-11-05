@@ -911,6 +911,126 @@ std::vector<RectF> Island::captureButtons(const RectF& r, int sub) const {
     return out;
 }
 
+Island::LiveBar Island::liveBar(const RectF& r) const {
+    // [≈ Kadr, по-Apple] верхний ряд: инструменты одной дорожкой слева; «Цензура», отмена/повтор, цвет — группами справа.
+    // Нижний: действия капсулами (значок и подпись) слева, «Копировать ↵» — справа. Ширина — по более длинному ряду
+    const auto& t = env_.cfg->theme().island;
+    LiveBar bar;
+    const float pad = px(t.liveBarPad), row = px(t.liveBarRow), sp = px(t.liveBarSpace), gg = px(t.liveBarGroupGap);
+    const float tool = px(t.liveBarTool), chev = px(t.liveBarChevron), lp = px(t.liveBarLabelPad), is = px(t.liveBarIcon);
+    auto label = [&](const std::wstring& s) { return std::ceil(textWidth(s, t.liveBarText, DWRITE_FONT_WEIGHT_SEMI_BOLD, false)) + px(2); };
+    auto labelled = [&](const std::wstring& s, bool chevron, const std::wstring& badge) {
+        float w = lp + is + px(6) + label(s) + lp;
+        if (!badge.empty()) w += px(6) + std::ceil(textWidth(badge, 10.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, false)) + px(12);
+        if (chevron) w += chev;
+        return w;
+    };
+    const float y0 = pad, y1 = pad + row + px(t.liveBarGap);
+    // Верхний ряд, слева — инструменты
+    struct Tool { const char* sym; bool chevron; };
+    static const Tool tools[] = {{"cursorarrow", false}, {"arrow.up.right", false}, {"square", true}, {"pencil", false},
+                                 {"character.textbox", false}, {"1.circle", false}, {"checkerboard.rectangle", true}, {"ellipsis", false}};
+    float x = r.x + pad;
+    const float g0 = x;
+    for (int i = 0; i < (int)std::size(tools); ++i) {
+        LiveItem it;
+        it.symbol = tools[i].sym;
+        it.chevron = tools[i].chevron;
+        it.tool = true;
+        it.selected = i == capture_.tool;
+        it.r = RectF{x, y0, tool + (it.chevron ? chev : 0.0f), row};
+        it.group = 0;
+        x += it.r.w;
+        bar.items.push_back(it);
+    }
+    bar.groups.push_back(RectF{g0, y0, x - g0, row});
+    float row1 = x - r.x - pad;
+    // Справа — «Цензура», отмена и повтор, цвет и толщина (каждая группа — своей дорожкой)
+    std::vector<LiveItem> right;
+    {
+        LiveItem c;
+        c.symbol = "shield.lefthalf.filled";
+        c.label = lang::tr(L"Цензура");
+        c.r.w = labelled(c.label, false, L"");
+        c.group = 1;
+        right.push_back(c);
+        LiveItem u, rd;
+        u.symbol = "arrow.uturn.backward", rd.symbol = "arrow.uturn.forward";
+        u.r.w = rd.r.w = tool;
+        u.group = rd.group = 2;
+        rd.dim = true; // повторять нечего
+        right.push_back(u);
+        right.push_back(rd);
+        LiveItem col;
+        col.label = L"3 px";
+        col.chevron = true;
+        col.r.w = lp + px(14) + px(6) + label(col.label) + chev + lp * 0.5f;
+        col.group = 3;
+        col.iconTint = Color{1, 0.231f, 0.188f, 1}; // точка цвета
+        right.push_back(col);
+    }
+    float rightW = 0;
+    for (size_t i = 0; i < right.size(); ++i) rightW += right[i].r.w + (i && right[i].group != right[i - 1].group ? gg : 0.0f);
+    row1 += gg * 2 + rightW;
+    // Нижний ряд: действия
+    struct Act { const char* sym; const wchar_t* label; bool chevron; bool badge; };
+    static const Act acts[] = {{"record.circle", L"Запись", false, false}, {"clock.arrow.circlepath", L"Недавние", false, true},
+                               {"pin", L"Закрепить", false, false},     {"text.viewfinder", L"Текст", false, false},
+                               {"character.bubble", L"Перевести", false, false}, {"square.and.arrow.down", L"Сохранить", true, false}};
+    std::vector<LiveItem> bottom;
+    for (const Act& a : acts) {
+        LiveItem it;
+        it.symbol = a.sym;
+        it.label = lang::tr(a.label);
+        it.chevron = a.chevron;
+        if (a.badge && capture_.recent > 0) it.badge = std::to_wstring(capture_.recent);
+        it.r.w = labelled(it.label, it.chevron, it.badge);
+        it.row = 1;
+        if (std::string_view(a.sym) == "record.circle") it.iconTint = t.red;
+        bottom.push_back(it);
+    }
+    LiveItem copy;
+    copy.symbol = "doc.on.doc";
+    copy.label = lang::tr(L"Копировать");
+    copy.primary = true;
+    copy.row = 1;
+    copy.r.w = labelled(copy.label, false, L"") + px(18); // и «↵»
+    float row2 = 0;
+    for (const LiveItem& it : bottom) row2 += it.r.w + sp;
+    row2 += gg * 2 + copy.r.w;
+    bar.width = std::max(row1, row2) + 2 * pad;
+    // Расстановка: правые группы — к правому полю
+    const float right0 = r.x + bar.width - pad;
+    float rx = right0 - rightW;
+    for (size_t i = 0; i < right.size(); ++i) {
+        if (i && right[i].group != right[i - 1].group) rx += gg;
+        right[i].r = RectF{rx, y0, right[i].r.w, row};
+        rx += right[i].r.w;
+    }
+    for (int g = 1; g <= 3; ++g) {
+        float gx0 = 1e9f, gx1 = -1e9f;
+        for (const LiveItem& it : right)
+            if (it.group == g) gx0 = std::min(gx0, it.r.x), gx1 = std::max(gx1, it.r.right());
+        bar.groups.push_back(RectF{gx0, y0, gx1 - gx0, row});
+    }
+    for (LiveItem& it : right) bar.items.push_back(it);
+    float bx = r.x + pad;
+    for (LiveItem& it : bottom) {
+        it.r = RectF{bx, y1, it.r.w, row};
+        bx += it.r.w + sp;
+        bar.items.push_back(it);
+    }
+    copy.r = RectF{right0 - copy.r.w, y1, copy.r.w, row};
+    bar.items.push_back(copy);
+    return bar;
+}
+
+void Island::symbol(ID2D1DeviceContext* d2d, const char* name, float x, float y, float size, D2D1_COLOR_F c, bool bold) {
+    if (!name || c.a <= 0.003f) return;
+    brush_->SetColor(c);
+    design().drawSymbol(d2d, name, D2D1::Point2F(x, y), size, brush_.Get(), bold ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_MEDIUM, true);
+}
+
 float Island::shelfStart(const RectF& r) const {
     // Плитки (загрузки, потом файлы) — посередине, если не заполняют полку; заполняют — от левого поля, дальше прокрутка. Число
     // плиток — пружиной (shelfCount_): убрали плитку — ряд сдвигается к середине плавно, вместе с формой
@@ -1083,6 +1203,21 @@ void Island::glassForLayer(const Layer& l, const RectF& r, float q, std::vector<
             const auto buttons = bannerButtons(r, *b);
             for (size_t i = 0; i < buttons.size(); ++i)
                 capsule(buttons[i], stage(q, 2 + (int)i), (float)hotGlow_[i].value(), Color{0, 0, 0, 0}, pressOf(Hit::Button, (int)i));
+        }
+    } else if (l.view == View::Capture && l.sub == 3) {
+        // Плашка «вживую»: дорожки групп верхнего ряда; выбранный инструмент — капсула акцента внутри; действия — капсулами,
+        // «Копировать» — цвета акцента
+        const LiveBar bar = liveBar(r);
+        for (size_t g = 0; g < bar.groups.size(); ++g) capsule(bar.groups[g], stage(q, 1 + (int)g), 0.0f);
+        int k = 0;
+        for (const LiveItem& it : bar.items) {
+            const float s = stage(q, 2 + std::min(k++, 8));
+            if (it.tool && it.selected) {
+                const float ins = px(3);
+                capsule(RectF{it.r.x + ins, it.r.y + ins, it.r.w - 2 * ins, it.r.h - 2 * ins}, s, 0.0f, env_.cfg->palette().accent);
+            } else if (it.row == 1) {
+                capsule(it.r, s, 0.0f, it.primary ? env_.cfg->palette().accent : Color{0, 0, 0, 0});
+            }
         }
     } else if (l.view == View::Capture) {
         const auto buttons = captureButtons(r, l.sub);
@@ -2168,6 +2303,46 @@ void Island::drawDrop(ID2D1DeviceContext* d2d, const RectF& r, float q) {
 
 void Island::drawCapture(ID2D1DeviceContext* d2d, const RectF& r, float q, int sub) {
     const auto& t = env_.cfg->theme().island;
+    if (sub == 3) {
+        // Плашка «вживую»: значок (SF), подпись, «▾», счётчик; «Копировать» — со значком клавиши Return
+        const LiveBar bar = liveBar(r);
+        const float is = px(t.liveBarIcon), lp = px(t.liveBarLabelPad), chev = px(t.liveBarChevron);
+        int k = 0;
+        for (const LiveItem& it : bar.items) {
+            const float a = stage(q, 2 + std::min(k++, 8));
+            const float cy = it.r.cy();
+            const D2D1_COLOR_F ic = it.iconTint.a > 0 ? withAlpha(it.iconTint, a) : white((it.dim ? 0.32f : 0.92f) * a);
+            if (it.label.empty()) { // кнопка-значок (инструмент, отмена)
+                const float cx = it.chevron ? it.r.x + (it.r.w - chev) * 0.5f + px(2) : it.r.cx();
+                symbol(d2d, it.symbol, cx, cy, is, it.selected ? white(a) : ic);
+                if (it.chevron) symbol(d2d, "chevron.down", it.r.right() - chev * 0.5f - px(3), cy + px(1), px(7.5f), white(0.55f * a), true);
+                continue;
+            }
+            float x = it.r.x + lp;
+            if (it.symbol) {
+                symbol(d2d, it.symbol, x + is * 0.5f, cy, is, ic);
+            } else { // цвет — точка
+                brush_->SetColor(withAlpha(it.iconTint, a));
+                d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x + px(7), cy), px(7), px(7)), brush_.Get());
+                brush_->SetColor(white(0.35f * a));
+                d2d->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(x + px(7), cy), px(7), px(7)), brush_.Get(), px(1));
+            }
+            x += (it.symbol ? is : px(14)) + px(6);
+            const float lw = std::ceil(textWidth(it.label, t.liveBarText, DWRITE_FONT_WEIGHT_SEMI_BOLD, false)) + px(2);
+            text(d2d, it.label, x, cy - px(t.liveBarText) * 0.62f, lw + px(2), t.liveBarText, DWRITE_FONT_WEIGHT_SEMI_BOLD, white((it.dim ? 0.4f : 0.95f) * a), false);
+            x += lw;
+            if (!it.badge.empty()) {
+                const float bw = std::ceil(textWidth(it.badge, 10.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, false)) + px(12), bh = px(17);
+                const D2D1_RECT_F br = D2D1::RectF(x + px(6), cy - bh * 0.5f, x + px(6) + bw, cy + bh * 0.5f);
+                brush_->SetColor(white(0.16f * a));
+                d2d->FillRoundedRectangle(D2D1::RoundedRect(br, bh * 0.5f, bh * 0.5f), brush_.Get());
+                text(d2d, it.badge, br.left, cy - px(10.5f) * 0.62f, bw, 10.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(0.85f * a), true, TextAlign::Center, true);
+            }
+            if (it.chevron) symbol(d2d, "chevron.down", it.r.right() - lp * 0.5f - chev * 0.5f, cy + px(1), px(7.5f), white(0.55f * a), true);
+            if (it.primary) symbol(d2d, "return", it.r.right() - lp - px(7), cy, px(12), white(0.8f * a), true);
+        }
+        return;
+    }
     const auto buttons = captureButtons(r, sub);
     const float cy = r.h * 0.5f;
     if (sub == 2) {

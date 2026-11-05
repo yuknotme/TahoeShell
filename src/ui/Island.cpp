@@ -76,7 +76,8 @@ float Island::contentW() const {
     const float widest = std::max({t.mediaWidth, t.shelfWidth, t.notesWidth, t.timerWidth, t.bannerWidth, t.shotWidth, t.peekWidth,
                                    t.dropWidth, t.hudWidth, t.layoutWidth, t.chargeWidth, t.compactWidth + 2 * (t.activeHeight + t.bubbleGap),
                                    t.captureWidth, t.countdownWidth, t.recordWidth, t.tabsMaxWidth});
-    return 2.0f * std::ceil(px(widest + 2 * t.overflow) * 0.5f);
+    // Плашка снимка «вживую» — по подписям кнопок (шире всего остального)
+    return 2.0f * std::ceil(std::max(px(widest + 2 * t.overflow), liveBar(RectF{}).width + px(2 * t.overflow)) * 0.5f);
 }
 
 float Island::contentH() const {
@@ -85,7 +86,7 @@ float Island::contentH() const {
     const float header = t.tabInset + t.tabHeight + t.headerGap - t.contentTop;
     const float notes = t.contentTop + t.notesRows * t.notesRow + t.notesBottom;
     const float tallest = std::max({std::max({t.mediaHeight, t.shelfHeight, t.timerHeight, t.pickerHeight, notes}) + header, t.bannerHeight, t.shotHeight,
-                                    t.peekHeight, t.dropHeight, t.captureHeight});
+                                    t.peekHeight, t.dropHeight, t.captureHeight, 2 * t.liveBarPad + 2 * t.liveBarRow + t.liveBarGap});
     return std::ceil(px(tallest + t.overflow));
 }
 
@@ -123,6 +124,10 @@ Island::Shape Island::shapeFor(View v, int sub) const {
         return Shape{2.0f * std::round(dropFit(h) * 0.5f), h, h * 0.5f};
     }
     case View::Capture: {
+        if (sub == 3) { // плашка «вживую»: по кнопкам двух рядов, угол — как у раскрытого
+            const float h = std::round(px(2 * t.liveBarPad + 2 * t.liveBarRow + t.liveBarGap));
+            return Shape{2.0f * std::round(liveBar(RectF{}).width * 0.5f), h, px(t.radiusExpanded)};
+        }
         const float h = std::round(px(t.captureHeight));
         return Shape{even(sub == 1 ? t.countdownWidth : sub == 2 ? t.recordWidth : t.captureWidth), h, h * 0.5f};
     }
@@ -443,7 +448,7 @@ Island::View Island::wantedView(int& sub) const {
     if (!t.enabled || !haveMonitor_) return View::None;
     // Снимок экрана — главнее всего, и над полноэкранной программой тоже (строка меню уехала, а снимать её можно)
     if (capture_.on || capture_.recording) {
-        sub = capture_.recording ? 2 : capture_.counting ? 1 : 0;
+        sub = capture_.recording ? 2 : capture_.counting ? 1 : capture_.live ? 3 : 0;
         return View::Capture;
     }
     if (suppressed_) {
