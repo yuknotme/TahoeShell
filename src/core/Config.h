@@ -854,9 +854,9 @@ struct IslandTheme {
     float captureGrip = 10, captureHandle = 4;
     // Плашка снимка «вживую» [≈ панель снимка экрана macOS, по-Apple]: один ряд-пилюля; поле, высота ряда, промежуток у черты
     // между группами, между кнопками группы, кнопка, шеврон «Сохранить как…», кегль подписи, кегль значка, наименьшая ширина,
-    // угол (не больше половины высоты — пилюля), свотч цвета в окошке
-    float liveBarPad = 7, liveBarRow = 34, liveBarSpace = 7, liveBarButtonGap = 2, liveBarTool = 32, liveBarSaveChevron = 12;
-    float liveBarText = 13, liveBarIcon = 17, liveBarWidth = 0, liveBarRadius = 24, liveBarSwatch = 26;
+    // угол (не больше половины высоты — пилюля), свотч цвета в окошке, бейдж числа недавних и его кегль
+    float liveBarPad = 6, liveBarRow = 28, liveBarSpace = 6, liveBarButtonGap = 0, liveBarTool = 28, liveBarSaveChevron = 10;
+    float liveBarText = 13, liveBarIcon = 15, liveBarWidth = 0, liveBarRadius = 20, liveBarSwatch = 26, liveBarBadge = 14, liveBarBadgeText = 9.5f;
     // Окошко цвета и толщины — стекло под колодцем, поверх острова: ширина, поле, между рядами, отступ от колодца, угол,
     // высота сегмента
     float livePopWidth = 232, livePopPad = 12, livePopGap = 12, livePopOffset = 3, livePopRadius = 31.25f, livePopSegment = 30;
@@ -1073,6 +1073,8 @@ struct IslandTheme {
         f("liveBarWidth", liveBarWidth);
         f("liveBarRadius", liveBarRadius);
         f("liveBarSwatch", liveBarSwatch);
+        f("liveBarBadge", liveBarBadge);
+        f("liveBarBadgeText", liveBarBadgeText);
         f("livePopWidth", livePopWidth);
         f("livePopPad", livePopPad);
         f("livePopGap", livePopGap);

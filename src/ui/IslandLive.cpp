@@ -344,13 +344,14 @@ Island::LiveBar Island::liveBar(const RectF& r) const {
     divider();
     // Результат
     const std::wstring count = liveThumbs_.empty() ? std::wstring() : std::to_wstring(liveThumbs_.size());
-    LiveItem& rec = button(LiveKind::Recents, kLiveRecents, nullptr, px(4) + px(30) + (count.empty() ? 0.0f : px(6) + tw(count)) + px(8));
+    // Недавние — стопка миниатюр с числом-бейджем в углу [≈ бейджи значков Apple], шириной в кнопку и место под бейдж
+    LiveItem& rec = button(LiveKind::Recents, kLiveRecents, nullptr, tool + px(4));
     rec.label = count;
     LiveItem& sv = button(LiveKind::Tool, kLiveSave, "square.and.arrow.down", tool + px(t.liveBarSaveChevron));
     sv.variants = true;
     const std::wstring copy = lang::tr(L"Копировать");
     x += sp - (step - tool);
-    LiveItem& cp = button(LiveKind::Label, kLiveCopy, nullptr, px(14) + tw(copy) + px(14));
+    LiveItem& cp = button(LiveKind::Label, kLiveCopy, nullptr, px(12) + tw(copy) + px(12));
     cp.label = copy;
     cp.primary = true;
     x -= step - tool;
@@ -1108,11 +1109,12 @@ void Island::drawLiveBar(ID2D1DeviceContext* d2d, const RectF& r, float q) {
                 const float hv = it.id < kLiveIds ? (float)liveHover_[it.id].value() : 0.0f;
                 const D2D1_COLOR_F c = it.active ? withAlpha(accent, a)
                                                  : white((it.selected ? 1.0f : it.dim ? 0.3f : (it.id == kLiveClose ? 0.6f : 0.86f) + 0.14f * hv) * a);
-                if (std::string_view(it.symbol) == "record") { // кольцо и красная точка
+                if (std::string_view(it.symbol) == "record") {
+                    // Кольцо и точка — цветом значков [≈ record.circle панели снимка экрана macOS]: цвет на плашке — только у
+                    // «Копировать»
                     brush_->SetColor(c);
-                    d2d->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), px(7), px(7)), brush_.Get(), px(1.6f));
-                    brush_->SetColor(withAlpha(t.red, a));
-                    d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), px(3.6f), px(3.6f)), brush_.Get());
+                    d2d->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), is * 0.42f, is * 0.42f), brush_.Get(), px(1.5f));
+                    d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), is * 0.21f, is * 0.21f), brush_.Get());
                 } else if (it.variants) {
                     // Значок и шеврон рядом [≈ кнопки-меню панелей macOS]: варианты — повторным нажатием
                     const float gx = it.r.x + px(t.liveBarTool) * 0.5f + px(1);
@@ -1126,16 +1128,18 @@ void Island::drawLiveBar(ID2D1DeviceContext* d2d, const RectF& r, float q) {
             case LiveKind::Well: {
                 // Кружок цвета в тонком кольце [≈ кнопка цвета разметки macOS]; толщина — в окошке
                 brush_->SetColor(white(0.5f * a));
-                d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), px(10), px(10)), brush_.Get());
+                // Размер — по значкам ряда (кольцо чуть шире значка, как кружок цвета в разметке macOS)
+                const float rr = is * 0.6f;
+                d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rr, rr), brush_.Get());
                 brush_->SetColor(D2D1::ColorF(0, 0, 0, a));
-                d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), px(9), px(9)), brush_.Get());
+                d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rr - px(1), rr - px(1)), brush_.Get());
                 brush_->SetColor(withAlpha(it.color, a));
-                d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), px(7.5f), px(7.5f)), brush_.Get());
+                d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rr - px(2.5f), rr - px(2.5f)), brush_.Get());
                 break;
             }
             case LiveKind::Recents: {
-                // Стопка из двух миниатюр недавних снимков (есть — настоящие)
-                const float tx = it.r.x + px(4), ty = cy - px(12);
+                // Стопка из двух миниатюр недавних снимков (есть — настоящие), число — бейджем в правом верхнем углу
+                const float tx = it.r.x + px(4), ty = cy - px(8);
                 auto thumb = [&](float x, float y, float w, float h, D2D1_COLOR_F fill, float ring, ID2D1Bitmap1* bmp) {
                     const D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(D2D1::RectF(x, y, x + w, y + h), px(4), px(4));
                     brush_->SetColor(fill);
@@ -1155,13 +1159,25 @@ void Island::drawLiveBar(ID2D1DeviceContext* d2d, const RectF& r, float q) {
                 };
                 ID2D1Bitmap1* b0 = liveThumbs_.size() > 0 ? liveThumbs_[0].Get() : nullptr;
                 ID2D1Bitmap1* b1 = liveThumbs_.size() > 1 ? liveThumbs_[1].Get() : nullptr;
-                thumb(tx + px(6), ty, px(22), px(16), D2D1::ColorF(0.227f, 0.227f, 0.243f, a), 0.18f, b1);
-                thumb(tx, ty + px(6), px(24), px(17), D2D1::ColorF(0.29f, 0.353f, 0.451f, a), 0.3f, b0);
-                if (!it.label.empty()) label(it.label, tx + px(30) + px(6), cy, white(0.7f * a), true);
+                thumb(tx + px(4), ty, px(16), px(11), D2D1::ColorF(0.227f, 0.227f, 0.243f, a), 0.18f, b1);
+                thumb(tx, ty + px(4), px(19), px(13), D2D1::ColorF(0.29f, 0.353f, 0.451f, a), 0.3f, b0);
+                if (!it.label.empty()) {
+                    const float fs = t.liveBarBadgeText;
+                    const float bw = std::max(px(t.liveBarBadge), std::ceil(textWidth(it.label, fs, DWRITE_FONT_WEIGHT_SEMI_BOLD, true)) + px(6));
+                    const float bh = px(t.liveBarBadge), bx = it.r.right() - bw, by = cy - px(13);
+                    const D2D1_ROUNDED_RECT br = D2D1::RoundedRect(D2D1::RectF(bx, by, bx + bw, by + bh), bh * 0.5f, bh * 0.5f);
+                    // Чёрная кромка отделяет бейдж от миниатюры
+                    brush_->SetColor(D2D1::ColorF(0, 0, 0, a));
+                    d2d->DrawRoundedRectangle(br, brush_.Get(), px(3));
+                    brush_->SetColor(D2D1::ColorF(0.36f, 0.36f, 0.38f, a));
+                    d2d->FillRoundedRectangle(br, brush_.Get());
+                    const float lw = std::ceil(textWidth(it.label, fs, DWRITE_FONT_WEIGHT_SEMI_BOLD, true)) + px(2);
+                    text(d2d, it.label, bx + (bw - lw) * 0.5f, by + bh * 0.5f - px(fs) * 0.62f, lw + px(2), fs, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a), true);
+                }
                 break;
             }
             case LiveKind::Label: {
-                label(it.label, it.r.x + px(14), cy, white(a));
+                label(it.label, it.r.x + px(12), cy, white(a));
                 break;
             }
             }
