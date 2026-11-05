@@ -394,7 +394,9 @@
     // от угла: шапка симметрична, стекло под ней — только под курсором. Одна страница (полка, уведомления) — слева её название.
     // Содержимое — на headerGap ниже шапки (шапка опускает его на 14 + 28 + 10 − 16 = 36). Страниц несколько — одна ширина на
     // все (не шире tabsMaxWidth 400 — в неё помещаются 4 плитки полки): при смене страницы переключатель не уезжает из-под курсора, меняется только высота
-    "tabHeight": 28, "tabInset": 14, "tabSegment": 36, "tabThumbInset": 3, "tabIcon": 14, "tabBadge": 6, "headerGap": 10,
+    // [05.11] tabInset 14 → 16: шапка — на одной линии с содержимым (поле margin 16), а не на 2 pt левее; угол карточки теперь
+    // 48, и «концентричность 28 − 14» прежнего угла 28 уже не действовала
+    "tabHeight": 28, "tabInset": 16, "tabSegment": 36, "tabThumbInset": 3, "tabIcon": 14, "tabBadge": 6, "headerGap": 10,
     "tabTrack": 0.09, "tabDim": 0.55, "tabsMaxWidth": 400,
     "notesBottom": 8,
     "clearText": 12,
@@ -427,7 +429,8 @@
     "flipDepth": 32, "flipBlurOld": 0.8, "flipBlurNew": 2.5, "flipWash": 0.28,
     "progressGap": 20,
     "controlsGap": 34,
-    "mediaInset": 18, "mediaTop": 19, "mediaTextGap": 15, "mediaTitle": 14, "mediaArtist": 14,
+    // [05.11] mediaInset 18 → 16 — левый край плеера на линии шапки и остальных страниц (поле margin)
+    "mediaInset": 16, "mediaTop": 19, "mediaTextGap": 15, "mediaTitle": 14, "mediaArtist": 14,
     "plateRadius": 12, "peekArtRadius": 12, "shotThumbRadius": 10,
     "textGap": 12,
     "titleSize": 13,  // [M v2 кадр 212] у Mac плотнее, чем у iPhone (15/13): название ≈ 0.08 высоты карточки
@@ -475,7 +478,11 @@
     "timerButton": 44,  // [A] таймер iPhone: крупные круглые кнопки — пауза (оранжевая) и отмена
     "timerRing": 48,
     "presetHeight": 44,
-    "capsuleText": 12,
+    "capsuleText": 12, // подпись в капсуле (таймер, секундомер, загрузка, громкость, язык) — полужирным
+    // Единая шкала текста [05.11]: двухстрочные виды (уведомление, новая песня, загрузка, снимок, запись, «Положить на
+    // полку») — заголовок bannerTitle полужирным, подпись bannerSubtitle, текст уведомления bannerBody; строки списка —
+    // rowTitle / rowSubtitle; второстепенный текст — белым secondary, третьестепенный (время) — tertiary
+    "bannerTitle": 14, "bannerSubtitle": 12, "bannerBody": 13, "rowTitle": 13, "rowSubtitle": 12, "secondary": 0.6, "tertiary": 0.45,
     // Плитка полки [M макет пользователя 03.11 ≈ Finder Tahoe]: значок 48 на подложке 64 (tilePad 8; подложка — только под
     // курсором tileHover и у выбранной tileSelect, угол как у всего внутреннего в карточке — 12), имя — на tileName ниже, в две
     // строки по tileLine (длинное — «…» в середине, расширение видно); плитка 84, между плитками 8. Под курсором — «×» tileClose
@@ -578,9 +585,10 @@
     // [M IMG_3027 по кадрам] деление под указателем, пока линейку двигают: к цвету прибавляется свет rulerLit × вспышку (оранжевый
     // 254/135/40 → жёлтый 255/253/130 → белый; гаснет обратно через жёлтый), вокруг — ореол: в щели у деления 47/37/30, в 5 px — 26
     "rulerLit": [2.6, 1.65, 0.85], "rulerHalo": 5.3, "rulerHaloAlpha": 1.05, "rulerHaloColor": [1.0, 0.79, 0.64],
-    "startX": 20, "startY": 93, "startH": 32, "startPad": 16, "startText": 14, "startFill": 0.14,
+    // [05.11] startX 20 → 16 и runFirstX 34 → 36 (левый край кнопок — 16): на линии шапки и остальных страниц
+    "startX": 16, "startY": 93, "startH": 32, "startPad": 16, "startText": 14, "startFill": 0.14,
     "timeRight": 25, "pickBaseline": 121, "runBaseline": 47, "runLabel": 14,
-    "runButton": 40, "runFirstX": 34, "runGap": 6, "runGlyph": 19, "runTint": 0.31, "runFill": 0.18,
+    "runButton": 40, "runFirstX": 36, "runGap": 6, "runGlyph": 19, "runTint": 0.31, "runFill": 0.18,
     "ring": 2.6,
     "timerRingWidth": 4,
     "hudBar": 100,

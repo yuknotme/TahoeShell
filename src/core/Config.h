@@ -783,7 +783,7 @@ struct IslandTheme {
     float contentTop = 16;       // раскрытый: содержимое — от верхнего поля («Остров 2.0»: полосы сверху нет)
     // Шапка раскрытого (03.11, вместо точек страниц): слева переключатель страниц значками (капсула tabHeight в tabInset от
     // углов — концентрично углу карточки), справа — «Очистить» той же высоты; содержимое — на headerGap ниже
-    float tabHeight = 28, tabInset = 14, tabSegment = 36, tabThumbInset = 3, tabIcon = 14, tabBadge = 6, headerGap = 10;
+    float tabHeight = 28, tabInset = 16, tabSegment = 36, tabThumbInset = 3, tabIcon = 14, tabBadge = 6, headerGap = 10;
     float tabTrack = 0.09f;      // дорожка переключателя — белый столько
     float tabDim = 0.55f;        // значок невыбранной страницы
     float tabsMaxWidth = 400;    // страниц несколько — одна ширина на все (переключатель не уезжает из-под курсора), не шире
@@ -843,6 +843,11 @@ struct IslandTheme {
     float timerRing = 48;
     float presetHeight = 44;
     float capsuleText = 12;
+    // Единая шкала текста острова [05.11, «чутка разнится между окнами»]: двухстрочные виды (уведомление, новая песня, загрузка,
+    // снимок, запись, «Положить на полку») — заголовок bannerTitle полужирным, подпись bannerSubtitle, текст уведомления
+    // bannerBody; строки списка — rowTitle / rowSubtitle; второстепенный текст — белым secondary, третьестепенный (время) —
+    // tertiary
+    float bannerTitle = 14, bannerSubtitle = 12, bannerBody = 13, rowTitle = 13, rowSubtitle = 12, secondary = 0.6f, tertiary = 0.45f;
     float tile = 76;
     float tileIcon = 48;
     float tileGap = 4;
@@ -902,7 +907,7 @@ struct IslandTheme {
     float hudIcon = 17;
     float dot = 6;
     // [M iOS 27, записи пользователя IMG_3027/3028, × 0.8: плеер iPhone 412 × 203 pt ↔ наш 330 × 162] раскрытый плеер
-    float mediaInset = 18, mediaTop = 19, mediaTextGap = 15, mediaTitle = 14, mediaArtist = 14;
+    float mediaInset = 16, mediaTop = 19, mediaTextGap = 15, mediaTitle = 14, mediaArtist = 14;
     float plateRadius = 12;      // подложки плиток полки и строк уведомлений (не концентрично карточке — как у Apple)
     float peekArtRadius = 12, shotThumbRadius = 10;
     // Таймер iOS 27: выбор времени — линейка (деление на минуту, подписи через 5, указатель посередине), «Запустить таймер»
@@ -914,9 +919,9 @@ struct IslandTheme {
     // гауссово пятно с сигмой rulerHalo, яркость rulerHaloAlpha, цвет rulerHaloColor
     Color rulerLit{2.6f, 1.65f, 0.85f, 1}, rulerHaloColor{1.0f, 0.79f, 0.64f, 1};
     float rulerHalo = 5.3f, rulerHaloAlpha = 1.05f;
-    float startX = 20, startY = 93, startH = 32, startPad = 16, startText = 14, startFill = 0.14f;
+    float startX = 16, startY = 93, startH = 32, startPad = 16, startText = 14, startFill = 0.14f;
     float timeRight = 25, pickBaseline = 121, runBaseline = 47, runLabel = 14;
-    float runButton = 40, runFirstX = 34, runGap = 6, runGlyph = 19, runTint = 0.31f, runFill = 0.18f;
+    float runButton = 40, runFirstX = 36, runGap = 6, runGlyph = 19, runTint = 0.31f, runFill = 0.18f;
 
     template <class F> void eachFloat(F&& f) {
         f("compactHeight", compactHeight);
@@ -1053,6 +1058,10 @@ struct IslandTheme {
         f("timerRing", timerRing);
         f("presetHeight", presetHeight);
         f("capsuleText", capsuleText);
+        for (auto [key, ptr] : std::initializer_list<std::pair<const char*, float*>>{
+                 {"bannerTitle", &bannerTitle}, {"bannerSubtitle", &bannerSubtitle}, {"bannerBody", &bannerBody}, {"rowTitle", &rowTitle},
+                 {"rowSubtitle", &rowSubtitle}, {"secondary", &secondary}, {"tertiary", &tertiary}})
+            f(key, *ptr);
         f("tile", tile);
         f("tileIcon", tileIcon);
         f("tileGap", tileGap);

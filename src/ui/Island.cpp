@@ -215,7 +215,7 @@ Island::Shape Island::pageShape(Page page) const {
         for (const NoticeRow& row : history_) {
             const std::wstring title = row.n.title.empty() ? row.n.app : row.n.title;
             const std::wstring body = t.notifyPreview && !row.n.body.empty() ? row.n.body : row.n.app;
-            textW = std::max({textW, textWidth(title, 13, DWRITE_FONT_WEIGHT_SEMI_BOLD) + px(48), textWidth(body, 12, DWRITE_FONT_WEIGHT_REGULAR)});
+            textW = std::max({textW, textWidth(title, t.rowTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD) + px(48), textWidth(body, t.rowSubtitle, DWRITE_FONT_WEIGHT_REGULAR)});
         }
         const float need = px(t.margin) + px(t.rowIcon) + px(12) + std::ceil(textW) + px(2) + px(8 + 8);
         const float w = std::clamp(need, px(std::min(t.bannerMinWidth, t.notesWidth)), px(t.notesWidth));
@@ -618,7 +618,11 @@ void Island::place() {
     // время фон не нужен (стекло острова — над чёрным), и остров не перерисовывается от каждого кадра рабочего стола
     liveBackdrop_ = capture_.on && capture_.live;
     Backdrop* bd = liveBackdrop_ && backdropFor ? backdropFor(monitor_.handle) : nullptr;
+    // Пока окно встаёт на место, отклик рабочего стола будит кадр и под замёрзшим экраном (backdropChanged): иначе окно
+    // могло показаться на кадр чёрным, ещё не нарисованным [flicker-scan 05.11, 1 из 4 прогонов]
+    placing_ = true;
     show(RECT{left, monitor_.rect.top, left + W, monitor_.rect.top + H}, monitor_, bd);
+    placing_ = false;
 }
 
 void Island::setView(View v, int sub) {

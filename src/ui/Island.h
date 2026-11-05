@@ -795,6 +795,7 @@ private:
     bool liveBackdrop_ = false;    // окну дан рабочий стол под ним (place)
     bool liveLogged_ = false;      // кнопки плашки — в журнале (один раз за снимок)
     void backdropChanged() override;
+    bool placing_ = false; // place(): окно встаёт на место — отклик рабочего стола будит кадр всегда
     LiveBar liveBar(const RectF& r) const;
     LiveBar liveBarBuild(const RectF& r) const;
     // Раскладка плашки — по её состоянию; одна и та же нужна десяткам мест за кадр (форма, стекло, кадр, нажатия) — без

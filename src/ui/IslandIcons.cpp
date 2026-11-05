@@ -98,7 +98,8 @@ const char* islandSymbol(IslandIcon icon, float level) {
     case IslandIcon::Forward: return "forward.fill";
     case IslandIcon::Note: return "music.note";
     case IslandIcon::Bell: return "bell.fill";
-    case IslandIcon::Tray: return "tray.and.arrow.down.fill";
+    // Контуром — как соседние значки стеклянных кнопок (папка, текст, «⋯»): на одном уровне — один стиль [05.11]
+    case IslandIcon::Tray: return "tray.and.arrow.down";
     case IslandIcon::Timer: return "timer";
     case IslandIcon::Stopwatch: return "stopwatch.fill";
     case IslandIcon::Speaker:
