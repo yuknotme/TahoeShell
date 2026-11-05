@@ -48,7 +48,8 @@ cbuffer Glass : register(b0)
                             // w > 0 — включено (строка меню над развёрнутым окном продолжает его верх)
     float4 blobs[4];        // круги «жидкого» слияния с формой: центр x, y, радиус и ширина перемычки (px поверхности)
     float4 blob;            // x — сколько кругов (0 — нет); y — σ гауссовой тени (px; 0 — тень с квадратичным спадом
-                            // до shadowRadius), z — насколько контур тени шире формы (px, < 0 — уже)
+                            // до shadowRadius), z — насколько контур тени шире формы (px, < 0 — уже); w — доля эллипса в самой
+                            // форме (0 — прямоугольник со скруглёнными углами, 1 — эллипс в rect: окошко-капля)
     float4 quad;            // что закрашивает шейдер (x, y, w, h); w = 0 — прямоугольник формы (rect)
     float4 region;          // окрашивание обоями: x — доля оттенка обоев под окном, y — уровень mip их среднего цвета
     float4 rim3;            // кромка-свет: сила (0 — нет), доля белого, ослабление над ярким стеклом
@@ -114,9 +115,22 @@ float smin(float a, float b, float k)
     return min(a, b) - h * h * k * 0.25;
 }
 
+// Эллипс, вписанный в rect: расстояние в первом приближении (значение, делённое на длину градиента)
+float sdEllipse(float2 p)
+{
+    float2 ab = max(rect.zw * 0.5, 0.5);
+    float2 q = p - (rect.xy + rect.zw * 0.5);
+    float k0 = length(q / ab);
+    float k1 = length(q / (ab * ab));
+    return k1 > 1e-5 ? k0 * (k0 - 1.0) / k1 : -min(ab.x, ab.y);
+}
+
 float sdShape(float2 p)
 {
     float d = sdBox(p, shape.x);
+    // Окошко, перетекающее каплей (render/LiquidMorph.h): тело — между прямоугольником и эллипсом, бока выпуклые, как у капли
+    if (blob.w > 0.0)
+        d = lerp(d, sdEllipse(p), blob.w);
     int n = (int)blob.x;
     [unroll] for (int i = 0; i < 4; ++i)
     {
@@ -291,7 +305,7 @@ float4 PSMain(VSOut input) : SV_Target
     // (у плитки, которая раскрывается в панель, угол и кромка меняются на ходу)
     float insideLens = inside;
     float2 nl = n;
-    float soft = extra3.y > 0.0 ? saturate((extra3.y - shape.x) / (0.3 * extra3.y)) : 0.0;
+    float soft = extra3.y > 0.0 ? saturate((extra3.y - shape.x) / (0.3 * extra3.y)) * (1.0 - blob.w) : 0.0;
     if (soft > 0.0)
     {
         float tl = lensDepth(p);

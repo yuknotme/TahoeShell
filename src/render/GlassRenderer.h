@@ -47,6 +47,9 @@ struct GlassShape {
     };
     Blob blobs[4];
     int blobCount = 0;
+    // Насколько сама фигура — эллипс в rect, а не прямоугольник со скруглёнными углами (0…1): окошко, перетекающее каплей
+    // (render/LiquidMorph.h)
+    float ellipse = 0;
     // Обрезка формой — скруглённым прямоугольником (остров), px поверхности: clipMode 1 — стекло только внутри, −1 — только
     // снаружи, 0 — без обрезки; clipFeather — мягкость края, px
     RectF clipRect{};
@@ -63,6 +66,7 @@ struct GlassGlow {
 struct GlassBlobs {
     GlassShape::Blob blob[4];
     int count = 0;
+    float ellipse = 0; // GlassShape::ellipse
 };
 
 struct BackdropView {

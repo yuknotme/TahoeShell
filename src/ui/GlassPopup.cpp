@@ -351,6 +351,7 @@ void GlassPopup::glassShape(ID3D11RenderTargetView* rtv, UINT w, UINT h, const B
             s.blobs[i].x += margin_;
             s.blobs[i].y += margin_;
         }
+        s.ellipse = blobs->ellipse;
     }
     env_.glass->draw(rtv, w, h, bg, style, s, scale_, GlassDebug::Off);
 }

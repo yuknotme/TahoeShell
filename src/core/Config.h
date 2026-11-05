@@ -867,10 +867,12 @@ struct IslandTheme {
     float livePopCensorWidth = 286, livePopRecordWidth = 246;
     float livePopThumbW = 112, livePopThumbH = 70, livePopThumbGap = 8, livePopMaxHeight = 320;
     float liveTipText = 12, liveTipHeight = 26, liveTipPad = 11, liveTipOffset = 8; // подсказка у кнопки (название и клавиша)
-    // Выплёскивание (render/LiquidMorph.h): капля в начале (доля стороны кнопки вдоль пути), насколько дальний край опережает,
-    // перемычка с кнопкой (доля её меньшей стороны) и когда она рвётся, когда проявляется содержимое (доли пружины), его
-    // размытие (pt)
-    float livePopSeed = 0.5f, livePopLead = 0.2f, livePopNeck = 0.6f, livePopNeckFrom = 0.8f, livePopNeckTo = 1.0f;
+    // Перетекание (render/LiquidMorph.h): зерно в кнопке (доля её стороны вдоль пути); капля на полпути — ширина и зазор (доли
+    // меньшей стороны кнопки), длина (доля ширины), когда (доля пружины); перемычка (доля меньшей стороны кнопки) и как далеко
+    // она дотягивается в начале закрытия (зазоров окошка); «глоток» кнопки (доля меньшей стороны) и до какого p; когда
+    // проявляется содержимое (доли пружины), его размытие (pt)
+    float livePopSeed = 0.5f, livePopDrop = 1.6f, livePopDropTall = 0.92f, livePopDropGap = 0.12f, livePopDropAt = 0.4f;
+    float livePopNeck = 0.75f, livePopNeckReach = 1.6f, livePopGulp = 0.16f, livePopGulpTo = 0.25f;
     float livePopContentFrom = 0.55f, livePopContentTo = 0.95f, livePopBlur = 8;
     float livePopOverhang = 70; // окошко под крайней кнопкой выходит за край плашки: запас окна острова по бокам, pt
     float livePopSeam = 6; // окошко над краем острова: переход стекла кнопок в стекло Пункта управления — полоса внутри у края, pt
@@ -1095,10 +1097,14 @@ struct IslandTheme {
         f("liveTipOffset", liveTipOffset);
         f("livePopSegment", livePopSegment);
         f("livePopSeed", livePopSeed);
-        f("livePopLead", livePopLead);
+        f("livePopDrop", livePopDrop);
+        f("livePopDropTall", livePopDropTall);
+        f("livePopDropGap", livePopDropGap);
+        f("livePopDropAt", livePopDropAt);
         f("livePopNeck", livePopNeck);
-        f("livePopNeckFrom", livePopNeckFrom);
-        f("livePopNeckTo", livePopNeckTo);
+        f("livePopNeckReach", livePopNeckReach);
+        f("livePopGulp", livePopGulp);
+        f("livePopGulpTo", livePopGulpTo);
         f("livePopContentFrom", livePopContentFrom);
         f("livePopContentTo", livePopContentTo);
         f("livePopBlur", livePopBlur);
@@ -1469,10 +1475,9 @@ struct Motion {
         // Линейка таймера [M IMG_3027]: деление под указателем, пока линейку двигают, вспыхивает (tickLit) и гаснет (tickFade);
         // колесо и щелчок «держат» её столько, с (tickHold)
         SpringParams tickLit{0.157, 1.0}, tickFade{0.34, 1.0};
-        // Окошко цвета и толщины плашки снимка: выползает из кнопки (с лёгким перелётом) и втягивается обратно
-        // Окошко закрывается тем же путём назад (часы раскрытия — назад); сменили окошко — прежнее во столько раз быстрее
-        SpringParams livePopIn{0.50, 0.88};
-        double livePopCloseSpeed = 1.25, livePopSwapSpeed = 1.8;
+        // Окошки плашки снимка перетекают из кнопки и обратно тем же путём (render/LiquidMorph.h): ход раскрытия, закрытия
+        // и прежнего окошка, когда открыли другое (втягивается быстрее — два стекла рядом не наползают)
+        SpringParams livePopIn{0.50, 0.88}, livePopOut{0.34, 0.8}, livePopSwap{0.24, 1.0};
         SpringParams liveSelect{0.30, 0.82}; // выбранное переезжает: линза инструмента, «таблетка» сегмента, кольцо цвета
         SpringParams liveTip{0.20, 1.0};     // подсказка у кнопки плашки проявляется
         double liveTipDelay = 0.5;           // курсор на кнопке столько — подсказка, с [≈ Kadr]

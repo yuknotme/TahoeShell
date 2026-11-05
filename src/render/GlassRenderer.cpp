@@ -35,7 +35,7 @@ struct alignas(16) GlassCB {
     float display[12]; // пересчёт в профиль монитора: строки матрицы (линейный sRGB → линейный монитора), w — 1/γ канала
     float extend[4];   // строки фона вместо размытия: первая строка (px), сколько строк, ± px по горизонтали, включено
     float blobs[16];   // круги «жидкого» слияния: x, y, радиус, ширина перемычки (px поверхности)
-    float blob[4];     // сколько кругов
+    float blob[4];     // сколько кругов; σ и разлёт гауссовой тени; доля эллипса в самой фигуре
     float quad[4];     // что закрашивать (x, y, w, h): форма вместе с кругами; w = 0 — rect
     float region[4];   // окрашивание обоями: доля оттенка, уровень mip среднего цвета
     float rim3[4];     // кромка-свет: сила, доля белого, ослабление над ярким стеклом
@@ -345,6 +345,7 @@ void GlassRenderer::draw(ID3D11RenderTargetView* rtv, UINT surfaceW, UINT surfac
         cb.quad[2] = x1 - x0 + kMax * 2;
         cb.quad[3] = y1 - y0 + kMax * 2;
     }
+    cb.blob[3] = std::clamp(s.ellipse, 0.0f, 1.0f);
     cb.extra3[0] = std::max(0.0f, s.feather);
     cb.extra3[1] = style.lensCorner > 0 ? style.lensCorner * bezelPx : 0.0f;
     cb.extra3[2] = s.fadeX;
