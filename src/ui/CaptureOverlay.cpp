@@ -961,8 +961,9 @@ void CaptureOverlay::liveMouse(UINT msg, POINT p) {
         break;
     }
     case WM_LBUTTONDOWN: {
-        // [≈ Kadr] открыто окошко плашки — нажатие только закрывает его
-        if (onLivePress && onLivePress()) break;
+        // Открыто окошко плашки — закрывается, а нажатие идёт дальше: рисовать можно сразу [пользователь 05.11: «нужно,
+        // чтобы можно было сразу рисовать, даже если развёрнуто окно выбора цвета»; у Kadr нажатие только закрывает его]
+        if (onLivePress) onLivePress();
         pressed_ = true;
         press_ = p;
         cursor_ = p;

@@ -45,8 +45,11 @@ void Island::captureLive(const LiveState& s) {
     capture_.live = true;
     for (PopSlot& p : pop_) {
         p.kind = LivePopKind::None;
-        p.p.snap(0);
+        p.t = 0;
+        p.dir = 0;
     }
+    lensSnap_ = true;
+    segKind_ = LivePopKind::None;
     for (auto& h : liveHover_) h.snap(0);
     for (auto& h : popHover_) h.snap(0);
     liveTip_.snap(0);
@@ -98,40 +101,73 @@ void Island::captureLiveRecents(const std::vector<LiveThumb>& thumbs) {
     invalidate();
 }
 
-bool Island::livePopoverOpen() const { return capture_.live && pop_[0].kind != LivePopKind::None && pop_[0].p.target() > 0.5; }
+bool Island::livePopoverOpen() const { return capture_.live && pop_[0].kind != LivePopKind::None && livePopOpening(pop_[0]); }
 
 bool Island::closeLivePopover() {
     if (!livePopoverOpen()) return false;
-    const auto& mo = env_.cfg->motion().island;
-    pop_[0].p.setTarget(0, spring(mo.livePopOut));
+    // Назад тем же путём; чуть быстрее раскрытия — иначе первые ~100 мс (отражение медленного «доезда» раскрытия) окошко
+    // почти стоит, и закрытие читается как задержка
+    pop_[0].dir = -1;
+    pop_[0].speed = env_.cfg->motion().island.livePopCloseSpeed;
     updateHit();
     invalidate();
     return true;
 }
 
 void Island::openLivePop(LivePopKind kind, int anchor) {
-    const auto& mo = env_.cfg->motion().island;
     PopSlot& cur = pop_[0];
     // То же окошко ещё раз — закрыть
-    if (cur.kind == kind && cur.anchor == anchor && cur.p.target() > 0.5) {
+    if (cur.kind == kind && cur.anchor == anchor && livePopOpening(cur)) {
         closeLivePopover();
         return;
     }
-    // Открыто другое — оно втягивается в свою кнопку (вторая ячейка), новое выплёскивается из своей
-    if (cur.kind != LivePopKind::None && cur.p.value() > 0.01) {
-        // Уходящее — быстрее обычного: два стекла рядом не наползают друг на друга [своя запись 05.11]
+    // Своё же окошко, ещё втягивается, — вперёд из того же места (тем же путём), а не заново из кнопки
+    const bool back = cur.kind == kind && cur.anchor == anchor && cur.t > 0;
+    // Открыто другое — оно втягивается в свою кнопку (вторая ячейка) быстрее обычного: два стекла рядом не наползают
+    // друг на друга [своя запись 05.11]; новое выплёскивается из своей
+    if (!back && cur.kind != LivePopKind::None && cur.t > 0) {
         pop_[1] = cur;
-        pop_[1].p.setTarget(0, spring(mo.livePopSwap));
+        pop_[1].dir = -1;
+        pop_[1].speed = env_.cfg->motion().island.livePopSwapSpeed;
     }
-    // Своё же окошко, ещё втягивается, — назад из того же места (тем же путём), а не заново из кнопки
-    const bool back = cur.kind == kind && cur.anchor == anchor && cur.p.value() > 0.01;
     cur.kind = kind;
     cur.anchor = anchor;
-    if (!back) cur.p.snap(0);
-    cur.p.setTarget(1, spring(mo.livePopIn));
+    if (!back) cur.t = 0;
+    cur.dir = 1;
+    cur.speed = 1;
     for (auto& h : popHover_) h.snap(0);
     updateHit();
     invalidate();
+}
+
+double Island::livePopEnd() const {
+    // К этому τ окошко раскрыто: пружина livePopIn — в пределах 1 % (её дальний хвост не виден, а закрытие с него начиналось
+    // бы с «мёртвой» паузы). Ход — пружина, растянутая на [0, τ], чтобы в конце было ровно раскрыто
+    const SpringParams& sp = spring(env_.cfg->motion().island.livePopIn);
+    if (!(popEndFor_ == sp)) {
+        popEndFor_ = sp;
+        double t = 0.002;
+        Spring s{0};
+        for (; t < 2.0; t += 0.002) {
+            s.snap(0);
+            s.setTarget(1, sp);
+            s.step(t);
+            if (s.value() >= 0.99) break;
+        }
+        popEnd_ = t;
+        popEndValue_ = std::max(0.5, s.value());
+    }
+    return popEnd_;
+}
+
+float Island::livePopP(const PopSlot& s) const {
+    const double end = livePopEnd();
+    if (s.t <= 0) return 0;
+    if (s.t >= end) return 1;
+    Spring sp{0};
+    sp.setTarget(1, spring(env_.cfg->motion().island.livePopIn));
+    sp.step(s.t);
+    return (float)std::clamp(sp.value() / popEndValue_, 0.0, 1.0);
 }
 
 void Island::toggleLivePopover(int kind) {
@@ -153,20 +189,65 @@ void Island::liveToast(const std::wstring& text) {
 
 bool Island::livePopShown(int slot) const {
     return capture_.on && capture_.live && view_ == View::Capture && !layers_.empty() && pop_[slot].kind != LivePopKind::None &&
-           pop_[slot].p.value() > 0.004;
+           livePopP(pop_[slot]) > 0.004;
 }
 
 bool Island::liveTick(double dt) {
     if (!capture_.live) return false;
     const auto& mo = env_.cfg->motion().island;
     bool anim = false;
+    const double end = livePopEnd();
     for (PopSlot& s : pop_) {
-        if (s.kind == LivePopKind::None || livePopFrozen_) continue;
-        anim |= s.p.step(dt);
-        if (s.p.resting() && s.p.target() < 0.5) {
+        if (s.kind == LivePopKind::None || livePopFrozen_ || s.dir == 0) continue;
+        s.t += s.dir * s.speed * dt;
+        anim = true;
+        if (s.dir > 0 && s.t >= end) {
+            s.t = end;
+            s.dir = 0;
+        } else if (s.dir < 0 && s.t <= 0) {
+            s.t = 0;
+            s.dir = 0;
             s.kind = LivePopKind::None; // втянулось — окошка нет
             updateHit();
         }
+    }
+    // Выбранное переезжает [≈ сегменты Tahoe]: линза инструмента, «таблетка» сегментов окошка, кольцо цвета. Первый кадр
+    // плашки и только что открытое окошко — сразу на месте
+    if (view_ == View::Capture && !layers_.empty() && layers_.back().view == View::Capture) {
+        const LiveBar bar = liveBar(designRect(layers_.back()));
+        for (const LiveItem& it : bar.items) {
+            if (it.kind != LiveKind::Tool || !it.selected || it.id < kLiveSelect || it.id > kLiveMore) continue;
+            if (lensSnap_) {
+                lensX_.snap(it.r.x);
+                lensW_.snap(it.r.w);
+                lensSnap_ = false;
+            } else if (lensX_.target() != it.r.x || lensW_.target() != it.r.w) {
+                lensX_.setTarget(it.r.x, spring(mo.liveSelect));
+                lensW_.setTarget(it.r.w, spring(mo.liveSelect));
+            }
+        }
+        anim |= lensX_.step(dt);
+        anim |= lensW_.step(dt);
+        if (pop_[0].kind != LivePopKind::None) {
+            const bool fresh = segKind_ != pop_[0].kind;
+            segKind_ = pop_[0].kind;
+            const LivePop lp = livePopLayout(bar, pop_[0].kind, pop_[0].anchor);
+            for (const PopItem& it : lp.items) {
+                const int k = it.action == LiveAction::Width ? 0 : it.action == LiveAction::TextStyle ? 1 : it.action == LiveAction::BlurStrength ? 2 : -1;
+                if (it.kind != PopKind::Segment || !it.selected || k < 0) continue;
+                if (fresh) segX_[k].snap(it.r.x);
+                else if (segX_[k].target() != it.r.x) segX_[k].setTarget(it.r.x, spring(mo.liveSelect));
+            }
+            for (int i = 0; i < 6; ++i) {
+                const double want = live_.color == i ? 1.0 : 0.0;
+                if (fresh) swatchSel_[i].snap(want);
+                else if (swatchSel_[i].target() != want) swatchSel_[i].setTarget(want, spring(mo.liveSelect));
+            }
+        } else {
+            segKind_ = LivePopKind::None;
+        }
+        for (auto& sx : segX_) anim |= sx.step(dt);
+        for (auto& sw : swatchSel_) anim |= sw.step(dt);
     }
     // Наведение: кнопки плашки и пункты окошка
     const int hot = hot_.kind == Hit::Button ? hot_.index : 0;
@@ -321,16 +402,9 @@ Island::LivePop Island::livePopLayout(const LiveBar& bar, LivePopKind kind, int 
     // Окошко — под кнопкой, по её середине, в пределах плашки [окошки-меню: поле livePopMenuPad, строка livePopRow]
     auto place = [&](float width) {
         w = width;
-        const float barX0 = bar.items.front().r.x - px(t.liveBarPad);
-        float x = std::clamp(a->r.cx() - w * 0.5f, barX0 + px(t.liveBarPad), barX0 + bar.width - px(t.liveBarPad) - w);
-        // Окошко из верхнего ряда лежит на нижнем: край окошка не режет и не прячет «Сохранить» — сдвинуть влево, пока кнопка
-        // окошка над ним (в крайнем случае правые края вровень, как у меню под кнопкой) [видео пользователя 05.11: окошко
-        // цвета закрывало половину «Сохранить»]
-        if (const LiveItem* sv = liveItem(bar, kLiveSave); sv && a->r.bottom() < sv->r.y) {
-            const float over = x + w - (sv->r.x - px(t.liveBarSpace));
-            if (over > 0) x = std::max(barX0 + px(t.liveBarPad), x - std::min(over, std::max(0.0f, x + w - a->r.right())));
-        }
-        pop.rect = RectF{x, a->r.bottom() + px(t.livePopOffset), w, 0};
+        // Прямо под кнопкой, по центру [пользователь 05.11: «должны быть прямо под ней по центру»] — и у крайней кнопки (окно
+        // острова с запасом livePopOverhang по бокам)
+        pop.rect = RectF{a->r.cx() - w * 0.5f, a->r.bottom() + px(t.livePopOffset), w, 0};
     };
     auto segments = [&](float y, int n, LiveAction act, int sel, auto&& fill) {
         // Дорожка с сегментами (толщина, оформление текста, сила размытия): высота livePopSegment, поле 2
@@ -585,7 +659,7 @@ LiquidMorph Island::livePopNow(const LivePop& pop, const PopSlot& slot) const {
     m.neckTo = t.livePopNeckTo;
     m.contentFrom = t.livePopContentFrom;
     m.contentTo = t.livePopContentTo;
-    return LiquidMorph::at(pop.anchor, pop.rect, pop.radius, (float)slot.p.value(), m);
+    return LiquidMorph::at(pop.anchor, pop.rect, pop.radius, livePopP(slot), m);
 }
 
 std::wstring Island::liveTip(int id) const {
@@ -622,7 +696,7 @@ Island::Hit Island::liveHit(const RectF& r, POINT p) const {
     const LiveBar bar = liveBar(r);
     const float x = (float)p.x, y = (float)p.y;
     // Открытое окошко — сверху: его пункты (пока выплёскивается — только целиком), мимо пунктов — оно само
-    if (livePopShown(0) && pop_[0].p.value() > 0.6) {
+    if (livePopShown(0) && livePopP(pop_[0]) > 0.6) {
         const LivePop pop = livePopLayout(bar, pop_[0].kind, pop_[0].anchor);
         for (int i = 0; i < (int)pop.items.size(); ++i)
             if (pop.items[i].hoverable() && pop.items[i].r.contains(x, y)) return Hit{Hit::Button, kLivePopBase + i};
@@ -719,7 +793,7 @@ void Island::livePopClick(const PopItem& it) {
 
 std::vector<RECT> Island::livePopHitRects() const {
     std::vector<RECT> out;
-    if (!livePopShown(0) || pop_[0].p.target() < 0.5) return out;
+    if (!livePopShown(0) || !livePopOpening(pop_[0])) return out;
     const LiveBar bar = liveBar(designRect(layers_.back()));
     const LivePop pop = livePopLayout(bar, pop_[0].kind, pop_[0].anchor);
     const float gap = topGap();
@@ -759,7 +833,11 @@ void Island::liveGlass(const RectF& r, float q, std::vector<GlassItem>& out) {
         switch (it.kind) {
         case LiveKind::Tool:
         case LiveKind::Icon:
-            if (it.selected || it.active) add(it.r, s, 0.0f, Color{0, 0, 0, 0}, press);
+            if (it.selected && it.kind == LiveKind::Tool && it.id >= kLiveSelect && it.id <= kLiveMore) {
+                // Выбранный инструмент — линза, которая переезжает от прежнего (lensX_, liveTick) [≈ сегменты Tahoe]
+                const RectF lr = lensSnap_ ? it.r : RectF{(float)lensX_.value(), it.r.y, (float)lensW_.value(), it.r.h};
+                add(lr, s, 0.0f, Color{0, 0, 0, 0}, press);
+            } else if (it.selected || it.active) add(it.r, s, 0.0f, Color{0, 0, 0, 0}, press);
             else if (!it.dim && hv > 0.01f) add(it.r, s * 0.45f * hv, 0.0f, Color{0, 0, 0, 0}, press);
             break;
         case LiveKind::Well:
@@ -868,13 +946,17 @@ void Island::drawLivePopGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const
         const PopSlot& ps = pop_[slot];
         const LivePop lp = livePopLayout(bar, ps.kind, ps.anchor);
         if (lp.items.empty() && lp.rect.h <= 0) continue;
-        const float p = (float)ps.p.value();
+        const float p = livePopP(ps);
         const LiquidMorph pop = livePopNow(lp, ps);
         // Кнопка — капля той же фигуры: слита с окошком перемычкой, к концу она рвётся (k → 0 — кнопка отдельной частью)
         GlassBlobs blobs;
         blobs.count = 1;
         blobs.blob[0] = pop.source;
         blobs.blob[0].y += gap;
+        // Нажатие на кнопку — та же «вспухающая» капсула, что у кнопок острова, и пока окошко открыто [пользователь 05.11:
+        // «нажать ещё раз, чтобы свернуть, — она уже не прыгает»]
+        if (const float pr = pressOf(Hit::Button, ps.anchor); pr > 0.001f)
+            blobs.blob[0].r += ps.anchor < kLiveIds && liveItem(bar, ps.anchor) ? liveItem(bar, ps.anchor)->r.h * t.buttonPressGrow * pr * 0.5f : 0.0f;
         // Одна фигура — два материала, граница — край острова: над островом — стекло его кнопок (видит только чёрный остров, как
         // сами кнопки), за краем — стекло Пункта управления над рабочим столом (подобрано по Mac; пользователь 04.11:
         // «используй уже существующий шейдер стекла»). [видео пользователя 05.11] Одним стеклом Пункта управления кнопка
@@ -884,9 +966,11 @@ void Island::drawLivePopGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const
         // Кнопка не была стеклом (значок без подложки) — её капсула проявляется вместе с окошком
         const LiveItem* an = liveItem(bar, ps.anchor);
         const bool glassAnchor = an && (an->kind == LiveKind::Well || an->kind == LiveKind::Recents || an->kind == LiveKind::Label || an->selected);
-        // Кнопка без стекла: раскрываясь — капсула видна сразу (иначе первые ~80 мс пусто, потом окошко «выскакивает»),
-        // закрываясь — хвост пружины не висит бледным призраком под кнопкой
-        const float alpha = a * (glassAnchor ? 1.0f : ps.p.target() > 0.5 ? std::min(1.0f, p * 4.0f) : smooth(0.1f, 0.35f, p));
+        // Кнопка без стекла (значок): её капсула — от подсветки под курсором (нажали — подсветка уже есть, ей и продолжаться;
+        // [видео пользователя 05.11] пропадала на два кадра — «рваный» прыжок) и проявляется с окошком; закрываясь — гаснет к
+        // концу (не висит бледным призраком под кнопкой)
+        const float hoverA = ps.anchor < kLiveIds ? 0.45f * (float)liveHover_[ps.anchor].value() : 0.0f;
+        const float alpha = a * (glassAnchor ? 1.0f : std::max(hoverA, livePopOpening(ps) ? std::min(1.0f, p * 4.0f) : smooth(0.1f, 0.35f, p)));
         const RectF rr{pop.r.x, pop.r.y + gap, pop.r.w, pop.r.h};
         // Граница материалов мягкая — полоса livePopSeam внутри острова, у самого края (резкая черта поперёк окошка читалась
         // полосой); стекло кнопок за край не выходит — его тёмная кромка на полоске за краем читалась чёрной чертой
@@ -931,7 +1015,13 @@ void Island::drawLivePopGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const
             else if (it.kind == PopKind::Button) on = 0.6f + 0.4f * hv;
             if (on <= 0.01f) continue;
             const float k = pop.scale;
-            const RectF tr{pop.r.cx() + (it.r.x - lp.rect.cx()) * k, pop.r.cy() + (it.r.y - lp.rect.cy()) * k + gap, it.r.w * k, it.r.h * k};
+            // Выбранный сегмент — «таблетка» переезжает (liveTick)
+            RectF ir = it.r;
+            if (it.kind == PopKind::Segment && it.selected && slot == 0 && segKind_ == ps.kind) {
+                const int sk = it.action == LiveAction::Width ? 0 : it.action == LiveAction::TextStyle ? 1 : it.action == LiveAction::BlurStrength ? 2 : -1;
+                if (sk >= 0) ir.x = (float)segX_[sk].value();
+            }
+            const RectF tr{pop.r.cx() + (ir.x - lp.rect.cx()) * k, pop.r.cy() + (ir.y - lp.rect.cy()) * k + gap, ir.w * k, ir.h * k};
             // Сегмент — концентрично дорожке; строка меню — капсула; строка с подписью — угол 12, концентрично окошку
             const float rad = it.kind == PopKind::Segment ? px(t.livePopThumbRadius) * k : it.r.h > px(t.livePopRow) + 1 ? px(12) * k : tr.h * 0.5f;
             GlassStyle st = thumb;
@@ -1004,7 +1094,7 @@ void Island::drawLiveBar(ID2D1DeviceContext* d2d, const RectF& r, float q) {
                 keep.push_back(g);
                 parts.push_back(g.Get());
             }
-            if (slot == 0) popA = std::min(1.0f, (float)pop_[0].p.value() * 3.0f);
+            if (slot == 0) popA = std::min(1.0f, livePopP(pop_[0]) * 3.0f);
         }
         ComPtr<ID2D1GeometryGroup> group;
         ComPtr<ID2D1RectangleGeometry> all;
@@ -1127,7 +1217,7 @@ void Island::drawLivePop(ID2D1DeviceContext* d2d) {
     if (!capture_.on || !capture_.live || view_ != View::Capture || layers_.empty()) return;
     const LiveBar bar = liveBar(designRect(layers_.back()));
     for (int slot = 1; slot >= 0; --slot)
-        if (livePopShown(slot) && pop_[slot].p.value() > 0.4) drawLivePopSlot(d2d, bar, slot);
+        if (livePopShown(slot) && livePopP(pop_[slot]) > 0.4) drawLivePopSlot(d2d, bar, slot);
     drawLiveTip(d2d);
 }
 
@@ -1166,9 +1256,12 @@ void Island::drawLivePopSlot(ID2D1DeviceContext* d2d, const LiveBar& bar, int sl
         switch (it.kind) {
         case PopKind::Swatch: {
             const float rr = it.r.w * 0.5f * (1 + 0.06f * hv);
-            if (it.selected) {
-                brush_->SetColor(white(0.95f * a));
-                d2d->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), it.r.w * 0.5f + px(3), it.r.w * 0.5f + px(3)), brush_.Get(), px(2));
+            // Кольцо выбранного — проявляется и расходится к своему месту (liveTick), а не перескакивает
+            const float sel = slot == 0 && segKind_ == ps.kind && it.value >= 0 && it.value < 6 ? (float)swatchSel_[it.value].value() : it.selected ? 1.0f : 0.0f;
+            if (sel > 0.01f) {
+                const float ring = it.r.w * 0.5f + px(1.5f + 1.5f * sel);
+                brush_->SetColor(white(0.95f * a * std::min(1.0f, sel)));
+                d2d->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), ring, ring), brush_.Get(), px(2));
             }
             brush_->SetColor(withAlpha(it.color, a));
             d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rr, rr), brush_.Get());
@@ -1336,13 +1429,11 @@ void Island::drawLiveTip(ID2D1DeviceContext* d2d) {
 // ───────────────────────── снимки макета ─────────────────────────
 
 void Island::testLivePop(int kind, bool opening, float t) {
-    // Та же пружина, что у нажатия на кнопку, — её значение через t с (решение аналитическое: один шаг на всё время)
-    const auto& mo = env_.cfg->motion().island;
-    Spring s{opening ? 0.0 : 1.0};
-    s.setTarget(opening ? 1 : 0, spring(opening ? mo.livePopIn : mo.livePopOut));
-    if (t > 0) s.step(t);
+    // Окошко kind через t с после нажатия (закрывается — через t с после начала закрытия): те же часы, что у мыши
     testLiveOpen(kind);
-    pop_[0].p.snap(s.value());
+    const double end = livePopEnd();
+    pop_[0].t = std::clamp(opening ? (double)t : end - t * env_.cfg->motion().island.livePopCloseSpeed, 0.0, end); // закрывается — назад
+    pop_[0].dir = 0;
     livePopFrozen_ = true;
     invalidate();
 }
@@ -1354,7 +1445,8 @@ void Island::testLiveOpen(int kind) {
     if (kind <= 0 || kind >= (int)std::size(map)) return;
     pop_[0].kind = map[kind].first;
     pop_[0].anchor = map[kind].second;
-    pop_[0].p.snap(1);
+    pop_[0].t = livePopEnd();
+    pop_[0].dir = 0;
     invalidate();
 }
 

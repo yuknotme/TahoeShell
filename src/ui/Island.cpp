@@ -39,7 +39,9 @@ Island::Island() {
         s->setEpsilon(0.002);
     for (auto& h : liveHover_) h.setEpsilon(0.002);
     for (auto& h : popHover_) h.setEpsilon(0.002);
-    for (PopSlot& p : pop_) p.p.setEpsilon(0.002);
+    for (auto* s : {&lensX_, &lensW_}) s->setEpsilon(0.05);
+    for (auto& s : segX_) s.setEpsilon(0.05);
+    for (auto& s : swatchSel_) s.setEpsilon(0.002);
 }
 
 Island::~Island() = default;
@@ -80,8 +82,9 @@ float Island::contentW() const {
     const float widest = std::max({t.mediaWidth, t.shelfWidth, t.notesWidth, t.timerWidth, t.bannerWidth, t.shotWidth, t.peekWidth,
                                    t.dropWidth, t.hudWidth, t.layoutWidth, t.chargeWidth, t.compactWidth + 2 * (t.activeHeight + t.bubbleGap),
                                    t.recordWidth, t.tabsMaxWidth});
-    // Плашка снимка «вживую» — по подписям кнопок (шире всего остального)
-    return 2.0f * std::ceil(std::max(px(widest + 2 * t.overflow), liveBar(RectF{}).width + px(2 * t.overflow)) * 0.5f);
+    // Плашка снимка «вживую» — по подписям кнопок (шире всего остального); окошко прямо под крайней кнопкой выходит за край
+    // плашки — запас livePopOverhang по бокам
+    return 2.0f * std::ceil(std::max(px(widest + 2 * t.overflow), liveBar(RectF{}).width + px(2 * (t.overflow + t.livePopOverhang))) * 0.5f);
 }
 
 float Island::contentH() const {

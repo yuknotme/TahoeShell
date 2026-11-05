@@ -872,6 +872,7 @@ struct IslandTheme {
     // размытие (pt)
     float livePopSeed = 0.5f, livePopLead = 0.2f, livePopNeck = 0.6f, livePopNeckFrom = 0.8f, livePopNeckTo = 1.0f;
     float livePopContentFrom = 0.55f, livePopContentTo = 0.95f, livePopBlur = 8;
+    float livePopOverhang = 70; // окошко под крайней кнопкой выходит за край плашки: запас окна острова по бокам, pt
     float livePopSeam = 6; // окошко над краем острова: переход стекла кнопок в стекло Пункта управления — полоса внутри у края, pt
     // Лупа у курсора (Kadr): сторона captureLoupeSize pt, увеличение captureLoupeZoom, подпись цвета captureLoupeText;
     // запись в острове — ширина recordWidth
@@ -1102,6 +1103,7 @@ struct IslandTheme {
         f("livePopContentTo", livePopContentTo);
         f("livePopBlur", livePopBlur);
         f("livePopSeam", livePopSeam);
+        f("livePopOverhang", livePopOverhang);
         f("captureLoupeSize", captureLoupeSize);
         f("captureLoupeZoom", captureLoupeZoom);
         f("captureLoupeText", captureLoupeText);
@@ -1468,8 +1470,10 @@ struct Motion {
         // колесо и щелчок «держат» её столько, с (tickHold)
         SpringParams tickLit{0.157, 1.0}, tickFade{0.34, 1.0};
         // Окошко цвета и толщины плашки снимка: выползает из кнопки (с лёгким перелётом) и втягивается обратно
-        SpringParams livePopIn{0.50, 0.88}, livePopOut{0.52, 1.0};
-        SpringParams livePopSwap{0.26, 1.0}; // сменили окошко — прежнее уходит быстрее
+        // Окошко закрывается тем же путём назад (часы раскрытия — назад); сменили окошко — прежнее во столько раз быстрее
+        SpringParams livePopIn{0.50, 0.88};
+        double livePopCloseSpeed = 1.25, livePopSwapSpeed = 1.8;
+        SpringParams liveSelect{0.30, 0.82}; // выбранное переезжает: линза инструмента, «таблетка» сегмента, кольцо цвета
         SpringParams liveTip{0.20, 1.0};     // подсказка у кнопки плашки проявляется
         double liveTipDelay = 0.5;           // курсор на кнопке столько — подсказка, с [≈ Kadr]
         double tickHold = 0.35;

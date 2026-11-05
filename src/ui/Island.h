@@ -742,7 +742,11 @@ private:
     struct PopSlot {
         LivePopKind kind = LivePopKind::None;
         int anchor = 0;            // номер кнопки, из которой выплёскивается
-        Spring p{0};               // 0 — в кнопке, 1 — раскрыто (закрывается — тем же путём назад)
+        // Часы раскрытия τ, с: раскрывается — идут вперёд (форма в миг τ — пружина livePopIn), закрывается — назад тем же
+        // путём [пользователь 05.11: «как разворачивание, только реверс»]
+        double t = 0;
+        int dir = 0;               // +1 — раскрывается, −1 — закрывается, 0 — стоит
+        double speed = 1;          // закрывается быстрее (сменили окошко — livePopSwapSpeed)
     };
     LiveState live_;
     PopSlot pop_[2];               // [0] — открытое (или открывается), [1] — закрывается (сменили окошко)
@@ -767,6 +771,18 @@ private:
     LivePop livePopLayout(const LiveBar& bar, LivePopKind kind, int anchor) const;
     LiquidMorph livePopNow(const LivePop& pop, const PopSlot& slot) const;
     ShapeClip islandClip() const; // нынешняя форма острова — обрезка стекла (координаты содержимого)
+    double livePopEnd() const;               // τ, к которому окошко раскрыто (пружина livePopIn — в пределах 1 %)
+    float livePopP(const PopSlot& s) const;  // ход окошка 0…1 в миг его τ
+    static bool livePopOpening(const PopSlot& s) { return s.dir > 0 || (s.dir == 0 && s.t > 0); }
+    mutable SpringParams popEndFor_{-1, -1};
+    mutable double popEnd_ = 0.4, popEndValue_ = 1;
+    // Выбранное переезжает [≈ сегменты Tahoe]: линза инструмента (x, ширина), «таблетка» сегментов окошка (толщина,
+    // оформление текста, сила размытия), кольцо выбранного цвета
+    Spring lensX_{0}, lensW_{0};
+    bool lensSnap_ = true;
+    Spring segX_[3];
+    LivePopKind segKind_ = LivePopKind::None;
+    Spring swatchSel_[6];
     bool livePopShown(int slot = 0) const;     // окошко видно: его кнопка и оно — одно стекло
     void openLivePop(LivePopKind kind, int anchor);
     void liveClick(int id);

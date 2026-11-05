@@ -62,7 +62,7 @@ public:
     std::function<void()> onLiveChanged;          // выделение, инструмент, отмена — острову
     // Клавиши «вживую», которые не забрали разметка и инструменты (Return, Ctrl+C, Ctrl+S, Esc…): true — App забрал
     std::function<bool(UINT vk, bool ctrl, bool shift)> onLiveKey;
-    std::function<bool()> onLivePress;            // нажатие по замёрзшему экрану: true — окошко острова закрылось (нажатие — только это) [≈ Kadr]
+    std::function<bool()> onLivePress;            // нажатие по замёрзшему экрану: окошко острова закрывается, нажатие идёт дальше
     void close();
     bool isOpen() const { return open_; }
     void setMode(Mode m);
