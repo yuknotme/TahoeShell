@@ -184,11 +184,8 @@ void readPalette(const Json& j, Palette& p) {
     readColor(j["control"], p.control);
     readColor(j["button"], p.button);
     readColor(j["groupSeparator"], p.groupSeparator);
+    readColor(j["pinBar"], p.pinBar);
     readColor(j["toolbarButton"], p.toolbarButton);
-    readColor(j["markupCanvas"], p.markupCanvas);
-    readColor(j["markupToolOn"], p.markupToolOn);
-    readColor(j["markupHover"], p.markupHover);
-    readColor(j["markupBar"], p.markupBar);
     readColor(j["trafficInactive"], p.trafficInactive);
     readColor(j["textSelection"], p.textSelection);
     readColor(j["textSelectionInactive"], p.textSelectionInactive);
@@ -910,7 +907,7 @@ bool Config::load(const std::wstring& dir) {
             readB(is["enabled"], i.enabled);
             for (auto [key, ptr] : std::initializer_list<std::pair<const char*, std::string*>>{
                      {"idle", &i.idle}, {"openOn", &i.openOn}, {"monitor", &i.monitor}, {"size", &i.size}, {"shelfMode", &i.shelfMode},
-                     {"captureSaveTo", &i.captureSaveTo}, {"captureMode", &i.captureMode}, {"capturePrivacy", &i.capturePrivacy},
+                     {"captureSaveTo", &i.captureSaveTo}, {"capturePrivacy", &i.capturePrivacy},
                      {"recordFormat", &i.recordFormat}})
                 if (is[key].isString()) *ptr = is[key].str();
             if (is["hotkey"].isString()) i.hotkey = widen(is["hotkey"].str());
@@ -920,7 +917,7 @@ bool Config::load(const std::wstring& dir) {
                      {"downloads", &i.downloads}, {"screenshots", &i.screenshots}, {"charging", &i.charging}, {"privacy", &i.privacy},
                      {"split", &i.split}, {"sounds", &i.sounds}, {"peekOnTrackChange", &i.peekOnTrackChange},
                      {"replaceBanners", &i.replaceBanners}, {"replaceVolumeOsd", &i.replaceVolumeOsd}, {"captureKeys", &i.captureKeys},
-                     {"captureCursor", &i.captureCursor}, {"captureLoupe", &i.captureLoupe}, {"captureMarkup", &i.captureMarkup},
+                     {"captureCursor", &i.captureCursor}, {"captureLoupe", &i.captureLoupe},
                      {"recordAudio", &i.recordAudio}, {"recordMic", &i.recordMic}})
                 readB(is[key], *ptr);
             if (is["notifyBlocked"].isArray())
@@ -935,7 +932,6 @@ bool Config::load(const std::wstring& dir) {
             readColor(is["rulerHaloColor"], i.rulerHaloColor);
             i.eachFloat([&](const char* key, float& v) { readF(is[key], v); });
             i.waveBars = std::clamp(i.waveBars, 1.0f, 9.0f);
-            readF(is["captureTimer"], i.captureTimer);
         }
         {
             const Json& mk = t["markup"];
@@ -1262,13 +1258,15 @@ bool Config::load(const std::wstring& dir) {
                      {"contentIn", &mi.contentIn}, {"contentOut", &mi.contentOut}, {"hover", &mi.hover}, {"press", &mi.press},
                      {"magnet", &mi.magnet}, {"tile", &mi.tile}, {"artFade", &mi.artFade}, {"reduced", &mi.reduced},
                      {"level", &mi.level}, {"bump", &mi.bump}, {"captureDim", &mi.captureDim},
-                     {"captureReady", &mi.captureReady}, {"captureHandles", &mi.captureHandles}, {"buttonDown", &mi.buttonDown},
+                     {"captureHandles", &mi.captureHandles}, {"captureHover", &mi.captureHover}, {"buttonDown", &mi.buttonDown},
                      {"buttonUp", &mi.buttonUp}, {"tab", &mi.tab}, {"tileSlide", &mi.tileSlide}, {"glyphIn", &mi.glyphIn},
                      {"glyphFade", &mi.glyphFade}, {"tickLit", &mi.tickLit}, {"tickFade", &mi.tickFade}, {"artPause", &mi.artPause},
-                     {"artDim", &mi.artDim}, {"artFlip", &mi.artFlip}, {"skipBounce", &mi.skipBounce}})
+                     {"artDim", &mi.artDim}, {"artFlip", &mi.artFlip}, {"skipBounce", &mi.skipBounce},
+                     {"livePopIn", &mi.livePopIn}, {"liveSelect", &mi.liveSelect}, {"liveTip", &mi.liveTip}})
                 readSpring(is[key], *ptr);
             for (auto [key, ptr] : std::initializer_list<std::pair<const char*, double*>>{
-                     {"hoverDelay", &mi.hoverDelay}, {"leaveDelay", &mi.leaveDelay}, {"revealDelay", &mi.revealDelay},
+                     {"hoverDelay", &mi.hoverDelay}, {"leaveDelay", &mi.leaveDelay}, {"revealDelay", &mi.revealDelay}, {"liveTipDelay", &mi.liveTipDelay},
+                     {"livePopCloseSpeed", &mi.livePopCloseSpeed}, {"livePopSwapSpeed", &mi.livePopSwapSpeed},
                      {"contentDelay", &mi.contentDelay}, {"collapseDelay", &mi.collapseDelay}, {"cascade", &mi.cascade},
                      {"revealAt", &mi.revealAt}, {"contentGone", &mi.contentGone}, {"swapGone", &mi.swapGone}, {"collapseAt", &mi.collapseAt},
                      {"collapseMax", &mi.collapseMax}, {"bannerHoldQueued", &mi.bannerHoldQueued},

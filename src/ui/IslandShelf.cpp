@@ -732,40 +732,8 @@ void Island::screenshotSaved(const std::wstring& path, bool ours, const std::wst
     pushBanner(std::move(b));
 }
 
-void Island::captureBar(int mode, int timer) {
-    const bool was = capture_.on;
-    capture_.on = true;
-    if (!was) {
-        capture_.ready = false;
-        captureReady_.snap(0);
-    }
-    capture_.mode = std::clamp(mode, 0, 4);
-    capture_.timer = timer;
-    capture_.counting = false;
-    if (!was) expanded_ = keyboard_ = false; // раскрытый остров уступает панели
-    textCache_.clear();
-    marqueeCache_.clear();
-    apply();
-    keepOnTop("capture");
-}
-
-void Island::captureReady(bool on) {
-    if (on == capture_.ready) return;
-    capture_.ready = on;
-    // Панель только что появилась — сразу как есть (прошлая область уже выделена); иначе — выезжает пружиной
-    if (layers_.empty() || layers_.back().view != View::Capture || layers_.back().presence.value() < 0.05) captureReady_.snap(on ? 1 : 0);
-    else captureReady_.setTarget(on ? 1 : 0, spring(env_.cfg->motion().island.captureReady));
-    invalidate();
-}
-
-void Island::captureCountdown(double seconds) {
-    capture_.counting = true;
-    capture_.total = seconds;
-    capture_.end = GetTickCount64() + (ULONGLONG)(seconds * 1000.0);
-    apply();
-}
-
 void Island::captureEnd() {
+    frozenTex_.Reset();
     if (!capture_.on) return;
     const bool rec = capture_.recording;
     const ULONGLONG start = capture_.recordStart;
@@ -791,7 +759,6 @@ void Island::shotMenu(const std::wstring& path, POINT screen) {
         return m;
     };
     std::vector<MenuItem> items;
-    items.push_back(item(L"Разметка", "pencil.tip.crop.circle", [this, path] { if (onShotMarkup) onShotMarkup(path); dismissBanner(); }));
     items.push_back(item(L"Скопировать текст", "text.viewfinder", [this, path] { if (onShotText) onShotText(path); dismissBanner(); }));
     items.push_back(item(L"Закрепить поверх окон", "pin", [this, path] { if (onShotPin) onShotPin(path); dismissBanner(); }));
     items.push_back(MenuItem::sep());
@@ -940,10 +907,9 @@ POINT Island::testPoint(const char* what) const {
         const int i = std::atoi(w.c_str() + 6);
         if (i >= 0 && i < (int)buttons.size()) return pt_(buttons[i].cx(), buttons[i].cy());
     }
-    if (w.rfind("capture", 0) == 0) {
-        const auto buttons = captureButtons(r, layers_.empty() ? 0 : layers_.back().sub);
-        const int i = std::atoi(w.c_str() + 7);
-        if (i >= 0 && i < (int)buttons.size()) return pt_(buttons[i].cx(), buttons[i].cy());
+    if (w == "recordStop") { // идёт запись: «стоп»
+        const RectF b = recordStopButton(r);
+        return pt_(b.cx(), b.cy());
     }
     if (w.rfind("preset", 0) == 0) {
         const auto presets = presetRects(r);

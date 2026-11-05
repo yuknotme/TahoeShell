@@ -34,8 +34,14 @@ Island::Island() {
     for (auto& g : hotGlow_) g.setEpsilon(0.002);
     for (auto& g : tabHot_) g.setEpsilon(0.002);
     for (auto& g : shelfArrow_) g.setEpsilon(0.002);
-    for (Spring* s : {&pick_, &timerMode_, &startHot_, &pauseK_, &artPause_, &glyphScale_, &glyphAlpha_, &artFlip_, &skipBounce_[0], &skipBounce_[1]})
+    for (Spring* s : {&pick_, &timerMode_, &startHot_, &pauseK_, &artPause_, &glyphScale_, &glyphAlpha_, &artFlip_, &skipBounce_[0], &skipBounce_[1], &liveTip_,
+                      &liveToastK_})
         s->setEpsilon(0.002);
+    for (auto& h : liveHover_) h.setEpsilon(0.002);
+    for (auto& h : popHover_) h.setEpsilon(0.002);
+    for (auto* s : {&lensX_, &lensW_}) s->setEpsilon(0.05);
+    for (auto& s : segX_) s.setEpsilon(0.05);
+    for (auto& s : swatchSel_) s.setEpsilon(0.002);
 }
 
 Island::~Island() = default;
@@ -75,8 +81,10 @@ float Island::contentW() const {
     const auto& t = env_.cfg->theme().island;
     const float widest = std::max({t.mediaWidth, t.shelfWidth, t.notesWidth, t.timerWidth, t.bannerWidth, t.shotWidth, t.peekWidth,
                                    t.dropWidth, t.hudWidth, t.layoutWidth, t.chargeWidth, t.compactWidth + 2 * (t.activeHeight + t.bubbleGap),
-                                   t.captureWidth, t.countdownWidth, t.recordWidth, t.tabsMaxWidth});
-    return 2.0f * std::ceil(px(widest + 2 * t.overflow) * 0.5f);
+                                   t.recordWidth, t.tabsMaxWidth});
+    // Плашка снимка «вживую» — по подписям кнопок (шире всего остального); окошко прямо под крайней кнопкой выходит за край
+    // плашки — запас livePopOverhang по бокам
+    return 2.0f * std::ceil(std::max(px(widest + 2 * t.overflow), liveBar(RectF{}).width + px(2 * (t.overflow + t.livePopOverhang))) * 0.5f);
 }
 
 float Island::contentH() const {
@@ -85,7 +93,10 @@ float Island::contentH() const {
     const float header = t.tabInset + t.tabHeight + t.headerGap - t.contentTop;
     const float notes = t.contentTop + t.notesRows * t.notesRow + t.notesBottom;
     const float tallest = std::max({std::max({t.mediaHeight, t.shelfHeight, t.timerHeight, t.pickerHeight, notes}) + header, t.bannerHeight, t.shotHeight,
-                                    t.peekHeight, t.dropHeight, t.captureHeight});
+                                    t.peekHeight, t.dropHeight, t.captureHeight,
+                                    2 * t.liveBarPad + 2 * t.liveBarRow + t.liveBarGap,
+                                    // окошки свисают за край острова (+ перелёт пружины и подсказка)
+                                    2 * t.liveBarPad + 2 * t.liveBarRow + t.liveBarGap + t.livePopOffset + t.livePopMaxHeight + 12});
     return std::ceil(px(tallest + t.overflow));
 }
 
@@ -123,8 +134,12 @@ Island::Shape Island::shapeFor(View v, int sub) const {
         return Shape{2.0f * std::round(dropFit(h) * 0.5f), h, h * 0.5f};
     }
     case View::Capture: {
-        const float h = std::round(px(t.captureHeight));
-        return Shape{even(sub == 1 ? t.countdownWidth : sub == 2 ? t.recordWidth : t.captureWidth), h, h * 0.5f};
+        if (sub == 3) { // плашка «вживую»: по рядам; угол — концентричен капсулам ряда
+            const LiveBar bar = liveBar(RectF{});
+            return Shape{2.0f * std::round(bar.width * 0.5f), std::round(bar.height), px(t.liveBarRadius)};
+        }
+        const float h = std::round(px(t.captureHeight)); // запись экрана (sub 2)
+        return Shape{even(t.recordWidth), h, h * 0.5f};
     }
     case View::Banner: {
         const Banner* b = nullptr;
@@ -443,7 +458,7 @@ Island::View Island::wantedView(int& sub) const {
     if (!t.enabled || !haveMonitor_) return View::None;
     // Снимок экрана — главнее всего, и над полноэкранной программой тоже (строка меню уехала, а снимать её можно)
     if (capture_.on || capture_.recording) {
-        sub = capture_.recording ? 2 : capture_.counting ? 1 : 0;
+        sub = capture_.recording ? 2 : 3; // запись — точка, время и «стоп»; иначе — плашка «вживую»
         return View::Capture;
     }
     if (suppressed_) {
@@ -593,12 +608,17 @@ void Island::place() {
     prepareFor(monitor_);
     const int W = (int)contentW(), H = (int)contentH();
     const LONG left = monitor_.rect.left + ((monitor_.rect.right - monitor_.rect.left) - W) / 2;
-    show(RECT{left, monitor_.rect.top, left + W, monitor_.rect.top + H}, monitor_, nullptr);
+    // Рабочий стол под окном — только пока открыта плашка снимка «вживую»: её окошко цвета — стекло над ним. В остальное
+    // время фон не нужен (стекло острова — над чёрным), и остров не перерисовывается от каждого кадра рабочего стола
+    liveBackdrop_ = capture_.on && capture_.live;
+    Backdrop* bd = liveBackdrop_ && backdropFor ? backdropFor(monitor_.handle) : nullptr;
+    show(RECT{left, monitor_.rect.top, left + W, monitor_.rect.top + H}, monitor_, bd);
 }
 
 void Island::setView(View v, int sub) {
     if (v == view_ && sub == sub_) return;
     const View was = view_;
+    if (isOpen() && (capture_.on && capture_.live) != liveBackdrop_) place(); // рабочий стол под окном — только плашке «вживую»
     if (v != View::None && !isOpen()) {
         // Вырез появляется: монитор (с курсором — если так настроено), окно на месте, форма — из-за края экрана
         monitor_ = targetMonitor();
@@ -769,6 +789,7 @@ std::vector<RECT> Island::hitRects() {
         const float bx = s.right() + (float)bubbleX_.value(), by = topGap() + std::min(s.h, activeH()) * 0.5f, br = (float)bubbleR_.value();
         out.push_back(RECT{(LONG)(bx - br), (LONG)(by - br), (LONG)(bx + br), (LONG)(by + br)});
     }
+    for (const RECT& r : livePopHitRects()) out.push_back(r); // окошко плашки «вживую» — под островом
     return out;
 }
 
@@ -796,7 +817,7 @@ void Island::syncTimers() {
     if (!hit) return;
     // Часы на виду (таймер, секундомер, время трека, загрузка) — обновлять раз в progressTick; иначе — никаких кадров
     const bool clock = view_ != View::None && (timerTotal_ > 0 || stopwatchRunning_ || (view_ == View::Expanded && page_ == Page::Media && media_.playing) ||
-                                               primary() == Act::Download || (view_ == View::Capture && capture_.counting));
+                                               primary() == Act::Download);
     if (clock) SetTimer(hit, kTimerTick, ms(env_.cfg->motion().island.progressTick), nullptr);
     else KillTimer(hit, kTimerTick);
 }
@@ -942,7 +963,7 @@ bool Island::tickContent(double dt) {
         anim = true;
     }
     for (Spring* s : {&w_, &h_, &radius_, &hover_, &press_, &magnet_, &swipeX_, &swipeY_, &bubbleR_, &bubbleX_, &seekGrow_, &artFade_, &hudLevel_, &bump_,
-                      &captureReady_, &btnPress_, &hudOld_, &hudNew_, &titleSwap_})
+                      &btnPress_, &hudOld_, &hudNew_, &titleSwap_})
         anim |= s->step(dt);
     for (auto& g : hotGlow_) anim |= g.step(dt);
     {
@@ -1063,6 +1084,7 @@ bool Island::tickContent(double dt) {
             else if (onTimer || !timerShown) timerMode_.snap(running);
         }
         for (Spring* sp : {&glyphScale_, &glyphAlpha_, &pauseK_, &artPause_, &timerMode_, &startHot_, &pick_}) anim |= sp->step(dt);
+        anim |= liveTick(dt);
         anim |= tickRulerGlow(dt);
         anim |= tickArtFlip(dt);
         if (GetTickCount64() < rollUntil_) anim = true; // цифры катятся
@@ -1150,6 +1172,9 @@ void Island::onTimer(UINT_PTR id) {
     HWND hit = inputWindow();
     if (id != kTimerTick && id != kTimerWave && id != kTimerRecord && id != kTimerDragOut) KillTimer(hit, id);
     switch (id) {
+    case 14: // kTimerLiveTip (IslandLive.cpp): курсор задержался на кнопке плашки — кадр для подсказки
+        invalidate();
+        break;
     case kTimerDragOut: {
         if (!draggingOut_) {
             KillTimer(hit, kTimerDragOut);
@@ -1621,7 +1646,6 @@ void Island::nextBanner() {
 
 void Island::recordStarted() {
     capture_.on = false;
-    capture_.counting = false;
     capture_.recording = true;
     capture_.recordStart = GetTickCount64();
     textCache_.clear();
@@ -1654,7 +1678,7 @@ void Island::dismissBanner() {
     nextBanner();
 }
 
-void Island::showHud(Hud kind, float level, bool muted, const std::wstring& text) {
+void Island::showHud(Hud kind, float level, bool muted, const std::wstring& text, IslandIcon icon) {
     const auto& t = env_.cfg->theme().island;
     if (!t.enabled || !haveMonitor_) return; // и над полноэкранной программой (wantedView)
     // Частые события (громкость клавишей, раскладка) — тот же вид меняется на месте: полоска едет, вид не перерисовывается
@@ -1680,6 +1704,7 @@ void Island::showHud(Hud kind, float level, bool muted, const std::wstring& text
     hud_.on = true;
     hud_.kind = kind;
     hud_.level = level;
+    hud_.icon = icon;
     hud_.muted = muted;
     hud_.text = text;
     if (same) {
@@ -2166,7 +2191,9 @@ void Island::act(const Hit& h, POINT) {
     if (h.kind != Hit::Body && h.kind != Hit::Bubble && !tabLive && !layers_.empty() && layers_.back().presence.value() < 0.5) return;
     switch (h.kind) {
     case Hit::Body:
-        if (view_ == View::Idle || view_ == View::Compact || view_ == View::Hud) {
+        if (view_ == View::Capture && capture_.live) {
+            closeLivePopover(); // [≈ Kadr] мимо окошка — закрыть его
+        } else if (view_ == View::Idle || view_ == View::Compact || view_ == View::Hud) {
             openExpanded(view_ == View::Compact ? pageFor(primary()) : pageFor(Act::None));
         } else if (view_ == View::Expanded && page_ == Page::Media && media_.has && pressSettled_) {
             // Программа музыки — только по карточке, нажатой уже раскрытой: навели и сразу щёлкнули, чтобы раскрыть, а
@@ -2228,14 +2255,7 @@ void Island::act(const Hit& h, POINT) {
             openExpanded(Page::Media);
             dismissBanner();
             return;
-        case BannerKind::Screenshot:
-            // [≈ Mac] миниатюра снимка — в «Разметку»; запись экрана — открыть
-            if (!shotIsVideo(b) && !b.path.empty()) {
-                testActions_ += "markup ";
-                if (onShotMarkup) onShotMarkup(b.path);
-                break;
-            }
-            [[fallthrough]];
+        case BannerKind::Screenshot: // снимок и запись — открыть (правят — до снимка, «вживую»)
         case BannerKind::Download:
             if (testMode()) testActions_ += "open ";
             else if (!b.path.empty()) openShellPath(b.path);
@@ -2252,10 +2272,7 @@ void Island::act(const Hit& h, POINT) {
     case Hit::Thumb:
         if (!banners_.empty() && !banners_.front().path.empty()) {
             const Banner& b = banners_.front();
-            if (b.kind == BannerKind::Screenshot && !shotIsVideo(b)) {
-                testActions_ += "markup ";
-                if (onShotMarkup) onShotMarkup(b.path);
-            } else if (testMode()) {
+            if (testMode()) {
                 testActions_ += "open ";
             } else {
                 openShellPath(b.path);
@@ -2265,25 +2282,16 @@ void Island::act(const Hit& h, POINT) {
         break;
     case Hit::Button: {
         const int i = h.index;
+        if (view_ == View::Capture && capture_.live) {
+            // Плашка «вживую» (IslandLive.cpp): инструменты, окошки, действия
+            testActions_ += "live" + std::to_string(i) + " ";
+            liveClick(i);
+            break;
+        }
         if (view_ == View::Capture) {
+            // Идёт запись: единственная кнопка — «стоп»
             testActions_ += "capture" + std::to_string(i) + " ";
-            if (capture_.recording) {
-                if (i == 0 && onRecordStop) onRecordStop();
-            } else if (capture_.counting || i == 0) {
-                if (onCaptureCancel) onCaptureCancel();
-            } else if (i >= 1 && i <= 3) {
-                if (onCaptureMode) onCaptureMode(i - 1);
-            } else if (i == 7 || i == 8) {
-                if (onCaptureMode) onCaptureMode(i - 4); // 3 — запись экрана, 4 — запись области
-            } else if (i == 4) {
-                const int next = capture_.timer == 0 ? 5 : capture_.timer == 5 ? 10 : 0; // как у Mac: нет → 5 с → 10 с
-                if (onCaptureTimer) onCaptureTimer(next);
-            } else if (i == 5 && onCaptureOptions && !layers_.empty()) {
-                const auto buttons = captureButtons(designRect(layers_.back()), 0);
-                onCaptureOptions(toScreen(buttons[5].x, buttons[5].bottom() + px(6)));
-            } else if (i == 6 && capture_.ready) {
-                if (onCaptureShoot) onCaptureShoot();
-            }
+            if (capture_.recording && i == 0 && onRecordStop) onRecordStop();
             break;
         }
         if (view_ == View::Banner && !banners_.empty()) {

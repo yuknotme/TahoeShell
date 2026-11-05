@@ -115,9 +115,9 @@ struct Palette {
     Color control{0.32f, 0.32f, 0.34f, 1};          // выключенный переключатель, поле поиска, флажок
     Color button{0.25f, 0.25f, 0.26f, 1};           // кнопка и кружок кнопки выбора в группе строк
     Color groupSeparator{1, 1, 1, 0.07f};           // линия между строками группы
+    Color pinBar{0.15f, 0.15f, 0.16f, 0.94f}; // закреплённый снимок: подложка «×» и подписи масштаба
     Color toolbarButton{0.22f, 0.22f, 0.235f, 1};   // кнопки панели инструментов окна («назад / вперёд»)
     // «Разметка» снимка (ui/MarkupWindow): поле под картинкой, плашка выбранного инструмента и наведения, плашка снизу
-    Color markupCanvas{0.075f, 0.075f, 0.08f, 1}, markupToolOn{1, 1, 1, 0.14f}, markupHover{1, 1, 1, 0.07f}, markupBar{0.15f, 0.15f, 0.16f, 0.94f};
     Color trafficInactive{0.30f, 0.30f, 0.31f, 1};  // светофор окна не в фокусе
     // Выделенный текст в поле ввода (ui/TextEdit.h): в окне в фокусе — оттенок акцента, не в фокусе — серый
     Color textSelection{0.247f, 0.388f, 0.545f, 1}, textSelectionInactive{0.275f, 0.275f, 0.275f, 1};
@@ -703,15 +703,14 @@ struct IslandTheme {
     // Замена системного: баннеры уведомлений Windows выключаются у программ (ShowBanner = 0, с откатом), клавиши громкости
     // и музыки обрабатывает оболочка — индикатор громкости и медиа-панель Windows не появляются
     bool replaceBanners = true, replaceVolumeOsd = true;
-    // «Снимок экрана» (ui/CaptureOverlay): Win+Shift+S, Print Screen и Win+Shift+3/4/5 — панель в острове вместо «Ножниц»; куда
-    // сохранять (screenshots | desktop | documents | clipboard — только в буфер), режим (area | window | screen), таймер, с
+    // «Снимок экрана» (ui/CaptureOverlay): Win+Shift+S, Print Screen и Win+Shift+3/4/5 — снимок в острове вместо «Ножниц»; куда
+    // сохранять (screenshots | desktop | documents | clipboard — только в буфер)
     bool captureKeys = true, captureCursor = false;
-    std::string captureSaveTo = "screenshots", captureMode = "area";
-    float captureTimer = 0;
-    // Перенесённое из Kadr (docs/architecture.md → «Снимок экрана в острове»): лупа с цветом точки у курсора, разметка сразу
-    // после снимка, скрывать личное при копировании (off | basic | strict | all); запись экрана — формат (mp4 | gif), звук
-    // компьютера, микрофон
-    bool captureLoupe = false, captureMarkup = false, recordAudio = true, recordMic = false;
+    std::string captureSaveTo = "screenshots";
+    // Перенесённое из Kadr (docs/architecture.md → «Снимок экрана в острове»): лупа с цветом точки у курсора, скрывать личное
+    // на снимке сразу — Win+Shift+4, весь экран, окно (off | basic | strict | all; «вживую» — кнопкой «Цензура»); запись
+    // экрана — формат (mp4 | gif), звук компьютера, микрофон
+    bool captureLoupe = false, recordAudio = true, recordMic = false;
     std::string capturePrivacy = "off", recordFormat = "mp4";
     float volumeStep = 0.0625f;      // [A] macOS: 16 шагов громкости
     float volumeFineStep = 0.015625f; // [A] macOS: ⌥⇧ — четверть шага (64 шага)
@@ -850,12 +849,34 @@ struct IslandTheme {
     float badge = 16;
     float rowIcon = 32;
     float photoBadge = 0.45f, photoBadgeOut = 2, photoBadgeGap = 1.5f;
-    float captureWidth = 560, captureHeight = 56, countdownWidth = 248, captureSegment = 40, captureHint = 13;
+    float captureHeight = 56; // запись экрана в острове: высота капсулы
     float captureDim = 0.28f, captureTint = 0.22f, captureBorder = 1, captureLabel = 12, captureCorner = 8;
-    float captureGrip = 10, captureHandle = 4, captureShotPad = 16, captureShotText = 13;
+    float captureGrip = 10, captureHandle = 4;
+    // Плашка снимка «вживую» [≈ панель Kadr, по-Apple]: ряды разметки и результата (и выдвижной ряд цвета и толщины); поле,
+    // высота ряда, между рядами, между элементами, поле дорожки, кнопка в дорожке, отдельная кнопка-значок, кегль подписи,
+    // кегль значка, наименьшая ширина, угол (протяжённость — концентрично: поле + половина ряда), свотч цвета
+    float liveBarPad = 8, liveBarRow = 38, liveBarGap = 6, liveBarSpace = 8, liveBarInset = 3, liveBarTool = 32, liveBarIconButton = 34;
+    float liveBarText = 13, liveBarIcon = 17, liveBarWidth = 640, liveBarRadius = 34, liveBarSwatch = 26;
+    // Окошко цвета и толщины — стекло под колодцем, поверх острова: ширина, поле, между рядами, отступ от колодца, угол,
+    // высота сегмента
+    float livePopWidth = 232, livePopPad = 12, livePopGap = 12, livePopOffset = 8, livePopRadius = 31.25f, livePopSegment = 30;
+    float livePopTrackRadius = 16.25f, livePopThumbRadius = 13.75f; // дорожка толщин и выбранная — концентрично углу окошка
+    // Окошки-меню (фигуры, размытие, «⋯», цензура, запись) и недавние: ширина, строка, строка с подписью, поле, заголовок;
+    // недавние — колонки, миниатюра (ширина, высота), между ними; окно острова — с запасом под самое высокое окошко
+    float livePopMenuWidth = 214, livePopRow = 32, livePopRowTall = 46, livePopMenuPad = 6, livePopHeader = 28;
+    float livePopCensorWidth = 286, livePopRecordWidth = 246;
+    float livePopThumbW = 112, livePopThumbH = 70, livePopThumbGap = 8, livePopMaxHeight = 320;
+    float liveTipText = 12, liveTipHeight = 26, liveTipPad = 11, liveTipOffset = 8; // подсказка у кнопки (название и клавиша)
+    // Выплёскивание (render/LiquidMorph.h): капля в начале (доля стороны кнопки вдоль пути), насколько дальний край опережает,
+    // перемычка с кнопкой (доля её меньшей стороны) и когда она рвётся, когда проявляется содержимое (доли пружины), его
+    // размытие (pt)
+    float livePopSeed = 0.5f, livePopLead = 0.2f, livePopNeck = 0.6f, livePopNeckFrom = 0.8f, livePopNeckTo = 1.0f;
+    float livePopContentFrom = 0.55f, livePopContentTo = 0.95f, livePopBlur = 8;
+    float livePopOverhang = 70; // окошко под крайней кнопкой выходит за край плашки: запас окна острова по бокам, pt
+    float livePopSeam = 6; // окошко над краем острова: переход стекла кнопок в стекло Пункта управления — полоса внутри у края, pt
     // Лупа у курсора (Kadr): сторона captureLoupeSize pt, увеличение captureLoupeZoom, подпись цвета captureLoupeText;
-    // разделитель снимков и записи в панели captureRecordGap; запись в острове — ширина recordWidth
-    float captureLoupeSize = 120, captureLoupeZoom = 10, captureLoupeText = 11, captureRecordGap = 14, recordWidth = 236;
+    // запись в острове — ширина recordWidth
+    float captureLoupeSize = 120, captureLoupeZoom = 10, captureLoupeText = 11, recordWidth = 236;
     // Распознавание текста: картинка увеличивается в ocrScale раз (мелкий текст экрана Windows читает плохо); запись —
     // кадров в секунду MP4 и GIF, ширина GIF не больше recordGifWidth
     float ocrScale = 2, recordFps = 30, recordGifFps = 15, recordGifWidth = 960;
@@ -1030,11 +1051,7 @@ struct IslandTheme {
         f("photoBadge", photoBadge);
         f("photoBadgeOut", photoBadgeOut);
         f("photoBadgeGap", photoBadgeGap);
-        f("captureWidth", captureWidth);
         f("captureHeight", captureHeight);
-        f("countdownWidth", countdownWidth);
-        f("captureSegment", captureSegment);
-        f("captureHint", captureHint);
         f("captureDim", captureDim);
         f("captureTint", captureTint);
         f("captureBorder", captureBorder);
@@ -1042,12 +1059,54 @@ struct IslandTheme {
         f("captureCorner", captureCorner);
         f("captureGrip", captureGrip);
         f("captureHandle", captureHandle);
-        f("captureShotPad", captureShotPad);
-        f("captureShotText", captureShotText);
+        f("liveBarPad", liveBarPad);
+        f("liveBarRow", liveBarRow);
+        f("liveBarGap", liveBarGap);
+        f("liveBarSpace", liveBarSpace);
+        f("liveBarInset", liveBarInset);
+        f("liveBarTool", liveBarTool);
+        f("liveBarIconButton", liveBarIconButton);
+        f("liveBarText", liveBarText);
+        f("liveBarIcon", liveBarIcon);
+        f("liveBarWidth", liveBarWidth);
+        f("liveBarRadius", liveBarRadius);
+        f("liveBarSwatch", liveBarSwatch);
+        f("livePopWidth", livePopWidth);
+        f("livePopPad", livePopPad);
+        f("livePopGap", livePopGap);
+        f("livePopOffset", livePopOffset);
+        f("livePopRadius", livePopRadius);
+        f("livePopTrackRadius", livePopTrackRadius);
+        f("livePopThumbRadius", livePopThumbRadius);
+        f("livePopMenuWidth", livePopMenuWidth);
+        f("livePopRow", livePopRow);
+        f("livePopRowTall", livePopRowTall);
+        f("livePopMenuPad", livePopMenuPad);
+        f("livePopHeader", livePopHeader);
+        f("livePopCensorWidth", livePopCensorWidth);
+        f("livePopRecordWidth", livePopRecordWidth);
+        f("livePopThumbW", livePopThumbW);
+        f("livePopThumbH", livePopThumbH);
+        f("livePopThumbGap", livePopThumbGap);
+        f("livePopMaxHeight", livePopMaxHeight);
+        f("liveTipText", liveTipText);
+        f("liveTipHeight", liveTipHeight);
+        f("liveTipPad", liveTipPad);
+        f("liveTipOffset", liveTipOffset);
+        f("livePopSegment", livePopSegment);
+        f("livePopSeed", livePopSeed);
+        f("livePopLead", livePopLead);
+        f("livePopNeck", livePopNeck);
+        f("livePopNeckFrom", livePopNeckFrom);
+        f("livePopNeckTo", livePopNeckTo);
+        f("livePopContentFrom", livePopContentFrom);
+        f("livePopContentTo", livePopContentTo);
+        f("livePopBlur", livePopBlur);
+        f("livePopSeam", livePopSeam);
+        f("livePopOverhang", livePopOverhang);
         f("captureLoupeSize", captureLoupeSize);
         f("captureLoupeZoom", captureLoupeZoom);
         f("captureLoupeText", captureLoupeText);
-        f("captureRecordGap", captureRecordGap);
         f("recordWidth", recordWidth);
         f("ocrScale", ocrScale);
         f("recordFps", recordFps);
@@ -1110,39 +1169,23 @@ struct AccentSwatch {
     Color color;
 };
 
-// «Разметка» снимка экрана (ui/MarkupWindow, docs/motion-spec.md → «Разметка») [≈ окно разметки Mac: миниатюра снимка →
-// «Разметка»; эталона Tahoe на Mac пользователя нет — по соседним окнам оболочки]. Размеры — pt, толщины и кегли фигур —
-// точки картинки (снимок при 100 % — как на экране)
+// Разметка снимка «вживую» (ui/MarkupDoc, docs/motion-spec.md → «Остров» → «Плашка снимка «вживую»») [инструменты — Kadr и
+// «Разметка» Mac] и закреплённый снимок (ui/PinnedShot). Толщины и кегли — pt (на мониторе — × его масштаб)
 struct MarkupTheme {
-    float toolbarHeight = 52;   // верхняя панель (светофор — по центру её высоты), [≈] панели инструментов Tahoe
-    // [M] окно с панелью инструментов Tahoe — как «Системные настройки»: угол 32.5 («непрерывный», у Apple 26), светофор
-    // концентричен углу — середина первой кнопки в 26 от левого края (и по центру панели высотой 52 — в 26 от верха)
-    float windowRadius = 32.5f, trafficX = 26;
-    float toolsHeight = 44;     // строка инструментов под ней
-    float button = 30, buttonIcon = 15, buttonRadius = 8, buttonGap = 2, groupGap = 12;
-    float doneHeight = 26, donePad = 14, doneText = 13, titleSize = 13, subtitleSize = 11;
-    float canvasPad = 18;        // поле вокруг картинки
-    float minWidth = 760, minHeight = 460, screenFraction = 0.82f;
-    float handle = 4.5f, hitSlop = 6;
-    float width1 = 2, width2 = 4, width3 = 8, width4 = 14;            // толщины линий
-    float blurWeak = 5, blurMedium = 10, blurStrong = 20;              // сила размытия (σ, точки картинки)
+    float handle = 4.5f, hitSlop = 6;                                  // ручки выбранной фигуры, допуск попадания
+    float width1 = 2, width2 = 3, width3 = 5;                          // толщины: тонкая, средняя, толстая [дизайн пользователя]
+    float blurWeak = 5, blurMedium = 10, blurStrong = 20;              // сила размытия (σ)
     float highlighterAlpha = 0.38f, highlighterWidth = 4;              // маркер: прозрачность и толщина (× толщины)
-    float textSmall = 16, textMedium = 24, textLarge = 36;             // кегль текста
+    float textSmall = 16, textMedium = 24, textLarge = 36;             // кегль текста — по толщине [≈ Kadr]
     float stepRadius = 14, loupeZoom = 2, arrowHead = 4.5f;            // нумерация, лупа (во сколько раз), наконечник (× толщины)
-    float barHeight = 34, barText = 12, barRadius = 17, barBottom = 16; // плашка снизу (Live Text, перевод, «Скопировано»)
     float textOverlay = 0.45f;                                         // Live Text: насколько темнеет картинка вокруг строк
-    float pinCorner = 10, pinMin = 80;                                 // закреплённый снимок: угол и наименьшая сторона, pt
+    float pinCorner = 10, pinMin = 80, pinText = 12;                   // закреплённый снимок: угол, наименьшая сторона, подпись, pt
     template <class F> void eachFloat(F&& f) {
-        f("toolbarHeight", toolbarHeight); f("windowRadius", windowRadius); f("trafficX", trafficX); f("toolsHeight", toolsHeight); f("button", button); f("buttonIcon", buttonIcon);
-        f("buttonRadius", buttonRadius); f("buttonGap", buttonGap); f("groupGap", groupGap); f("doneHeight", doneHeight);
-        f("donePad", donePad); f("doneText", doneText); f("titleSize", titleSize); f("subtitleSize", subtitleSize);
-        f("canvasPad", canvasPad); f("minWidth", minWidth); f("minHeight", minHeight); f("screenFraction", screenFraction);
-        f("handle", handle); f("hitSlop", hitSlop); f("width1", width1); f("width2", width2); f("width3", width3); f("width4", width4);
+        f("handle", handle); f("hitSlop", hitSlop); f("width1", width1); f("width2", width2); f("width3", width3);
         f("blurWeak", blurWeak); f("blurMedium", blurMedium); f("blurStrong", blurStrong); f("highlighterAlpha", highlighterAlpha);
         f("highlighterWidth", highlighterWidth); f("textSmall", textSmall); f("textMedium", textMedium); f("textLarge", textLarge);
-        f("stepRadius", stepRadius); f("loupeZoom", loupeZoom); f("arrowHead", arrowHead); f("barHeight", barHeight);
-        f("barText", barText); f("barRadius", barRadius); f("barBottom", barBottom); f("textOverlay", textOverlay);
-        f("pinCorner", pinCorner); f("pinMin", pinMin);
+        f("stepRadius", stepRadius); f("loupeZoom", loupeZoom); f("arrowHead", arrowHead); f("textOverlay", textOverlay);
+        f("pinCorner", pinCorner); f("pinMin", pinMin); f("pinText", pinText);
     }
 };
 
@@ -1401,9 +1444,9 @@ struct Motion {
         SpringParams contentIn{0.24, 0.90}, contentOut{0.12, 1.0}, hover{0.15, 0.86}, press{0.08, 1.0}, magnet{0.25, 0.80};
         SpringParams tile{0.35, 0.75}, artFade{0.30, 1.0}, reduced{0.12, 1.0}, level{0.20, 1.0}, bump{0.30, 0.55};
         SpringParams captureDim{0.20, 1.0}; // «Снимок экрана»: замёрзший экран темнеет
-        SpringParams captureReady{0.32, 0.82}; // кнопка «Снять» выезжает в панели, когда область выделена
         SpringParams buttonDown{0.10, 1.0}, buttonUp{0.38, 0.55}; // стеклянная кнопка раздувается под пальцем и пружинит обратно
         SpringParams captureHandles{0.18, 1.0}; // ручки рамки проявляются, когда область отпустили
+        SpringParams captureHover{0.16, 1.0};   // «вживую»: подсветка окна под курсором плывёт к следующему [≈ Kadr]
         SpringParams tab{0.30, 0.82};       // «таблетка» переключателя страниц едет к выбранной
         SpringParams tileSlide{0.32, 0.86}; // плитки полки съезжают на место убранной
         // «Пауза ↔ играть» [M IMG_3028]: прежний символ за glyphOut, с, сжимается до glyphFrom и тускнеет до glyphDim; новый
@@ -1426,6 +1469,13 @@ struct Motion {
         // Линейка таймера [M IMG_3027]: деление под указателем, пока линейку двигают, вспыхивает (tickLit) и гаснет (tickFade);
         // колесо и щелчок «держат» её столько, с (tickHold)
         SpringParams tickLit{0.157, 1.0}, tickFade{0.34, 1.0};
+        // Окошко цвета и толщины плашки снимка: выползает из кнопки (с лёгким перелётом) и втягивается обратно
+        // Окошко закрывается тем же путём назад (часы раскрытия — назад); сменили окошко — прежнее во столько раз быстрее
+        SpringParams livePopIn{0.50, 0.88};
+        double livePopCloseSpeed = 1.25, livePopSwapSpeed = 1.8;
+        SpringParams liveSelect{0.30, 0.82}; // выбранное переезжает: линза инструмента, «таблетка» сегмента, кольцо цвета
+        SpringParams liveTip{0.20, 1.0};     // подсказка у кнопки плашки проявляется
+        double liveTipDelay = 0.5;           // курсор на кнопке столько — подсказка, с [≈ Kadr]
         double tickHold = 0.35;
         double hoverDelay = 0.18, leaveDelay = 0.30, revealDelay = 0.06, contentDelay = 0.13, collapseDelay = 0.06, cascade = 0.03;
         // Хореография: новое содержимое — когда прежнее ушло (contentGone) и форма прошла revealAt пути; сворачивание формы
@@ -1443,7 +1493,7 @@ struct Motion {
         // buttonOffDelay, с (при смене трека программа на миг их выключает)
         double seekSettle = 3.0, positionSlack = 0.75, buttonOffDelay = 0.5;
     } island;
-    // «Разметка» снимка (ui/MarkupWindow) и закреплённый снимок (ui/PinnedShot)
+    // Закреплённый снимок (ui/PinnedShot)
     struct {
         SpringParams hover{0.15, 1.0}, press{0.08, 1.0}, bar{0.30, 0.86}, select{0.18, 1.0}, pinZoom{0.22, 1.0};
         double toastHold = 1.6; // «Скопировано» держится, с

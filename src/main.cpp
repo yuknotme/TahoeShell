@@ -85,6 +85,10 @@ struct Args {
     std::wstring openSwitcher;             // --open-switcher [имя,имя…]: переключатель программ перед снимком
     std::wstring grabScreen;               // --grab-screen <png>: снимок монитора через Windows.Graphics.Capture
     int screenshot = -1;                   // --screenshot [0|1|2|cancel]: работающей оболочке — снимок экрана в острове (панель, область, весь экран; отмена — 3)
+    // --live-key <клавиша> [ctrl] [shift], --live-type <текст>: работающей оболочке — клавиши снимка «вживую» (живые проверки:
+    // подложенные нажатия уходили бы окну впереди, а не замёрзшему экрану)
+    std::wstring liveKey, liveType;
+    bool liveCtrl = false, liveShift = false;
     std::wstring testTrayApp;              // --test-tray-app <журнал>: «программа» со значками трея для самопроверки
     std::vector<std::wstring> testWindow;  // --test-window <x> <y> <w> <h> [fullmax]: «программа» с окном (самопроверка window-fit)
     std::vector<std::wstring> displayPosition; // --display-position <\\.\DISPLAYn> <x> <y>: расставить мониторы (как «Дисплеи»)
@@ -154,6 +158,14 @@ Args parseArgs() {
         else if (s == L"--open-cc") a.openCc = (i + 1 < argc && argv[i + 1][0] != L'-') ? argv[++i] : L"grid";
         else if (s == L"--open-switcher") a.openSwitcher = (i + 1 < argc && argv[i + 1][0] != L'-') ? argv[++i] : L"*";
         else if (s == L"--grab-screen" && i + 1 < argc) a.grabScreen = argv[++i];
+        else if (s == L"--live-key" && i + 1 < argc) {
+            a.liveKey = argv[++i];
+            while (i + 1 < argc && (wcscmp(argv[i + 1], L"ctrl") == 0 || wcscmp(argv[i + 1], L"shift") == 0)) {
+                if (wcscmp(argv[++i], L"ctrl") == 0) a.liveCtrl = true;
+                else a.liveShift = true;
+            }
+        }
+        else if (s == L"--live-type" && i + 1 < argc) a.liveType = argv[++i];
         else if (s == L"--screenshot") {
             a.screenshot = 0;
             if (i + 1 < argc && iswdigit(argv[i + 1][0])) a.screenshot = _wtoi(argv[++i]);
@@ -636,6 +648,28 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
     }
     // Снимок монитора как у «Ножниц» — с окнами DirectComposition (src/app/ScreenGrab.cpp)
     if (!args.grabScreen.empty()) return runScreenGrab(args.grabScreen);
+    if (!args.liveKey.empty() || !args.liveType.empty()) {
+        HWND h = FindWindowW(L"TahoeShell.App", nullptr);
+        if (!h) return 1;
+        // Клавиша: буква или цифра — она сама; esc, enter, delete, left, right, up, down — по имени
+        UINT vk = 0;
+        const std::wstring& k = args.liveKey;
+        if (k == L"esc") vk = VK_ESCAPE;
+        else if (k == L"enter") vk = VK_RETURN;
+        else if (k == L"delete") vk = VK_DELETE;
+        else if (k == L"left") vk = VK_LEFT;
+        else if (k == L"right") vk = VK_RIGHT;
+        else if (k == L"up") vk = VK_UP;
+        else if (k == L"down") vk = VK_DOWN;
+        else if (k.size() == 1) vk = (UINT)towupper(k[0]);
+        std::string json = "{\"cmd\":\"liveKey\",\"vk\":" + std::to_string(vk) + ",\"ctrl\":" + (args.liveCtrl ? "true" : "false") +
+                           ",\"shift\":" + (args.liveShift ? "true" : "false") + ",\"text\":\"";
+        for (wchar_t c : args.liveType) json += c < 128 && c != L'"' && c != L'\\' ? (char)c : '?';
+        json += "\"}";
+        COPYDATASTRUCT cd{0x54534853, (DWORD)json.size(), (PVOID)json.data()};
+        DWORD_PTR res = 0;
+        return SendMessageTimeoutW(h, WM_COPYDATA, 0, (LPARAM)&cd, SMTO_ABORTIFHUNG, 3000, &res) && res ? 0 : 2;
+    }
     if (args.screenshot >= 0) {
         // Снимок экрана в острове — как Win+Shift+S (0), Win+Shift+4 (1), Win+Shift+3 (2): проверка без клавиатуры
         // (подложенные нажатия хук оболочки не берёт)

@@ -39,6 +39,10 @@ struct alignas(16) GlassCB {
     float quad[4];     // что закрашивать (x, y, w, h): форма вместе с кругами; w = 0 — rect
     float region[4];   // окрашивание обоями: доля оттенка, уровень mip среднего цвета
     float rim3[4];     // кромка-свет: сила, доля белого, ослабление над ярким стеклом
+    float blobHalf[4]; // капли-капсулы: половина прямого участка по горизонтали (0 — круг)
+    float blobDir[16]; // перемычка — только в одну сторону: направление x, y, ширина перехода (px; 0 — во все стороны), —
+    float clipBox[4];   // обрезка формой: левый, верхний, правый, нижний край (px поверхности)
+    float clipShape[4]; // её угол, показатель угла, 1 — внутри / −1 — снаружи / 0 — нет, мягкость края (px)
 };
 static_assert(sizeof(GlassCB) % 16 == 0);
 
@@ -305,6 +309,16 @@ void GlassRenderer::draw(ID3D11RenderTargetView* rtv, UINT surfaceW, UINT surfac
             cb.display[row * 4 + 3] = 1.0f / std::max(0.1f, s.toDisplay->gamma[row]);
         }
     }
+    if (s.clipMode != 0) {
+        cb.clipBox[0] = s.clipRect.x;
+        cb.clipBox[1] = s.clipRect.y;
+        cb.clipBox[2] = s.clipRect.right();
+        cb.clipBox[3] = s.clipRect.bottom();
+        cb.clipShape[0] = s.clipRadius;
+        cb.clipShape[1] = s.clipExponent;
+        cb.clipShape[2] = s.clipMode > 0 ? 1.0f : -1.0f;
+        cb.clipShape[3] = s.clipFeather;
+    }
     if (s.blobCount > 0) {
         // Круги слияния и общий прямоугольник, который закрашивает шейдер (с ними форма выходит за rect)
         const int n = std::min(s.blobCount, 4);
@@ -315,9 +329,13 @@ void GlassRenderer::draw(ID3D11RenderTargetView* rtv, UINT surfaceW, UINT surfac
             cb.blobs[i * 4 + 1] = b.y;
             cb.blobs[i * 4 + 2] = b.r;
             cb.blobs[i * 4 + 3] = std::max(0.0f, b.k);
-            x0 = std::min(x0, b.x - b.r);
+            cb.blobHalf[i] = std::max(0.0f, b.hx);
+            cb.blobDir[i * 4] = b.nx;
+            cb.blobDir[i * 4 + 1] = b.ny;
+            cb.blobDir[i * 4 + 2] = std::max(0.0f, b.soft);
+            x0 = std::min(x0, b.x - b.hx - b.r);
             y0 = std::min(y0, b.y - b.r);
-            x1 = std::max(x1, b.x + b.r);
+            x1 = std::max(x1, b.x + b.hx + b.r);
             y1 = std::max(y1, b.y + b.r);
             kMax = std::max(kMax, b.k);
         }

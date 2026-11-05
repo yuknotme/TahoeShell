@@ -1,6 +1,7 @@
 // «Остров»: рисование видов, стекло кнопок, раскладка и попадания (ui/Island.h)
 #include "ui/Island.h"
 #include "core/Lang.h"
+#include "core/Log.h"
 #include "design/Design.h"
 #include "platform/AppleIcons.h"
 #include "render/Draw2D.h"
@@ -873,42 +874,11 @@ float Island::dropFit(float h) const {
     return std::clamp(need, std::min(px(t.idleWidth), px(t.dropWidth)), px(t.dropWidth));
 }
 
-float Island::shotButtonWidth() const {
+RectF Island::recordStopButton(const RectF& r) const {
+    // На одном поле от края со всех сторон: круг концентричен торцу капсулы
     const auto& t = env_.cfg->theme().island;
-    return std::ceil(textWidth(lang::tr(recordMode() ? L"Записать" : L"Снять"), t.captureShotText, DWRITE_FONT_WEIGHT_SEMI_BOLD, false)) +
-           2 * px(t.captureShotPad);
-}
-
-std::vector<RectF> Island::captureButtons(const RectF& r, int sub) const {
-    // [≈ Mac ⌘⇧5] слева — закрыть и три режима, справа — таймер, «Параметры» и «Снять» (выезжает, когда область выделена:
-    // кнопки слева от неё отъезжают, подсказка уходит); между ними — подсказка. Номера: 0 закрыть, 1–3 режимы, 4 таймер,
-    // 5 «Параметры», 6 «Снять» (ширина 0 — её нет)
-    // Крайние кнопки — на одном поле от края со всех сторон: их круг концентричен торцу капсулы
-    const auto& t = env_.cfg->theme().island;
-    std::vector<RectF> out;
-    const float bs = px(t.button), cy = r.h * 0.5f, top = cy - bs * 0.5f, m = top;
-    if (sub == 1 || sub == 2) {
-        out.push_back(RectF{r.right() - m - bs, top, bs, bs});
-        return out;
-    }
-    out.push_back(RectF{r.x + m, top, bs, bs});
-    const float seg = px(t.captureSegment), x0 = out[0].right() + px(14);
-    for (int k = 0; k < 3; ++k) out.push_back(RectF{x0 + k * (seg + px(4)), top, seg, bs});
-    // [≈ Mac ⌘⇧5] запись экрана и области — отдельной группой после режимов снимка
-    const float x1 = out[3].right() + px(t.captureRecordGap);
-    RectF rec[2];
-    for (int k = 0; k < 2; ++k) rec[k] = RectF{x1 + k * (seg + px(4)), top, seg, bs};
-    const float ready = std::max(0.0f, (float)captureReady_.value());
-    const float sw = ready > 0.001f ? shotButtonWidth() * ready : 0.0f;
-    const RectF shot{r.right() - m - sw, top, sw, bs};
-    const RectF options{shot.x - px(8) * std::min(1.0f, ready) - bs, top, bs, bs};
-    const float tw = capture_.timer > 0 ? px(62) : bs;
-    out.push_back(RectF{options.x - px(8) - tw, top, tw, bs});
-    out.push_back(options);
-    out.push_back(shot);
-    out.push_back(rec[0]);
-    out.push_back(rec[1]);
-    return out;
+    const float bs = px(t.button), top = r.h * 0.5f - bs * 0.5f;
+    return RectF{r.right() - top - bs, top, bs, bs};
 }
 
 float Island::shelfStart(const RectF& r) const {
@@ -953,9 +923,8 @@ Island::Hit Island::hitAt(POINT p) const {
     auto inside = [&](const RectF& q, float pad = 0) { return q.w > 0 && x >= q.x - pad && x < q.right() + pad && y >= q.y - pad && y < q.bottom() + pad; };
     switch (view_) {
     case View::Capture: {
-        const auto buttons = captureButtons(r, l.sub);
-        for (size_t i = 0; i < buttons.size(); ++i)
-            if (inside(buttons[i], px(2))) return Hit{Hit::Button, (int)i};
+        if (l.sub == 3) return liveHit(r, p); // плашка «вживую» (IslandLive.cpp)
+        if (inside(recordStopButton(r), px(2))) return Hit{Hit::Button, 0};
         return Hit{Hit::None, 0};
     }
     case View::Banner: {
@@ -1084,29 +1053,11 @@ void Island::glassForLayer(const Layer& l, const RectF& r, float q, std::vector<
             for (size_t i = 0; i < buttons.size(); ++i)
                 capsule(buttons[i], stage(q, 2 + (int)i), (float)hotGlow_[i].value(), Color{0, 0, 0, 0}, pressOf(Hit::Button, (int)i));
         }
+    } else if (l.view == View::Capture && l.sub == 3) {
+        liveGlass(r, q, out); // плашка «вживую» (IslandLive.cpp)
     } else if (l.view == View::Capture) {
-        const auto buttons = captureButtons(r, l.sub);
-        if (l.sub == 1 || l.sub == 2) {
-            // Отсчёт — «отменить»; запись — «стоп» (стекло красное, как кнопка записи)
-            capsule(buttons[0], a, (float)hotGlow_[0].value(), l.sub == 2 ? t.red : Color{0, 0, 0, 0}, pressOf(Hit::Button, 0));
-            return;
-        }
-        for (size_t i = 0; i < buttons.size(); ++i) {
-            const float glow = (float)hotGlow_[std::min<size_t>(i, 9)].value();
-            const float s = stage(q, 1 + (int)i);
-            const float press = pressOf(Hit::Button, (int)i);
-            if ((i >= 1 && i <= 3) || i == 7 || i == 8) {
-                // Режим: выбранный — стекло, остальные — только под курсором
-                const bool chosen = (i >= 7 ? (int)i - 4 : (int)i - 1) == capture_.mode;
-                if (chosen || glow > 0.01f || press > 0.01f) capsule(buttons[i], s * (chosen ? 1.0f : std::max(glow, press) * 0.6f), glow, Color{0, 0, 0, 0}, press);
-            } else if (i == 6) {
-                // «Снять» — главное действие: стекло цвета акцента [≈ кнопки Liquid Glass по умолчанию]; «Записать» — красное
-                if (buttons[i].w > px(4))
-                    capsule(buttons[i], s * std::min(1.0f, (float)captureReady_.value()), glow, recordMode() ? t.red : env_.cfg->palette().accent, press);
-            } else {
-                capsule(buttons[i], s, glow, i == 4 && capture_.timer > 0 ? t.orange : Color{0, 0, 0, 0}, press);
-            }
-        }
+        // Запись — «стоп» (стекло красное, как кнопка записи)
+        capsule(recordStopButton(r), a, (float)hotGlow_[0].value(), t.red, pressOf(Hit::Button, 0));
     } else if (l.view == View::Drop) {
         // Круглая стеклянная подложка значка полки (раньше — стекло во всю карточку: «рамка в рамке», выглядело дёшево)
         // — в центре торца капсулы (концентрично), как в drawDrop
@@ -1149,7 +1100,7 @@ void Island::collectGlass(std::vector<GlassItem>& out) {
     }
 }
 
-void Island::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView&, float) {
+void Island::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, float) {
     const auto& t = env_.cfg->theme().island;
     const RectF s = shapeRect();
     if (s.h < 0.5f) return;
@@ -1184,18 +1135,50 @@ void Island::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const Backdr
     // Кнопки, капсулы, выбранное — тёмное стекло над чёрным (сквозь него — чёрный вырез)
     std::vector<GlassItem> items;
     collectGlass(items);
-    if (items.empty() || !blackSrv_) return;
+    if (!blackSrv_) return;
     const BackdropView black{blackSrv_.Get(), 4, 4, 0, 0};
     const GlassStyle& style = env_.cfg->islandGlass();
-    for (const GlassItem& g : items) {
-        if (g.alpha <= 0.01f || g.r.w < 2) continue;
+    auto item = [&](const GlassItem& g) {
+        if (g.alpha <= 0.01f || g.r.w < 2) return;
         const RectF r{g.r.x, g.r.y + gap, g.r.w, g.r.h}; // раскладка — без зазора (topGap), стекло — на экране
         // Свечение под курсором — мягкое: на 0.8 кнопка белела, и значок на ней терялся
         GlassGlow glow{r.cx(), r.cy(), std::max(r.w, r.h) * 0.7f, g.glow * t.buttonGlow};
         GlassStyle st = style;
         if (g.tint.a > 0) st.tint = Color{g.tint.r, g.tint.g, g.tint.b, 0.55f}; // оранжевая кнопка таймера, как у Apple
         glassShape(rtv, w, h, black, st, r, g.radius, g.alpha, 1.0f, g.glow > 0.01f ? &glow : nullptr);
-    }
+    };
+    // Окошки плашки «вживую» (вместе со своей кнопкой — одно стекло) лежат поверх того, что ниже их кнопки
+    const bool live = capture_.on && capture_.live && view_ == View::Capture && !layers_.empty();
+    float split = 1e9f; // стекло ниже кнопки окошка (и уходящего при смене) — под окошком
+    for (int slot = 0; live && slot < 2; ++slot)
+        if (livePopShown(slot)) split = std::min(split, livePopLayout(liveBar(designRect(layers_.back())), pop_[slot].kind, pop_[slot].anchor).anchor.bottom());
+    // Стекло кнопок — только внутри нынешней формы, как и содержимое (drawContent): кнопки уже на своих местах, а остров ещё
+    // растёт [видео пользователя 05.11: плашка снимка раскрывалась, стеклянные кружки — за её краем]
+    const ShapeClip inside = islandClip();
+    shapeClip_ = inside;
+    for (const GlassItem& g : items)
+        if (g.r.y >= split) item(g);
+    shapeClip_ = {};
+    if (live) drawLivePopGlass(rtv, w, h, bg, gap, p);
+    shapeClip_ = inside;
+    for (const GlassItem& g : items)
+        if (g.r.y < split) item(g);
+    shapeClip_ = {};
+}
+
+GlassPopup::ShapeClip Island::islandClip() const {
+    // Та же форма, что обрезает содержимое (drawContent): отдельная капсула — со своим верхом (shapeTop), вырез у края экрана
+    // уходит за верх; угол — «непрерывный», у капсулы торцы — полукруги
+    const RectF s = shapeRect();
+    const float gap = topGap();
+    const float radius = std::min({(float)radius_.value(), s.h * 0.5f, s.w * 0.5f});
+    const float ex = env_.cfg->theme().cornerExponent;
+    ShapeClip c;
+    c.mode = 1;
+    c.r = gap > 0 ? RectF{s.x, shapeTop(s.h), s.w, s.h} : RectF{s.x, -radius, s.w, s.h + radius};
+    c.radius = radius;
+    c.exponent = gap > 0 ? 2.0f + (ex - 2.0f) * clamp01((std::min(s.w, s.h) * 0.5f - radius) / 4.0f) : ex;
+    return c;
 }
 
 // ───────────────────────── содержимое ─────────────────────────
@@ -1302,6 +1285,7 @@ void Island::drawContent(ID2D1DeviceContext* d2d, float) {
         d2d->GetTransform(&base);
         drawHeroNotice(d2d, [&](float blurPx, const std::function<void()>& fn) { paint(blurPx, base, fn); });
     }
+    drawLivePop(d2d); // окошко цвета и толщины — поверх острова, вне его формы
     // Шапка раскрытого — поверх страниц, без масштаба (приколота к углу формы); проявляется из размытия вместе с первой страницей
     if (const float hs = clamp01((float)headerShow_.value()); hs > 0.004f) {
         D2D1_MATRIX_3X2_F base;
@@ -1580,7 +1564,7 @@ void Island::drawHudView(ID2D1DeviceContext* d2d, const RectF& s, float q, int k
         label(hud_.text, white(a1));
         break;
     case Hud::Info:
-        icon(d2d, IslandIcon::TextScan, lead, cy, px(t.hudIcon), white(a0));
+        icon(d2d, hud_.icon, lead, cy, px(t.hudIcon), white(a0));
         label(hud_.text, white(a1));
         break;
     case Hud::CapsLock:
@@ -2168,84 +2152,26 @@ void Island::drawDrop(ID2D1DeviceContext* d2d, const RectF& r, float q) {
 
 void Island::drawCapture(ID2D1DeviceContext* d2d, const RectF& r, float q, int sub) {
     const auto& t = env_.cfg->theme().island;
-    const auto buttons = captureButtons(r, sub);
+    if (sub == 3) {
+        drawLiveBar(d2d, r, q); // плашка «вживую» (IslandLive.cpp)
+        return;
+    }
+    // Идёт запись [≈ индикатор записи iPhone и «стоп» в строке меню Mac]: красная точка, «Запись экрана» и время, «стоп»
+    const RectF stop = recordStopButton(r);
     const float cy = r.h * 0.5f;
-    if (sub == 2) {
-        // Идёт запись [≈ индикатор записи iPhone и «стоп» в строке меню Mac]: красная точка, «Запись экрана» и время, «стоп»
-        const double secs = capture_.recordStart ? (double)(GetTickCount64() - capture_.recordStart) / 1000.0 : 0.0;
-        const float a0 = stage(q, 0), a1 = stage(q, 1);
-        const float rr = px(7), cx = r.x + cy; // точка — в центре торца капсулы (концентрично)
-        brush_->SetColor(withAlpha(t.red, a0 * (((int)secs % 2) == 0 ? 1.0f : 0.55f))); // мигает раз в секунду
-        d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rr, rr), brush_.Get());
-        const float tx = cx + rr + px(12), tw = buttons[0].x - px(10) - tx;
-        wchar_t time[32];
-        const int total = (int)secs;
-        swprintf_s(time, total >= 3600 ? L"%d:%02d:%02d" : L"%d:%02d", total >= 3600 ? total / 3600 : total / 60, total >= 3600 ? (total / 60) % 60 : total % 60,
-                   total % 60);
-        text(d2d, lang::tr(L"Запись экрана"), tx, cy - px(18), tw, 14, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a1), false);
-        text(d2d, time, tx, cy + px(1), tw, 12, DWRITE_FONT_WEIGHT_REGULAR, white(0.6f * a1), true, TextAlign::Leading, true);
-        icon(d2d, IslandIcon::Stop, buttons[0].cx(), buttons[0].cy(), px(t.buttonIcon - 3), white(0.95f * stage(q, 2)));
-        return;
-    }
-    if (sub == 1) {
-        // Отсчёт таймера [A — таймер iPhone]: оранжевое кольцо с секундами, «Снимок экрана» и «через N с», справа — отмена
-        const double left = capture_.end > GetTickCount64() ? (double)(capture_.end - GetTickCount64()) / 1000.0 : 0.0;
-        const float rr = px(15), cx = r.x + cy; // кольцо — в центре торца капсулы (концентрично)
-        const float a0 = stage(q, 0), a1 = stage(q, 1);
-        ring(d2d, cx, cy, rr - px(1.5f), px(3), (float)(left / std::max(0.1, capture_.total)), withAlpha(t.orange, 1), a0);
-        const std::wstring secs = std::to_wstring((int)std::ceil(left));
-        text(d2d, secs, cx - rr, cy - px(13) * 0.62f, 2 * rr, 13, DWRITE_FONT_WEIGHT_SEMI_BOLD, withAlpha(t.orange, a0), true, TextAlign::Center, true);
-        const float tx = cx + rr + px(12), tw = buttons[0].x - px(10) - tx;
-        text(d2d, lang::tr(recordMode() ? L"Запись экрана" : L"Снимок экрана"), tx, cy - px(18), tw, 14, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a1), false);
-        text(d2d, lang::trf(L"через {0} с", {secs}), tx, cy + px(1), tw, 12, DWRITE_FONT_WEIGHT_REGULAR, white(0.6f * a1), true);
-        icon(d2d, IslandIcon::Close, buttons[0].cx(), buttons[0].cy(), px(t.buttonIcon - 2), white(0.92f * stage(q, 2)), 1, 1.2f);
-        return;
-    }
-    icon(d2d, IslandIcon::Close, buttons[0].cx(), buttons[0].cy(), px(t.buttonIcon - 2), white(0.92f * stage(q, 1)), 1, 1.2f);
-    static const IslandIcon modes[3] = {IslandIcon::ShotArea, IslandIcon::ShotWindow, IslandIcon::ShotScreen};
-    for (int k = 0; k < 3; ++k) {
-        const RectF& b = buttons[1 + k];
-        const bool chosen = k == capture_.mode;
-        icon(d2d, modes[k], b.cx(), b.cy(), px(t.buttonIcon + 6), white((chosen ? 1.0f : 0.6f) * stage(q, 2 + k)));
-    }
-    // Запись экрана и области — после тонкой черты
-    {
-        const float lx = (buttons[3].right() + buttons[7].x) * 0.5f;
-        brush_->SetColor(white(0.18f * stage(q, 4)));
-        d2d->FillRectangle(D2D1::RectF(lx - 0.5f, cy - px(10), lx + 0.5f, cy + px(10)), brush_.Get());
-        static const IslandIcon recs[2] = {IslandIcon::RecordScreen, IslandIcon::RecordArea};
-        for (int k = 0; k < 2; ++k) {
-            const RectF& b = buttons[7 + k];
-            const bool chosen = 3 + k == capture_.mode;
-            icon(d2d, recs[k], b.cx(), b.cy(), px(t.buttonIcon + 6), white((chosen ? 1.0f : 0.6f) * stage(q, 5 + k)));
-        }
-    }
-    // Подсказка — что делать в этом режиме; область выделена — подсказка уходит, кнопки справа отъезжают под «Снять»
-    // (ширина подсказки — как без «Снять»: раскладка не меняется на ходу)
-    static const wchar_t* hints[5] = {L"Выделите область", L"Выберите окно", L"Выберите экран", L"Выберите экран", L"Выделите область"};
-    const float ready = std::clamp((float)captureReady_.value(), 0.0f, 1.0f);
-    const float hx = buttons[8].right() + px(14), hw = buttons[4].x + (buttons[6].w + px(8) * ready) - px(10) - hx;
-    if (hw > px(20))
-        text(d2d, lang::tr(hints[capture_.mode]), hx, cy - px(t.captureHint) * 0.62f, hw, t.captureHint, DWRITE_FONT_WEIGHT_MEDIUM,
-             white(0.6f * stage(q, 5) * (1 - std::min(1.0f, ready * 2))), false);
-    if (buttons[6].w > px(4)) {
-        const RectF& sb = buttons[6];
-        const float la = stage(q, 8) * std::clamp((ready - 0.45f) / 0.55f, 0.0f, 1.0f);
-        text(d2d, lang::tr(recordMode() ? L"Записать" : L"Снять"), sb.x, sb.cy() - px(t.captureShotText) * 0.62f, sb.w, t.captureShotText,
-             DWRITE_FONT_WEIGHT_SEMI_BOLD, white(la), false, TextAlign::Center);
-    }
-    // Таймер: без него — только значок; с ним — значок и «5 с» оранжевым
-    const RectF& tb = buttons[4];
-    const float a4 = stage(q, 6);
-    if (capture_.timer > 0) {
-        const D2D1_COLOR_F c = withAlpha(t.orange, a4);
-        icon(d2d, IslandIcon::Timer, tb.x + px(16), tb.cy(), px(t.buttonIcon), c);
-        text(d2d, lang::trf(L"{0} с", {std::to_wstring(capture_.timer)}), tb.x + px(26), tb.cy() - px(12) * 0.62f, tb.right() - px(6) - (tb.x + px(26)), 12,
-             DWRITE_FONT_WEIGHT_SEMI_BOLD, c, true, TextAlign::Center, true);
-    } else {
-        icon(d2d, IslandIcon::Timer, tb.cx(), tb.cy(), px(t.buttonIcon), white(0.9f * a4));
-    }
-    icon(d2d, IslandIcon::More, buttons[5].cx(), buttons[5].cy(), px(t.buttonIcon), white(0.9f * stage(q, 7)));
+    const double secs = capture_.recordStart ? (double)(GetTickCount64() - capture_.recordStart) / 1000.0 : 0.0;
+    const float a0 = stage(q, 0), a1 = stage(q, 1);
+    const float rr = px(7), cx = r.x + cy; // точка — в центре торца капсулы (концентрично)
+    brush_->SetColor(withAlpha(t.red, a0 * (((int)secs % 2) == 0 ? 1.0f : 0.55f))); // мигает раз в секунду
+    d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), rr, rr), brush_.Get());
+    const float tx = cx + rr + px(12), tw = stop.x - px(10) - tx;
+    wchar_t time[32];
+    const int total = (int)secs;
+    swprintf_s(time, total >= 3600 ? L"%d:%02d:%02d" : L"%d:%02d", total >= 3600 ? total / 3600 : total / 60, total >= 3600 ? (total / 60) % 60 : total % 60,
+               total % 60);
+    text(d2d, lang::tr(L"Запись экрана"), tx, cy - px(18), tw, 14, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a1), false);
+    text(d2d, time, tx, cy + px(1), tw, 12, DWRITE_FONT_WEIGHT_REGULAR, white(0.6f * a1), true, TextAlign::Leading, true);
+    icon(d2d, IslandIcon::Stop, stop.cx(), stop.cy(), px(t.buttonIcon - 3), white(0.95f * stage(q, 2)));
 }
 
 void Island::drawBanner(ID2D1DeviceContext* d2d, const RectF& r, float q, int id) {

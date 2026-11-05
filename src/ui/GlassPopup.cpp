@@ -337,10 +337,20 @@ void GlassPopup::glassShape(ID3D11RenderTargetView* rtv, UINT w, UINT h, const B
         s.glow = glow->amount * opacity;
     }
     if (vibrantDisplay && displayTxOn_) s.toDisplay = &displayTx_;
+    if (shapeClip_.mode != 0) {
+        s.clipRect = RectF{shapeClip_.r.x + margin_, shapeClip_.r.y + margin_, shapeClip_.r.w, shapeClip_.r.h};
+        s.clipRadius = shapeClip_.radius;
+        s.clipExponent = shapeClip_.exponent;
+        s.clipFeather = shapeClip_.feather;
+        s.clipMode = shapeClip_.mode;
+    }
     if (blobs) {
         s.blobCount = std::min(blobs->count, 4);
-        for (int i = 0; i < s.blobCount; ++i)
-            s.blobs[i] = GlassShape::Blob{blobs->blob[i].x + margin_, blobs->blob[i].y + margin_, blobs->blob[i].r, blobs->blob[i].k};
+        for (int i = 0; i < s.blobCount; ++i) {
+            s.blobs[i] = blobs->blob[i];
+            s.blobs[i].x += margin_;
+            s.blobs[i].y += margin_;
+        }
     }
     env_.glass->draw(rtv, w, h, bg, style, s, scale_, GlassDebug::Off);
 }

@@ -29,9 +29,9 @@ C++/WinRT (из Windows SDK) для Windows.Graphics.Capture. Внешних з�
 - `.\stop.ps1` — штатно закрыть запущенный TahoeShell (нужно перед пересборкой: exe занят).
 - Проверка картинки без мыши: `TahoeShell.exe --child --config <папка> --shaders <папка> --snapshot out.png
   [--hover 0.5] [--open-menu N] [--open-cc [wifi|sound|display|bluetooth|ethernet|stats|about]] [--backdrop обои.png]
-  [--open-island compact|media|peek|shelf|notices|banner|timer|picker|split|hud|layout|caps|download|download-done|drop|charging|shot|capture|capture-ready|capture-record|countdown|recording [--island-art обложка.png]] --exit-after`
+  [--open-island compact|media|peek|shelf|notices|banner|timer|picker|split|hud|layout|caps|download|download-done|drop|charging|shot|capture-live[-style|-shapes|-blur|-more|-censor|-record|-recents[N]]|capture-live-film[-style|-more|-recents2|…]|recording [--island-art обложка.png]] --exit-after`
   → out.png (Dock), out-menubar.png, out-menu.png, out-cc.png (+ out-cc.txt — где окно на экране), out-about.png,
-  out-island.png («Остров» с примером песни).
+  out-island.png («Остров» с примером песни); `capture-live-film…` — out-island-000…127.png (окошко плашки снимка по кадрам).
   `--backdrop` — стекло видит эту картинку вместо рабочего стола (сравнение с Mac на тех же обоях). Работает, только
   пока основной TahoeShell остановлен (`.\stop.ps1`).
 - `--no-user` — стандартные настройки `config/` без личных (user.json): снимок Dock размера Mac для сравнения.
@@ -42,14 +42,16 @@ C++/WinRT (из Windows SDK) для Windows.Graphics.Capture. Внешних з�
   сменится сама через 2.5 с. Запуск — через `tools\test-slot.ps1`.
 - Живой экран как его видит пользователь: `TahoeShell.exe --grab-screen out.png` (Windows.Graphics.Capture).
 - Снимок экрана в острове в работающей оболочке без клавиатуры (подложенные нажатия Win+Shift+S её хук не берёт):
-  `TahoeShell.exe --screenshot [0|1|2|cancel]` — панель, область, весь экран, отмена (`docs/architecture.md` → «Остров»).
+  `TahoeShell.exe --screenshot [0|1|2|cancel]` — «вживую», область, весь экран, отмена (`docs/architecture.md` → «Остров»).
+  Клавиши «вживую» — `TahoeShell.exe --live-key <клавиша> [ctrl] [shift]` и `--live-type <текст>`: **не** подкладывать
+  настоящие нажатия (SendInput, keybd_event) — они уходят окну впереди (Claude), и Esc останавливает проверку.
   Скриншоты удалённого управления и GDI окна TahoeShell (DirectComposition) не видят.
   При `screenCapture: "hidden"` обычные скриншоты наши окна не видят (WDA_EXCLUDEFROMCAPTURE).
 - Самопроверка: `TahoeShell.exe --child --config <папка> --shaders <папка> --self-test <папка>\` → selftest.log и снимки
   всех окон (~5 мин). **Быстрая** — `--only genie,spotlight`: только эти разделы (по началу имени; «покой» в начале и итог —
   всегда), секунды вместо минут. Разделы: dock-hover, dock-menu, dock-drag, dock-autohide, immersive, dock-edges, dock-size,
   control-center, tray, tray-menu, tray-foreign, taskbar, appbar, window-fit, jumplist, dock-settings-menu, dock-adopt, genie, minimize-hook, window-transition, window-shadow, dock-hide, switcher, expose, dock-spring, stacks, settings-app, cc-elements, cc-edit,
-  desktop-menu, menus, spotlight, menubar, dock-recents, window-prefs, leaks, about, island, island-scenarios, island-capture, island-markup, island-downloads, island-film, flicker-scan, language; шагов и секунд у каждого —
+  desktop-menu, menus, spotlight, menubar, dock-recents, window-prefs, leaks, about, island, island-scenarios, island-capture, island-downloads, island-film, flicker-scan, language; шагов и секунд у каждого —
   первая строка selftest.log. `flicker-scan` — запись экрана по кадрам, пока открываются и закрываются остров, снимок
   экрана, Пункт управления, Spotlight, меню, «Об этом ПК»: кадр-вспышка (не похож на соседей, а они — друг на друга) — ошибка,
   он в `flash-<сцена>-N.png` (до, кадр, после). `tray-menu` сам запускает «программу» со значками трея (`--test-tray-app <журнал>`, отдельный
