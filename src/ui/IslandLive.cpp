@@ -46,6 +46,7 @@ void Island::captureLive(const LiveState& s) {
     for (PopSlot& p : pop_) {
         p.kind = LivePopKind::None;
         p.p.snap(0);
+        p.puff.snap(0);
         p.open = false;
     }
     lensSnap_ = true;
@@ -105,9 +106,13 @@ bool Island::livePopoverOpen() const { return capture_.live && pop_[0].kind != L
 
 bool Island::closeLivePopover() {
     if (!livePopoverOpen()) return false;
-    // Назад тем же путём — своей пружиной: трогается сразу (обратный ход пружины раскрытия сначала ~100 мс стоял)
+    // Назад тем же путём — своей пружиной к точке внутри кнопки: трогается сразу, окошко сжимается так же неспешно, как
+    // раскрывалось, капля втягивается с разгоном (обратный ход пружины раскрытия сначала ~100 мс стоял, пружина к самой
+    // кнопке сжимала окошко за 2 кадра и долго «глотала» каплю)
+    const auto& mo = env_.cfg->motion().island;
     pop_[0].open = false;
-    pop_[0].p.setTarget(0, spring(env_.cfg->motion().island.livePopOut));
+    pop_[0].p.setTarget(-mo.livePopOutThrough, spring(mo.livePopOut));
+    pop_[0].puff.setTarget(0, spring(mo.livePopPuff));
     updateHit();
     invalidate();
     return true;
@@ -120,20 +125,25 @@ void Island::openLivePop(LivePopKind kind, int anchor) {
         closeLivePopover();
         return;
     }
-    // Своё же окошко, ещё втягивается, — вперёд из того же места (тем же путём), а не заново из кнопки
-    const bool back = cur.kind == kind && cur.anchor == anchor && cur.p.value() > 0;
+    // Своё же окошко, ещё втягивается (или кнопка ещё пружинит), — вперёд из того же места (тем же путём), а не заново
+    const bool back = cur.kind == kind && cur.anchor == anchor;
     // Открыто другое — оно втягивается в свою кнопку (вторая ячейка) быстрее обычного: два стекла рядом не наползают
     // друг на друга [своя запись 05.11]; новое выплёскивается из своей
-    if (!back && cur.kind != LivePopKind::None && cur.p.value() > 0) {
+    if (!back && cur.kind != LivePopKind::None && cur.p.value() != 0) {
         pop_[1] = cur;
         pop_[1].open = false;
         pop_[1].p.setTarget(0, spring(env_.cfg->motion().island.livePopSwap));
+        pop_[1].puff.setTarget(0, spring(env_.cfg->motion().island.livePopPuff));
     }
     cur.kind = kind;
     cur.anchor = anchor;
-    if (!back) cur.p.snap(0);
+    if (!back) {
+        cur.p.snap(0);
+        cur.puff.snap(1);
+    }
     cur.open = true;
     cur.p.setTarget(1, spring(env_.cfg->motion().island.livePopIn));
+    cur.puff.setTarget(1, spring(env_.cfg->motion().island.livePopPuff));
     for (auto& h : popHover_) h.snap(0);
     updateHit();
     invalidate();
@@ -157,8 +167,9 @@ void Island::liveToast(const std::wstring& text) {
 }
 
 bool Island::livePopShown(int slot) const {
+    // Влилось (ход меньше 0) — кнопка ещё пружинит, её рисует окошко
     return capture_.on && capture_.live && view_ == View::Capture && !layers_.empty() && pop_[slot].kind != LivePopKind::None &&
-           livePopP(pop_[slot]) > 0.004;
+           (livePopP(pop_[slot]) > 0.004 || pop_[slot].p.value() < 0);
 }
 
 bool Island::liveTick(double dt) {
@@ -168,7 +179,11 @@ bool Island::liveTick(double dt) {
     for (PopSlot& s : pop_) {
         if (s.kind == LivePopKind::None || livePopFrozen_) continue;
         anim |= s.p.step(dt);
-        if (!s.open && (s.p.resting() || s.p.value() < 0.002)) {
+        anim |= s.puff.step(dt);
+        if (s.open) continue;
+        // Капля влилась — кнопка пружинит к покою (проскакивает за 0 — чуть больше — и обратно)
+        if (s.p.target() < 0 && s.p.value() <= 0) s.p.setTarget(0, spring(mo.livePopSettle));
+        if (s.p.resting() || (s.p.target() >= 0 && s.p.value() > 0 && s.p.value() < 0.002)) {
             s.p.snap(0);
             s.kind = LivePopKind::None; // втянулось — окошка нет
             updateHit();
@@ -626,7 +641,8 @@ LiquidMorph Island::livePopNow(const LivePop& pop, const PopSlot& slot) const {
     m.gulpTo = t.livePopGulpTo;
     m.contentFrom = t.livePopContentFrom;
     m.contentTo = t.livePopContentTo;
-    return LiquidMorph::at(pop.anchor, pop.rect, pop.radius, livePopP(slot), m);
+    m.bounce = t.livePopBounce;
+    return LiquidMorph::at(pop.anchor, pop.rect, pop.radius, (float)std::min(slot.p.value(), 1.0), m, (float)std::clamp(slot.puff.value(), 0.0, 1.0));
 }
 
 std::wstring Island::liveTip(int id) const {
@@ -1402,10 +1418,20 @@ void Island::testLivePop(int kind, bool opening, float t) {
     // Окошко kind через t с после нажатия (закрывается — через t с после начала закрытия): те же пружины, что у мыши
     testLiveOpen(kind);
     const auto& mo = env_.cfg->motion().island;
-    pop_[0].p.snap(opening ? 0.0 : 1.0);
-    pop_[0].p.setTarget(opening ? 1.0 : 0.0, spring(opening ? mo.livePopIn : mo.livePopOut));
-    pop_[0].p.step(t);
-    pop_[0].open = opening;
+    PopSlot& s = pop_[0];
+    s.p.snap(opening ? 0.0 : 1.0);
+    s.p.setTarget(opening ? 1.0 : -mo.livePopOutThrough, spring(opening ? mo.livePopIn : mo.livePopOut));
+    s.puff.snap(1);
+    s.puff.setTarget(opening ? 1.0 : 0.0, spring(mo.livePopPuff));
+    // Мелкими шагами, как такт: влилось — к покою своей пружиной
+    for (float done = 0; done < t;) {
+        const float dt = std::min(1.0f / 240, t - done);
+        s.p.step(dt);
+        s.puff.step(dt);
+        if (!opening && s.p.target() < 0 && s.p.value() <= 0) s.p.setTarget(0, spring(mo.livePopSettle));
+        done += dt;
+    }
+    s.open = opening;
     livePopFrozen_ = true;
     invalidate();
 }
