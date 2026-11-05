@@ -218,7 +218,7 @@ void GlassPopup::show(const RECT& content, const MonitorInfo& monitor, Backdrop*
     if (backdrop_ && backdrop_ != backdrop && regions_.count(backdrop_)) backdrop_->setRegionRect(regions_[backdrop_], RECT{});
     backdrop_ = backdrop;
     if (backdrop_) {
-        if (!regions_.count(backdrop_)) regions_[backdrop_] = backdrop_->addRegion([this] { invalidate(); });
+        if (!regions_.count(backdrop_)) regions_[backdrop_] = backdrop_->addRegion([this] { backdropChanged(); });
         RECT rel = window_;
         OffsetRect(&rel, -monitor.rect.left, -monitor.rect.top);
         backdrop_->setRegionRect(regions_[backdrop_], rel);

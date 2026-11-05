@@ -761,6 +761,14 @@ struct IslandTheme {
     float hoverGrowWidth = 5;
     float hoverGrowHeight = 1;
     float squeeze = 0.965f;
+    // Нажатая кнопка сжимается: маленькая круглая («×», «‹ ›», вкладка, кнопки таймера) — на pressShrink, широкая (плитка,
+    // строка, обложка, «Запустить») — на pressShrinkWide. Смена названия песни: прежнее тает к titleSwapOut хода, новое
+    // проявляется с titleSwapIn, оба сдвигаются на titleSwapRise pt. Плитка полки влетает из масштаба tileFrom. Файл к острову:
+    // вырез тянется на magnetPull расстояния до курсора. Цифры: уходят вниз на rollDrop кегля, размытие до rollBlur кегля.
+    // Смена вида: обложка и уведомление по пути размываются до heroArtBlur / heroNoticeBlur pt (на середине)
+    float pressShrink = 0.12f, pressShrinkWide = 0.06f, titleSwapOut = 0.45f, titleSwapIn = 0.4f, titleSwapRise = 4, tileFrom = 0.6f;
+    float magnetPull = 0.12f, rollDrop = 0.28f, rollBlur = 0.09f, heroArtBlur = 2.5f, heroNoticeBlur = 1.5f;
+    float rowGoneScale = 0.96f; // убранная строка уведомлений, тая, сжимается до такого масштаба
     float magnet = 26;
     float bubbleGap = 7;
     float goo = 11;
@@ -852,14 +860,14 @@ struct IslandTheme {
     float captureHeight = 56; // запись экрана в острове: высота капсулы
     float captureDim = 0.28f, captureTint = 0.22f, captureBorder = 1, captureLabel = 12, captureCorner = 8;
     float captureGrip = 10, captureHandle = 4;
-    // Плашка снимка «вживую» [≈ панель Kadr, по-Apple]: ряды разметки и результата (и выдвижной ряд цвета и толщины); поле,
-    // высота ряда, между рядами, между элементами, поле дорожки, кнопка в дорожке, отдельная кнопка-значок, кегль подписи,
-    // кегль значка, наименьшая ширина, угол (протяжённость — концентрично: поле + половина ряда), свотч цвета
-    float liveBarPad = 8, liveBarRow = 38, liveBarGap = 6, liveBarSpace = 8, liveBarInset = 3, liveBarTool = 32, liveBarIconButton = 34;
-    float liveBarText = 13, liveBarIcon = 17, liveBarWidth = 640, liveBarRadius = 34, liveBarSwatch = 26;
+    // Плашка снимка «вживую» [≈ панель снимка экрана macOS, по-Apple]: один ряд-пилюля; поле, высота ряда, промежуток у черты
+    // между группами, между кнопками группы, кнопка, шеврон «Сохранить как…», кегль подписи, кегль значка, наименьшая ширина,
+    // угол (не больше половины высоты — пилюля), свотч цвета в окошке, бейдж числа недавних и его кегль
+    float liveBarPad = 6, liveBarRow = 28, liveBarSpace = 6, liveBarButtonGap = 0, liveBarTool = 28, liveBarSaveChevron = 10;
+    float liveBarText = 13, liveBarIcon = 15, liveBarWidth = 0, liveBarRadius = 20, liveBarSwatch = 26, liveBarBadge = 14, liveBarBadgeText = 9.5f;
     // Окошко цвета и толщины — стекло под колодцем, поверх острова: ширина, поле, между рядами, отступ от колодца, угол,
     // высота сегмента
-    float livePopWidth = 232, livePopPad = 12, livePopGap = 12, livePopOffset = 8, livePopRadius = 31.25f, livePopSegment = 30;
+    float livePopWidth = 232, livePopPad = 12, livePopGap = 12, livePopOffset = 3, livePopRadius = 31.25f, livePopSegment = 30;
     float livePopTrackRadius = 16.25f, livePopThumbRadius = 13.75f; // дорожка толщин и выбранная — концентрично углу окошка
     // Окошки-меню (фигуры, размытие, «⋯», цензура, запись) и недавние: ширина, строка, строка с подписью, поле, заголовок;
     // недавние — колонки, миниатюра (ширина, высота), между ними; окно острова — с запасом под самое высокое окошко
@@ -873,7 +881,10 @@ struct IslandTheme {
     // p; как сильно кнопка пружинит, когда капля влилась (рост на единицу хода за кнопку); когда проявляется содержимое
     // (доли пружины), его размытие (pt)
     float livePopSeed = 0.5f, livePopDrop = 1.6f, livePopDropTall = 0.92f, livePopDropGap = 0.12f, livePopDropAt = 0.4f;
-    float livePopNeck = 0.75f, livePopNeckReach = 1.6f, livePopGulp = 0.16f, livePopGulpTo = 0.25f, livePopBounce = 0.9f;
+    float livePopNeck = 0.75f, livePopNeckReach = 1.6f, livePopGulp = 0.16f, livePopGulpTo = 0.25f, livePopBounce = 0.7f;
+    // Капсула под кнопкой окошка (если на плашке у кнопки стекла нет) проявляется до такого хода; окошко ловит нажатия с такого
+    // хода; наведённая кнопка плашки — стекло такой силы; подсказка поднимается на столько pt, проявляясь
+    float livePopAnchorFade = 0.22f, livePopClickable = 0.6f, liveHoverGlass = 0.45f, liveTipRise = 4;
     float livePopContentFrom = 0.55f, livePopContentTo = 0.95f, livePopBlur = 8;
     float livePopOverhang = 70; // окошко под крайней кнопкой выходит за край плашки: запас окна острова по бокам, pt
     float livePopSeam = 6; // окошко над краем острова: переход стекла кнопок в стекло Пункта управления — полоса внутри у края, pt
@@ -953,6 +964,11 @@ struct IslandTheme {
         f("hoverGrowWidth", hoverGrowWidth);
         f("hoverGrowHeight", hoverGrowHeight);
         f("squeeze", squeeze);
+        for (auto [key, ptr] : std::initializer_list<std::pair<const char*, float*>>{
+                 {"pressShrink", &pressShrink}, {"pressShrinkWide", &pressShrinkWide}, {"titleSwapOut", &titleSwapOut}, {"titleSwapIn", &titleSwapIn},
+                 {"titleSwapRise", &titleSwapRise}, {"tileFrom", &tileFrom}, {"magnetPull", &magnetPull}, {"rollDrop", &rollDrop},
+                 {"rollBlur", &rollBlur}, {"heroArtBlur", &heroArtBlur}, {"heroNoticeBlur", &heroNoticeBlur}, {"rowGoneScale", &rowGoneScale}})
+            f(key, *ptr);
         f("magnet", magnet);
         f("bubbleGap", bubbleGap);
         f("goo", goo);
@@ -1064,16 +1080,17 @@ struct IslandTheme {
         f("captureHandle", captureHandle);
         f("liveBarPad", liveBarPad);
         f("liveBarRow", liveBarRow);
-        f("liveBarGap", liveBarGap);
         f("liveBarSpace", liveBarSpace);
-        f("liveBarInset", liveBarInset);
+        f("liveBarButtonGap", liveBarButtonGap);
+        f("liveBarSaveChevron", liveBarSaveChevron);
         f("liveBarTool", liveBarTool);
-        f("liveBarIconButton", liveBarIconButton);
         f("liveBarText", liveBarText);
         f("liveBarIcon", liveBarIcon);
         f("liveBarWidth", liveBarWidth);
         f("liveBarRadius", liveBarRadius);
         f("liveBarSwatch", liveBarSwatch);
+        f("liveBarBadge", liveBarBadge);
+        f("liveBarBadgeText", liveBarBadgeText);
         f("livePopWidth", livePopWidth);
         f("livePopPad", livePopPad);
         f("livePopGap", livePopGap);
@@ -1107,6 +1124,10 @@ struct IslandTheme {
         f("livePopGulp", livePopGulp);
         f("livePopGulpTo", livePopGulpTo);
         f("livePopBounce", livePopBounce);
+        f("livePopAnchorFade", livePopAnchorFade);
+        f("livePopClickable", livePopClickable);
+        f("liveHoverGlass", liveHoverGlass);
+        f("liveTipRise", liveTipRise);
         f("livePopContentFrom", livePopContentFrom);
         f("livePopContentTo", livePopContentTo);
         f("livePopBlur", livePopBlur);
@@ -1450,6 +1471,11 @@ struct Motion {
     struct {
         SpringParams appear{0.40, 0.80}, vanish{0.30, 1.0}, open{0.47, 0.84}, close{0.40, 0.94}, bubble{0.50, 0.70};
         SpringParams contentIn{0.24, 0.90}, contentOut{0.12, 1.0}, hover{0.15, 0.86}, press{0.08, 1.0}, magnet{0.25, 0.80};
+        SpringParams pressUp{0.30, 0.75}; // отпустили остров — мягче нажатия, с лёгким отскоком (как стеклянные кнопки)
+        SpringParams tileOut{0.22, 1.0};  // убранная плитка полки или строка уведомлений тает на своём месте
+        // «Толчок» выреза — начальная скорость (пик ~0.75 «наведения»); бросок баннера — быстрее стольких pt/с смахивает и
+        // короче порога; цифры: прежняя уходит за rollOut, новая — с rollInDelay за rollIn, с
+        double bumpKick = 30.0, swipeFlick = 600.0, rollOut = 0.09, rollInDelay = 0.05, rollIn = 0.22;
         SpringParams tile{0.35, 0.75}, artFade{0.30, 1.0}, reduced{0.12, 1.0}, level{0.20, 1.0}, bump{0.30, 0.55};
         SpringParams captureDim{0.20, 1.0}; // «Снимок экрана»: замёрзший экран темнеет
         SpringParams buttonDown{0.10, 1.0}, buttonUp{0.38, 0.55}; // стеклянная кнопка раздувается под пальцем и пружинит обратно
@@ -1481,11 +1507,13 @@ struct Motion {
         // и прежнего окошка, когда открыли другое (втягивается быстрее — два стекла рядом не наползают). Закрываясь, окошко
         // тянется к точке внутри кнопки (livePopOutThrough хода за ней) — втягивается с разгоном; влилось — кнопка
         // пружинит к покою (livePopSettle). «Глоток» раскрытия (кнопка вспухает) гаснет, закрываясь, пружиной livePopPuff
-        SpringParams livePopIn{0.50, 0.88}, livePopOut{0.70, 1.0}, livePopSwap{0.24, 1.0}, livePopSettle{0.30, 0.6}, livePopPuff{0.12, 1.0};
-        double livePopOutThrough = 0.4;
+        SpringParams livePopIn{0.50, 0.88}, livePopOut{1.15, 1.0}, livePopSwap{0.55, 1.0}, livePopSettle{0.30, 0.6}, livePopPuff{0.12, 1.0};
+        double livePopOutThrough = 0.95;
         SpringParams liveSelect{0.30, 0.82}; // выбранное переезжает: линза инструмента, «таблетка» сегмента, кольцо цвета
         SpringParams liveTip{0.20, 1.0};     // подсказка у кнопки плашки проявляется
         double liveTipDelay = 0.5;           // курсор на кнопке столько — подсказка, с [≈ Kadr]
+        double liveTipWarm = 0.4;            // подсказка была видна так недавно — у соседней кнопки сразу, с [≈ macOS]
+        double liveToastHold = 1.8, liveToastBusy = 8.0; // сообщение под плашкой держится; долгое дело «…» — не дольше, с
         double tickHold = 0.35;
         double hoverDelay = 0.18, leaveDelay = 0.30, revealDelay = 0.06, contentDelay = 0.13, collapseDelay = 0.06, cascade = 0.03;
         // Хореография: новое содержимое — когда прежнее ушло (contentGone) и форма прошла revealAt пути; сворачивание формы

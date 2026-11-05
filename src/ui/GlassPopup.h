@@ -43,6 +43,8 @@ public:
     bool needsRender() const { return dirty_; }
     void render();
     void invalidate();
+    // Рабочий стол под окном сменился (стекло видит его) — по умолчанию перерисовать
+    virtual void backdropChanged() { invalidate(); }
     void requestSnapshot(std::wstring path, std::function<void()> done);
     void forgetBackdrops() { // фоны уже могут быть удалены — их не трогаем
         regions_.clear();

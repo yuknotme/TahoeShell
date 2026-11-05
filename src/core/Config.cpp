@@ -1262,10 +1262,13 @@ bool Config::load(const std::wstring& dir) {
                      {"buttonUp", &mi.buttonUp}, {"tab", &mi.tab}, {"tileSlide", &mi.tileSlide}, {"glyphIn", &mi.glyphIn},
                      {"glyphFade", &mi.glyphFade}, {"tickLit", &mi.tickLit}, {"tickFade", &mi.tickFade}, {"artPause", &mi.artPause},
                      {"artDim", &mi.artDim}, {"artFlip", &mi.artFlip}, {"skipBounce", &mi.skipBounce},
-                     {"livePopIn", &mi.livePopIn}, {"livePopOut", &mi.livePopOut}, {"livePopSwap", &mi.livePopSwap}, {"livePopSettle", &mi.livePopSettle}, {"livePopPuff", &mi.livePopPuff}, {"liveSelect", &mi.liveSelect}, {"liveTip", &mi.liveTip}})
+                     {"livePopIn", &mi.livePopIn}, {"livePopOut", &mi.livePopOut}, {"livePopSwap", &mi.livePopSwap}, {"livePopSettle", &mi.livePopSettle}, {"livePopPuff", &mi.livePopPuff}, {"liveSelect", &mi.liveSelect}, {"liveTip", &mi.liveTip},
+                     {"pressUp", &mi.pressUp}, {"tileOut", &mi.tileOut}})
                 readSpring(is[key], *ptr);
             for (auto [key, ptr] : std::initializer_list<std::pair<const char*, double*>>{
                      {"hoverDelay", &mi.hoverDelay}, {"leaveDelay", &mi.leaveDelay}, {"revealDelay", &mi.revealDelay}, {"liveTipDelay", &mi.liveTipDelay}, {"livePopOutThrough", &mi.livePopOutThrough},
+                     {"liveTipWarm", &mi.liveTipWarm}, {"bumpKick", &mi.bumpKick}, {"swipeFlick", &mi.swipeFlick},
+                     {"rollOut", &mi.rollOut}, {"rollInDelay", &mi.rollInDelay}, {"rollIn", &mi.rollIn}, {"liveToastHold", &mi.liveToastHold}, {"liveToastBusy", &mi.liveToastBusy},
                      {"contentDelay", &mi.contentDelay}, {"collapseDelay", &mi.collapseDelay}, {"cascade", &mi.cascade},
                      {"revealAt", &mi.revealAt}, {"contentGone", &mi.contentGone}, {"swapGone", &mi.swapGone}, {"collapseAt", &mi.collapseAt},
                      {"collapseMax", &mi.collapseMax}, {"bannerHoldQueued", &mi.bannerHoldQueued},

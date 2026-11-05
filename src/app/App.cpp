@@ -3152,6 +3152,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_SETTINGCHANGE:
         if (!ready_) return 0; // во время запуска (см. ready_)
+        island_.settingsChanged(); // «Показывать анимацию» могли переключить
         // Выключение автоскрытия панели задач приходит сюда же («TraySettings», смена рабочей области) — раньше всего
         // остального: резервы строки меню и Dock считаются по рабочей области без места панели
         taskbar_.enforceAutoHide(lp ? narrow(reinterpret_cast<const wchar_t*>(lp)).c_str() : "settings changed");
