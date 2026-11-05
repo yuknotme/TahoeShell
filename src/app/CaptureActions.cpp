@@ -467,6 +467,10 @@ void App::openLive(std::vector<FrozenScreen>& frames) {
     // Print Screen, Win+Shift+S [≈ Kadr]: со старта — окно под курсором; плашка со всеми инструментами — в острове
     captureState_ = CaptureState::Live;
     liveShown_ = Island::LiveState{};
+    // Под островом — замёрзший экран его монитора: стекло окошек плашки видит его
+    const RECT ir = island_.contentRect();
+    for (const FrozenScreen& f : frames)
+        if (PtInRect(&f.rect, POINT{(ir.left + ir.right) / 2, ir.top + 2})) island_.captureBackdrop(f.bgra.data(), f.width, f.height, f.rect);
     captureOverlay_.openLive(std::move(frames));
     if (!captureOverlay_.isOpen()) {
         cancelCapture();

@@ -101,12 +101,15 @@ public:
     void captureLive(const LiveState& s);       // показать плашку
     void captureLiveState(const LiveState& s);  // обновить (разметка поменялась)
     void captureLiveRecents(const std::vector<LiveThumb>& thumbs); // «Недавние»: миниатюры, новые первыми
+    // Под островом — замёрзший экран (монитор острова, BGRA): стекло окошек плашки и подсказки видит его, а не обои за
+    // окнами [своя запись 05.11: над окном Claude выбранная строка меню была оранжевой — от обоев]; captureEnd — забыть
+    void captureBackdrop(const uint8_t* bgra, UINT w, UINT h, const RECT& monitor);
     bool livePopoverOpen() const;
     bool closeLivePopover();                    // Esc и нажатие по замёрзшему экрану: окошко открыто — закрыть (true)
     void toggleLivePopover(int kind);           // клавиши: Ctrl+H — недавние (kind — как у testLiveOpen)
     void liveToast(const std::wstring& text);   // сообщение под плашкой («Распознаю текст…», «Скрыто: 3») — пока идёт снимок
     std::function<void(LiveAction, int value)> onLiveAction;
-    void testLivePop(bool opening, float t);    // снимки по кадрам: окошко цвета через t с после нажатия
+    void testLivePop(int kind, bool opening, float t); // снимки по кадрам: окошко kind (как у testLiveOpen) через t с после нажатия
     void testLiveOpen(int kind);                // снимок макета: окошко kind (1 — цвет, 2 — фигуры … 7 — недавние) открыто
     // Кнопки плашки «вживую» — номера Hit::Button; пункты открытого окошка — kLivePopBase + номер
     enum LiveId : int {
@@ -739,8 +742,7 @@ private:
     struct PopSlot {
         LivePopKind kind = LivePopKind::None;
         int anchor = 0;            // номер кнопки, из которой выплёскивается
-        Spring p{0};               // 0 — в кнопке, 1 — раскрыто
-        Spring opening{1};         // ход: 1 — открывается, 0 — закрывается (у движка разные траектории)
+        Spring p{0};               // 0 — в кнопке, 1 — раскрыто (закрывается — тем же путём назад)
     };
     LiveState live_;
     PopSlot pop_[2];               // [0] — открытое (или открывается), [1] — закрывается (сменили окошко)
@@ -750,6 +752,8 @@ private:
     int liveHot_ = 0;              // кнопка под курсором
     ULONGLONG liveHotSince_ = 0;   // с какого времени (подсказка — после liveTipDelay)
     int liveTipId_ = 0;            // подсказка какой кнопки
+    int liveTipMuted_ = 0;
+    bool livePopFrozen_ = false;   // снимки по кадрам (testLivePop): окошко стоит, где поставили, — такт его не двигает и не убирает         // по ней нажали — подсказки нет, пока курсор не уйдёт с кнопки [≈ подсказки macOS]
     Spring liveTip_{0};
     std::wstring liveToastText_;   // сообщение под плашкой (вместо подсказки) — до liveToastUntil_
     ULONGLONG liveToastUntil_ = 0;
@@ -762,6 +766,7 @@ private:
     const LiveItem* liveItem(const LiveBar& bar, int id) const;
     LivePop livePopLayout(const LiveBar& bar, LivePopKind kind, int anchor) const;
     LiquidMorph livePopNow(const LivePop& pop, const PopSlot& slot) const;
+    ShapeClip islandClip() const; // нынешняя форма острова — обрезка стекла (координаты содержимого)
     bool livePopShown(int slot = 0) const;     // окошко видно: его кнопка и оно — одно стекло
     void openLivePop(LivePopKind kind, int anchor);
     void liveClick(int id);
@@ -793,6 +798,8 @@ private:
     ComPtr<ID3D11Texture2D> popBg_;
     ComPtr<ID3D11RenderTargetView> popBgRtv_;
     ComPtr<ID3D11ShaderResourceView> popBgSrv_;
+    ComPtr<ID3D11Texture2D> frozenTex_; // замёрзший экран под плашкой «вживую» (captureBackdrop)
+    RECT frozenRect_{};
     std::map<std::wstring, ComPtr<IDWriteTextLayout>> textCache_;
     // Бегущая строка — картинкой: Direct2D ставит текст на целые пиксели, и строка ехала ступеньками (0.45 px за кадр — кадр
     // стоит, кадр прыгает на пиксель); картинка с дробным сдвигом едет ровно

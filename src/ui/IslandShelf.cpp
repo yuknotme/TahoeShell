@@ -733,6 +733,7 @@ void Island::screenshotSaved(const std::wstring& path, bool ours, const std::wst
 }
 
 void Island::captureEnd() {
+    frozenTex_.Reset();
     if (!capture_.on) return;
     const bool rec = capture_.recording;
     const ULONGLONG start = capture_.recordStart;

@@ -1149,13 +1149,36 @@ void Island::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const Backdr
     };
     // Окошки плашки «вживую» (вместе со своей кнопкой — одно стекло) лежат поверх того, что ниже их кнопки
     const bool live = capture_.on && capture_.live && view_ == View::Capture && !layers_.empty();
-    float split = 1e9f;
-    if (live && livePopShown(0)) split = livePopLayout(liveBar(designRect(layers_.back())), pop_[0].kind, pop_[0].anchor).anchor.bottom();
+    float split = 1e9f; // стекло ниже кнопки окошка (и уходящего при смене) — под окошком
+    for (int slot = 0; live && slot < 2; ++slot)
+        if (livePopShown(slot)) split = std::min(split, livePopLayout(liveBar(designRect(layers_.back())), pop_[slot].kind, pop_[slot].anchor).anchor.bottom());
+    // Стекло кнопок — только внутри нынешней формы, как и содержимое (drawContent): кнопки уже на своих местах, а остров ещё
+    // растёт [видео пользователя 05.11: плашка снимка раскрывалась, стеклянные кружки — за её краем]
+    const ShapeClip inside = islandClip();
+    shapeClip_ = inside;
     for (const GlassItem& g : items)
         if (g.r.y >= split) item(g);
+    shapeClip_ = {};
     if (live) drawLivePopGlass(rtv, w, h, bg, gap, p);
+    shapeClip_ = inside;
     for (const GlassItem& g : items)
         if (g.r.y < split) item(g);
+    shapeClip_ = {};
+}
+
+GlassPopup::ShapeClip Island::islandClip() const {
+    // Та же форма, что обрезает содержимое (drawContent): отдельная капсула — со своим верхом (shapeTop), вырез у края экрана
+    // уходит за верх; угол — «непрерывный», у капсулы торцы — полукруги
+    const RectF s = shapeRect();
+    const float gap = topGap();
+    const float radius = std::min({(float)radius_.value(), s.h * 0.5f, s.w * 0.5f});
+    const float ex = env_.cfg->theme().cornerExponent;
+    ShapeClip c;
+    c.mode = 1;
+    c.r = gap > 0 ? RectF{s.x, shapeTop(s.h), s.w, s.h} : RectF{s.x, -radius, s.w, s.h + radius};
+    c.radius = radius;
+    c.exponent = gap > 0 ? 2.0f + (ex - 2.0f) * clamp01((std::min(s.w, s.h) * 0.5f - radius) / 4.0f) : ex;
+    return c;
 }
 
 // ───────────────────────── содержимое ─────────────────────────

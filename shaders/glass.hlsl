@@ -55,6 +55,9 @@ cbuffer Glass : register(b0)
     float4 blobHalf;        // капли-капсулы: половина длины прямого участка по горизонтали у каждой из blobs (0 — круг)
     float4 blobDir[4];      // перемычка капли — только в одну сторону: xy — направление (единичное), z — ширина перехода
                             // (px) поперёк середины капли; z = 0 — во все стороны
+    float4 clipBox;         // обрезка формой (остров): левый, верхний, правый, нижний край (px поверхности)
+    float4 clipShape;       // её угол (px), показатель угла; z: 1 — стекло только внутри, −1 — только снаружи, 0 — без
+                            // обрезки; w — мягкость края (px)
 };
 
 Texture2D bgTex : register(t0);
@@ -85,6 +88,23 @@ float sdBox(float2 p, float radius)
     float2 qp = max(q, 0.0);
     float len = (n == 2.0) ? length(qp) : pow(pow(qp.x, n) + pow(qp.y, n), 1.0 / n);
     return len + min(max(q.x, q.y), 0.0) - r;
+}
+
+// Обрезка формой: стекло на острове — только внутри его нынешней формы (кнопки не торчат, пока он растёт); окошко над
+// краем острова — двумя материалами: внутри — стекло кнопок, снаружи — стекло над рабочим столом
+float clipCoverage(float2 p)
+{
+    if (clipShape.z == 0.0)
+        return 1.0;
+    float2 halfSize = (clipBox.zw - clipBox.xy) * 0.5;
+    float r = min(clipShape.x, min(halfSize.x, halfSize.y));
+    float n = clipShape.y;
+    float2 q = abs(p - (clipBox.xy + halfSize)) - halfSize + r;
+    float2 qp = max(q, 0.0);
+    float len = (n == 2.0) ? length(qp) : pow(pow(qp.x, n) + pow(qp.y, n), 1.0 / n);
+    float d = len + min(max(q.x, q.y), 0.0) - r;
+    float inside = saturate(0.5 - d / (2.0 * max(clipShape.w, 0.5)));
+    return clipShape.z > 0.0 ? inside : 1.0 - inside;
 }
 
 // Сглаженный минимум (полином): там, где края ближе k, формы сливаются перемычкой, как капли
@@ -216,6 +236,9 @@ float3 sampleBlurred(float2 uv, float lod)
 float4 PSMain(VSOut input) : SV_Target
 {
     float2 p = input.pos.xy;
+    float clipC = clipCoverage(p);
+    if (clipC <= 0.0)
+        return float4(0, 0, 0, 0);
     float d = sdShape(p);
     float opacity = shape.z;
     int debugMode = (int)backdrop.w;
@@ -250,7 +273,7 @@ float4 PSMain(VSOut input) : SV_Target
     if (coverage <= 0.0)
     {
         float4 o = float4(outline.rgb * outlineA, outlineA);
-        return o + float4(0, 0, 0, shadowA) * (1.0 - outlineA);
+        return (o + float4(0, 0, 0, shadowA) * (1.0 - outlineA)) * clipC;
     }
 
     // --- нормаль (наружу) ---
@@ -490,5 +513,5 @@ float4 PSMain(VSOut input) : SV_Target
     float a = coverage * opacity;
     float4 glass = float4(c * a, a);
     float4 ring = float4(outline.rgb * outlineA, outlineA) * (1.0 - a);
-    return glass + ring + float4(0, 0, 0, shadowA) * (1.0 - a) * (1.0 - outlineA);
+    return (glass + ring + float4(0, 0, 0, shadowA) * (1.0 - a) * (1.0 - outlineA)) * clipC;
 }

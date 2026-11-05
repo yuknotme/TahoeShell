@@ -153,6 +153,13 @@ protected:
     void blurLayer(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, RectF r, float radius, float blurPt,
                    float feather, float opacity);
     float cornerExponent_ = 0; // > 0 — свой показатель угла фигур вместо theme.cornerExponent
+    // Обрезка формой для glassShape (координаты содержимого, px): mode 1 — стекло только внутри, −1 — только снаружи, 0 — нет
+    struct ShapeClip {
+        RectF r;
+        float radius = 0, exponent = 2, feather = 0.5f;
+        int mode = 0;
+    };
+    ShapeClip shapeClip_;
     float pt(float v) const { return v * scale_; }
     float margin() const { return margin_; }
     // Новый прямоугольник содержимого у открытого окна (тот же монитор и фон) — окно растёт без повторного появления

@@ -29,9 +29,9 @@ C++/WinRT (из Windows SDK) для Windows.Graphics.Capture. Внешних з�
 - `.\stop.ps1` — штатно закрыть запущенный TahoeShell (нужно перед пересборкой: exe занят).
 - Проверка картинки без мыши: `TahoeShell.exe --child --config <папка> --shaders <папка> --snapshot out.png
   [--hover 0.5] [--open-menu N] [--open-cc [wifi|sound|display|bluetooth|ethernet|stats|about]] [--backdrop обои.png]
-  [--open-island compact|media|peek|shelf|notices|banner|timer|picker|split|hud|layout|caps|download|download-done|drop|charging|shot|capture-live[-style|-shapes|-blur|-more|-censor|-record|-recents|-film]|recording [--island-art обложка.png]] --exit-after`
+  [--open-island compact|media|peek|shelf|notices|banner|timer|picker|split|hud|layout|caps|download|download-done|drop|charging|shot|capture-live[-style|-shapes|-blur|-more|-censor|-record|-recents[N]]|capture-live-film[-style|-more|-recents2|…]|recording [--island-art обложка.png]] --exit-after`
   → out.png (Dock), out-menubar.png, out-menu.png, out-cc.png (+ out-cc.txt — где окно на экране), out-about.png,
-  out-island.png («Остров» с примером песни).
+  out-island.png («Остров» с примером песни); `capture-live-film…` — out-island-000…127.png (окошко плашки снимка по кадрам).
   `--backdrop` — стекло видит эту картинку вместо рабочего стола (сравнение с Mac на тех же обоях). Работает, только
   пока основной TahoeShell остановлен (`.\stop.ps1`).
 - `--no-user` — стандартные настройки `config/` без личных (user.json): снимок Dock размера Mac для сравнения.

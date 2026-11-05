@@ -1262,7 +1262,7 @@ bool Config::load(const std::wstring& dir) {
                      {"buttonUp", &mi.buttonUp}, {"tab", &mi.tab}, {"tileSlide", &mi.tileSlide}, {"glyphIn", &mi.glyphIn},
                      {"glyphFade", &mi.glyphFade}, {"tickLit", &mi.tickLit}, {"tickFade", &mi.tickFade}, {"artPause", &mi.artPause},
                      {"artDim", &mi.artDim}, {"artFlip", &mi.artFlip}, {"skipBounce", &mi.skipBounce},
-                     {"livePopIn", &mi.livePopIn}, {"livePopOut", &mi.livePopOut}, {"livePopTurn", &mi.livePopTurn}, {"liveTip", &mi.liveTip}})
+                     {"livePopIn", &mi.livePopIn}, {"livePopOut", &mi.livePopOut}, {"livePopSwap", &mi.livePopSwap}, {"liveTip", &mi.liveTip}})
                 readSpring(is[key], *ptr);
             for (auto [key, ptr] : std::initializer_list<std::pair<const char*, double*>>{
                      {"hoverDelay", &mi.hoverDelay}, {"leaveDelay", &mi.leaveDelay}, {"revealDelay", &mi.revealDelay}, {"liveTipDelay", &mi.liveTipDelay},

@@ -47,6 +47,11 @@ struct GlassShape {
     };
     Blob blobs[4];
     int blobCount = 0;
+    // Обрезка формой — скруглённым прямоугольником (остров), px поверхности: clipMode 1 — стекло только внутри, −1 — только
+    // снаружи, 0 — без обрезки; clipFeather — мягкость края, px
+    RectF clipRect{};
+    float clipRadius = 0, clipExponent = 2, clipFeather = 0.5f;
+    int clipMode = 0;
 };
 
 // Свечение изнутри для GlassPopup::glassShape — в координатах содержимого, px

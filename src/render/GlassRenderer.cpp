@@ -41,6 +41,8 @@ struct alignas(16) GlassCB {
     float rim3[4];     // кромка-свет: сила, доля белого, ослабление над ярким стеклом
     float blobHalf[4]; // капли-капсулы: половина прямого участка по горизонтали (0 — круг)
     float blobDir[16]; // перемычка — только в одну сторону: направление x, y, ширина перехода (px; 0 — во все стороны), —
+    float clipBox[4];   // обрезка формой: левый, верхний, правый, нижний край (px поверхности)
+    float clipShape[4]; // её угол, показатель угла, 1 — внутри / −1 — снаружи / 0 — нет, мягкость края (px)
 };
 static_assert(sizeof(GlassCB) % 16 == 0);
 
@@ -306,6 +308,16 @@ void GlassRenderer::draw(ID3D11RenderTargetView* rtv, UINT surfaceW, UINT surfac
             for (int k = 0; k < 3; ++k) cb.display[row * 4 + k] = s.toDisplay->m[row * 3 + k];
             cb.display[row * 4 + 3] = 1.0f / std::max(0.1f, s.toDisplay->gamma[row]);
         }
+    }
+    if (s.clipMode != 0) {
+        cb.clipBox[0] = s.clipRect.x;
+        cb.clipBox[1] = s.clipRect.y;
+        cb.clipBox[2] = s.clipRect.right();
+        cb.clipBox[3] = s.clipRect.bottom();
+        cb.clipShape[0] = s.clipRadius;
+        cb.clipShape[1] = s.clipExponent;
+        cb.clipShape[2] = s.clipMode > 0 ? 1.0f : -1.0f;
+        cb.clipShape[3] = s.clipFeather;
     }
     if (s.blobCount > 0) {
         // Круги слияния и общий прямоугольник, который закрашивает шейдер (с ними форма выходит за rect)

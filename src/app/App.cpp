@@ -2901,13 +2901,20 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
                     Island::LiveState st;
                     st.tool = (int)MarkupDoc::Tool::Select;
                     st.canUndo = true;
+                    // Недавних в примере — 4; цифра в конце (capture-live-recents2) — столько
+                    std::wstring vv = v;
+                    int nRecent = 4;
+                    if (!vv.empty() && iswdigit(vv.back())) {
+                        nRecent = vv.back() - L'0';
+                        vv.pop_back();
+                    }
                     std::vector<Island::LiveThumb> recents;
-                    for (int i = 0; i < 4; ++i) recents.push_back(Island::LiveThumb{{}, 0, 0, L"14:0" + std::to_wstring(5 - i)});
+                    for (int i = 0; i < nRecent; ++i) recents.push_back(Island::LiveThumb{{}, 0, 0, L"14:0" + std::to_wstring(5 - i)});
                     static const std::pair<const wchar_t*, int> pops[] = {{L"-style", 1}, {L"-shapes", 2}, {L"-blur", 3}, {L"-more", 4},
                                                                           {L"-censor", 5}, {L"-record", 6}, {L"-recents", 7}};
                     int open = 0;
                     for (const auto& [suffix, k] : pops)
-                        if (v == std::wstring(L"capture-live") + suffix) open = k;
+                        if (vv == std::wstring(L"capture-live") + suffix) open = k;
                     if (open == 2) st.tool = (int)MarkupDoc::Tool::Rect;
                     if (open == 3) st.tool = (int)MarkupDoc::Tool::Blur;
                     island_.captureLive(st);
@@ -3089,21 +3096,29 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
                 }
             }
             if (about) about_.requestSnapshot(base + L"-about.png", done);
-            if (island && opts_.openIsland == L"capture-live-film") {
-                // Окошко цвета плашки «вживую» по кадрам (60 к/с): закрыто 0.67 с (остров успокаивается после появления),
-                // выплёскивается 0.8 с, держится, втягивается 0.6 с → -island-NNN.png
+            if (island && opts_.openIsland.rfind(L"capture-live-film", 0) == 0) {
+                // Окошко плашки «вживую» по кадрам (60 к/с): закрыто 0.67 с (остров успокаивается после появления),
+                // выплёскивается 0.8 с, держится, втягивается 0.6 с → -island-NNN.png. Какое — по концу имени
+                // (capture-live-film-more, …-recents2); без него — цвет и толщина
+                static const std::pair<const wchar_t*, int> kinds[] = {{L"-style", 1}, {L"-shapes", 2}, {L"-blur", 3}, {L"-more", 4},
+                                                                       {L"-censor", 5}, {L"-record", 6}, {L"-recents", 7}};
+                std::wstring rest = opts_.openIsland.substr(wcslen(L"capture-live-film"));
+                while (!rest.empty() && iswdigit(rest.back())) rest.pop_back();
+                int kind = 1;
+                for (const auto& [suffix, k] : kinds)
+                    if (rest == suffix) kind = k;
                 SetTimer(wnd_, kTimerSnapshotQuit, 30000, nullptr);
                 auto frame = std::make_shared<std::function<void(int)>>();
-                *frame = [this, base, done, frame](int i) {
+                *frame = [this, base, done, frame, kind](int i) {
                     constexpr int kPre = 40, kOpen = 48, kHold = 4, kClose = 36;
                     if (i >= kPre + kOpen + kHold + kClose) {
                         done();
                         return;
                     }
-                    if (i < kPre) island_.testLivePop(false, 2.0f);
-                    else if (i < kPre + kOpen) island_.testLivePop(true, (i - kPre) / 60.0f);
-                    else if (i < kPre + kOpen + kHold) island_.testLivePop(true, 2.0f);
-                    else island_.testLivePop(false, (i - kPre - kOpen - kHold) / 60.0f);
+                    if (i < kPre) island_.testLivePop(kind, false, 2.0f);
+                    else if (i < kPre + kOpen) island_.testLivePop(kind, true, (i - kPre) / 60.0f);
+                    else if (i < kPre + kOpen + kHold) island_.testLivePop(kind, true, 2.0f);
+                    else island_.testLivePop(kind, false, (i - kPre - kOpen - kHold) / 60.0f);
                     wchar_t name[32];
                     swprintf_s(name, L"-island-%03d.png", i);
                     island_.requestSnapshot(base + name, [frame, i] { (*frame)(i + 1); });

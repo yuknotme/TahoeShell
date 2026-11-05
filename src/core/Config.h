@@ -864,16 +864,15 @@ struct IslandTheme {
     // Окошки-меню (фигуры, размытие, «⋯», цензура, запись) и недавние: ширина, строка, строка с подписью, поле, заголовок;
     // недавние — колонки, миниатюра (ширина, высота), между ними; окно острова — с запасом под самое высокое окошко
     float livePopMenuWidth = 214, livePopRow = 32, livePopRowTall = 46, livePopMenuPad = 6, livePopHeader = 28;
-    float livePopCensorWidth = 286, livePopRecordWidth = 246, livePopRecentsWidth = 432;
-    float livePopThumbW = 128, livePopThumbH = 80, livePopThumbGap = 8, livePopMaxHeight = 320;
+    float livePopCensorWidth = 286, livePopRecordWidth = 246;
+    float livePopThumbW = 112, livePopThumbH = 70, livePopThumbGap = 8, livePopMaxHeight = 320;
     float liveTipText = 12, liveTipHeight = 26, liveTipPad = 11, liveTipOffset = 8; // подсказка у кнопки (название и клавиша)
-    // Выплёскивание (render/LiquidMorph.h): капля (доля меньшей стороны кнопки), насколько сторона вдоль пути опережает
-    // поперечную, к какой доле пружины закрывающееся окошко собралось в каплю, перемычка с кнопкой (доля её меньшей стороны),
-    // когда перемычка рвётся (доли роста окошка), когда проявляется содержимое (доли пружины), размытие содержимого (pt)
-    float livePopSeed = 0.6f, livePopStretch = 0.3f, livePopCloseDrop = 0.35f, livePopNeck = 0.6f, livePopNeckFrom = 0.25f, livePopNeckTo = 0.65f;
+    // Выплёскивание (render/LiquidMorph.h): капля в начале (доля стороны кнопки вдоль пути), насколько дальний край опережает,
+    // перемычка с кнопкой (доля её меньшей стороны) и когда она рвётся, когда проявляется содержимое (доли пружины), его
+    // размытие (pt)
+    float livePopSeed = 0.5f, livePopLead = 0.2f, livePopNeck = 0.6f, livePopNeckFrom = 0.8f, livePopNeckTo = 1.0f;
     float livePopContentFrom = 0.55f, livePopContentTo = 0.95f, livePopBlur = 8;
-    // Материал окошка — стекло Пункта управления; от стекла кнопки острова — за эту долю пружины
-    float livePopMaterial = 0.35f;
+    float livePopSeam = 6; // окошко над краем острова: переход стекла кнопок в стекло Пункта управления — полоса внутри у края, pt
     // Лупа у курсора (Kadr): сторона captureLoupeSize pt, увеличение captureLoupeZoom, подпись цвета captureLoupeText;
     // запись в острове — ширина recordWidth
     float captureLoupeSize = 120, captureLoupeZoom = 10, captureLoupeText = 11, recordWidth = 236;
@@ -1085,7 +1084,6 @@ struct IslandTheme {
         f("livePopHeader", livePopHeader);
         f("livePopCensorWidth", livePopCensorWidth);
         f("livePopRecordWidth", livePopRecordWidth);
-        f("livePopRecentsWidth", livePopRecentsWidth);
         f("livePopThumbW", livePopThumbW);
         f("livePopThumbH", livePopThumbH);
         f("livePopThumbGap", livePopThumbGap);
@@ -1096,15 +1094,14 @@ struct IslandTheme {
         f("liveTipOffset", liveTipOffset);
         f("livePopSegment", livePopSegment);
         f("livePopSeed", livePopSeed);
-        f("livePopStretch", livePopStretch);
-        f("livePopCloseDrop", livePopCloseDrop);
+        f("livePopLead", livePopLead);
         f("livePopNeck", livePopNeck);
         f("livePopNeckFrom", livePopNeckFrom);
         f("livePopNeckTo", livePopNeckTo);
         f("livePopContentFrom", livePopContentFrom);
         f("livePopContentTo", livePopContentTo);
-        f("livePopMaterial", livePopMaterial);
         f("livePopBlur", livePopBlur);
+        f("livePopSeam", livePopSeam);
         f("captureLoupeSize", captureLoupeSize);
         f("captureLoupeZoom", captureLoupeZoom);
         f("captureLoupeText", captureLoupeText);
@@ -1471,8 +1468,8 @@ struct Motion {
         // колесо и щелчок «держат» её столько, с (tickHold)
         SpringParams tickLit{0.157, 1.0}, tickFade{0.34, 1.0};
         // Окошко цвета и толщины плашки снимка: выползает из кнопки (с лёгким перелётом) и втягивается обратно
-        SpringParams livePopIn{0.50, 0.88}, livePopOut{0.46, 1.0};
-        SpringParams livePopTurn{0.15, 1.0}; // ход окошка (открывается/закрывается) — у движка разные траектории
+        SpringParams livePopIn{0.50, 0.88}, livePopOut{0.52, 1.0};
+        SpringParams livePopSwap{0.26, 1.0}; // сменили окошко — прежнее уходит быстрее
         SpringParams liveTip{0.20, 1.0};     // подсказка у кнопки плашки проявляется
         double liveTipDelay = 0.5;           // курсор на кнопке столько — подсказка, с [≈ Kadr]
         double tickHold = 0.35;

@@ -39,10 +39,7 @@ Island::Island() {
         s->setEpsilon(0.002);
     for (auto& h : liveHover_) h.setEpsilon(0.002);
     for (auto& h : popHover_) h.setEpsilon(0.002);
-    for (PopSlot& p : pop_) {
-        p.p.setEpsilon(0.002);
-        p.opening.setEpsilon(0.002);
-    }
+    for (PopSlot& p : pop_) p.p.setEpsilon(0.002);
 }
 
 Island::~Island() = default;
