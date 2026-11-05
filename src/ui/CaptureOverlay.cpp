@@ -132,7 +132,7 @@ void CaptureOverlay::close() {
     }
     screens_.clear();
     windows_.clear();
-    open_ = pressed_ = hasSel_ = false;
+    open_ = pressed_ = hasSel_ = wantKeyboard_ = keyboardTaken_ = false;
     drag_ = Drag::None;
 }
 
@@ -432,6 +432,7 @@ LRESULT CaptureOverlay::onMessage(Screen& s, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_LBUTTONDBLCLK:
     case WM_LBUTTONUP:
     case WM_RBUTTONUP: {
+        if (wantKeyboard_ && mode_ == Mode::Live) focus(); // событие мыши пришло нам — теперь Windows клавиатуру отдаст
         // Захват мыши у окна одного монитора: точки за его краем приходят от него же — координаты окна, не экрана
         if (mode_ != Mode::Live && msg == WM_RBUTTONUP) return 0;
         mouse(mode_ != Mode::Live && msg == WM_LBUTTONDBLCLK ? WM_LBUTTONDOWN : msg, screenPoint(lp));
@@ -890,14 +891,32 @@ bool CaptureOverlay::escape() {
     return false;
 }
 
+bool CaptureOverlay::hasKeyboard() const {
+    const HWND fg = GetForegroundWindow();
+    return std::any_of(screens_.begin(), screens_.end(), [fg](const auto& s) { return s->hwnd == fg; });
+}
+
 void CaptureOverlay::focus() {
     if (!open_ || mode_ != Mode::Live) return;
     const int si = std::max(0, screenAt(cursor_));
     if (si >= (int)screens_.size() || !screens_[si]->hwnd) return;
     activateWindowNow(screens_[si]->hwnd);
-    const HWND fg = GetForegroundWindow();
-    const bool ours = std::any_of(screens_.begin(), screens_.end(), [fg](const auto& s) { return s->hwnd == fg; });
-    TLOG("screenshot: live keyboard %s", ours ? "taken" : "NOT taken (keys only through the hook)");
+    if (hasKeyboard()) {
+        if (!keyboardTaken_) TLOG("screenshot: live keyboard taken%s", wantKeyboard_ ? " (after a mouse event)" : "");
+        keyboardTaken_ = true;
+        wantKeyboard_ = false;
+        return;
+    }
+    if (wantKeyboard_) return;
+    // Windows отдаёт клавиатуру процессу, которому пришло последнее событие ввода; сочетание снимка из хука таким не
+    // считается (впереди — прежняя программа). Курсор — над замёрзшим экраном: «пустое» движение мыши (0, 0) приходит нашему
+    // окну, и с его WM_MOUSEMOVE клавиатура забирается (onMessage); не вышло — с первым настоящим движением
+    wantKeyboard_ = true;
+    TLOG("screenshot: live keyboard not given yet - asking with the mouse");
+    INPUT in{};
+    in.type = INPUT_MOUSE;
+    in.mi.dwFlags = MOUSEEVENTF_MOVE;
+    SendInput(1, &in, sizeof(in));
 }
 
 void CaptureOverlay::liveMouse(UINT msg, POINT p) {

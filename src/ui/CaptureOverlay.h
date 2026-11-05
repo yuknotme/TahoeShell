@@ -82,6 +82,7 @@ public:
     std::vector<HWND> windows() const;
     void raise(); // строка меню или Dock встали наверх заново — мы над ними, остров над нами
     void focus(); // «вживую»: клавиатура — замёрзшему экрану (монитор под курсором)
+    bool hasKeyboard() const; // впереди — окно замёрзшего экрана
 
     // Самопроверка: мышь «как от человека» (экранные точки)
     void testMove(POINT at);
@@ -154,6 +155,8 @@ private:
     RECT grabbed_{};           // выделение в миг нажатия (и было ли оно)
     bool grabbedHas_ = false;
     bool hasSel_ = false;
+    bool wantKeyboard_ = false; // «вживую» Windows клавиатуру ещё не отдала — забрать при движении мыши над нами
+    bool keyboardTaken_ = false;
     RECT sel_{};               // выделенная область (экран)
     int selScreen_ = -1;
     RECT last_{};              // прошлая снятая область (между снимками, как у Mac)
