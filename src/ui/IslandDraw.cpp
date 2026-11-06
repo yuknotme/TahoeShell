@@ -860,6 +860,22 @@ float Island::chargeFit(const Banner& b) const {
     return std::clamp(need, std::min(px(t.idleWidth), px(t.chargeWidth)), px(t.chargeWidth));
 }
 
+std::wstring Island::dropCount() const {
+    return dropPaths_.empty() ? lang::tr(L"Файлы останутся на полке")
+                              : lang::plural((long long)dropPaths_.size(), L"объект", L"объекта", L"объектов", L"item", L"items");
+}
+
+float Island::dropFit() const { return trayFit(lang::tr(L"Положить на полку"), dropCount(), false); }
+
+float Island::trayFit(const std::wstring& title, const std::wstring& sub, bool rawSub) const {
+    // Как drawDrop и баннер «Полка»: ведущий значок (bannerLead), textGap, две строки, поле margin; не шире cardWidth. Запас
+    // 2 px — DirectWrite округляет иначе, и строка уходила в «…»
+    const auto& t = env_.cfg->theme().island;
+    const float textW = std::max(textWidth(title, t.bannerTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD, false), textWidth(sub, t.bannerSubtitle, DWRITE_FONT_WEIGHT_REGULAR, rawSub));
+    const float need = px(t.margin) + px(t.iconBanner) + px(t.textGap) + std::ceil(textW) + px(2) + px(t.margin) + px(4);
+    return std::min(need, px(t.cardWidth));
+}
+
 RectF Island::bannerLead(const RectF& r) const {
     // Ведущий элемент всех баннеров один: iconBanner на поле margin, посередине высоты баннера (значок уведомления, файл
     // загрузки, обложка новой песни, круглое стекло полки; у снимка — миниатюра той же высоты)
@@ -2277,8 +2293,7 @@ void Island::drawDrop(ID2D1DeviceContext* d2d, const RectF& r, float q) {
     icon(d2d, IslandIcon::Tray, g.cx(), g.cy(), g.w * 0.5f, white(a));
     const float tx = g.right() + px(t.textGap);
     // Две строки — как у остальных баннеров (bannerTitle / bannerSubtitle): сколько файлов, а пока не знаем — что будет
-    const std::wstring count = dropPaths_.empty() ? lang::tr(L"Файлы останутся на полке")
-                                                  : lang::plural((long long)dropPaths_.size(), L"объект", L"объекта", L"объектов", L"item", L"items");
+    const std::wstring count = dropCount();
     text(d2d, lang::tr(L"Положить на полку"), tx, cy - px(18), r.right() - m - tx, t.bannerTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(stage(q, 1)), false);
     text(d2d, count, tx, cy + px(1), r.right() - m - tx, t.bannerSubtitle, DWRITE_FONT_WEIGHT_REGULAR, white(t.secondary * stage(q, 2)), true);
 }

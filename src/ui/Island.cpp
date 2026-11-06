@@ -135,8 +135,10 @@ Island::Shape Island::shapeFor(View v, int sub) const {
     // маленькая плашка, а новая песня — прям большая»; было 170…384 × 56…80]. Угол — половина высоты (торцы-полукруги,
     // концентричны значку и круглым кнопкам на поле (высота − кнопка) / 2)
     case View::Drop: {
+        // Исключение из одного размера: у приёма файлов справа ничего нет (ни кнопок, ни времени) — при cardWidth там была
+        // пустая чёрная половина [пользователь 05.11]. Высота и ведущий значок — как у баннеров, ширина — по подписям
         const float h = std::round(px(t.bannerHeight));
-        return Shape{even(t.cardWidth), h, h * 0.5f};
+        return Shape{2.0f * std::round(dropFit() * 0.5f), h, h * 0.5f};
     }
     case View::Capture: {
         if (sub == 3) { // плашка «вживую»: по рядам; угол — концентричен капсулам ряда
@@ -156,7 +158,12 @@ Island::Shape Island::shapeFor(View v, int sub) const {
             const float h = std::round(px(t.chargeHeight));
             return Shape{b ? 2.0f * std::round(chargeFit(*b) * 0.5f) : even(t.chargeWidth), h, h * 0.5f};
         }
-        // Остальные — баннер одного размера (как приём файлов выше)
+        if (k == BannerKind::Shelf) {
+            // Как «Положить на полку»: высота баннера, ширина — по подписям
+            const float h = std::round(px(t.bannerHeight));
+            return Shape{b ? 2.0f * std::round(trayFit(lang::tr(L"Полка"), b->text, true) * 0.5f) : even(t.cardWidth), h, h * 0.5f};
+        }
+        // Остальные — баннер одного размера
         return Shape{even(t.cardWidth), std::round(px(t.bannerHeight)), px(k == BannerKind::Notice ? t.radiusNotice : t.radiusBanner)};
     }
     case View::Expanded: {
