@@ -1268,7 +1268,9 @@ bool Config::load(const std::wstring& dir) {
             for (auto [key, ptr] : std::initializer_list<std::pair<const char*, double*>>{
                      {"hoverDelay", &mi.hoverDelay}, {"leaveDelay", &mi.leaveDelay}, {"revealDelay", &mi.revealDelay}, {"liveTipDelay", &mi.liveTipDelay}, {"livePopOutThrough", &mi.livePopOutThrough},
                      {"liveTipWarm", &mi.liveTipWarm}, {"bumpKick", &mi.bumpKick}, {"swipeFlick", &mi.swipeFlick},
-                     {"rollOut", &mi.rollOut}, {"rollInDelay", &mi.rollInDelay}, {"rollIn", &mi.rollIn}, {"liveToastHold", &mi.liveToastHold}, {"liveToastBusy", &mi.liveToastBusy},
+                     {"rollOut", &mi.rollOut}, {"rollInDelay", &mi.rollInDelay}, {"rollIn", &mi.rollIn},
+                     {"confirmHold", &mi.confirmHold}, {"timerDoneHold", &mi.timerDoneHold}, {"bannerHoldMin", &mi.bannerHoldMin},
+                     {"rollFresh", &mi.rollFresh}, {"liveToastHold", &mi.liveToastHold}, {"liveToastBusy", &mi.liveToastBusy},
                      {"contentDelay", &mi.contentDelay}, {"collapseDelay", &mi.collapseDelay}, {"cascade", &mi.cascade},
                      {"revealAt", &mi.revealAt}, {"contentGone", &mi.contentGone}, {"swapGone", &mi.swapGone}, {"collapseAt", &mi.collapseAt},
                      {"collapseMax", &mi.collapseMax}, {"bannerHoldQueued", &mi.bannerHoldQueued},

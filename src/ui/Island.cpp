@@ -127,7 +127,7 @@ Island::Shape Island::shapeFor(View v, int sub) const {
         const bool bar = k == Hud::Volume || k == Hud::Brightness;
         const std::wstring label = k == Hud::CapsLock ? std::wstring(L"Caps Lock") : hud_.text;
         // У текста — запас 2 px: DirectWrite округляет иначе, и «Русский» обрезался многоточием
-        const float content = bar ? px(t.hudBar) : std::ceil(textWidth(label, t.subtitleSize, DWRITE_FONT_WEIGHT_SEMI_BOLD)) + px(2);
+        const float content = bar ? px(t.hudBar) : std::ceil(textWidth(label, t.capsuleText, DWRITE_FONT_WEIGHT_SEMI_BOLD)) + px(2);
         const float need = px(t.artCompactX) + px(t.artCompact) + px(t.hudGap) + content + px(t.waveCompactX);
         const float most = px(k == Hud::Layout || k == Hud::Info ? t.layoutWidth : t.hudWidth);
         const float w = std::clamp(need, std::min(px(t.idleWidth), most), most);
@@ -159,8 +159,9 @@ Island::Shape Island::shapeFor(View v, int sub) const {
             return Shape{b ? 2.0f * std::round(bannerFit(*b) * 0.5f) : even(t.chargeWidth), h, h * 0.5f};
         }
         if (k == BannerKind::Shelf) {
+            // Как «Положить на полку»: ширина — по подписям (было всегда dropWidth — справа пусто)
             const float h = std::round(px(t.dropHeight));
-            return Shape{even(t.dropWidth), h, h * 0.5f};
+            return Shape{b ? 2.0f * std::round(trayFit(h, lang::tr(L"Полка"), b->text, true) * 0.5f) : even(t.dropWidth), h, h * 0.5f};
         }
         // «Остров 2.0»: ширина — по содержимому (bannerFit — те же шрифты и отступы, что в drawBanner), от bannerMinWidth до
         // bannerWidth: короткое «Анна — ок» не растягивается на всю ширину
@@ -210,7 +211,7 @@ Island::Shape Island::pageShape(Page page) const {
     case Page::Notices: {
         const int rows = std::clamp((int)history_.size(), 1, (int)t.notesRows);
         // Ширина — по самой длинной строке (как drawNoticesPage: поле, значок, 12; заголовок — и место под «когда» 48, текст —
-        // во всю ширину; справа 8 + 8), от bannerMinWidth до notesWidth — как у баннера; запас 2 px на округление DirectWrite
+        // во всю ширину; справа 8 + 8), от shelfMinWidth до notesWidth; запас 2 px на округление DirectWrite
         float textW = 0;
         for (const NoticeRow& row : history_) {
             const std::wstring title = row.n.title.empty() ? row.n.app : row.n.title;
@@ -218,7 +219,9 @@ Island::Shape Island::pageShape(Page page) const {
             textW = std::max({textW, textWidth(title, t.rowTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD) + px(48), textWidth(body, t.rowSubtitle, DWRITE_FONT_WEIGHT_REGULAR)});
         }
         const float need = px(t.margin) + px(t.rowIcon) + px(12) + std::ceil(textW) + px(2) + px(8 + 8);
-        const float w = std::clamp(need, px(std::min(t.bannerMinWidth, t.notesWidth)), px(t.notesWidth));
+        // Как полка: не уже плеера (shelfMinWidth), не шире общей ширины страниц (notesWidth = tabsMaxWidth) — одна карточка
+        // одной ширины, есть музыка или нет
+        const float w = std::clamp(need, px(std::min(t.shelfMinWidth, t.notesWidth)), px(t.notesWidth));
         return Shape{2.0f * std::round(w * 0.5f), std::round(px(t.contentTop + rows * t.notesRow + t.notesBottom)), 0};
     }
     }
@@ -911,7 +914,9 @@ void Island::setArtTints(const MediaState& m) {
 
 void Island::trackSwap(const std::wstring& title, const std::wstring& artist) {
     // Плеер на виду — прежние подписи тают, новые проявляются (пружиной смены обложки); не на виду — сразу новые
-    const bool shown = view_ == View::Expanded && page_ == Page::Media;
+    // На виду — плеер или баннер новой песни (меняется на месте, когда песни листают подряд)
+    const bool shown = (view_ == View::Expanded && page_ == Page::Media) ||
+                       (view_ == View::Banner && !banners_.empty() && banners_.front().kind == BannerKind::Track && banners_.front().visibleSince);
     titleSwap_.setEpsilon(0.002);
     if (!shown) {
         prevTitle_ = title;
@@ -985,7 +990,7 @@ bool Island::tickContent(double dt) {
         anim = true;
     }
     for (Spring* s : {&w_, &h_, &radius_, &hover_, &press_, &magnet_, &swipeX_, &swipeY_, &bubbleR_, &bubbleX_, &seekGrow_, &artFade_, &hudLevel_, &bump_,
-                      &btnPress_, &hudOld_, &hudNew_, &titleSwap_})
+                      &btnPress_, &hudOld_, &hudNew_, &titleSwap_, &noticeSwap_})
         anim |= s->step(dt);
     for (auto& g : hotGlow_) anim |= g.step(dt);
     {
@@ -1013,6 +1018,7 @@ bool Island::tickContent(double dt) {
         if (it.hover.target() != want) it.hover.setTarget(want, spring(mo.hover));
         anim |= it.hover.step(dt);
     }
+    anim |= tickDownloadTiles(dt);
     // Уходящие плитки и строки тают и удаляются
     for (auto& g : shelfGhosts_) anim |= g.fade.step(dt);
     for (auto& g : rowGhosts_) anim |= g.fade.step(dt);
@@ -1126,6 +1132,18 @@ bool Island::tickContent(double dt) {
             else if (onTimer || !timerShown) timerMode_.snap(running);
         }
         for (Spring* sp : {&glyphScale_, &glyphAlpha_, &pauseK_, &artPause_, &timerMode_, &startHot_, &pick_}) anim |= sp->step(dt);
+        // Смена символа у таймера: пауза ↔ идёт (кнопка в карточке и значок в капсуле)
+        {
+            const bool timerRuns = timerTotal_ > 0 || stopwatchOn_;
+            const bool timerPausedNow = timerTotal_ > 0 ? timerPaused_ >= 0 : !stopwatchRunning_;
+            anim |= glyphSwapTick(runGlyph_, timerPausedNow ? 1 : 0, timerRuns && view_ == View::Expanded && page_ == Page::Timer, dt);
+            anim |= glyphSwapTick(compactTimerGlyph_, timerPaused_ >= 0 ? 1 : 0, view_ == View::Compact && primary() == Act::Timer, dt);
+            // Подсказки: Caps Lock вкл ↔ выкл, громкость ↔ «без звука», значок сообщения
+            const bool hudShown = view_ == View::Hud && hud_.on;
+            anim |= glyphSwapTick(capsGlyph_, hud_.level > 0.5f ? 1 : 0, hudShown && hud_.kind == Hud::CapsLock, dt);
+            anim |= glyphSwapTick(muteGlyph_, hud_.muted ? 1 : 0, hudShown && hud_.kind == Hud::Volume, dt);
+            anim |= glyphSwapTick(infoGlyph_, (int)hud_.icon, hudShown && hud_.kind == Hud::Info, dt);
+        }
         anim |= liveTick(dt);
         anim |= tickRulerGlow(dt);
         anim |= tickArtFlip(dt);
@@ -1366,7 +1384,9 @@ void Island::mediaChanged(bool timelineOnly) {
         marqueeCache_.clear();
         marqueeTime_ = 0;
         if (hadTrack && media_.playing && t.peekOnTrackChange && t.media && !expanded_) {
-            const double hold = env_.cfg->motion().island.peekHold;
+            const auto& mq = env_.cfg->motion().island;
+            // Очередь ждёт — не дольше bannerHoldQueued, как у любого баннера (pushBanner)
+            const double hold = banners_.size() > 1 ? std::min(mq.peekHold, mq.bannerHoldQueued) : mq.peekHold;
             if (!banners_.empty() && banners_.front().kind == BannerKind::Track && banners_.front().visibleSince) {
                 // Баннер новой песни уже на экране — меняется на месте (обложка перетекает), время — заново
                 Banner& f = banners_.front();
@@ -1642,7 +1662,7 @@ void Island::finishTimer() {
     b.kind = BannerKind::TimerDone;
     b.title = lang::tr(L"Таймер");
     b.text = lang::tr(L"Время вышло");
-    b.hold = env_.cfg->motion().island.bannerHold * 2;
+    b.hold = env_.cfg->motion().island.timerDoneHold;
     pushBanner(std::move(b));
     playSound(L"Alarm01.wav");
 }
@@ -1688,7 +1708,7 @@ void Island::bannerVisible(bool visible) {
         b.shown = true;
         if (hit) SetTimer(hit, kTimerBanner, ms(b.hold), nullptr);
     } else if (!visible && b.visibleSince) {
-        b.hold = std::max(0.8, b.hold - (double)(now - b.visibleSince) / 1000.0); // заслонили — остаток подождёт
+        b.hold = std::max(env_.cfg->motion().island.bannerHoldMin, b.hold - (double)(now - b.visibleSince) / 1000.0); // заслонили — остаток подождёт
         b.visibleSince = 0;
         if (hit) KillTimer(hit, kTimerBanner);
     }
@@ -1771,7 +1791,12 @@ void Island::showHud(Hud kind, float level, bool muted, const std::wstring& text
     } else {
         apply();
     }
-    if (HWND hit = inputWindow()) SetTimer(hit, kTimerHud, ms(env_.cfg->motion().island.hudHold), nullptr);
+    // Подсказка-сообщение («Скопировано», «Текст скопирован») держится confirmHold — как сообщение под плашкой снимка; долгое
+    // дело «…» — до результата (не дольше liveToastBusy), чтобы остров не свернулся и не появился заново. Громкость, язык,
+    // Caps Lock — hudHold (читать нечего)
+    const auto& mh = env_.cfg->motion().island;
+    const double hold = kind != Hud::Info ? mh.hudHold : !text.empty() && text.back() == L'…' ? mh.liveToastBusy : mh.confirmHold;
+    if (HWND hit = inputWindow()) SetTimer(hit, kTimerHud, ms(hold), nullptr);
 }
 
 void Island::powerChanged() {
@@ -1791,6 +1816,7 @@ void Island::powerChanged() {
             Banner b;
             b.kind = BannerKind::LowBattery;
             b.level = level / 100.0f;
+            b.hold = env_.cfg->motion().island.bannerHold; // предупреждение — как уведомление, дольше «Зарядки»: его надо прочесть
             pushBanner(std::move(b));
         }
     }
@@ -1830,6 +1856,7 @@ void Island::testDownload(const DownloadItem& d) {
             b.text = d.name;
             b.path = d.path;
             b.bytes = d.bytes;
+            b.hold = env_.cfg->motion().island.shotHold; // с кнопками — как баннер снимка: дотянуться до них успеть
             pushBanner(std::move(b));
         }
         TLOG("island: download %s '%s' %s", d.done ? "finished" : "gone", narrow(d.name).c_str(), seen ? "" : "(was not shown)");
@@ -1840,6 +1867,43 @@ void Island::testDownload(const DownloadItem& d) {
         TLOG("island: download started '%s'", narrow(d.name).c_str());
     }
     apply();
+}
+
+bool Island::tickDownloadTiles(double dt) {
+    // Что на виду сейчас — сравнить с прошлым кадром: новая плитка растёт, пропавшая тает на своём месте (только на открытой
+    // полке и без уменьшения движения — иначе сразу)
+    const auto& mo = env_.cfg->motion().island;
+    const bool shelfShown = view_ == View::Expanded && page_ == Page::Shelf && !reducedMotion();
+    std::vector<DownloadSeen> now;
+    int slot = 0;
+    if (env_.cfg->theme().island.downloads)
+        for (const DownloadItem& d : downloads_)
+            if (downloadShown(d)) now.push_back(DownloadSeen{d.key, d.name, d.bytes, slot++});
+    for (const DownloadSeen& was : downloadsSeen_) {
+        if (std::any_of(now.begin(), now.end(), [&](const DownloadSeen& x) { return x.key == was.key; })) continue;
+        downloadAppear_.erase(was.key);
+        if (!shelfShown) continue;
+        DownloadGhost g{was.name, was.bytes, (float)was.slot};
+        g.fade.setEpsilon(0.002);
+        g.fade.setTarget(0, spring(mo.tileOut));
+        downloadGhosts_.push_back(std::move(g));
+    }
+    for (const DownloadSeen& d : now) {
+        if (downloadAppear_.count(d.key)) continue;
+        Spring& s = downloadAppear_[d.key];
+        s.setEpsilon(0.002);
+        // Растёт — только та, что появилась на уже открытой полке (вместе с карточкой — проявляется с ней)
+        const bool fresh = shelfShown && shelfShownLast_;
+        s.snap(fresh ? 0.0 : 1.0);
+        s.setTarget(1, spring(mo.tile));
+    }
+    downloadsSeen_ = std::move(now);
+    shelfShownLast_ = shelfShown;
+    bool anim = false;
+    for (auto& [key, s] : downloadAppear_) anim |= s.step(dt);
+    for (auto& g : downloadGhosts_) anim |= g.fade.step(dt);
+    std::erase_if(downloadGhosts_, [](const DownloadGhost& g) { return g.fade.value() < 0.01; });
+    return anim;
 }
 
 bool Island::downloadShown(const DownloadItem& d) const {
@@ -1919,6 +1983,19 @@ void Island::testNotice(const Notice& in) {
     // Поток уведомлений одной программы — одним баннером: свежее заменяет прежнее, на значке — счётчик, вырез «толкается»
     for (Banner& b : banners_)
         if (b.kind == BannerKind::Notice && b.notice.aumid == n.aumid) {
+            if (b.visibleSince && !reducedMotion()) {
+                // Смена на месте: уходит то, что на виду (листают подряд, а новое ещё не проявилось, — прежнее, своим ходом)
+                const auto& t = env_.cfg->theme().island;
+                const bool mid = noticeSwapId_ == b.id && !noticeSwap_.resting() && noticeSwap_.value() < t.titleSwapIn;
+                if (!mid) {
+                    noticePrevTitle_ = b.notice.title.empty() ? b.notice.app : b.notice.title;
+                    noticePrevBody_ = t.notifyPreview && !b.notice.body.empty() ? b.notice.body : b.notice.app;
+                    noticeSwap_.setEpsilon(0.002);
+                    noticeSwap_.snap(0);
+                }
+                noticeSwap_.setTarget(1, spring(env_.cfg->motion().island.artFade));
+                noticeSwapId_ = b.id;
+            }
             b.notice = n;
             ++b.count;
             textCache_.clear();
@@ -1926,7 +2003,8 @@ void Island::testNotice(const Notice& in) {
             ++layoutGen_;
             marqueeCache_.clear();
             if (b.visibleSince) {
-                const double hold = env_.cfg->motion().island.bannerHold;
+                const auto& mq = env_.cfg->motion().island;
+                const double hold = banners_.size() > 1 ? std::min(mq.bannerHold, mq.bannerHoldQueued) : mq.bannerHold;
                 b.hold = hold + (double)(GetTickCount64() - b.visibleSince) / 1000.0;
                 SetTimer(inputWindow(), kTimerBanner, ms(hold), nullptr);
                 bump();

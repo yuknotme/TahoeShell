@@ -729,18 +729,18 @@ struct IslandTheme {
     float bannerWidth = 384;
     float bannerMinWidth = 300; // ширина баннера уведомления — по тексту, от этой до bannerWidth
     float bannerHeight = 72;
-    float shotWidth = 404;
-    float shotHeight = 96;
+    float shotWidth = 384;
+    float shotHeight = 80;
     float chargeWidth = 330;  // «Зарядка»: капсула по содержимому, не шире
-    float chargeHeight = 36;
-    float chargeBattery = 28; // и батарейка в ней
-    float peekWidth = 300;
+    float chargeHeight = 30;
+    float chargeBattery = 24; // и батарейка в ней
+    float peekWidth = 330;
     float peekHeight = 80;
     float mediaWidth = 330;
     float mediaHeight = 162;
-    float shelfWidth = 472, shelfMinWidth = 260;
+    float shelfWidth = 400, shelfMinWidth = 330;
     float shelfHeight = 128;
-    float notesWidth = 420;
+    float notesWidth = 400;
     float notesRow = 52;
     float notesRows = 3;
     float timerWidth = 330;
@@ -769,6 +769,11 @@ struct IslandTheme {
     float pressShrink = 0.12f, pressShrinkWide = 0.06f, titleSwapOut = 0.45f, titleSwapIn = 0.4f, titleSwapRise = 4, tileFrom = 0.6f;
     float magnetPull = 0.12f, rollDrop = 0.28f, rollBlur = 0.09f, heroArtBlur = 2.5f, heroNoticeBlur = 1.5f;
     float rowGoneScale = 0.96f; // убранная строка уведомлений, тая, сжимается до такого масштаба
+    float mediaTextSlide = 8;   // подписи плеера, проявляясь, въезжают слева на столько pt (у баннера новой песни — нет)
+    // Плоские круги и капсулы (кнопки плеера и таймера, вкладки, «Запустить») под курсором светлее на hoverFill; подпись,
+    // сменяясь на месте, уходит, сжимаясь к swapOutScale, новая растёт из swapInScale, когда прежняя ушла на swapInAfter
+    float hoverFill = 0.08f, swapOutScale = 0.96f, swapInScale = 0.92f, swapInAfter = 0.6f;
+    float hoverCircleFrom = 0.92f; // серый круг под кнопкой плеера растёт из такой доли
     float magnet = 26;
     float bubbleGap = 7;
     float goo = 11;
@@ -785,7 +790,7 @@ struct IslandTheme {
     // углов — концентрично углу карточки), справа — «Очистить» той же высоты; содержимое — на headerGap ниже
     float tabHeight = 28, tabInset = 16, tabSegment = 36, tabThumbInset = 3, tabIcon = 14, tabBadge = 6, headerGap = 10;
     float tabTrack = 0.09f;      // дорожка переключателя — белый столько
-    float tabDim = 0.55f;        // значок невыбранной страницы
+    float tabDim = 0.6f;         // значок невыбранной страницы (= secondary)
     float tabsMaxWidth = 400;    // страниц несколько — одна ширина на все (переключатель не уезжает из-под курсора), не шире
     float notesBottom = 8;       // уведомления: поле под последней строкой
     float clearText = 12;
@@ -904,12 +909,13 @@ struct IslandTheme {
     float timerRingWidth = 4;
     float hudBar = 100;
     float hudBarHeight = 5;
-    float hudIcon = 17;
+    float hudIcon = 19; // значок и кольцо слева в капсуле (громкость, язык, таймер, загрузка) — один размер
     float dot = 6;
     // [M iOS 27, записи пользователя IMG_3027/3028, × 0.8: плеер iPhone 412 × 203 pt ↔ наш 330 × 162] раскрытый плеер
     float mediaInset = 16, mediaTop = 19, mediaTextGap = 15, mediaTitle = 14, mediaArtist = 14;
     float plateRadius = 12;      // подложки плиток полки и строк уведомлений (не концентрично карточке — как у Apple)
-    float peekArtRadius = 12, shotThumbRadius = 10;
+    float peekArtRadius = 12, shotThumbRadius = 12;
+    float iconFill = 1.15f; // значок программы Apple в баннере и строке списка — с полями сетки, один масштаб
     // Таймер iOS 27: выбор времени — линейка (деление на минуту, подписи через 5, указатель посередине), «Запустить таймер»
     // слева внизу, крупное время справа; идёт — капсула: пауза и отмена слева, «Таймер» и время справа
     float rulerPitch = 8, rulerTick = 2.4f, rulerTickY = 48.5f, rulerTickH = 27.5f, rulerLabelSize = 12, rulerLabelY = 37;
@@ -920,7 +926,7 @@ struct IslandTheme {
     Color rulerLit{2.6f, 1.65f, 0.85f, 1}, rulerHaloColor{1.0f, 0.79f, 0.64f, 1};
     float rulerHalo = 5.3f, rulerHaloAlpha = 1.05f;
     float startX = 16, startY = 93, startH = 32, startPad = 16, startText = 14, startFill = 0.14f;
-    float timeRight = 25, pickBaseline = 121, runBaseline = 47, runLabel = 14;
+    float timeRight = 17, pickBaseline = 121, runBaseline = 47, runLabel = 14;
     float runButton = 40, runFirstX = 36, runGap = 6, runGlyph = 19, runTint = 0.31f, runFill = 0.18f;
 
     template <class F> void eachFloat(F&& f) {
@@ -972,7 +978,9 @@ struct IslandTheme {
         for (auto [key, ptr] : std::initializer_list<std::pair<const char*, float*>>{
                  {"pressShrink", &pressShrink}, {"pressShrinkWide", &pressShrinkWide}, {"titleSwapOut", &titleSwapOut}, {"titleSwapIn", &titleSwapIn},
                  {"titleSwapRise", &titleSwapRise}, {"tileFrom", &tileFrom}, {"magnetPull", &magnetPull}, {"rollDrop", &rollDrop},
-                 {"rollBlur", &rollBlur}, {"heroArtBlur", &heroArtBlur}, {"heroNoticeBlur", &heroNoticeBlur}, {"rowGoneScale", &rowGoneScale}})
+                 {"rollBlur", &rollBlur}, {"heroArtBlur", &heroArtBlur}, {"heroNoticeBlur", &heroNoticeBlur}, {"rowGoneScale", &rowGoneScale},
+                 {"mediaTextSlide", &mediaTextSlide}, {"hoverFill", &hoverFill}, {"swapOutScale", &swapOutScale}, {"swapInScale", &swapInScale},
+                 {"swapInAfter", &swapInAfter}, {"hoverCircleFrom", &hoverCircleFrom}})
             f(key, *ptr);
         f("magnet", magnet);
         f("bubbleGap", bubbleGap);
@@ -1167,6 +1175,7 @@ struct IslandTheme {
         f("plateRadius", plateRadius);
         f("peekArtRadius", peekArtRadius);
         f("shotThumbRadius", shotThumbRadius);
+        f("iconFill", iconFill);
         f("rulerPitch", rulerPitch);
         f("rulerTick", rulerTick);
         f("rulerTickY", rulerTickY);
@@ -1485,6 +1494,10 @@ struct Motion {
         // «Толчок» выреза — начальная скорость (пик ~0.75 «наведения»); бросок баннера — быстрее стольких pt/с смахивает и
         // короче порога; цифры: прежняя уходит за rollOut, новая — с rollInDelay за rollIn, с
         double bumpKick = 30.0, swipeFlick = 600.0, rollOut = 0.09, rollInDelay = 0.05, rollIn = 0.22;
+        // Сообщение острова («Скопировано») держится confirmHold; таймер дозвенел — timerDoneHold; заслонённый баннер ждёт
+        // не меньше bannerHoldMin, с
+        double confirmHold = 1.8, timerDoneHold = 9.0, bannerHoldMin = 0.8;
+        double rollFresh = 0.25; // цифры, которых не было на экране дольше, — встают сразу, без прокрутки, с
         SpringParams tile{0.35, 0.75}, artFade{0.30, 1.0}, reduced{0.12, 1.0}, level{0.20, 1.0}, bump{0.30, 0.55};
         SpringParams captureDim{0.20, 1.0}; // «Снимок экрана»: замёрзший экран темнеет
         SpringParams buttonDown{0.10, 1.0}, buttonUp{0.38, 0.55}; // стеклянная кнопка раздувается под пальцем и пружинит обратно

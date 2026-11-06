@@ -101,7 +101,7 @@ const char* islandSymbol(IslandIcon icon, float level) {
     // Контуром — как соседние значки стеклянных кнопок (папка, текст, «⋯»): на одном уровне — один стиль [05.11]
     case IslandIcon::Tray: return "tray.and.arrow.down";
     case IslandIcon::Timer: return "timer";
-    case IslandIcon::Stopwatch: return "stopwatch.fill";
+    case IslandIcon::Stopwatch: return "stopwatch"; // контуром, как остальные значки вкладок и таймер
     case IslandIcon::Speaker:
         return level <= 0.001f ? "speaker.fill" : level < 0.34f ? "speaker.wave.1.fill" : level < 0.67f ? "speaker.wave.2.fill" : "speaker.wave.3.fill";
     case IslandIcon::SpeakerMute: return "speaker.slash.fill";
