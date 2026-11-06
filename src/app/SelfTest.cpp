@@ -4548,7 +4548,7 @@ void App::startSelfTest() {
     S.push_back({1400, [=]() mutable {
         const auto& th = cfg_.theme().island;
         check(island_.view() == Island::View::Expanded && island_.page() == Island::Page::Media, "cursor on the notch opens the music page");
-        check(std::abs(island_.testWidth() - th.mediaWidth) <= 1 && std::abs(island_.testHeight() - th.mediaHeight) <= 1, "music page has its size");
+        check(std::abs(island_.testWidth() - th.cardWidth) <= 1 && std::abs(island_.testHeight() - th.mediaHeight) <= 1, "music page has its size");
         check(island_.testResting(), "the spring settles in under 1.4 s (Apple: no longer than 2 s)");
         check(island_.testPageCount() == 1, "only music has something to show — one page, no page switcher");
         islandShoot(L"island-media.png");
@@ -4801,8 +4801,8 @@ void App::startSelfTest() {
     }});
     S.push_back({900, [=]() mutable {
         const auto& th = cfg_.theme().island;
-        check(island_.view() == Island::View::Expanded && std::abs(island_.testWidth() - th.shelfMinWidth) <= 2,
-              "the shelf with one download is as narrow as it can be (" + std::to_string((int)island_.testWidth()) + " pt)");
+        check(island_.view() == Island::View::Expanded && std::abs(island_.testWidth() - th.cardWidth) <= 2,
+              "the shelf is as wide as every other card (" + std::to_string((int)island_.testWidth()) + " pt)");
         islandShoot(L"island-download-shelf.png");
         island_.testMouse(WM_MOUSELEAVE, -1, -1);
         island_.testOpen(Island::View::Compact);

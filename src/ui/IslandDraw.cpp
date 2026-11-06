@@ -250,7 +250,7 @@ float Island::rollText(ID2D1DeviceContext* d2d, int id, const std::wstring& s, f
     const ULONGLONG now = GetTickCount64();
     // [M запись пользователя 04.11: идущий таймер появлялся с «15:58» прошлого таймера и прокручивал его к «25:00»] Место,
     // которого не было на экране, встаёт сразу
-    const bool fresh = !r.drawn || now - r.drawn > 250;
+    const bool fresh = !r.drawn || (double)(now - r.drawn) > env_.cfg->motion().island.rollFresh * 1000.0;
     r.drawn = now;
     if (r.cur != s) {
         if (!r.cur.empty() && roll && !fresh && !reducedMotion()) {
@@ -842,53 +842,46 @@ std::vector<RectF> Island::bannerButtons(const RectF& r, const Banner& b) const 
     const auto& t = env_.cfg->theme().island;
     std::vector<RectF> out;
     if (b.kind != BannerKind::Download && b.kind != BannerKind::Screenshot) return out;
-    const float bs = px(t.button), m = px(t.margin);
-    for (int i = 0; i < 2; ++i) out.push_back(RectF{r.right() - m - (2 - i) * bs - (1 - i) * px(8), (r.h - bs) * 0.5f, bs, bs});
+    // Концентрично торцу капсулы — на одном поле от края со всех сторон, как «стоп» записи и значок слева [дизайн-ревью
+    // 05.11: у загрузки и снимка кнопки были прижаты к торцу, сверху и снизу оставалось больше]
+    const float bs = px(t.button), e = (r.h - bs) * 0.5f;
+    for (int i = 0; i < 2; ++i) out.push_back(RectF{r.right() - e - (2 - i) * bs - (1 - i) * px(8), e, bs, bs});
     return out;
 }
 
-float Island::bannerFit(const Banner& b) const {
-    // Те же шрифты и отступы, что в drawBanner; у текста — запас 2 px: DirectWrite округляет иначе, и строка уходила в «…»
+float Island::chargeFit(const Banner& b) const {
+    // Те же шрифты и отступы, что в drawBanner; у текста — запас 2 px: DirectWrite округляет иначе, и строка уходила в «…».
+    // «Зарядка» … «100 %» и батарейка: между словом и процентом — не меньше двух полей
     const auto& t = env_.cfg->theme().island;
-    const float m = px(t.margin), lead = 2 * m + px(t.iconBanner) + px(12);
-    auto lines = [&](const std::wstring& main, const std::wstring& second, bool rawMain) {
-        return std::ceil(std::max(textWidth(main, 14, DWRITE_FONT_WEIGHT_SEMI_BOLD, rawMain), textWidth(second, 12, DWRITE_FONT_WEIGHT_REGULAR))) + px(2);
-    };
-    auto fit = [&](float need, float most) { return std::clamp(need, px(std::min(t.bannerMinWidth, most)), px(most)); };
-    switch (b.kind) {
-    case BannerKind::Notice: {
-        // заголовок — с местом под «когда» справа (48 + 4), текст — 13
-        const Notice& n = b.notice;
-        const std::wstring title = n.title.empty() ? n.app : n.title;
-        const std::wstring body = t.notifyPreview && !n.body.empty() ? n.body : n.app;
-        const float textW = std::max(textWidth(title, 14, DWRITE_FONT_WEIGHT_SEMI_BOLD) + px(48 + 4), textWidth(body, 13, DWRITE_FONT_WEIGHT_REGULAR));
-        return fit(lead + std::ceil(textW) + px(2), t.bannerWidth);
-    }
-    case BannerKind::Download:
-        // справа — две круглые кнопки (8 между ними) и 12 до текста
-        return fit(lead + lines(b.text, lang::tr(L"Загрузка завершена") + L" · " + sizeText(b.bytes), true) + 2 * px(t.button) + px(8 + 12), t.bannerWidth);
-    case BannerKind::TimerDone: return fit(lead + lines(b.text, b.title, true), t.bannerWidth);
-    case BannerKind::Charging:
-    case BannerKind::LowBattery: {
-        // «Зарядка» … «100 %» и батарейка: между словом и процентом — не меньше двух полей
-        const float label = textWidth(lang::tr(b.kind == BannerKind::Charging ? L"Зарядка" : L"Низкий заряд"), t.titleSize, DWRITE_FONT_WEIGHT_SEMI_BOLD, false);
-        const float pct = textWidth(L"100 %", t.titleSize, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-        const float need = 2 * m + std::ceil(label + pct) + px(2) + 2 * m + px(6) + px(t.chargeBattery) * 0.88f;
-        return std::clamp(need, std::min(px(t.idleWidth), px(t.chargeWidth)), px(t.chargeWidth));
-    }
-    default: return px(t.bannerWidth);
-    }
+    const float m = px(t.margin);
+    const float label = textWidth(lang::tr(b.kind == BannerKind::Charging ? L"Зарядка" : L"Низкий заряд"), t.capsuleText, DWRITE_FONT_WEIGHT_SEMI_BOLD, false);
+    const float pct = textWidth(L"100 %", t.capsuleText, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    const float need = 2 * m + std::ceil(label + pct) + px(2) + 2 * m + px(6) + px(t.chargeBattery) * 0.88f;
+    return std::clamp(need, std::min(px(t.idleWidth), px(t.chargeWidth)), px(t.chargeWidth));
 }
 
-float Island::dropFit(float h) const {
-    // Как drawDrop: круглое стекло на поле (h − кнопка) / 2 со всех сторон, textGap, заголовок или счётчик, поле
+std::wstring Island::dropCount() const {
+    return dropPaths_.empty() ? lang::tr(L"Файлы останутся на полке")
+                              : lang::plural((long long)dropPaths_.size(), L"объект", L"объекта", L"объектов", L"item", L"items");
+}
+
+float Island::dropFit() const { return trayFit(lang::tr(L"Положить на полку"), dropCount(), false); }
+
+float Island::trayFit(const std::wstring& title, const std::wstring& sub, bool rawSub) const {
+    // Как drawDrop и баннер «Полка»: ведущий значок (bannerLead), textGap, две строки, поле margin; не шире cardWidth. Запас
+    // 2 px — DirectWrite округляет иначе, и строка уходила в «…»
     const auto& t = env_.cfg->theme().island;
-    const float d = px(t.button), e = (h - d) * 0.5f;
-    const std::wstring count = dropPaths_.empty() ? std::wstring() : lang::plural((long long)dropPaths_.size(), L"объект", L"объекта", L"объектов", L"item", L"items");
-    const float textW = std::max(textWidth(lang::tr(L"Положить на полку"), t.titleSize, DWRITE_FONT_WEIGHT_SEMI_BOLD, false),
-                                 textWidth(count, t.subtitleSize - 1, DWRITE_FONT_WEIGHT_REGULAR));
-    const float need = e + d + px(t.textGap) + std::ceil(textW) + px(2) + px(t.margin) + e;
-    return std::clamp(need, std::min(px(t.idleWidth), px(t.dropWidth)), px(t.dropWidth));
+    const float textW = std::max(textWidth(title, t.bannerTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD, false), textWidth(sub, t.bannerSubtitle, DWRITE_FONT_WEIGHT_REGULAR, rawSub));
+    const float need = px(t.margin) + px(t.iconBanner) + px(t.textGap) + std::ceil(textW) + px(2) + px(t.margin) + px(4);
+    return std::min(need, px(t.cardWidth));
+}
+
+RectF Island::bannerLead(const RectF& r) const {
+    // Ведущий элемент всех баннеров один: iconBanner на поле margin, посередине высоты баннера (значок уведомления, файл
+    // загрузки, обложка новой песни, круглое стекло полки; у снимка — миниатюра той же высоты)
+    const auto& t = env_.cfg->theme().island;
+    const float is = px(t.iconBanner);
+    return RectF{r.x + px(t.margin), (std::round(px(t.bannerHeight)) - is) * 0.5f, is, is};
 }
 
 RectF Island::recordStopButton(const RectF& r) const {
@@ -1082,10 +1075,18 @@ void Island::glassForLayer(const Layer& l, const RectF& r, float q, std::vector<
         // Запись — «стоп» (стекло красное, как кнопка записи)
         capsule(recordStopButton(r), a, (float)hotGlow_[0].value(), t.red, pressOf(Hit::Button, 0));
     } else if (l.view == View::Drop) {
-        // Круглая стеклянная подложка значка полки (раньше — стекло во всю карточку: «рамка в рамке», выглядело дёшево)
-        // — в центре торца капсулы (концентрично), как в drawDrop
-        const float d = px(t.button), cy = r.h * 0.5f, cx = r.x + cy;
-        item(RectF{cx - d * 0.5f, cy - d * 0.5f, d, d}, d * 0.5f, a * 0.7f, 0.0f);
+        // Круглая стеклянная подложка значка полки (раньше — стекло во всю карточку: «рамка в рамке», выглядело дёшево) —
+        // на месте и размером со значок остальных баннеров (bannerLead), как в drawDrop [05.11: кнопка 32 в торце баннера 72
+        // висела мелкой точкой, подписи стояли левее, чем у соседних баннеров]
+        const RectF g = bannerLead(r);
+        item(g, g.w * 0.5f, a * 0.7f, 0.0f);
+    }
+    if (l.view == View::Banner) {
+        // Баннер «Полка» — тот же значок на стекле, что у «Положить на полку» (одно сообщение — одна раскладка)
+        if (const Banner* b = bannerById(l.sub); b && b->kind == BannerKind::Shelf) {
+            const RectF g = bannerLead(r);
+            item(g, g.w * 0.5f, a * 0.7f, 0.0f);
+        }
     }
 }
 
@@ -1117,7 +1118,8 @@ void Island::collectGlass(std::vector<GlassItem>& out) {
         for (GlassItem& g : items) {
             g.r = RectF{r.cx() + (g.r.x - r.cx()) * k, g.r.y * k, g.r.w * k, g.r.h * k};
             g.radius *= k;
-            g.alpha *= q;
+            // Прозрачность — уже по каскаду (stage от q в glassForLayer): второй раз на q не множить, иначе стеклянный круг
+            // проявлялся позже своего значка и уходил раньше него [аудит согласованности 05.11]
             out.push_back(g);
         }
     }
@@ -1335,7 +1337,7 @@ Island::HeroGeom Island::heroGeom(View v, int sub, const RectF& s) const {
     const bool peek = v == View::Banner;
     const float m = px(t.margin);
     if (peek) {
-        g.art = RectF{s.x + m, m, px(48), px(48)};
+        g.art = bannerLead(s);
         g.radius = px(t.peekArtRadius);
         g.waveRight = s.right() - m;
         g.waveCy = g.art.cy();
@@ -1395,11 +1397,11 @@ void Island::drawHeroNotice(ID2D1DeviceContext* d2d, const std::function<void(fl
         d2d->GetTransform(&base);
         const float timeW = px(48), tw = right - timeW - px(4) - tx, bw = right - tx;
         d2d->SetTransform(D2D1::Matrix3x2F::Scale(ks, ks, D2D1::Point2F(tx, titleY)) * base);
-        text(d2d, title, tx, titleY, tw / ks, 14, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(1));
+        text(d2d, title, tx, titleY, tw / ks, t.bannerTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(1));
         d2d->SetTransform(D2D1::Matrix3x2F::Scale(kb, kb, D2D1::Point2F(tx, bodyY)) * base);
-        text(d2d, body, tx, bodyY, bw / kb, 13, DWRITE_FONT_WEIGHT_REGULAR, white(lerp(0.65f, 0.6f, p)), true);
+        text(d2d, body, tx, bodyY, bw / kb, t.bannerBody, DWRITE_FONT_WEIGHT_REGULAR, white(t.secondary), true);
         d2d->SetTransform(base);
-        text(d2d, agoText(n.time), right - timeW, cy - px(17), timeW, t.captionSize, DWRITE_FONT_WEIGHT_REGULAR, white(0.45f), false, TextAlign::Trailing);
+        text(d2d, agoText(n.time), right - timeW, cy - px(17), timeW, t.captionSize, DWRITE_FONT_WEIGHT_REGULAR, white(t.tertiary), false, TextAlign::Trailing);
     });
 }
 
@@ -1479,30 +1481,36 @@ void Island::drawCompact(ID2D1DeviceContext* d2d, const RectF& s, float q) {
         // (у Apple в этой записи правая часть пустая — рядом был индикатор записи экрана; без часов на Mac пришлось бы раскрывать)
         const double rem = timerRemaining();
         const bool paused = timerPaused_ >= 0;
-        if (paused) {
-            const float rr = px(t.artCompact) * 0.4f;
-            brush_->SetColor(withAlpha(t.timerOrange, 0.38f * a0));
+        // Пауза ↔ идёт — сменой символа (compactTimerGlyph_), как «пауза ↔ играть» в плеере
+        float gs = 1, ga = 1;
+        glyphSwapNow(compactTimerGlyph_, gs, ga);
+        if (compactTimerGlyph_.shown == 1) {
+            // Кольцо и значки слева в капсуле — одного размера (hudIcon): при смене вида значок не «прыгает»
+            const float rr = px(t.hudIcon) * 0.5f * gs;
+            brush_->SetColor(withAlpha(t.timerOrange, 0.38f * a0 * ga));
             d2d->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(lead, cy), rr, rr), brush_.Get(), px(2.2f));
-            icon(d2d, IslandIcon::Pause, lead, cy, px(10), withAlpha(t.timerOrange, a0));
+            icon(d2d, IslandIcon::Pause, lead, cy, px(10) * gs, withAlpha(t.timerOrange, a0 * ga));
         } else {
-            icon(d2d, IslandIcon::Timer, lead, cy, px(t.artCompact) * 0.9f, withAlpha(t.timerOrange, a0));
+            icon(d2d, IslandIcon::Timer, lead, cy, px(t.hudIcon) * gs, withAlpha(t.timerOrange, a0 * ga));
         }
-        rollText(d2d, 3, countdownText(rem), right, cy + px(t.titleSize - 1) * 0.36f, t.titleSize - 1, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-                 withAlpha(t.timerOrange, a1 * (paused ? 0.6f : 1.0f)));
+        rollText(d2d, 3, countdownText(rem), right, cy + px(t.capsuleText) * 0.36f, t.capsuleText, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                 withAlpha(t.timerOrange, a1 * (paused ? t.secondary : 1.0f)));
         break;
     }
     case Act::Stopwatch:
-        icon(d2d, IslandIcon::Stopwatch, lead, cy, px(t.hudIcon), withAlpha(t.orange, a0));
-        text(d2d, clockText(stopwatchElapsed()), right - px(72), cy - px(t.titleSize) * 0.62f, px(72), t.titleSize - 1, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-             white(a1 * (stopwatchRunning_ ? 1.0f : 0.6f)), true, TextAlign::Trailing, true);
+        icon(d2d, IslandIcon::Stopwatch, lead, cy, px(t.hudIcon), withAlpha(t.timerOrange, a0));
+        // Цифры катятся, как у таймера рядом
+        rollText(d2d, 4, clockText(stopwatchElapsed()), right, cy + px(t.capsuleText) * 0.36f, t.capsuleText, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                 white(a1 * (stopwatchRunning_ ? 1.0f : t.secondary)));
         break;
     case Act::Download: {
         uint64_t bytes = 0;
         for (const auto& d : downloads_)
             if (downloadShown(d)) bytes += d.bytes;
-        ring(d2d, lead, cy, px(t.artCompact) * 0.42f, px(t.ring), 0, withAlpha(t.blue, 1), a0, true);
+        ring(d2d, lead, cy, px(t.hudIcon) * 0.5f, px(t.ring), 0, withAlpha(t.blue, 1), a0, true);
         icon(d2d, IslandIcon::Download, lead, cy, px(9), white(a0));
-        text(d2d, sizeText(bytes), right - px(80), cy - px(13) * 0.62f, px(80), 13, DWRITE_FONT_WEIGHT_MEDIUM, white(a1 * 0.9f), true,
+        // Подпись капсулы — как у таймера, секундомера и подсказок: capsuleText полужирным
+        text(d2d, sizeText(bytes), right - px(80), cy - px(t.capsuleText) * 0.62f, px(80), t.capsuleText, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a1), true,
              TextAlign::Trailing, true);
         break;
     }
@@ -1527,7 +1535,7 @@ void Island::drawBubble(ID2D1DeviceContext* d2d, float) {
         break;
     }
     case Act::Timer: icon(d2d, IslandIcon::Timer, cx, cy, r * 1.25f, withAlpha(t.timerOrange, a)); break;
-    case Act::Stopwatch: icon(d2d, IslandIcon::Stopwatch, cx, cy, r * 1.0f, withAlpha(t.orange, a)); break;
+    case Act::Stopwatch: icon(d2d, IslandIcon::Stopwatch, cx, cy, r * 1.0f, withAlpha(t.timerOrange, a)); break;
     case Act::Download: ring(d2d, cx, cy, r * 0.55f, px(t.ring), 0, withAlpha(t.blue, 1), a, true); break;
     default: break;
     }
@@ -1545,20 +1553,20 @@ void Island::drawHudView(ID2D1DeviceContext* d2d, const RectF& s, float q, int k
     auto label = [&](const std::wstring& now, D2D1_COLOR_F c) {
         // Смена подписи на месте: прежняя тает и чуть сжимается, новая проявляется из 0.92, когда прежняя почти ушла
         const float oldA = clamp01((float)hudOld_.value());
-        const float newA = clamp01((float)hudNew_.value()) * clamp01(1.0f - oldA / 0.6f);
+        const float newA = clamp01((float)hudNew_.value()) * clamp01(1.0f - oldA / t.swapInAfter);
         auto one = [&](const std::wstring& str, float alpha, float k) {
             if (str.empty() || alpha <= 0.003f) return;
-            const float w = std::min(boxW, std::ceil(textWidth(str, t.subtitleSize, DWRITE_FONT_WEIGHT_SEMI_BOLD)));
+            const float w = std::min(boxW, std::ceil(textWidth(str, t.capsuleText, DWRITE_FONT_WEIGHT_SEMI_BOLD)));
             D2D1_MATRIX_3X2_F was;
             d2d->GetTransform(&was);
             d2d->SetTransform(D2D1::Matrix3x2F::Scale(k, k, D2D1::Point2F(right - w * 0.5f, cy)) * was);
             D2D1_COLOR_F cc = c;
             cc.a *= alpha;
-            text(d2d, str, right - boxW, cy - px(t.subtitleSize) * 0.62f, boxW, t.subtitleSize, DWRITE_FONT_WEIGHT_SEMI_BOLD, cc, true, TextAlign::Trailing);
+            text(d2d, str, right - boxW, cy - px(t.capsuleText) * 0.62f, boxW, t.capsuleText, DWRITE_FONT_WEIGHT_SEMI_BOLD, cc, true, TextAlign::Trailing);
             d2d->SetTransform(was);
         };
-        one(hud_.prevText, oldA, 0.96f + 0.04f * oldA);
-        one(now, newA, 0.92f + 0.08f * newA);
+        one(hud_.prevText, oldA, t.swapOutScale + (1.0f - t.swapOutScale) * oldA);
+        one(now, newA, t.swapInScale + (1.0f - t.swapInScale) * newA);
     };
     switch ((Hud)kind) {
     case Hud::Volume:
@@ -1566,8 +1574,12 @@ void Island::drawHudView(ID2D1DeviceContext* d2d, const RectF& s, float q, int k
         // Как у iPhone: слева символ, справа полоска; уровень едет пружиной (клавишу держат — полоска бежит)
         const bool vol = (Hud)kind == Hud::Volume;
         const float lv = clamp01((float)hudLevel_.value());
-        icon(d2d, vol ? (hud_.muted ? IslandIcon::SpeakerMute : IslandIcon::Speaker) : IslandIcon::Sun, lead + px(2), cy, px(t.hudIcon), white(a0),
-             hud_.muted ? 0 : lv);
+        // «Без звука» ↔ динамик — сменой символа (muteGlyph_)
+        float gs = 1, ga = 1;
+        glyphSwapNow(muteGlyph_, gs, ga);
+        const bool mutedShown = vol && muteGlyph_.shown == 1;
+        icon(d2d, vol ? (mutedShown ? IslandIcon::SpeakerMute : IslandIcon::Speaker) : IslandIcon::Sun, lead + px(2), cy, px(t.hudIcon) * gs, white(a0 * ga),
+             mutedShown ? 0 : lv);
         const float bw = px(t.hudBar), bh = px(t.hudBarHeight);
         const D2D1_RECT_F track = D2D1::RectF(right - bw, cy - bh * 0.5f, right, cy + bh * 0.5f);
         brush_->SetColor(white(0.22f * a1));
@@ -1583,14 +1595,23 @@ void Island::drawHudView(ID2D1DeviceContext* d2d, const RectF& s, float q, int k
         icon(d2d, IslandIcon::Globe, lead, cy, px(t.hudIcon), white(a0));
         label(hud_.text, white(a1));
         break;
-    case Hud::Info:
-        icon(d2d, hud_.icon, lead, cy, px(t.hudIcon), white(a0));
+    case Hud::Info: {
+        // Значок сообщения («Распознаю текст…» → «Скопировано») — сменой символа (infoGlyph_), подпись — своей сменой
+        float gs = 1, ga = 1;
+        glyphSwapNow(infoGlyph_, gs, ga);
+        icon(d2d, (IslandIcon)infoGlyph_.shown, lead, cy, px(t.hudIcon) * gs, white(a0 * ga));
         label(hud_.text, white(a1));
         break;
-    case Hud::CapsLock:
-        icon(d2d, IslandIcon::CapsLock, lead, cy, px(t.hudIcon), hud_.level > 0.5f ? withAlpha(t.green, a0) : white(0.6f * a0));
-        label(L"Caps Lock", white((hud_.level > 0.5f ? 1.0f : 0.6f) * a1));
+    }
+    case Hud::CapsLock: {
+        // Вкл ↔ выкл — сменой символа (capsGlyph_): зелёный ↔ белый тусклый
+        float gs = 1, ga = 1;
+        glyphSwapNow(capsGlyph_, gs, ga);
+        const bool on = capsGlyph_.shown == 1;
+        icon(d2d, IslandIcon::CapsLock, lead, cy, px(t.hudIcon) * gs, on ? withAlpha(t.green, a0 * ga) : white(t.secondary * a0 * ga));
+        label(L"Caps Lock", white((hud_.level > 0.5f ? 1.0f : t.secondary) * a1));
         break;
+    }
     }
 }
 
@@ -1604,7 +1625,7 @@ void Island::drawMediaPage(ID2D1DeviceContext* d2d, const RectF& r, float q, boo
     const int n = std::clamp((int)t.waveBars, 1, kMaxBars);
     const float waveW = n * px(t.waveBar) + (n - 1) * px(t.waveGap);
     if (peek) {
-        g.art = RectF{r.x + m, m, px(48), px(48)};
+        g.art = bannerLead(r);
         g.waveRight = r.right() - m;
         g.waveCy = g.art.cy();
         g.textX = g.art.right() + px(t.textGap);
@@ -1612,7 +1633,8 @@ void Island::drawMediaPage(ID2D1DeviceContext* d2d, const RectF& r, float q, boo
         g.titleBase = g.art.cy() - px(3);
         g.artistBase = g.art.cy() + px(13);
     }
-    const float titleSize = peek ? t.titleSize : t.mediaTitle, artistSize = peek ? t.subtitleSize : t.mediaArtist;
+    // Новая песня — баннер, как остальные (bannerTitle / bannerSubtitle); плеер — свои размеры (по кадрам iPhone)
+    const float titleSize = peek ? t.bannerTitle : t.mediaTitle, artistSize = peek ? t.bannerSubtitle : t.mediaArtist;
     const float a0 = stage(q, 0), a1 = stage(q, 1), a2 = stage(q, 2), a3 = stage(q, 3);
     const float fade = clamp01((float)artFade_.value());
     const float ar_r = peek ? px(t.peekArtRadius) : px(t.artRadius);
@@ -1633,18 +1655,23 @@ void Island::drawMediaPage(ID2D1DeviceContext* d2d, const RectF& r, float q, boo
         // Новая песня на виду: прежние подписи тают и чуть уходят вверх, новые проявляются снизу [≈ смена трека в «Музыке»]
         // Прежняя уходит почти целиком до того, как проявится новая (вместе — пара кадров на самой малой яркости); тот же
         // исполнитель — его строка не мигает
-        const float sw = peek ? 1.0f : clamp01((float)titleSwap_.value());
+        // Баннер новой песни — той же сменой, что плеер (trackSwap ведёт её и для баннера на виду)
+        const float sw = clamp01((float)titleSwap_.value());
         const bool swapping = sw < 0.999f && !prevTitle_.empty(), sameArtist = prevArtist_ == media_.artist;
         if (swapping) {
             const float oa = a1 * clamp01(1.0f - sw / t.titleSwapOut), dy = -px(t.titleSwapRise) * sw;
             textAt(d2d, prevTitle_, g.textX, g.titleBase + dy, g.textW, titleSize, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(oa));
-            if (!sameArtist) textAt(d2d, prevArtist_, g.textX, g.artistBase + dy, g.textW, artistSize, DWRITE_FONT_WEIGHT_REGULAR, white(0.55f * oa));
+            if (!sameArtist) textAt(d2d, prevArtist_, g.textX, g.artistBase + dy, g.textW, artistSize, DWRITE_FONT_WEIGHT_REGULAR, white(t.secondary * oa));
         }
         const float na = a1 * (swapping ? clamp01((sw - t.titleSwapIn) / (1.0f - t.titleSwapIn)) : 1.0f), ndy = swapping ? px(t.titleSwapRise) * (1 - sw) : 0.0f;
-        textAt(d2d, media_.title, g.textX - (1 - a1) * px(8), g.titleBase + ndy, g.textW, titleSize, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(na),
+        // Подписи плеера въезжают слева на mediaTextSlide; у баннера новой песни — как у остальных баннеров, без сдвига.
+        // Исполнитель — ступенью позже названия (как подписи всех двухстрочных видов)
+        const float slide = peek ? 0.0f : px(t.mediaTextSlide);
+        textAt(d2d, media_.title, g.textX - (1 - a1) * slide, g.titleBase + ndy, g.textW, titleSize, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(na),
                TextAlign::Leading, false, peek ? -1.0f : (float)marqueeTime_);
-        const float aa = swapping && sameArtist ? a1 : na, ady = swapping && sameArtist ? 0.0f : ndy;
-        textAt(d2d, media_.artist, g.textX - (1 - a1) * px(8), g.artistBase + ady, g.textW, artistSize, DWRITE_FONT_WEIGHT_REGULAR, white(0.55f * aa));
+        const float an = a2 * (swapping ? clamp01((sw - t.titleSwapIn) / (1.0f - t.titleSwapIn)) : 1.0f);
+        const float aa = swapping && sameArtist ? a2 : an, ady = swapping && sameArtist ? 0.0f : ndy;
+        textAt(d2d, media_.artist, g.textX - (1 - a2) * slide, g.artistBase + ady, g.textW, artistSize, DWRITE_FONT_WEIGHT_REGULAR, white(t.secondary * aa));
     } else {
         textAt(d2d, lang::tr(L"Ничего не играет"), g.textX, g.art.cy() + px(titleSize) * 0.36f, g.textW, titleSize, DWRITE_FONT_WEIGHT_SEMI_BOLD,
                white(0.6f * a1));
@@ -1664,9 +1691,9 @@ void Island::drawMediaPage(ID2D1DeviceContext* d2d, const RectF& r, float q, boo
         brush_->SetColor(white((seeking_ ? 0.9f : 0.58f) * a2));
         d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x0, py - hh * 0.5f, x0 + std::max(hh, (x1 - x0) * f), py + hh * 0.5f), hh * 0.5f, hh * 0.5f),
                                   brush_.Get());
-        textAt(d2d, clockText(pos), g.timeLeftX, tb, px(t.timeWidth) + px(6), t.timeSize, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(0.55f * a2), TextAlign::Leading, true);
+        textAt(d2d, clockText(pos), g.timeLeftX, tb, px(t.timeWidth) + px(6), t.timeSize, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(t.secondary * a2), TextAlign::Leading, true);
         textAt(d2d, L"-" + countdownText(media_.duration - std::floor(pos)), g.timeRightX - px(t.timeWidth) - px(6), tb, px(t.timeWidth) + px(6), t.timeSize,
-               DWRITE_FONT_WEIGHT_SEMI_BOLD, white(0.55f * a2), TextAlign::Trailing, true);
+               DWRITE_FONT_WEIGHT_SEMI_BOLD, white(t.secondary * a2), TextAlign::Trailing, true);
     } else {
         // Плеер не сообщает длину (радио, видео в браузере) — полосы нет, только тонкая черта
         brush_->SetColor(white(0.12f * a2));
@@ -1685,8 +1712,8 @@ void Island::drawMediaPage(ID2D1DeviceContext* d2d, const RectF& r, float q, boo
         const float k = 1.0f - (1.0f - t.pressScale) * press;
         const float circle = std::max(hover, press);
         if (circle > 0.01f && on > 0.01f) {
-            brush_->SetColor(white((t.hoverCircle * hover + 0.07f * press) * on * a3));
-            const float hr = px(t.controlHit) * (0.92f + 0.08f * circle);
+            brush_->SetColor(white((t.hoverCircle * hover + t.hoverFill * press) * on * a3));
+            const float hr = px(t.controlHit) * (t.hoverCircleFrom + (1.0f - t.hoverCircleFrom) * circle);
             d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(bx, cy), hr, hr), brush_.Get());
         }
         const float size = px(i == 1 ? t.controlPlaySize : t.controlSkipSize) * k;
@@ -1707,10 +1734,10 @@ void Island::drawMediaPage(ID2D1DeviceContext* d2d, const RectF& r, float q, boo
         const RectF o = outputRect(r);
         const float hover = clamp01((float)hotGlow_[3].value()), press = pressOf(Hit::Button, 3);
         if (std::max(hover, press) > 0.01f) {
-            brush_->SetColor(white((t.hoverCircle * hover + 0.07f * press) * a3));
+            brush_->SetColor(white((t.hoverCircle * hover + t.hoverFill * press) * a3));
             d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(o.cx(), o.cy()), o.w * 0.5f, o.w * 0.5f), brush_.Get());
         }
-        icon(d2d, IslandIcon::AirPlay, o.cx(), o.cy(), px(t.controlSkipSize) * 0.8f * (1.0f - (1.0f - t.pressScale) * press), white(0.55f * stage(q, 6)));
+        icon(d2d, IslandIcon::AirPlay, o.cx(), o.cy(), px(t.controlSkipSize) * 0.8f * (1.0f - (1.0f - t.pressScale) * press), white(t.secondary * stage(q, 6)));
     }
 }
 
@@ -1725,6 +1752,60 @@ RectF Island::pausedArt(const RectF& r, bool compact) const {
 float Island::pausedDim(bool compact) const {
     const auto& t = env_.cfg->theme().island;
     return 1.0f - (1.0f - (compact ? t.artCompactPausedDim : t.artPausedDim)) * clamp01((float)pauseK_.value());
+}
+
+bool Island::glyphSwapTick(GlyphSwap& g, int want, bool visible, double dt) {
+    const auto& mo = env_.cfg->motion().island;
+    if (!visible || reducedMotion()) {
+        // Не на виду (или без анимаций) — сразу нужный символ
+        g.shown = want;
+        g.phase = 0;
+        g.scale.snap(1);
+        g.alpha.snap(1);
+        return false;
+    }
+    const ULONGLONG now = GetTickCount64();
+    if (g.phase == 0 && want != g.shown) {
+        glyphSwapNow(g, g.out0, g.outA0); // уходит с того размера и яркости, что на экране
+        g.phase = 1;
+        g.at = now;
+    }
+    bool anim = false;
+    if (g.phase == 1) {
+        if (want == g.shown) {
+            // Вернули, пока прежний уходил, — он и вырастает обратно
+            g.phase = 0;
+            g.scale.snap(std::max((double)mo.glyphFrom, std::min(g.scale.value(), (double)g.out0)));
+            g.scale.setTarget(1, spring(mo.glyphIn));
+            g.alpha.setTarget(1, spring(mo.glyphFade));
+        } else if ((double)(now - g.at) >= mo.glyphOut * 1000.0) {
+            g.shown = want;
+            g.phase = 0;
+            g.scale.snap(mo.glyphFrom);
+            g.scale.setTarget(1, spring(mo.glyphIn));
+            g.alpha.snap(mo.glyphDim);
+            g.alpha.setTarget(1, spring(mo.glyphFade));
+        }
+        anim = true;
+    }
+    g.scale.setEpsilon(0.002);
+    g.alpha.setEpsilon(0.002);
+    anim |= g.scale.step(dt);
+    anim |= g.alpha.step(dt);
+    return anim;
+}
+
+void Island::glyphSwapNow(const GlyphSwap& g, float& scale, float& alpha) const {
+    const auto& mo = env_.cfg->motion().island;
+    if (g.phase == 1) {
+        const float u = clamp01((float)((double)(GetTickCount64() - g.at) / std::max(1.0, mo.glyphOut * 1000.0)));
+        const float e = u * u * (3.0f - 2.0f * u);
+        scale = g.out0 + ((float)mo.glyphFrom - g.out0) * e;
+        alpha = g.outA0 + ((float)mo.glyphDim - g.outA0) * e;
+        return;
+    }
+    scale = std::max(0.0f, (float)g.scale.value());
+    alpha = clamp01((float)g.alpha.value());
 }
 
 void Island::glyphNow(float& scale, float& alpha) const {
@@ -1762,7 +1843,7 @@ void Island::drawHeader(ID2D1DeviceContext* d2d, float alpha) {
     const float cy = px(t.tabInset) + px(t.tabHeight) * 0.5f;
     if (tw > 0.004f) {
         const wchar_t* title = page_ == Page::Shelf ? L"Полка" : page_ == Page::Notices ? L"Уведомления" : page_ == Page::Timer ? L"Таймер" : L"Музыка";
-        text(d2d, lang::tr(title), s.x + px(t.margin), cy - px(13) * 0.62f, s.w * 0.5f, 13, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(0.55f * tw), true);
+        text(d2d, lang::tr(title), s.x + px(t.margin), cy - px(t.rowTitle) * 0.62f, s.w * 0.5f, t.rowTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(t.secondary * tw), true);
     }
     if (sw <= 0.004f) return;
     const RectF tr = tabTrack(s, (float)tabN_.value());
@@ -1774,7 +1855,7 @@ void Island::drawHeader(ID2D1DeviceContext* d2d, float alpha) {
         const float sel = clamp01(1.0f - std::abs((float)tabX_.value() - (float)i)); // насколько «таблетка» на нём
         const float hot = clamp01((float)tabHot_[i].value()) * (1.0f - sel);
         if (hot > 0.01f) {
-            brush_->SetColor(white(0.07f * hot * sw));
+            brush_->SetColor(white(t.hoverFill * hot * sw));
             d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(seg.x, seg.y, seg.right(), seg.bottom()), seg.h * 0.5f, seg.h * 0.5f), brush_.Get());
         }
         const float k = 1.0f - t.pressShrink * pressOf(Hit::Tab, i);
@@ -1855,17 +1936,33 @@ void Island::drawShelfPage(ID2D1DeviceContext* d2d, const RectF& r, float q) {
     // Идущие загрузки — первыми плитками
     const float x0 = shelfStart(r), step = px(t.tile + t.tileGap);
     int idx = 0;
-    for (const auto& d : downloads_) {
-        if (!downloadShown(d)) continue;
-        const float x = x0 + idx * step;
-        const float a = stage(q, 1 + std::min(idx++, 6));
+    // Плитка загрузки влетает и уходит, как плитки файлов: из масштаба tileFrom и в него (downloadAppear_, downloadGhosts_)
+    // [аудит согласованности 05.11: появлялась и пропадала в кадр, пока соседние плитки съезжали]
+    auto downloadTile = [&](const std::wstring& name, uint64_t bytes, float x, float a, float appear) {
         const float cx = x + px(t.tile) * 0.5f;
+        const float k = t.tileFrom + (1.0f - t.tileFrom) * appear;
+        D2D1_MATRIX_3X2_F was;
+        d2d->GetTransform(&was);
+        d2d->SetTransform(D2D1::Matrix3x2F::Scale(k, k, D2D1::Point2F(cx, iconCy)) * was);
         // [≈ загрузки Safari] кольцо крутится (сколько всего, браузер не говорит), внутри — стрелка; подпись — имя файла
         // (пока его нет — сколько скачано; сколько скачано всего — в свёрнутом острове)
         ring(d2d, cx, iconCy, px(t.tileIcon) * 0.36f, px(t.ring), 0, withAlpha(t.blue, 1), a, true);
         icon(d2d, IslandIcon::Download, cx, iconCy, px(14), white(a));
-        const bool named = !d.name.empty();
-        nameLines(named ? d.name : sizeText(d.bytes), x, white((named ? 0.85f : 0.6f) * a));
+        const bool named = !name.empty();
+        nameLines(named ? name : sizeText(bytes), x, white((named ? 0.85f : t.secondary) * a));
+        d2d->SetTransform(was);
+    };
+    for (const auto& d : downloads_) {
+        if (!downloadShown(d)) continue;
+        const auto ap = downloadAppear_.find(d.key);
+        const float appear = ap == downloadAppear_.end() ? 1.0f : clamp01((float)ap->second.value());
+        const float x = x0 + idx * step;
+        const float a = stage(q, 1 + std::min(idx++, 6)) * appear;
+        downloadTile(d.name, d.bytes, x, a, appear);
+    }
+    for (const DownloadGhost& g : downloadGhosts_) {
+        const float fade = clamp01((float)g.fade.value());
+        downloadTile(g.name, g.bytes, x0 + g.slot * step, stage(q, 1) * fade, fade);
     }
     const auto tiles = tileRects(r);
     // Убранные плитки (shelfGhosts_) — на своём месте сжимаются и тают, пока соседние съезжают [аудит 05.11: исчезали в кадр]
@@ -1972,13 +2069,16 @@ void Island::drawNoticesPage(ID2D1DeviceContext* d2d, const RectF& r, float q) {
         if (rr.bottom() < top || rr.y > r.h) continue;
         NoticeRow& row = ghost ? rowGhosts_[i - liveRows].row : history_[i];
         if (!ghost && heroNotes_ && hi == heroRow_) continue; // её содержимое едет из баннера (drawHeroNotice)
-        const float a = stage(q, 1 + std::min(ghost ? 5 : hi, 5)) *
+        const float a = stage(q, 1 + std::min(ghost ? 6 : hi, 6)) *
                         clamp01((float)(ghost ? rowGhosts_[i - liveRows].fade.value() : row.appear.value()));
         const float hv = clamp01((float)row.hover.value());
         // Нажатая строка чуть сжимается (вся, от середины)
         D2D1_MATRIX_3X2_F was;
         d2d->GetTransform(&was);
-        const float pk = (1.0f - t.pressShrinkWide * pressOf(Hit::Row, hi)) * (ghost ? t.rowGoneScale + (1.0f - t.rowGoneScale) * clamp01(a) : 1.0f);
+        // Новая строка растёт из rowGoneScale пружиной tile (с её лёгким перелётом), уходящая — сжимается к нему: туда и обратно
+        // одним путём, как плитки полки
+        const float grow = ghost ? clamp01(a) : (reducedMotion() ? 1.0f : (float)row.appear.value());
+        const float pk = (1.0f - t.pressShrinkWide * pressOf(Hit::Row, hi)) * (t.rowGoneScale + (1.0f - t.rowGoneScale) * grow);
         if (pk < 0.9999f) d2d->SetTransform(D2D1::Matrix3x2F::Scale(pk, pk, D2D1::Point2F(rr.cx(), rr.cy())) * was);
         // Под курсором — плоская подложка, как у плиток полки (стекло — у кнопок); у углов карточки — концентрично им [M запись
         // 04.11: подложка нижней строки с углом 12 вылезала за скругление острова и обрезалась им]
@@ -1991,7 +2091,7 @@ void Island::drawNoticesPage(ID2D1DeviceContext* d2d, const RectF& r, float q) {
         const float is = px(t.rowIcon);
         if (!row.icon) row.icon = appIcon(row.n);
         const float ix = r.x + m, iy = rr.cy() - is * 0.5f;
-        const float fill = 1.15f; // плитка Apple — с полями сетки
+        const float fill = t.iconFill; // плитка Apple — с полями сетки
         if (drawPhoto(d2d, row.n, row.icon.Get(), RectF{ix, iy, is, is}, fill, a)) {
             // фото отправителя со значком программы в углу
         } else if (row.icon) {
@@ -1999,14 +2099,14 @@ void Island::drawNoticesPage(ID2D1DeviceContext* d2d, const RectF& r, float q) {
             d2d->DrawBitmap(row.icon.Get(), D2D1::RectF(ix + (is - fs) * 0.5f, iy + (is - fs) * 0.5f, ix + (is + fs) * 0.5f, iy + (is + fs) * 0.5f), a,
                             D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
         } else {
-            icon(d2d, IslandIcon::Bell, ix + is * 0.5f, rr.cy(), is * 0.55f, white(0.6f * a));
+            icon(d2d, IslandIcon::Bell, ix + is * 0.5f, rr.cy(), is * 0.55f, white(t.secondary * a));
         }
         // Заголовок — до столбца «когда»; текст под ним — во всю ширину строки (время только в первой строке)
         const float tx = ix + is + px(12), tw = rr.right() - px(8) - px(48) - tx, bw = rr.right() - px(8) - tx;
         const bool preview = t.notifyPreview;
         const std::wstring title = row.n.title.empty() ? row.n.app : row.n.title;
-        text(d2d, title, tx, rr.cy() - px(17), tw, 13, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a));
-        text(d2d, preview && !row.n.body.empty() ? row.n.body : row.n.app, tx, rr.cy() + px(1), bw, 12, DWRITE_FONT_WEIGHT_REGULAR, white(0.6f * a));
+        text(d2d, title, tx, rr.cy() - px(17), tw, t.rowTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a));
+        text(d2d, preview && !row.n.body.empty() ? row.n.body : row.n.app, tx, rr.cy() + px(1), bw, t.rowSubtitle, DWRITE_FONT_WEIGHT_REGULAR, white(t.secondary * a));
         // «×» сменяет время — растворением [аудит 05.11: подменялось в кадр]
         if (hv > 0.01f) {
             const RectF c = rowCloseRect(rr);
@@ -2015,7 +2115,7 @@ void Island::drawNoticesPage(ID2D1DeviceContext* d2d, const RectF& r, float q) {
         }
         if (hv < 0.99f)
             text(d2d, agoText(row.n.time), rr.right() - px(8) - px(48), rr.cy() - px(17), px(48), t.captionSize, DWRITE_FONT_WEIGHT_REGULAR,
-                 white(0.45f * a * (1.0f - hv)), false, TextAlign::Trailing);
+                 white(t.tertiary * a * (1.0f - hv)), false, TextAlign::Trailing);
         d2d->SetTransform(was);
     }
     d2d->PopLayer();
@@ -2125,7 +2225,7 @@ void Island::drawTimerPage(ID2D1DeviceContext* d2d, const RectF& r, float q) {
         const RectF b = presetRects(r)[0];
         const float hot = clamp01((float)startHot_.value()), k = 1.0f - t.pressShrinkWide * pressOf(Hit::Preset, 0);
         const RectF bb{b.cx() - b.w * k * 0.5f, b.cy() - b.h * k * 0.5f, b.w * k, b.h * k};
-        brush_->SetColor(withAlpha(t.timerOrange, (t.startFill + 0.08f * hot) * a));
+        brush_->SetColor(withAlpha(t.timerOrange, (t.startFill + t.hoverFill * hot) * a));
         d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bb.x, bb.y, bb.right(), bb.bottom()), bb.h * 0.5f, bb.h * 0.5f), brush_.Get());
         textAt(d2d, lang::tr(L"Запустить таймер"), bb.x, bb.cy() + px(t.startText * k) * 0.36f, bb.w, t.startText * k, DWRITE_FONT_WEIGHT_SEMI_BOLD,
                withAlpha(t.timerOrange, a), TextAlign::Center);
@@ -2143,12 +2243,20 @@ void Island::drawTimerPage(ID2D1DeviceContext* d2d, const RectF& r, float q) {
         // Кнопки — плоские тонированные круги, как у Apple (не стекло): под курсором — светлее, нажатая — чуть меньше
         for (int i = 0; i < 2; ++i) {
             const float a = ra * stage(q, 1 + i);
-            const float hv = clamp01((float)hotGlow_[i].value()), k = 1.0f - t.pressShrink * pressOf(Hit::Button, i);
+            // Плоский тонированный круг — как кнопки плеера: нажатый — pressScale, под курсором светлее на hoverFill
+            const float hv = clamp01((float)hotGlow_[i].value()), k = 1.0f - (1.0f - t.pressScale) * pressOf(Hit::Button, i);
             const RectF& c = buttons[i];
             const float rr = c.w * 0.5f * k;
-            brush_->SetColor(i == 0 ? withAlpha(t.timerOrange, (t.runTint + 0.08f * hv) * a) : white((t.runFill + 0.06f * hv) * a));
+            brush_->SetColor(i == 0 ? withAlpha(t.timerOrange, (t.runTint + t.hoverFill * hv) * a) : white((t.runFill + t.hoverFill * hv) * a));
             d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(c.cx(), c.cy()), rr, rr), brush_.Get());
-            if (i == 0) icon(d2d, paused ? IslandIcon::Play : IslandIcon::Pause, c.cx(), c.cy(), px(t.runGlyph) * k, withAlpha(t.timerOrange, a));
+            if (i == 0) {
+                // «Пауза ↔ играть» — сменой символа, как в плеере (runGlyph_; уходящую капсулу — как была)
+                float gs = 1, ga = 1;
+                glyphSwapNow(runGlyph_, gs, ga);
+                const bool showPlay = running ? runGlyph_.shown == 1 : paused;
+                icon(d2d, showPlay ? IslandIcon::Play : IslandIcon::Pause, c.cx(), c.cy(), px(t.runGlyph) * k * (running ? gs : 1.0f),
+                     withAlpha(t.timerOrange, a * (running ? ga : 1.0f)));
+            }
             else icon(d2d, timer ? IslandIcon::Close : IslandIcon::Stop, c.cx(), c.cy(), px(t.runGlyph) * k * (timer ? 1.0f : 0.85f), white(a), 1, 1.5f);
         }
         // Время и подпись — на одной базовой линии, цифры сменяются прокруткой
@@ -2176,17 +2284,18 @@ void Island::drawExpanded(ID2D1DeviceContext* d2d, const RectF& r, float q, Page
 void Island::drawDrop(ID2D1DeviceContext* d2d, const RectF& r, float q) {
     // Файлы над островом: значок полки на круглом стекле (само стекло — в collectGlass), справа заголовок и сколько файлов
     const auto& t = env_.cfg->theme().island;
-    const float m = px(t.margin), d = px(t.button);
+    const float m = px(t.margin);
     const float cy = r.h * 0.5f;
-    const float a = stage(q, 0);
-    const float ix = r.x + cy; // в центре торца капсулы (как стекло в glassForLayer и ширина в dropFit)
-    icon(d2d, IslandIcon::Tray, ix, cy, d * 0.55f, white(a));
-    const float tx = ix + d * 0.5f + px(t.textGap);
-    const std::wstring count = dropPaths_.empty() ? std::wstring() : lang::plural((long long)dropPaths_.size(), L"объект", L"объекта", L"объектов", L"item", L"items");
-    // Одна строка — посередине, две — заголовок над счётчиком
-    const float titleY = count.empty() ? cy - px(t.titleSize) * 0.62f : cy - px(t.titleSize) * 1.2f;
-    text(d2d, lang::tr(L"Положить на полку"), tx, titleY, r.right() - m - tx, t.titleSize, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(stage(q, 1)), false);
-    text(d2d, count, tx, cy + px(2), r.right() - m - tx, t.subtitleSize - 1, DWRITE_FONT_WEIGHT_REGULAR, white(0.6f * stage(q, 2)), true);
+    // Значок — вместе со своей стеклянной подложкой (stage 1, как у остальных кнопок: круг и значок разом); подложка — на месте
+    // значка остальных баннеров (bannerLead), подписи — с той же линии
+    const float a = stage(q, 1);
+    const RectF g = bannerLead(r);
+    icon(d2d, IslandIcon::Tray, g.cx(), g.cy(), g.w * 0.5f, white(a));
+    const float tx = g.right() + px(t.textGap);
+    // Две строки — как у остальных баннеров (bannerTitle / bannerSubtitle): сколько файлов, а пока не знаем — что будет
+    const std::wstring count = dropCount();
+    text(d2d, lang::tr(L"Положить на полку"), tx, cy - px(18), r.right() - m - tx, t.bannerTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(stage(q, 1)), false);
+    text(d2d, count, tx, cy + px(1), r.right() - m - tx, t.bannerSubtitle, DWRITE_FONT_WEIGHT_REGULAR, white(t.secondary * stage(q, 2)), true);
 }
 
 void Island::drawCapture(ID2D1DeviceContext* d2d, const RectF& r, float q, int sub) {
@@ -2208,8 +2317,11 @@ void Island::drawCapture(ID2D1DeviceContext* d2d, const RectF& r, float q, int s
     const int total = (int)secs;
     swprintf_s(time, total >= 3600 ? L"%d:%02d:%02d" : L"%d:%02d", total >= 3600 ? total / 3600 : total / 60, total >= 3600 ? (total / 60) % 60 : total % 60,
                total % 60);
-    text(d2d, lang::tr(L"Запись экрана"), tx, cy - px(18), tw, 14, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a1), false);
-    text(d2d, time, tx, cy + px(1), tw, 12, DWRITE_FONT_WEIGHT_REGULAR, white(0.6f * a1), true, TextAlign::Leading, true);
+    text(d2d, lang::tr(L"Запись экрана"), tx, cy - px(18), tw, t.bannerTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a1), false);
+    // Время — ступенью позже заголовка; секунды катятся, как у таймера (rollText прижат вправо — правый край по ширине строки)
+    const float tsz = t.bannerSubtitle;
+    rollText(d2d, 5, time, tx + std::ceil(textWidth(time, tsz, DWRITE_FONT_WEIGHT_REGULAR)) + px(1), cy + px(1) + px(tsz) * 0.98f, tsz,
+             DWRITE_FONT_WEIGHT_REGULAR, white(t.secondary * stage(q, 2)));
     icon(d2d, IslandIcon::Stop, stop.cx(), stop.cy(), px(t.buttonIcon - 3), white(0.95f * stage(q, 2)));
 }
 
@@ -2222,10 +2334,11 @@ void Island::drawBanner(ID2D1DeviceContext* d2d, const RectF& r, float q, int id
     const float a0 = stage(q, 0), a1 = stage(q, 1), a2 = stage(q, 2);
     const float is = px(t.iconBanner);
     const float cy = r.h * 0.5f;
-    // Две строки: главная (14, полужирный) и второстепенная (12–13, тусклее) — не больше, как у уведомлений iOS
+    // Две строки: главная (bannerTitle, полужирный) и второстепенная (bannerSubtitle, secondary) — не больше, как у
+    // уведомлений iOS
     auto twoLines = [&](const std::wstring& main, const std::wstring& second, float x, float w, D2D1_COLOR_F secondColor, bool rawMain = true) {
-        text(d2d, main, x, cy - px(18), w, 14, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a1), rawMain);
-        text(d2d, second, x, cy + px(1), w, 12, DWRITE_FONT_WEIGHT_REGULAR, secondColor, true);
+        text(d2d, main, x, cy - px(18), w, t.bannerTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a1), rawMain);
+        text(d2d, second, x, cy + px(1), w, t.bannerSubtitle, DWRITE_FONT_WEIGHT_REGULAR, secondColor, true);
     };
     auto buttonIcons = [&](IslandIcon first, IslandIcon second) {
         const auto buttons = bannerButtons(r, b);
@@ -2252,7 +2365,7 @@ void Island::drawBanner(ID2D1DeviceContext* d2d, const RectF& r, float q, int id
         if (heroNotes_ && n.id == heroNote_.id) break; // едет в строку списка (drawHeroNotice)
         const RectF ir{r.x + m, cy - is * 0.5f, is, is};
         ID2D1Bitmap1* app = appIcon(n);
-        const float fill = 1.18f; // у плитки Apple — поля сетки
+        const float fill = t.iconFill; // у плитки Apple — поля сетки (тот же, что у строк списка: баннер → строка без скачка)
         if (drawPhoto(d2d, n, app, ir, fill, a0)) {
             // фото отправителя со значком программы в углу
         } else if (ID2D1Bitmap1* ic = app) {
@@ -2275,9 +2388,18 @@ void Island::drawBanner(ID2D1DeviceContext* d2d, const RectF& r, float q, int id
         const float tx = ir.right() + px(12), timeW = px(48), tw = r.right() - m - tx;
         const bool preview = t.notifyPreview;
         const std::wstring title = n.title.empty() ? n.app : n.title;
-        text(d2d, title, tx, cy - px(18), tw - timeW - px(4), 14, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a1));
-        text(d2d, agoText(n.time), r.right() - m - timeW, cy - px(17), timeW, t.captionSize, DWRITE_FONT_WEIGHT_REGULAR, white(0.45f * a1), false, TextAlign::Trailing);
-        text(d2d, preview && !n.body.empty() ? n.body : n.app, tx, cy + px(1), tw, 13, DWRITE_FONT_WEIGHT_REGULAR, white(0.65f * a2), true);
+        // Обновилось на месте — прежнее тает и уходит вверх, новое проявляется снизу (noticeSwap_, как подписи плеера)
+        const float sw = noticeSwapId_ == b.id ? clamp01((float)noticeSwap_.value()) : 1.0f;
+        const bool swapping = sw < 0.999f && !noticePrevTitle_.empty();
+        const float oa = clamp01(1.0f - sw / t.titleSwapOut), na = swapping ? clamp01((sw - t.titleSwapIn) / (1.0f - t.titleSwapIn)) : 1.0f;
+        const float ody = -px(t.titleSwapRise) * sw, ndy = swapping ? px(t.titleSwapRise) * (1 - sw) : 0.0f;
+        if (swapping) {
+            text(d2d, noticePrevTitle_, tx, cy - px(18) + ody, tw - timeW - px(4), t.bannerTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a1 * oa));
+            text(d2d, noticePrevBody_, tx, cy + px(1) + ody, tw, t.bannerBody, DWRITE_FONT_WEIGHT_REGULAR, white(t.secondary * a2 * oa), true);
+        }
+        text(d2d, title, tx, cy - px(18) + ndy, tw - timeW - px(4), t.bannerTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a1 * na));
+        text(d2d, agoText(n.time), r.right() - m - timeW, cy - px(17), timeW, t.captionSize, DWRITE_FONT_WEIGHT_REGULAR, white(t.tertiary * a1), false, TextAlign::Trailing);
+        text(d2d, preview && !n.body.empty() ? n.body : n.app, tx, cy + px(1) + ndy, tw, t.bannerBody, DWRITE_FONT_WEIGHT_REGULAR, white(t.secondary * a2 * na), true);
         break;
     }
     case BannerKind::Download: {
@@ -2285,11 +2407,13 @@ void Island::drawBanner(ID2D1DeviceContext* d2d, const RectF& r, float q, int id
         fileImage(ir, a0);
         const float right = buttonIcons(IslandIcon::Folder, IslandIcon::Tray);
         const float tx = ir.right() + px(12);
-        twoLines(b.text, lang::tr(L"Загрузка завершена") + L" · " + sizeText(b.bytes), tx, right - tx, white(0.6f * a2));
+        twoLines(b.text, lang::tr(L"Загрузка завершена") + L" · " + sizeText(b.bytes), tx, right - tx, white(t.secondary * a2));
         break;
     }
     case BannerKind::Screenshot: {
-        const float th = r.h - 2 * m, tw = th * 16 / 9;
+        // Миниатюра — высотой со значок баннера (поле margin со всех сторон), 16:10 (обрезка по краям): в баннере cardWidth
+        // при 16:9 подпись «Сохранён в «Снимки экрана»» уходила в многоточие
+        const float th = r.h - 2 * m, tw = th * 1.6f;
         const RectF tr{r.x + m, m, tw, th};
         const float rr = px(t.shotThumbRadius);
         // Углы — «непрерывные», как у обложек (art) и самой карточки
@@ -2314,13 +2438,13 @@ void Island::drawBanner(ID2D1DeviceContext* d2d, const RectF& r, float q, int id
         const float tx = tr.right() + px(12);
         // Свой снимок — куда сохранён (подпись уже на языке интерфейса), снимок «Ножниц» — в буфере обмена
         twoLines(lang::tr(video ? L"Запись экрана" : L"Снимок экрана"), shotWhere_.empty() ? lang::tr(L"Скопирован в буфер обмена") : shotWhere_, tx,
-                 right - tx, white(0.6f * a2), false);
+                 right - tx, white(t.secondary * a2), false);
         break;
     }
     case BannerKind::Charging:
     case BannerKind::LowBattery: {
         // [A iOS: «Зарядка» в острове] слева — что случилось, справа — процент и батарейка цветом (зелёная — заряжается,
-        // красная — мало); ширина — bannerFit. Батарейка рисуется от −0.86 до +0.88 половины размера — справа ровно на поле
+        // красная — мало); ширина — chargeFit. Батарейка рисуется от −0.86 до +0.88 половины размера — справа ровно на поле
         const bool charging = b.kind == BannerKind::Charging;
         const Color c = charging ? t.green : t.red;
         const float bs = px(t.chargeBattery), bx = r.right() - m - bs * 0.44f;
@@ -2328,21 +2452,25 @@ void Island::drawBanner(ID2D1DeviceContext* d2d, const RectF& r, float q, int id
         wchar_t pct[16];
         swprintf_s(pct, L"%d %%", (int)std::lround(b.level * 100));
         const float pr = bx - bs * 0.43f - px(6), pw = px(60);
-        text(d2d, pct, pr - pw, cy - px(t.titleSize) * 0.62f, pw, t.titleSize, DWRITE_FONT_WEIGHT_SEMI_BOLD, withAlpha(c, a1), true, TextAlign::Trailing, true);
-        text(d2d, charging ? lang::tr(L"Зарядка") : lang::tr(L"Низкий заряд"), r.x + m, cy - px(t.titleSize) * 0.62f, pr - pw - (r.x + m), t.titleSize,
+        // Подписи — как у остальных капсул (capsuleText полужирным)
+        text(d2d, pct, pr - pw, cy - px(t.capsuleText) * 0.62f, pw, t.capsuleText, DWRITE_FONT_WEIGHT_SEMI_BOLD, withAlpha(c, a1), true, TextAlign::Trailing, true);
+        text(d2d, charging ? lang::tr(L"Зарядка") : lang::tr(L"Низкий заряд"), r.x + m, cy - px(t.capsuleText) * 0.62f, pr - pw - (r.x + m), t.capsuleText,
              DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a0), false);
         break;
     }
     case BannerKind::TimerDone: {
-        icon(d2d, IslandIcon::Timer, r.x + m + is * 0.5f, cy, is * 0.75f, withAlpha(t.orange, a0));
+        // Оранжевый таймера (timerOrange) — тот же, что у идущего таймера: дозвенел — цвет не меняется
+        icon(d2d, IslandIcon::Timer, r.x + m + is * 0.5f, cy, is * 0.75f, withAlpha(t.timerOrange, a0));
         const float tx = r.x + m + is + px(12);
-        twoLines(b.text, b.title, tx, r.right() - m - tx, withAlpha(t.orange, 0.9f * a2));
+        twoLines(b.text, b.title, tx, r.right() - m - tx, withAlpha(t.timerOrange, 0.9f * a2));
         break;
     }
     case BannerKind::Shelf: {
-        icon(d2d, IslandIcon::Tray, r.x + m + is * 0.5f, cy, is * 0.7f, white(a0));
-        const float tx = r.x + m + is + px(12);
-        twoLines(lang::tr(L"Полка"), b.text, tx, r.right() - m - tx, white(0.6f * a2));
+        // Как «Положить на полку» (drawDrop): значок на круглом стекле в центре торца, подписи — сразу за ним
+        const RectF g = bannerLead(r);
+        icon(d2d, IslandIcon::Tray, g.cx(), g.cy(), g.w * 0.5f, white(stage(q, 1)));
+        const float tx = g.right() + px(t.textGap);
+        twoLines(lang::tr(L"Полка"), b.text, tx, r.right() - m - tx, white(t.secondary * a2));
         break;
     }
     }

@@ -289,7 +289,7 @@ bool Island::liveTick(double dt) {
 void Island::backdropChanged() {
     // Под плашкой «вживую» стекло окошек видит замёрзший экран, а не рабочий стол: живые обои и видео под ним кадров не будят
     // [аудит 05.11]
-    if (capture_.on && capture_.live && frozenTex_) return;
+    if (capture_.on && capture_.live && frozenTex_ && !placing_) return;
     invalidate();
 }
 

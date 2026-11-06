@@ -352,8 +352,11 @@ private:
     std::vector<RectF> buttonRects(const RectF& r, Page page) const; // кнопки страницы (px содержимого)
     std::array<RectF, 2> runButtons(const RectF& r) const;            // пауза и отмена идущего таймера (и уходящего отменённого)
     std::vector<RectF> bannerButtons(const RectF& r, const Banner& b) const;
-    float bannerFit(const Banner& b) const;  // ширина баннера по содержимому (как его рисует drawBanner), px
-    float dropFit(float h) const;            // ширина приёма файлов высотой h по содержимому, px
+    float chargeFit(const Banner& b) const;  // ширина капсулы «Зарядка» по содержимому (как её рисует drawBanner), px
+    std::wstring dropCount() const;          // подпись «Положить на полку»: сколько файлов (или что с ними будет)
+    float dropFit() const;                   // ширина «Положить на полку» по подписям, px
+    float trayFit(const std::wstring& title, const std::wstring& sub, bool rawSub) const; // значок полки на стекле и две строки
+    RectF bannerLead(const RectF& r) const;  // ведущий элемент баннера (значок, обложка, стекло полки) — iconBanner на поле margin
     std::vector<RectF> tileRects(const RectF& r) const;
     RectF tileAt(const RectF& r, float slot) const;     // плитка на месте slot (у уходящей — её последнее место)
     float shelfStart(const RectF& r) const; // где начинается ряд плиток полки (посередине, если не заполняют)
@@ -618,6 +621,24 @@ private:
     ULONGLONG glyphAt_ = 0;
     float glyphOut0_ = 1, glyphOutA0_ = 1; // с какого размера и яркости прежний символ начал уходить
     void glyphNow(float& scale, float& alpha) const;
+    // Та же смена символа — у остальных значков, что меняются на месте [аудит согласованности 05.11: в плеере символ
+    // перетекал, а у таймера, Caps Lock, «без звука» и в подсказке-сообщении — подменялся в кадр]: прежний (shown) сжимается и
+    // тускнеет за glyphOut, новый (want) растёт из glyphFrom пружиной glyphIn и разгорается glyphFade
+    struct GlyphSwap {
+        int shown = 0;            // какой символ нарисован (состояние)
+        int phase = 0;            // 1 — прежний уходит
+        ULONGLONG at = 0;
+        float out0 = 1, outA0 = 1;
+        Spring scale{1}, alpha{1};
+    };
+    bool glyphSwapTick(GlyphSwap& g, int want, bool visible, double dt);
+    void glyphSwapNow(const GlyphSwap& g, float& scale, float& alpha) const;
+    GlyphSwap runGlyph_, compactTimerGlyph_, capsGlyph_, muteGlyph_, infoGlyph_;
+    // Баннер уведомления обновился на месте (ещё одно от той же программы): прежние заголовок и текст тают и уходят вверх, новые
+    // проявляются снизу — как подписи плеера при смене песни (titleSwap*) [аудит согласованности 05.11: подменялись в кадр]
+    std::wstring noticePrevTitle_, noticePrevBody_;
+    int noticeSwapId_ = 0;
+    Spring noticeSwap_{1};
     RectF pausedArt(const RectF& r, bool compact) const; // обложка сейчас: на паузе — меньше от середины
     float pausedDim(bool compact) const;                 // и во сколько темнее
     // Смена песни в плеере [M IMG_3036]: обложка переворачивается вокруг вертикали (artFlip_: 0 → 1 = 180°, с перелётом);
@@ -714,6 +735,24 @@ private:
         Spring fade{1};
     };
     std::vector<ShelfGhost> shelfGhosts_;
+    // Плитки загрузок: появилась — растёт пружиной tile (downloadAppear_, по ключу загрузки); ушла (закончилась, отменили,
+    // застыла) — тает на своём месте (downloadGhosts_). Что было на виду в прошлом кадре — downloadsSeen_ (ключ, место, имя)
+    struct DownloadGhost {
+        std::wstring name;
+        uint64_t bytes = 0;
+        float slot = 0;
+        Spring fade{1};
+    };
+    struct DownloadSeen {
+        std::wstring key, name;
+        uint64_t bytes = 0;
+        int slot = 0;
+    };
+    std::map<std::wstring, Spring> downloadAppear_;
+    std::vector<DownloadGhost> downloadGhosts_;
+    std::vector<DownloadSeen> downloadsSeen_;
+    bool shelfShownLast_ = false; // полка была открыта в прошлом кадре
+    bool tickDownloadTiles(double dt);
     std::vector<RowGhost> rowGhosts_;
     bool shelfLoaded_ = false;
     std::vector<std::wstring> dropPaths_;
@@ -795,6 +834,7 @@ private:
     bool liveBackdrop_ = false;    // окну дан рабочий стол под ним (place)
     bool liveLogged_ = false;      // кнопки плашки — в журнале (один раз за снимок)
     void backdropChanged() override;
+    bool placing_ = false; // place(): окно встаёт на место — отклик рабочего стола будит кадр всегда
     LiveBar liveBar(const RectF& r) const;
     LiveBar liveBarBuild(const RectF& r) const;
     // Раскладка плашки — по её состоянию; одна и та же нужна десяткам мест за кадр (форма, стекло, кадр, нажатия) — без
