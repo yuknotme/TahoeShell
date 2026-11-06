@@ -353,7 +353,7 @@ private:
     std::array<RectF, 2> runButtons(const RectF& r) const;            // пауза и отмена идущего таймера (и уходящего отменённого)
     std::vector<RectF> bannerButtons(const RectF& r, const Banner& b) const;
     float chargeFit(const Banner& b) const;  // ширина капсулы «Зарядка» по содержимому (как её рисует drawBanner), px
-    RectF peekArt(const RectF& r) const;     // обложка в баннере новой песни — там же и того же размера, что значок уведомления
+    RectF bannerLead(const RectF& r) const;  // ведущий элемент баннера (значок, обложка, стекло полки) — iconBanner на поле margin
     std::vector<RectF> tileRects(const RectF& r) const;
     RectF tileAt(const RectF& r, float slot) const;     // плитка на месте slot (у уходящей — её последнее место)
     float shelfStart(const RectF& r) const; // где начинается ряд плиток полки (посередине, если не заполняют)

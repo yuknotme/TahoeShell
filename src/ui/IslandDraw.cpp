@@ -860,9 +860,9 @@ float Island::chargeFit(const Banner& b) const {
     return std::clamp(need, std::min(px(t.idleWidth), px(t.chargeWidth)), px(t.chargeWidth));
 }
 
-RectF Island::peekArt(const RectF& r) const {
+RectF Island::bannerLead(const RectF& r) const {
     // Ведущий элемент всех баннеров один: iconBanner на поле margin, посередине высоты баннера (значок уведомления, файл
-    // загрузки, обложка новой песни; у снимка — миниатюра той же высоты)
+    // загрузки, обложка новой песни, круглое стекло полки; у снимка — миниатюра той же высоты)
     const auto& t = env_.cfg->theme().island;
     const float is = px(t.iconBanner);
     return RectF{r.x + px(t.margin), (std::round(px(t.bannerHeight)) - is) * 0.5f, is, is};
@@ -1059,16 +1059,17 @@ void Island::glassForLayer(const Layer& l, const RectF& r, float q, std::vector<
         // Запись — «стоп» (стекло красное, как кнопка записи)
         capsule(recordStopButton(r), a, (float)hotGlow_[0].value(), t.red, pressOf(Hit::Button, 0));
     } else if (l.view == View::Drop) {
-        // Круглая стеклянная подложка значка полки (раньше — стекло во всю карточку: «рамка в рамке», выглядело дёшево)
-        // — в центре торца капсулы (концентрично), как в drawDrop
-        const float d = px(t.button), cy = r.h * 0.5f, cx = r.x + cy;
-        item(RectF{cx - d * 0.5f, cy - d * 0.5f, d, d}, d * 0.5f, a * 0.7f, 0.0f);
+        // Круглая стеклянная подложка значка полки (раньше — стекло во всю карточку: «рамка в рамке», выглядело дёшево) —
+        // на месте и размером со значок остальных баннеров (bannerLead), как в drawDrop [05.11: кнопка 32 в торце баннера 72
+        // висела мелкой точкой, подписи стояли левее, чем у соседних баннеров]
+        const RectF g = bannerLead(r);
+        item(g, g.w * 0.5f, a * 0.7f, 0.0f);
     }
     if (l.view == View::Banner) {
         // Баннер «Полка» — тот же значок на стекле, что у «Положить на полку» (одно сообщение — одна раскладка)
         if (const Banner* b = bannerById(l.sub); b && b->kind == BannerKind::Shelf) {
-            const float d = px(t.button), cy = r.h * 0.5f, cx = r.x + cy;
-            item(RectF{cx - d * 0.5f, cy - d * 0.5f, d, d}, d * 0.5f, a * 0.7f, 0.0f);
+            const RectF g = bannerLead(r);
+            item(g, g.w * 0.5f, a * 0.7f, 0.0f);
         }
     }
 }
@@ -1320,7 +1321,7 @@ Island::HeroGeom Island::heroGeom(View v, int sub, const RectF& s) const {
     const bool peek = v == View::Banner;
     const float m = px(t.margin);
     if (peek) {
-        g.art = peekArt(s);
+        g.art = bannerLead(s);
         g.radius = px(t.peekArtRadius);
         g.waveRight = s.right() - m;
         g.waveCy = g.art.cy();
@@ -1608,7 +1609,7 @@ void Island::drawMediaPage(ID2D1DeviceContext* d2d, const RectF& r, float q, boo
     const int n = std::clamp((int)t.waveBars, 1, kMaxBars);
     const float waveW = n * px(t.waveBar) + (n - 1) * px(t.waveGap);
     if (peek) {
-        g.art = peekArt(r);
+        g.art = bannerLead(r);
         g.waveRight = r.right() - m;
         g.waveCy = g.art.cy();
         g.textX = g.art.right() + px(t.textGap);
@@ -2267,13 +2268,14 @@ void Island::drawExpanded(ID2D1DeviceContext* d2d, const RectF& r, float q, Page
 void Island::drawDrop(ID2D1DeviceContext* d2d, const RectF& r, float q) {
     // Файлы над островом: значок полки на круглом стекле (само стекло — в collectGlass), справа заголовок и сколько файлов
     const auto& t = env_.cfg->theme().island;
-    const float m = px(t.margin), d = px(t.button);
+    const float m = px(t.margin);
     const float cy = r.h * 0.5f;
-    // Значок — вместе со своей стеклянной подложкой (stage 1, как у остальных кнопок: круг и значок разом)
+    // Значок — вместе со своей стеклянной подложкой (stage 1, как у остальных кнопок: круг и значок разом); подложка — на месте
+    // значка остальных баннеров (bannerLead), подписи — с той же линии
     const float a = stage(q, 1);
-    const float ix = r.x + cy; // в центре торца капсулы (как стекло в glassForLayer) — там же, где значок у остальных баннеров
-    icon(d2d, IslandIcon::Tray, ix, cy, d * 0.55f, white(a));
-    const float tx = ix + d * 0.5f + px(t.textGap);
+    const RectF g = bannerLead(r);
+    icon(d2d, IslandIcon::Tray, g.cx(), g.cy(), g.w * 0.5f, white(a));
+    const float tx = g.right() + px(t.textGap);
     // Две строки — как у остальных баннеров (bannerTitle / bannerSubtitle): сколько файлов, а пока не знаем — что будет
     const std::wstring count = dropPaths_.empty() ? lang::tr(L"Файлы останутся на полке")
                                                   : lang::plural((long long)dropPaths_.size(), L"объект", L"объекта", L"объектов", L"item", L"items");
@@ -2450,9 +2452,9 @@ void Island::drawBanner(ID2D1DeviceContext* d2d, const RectF& r, float q, int id
     }
     case BannerKind::Shelf: {
         // Как «Положить на полку» (drawDrop): значок на круглом стекле в центре торца, подписи — сразу за ним
-        const float d = px(t.button), ix = r.x + cy;
-        icon(d2d, IslandIcon::Tray, ix, cy, d * 0.55f, white(stage(q, 1)));
-        const float tx = ix + d * 0.5f + px(t.textGap);
+        const RectF g = bannerLead(r);
+        icon(d2d, IslandIcon::Tray, g.cx(), g.cy(), g.w * 0.5f, white(stage(q, 1)));
+        const float tx = g.right() + px(t.textGap);
         twoLines(lang::tr(L"Полка"), b.text, tx, r.right() - m - tx, white(t.secondary * a2));
         break;
     }
