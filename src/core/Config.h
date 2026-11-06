@@ -726,28 +726,20 @@ struct IslandTheme {
     float hudWidth = 220;
     float layoutWidth = 240;
     float hudGap = 12; // подсказка: между значком и полоской или текстом
-    float bannerWidth = 384;
-    float bannerMinWidth = 300; // ширина баннера уведомления — по тексту, от этой до bannerWidth
+    // Три размера острова, как у Dynamic Island: капсула (activeHeight, ширина по содержимому), баннер (cardWidth ×
+    // bannerHeight — уведомление, новая песня, снимок, загрузка, полка, приём файлов, запись) и раскрытая карточка (cardWidth,
+    // высота по странице). Ширина у баннеров и карточек одна — баннер раскрывается в карточку только вниз
+    float cardWidth = 330;
     float bannerHeight = 72;
-    float shotWidth = 384;
-    float shotHeight = 80;
     float chargeWidth = 330;  // «Зарядка»: капсула по содержимому, не шире
     float chargeHeight = 30;
     float chargeBattery = 24; // и батарейка в ней
-    float peekWidth = 330;
-    float peekHeight = 80;
-    float mediaWidth = 330;
     float mediaHeight = 162;
-    float shelfWidth = 400, shelfMinWidth = 330;
     float shelfHeight = 128;
-    float notesWidth = 400;
     float notesRow = 52;
     float notesRows = 3;
-    float timerWidth = 330;
     float timerHeight = 72;
     float pickerHeight = 145;
-    float dropWidth = 300;  // приём файлов: капсула по содержимому, не шире
-    float dropHeight = 56;
     float overflow = 48;
     float hiddenScale = 0.7f;
     float shoulder = 8;
@@ -791,7 +783,7 @@ struct IslandTheme {
     float tabHeight = 28, tabInset = 16, tabSegment = 36, tabThumbInset = 3, tabIcon = 14, tabBadge = 6, headerGap = 10;
     float tabTrack = 0.09f;      // дорожка переключателя — белый столько
     float tabDim = 0.6f;         // значок невыбранной страницы (= secondary)
-    float tabsMaxWidth = 400;    // страниц несколько — одна ширина на все (переключатель не уезжает из-под курсора), не шире
+
     float notesBottom = 8;       // уведомления: поле под последней строкой
     float clearText = 12;
     float clearPad = 12;
@@ -867,7 +859,7 @@ struct IslandTheme {
     float badge = 16;
     float rowIcon = 32;
     float photoBadge = 0.45f, photoBadgeOut = 2, photoBadgeGap = 1.5f;
-    float captureHeight = 56; // запись экрана в острове: высота капсулы
+
     float captureDim = 0.28f, captureTint = 0.22f, captureBorder = 1, captureLabel = 12, captureCorner = 8;
     float captureGrip = 10, captureHandle = 4;
     // Плашка снимка «вживую» [≈ панель снимка экрана macOS, по-Apple]: один ряд-пилюля; поле, высота ряда, промежуток у черты
@@ -898,9 +890,8 @@ struct IslandTheme {
     float livePopContentFrom = 0.55f, livePopContentTo = 0.95f, livePopBlur = 8;
     float livePopOverhang = 70; // окошко под крайней кнопкой выходит за край плашки: запас окна острова по бокам, pt
     float livePopSeam = 6; // окошко над краем острова: переход стекла кнопок в стекло Пункта управления — полоса внутри у края, pt
-    // Лупа у курсора (Kadr): сторона captureLoupeSize pt, увеличение captureLoupeZoom, подпись цвета captureLoupeText;
-    // запись в острове — ширина recordWidth
-    float captureLoupeSize = 120, captureLoupeZoom = 10, captureLoupeText = 11, recordWidth = 236;
+    // Лупа у курсора (Kadr): сторона captureLoupeSize pt, увеличение captureLoupeZoom, подпись цвета captureLoupeText
+    float captureLoupeSize = 120, captureLoupeZoom = 10, captureLoupeText = 11;
     // Распознавание текста: картинка увеличивается в ocrScale раз (мелкий текст экрана Windows читает плохо); запись —
     // кадров в секунду MP4 и GIF, ширина GIF не больше recordGifWidth
     float ocrScale = 2, recordFps = 30, recordGifFps = 15, recordGifWidth = 960;
@@ -914,7 +905,7 @@ struct IslandTheme {
     // [M iOS 27, записи пользователя IMG_3027/3028, × 0.8: плеер iPhone 412 × 203 pt ↔ наш 330 × 162] раскрытый плеер
     float mediaInset = 16, mediaTop = 19, mediaTextGap = 15, mediaTitle = 14, mediaArtist = 14;
     float plateRadius = 12;      // подложки плиток полки и строк уведомлений (не концентрично карточке — как у Apple)
-    float peekArtRadius = 12, shotThumbRadius = 12;
+    float peekArtRadius = 10, shotThumbRadius = 12;
     float iconFill = 1.15f; // значок программы Apple в баннере и строке списка — с полями сетки, один масштаб
     // Таймер iOS 27: выбор времени — линейка (деление на минуту, подписи через 5, указатель посередине), «Запустить таймер»
     // слева внизу, крупное время справа; идёт — капсула: пауза и отмена слева, «Таймер» и время справа
@@ -939,29 +930,17 @@ struct IslandTheme {
         f("hudWidth", hudWidth);
         f("layoutWidth", layoutWidth);
         f("hudGap", hudGap);
-        f("bannerWidth", bannerWidth);
-        f("bannerMinWidth", bannerMinWidth);
+        f("cardWidth", cardWidth);
         f("bannerHeight", bannerHeight);
-        f("shotWidth", shotWidth);
-        f("shotHeight", shotHeight);
         f("chargeWidth", chargeWidth);
         f("chargeHeight", chargeHeight);
         f("chargeBattery", chargeBattery);
-        f("peekWidth", peekWidth);
-        f("peekHeight", peekHeight);
-        f("mediaWidth", mediaWidth);
         f("mediaHeight", mediaHeight);
-        f("shelfWidth", shelfWidth);
-        f("shelfMinWidth", shelfMinWidth);
         f("shelfHeight", shelfHeight);
-        f("notesWidth", notesWidth);
         f("notesRow", notesRow);
         f("notesRows", notesRows);
-        f("timerWidth", timerWidth);
         f("timerHeight", timerHeight);
         f("pickerHeight", pickerHeight);
-        f("dropWidth", dropWidth);
-        f("dropHeight", dropHeight);
         f("overflow", overflow);
         f("hiddenScale", hiddenScale);
         f("shoulder", shoulder);
@@ -1003,7 +982,7 @@ struct IslandTheme {
         f("headerGap", headerGap);
         f("tabTrack", tabTrack);
         f("tabDim", tabDim);
-        f("tabsMaxWidth", tabsMaxWidth);
+
         f("notesBottom", notesBottom);
         f("clearText", clearText);
         f("clearPad", clearPad);
@@ -1087,7 +1066,7 @@ struct IslandTheme {
         f("photoBadge", photoBadge);
         f("photoBadgeOut", photoBadgeOut);
         f("photoBadgeGap", photoBadgeGap);
-        f("captureHeight", captureHeight);
+
         f("captureDim", captureDim);
         f("captureTint", captureTint);
         f("captureBorder", captureBorder);
@@ -1153,7 +1132,7 @@ struct IslandTheme {
         f("captureLoupeSize", captureLoupeSize);
         f("captureLoupeZoom", captureLoupeZoom);
         f("captureLoupeText", captureLoupeText);
-        f("recordWidth", recordWidth);
+
         f("ocrScale", ocrScale);
         f("recordFps", recordFps);
         f("recordGifFps", recordGifFps);

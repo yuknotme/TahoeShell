@@ -849,54 +849,23 @@ std::vector<RectF> Island::bannerButtons(const RectF& r, const Banner& b) const 
     return out;
 }
 
-float Island::bannerFit(const Banner& b) const {
-    // Те же шрифты и отступы, что в drawBanner; у текста — запас 2 px: DirectWrite округляет иначе, и строка уходила в «…»
+float Island::chargeFit(const Banner& b) const {
+    // Те же шрифты и отступы, что в drawBanner; у текста — запас 2 px: DirectWrite округляет иначе, и строка уходила в «…».
+    // «Зарядка» … «100 %» и батарейка: между словом и процентом — не меньше двух полей
     const auto& t = env_.cfg->theme().island;
-    const float m = px(t.margin), lead = 2 * m + px(t.iconBanner) + px(12);
-    auto lines = [&](const std::wstring& main, const std::wstring& second, bool rawMain) {
-        return std::ceil(std::max(textWidth(main, t.bannerTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD, rawMain), textWidth(second, t.bannerSubtitle, DWRITE_FONT_WEIGHT_REGULAR))) + px(2);
-    };
-    auto fit = [&](float need, float most) { return std::clamp(need, px(std::min(t.bannerMinWidth, most)), px(most)); };
-    switch (b.kind) {
-    case BannerKind::Notice: {
-        // заголовок — с местом под «когда» справа (48 + 4), текст — bannerBody
-        const Notice& n = b.notice;
-        const std::wstring title = n.title.empty() ? n.app : n.title;
-        const std::wstring body = t.notifyPreview && !n.body.empty() ? n.body : n.app;
-        const float textW = std::max(textWidth(title, t.bannerTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD) + px(48 + 4), textWidth(body, t.bannerBody, DWRITE_FONT_WEIGHT_REGULAR));
-        return fit(lead + std::ceil(textW) + px(2), t.bannerWidth);
-    }
-    case BannerKind::Download:
-        // справа — две круглые кнопки (8 между ними, концентрично торцу — поле (высота − кнопка) / 2 вместо margin) и 12 до текста
-        return fit(lead + lines(b.text, lang::tr(L"Загрузка завершена") + L" · " + sizeText(b.bytes), true) + 2 * px(t.button) + px(8 + 12) +
-                       std::max(0.0f, (px(t.bannerHeight) - px(t.button)) * 0.5f - m),
-                   t.bannerWidth);
-    case BannerKind::TimerDone: return fit(lead + lines(b.text, b.title, true), t.bannerWidth);
-    case BannerKind::Charging:
-    case BannerKind::LowBattery: {
-        // «Зарядка» … «100 %» и батарейка: между словом и процентом — не меньше двух полей
-        const float label = textWidth(lang::tr(b.kind == BannerKind::Charging ? L"Зарядка" : L"Низкий заряд"), t.capsuleText, DWRITE_FONT_WEIGHT_SEMI_BOLD, false);
-        const float pct = textWidth(L"100 %", t.capsuleText, DWRITE_FONT_WEIGHT_SEMI_BOLD);
-        const float need = 2 * m + std::ceil(label + pct) + px(2) + 2 * m + px(6) + px(t.chargeBattery) * 0.88f;
-        return std::clamp(need, std::min(px(t.idleWidth), px(t.chargeWidth)), px(t.chargeWidth));
-    }
-    default: return px(t.bannerWidth);
-    }
+    const float m = px(t.margin);
+    const float label = textWidth(lang::tr(b.kind == BannerKind::Charging ? L"Зарядка" : L"Низкий заряд"), t.capsuleText, DWRITE_FONT_WEIGHT_SEMI_BOLD, false);
+    const float pct = textWidth(L"100 %", t.capsuleText, DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    const float need = 2 * m + std::ceil(label + pct) + px(2) + 2 * m + px(6) + px(t.chargeBattery) * 0.88f;
+    return std::clamp(need, std::min(px(t.idleWidth), px(t.chargeWidth)), px(t.chargeWidth));
 }
 
-float Island::dropFit(float h) const {
-    const std::wstring count = dropPaths_.empty() ? std::wstring() : lang::plural((long long)dropPaths_.size(), L"объект", L"объекта", L"объектов", L"item", L"items");
-    return trayFit(h, lang::tr(L"Положить на полку"), count, false);
-}
-
-float Island::trayFit(float h, const std::wstring& title, const std::wstring& sub, bool rawSub) const {
-    // Как drawDrop и баннер «Полка»: круглое стекло на поле (h − кнопка) / 2 со всех сторон, textGap, заголовок и подпись, поле
+RectF Island::peekArt(const RectF& r) const {
+    // Ведущий элемент всех баннеров один: iconBanner на поле margin, посередине высоты баннера (значок уведомления, файл
+    // загрузки, обложка новой песни; у снимка — миниатюра той же высоты)
     const auto& t = env_.cfg->theme().island;
-    const float d = px(t.button), e = (h - d) * 0.5f;
-    const float textW = std::max(textWidth(title, t.bannerTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD, false), textWidth(sub, t.bannerSubtitle, DWRITE_FONT_WEIGHT_REGULAR, rawSub));
-    // Справа после текста — поле margin, как у остальных капсул с текстом [было margin + ещё поле торца: справа пустело]
-    const float need = e + d + px(t.textGap) + std::ceil(textW) + px(2) + px(t.margin);
-    return std::clamp(need, std::min(px(t.idleWidth), px(t.dropWidth)), px(t.dropWidth));
+    const float is = px(t.iconBanner);
+    return RectF{r.x + px(t.margin), (std::round(px(t.bannerHeight)) - is) * 0.5f, is, is};
 }
 
 RectF Island::recordStopButton(const RectF& r) const {
@@ -1351,7 +1320,7 @@ Island::HeroGeom Island::heroGeom(View v, int sub, const RectF& s) const {
     const bool peek = v == View::Banner;
     const float m = px(t.margin);
     if (peek) {
-        g.art = RectF{s.x + m, m, px(48), px(48)};
+        g.art = peekArt(s);
         g.radius = px(t.peekArtRadius);
         g.waveRight = s.right() - m;
         g.waveCy = g.art.cy();
@@ -1639,7 +1608,7 @@ void Island::drawMediaPage(ID2D1DeviceContext* d2d, const RectF& r, float q, boo
     const int n = std::clamp((int)t.waveBars, 1, kMaxBars);
     const float waveW = n * px(t.waveBar) + (n - 1) * px(t.waveGap);
     if (peek) {
-        g.art = RectF{r.x + m, m, px(48), px(48)};
+        g.art = peekArt(r);
         g.waveRight = r.right() - m;
         g.waveCy = g.art.cy();
         g.textX = g.art.right() + px(t.textGap);
@@ -2302,14 +2271,13 @@ void Island::drawDrop(ID2D1DeviceContext* d2d, const RectF& r, float q) {
     const float cy = r.h * 0.5f;
     // Значок — вместе со своей стеклянной подложкой (stage 1, как у остальных кнопок: круг и значок разом)
     const float a = stage(q, 1);
-    const float ix = r.x + cy; // в центре торца капсулы (как стекло в glassForLayer и ширина в dropFit)
+    const float ix = r.x + cy; // в центре торца капсулы (как стекло в glassForLayer) — там же, где значок у остальных баннеров
     icon(d2d, IslandIcon::Tray, ix, cy, d * 0.55f, white(a));
     const float tx = ix + d * 0.5f + px(t.textGap);
-    const std::wstring count = dropPaths_.empty() ? std::wstring() : lang::plural((long long)dropPaths_.size(), L"объект", L"объекта", L"объектов", L"item", L"items");
-    // Одна строка — посередине, две — заголовок над счётчиком
-    // Две строки — как у баннеров (bannerTitle / bannerSubtitle); одна — посередине
-    const float titleY = count.empty() ? cy - px(t.bannerTitle) * 0.62f : cy - px(18);
-    text(d2d, lang::tr(L"Положить на полку"), tx, titleY, r.right() - m - tx, t.bannerTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(stage(q, 1)), false);
+    // Две строки — как у остальных баннеров (bannerTitle / bannerSubtitle): сколько файлов, а пока не знаем — что будет
+    const std::wstring count = dropPaths_.empty() ? lang::tr(L"Файлы останутся на полке")
+                                                  : lang::plural((long long)dropPaths_.size(), L"объект", L"объекта", L"объектов", L"item", L"items");
+    text(d2d, lang::tr(L"Положить на полку"), tx, cy - px(18), r.right() - m - tx, t.bannerTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(stage(q, 1)), false);
     text(d2d, count, tx, cy + px(1), r.right() - m - tx, t.bannerSubtitle, DWRITE_FONT_WEIGHT_REGULAR, white(t.secondary * stage(q, 2)), true);
 }
 
@@ -2426,7 +2394,9 @@ void Island::drawBanner(ID2D1DeviceContext* d2d, const RectF& r, float q, int id
         break;
     }
     case BannerKind::Screenshot: {
-        const float th = r.h - 2 * m, tw = th * 16 / 9;
+        // Миниатюра — высотой со значок баннера (поле margin со всех сторон), 16:10 (обрезка по краям): в баннере cardWidth
+        // при 16:9 подпись «Сохранён в «Снимки экрана»» уходила в многоточие
+        const float th = r.h - 2 * m, tw = th * 1.6f;
         const RectF tr{r.x + m, m, tw, th};
         const float rr = px(t.shotThumbRadius);
         // Углы — «непрерывные», как у обложек (art) и самой карточки
@@ -2457,7 +2427,7 @@ void Island::drawBanner(ID2D1DeviceContext* d2d, const RectF& r, float q, int id
     case BannerKind::Charging:
     case BannerKind::LowBattery: {
         // [A iOS: «Зарядка» в острове] слева — что случилось, справа — процент и батарейка цветом (зелёная — заряжается,
-        // красная — мало); ширина — bannerFit. Батарейка рисуется от −0.86 до +0.88 половины размера — справа ровно на поле
+        // красная — мало); ширина — chargeFit. Батарейка рисуется от −0.86 до +0.88 половины размера — справа ровно на поле
         const bool charging = b.kind == BannerKind::Charging;
         const Color c = charging ? t.green : t.red;
         const float bs = px(t.chargeBattery), bx = r.right() - m - bs * 0.44f;

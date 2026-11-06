@@ -86,9 +86,7 @@ const SpringParams& Island::spring(const SpringParams& normal) const {
 
 float Island::contentW() const {
     const auto& t = env_.cfg->theme().island;
-    const float widest = std::max({t.mediaWidth, t.shelfWidth, t.notesWidth, t.timerWidth, t.bannerWidth, t.shotWidth, t.peekWidth,
-                                   t.dropWidth, t.hudWidth, t.layoutWidth, t.chargeWidth, t.compactWidth + 2 * (t.activeHeight + t.bubbleGap),
-                                   t.recordWidth, t.tabsMaxWidth});
+    const float widest = std::max({t.cardWidth, t.hudWidth, t.layoutWidth, t.chargeWidth, t.compactWidth + 2 * (t.activeHeight + t.bubbleGap)});
     // Плашка снимка «вживую» — по подписям кнопок (шире всего остального); окошко прямо под крайней кнопкой выходит за край
     // плашки — запас livePopOverhang по бокам
     return 2.0f * std::ceil(std::max(px(widest + 2 * t.overflow), liveBar(RectF{}).width + px(2 * (t.overflow + t.livePopOverhang))) * 0.5f);
@@ -99,8 +97,7 @@ float Island::contentH() const {
     // Раскрытые страницы — с шапкой (переключатель страниц, «Очистить»)
     const float header = t.tabInset + t.tabHeight + t.headerGap - t.contentTop;
     const float notes = t.contentTop + t.notesRows * t.notesRow + t.notesBottom;
-    const float tallest = std::max({std::max({t.mediaHeight, t.shelfHeight, t.timerHeight, t.pickerHeight, notes}) + header, t.bannerHeight, t.shotHeight,
-                                    t.peekHeight, t.dropHeight, t.captureHeight,
+    const float tallest = std::max({std::max({t.mediaHeight, t.shelfHeight, t.timerHeight, t.pickerHeight, notes}) + header, t.bannerHeight,
                                     // плашка «вживую»: окошки свисают за край острова (+ перелёт пружины и подсказка)
                                     2 * t.liveBarPad + t.liveBarRow + t.livePopOffset + t.livePopMaxHeight + 12});
     return std::ceil(px(tallest + t.overflow));
@@ -133,44 +130,38 @@ Island::Shape Island::shapeFor(View v, int sub) const {
         const float w = std::clamp(need, std::min(px(t.idleWidth), most), most);
         return Shape{2.0f * std::round(w * 0.5f), activeH(), activeH() * 0.5f};
     }
-    // Концентрично («близость к телу»): у капсул ниже круглая кнопка или кольцо на том же поле со всех сторон — угол = половина
-    // высоты (торцы-полукруги), как у панели снимка экрана и записи на Mac и «Зарядки» острова iPhone
+    // Баннеры — одного размера (cardWidth × bannerHeight), как всплывающие виды Dynamic Island: ширина острова не зависит от
+    // того, что случилось, и раскрытая карточка той же ширины растёт из баннера только вниз [пользователь 05.11: «снимок —
+    // маленькая плашка, а новая песня — прям большая»; было 170…384 × 56…80]. Угол — половина высоты (торцы-полукруги,
+    // концентричны значку и круглым кнопкам на поле (высота − кнопка) / 2)
     case View::Drop: {
-        const float h = std::round(px(t.dropHeight));
-        return Shape{2.0f * std::round(dropFit(h) * 0.5f), h, h * 0.5f};
+        const float h = std::round(px(t.bannerHeight));
+        return Shape{even(t.cardWidth), h, h * 0.5f};
     }
     case View::Capture: {
         if (sub == 3) { // плашка «вживую»: по рядам; угол — концентричен капсулам ряда
             const LiveBar bar = liveBar(RectF{});
             return Shape{2.0f * std::round(bar.width * 0.5f), std::round(bar.height), std::min(px(t.liveBarRadius), std::round(bar.height) * 0.5f)};
         }
-        const float h = std::round(px(t.captureHeight)); // запись экрана (sub 2)
-        return Shape{even(t.recordWidth), h, h * 0.5f};
+        const float h = std::round(px(t.bannerHeight)); // запись экрана (sub 2)
+        return Shape{even(t.cardWidth), h, h * 0.5f};
     }
     case View::Banner: {
         const Banner* b = nullptr;
         for (const Banner& x : banners_)
             if (x.id == sub) b = &x;
         const BannerKind k = b ? b->kind : BannerKind::Notice;
-        if (k == BannerKind::Track) return Shape{even(t.peekWidth), std::round(px(t.peekHeight)), px(t.radiusBanner)};
-        if (k == BannerKind::Screenshot) return Shape{even(t.shotWidth), std::round(px(t.shotHeight)), px(t.radiusBanner)};
         if (k == BannerKind::Charging || k == BannerKind::LowBattery) {
+            // «Зарядка» — не баннер, а капсула (как у iPhone): по содержимому
             const float h = std::round(px(t.chargeHeight));
-            return Shape{b ? 2.0f * std::round(bannerFit(*b) * 0.5f) : even(t.chargeWidth), h, h * 0.5f};
+            return Shape{b ? 2.0f * std::round(chargeFit(*b) * 0.5f) : even(t.chargeWidth), h, h * 0.5f};
         }
-        if (k == BannerKind::Shelf) {
-            // Как «Положить на полку»: ширина — по подписям (было всегда dropWidth — справа пусто)
-            const float h = std::round(px(t.dropHeight));
-            return Shape{b ? 2.0f * std::round(trayFit(h, lang::tr(L"Полка"), b->text, true) * 0.5f) : even(t.dropWidth), h, h * 0.5f};
-        }
-        // «Остров 2.0»: ширина — по содержимому (bannerFit — те же шрифты и отступы, что в drawBanner), от bannerMinWidth до
-        // bannerWidth: короткое «Анна — ок» не растягивается на всю ширину
-        const float w = b ? bannerFit(*b) : px(t.bannerWidth);
-        return Shape{2.0f * std::round(w * 0.5f), std::round(px(t.bannerHeight)), px(k == BannerKind::Notice ? t.radiusNotice : t.radiusBanner)};
+        // Остальные — баннер одного размера (как приём файлов выше)
+        return Shape{even(t.cardWidth), std::round(px(t.bannerHeight)), px(k == BannerKind::Notice ? t.radiusNotice : t.radiusBanner)};
     }
     case View::Expanded: {
-        // Страница по содержимому; с шапкой — выше на неё. Страниц несколько — одна ширина на все (самая широкая, не шире
-        // tabsMaxWidth): переключатель в шапке не уезжает из-под курсора при смене страницы, меняется только высота
+        // Страница по содержимому; с шапкой — выше на неё. Ширина у всех страниц одна (cardWidth): переключатель в шапке не
+        // уезжает из-под курсора при смене страницы, меняется только высота
         const Page page = (Page)sub;
         Shape ps = pageShape(page);
         const auto all = pages();
@@ -180,7 +171,7 @@ Island::Shape Island::shapeFor(View v, int sub) const {
             // Шапке нужно место: переключатель, «Очистить», промежуток
             const float clearW = std::ceil(textWidth(lang::trc(L"остров", L"Очистить"), t.clearText, DWRITE_FONT_WEIGHT_SEMI_BOLD, true)) + px(2) + 2 * px(t.clearPad);
             w = std::max(w, tabTrack(RectF{}, (float)all.size()).w + clearW + 2 * px(t.tabInset) + px(t.margin));
-            ps.w = 2.0f * std::round(std::min(w, px(t.tabsMaxWidth)) * 0.5f); // шире — полка и уведомления прокручиваются
+            ps.w = 2.0f * std::round(w * 0.5f);
         }
         if (headerFor(page)) ps.h += headerExtra();
         ps.radius = px(t.radiusExpanded);
@@ -196,33 +187,17 @@ Island::Shape Island::pageShape(Page page) const {
     const auto& t = env_.cfg->theme().island;
     auto even = [this](float v) { return 2.0f * std::round(px(v) * 0.5f); };
     switch (page) {
-    case Page::Media: return Shape{even(t.mediaWidth), std::round(px(t.mediaHeight)), 0};
-    case Page::Shelf: {
-        // Ширина — по плиткам (загрузки и файлы): не уже shelfMinWidth (шапка с «Очистить»), не шире shelfWidth (дальше —
-        // прокрутка). Раньше — всегда shelfWidth: две загрузки в огромном острове
-        const int n = shownDownloads() + (int)shelf_.size();
-        const float need = 2 * t.margin + n * t.tile + std::max(0, n - 1) * t.tileGap;
-        return Shape{even(std::clamp(need, std::min(t.shelfMinWidth, t.shelfWidth), t.shelfWidth)), std::round(px(t.shelfHeight)), 0};
-    }
+    // Все страницы — шириной cardWidth (как баннеры): полка с плитками сверх ширины прокручивается, длинные строки
+    // уведомлений — с многоточием, как в баннере, из которого список раскрывается
+    case Page::Media: return Shape{even(t.cardWidth), std::round(px(t.mediaHeight)), 0};
+    case Page::Shelf: return Shape{even(t.cardWidth), std::round(px(t.shelfHeight)), 0};
     case Page::Timer:
         // [M iOS 27] идёт — капсула timerHeight (угол карточки больше половины высоты — торцы полукругами); не идёт — карточка
         // с линейкой pickerHeight
-        return Shape{even(t.timerWidth), std::round(px(timerTotal_ > 0 || stopwatchOn_ ? t.timerHeight : t.pickerHeight)), 0};
+        return Shape{even(t.cardWidth), std::round(px(timerTotal_ > 0 || stopwatchOn_ ? t.timerHeight : t.pickerHeight)), 0};
     case Page::Notices: {
         const int rows = std::clamp((int)history_.size(), 1, (int)t.notesRows);
-        // Ширина — по самой длинной строке (как drawNoticesPage: поле, значок, 12; заголовок — и место под «когда» 48, текст —
-        // во всю ширину; справа 8 + 8), от shelfMinWidth до notesWidth; запас 2 px на округление DirectWrite
-        float textW = 0;
-        for (const NoticeRow& row : history_) {
-            const std::wstring title = row.n.title.empty() ? row.n.app : row.n.title;
-            const std::wstring body = t.notifyPreview && !row.n.body.empty() ? row.n.body : row.n.app;
-            textW = std::max({textW, textWidth(title, t.rowTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD) + px(48), textWidth(body, t.rowSubtitle, DWRITE_FONT_WEIGHT_REGULAR)});
-        }
-        const float need = px(t.margin) + px(t.rowIcon) + px(12) + std::ceil(textW) + px(2) + px(8 + 8);
-        // Как полка: не уже плеера (shelfMinWidth), не шире общей ширины страниц (notesWidth = tabsMaxWidth) — одна карточка
-        // одной ширины, есть музыка или нет
-        const float w = std::clamp(need, px(std::min(t.shelfMinWidth, t.notesWidth)), px(t.notesWidth));
-        return Shape{2.0f * std::round(w * 0.5f), std::round(px(t.contentTop + rows * t.notesRow + t.notesBottom)), 0};
+        return Shape{even(t.cardWidth), std::round(px(t.contentTop + rows * t.notesRow + t.notesBottom)), 0};
     }
     }
     return Shape{};

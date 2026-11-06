@@ -352,9 +352,8 @@ private:
     std::vector<RectF> buttonRects(const RectF& r, Page page) const; // кнопки страницы (px содержимого)
     std::array<RectF, 2> runButtons(const RectF& r) const;            // пауза и отмена идущего таймера (и уходящего отменённого)
     std::vector<RectF> bannerButtons(const RectF& r, const Banner& b) const;
-    float bannerFit(const Banner& b) const;  // ширина баннера по содержимому (как его рисует drawBanner), px
-    float dropFit(float h) const;            // ширина приёма файлов высотой h по содержимому, px
-    float trayFit(float h, const std::wstring& title, const std::wstring& sub, bool rawSub) const; // значок полки на стекле и две строки
+    float chargeFit(const Banner& b) const;  // ширина капсулы «Зарядка» по содержимому (как её рисует drawBanner), px
+    RectF peekArt(const RectF& r) const;     // обложка в баннере новой песни — там же и того же размера, что значок уведомления
     std::vector<RectF> tileRects(const RectF& r) const;
     RectF tileAt(const RectF& r, float slot) const;     // плитка на месте slot (у уходящей — её последнее место)
     float shelfStart(const RectF& r) const; // где начинается ряд плиток полки (посередине, если не заполняют)
