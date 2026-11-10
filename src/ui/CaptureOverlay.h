@@ -38,6 +38,7 @@ public:
     };
     std::function<void(const Pick&)> onPick;
     std::function<void(const std::wstring& hex)> onColor; // C при лупе: цвет точки под курсором («#RRGGBB»)
+    std::function<void()> onCancel;          // окно закрывают (Alt+F4) — отмена снимка целиком, как Esc у App (cancelCapture)
     bool spaceToggles = true;                // Пробел — область ↔ окно (в режимах записи — нет)
 
     void init(Env env) { env_ = std::move(env); }

@@ -17,6 +17,15 @@ $exe = Join-Path $root 'build\Release\TahoeShell.exe'
 if (-not (Test-Path $exe)) { throw "Нет $exe — сначала .\build.ps1" }
 New-Item -ItemType Directory -Force $Out | Out-Null
 $dest = Join-Path (Resolve-Path $Out).Path 'TahoeShell'
+# Папка пакета каждый раз создаётся заново — прежняя стирается целиком. С «-Out <папка, где лежит сам проект>» (например,
+# …\Documents) $dest оказался бы папкой проекта: её стирать нельзя. Чужую папку с тем же именем — тоже
+if ($dest -eq $root -or $root.StartsWith($dest + '\', [StringComparison]::OrdinalIgnoreCase) -or
+    (Test-Path (Join-Path $dest '.git')) -or (Test-Path (Join-Path $dest 'CMakeLists.txt'))) {
+    throw "Папка пакета $dest — это сам проект (или его часть): её нельзя стирать. Укажите другой -Out."
+}
+if ((Test-Path $dest) -and -not (Test-Path (Join-Path $dest 'TahoeShell.exe')) -and (Get-ChildItem $dest -Force | Select-Object -First 1)) {
+    throw "В $dest уже лежит что-то, не похожее на прежний пакет (нет TahoeShell.exe): стирать не буду. Укажите другой -Out."
+}
 if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }
 New-Item -ItemType Directory -Force $dest | Out-Null
 
@@ -79,6 +88,8 @@ chcp 65001 >nul
 echo TahoeShell: remove autostart, quit and restore the Windows taskbar.
 echo TahoeShell: убрать из автозапуска, закрыть и вернуть панель задач Windows.
 "%~dp0TahoeShell.exe" --autostart off
+rem The administrator helper task (asks Windows for administrator rights once) - only if it exists
+schtasks /query /tn "TahoeShell Elevated" >nul 2>&1 && "%~dp0TahoeShell.exe" --elevated-helper off
 taskkill /im TahoeShell.exe >nul 2>&1
 timeout /t 2 /nobreak >nul
 taskkill /im TahoeShell.exe /f >nul 2>&1
@@ -122,12 +133,15 @@ Set-Content -Encoding UTF8 (Join-Path $dest 'README.txt') $readme
 $all = Get-ChildItem $dest -Recurse -File
 Write-Host ("Пакет: {0} — {1:N0} файлов, {2:N0} МБ" -f $dest, $all.Count, (($all | Measure-Object Length -Sum).Sum / 1MB))
 
-# 5. Архив (tar из Windows: быстрее Compress-Archive на десятках тысяч мелких файлов)
+# 5. Архив (tar из Windows: быстрее Compress-Archive на десятках тысяч мелких файлов). Именно из System32: просто «tar»
+#    из PATH может оказаться tar из Git, а он zip не умеет и молча пишет под именем .zip обычный tar
 if ($Zip) {
     $zipPath = Join-Path (Split-Path $dest) 'TahoeShell.zip'
     if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
+    $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+    if (-not (Test-Path $tar)) { throw "Нет $tar — архив не собрать" }
     Push-Location (Split-Path $dest)
-    try { tar -a -c -f $zipPath TahoeShell } finally { Pop-Location }
+    try { & $tar -a -c -f $zipPath TahoeShell } finally { Pop-Location }
     if ($LASTEXITCODE -ne 0) { throw "tar: ошибка $LASTEXITCODE" }
     Write-Host ("Архив: {0} — {1:N0} МБ" -f $zipPath, ((Get-Item $zipPath).Length / 1MB))
 }

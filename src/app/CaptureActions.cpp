@@ -114,6 +114,22 @@ bool encodeImage(const std::vector<uint8_t>& bgra, UINT w, UINT h, std::vector<u
     return SUCCEEDED(stream->Seek(zero, STREAM_SEEK_SET, nullptr)) && SUCCEEDED(stream->Read(out.data(), (ULONG)out.size(), &read)) && read == out.size();
 }
 
+// Буфер обмена держит другая программа (менеджеры буфера, браузер, удалённый рабочий стол) — обычно миллисекунды: одной
+// попыткой снимок и текст молча не копировались, а остров писал «Скопировано»
+constexpr int kClipboardTries = 8;      // [≈] до 8 попыток…
+constexpr DWORD kClipboardRetryMs = 10; // [≈] …через 10 мс: ~70 мс — короткое ожидание в потоке окон, дольше буфер почти не держат
+bool openClipboardRetry(HWND owner) {
+    for (int i = 0; i < kClipboardTries; ++i) {
+        if (i) Sleep(kClipboardRetryMs);
+        if (OpenClipboard(owner)) return true;
+    }
+    return false;
+}
+
+// Удалось ли последнее App::copyText (оно ничего не возвращает, а App.h — общий): подсказке «скопирован» — только при
+// успехе. Только поток окон
+bool g_textCopied = false;
+
 bool writeFile(const std::wstring& path, const std::vector<uint8_t>& data, bool overwrite) {
     HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, overwrite ? CREATE_ALWAYS : CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) return false;
@@ -259,6 +275,7 @@ void App::captureFrozen(WPARAM tag, std::vector<FrozenScreen>& frames) {
     }
     // Win+Shift+4 и «прошлая область» без прошлой — область «отпустил — снимок» (⌘⇧4; Пробел — окно)
     captureState_ = CaptureState::Choosing;
+    captureOverlay_.onCancel = [this] { cancelCapture(); }; // Alt+F4 — как Esc
     captureOverlay_.spaceToggles = true;
     captureOverlay_.open(std::move(frames), CaptureOverlay::Mode::Area, captureHow_ == 1);
     if (!captureOverlay_.isOpen()) {
@@ -335,11 +352,15 @@ void App::finishCapture(std::vector<uint8_t> bgra, UINT w, UINT h) {
 
 void App::captureSaved(LPARAM lp) {
     std::unique_ptr<CaptureSaved> r(reinterpret_cast<CaptureSaved*>(lp));
-    if (!r || !r->ok) {
-        TLOG("screenshot: file not written");
-        return;
-    }
-    if (!r->png.empty() && OpenClipboard(wnd_)) {
+    if (!r) return;
+    // Файл не записался (папка на отключённом диске или в OneDrive, нет прав, диск полон): раньше — только строка в журнале,
+    // пользователь не узнавал, и в буфер обмена ничего не попадало, хотя картинка готова. Теперь буфер — всё равно, и подсказка
+    if (!r->ok) TLOG("screenshot: file not written");
+    bool copied = false, busy = false;
+    if (!r->png.empty() && !openClipboardRetry(wnd_)) {
+        busy = true;
+        TLOG("screenshot: clipboard busy, not copied");
+    } else if (!r->png.empty()) {
         EmptyClipboard();
         // CF_DIB: 32 бита, строки снизу вверх — так его понимают все
         const size_t stride = (size_t)r->w * 4;
@@ -349,21 +370,36 @@ void App::captureSaved(LPARAM lp) {
                 memcpy(p, &bi, sizeof(bi));
                 for (UINT y = 0; y < r->h; ++y) memcpy(p + sizeof(bi) + stride * (r->h - 1 - y), r->bgra.data() + stride * y, stride);
                 GlobalUnlock(dib);
-                if (!SetClipboardData(CF_DIB, dib)) GlobalFree(dib);
+                if (SetClipboardData(CF_DIB, dib)) copied = true;
+                else GlobalFree(dib);
             }
         }
         if (HGLOBAL png = GlobalAlloc(GMEM_MOVEABLE, r->png.size())) {
             if (void* p = GlobalLock(png)) {
                 memcpy(p, r->png.data(), r->png.size());
                 GlobalUnlock(png);
-                if (!SetClipboardData(RegisterClipboardFormatW(L"PNG"), png)) GlobalFree(png);
+                if (SetClipboardData(RegisterClipboardFormatW(L"PNG"), png)) copied = true;
+                else GlobalFree(png);
             }
         }
         CloseClipboard();
     }
-    if (!r->banner) return; // «вживую», закреплённый снимок: файл и буфер — без нового баннера
+    // «Только в буфер» (captureFolder): файл — временный, для баннера; подпись обещает буфер обмена
+    const bool clipboardOnly = r->banner && r->where == lang::tr(L"Скопирован в буфер обмена");
+    if (!r->ok) {
+        if (r->path.empty()) return; // только в буфер, и картинка не закодировалась — ни файла, ни буфера (журнал выше)
+        // Баннера нет: его файла нет. «Только в буфер» и в буфер попало — пользователь получил, что хотел
+        if (clipboardOnly && copied) island_.showHud(Island::Hud::Info, 0, false, r->where, IslandIcon::Copy);
+        else island_.showHud(Island::Hud::Info, 0, false, lang::tr(L"Не удалось сохранить снимок"), IslandIcon::ShotArea);
+        return;
+    }
+    if (!r->banner) {
+        // «вживую», закреплённый снимок: файл и буфер — без нового баннера; подсказка «Скопировано» уже показана — заменить
+        if (busy) island_.showHud(Island::Hud::Info, 0, false, lang::tr(L"Буфер обмена занят"), IslandIcon::Copy);
+        return;
+    }
     captureSavedForTest_ = r->path;
-    island_.screenshotSaved(r->path, true, r->where);
+    island_.screenshotSaved(r->path, true, busy && clipboardOnly ? lang::tr(L"Буфер обмена занят") : r->where);
 }
 
 bool App::captureTimer(UINT_PTR id) {
@@ -471,6 +507,7 @@ void App::openLive(std::vector<FrozenScreen>& frames) {
     const RECT ir = island_.contentRect();
     for (const FrozenScreen& f : frames)
         if (PtInRect(&f.rect, POINT{(ir.left + ir.right) / 2, ir.top + 2})) island_.captureBackdrop(f.bgra.data(), f.width, f.height, f.rect);
+    captureOverlay_.onCancel = [this] { cancelCapture(); }; // Alt+F4 — закрыть сразу, не шагами Esc
     captureOverlay_.openLive(std::move(frames));
     if (!captureOverlay_.isOpen()) {
         cancelCapture();
@@ -479,7 +516,10 @@ void App::openLive(std::vector<FrozenScreen>& frames) {
     MarkupDoc& doc = captureOverlay_.doc();
     doc.setColor(Island::kLivePalette[std::clamp(liveColor_, 0, 5)]);
     doc.onToast = [this](const std::wstring& text) { island_.liveToast(text); };
-    doc.onCopyText = [this](const std::wstring& text) { copyText(text); };
+    doc.onCopyText = [this](const std::wstring& text) {
+        copyText(text);
+        return g_textCopied;
+    };
     doc.onRecognize = [this](std::vector<uint8_t> px, UINT w, UINT h, WPARAM tag) { recognizeText(std::move(px), w, h, cfg_.theme().island.ocrScale, wnd_, tag); };
     doc.onTranslate = [this](std::vector<std::wstring> lines, WPARAM tag) { translateLines(std::move(lines), wnd_, tag); };
     liveLoadRecents();
@@ -849,6 +889,14 @@ void App::stopRecording() {
 
 void App::recordDone(LPARAM lp) {
     std::unique_ptr<RecordResult> r(reinterpret_cast<RecordResult*>(lp));
+    // Запись кончилась сама (монитор отключили, диск полон, сбой кодировщика), без stopRecording: остров показывал бы
+    // красную точку и время дальше и оставался невидимым для снимков. Итог прошлой записи при уже идущей новой — не трогает
+    if (captureState_ == CaptureState::Recording && !recorder_.running()) {
+        captureState_ = CaptureState::Idle;
+        island_.recordEnded();
+        island_.setCaptureExcluded(false);
+        TLOG("record: ended by itself");
+    }
     if (!r || r->cancelled) return;
     if (!r->ok) {
         TLOG("record: failed: %ls", r->error.c_str());
@@ -857,8 +905,12 @@ void App::recordDone(LPARAM lp) {
     }
     TLOG("record: %ux%u, %.1f s", r->width, r->height, r->seconds);
     recordSavedForTest_ = r->path;
-    // Файл — в буфер обмена (вставить в чат) [≈ Kadr «видео в буфер»]
-    if (systemTouchAllowed() && OpenClipboard(wnd_)) {
+    // Файл — в буфер обмена (вставить в чат) [≈ Kadr «видео в буфер»]. Буфер занят — «только в буфер» об этом и скажет
+    std::wstring where = recordWhere_;
+    if (systemTouchAllowed() && !openClipboardRetry(wnd_)) {
+        TLOG("record: clipboard busy, not copied");
+        if (where == lang::tr(L"Скопирована в буфер обмена")) where = lang::tr(L"Буфер обмена занят");
+    } else if (systemTouchAllowed()) {
         EmptyClipboard();
         const size_t bytes = sizeof(DROPFILES) + (r->path.size() + 2) * sizeof(wchar_t);
         if (HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, bytes)) {
@@ -872,7 +924,7 @@ void App::recordDone(LPARAM lp) {
         }
         CloseClipboard();
     }
-    island_.screenshotSaved(r->path, true, recordWhere_);
+    island_.screenshotSaved(r->path, true, where);
 }
 
 // ───────────────────────────── закреплённые снимки, текст ─────────────────────────────
@@ -947,17 +999,23 @@ void App::exportShot(std::vector<uint8_t> bgra, UINT w, UINT h, std::wstring pat
 }
 
 void App::copyText(const std::wstring& text) {
+    g_textCopied = false;
     if (!systemTouchAllowed()) {
         copiedForTest_ = text; // самопроверка: буфер обмена пользователя не трогаем
+        g_textCopied = true;
         return;
     }
-    if (!OpenClipboard(wnd_)) return;
+    if (!openClipboardRetry(wnd_)) {
+        TLOG("clipboard: busy, text not copied");
+        return;
+    }
     EmptyClipboard();
     if (HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, (text.size() + 1) * sizeof(wchar_t))) {
         if (void* p = GlobalLock(h)) {
             memcpy(p, text.c_str(), (text.size() + 1) * sizeof(wchar_t));
             GlobalUnlock(h);
-            if (!SetClipboardData(CF_UNICODETEXT, h)) GlobalFree(h);
+            if (SetClipboardData(CF_UNICODETEXT, h)) g_textCopied = true;
+            else GlobalFree(h);
         }
     }
     CloseClipboard();
@@ -982,7 +1040,8 @@ void App::textFound(WPARAM tag, LPARAM lp) {
             island_.showHud(Island::Hud::Info, 0, false, lang::tr(L"Текст не найден"));
         } else {
             copyText(text);
-            island_.showHud(Island::Hud::Info, 0, false, lang::tr(scan->lines.empty() ? L"QR-код скопирован" : L"Текст скопирован"));
+            island_.showHud(Island::Hud::Info, 0, false,
+                            lang::tr(!g_textCopied ? L"Буфер обмена занят" : scan->lines.empty() ? L"QR-код скопирован" : L"Текст скопирован"));
         }
         return;
     }
@@ -999,7 +1058,7 @@ void App::translated(WPARAM tag, LPARAM lp) {
 
 void App::captureColor(const std::wstring& hex) {
     copyText(hex);
-    island_.showHud(Island::Hud::Info, 0, false, lang::trf(L"Цвет {0} скопирован", {hex}), IslandIcon::Copy);
+    island_.showHud(Island::Hud::Info, 0, false, g_textCopied ? lang::trf(L"Цвет {0} скопирован", {hex}) : lang::tr(L"Буфер обмена занят"), IslandIcon::Copy);
 }
 
 } // namespace tahoe

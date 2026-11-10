@@ -119,8 +119,43 @@ std::vector<AudioOutput> DeviceLists::outputs() const {
     return outputs_;
 }
 
+void CALLBACK DeviceLists::onWlanNotify(PWLAN_NOTIFICATION_DATA data, PVOID ctx) {
+    if (!data || data->NotificationSource != WLAN_NOTIFICATION_SOURCE_ACM) return;
+    switch (data->NotificationCode) {
+    case wlan_notification_acm_scan_complete:
+    case wlan_notification_acm_scan_fail:
+    case wlan_notification_acm_connection_complete:
+    case wlan_notification_acm_disconnected: break;
+    default: return;
+    }
+    auto* self = static_cast<DeviceLists*>(ctx);
+    {
+        std::lock_guard lock(self->mutex_);
+        self->want_ |= kWifiRefresh;
+    }
+    self->cv_.notify_all();
+}
+
 void DeviceLists::worker() {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    // WlanScan только просит драйвер просканировать эфир, ответ — позже; а список читался сразу после него (старый кэш
+    // Windows) и больше не обновлялся, пока панель Wi-Fi не откроют снова: новые сети не появлялись, «Поиск сетей…»
+    // висел, после подключения отметка оставалась на прежней сети. Теперь служба слушает WLAN (сканирование закончено
+    // или не удалось, подключились, отключились) и по этим событиям перечитывает список — без нового сканирования.
+    // Обратный вызов приходит в потоке пула WLAN — он только ставит бит в want_ под замком.
+    HANDLE wlanNotify = nullptr;
+    {
+        DWORD ver = 0;
+        if (WlanOpenHandle(2, nullptr, &ver, &wlanNotify) == ERROR_SUCCESS) {
+            const DWORD r = WlanRegisterNotification(wlanNotify, WLAN_NOTIFICATION_SOURCE_ACM, TRUE, &DeviceLists::onWlanNotify,
+                                                     this, nullptr, nullptr);
+            if (r != ERROR_SUCCESS) {
+                TLOG("devices: WlanRegisterNotification -> %lu", r);
+                WlanCloseHandle(wlanNotify, nullptr);
+                wlanNotify = nullptr;
+            }
+        } else wlanNotify = nullptr; // служба WLAN не запущена (ПК без Wi-Fi) — уведомлений нет
+    }
     for (;;) {
         int want = 0;
         std::vector<std::pair<int, std::wstring>> jobs;
@@ -148,7 +183,9 @@ void DeviceLists::worker() {
                     TLOG("devices: wifi connect '%s' -> %lu", narrow(arg).c_str(), r);
                     WlanCloseHandle(h, nullptr);
                 }
-                want |= 1 << WiFi;
+                // Перечитать без сканирования (сканирование мешает подключению); новое состояние принесёт
+                // connection_complete от службы WLAN
+                want |= kWifiRefresh;
             } else if (kind == 2) {
                 ComPtr<IPolicyConfig> policy;
                 if (SUCCEEDED(CoCreateInstance(kPolicyConfigClient, nullptr, CLSCTX_ALL, __uuidof(IPolicyConfig), (void**)&policy))) {
@@ -160,6 +197,10 @@ void DeviceLists::worker() {
         if (want & (1 << WiFi)) {
             readWifi(true);
             PostMessageW(notify_, WM_APP_DEVICES, WiFi, 0);
+        } else if (want & kWifiRefresh) {
+            // Событие WLAN: окну — только если список правда изменился (Windows сама сканирует эфир в фоне, и
+            // каждое такое сканирование будило бы окно зря)
+            if (readWifi(false)) PostMessageW(notify_, WM_APP_DEVICES, WiFi, 0);
         }
         if (want & (1 << Bluetooth)) {
             readBluetooth();
@@ -170,14 +211,19 @@ void DeviceLists::worker() {
             PostMessageW(notify_, WM_APP_DEVICES, Audio, 0);
         }
     }
+    if (wlanNotify) {
+        // Без замка mutex_: отписка ждёт, пока идущий обратный вызов (он берёт mutex_) закончится
+        WlanRegisterNotification(wlanNotify, WLAN_NOTIFICATION_SOURCE_NONE, TRUE, nullptr, nullptr, nullptr, nullptr);
+        WlanCloseHandle(wlanNotify, nullptr);
+    }
     CoUninitialize();
 }
 
-void DeviceLists::readWifi(bool scan) {
+bool DeviceLists::readWifi(bool scan) {
     std::vector<WifiNetwork> out;
     HANDLE h = nullptr;
     DWORD ver = 0;
-    if (WlanOpenHandle(2, nullptr, &ver, &h) != ERROR_SUCCESS) return;
+    if (WlanOpenHandle(2, nullptr, &ver, &h) != ERROR_SUCCESS) return false;
     PWLAN_INTERFACE_INFO_LIST ifs = nullptr;
     if (WlanEnumInterfaces(h, nullptr, &ifs) == ERROR_SUCCESS && ifs) {
         for (DWORD i = 0; i < ifs->dwNumberOfItems; ++i) {
@@ -215,8 +261,14 @@ void DeviceLists::readWifi(bool scan) {
         if (a.profile.empty() != b.profile.empty()) return !a.profile.empty();
         return a.signal > b.signal;
     });
+    const auto same = [](const WifiNetwork& a, const WifiNetwork& b) {
+        return a.ssid == b.ssid && a.profile == b.profile && a.signal == b.signal && a.secured == b.secured &&
+               a.connected == b.connected && IsEqualGUID(a.iface, b.iface);
+    };
     std::lock_guard lock(mutex_);
+    const bool changed = !std::equal(out.begin(), out.end(), wifi_.begin(), wifi_.end(), same);
     wifi_ = std::move(out);
+    return changed;
 }
 
 void DeviceLists::readBluetooth() {

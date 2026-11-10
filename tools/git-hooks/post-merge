@@ -1,0 +1,6 @@
+#!/bin/sh
+# После слияния ветки в main (git merge, git pull): то же, что post-commit после обычного коммита — отправить на GitHub и
+# выпустить (docs/architecture.md → «GitHub и обновления»). Слияние post-commit не вызывает (ни перемоткой вперёд, ни
+# своим коммитом слияния), и раньше после него приходилось отправлять и выпускать руками.
+# Выпуск без сборки: TAHOE_NO_RELEASE=1 git merge …
+exec "$(dirname "$0")/post-commit"

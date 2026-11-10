@@ -15,6 +15,8 @@
 #include "ui/GenieEffect.h"
 #include "ui/MenuModel.h"
 
+#include <map>
+
 namespace tahoe {
 
 class MenuController;
@@ -117,6 +119,7 @@ public:
     void destroy();
     void applyConfig();
     void liveChanged() { markDirty(); } // размер поменяли в памяти (ползунок настроек тянут) — перерисовать
+    // Только после пересоздания фонов (App::checkMonitors): области на прежних фонах забываются
     void setMonitor(const MonitorInfo& monitor, Backdrop* backdrop);
     void reloadPinned(); // dock.json сменил другой Dock (на другом мониторе): закреплённые заново, миниатюры окон — как были
     // Окно — этого Dock: его миниатюра, картинка «Джинна» (в пути, наготове, в значке)
@@ -394,6 +397,9 @@ private:
     ColorLayer colorLayer_;
     Backdrop* backdrop_ = nullptr;
     int backdropRegion_ = -1;
+    std::map<Backdrop*, int> backdropRegions_; // область стекла на каждом фоне, где Dock уже был
+    void useBackdrop(Backdrop* backdrop);
+    void changeMonitor(const MonitorInfo& monitor, Backdrop* backdrop);
     AppBar appBar_;
     DockStore store_;
     std::vector<std::unique_ptr<DockItem>> items_;
@@ -406,6 +412,10 @@ private:
     float hoverX_ = 0, hoverY_ = 0;
     int hoverIndex_ = -1;
     int pressIndex_ = -1;
+    // Нажатый значок: номер pressIndex_ сдвигается, когда значки вставляют или удаляют, пока кнопку держат, —
+    // перед использованием номер пересчитывается по нему (syncPressIndex)
+    DockItem* pressItem_ = nullptr;
+    void syncPressIndex();
     POINT pressPt_{};
     DockItem* dragItem_ = nullptr;   // перетаскиваемая иконка
     DockItem* landingItem_ = nullptr; // отпущенная над Dock иконка, которая летит на место

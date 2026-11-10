@@ -91,6 +91,8 @@ public:
     // Для MenuController
     int titleAt(POINT screen) const;
     int titleCount() const { return (int)titles_.size(); }
+    // Заголовок index на экране: не поместившимся раскладка не досталась (x = 0, w = 0) — стрелки их пропускают
+    bool titleVisible(int index) const { return index >= 0 && index < (int)slots_.size() && slots_[index].layout; }
     const std::wstring& testClockText() const { return clockText_; } // самопроверка: часы на языке интерфейса
     RECT titleScreenRect(int index) const;
     LONG screenBottom() const { return monitor_.rect.top + (LONG)height_; }

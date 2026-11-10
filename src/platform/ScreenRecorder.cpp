@@ -983,6 +983,9 @@ void recordThread(std::shared_ptr<Session> sp) {
         r->seconds = (double)s->stopRel() / kSecond;
         r->width = s->outW;
         r->height = s->outH;
+    } else if (finalized && r->cancelled) {
+        // Отмена пришла, когда файл уже дописан (Finalize/Commit прошли): он целый — не удалять запись пользователя
+        TLOG("record: cancelled after the file was finished, file kept");
     } else {
         // недописанный файл не оставлять (сам он отпускается чуть позже закрытия кодировщика)
         for (int i = 0; i < 20 && !DeleteFileW(s->req.path.c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND; ++i) Sleep(25);
@@ -1019,7 +1022,9 @@ struct ScreenRecorder::Impl {
 ScreenRecorder::ScreenRecorder() : impl_(std::make_unique<Impl>()) {}
 
 ScreenRecorder::~ScreenRecorder() {
-    cancel();
+    // Остановить, а не отменить: потоки ниже всё равно дожидаемся (reap — join), а отмена при выходе оболочки (App ждёт
+    // finish не дольше 4 с; медленный диск, OneDrive) пропускала Finalize и удаляла запись, которую почти дописали
+    stop();
     std::lock_guard lock(impl_->m);
     impl_->reap(true);
 }

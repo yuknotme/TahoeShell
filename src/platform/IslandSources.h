@@ -73,7 +73,7 @@ public:
 
 private:
     void worker();
-    State scan();
+    State scan(std::vector<DWORD>& pids); // pids — процессы «работающих» программ без пакета (ждать их выхода)
     HWND notify_ = nullptr;
     std::thread thread_;
     HANDLE stop_ = nullptr;

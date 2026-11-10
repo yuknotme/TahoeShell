@@ -27,6 +27,10 @@ using St = ControlStyle;
 // кнопки-действия и простые переключатели — все три: 1×1, 2×1 и 2×2 (как «Заблокировать экран» на Mac)
 const std::vector<ControlInfo> kCatalog = {
     {ControlId::Battery, "battery", L"Аккумулятор", nullptr, "battery", "battery.100", St::Battery, CS::Medium, CS::Medium, S | M, true},
+    // Не из macOS как элемент (у Mac заряд трекпада — в меню Bluetooth и в виджете «Аккумуляторы»), просьба пользователя:
+    // трекпад Apple с драйвером MagicTrackpad2ForWindows, заряд — от помощника администратора
+    {ControlId::TrackpadBattery, "trackpadBattery", L"Аккумулятор трекпада", L"Трекпад", "battery", "rectangle.and.hand.point.up.left.fill",
+     St::Toggle, CS::Medium, CS::Medium, M | L, false},
     {ControlId::LockScreen, "lockScreen", L"Заблокировать экран", nullptr, "lock", "lock.display", St::Button, CS::Small, CS::Small, S | M | L, false},
     {ControlId::ScreenSaver, "screenSaver", L"Запустить заставку", nullptr, "lock", "sparkles.tv", St::Button, CS::Small, CS::Small, S | M | L, false},
     {ControlId::DisplaySleep, "displaySleep", L"Перевести дисплей в режим сна", L"Сон дисплея", "lock", "powersleep", St::Button, CS::Small,
@@ -279,6 +283,7 @@ bool Controls::available(ControlId id) const {
     case ControlId::Ethernet: return svc_.net && !svc_.net->state().ethernet.empty();
     case ControlId::Display: return svc_.brightness && svc_.brightness->supported();
     case ControlId::Sound: return svc_.audio != nullptr;
+    case ControlId::TrackpadBattery: return svc_.trackpadBattery && svc_.trackpadBattery().first >= 0;
     default: return true;
     }
 }
@@ -321,6 +326,12 @@ std::wstring Controls::subtitle(ControlId id) const {
         if (!p.hasBattery) return L"От сети";
         return lang::percent(p.percent);
     }
+    case ControlId::TrackpadBattery: {
+        // Ответа ещё нет или трекпада нет (выключен, другой драйвер, помощник администратора не создан) — «Нет данных»
+        const auto [level, charging] = svc_.trackpadBattery ? svc_.trackpadBattery() : std::pair{-1, false};
+        if (level < 0) return L"Нет данных";
+        return charging ? lang::percent(level) + L" · " + lang::tr(L"Заряжается") : lang::percent(level);
+    }
     default: break;
     }
     const ControlInfo* c = controlInfo(id);
@@ -360,6 +371,7 @@ bool Controls::leavesPanel(ControlId id) const {
     case ControlId::QuickNote: case ControlId::ShowDesktop: case ControlId::TileLeftRight: case ControlId::TileQuarters:
     case ControlId::TileLeftQuarters: case ControlId::PrintCenter: case ControlId::Alarm: case ControlId::Stopwatch:
     case ControlId::Timer: case ControlId::Accessibility: case ControlId::Battery: case ControlId::SystemStats:
+    case ControlId::TrackpadBattery:
         return true;
     default: return false;
     }
@@ -432,6 +444,7 @@ bool Controls::perform(ControlId id) {
     case ControlId::Accessibility: openShellPath(L"ms-settings:easeofaccess"); break;
     // «Мониторинг системы» у Mac — программа; у Windows — Диспетчер задач
     case ControlId::SystemStats: launchApp(L"taskmgr.exe"); break;
+    case ControlId::TrackpadBattery: openShellPath(L"ms-settings:devices-touchpad"); break;
     case ControlId::Battery: openShellPath(sys::powerState().hasBattery ? L"ms-settings:batterysaver" : L"ms-settings:powersleep"); break;
     case ControlId::Magnifier: sys::setMagnifier(!isOn(id)); refresh(); return true;
     case ControlId::Narrator: sys::toggleNarrator(); refresh(); return true;

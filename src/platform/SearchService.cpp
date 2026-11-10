@@ -382,13 +382,15 @@ struct Calc {
             ok = false;
             return 0;
         }
+        // Запятая — десятичная или разряды, как у конвертера (convert::parseNumber): «1,000,000+1» — не 2
         std::wstring s;
-        while (iswdigit(*p) || *p == L'.' || *p == L',') s += *p == L',' ? L'.' : *p, ++p;
-        if (s.empty()) {
+        while (iswdigit(*p) || *p == L'.' || *p == L',') s += *p, ++p;
+        double v = 0;
+        if (s.empty() || !convert::parseNumber(s, v)) {
             ok = false;
             return 0;
         }
-        return _wtof(s.c_str());
+        return v;
     }
     double factor() {
         double v = number();
@@ -535,6 +537,7 @@ void SearchService::start(HWND notify) {
     }
     loadUsage();
     thread_ = std::thread([this] { worker(); });
+    ratesThread_ = std::thread([this] { ratesWorker(); });
 }
 
 void SearchService::stop() {
@@ -543,7 +546,11 @@ void SearchService::stop() {
         quit_ = true;
     }
     cv_.notify_all();
+    // Загрузка курсов идёт — обрываем запрос (иначе выход ждал бы ответа сети)
+    ratesCancel_ = true;
+    convert::cancelFetch();
     if (thread_.joinable()) thread_.join();
+    if (ratesThread_.joinable()) ratesThread_.join();
 }
 
 void SearchService::refreshApps() {
@@ -592,7 +599,7 @@ std::vector<SearchItem> SearchService::quick(const std::wstring& query) const {
         out.push_back(it);
     }
     if (convert::ratesStale()) {
-        // Курсы — в потоке поиска (сеть); в этот раз валюта — по старым, если они есть
+        // Курсы — в потоке курсов (сеть, ratesWorker); в этот раз валюта — по старым, если они есть
         bool currencyWords = false;
         for (wchar_t c : q) currencyWords |= wcschr(L"$€£¥₽₸₴", c) != nullptr;
         const std::wstring low = fold(q);
@@ -858,24 +865,16 @@ std::vector<SearchItem> SearchService::takeFiles(uint64_t generation) {
 void SearchService::worker() {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     uint64_t handled = 0;
-    // Курсы валют для конвертера: из файла — сразу, устарели — загрузить, когда поток свободен (после списка программ)
-    convert::loadCachedRates();
-    if (convert::ratesStale()) {
-        std::lock_guard lock(mutex_);
-        wantRates_ = true;
-    }
     for (;;) {
-        bool apps = false, rates = false;
+        bool apps = false;
         std::wstring q;
         uint64_t gen = 0;
         {
             std::unique_lock lock(mutex_);
-            cv_.wait(lock, [&] { return quit_ || wantApps_ || wantRates_ || fileGen_ != handled; });
+            cv_.wait(lock, [&] { return quit_ || wantApps_ || fileGen_ != handled; });
             if (quit_) break;
             apps = wantApps_;
             wantApps_ = false;
-            rates = wantRates_ && !apps && fileGen_ == handled; // сначала то, чего ждут сейчас
-            if (rates) wantRates_ = false;
             if (fileGen_ != handled) {
                 q = fileQuery_;
                 gen = fileGen_;
@@ -910,7 +909,6 @@ void SearchService::worker() {
             appsTime_ = GetTickCount64();
             TLOG("search: %zu apps, %zu settings panes, %zu system items", apps_.size(), panes_.size(), system_.size());
         }
-        if (rates) convert::fetchRates();
         if (gen) {
             handled = gen;
             // Небольшая пауза: пока пользователь печатает, старые запросы не запускаем
@@ -927,6 +925,27 @@ void SearchService::worker() {
         }
     }
     CoUninitialize();
+}
+
+void SearchService::ratesWorker() {
+    // Курсы валют для конвертера: из файла — сразу, устарели — загрузить. Один поток — одна загрузка за раз; пока
+    // курсов нет, конвертер валют просто молчит, следующий запрос — уже с ними
+    convert::loadCachedRates();
+    const bool stale = convert::ratesStale();
+    {
+        std::lock_guard lock(mutex_);
+        if (stale) wantRates_ = true;
+    }
+    for (;;) {
+        {
+            std::unique_lock lock(mutex_);
+            cv_.wait(lock, [&] { return quit_ || wantRates_; });
+            if (quit_) break;
+            wantRates_ = false;
+        }
+        // Пока шла прошлая загрузка, могли спросить ещё раз — уже свежие курсы второй раз не грузим
+        if (convert::ratesStale()) convert::fetchRates(ratesCancel_);
+    }
 }
 
 // Ярлык «Пуска» ведёт на документ, а не на программу: инструкция PDF, справка .chm, «Прочти меня», ссылка на сайт
@@ -993,6 +1012,7 @@ std::vector<SearchItem> SearchService::enumerateApps() {
                         const std::wstring stem = lower(p.stem().wstring());
                         // Имя и описание exe — только если это сама программа, а не её «хозяин» с параметрами
                         if (!genericExe(stem) && !(hostExe(stem) && !args.empty())) {
+                            it.exe = path;
                             addAlias(it, p.stem().wstring());
                             addAlias(it, neutralVersionString(path, L"FileDescription"));
                             addAlias(it, neutralVersionString(path, L"ProductName"));
@@ -1045,7 +1065,8 @@ std::vector<SearchItem> SearchService::searchFiles(const std::wstring& query, ui
     // Индекс поиска Windows напрямую (все проиндексированные места, по имени, потом по содержимому); его нет — как раньше,
     // выдача поиска Проводника по папке пользователя
     if (fileindex::search(q, out, [&] { return fileGen_ != generation; })) return out;
-    out.clear();
+    // Индекса нет: найденное своим обходом папок (fileindex) остаётся, поиск Проводника — к нему, без повторов
+    const size_t crawled = out.size();
     wchar_t profile[MAX_PATH] = {};
     GetEnvironmentVariableW(L"USERPROFILE", profile, MAX_PATH);
     // Индекс поиска Windows через шелл: та же выдача, что у поиска Проводника, только по папке пользователя
@@ -1061,7 +1082,8 @@ std::vector<SearchItem> SearchService::searchFiles(const std::wstring& query, ui
         PWSTR name = nullptr, path = nullptr;
         SFGAOF attrs = 0;
         child->GetAttributes(SFGAO_FOLDER, &attrs);
-        if (SUCCEEDED(child->GetDisplayName(SIGDN_NORMALDISPLAY, &name)) && SUCCEEDED(child->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+        if (SUCCEEDED(child->GetDisplayName(SIGDN_NORMALDISPLAY, &name)) && SUCCEEDED(child->GetDisplayName(SIGDN_FILESYSPATH, &path)) &&
+            std::none_of(out.begin(), out.begin() + (ptrdiff_t)crawled, [&](const SearchItem& o) { return !_wcsicmp(o.target.c_str(), path); })) {
             SearchItem it;
             it.kind = (attrs & SFGAO_FOLDER) ? SearchItem::Kind::Folder : SearchItem::Kind::File;
             it.title = name;

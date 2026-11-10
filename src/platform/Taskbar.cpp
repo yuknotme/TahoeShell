@@ -76,8 +76,11 @@ bool Taskbar::isTaskbarWindow(HWND hwnd) const {
 
 void Taskbar::restore() {
     if (!hidden_) return;
-    restoreFromDisk();
+    // «Больше не прячем» — до возврата: Проводник в ответ на выключение автоскрытия рассылает WM_SETTINGCHANGE, и оно может
+    // прийти прямо внутри ABM_SETSTATE (поток ждёт ответа и разбирает присланное). Пока hidden_ был true, обработчик
+    // (enforceAutoHide) включал автоскрытие обратно — после выхода панель задач оставалась с автоскрытием
     hidden_ = false;
+    restoreFromDisk();
 }
 
 bool Taskbar::needsRestore() { return fileExists(statePath()); }
@@ -86,7 +89,10 @@ void Taskbar::restoreFromDisk() {
     bool ok = false;
     std::string saved = readFileUtf8(statePath(), &ok);
     bool wasAutoHide = ok && saved.find("autohide=1") != std::string::npos;
-    setAutoHide(wasAutoHide);
+    // Файла состояния нет — автоскрытие включали не мы (панель уже вернули или ещё не прятали): его не трогаем, только
+    // показываем окна. Раньше тут оно выключалось «по умолчанию»: падение после возврата панели или --restore-taskbar
+    // при закрытой оболочке отнимали у пользователя его собственное автоскрытие (и новая оболочка запоминала «выключено»)
+    if (ok) setAutoHide(wasAutoHide);
     // Поверх всех — обратно: пока работал TahoeShell, окно панели опускалось вниз (см. TrayHost::ensureFirst)
     forEachTaskbar([](HWND h) {
         ShowWindow(h, SW_SHOWNA);

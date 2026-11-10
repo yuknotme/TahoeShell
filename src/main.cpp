@@ -303,8 +303,10 @@ HWND findChildWindow(DWORD pid) {
 
 // Ждём выхода рабочего процесса. Если он перестал отвечать (поток окон не берёт сообщения) дольше
 // kHangMs — пишем отчёт (стеки потоков, дамп) и завершаем его: watchdog перезапустит, а панели не
-// останутся замёрзшими
-DWORD waitChild(const PROCESS_INFORMATION& pi) {
+// останутся замёрзшими. quitHung — завис, уже начав выход по просьбе пользователя (отметка quitMarkName из
+// App::shutdown): такой не перезапускать
+DWORD waitChild(const PROCESS_INFORMATION& pi, bool& quitHung) {
+    quitHung = false;
     constexpr ULONGLONG kHangMs = 8000;
     bool responded = false; // пока процесс запускается, окна ещё нет — это не зависание
     ULONGLONG hungSince = 0;
@@ -324,7 +326,13 @@ DWORD waitChild(const PROCESS_INFORMATION& pi) {
         if (misses++ == 0) hungSince = now;
         // Несколько промахов подряд и время: сон компьютера между проверками зависанием не считается
         if (misses >= 3 && now - hungSince >= kHangMs) {
-            TLOG("watchdog: child not responding for %llu ms - writing hang report and restarting", now - hungSince);
+            // Отметку смотрим, пока процесс жив: с его завершением событие исчезает
+            if (HANDLE mark = OpenEventW(SYNCHRONIZE, FALSE, quitMarkName(pi.dwProcessId).c_str())) {
+                quitHung = true;
+                CloseHandle(mark);
+            }
+            TLOG("watchdog: child not responding for %llu ms%s - writing hang report and %s", now - hungSince,
+                 quitHung ? " while quitting" : "", quitHung ? "ending it (no restart)" : "restarting");
             writeHangReport(pi.hProcess, pi.dwProcessId, appDataDir() + L"\\hang-log.txt", appDataDir() + L"\\hang.dmp");
             TerminateProcess(pi.hProcess, kExitHung);
             WaitForSingleObject(pi.hProcess, 5000);
@@ -362,7 +370,8 @@ int runWatchdog(const Args& args) {
             break;
         }
         CloseHandle(pi.hThread);
-        const DWORD code = waitChild(pi);
+        bool quitHung = false;
+        const DWORD code = waitChild(pi, quitHung);
         CloseHandle(pi.hProcess);
         if (code == 0) break; // обычный выход
         if (code == kExitRestart) {
@@ -379,8 +388,13 @@ int runWatchdog(const Args& args) {
         sysover::restoreAll();      // баннеры уведомлений Windows (перезапущенный экземпляр выключит их снова)
         // Журнал упавшего экземпляра — рядом: перезапущенный начнёт log.txt заново
         CopyFileW((appDataDir() + L"\\log.txt").c_str(), (appDataDir() + L"\\log-crash.txt").c_str(), FALSE);
-        // Перезапускаем только после настоящего падения (код исключения), не после «Снять задачу»
+        // Перезапускаем только после настоящего падения (код исключения), не после «Снять задачу». И не после зависания при
+        // выходе, который просил пользователь («Выйти»): панель задач и остальное выше уже возвращены — оболочку закрывали
         if (code < 0xC0000000u) break;
+        if (quitHung) {
+            TLOG("watchdog: child hung while quitting - not restarting");
+            break;
+        }
         ULONGLONG now = GetTickCount64();
         crashes.push_back(now);
         crashes.erase(std::remove_if(crashes.begin(), crashes.end(), [&](ULONGLONG t) { return now - t > 60000; }), crashes.end());

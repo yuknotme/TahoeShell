@@ -37,6 +37,7 @@ protected:
     void drawBody(ID2D1DeviceContext* d2d, float a) override;
     bool bodyMouse(UINT msg, POINT p) override;
     bool bodyTick(double dt) override;
+    void onCaptureLost() override;
 
 private:
     void layout();

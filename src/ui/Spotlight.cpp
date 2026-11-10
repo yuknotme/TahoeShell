@@ -697,7 +697,8 @@ ID2D1Bitmap* Spotlight::iconFor(const SearchItem& it, float sizePt, bool* framed
             tile = (int)windowsKind;
             if (appleicons::available()) {
                 const bool aumid = it.icon.rfind(L"aumid:", 0) == 0;
-                const std::wstring apple = appleicons::forWindowsApp(it.title, aumid ? std::wstring() : it.icon, aumid ? it.icon : std::wstring(), style, tilePx);
+                // exe — цель ярлыка программы: по одному AUMID, если он не путь (Office, Zoom), двойник не находился
+                const std::wstring apple = appleicons::forWindowsApp(it.title, aumid ? it.exe : it.icon, aumid ? it.icon : std::wstring(), style, tilePx);
                 if (!apple.empty()) {
                     src = apple;
                     tile = (int)IconTileKind::Apple;

@@ -21,6 +21,10 @@ namespace {
 constexpr wchar_t kAppClass[] = L"TahoeShell.SettingsApp";
 constexpr ULONG_PTR kOpenPane = 0x50414E45;   // 'PANE' — второй запуск передаёт страницу первому
 constexpr ULONG_PTR kShellCmd = 0x54534853;   // 'TSHS' — команда основной оболочке
+constexpr WPARAM kClosedByWindow = 1;         // WM_CLOSE приложению: окно закрылось само (PrefsWindow::onClosed)
+// Повторный запуск, пока первый ещё выходит (окна уже нет, службы останавливаются), ждёт его столько, потом открывается
+// сам. [≈] выход — доли секунды, запас — на медленную остановку служб (звук, сети, захваты)
+constexpr DWORD kWaitFirstExitMs = 5000;
 constexpr UINT_PTR kTimerSelfTest = 1, kTimerSnapshot = 2, kTimerQuit = 3, kTimerUser = 4, kTimerConfig = 5, kTimerTool = 6,
                    kTimerUserApply = 7, // 8 — обход всех кнопок (ClickAll::kTimer)
                    kTimerLayers = 9;    // меню закрылись: снимок своего окна больше не нужен — остановить после запаса
@@ -150,15 +154,26 @@ int runSettingsApp(const LaunchOptions& opts) {
         mutex = CreateMutexW(nullptr, TRUE, L"Local\\TahoeShell.Settings");
         if (GetLastError() == ERROR_ALREADY_EXISTS) {
             // Одно окно на всех: повторный запуск поднимает его и открывает нужную страницу
+            bool handed = false;
             if (HWND other = FindWindowW(kAppClass, nullptr)) {
                 AllowSetForegroundWindow(ASFW_ANY);
                 const std::wstring msg = opts.pane + L"\n" + opts.row;
                 COPYDATASTRUCT cd{kOpenPane, (DWORD)(msg.size() * sizeof(wchar_t)), (PVOID)msg.data()};
                 DWORD_PTR res = 0;
-                SendMessageTimeoutW(other, WM_COPYDATA, 0, (LPARAM)&cd, SMTO_ABORTIFHUNG, 3000, &res);
+                handed = SendMessageTimeoutW(other, WM_COPYDATA, 0, (LPARAM)&cd, SMTO_ABORTIFHUNG, 3000, &res) != 0 && res != FALSE;
             }
-            CloseHandle(mutex);
-            return 0;
+            // Первый не взял страницу — он уже выходит (окна нет или ответил FALSE, а «одно окно на всех» ещё занято, пока
+            // останавливаются службы). Раньше повторный запуск тут молча выходил — щелчок по значку в Dock пропадал. Ждём,
+            // пока первый отпустит, и открываемся сами
+            if (handed) {
+                CloseHandle(mutex);
+                return 0;
+            }
+            const DWORD w = WaitForSingleObject(mutex, kWaitFirstExitMs);
+            if (w != WAIT_OBJECT_0 && w != WAIT_ABANDONED) {
+                CloseHandle(mutex);
+                return 0;
+            }
         }
     }
     SetCurrentProcessExplicitAppUserModelID(L"TahoeShell.Settings");
@@ -351,7 +366,7 @@ bool PrefsApp::init() {
     };
     win_.search = [this](const std::wstring& q) { return search(q); };
     win_.onClosed = [this] {
-        if (opts_.selfTest.empty() && opts_.snapshot.empty()) PostMessageW(wnd_, WM_CLOSE, 0, 0);
+        if (opts_.selfTest.empty() && opts_.snapshot.empty()) PostMessageW(wnd_, WM_CLOSE, kClosedByWindow, 0);
     };
     // «Джинн» — у оболочки: по команде она показывает картинку окна на его месте, выключает ему анимацию Windows и
     // отвечает окну WM_APP_GENIE_READY — тогда окно и сворачивается. false — оболочки нет: сворачивает Windows
@@ -682,6 +697,8 @@ LRESULT PrefsApp::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_COPYDATA: {
         const auto* cd = reinterpret_cast<const COPYDATASTRUCT*>(lp);
         if (cd && cd->dwData == kOpenPane) {
+            // Приложение уже выходит — FALSE: повторный запуск дождётся нашего выхода и откроется сам (runSettingsApp)
+            if (quitting_) return FALSE;
             std::wstring s((const wchar_t*)cd->lpData, cd->cbData / sizeof(wchar_t));
             const size_t nl = s.find(L'\n');
             openPage(s.substr(0, nl), nl == std::wstring::npos ? L"" : s.substr(nl + 1));
@@ -848,6 +865,8 @@ LRESULT PrefsApp::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_CLOSE:
+        // Окно закрылось, но, пока это сообщение шло, повторный запуск открыл его снова (openPage) — приложение остаётся
+        if (wp == kClosedByWindow && win_.hwnd() && IsWindowVisible(win_.hwnd())) return 0;
         quitting_ = true;
         PostQuitMessage(0);
         return 0;

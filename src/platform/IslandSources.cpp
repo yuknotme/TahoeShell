@@ -270,18 +270,21 @@ PrivacyWatcher::State PrivacyWatcher::state() {
     return state_;
 }
 
-PrivacyWatcher::State PrivacyWatcher::scan() {
+PrivacyWatcher::State PrivacyWatcher::scan(std::vector<DWORD>& pids) {
     State s;
+    pids.clear();
     // [M] 02.11.2026: программа, закрытая без отметки конца (обновилась, упала), остаётся «работающей» навсегда — старая
-    // версия Discord и Roblox на ПК пользователя. Поэтому программа без пакета в счёт, только если её exe сейчас запущен
-    std::vector<std::wstring> running;
+    // версия Discord и Roblox на ПК пользователя. Поэтому программа без пакета в счёт, только если её exe сейчас запущен.
+    // Её процессы — в pids: worker ждёт их выхода (упала во время звонка — реестр не меняется, а точка должна погаснуть)
+    std::vector<std::pair<std::wstring, DWORD>> running;
     if (HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0); snap != INVALID_HANDLE_VALUE) {
         PROCESSENTRY32W pe{sizeof(pe)};
         for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe)) {
+            if (pe.cntThreads == 0) continue; // вышел, но кто-то держит его описатель («зомби») — не запущен
             if (HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID)) {
                 wchar_t buf[MAX_PATH * 2];
                 DWORD n = (DWORD)std::size(buf);
-                if (QueryFullProcessImageNameW(h, 0, buf, &n)) running.push_back(toLower(buf));
+                if (QueryFullProcessImageNameW(h, 0, buf, &n)) running.emplace_back(toLower(buf), pe.th32ProcessID);
                 CloseHandle(h);
             }
         }
@@ -290,7 +293,14 @@ PrivacyWatcher::State PrivacyWatcher::scan() {
     auto isRunning = [&](std::wstring exe) {
         for (wchar_t& ch : exe)
             if (ch == L'#') ch = L'\\';
-        return std::find(running.begin(), running.end(), toLower(exe)) != running.end();
+        exe = toLower(exe);
+        bool found = false;
+        for (const auto& [path, pid] : running)
+            if (path == exe) {
+                found = true;
+                if (std::find(pids.begin(), pids.end(), pid) == pids.end()) pids.push_back(pid);
+            }
+        return found;
     };
     auto scanKey = [&](const wchar_t* capability, bool& flag) {
         const std::wstring base = std::wstring(L"Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\") + capability;
@@ -337,9 +347,21 @@ void PrivacyWatcher::worker() {
                       KEY_NOTIFY | KEY_READ, &root) != ERROR_SUCCESS)
         return;
     HANDLE ev = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    // Процессы «работающих» программ без пакета: ждём и их выхода. Прежде проверка «exe ещё запущен» шла только при перемене
+    // в реестре — программа упала во время звонка (отметки конца нет), и точка микрофона горела, пока реестр не изменится
+    // [аудит 09.11]. Не больше MAXIMUM_WAIT_OBJECTS − 2 (событие реестра и stop_): остальные дождёмся при следующем обходе
+    std::vector<HANDLE> procs;
+    auto closeProcs = [&] {
+        for (HANDLE h : procs) CloseHandle(h);
+        procs.clear();
+    };
+    bool arm = true; // ждать перемен реестра заново (прошлое ожидание сработало); после выхода процесса — оно ещё ждёт
+    int retries = 0;
     for (;;) {
-        if (RegNotifyChangeKeyValue(root, TRUE, REG_NOTIFY_CHANGE_LAST_SET | REG_NOTIFY_CHANGE_NAME, ev, TRUE) != ERROR_SUCCESS) break;
-        State s = scan();
+        if (arm && RegNotifyChangeKeyValue(root, TRUE, REG_NOTIFY_CHANGE_LAST_SET | REG_NOTIFY_CHANGE_NAME, ev, TRUE) != ERROR_SUCCESS) break;
+        arm = false;
+        std::vector<DWORD> pids;
+        State s = scan(pids);
         bool changed;
         {
             std::lock_guard lock(mutex_);
@@ -347,11 +369,38 @@ void PrivacyWatcher::worker() {
             state_ = s;
         }
         if (changed) PostMessageW(notify_, WM_APP_PRIVACY, 0, 0);
-        HANDLE waits[2] = {ev, stop_};
-        if (WaitForMultipleObjects(2, waits, FALSE, INFINITE) != WAIT_OBJECT_0) break;
-        // Программа пишет начало и конец несколькими значениями подряд — дождаться, пока успокоится
+        closeProcs();
+        bool gone = false; // процесс вышел между снимком списка и OpenProcess — обойти ещё раз
+        for (DWORD pid : pids) {
+            if (procs.size() >= (size_t)(MAXIMUM_WAIT_OBJECTS - 2)) break;
+            HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, pid);
+            if (!h) {
+                gone |= GetLastError() == ERROR_INVALID_PARAMETER;
+                continue;
+            }
+            if (WaitForSingleObject(h, 0) == WAIT_OBJECT_0) { // уже вышел — не ждать (иначе обход по кругу)
+                CloseHandle(h);
+                gone = true;
+                continue;
+            }
+            procs.push_back(h);
+        }
+        // Не больше трёх обходов подряд: вышедший процесс, который почему-то остаётся в списке, не крутит поток по кругу
+        if (gone && ++retries <= 3) {
+            if (WaitForSingleObject(stop_, 120) == WAIT_OBJECT_0) break;
+            continue;
+        }
+        retries = 0;
+        std::vector<HANDLE> waits{ev, stop_};
+        waits.insert(waits.end(), procs.begin(), procs.end());
+        const DWORD w = WaitForMultipleObjects((DWORD)waits.size(), waits.data(), FALSE, INFINITE);
+        if (w == WAIT_OBJECT_0) arm = true;
+        else if (w < WAIT_OBJECT_0 + 2 || w >= WAIT_OBJECT_0 + (DWORD)waits.size()) break; // stop_ или ошибка
+        // Программа пишет начало и конец несколькими значениями подряд (и вышедшая — тоже может дописать) — дождаться, пока
+        // успокоится
         if (WaitForSingleObject(stop_, 120) == WAIT_OBJECT_0) break;
     }
+    closeProcs();
     CloseHandle(ev);
     RegCloseKey(root);
 }

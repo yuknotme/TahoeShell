@@ -310,6 +310,22 @@ private:
         RectF control;           // главный элемент управления
         bool first = false, last = false;
     };
+    // Нажатая, перетаскиваемая и наведённая строки помнятся номером в rows_. Страница перестроилась между нажатием и
+    // отпусканием (пришло сканирование Wi-Fi, новое устройство) — номер указывал уже на другую строку, и отпускание
+    // срабатывало у неё (подключение не к той сети). Теперь строка находится заново по ключу; не нашлась — нажатие отменено
+    struct RowKey {
+        Kind kind = Kind::Info;
+        std::string id;
+        std::wstring title;      // у строки без id — вместе с видом и прежним номером
+        bool valid = false;
+    };
+    struct HeldRows {
+        RowKey press, drag, hover;
+    };
+    RowKey rowKey(int laid) const;
+    int findRow(const RowKey& k, int hint) const; // номер строки с этим ключом в нынешних rows_ (hint — прежний) или −1
+    HeldRows heldRows() const { return {rowKey(pressRow_), rowKey(dragRow_), rowKey(hoverRow_)}; }
+    void rehookRows(const HeldRows& held);        // после перестройки страницы: номера — заново, пропавшая строка — отмена
     struct LaidGroup {
         RectF rect;              // подложка
         RectF titleRect;         // заголовок раздела (и описание)
@@ -357,6 +373,10 @@ private:
     bool minimizeWaiting_ = false;
     static constexpr UINT_PTR kMinimizeTimer = 3;
     static constexpr UINT kMinimizeWaitMs = 200;
+    // Будильник листа с отсчётом (Sheet::tick): кадр несколько раз в секунду, пока лист открыт (PrefsWindow::tick)
+    static constexpr UINT_PTR kSheetTimer = 4;
+    static constexpr UINT kSheetTickMs = 200;
+    bool sheetTimer_ = false;
     std::vector<SearchHit> hits_;
     bool searching_ = false;     // идёт поиск: в боковой панели — найденные разделы, в содержимом — результаты
 
@@ -461,6 +481,7 @@ private:
     Appear appearing_ = Appear::None;
     Spring appear_{0};
     double appearAge_ = 0;
+    bool reopening_ = false;    // открытие повернуло закрытие вспять (showWindow): прозрачность тоже возвращается, с той же k
     int appearRenders_ = 0;     // сколько кадров нарисовано, пока окно ждёт появления
     ULONGLONG appearSince_ = 0; // когда окно начало ждать
     void setAppearance(float scale, float opacity);

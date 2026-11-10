@@ -93,6 +93,7 @@ private:
     RectF itemTile(const Item& it) const;  // плитка с прокруткой, px окна
     int itemAt(float x, float y) const;
     int sideItemAt(float x, float y) const;
+    void forgetItems(); // перед сменой списка элементов: сбросить номера «под курсором», «с плюсом», «нажат»
     bool contentScrollbar(RectF& track, RectF& knob) const;
     bool sidebarScrollbar(RectF& track, RectF& knob) const;
     void drawSidebar(ID2D1DeviceContext* d2d, float a);

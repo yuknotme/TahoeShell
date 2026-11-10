@@ -142,9 +142,13 @@ void NativeMenus::stop() {
         unhook();
         if (timer_) KillTimer(nullptr, timer_);
         timer_ = 0;
-        // Ни одно меню программы не должно остаться невидимым после нас
-        for (const Hidden& h : regions_)
-            if (IsWindow(h.hwnd)) SetWindowRgn(h.hwnd, nullptr, TRUE);
+        // Ни одно меню программы не должно остаться невидимым после нас. Кроме зависшей программы: SetWindowRgn ждал бы её
+        // поток без срока, а stop() ждёт этот поток — выход встал бы ещё до возврата панели задач
+        for (const Hidden& h : regions_) {
+            if (!IsWindow(h.hwnd)) continue;
+            if (IsHungAppWindow(h.hwnd)) TLOG("traymenu: the app is not responding — its menu region is left as is");
+            else SetWindowRgn(h.hwnd, nullptr, TRUE);
+        }
         regions_.clear();
         concealed_ = 0;
     });
@@ -159,8 +163,11 @@ uint64_t NativeMenus::arm(DWORD pid, POINT anchor, int ms, bool right, std::func
         std::lock_guard lock(mutex_);
         token = nextToken_++;
     }
-    // Хуки должны стоять до того, как щелчок уйдёт программе: ждём поток (обычно доли миллисекунды)
-    HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    // Хуки должны стоять до того, как щелчок уйдёт программе: ждём поток (обычно доли миллисекунды). Событие живёт, пока
+    // нужно и нам, и задаче: занятый поток выполнит её позже наших 100 мс — SetEvent уже закрытого дескриптора задел бы
+    // чужой объект, получивший тот же номер
+    const HANDLE readyHandle = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    const std::shared_ptr<void> ready = readyHandle ? std::shared_ptr<void>(readyHandle, CloseHandle) : nullptr;
     const HWND foreground = GetForegroundWindow();
     std::vector<DWORD> pids = right ? appProcesses(pid) : std::vector<DWORD>{pid};
     thread_.post([this, token, pid, anchor, ms, ready, right, foreground, pids = std::move(pids), replayClick = std::move(replayClick)] {
@@ -183,12 +190,9 @@ uint64_t NativeMenus::arm(DWORD pid, POINT anchor, int ms, bool right, std::func
         pathAt_ = 0;
         hook(pid);
         startTimer(ms);
-        if (ready) SetEvent(ready);
+        if (ready) SetEvent(ready.get());
     });
-    if (ready) {
-        WaitForSingleObject(ready, 100);
-        CloseHandle(ready);
-    }
+    if (ready) WaitForSingleObject(ready.get(), 100);
     return token;
 }
 
@@ -242,7 +246,8 @@ void NativeMenus::placeAtAnchor(HWND hwnd) {
         at.x = std::clamp<LONG>(at.x, mi.rcWork.left, std::max(mi.rcWork.left, mi.rcWork.right - w));
         at.y = std::clamp<LONG>(at.y, mi.rcWork.top, std::max(mi.rcWork.top, mi.rcWork.bottom - h));
     }
-    SetWindowPos(hwnd, HWND_TOPMOST, at.x, at.y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+    // Без ожидания: меню возвращается на экран, мелькнуть тут нечему, а ждать поток программы (вдруг зависла) незачем
+    SetWindowPos(hwnd, HWND_TOPMOST, at.x, at.y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
 }
 
 bool NativeMenus::take(uint64_t token, std::vector<NativeMenuItem>& items) {
@@ -275,7 +280,13 @@ void CALLBACK NativeMenus::onEvent(HWINEVENTHOOK, DWORD event, HWND hwnd, LONG i
 }
 
 void NativeMenus::hideWindow(HWND hwnd) {
-    // Синхронно: вызов ждёт, пока поток меню программы его примет, — тогда меню не успевает показаться (см. заголовок)
+    // Синхронно: вызов ждёт, пока поток меню программы его примет, — тогда меню не успевает показаться (см. заголовок).
+    // Ждёт без срока: зависшей программе — не звать, иначе поток traymenu встаёт навсегда (каждый щелчок по трею потом
+    // ждёт его, а выход — на stop(), ещё до возврата панели задач). Зависшее окно и так не рисуется
+    if (IsHungAppWindow(hwnd)) {
+        TLOG("traymenu: the app is not responding — its menu is not hidden");
+        return;
+    }
     SetWindowPos(hwnd, nullptr, -32000, -32000, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
 }
 
@@ -509,6 +520,11 @@ void NativeMenus::conceal(HWND hwnd) {
             h.released = false;
             return;
         }
+    // SetWindowRgn чужому окну ждёт его поток без срока (как hideWindow) — зависшей программе не звать
+    if (IsHungAppWindow(hwnd)) {
+        TLOG("traymenu: the app is not responding — its menu is not hidden");
+        return;
+    }
     HRGN empty = CreateRectRgn(0, 0, 0, 0);
     if (!SetWindowRgn(hwnd, empty, FALSE)) {
         DeleteObject(empty); // область не принята — она по-прежнему наша
@@ -524,6 +540,12 @@ void NativeMenus::conceal(HWND hwnd) {
 }
 
 void NativeMenus::reveal(HWND hwnd) {
+    // Программа зависла — область вернёт serviceRegions, когда она оживёт (не позже kStuckMs после этого): ждать её
+    // поток здесь — встать навсегда
+    if (IsWindow(hwnd) && IsHungAppWindow(hwnd)) {
+        release(hwnd);
+        return;
+    }
     std::erase_if(regions_, [hwnd](const Hidden& h) { return h.hwnd == hwnd; });
     concealed_ = (int)regions_.size();
     if (IsWindow(hwnd)) SetWindowRgn(hwnd, nullptr, TRUE);
@@ -541,6 +563,7 @@ void NativeMenus::serviceRegions() {
     const ULONGLONG now = GetTickCount64();
     std::erase_if(regions_, [&](Hidden& h) {
         if (!IsWindow(h.hwnd)) return true;
+        if (IsHungAppWindow(h.hwnd)) return false; // SetWindowRgn ждал бы её поток без срока — вернём, когда оживёт
         if (IsWindowVisible(h.hwnd)) {
             h.shown = true;
         } else if (h.shown || (h.released && now - h.since > kStuckMs)) {

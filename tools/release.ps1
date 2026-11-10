@@ -17,6 +17,20 @@ function GitHubToken {
     return ($out | Where-Object { $_ -like 'password=*' } | Select-Object -First 1) -replace '^password=', ''
 }
 
+# Запрос к GitHub с повтором: ошибки сервера (5xx) и обрывы сети у GitHub бывают и проходят сами. Отказ по делу (4xx) —
+# сразу ошибка
+function Retry([scriptblock]$Action, [int]$Times = 4) {
+    for ($i = 1; ; $i++) {
+        try { return & $Action } catch {
+            $code = 0
+            try { $code = [int]$_.Exception.Response.StatusCode } catch {}
+            if ($i -ge $Times -or ($code -ge 400 -and $code -lt 500)) { throw }
+            Write-Host "GitHub: не вышло (код ${code}, $($_.Exception.Message)) — повтор $i из $($Times - 1)"
+            Start-Sleep -Seconds (5 * $i)
+        }
+    }
+}
+
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 # Из хука git: его GIT_DIR / GIT_INDEX_FILE указывают на основной индекс — копию проекта (worktree) они ломают
 foreach ($v in 'GIT_DIR', 'GIT_INDEX_FILE', 'GIT_WORK_TREE', 'GIT_PREFIX') { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
@@ -43,7 +57,12 @@ try {
     $h = @{ Authorization = "Bearer $token"; Accept = 'application/vnd.github+json'; 'User-Agent' = 'TahoeShell-release' }
 
     $exists = $null
-    try { $exists = Invoke-RestMethod -Headers $h "$api/releases/tags/$tag" } catch {}
+    # «Такого выпуска нет» — только ответ 404. Сбой сервера за «нет» не принимать: собрали бы и выложили поверх готового
+    try { $exists = Retry { Invoke-RestMethod -Headers $h "$api/releases/tags/$tag" } } catch {
+        $code = 0
+        try { $code = [int]$_.Exception.Response.StatusCode } catch {}
+        if ($code -ne 404) { throw }
+    }
     if ($exists -and -not $Force) { Write-Host "Выпуск $tag уже есть"; return }
     $prev = $null
     try { $prev = Invoke-RestMethod -Headers $h "$api/releases/latest" } catch {}
@@ -88,12 +107,28 @@ try {
     # Что нового — заголовки коммитов с прошлого выпуска
     $range = if ($prev -and $prev.target_commitish -match '^[0-9a-f]{40}$') { "$($prev.target_commitish)..$sha" } else { "-20 $sha" }
     $notes = (git -C $root log --format='- %s' $range.Split(' ')) -join "`n"
-    if ($exists) { Invoke-RestMethod -Method Delete -Headers $h "$api/releases/$($exists.id)" | Out-Null }
-    $body = @{ tag_name = $tag; target_commitish = $sha; name = "TahoeShell $count"; body = $notes } | ConvertTo-Json
-    $rel = Invoke-RestMethod -Method Post -Headers $h -Uri "$api/releases" -ContentType 'application/json; charset=utf-8' `
-        -Body ([Text.Encoding]::UTF8.GetBytes($body))
+    # Выпуск — сначала черновиком, публикуется только с загруженным архивом. Раньше он публиковался сразу, и сбой загрузки
+    # оставлял «последний выпуск» без архива: второй ПК не мог обновиться, а повторный запуск отвечал «выпуск уже есть».
+    # Черновики этого же номера от прошлой неудачи — убрать (по метке их не найти: метка появляется при публикации)
+    $list = Retry { Invoke-RestMethod -Headers $h "$api/releases?per_page=30" }
+    foreach ($d in @($list | Where-Object { $_.draft -and $_.tag_name -eq $tag })) {
+        Retry { Invoke-RestMethod -Method Delete -Headers $h "$api/releases/$($d.id)" } | Out-Null
+    }
+    if ($exists) { Retry { Invoke-RestMethod -Method Delete -Headers $h "$api/releases/$($exists.id)" } | Out-Null }
+    $body = @{ tag_name = $tag; target_commitish = $sha; name = "TahoeShell $count"; body = $notes; draft = $true } | ConvertTo-Json
+    $rel = Retry { Invoke-RestMethod -Method Post -Headers $h -Uri "$api/releases" -ContentType 'application/json; charset=utf-8' `
+        -Body ([Text.Encoding]::UTF8.GetBytes($body)) }
     $up = "https://uploads.github.com/repos/$repo/releases/$($rel.id)/assets?name=TahoeShell-update.zip"
-    Invoke-RestMethod -Method Post -Headers $h -Uri $up -ContentType 'application/zip' -InFile $zip | Out-Null
+    Retry {
+        # Повтор после обрыва: недогруженный архив мог остаться в черновике — второй с тем же именем GitHub не примет
+        $now = Invoke-RestMethod -Headers $h "$api/releases/$($rel.id)"
+        foreach ($a in @($now.assets | Where-Object { $_.name -eq 'TahoeShell-update.zip' })) {
+            Invoke-RestMethod -Method Delete -Headers $h "$api/releases/assets/$($a.id)" | Out-Null
+        }
+        Invoke-RestMethod -Method Post -Headers $h -Uri $up -ContentType 'application/zip' -InFile $zip
+    } | Out-Null
+    $publish = [Text.Encoding]::UTF8.GetBytes((@{ draft = $false } | ConvertTo-Json))
+    $rel = Retry { Invoke-RestMethod -Method Patch -Headers $h -Uri "$api/releases/$($rel.id)" -ContentType 'application/json; charset=utf-8' -Body $publish }
     Write-Host ("Выпуск {0} готов: {1:N1} МБ, {2}" -f $tag, ((Get-Item $zip).Length / 1MB), $rel.html_url)
 } catch {
     Write-Host "ОШИБКА: $_"

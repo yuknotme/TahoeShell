@@ -182,7 +182,9 @@ void BrightnessService::worker() {
             TLOG("brightness: %zu DDC/CI monitors, built-in display %s, value %.2f (try %d)", monitors.size(), hasBuiltin ? "yes" : "no",
                  (float)value_, retry + 1);
             if (supported_ || had) PostMessageW(notify_, WM_APP_BRIGHTNESS, 0, 0);
-            if (supported_) retry = 0;
+            // Счёт повторов сбрасывают только найденные мониторы DDC/CI. Было «if (supported_)»: у ноутбука (встроенный
+            // экран есть, мониторов DDC нет) счёт обнулялся каждый раз, и пустой опрос повторялся раз в секунду без конца
+            if (!monitors.empty()) retry = 0;
         }
         float v;
         {

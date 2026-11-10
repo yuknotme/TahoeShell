@@ -81,6 +81,11 @@ private:
     int retries_ = 0;
     UINT wantW_ = 0, wantH_ = 0;       // размер окна (resize)
     UINT reserveW_ = 0, reserveH_ = 0; // запас (reserve)
+    // Смена размера не удалась (applySize) — ещё раз из ready(), не чаще раза в kResizeRetryMs [≈]: чаще незачем
+    // (видеопамять не освобождается за кадр), реже — окно дольше остаётся пустым
+    static constexpr ULONGLONG kResizeRetryMs = 250;
+    ULONGLONG resizeRetryAt_ = 0;
+    bool resizeFailed_ = false;
 
     Device* dev_ = nullptr;
     HWND hwnd_ = nullptr;

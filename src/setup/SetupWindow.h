@@ -28,6 +28,10 @@ struct InstallState {
     bool iconsFound = true; // значки Apple — своя выгрузка или AppleIcons в папке программы (нет — значки Windows)
     int done = 0;           // сколько шагов сделано
     bool finished = false;
+    // Итог шагов «Настройки» и «Запуск при входе»: раньше ошибки шли только в журнал, а окно всё равно показывало
+    // «Всё на месте» с зелёными галочками
+    bool settingsOk = true;  // user.json записан
+    bool autostartOk = true; // запуск при входе включён / выключен, как выбрали
 };
 
 // Ассистент первого запуска [≈ окна-ассистенты macOS 26]: одно окно Mac по центру экрана поверх рабочего стола —
@@ -99,7 +103,10 @@ private:
     void goTo(int page);
     void activate(const std::string& id);
     bool hasBack(int page) const { return page > Language && page < Install; }
-    bool hasNext(int page) const { return page != Install; }
+    bool hasNext(int page) const { return page != Install || installFailed(); }
+    // Установка закончилась (все шаги отмечены), но что-то не удалось: ассистент сам дальше не идёт — неудавшийся шаг
+    // виден, пока не нажмут «Продолжить»
+    bool installFailed() const { return inst_.finished && shownDone_ >= inst_.done && (!inst_.settingsOk || !inst_.autostartOk); }
     std::wstring nextTitle(int page) const;
     void setDockSize(float t); // доля ползунка → размер значков
     std::string hitAt(float x, float y) const;

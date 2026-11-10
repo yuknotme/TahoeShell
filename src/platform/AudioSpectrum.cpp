@@ -68,6 +68,8 @@ void AudioSpectrum::setActive(bool on) {
         std::lock_guard lock(mutex_);
         if (active_ == on) return;
         active_ = on;
+        // Новый захват — с чистого листа: сообщение прошлого захвата могли не прочитать (окна уже не было)
+        if (on) posted_ = false;
     }
     cv_.notify_all();
 }
@@ -146,7 +148,8 @@ void AudioSpectrum::captureSession() {
             if (restart_) break;
             UINT32 packet = 0;
             bool failed = false;
-            while (SUCCEEDED(capture->GetNextPacketSize(&packet)) && packet > 0) {
+            HRESULT next = S_OK;
+            while (SUCCEEDED(next = capture->GetNextPacketSize(&packet)) && packet > 0) {
                 BYTE* data = nullptr;
                 UINT32 frames = 0;
                 DWORD flags = 0;
@@ -156,6 +159,13 @@ void AudioSpectrum::captureSession() {
                 }
                 addSamples(data, frames, (flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0);
                 capture->ReleaseBuffer(frames);
+            }
+            // Клиент умер (AUDCLNT_E_DEVICE_INVALIDATED: сменили формат устройства, монопольный режим) — захват заново, после
+            // паузы в worker(). Прежде ошибка GetNextPacketSize только кончала внутренний цикл: мёртвый клиент опрашивался
+            // раз в 50 мс, и волна стояла, пока её не выключат и не включат [аудит 09.11]
+            if (FAILED(next)) {
+                TLOG("spectrum: capture lost 0x%08x", (unsigned)next);
+                failed = true;
             }
             if (failed) break;
         }

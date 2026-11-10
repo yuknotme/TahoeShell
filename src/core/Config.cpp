@@ -27,14 +27,36 @@ std::string readFileUtf8(const std::wstring& path, bool* ok) {
 }
 
 bool writeFileUtf8(const std::wstring& path, const std::string& data) {
-    std::wstring tmp = path + L".tmp";
+    // [≈] Замена не прошла, потому что файл держит другой процесс (читает без FILE_SHARE_DELETE, антивирус проверяет
+    // только что записанное) — ещё столько раз через столько мс: занятость — на миг, а ждать дольше потоку окон нельзя
+    constexpr int kReplaceRetries = 3;
+    constexpr DWORD kReplaceRetryMs = 10;
+    // Своё временное имя у каждого процесса и потока. Было одно «<файл>.tmp» на всех: оболочка и «Системные настройки»
+    // (отдельный процесс) пишут user.json почти одновременно — у второго не открывался занятый .tmp (CreateFile) или
+    // замена не находила уже унесённый первым (MoveFileEx), и его запись терялась. Расширение .tmp — прежнее: такие
+    // файлы не замечают «Загрузки» острова и Spotlight
+    const std::wstring tmp = path + L"." + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetCurrentThreadId()) + L".tmp";
     HANDLE f = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) return false;
     DWORD written = 0;
     BOOL r = WriteFile(f, data.data(), (DWORD)data.size(), &written, nullptr);
+    // На диск — до замены имени: иначе после сбоя питания на месте файла мог остаться пустой (имя уже новое, данных нет)
+    if (r) FlushFileBuffers(f);
     CloseHandle(f);
-    if (!r) return false;
-    return MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING) != FALSE;
+    // Временный файл не удался — убрать (имя у каждого своё: не убранные копились бы); код ошибки — вызывающему, как был
+    auto dropTmp = [&tmp] {
+        const DWORD err = GetLastError();
+        DeleteFileW(tmp.c_str());
+        SetLastError(err);
+        return false;
+    };
+    if (!r) return dropTmp();
+    for (int attempt = 0;; ++attempt) {
+        if (MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) return true;
+        const DWORD err = GetLastError();
+        if (attempt >= kReplaceRetries || (err != ERROR_ACCESS_DENIED && err != ERROR_SHARING_VIOLATION)) return dropTmp();
+        Sleep(kReplaceRetryMs);
+    }
 }
 
 namespace {
@@ -315,6 +337,14 @@ bool parseFile(const std::wstring& path, Json& out) {
     return true;
 }
 
+// Время записи и размер файла ({0, 0} — файла нет): по ним видно, что файл переписал кто-то другой
+std::pair<ULONGLONG, ULONGLONG> fileStamp(const std::wstring& path) {
+    WIN32_FILE_ATTRIBUTE_DATA a{};
+    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &a)) return {0, 0};
+    return {((ULONGLONG)a.ftLastWriteTime.dwHighDateTime << 32) | a.ftLastWriteTime.dwLowDateTime,
+            ((ULONGLONG)a.nFileSizeHigh << 32) | a.nFileSizeLow};
+}
+
 } // namespace
 
 bool Config::load(const std::wstring& dir) {
@@ -323,10 +353,26 @@ bool Config::load(const std::wstring& dir) {
     bool okT = parseFile(dir + L"\\theme.json", t);
     bool okM = parseFile(dir + L"\\motion.json", m);
     // Личные настройки пользователя поверх стандартных (%LOCALAPPDATA%\TahoeShell\user.json)
-    user_ = Json::object();
-    if (!ignoreUser_ && fileExists(userPath())) {
+    if (ignoreUser_ || !fileExists(userPath())) {
+        user_ = Json::object();
+        userBroken_ = false;
+        userStamp_ = {0, 0};
+    } else {
+        // Отметка — до чтения: запись другого процесса между ними даст лишнее перечитывание в setUser, а не потерю
+        userStamp_ = fileStamp(userPath());
         Json u;
-        if (parseFile(userPath(), u) && u.isObject()) user_ = u;
+        if (parseFile(userPath(), u) && u.isObject()) {
+            user_ = u;
+            userBroken_ = false;
+        } else {
+            // Файл есть, но не разобрался: ошибка при правке руками, сохранён наполовину, пуст после сбоя питания. Раньше
+            // настройки в памяти становились пустыми, и первая же запись (setUser) оставляла в user.json один ключ — все
+            // личные настройки терялись. Теперь прежние (если это перечитывание) остаются в памяти, а сам файл перед
+            // первой записью уходит в сторону — user.json.broken
+            if (!user_.isObject()) user_ = Json::object();
+            if (!userBroken_) TLOG("config: user.json cannot be parsed - settings kept in memory, the file will be saved aside before the next write");
+            userBroken_ = true;
+        }
     }
     if (okT) t.merge(user_["theme"]);
     if (okM) m.merge(user_["motion"]);
@@ -546,6 +592,8 @@ bool Config::load(const std::wstring& dir) {
                      {"menuValueBaseline", &st.menuValueBaseline}, {"menuGap", &st.menuGap}, {"menuLabelOpacity", &st.menuLabelOpacity}})
                 readF(sj[key], *ptr);
         }
+        readF(cc["trackpadBattery"]["interval"], c.trackpadBattery.interval);
+        c.trackpadBattery.interval = std::clamp(c.trackpadBattery.interval, 5.0f, 600.0f);
         readF(cc["tileSymbol"], c.tileSymbol);
         readF(cc["tileTextX"], c.tileTextX);
         readF(cc["titleBaseline"], c.titleBaseline);
@@ -1350,8 +1398,36 @@ bool Config::load(const std::wstring& dir) {
 std::wstring Config::userPath() { return appDataDir() + L"\\user.json"; }
 
 void Config::setUser(const std::string& path, Json value) {
+    // Файл переписал другой процесс после нашего чтения или записи (оболочка и «Системные настройки» пишут его оба): ключ
+    // ложится на его свежую копию. Раньше на диск уходило всё дерево из памяти — правка другого процесса, сделанная
+    // с тех пор (до его команды «перечитать»), затиралась. Файл удалили — как раньше, из памяти. Не разобрался — как при
+    // чтении (load): в сторону, на его место — настройки из памяти
+    if (!ignoreUser_) {
+        const auto stamp = fileStamp(userPath());
+        if (stamp.first != 0 && stamp != userStamp_) {
+            Json fresh;
+            if (parseFile(userPath(), fresh) && fresh.isObject()) {
+                user_ = std::move(fresh);
+                userBroken_ = false;
+            } else {
+                userBroken_ = true;
+            }
+            userStamp_ = stamp;
+        }
+    }
     user_.setPath(path, std::move(value));
-    writeFileUtf8(userPath(), user_.dump(2));
+    // «Без личных настроек» (снимки, проверки ассистента): только в памяти — настоящий user.json не читали, и запись
+    // оставила бы в нём один этот ключ
+    if (ignoreUser_) return;
+    if (userBroken_) {
+        // Неразобранный файл — в сторону (его можно починить руками), на его место — настройки из памяти
+        const std::wstring aside = userPath() + L".broken";
+        const bool kept = CopyFileW(userPath().c_str(), aside.c_str(), FALSE) != FALSE;
+        TLOG("config: unreadable user.json %s before writing", kept ? "saved as user.json.broken" : "could not be saved aside");
+        userBroken_ = false;
+    }
+    if (!writeFileUtf8(userPath(), user_.dump(2))) TLOG("config: user.json was not written (%lu)", GetLastError());
+    else userStamp_ = fileStamp(userPath()); // своя запись — не «чужая правка» в следующий раз
 }
 
 const Json& Config::user(const std::string& path) const { return user_.at(path); }

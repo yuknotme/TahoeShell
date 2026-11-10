@@ -243,7 +243,12 @@ std::wstring plain(double v, int decimals) {
     return s;
 }
 
-bool httpGet(const std::wstring& url, std::string& body) {
+// Идущий запрос курсов: cancelFetch() закрывает его из другого потока, и ожидание ответа обрывается (как в
+// platform/AppStoreIcons). Без этого выход оболочки ждал сеть — до 26 с на адрес при «висящем» соединении
+std::mutex g_reqMx;
+HINTERNET g_req = nullptr;
+
+bool httpGet(const std::wstring& url, std::string& body, const std::atomic<bool>& cancel) {
     wchar_t host[256] = {}, path[2048] = {};
     URL_COMPONENTS uc{sizeof(uc)};
     uc.lpszHostName = host;
@@ -258,6 +263,14 @@ bool httpGet(const std::wstring& url, std::string& body) {
     HINTERNET req = conn ? WinHttpOpenRequest(conn, L"GET", path, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
                                               uc.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0)
                          : nullptr;
+    if (req) {
+        std::lock_guard l(g_reqMx);
+        if (cancel) {
+            WinHttpCloseHandle(req);
+            req = nullptr;
+        }
+        g_req = req;
+    }
     bool ok = req && WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) && WinHttpReceiveResponse(req, nullptr);
     if (ok) {
         DWORD status = 0, len = sizeof(status);
@@ -275,7 +288,11 @@ bool httpGet(const std::wstring& url, std::string& body) {
         if (!WinHttpReadData(req, body.data() + at, avail, &got)) ok = false;
         body.resize(at + got);
     }
-    if (req) WinHttpCloseHandle(req);
+    {
+        std::lock_guard l(g_reqMx);
+        if (req && g_req == req) WinHttpCloseHandle(req); // иначе его уже закрыл cancelFetch()
+        g_req = nullptr;
+    }
     if (conn) WinHttpCloseHandle(conn);
     WinHttpCloseHandle(session);
     return ok && !body.empty();
@@ -365,16 +382,17 @@ bool ratesStale() {
     return g_perRub.empty() || nowSeconds() - g_fetched > 12 * 3600;
 }
 
-bool fetchRates() {
+bool fetchRates(const std::atomic<bool>& cancel) {
     std::map<std::wstring, double> rates;
     std::wstring date, source;
     std::string body;
-    if (httpGet(L"https://www.cbr.ru/scripts/XML_daily.asp", body) && parseCbr(body, rates, date)) {
+    if (httpGet(L"https://www.cbr.ru/scripts/XML_daily.asp", body, cancel) && parseCbr(body, rates, date)) {
         source = L"cbr";
     } else {
+        if (cancel) return false;
         body.clear();
         rates.clear();
-        if (httpGet(L"https://open.er-api.com/v6/latest/USD", body) && parseErApi(body, rates, date)) source = L"er-api";
+        if (httpGet(L"https://open.er-api.com/v6/latest/USD", body, cancel) && parseErApi(body, rates, date)) source = L"er-api";
     }
     if (source.empty()) {
         TLOG("search: currency rates not loaded");
@@ -387,6 +405,51 @@ bool fetchRates() {
     g_fetched = nowSeconds();
     saveRates();
     TLOG("search: %zu currency rates (%s, %s)", g_perRub.size(), narrow(source).c_str(), narrow(date).c_str());
+    return true;
+}
+
+void cancelFetch() {
+    std::lock_guard l(g_reqMx);
+    if (g_req) WinHttpCloseHandle(g_req);
+    g_req = nullptr;
+}
+
+bool parseNumber(const std::wstring& s, double& out) {
+    if (std::none_of(s.begin(), s.end(), [](wchar_t c) { return iswdigit(c) != 0; })) return false;
+    const size_t dot = s.find(L'.');
+    if (dot != std::wstring::npos && s.find(L'.', dot + 1) != std::wstring::npos) return false; // «1.2.3»
+    // Целая часть разбита запятыми на разряды: первая группа — 1–3 цифры (не с нуля: «0,500» — половина), остальные — по три
+    auto grouped = [](const std::wstring& w) {
+        size_t start = 0;
+        for (bool first = true;; first = false) {
+            const size_t end = std::min(w.find(L',', start), w.size());
+            const size_t len = end - start;
+            if (first ? (len < 1 || len > 3 || w[start] == L'0') : len != 3) return false;
+            for (size_t k = start; k < end; ++k)
+                if (!iswdigit(w[k])) return false;
+            if (end == w.size()) return true;
+            start = end + 1;
+        }
+    };
+    const auto commas = std::count(s.begin(), s.end(), L',');
+    bool thousands = false;
+    if (commas > 0) {
+        if (dot != std::wstring::npos && s.find(L',', dot) != std::wstring::npos) return false; // запятая после точки: «1.500,25»
+        const std::wstring whole = s.substr(0, dot);
+        if (commas > 1 || dot != std::wstring::npos) {
+            if (!grouped(whole)) return false; // «1,5,3», «1,5.3» — не угадываем
+            thousands = true;
+        } else {
+            // Одна запятая: в английском интерфейсе «1,500» — тысяча пятьсот, иначе — десятичная, как пишут по-русски
+            thousands = lang::en() && grouped(whole);
+        }
+    }
+    std::wstring digits;
+    for (wchar_t c : s) {
+        if (c != L',') digits += c;
+        else if (!thousands) digits += L'.';
+    }
+    out = _wtof(digits.c_str());
     return true;
 }
 
@@ -411,11 +474,9 @@ bool run(const std::wstring& queryIn, Result& out) {
     const size_t numStart = i;
     while (i < q.size() && (iswdigit(q[i]) || q[i] == L'.' || q[i] == L',')) ++i;
     if (i == numStart || !iswdigit(q[numStart == 0 ? 0 : numStart])) return false;
-    std::wstring num = q.substr(0, i);
-    for (auto& c : num)
-        if (c == L',') c = L'.';
-    if (std::count(num.begin(), num.end(), L'.') > 1) return false;
-    const double value = _wtof(num.c_str());
+    double value = 0;
+    if (!parseNumber(q.substr(numStart, i - numStart), value)) return false;
+    if (q[0] == L'-') value = -value;
     const std::wstring rest = trim(q.substr(i));
     if (rest.empty()) return false;
 

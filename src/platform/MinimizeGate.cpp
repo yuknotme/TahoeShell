@@ -44,6 +44,10 @@ LRESULT CALLBACK MinimizeGate::wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
         if (g_gate->onCaptureKey) g_gate->onCaptureKey(wp, lp);
         return 0;
     }
+    if (g_gate && hwnd == g_gate->hwnd_ && msg == g_gate->battery_ && g_gate->battery_) {
+        if (g_gate->onBattery) g_gate->onBattery(wp == tahoehook::kBatteryNone ? -1 : (int)wp, (int)lp);
+        return 0;
+    }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
@@ -61,6 +65,9 @@ bool MinimizeGate::create(std::function<LRESULT(HWND, bool)> onMinimizing) {
     message_ = RegisterWindowMessageW(tahoehook::kMinimizingMessage);
     transition_ = RegisterWindowMessageW(tahoehook::kTransitionMessage);
     captureKey_ = RegisterWindowMessageW(tahoehook::kCaptureKeyMessage);
+    battery_ = RegisterWindowMessageW(tahoehook::kBatteryMessage);
+    // Просьба помощнику администратора «спроси заряд трекпада»: событие — до помощников (они откроют его при старте)
+    if (!batteryRequest_) batteryRequest_ = CreateEventW(nullptr, FALSE, FALSE, tahoehook::kBatteryRequestEvent);
     WNDCLASSEXW wc{sizeof(wc)};
     wc.lpfnWndProc = wndProc;
     wc.hInstance = GetModuleHandleW(nullptr);
@@ -78,6 +85,10 @@ bool MinimizeGate::create(std::function<LRESULT(HWND, bool)> onMinimizing) {
     return true;
 }
 
+void MinimizeGate::requestBattery() {
+    if (batteryRequest_) SetEvent(batteryRequest_);
+}
+
 void MinimizeGate::destroy() {
     for (auto& [tid, h] : own_) {
         UnhookWindowsHookEx(h.cbt);
@@ -90,6 +101,8 @@ void MinimizeGate::destroy() {
     }
     hwnd_ = nullptr;
     g_gate = nullptr;
+    if (batteryRequest_) CloseHandle(batteryRequest_);
+    batteryRequest_ = nullptr;
 }
 
 void MinimizeGate::startHosts() {

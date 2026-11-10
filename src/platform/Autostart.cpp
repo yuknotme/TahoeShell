@@ -226,6 +226,33 @@ bool autostartEnabled() {
     return RegGetValueW(HKEY_CURRENT_USER, kRunKey, kValue, RRF_RT_REG_SZ, nullptr, nullptr, &size) == ERROR_SUCCESS;
 }
 
+bool repairAutostart(const std::wstring& commandLine) {
+    // Автозапуск выключен — нечего чинить (включает его только пользователь)
+    wchar_t buf[4096];
+    DWORD size = sizeof(buf);
+    if (RegGetValueW(HKEY_CURRENT_USER, kRunKey, kValue, RRF_RT_REG_SZ, nullptr, buf, &size) != ERROR_SUCCESS) return true;
+    // Чиним, только если записанной программы больше нет на диске — папку перенесли или переименовали. Другая, но
+    // существующая программа в автозапуске — выбор пользователя (запустили копию из другой папки, сборку для проверки):
+    // её не трогаем, иначе любой запуск копии переписывал бы автозапуск на себя
+    {
+        std::wstring oldExe, oldArgs;
+        splitCommand(buf, oldExe, oldArgs);
+        if (!oldExe.empty() && GetFileAttributesW(oldExe.c_str()) != INVALID_FILE_ATTRIBUTES) return true;
+    }
+    // Папку программы перенесли или переименовали: в Run и в задаче — старый путь, при входе ничего не стартовало, а
+    // переключатель показывал «включено». Совпадает всё — ни schtasks, ни записи: только реестр и чтение задачи
+    bool same = _wcsicmp(buf, commandLine.c_str()) == 0;
+    if (same) {
+        std::wstring exe, args;
+        splitCommand(commandLine, exe, args);
+        const std::wstring program = taskProgram(kTask);
+        same = program.empty() || _wcsicmp(program.c_str(), exe.c_str()) == 0; // задачи нет — работает запасной Run
+    }
+    if (same) return true;
+    TLOG("autostart: command moved (%ls) - rewriting", buf);
+    return setAutostart(true, commandLine);
+}
+
 bool setAutostart(bool enabled, const std::wstring& commandLine) {
     HKEY key;
     if (RegOpenKeyExW(HKEY_CURRENT_USER, kRunKey, 0, KEY_SET_VALUE, &key) != ERROR_SUCCESS) return false;

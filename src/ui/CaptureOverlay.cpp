@@ -435,10 +435,23 @@ LRESULT CaptureOverlay::onMessage(Screen& s, UINT msg, WPARAM wp, LPARAM lp) {
         if (wantKeyboard_ && mode_ == Mode::Live) focus(); // событие мыши пришло нам — теперь Windows клавиатуру отдаст
         // Захват мыши у окна одного монитора: точки за его краем приходят от него же — координаты окна, не экрана
         if (mode_ != Mode::Live && msg == WM_RBUTTONUP) return 0;
-        mouse(mode_ != Mode::Live && msg == WM_LBUTTONDBLCLK ? WM_LBUTTONDOWN : msg, screenPoint(lp));
-        if (msg != WM_MOUSEMOVE || drag_ != Drag::None) SetCursor(LoadCursorW(nullptr, cursorAt(screenPoint(lp))));
+        // Точка — до mouse(): тот может закрыть снимок (отпустили — onPick → close → screens_.clear()), и s — уже удалённый
+        // монитор: screenPoint читал бы его рамку из освобождённой памяти
+        const POINT p = screenPoint(lp);
+        mouse(mode_ != Mode::Live && msg == WM_LBUTTONDBLCLK ? WM_LBUTTONDOWN : msg, p);
+        if (!open_) return 0;
+        if (msg != WM_MOUSEMOVE || drag_ != Drag::None) SetCursor(LoadCursorW(nullptr, cursorAt(p)));
         return 0;
     }
+    case WM_SYSCOMMAND:
+        if ((wp & 0xFFF0) != SC_CLOSE) break;
+        [[fallthrough]];
+    case WM_CLOSE:
+        // Alt+F4 на замёрзшем экране — отмена снимка, как Esc. DefWindowProc уничтожал окно монитора, а снимок для нас и App
+        // оставался открытым: плашка острова висела, хук сессии снимка забирал Esc, Enter, пробел и «C» у программы впереди
+        if (onCancel) onCancel();
+        else close();
+        return 0;
     case WM_CAPTURECHANGED:
         if (docPress_ && (HWND)lp != s.hwnd) {
             docPress_ = pressed_ = false;

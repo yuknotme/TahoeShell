@@ -5,6 +5,7 @@
 #include "core/Paths.h"
 #include "design/Design.h"
 #include "platform/AppleIcons.h"
+#include "platform/Autostart.h"
 #include "platform/Monitors.h"
 #include "platform/NotifyIconSettings.h"
 #include "render/Backdrop.h"
@@ -151,6 +152,14 @@ bool SetupApp::init() {
     ch.magnify = th.dock.magnification;
     ch.appStore = true; // значки из App Store — с согласия; на этом шаге его и спрашивают
     ch.sounds = th.uiSounds;
+    // Повторная настройка (--setup при готовых настройках): автозапуск, журнал буфера обмена и значки App Store — как
+    // сейчас. Раньше они всегда начинались включёнными, и выключенный автозапуск после --setup возвращался сам.
+    // Первый запуск (личных настроек нет) и снимки/самопроверка — как раньше, всё включено
+    if (!tool() && fileExists(Config::userPath())) {
+        ch.autostart = autostartEnabled();
+        ch.clipboard = win::regDword(HKEY_CURRENT_USER, L"Software\\Microsoft\\Clipboard", L"EnableClipboardHistory", 0) != 0;
+        ch.appStore = th.appStoreIcons;
+    }
     InstallState found;
     found.fontsFound = fontsAvailable(dev_.dwrite.Get());
     found.iconsFound = iconsAvailable();

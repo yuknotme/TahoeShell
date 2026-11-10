@@ -352,6 +352,10 @@ std::vector<Island::Act> Island::activities() const {
     if (shownDownloads() > 0) a.push_back(Act::Download);
     if (mediaActive()) a.push_back(Act::Media);
     if (t.timer && stopwatchOn_) a.push_back(Act::Stopwatch);
+    // Микрофон или камера — точка в вырезе. В простое «всегда» её рисует пустой вырез (Idle), рядом с другим событием — его
+    // капсула (drawCompact); а в простое «при наведении» и «только события» выреза без событий нет вовсе — точки не было
+    // [аудит 09.11]. Тогда — своей капсулой (privacyWidth), и только одна: «каплей» рядом с другим событием её не рисовать
+    if (a.empty() && t.privacy && (privacy_.mic || privacy_.camera) && hiddenIdle()) a.push_back(Act::Privacy);
     return a;
 }
 
@@ -805,7 +809,21 @@ void Island::updateGap() {
 }
 
 void Island::syncSpectrum() {
-    if (svc_.spectrum) svc_.spectrum->setActive(!testMedia_ && view_ != View::None && media_.playing && env_.cfg->theme().island.media);
+    // Захват звука — только пока волна на экране: капсула с музыкой, страница плеера, баннер новой песни (drawCompact,
+    // drawMediaPage). Прежде — при любом виде, пока играет музыка: под таймером, полкой, уведомлениями остров перерисовывался
+    // 60 раз в секунду впустую [аудит 09.11]. Все эти перемены (вид, страница, главная активность, баннер) идут через apply()
+    bool shown = false;
+    switch (view_) {
+    case View::Compact: shown = primary() == Act::Media; break;
+    case View::Expanded: shown = (Page)sub_ == Page::Media; break;
+    case View::Banner: {
+        const Banner* b = bannerById(sub_);
+        shown = b && b->kind == BannerKind::Track;
+        break;
+    }
+    default: break;
+    }
+    if (svc_.spectrum) svc_.spectrum->setActive(!testMedia_ && shown && media_.playing && env_.cfg->theme().island.media);
 }
 
 void Island::syncTimers() {
@@ -936,6 +954,7 @@ void Island::configChanged() {
     nameCache_.clear();
     iconCache_.clear();
     iconTile_.clear();
+    logoWait_.clear();
     photoCache_.clear();
     for (auto& it : shelf_) it.icon.Reset();
     for (auto& r : history_) r.icon.Reset();
@@ -1300,6 +1319,7 @@ void Island::onTimer(UINT_PTR id) {
         if (timerTotal_ > 0 && timerPaused_ < 0 && timerRemaining() <= 0.05) finishTimer();
         else if (timerTotal_ > 0 && timerPaused_ < 0) SetTimer(hit, kTimerFinish, ms(timerRemaining()), nullptr);
         break;
+    case kTimerLogo: buildLogoTiles(); break;
     case kTimerRaise: keepOnTop("menu bar was over the island"); break;
     case kTimerVerify: verifyReachable(); break;
     default: break;
@@ -1458,9 +1478,11 @@ void Island::testSetWave(float level) {
 }
 
 void Island::spectrumChanged() {
-    if (!svc_.spectrum || view_ == View::None) return;
+    if (!svc_.spectrum) return;
     float db[AudioSpectrum::kBands];
-    if (!svc_.spectrum->read(db)) return;
+    // Прочитать — и когда острова нет на экране: read() снимает отметку «сообщение уже послано». Без этого сообщение,
+    // пришедшее к скрытому острову, оставляло её навсегда — поток спектра молчал, волна стояла до перезапуска оболочки
+    if (!svc_.spectrum->read(db) || view_ == View::None) return;
     const auto& t = env_.cfg->theme().island;
     const auto& mo = env_.cfg->motion().island;
     const ULONGLONG now = GetTickCount64();
@@ -2665,6 +2687,7 @@ void Island::onHide() {
     inside_ = false;
     hot_ = pressed_ = Hit{};
     seeking_ = false;
+    rulerDrag_ = false; // иначе линейка, которую тянули при уходе острова, при следующем раскрытии ехала бы за курсором
     hover_.snap(0);
     press_.snap(0);
     layers_.clear();
@@ -2674,6 +2697,43 @@ void Island::onHide() {
     gap_ = -1;
     updateGap();
     updateEdge();
+}
+
+void Island::onCaptureLost() {
+    // Мышь отняли посреди нажатия (Win, Alt+Tab, окно UAC): WM_LBUTTONUP не придёт. Прежде линейка таймера и полоса перемотки
+    // так и ехали за курсором без нажатой кнопки, баннер оставался сдвинутым [аудит 09.11]. Заканчиваем как при отпускании, но
+    // без щелчка: деление под курсором не выбирается, перемотка не применяется. Зовётся и после обычного отпускания (и перед
+    // выносом файла с полки — ReleaseCapture) — тогда всё уже сброшено, и здесь ничего не меняется
+    const auto& mo = env_.cfg->motion().island;
+    const auto& t = env_.cfg->theme().island;
+    bool held = false;
+    if (rulerDrag_) {
+        rulerDrag_ = false;
+        pick_.setTarget(std::clamp(std::round(pick_.value()), 1.0, (double)std::max(1.0f, t.rulerMax)), spring(mo.tab)); // к ближайшей минуте
+        held = true;
+    }
+    if (seeking_) {
+        seeking_ = false;
+        seekGrow_.setTarget(hot_.kind == Hit::Seek ? 1 : 0, spring(mo.hover));
+        held = true;
+    }
+    if (pressed_.kind != Hit::None) {
+        pressed_ = Hit{};
+        held = true;
+    }
+    if (!held) return;
+    press_.setTarget(0, spring(mo.pressUp));
+    btnPress_.setTarget(0, spring(mo.buttonUp));
+    swipeX_.setTarget(0, spring(mo.close));
+    swipeY_.setTarget(0, spring(mo.close));
+    swipe_ = swipeYRaw_ = 0;
+    swipeVelX_ = swipeVelY_ = 0;
+    swipeAt_ = {};
+    // Уход курсора, пока мышь была захвачена, окно пропустило (GlassPopup) — курсор уже не над островом: как уход
+    POINT c{};
+    if (inside_ && GetCursorPos(&c) && WindowFromPoint(c) != inputWindow()) onMouse(WM_MOUSELEAVE, POINT{-1, -1});
+    updateHit();
+    invalidate();
 }
 
 void Island::setTitleForAccessibility() {

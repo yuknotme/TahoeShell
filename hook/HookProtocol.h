@@ -55,4 +55,13 @@ constexpr wchar_t kCaptureKeyMessage[] = L"TahoeShell.CaptureKey";
 constexpr wchar_t kCaptureProp[] = L"TahoeShell.CaptureKeys";
 enum CaptureFlags : UINT_PTR { kCaptureKeysOn = 1, kCaptureSessionOn = 2 };
 
+// Заряд трекпада Apple (драйвер MagicTrackpad2ForWindows): его канал по USB (\\.\pipe\AmtPtpControlPanelUsbUmInterface) и
+// устройство по Bluetooth (\\.\AmtPtpControlDeviceUm) открыты только администратору — спрашивает помощник администратора.
+// Оболочка просит событием kBatteryRequestEvent (создаёт его сама вместе со шлюзом), помощник отвечает шлюзу (PostMessage):
+// RegisterWindowMessage, wParam — заряд 0…100 или kBatteryNone (трекпада нет), lParam — BatterySource
+constexpr wchar_t kBatteryMessage[] = L"TahoeShell.TrackpadBattery";
+constexpr wchar_t kBatteryRequestEvent[] = L"Local\\TahoeShell.TrackpadBatteryRequest";
+constexpr WPARAM kBatteryNone = 0xFFFF;
+enum BatterySource : LPARAM { kBatteryUnknown = 0, kBatteryUsb = 1, kBatteryBluetooth = 2 };
+
 } // namespace tahoehook

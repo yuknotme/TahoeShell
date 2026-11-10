@@ -204,6 +204,24 @@ bool ViewOptionsWindow::bodyMouse(UINT msg, POINT p) {
     }
 }
 
+void ViewOptionsWindow::onCaptureLost() {
+    // Мышь отняли посреди нажатия (Win, Alt+Tab): ползунок отпускается как при отпускании кнопки (последний размер —
+    // рабочему столу), иначе потом ездил за курсором без кнопки; нажатый флажок или «Сортировать» — без действия
+    if (drag_.held()) {
+        drag_.release();
+        knobGlass_.setTarget(0.0, env_.cfg->motion().slider.knobGlass);
+        if (onIconSize && !testMode()) onIconSize(iconSize_);
+        sendPending_ = false;
+        info_.iconSize = iconSize_;
+        invalidate();
+    }
+    if (pressed_ >= 0) {
+        pressed_ = -1;
+        invalidate();
+    }
+    TahoeWindow::onCaptureLost();
+}
+
 bool ViewOptionsWindow::bodyTick(double dt) {
     const bool glass = knobGlass_.step(dt); // зажатая ручка становится стеклом и обратно
     if (!sendPending_ || !drag_.held()) return glass;

@@ -45,6 +45,10 @@ void apply() {
 } // namespace
 
 void setForWindow(HWND w, bool animate) {
+    // Сначала — убрать окна, которых уже нет. Раньше чистка была только в apply(), а до него вызов для мёртвого
+    // окна или для обычного (атрибут DWM удался) не доходил: закрытое окно администратора оставалось в списке,
+    // и анимация сворачивания Windows была выключена до выхода оболочки
+    if (g_taken) apply();
     if (!w || !IsWindow(w)) return;
     const BOOL off = animate ? FALSE : TRUE;
     const bool known = std::find(g_still.begin(), g_still.end(), w) != g_still.end();

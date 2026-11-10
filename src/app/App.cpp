@@ -1,4 +1,5 @@
 #include "app/App.h"
+#include "HookProtocol.h"
 #include "core/Lang.h"
 #include "core/Log.h"
 #include "core/Stats.h"
@@ -25,6 +26,7 @@
 #include "platform/Monitors.h"
 
 #include <filesystem>
+#include <wtsapi32.h>
 
 namespace tahoe {
 
@@ -50,6 +52,7 @@ constexpr UINT_PTR kTimerKeyboard = 40; // раскладка меняется �
 constexpr UINT_PTR kTimerCaps = 41;
 constexpr UINT_PTR kTimerDockMove = 11;   // курсор задержался у края другого монитора — Dock переезжает (moveDockTo)
 constexpr UINT_PTR kTimerHotkeyRetry = 10; // сочетание Spotlight занято — попробовать снова (событие «освободилось» нет)
+constexpr UINT_PTR kTimerTrackpadBattery = 60; // заряд трекпада: событий нет — спрашивать, пока плитка видна
 // Проводник перезапустился, сменились мониторы, вышли из сна: рабочую область он пересчитывает не сразу — резерв строки
 // меню и Dock проверяем, когда он закончит (AppBar::verifyAll)
 constexpr UINT_PTR kTimerAppBarCheck = 12;
@@ -208,6 +211,14 @@ void App::destroyDisplays() {
     expose_.cancel();
     exposeRegions_.clear();
     wallBackdrops_.clear();
+    wallStale_.clear(); // новые фоны «только рабочий стол» прочитают обои сами
+    // Меню значка трея помнит строку меню, под которой открыто (trayMenu_.bar), а строки сейчас уничтожаются. Событие меню
+    // программы, пришедшее позже (Opened, Silent — ждём его до нескольких секунд), открывало наше меню под удалённой
+    // строкой. Ожидание — отменить (меню программы, если открыто, закрывается), запись — забыть: события старого
+    // ожидания дальше не совпадают ни с чем (onNativeMenu). Наше меню уже закрыто выше (menus_.forgetBackdrops). Выбранный
+    // пункт программы (chosen) выполняется — его не прерываем, как и при обычном закрытии меню
+    if (trayMenu_.token && !trayMenu_.chosen) nativeMenus_.cancel(trayMenu_.token);
+    trayMenu_ = TrayMenu{};
     for (auto& b : bars_) b->destroy();
     bars_.clear();
 }
@@ -711,7 +722,20 @@ bool App::init() {
     gate_.create([this](HWND w, bool foreign) { return onMinimizing(w, foreign); });
     gate_.onTransition = [this](HWND w, LPARAM what) { return onWindowTransition(w, what); };
     gate_.onCaptureKey = [this](WPARAM what, LPARAM vk) { captureKey(what, vk); };
+    gate_.onBattery = [this](int level, int source) {
+        if (level == trackpadBattery_ && trackpadCharging_ == (source == tahoehook::kBatteryUsb)) return;
+        trackpadBattery_ = level;
+        trackpadCharging_ = source == tahoehook::kBatteryUsb;
+        TLOG("trackpad battery: %d%% (source %d)", level, source);
+        for (auto& b : bars_) b->controlsChanged();
+        cc_.statsChanged(); // перерисовать плитки
+        if (gallery_.isOpen()) gallery_.refresh();
+        requestFrame();
+    };
     InputHooks::get().start(wnd_);
+    // Разблокировку сеанса — знать (WM_WTSSESSION_CHANGE): хуки ввода тогда ставятся заново. Не вышло (служба сеансов ещё
+    // не запущена — ранний автозапуск) — останется только пробуждение после сна
+    if (!WTSRegisterSessionNotification(wnd_, NOTIFY_FOR_THIS_SESSION)) TLOG("app: no session notifications (%lu)", GetLastError());
 
     if (!dev_.create()) {
         MessageBoxW(nullptr, lang::tr(L"Не удалось инициализировать Direct3D 11.").c_str(), L"TahoeShell", MB_ICONERROR);
@@ -834,6 +858,7 @@ bool App::init() {
         cs.tracker = &tracker_;
         cs.cfg = &cfg_;
         cs.appWindow = wnd_;
+        cs.trackpadBattery = [this] { return std::pair{trackpadBattery_, trackpadCharging_}; };
         cs.setUser = [this](const std::string& path, Json value) {
             if (!opts_.selfTestDir.empty()) return; // самопроверка user.json не трогает
             cfg_.setUser(path, std::move(value));
@@ -1216,6 +1241,12 @@ bool App::init() {
     // Крючок сворачивания — в программы пользователя (проверки свои окна ставят на крючок сами). Живая проверка острова
     // (--island-demo) — без него: сборка из другой папки просила бы Windows заново создать задание администратора (окно UAC)
     else if (opts_.snapshotPath.empty() && !opts_.islandDemo) gate_.startHosts();
+    // Автозапуск со старым путём: папку программы перенесли или переименовали — в Run и в задаче остался путь, которого
+    // больше нет, при входе в Windows ничего не стартовало, а переключатель показывал «включено». Чинится здесь, в фоне
+    // (чтение задачи — COM, запись — schtasks, до секунд), и только в обычной работе: проверки, снимки и лаборатория
+    // автозапуск не трогают. Записанная программа на месте — repairAutostart ничего не меняет
+    if (systemTouchAllowed() && opts_.genieLabDir.empty() && !opts_.noUser)
+        std::thread([cmd = autostartCommand()] { repairAutostart(cmd); }).detach();
     TLOG("app: started on %s, %d Hz, scale %.2f, %zu monitors", narrow(dockMonitor_.device).c_str(), dockMonitor_.refreshHz,
          dockMonitor_.scale, monitors_.size());
     return true;
@@ -1275,6 +1306,16 @@ void App::syncAppStoreIcons() {
 }
 
 void App::shutdown() {
+    // Выход по просьбе пользователя («Выйти», Ctrl+Alt+Shift+Q; не «Перезапустить» и не потеря видеоустройства — там
+    // exitCode_ свой и новый запуск нужен): отметка для сторожа (quitMarkName, main.cpp → waitChild). Ниже останавливаются
+    // десятки потоков; застрял один (Проводник не отвечает) — через 8 с сторож завершал процесс как зависший и запускал
+    // оболочку заново, хотя её закрывали. С отметкой он завершает и возвращает всё, но не запускает. Дескриптор не
+    // закрываем: событие живёт до конца процесса
+    if (exitCode_ == 0) CreateEventW(nullptr, TRUE, TRUE, quitMarkName(GetCurrentProcessId()).c_str());
+    quitting_ = true; // остров больше не выключает баннеры Windows (syncIslandServices из вложенной очереди сообщений)
+    // Смена экранов и настроек во время выхода — не наша забота: вложенный WM_SETTINGCHANGE (его шлёт Проводник прямо
+    // внутри возврата панели задач ниже) пересоздавал бы строки меню и сверял резервы места уходящих окон
+    ready_ = false;
     UnregisterHotKey(wnd_, kHotkeyQuit);
     UnregisterHotKey(wnd_, kHotkeyRestart);
     UnregisterHotKey(wnd_, kHotkeySpotlight);
@@ -1283,6 +1324,17 @@ void App::shutdown() {
     explorerShowHook_ = nullptr;
     g_taskbar = nullptr;
     g_appWnd = nullptr;
+    // Панель задач и то, что остров менял в Windows, — сразу, до остановки потоков: раньше возврат стоял почти в конце, и
+    // зависшая остановка (join без таймаута) оставляла пользователя без панели задач, пока процесс не завершит сторож.
+    // Порядок прежний: сначала уходит наше окно трея (класс Shell_TrayWnd) — пока оно есть и первое, сообщения панели
+    // (ABM_SETSTATE) и поиск окна панели находят его, а не окно Проводника, и trayCheck опускал бы окно Проводника вниз.
+    // Рассылку TaskbarCreated, которую делает stop (программам — вернуть значки Проводнику), наше окно получает сразу же,
+    // внутри вызова: при выходе её не разбираем (значок оболочки, сверка резервов уходящих окон, вызовы в Проводник)
+    taskbarCreatedMsg_ = 0;
+    trayHost_.stop();
+    taskbar_.restore();
+    if (bannersOn_) sysover::restoreBanners();
+    bannersOn_ = false;
     menus_.destroy();
     nativeMenus_.stop();
     jumplist::shutdown();
@@ -1303,9 +1355,7 @@ void App::shutdown() {
     InputHooks::get().setCaptureKeys(false);
     island_.shutdown();
     island_.destroy();
-    // Что меняли в Windows ради острова — как было (баннеры уведомлений); хук клавиш уходит вместе с InputHooks
-    if (bannersOn_) sysover::restoreBanners();
-    bannersOn_ = false;
+    // Баннеры уведомлений, которые остров выключал, уже возвращены в начале; хук клавиш уходит вместе с InputHooks
     switcher_.destroy();
     spotlight_.destroy();
     clipboard_.stop();
@@ -1345,7 +1395,6 @@ void App::shutdown() {
     net_.stop();
     brightness_.stop();
     audio_.stop();
-    trayHost_.stop();
     captures_.stopAll();
     retop(true); // окна «поверх всех», опущенные на время «Джинна», — обратно
     gate_.destroy();
@@ -1354,7 +1403,6 @@ void App::shutdown() {
     extraDocks_.clear();
     dock_.destroy();
     backdrops_.clear();
-    taskbar_.restore();
     tray_.destroy();
     tracker_.stop();
     clock_.stop();
@@ -1362,6 +1410,7 @@ void App::shutdown() {
     if (configWatch_ != INVALID_HANDLE_VALUE) FindCloseChangeNotification(configWatch_);
     if (shaderWatch_ != INVALID_HANDLE_VALUE) FindCloseChangeNotification(shaderWatch_);
     configWatch_ = shaderWatch_ = INVALID_HANDLE_VALUE;
+    if (wnd_) WTSUnRegisterSessionNotification(wnd_); // до уничтожения окна (так требует Windows)
     if (wnd_) DestroyWindow(wnd_);
     wnd_ = nullptr;
     TLOG("app: shutdown complete");
@@ -1880,6 +1929,23 @@ void App::updateStats() {
     want |= cc_.isOpen() && (cc_.contains(ControlId::SystemStats) || cc_.menuId() == ControlId::SystemStats);
     want |= gallery_.isOpen();
     stats_.setActive(want);
+    updateTrackpadBattery();
+}
+
+void App::updateTrackpadBattery() {
+    // Событий «заряд изменился» у драйвера нет — спрашиваем, только пока плитка видна (как датчики «Системы»)
+    const auto& mb = cfg_.theme().menuBar.controls;
+    bool want = !bars_.empty() && std::find(mb.begin(), mb.end(), "trackpadBattery") != mb.end();
+    want |= cc_.isOpen() && cc_.contains(ControlId::TrackpadBattery);
+    want |= gallery_.isOpen();
+    if (want == trackpadPolling_) return;
+    trackpadPolling_ = want;
+    if (want) {
+        gate_.requestBattery();
+        SetTimer(wnd_, kTimerTrackpadBattery, (UINT)(cfg_.theme().controlCenter.trackpadBattery.interval * 1000), nullptr);
+    } else {
+        KillTimer(wnd_, kTimerTrackpadBattery);
+    }
 }
 
 void App::setCcActive(bool active) {
@@ -1995,8 +2061,15 @@ void App::showAbout() {
 Backdrop* App::deskBackdrop(const MonitorInfo& monitor) {
     for (auto& [mon, b] : wallBackdrops_)
         if (mon == monitor.handle) {
-            b->reloadWallpaper(); // обои могли смениться
-            return b.get();
+            Backdrop* desk = b.get();
+            // Обои — заново, только если сменились (WM_SETTINGCHANGE отметил монитор в wallStale_). Раньше — при каждом
+            // обращении: WIC, масштаб и попиксельный цикл на всё разрешение монитора (на 4K — десятки–сотни мс) в потоке
+            // окон на каждое открытие «Об этом компьютере» и на каждый запрос обоев «Показать все окна»
+            if (auto it = std::find(wallStale_.begin(), wallStale_.end(), mon); it != wallStale_.end()) {
+                wallStale_.erase(it);
+                desk->reloadWallpaper();
+            }
+            return desk;
         }
     auto b = std::make_unique<Backdrop>();
     const bool ok = (!Backdrop::wallpaperOverridden() &&
@@ -2287,7 +2360,9 @@ void App::syncIslandServices() {
     InputHooks::get().setIslandKeys(t.enabled && t.hudKeyboard);
     // Замена системного (platform/SystemOverrides): баннеры Windows — у программ выключены, пока остров показывает уведомления
     // сам; клавиши громкости и музыки — у оболочки (индикатор громкости Windows не появляется). Выключили — как было
-    const bool banners = notices && t.replaceBanners && systemTouchAllowed();
+    // Во время выхода — нет: баннеры уже возвращены в начале shutdown, а этот вызов из вложенной очереди сообщений
+    // (перечитывание настроек) выключил бы их снова — уже без возврата
+    const bool banners = notices && t.replaceBanners && systemTouchAllowed() && !quitting_;
     if (banners && !bannersOn_) sysover::applyBanners();
     if (!banners && (bannersOn_ || (systemTouchAllowed() && sysover::bannersOverridden()))) sysover::restoreBanners();
     bannersOn_ = banners;
@@ -2577,6 +2652,9 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == 2) {
             audio_.attachDefault();
             spectrum_.deviceChanged();
+            // attachDefault забыл громкости программ прежнего устройства: открытая панель «Звук» показывала их строки
+            // дальше, а ползунки ничего не меняли — список заново
+            cc_.audioSessionsChanged();
         } else if (wp == 0 && !cc_.isOpen()) {
             showVolumeHud(); // громкость меняли клавишами или другой программой
             // Сигнал громкости — только на клавиши (как у Mac), не на изменения из других программ; клавиши, которые взяла
@@ -2658,6 +2736,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             island_.powerChanged(); // подключили зарядку, заряд кончается — баннер острова
         }
         if (wp == PBT_APMRESUMEAUTOMATIC) {
+            InputHooks::get().reinstall(); // Windows могла молча снять хуки клавиатуры и мыши (не уложились во время при пробуждении)
             brightness_.reprobe(); // после сна монитор отвечает на DDC/CI заново
             SetTimer(wnd_, kTimerAppBarCheck, kAppBarCheckMs, nullptr);
             island_.keepOnTop("resume");
@@ -2747,6 +2826,8 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             }
         } else if (wp == kTimerHotkeyRetry) {
             retrySpotlightHotkey();
+        } else if (wp == kTimerTrackpadBattery) {
+            gate_.requestBattery();
         } else if (wp == kTimerAppBarCheck) {
             KillTimer(wnd_, kTimerAppBarCheck);
             taskbar_.enforceAutoHide("after explorer, display or sleep");
@@ -3156,11 +3237,16 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         // Выключение автоскрытия панели задач приходит сюда же («TraySettings», смена рабочей области) — раньше всего
         // остального: резервы строки меню и Dock считаются по рабочей области без места панели
         taskbar_.enforceAutoHide(lp ? narrow(reinterpret_cast<const wchar_t*>(lp)).c_str() : "settings changed");
-        if (wp == SPI_SETDESKWALLPAPER)
+        if (wp == SPI_SETDESKWALLPAPER) {
             for (auto& b : backdrops_) {
                 b->reloadWallpaper();
                 b->update();
             }
+            // Фоны «только рабочий стол» перечитают обои, когда понадобятся (deskBackdrop): здесь — только отметка, без
+            // вызовов в Проводник посреди обхода списка
+            for (const auto& wall : wallBackdrops_)
+                if (std::find(wallStale_.begin(), wallStale_.end(), wall.first) == wallStale_.end()) wallStale_.push_back(wall.first);
+        }
         if (lp && wcscmp(reinterpret_cast<const wchar_t*>(lp), L"ImmersiveColorSet") == 0) {
             cfg_.refreshAppearance();
             forDocks([](Dock& d) { d.applyConfig(); });
@@ -3180,10 +3266,20 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             SetTimer(wnd_, kTimerAppBarCheck, kAppBarCheckMs, nullptr);
         }
         return 0;
+    case WM_WTSSESSION_CHANGE:
+        // Сеанс разблокировали: хуки клавиатуры и мыши — заново (как после сна, InputHooks::reinstall)
+        if (wp == WTS_SESSION_UNLOCK) InputHooks::get().reinstall();
+        return 0;
     case WM_QUERYENDSESSION:
         return TRUE;
     case WM_ENDSESSION:
-        if (wp) taskbar_.restore();
+        if (wp) {
+            taskbar_.restore();
+            // И баннеры уведомлений программ (запись в реестре, тот же возврат, что при выходе): после WM_ENDSESSION процесс
+            // завершают без shutdown — баннеры Windows оставались выключенными до следующего запуска оболочки
+            if (bannersOn_) sysover::restoreBanners();
+            bannersOn_ = false;
+        }
         return 0;
     case WM_APP_SWITCHER:
         InputHooks::get().acknowledge();

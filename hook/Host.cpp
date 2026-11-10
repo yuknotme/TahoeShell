@@ -8,6 +8,7 @@
 // первого окна программы; и EVENT_OBJECT_SHOW). Живёт, пока жива оболочка (её процесс — по окну
 // шлюза); второй такой же помощник не запускается (мьютекс). Журнал — %LOCALAPPDATA%\TahoeShell\hookhost-<разрядность>-<роль>.txt
 #include <windows.h>
+#include <winioctl.h>
 #include <shlobj.h>
 #include <cstdarg>
 #include <dwmapi.h>
@@ -331,6 +332,61 @@ DWORD WINAPI captureKeysThread(void*) {
     return 0;
 }
 
+// ─── Заряд трекпада Apple (HookProtocol.h → kBatteryMessage) ───
+// Драйвер MagicTrackpad2ForWindows отдаёт заряд только администратору: по USB — канал (команда 0x01, ответ [статус][%]),
+// по Bluetooth — его устройство (IOCTL 0x801, ответ — uint32 %). Как спрашивает его панель управления (AmtPtpControlPanel)
+
+int usbBattery() {
+    HANDLE pipe = CreateFileW(L"\\\\.\\pipe\\AmtPtpControlPanelUsbUmInterface", GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (pipe == INVALID_HANDLE_VALUE && GetLastError() == ERROR_PIPE_BUSY &&
+        WaitNamedPipeW(L"\\\\.\\pipe\\AmtPtpControlPanelUsbUmInterface", 250))
+        pipe = CreateFileW(L"\\\\.\\pipe\\AmtPtpControlPanelUsbUmInterface", GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (pipe == INVALID_HANDLE_VALUE) return -1;
+    const BYTE cmd = 0x01;
+    BYTE reply[2]{};
+    DWORD n = 0, got = 0;
+    bool ok = WriteFile(pipe, &cmd, 1, &n, nullptr) && n == 1;
+    while (ok && got < 2) {
+        ok = ReadFile(pipe, reply + got, 2 - got, &n, nullptr) && n > 0;
+        got += n;
+    }
+    CloseHandle(pipe);
+    return ok && reply[0] == 0 && reply[1] <= 100 ? reply[1] : -1;
+}
+
+int bluetoothBattery() {
+    HANDLE dev = CreateFileW(L"\\\\.\\AmtPtpControlDeviceUm", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                             OPEN_EXISTING, 0, nullptr);
+    if (dev == INVALID_HANDLE_VALUE) return -1;
+    const DWORD ioctlGetBattery = CTL_CODE(FILE_DEVICE_UNKNOWN, 0x801, METHOD_BUFFERED, FILE_ANY_ACCESS);
+    UINT32 level = 0;
+    DWORD n = 0;
+    const bool ok = DeviceIoControl(dev, ioctlGetBattery, nullptr, 0, &level, sizeof(level), &n, nullptr) && n == sizeof(level);
+    CloseHandle(dev);
+    return ok && level <= 100 ? (int)level : -1;
+}
+
+DWORD WINAPI batteryThread(void*) {
+    // Событие создаёт оболочка вместе со шлюзом — он уже есть
+    HANDLE request = OpenEventW(SYNCHRONIZE, FALSE, tahoehook::kBatteryRequestEvent);
+    if (!request) {
+        log("trackpad battery: no request event (%lu)", GetLastError());
+        return 0;
+    }
+    const UINT msg = RegisterWindowMessageW(tahoehook::kBatteryMessage);
+    while (WaitForSingleObject(request, INFINITE) == WAIT_OBJECT_0) {
+        LPARAM source = tahoehook::kBatteryUsb;
+        int level = usbBattery();
+        if (level < 0) {
+            level = bluetoothBattery();
+            source = level < 0 ? tahoehook::kBatteryUnknown : tahoehook::kBatteryBluetooth;
+        }
+        PostMessageW(g_gate, msg, level < 0 ? tahoehook::kBatteryNone : (WPARAM)level, source);
+    }
+    CloseHandle(request);
+    return 0;
+}
+
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR cmd, int) {
@@ -339,7 +395,18 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR cmd, int) {
     wchar_t mutexName[96];
     swprintf(mutexName, std::size(mutexName), L"Local\\TahoeShell.HookHost.%d.%ls", kBits, role);
     HANDLE single = CreateMutexW(nullptr, TRUE, mutexName);
-    if (!single || GetLastError() == ERROR_ALREADY_EXISTS) return 0;
+    if (!single) return 0;
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        // Мьютекс занят. При перезапуске оболочки (Ctrl+Alt+Shift+R, падение → сторож) это старый помощник: он ещё
+        // снимает крючки и вот-вот выйдет. Раньше выходили сразу — и оболочка оставалась без крючка сворачивания
+        // на всю сессию. Ждём его выхода; не дождались — значит, помощник живой оболочки работает, выходим, как раньше
+        constexpr DWORD kPrevHostWaitMs = 5000; // [≈] старый помощник выходит за доли секунды после оболочки
+        const DWORD w = WaitForSingleObject(single, kPrevHostWaitMs);
+        if (w != WAIT_OBJECT_0 && w != WAIT_ABANDONED) {
+            CloseHandle(single);
+            return 0;
+        }
+    }
 
     std::wstring dataDir;
     wchar_t* local = nullptr;
@@ -396,6 +463,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR cmd, int) {
         g_gate = gate;
         g_captureMsg = RegisterWindowMessageW(tahoehook::kCaptureKeyMessage);
         if (HANDLE t = CreateThread(nullptr, 0, captureKeysThread, nullptr, 0, nullptr)) CloseHandle(t);
+        // Заряд трекпада Apple — по просьбе оболочки (её Пункт управления)
+        if (HANDLE t = CreateThread(nullptr, 0, batteryThread, nullptr, 0, nullptr)) CloseHandle(t);
     }
     EnumWindows(enumProc, 0);
     HWINEVENTHOOK show = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, nullptr, onShow, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);

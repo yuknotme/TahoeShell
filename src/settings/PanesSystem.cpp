@@ -1423,7 +1423,7 @@ void registerSystemPanes(Registry& r) {
         for (const App& a : apps) {
             Row row = button("app." + narrow(a.name), a.name, L"Удалить…", [c, a] {
                 c.alert(lang::trf(L"Удалить {0}?", {lang::quoted(a.name)}), lang::trf(L"Откроется программа удаления {0}.", {lang::quoted(a.name)}),
-                        {{L"Отменить", {}, false, true}, {lang::trc(L"программа", L"Удалить"), [a] {
+                        {{L"Отменить", {}, false, true}, {lang::trc(L"программа", L"Удалить"), [c, a] {
                               // Команда удаления программы — как в «Параметрах» (её собственная программа удаления)
                               STARTUPINFOW si{sizeof(si)};
                               PROCESS_INFORMATION pi{};
@@ -1431,7 +1431,43 @@ void registerSystemPanes(Registry& r) {
                               if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
                                   CloseHandle(pi.hThread);
                                   CloseHandle(pi.hProcess);
+                                  return;
                               }
+                              DWORD err = GetLastError();
+                              if (err == ERROR_ELEVATION_REQUIRED) {
+                                  // Удалятелю нужны права администратора (манифест requireAdministrator — типичный NSIS):
+                                  // CreateProcess такой не запускает (ошибка 740), и раньше «Удалить» молча ничего не
+                                  // делал. Повтор через ShellExecuteEx «runas» — Windows сама спросит UAC.
+                                  // Строку делим на программу и аргументы: «"путь" арг», «путь.exe арг» (путь с пробелами
+                                  // без кавычек — до «.exe»), иначе — до первого пробела
+                                  std::wstring file, args;
+                                  if (!cmd.empty() && cmd.front() == L'"') {
+                                      const size_t q = cmd.find(L'"', 1);
+                                      file = cmd.substr(1, q == std::wstring::npos ? std::wstring::npos : q - 1);
+                                      if (q != std::wstring::npos) args = cmd.substr(q + 1);
+                                  } else {
+                                      size_t end = toLower(cmd).find(L".exe");
+                                      end = end == std::wstring::npos ? cmd.find(L' ') : end + 4;
+                                      file = cmd.substr(0, end);
+                                      if (end != std::wstring::npos) args = cmd.substr(end);
+                                  }
+                                  args.erase(0, std::min(args.find_first_not_of(L' '), args.size()));
+                                  SHELLEXECUTEINFOW sei{sizeof(sei)};
+                                  sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+                                  sei.lpVerb = L"runas";
+                                  sei.lpFile = file.c_str();
+                                  sei.lpParameters = args.empty() ? nullptr : args.c_str();
+                                  sei.nShow = SW_SHOWNORMAL;
+                                  if (ShellExecuteExW(&sei)) {
+                                      if (sei.hProcess) CloseHandle(sei.hProcess);
+                                      return;
+                                  }
+                                  err = GetLastError();
+                                  if (err == ERROR_CANCELLED) return; // «Нет» в окне UAC — это ответ, не ошибка
+                              }
+                              TLOG("apps: uninstall failed (%lu)", err);
+                              c.alert(L"Не удалось открыть программу удаления", L"Windows не запустила её. Удалите программу в «Параметрах Windows».",
+                                      {{L"OK", {}, true, true}});
                           }, true}});
             });
             row.subtitle = a.publisher + (a.version.empty() ? L"" : (a.publisher.empty() ? L"" : L" · ") + a.version) +

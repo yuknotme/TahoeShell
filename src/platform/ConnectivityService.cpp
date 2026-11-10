@@ -11,11 +11,13 @@
 
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Devices.Enumeration.h>
 #include <winrt/Windows.Devices.Radios.h>
 
 namespace tahoe {
 
 namespace radios = winrt::Windows::Devices::Radios;
+namespace devenum = winrt::Windows::Devices::Enumeration;
 
 namespace {
 
@@ -149,21 +151,66 @@ void ConnectivityService::worker() {
     SetThreadDescription(GetCurrentThread(), L"TahoeShell Connectivity");
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
     radios::Radio wifi{nullptr}, bt{nullptr};
-    std::vector<winrt::event_token> tokens;
+    winrt::event_token wifiToken{}, btToken{};
+    bool accessGranted = false;
+    // Модули искались один раз при старте: USB-адаптер Bluetooth, вставленный позже, модуль, который драйвер пересоздал
+    // после сна, или служба модулей, не готовая при входе в Windows, — до перезапуска оболочки hasWifi / hasBluetooth
+    // оставались прежними (а у старого объекта Radio не менялось состояние). Теперь — заново при каждом появлении или
+    // пропаже модуля (наблюдатель ниже); подписка на StateChanged снимается со старых объектов и ставится на новые.
+    const auto findRadios = [&] {
+        try {
+            if (wifi) wifi.StateChanged(wifiToken);
+            if (bt) bt.StateChanged(btToken);
+        } catch (...) {
+        } // модуль уже удалён — снимать нечего
+        wifi = nullptr;
+        bt = nullptr;
+        wifiToken = btToken = {};
+        try {
+            if (!accessGranted) {
+                radios::Radio::RequestAccessAsync().get();
+                accessGranted = true;
+            }
+            for (auto&& r : radios::Radio::GetRadiosAsync().get()) {
+                if (r.Kind() == radios::RadioKind::WiFi && !wifi) wifi = r;
+                if (r.Kind() == radios::RadioKind::Bluetooth && !bt) bt = r;
+            }
+            if (wifi) wifiToken = wifi.StateChanged([this](auto&&, auto&&) { refresh(); });
+            if (bt) btToken = bt.StateChanged([this](auto&&, auto&&) { refresh(); });
+        } catch (const winrt::hresult_error& e) {
+            TLOG("connectivity: radios unavailable 0x%08x", (unsigned)e.code());
+        }
+        TLOG("connectivity: wifi=%d bluetooth=%d", (bool)wifi, (bool)bt);
+    };
+    findRadios();
+    // Наблюдатель модулей: события — в потоке пула, там только отметка под замком и пробуждение этого потока.
+    // Added приходит и на каждый уже имеющийся модуль при первом перечислении — до EnumerationCompleted не считаем;
+    // а по EnumerationCompleted — один поиск заново: модуль мог появиться между findRadios() и запуском наблюдателя.
+    // Updated не нужен, но без подписки на него наблюдатель не сообщает о модулях, появившихся после перечисления.
+    devenum::DeviceWatcher watcher{nullptr};
+    winrt::event_token addedToken{}, removedToken{}, updatedToken{}, enumeratedToken{};
+    radiosEnumerated_ = false;
     try {
-        radios::Radio::RequestAccessAsync().get();
-        for (auto&& r : radios::Radio::GetRadiosAsync().get()) {
-            if (r.Kind() == radios::RadioKind::WiFi && !wifi) wifi = r;
-            if (r.Kind() == radios::RadioKind::Bluetooth && !bt) bt = r;
-        }
-        for (auto r : {wifi, bt}) {
-            if (!r) continue;
-            r.StateChanged([this](auto&&, auto&&) { refresh(); });
-        }
+        const auto rescan = [this] {
+            if (!radiosEnumerated_) return;
+            {
+                std::lock_guard lock(mutex_);
+                rescanRadios_ = true;
+            }
+            cv_.notify_one();
+        };
+        watcher = devenum::DeviceInformation::CreateWatcher(radios::Radio::GetDeviceSelector());
+        addedToken = watcher.Added([rescan](auto&&, auto&&) { rescan(); });
+        removedToken = watcher.Removed([rescan](auto&&, auto&&) { rescan(); });
+        updatedToken = watcher.Updated([](auto&&, auto&&) {});
+        enumeratedToken = watcher.EnumerationCompleted([this, rescan](auto&&, auto&&) {
+            radiosEnumerated_ = true;
+            rescan();
+        });
+        watcher.Start();
     } catch (const winrt::hresult_error& e) {
-        TLOG("connectivity: radios unavailable 0x%08x", (unsigned)e.code());
+        TLOG("connectivity: radio watcher unavailable 0x%08x", (unsigned)e.code());
     }
-    TLOG("connectivity: wifi=%d bluetooth=%d", (bool)wifi, (bool)bt);
     // Проводная сеть: событие Windows на каждое изменение адаптера (кабель, адрес, вкл./выкл.) — без опроса
     NotifyIpInterfaceChange(
         AF_UNSPEC, [](PVOID ctx, PMIB_IPINTERFACE_ROW, MIB_NOTIFICATION_TYPE) { static_cast<ConnectivityService*>(ctx)->refresh(); }, this,
@@ -171,15 +218,18 @@ void ConnectivityService::worker() {
 
     for (;;) {
         int wantWifi, wantBt;
+        bool rescan = false;
         {
             std::unique_lock lock(mutex_);
-            cv_.wait(lock, [&] { return quit_ || refresh_ || wantWifi_ >= 0 || wantBluetooth_ >= 0; });
+            cv_.wait(lock, [&] { return quit_ || refresh_ || rescanRadios_ || wantWifi_ >= 0 || wantBluetooth_ >= 0; });
             if (quit_) break;
             wantWifi = wantWifi_;
             wantBt = wantBluetooth_;
             wantWifi_ = wantBluetooth_ = -1;
             refresh_ = false;
+            rescan = std::exchange(rescanRadios_, false);
         }
+        if (rescan) findRadios();
         try {
             if (wantWifi >= 0 && wifi) wifi.SetStateAsync(wantWifi ? radios::RadioState::On : radios::RadioState::Off).get();
             if (wantBt >= 0 && bt) bt.SetStateAsync(wantBt ? radios::RadioState::On : radios::RadioState::Off).get();
@@ -202,6 +252,22 @@ void ConnectivityService::worker() {
     }
     if (ipNotify_) CancelMibChangeNotify2(ipNotify_);
     ipNotify_ = nullptr;
+    try {
+        if (watcher) {
+            watcher.Added(addedToken);
+            watcher.Removed(removedToken);
+            watcher.Updated(updatedToken);
+            watcher.EnumerationCompleted(enumeratedToken);
+            const auto st = watcher.Status();
+            if (st == devenum::DeviceWatcherStatus::Started || st == devenum::DeviceWatcherStatus::EnumerationCompleted) watcher.Stop();
+        }
+        if (wifi) wifi.StateChanged(wifiToken);
+        if (bt) bt.StateChanged(btToken);
+    } catch (...) {
+    }
+    watcher = nullptr;
+    wifi = nullptr;
+    bt = nullptr;
     winrt::uninit_apartment();
 }
 

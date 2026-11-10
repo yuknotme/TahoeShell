@@ -166,9 +166,11 @@ Crawl g_crawl;
 
 bool junkDir(const wchar_t* name) {
     for (const wchar_t* j : {L"node_modules", L".git", L".svn", L".hg", L"__pycache__", L".vs", L".idea", L".venv", L"venv", L"site-packages",
-                             L".gradle", L".cache", L"obj", L"$recycle.bin", L".claude"})
+                             L".gradle", L".cache", L"obj", L"$recycle.bin", L".claude", L"build", L"dist"})
         if (!_wcsicmp(name, j)) return true;
-    return false;
+    // Папки сборки с приставкой («build-release», «build-wt»): десятки тысяч файлов, которые никто не ищет, — они одни
+    // выбирали весь предел имён
+    return !_wcsnicmp(name, L"build-", 6);
 }
 
 void advanceCrawl(const std::function<bool()>& cancelled) {
@@ -198,7 +200,9 @@ void advanceCrawl(const std::function<bool()>& cancelled) {
         } while (FindNextFileW(h, &fd));
         FindClose(h);
     }
-    if (g_crawl.queue.empty()) g_crawl.done = true;
+    // Обход закончен и когда набран предел имён (очередь папок при этом не пуста). Без этого «закончен» не наступало
+    // никогда: обход не начинался заново, и новые файлы не находились до перезапуска оболочки
+    if (g_crawl.queue.empty() || g_crawl.entries.size() >= kCrawlMax) g_crawl.done = true;
 }
 
 } // namespace
@@ -210,12 +214,13 @@ bool search(const std::wstring& queryIn, std::vector<SearchItem>& out, const std
     std::wstring terms;
     for (const std::wstring& w : ws) terms += (terms.empty() ? L"" : L" AND ") + (L"\"" + w + L"*\"");
     std::vector<std::wstring> byName, byText;
-    if (!query(L"SELECT TOP 80 System.ItemPathDisplay FROM SystemIndex WHERE SCOPE='file:' AND CONTAINS(System.FileName, '" + terms +
-                   L"') ORDER BY System.Search.Rank DESC",
-               byName, 80, cancelled))
-        return false;
+    // Индекса нет (служба поиска Windows выключена — частая «оптимизация») — свой обход ниже всё равно ищет. Раньше
+    // здесь сразу возвращали false, и оставался только медленный поиск Проводника без индекса
+    const bool indexed = query(L"SELECT TOP 80 System.ItemPathDisplay FROM SystemIndex WHERE SCOPE='file:' AND CONTAINS(System.FileName, '" +
+                                   terms + L"') ORDER BY System.Search.Rank DESC",
+                               byName, 80, cancelled);
     // По содержимому — только от трёх букв: короткое находило бы всё подряд
-    if (queryIn.size() >= 3 && !cancelled())
+    if (indexed && queryIn.size() >= 3 && !cancelled())
         query(L"SELECT TOP 20 System.ItemPathDisplay FROM SystemIndex WHERE SCOPE='file:' AND CONTAINS(*, '" + terms +
                   L"') ORDER BY System.Search.Rank DESC",
               byText, 20, cancelled);
@@ -262,7 +267,7 @@ bool search(const std::wstring& queryIn, std::vector<SearchItem>& out, const std
     }
     std::stable_sort(out.begin(), out.end(), [](const SearchItem& a, const SearchItem& b) { return a.score > b.score; });
     if (out.size() > 30) out.resize(30);
-    return true;
+    return indexed;
 }
 
 } // namespace tahoe::fileindex

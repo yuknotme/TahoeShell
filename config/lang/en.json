@@ -191,6 +191,8 @@
   "Дополнительно…": "Advanced…",
   "Настроить мышь Bluetooth…": "Set Up Bluetooth Mouse…",
   "Трекпад": "Trackpad",
+  "Аккумулятор трекпада": "Trackpad Battery",
+  "Заряжается": "Charging",
   "Касание для нажатия": "Tap to click",
   "Содержимое следует за движением пальцев.": "Content tracks finger movement.",
   "Правый клик двумя пальцами": "Secondary click with two fingers",
@@ -1871,6 +1873,13 @@
   "Записать область": "Record Area",
   "Область слишком мала для записи": "The Area Is Too Small to Record",
   "Снимок не найден": "Capture Not Found",
+  "Не удалось сохранить снимок": "Couldn’t Save the Screenshot",
+  "Буфер обмена занят": "The Clipboard Is Busy",
+  "Не удалось открыть программу удаления": "Couldn’t open the uninstaller",
+  "Windows не запустила её. Удалите программу в «Параметрах Windows».": "Windows didn’t start it. Uninstall the app in Windows Settings.",
+  "Не всё удалось настроить": "Some things couldn’t be set up",
+  "Не удалось сохранить настройки": "Couldn’t save your settings",
+  "Не удалось настроить запуск вместе с Windows": "Couldn’t set up starting with Windows",
   "{0} pt": "{0} pt",
   "Print Screen и Win+Shift+S — снимок «вживую» вместо «Ножниц»: окно под курсором, область, разметка до снимка. Win+Shift+3 — весь экран сразу, Win+Shift+4 — область, Ctrl+Print Screen — активное окно, Ctrl+Shift+Print Screen — прошлая область": "Print Screen and Win+Shift+S — a live screenshot instead of Snipping Tool: the window under the pointer, an area, markup before capturing. Win+Shift+3 — the whole screen at once, Win+Shift+4 — an area, Ctrl+Print Screen — the active window, Ctrl+Shift+Print Screen — the last area"
 }

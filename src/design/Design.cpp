@@ -137,8 +137,14 @@ Font Design::font(float sizePt, float scale, DWRITE_FONT_WEIGHT weight, TextAlig
     f.lineHeight = std::ceil(sizePt * 1.2f) * scale;
     f.tracking = cfg_->theme().typography.tracking ? appleTracking(sizePt) * scale : 0.0f;
     // Язык — в ключе: от него зависят перенос строк и подбор начертаний DirectWrite
-    uint64_t key = ((uint64_t)(uint32_t)std::lround(f.size * 64) << 20) | ((uint64_t)weight << 4) | (uint64_t)align |
-                   ((uint64_t)(lang::en() ? 1 : 0) << 62);
+    // Семейство (Text / Display) и оптический размер зависят от кегля в pt, а не от размера в px: 11 pt на мониторе 200 % и
+    // 22 pt на 100 % — одни и те же 22 px, но разные начертания. Без них в ключе формат доставался тому, кто спросил
+    // первым, и крупный текст мог рисоваться начертанием мелкого (два монитора с разным масштабом, текст при анимации)
+    const auto& typo = cfg_->theme().typography;
+    const uint64_t optical = (uint64_t)std::lround(std::clamp(sizePt, typo.opticalSizeMin, typo.opticalSizeMax) * 4.0f) & 0x3FF;
+    const uint64_t display = sizePt >= typo.displayFrom ? 1 : 0;
+    uint64_t key = ((uint64_t)(uint32_t)std::lround(f.size * 64) << 20) | ((uint64_t)weight << 4) | (uint64_t)align | (optical << 40) |
+                   (display << 50) | ((uint64_t)(lang::en() ? 1 : 0) << 62);
     auto it = formats_.find(key);
     if (it == formats_.end()) {
         ComPtr<IDWriteTextFormat> fmt;

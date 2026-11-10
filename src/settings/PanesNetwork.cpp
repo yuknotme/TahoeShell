@@ -14,6 +14,9 @@
 #include <wlanapi.h>
 #include <ws2tcpip.h>
 
+#include <atomic>
+#include <memory>
+#include <thread>
 #pragma comment(lib, "wininet")
 
 namespace tahoe::prefs {
@@ -198,30 +201,106 @@ std::wstring xmlEscape(const std::wstring& s) {
     return o;
 }
 
-// Подключиться к защищённой сети по паролю: временный профиль WPA2-Personal (как «Подключиться» в Windows)
+// [≈] Сколько ждать исхода подключения по паролю: обычно 2–10 с (ассоциация, рукопожатие, DHCP идёт уже после
+// «connection_complete»); 30 с — с запасом на медленную точку доступа
+constexpr DWORD kWifiConnectWaitMs = 30000;
+
+// Исход WlanConnect (он асинхронный): «connection_complete» с кодом причины для нашего профиля — из потока WLAN
+struct WifiAttempt {
+    std::wstring profile;
+    GUID iface{};
+    HANDLE done = nullptr;          // событие: исход известен
+    std::atomic<bool> ok{false};
+};
+
+void CALLBACK onWifiAttempt(PWLAN_NOTIFICATION_DATA data, PVOID ctx) {
+    if (!data || data->NotificationSource != WLAN_NOTIFICATION_SOURCE_ACM ||
+        data->NotificationCode != wlan_notification_acm_connection_complete || !data->pData)
+        return;
+    auto* a = static_cast<WifiAttempt*>(ctx);
+    const auto* cn = static_cast<const WLAN_CONNECTION_NOTIFICATION_DATA*>(data->pData);
+    if (data->InterfaceGuid != a->iface || a->profile != cn->strProfileName) return;
+    a->ok = cn->wlanReasonCode == WLAN_REASON_CODE_SUCCESS;
+    SetEvent(a->done);
+}
+
+// Подключиться к защищённой сети по паролю: временный профиль Personal (как «Подключиться» в Windows). Тип защиты — из
+// списка сетей Windows: раньше всегда WPA2-PSK/AES, и к сети только с WPA3 подключиться было нельзя
 bool connectWithPassword(const WifiNetwork& n, const std::wstring& password) {
     HANDLE h = nullptr;
     DWORD ver = 0;
     if (WlanOpenHandle(2, nullptr, &ver, &h) != ERROR_SUCCESS) return false;
+    const wchar_t* auth = L"WPA2PSK";
+    const wchar_t* cipher = L"AES";
+    PWLAN_AVAILABLE_NETWORK_LIST list = nullptr;
+    if (WlanGetAvailableNetworkList(h, &n.iface, 0, nullptr, &list) == ERROR_SUCCESS && list) {
+        for (DWORD i = 0; i < list->dwNumberOfItems; ++i) {
+            const WLAN_AVAILABLE_NETWORK& an = list->Network[i];
+            if (widen(std::string((const char*)an.dot11Ssid.ucSSID, an.dot11Ssid.uSSIDLength)) != n.ssid) continue;
+            // 9 — DOT11_AUTH_ALGO_WPA3_SAE (в старых SDK константы нет); WPA2/WPA3 вместе Windows отдаёт как RSNA_PSK
+            if ((int)an.dot11DefaultAuthAlgorithm == 9) auth = L"WPA3SAE";
+            else if (an.dot11DefaultAuthAlgorithm == DOT11_AUTH_ALGO_WPA_PSK) auth = L"WPAPSK";
+            if (an.dot11DefaultCipherAlgorithm == DOT11_CIPHER_ALGO_TKIP) cipher = L"TKIP";
+            break;
+        }
+        WlanFreeMemory(list);
+    }
     const std::wstring name = xmlEscape(n.ssid);
     const std::wstring xml =
         L"<?xml version=\"1.0\"?><WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\"><name>" + name +
         L"</name><SSIDConfig><SSID><name>" + name +
         L"</name></SSID></SSIDConfig><connectionType>ESS</connectionType><connectionMode>auto</connectionMode><MSM><security><authEncryption>"
-        L"<authentication>WPA2PSK</authentication><encryption>AES</encryption><useOneX>false</useOneX></authEncryption><sharedKey>"
+        L"<authentication>" + auth + L"</authentication><encryption>" + cipher + L"</encryption><useOneX>false</useOneX></authEncryption><sharedKey>"
         L"<keyType>passPhrase</keyType><protected>false</protected><keyMaterial>" +
         xmlEscape(password) + L"</keyMaterial></sharedKey></security></MSM></WLANProfile>";
     DWORD reason = 0;
-    bool ok = WlanSetProfile(h, &n.iface, 0, xml.c_str(), nullptr, TRUE, nullptr, &reason) == ERROR_SUCCESS;
-    if (ok) {
-        WLAN_CONNECTION_PARAMETERS p{};
-        p.wlanConnectionMode = wlan_connection_mode_profile;
-        p.strProfile = n.ssid.c_str();
-        p.dot11BssType = dot11_BSS_type_infrastructure;
-        ok = WlanConnect(h, &n.iface, &p, nullptr) == ERROR_SUCCESS;
+    if (WlanSetProfile(h, &n.iface, 0, xml.c_str(), nullptr, TRUE, nullptr, &reason) != ERROR_SUCCESS) {
+        WlanCloseHandle(h, nullptr);
+        return false;
     }
-    WlanCloseHandle(h, nullptr);
-    return ok;
+    // Исход — по уведомлению; подписка до WlanConnect, иначе быстрый ответ можно пропустить
+    auto attempt = std::make_shared<WifiAttempt>();
+    attempt->profile = n.ssid;
+    attempt->iface = n.iface;
+    attempt->done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    const bool watching = attempt->done &&
+                          WlanRegisterNotification(h, WLAN_NOTIFICATION_SOURCE_ACM, TRUE, onWifiAttempt, attempt.get(), nullptr, nullptr) == ERROR_SUCCESS;
+    WLAN_CONNECTION_PARAMETERS p{};
+    p.wlanConnectionMode = wlan_connection_mode_profile;
+    p.strProfile = n.ssid.c_str();
+    p.dot11BssType = dot11_BSS_type_infrastructure;
+    const bool started = WlanConnect(h, &n.iface, &p, nullptr) == ERROR_SUCCESS;
+    if (!started || !watching) {
+        if (watching) WlanRegisterNotification(h, WLAN_NOTIFICATION_SOURCE_NONE, TRUE, nullptr, nullptr, nullptr, nullptr);
+        if (!started) WlanDeleteProfile(h, &n.iface, n.ssid.c_str(), nullptr);
+        WlanCloseHandle(h, nullptr);
+        if (attempt->done) CloseHandle(attempt->done);
+        return started;
+    }
+    // Ждём исхода в фоне (не в потоке окна). Не подключилось (неверный пароль) — только что созданный профиль удаляется:
+    // раньше он оставался с неверным паролем и «подключаться автоматически», сеть становилась «известной», и ввести
+    // пароль заново было нельзя, пока её не удалить из списка
+    std::thread([h, attempt] {
+        const bool answered = WaitForSingleObject(attempt->done, kWifiConnectWaitMs) == WAIT_OBJECT_0;
+        WlanRegisterNotification(h, WLAN_NOTIFICATION_SOURCE_NONE, TRUE, nullptr, nullptr, nullptr, nullptr);
+        bool ok = answered && attempt->ok;
+        if (!answered) {
+            // Ответа нет — смотрим, подключён ли интерфейс к нашему профилю
+            DWORD size = 0;
+            PWLAN_CONNECTION_ATTRIBUTES attr = nullptr;
+            if (WlanQueryInterface(h, &attempt->iface, wlan_intf_opcode_current_connection, nullptr, &size, reinterpret_cast<void**>(&attr),
+                                   nullptr) == ERROR_SUCCESS &&
+                attr) {
+                ok = attr->isState == wlan_interface_state_connected && attempt->profile == attr->strProfileName;
+                WlanFreeMemory(attr);
+            }
+        }
+        if (!ok) WlanDeleteProfile(h, &attempt->iface, attempt->profile.c_str(), nullptr);
+        TLOG("wifi: password connect %s%s", ok ? "ok" : "failed - profile removed", answered ? "" : " (no answer)");
+        WlanCloseHandle(h, nullptr); // ждёт, пока выйдет уведомление, — после него attempt никто не трогает
+        CloseHandle(attempt->done);
+    }).detach();
+    return true;
 }
 
 std::vector<std::wstring> savedProfiles(GUID& iface) {

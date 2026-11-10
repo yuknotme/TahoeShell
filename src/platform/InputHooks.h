@@ -23,6 +23,11 @@ public:
     // lParam = экранная точка) и WM_APP_HOOK_KEY (wParam = vk, lParam = 1 при нажатии)
     void start(HWND target);
     void stop();
+    // Хуки — заново (снять и поставить, в потоке хуков). Windows молча снимает низкоуровневый хук, не уложившийся в
+    // LowLevelHooksTimeout (пробуждение после сна, сильная нагрузка), а дескриптор остаётся — узнать об этом нельзя, и до
+    // перезапуска оболочки Win+Shift+S, Alt+Tab, клавиши громкости уходили Windows. Зовётся по пробуждению и
+    // разблокировке сеанса (App)
+    void reinstall();
 
     // Открыто меню: кнопки мыши и клавиши (кроме модификаторов и Win) принадлежат меню
     void setMenuTracking(bool on);
@@ -125,6 +130,7 @@ private:
     bool desktopKeys() const;
     void threadMain();
     void updateHooks(); // в потоке хуков
+    void reinstallHooks(); // в потоке хуков (reinstall)
     void post(UINT msg, WPARAM wp, LPARAM lp);
     bool stalled() const;
 

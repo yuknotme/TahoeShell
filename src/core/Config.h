@@ -392,6 +392,9 @@ struct ControlCenterTheme {
         float menuLabelSize = 8, menuValueSize = 11, menuLabelBaseline = 12.5f, menuValueBaseline = 23.5f, menuGap = 9;
         float menuLabelOpacity = 0.7f;
     } stats;
+    struct { // «Трекпад» (не из macOS): заряд трекпада Apple — от помощника администратора
+        float interval = 60; // с между вопросами драйверу, пока плитка видна (заряд меняется медленно)
+    } trackpadBattery;
     float trackHeight = 4;    // полоса слайдера
     float hudWidth = 292, hudHeight = 64, hudTrack = 3.5f, hudRadius = 19.25f, hudTitleSize = 12.2f;
     float hudTitleX = 17.15f, hudTitleBaseline = 23.1f, hudTrackY = 42, hudTrackStart = 32.35f, hudTrackEndInset = 38.5f;
@@ -1668,6 +1671,10 @@ private:
     float forcedUiScale_ = 0;      // --ui-scale: масштаб поверх настроек (0 — нет)
     Json user_;
     bool ignoreUser_ = false;
+    bool userBroken_ = false; // user.json есть, но не разобрался: перед первой записью уходит в user.json.broken (setUser)
+    // Время записи и размер user.json, каким его последний раз читали или писали (load, setUser): другие — файл переписал
+    // другой процесс, setUser сначала перечитывает его
+    std::pair<ULONGLONG, ULONGLONG> userStamp_{0, 0};
     Json setupTheme_, setupMotion_;
 };
 

@@ -254,6 +254,14 @@ void InfoWindow::openFor(const std::wstring& parsing, const MonitorInfo& monitor
     load();
 }
 
+void InfoWindow::onHide() {
+    // Окно закрыли — обход папки останавливается, запоздавшие итоги отбрасываются (gen_). Раньше счёт шёл до конца
+    // диска и раз в 250 мс слал обновления закрытому окну
+    if (cancel_) *cancel_ = true;
+    ++gen_;
+    TahoeWindow::onHide();
+}
+
 void InfoWindow::load() {
     const uint64_t gen = ++gen_;
     cancel_ = std::make_shared<std::atomic<bool>>(false);

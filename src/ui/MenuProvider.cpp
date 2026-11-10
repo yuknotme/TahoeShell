@@ -754,6 +754,13 @@ std::vector<MenuTitle> MenuProvider::uiaMenus(const AppContext& ctx) const {
         uiamenu::Reader::get().probe(hwnd, [this, hwnd](uiamenu::Probe p) {
             postUi([this, hwnd, p = std::move(p)] {
                 UiaEntry& ent = uia_[hwnd];
+                if (p.skipped) {
+                    // Опрос сняли из очереди (быстро переключили окна): окно не спрошено — спросим при следующей сборке
+                    // его меню; если оно сейчас впереди — сразу
+                    if (!ent.answered) ent.asked = false;
+                    if (refresh_) refresh_(hwnd);
+                    return;
+                }
                 const bool changed = !ent.answered || ent.probe.titles.size() != p.titles.size() || ent.probe.commands.size() != p.commands.size();
                 ent.answered = true;
                 ent.probe = p;

@@ -125,7 +125,13 @@ LPCWSTR PinnedShot::cursorAt(POINT p) {
 void PinnedShot::setZoom(float z, POINT anchor) {
     // Колесо — у курсора: точка картинки под ним остаётся на месте
     const float minSide = pt(env_.cfg->theme().markup.pinMin);
-    z = std::clamp(z, std::max(0.05f, minSide / (float)std::min(w_, h_)), 4.0f);
+    // [≈] Сторона окна — не больше 8192 px: половина предела текстуры D3D11 (16384) с запасом на поле тени. Без этого
+    // у узкой полоски (уже pinMin) нижняя граница выходила больше верхней (×4), std::clamp ломался, и колесо раздувало
+    // окно до десятков тысяч пикселей
+    constexpr float kMaxSidePx = 8192.0f;
+    const float hi = std::min(4.0f, kMaxSidePx / (float)std::max(w_, h_));
+    const float lo = std::min(std::max(0.05f, minSide / (float)std::min(w_, h_)), hi);
+    z = std::clamp(z, lo, hi);
     if (std::abs(z - zoom_) < 1e-4f) return;
     const RECT c = contentRect();
     const float k = z / zoom_;
@@ -292,6 +298,15 @@ void PinnedShot::menu(POINT screen) {
 
 void PinnedShot::onHide() {
     if (onClosed) onClosed();
+}
+
+void PinnedShot::onCaptureLost() {
+    // Мышь отняли посреди нажатия (Win, Alt+Tab): иначе снимок потом ездил за курсором без кнопки; «×» не нажимается
+    dragging_ = false;
+    if (closePressed_) {
+        closePressed_ = false;
+        invalidate();
+    }
 }
 
 } // namespace tahoe

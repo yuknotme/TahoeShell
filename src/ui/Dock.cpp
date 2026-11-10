@@ -370,8 +370,7 @@ bool Dock::create(const Env& env, const MonitorInfo& monitor) {
     colorLayer_.setMonitor(*env.dev, *env.cfg, monitor.device);
     createWindows();
     watchTrash();
-    backdrop_ = env.backdrop;
-    if (backdrop_) backdropRegion_ = backdrop_->addRegion([this] { markDirty(); });
+    useBackdrop(env.backdrop);
     env_.dev->d2d->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), &brush_);
     ghost_.init(*env.dev, *env.cfg, env.requestFrame);
     genie_.init(*env.dev, *env.cfg, env.requestFrame);
@@ -410,12 +409,33 @@ void Dock::destroy() {
     visual_ = hit_ = nullptr;
 }
 
+// Область стекла Dock — одна на каждый фон. Раньше при переезде заводилась новая область на новом фоне, а старая
+// оставалась со старым прямоугольником: продолжала копировать фон и будить Dock, а при каждом возвращении на монитор
+// заводилась ещё одна — список областей рос
+void Dock::useBackdrop(Backdrop* backdrop) {
+    if (backdrop == backdrop_) return;
+    if (backdrop_ && backdropRegion_ >= 0) backdrop_->setRegionRect(backdropRegion_, RECT{});
+    backdrop_ = backdrop;
+    backdropRegion_ = -1;
+    if (!backdrop_) return;
+    auto it = backdropRegions_.find(backdrop_);
+    if (it == backdropRegions_.end()) it = backdropRegions_.emplace(backdrop_, backdrop_->addRegion([this] { markDirty(); })).first;
+    backdropRegion_ = it->second;
+}
+
 void Dock::setMonitor(const MonitorInfo& monitor, Backdrop* backdrop) {
+    // Сюда приходят после пересоздания фонов (App::checkMonitors): прежние ещё живы, но сейчас будут удалены, — их
+    // области забываем все (новый фон мог бы потом получить адрес удалённого, и номер области был бы чужим)
+    if (backdrop_ && backdropRegion_ >= 0) backdrop_->setRegionRect(backdropRegion_, RECT{});
+    backdropRegions_.clear();
+    backdrop_ = nullptr;
+    backdropRegion_ = -1;
+    changeMonitor(monitor, backdrop);
+}
+
+void Dock::changeMonitor(const MonitorInfo& monitor, Backdrop* backdrop) {
     monitor_ = monitor;
-    if (backdrop != backdrop_) {
-        backdrop_ = backdrop;
-        backdropRegion_ = backdrop_ ? backdrop_->addRegion([this] { markDirty(); }) : -1;
-    }
+    useBackdrop(backdrop);
     const bool recolor = colorLayer_.setMonitor(*env_.dev, *env_.cfg, monitor.device);
     applyConfig();
     if (recolor) rebuildAllTiles();
@@ -426,7 +446,7 @@ void Dock::moveTo(const MonitorInfo& monitor, Backdrop* backdrop) {
     magnify_.snap(0);
     tipOpacity_.snap(0);
     tipIndex_ = -1;
-    setMonitor(monitor, backdrop);
+    changeMonitor(monitor, backdrop); // фоны те же — области на прежних фонах остаются (выключенными) до возвращения
     for (auto& it : items_) it->placed = false;
     // Выезжает от края; спрятанный (автоскрытие) — сразу, курсор уже упёрся в край
     hide_.snap(1.0);
@@ -615,12 +635,24 @@ void Dock::savePinned() {
     if (env_.pinnedChanged) env_.pinnedChanged();
 }
 
+void Dock::syncPressIndex() {
+    pressIndex_ = -1;
+    if (!pressItem_) return;
+    for (size_t i = 0; i < items_.size(); ++i)
+        if (items_[i].get() == pressItem_) {
+            pressIndex_ = (int)i;
+            return;
+        }
+    pressItem_ = nullptr;
+}
+
 void Dock::reloadPinned() {
     // Миниатюры свёрнутых окон — не в dock.json: переносим как есть
     std::vector<std::unique_ptr<DockItem>> windows;
     for (auto& it : items_)
         if (it->kind == PinnedEntry::Kind::Window && !it->removing) windows.push_back(std::move(it));
     hoverIndex_ = tipIndex_ = pressIndex_ = -1;
+    pressItem_ = nullptr;
     dragItem_ = nullptr;
     landingItem_ = nullptr;
     loadPinned();
@@ -1279,14 +1311,21 @@ bool Dock::tick(double dt) {
     // Удаляем исчезнувшие иконки, когда их слот схлопнулся
     size_t before = items_.size();
     items_.erase(std::remove_if(items_.begin(), items_.end(),
-                                [](const std::unique_ptr<DockItem>& it) {
-                                    return it->removing && it->slot.resting() && it->slot.value() <= 0.001;
+                                [this](const std::unique_ptr<DockItem>& it) {
+                                    // Значок, который сейчас тащат, не удалять: на него смотрит dragItem_ (программа
+                                    // закрылась, пока её значок держали за пределами Dock, — падение на следующем
+                                    // движении мыши). Его судьбу решит endDrag
+                                    const bool gone = it->removing && !it->dragging && it->slot.resting() && it->slot.value() <= 0.001;
+                                    if (gone && it.get() == pressItem_) pressItem_ = nullptr; // до удаления: адрес мог бы занять новый значок
+                                    return gone;
                                 }),
                  items_.end());
     if (items_.size() != before) {
         hoverIndex_ = -1;
         tipIndex_ = -1;
-        pressIndex_ = -1;
+        // Раньше номер нажатого просто обнулялся: у нажатого соседа затемнение оставалось (его снимает только
+        // отпускание), а щелчок терялся. Теперь нажатый остаётся нажатым под своим новым номером
+        syncPressIndex();
     }
     anim |= tipOpacity_.step(dt);
     // Отпущенная иконка летит туда, где её место сейчас (соседи ещё расходятся, Dock сжимается после увеличения)
@@ -1826,6 +1865,7 @@ LRESULT Dock::onHitMessage(UINT msg, WPARAM wp, LPARAM lp) {
             markDirty();
             return 0;
         }
+        syncPressIndex();
         if (pressIndex_ >= 0 || dragItem_) {
             POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
             if (!dragItem_ && pressIndex_ < (int)items_.size()) {
@@ -1961,6 +2001,7 @@ LRESULT Dock::onHitMessage(UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         pressIndex_ = idx;
+        pressItem_ = idx >= 0 ? items_[idx].get() : nullptr;
         pressPt_ = POINT{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         if (idx >= 0) items_[idx]->press.setTarget(1.0, mo.press);
         if (!testMode_) SetCapture(hit_); // в самопроверке настоящая мышь не должна вмешиваться
@@ -1974,8 +2015,10 @@ LRESULT Dock::onHitMessage(UINT msg, WPARAM wp, LPARAM lp) {
             finishResize();
             return 0;
         }
+        syncPressIndex(); // пока держали, значки могли вставить перед нажатым — номер указывал бы на соседа
         int pressed = pressIndex_;
         pressIndex_ = -1;
+        pressItem_ = nullptr;
         if (dragItem_) {
             endDrag(p);
             if (GetCapture() == hit_) ReleaseCapture();
@@ -2007,8 +2050,10 @@ LRESULT Dock::onHitMessage(UINT msg, WPARAM wp, LPARAM lp) {
             ScreenToClient(hit_, &p);
             endDrag(p);
         }
+        syncPressIndex();
         if (pressIndex_ >= 0 && pressIndex_ < (int)items_.size()) items_[pressIndex_]->press.setTarget(0.0, mo.press);
         pressIndex_ = -1;
+        pressItem_ = nullptr;
         checkHover();
         markDirty();
         return 0;
@@ -3687,7 +3732,9 @@ bool Dock::onMinRect(HWND hwnd, RECT& out) {
         genie = waiting && genie_.launch(hwnd, out, edge_);
         ComPtr<ID3D11Texture2D> frame;
         RECT crop{};
-        if (!genie && env_.captureFrame && env_.captureFrame(hwnd, wr, vis, shown, frame, crop)) {
+        // «Джинн» занят другим окном — как в ветке миниатюр выше: новый оборвал бы идущий (в том числе обратный, из
+        // значка: картинка пропадала, окно не разворачивалось). Это окно уводит в значок Windows
+        if (!genie && !genieBusy(hwnd) && env_.captureFrame && env_.captureFrame(hwnd, wr, vis, shown, frame, crop)) {
             genie_.start(frame, crop, shown, out, edge_, hwnd);
             genie = true;
         }

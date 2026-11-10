@@ -67,8 +67,20 @@ bool enableShutdownPrivilege() {
     return ok;
 }
 
-bool confirm(const wchar_t* text) {
-    return MessageBoxW(nullptr, lang::tr(text).c_str(), L"TahoeShell", MB_YESNO | MB_ICONQUESTION | MB_TOPMOST | MB_SETFOREGROUND) == IDYES;
+// Вопрос «Вы действительно…?» и действие по ответу — в своём потоке. Окно вопроса в потоке окон крутило свою очередь
+// сообщений, а кадры рисует только главный цикл: меню-логотип застывало полупрозрачным посреди закрытия, Dock, остров и
+// часы стояли, пока вопрос открыт. Действия (ExitWindowsEx) состояния оболочки не трогают — выполняются там же.
+// Вопрос уже открыт (пункт выбрали снова) — второго не показываем. text — уже на языке интерфейса (lang::tr — здесь, в
+// потоке окон)
+std::atomic<bool> g_confirmOpen{false};
+
+void confirmThen(std::wstring text, std::function<void()> action) {
+    if (g_confirmOpen.exchange(true)) return;
+    std::thread([text = std::move(text), action = std::move(action)] {
+        if (MessageBoxW(nullptr, text.c_str(), L"TahoeShell", MB_YESNO | MB_ICONQUESTION | MB_TOPMOST | MB_SETFOREGROUND) == IDYES)
+            action();
+        g_confirmOpen = false;
+    }).detach();
 }
 
 std::wstring userName() {
@@ -358,14 +370,16 @@ bool runBuiltinAction(const std::string& name, HWND fg, WindowTracker* tracker) 
     } else if (name == "sleep") {
         SetSuspendState(FALSE, FALSE, FALSE);
     } else if (name == "restart") {
-        if (confirm(L"Вы действительно хотите перезагрузить компьютер?") && enableShutdownPrivilege())
-            ExitWindowsEx(EWX_REBOOT, SHTDN_REASON_MAJOR_OTHER | SHTDN_REASON_FLAG_PLANNED);
+        confirmThen(lang::tr(L"Вы действительно хотите перезагрузить компьютер?"), [] {
+            if (enableShutdownPrivilege()) ExitWindowsEx(EWX_REBOOT, SHTDN_REASON_MAJOR_OTHER | SHTDN_REASON_FLAG_PLANNED);
+        });
     } else if (name == "shutdown") {
-        if (confirm(L"Вы действительно хотите выключить компьютер?") && enableShutdownPrivilege())
-            ExitWindowsEx(EWX_POWEROFF, SHTDN_REASON_MAJOR_OTHER | SHTDN_REASON_FLAG_PLANNED);
+        confirmThen(lang::tr(L"Вы действительно хотите выключить компьютер?"), [] {
+            if (enableShutdownPrivilege()) ExitWindowsEx(EWX_POWEROFF, SHTDN_REASON_MAJOR_OTHER | SHTDN_REASON_FLAG_PLANNED);
+        });
     } else if (name == "logout") {
-        std::wstring q = lang::trf(L"Вы действительно хотите завершить сеанс {0}?", {lang::quoted(userName())});
-        if (confirm(q.c_str())) ExitWindowsEx(EWX_LOGOFF, 0);
+        confirmThen(lang::trf(L"Вы действительно хотите завершить сеанс {0}?", {lang::quoted(userName())}),
+                    [] { ExitWindowsEx(EWX_LOGOFF, 0); });
     } else {
         TLOG("menu: unknown action %s", name.c_str());
         return false;

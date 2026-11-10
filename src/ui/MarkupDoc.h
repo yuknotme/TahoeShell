@@ -100,7 +100,7 @@ public:
     std::function<void(const std::wstring&)> onToast;                                  // подсказка острова
     std::function<void(std::vector<uint8_t> bgra, UINT w, UINT h, WPARAM tag)> onRecognize;
     std::function<void(std::vector<std::wstring> lines, WPARAM tag)> onTranslate;
-    std::function<void(const std::wstring&)> onCopyText;
+    std::function<bool(const std::wstring&)> onCopyText;                               // true — текст в буфере обмена
 
     // Самопроверка
     int testBlurShapes() const;
@@ -143,6 +143,7 @@ private:
     ComPtr<IDWriteTextLayout> textLayout(const Shape& s) const;
     void drawShape(ID2D1DeviceContext* d2d, const Shape& s, bool exporting, float viewScale);
     void drawTranslation(ID2D1DeviceContext* d2d);
+    bool lineHidden(const RectF& line) const; // строку (точки картинки) задевает размытие или «Скрыть»
     void ensureScan();
     std::vector<std::pair<int, int>> wordOrder() const;
     int wordAt(D2D1_POINT_2F d) const;
@@ -184,6 +185,7 @@ private:
     PrivacyLevel privacyPending_ = PrivacyLevel::Off;
     bool translateWanted_ = false;
     std::optional<Translation> translation_;
+    std::vector<bool> translateSent_; // по строкам scan_: ушла в перевод (под размытием и «Скрыть» — нет)
     bool translating_ = false, showTranslation_ = false;
 };
 

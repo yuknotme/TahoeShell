@@ -210,6 +210,7 @@ protected:
     bool tickContent(double dt) override;
     void onTimer(UINT_PTR id) override;
     void onHide() override;
+    void onCaptureLost() override; // захват мыши ушёл посреди перетаскивания (Win, Alt+Tab) — отпускания не будет
     void onActivated(bool active) override;
     float shadowExtentPt() const override;
 
@@ -421,6 +422,7 @@ private:
     float roundedSize_ = 0;
     int roundedWeight_ = 0;
     void shelfRefresh();                          // файлы полки ещё на месте? (открыли полку, вынесли файл)
+    static bool remotePath(const std::wstring& path); // сетевой путь или сетевой диск: наличие в потоке окон не проверять
     void icon(ID2D1DeviceContext* d2d, IslandIcon i, float x, float y, float size, D2D1_COLOR_F c, float level = 1, float weight = 1);
     void art(ID2D1DeviceContext* d2d, ID2D1Bitmap* bmp, const RectF& r, float radius, float alpha, IslandIcon fallback = IslandIcon::Note);
     void wave(ID2D1DeviceContext* d2d, float right, float cy, float maxH, float bar, float gap, float alpha);
@@ -711,6 +713,10 @@ private:
     std::map<std::wstring, ComPtr<ID2D1Bitmap1>> iconCache_;
     std::map<std::wstring, int> iconTile_;
     ID2D1Bitmap1* appIcon(const Notice& n);       // значок программы уведомления (запросит, если нет)
+    // Логотипы из уведомлений (без значка Apple) — плитка строится после кадра, не посреди рисования (buildLogoTiles)
+    std::map<std::wstring, IconImage> logoWait_;
+    static constexpr UINT_PTR kTimerLogo = 18;
+    void buildLogoTiles();
     // Фото отправителя (как сообщения iOS): круг или скруглённый квадрат на месте значка ir, значок программы app — в углу,
     // фото под ним вырезано. Фото нет — false (тогда рисуют значок). fill — во сколько раз плитка значка больше видимой части
     bool drawPhoto(ID2D1DeviceContext* d2d, const Notice& n, ID2D1Bitmap1* app, const RectF& ir, float fill, float alpha);

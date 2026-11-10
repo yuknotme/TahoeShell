@@ -37,6 +37,9 @@ struct StyleData {
 std::mutex g_mutex;
 std::wstring g_root;
 std::string g_signature; // какие файлы прочитаны (путь, таблица, размеры и даты указателей)
+// По каким образцам и указателям «По умолчанию» сняты размеры (g_kinds) и заглушки: значок из App Store меняет только
+// index-extra.json, а пересчёт (чтение эталонных PNG и хэши всех типов) на каждый такой значок дёргал Dock
+std::string g_measuredFrom;
 int g_generation = 0;
 StyleData g_styles[kStyles];
 Kind g_kinds[KindCount];
@@ -398,17 +401,17 @@ void load(const std::wstring& configDir) {
     // Те же файлы, что в прошлый раз (перечитали настройки) — ничего не делаем
     g_configDir = configDir;
     std::string sig = narrow(root) + (g_appStore ? "|appstore|" : "|") + readFile(configDir + L"\\apple-icons.json");
+    auto stamp = [](const std::wstring& f) -> std::string {
+        WIN32_FILE_ATTRIBUTE_DATA a{};
+        if (GetFileAttributesExW(f.c_str(), GetFileExInfoStandard, &a))
+            return "|" + std::to_string(a.nFileSizeLow) + ":" + std::to_string(a.ftLastWriteTime.dwLowDateTime);
+        return "|-";
+    };
     std::vector<std::wstring> watched;
     for (const wchar_t* d : kStyleDirs) watched.push_back(root + L"\\index-" + d + L".json");
     watched.push_back(root + L"\\types.json");
     watched.push_back(root + L"\\index-extra.json");
-    for (const std::wstring& f : watched) {
-        WIN32_FILE_ATTRIBUTE_DATA a{};
-        if (GetFileAttributesExW(f.c_str(), GetFileExInfoStandard, &a))
-            sig += "|" + std::to_string(a.nFileSizeLow) + ":" + std::to_string(a.ftLastWriteTime.dwLowDateTime);
-        else
-            sig += "|-";
-    }
+    for (const std::wstring& f : watched) sig += stamp(f);
     if (sig == g_signature) return;
     g_signature = sig;
     g_found.clear();
@@ -457,19 +460,30 @@ void load(const std::wstring& configDir) {
         const Json t = Json::parse(readFile(g_root + L"\\types.json"));
         for (const Json& b : t["bundles"].items()) addKeys(g_bundles, b);
     }
-    // Размеры и видимый значок — по выгрузке «По умолчанию»: Finder, Wi-Fi (есть на любом Mac), тип Wi-Fi
-    for (Kind& k : g_kinds) k = Kind{};
+    // Размеры и видимый значок — по выгрузке «По умолчанию»: Finder, Wi-Fi (есть на любом Mac), тип Wi-Fi. Те же
+    // образцы и тот же указатель «По умолчанию», что в прошлый раз, — снятое тогда верно и сейчас
     if (g_styles[0].present) {
         const std::wstring base = g_root + L"\\Default";
         auto ref = [&](const wchar_t* sub, const wchar_t* preferred) {
             const std::wstring p = base + L"\\" + sub + L"\\" + preferred;
             return dirExists(p) ? p : firstDir(base + L"\\" + sub);
         };
-        measure(g_kinds[Apps], ref(L"apps", L"Finder.app"));
-        measure(g_kinds[Settings], ref(L"settings", L"Wi-Fi.appex"));
-        measure(g_kinds[Types], ref(L"types", L"com.apple.graphic-icon.wifi"));
-        measure(g_kinds[Bundles], firstDir(base + L"\\bundles"));
-        findPlaceholders(base + L"\\types");
+        const std::wstring refs[4] = {ref(L"apps", L"Finder.app"), ref(L"settings", L"Wi-Fi.appex"), ref(L"types", L"com.apple.graphic-icon.wifi"),
+                                      firstDir(base + L"\\bundles")};
+        std::string from = narrow(g_root) + stamp(g_root + L"\\index-Default.json") + stamp(g_root + L"\\types.json");
+        for (const std::wstring& r : refs) from += "|" + narrow(r);
+        if (from != g_measuredFrom) {
+            g_measuredFrom = from;
+            for (Kind& k : g_kinds) k = Kind{};
+            measure(g_kinds[Apps], refs[0]);
+            measure(g_kinds[Settings], refs[1]);
+            measure(g_kinds[Types], refs[2]);
+            measure(g_kinds[Bundles], refs[3]);
+            findPlaceholders(base + L"\\types");
+        }
+    } else {
+        g_measuredFrom.clear();
+        for (Kind& k : g_kinds) k = Kind{};
     }
     g_windows.clear();
     const std::string map = readFile(configDir + L"\\apple-icons.json");

@@ -537,11 +537,54 @@ bool runElevated(const std::wstring& args) {
     const std::wstring a = L"--elevated " + args;
     sei.lpParameters = a.c_str();
     sei.nShow = SW_HIDE;
+    // Повторный вход (ниже очередь прокачивается — пункт меню, будильник самопроверки могут позвать нас ещё раз): второе
+    // действие не запускаем, пока ждём первое. «Нужны права» на него не показываем — страница перестроится и покажет, как есть
+    static thread_local bool busy = false;
+    if (busy) {
+        TLOG("settings: elevated action busy, skipped");
+        return true;
+    }
     if (!ShellExecuteExW(&sei) || !sei.hProcess) return false;
-    WaitForSingleObject(sei.hProcess, 30000);
+    // Ждём действие, прокачивая очередь: раньше WaitForSingleObject до 30 с держал поток окна — окно не отвечало, оболочка и
+    // повторный запуск, которые шлют нам сообщения, ждали. Ввод (мышь, клавиши) не берём — он дождётся конца в очереди, так
+    // щелчки не входят в страницу посреди её же кнопки. WM_QUIT — обратно в очередь главному циклу
+    busy = true;
+    constexpr DWORD kWaitMs = 30000;
+    constexpr DWORD kWake = QS_POSTMESSAGE | QS_SENDMESSAGE | QS_PAINT | QS_TIMER;
+    const ULONGLONG until = GetTickCount64() + kWaitMs;
+    bool done = false;
+    for (;;) {
+        MSG msg;
+        bool quit = false;
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE | PM_QS_POSTMESSAGE | PM_QS_SENDMESSAGE | PM_QS_PAINT)) {
+            if (msg.message == WM_QUIT) {
+                PostQuitMessage((int)msg.wParam);
+                quit = true;
+                break;
+            }
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        if (quit) break;
+        const ULONGLONG now = GetTickCount64();
+        if (now >= until) break;
+        const DWORD r = MsgWaitForMultipleObjects(1, &sei.hProcess, FALSE, (DWORD)(until - now), kWake);
+        if (r == WAIT_OBJECT_0) {
+            done = true;
+            break;
+        }
+        if (r != WAIT_OBJECT_0 + 1) break; // время вышло или ошибка
+    }
+    busy = false;
     DWORD code = 1;
     GetExitCodeProcess(sei.hProcess, &code);
     CloseHandle(sei.hProcess);
+    // Действие ещё идёт (долгое, или приложение закрывается) — это не отказ в правах: раньше код STILL_ACTIVE принимался за
+    // отказ и показывалось ложное «Для этого нужны права администратора». Страница перестроится по тому, что уже сделано
+    if (!done && code == STILL_ACTIVE) {
+        TLOG("settings: elevated action still running");
+        return true;
+    }
     return code == 0;
 }
 

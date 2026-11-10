@@ -295,7 +295,13 @@ void Reader::probe(HWND hwnd, std::function<void(Probe)> done) {
     const uint64_t gen = ++probeGen_;
     worker().post([this, hwnd, done, gen] {
         Probe out;
-        if (gen != probeGen_.load()) return; // окно уже сменилось — спрашивать незачем
+        if (gen != probeGen_.load()) {
+            // Окно уже сменилось — спрашивать незачем. Но ответить надо: молчание вызывающий считал «спросили, ответа
+            // нет» навсегда, и у этого окна меню программы больше не появлялись
+            out.skipped = true;
+            done(std::move(out));
+            return;
+        }
         IUIAutomation* u = uia();
         Elem root;
         if (u && IsWindow(hwnd) && SUCCEEDED(u->ElementFromHandle(hwnd, &root)) && root) {

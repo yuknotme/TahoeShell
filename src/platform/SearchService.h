@@ -18,6 +18,10 @@ struct SearchItem {
     std::wstring icon;        // источник иконки для IconLoader ("aumid:…" или путь); пусто — символ SF
     std::string symbol;       // символ SF, если нет иконки
     std::wstring apple;       // значок Mac из выгрузки (platform/AppleIcons: раздел Настроек, «app:…», «folder:…»); нет — symbol
+    // Программа «Пуска»: exe, на который ведёт её ярлык (пусто — нет ярлыка или он запускает «хозяина» с параметрами).
+    // По нему ищется двойник на Mac: у Office и Zoom AUMID — не путь («Microsoft.Office.WINWORD.EXE.15»), и без exe
+    // в Spotlight не было значков Mac, а в Dock — были
+    std::wstring exe;
     // Другие имена, по которым тоже находится: английское (имя ярлыка «Пуска», описание программы, перевод), имя exe,
     // синонимы. В интерфейсе не показываются
     std::vector<std::wstring> aliases;
@@ -83,6 +87,7 @@ private:
     static double relevance(const SearchItem& a, const Query& q); // 0 — не подходит
     std::vector<SearchItem> browse(const std::wstring& filter, bool apps) const;
     void worker();
+    void ratesWorker();
     std::vector<SearchItem> enumerateApps();
     std::vector<SearchItem> searchFiles(const std::wstring& query, uint64_t generation);
     double usageBoost(const std::wstring& target) const; // под mutex_
@@ -92,11 +97,15 @@ private:
 
     HWND notify_ = nullptr;
     std::thread thread_;
+    // Курсы валют — своим потоком: в потоке поиска загрузка (до ~50 с, когда сеть «висит») задерживала файлы по
+    // следующим запросам, а выход оболочки ждал её конца
+    std::thread ratesThread_;
+    std::atomic<bool> ratesCancel_{false}; // stop(): загрузку курсов — оборвать
     mutable std::mutex mutex_;
     mutable std::condition_variable cv_;
     bool quit_ = false;
     bool wantApps_ = true;
-    mutable bool wantRates_ = false; // спросили валюту, а курсы устарели — загрузить в потоке поиска
+    mutable bool wantRates_ = false; // спросили валюту, а курсы устарели — загрузить в потоке курсов
     mutable ULONGLONG ratesAsked_ = 0; // не чаще раза в минуту (нет сети — не дёргать на каждую букву)
     std::vector<SearchItem> apps_;
     std::vector<SearchItem> panes_;   // разделы «Системных настроек»

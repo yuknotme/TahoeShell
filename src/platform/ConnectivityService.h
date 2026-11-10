@@ -52,6 +52,8 @@ private:
     ConnectivityState state_;
     int wantWifi_ = -1, wantBluetooth_ = -1;
     bool refresh_ = true, quit_ = false;
+    bool rescanRadios_ = false;                 // модуль Wi-Fi / Bluetooth появился или пропал — найти заново
+    std::atomic<bool> radiosEnumerated_{false}; // наблюдатель модулей перечислил уже имеющиеся (дальше — настоящие перемены)
 };
 
 } // namespace tahoe

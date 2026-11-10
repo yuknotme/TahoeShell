@@ -8,6 +8,18 @@ namespace tahoe {
 
 namespace {
 MenuController* g_menu = nullptr;
+
+// Следующий заголовок строки меню в сторону dir (+1 / −1), который на экране. Не поместившиеся скрыты (у них x = 0,
+// w = 0): стрелки перебирали и их — меню открывалось у левого края монитора без подсветки заголовка. Видимых других
+// нет — остаётся from
+int nextVisibleTitle(const MenuBar& bar, int from, int dir) {
+    const int n = bar.titleCount();
+    for (int step = 1; step < n; ++step) {
+        const int i = ((from + dir * step) % n + n) % n;
+        if (bar.titleVisible(i)) return i;
+    }
+    return from;
+}
 }
 
 void MenuController::init(const MenuPanel::Env& env) {
@@ -316,9 +328,11 @@ bool MenuController::onKey(DWORD vk) {
             openSubmenu(level, h);
             if (depth_ > level + 1) panel(level + 1).moveHighlight(1);
         } else if (bar_) {
-            int n = bar_->titleCount();
             MenuBar* b = bar_;
-            openFromBar(b, (barIndex_ + 1) % n);
+            // Тот же заголовок (другого видимого нет) — меню остаётся: openFromBar того же закрыл бы его
+            const int next = nextVisibleTitle(*b, barIndex_, 1);
+            if (next == barIndex_) break;
+            openFromBar(b, next);
             panel(0).moveHighlight(1);
         }
         break;
@@ -327,9 +341,10 @@ bool MenuController::onKey(DWORD vk) {
         if (depth_ > 1) {
             truncate(depth_ - 1);
         } else if (bar_) {
-            int n = bar_->titleCount();
             MenuBar* b = bar_;
-            openFromBar(b, (barIndex_ + n - 1) % n);
+            const int next = nextVisibleTitle(*b, barIndex_, -1);
+            if (next == barIndex_) break;
+            openFromBar(b, next);
             panel(0).moveHighlight(1);
         }
         break;

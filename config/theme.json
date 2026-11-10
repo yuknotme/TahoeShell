@@ -764,6 +764,8 @@
       "menuLabelSize": 8, "menuValueSize": 11, "menuLabelBaseline": 12.5, "menuValueBaseline": 23.5, "menuGap": 9,
       "menuLabelOpacity": 0.7
     },
+    // «Трекпад» (не из macOS): заряд трекпада Apple спрашивается у драйвера раз в interval с, пока плитка видна
+    "trackpadBattery": { "interval": 60 },
     "trackHeight": 4,             // [M] 4 px
     // [M] Индикатор громкости — это модуль «Звук» Пункта управления без кнопки выхода (292 × 64, как на Mac):
     // по ms-volume-brightness.png и sc-volume-hud.png ширина / высота = 4.64 (у модуля 4×1 — 4.56), подпись —

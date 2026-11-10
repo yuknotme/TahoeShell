@@ -18,6 +18,10 @@ public:
     // (что, VK) — как WM_APP_CAPTURE_KEY. setCaptureFlags — что ему брать (tahoehook::CaptureFlags, свойство шлюза)
     std::function<void(WPARAM, LPARAM)> onCaptureKey;
     void setCaptureFlags(UINT_PTR flags);
+    // Заряд трекпада Apple — от помощника администратора (HookProtocol.h, kBatteryMessage): requestBattery просит,
+    // onBattery(заряд 0…100 или −1 — трекпада нет, tahoehook::BatterySource) — ответ. Помощника нет — ответа не будет
+    std::function<void(int, int)> onBattery;
+    void requestBattery();
     void destroy();
     void startHosts();                  // помощники (обычные; и администратора — если его задание создано)
     static bool elevatedInstalled();    // задание помощника администратора есть
@@ -29,7 +33,8 @@ public:
 private:
     static LRESULT CALLBACK wndProc(HWND, UINT, WPARAM, LPARAM);
     HWND hwnd_ = nullptr;
-    UINT message_ = 0, transition_ = 0, captureKey_ = 0;
+    UINT message_ = 0, transition_ = 0, captureKey_ = 0, battery_ = 0;
+    HANDLE batteryRequest_ = nullptr;
     UINT_PTR captureFlags_ = 0;
     std::function<LRESULT(HWND, bool)> onMinimizing_;
     HMODULE dll_ = nullptr;

@@ -85,8 +85,13 @@ void SetupWindow::setInstall(const InstallState& s) {
 }
 
 void SetupWindow::onHide() {
-    // Закрыли, не дойдя до конца (красная кнопка, Alt+F4) — ничего не меняется
-    if (page_ != Done && onCancel) onCancel();
+    // Закрыли, не дойдя до конца (красная кнопка, Alt+F4) — ничего не меняется. На последнем шаге всё уже установлено:
+    // закрыть там — то же, что «Начать» (раньше не происходило ничего: процесс оставался без окна, оболочка не запускалась)
+    if (page_ == Done) {
+        if (onFinish) onFinish();
+    } else if (onCancel) {
+        onCancel();
+    }
 }
 
 void SetupWindow::onActivated(bool active) {
@@ -155,7 +160,8 @@ void SetupWindow::next() {
         if (onInstall) onInstall(ch_);
         break;
     case Install:
-        break; // дальше — сам, когда всё отмечено
+        if (installFailed()) goTo(Done); // что-то не удалось — дальше по «Продолжить»; иначе — сам, когда всё отмечено
+        break;
     case Done:
         if (onFinish) onFinish();
         break;
@@ -412,9 +418,10 @@ bool SetupWindow::tickContent(double dt) {
         }
         if (inst_.finished && shownDone_ >= inst_.done) {
             finishedTime_ += dt;
-            if (finishedTime_ >= Mnum("installHold", 0.8)) goTo(Done);
+            if (finishedTime_ >= Mnum("installHold", 0.8) && !installFailed()) goTo(Done);
         }
-        moving = true; // крутится индикатор ожидания
+        // Крутится индикатор ожидания; установка не удалась и ждёт «Продолжить» — стоит (кадры — только от пружин)
+        if (!installFailed()) moving = true;
     }
     return moving;
 }
@@ -1063,14 +1070,20 @@ void SetupWindow::drawExtras(ID2D1DeviceContext* d2d, float cx, float a) {
 
 void SetupWindow::drawInstall(ID2D1DeviceContext* d2d, float cx, float a) {
     const bool all = inst_.finished && shownDone_ >= inst_.done;
-    drawHeader(d2d, Install, cx, all ? L"Всё на месте" : L"Настраиваем TahoeShell…", L"Шрифты и значки уже в папке программы — ничего скачивать не нужно.", a);
+    const bool failed = !inst_.settingsOk || !inst_.autostartOk;
+    drawHeader(d2d, Install, cx, !all ? L"Настраиваем TahoeShell…" : failed ? L"Не всё удалось настроить" : L"Всё на месте",
+               L"Шрифты и значки уже в папке программы — ничего скачивать не нужно.", a);
+    // Не удалось (user.json не записан, задача автозапуска не создана) — серая отметка и «не удалось» в строке
     const struct {
         const wchar_t* title;
         bool ok;
     } rows[4] = {{inst_.fontsFound ? L"Шрифты SF Pro" : L"Шрифтов SF Pro нет — текст шрифтом Windows", inst_.fontsFound},
                  {inst_.iconsFound ? L"Значки Apple" : L"Значков Apple нет — значки Windows", inst_.iconsFound},
-                 {L"Ваши настройки", true},
-                 {ch_.autostart ? L"Запуск вместе с Windows" : L"Без запуска вместе с Windows", ch_.autostart}};
+                 {inst_.settingsOk ? L"Ваши настройки" : L"Не удалось сохранить настройки", inst_.settingsOk},
+                 {!inst_.autostartOk ? L"Не удалось настроить запуск вместе с Windows"
+                  : ch_.autostart    ? L"Запуск вместе с Windows"
+                                     : L"Без запуска вместе с Windows",
+                  ch_.autostart && inst_.autostartOk}};
     const float gw = pt(T("installWidth", 400)), rh = pt(P().rowHeight);
     const RectF g{std::round(cx - gw / 2), pt(T("contentTop", 176)), gw, rh * 4};
     drawGroup(d2d, g, a, {g.y + rh, g.y + rh * 2, g.y + rh * 3});

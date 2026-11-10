@@ -225,9 +225,16 @@ void activateWindows(const std::vector<HWND>& windows) {
         if (!windows.empty()) activateWindow(windows.front());
         return;
     }
-    // Нижние окна поднимаем без активации, верхнее — активируем: порядок внутри приложения сохраняется
-    for (size_t i = shown.size(); i-- > 1;)
-        SetWindowPos(shown[i], HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    // Нижние окна поднимаем без активации, верхнее — активируем: порядок внутри приложения сохраняется.
+    // Без SWP_ASYNCWINDOWPOS SetWindowPos чужому окну ждёт его поток — щелчок по значку занятой программы с
+    // несколькими окнами подвешивал Dock. Окна потока верхнего окна — асинхронно: подъёмы и активация встают в одну
+    // очередь этого потока и выполняются по порядку. Окна других потоков — как раньше, синхронно (асинхронный подъём
+    // мог бы выполниться позже активации и встать над верхним окном), кроме зависших: их ждать бессмысленно
+    const DWORD frontThread = GetWindowThreadProcessId(shown.front(), nullptr);
+    for (size_t i = shown.size(); i-- > 1;) {
+        const bool async = GetWindowThreadProcessId(shown[i], nullptr) == frontThread || IsHungAppWindow(shown[i]);
+        SetWindowPos(shown[i], HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | (async ? SWP_ASYNCWINDOWPOS : 0));
+    }
     activateWindow(shown.front());
 }
 

@@ -34,6 +34,7 @@ protected:
     bool tickContent(double dt) override;
     LPCWSTR cursorAt(POINT local) override;
     void onHide() override;
+    void onCaptureLost() override;
     float shadowExtentPt() const override;
 
 private:

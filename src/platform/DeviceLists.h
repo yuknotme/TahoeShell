@@ -4,6 +4,8 @@
 #include <condition_variable>
 #include <thread>
 
+struct _L2_NOTIFICATION_DATA; // WLAN_NOTIFICATION_DATA (wlanapi.h)
+
 namespace tahoe {
 
 struct WifiNetwork {
@@ -46,7 +48,11 @@ public:
 
 private:
     void worker();
-    void readWifi(bool scan);
+    bool readWifi(bool scan); // true — список сетей изменился
+    // Уведомление службы WLAN (чужой поток пула): только поставить в очередь перечитывание без сканирования
+    // (_L2_NOTIFICATION_DATA* — это PWLAN_NOTIFICATION_DATA, без wlanapi.h в заголовке)
+    static void CALLBACK onWlanNotify(_L2_NOTIFICATION_DATA* data, PVOID ctx);
+    static constexpr int kWifiRefresh = 1 << 8; // бит want_: перечитать Wi-Fi без нового сканирования
     void readBluetooth();
     void readOutputs();
 

@@ -74,6 +74,7 @@ bool Surface::create(Device& dev, HWND hwnd, UINT width, UINT height, bool urgen
 void Surface::destroy() {
     retryHwnd_ = nullptr;
     retries_ = 0;
+    resizeFailed_ = false;
     releaseTargets();
     std::lock_guard lock(compLock());
     mirror_.Reset();
@@ -133,13 +134,22 @@ bool Surface::reserve(UINT width, UINT height) {
 bool Surface::applySize() {
     const UINT width = fitSide(std::max(wantW_, reserveW_)), height = fitSide(std::max(wantH_, reserveH_));
     if (!comp_) return false;
-    if (width == width_ && height == height_) return true;
+    if (width == width_ && height == height_ && !resizeFailed_) return true;
     releaseTargets();
     width_ = width;
     height_ = height;
+    // Новый размер не применился (не хватило видеопамяти): цели кадра нет, отметка «не вышло» — повтор из ready(). Раньше
+    // повтор с тем же размером считался сделанным (width_/height_ уже новые) — окно оставалось пустым до следующей смены
+    // размера; а при отказе CreateSurface кадр нового размера уходил в прежнюю поверхность меньшего
+    auto failed = [this] {
+        releaseTargets();
+        resizeFailed_ = true;
+        resizeRetryAt_ = GetTickCount64() + kResizeRetryMs;
+        return false;
+    };
     if (!createTargets()) {
         TLOG("surface: frame texture %ux%u failed", width_, height_);
-        return false;
+        return failed();
     }
     std::lock_guard lock(compLock());
     ComPtr<IDCompositionSurface> next;
@@ -147,17 +157,20 @@ bool Surface::applySize() {
     if (FAILED(hr)) {
         TLOG("surface: CreateSurface %ux%u failed 0x%08x", width_, height_, (unsigned)hr);
         if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) dev_->reportLost(hr);
-        return false;
+        return failed();
     }
     // Визуал показывает прежнюю, пока в новую не придёт первый кадр (а не пустоту между ними)
     comp_ = next;
     compFresh_ = true;
     undelivered_ = false;
+    resizeFailed_ = false;
     return true;
 }
 
 bool Surface::ready() {
     retryCreate();
+    // Размер не применился (applySize): ещё раз, не чаще раза в kResizeRetryMs
+    if (resizeFailed_ && comp_ && GetTickCount64() >= resizeRetryAt_) applySize();
     if (!comp_ || !rtv_) return false; // не создана (или размер не сменился) — рисовать некуда
     if (undelivered_ && !deliver()) return false;
     return paced();

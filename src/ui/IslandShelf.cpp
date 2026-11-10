@@ -155,6 +155,14 @@ LRESULT CALLBACK Island::edgeProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (path) self->screenshotSaved(*path);
         return 0;
     }
+    case WM_APP_SHELF_ZIP: {
+        std::unique_ptr<std::wstring> zip(reinterpret_cast<std::wstring*>(lp));
+        if (zip) {
+            self->shelfAdd({*zip});
+            revealInExplorer(*zip);
+        }
+        return 0;
+    }
     default: break;
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
@@ -189,7 +197,10 @@ void Island::updateEdge() {
     }
     if (!edge_) return;
     const auto& t = env_.cfg->theme().island;
-    const bool want = t.enabled && !suppressed_ && haveMonitor_ && view_ == View::None && (t.idle == "hover" || t.shelf);
+    // Пока файл держат над полосой (dropping_) — она остаётся: форма острова начинается на capsuleGap ниже края, и курсор у
+    // самого края после её ухода оказывался ни над чем — DragLeave → вид «ничего» → полоса снова → DragEnter → … (вырез
+    // «хлопал», пока файл держат у края) [аудит 09.11]
+    const bool want = t.enabled && !suppressed_ && haveMonitor_ && (view_ == View::None || dropping_) && (t.idle == "hover" || t.shelf);
     if (!want) {
         if (IsWindowVisible(edge_)) ShowWindow(edge_, SW_HIDE);
         return;
@@ -444,11 +455,26 @@ void Island::shelfAction(int which) {
         break;
     case 2: shellops::copyPathsAsText(paths); break;
     case 3: {
-        const std::wstring zip = shellops::compress(paths);
-        if (!zip.empty()) {
-            shelfAdd({zip});
-            revealInExplorer(zip);
+        // Сжатие большой папки — минуты: в своём потоке с COM (как в меню рабочего стола, DesktopMenu::runOp). В потоке
+        // окон оно замораживало Dock и строку меню, и сторож зависаний перезапускал оболочку. Готовый архив — сообщением
+        // окну полосы: оно живёт, пока жив остров
+        const HWND notify = edge_;
+        if (!notify) { // окна полосы нет (не создалось) — по-старому, на месте
+            const std::wstring zip = shellops::compress(paths);
+            if (!zip.empty()) {
+                shelfAdd({zip});
+                revealInExplorer(zip);
+            }
+            break;
         }
+        std::thread([paths, notify] {
+            const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+            const std::wstring zip = shellops::compress(paths);
+            if (SUCCEEDED(co)) CoUninitialize();
+            if (zip.empty()) return;
+            auto* out = new std::wstring(zip);
+            if (!PostMessageW(notify, WM_APP_SHELF_ZIP, 0, (LPARAM)out)) delete out;
+        }).detach();
         break;
     }
     case 4: shelfRemove(sel); break;
@@ -558,11 +584,14 @@ void Island::dragOutPaths(const std::vector<std::wstring>& paths) {
     KillTimer(inputWindow(), kTimerDragOut);
     // Перенесли — оригиналов больше нет: с полки прочь
     bool changed = false;
-    for (int i = (int)shelf_.size() - 1; i >= 0; --i)
+    for (int i = (int)shelf_.size() - 1; i >= 0; --i) {
+        // Сетевые — только те, что сейчас несли (до них только что дотянулись); остальные без сети ждали бы минутами
+        if (remotePath(shelf_[i].path) && std::find(paths.begin(), paths.end(), shelf_[i].path) == paths.end()) continue;
         if (GetFileAttributesW(shelf_[i].path.c_str()) == INVALID_FILE_ATTRIBUTES) {
             shelf_.erase(shelf_.begin() + i);
             changed = true;
         }
+    }
     if (changed) saveShelf();
     inside_ = false;
     armLeave(env_.cfg->motion().island.leaveDelay);
@@ -579,7 +608,8 @@ void Island::loadShelf() {
         ShelfItem it;
         it.path = widen(p.str());
         it.name = fileName(it.path);
-        const DWORD attr = GetFileAttributesW(it.path.c_str());
+        // Сетевой — без проверки (remotePath: без сети ждали бы минутами): лежит на полке, папка или файл — не знаем
+        const DWORD attr = remotePath(it.path) ? FILE_ATTRIBUTE_NORMAL : GetFileAttributesW(it.path.c_str());
         it.missing = attr == INVALID_FILE_ATTRIBUTES;
         it.dir = !it.missing && (attr & FILE_ATTRIBUTE_DIRECTORY);
         if (it.missing) continue; // удалённое за время, пока оболочка не работала, — не показываем
@@ -606,10 +636,25 @@ void Island::saveShelf() {
 
 void Island::requestIcon(ShelfItem& item) { item.icon = fileIcon(item.path); }
 
+bool Island::remotePath(const std::wstring& path) {
+    // Сетевой путь (\\server\…, \\?\UNC\…) или сетевой диск. Проверка наличия такого файла в потоке окон при пропавшей сети
+    // ждёт таймаута SMB — дольше, чем терпит сторож зависаний (8 с), и оболочку перезапускало [аудит 09.11]
+    std::wstring p = path;
+    if (p.rfind(L"\\\\?\\", 0) == 0 && p.size() >= 6 && p[5] == L':') p = p.substr(4); // \\?\C:\… — обычный диск
+    if (p.rfind(L"\\\\", 0) == 0) return true;
+    if (p.size() >= 2 && p[1] == L':') {
+        const wchar_t root[4] = {p[0], L':', L'\\', 0};
+        return GetDriveTypeW(root) == DRIVE_REMOTE; // тип диска — из таблицы дисков процесса, без обращения к сети
+    }
+    return false;
+}
+
 void Island::shelfRefresh() {
     // Исходники могли удалить или переименовать, пока файлы лежали на полке: такие плитки — тусклые, с «!»
+    // Сетевые — не проверяем (remotePath): остаются, какими были
     bool changed = false;
     for (ShelfItem& it : shelf_) {
+        if (remotePath(it.path)) continue;
         const bool missing = GetFileAttributesW(it.path.c_str()) == INVALID_FILE_ATTRIBUTES;
         if (missing != it.missing) {
             it.missing = missing;

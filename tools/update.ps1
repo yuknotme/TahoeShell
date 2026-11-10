@@ -175,12 +175,15 @@ public static class TahoeUpd {
     for ($i = 0; $i -lt 30 -and (Get-Process TahoeHookHost, TahoeHookHost32 -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 100 }
     Get-ChildItem $Target -Filter '*.old-*' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
     try {
-        CopyWithRetry (Join-Path $from 'TahoeShell.exe') (Join-Path $Target 'TahoeShell.exe')
+        # Сама программа — после крючка и config: установленная версия считается по exe. Раньше exe копировался первым, и
+        # сбой на следующих файлах оставлял новый exe со старыми крючком и config, а обновлятор дальше отвечал «у вас
+        # последняя версия» — поправить смесь было нечем. Теперь при сбое exe прежний, и следующий запуск обновит всё заново
         foreach ($f in 'TahoeHookHost.exe', 'TahoeHookHost32.exe', 'TahoeHook.dll', 'TahoeHook32.dll') { ReplaceInUse (Join-Path $from $f) (Join-Path $Target $f) }
-        $now = VersionOf $Target
-        if ($pkgVersion -gt 0 -and $now -ne $pkgVersion) { throw "после замены программа — версии $now, а не $pkgVersion" }
         robocopy (Join-Path $from 'config') (Join-Path $Target 'config') /E /NFL /NDL /NJH /NJS /NP | Out-Null
         if ($LASTEXITCODE -ge 8) { throw "robocopy: ошибка $LASTEXITCODE" }
+        CopyWithRetry (Join-Path $from 'TahoeShell.exe') (Join-Path $Target 'TahoeShell.exe')
+        $now = VersionOf $Target
+        if ($pkgVersion -gt 0 -and $now -ne $pkgVersion) { throw "после замены программа — версии $now, а не $pkgVersion" }
         # update.json — последним: он описывает уже замененную программу
         foreach ($f in 'update.ps1', 'Обновить TahoeShell.cmd', 'update.json') {
             $src = Join-Path $from $f

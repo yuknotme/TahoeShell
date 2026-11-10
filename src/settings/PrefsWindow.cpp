@@ -181,6 +181,18 @@ void PrefsWindow::showWindow() {
     if (!hwnd_) return;
     // Окно уже на экране (открыли другую страницу) — только вывести вперёд
     const auto& m = env_.cfg->motion().windowTransition;
+    if (appearing_ == Appear::Closing) {
+        // Окно ещё закрывается (⌘W и сразу щелчок по значку в Dock): закрытие поворачивается вспять с того же места —
+        // раньше оно доигрывало, и приложение выходило вместе с только что запрошенной страницей. Закрытие при k
+        // (масштаб 1 − (1 − s)·k, прозрачность 1 − k) — то же, что открытие при 1 − k
+        const double k = std::clamp(appear_.value(), 0.0, 1.0);
+        appearing_ = Appear::Opening;
+        appearAge_ = 0;
+        reopening_ = true;
+        appear_.snap(1 - k);
+        appear_.setTarget(1, m.spring);
+        if (env_.requestFrame) env_.requestFrame();
+    }
     const bool appear = animateShowClose && m.enabled && !IsWindowVisible(hwnd_);
     if (appear) {
         // [M] Первые кадры окна — ещё без окон под ним: стекло видит одни обои и светлее, чем через 8 мс (запись по кадрам). Окно уже на
@@ -206,6 +218,7 @@ void PrefsWindow::startAppear(Appear what) {
     const auto& m = env_.cfg->motion().windowTransition;
     appearing_ = what;
     appearAge_ = 0;
+    reopening_ = false;
     appear_.setEpsilon(0.0005);
     appear_.snap(0);
     appear_.setTarget(1, m.spring);
@@ -416,6 +429,7 @@ void PrefsWindow::navigate(const std::string& pageId, bool remember, const std::
     }
     const bool same = pageId == pageId_;
     pageId_ = pageId;
+    const HeldRows held = heldRows();
     retirePage();
     pageData_ = buildPage(pageId);
     if (!same) {
@@ -428,6 +442,7 @@ void PrefsWindow::navigate(const std::string& pageId, bool remember, const std::
         titleShown_.snap(pageData_.toolbarTitleAlways || pageId_.find('/') != std::string::npos ? 1 : 0);
     }
     layoutPage();
+    rehookRows(held);
     revealSideItem();
     if (!rowId.empty()) scrollToRow(rowId);
     if (onPageShown) onPageShown(pageId);
@@ -454,12 +469,61 @@ void PrefsWindow::goForward() {
     invalidate();
 }
 
+PrefsWindow::RowKey PrefsWindow::rowKey(int laid) const {
+    RowKey k;
+    if (laid < 0 || laid >= (int)rows_.size()) return k;
+    const LaidRow& lr = rows_[(size_t)laid];
+    if (lr.group < 0 || lr.group >= (int)pageData_.groups.size() || lr.row < 0 || lr.row >= (int)pageData_.groups[lr.group].rows.size()) return k;
+    const Row& r = pageData_.groups[lr.group].rows[lr.row];
+    k.kind = r.kind;
+    k.id = r.id;
+    k.title = r.title;
+    k.valid = true;
+    return k;
+}
+
+int PrefsWindow::findRow(const RowKey& k, int hint) const {
+    if (!k.valid) return -1;
+    auto same = [&](int i) {
+        const LaidRow& lr = rows_[(size_t)i];
+        const Row& r = pageData_.groups[lr.group].rows[lr.row];
+        return r.kind == k.kind && r.id == k.id && (!k.id.empty() || r.title == k.title);
+    };
+    if (hint >= 0 && hint < (int)rows_.size() && same(hint)) return hint;
+    if (k.id.empty()) return -1; // строку без id на новом месте не узнать — лучше отменить, чем нажать чужую
+    for (int i = 0; i < (int)rows_.size(); ++i)
+        if (same(i)) return i;
+    return -1;
+}
+
+void PrefsWindow::rehookRows(const HeldRows& held) {
+    if (pressRow_ >= 0) {
+        pressRow_ = findRow(held.press, pressRow_);
+        if (pressRow_ < 0) pressPart_ = -1;
+    }
+    if (hoverRow_ >= 0) {
+        hoverRow_ = findRow(held.hover, hoverRow_);
+        if (hoverRow_ < 0) hoverPart_ = -1;
+    }
+    if (dragRow_ >= 0) {
+        dragRow_ = findRow(held.drag, dragRow_);
+        // Ползунок или своя строка пропали посреди перетаскивания — оно отменяется (без записи и без «отпускания»)
+        if (dragRow_ < 0 && (drag_ == Drag::Slider || drag_ == Drag::Slider2 || drag_ == Drag::Custom)) {
+            drag_ = Drag::None;
+            sliderDrag_.release();
+            sliderDragId_.clear();
+        }
+    }
+}
+
 void PrefsWindow::refresh() {
     if (pageId_.empty() || !buildPage) return;
     const float y = scroll_.target();
+    const HeldRows held = heldRows();
     retirePage();
     pageData_ = buildPage(pageId_);
     layoutPage();
+    rehookRows(held);
     scroll_.jumpTo(std::min(y, scroll_.max()));
     for (auto& s : sheets_) layoutSheet(*s);
     invalidate();
@@ -2457,7 +2521,7 @@ bool PrefsWindow::tick(double dt) {
         } else if (closing) {
             setAppearance(1 - (1 - s) * k, 1 - k);
         } else {
-            setAppearance(s + (1 - s) * k, 1);
+            setAppearance(s + (1 - s) * k, reopening_ ? std::clamp(k, 0.0f, 1.0f) : 1.0f);
         }
     }
     // Заголовок панели инструментов и эффект края — по прокрутке
@@ -2486,11 +2550,23 @@ bool PrefsWindow::tick(double dt) {
     anim |= stepScrollbar(sideBar_, sideScroll_.value(), sideScroll_.max() > 0, drag_ == Drag::ScrollSide, dt);
     anim |= stepScrollbar(contentBar_, scroll_.value(), scroll_.max() > 0, drag_ == Drag::ScrollContent, dt);
     for (auto& [k, s] : anims_) anim |= s.step(dt);
+    bool ticking = false;
     for (auto it = sheets_.begin(); it != sheets_.end();) {
         anim |= (*it)->appear.step(dt);
         if ((*it)->sheet.tick && (*it)->sheet.tick(dt)) anim = true;
-        if ((*it)->closing && (*it)->appear.resting()) it = sheets_.erase(it);
-        else ++it;
+        if ((*it)->closing && (*it)->appear.resting()) {
+            it = sheets_.erase(it);
+        } else {
+            ticking |= (*it)->sheet.tick && !(*it)->closing;
+            ++it;
+        }
+    }
+    // Лист с отсчётом («Сохранить эти параметры дисплея?»): кадров в неподвижном окне нет, а отсчёт обязан дойти —
+    // пока такой лист открыт, будильник окна заказывает кадр несколько раз в секунду (без кадров в простое между ними)
+    if (ticking != sheetTimer_ && hwnd_) {
+        sheetTimer_ = ticking;
+        if (ticking) SetTimer(hwnd_, kSheetTimer, kSheetTickMs, nullptr);
+        else KillTimer(hwnd_, kSheetTimer);
     }
     updateBlink(); // фокус и активность окна могли смениться в этом кадре
     // Индикаторы ожидания крутятся, пока видны

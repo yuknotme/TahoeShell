@@ -580,7 +580,10 @@ void MarkupDoc::drag(D2D1_POINT_2F d) {
             if (s.kind == Tool::Line || s.kind == Tool::Arrow) {
                 if (grabHandle_ < (int)s.pts.size()) s.pts[grabHandle_] = d;
             } else {
-                D2D1_RECT_F r = norm(s.rect);
+                // От рамки в миг нажатия (как CaptureOverlay::dragTo от grabbed_): упорядочивать на каждом движении нельзя —
+                // ручку протянули за противоположный край, рамка перевернулась, а номер ручки прежний: дальше она тянула
+                // другой край, и рамка схлопывалась в полоску у курсора. Перевёрнутую упорядочит отпускание (release)
+                D2D1_RECT_F r = selected_ < (int)grabBefore_.size() ? norm(grabBefore_[selected_].rect) : norm(s.rect);
                 if (grabHandle_ % 2 == 0) r.left = d.x;
                 else r.right = d.x;
                 if (grabHandle_ < 2) r.top = d.y;
@@ -898,6 +901,8 @@ void MarkupDoc::drawTranslation(ID2D1DeviceContext* d2d) {
     d2d->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 1), &brush);
     for (size_t i = 0; i < scan_->lines.size() && i < translation_->lines.size(); ++i) {
         const TextLine& l = scan_->lines[i];
+        // Строку скрыли (и после перевода) или её не переводили — перевод поверх размытия и «Скрыть» не рисуется
+        if (i >= translateSent_.size() || !translateSent_[i] || lineHidden(l.box)) continue;
         const RectF box{l.box.x - 2, l.box.y - 2, l.box.w + 4, l.box.h + 4};
         const Color bg = sampleBackground(box);
         brush->SetColor(toD2D(bg));
@@ -912,6 +917,27 @@ void MarkupDoc::drawTranslation(ID2D1DeviceContext* d2d) {
         brush->SetColor(toD2D(onColor(bg)));
         design().drawTextRaw(d2d, fnt, translation_->lines[i], D2D1::RectF(box.x + 1, box.y, box.x + std::max(box.w, tw) + 4, box.bottom()), brush.Get(), false);
     }
+}
+
+bool MarkupDoc::lineHidden(const RectF& line) const {
+    // Строка под размытием или «Скрыть» хоть краем (рамка строки — как у её перевода, ±2): перевод рисовался поверх всех
+    // фигур — и поверх цензуры, а текст скрытых строк уходил в Google
+    const D2D1_RECT_F b = D2D1::RectF(line.x - 2, line.y - 2, line.right() + 2, line.bottom() + 2);
+    auto overlaps = [&](const D2D1_RECT_F& r) { return b.left < r.right && b.right > r.left && b.top < r.bottom && b.bottom > r.top; };
+    for (const Shape& s : shapes_) {
+        if (s.kind == Tool::Hide) {
+            if (overlaps(norm(s.rect))) return true;
+        } else if (s.kind == Tool::Blur) {
+            if (s.blur == BlurKind::Outside) {
+                // «Размыть вокруг»: размыто всё, кроме рамки — не скрыта только строка целиком в ней
+                const D2D1_RECT_F r = norm(s.rect);
+                if (b.left < r.left || b.right > r.right || b.top < r.top || b.bottom > r.bottom) return true;
+            } else if (overlaps(bounds(s))) { // рамка, овал (по описанному прямоугольнику), кисть (по её рамке)
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 void MarkupDoc::draw(ID2D1DeviceContext* d2d, const D2D1_RECT_F& area, float viewScale) {
@@ -1123,8 +1149,9 @@ void MarkupDoc::textFound(WPARAM tag, TextScan scan) {
         if (scan_->empty()) toast(lang::tr(scan_->ok ? L"Текст не найден" : L"В Windows нет распознавания текста"));
         else if (onCopyText) {
             // [≈ Kadr «Текст»] весь текст сразу в буфер; выделить часть — протянуть по словам и Ctrl+C
-            onCopyText(scan_->all());
-            toast(lang::tr(scan_->lines.empty() ? L"QR-код скопирован" : L"Текст скопирован"));
+            // Буфер держит другая программа — не «скопирован» (раньше писали, даже если ничего не попало)
+            const bool copied = onCopyText(scan_->all());
+            toast(lang::tr(!copied ? L"Буфер обмена занят" : scan_->lines.empty() ? L"QR-код скопирован" : L"Текст скопирован"));
         }
     }
     if (privacyPending_ != PrivacyLevel::Off) {
@@ -1185,12 +1212,18 @@ void MarkupDoc::startTranslate() {
         changed();
         return;
     }
-    if (scan_->lines.empty()) {
+    // Строки под размытием и «Скрыть» в перевод (в сеть) не уходят; ответ — по отправленным, по местам — в translated
+    std::vector<std::wstring> lines;
+    translateSent_.assign(scan_->lines.size(), false);
+    for (size_t i = 0; i < scan_->lines.size(); ++i)
+        if (!lineHidden(scan_->lines[i].box)) {
+            lines.push_back(scan_->lines[i].text);
+            translateSent_[i] = true;
+        }
+    if (lines.empty()) {
         toast(lang::tr(L"Переводить нечего"));
         return;
     }
-    std::vector<std::wstring> lines;
-    for (const TextLine& l : scan_->lines) lines.push_back(l.text);
     translating_ = true;
     toast(lang::tr(L"Перевожу через Google…"));
     if (onTranslate) onTranslate(std::move(lines), tag_);
@@ -1214,6 +1247,15 @@ void MarkupDoc::translated(WPARAM tag, Translation t) {
         changed();
         return;
     }
+    // Перевели только отправленные строки (startTranslate): по их местам среди строк снимка, у пропущенных — пусто
+    std::vector<std::wstring> full(scan_ ? scan_->lines.size() : 0);
+    translateSent_.resize(full.size(), false);
+    for (size_t i = 0, k = 0; i < full.size(); ++i) {
+        if (!translateSent_[i]) continue;
+        if (k < t.lines.size()) full[i] = std::move(t.lines[k++]);
+        else translateSent_[i] = false; // ответ короче — этой строке перевода нет
+    }
+    t.lines = std::move(full);
     translation_ = std::move(t);
     showTranslation_ = true;
     if (liveText_) {

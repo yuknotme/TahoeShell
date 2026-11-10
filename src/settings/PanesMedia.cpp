@@ -128,7 +128,11 @@ void applyMode(const Ctx& c, const std::wstring& dev, DEVMODEW next) {
         return;
     }
     if (ChangeDisplaySettingsExW(dev.c_str(), &next, nullptr, CDS_UPDATEREGISTRY, nullptr) != DISP_CHANGE_SUCCESSFUL) return;
-    auto left = std::make_shared<double>(c.motion().prefs.displayRevert);
+    // Срок — по часам, а не суммой времени кадров: кадры идут, только пока в окне что-то движется (между ними отсчёт
+    // стоял, и погасший от неподходящего режима экран сам не возвращался). Будит окно будильник листа (PrefsWindow::tick)
+    const ULONGLONG deadline = GetTickCount64() + (ULONGLONG)(std::max(1.0, c.motion().prefs.displayRevert) * 1000.0);
+    auto shown = std::make_shared<int>(-1);
+    auto done = std::make_shared<bool>(false);
     auto revert = [dev, old]() mutable { ChangeDisplaySettingsExW(dev.c_str(), &old, nullptr, CDS_UPDATEREGISTRY, nullptr); };
     Sheet s;
     s.alert = true;
@@ -137,16 +141,19 @@ void applyMode(const Ctx& c, const std::wstring& dev, DEVMODEW next) {
     s.icon = icon("display", tint::blue, 0.6f);
     s.buttons = {{lang::trc(L"дисплей", L"Сохранить"), {}, true, false}, {L"Вернуть", revert, false, true}};
     PrefsWindow* w = c.win;
-    s.tick = [left, revert, w](double dt) mutable {
-        const int before = (int)std::ceil(*left);
-        *left -= dt;
-        if (*left <= 0) {
+    s.tick = [deadline, shown, done, revert, w](double) mutable {
+        if (*done) return false;
+        const ULONGLONG now = GetTickCount64();
+        if (now >= deadline) {
+            *done = true;
             revert();
             w->closeSheet();
-            *left = 1e9;
             return true;
         }
-        return (int)std::ceil(*left) != before;
+        const int left = (int)((deadline - now + 999) / 1000);
+        const bool changed = left != *shown;
+        *shown = left;
+        return changed;
     };
     c.sheet(std::move(s));
 }
@@ -1158,11 +1165,25 @@ void registerMediaPanes(Registry& r) {
         const std::string curKey = std::to_string(cur.dmPelsWidth) + "x" + std::to_string(cur.dmPelsHeight);
         list.choice = [curKey] { return curKey; };
         const std::wstring dev = sel.device;
-        list.choose = [c, dev, cur](const std::string& key) {
+        list.choose = [c, dev, cur, modes](const std::string& key) {
             DEVMODEW next = cur;
             next.dmPelsWidth = (DWORD)std::stoul(key.substr(0, key.find('x')));
             next.dmPelsHeight = (DWORD)std::stoul(key.substr(key.find('x') + 1));
             next.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
+            // Частота — явно: без DM_DISPLAYFREQUENCY её выбирал драйвер, часто 60 Гц (монитор 240 Гц после смены
+            // разрешения работал на 60). Нынешняя, если она есть у нового разрешения, иначе — наибольшая у него
+            bool keep = false;
+            DWORD best = 0;
+            for (const Mode& m : modes)
+                if (m.w == next.dmPelsWidth && m.h == next.dmPelsHeight) {
+                    keep |= m.hz == cur.dmDisplayFrequency;
+                    best = std::max(best, m.hz);
+                }
+            const DWORD hz = keep ? cur.dmDisplayFrequency : best;
+            if (hz) {
+                next.dmDisplayFrequency = hz;
+                next.dmFields |= DM_DISPLAYFREQUENCY;
+            }
             if (next.dmPelsWidth != cur.dmPelsWidth || next.dmPelsHeight != cur.dmPelsHeight) applyMode(c, dev, next);
         };
         // [M] s8 (кадры 11790…12240): под списком — «Показать все разрешения» и сноска — всегда, и при выключенном. У Mac
@@ -1222,6 +1243,9 @@ void registerMediaPanes(Registry& r) {
                                                 if (((o & 1) != (cur.dmDisplayOrientation & 1))) std::swap(next.dmPelsWidth, next.dmPelsHeight);
                                                 next.dmDisplayOrientation = o;
                                                 next.dmFields = DM_DISPLAYORIENTATION | DM_PELSWIDTH | DM_PELSHEIGHT;
+                                                // Поворот — тот же режим: частота прежняя (без неё драйвер ставил свою, часто 60 Гц);
+                                                // 0 и 1 — «по умолчанию у оборудования», их не передаём
+                                                if (cur.dmDisplayFrequency > 1) next.dmFields |= DM_DISPLAYFREQUENCY;
                                                 if (o != cur.dmDisplayOrientation) applyMode(c, dev, next);
                                             }));
             monRows.push_back(scale);

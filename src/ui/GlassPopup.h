@@ -140,6 +140,10 @@ protected:
     virtual void onActivated(bool active) {}
     // Окно закрывается (hide: щелчок мимо, уход фокуса, Esc) — до анимации исчезновения
     virtual void onHide() {}
+    // Мышь отняли посреди нажатия (Win, Alt+Tab, окно UAC, чужое меню): WM_LBUTTONUP уже не придёт — наследник
+    // заканчивает перетаскивание как при отпускании, но без «щелчка». Зовётся и после обычного отпускания
+    // (ReleaseCapture тоже шлёт WM_CAPTURECHANGED) — сброс уже сброшенного должен быть безвреден
+    virtual void onCaptureLost() {}
     // Во время drawContent при vibrantDisplay: поверхность в цветах монитора (туда — прибавка «светящегося») и цель
     // обычного содержимого (слой с пересчётом); без vibrantDisplay addTarget — nullptr
     ID2D1Bitmap1* addTarget() const { return addTarget_; }

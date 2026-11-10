@@ -66,6 +66,11 @@ LRESULT CALLBACK GlassPopup::hitProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
         // Пока кнопка зажата (мышь захвачена) — не трогаем: окно ещё следит за перетаскиванием
         if (GetCapture() != hwnd) self->onMouse(WM_MOUSELEAVE, POINT{-1, -1});
         return 0;
+    case WM_CAPTURECHANGED:
+        // Захват ушёл к другому окну или снят: без этого после Win / Alt+Tab / UAC посреди перетаскивания
+        // WM_LBUTTONUP не приходил, и окно потом ездило за курсором без нажатой кнопки
+        if ((HWND)lp != hwnd) self->onCaptureLost();
+        return 0;
     case WM_LBUTTONDOWN:
     case WM_RBUTTONDOWN:
         SetCapture(hwnd);

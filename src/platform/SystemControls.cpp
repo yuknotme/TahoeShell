@@ -229,18 +229,33 @@ int tileWindows(TileLayout layout) {
     case TileLayout::LeftQuarters: slots = {{w.left, w.top, cx, w.bottom}, {cx, w.top, w.right, cy}, {cx, cy, w.right, w.bottom}}; break;
     }
     const size_t n = std::min(slots.size(), wins.size());
-    for (size_t i = 0; i < n; ++i) {
-        HWND h = wins[i];
-        if (IsZoomed(h)) ShowWindow(h, SW_RESTORE);
-        // У окон Windows 10/11 невидимые рамки: видимая часть окна — DWMWA_EXTENDED_FRAME_BOUNDS
-        RECT rc{}, frame{};
-        GetWindowRect(h, &rc);
-        if (FAILED(DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &frame, sizeof(frame)))) frame = rc;
-        const RECT& s = slots[i];
-        const LONG l = s.left - (frame.left - rc.left), t = s.top - (frame.top - rc.top);
-        const LONG r = s.right + (rc.right - frame.right), b = s.bottom + (rc.bottom - frame.bottom);
-        SetWindowPos(h, nullptr, l, t, r - l, b - t, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
-    }
+    wins.resize(n);
+    slots.resize(n);
+    // Раскладка — в отдельном потоке. ShowWindow(SW_RESTORE) чужому окну синхронна (ждёт, пока программа обработает
+    // восстановление), и у зависшей программы ожидание не кончалось — висел поток окон оболочки. ShowWindowAsync тут
+    // не годится: сразу после неё окно ещё «развёрнутое», а толщину невидимых рамок (разница GetWindowRect и
+    // EXTENDED_FRAME_BOUNDS) нужно мерить у восстановленного окна — у развёрнутого она другая (сверху рамка уходит за
+    // край экрана, у восстановленного её нет), и окно встало бы со щелями. В своём потоке ожидание никому не мешает,
+    // а размеры считаются точно, как раньше. Зависшее развёрнутое окно (IsHungAppWindow) пропускаем, чтобы оно не
+    // задерживало раскладку остальных.
+    std::thread([wins = std::move(wins), slots = std::move(slots)] {
+        for (size_t i = 0; i < wins.size(); ++i) {
+            HWND h = wins[i];
+            if (!IsWindow(h)) continue;
+            if (IsZoomed(h)) {
+                if (IsHungAppWindow(h)) continue;
+                ShowWindow(h, SW_RESTORE);
+            }
+            // У окон Windows 10/11 невидимые рамки: видимая часть окна — DWMWA_EXTENDED_FRAME_BOUNDS
+            RECT rc{}, frame{};
+            GetWindowRect(h, &rc);
+            if (FAILED(DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &frame, sizeof(frame)))) frame = rc;
+            const RECT& s = slots[i];
+            const LONG l = s.left - (frame.left - rc.left), t = s.top - (frame.top - rc.top);
+            const LONG r = s.right + (rc.right - frame.right), b = s.bottom + (rc.bottom - frame.bottom);
+            SetWindowPos(h, nullptr, l, t, r - l, b - t, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+        }
+    }).detach();
     return (int)n;
 }
 

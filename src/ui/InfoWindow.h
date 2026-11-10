@@ -41,6 +41,7 @@ public:
 protected:
     void drawBody(ID2D1DeviceContext* d2d, float a) override;
     bool bodyMouse(UINT msg, POINT p) override;
+    void onHide() override;
 
 private:
     struct Line {          // строка раздела: подпись справа до колонки, значение слева (с переносом)

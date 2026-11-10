@@ -88,6 +88,11 @@ struct AppOptions {
 // false — курсор двигают (под ним не наше окошко), не щёлкали
 bool clickForForeground();
 
+// Отметка «рабочий процесс сам выходит» (App::shutdown — выход по просьбе пользователя): именованное событие с номером
+// процесса. Сторож (main.cpp → waitChild) видит её у процесса, зависшего при выходе, — завершает его и возвращает панель
+// задач, но заново не запускает
+inline std::wstring quitMarkName(DWORD pid) { return L"Local\\TahoeShell.Quitting." + std::to_wstring(pid); }
+
 class App {
 public:
     int run(const AppOptions& opts);
@@ -183,6 +188,11 @@ private:
     void galleryDrag(ControlGallery::Drag drag, ControlId id, ControlSize size, POINT screen);
     void menuBarControl(MenuBar* bar, ControlId id, const RECT& icon);
     void updateStats(); // опрашивать датчики «Системы», только пока её показания где-то видны
+    // Заряд трекпада Apple: спрашивать (помощник администратора, MinimizeGate::requestBattery), только пока плитка видна
+    void updateTrackpadBattery();
+    int trackpadBattery_ = -1;     // %; −1 — неизвестно
+    bool trackpadCharging_ = false; // по кабелю
+    bool trackpadPolling_ = false;
     void controlsStateChanged();                                  // состояния элементов сменились — перерисовать их везде
     MenuBar* barAt(POINT screen) const;
     bool menuPlaceAt(POINT screen, MonitorInfo& monitor, Backdrop*& backdrop) const; // меню у точки — и где нет строки меню
@@ -390,6 +400,9 @@ private:
     AppExpose expose_;                                   // «Показать все окна»
     std::vector<std::pair<Backdrop*, int>> exposeRegions_; // область «весь монитор» в фоне рабочего стола — для expose_
     std::vector<std::pair<HMONITOR, std::unique_ptr<Backdrop>>> wallBackdrops_; // фон «только обои» для его цвета фона
+    // Мониторы, чьи фоны из wallBackdrops_ ещё с прежними обоями (обои сменились — WM_SETTINGCHANGE): перечитать при
+    // следующем обращении (deskBackdrop), а не при каждом
+    std::vector<HMONITOR> wallStale_;
     ViewOptionsWindow viewOptions_;                      // «Параметры вида» рабочего стола
     QuickLookWindow quickLook_;                          // «Быстрый просмотр»
     GlassPopup::Env popupEnv_{};

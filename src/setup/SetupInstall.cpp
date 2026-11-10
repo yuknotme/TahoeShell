@@ -60,6 +60,7 @@ void Installer::start(const Choices& ch, const Config& cfg, const InstallTargets
     state_ = found;
     state_.done = 0;
     state_.finished = false;
+    state_.settingsOk = state_.autostartOk = true;
     // Настройки собираются здесь, в потоке окон (Config читается только им); пишутся — в фоне
     bool ok = false;
     Json user = Json::parse(readFileUtf8(t.userJson, &ok));
@@ -79,16 +80,23 @@ void Installer::start(const Choices& ch, const Config& cfg, const InstallTargets
             if (ch.clipboard) win::setRegDword(HKEY_CURRENT_USER, L"Software\\Microsoft\\Clipboard", L"EnableClipboardHistory", 1);
         }
         TLOG("setup: settings %s (%s)", written ? "written" : "NOT written", narrow(t.userJson).c_str());
-        step(notify, [](InstallState& s) { s.done = 3; });
+        step(notify, [written](InstallState& s) {
+            s.done = 3;
+            s.settingsOk = written;
+        });
         // Запуск при входе в Windows (задача планировщика, без прав администратора)
+        bool autostartOk = true;
         if (t.system) {
-            const bool on = setAutostart(ch.autostart, t.autostartCmd);
-            TLOG("setup: autostart %s -> %s", ch.autostart ? "on" : "off", on ? "ok" : "failed");
+            autostartOk = setAutostart(ch.autostart, t.autostartCmd);
+            TLOG("setup: autostart %s -> %s", ch.autostart ? "on" : "off", autostartOk ? "ok" : "failed");
         }
-        writeFileUtf8(t.doneMarker, "1");
-        step(notify, [](InstallState& s) {
+        // Отметка «пройден» — только если настройки записаны: иначе оболочка стартовала бы со стандартными, а ассистент
+        // больше не открылся бы (needed() смотрит на user.json и на эту отметку)
+        if (written) writeFileUtf8(t.doneMarker, "1");
+        step(notify, [autostartOk](InstallState& s) {
             s.done = 4;
             s.finished = true;
+            s.autostartOk = autostartOk;
         });
     });
 }

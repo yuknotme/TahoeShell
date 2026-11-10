@@ -99,6 +99,7 @@ enum : UINT {
     WM_APP_RECORD_DONE,     // «Запись экрана»: файл дописан или запись не вышла (lParam — new RecordResult, platform/ScreenRecorder)
     WM_APP_TEXT_FOUND,      // распознавание текста готово (wParam — номер запроса, lParam — new TextScan, platform/TextRecognizer)
     WM_APP_TRANSLATED,      // перевод готов (wParam — номер запроса, lParam — new Translation, platform/Translator)
+    WM_APP_SHELF_ZIP,       // «Остров»: архив с полки готов (окну полосы острова; lParam — new std::wstring путь)
 };
 
 struct RectF {

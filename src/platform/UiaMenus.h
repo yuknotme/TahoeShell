@@ -28,6 +28,7 @@ using Path = std::vector<Step>;
 struct Probe {
     std::vector<Item> titles;   // заголовки строки меню программы; пусто — строки меню нет
     std::vector<Item> commands; // кнопки панели команд с сочетаниями (WinUI, UWP: «Медиаплеер») — когда строки меню нет
+    bool skipped = false;       // окно не спрашивали: пока опрос ждал в очереди, спросили другое окно — спросить заново
 };
 
 class Reader {

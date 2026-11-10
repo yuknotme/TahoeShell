@@ -170,13 +170,22 @@ void ControlGallery::clampScroll() {
 
 float ControlGallery::contentViewBottom() const { return std::min(height_, pt(env_.cfg->theme().gallery.barTop)); }
 
+void ControlGallery::forgetItems() {
+    // Список элементов сейчас сменится (поиск, раздел): номера «под курсором», «с плюсом» и «нажат» — от прежнего списка.
+    // Оставить их — читать за концом нового, более короткого списка (падение при движении мыши после набора в поиске)
+    if (dragging_ && press_ >= 0 && press_ < (int)items_.size() && onDrag) onDrag(Drag::Cancel, items_[press_].id, items_[press_].size, POINT{});
+    hover_ = badgeFor_ = press_ = -1;
+    pressBadge_ = dragging_ = false;
+    badgeT_.snap(0);
+}
+
 void ControlGallery::setQuery(std::wstring q) {
+    forgetItems();
     query_ = std::move(q);
     if (edit_.text() != query_) edit_.set(query_);
     blink_.restart();
     scroll_.jumpTo(0);
     sideScroll_.jumpTo(0);
-    hover_ = -1;
     if (!query_.empty()) category_ = -1; // поиск — по всем разделам
     layout();
     invalidate();
@@ -210,9 +219,9 @@ LPCWSTR ControlGallery::cursorAt(POINT p) {
 }
 
 void ControlGallery::selectCategory(int category) {
+    forgetItems();
     category_ = category;
     scroll_.jumpTo(0);
-    hover_ = -1;
     layout();
     invalidate();
 }

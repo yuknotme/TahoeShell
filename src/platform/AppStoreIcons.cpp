@@ -29,6 +29,9 @@ HINTERNET g_req = nullptr;         // идущий запрос: stop() закр
 
 constexpr int kRetryDays = 30;     // не нашлось — снова искать через месяц
 constexpr DWORD kPauseMs = 3000;   // между запросами (поиск App Store разрешает около 20 в минуту)
+// [≈] Оболочке о новых значках — не чаще раза в 15 с (остальные — следом, одним сообщением): каждое сообщение — заново
+// вся выгрузка в потоке окон и запрос значков всеми Dock, и при значке на каждый запрос (раз в ~3 с) Dock дёргался
+constexpr ULONGLONG kNotifyEveryMs = 15000;
 
 std::string readUtf8(const std::wstring& path) {
     std::ifstream f(path, std::ios::binary);
@@ -208,6 +211,13 @@ void run(HWND notify, UINT msg) {
         if (!misses.isObject()) misses = Json::object();
         const double now = (double)time(nullptr);
         int found = 0, asked = 0;
+        bool pending = false; // новые значки, о которых оболочка ещё не знает
+        ULONGLONG notified = 0;
+        auto notifyShell = [&] {
+            PostMessageW(notify, msg, 0, 0); // новые значки — оболочке
+            notified = GetTickCount64();
+            pending = false;
+        };
         for (const macicons::WantedApp& w : macicons::wantedApps()) {
             if (WaitForSingleObject(g_stop, 0) == WAIT_OBJECT_0) break;
             const std::string key = narrow(w.name);
@@ -216,14 +226,18 @@ void run(HWND notify, UINT msg) {
             std::wstring why;
             if (!fetch(w, root, &why).empty()) {
                 ++found;
-                PostMessageW(notify, msg, 0, 0); // новые значки — оболочке
+                pending = true;
             } else {
                 misses.set(key, Json(now));
                 std::ofstream(missPath, std::ios::binary | std::ios::trunc) << misses.dump(1);
             }
+            // Проверяем и после промахов: найденное раньше не ждёт следующей находки
+            if (pending && (!notified || GetTickCount64() - notified >= kNotifyEveryMs)) notifyShell();
             TLOG("appstore: %s -> %s", key.c_str(), why.empty() ? "ok" : narrow(why).c_str());
             if (WaitForSingleObject(g_stop, kPauseMs) == WAIT_OBJECT_0) break;
         }
+        // Отложенные — одним сообщением в конце (оболочка закрывается — уже не нужно)
+        if (pending && WaitForSingleObject(g_stop, 0) == WAIT_TIMEOUT) notifyShell();
         TLOG("appstore: asked %d, found %d", asked, found);
     }
     CoUninitialize();

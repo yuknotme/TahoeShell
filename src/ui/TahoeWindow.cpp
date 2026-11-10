@@ -283,6 +283,16 @@ bool TahoeWindow::onKeyMsg(UINT msg, WPARAM wp) {
     return false;
 }
 
+void TahoeWindow::onCaptureLost() {
+    // Мышь отняли посреди нажатия (Win, Alt+Tab, UAC): окно перестаёт тянуться за курсором, нажатая кнопка светофора
+    // отпускается без действия (не закрывает и не сворачивает)
+    movingWindow_ = false;
+    if (trafficPress_ >= 0) {
+        trafficPress_ = -1;
+        invalidate();
+    }
+}
+
 void TahoeWindow::onActivated(bool active) {
     if (active_ == active) return;
     active_ = active;

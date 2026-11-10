@@ -19,7 +19,7 @@ enum class ControlId {
     Battery, LockScreen, ScreenSaver, DisplaySleep, UserSwitch, VoiceMemos, QuickNote, AutohideDock, ShowDesktop,
     TileLeftRight, TileQuarters, TileLeftQuarters, ScreenshotFull, SnippingTool, RecordScreen, PrintCenter, Alarm,
     Stopwatch, Timer, Accessibility, Magnifier, Narrator, ColorFilters, OnscreenKeyboard, StickyKeys, LiveCaptions,
-    SystemStats, Edit, None
+    SystemStats, TrackpadBattery, Edit, None
 };
 
 // Размер в ячейках сетки Пункта управления: круг 1×1, плитка 2×1, квадрат 2×2, полоса 4×1
@@ -83,6 +83,8 @@ public:
         HWND appWindow = nullptr;
         // Запись в user.json (автоскрытие Dock); самопроверка подменяет на «только в памяти»
         std::function<void(const std::string& path, Json value)> setUser;
+        // Заряд трекпада Apple (App: от помощника администратора): проценты (−1 — неизвестно) и заряжается ли (по кабелю)
+        std::function<std::pair<int, bool>()> trackpadBattery;
     };
     void setServices(const Services& s) { svc_ = s; }
     const Services& services() const { return svc_; }

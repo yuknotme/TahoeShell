@@ -26,6 +26,10 @@ LRESULT PrefsWindow::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             minimizeNow(); // оболочка не ответила — сворачиваемся без её картинки
             return 0;
         }
+        if (wp == kSheetTimer) {
+            invalidate(); // лист с отсчётом: кадр — в нём tick() сверит время
+            return 0;
+        }
         if (blink_.onTimer(wp)) {
             invalidate(); // мигание курсора ввода
             return 0;
@@ -123,6 +127,36 @@ LRESULT PrefsWindow::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_CAPTURECHANGED:
+        // Захват ушёл посреди перетаскивания (нажали Win, Alt+Tab) — WM_LBUTTONUP не придёт. Своё отпускание сюда не
+        // попадает: ReleaseCapture — уже после onMouse, когда drag_ сброшен
+        if ((drag_ == Drag::Slider || drag_ == Drag::Slider2) && (HWND)lp != hwnd_) {
+            // Ползунок: последнее значение записывается, как на отпускании (иначе «Размер Dock» уже показан живым
+            // просмотром, а в user.json его нет — ручка прыгала назад)
+            const Drag was = drag_;
+            drag_ = Drag::None; // до записи: она может перестроить страницу, а повторный WM_CAPTURECHANGED — не записать дважды
+            if (dragRow_ >= 0 && dragRow_ < (int)rows_.size()) {
+                POINT p;
+                GetCursorPos(&p);
+                ScreenToClient(hwnd_, &p);
+                const LaidRow lr = rows_[(size_t)dragRow_];
+                const Row& r = pageData_.groups[lr.group].rows[lr.row];
+                sliderDragTo(r, lr.rect, (float)p.x, was == Drag::Slider2, true);
+            }
+            sliderDrag_.release();
+            dragRow_ = -1;
+            sliderDragId_.clear();
+            pressRow_ = pressPart_ = -1;
+            refresh();
+            return 0;
+        }
+        if (drag_ == Drag::Custom && (HWND)lp != hwnd_) {
+            // Своя строка (расстановка мониторов): отмена, а не «отпускание» — монитор не переставляется оттого, что
+            // нажали Win. Страница перестраивается — у строки новое, «невзведённое» состояние, монитор — на своём месте
+            drag_ = Drag::None;
+            dragRow_ = -1;
+            refresh();
+            return 0;
+        }
         if (drag_ != Drag::None && (HWND)lp != hwnd_) {
             if (drag_ == Drag::Resize) reserveForResize(false);
             drag_ = Drag::None;
@@ -416,6 +450,10 @@ void PrefsWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
         case Drag::Window: {
             RECT r = dragRect_;
             OffsetRect(&r, now.x - dragStart_.x, now.y - dragStart_.y);
+            // Сдвигается только место, размер — нынешний: на мониторе с другим масштабом updateBackdrop пересчитал окно, а
+            // размер из начала перетаскивания возвращал старые пиксели (боковая панель раздута, содержимое обрезано)
+            r.right = r.left + (rect_.right - rect_.left);
+            r.bottom = r.top + (rect_.bottom - rect_.top);
             pendingRect_ = r; // применится в кадре (render), раз в кадр
             pendingRectSet_ = true;
             invalidate();

@@ -637,11 +637,16 @@ ID2D1Bitmap1* Island::appIcon(const Notice& n) {
         }
     }
     if (src.empty() && !n.logo.empty()) {
+        // Плитка — не здесь: appIcon зовут посреди рисования острова, а renderIconTile рисует на том же контексте D2D своими
+        // BeginDraw/EndDraw (вложенный BeginDraw запрещён, а её EndDraw закрывал рисование острова — первый кадр баннера
+        // рисовался битым) [аудит 09.11]. Строится сразу после кадра (kTimerLogo → buildLogoTiles), этот кадр — без значка
         IconImage img;
         img.width = img.height = (int)n.logoSide;
         img.pixels = n.logo;
-        iconCache_[key] = renderIconTile(*env_.dev, *env_.cfg, img, IconTileKind::Plate, 96);
-        return iconCache_[key].Get();
+        logoWait_[key] = std::move(img);
+        iconTile_[key] = (int)IconTileKind::Plate;
+        if (HWND hit = inputWindow()) SetTimer(hit, kTimerLogo, USER_TIMER_MINIMUM, nullptr);
+        return nullptr;
     }
     if (src.empty()) src = L"aumid:" + n.aumid;
     iconTile_[key] = kind;
@@ -694,7 +699,7 @@ ID2D1Bitmap1* Island::fileIcon(const std::wstring& path) {
     if (auto it = iconCache_.find(key); it != iconCache_.end()) return it->second.Get();
     if (iconTile_.count(key) || !svc_.icons) return nullptr;
     std::wstring src = L"thumb:" + path;
-    const DWORD attr = GetFileAttributesW(path.c_str());
+    const DWORD attr = remotePath(path) ? INVALID_FILE_ATTRIBUTES : GetFileAttributesW(path.c_str()); // сетевой — без проверки: без сети ждала бы минутами
     if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) && appleicons::available()) {
         const auto& th = env_.cfg->theme();
         const std::wstring folder = appleicons::folder(appleicons::folderKind(path), appleicons::folderColor(th.folderColor, th.accent), 128);
@@ -703,6 +708,14 @@ ID2D1Bitmap1* Island::fileIcon(const std::wstring& path) {
     iconTile_[key] = (int)IconTileKind::Original;
     iconWait_[svc_.icons->request(src, 128)] = key;
     return nullptr;
+}
+
+void Island::buildLogoTiles() {
+    // Вне рисования (по таймеру): renderIconTile ставит контексту D2D свою цель и рисует сама
+    if (logoWait_.empty()) return;
+    for (const auto& [key, img] : logoWait_) iconCache_[key] = renderIconTile(*env_.dev, *env_.cfg, img, IconTileKind::Plate, 96);
+    logoWait_.clear();
+    if (view_ != View::None) invalidate();
 }
 
 bool Island::iconReady(uint64_t id, const IconImage& img) {

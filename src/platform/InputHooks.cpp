@@ -6,6 +6,7 @@ namespace tahoe {
 
 namespace {
 constexpr UINT kMsgUpdate = WM_APP + 1; // потоку хуков: поставить/снять хуки по флагам
+constexpr UINT kMsgReinstall = WM_APP + 2; // потоку хуков: снять и поставить хуки заново (InputHooks::reinstall)
 unsigned heldButtons();
 
 // Впереди окно программы с правами выше наших (администратора): её нажатий хук не видит — Windows не пускает (UIPI)
@@ -57,6 +58,10 @@ void InputHooks::stop() {
     popup_ = false;
     PostThreadMessageW(threadId_, WM_QUIT, 0, 0);
     thread_.join();
+}
+
+void InputHooks::reinstall() {
+    if (threadId_) PostThreadMessageW(threadId_, kMsgReinstall, 0, 0);
 }
 
 void InputHooks::setMenuTracking(bool on) {
@@ -224,6 +229,7 @@ void InputHooks::threadMain() {
     MSG m;
     while (GetMessageW(&m, nullptr, 0, 0) > 0) {
         if (m.message == kMsgUpdate) updateHooks();
+        else if (m.message == kMsgReinstall) reinstallHooks();
     }
     if (mouse_) UnhookWindowsHookEx(mouse_);
     if (key_) UnhookWindowsHookEx(key_);
@@ -308,6 +314,32 @@ void closeNativeMenus() {
 }
 
 } // namespace
+
+void InputHooks::reinstallHooks() {
+    // Отметки «нажатие проглочено — отпускание тоже наше»: у того, что ещё зажато, — остаются. updateHooks при установке
+    // считает всё зажатое ушедшим окну (верно при первой установке, когда хука не было), а здесь нажатие могли взять мы:
+    // отпускание правой кнопки над рабочим столом дошло бы до Проводника без нажатия — и открылось бы меню Windows.
+    // Отпущенное, пока хук был снят Windows (его отпускания мы не видели), — забыть: иначе следующее такое же нажатие
+    // (буква D после Win+D) проглотилось бы. Модификаторы хук не глотает никогда — залипнуть им не от чего
+    const unsigned held = heldButtons();
+    const unsigned swallowed = swallowed_ & held;
+    const bool rightDesktop = rightDesktop_ && (swallowed & kRight) != 0, rightDrag = rightDrag_ && rightDesktop;
+    const DWORD keySwallowed = (keySwallowed_ && (GetAsyncKeyState((int)keySwallowed_) & 0x8000)) ? keySwallowed_ : 0;
+    const bool hadMouse = mouse_ != nullptr, hadKeys = key_ != nullptr;
+    // Снятый Windows хук Unhook не находит (FALSE) — не страшно
+    if (mouse_) UnhookWindowsHookEx(mouse_);
+    if (key_) UnhookWindowsHookEx(key_);
+    mouse_ = key_ = nullptr;
+    updateHooks(); // ставит те, что нужны сейчас
+    if (mouse_) {
+        swallowed_ = swallowed;
+        passed_ = held & ~swallowed;
+        rightDesktop_ = rightDesktop;
+        rightDrag_ = rightDrag;
+    }
+    if (key_) keySwallowed_ = keySwallowed;
+    TLOG("hooks: reinstalled (mouse %d -> %d, keyboard %d -> %d)", hadMouse ? 1 : 0, mouse_ ? 1 : 0, hadKeys ? 1 : 0, key_ ? 1 : 0);
+}
 
 namespace {
 

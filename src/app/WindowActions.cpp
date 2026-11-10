@@ -253,7 +253,13 @@ void App::showDesktop(WORD key) {
     HWND fg = GetForegroundWindow();
     if (HWND root = fg ? GetAncestor(fg, GA_ROOTOWNER) : nullptr) fg = root;
     if (fg && !IsIconic(fg) && WindowTracker::isTaskbarWindow(fg) && dockFor(fg).minimizeWaiting() != fg) prepareMinimize(fg, 600);
-    pressKeys({VK_LWIN, key});
+    // Win ещё держат (сочетание из хука клавиатуры): в системе Win уже нажата — только сама буква. Подложенное полное
+    // сочетание кончалось отпусканием Win, и для Windows (и для хука — GetAsyncKeyState) клавиша становилась отпущенной,
+    // хотя её держат: второе D, не отпуская Win (вернуть окна), уходило окну простой буквой. Угол экрана, сочетание
+    // Mission Control — Win не нажата: полное сочетание, как раньше
+    const bool winHeld = ((GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000) != 0;
+    if (winHeld) pressKeys({key});
+    else pressKeys({VK_LWIN, key});
 }
 
 void App::minimizeSoon(WPARAM kind, LPARAM point) {
