@@ -183,6 +183,18 @@ IconImage IconLoader::loadNow(const std::wstring& source, int size, const std::w
         }
         return img;
     }
+    if (source == L"stock:shield") {
+        // Щит UAC — системный значок (у самого consent.exe значка нет: пустое окно)
+        IconImage img;
+        SHSTOCKICONINFO si{sizeof(si)};
+        HICON icon = nullptr;
+        if (SUCCEEDED(SHGetStockIconInfo(SIID_SHIELD, SHGSI_ICONLOCATION, &si)) &&
+            SHDefExtractIconW(si.szPath, si.iIcon, 0, &icon, nullptr, MAKELONG(size, size)) == S_OK && icon) {
+            img = fromIconMasked(icon, size);
+            DestroyIcon(icon);
+        }
+        return img;
+    }
     const bool isAumid = source.rfind(L"aumid:", 0) == 0;
     // Готовая картинка (например, иконки из MyDockFinder) — рисуется как есть
     std::wstring lower = toLower(source);

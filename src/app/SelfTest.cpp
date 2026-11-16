@@ -1668,6 +1668,33 @@ void App::startSelfTest() {
         if (testWindow_) DestroyWindow(testWindow_);
         testWindow_ = nullptr;
     }});
+    // [M] Программа просит внимания из фона (FlashWindowEx — так мигает и запрос UAC, оставшийся позади): значок подпрыгивает,
+    // даже если окно мигнуло сразу, как появилось (его ещё нет в Dock), и перестаёт, когда окно вышло вперёд
+    auto flashItem = [this](HWND w) {
+        const int i = dock_.testItemWithWindow(w, false);
+        const auto t = dock_.testInfo();
+        return std::pair{i, i >= 0 && i < (int)t.attention.size() && t.attention[(size_t)i]};
+    };
+    S.push_back({200, [=]() mutable {
+        const RECT& mr = dockMonitor_.rect;
+        testWindow_ = CreateWindowExW(0, L"TahoeShell.TestWindow", L"Тестовое окно TahoeShell", WS_OVERLAPPEDWINDOW, mr.left + 300,
+                                      mr.top + 200, 720, 450, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+        ShowWindow(testWindow_, SW_SHOWNOACTIVATE);
+        FLASHWINFO fi{sizeof(fi), testWindow_, FLASHW_ALL | FLASHW_TIMERNOFG, 0, 0};
+        FlashWindowEx(&fi);
+    }});
+    S.push_back({700, [=]() mutable {
+        const auto [i, bouncing] = flashItem(testWindow_);
+        note("flashing window: item " + std::to_string(i) + (GetForegroundWindow() == testWindow_ ? " (it is in front!)" : ""));
+        check(i >= 0, "a window flashing from the background is in the Dock");
+        check(bouncing, "…its icon bounces for attention (flashed right as it appeared)");
+        activateWindow(testWindow_);
+    }});
+    S.push_back({1500, [=]() mutable {
+        check(!flashItem(testWindow_).second, "…and stops bouncing once the window is in front");
+        if (testWindow_) DestroyWindow(testWindow_);
+        testWindow_ = nullptr;
+    }});
 
     section("genie");
     // 4г+. Сворачивание окна «в Dock»: своё тестовое окно → миниатюра справа → развернуть → миниатюра исчезла

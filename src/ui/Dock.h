@@ -141,6 +141,7 @@ public:
 
     void onWindowsChanged();
     void onFlash(HWND hwnd);
+    bool attention(HWND hwnd);
     void onForeground(HWND hwnd);
     // Куда встаёт значок новой запущенной незакреплённой программы: перед первым своим разделителем, иначе — в конец
     // раздела программ (с «Недавними» — в их раздел)
@@ -244,6 +245,7 @@ public:
         std::vector<std::wstring> names;
         std::vector<RectF> icons;
         std::vector<bool> pinned;      // значок закреплён (сохраняется в dock.json)
+        std::vector<bool> attention;   // подпрыгивает «внимание» (программа просит его)
         int windowItems = 0;           // миниатюр свёрнутых окон
         float iconSize = 0;            // текущий размер иконки, pt
         bool genie = false;            // идёт анимация «Джинн»
@@ -427,6 +429,7 @@ private:
     // Перетаскивание незакреплённого (запущенного или недавнего) значка: где он стоял до него. Закрепляется он, только если
     // его на самом деле перенесли (dragPinnedIntent), — дрожание руки при щелчке возвращает его на место незакреплённым
     bool dragWasPinned_ = true;
+    std::vector<HWND> pendingFlash_; // мигнули, когда их ещё не было в Dock (Dock::onFlash)
     DockItem* dragHomeNext_ = nullptr; // значок, что стоял сразу за ним (nullptr — был последним)
     float dragStartU_ = 0;
     float dragMaxShift_ = 0; // дальше всего от точки нажатия вдоль Dock, точки окна

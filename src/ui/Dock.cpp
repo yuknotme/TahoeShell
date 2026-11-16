@@ -846,6 +846,16 @@ void Dock::onWindowsChanged() {
                 item->entry.args = settingsAppArgs();
                 item->entry.icon = settingsAppIconPath(*env_.dev);
             }
+            // Запрос прав администратора (consent.exe): имя — заголовок окна («Контроль учётных записей»), значок — щит.
+            // Не запускается и не закрепляется (запуск пустой): живёт, пока висит запрос
+            if (isConsentExe(app.exePath)) {
+                wchar_t title[128] = L"";
+                GetWindowTextW(w.hwnd, title, (int)std::size(title));
+                item->entry.name = title[0] ? title : L"Контроль учётных записей";
+                item->entry.icon = L"stock:shield";
+                item->entry.launch.clear();
+                pendingFlash_.push_back(w.hwnd); // [M] просит внимания сразу — как программа, ждущая ответа на Mac
+            }
             item->slot.setEpsilon(0.001);
             item->dot.setEpsilon(0.002);
             item->press.setEpsilon(0.002);
@@ -857,6 +867,8 @@ void Dock::onWindowsChanged() {
         }
         it->windows.push_back(w.hwnd);
     }
+    // Мигнувшие до того, как попали в Dock
+    std::erase_if(pendingFlash_, [this](HWND h) { return !IsWindow(h) || attention(h); });
     const auto& mo = env_.cfg->motion().dock;
     for (auto it = precaptured_.begin(); it != precaptured_.end();)
         it = IsWindow(it->first) ? std::next(it) : precaptured_.erase(it);
@@ -939,12 +951,26 @@ std::vector<Dock::SwitcherApp> Dock::switcherApps(float squirclePx) {
 }
 
 void Dock::onFlash(HWND hwnd) {
-    for (auto& it : items_) {
-        if (std::find(it->windows.begin(), it->windows.end(), hwnd) == it->windows.end()) continue;
-        if (std::find(it->windows.begin(), it->windows.end(), env_.tracker->foreground()) != it->windows.end()) return;
-        if (it->bounce == DockItem::Bounce::None) startBounce(*it, DockItem::Bounce::Attention);
-        return;
+    if (!attention(hwnd) && IsWindow(hwnd)) {
+        // Окна ещё нет в Dock: мигает сразу, как появилось (до пересчёта списка окон), — внимание при его появлении
+        if (std::find(pendingFlash_.begin(), pendingFlash_.end(), hwnd) == pendingFlash_.end()) pendingFlash_.push_back(hwnd);
+        if (pendingFlash_.size() > 16) pendingFlash_.erase(pendingFlash_.begin()); // мигающие окна, которых в Dock не будет
     }
+}
+
+// [M] Программа просит внимания (мигает кнопка в панели задач Windows): значок подпрыгивает, пока на неё не перейдут.
+// Мигать может и диалог, принадлежащий главному окну (у него нет своей кнопки), — тогда это значок его владельца.
+// false — такого окна в Dock нет
+bool Dock::attention(HWND hwnd) {
+    HWND root = hwnd ? GetAncestor(hwnd, GA_ROOTOWNER) : nullptr;
+    for (auto& it : items_) {
+        auto has = [&](HWND w) { return w && std::find(it->windows.begin(), it->windows.end(), w) != it->windows.end(); };
+        if (!has(hwnd) && !has(root)) continue;
+        if (has(env_.tracker->foreground())) return true;
+        if (it->bounce == DockItem::Bounce::None) startBounce(*it, DockItem::Bounce::Attention);
+        return true;
+    }
+    return false;
 }
 
 bool Dock::keepOnTop() {
@@ -961,9 +987,12 @@ bool Dock::keepOnTop() {
 }
 
 void Dock::onForeground(HWND hwnd) {
+    // Впереди окно программы или её диалог (свой владелец) — внимание получено
+    HWND owner = hwnd ? GetAncestor(hwnd, GA_ROOTOWNER) : nullptr;
     for (auto& it : items_)
         if (it->bounce == DockItem::Bounce::Attention &&
-            std::find(it->windows.begin(), it->windows.end(), hwnd) != it->windows.end())
+            (std::find(it->windows.begin(), it->windows.end(), hwnd) != it->windows.end() ||
+             (owner && std::find(it->windows.begin(), it->windows.end(), owner) != it->windows.end())))
             requestBounceStop(*it);
     if (hidden_.empty()) return;
     // Скрытые, которые вернул кто-то другой (сама программа, Windows), — уже не скрыты
@@ -1806,6 +1835,7 @@ Dock::TestInfo Dock::testInfo() {
         t.names.push_back(it->kind == PinnedEntry::Kind::Separator ? L"|" : it->name());
         t.icons.push_back(it->visibleRect);
         t.pinned.push_back(it->pinned);
+        t.attention.push_back(it->bounce == DockItem::Bounce::Attention && (it->bounceEnd < 0 || it->bounceTime < it->bounceEnd));
     }
     return t;
 }
@@ -2579,7 +2609,8 @@ void Dock::endDrag(POINT p) {
     // [M] Незакреплённый значок (запущенная программа, недавняя) закрепляется, только если его и правда перенесли — дальше
     // половины места значка вдоль Dock. Раньше любой сдвиг больше 5 pt при щелчке (рука дрогнула) начинал перенос, значок
     // переезжал к закреплённым и сохранялся в user.json — Dock «сам» закреплял программы
-    if (inside && !dragWasPinned_ && it->kind == PinnedEntry::Kind::App && dragMaxShift_ < pt(iconPt()) * 0.5f) {
+    if (inside && !dragWasPinned_ && it->kind == PinnedEntry::Kind::App &&
+        (dragMaxShift_ < pt(iconPt()) * 0.5f || it->entry.launch.empty())) { // запустить нечем (запрос UAC) — не закрепить
         auto self = std::find_if(items_.begin(), items_.end(), [it](auto& u) { return u.get() == it; });
         if (self != items_.end()) {
             std::unique_ptr<DockItem> moving = std::move(*self);
@@ -2701,7 +2732,7 @@ void Dock::clickItem(int index) {
 
 void Dock::togglePin(int index) {
     auto& it = *items_[index];
-    if (it.kind != PinnedEntry::Kind::App) return;
+    if (it.kind != PinnedEntry::Kind::App || (!it.pinned && it.entry.launch.empty())) return; // запрос UAC — не закрепить
     it.pinned = !it.pinned;
     if (it.pinned && index > pinnedEnd()) {
         // «Оставить в Dock» у недавнего — в конец закреплённых (как у Mac)
