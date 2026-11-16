@@ -589,11 +589,28 @@ bool isOwnSettingsWindow(HWND hwnd) {
     return wcscmp(cls, L"TahoeShell.Settings") == 0;
 }
 
+// [≈] Программа на Squirrel (Discord) обновилась: папки версии из записи больше нет — запись переезжает на exe самой новой
+// версии (у Mac значок держится за приложение, а не за путь; на Windows путь меняется с каждым обновлением). Без этого
+// щелчок по закреплённому Discord запускал несуществующий файл — значок прыгал без толку, а запущенный Discord вставал
+// рядом вторым значком. true — запись изменилась
+bool healMovedExe(PinnedEntry& e) {
+    if (e.kind != PinnedEntry::Kind::App || e.exe.empty() || GetFileAttributesW(e.exe.c_str()) != INVALID_FILE_ATTRIBUTES)
+        return false;
+    const std::wstring now = currentSquirrelExe(e.exe);
+    if (now.empty() || now == e.exe) return false;
+    if (toLower(e.launch) == e.exe) e.launch = now;
+    if (toLower(e.icon) == e.exe) e.icon = now;
+    e.exe = now;
+    return true;
+}
+
 } // namespace
 
 void Dock::loadPinned() {
     items_.clear();
-    for (auto& e : store_.load()) {
+    bool healed = false;
+    for (auto e : store_.load()) {
+        healed |= healMovedExe(e);
         auto item = std::make_unique<DockItem>();
         item->kind = e.kind;
         item->pinned = true;
@@ -608,7 +625,11 @@ void Dock::loadPinned() {
         items_.push_back(std::move(sep));
     }
     for (auto& it : items_) requestIcon(*it);
+    if (healed) savePinned();
     recents_ = store_.loadRecents();
+    bool recentsHealed = false;
+    for (auto& e : recents_) recentsHealed |= healMovedExe(e);
+    if (recentsHealed && !testMode_) store_.saveRecents(recents_);
     // Записи прежних версий: «Параметры» Windows отдельным приложением (теперь их окна — у «Системных настроек») и
     // приложения UWP, запомненные по рамке («Application Frame Host» — запуск рамки ничего не открывает). Это и был
     // второй значок настроек в недавних
@@ -722,7 +743,7 @@ int Dock::pinnedEnd() const {
 namespace {
 bool sameApp(const PinnedEntry& a, const PinnedEntry& b) {
     if (!a.aumid.empty() && a.aumid == b.aumid) return true;
-    if (!a.exe.empty() && a.exe == b.exe) return true;
+    if (!a.exe.empty() && stableExeKey(a.exe) == stableExeKey(b.exe)) return true; // Discord прошлой версии — тот же
     return !a.launch.empty() && toLower(a.launch) == toLower(b.launch);
 }
 } // namespace
@@ -813,11 +834,13 @@ void Dock::syncRecents() {
 DockItem* Dock::findItemForApp(const AppIdentity& identity) {
     const AppIdentity app = dockIdentity(identity);
     std::wstring aumid = toLower(app.aumid);
+    const std::wstring exeKey = stableExeKey(app.exePath);
     for (auto& it : items_) {
         if (it->kind != PinnedEntry::Kind::App || (it->removing && it->pinned)) continue;
         if (!it->pinned && it->runKey == app.key()) return it.get();
         if (!it->entry.aumid.empty() && it->entry.aumid == aumid) return it.get();
-        if (!it->entry.exe.empty() && it->entry.exe == app.exePath) return it.get();
+        // Путь без папки версии: закреплённый Discord прошлой версии — тот же значок, а не второй рядом
+        if (!it->entry.exe.empty() && !app.exePath.empty() && stableExeKey(it->entry.exe) == exeKey) return it.get();
     }
     return nullptr;
 }
@@ -864,6 +887,14 @@ void Dock::onWindowsChanged() {
             it = item.get();
             requestIcon(*item);
             items_.insert(items_.begin() + runningInsertIndex(), std::move(item));
+        } else if (it->pinned && it->kind == PinnedEntry::Kind::App && !it->entry.exe.empty() && !w.app.exePath.empty() &&
+                   it->entry.exe != w.app.exePath && stableExeKey(it->entry.exe) == stableExeKey(w.app.exePath)) {
+            // Закреплённый Discord прошлой версии, а работает новая — запись переезжает на её exe (запуск и значок)
+            const std::wstring old = it->entry.exe;
+            if (toLower(it->entry.launch) == old) it->entry.launch = w.app.exePath;
+            if (toLower(it->entry.icon) == old) it->entry.icon = w.app.exePath;
+            it->entry.exe = w.app.exePath;
+            savePinned();
         }
         it->windows.push_back(w.hwnd);
     }
@@ -2694,6 +2725,11 @@ void Dock::clickItem(int index) {
     const bool onlyWindowsSettings = it.entry.aumid == L"tahoeshell.settings" && it.running() &&
                                      std::none_of(it.windows.begin(), it.windows.end(), isOwnSettingsWindow);
     if (!it.running() || onlyWindowsSettings) {
+        // Обновился, пока работала оболочка (Discord ставит новую версию при каждом запуске) — запускать новую
+        if (healMovedExe(it.entry)) {
+            if (it.pinned) savePinned();
+            requestIcon(it);
+        }
         launchApp(it.entry.launch, it.entry.args);
         if (env_.cfg->motion().dock.launchBounce) startBounce(it, DockItem::Bounce::Launch);
         return;

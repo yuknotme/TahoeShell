@@ -4,6 +4,10 @@
 #include <tlhelp32.h>
 #include <propvarutil.h>
 
+#include <mutex>
+#include <unordered_map>
+#include <vector>
+
 namespace tahoe {
 
 std::wstring exePathForPid(DWORD pid) {
@@ -15,6 +19,78 @@ std::wstring exePathForPid(DWORD pid) {
     if (QueryFullProcessImageNameW(proc, 0, buf, &size)) path.assign(buf, size);
     CloseHandle(proc);
     return toLower(path);
+}
+
+namespace {
+
+// Squirrel: «<корень>\app-<цифры и точки>\<остаток>» и <корень>\Update.exe. Возвращает позицию «\app-» и конец имени папки
+bool splitSquirrel(const std::wstring& p, size_t& at, size_t& end) {
+    const std::wstring low = toLower(p);
+    at = low.rfind(L"\\app-");
+    if (at == std::wstring::npos || at == 0) return false;
+    end = low.find(L'\\', at + 5);
+    if (end == std::wstring::npos || end == at + 5) return false;
+    for (size_t i = at + 5; i < end; ++i)
+        if (!iswdigit(low[i]) && low[i] != L'.') return false;
+    // Update.exe рядом — признак Squirrel (папку «app-1.2» у других программ не трогаем). Ответ на корень кэшируется:
+    // ключ сравнения считается на каждое окно при каждой смене списка окон
+    static std::mutex m;
+    static std::unordered_map<std::wstring, bool> known;
+    const std::wstring root = low.substr(0, at);
+    std::lock_guard lock(m);
+    auto it = known.find(root);
+    if (it == known.end())
+        it = known.emplace(root, GetFileAttributesW((root + L"\\Update.exe").c_str()) != INVALID_FILE_ATTRIBUTES).first;
+    return it->second;
+}
+
+std::vector<int> versionParts(const std::wstring& v) {
+    std::vector<int> out;
+    int n = 0;
+    bool any = false;
+    for (wchar_t c : v) {
+        if (iswdigit(c)) {
+            n = n * 10 + (c - L'0');
+            any = true;
+        } else {
+            out.push_back(any ? n : 0);
+            n = 0;
+            any = false;
+        }
+    }
+    out.push_back(any ? n : 0);
+    return out;
+}
+
+} // namespace
+
+std::wstring stableExeKey(const std::wstring& exePath) {
+    size_t at = 0, end = 0;
+    if (!splitSquirrel(exePath, at, end)) return toLower(exePath);
+    return toLower(exePath.substr(0, at) + exePath.substr(end));
+}
+
+std::wstring currentSquirrelExe(const std::wstring& exePath) {
+    size_t at = 0, end = 0;
+    if (!splitSquirrel(exePath, at, end)) return {};
+    const std::wstring root = exePath.substr(0, at), rest = exePath.substr(end); // rest — «\discord.exe»
+    std::wstring best;
+    std::vector<int> bestVer;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((root + L"\\app-*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return {};
+    do {
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
+        const std::wstring candidate = root + L"\\" + fd.cFileName + rest;
+        if (GetFileAttributesW(candidate.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+        std::vector<int> ver = versionParts(fd.cFileName + 4);
+        if (best.empty() || ver > bestVer) {
+            best = candidate;
+            bestVer = std::move(ver);
+        }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    return toLower(best);
 }
 
 namespace {

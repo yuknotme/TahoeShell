@@ -17,8 +17,14 @@ struct AppIdentity {
 AppIdentity identifyWindow(HWND hwnd);
 // Окно запроса прав администратора (consent.exe, UAC)
 inline bool isConsentExe(const std::wstring& exePath) {
-    return exePath.size() >= 12 && exePath.compare(exePath.size() - 12, 12, L"\consent.exe") == 0;
+    return exePath.size() >= 12 && exePath.compare(exePath.size() - 12, 12, L"\\consent.exe") == 0;
 }
+// Программы на Squirrel (Discord, Slack, GitHub Desktop…): exe лежит в <корень>\app-<версия>\, рядом с папками версий —
+// Update.exe. Каждое обновление — новая папка, старая удаляется: путь из закреплённого значка умирает.
+// Ключ сравнения «та же программа»: путь без папки версии (для остальных — путь как есть), в нижнем регистре
+std::wstring stableExeKey(const std::wstring& exePath);
+// Путь того же exe в самой новой папке версии, где он есть; пусто — не Squirrel или не нашёлся
+std::wstring currentSquirrelExe(const std::wstring& exePath);
 std::wstring exePathForPid(DWORD pid);
 // Человеческое имя: FileDescription из ресурса версии, иначе имя файла
 std::wstring displayNameForExe(const std::wstring& exePath);

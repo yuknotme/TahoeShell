@@ -1,5 +1,6 @@
 #include "platform/TrayHost.h"
 #include "core/Log.h"
+#include "platform/AppIdentity.h"
 #include "platform/Launcher.h"
 #include "platform/NotifyIconSettings.h"
 
@@ -413,7 +414,8 @@ void TrayHost::identify(TrayIcon& i) {
     } else {
         swprintf_s(tail, L"#%u", i.id);
     }
-    i.key = (i.exePath.empty() ? std::wstring(L"?") : i.exePath) + L"|" + tail;
+    // Ключ — без папки версии у программ на Squirrel (Discord): иначе после обновления это «новый» значок (TrayPins)
+    i.key = (i.exePath.empty() ? std::wstring(L"?") : stableExeKey(i.exePath)) + L"|" + tail;
     // Подпись: описание файла из ресурсов версии («Telegram Desktop»), иначе имя exe
     std::wstring name;
     if (!i.exePath.empty()) {
