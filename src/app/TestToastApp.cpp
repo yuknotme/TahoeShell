@@ -7,6 +7,7 @@
 #include "common.h"
 
 #include <notificationactivationcallback.h>
+#include <wincodec.h>
 #include <winrt/Windows.Data.Xml.Dom.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.UI.Notifications.h>
@@ -60,6 +61,38 @@ void setKey(const std::wstring& path, const wchar_t* name, const std::wstring& v
     RegSetKeyValueW(HKEY_CURRENT_USER, path.c_str(), name, REG_SZ, value.c_str(), (DWORD)((value.size() + 1) * sizeof(wchar_t)));
 }
 
+// Картинка для тоста: PNG w × h, заливка цветом с полосой (у картинки сообщения — видно, что не значок программы)
+bool writePng(const std::wstring& path, UINT w, UINT h, uint32_t rgb) {
+    ComPtr<IWICImagingFactory> wic;
+    ComPtr<IWICStream> stream;
+    ComPtr<IWICBitmapEncoder> enc;
+    ComPtr<IWICBitmapFrameEncode> frame;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic))) || FAILED(wic->CreateStream(&stream)) ||
+        FAILED(stream->InitializeFromFilename(path.c_str(), GENERIC_WRITE)) || FAILED(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &enc)) ||
+        FAILED(enc->Initialize(stream.Get(), WICBitmapEncoderNoCache)) || FAILED(enc->CreateNewFrame(&frame, nullptr)) || FAILED(frame->Initialize(nullptr)))
+        return false;
+    WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGRA;
+    frame->SetSize(w, h);
+    frame->SetPixelFormat(&fmt);
+    std::vector<uint8_t> px((size_t)w * h * 4);
+    for (UINT y = 0; y < h; ++y)
+        for (UINT x = 0; x < w; ++x) {
+            uint8_t* p = &px[((size_t)y * w + x) * 4];
+            const bool band = y > h / 3 && y < h * 2 / 3;
+            p[0] = band ? 255 : (uint8_t)(rgb & 0xff);
+            p[1] = band ? 255 : (uint8_t)((rgb >> 8) & 0xff);
+            p[2] = band ? 255 : (uint8_t)((rgb >> 16) & 0xff);
+            p[3] = 255;
+        }
+    return SUCCEEDED(frame->WritePixels(h, w * 4, (UINT)px.size(), px.data())) && SUCCEEDED(frame->Commit()) && SUCCEEDED(enc->Commit());
+}
+
+std::wstring fileUrl(const std::wstring& path) {
+    std::wstring u = L"file:///" + path;
+    std::replace(u.begin(), u.end(), L'\\', L'/');
+    return u;
+}
+
 LRESULT CALLBACK wndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_CLOSE || (m == WM_TIMER && w == 1)) {
         PostQuitMessage(0);
@@ -91,15 +124,31 @@ int runTestToastApp(const std::wstring& logPath) {
 
     namespace wn = winrt::Windows::UI::Notifications;
     try {
+        // Картинки рядом с журналом: аватар (appLogoOverride, круг), картинка в тексте (без placement) и сверху (hero) —
+        // как кладут Telegram Desktop (аватар) и браузеры, игры (картинка сообщения)
+        const std::wstring dir = g_log.substr(0, g_log.find_last_of(L"\\/") + 1);
+        const std::wstring avatar = dir + L"toast-avatar.png", inlinePic = dir + L"toast-inline.png", hero = dir + L"toast-hero.png";
+        writePng(avatar, 96, 96, 0x3478f6);
+        writePng(inlinePic, 320, 200, 0xe5533d);
+        writePng(hero, 360, 180, 0x34c759);
         winrt::Windows::Data::Xml::Dom::XmlDocument doc;
         doc.LoadXml(LR"(<toast launch="action=open&amp;chat=42"><visual><binding template="ToastGeneric">)"
-                    LR"(<text>Test chat</text><text>Tester</text><text>Reply to me</text></binding></visual>)"
+                    LR"(<text>Test chat</text><text>Tester</text><text>Reply to me</text>)"
+                    L"<image placement=\"appLogoOverride\" hint-crop=\"circle\" src=\"" + fileUrl(avatar) + L"\"/>"
+                    L"<image src=\"" + fileUrl(inlinePic) + L"\"/></binding></visual>"
                     LR"(<actions><input id="fastReply" type="text" placeHolderContent="Reply"/>)"
                     LR"(<action content="Send" arguments="action=reply&amp;chat=42" activationType="background" hint-inputId="fastReply"/>)"
                     LR"(<action content="Mark as read" arguments="action=mark&amp;chat=42" activationType="background"/></actions></toast>)");
         wn::ToastNotification toast(doc);
         toast.Tag(L"reply-test");
-        wn::ToastNotificationManager::CreateToastNotifier(kAumid).Show(toast);
+        auto notifier = wn::ToastNotificationManager::CreateToastNotifier(kAumid);
+        notifier.Show(toast);
+        winrt::Windows::Data::Xml::Dom::XmlDocument heroDoc;
+        heroDoc.LoadXml(L"<toast><visual><binding template=\"ToastGeneric\"><text>Hero chat</text><text>A picture</text>"
+                        L"<image placement=\"hero\" src=\"" + fileUrl(hero) + L"\"/></binding></visual></toast>");
+        wn::ToastNotification heroToast(heroDoc);
+        heroToast.Tag(L"hero-test");
+        notifier.Show(heroToast);
         logLine("shown");
     } catch (const winrt::hresult_error& e) {
         logLine("show failed " + std::to_string((unsigned)e.code()));

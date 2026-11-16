@@ -317,6 +317,10 @@
     "bannerHeight": 72,
     // уведомление под курсором — текст целиком (не больше noticeLines строк); поле ответа — под ним
     "noticeLines": 5, "replyHeight": 32, "replyGap": 10, "replyRadius": 16,
+    // картинка сообщения: в баннере — миниатюра справа, в раскрытом — под текстом (не выше noticePictureMaxHeight);
+    // noticePictureMax — px по стороне при чтении файла
+    "noticeThumb": 40, "noticeThumbRadius": 8, "noticePictureMaxHeight": 170, "noticePictureRadius": 12, "noticePictureGap": 8,
+    "noticePictureMax": 360,
     // [A iOS: «Зарядка» в острове] капсула чуть выше простой: слева «Зарядка», справа процент и батарейка цветом; ширина —
     // по содержимому, не шире chargeWidth. [M] Было 330 × 56 со скруглением 25 — пустая середина, молния липла к батарейке
     "chargeWidth": 330,

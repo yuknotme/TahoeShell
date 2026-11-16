@@ -201,6 +201,7 @@ public:
     int testMissed() const { return (int)missed_.size(); }
     void testRemoveNotice(uint32_t id);            // как будто уведомление прочитали в программе (ушло из Центра уведомлений)
     int testPhotos() const { return (int)photoCache_.size(); } // фото отправителей, что уже рисовались
+    int testPictures() const { return (int)pictureCache_.size(); } // картинки сообщений, что уже рисовались
     bool testBubble() const { return bubbleR_.target() > 0.5; }
     float testBubbleGoo() const;                   // как далеко «капля» от выреза (0 — слита)
     // Хореография: сколько кадров содержимое двух видов было видно одновременно (должно быть 0) и самое большое наложение
@@ -752,6 +753,10 @@ private:
     // фото под ним вырезано. Фото нет — false (тогда рисуют значок). fill — во сколько раз плитка значка больше видимой части
     bool drawPhoto(ID2D1DeviceContext* d2d, const Notice& n, ID2D1Bitmap1* app, const RectF& ir, float fill, float alpha);
     std::map<uint32_t, ComPtr<ID2D1Bitmap1>> photoCache_; // по номеру уведомления
+    std::map<uint32_t, ComPtr<ID2D1Bitmap1>> pictureCache_; // картинки сообщений — по номеру уведомления
+    ID2D1Bitmap1* pictureBitmap(const Notice& n);
+    void drawPicture(ID2D1DeviceContext* d2d, const Notice& n, const RectF& r, float radius, float alpha); // заполняя рамку (середина)
+    float noticePictureHeight(const Notice& n) const; // в раскрытом: во всю ширину текста, не выше noticePictureMaxHeight, px
     ID2D1Bitmap1* fileIcon(const std::wstring& path);
     void rememberApp(const Notice& n);            // программы, что присылали уведомления, — для «Системных настроек»
     std::vector<std::wstring> knownApps_;

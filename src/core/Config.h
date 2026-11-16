@@ -740,6 +740,10 @@ struct IslandTheme {
     // Уведомление под курсором раскрывается: текст целиком, не больше noticeLines строк; с полем ответа (replyHeight, над
     // ним replyGap, угол replyRadius) — ниже на него
     float noticeLines = 5, replyHeight = 32, replyGap = 10, replyRadius = 16;
+    // Картинка сообщения [A iOS]: в баннере — миниатюра справа (noticeThumb, угол noticeThumbRadius), в раскрытом — под текстом
+    // во всю его ширину, не выше noticePictureMaxHeight (угол noticePictureRadius, сверху noticePictureGap); из файла —
+    // не больше noticePictureMax px по стороне (память)
+    float noticeThumb = 40, noticeThumbRadius = 8, noticePictureMaxHeight = 170, noticePictureRadius = 12, noticePictureGap = 8, noticePictureMax = 360;
     float chargeWidth = 330;  // «Зарядка»: капсула по содержимому, не шире
     float chargeHeight = 30;
     float chargeBattery = 24; // и батарейка в ней
@@ -945,6 +949,12 @@ struct IslandTheme {
         f("replyHeight", replyHeight);
         f("replyGap", replyGap);
         f("replyRadius", replyRadius);
+        f("noticeThumb", noticeThumb);
+        f("noticeThumbRadius", noticeThumbRadius);
+        f("noticePictureMaxHeight", noticePictureMaxHeight);
+        f("noticePictureRadius", noticePictureRadius);
+        f("noticePictureGap", noticePictureGap);
+        f("noticePictureMax", noticePictureMax);
         f("chargeWidth", chargeWidth);
         f("chargeHeight", chargeHeight);
         f("chargeBattery", chargeBattery);

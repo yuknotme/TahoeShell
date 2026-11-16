@@ -2356,6 +2356,7 @@ void App::syncIslandServices() {
     // Живая проверка (--island-demo): уведомления и загрузки — только пример, настоящие (личные) не читаются
     const bool notices = t.enabled && t.notifications && !opts_.islandDemo, downloads = t.enabled && t.downloads && !opts_.islandDemo,
                privacy = t.enabled && t.privacy;
+    notices_.setPictureMax((UINT)std::max(16.0f, t.noticePictureMax));
     if (notices && !noticesOn_) notices_.start(wnd_, cfg_.motion().island.notifyPoll);
     if (!notices && noticesOn_) notices_.stop();
     // Баннеры Windows выключены — их появление больше не будит сверку списка: сверка чаще (другого события у программы без

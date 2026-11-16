@@ -980,6 +980,7 @@ void Island::configChanged() {
     iconTile_.clear();
     logoWait_.clear();
     photoCache_.clear();
+    pictureCache_.clear();
     for (auto& it : shelf_) it.icon.Reset();
     for (auto& r : history_) r.icon.Reset();
     // «Монитор: основной» — остров возвращается на основной, даже если до этого был на мониторе курсора

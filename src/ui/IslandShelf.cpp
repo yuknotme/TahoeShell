@@ -237,6 +237,7 @@ void Island::testReset() {
     shelf_.clear();
     history_.clear();
     photoCache_.clear();
+    pictureCache_.clear();
     downloads_.clear();
     expanded_ = dropping_ = revealed_ = false;
     testActions_.clear();
