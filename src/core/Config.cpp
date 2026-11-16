@@ -960,7 +960,7 @@ bool Config::load(const std::wstring& dir) {
                 if (is[key].isString()) *ptr = is[key].str();
             if (is["hotkey"].isString()) i.hotkey = widen(is["hotkey"].str());
             for (auto [key, ptr] : std::initializer_list<std::pair<const char*, bool*>>{
-                     {"media", &i.media}, {"notifications", &i.notifications}, {"notifyPreview", &i.notifyPreview}, {"shelf", &i.shelf},
+                     {"media", &i.media}, {"notifications", &i.notifications}, {"notifyPreview", &i.notifyPreview}, {"notifyReply", &i.notifyReply}, {"shelf", &i.shelf},
                      {"shelfPersist", &i.shelfPersist}, {"timer", &i.timer}, {"hudVolume", &i.hudVolume}, {"hudKeyboard", &i.hudKeyboard},
                      {"downloads", &i.downloads}, {"screenshots", &i.screenshots}, {"charging", &i.charging}, {"privacy", &i.privacy},
                      {"split", &i.split}, {"sounds", &i.sounds}, {"peekOnTrackChange", &i.peekOnTrackChange},
@@ -1324,7 +1324,7 @@ bool Config::load(const std::wstring& dir) {
                      {"collapseMax", &mi.collapseMax}, {"bannerHoldQueued", &mi.bannerHoldQueued},
                      {"bannerHold", &mi.bannerHold}, {"startHold", &mi.startHold}, {"hudHold", &mi.hudHold}, {"peekHold", &mi.peekHold}, {"shotHold", &mi.shotHold},
                      {"chargeHold", &mi.chargeHold}, {"pausedHold", &mi.pausedHold}, {"goneDelay", &mi.goneDelay}, {"downloadStale", &mi.downloadStale},
-                     {"progressTick", &mi.progressTick}, {"notifyPoll", &mi.notifyPoll}, {"notifyPollFast", &mi.notifyPollFast}, {"marqueeSpeed", &mi.marqueeSpeed},
+                     {"progressTick", &mi.progressTick}, {"notifyPoll", &mi.notifyPoll}, {"missedBanners", &mi.missedBanners}, {"notifyOpenWait", &mi.notifyOpenWait}, {"notifyPollFast", &mi.notifyPollFast}, {"marqueeSpeed", &mi.marqueeSpeed},
                      {"marqueePause", &mi.marqueePause}, {"spin", &mi.spin}, {"waveAttack", &mi.waveAttack}, {"waveRelease", &mi.waveRelease},
                      {"waveCeilFall", &mi.waveCeilFall}, {"waveFloorRise", &mi.waveFloorRise}, {"waveStale", &mi.waveStale},
                      {"seekSettle", &mi.seekSettle}, {"positionSlack", &mi.positionSlack}, {"buttonOffDelay", &mi.buttonOffDelay},

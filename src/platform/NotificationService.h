@@ -19,7 +19,16 @@ struct Notice {
     std::vector<uint8_t> photo;       // фото отправителя из тоста (PBGRA, photoSide², квадрат из середины), если программа его кладёт
     UINT photoSide = 0;
     bool photoRound = false;          // программа просила круг (hint-crop="circle"); иначе — скруглённый квадрат
+    bool canReply = false;            // в тосте поле ответа и кнопка к нему, у программы свой активатор COM (Telegram Desktop)
+    std::wstring replyHint;           // подсказка поля ответа из тоста (placeHolderContent)
 };
+
+// Ответ из тоста: <input id="…" type="text"/> и кнопка <action hint-inputId="…" arguments="…"/> — так Telegram Desktop
+// предлагает «ответить» в баннере Windows
+struct ToastReply {
+    std::wstring inputId, placeholder, arguments;
+};
+ToastReply toastReply(const std::string& xml);
 
 // Картинка тоста на месте значка программы — так Telegram, Discord и браузеры кладут фото отправителя:
 // <image placement="appLogoOverride" src="…" hint-crop="circle"/>, у старых шаблонов (ToastImageAndText…) — первая <image>
@@ -28,6 +37,10 @@ struct ToastImage {
     bool round = false;
 };
 ToastImage toastImage(const std::string& xml);
+// Строки текста тоста (непустые, по порядку) → заголовок и текст уведомления
+void noticeLines(const std::vector<std::wstring>& lines, Notice& n);
+// Текст в одну строку (баннер, строка списка): переводы строк сообщения — пробелами, иначе видна только первая
+std::wstring noticeOneLine(const std::wstring& s);
 // Адрес картинки → файл: file:///…, путь на диске, ms-appdata:/// упакованной программы. Сеть и ms-appx (картинки из
 // установки программы — её же значок, не фото) — пусто
 std::wstring toastImagePath(const std::wstring& src, const std::wstring& aumid);
@@ -55,7 +68,12 @@ public:
     // ShellExecute, у программы свой активатор COM (CustomActivator, ToastActivatorCLSID ярлыка) — INotificationActivationCallback,
     // упакованная — запуск с этими аргументами. Не вышло — WM_APP_NOTIFY (wParam 2, lParam — new std::wstring AUMID):
     // тогда просто программу вперёд. В своём потоке: поиск ярлыка и запуск COM-сервера могут занять доли секунды
-    static void activate(const Notice& n, HWND notify);
+    // Активатор ответил «да», но за wait секунд вперёд ничего не вышло (Discord) — тоже WM_APP_NOTIFY 2
+    static void activate(const Notice& n, HWND notify, double wait);
+    // Ответить из острова — как кнопка «Отправить» под полем баннера Windows: активатор программы, аргументы кнопки и
+    // введённый текст (NOTIFICATION_USER_INPUT_DATA). Итог — WM_APP_NOTIFY (wParam 3, lParam 1 — ушло)
+    static void reply(const Notice& n, const std::wstring& text, HWND notify);
+    static bool replyNow(const std::wstring& aumid, uint32_t id, const std::wstring& text, std::string* why = nullptr);
     // Проверка без нажатия (--notice-check): куда повело бы уведомление — launch, activationType, активатор
     static std::string describe(uint32_t id, const std::wstring& aumid);
 

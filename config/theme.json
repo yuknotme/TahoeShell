@@ -264,6 +264,7 @@
     "size": "medium",            // small | medium | large
     "shelfMode": "copy",         // файлы с полки: copy | move
     "hotkey": "Ctrl+Alt+Shift+I", // раскрыть / свернуть с клавиатуры
+    "notifyReply": true,         // ответ из острова: первое нажатие на уведомление — поле ответа (если программа его даёт), второе — чат
     "media": true, "notifications": true, "notifyPreview": true, "shelf": true, "shelfPersist": true, "timer": true,
     "hudVolume": true, "hudKeyboard": true, "downloads": true, "screenshots": true, "charging": true, "privacy": true,
     "split": true, "sounds": true, "peekOnTrackChange": true,
@@ -314,6 +315,8 @@
     // (две строки текста, значок 40 на поле 16 со всех сторон — концентрично торцам)
     "cardWidth": 330,
     "bannerHeight": 72,
+    // уведомление под курсором — текст целиком (не больше noticeLines строк); поле ответа — под ним
+    "noticeLines": 5, "replyHeight": 32, "replyGap": 10, "replyRadius": 16,
     // [A iOS: «Зарядка» в острове] капсула чуть выше простой: слева «Зарядка», справа процент и батарейка цветом; ширина —
     // по содержимому, не шире chargeWidth. [M] Было 330 × 56 со скруглением 25 — пустая середина, молния липла к батарейке
     "chargeWidth": 330,

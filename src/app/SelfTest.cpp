@@ -4991,15 +4991,96 @@ void App::startSelfTest() {
         island_.testMouse(WM_MOUSELEAVE, -1, -1);
         check(island_.testLog().find("swipe") != std::string::npos && island_.testBannerCount() == 1, "a swipe dismisses the banner, the next one waits");
     }});
-    // Курсор задержался на баннере уведомления — раскрывается список уведомлений, как капсула с музыкой — плеер [04.11:
-    // «навёлся — ничего не происходит»]
+    // Курсор задержался на баннере уведомления — оно раскрывается на месте: текст целиком [пользователь 16.11: «навести — станет
+    // больше»]; ушёл — обратно. Нажатие — поле ответа (программа его даёт), печать, Enter — ответ ушёл, баннер прочь.
+    // Второе нажатие (по раскрытому, не по полю) — открыть чат. Без поля ответа — нажатие сразу открывает программу
+    auto longNotice = [](uint32_t id, bool reply) {
+        Notice n;
+        n.id = id;
+        n.aumid = L"TelegramDesktop";
+        n.app = L"Telegram";
+        n.title = L"Family";
+        n.body = L"Anna: we are leaving at eight, please bring the blue bag and the charger, and call me when you are at the station";
+        n.canReply = reply;
+        n.replyHint = L"Reply";
+        n.time = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+        return n;
+    };
     S.push_back({500, [=]() mutable {
+        island_.testReset();
+        island_.testNotice(longNotice(70, true));
+    }});
+    S.push_back({600, [=]() mutable {
         const POINT c = island_.testPoint("center");
         island_.testMouse(WM_MOUSEMOVE, (float)c.x, (float)c.y);
     }});
     S.push_back({800, [=]() mutable {
-        check(island_.view() == Island::View::Expanded && island_.page() == Island::Page::Notices,
-              "the cursor stays on a notification banner — the notifications list opens");
+        const float bh = cfg_.theme().island.bannerHeight;
+        check(island_.view() == Island::View::Banner && island_.testNoticeStage() == 1 && island_.testHeight() > bh + 8,
+              "the cursor stays on a notification — it grows in place and shows the whole text (" + std::to_string((int)island_.testHeight()) + " pt)");
+        islandShoot(L"island-notice-full.png");
+    }});
+    S.push_back({300, [=]() mutable {
+        island_.testMouse(WM_MOUSELEAVE, -1, -1);
+    }});
+    S.push_back({700, [=]() mutable {
+        check(island_.testNoticeStage() == 0 && std::abs(island_.testHeight() - cfg_.theme().island.bannerHeight) <= 1,
+              "the cursor leaves — the notification shrinks back to a banner");
+        const POINT c = island_.testPoint("center");
+        island_.testMouse(WM_MOUSEMOVE, (float)c.x, (float)c.y);
+        island_.testMouse(WM_LBUTTONDOWN, (float)c.x, (float)c.y);
+        island_.testMouse(WM_LBUTTONUP, (float)c.x, (float)c.y);
+    }});
+    S.push_back({700, [=]() mutable {
+        check(island_.testNoticeStage() == 2 && island_.replying() && island_.testLog().find("notice") == std::string::npos,
+              "the first click opens a reply field (the app is not opened)");
+        for (wchar_t ch : std::wstring(L"On my way")) island_.replyChar(ch);
+        island_.replyChar(L''); // Backspace приходит буквой (WM_CHAR 8)
+        island_.replyChar(L'!');
+        check(island_.testReplyText() == L"On my wa!", "typing in the reply field (Backspace too)");
+        islandShoot(L"island-notice-reply.png");
+    }});
+    S.push_back({300, [=]() mutable {
+        island_.replyKey(VK_RETURN);
+        check(island_.testLog().find("reply ") != std::string::npos && island_.testBannerCount() == 0 && !island_.replying(),
+              "Return sends the reply and the banner goes away");
+        island_.testReset();
+        island_.testNotice(longNotice(71, true));
+    }});
+    S.push_back({600, [=]() mutable {
+        const POINT c = island_.testPoint("center");
+        island_.testMouse(WM_MOUSEMOVE, (float)c.x, (float)c.y);
+        island_.testMouse(WM_LBUTTONDOWN, (float)c.x, (float)c.y);
+        island_.testMouse(WM_LBUTTONUP, (float)c.x, (float)c.y);
+    }});
+    S.push_back({700, [=]() mutable {
+        const POINT c = island_.testPoint("center"); // над полем — шапка уведомления (заголовок), не поле
+        island_.testMouse(WM_LBUTTONDOWN, (float)c.x, (float)c.y);
+        island_.testMouse(WM_LBUTTONUP, (float)c.x, (float)c.y);
+        check(island_.testLog().find("notice") != std::string::npos && !island_.replying(), "the second click opens the chat");
+        island_.testMouse(WM_MOUSELEAVE, -1, -1);
+        island_.testReset();
+        island_.testNotice(longNotice(72, true));
+    }});
+    S.push_back({600, [=]() mutable {
+        const POINT c = island_.testPoint("center");
+        island_.testMouse(WM_MOUSEMOVE, (float)c.x, (float)c.y);
+        island_.testMouse(WM_LBUTTONDOWN, (float)c.x, (float)c.y);
+        island_.testMouse(WM_LBUTTONUP, (float)c.x, (float)c.y);
+    }});
+    S.push_back({600, [=]() mutable {
+        island_.replyKey(VK_ESCAPE);
+        check(!island_.replying() && island_.testBannerCount() == 1, "Esc closes the reply field, the notification stays");
+        island_.testMouse(WM_MOUSELEAVE, -1, -1);
+        island_.testReset();
+        island_.testNotice(longNotice(73, false));
+    }});
+    S.push_back({600, [=]() mutable {
+        const POINT c = island_.testPoint("center");
+        island_.testMouse(WM_MOUSEMOVE, (float)c.x, (float)c.y);
+        island_.testMouse(WM_LBUTTONDOWN, (float)c.x, (float)c.y);
+        island_.testMouse(WM_LBUTTONUP, (float)c.x, (float)c.y);
+        check(island_.testLog().find("notice") != std::string::npos && !island_.replying(), "no reply in the app — a click opens it right away");
         island_.testMouse(WM_MOUSELEAVE, -1, -1);
     }});
     S.push_back({900, [=]() mutable {
@@ -5298,6 +5379,72 @@ void App::startSelfTest() {
         check(std::abs(island_.testHeight() - cfg_.theme().island.bannerHeight) <= 1,
               "a banner that arrives while the previous one leaves keeps the banner size (" + std::to_string((int)island_.testHeight()) + " pt high)");
         islandShoot(L"island-banner-badge.png");
+    }});
+    // Строки тоста → заголовок и текст: группа Telegram Desktop — «группа», «отправитель», «текст» (текст был не виден)
+    S.push_back({100, [=]() mutable {
+        Notice g, p, m;
+        noticeLines({L"Group", L"Anna", L"See you at 8"}, g);
+        noticeLines({L"Anna", L"See you at 8"}, p);
+        noticeLines({L"Anna", L"line one\nline two"}, m);
+        check(g.title == L"Group" && g.body == L"Anna: See you at 8", "a Telegram group message: title is the group, text is \"Sender: message\"");
+        check(p.title == L"Anna" && p.body == L"See you at 8", "a private message: title is the sender, text is the message");
+        check(noticeOneLine(m.body) == L"line one line two", "a multi-line message reads on one banner line");
+    }});
+    // Игра во весь экран (окно без рамки): строка меню уехала — уведомление всё равно баннером поверх, как у iPhone, и остров
+    // над ней; новая песня во время игры не копится до её конца
+    S.push_back({300, [=]() mutable {
+        island_.testReset();
+        island_.testSetFullscreen(true, false);
+        island_.testNotice(scenarioNotice(1, L"Discord"));
+    }});
+    S.push_back({600, [=]() mutable {
+        check(island_.view() == Island::View::Banner && island_.isOpen(), "a borderless fullscreen game: the notification still shows as a banner on top");
+        check(island_.testOnTop(), "…and the island is above everything there");
+        island_.testReset();
+        island_.testSetMedia(scenarioSong(L"Песня во время игры"));
+        island_.testSetMedia(scenarioSong(L"Следующая песня во время игры"));
+        check(island_.testBannerCount() == 0, "a song change during a game does not pile up a banner for later (" + std::to_string(island_.testBannerCount()) + ")");
+        island_.testSetMedia(MediaState{});
+        island_.testReset();
+        // Монопольный режим D3D: показать нельзя — откладывается
+        island_.testSetFullscreen(true, true);
+        island_.testNotice(scenarioNotice(1, L"Discord"));
+        island_.testNotice(scenarioNotice(2, L"Discord"));
+        island_.testNotice(scenarioNotice(3, L"Telegram"));
+        for (int i = 0; i < 5; ++i) island_.testNotice(scenarioNotice(10 + i, (L"App" + std::to_wstring(i)).c_str()));
+        island_.testNotice(scenarioNotice(20, L"Steam"));
+    }});
+    S.push_back({500, [=]() mutable {
+        check(island_.testBannerCount() == 0 && island_.testMissed() == 9 && island_.view() != Island::View::Banner,
+              "an exclusive fullscreen game: notifications wait, nothing is drawn over it (" + std::to_string(island_.testMissed()) + " waiting)");
+        island_.testRemoveNotice(503); // Telegram прочитали в самой программе
+        island_.testRemoveNotice(520); // Steam убрали в Центре уведомлений
+        island_.testSetFullscreen(false, false); // вышли из игры
+    }});
+    S.push_back({500, [=]() mutable {
+        const int most = (int)cfg_.motion().island.missedBanners;
+        check(island_.testBannerCount() == most, "after the game: at most " + std::to_string(most) + " banners, one per app (" +
+                                                     std::to_string(island_.testBannerCount()) + ")");
+        island_.testReset();
+        // Отложенное, которое всё прочитали за время игры, — после неё ни одного баннера
+        island_.testSetFullscreen(true, true);
+        island_.testNotice(scenarioNotice(1, L"Discord"));
+        island_.testNotice(scenarioNotice(2, L"Discord"));
+        island_.testRemoveNotice(501);
+        island_.testRemoveNotice(502);
+        island_.testSetFullscreen(false, false);
+    }});
+    S.push_back({500, [=]() mutable {
+        check(island_.testBannerCount() == 0 && island_.testMissed() == 0, "notifications read during the game are not shown again after it");
+        island_.testReset();
+        // Две из одной программы — один баннер со счётчиком
+        island_.testSetFullscreen(true, true);
+        island_.testNotice(scenarioNotice(1, L"Discord"));
+        island_.testNotice(scenarioNotice(2, L"Discord"));
+        island_.testSetFullscreen(false, false);
+    }});
+    S.push_back({500, [=]() mutable {
+        check(island_.testBannerCount() == 1 && island_.testFrontBannerCount() == 2, "two missed Discord messages — one banner with a badge of 2");
     }});
     S.push_back({300, [=]() mutable {
         island_.testReset();

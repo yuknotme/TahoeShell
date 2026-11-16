@@ -228,6 +228,7 @@ void Island::shutdown() {
 
 void Island::testReset() {
     banners_.clear();
+    missed_.clear();
     unseen_ = 0;
     hud_.on = false;
     timerTotal_ = 0;

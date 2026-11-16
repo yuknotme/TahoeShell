@@ -45,6 +45,7 @@ int runSpecimen(const std::wstring& configDir, const std::wstring& jobPath);
 int runVideoFrames(const std::vector<std::wstring>& args);
 int runScreenGrab(const std::wstring& out);
 int runTestTrayApp(const std::wstring& logPath);
+int runTestToastApp(const std::wstring& logPath);
 int runTestWindowApp(int x, int y, int w, int h, bool fullMax);
 int runMenuCheck(const std::wstring& configDir, const std::wstring& outPath, const std::wstring& target,
                  const std::vector<std::wstring>& run);
@@ -90,6 +91,8 @@ struct Args {
     std::wstring liveKey, liveType;
     bool liveCtrl = false, liveShift = false;
     std::wstring testTrayApp;              // --test-tray-app <журнал>: «программа» со значками трея для самопроверки
+    std::wstring testToastApp;             // --test-toast-app <журнал>: «мессенджер» с полем ответа в уведомлении
+    std::wstring replyCheck;               // --reply-check <файл>: ответ из острова доходит до «мессенджера» (не до чатов)
     std::vector<std::wstring> testWindow;  // --test-window <x> <y> <w> <h> [fullmax]: «программа» с окном (самопроверка window-fit)
     std::vector<std::wstring> displayPosition; // --display-position <\\.\DISPLAYn> <x> <y>: расставить мониторы (как «Дисплеи»)
     std::wstring app;                      // --app settings: приложение «Системные настройки» (src/settings); --app setup — ассистент
@@ -172,6 +175,8 @@ Args parseArgs() {
             else if (i + 1 < argc && wcscmp(argv[i + 1], L"cancel") == 0) a.screenshot = 3, ++i;
         }
         else if (s == L"--test-tray-app" && i + 1 < argc) a.testTrayApp = argv[++i];
+        else if (s == L"--test-toast-app" && i + 1 < argc) a.testToastApp = argv[++i];
+        else if (s == L"--reply-check" && i + 1 < argc) a.replyCheck = argv[++i];
         else if (s == L"--test-window" && i + 4 < argc) {
             a.testWindow = {argv[i + 1], argv[i + 2], argv[i + 3], argv[i + 4]};
             i += 4;
@@ -671,6 +676,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         if (k == L"esc") vk = VK_ESCAPE;
         else if (k == L"enter") vk = VK_RETURN;
         else if (k == L"delete") vk = VK_DELETE;
+        else if (k == L"backspace") vk = VK_BACK;
         else if (k == L"left") vk = VK_LEFT;
         else if (k == L"right") vk = VK_RIGHT;
         else if (k == L"up") vk = VK_UP;
@@ -695,6 +701,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         return SendMessageTimeoutW(h, WM_COPYDATA, 0, (LPARAM)&cd, SMTO_ABORTIFHUNG, 3000, &res) && res ? 0 : 2;
     }
     if (!args.testTrayApp.empty()) return runTestTrayApp(args.testTrayApp);
+    if (!args.testToastApp.empty()) return runTestToastApp(args.testToastApp);
     if (args.testWindow.size() >= 4)
         return runTestWindowApp(_wtoi(args.testWindow[0].c_str()), _wtoi(args.testWindow[1].c_str()), _wtoi(args.testWindow[2].c_str()),
                                 _wtoi(args.testWindow[3].c_str()), args.testWindow.size() > 4);
@@ -802,6 +809,57 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         writeFileUtf8(args.textCheck, out);
         CoUninitialize();
         return 0;
+    }
+    if (!args.replyCheck.empty()) {
+        // Ответ из острова (NotificationService::replyNow) — своей программе-«мессенджеру» (--test-toast-app), не чатам:
+        // её уведомление видно в списке, поле ответа найдено, активатор получил аргументы кнопки и текст
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        logInit(appDataDir() + L"\\reply-check-log.txt");
+        std::string out;
+        const std::wstring log = args.replyCheck + L".app.txt";
+        DeleteFileW(log.c_str());
+        wchar_t exe[MAX_PATH];
+        GetModuleFileNameW(nullptr, exe, MAX_PATH);
+        std::wstring cmd = L"\"" + std::wstring(exe) + L"\" --test-toast-app \"" + log + L"\"";
+        STARTUPINFOW si{sizeof(si)};
+        PROCESS_INFORMATION pi{};
+        if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) out += "FAIL  the test app did not start\n";
+        NotificationService notices;
+        notices.start(nullptr, 0.5);
+        Notice found;
+        for (int i = 0; i < 160 && !found.id; ++i) {
+            Sleep(50);
+            for (const Notice& n : notices.current())
+                if (n.aumid == L"TahoeShell.ReplyTest") found = n;
+        }
+        notices.stop();
+        out += std::string(found.id ? "PASS" : "FAIL") + "  the test app's notification is in the list\n";
+        if (found.id) {
+            out += std::string(found.title == L"Test chat" && found.body == L"Tester: Reply to me" ? "PASS" : "FAIL") +
+                   "  title and \"Sender: text\" (" + narrow(found.title) + " / " + narrow(found.body) + ")\n";
+            out += std::string(found.canReply && found.replyHint == L"Reply" ? "PASS" : "FAIL") + "  a reply field is found (hint \"" +
+                   narrow(found.replyHint) + "\")\n";
+            std::string why;
+            const bool sent = NotificationService::replyNow(found.aumid, found.id, L"reply from the island", &why);
+            out += std::string(sent ? "PASS" : "FAIL") + "  the reply is handed to the app's activator " + why + "\n";
+            std::string got;
+            for (int i = 0; i < 60 && got.find("input fastReply=") == std::string::npos; ++i) {
+                Sleep(50);
+                got = readFileUtf8(log);
+            }
+            out += std::string(got.find("args=action=reply&chat=42 input fastReply=reply from the island") != std::string::npos ? "PASS" : "FAIL") +
+                   "  the app got the Send button's arguments and the text\n";
+        }
+        if (HWND w = FindWindowExW(HWND_MESSAGE, nullptr, L"TahoeShell.TestToastApp", nullptr)) PostMessageW(w, WM_CLOSE, 0, 0);
+        if (pi.hProcess) {
+            WaitForSingleObject(pi.hProcess, 5000);
+            CloseHandle(pi.hProcess);
+            CloseHandle(pi.hThread);
+        }
+        out += "app log:\n" + readFileUtf8(log);
+        writeFileUtf8(args.replyCheck, out);
+        CoUninitialize();
+        return out.find("FAIL") == std::string::npos ? 0 : 1;
     }
     if (!args.noticeCheck.empty()) {
         // Уведомления Центра уведомлений и куда повело бы нажатие на каждое (без нажатия) — «Остров», docs/architecture.md

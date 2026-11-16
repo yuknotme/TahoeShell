@@ -1875,6 +1875,8 @@
   "Область слишком мала для записи": "The Area Is Too Small to Record",
   "Снимок не найден": "Capture Not Found",
   "Не удалось сохранить снимок": "Couldn’t Save the Screenshot",
+  "Не удалось ответить": "Couldn’t Send the Reply",
+  "Ответить": "Reply",
   "Буфер обмена занят": "The Clipboard Is Busy",
   "Не удалось открыть программу удаления": "Couldn’t open the uninstaller",
   "Windows не запустила её. Удалите программу в «Параметрах Windows».": "Windows didn’t start it. Uninstall the app in Windows Settings.",

@@ -121,6 +121,7 @@ const char* islandSymbol(IslandIcon icon, float level) {
     case IslandIcon::Zip: return "doc.zipper";
     case IslandIcon::Trash: return "trash";
     case IslandIcon::Open: return "arrow.up.forward.app";
+    case IslandIcon::ArrowUp: return "arrow.up";
     case IslandIcon::Check: return "checkmark";
     case IslandIcon::Doc: return "doc.fill";
     case IslandIcon::Gear: return "gearshape.fill";
@@ -411,6 +412,11 @@ void drawIslandIcon(ID2D1DeviceContext* d2d, ID2D1Factory1* f, IslandIcon icon, 
         }
         pen.line(-0.16f, -0.22f, -0.12f, 0.46f, 0.8f);
         pen.line(0.16f, -0.22f, 0.12f, 0.46f, 0.8f);
+        break;
+    case IslandIcon::ArrowUp:
+        pen.line(0.0f, 0.7f, 0.0f, -0.7f);
+        pen.line(-0.55f, -0.15f, 0.0f, -0.7f);
+        pen.line(0.55f, -0.15f, 0.0f, -0.7f);
         break;
     case IslandIcon::Open:
         pen.line(-0.4f, 0.4f, 0.62f, -0.62f);

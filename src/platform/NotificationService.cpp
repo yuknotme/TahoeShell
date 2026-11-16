@@ -33,6 +33,7 @@ constexpr UINT kPhotoMin = 32;   // мельче — растянутое пят
 NotificationService* g_service = nullptr;
 
 std::string toastPayload(uint32_t id); // XML тоста из базы уведомлений Windows (ниже)
+CLSID activatorFor(const std::wstring& aumid); // активатор уведомлений программы (ниже)
 DWORD g_shellHost = 0; // процесс ShellExperienceHost: его окна — баннеры уведомлений
 
 std::wstring exeName(DWORD pid) {
@@ -251,17 +252,21 @@ void NotificationService::sync(bool initial) {
                 auto binding = visual.GetBinding(wn::KnownNotificationBindings::ToastGeneric());
                 if (!binding && visual.Bindings().Size() > 0) binding = visual.Bindings().GetAt(0); // старый шаблон (ToastImageAndText…)
                 if (binding) {
-                    int i = 0;
+                    std::vector<std::wstring> lines;
                     for (const auto& t : binding.GetTextElements()) {
                         std::wstring text = t.Text().c_str();
-                        if (i++ == 0) n.title = text;
-                        else n.body += (n.body.empty() ? L"" : L"\n") + text;
+                        if (!text.empty()) lines.push_back(std::move(text)); // пустые — места под необязательную строку
                     }
+                    noticeLines(lines, n);
                 }
                 if (n.title.empty() && n.body.empty()) continue;
                 // Фото отправителя: Windows его через список не отдаёт — адрес из самого тоста (база уведомлений), файл —
                 // сразу: временные файлы программы (Chrome) живут недолго
-                const ToastImage image = toastImage(toastPayload(id));
+                const std::string xml = toastPayload(id);
+                const ToastReply rp = toastReply(xml);
+                n.canReply = !rp.arguments.empty() && !n.aumid.empty() && activatorFor(n.aumid) != CLSID{};
+                n.replyHint = rp.placeholder;
+                const ToastImage image = toastImage(xml);
                 if (!image.src.empty()) {
                     const std::wstring path = toastImagePath(image.src, n.aumid);
                     if (!path.empty() && noticePhotoFromFile(path, image.round, n) && !initial) TLOG("notifications: %u has a sender photo", id);
@@ -292,6 +297,36 @@ void NotificationService::sync(bool initial) {
     } catch (const winrt::hresult_error& e) {
         TLOG("notifications: read failed 0x%08x", (unsigned)e.code());
     }
+}
+
+std::wstring noticeOneLine(const std::wstring& s) {
+    std::wstring out;
+    out.reserve(s.size());
+    for (wchar_t c : s) {
+        if (c == L'\r') continue;
+        if (c == L'\n') {
+            if (!out.empty() && out.back() != L' ') out += L' ';
+            continue;
+        }
+        out += c;
+    }
+    return out;
+}
+
+void noticeLines(const std::vector<std::wstring>& lines, Notice& n) {
+    n.title.clear();
+    n.body.clear();
+    if (lines.empty()) return;
+    n.title = lines[0];
+    // Три строки — заголовок, кто, что: Telegram Desktop в группе кладёт «группа», «имя отправителя», «текст» (в личном
+    // чате средняя пустая). В одну строку баннера — «Имя: текст», как сообщения групп на iPhone; раньше в баннер попадало
+    // только имя (вторая строка текста не видна)
+    size_t from = 1;
+    if (lines.size() >= 3) {
+        n.body = lines[1] + L": " + lines[2];
+        from = 3;
+    }
+    for (size_t i = from; i < lines.size(); ++i) n.body += (n.body.empty() ? L"" : L"\n") + lines[i];
 }
 
 // ───────────────────────── нажатие на уведомление ─────────────────────────
@@ -487,7 +522,34 @@ CLSID findActivator(const std::wstring& aumid) {
     return clsid;
 }
 
-bool activateNow(const std::wstring& aumid, uint32_t id) {
+// Вышло ли вперёд чужое окно (не наше и не то, что было впереди до нажатия) за wait секунд: событие смены активного окна
+// (WinEvent в этом потоке), не опрос
+std::atomic<HWND> g_foreground = nullptr;
+void CALLBACK foregroundEvent(HWINEVENTHOOK, DWORD, HWND hwnd, LONG, LONG, DWORD, DWORD) { g_foreground = hwnd; }
+
+bool cameForward(HWND before, double wait) {
+    HWINEVENTHOOK hook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, foregroundEvent, 0, 0, WINEVENT_OUTOFCONTEXT);
+    auto fresh = [&] {
+        HWND fg = GetForegroundWindow();
+        DWORD pid = 0;
+        if (fg) GetWindowThreadProcessId(fg, &pid);
+        return fg && fg != before && pid != GetCurrentProcessId();
+    };
+    const ULONGLONG until = GetTickCount64() + (ULONGLONG)(wait * 1000.0);
+    bool ok = fresh();
+    while (!ok) {
+        const ULONGLONG now = GetTickCount64();
+        if (now >= until) break;
+        MsgWaitForMultipleObjects(0, nullptr, FALSE, (DWORD)(until - now), QS_ALLINPUT);
+        MSG msg;
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
+        ok = fresh();
+    }
+    if (hook) UnhookWinEvent(hook);
+    return ok;
+}
+
+bool activateNow(const std::wstring& aumid, uint32_t id, HWND before, double wait) {
     const std::string xml = toastPayload(id);
     const std::wstring launch = toastAttr(xml, "launch");
     const std::wstring kind = toastAttr(xml, "activationType");
@@ -505,8 +567,12 @@ bool activateNow(const std::wstring& aumid, uint32_t id) {
         ComPtr<INotificationActivationCallback> cb;
         HRESULT hr = CoCreateInstance(clsid, nullptr, CLSCTX_LOCAL_SERVER, IID_PPV_ARGS(&cb));
         if (SUCCEEDED(hr)) hr = cb->Activate(aumid.c_str(), launch.c_str(), nullptr, 0);
-        TLOG("notifications: open %u by activator (%s): 0x%08lx", id, launch.empty() ? "no args" : "args", (unsigned long)hr);
-        if (SUCCEEDED(hr)) return true;
+        // [M 16.11] Discord (Electron) отвечает S_OK и ничего не открывает: его тосты без launch, а пустой вызов он
+        // пропускает. Успех — только если программа вышла вперёд; нет — её окно вперёд (или запуск), как без активатора
+        const bool shown = SUCCEEDED(hr) && cameForward(before, wait);
+        TLOG("notifications: open %u by activator (%s): 0x%08lx, %s", id, launch.empty() ? "no args" : "args", (unsigned long)hr,
+             shown ? "came forward" : "nothing came forward");
+        if (shown) return true;
     }
     // Упакованная программа (AUMID с «!») — запуск с аргументами уведомления
     if (aumid.find(L'!') != std::wstring::npos) {
@@ -609,6 +675,60 @@ bool noticePhotoFromFile(const std::wstring& path, bool round, Notice& n) {
     return true;
 }
 
+ToastReply toastReply(const std::string& xml) {
+    ToastReply out;
+    for (const std::string& in : tags(xml, "input")) {
+        if (_wcsicmp(tagAttr(in, "type").c_str(), L"text") != 0) continue;
+        const std::wstring id = tagAttr(in, "id");
+        if (id.empty()) continue;
+        for (const std::string& act : tags(xml, "action"))
+            if (tagAttr(act, "hint-inputId") == id) {
+                out.inputId = id;
+                out.placeholder = tagAttr(in, "placeHolderContent");
+                out.arguments = tagAttr(act, "arguments");
+                if (out.arguments.empty()) out.inputId.clear();
+                return out;
+            }
+    }
+    return ToastReply{};
+}
+
+bool NotificationService::replyNow(const std::wstring& aumid, uint32_t id, const std::wstring& text, std::string* why) {
+    auto fail = [&](const char* w) {
+        if (why) *why = w;
+        TLOG("notifications: reply to %u: %s", id, w);
+        return false;
+    };
+    const ToastReply rp = toastReply(toastPayload(id));
+    if (rp.arguments.empty()) return fail("no reply field in the toast");
+    const CLSID clsid = activatorFor(aumid);
+    if (clsid == CLSID{}) return fail("the app has no activator");
+    ComPtr<INotificationActivationCallback> cb;
+    HRESULT hr = CoCreateInstance(clsid, nullptr, CLSCTX_LOCAL_SERVER, IID_PPV_ARGS(&cb));
+    if (FAILED(hr)) return fail("the activator did not start");
+    NOTIFICATION_USER_INPUT_DATA data{rp.inputId.c_str(), text.c_str()};
+    hr = cb->Activate(aumid.c_str(), rp.arguments.c_str(), &data, 1);
+    TLOG("notifications: reply to %u by activator: 0x%08lx", id, (unsigned long)hr);
+    if (FAILED(hr)) return fail("the activator refused");
+    if (why) why->clear();
+    return true;
+}
+
+void NotificationService::reply(const Notice& n, const std::wstring& text, HWND notify) {
+    const std::wstring aumid = n.aumid;
+    const uint32_t id = n.id;
+    std::thread([aumid, id, text, notify] {
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        bool ok = false;
+        try {
+            ok = replyNow(aumid, id, text);
+        } catch (...) {
+        }
+        CoUninitialize();
+        if (notify) PostMessageW(notify, WM_APP_NOTIFY, 3, ok ? 1 : 0);
+    }).detach();
+}
+
 std::string NotificationService::describe(uint32_t id, const std::wstring& aumid) {
     const std::string xml = toastPayload(id);
     const CLSID clsid = activatorFor(aumid);
@@ -629,14 +749,15 @@ std::string NotificationService::describe(uint32_t id, const std::wstring& aumid
     return line;
 }
 
-void NotificationService::activate(const Notice& n, HWND notify) {
+void NotificationService::activate(const Notice& n, HWND notify, double wait) {
     const std::wstring aumid = n.aumid;
     const uint32_t id = n.id;
-    std::thread([aumid, id, notify] {
+    HWND before = GetForegroundWindow();
+    std::thread([aumid, id, notify, before, wait] {
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         bool ok = false;
         try {
-            ok = !aumid.empty() && activateNow(aumid, id);
+            ok = !aumid.empty() && activateNow(aumid, id, before, wait);
         } catch (...) {
         }
         CoUninitialize();

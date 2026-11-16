@@ -797,9 +797,49 @@ RectF Island::rowRect(const RectF& r, int i) const {
 }
 
 const Island::Banner* Island::bannerById(int id) const {
+    id %= kStageStride; // ступень раскрытия уведомления — в старших разрядах номера вида
     for (const Banner& b : banners_)
         if (b.id == id) return &b;
     return nullptr;
+}
+
+std::wstring Island::noticeFullBody(const Notice& n) const {
+    return env_.cfg->theme().island.notifyPreview && !n.body.empty() ? n.body : n.app;
+}
+
+float Island::noticeBodyHeight(const Notice& n) const {
+    // Текст с переносами по словам, не больше noticeLines строк — ширина та же, что у текста баннера
+    const auto& t = env_.cfg->theme().island;
+    const float sc = scale() * t.sizeScale();
+    Font f = design().font(t.bannerBody, sc, DWRITE_FONT_WEIGHT_REGULAR);
+    const float m = px(t.margin), is = px(t.iconBanner);
+    const float tw = 2.0f * std::round(px(t.cardWidth) * 0.5f) - 2 * m - is - px(12);
+    ComPtr<IDWriteTextLayout> lay = design().layoutRaw(f, noticeFullBody(n), tw, f.lineHeight);
+    if (!lay) return f.lineHeight;
+    lay->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+    DWRITE_TEXT_METRICS tm{};
+    lay->GetMetrics(&tm);
+    const int lines = std::clamp((int)tm.lineCount, 1, std::max(1, (int)t.noticeLines));
+    return lines * f.lineHeight;
+}
+
+float Island::noticeFullHeight(const Notice& n, int stage) const {
+    // Верх — как у баннера (значок и заголовок на тех же местах), текст ниже растёт вниз; снизу поле — как сверху у значка
+    const auto& t = env_.cfg->theme().island;
+    const float bh = std::round(px(t.bannerHeight));
+    const float pad = (bh - px(t.iconBanner)) * 0.5f;
+    float h = bh * 0.5f + px(1) + noticeBodyHeight(n) + pad;
+    if (stage >= 2) h += px(t.replyGap) + px(t.replyHeight);
+    return std::max(bh, h);
+}
+
+RectF Island::replyFieldRect(const RectF& r, const Notice& n) const {
+    const auto& t = env_.cfg->theme().island;
+    const float m = px(t.margin), is = px(t.iconBanner);
+    const float bh = std::round(px(t.bannerHeight));
+    const float y = bh * 0.5f + px(1) + noticeBodyHeight(n) + px(t.replyGap);
+    const float x = r.x + m + is + px(12);
+    return RectF{x, y, r.right() - m - x, px(t.replyHeight)};
 }
 
 std::vector<RectF> Island::buttonRects(const RectF& r, Page page) const {
@@ -959,6 +999,7 @@ Island::Hit Island::hitAt(POINT p) const {
     case View::Banner: {
         const Banner* b = bannerById(l.sub);
         if (!b) return Hit{Hit::Banner, 0};
+        if (b->kind == BannerKind::Notice && l.sub / kStageStride >= 2 && inside(replyFieldRect(r, b->notice), px(2))) return Hit{Hit::Field, 0};
         const auto buttons = bannerButtons(r, *b);
         for (size_t i = 0; i < buttons.size(); ++i)
             if (inside(buttons[i], px(3))) return Hit{Hit::Button, (int)i};
@@ -1392,7 +1433,7 @@ void Island::drawHeroNotice(ID2D1DeviceContext* d2d, const std::function<void(fl
     const float right = lerp(s.right() - m * k0, rr.right() - px(8), p);
     const float ks = lerp(k0, 13.0f / 14.0f, p), kb = lerp(k0, 12.0f / 13.0f, p);
     const std::wstring title = n.title.empty() ? n.app : n.title;
-    const std::wstring body = t.notifyPreview && !n.body.empty() ? n.body : n.app;
+    const std::wstring body = t.notifyPreview && !n.body.empty() ? noticeOneLine(n.body) : n.app;
     const float titleY = cy - lerp(px(18) * k0, px(17), p), bodyY = cy + lerp(px(1) * k0, px(1), p);
     paint(px(env_.cfg->theme().island.heroNoticeBlur) * std::sin(3.14159265f * p), [&] {
         ID2D1Bitmap1* app = appIcon(n);
@@ -2119,7 +2160,7 @@ void Island::drawNoticesPage(ID2D1DeviceContext* d2d, const RectF& r, float q) {
         const bool preview = t.notifyPreview;
         const std::wstring title = row.n.title.empty() ? row.n.app : row.n.title;
         text(d2d, title, tx, rr.cy() - px(17), tw, t.rowTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a));
-        text(d2d, preview && !row.n.body.empty() ? row.n.body : row.n.app, tx, rr.cy() + px(1), bw, t.rowSubtitle, DWRITE_FONT_WEIGHT_REGULAR, white(t.secondary * a));
+        text(d2d, preview && !row.n.body.empty() ? noticeOneLine(row.n.body) : row.n.app, tx, rr.cy() + px(1), bw, t.rowSubtitle, DWRITE_FONT_WEIGHT_REGULAR, white(t.secondary * a));
         // «×» сменяет время — растворением [аудит 05.11: подменялось в кадр]
         if (hv > 0.01f) {
             const RectF c = rowCloseRect(rr);
@@ -2376,6 +2417,9 @@ void Island::drawBanner(ID2D1DeviceContext* d2d, const RectF& r, float q, int id
         // справа сверху — когда. Ещё уведомления той же программы — красный кружок с числом на значке
         const Notice& n = b.notice;
         if (heroNotes_ && n.id == heroNote_.id) break; // едет в строку списка (drawHeroNotice)
+        // Раскрытое (наведением, с полем ответа) — верх на месте баннера: значок и заголовок не сдвигаются, растёт вниз
+        const int stage = id / kStageStride;
+        const float cy = stage > 0 ? std::round(px(t.bannerHeight)) * 0.5f : r.h * 0.5f;
         const RectF ir{r.x + m, cy - is * 0.5f, is, is};
         ID2D1Bitmap1* app = appIcon(n);
         const float fill = t.iconFill; // у плитки Apple — поля сетки (тот же, что у строк списка: баннер → строка без скачка)
@@ -2401,6 +2445,57 @@ void Island::drawBanner(ID2D1DeviceContext* d2d, const RectF& r, float q, int id
         const float tx = ir.right() + px(12), timeW = px(48), tw = r.right() - m - tx;
         const bool preview = t.notifyPreview;
         const std::wstring title = n.title.empty() ? n.app : n.title;
+        if (stage > 0) {
+            // Раскрытое: заголовок и время — на местах баннера, текст целиком ниже (переносы по словам, не больше
+            // noticeLines строк, дальше — многоточие); с полем ответа — оно под текстом
+            text(d2d, title, tx, cy - px(18), tw - timeW - px(4), t.bannerTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a1));
+            text(d2d, agoText(n.time), r.right() - m - timeW, cy - px(17), timeW, t.captionSize, DWRITE_FONT_WEIGHT_REGULAR, white(t.tertiary * a1), false,
+                 TextAlign::Trailing);
+            const float sc = scale() * t.sizeScale();
+            Font f = design().font(t.bannerBody, sc, DWRITE_FONT_WEIGHT_REGULAR);
+            const float bodyH = noticeBodyHeight(n);
+            if (ComPtr<IDWriteTextLayout> lay = design().layoutRaw(f, noticeFullBody(n), tw, bodyH)) {
+                lay->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+                ComPtr<IDWriteInlineObject> dots;
+                env_.dev->dwrite->CreateEllipsisTrimmingSign(f.format.Get(), &dots);
+                DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_WORD, 0, 0};
+                lay->SetTrimming(&trim, dots.Get());
+                lay->SetMaxHeight(bodyH + 0.5f);
+                brush_->SetColor(white(t.secondary * a2));
+                d2d->DrawTextLayout(D2D1::Point2F(tx, cy + px(1)), lay.Get(), brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            }
+            if (stage >= 2) {
+                // Поле ответа [A iOS: ответ в уведомлении] — капсула светлее карточки, подсказка из тоста, справа — стрелка
+                // «отправить» цветом акцента (пока пусто — серая)
+                const RectF fr = replyFieldRect(r, n);
+                const float rr = std::min(px(t.replyRadius), fr.h * 0.5f);
+                brush_->SetColor(white(0.14f * a2));
+                d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(fr.x, fr.y, fr.right(), fr.bottom()), rr, rr), brush_.Get());
+                const float send = fr.h - px(6);
+                const RectF sr{fr.right() - px(3) - send, fr.y + px(3), send, send};
+                const bool ready = !reply_.empty();
+                brush_->SetColor(ready ? withAlpha(env_.cfg->palette().accent, a2) : white(0.18f * a2));
+                d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(sr.cx(), sr.cy()), send * 0.5f, send * 0.5f), brush_.Get());
+                icon(d2d, IslandIcon::ArrowUp, sr.cx(), sr.cy(), send * 0.5f, white((ready ? 1.0f : 0.5f) * a2));
+                const float fx = fr.x + px(12), fw = sr.x - px(6) - fx;
+                Font ff = design().font(t.bannerBody, sc, DWRITE_FONT_WEIGHT_REGULAR);
+                if (reply_.empty())
+                    text(d2d, n.replyHint.empty() ? lang::tr(L"Ответить") : n.replyHint, fx, fr.cy() - ff.lineHeight * 0.5f, fw, t.bannerBody,
+                         DWRITE_FONT_WEIGHT_REGULAR, white(t.tertiary * a2), true);
+                TextEdit::Style st;
+                st.text = white(a2);
+                st.selection = withAlpha(env_.cfg->palette().accent, 0.45f * a2);
+                st.caret = withAlpha(env_.cfg->palette().accent, a2);
+                st.caretWidth = std::max(1.0f, px(2));
+                st.caretTop = fr.cy() - ff.lineHeight * 0.45f;
+                st.caretBottom = fr.cy() + ff.lineHeight * 0.45f;
+                st.endPad = px(3);
+                st.focused = true;
+                st.caretOn = replyBlink_.on();
+                reply_.draw(d2d, brush_.Get(), ff, RectF{fx, fr.y, fw, fr.h}, st);
+            }
+            break;
+        }
         // Обновилось на месте — прежнее тает и уходит вверх, новое проявляется снизу (noticeSwap_, как подписи плеера)
         const float sw = noticeSwapId_ == b.id ? clamp01((float)noticeSwap_.value()) : 1.0f;
         const bool swapping = sw < 0.999f && !noticePrevTitle_.empty();
@@ -2412,7 +2507,7 @@ void Island::drawBanner(ID2D1DeviceContext* d2d, const RectF& r, float q, int id
         }
         text(d2d, title, tx, cy - px(18) + ndy, tw - timeW - px(4), t.bannerTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a1 * na));
         text(d2d, agoText(n.time), r.right() - m - timeW, cy - px(17), timeW, t.captionSize, DWRITE_FONT_WEIGHT_REGULAR, white(t.tertiary * a1), false, TextAlign::Trailing);
-        text(d2d, preview && !n.body.empty() ? n.body : n.app, tx, cy + px(1) + ndy, tw, t.bannerBody, DWRITE_FONT_WEIGHT_REGULAR, white(t.secondary * a2 * na), true);
+        text(d2d, preview && !n.body.empty() ? noticeOneLine(n.body) : n.app, tx, cy + px(1) + ndy, tw, t.bannerBody, DWRITE_FONT_WEIGHT_REGULAR, white(t.secondary * a2 * na), true);
         break;
     }
     case BannerKind::Download: {
