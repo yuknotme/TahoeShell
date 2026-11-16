@@ -517,7 +517,34 @@ CLSID findActivator(const std::wstring& aumid) {
     return clsid;
 }
 
-bool activateNow(const std::wstring& aumid, uint32_t id) {
+// Вышло ли вперёд чужое окно (не наше и не то, что было впереди до нажатия) за wait секунд: событие смены активного окна
+// (WinEvent в этом потоке), не опрос
+std::atomic<HWND> g_foreground = nullptr;
+void CALLBACK foregroundEvent(HWINEVENTHOOK, DWORD, HWND hwnd, LONG, LONG, DWORD, DWORD) { g_foreground = hwnd; }
+
+bool cameForward(HWND before, double wait) {
+    HWINEVENTHOOK hook = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, foregroundEvent, 0, 0, WINEVENT_OUTOFCONTEXT);
+    auto fresh = [&] {
+        HWND fg = GetForegroundWindow();
+        DWORD pid = 0;
+        if (fg) GetWindowThreadProcessId(fg, &pid);
+        return fg && fg != before && pid != GetCurrentProcessId();
+    };
+    const ULONGLONG until = GetTickCount64() + (ULONGLONG)(wait * 1000.0);
+    bool ok = fresh();
+    while (!ok) {
+        const ULONGLONG now = GetTickCount64();
+        if (now >= until) break;
+        MsgWaitForMultipleObjects(0, nullptr, FALSE, (DWORD)(until - now), QS_ALLINPUT);
+        MSG msg;
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
+        ok = fresh();
+    }
+    if (hook) UnhookWinEvent(hook);
+    return ok;
+}
+
+bool activateNow(const std::wstring& aumid, uint32_t id, HWND before, double wait) {
     const std::string xml = toastPayload(id);
     const std::wstring launch = toastAttr(xml, "launch");
     const std::wstring kind = toastAttr(xml, "activationType");
@@ -535,8 +562,12 @@ bool activateNow(const std::wstring& aumid, uint32_t id) {
         ComPtr<INotificationActivationCallback> cb;
         HRESULT hr = CoCreateInstance(clsid, nullptr, CLSCTX_LOCAL_SERVER, IID_PPV_ARGS(&cb));
         if (SUCCEEDED(hr)) hr = cb->Activate(aumid.c_str(), launch.c_str(), nullptr, 0);
-        TLOG("notifications: open %u by activator (%s): 0x%08lx", id, launch.empty() ? "no args" : "args", (unsigned long)hr);
-        if (SUCCEEDED(hr)) return true;
+        // [M 16.11] Discord (Electron) отвечает S_OK и ничего не открывает: его тосты без launch, а пустой вызов он
+        // пропускает. Успех — только если программа вышла вперёд; нет — её окно вперёд (или запуск), как без активатора
+        const bool shown = SUCCEEDED(hr) && cameForward(before, wait);
+        TLOG("notifications: open %u by activator (%s): 0x%08lx, %s", id, launch.empty() ? "no args" : "args", (unsigned long)hr,
+             shown ? "came forward" : "nothing came forward");
+        if (shown) return true;
     }
     // Упакованная программа (AUMID с «!») — запуск с аргументами уведомления
     if (aumid.find(L'!') != std::wstring::npos) {
@@ -659,14 +690,15 @@ std::string NotificationService::describe(uint32_t id, const std::wstring& aumid
     return line;
 }
 
-void NotificationService::activate(const Notice& n, HWND notify) {
+void NotificationService::activate(const Notice& n, HWND notify, double wait) {
     const std::wstring aumid = n.aumid;
     const uint32_t id = n.id;
-    std::thread([aumid, id, notify] {
+    HWND before = GetForegroundWindow();
+    std::thread([aumid, id, notify, before, wait] {
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         bool ok = false;
         try {
-            ok = !aumid.empty() && activateNow(aumid, id);
+            ok = !aumid.empty() && activateNow(aumid, id, before, wait);
         } catch (...) {
         }
         CoUninitialize();

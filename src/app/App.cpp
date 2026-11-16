@@ -1019,7 +1019,7 @@ bool App::init() {
             if (b->monitor().handle == monitor) b->setCenterGap(px);
     };
     island_.onOpenApp = [this](const std::wstring& appId) { openMediaApp(appId); };
-    island_.onOpenNotice = [this](const Notice& n) { NotificationService::activate(n, wnd_); };
+    island_.onOpenNotice = [this](const Notice& n) { NotificationService::activate(n, wnd_, cfg_.motion().island.notifyOpenWait); };
     island_.onNoticeApp = [this](const std::wstring& aumid) {
         if (bannersOn_) sysover::suppressBannerFor(aumid); // новая программа: со следующего уведомления — только в острове
     };

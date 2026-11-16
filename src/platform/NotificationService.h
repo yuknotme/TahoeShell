@@ -59,7 +59,8 @@ public:
     // ShellExecute, у программы свой активатор COM (CustomActivator, ToastActivatorCLSID ярлыка) — INotificationActivationCallback,
     // упакованная — запуск с этими аргументами. Не вышло — WM_APP_NOTIFY (wParam 2, lParam — new std::wstring AUMID):
     // тогда просто программу вперёд. В своём потоке: поиск ярлыка и запуск COM-сервера могут занять доли секунды
-    static void activate(const Notice& n, HWND notify);
+    // Активатор ответил «да», но за wait секунд вперёд ничего не вышло (Discord) — тоже WM_APP_NOTIFY 2
+    static void activate(const Notice& n, HWND notify, double wait);
     // Проверка без нажатия (--notice-check): куда повело бы уведомление — launch, activationType, активатор
     static std::string describe(uint32_t id, const std::wstring& aumid);
 

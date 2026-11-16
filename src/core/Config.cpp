@@ -1324,7 +1324,7 @@ bool Config::load(const std::wstring& dir) {
                      {"collapseMax", &mi.collapseMax}, {"bannerHoldQueued", &mi.bannerHoldQueued},
                      {"bannerHold", &mi.bannerHold}, {"startHold", &mi.startHold}, {"hudHold", &mi.hudHold}, {"peekHold", &mi.peekHold}, {"shotHold", &mi.shotHold},
                      {"chargeHold", &mi.chargeHold}, {"pausedHold", &mi.pausedHold}, {"goneDelay", &mi.goneDelay}, {"downloadStale", &mi.downloadStale},
-                     {"progressTick", &mi.progressTick}, {"notifyPoll", &mi.notifyPoll}, {"missedBanners", &mi.missedBanners}, {"notifyPollFast", &mi.notifyPollFast}, {"marqueeSpeed", &mi.marqueeSpeed},
+                     {"progressTick", &mi.progressTick}, {"notifyPoll", &mi.notifyPoll}, {"missedBanners", &mi.missedBanners}, {"notifyOpenWait", &mi.notifyOpenWait}, {"notifyPollFast", &mi.notifyPollFast}, {"marqueeSpeed", &mi.marqueeSpeed},
                      {"marqueePause", &mi.marqueePause}, {"spin", &mi.spin}, {"waveAttack", &mi.waveAttack}, {"waveRelease", &mi.waveRelease},
                      {"waveCeilFall", &mi.waveCeilFall}, {"waveFloorRise", &mi.waveFloorRise}, {"waveStale", &mi.waveStale},
                      {"seekSettle", &mi.seekSettle}, {"positionSlack", &mi.positionSlack}, {"buttonOffDelay", &mi.buttonOffDelay},
