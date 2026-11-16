@@ -5042,6 +5042,62 @@ void App::startSelfTest() {
               "a banner that arrives while the previous one leaves keeps the banner size (" + std::to_string((int)island_.testHeight()) + " pt high)");
         islandShoot(L"island-banner-badge.png");
     }});
+    // Игра во весь экран (окно без рамки): строка меню уехала — уведомление всё равно баннером поверх, как у iPhone, и остров
+    // над ней; новая песня во время игры не копится до её конца
+    S.push_back({300, [=]() mutable {
+        island_.testReset();
+        island_.testSetFullscreen(true, false);
+        island_.testNotice(scenarioNotice(1, L"Discord"));
+    }});
+    S.push_back({600, [=]() mutable {
+        check(island_.view() == Island::View::Banner && island_.isOpen(), "a borderless fullscreen game: the notification still shows as a banner on top");
+        check(island_.testOnTop(), "…and the island is above everything there");
+        island_.testReset();
+        island_.testSetMedia(scenarioSong(L"Песня во время игры"));
+        island_.testSetMedia(scenarioSong(L"Следующая песня во время игры"));
+        check(island_.testBannerCount() == 0, "a song change during a game does not pile up a banner for later (" + std::to_string(island_.testBannerCount()) + ")");
+        island_.testSetMedia(MediaState{});
+        island_.testReset();
+        // Монопольный режим D3D: показать нельзя — откладывается
+        island_.testSetFullscreen(true, true);
+        island_.testNotice(scenarioNotice(1, L"Discord"));
+        island_.testNotice(scenarioNotice(2, L"Discord"));
+        island_.testNotice(scenarioNotice(3, L"Telegram"));
+        for (int i = 0; i < 5; ++i) island_.testNotice(scenarioNotice(10 + i, (L"App" + std::to_wstring(i)).c_str()));
+        island_.testNotice(scenarioNotice(20, L"Steam"));
+    }});
+    S.push_back({500, [=]() mutable {
+        check(island_.testBannerCount() == 0 && island_.testMissed() == 9 && island_.view() != Island::View::Banner,
+              "an exclusive fullscreen game: notifications wait, nothing is drawn over it (" + std::to_string(island_.testMissed()) + " waiting)");
+        island_.testRemoveNotice(503); // Telegram прочитали в самой программе
+        island_.testRemoveNotice(520); // Steam убрали в Центре уведомлений
+        island_.testSetFullscreen(false, false); // вышли из игры
+    }});
+    S.push_back({500, [=]() mutable {
+        const int most = (int)cfg_.motion().island.missedBanners;
+        check(island_.testBannerCount() == most, "after the game: at most " + std::to_string(most) + " banners, one per app (" +
+                                                     std::to_string(island_.testBannerCount()) + ")");
+        island_.testReset();
+        // Отложенное, которое всё прочитали за время игры, — после неё ни одного баннера
+        island_.testSetFullscreen(true, true);
+        island_.testNotice(scenarioNotice(1, L"Discord"));
+        island_.testNotice(scenarioNotice(2, L"Discord"));
+        island_.testRemoveNotice(501);
+        island_.testRemoveNotice(502);
+        island_.testSetFullscreen(false, false);
+    }});
+    S.push_back({500, [=]() mutable {
+        check(island_.testBannerCount() == 0 && island_.testMissed() == 0, "notifications read during the game are not shown again after it");
+        island_.testReset();
+        // Две из одной программы — один баннер со счётчиком
+        island_.testSetFullscreen(true, true);
+        island_.testNotice(scenarioNotice(1, L"Discord"));
+        island_.testNotice(scenarioNotice(2, L"Discord"));
+        island_.testSetFullscreen(false, false);
+    }});
+    S.push_back({500, [=]() mutable {
+        check(island_.testBannerCount() == 1 && island_.testFrontBannerCount() == 2, "two missed Discord messages — one banner with a badge of 2");
+    }});
     S.push_back({300, [=]() mutable {
         island_.testReset();
         island_.testOpen(Island::View::Drop);

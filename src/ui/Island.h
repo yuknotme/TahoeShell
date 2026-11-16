@@ -188,6 +188,10 @@ public:
     int testFrontBannerCount() const { return banners_.empty() ? 0 : banners_.front().count; }
     bool testOnTop() const;                        // окно ввода острова — над строкой меню (z-порядок)
     int testBannerCount() const { return (int)banners_.size(); }
+    // Полноэкранная игра без игры: строка меню «уехала» (окно без рамки) и монопольный режим D3D (exclusive)
+    void testSetFullscreen(bool fullscreen, bool exclusive);
+    int testMissed() const { return (int)missed_.size(); }
+    void testRemoveNotice(uint32_t id);            // как будто уведомление прочитали в программе (ушло из Центра уведомлений)
     int testPhotos() const { return (int)photoCache_.size(); } // фото отправителей, что уже рисовались
     bool testBubble() const { return bubbleR_.target() > 0.5; }
     float testBubbleGoo() const;                   // как далеко «капля» от выреза (0 — слита)
@@ -449,6 +453,9 @@ private:
     void openNotice(const Notice& n);
     void removeNotice(uint32_t id);
     bool noticeAllowed(const Notice& n) const;
+    bool exclusiveFullscreen() const;              // игра в монопольном полноэкранном режиме (QUNS_RUNNING_D3D_FULL_SCREEN)
+    static bool overFullscreen(BannerKind k);      // баннер, который виден и над полноэкранной игрой (как на iPhone)
+    void flushMissed();                            // игра вышла из монопольного режима — пропущенное, что ещё не прочитано
     void shelfAdd(const std::vector<std::wstring>& paths);
     void shelfRemove(const std::vector<int>& index);
     void shelfAction(int which);                     // 0 открыть, 1 в Проводнике, 2 путь, 3 ZIP, 4 убрать, 5 очистить
@@ -483,6 +490,8 @@ private:
     bool haveMonitor_ = false;
     MonitorInfo targetMonitor() const;
     bool suppressed_ = false;
+    std::vector<uint32_t> missed_; // уведомления, пришедшие при монопольном полноэкранном режиме (показать их было нельзя)
+    bool testFullscreen_ = false, testExclusive_ = false;
     View view_ = View::None;
     int sub_ = 0;
     Page page_ = Page::Media;

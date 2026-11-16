@@ -1528,6 +1528,9 @@ struct Motion {
         double bannerHold = 4.5, bannerHoldQueued = 2.2, hudHold = 1.5, peekHold = 3.0, shotHold = 6.0, chargeHold = 2.5, pausedHold = 30.0,
                goneDelay = 1.0;
         double downloadStale = 30.0; // загрузка не растёт столько секунд — пауза или брошена: из острова уходит (растёт снова — вернётся)
+        // Уведомления, пришедшие во время игры в монопольном полноэкранном режиме, — после неё: не больше стольких баннеров
+        // (по программе — последнее со счётчиком), прочитанные и убранные за это время — не показываются
+        double missedBanners = 3.0;
         double progressTick = 0.25, notifyPoll = 3.0, notifyPollFast = 1.0, marqueeSpeed = 30.0, marqueePause = 1.5, spin = 1.1;
         double waveAttack = 0.018, waveRelease = 0.09, waveCeilFall = 1.2, waveFloorRise = 2.4, waveStale = 0.2;
         // Полоса положения: после своей перемотки — ждать, пока программа догонит (не дольше seekSettle, с); расхождения с

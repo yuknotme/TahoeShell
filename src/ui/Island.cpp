@@ -464,6 +464,12 @@ Island::View Island::wantedView(int& sub) const {
             sub = (int)hud_.kind;
             return View::Hud;
         }
+        // Уведомление — поверх игры или видео во весь экран, как у iPhone: окно острова фокус не берёт (WS_EX_NOACTIVATE,
+        // SWP_NOACTIVATE), ввод игры не трогает. Раскрыть его над игрой нельзя (openExpanded), нажатие — откроет программу
+        if (!banners_.empty() && overFullscreen(banners_.front().kind)) {
+            sub = banners_.front().id;
+            return View::Banner;
+        }
         return View::None;
     }
     if (dropping_) return View::Drop;
@@ -636,6 +642,8 @@ void Island::setView(View v, int sub) {
         layers_.clear();
         raise();
     }
+    // Над полноэкранной игрой: она сама «поверх всех» и могла встать выше острова, пока его не было видно
+    if (v == View::Banner && was != View::Banner && suppressed_) keepOnTop("banner over fullscreen");
     // Баннер: его время идёт, только пока его видно (подсказка громкости или раскрытый остров его заслоняют)
     if (was == View::Banner && v != View::Banner) bannerVisible(false);
     view_ = v;
@@ -882,10 +890,21 @@ void Island::setMonitor(const MonitorInfo& monitor) {
 }
 
 void Island::setSuppressed(bool on) {
+    on = on || testFullscreen_;
     if (on == suppressed_) return;
     suppressed_ = on;
-    if (on) expanded_ = keyboard_ = dropping_ = false;
+    if (on) {
+        expanded_ = keyboard_ = dropping_ = false;
+        // Над игрой — только уведомления, таймер, батарея и снимок. Остальное (новая песня, загрузка, зарядка) не копится
+        // до выхода из игры: тогда оно уже не новость, а пачка устаревших баннеров подряд
+        std::erase_if(banners_, [](const Banner& b) { return !overFullscreen(b.kind); });
+    }
     apply();
+    if (!on) flushMissed();
+}
+
+bool Island::overFullscreen(BannerKind k) {
+    return k == BannerKind::Notice || k == BannerKind::TimerDone || k == BannerKind::LowBattery || k == BannerKind::Screenshot;
 }
 
 void Island::setArtTints(const MediaState& m) {
@@ -1697,6 +1716,8 @@ void Island::pushBanner(Banner b) {
             }
         }
     }
+    // Полноэкранная игра: не уведомление — не копится до её конца (setSuppressed)
+    if (suppressed_ && !overFullscreen(b.kind)) return;
     banners_.push_back(std::move(b));
     while (banners_.size() > 12) banners_.erase(banners_.begin() + 1); // поток событий: старые, ещё не показанные, — прочь
     apply();
@@ -1939,13 +1960,69 @@ bool Island::noticeAllowed(const Notice& n) const {
     if (!t.enabled || !t.notifications) return false;
     for (const auto& a : t.notifyBlocked)
         if (_wcsicmp(a.c_str(), n.aumid.c_str()) == 0) return false;
-    // «Не беспокоить», презентация, игра или видео во весь экран — без баннера (в истории уведомление будет). QUNS_BUSY —
-    // полноэкранная программа (окно «Джинна» оболочки его больше не вызывает — GenieEffect, avoidFullscreen)
+    // «Не беспокоить» и презентация — без баннера (в истории уведомление будет). Игра или видео во весь экран (QUNS_BUSY,
+    // окно без рамки) — баннер поверх, как у iPhone (wantedView). Монопольный режим D3D — отдельно: exclusiveFullscreen
     QUERY_USER_NOTIFICATION_STATE q{};
-    if (!testMode() && SUCCEEDED(SHQueryUserNotificationState(&q)) &&
-        (q == QUNS_QUIET_TIME || q == QUNS_PRESENTATION_MODE || q == QUNS_RUNNING_D3D_FULL_SCREEN || q == QUNS_BUSY))
-        return false;
+    if (!testMode() && SUCCEEDED(SHQueryUserNotificationState(&q)) && (q == QUNS_QUIET_TIME || q == QUNS_PRESENTATION_MODE)) return false;
     return true;
+}
+
+bool Island::exclusiveFullscreen() const {
+    // Игра в монопольном полноэкранном режиме выводит кадры мимо DWM: окна «поверх всех» над ней не видны, а окно поверх
+    // такой игры — риск выбить её из режима (мигание, сворачивание). Её уведомления — после (flushMissed)
+    if (testMode()) return testExclusive_;
+    QUERY_USER_NOTIFICATION_STATE q{};
+    return SUCCEEDED(SHQueryUserNotificationState(&q)) && q == QUNS_RUNNING_D3D_FULL_SCREEN;
+}
+
+void Island::testSetFullscreen(bool fullscreen, bool exclusive) {
+    testExclusive_ = exclusive;
+    testFullscreen_ = fullscreen;
+    setSuppressed(fullscreen);
+    if (!exclusive) flushMissed();
+}
+
+void Island::testRemoveNotice(uint32_t id) {
+    history_.erase(std::remove_if(history_.begin(), history_.end(), [&](const NoticeRow& r) { return r.n.id == id; }), history_.end());
+    std::erase_if(banners_, [&](const Banner& b) { return b.kind == BannerKind::Notice && !b.visibleSince && b.notice.id == id && b.count == 1; });
+    apply();
+}
+
+void Island::flushMissed() {
+    if (missed_.empty() || exclusiveFullscreen()) return;
+    // Только то, что ещё в Центре уведомлений Windows (history_ сверяется с ним каждые notifyPoll): прочитанное в программе
+    // (Discord, Telegram убирают свои), убранное в Центре уведомлений или в острове — не повторяется. По программе — одно,
+    // самое свежее, со счётчиком; программ — не больше missedBanners, свежие первыми (как сводка iPhone после игры)
+    struct App {
+        const Notice* last = nullptr;
+        int count = 0;
+    };
+    std::vector<App> apps;
+    for (uint32_t id : missed_) {
+        auto row = std::find_if(history_.begin(), history_.end(), [&](const NoticeRow& r) { return r.n.id == id; });
+        if (row == history_.end() || !noticeAllowed(row->n)) continue;
+        auto app = std::find_if(apps.begin(), apps.end(), [&](const App& a) { return a.last->aumid == row->n.aumid; });
+        if (app == apps.end()) apps.push_back(App{&row->n, 1});
+        else {
+            ++app->count;
+            if (row->n.time > app->last->time) app->last = &row->n;
+        }
+    }
+    const size_t was = missed_.size();
+    missed_.clear();
+    std::sort(apps.begin(), apps.end(), [](const App& a, const App& b) { return a.last->time > b.last->time; });
+    const size_t most = (size_t)std::max(0.0, env_.cfg->motion().island.missedBanners);
+    if (apps.size() > most) apps.resize(most);
+    TLOG("island: %zu notice(s) missed in exclusive fullscreen, %zu app banner(s) after it", was, apps.size());
+    std::vector<Banner> out;
+    for (const App& a : apps) {
+        Banner b;
+        b.kind = BannerKind::Notice;
+        b.notice = *a.last;
+        b.count = a.count;
+        out.push_back(std::move(b));
+    }
+    for (Banner& b : out) pushBanner(std::move(b));
 }
 
 void Island::noticesChanged(bool initial) {
@@ -1963,9 +2040,13 @@ void Island::noticesChanged(bool initial) {
             history_.push_back(NoticeRow{std::move(n)});
         }
     }
-    for (uint32_t id : removed)
+    for (uint32_t id : removed) {
         history_.erase(std::remove_if(history_.begin(), history_.end(), [&](const NoticeRow& r) { return r.n.id == id; }), history_.end());
+        // Ещё не показанный баннер того, что уже прочитали (убрали из Центра уведомлений), — прочь из очереди
+        std::erase_if(banners_, [&](const Banner& b) { return b.kind == BannerKind::Notice && !b.visibleSince && b.notice.id == id && b.count == 1; });
+    }
     for (Notice& n : added) testNotice(n);
+    flushMissed(); // игра вышла из монопольного режима, а строка меню так и не пряталась
     apply();
 }
 
@@ -1981,6 +2062,12 @@ void Island::testNotice(const Notice& in) {
     if (view_ == View::Expanded && page_ != Page::Notices) unseen_ |= 1 << (int)Page::Notices;
     // Список уведомлений открыт — новое появляется в нём, баннер не нужен
     if (!noticeAllowed(n) || (expanded_ && page_ == Page::Notices && view_ == View::Expanded)) {
+        apply();
+        return;
+    }
+    if (exclusiveFullscreen()) {
+        if (std::find(missed_.begin(), missed_.end(), n.id) == missed_.end()) missed_.push_back(n.id);
+        if (missed_.size() > 64) missed_.erase(missed_.begin());
         apply();
         return;
     }
