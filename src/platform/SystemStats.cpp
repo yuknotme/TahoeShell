@@ -186,15 +186,116 @@ private:
     std::vector<BYTE> buf_;
 };
 
-// Температура процессора из LibreHardwareMonitor (если запущен): его WMI. Нет — повтор подключения раз в 30 с
-class LhmCpuTemp {
+// Датчики процессора чужих программ. read() у каждой: > 0 — °C; 0 — программа работает, но температуры процессора
+// не отдаёт (запущена не от администратора — без драйвера датчиков процессора у неё нет); -1 — программы нет
+constexpr float kNoSensor = 0, kNoApp = -1;
+
+// Лучший датчик процессора по имени: «CPU Package» (Intel, весь процессор — как в macOS, не одно ядро),
+// «Core (Tctl/Tdie)» / «CPU (Tctl/Tdie)» (AMD); дальше — «Core Max»; иначе — самый горячий датчик процессора
+int cpuSensorRank(const std::string& nm) {
+    if (nm == "CPU Package" || nm.find("Tctl/Tdie") != std::string::npos) return 3;
+    if (nm.find("Core Max") != std::string::npos) return 2;
+    return 1;
+}
+
+// Общий вид чтения из общей памяти чужой программы: открыть, прочитать, закрыть (дёшево — каждый замер)
+template <class Fn>
+float readMapping(std::initializer_list<const wchar_t*> names, Fn&& parse) {
+    HANDLE m = nullptr;
+    for (const wchar_t* n : names)
+        if ((m = OpenFileMappingW(FILE_MAP_READ, FALSE, n))) break;
+    if (!m) return kNoApp;
+    const BYTE* p = (const BYTE*)MapViewOfFile(m, FILE_MAP_READ, 0, 0, 0);
+    CloseHandle(m);
+    if (!p) return kNoApp;
+    MEMORY_BASIC_INFORMATION mi{};
+    const size_t size = VirtualQuery(p, &mi, sizeof(mi)) ? mi.RegionSize : 0;
+    // Вид держит память, даже если программа закроется посреди чтения; за размер вида разбор не выходит
+    const float v = parse(p, size);
+    UnmapViewOfFile(p);
+    return v;
+}
+
+// HWiNFO: общая память «Global\HWiNFO_SENS_SM2» — в его настройках галочка «Shared Memory Support» (у бесплатной
+// версии — на 12 часов после включения). Раскладка — из HWiNFO SDK (выравнивание 1 байт): заголовок 44 байта,
+// датчики (имя с 8-го байта), показания (тип 1 = температура, номер датчика, подпись с 12-го байта, единицы с 268-го,
+// значение double с 284-го)
+float hwinfoParse(const BYTE* p, size_t size) {
+    auto u32 = [&](size_t at) {
+        uint32_t v = 0;
+        if (at + 4 <= size) memcpy(&v, p + at, 4);
+        return v;
+    };
+    auto str = [&](size_t at, size_t max) {
+        std::string s;
+        for (size_t i = 0; i < max && at + i < size && p[at + i]; ++i) s += (char)p[at + i];
+        return s;
+    };
+    if (size < 44) return kNoApp;
+    const bool alive = !memcmp(p, "HWiS", 4) || !memcmp(p, "SiWH", 4); // «DEAD» — HWiNFO закрыт
+    if (!alive) return kNoApp;
+    const uint32_t sOff = u32(20), sSize = u32(24), sNum = u32(28), rOff = u32(32), rSize = u32(36), rNum = u32(40);
+    if (rSize < 292 || sSize < 136) return kNoSensor;
+    float best = -1;
+    int rank = 0;
+    for (uint32_t i = 0; i < rNum && i < 100000; ++i) {
+        const size_t r = (size_t)rOff + (size_t)i * rSize;
+        if (r + 292 > size) break;
+        if (u32(r) != 1) continue; // не температура
+        const uint32_t si = u32(r + 4);
+        const size_t s = (size_t)sOff + (size_t)si * sSize;
+        const std::string sensor = si < sNum ? str(s + 8, 128) : std::string{}, label = str(r + 12, 128), unit = str(r + 268, 16);
+        // Датчик процессора: «CPU [#0]: Intel Core i5-13600KF: DTS» / «… Enhanced»; не видеокарта («GPU [#0]…»)
+        if (sensor.rfind("CPU", 0) != 0) continue;
+        double v = 0;
+        memcpy(&v, p + r + 284, 8);
+        if (unit.find('F') != std::string::npos) v = (v - 32) * 5 / 9;
+        if (!(v > 0 && v < 150)) continue;
+        const int rk = cpuSensorRank(label);
+        if (rk > rank || (rk == rank && v > best)) {
+            rank = rk;
+            best = (float)v;
+        }
+    }
+    return best > 0 ? best : kNoSensor;
+}
+
+// Core Temp: общая память «CoreTempMappingObjectEx» (старые версии — «CoreTempMappingObject», начало то же).
+// Температуры всего процессора у Core Temp нет — только ядра, берём самое горячее
+float coreTempParse(const BYTE* p, size_t size) {
+    struct Shared { // начало core_temp_shared_data(_ex) из Core Temp SDK
+        unsigned uiLoad[256], uiTjMax[128], uiCoreCnt, uiCPUCnt;
+        float fTemp[256], fVID, fCPUSpeed, fFSBSpeed, fMultiplier;
+        char sCPUName[100];
+        unsigned char ucFahrenheit, ucDeltaToTjMax;
+    };
+    if (size < sizeof(Shared)) return kNoApp;
+    Shared d;
+    memcpy(&d, p, sizeof(d));
+    const unsigned n = std::min(256u, d.uiCoreCnt * std::max(1u, d.uiCPUCnt));
+    if (!n || d.uiCoreCnt > 256) return kNoSensor;
+    float best = -1;
+    for (unsigned i = 0; i < n; ++i) {
+        float v = d.fTemp[i];
+        if (d.ucDeltaToTjMax) v = (float)d.uiTjMax[std::min(127u, i / std::max(1u, d.uiCoreCnt))] - v;
+        if (d.ucFahrenheit) v = (v - 32) * 5 / 9;
+        if (v > 0 && v < 150) best = std::max(best, v);
+    }
+    return best > 0 ? best : kNoSensor;
+}
+
+// LibreHardwareMonitor и OpenHardwareMonitor (если запущены): их WMI, класс Sensor. Нет — повтор подключения раз
+// в 30 с (и сразу, когда показания снова открыли — retryNow)
+class WmiCpuTemp {
 public:
+    explicit WmiCpuTemp(const wchar_t* ns) : ns_(ns) {}
+    void retryNow() { retryAt_ = 0; }
     float read() {
         const ULONGLONG now = GetTickCount64();
-        if (!svc_ && now < retryAt_) return -1;
+        if (!svc_ && now < retryAt_) return kNoApp;
         if (!svc_ && !connect()) {
             retryAt_ = now + 30000;
-            return -1;
+            return kNoApp;
         }
         ComPtr<IEnumWbemClassObject> items;
         BSTR lang = SysAllocString(L"WQL"), q = SysAllocString(L"SELECT Name, Value, Parent FROM Sensor WHERE SensorType='Temperature'");
@@ -204,14 +305,15 @@ public:
         if (FAILED(hr)) { // программу закрыли — подключиться заново позже
             svc_.Reset();
             retryAt_ = now + 30000;
-            return -1;
+            return kNoApp;
         }
         float best = -1;
-        int rank = 0;
+        int rank = 0, count = 0;
         for (;;) {
             ComPtr<IWbemClassObject> o;
             ULONG n = 0;
             if (items->Next(2000, 1, &o, &n) != WBEM_S_NO_ERROR || !n) break;
+            ++count;
             VARIANT name, value, parent;
             VariantInit(&name);
             VariantInit(&value);
@@ -220,26 +322,28 @@ public:
             o->Get(L"Value", 0, &value, nullptr, nullptr);
             o->Get(L"Parent", 0, &parent, nullptr, nullptr);
             const std::wstring nm = name.vt == VT_BSTR ? name.bstrVal : L"", pr = parent.vt == VT_BSTR ? parent.bstrVal : L"";
-            float v = value.vt == VT_R4 ? value.fltVal : value.vt == VT_R8 ? (float)value.dblVal : -1;
+            const float v = value.vt == VT_R4 ? value.fltVal : value.vt == VT_R8 ? (float)value.dblVal : -1;
             VariantClear(&name);
             VariantClear(&value);
             VariantClear(&parent);
-            if (pr.find(L"cpu") == std::wstring::npos || v <= 0) continue;
-            // Лучше всего — «CPU Package» (Intel), «Core (Tctl/Tdie)» (AMD); иначе — самый горячий датчик процессора
-            const int r = nm == L"CPU Package" || nm == L"Core (Tctl/Tdie)" ? 3 : nm.find(L"Core Max") != std::wstring::npos ? 2 : 1;
+            // Parent — «/intelcpu/0», «/amdcpu/0» (видеокарта — «/gpu-nvidia/0», диски — «/nvme/0»)
+            if (pr.find(L"cpu") == std::wstring::npos || !(v > 0 && v < 150)) continue;
+            const int r = cpuSensorRank(narrow(nm));
             if (r > rank || (r == rank && v > best)) {
                 rank = r;
                 best = v;
             }
         }
-        return best;
+        // Датчики температуры есть (видеокарта, диски), а процессора нет — программа без прав администратора.
+        // Совсем ничего — программа закрыта (пространство WMI может остаться после неё)
+        return best > 0 ? best : count ? kNoSensor : kNoApp;
     }
 
 private:
     bool connect() {
         ComPtr<IWbemLocator> locator;
         if (FAILED(CoCreateInstance(CLSID_WbemLocator, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&locator)))) return false;
-        BSTR ns = SysAllocString(L"ROOT\\LibreHardwareMonitor");
+        BSTR ns = SysAllocString(ns_);
         const HRESULT hr = locator->ConnectServer(ns, nullptr, nullptr, nullptr, 0, nullptr, nullptr, &svc_);
         SysFreeString(ns);
         if (FAILED(hr)) {
@@ -250,8 +354,47 @@ private:
                           EOAC_NONE);
         return true;
     }
+    const wchar_t* ns_;
     ComPtr<IWbemServices> svc_;
     ULONGLONG retryAt_ = 0;
+};
+
+// Температура процессора — у первой программы-датчика, которая её отдаёт: HWiNFO, LibreHardwareMonitor,
+// OpenHardwareMonitor, Core Temp (у неё только ядра). Сама Windows температуры процессора не даёт
+class CpuTemp {
+public:
+    void retryNow() {
+        lhm_.retryNow();
+        ohm_.retryNow();
+    }
+    // °C или -1; noAccess — программа-датчик работает, но температуры процессора не отдаёт
+    float read(bool& noAccess) {
+        noAccess = false;
+        float v = kNoApp;
+        const char* from = nullptr;
+        auto take = [&](const char* name, float t) {
+            if (t == kNoSensor) noAccess = true;
+            if (t > 0) {
+                v = t;
+                from = name;
+            }
+            return t > 0;
+        };
+        take("HWiNFO", readMapping({L"Global\\HWiNFO_SENS_SM2", L"HWiNFO_SENS_SM2"}, hwinfoParse)) || take("LibreHardwareMonitor", lhm_.read()) ||
+            take("OpenHardwareMonitor", ohm_.read()) ||
+            take("Core Temp", readMapping({L"CoreTempMappingObjectEx", L"CoreTempMappingObject", L"Global\\CoreTempMappingObjectEx"}, coreTempParse));
+        if (v > 0) noAccess = false;
+        const std::string now = from ? from : noAccess ? "no access" : "none";
+        if (now != last_) { // в журнал — только когда источник сменился
+            TLOG("stats: cpu temperature from %s", now.c_str());
+            last_ = now;
+        }
+        return v;
+    }
+
+private:
+    WmiCpuTemp lhm_{L"ROOT\\LibreHardwareMonitor"}, ohm_{L"ROOT\\OpenHardwareMonitor"};
+    std::string last_;
 };
 
 } // namespace
@@ -291,10 +434,10 @@ SystemStatsSample SystemStats::sample() const {
 
 void SystemStats::worker() {
     SetThreadDescription(GetCurrentThread(), L"TahoeShell SystemStats");
-    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED); // WMI LibreHardwareMonitor
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED); // WMI LibreHardwareMonitor / OpenHardwareMonitor
     CpuLoad cpu;
     GpuLoad gpuLoad;
-    LhmCpuTemp cpuTemp;
+    CpuTemp cpuTemp;
     Gpu gpu;
     const bool hasGpu = gpu.open();
     const std::wstring cpuNm = cpuName();
@@ -326,7 +469,8 @@ void SystemStats::worker() {
         s.cpuLoad = cpu.read();
         s.gpuLoad = hasGpu ? gpuLoad.read(gpu.luidTags) : -1;
         s.gpuTemp = hasGpu ? gpu.temperature() : -1;
-        s.cpuTemp = cpuTemp.read();
+        if (fresh) cpuTemp.retryNow(); // показания снова открыли — программу-датчик могли запустить только что
+        s.cpuTemp = cpuTemp.read(s.cpuTempNoAccess);
         MEMORYSTATUSEX ms{sizeof(ms)};
         if (GlobalMemoryStatusEx(&ms)) {
             s.memTotal = (double)ms.ullTotalPhys;

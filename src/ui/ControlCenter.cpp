@@ -1141,8 +1141,13 @@ void ControlCenter::buildRows() {
         section(s.cpuName.empty() ? L"Процессор" : s.cpuName);
         rows_.back().raw = !s.cpuName.empty();
         meter(L"Загрузка", statsLoad(s.cpuLoad), s.cpuLoad);
-        // Температуры процессора Windows без своего драйвера не отдаёт — её берём у LibreHardwareMonitor (если запущен)
-        meter(L"Температура", s.cpuTemp < 0 ? lang::tr(L"нужен LibreHardwareMonitor") : statsTemp(s.cpuTemp), temp(s.cpuTemp),
+        // Температуры процессора Windows без своего драйвера не отдаёт — её берём у программы-датчика (HWiNFO,
+        // LibreHardwareMonitor…, SystemStats.h); работает без прав администратора — так и пишем
+        meter(L"Температура",
+              s.cpuTemp >= 0          ? statsTemp(s.cpuTemp)
+              : s.cpuTempNoAccess ? lang::tr(L"датчику нужны права администратора")
+                                  : lang::tr(L"нужна программа-датчик"),
+              temp(s.cpuTemp),
               s.cpuTemp >= st.hotTemp);
         if (!s.gpuName.empty()) {
             section(s.gpuName);

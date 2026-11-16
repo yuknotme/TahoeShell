@@ -11,6 +11,7 @@ namespace tahoe {
 // Значение < 0 — неизвестно (нет датчика или ещё не измерено)
 struct SystemStatsSample {
     float cpuLoad = -1, cpuTemp = -1;  // 0…1, °C
+    bool cpuTempNoAccess = false;      // программа-датчик работает, но температуру процессора не отдаёт (не от администратора)
     float gpuLoad = -1, gpuTemp = -1;
     double memUsed = 0, memTotal = 0;  // байты
     std::wstring cpuName, gpuName;
@@ -21,8 +22,10 @@ struct SystemStatsSample {
 // Откуда: загрузка процессора — GetSystemTimes; видеокарты — счётчики PDH «GPU Engine» (как в Диспетчере задач,
 // самый занятый движок этой видеокарты); температура видеокарты — D3DKMT (ADAPTERPERFDATA, тоже как в Диспетчере задач, любой
 // производитель); память — GlobalMemoryStatusEx. [M] 27.10.2026 температуру процессора Windows без своего драйвера не
-// отдаёт (термозона ACPI на ПК пользователя — заглушка 27,8 °C), поэтому — из LibreHardwareMonitor, если он запущен
-// (его WMI root\LibreHardwareMonitor, датчик «CPU Package» / «Core (Tctl/Tdie)»); без него температуры процессора нет
+// отдаёт (термозона ACPI на ПК пользователя — заглушка 27,8 °C), поэтому — у программы-датчика, если она запущена: HWiNFO
+// (общая память, «Shared Memory Support»), LibreHardwareMonitor / OpenHardwareMonitor (их WMI), Core Temp (общая память);
+// датчик «CPU Package» / «Tctl/Tdie» — весь процессор, не одно ядро. Без программы температуры процессора нет. [M] 16.11.2026
+// Argus (диспетчер задач) и драйвер PawnIO температуру другим программам не отдают
 class SystemStats {
 public:
     void start(HWND notify);
