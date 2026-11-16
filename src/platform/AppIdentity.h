@@ -15,6 +15,10 @@ struct AppIdentity {
 };
 
 AppIdentity identifyWindow(HWND hwnd);
+// Окно запроса прав администратора (consent.exe, UAC)
+inline bool isConsentExe(const std::wstring& exePath) {
+    return exePath.size() >= 12 && exePath.compare(exePath.size() - 12, 12, L"\consent.exe") == 0;
+}
 std::wstring exePathForPid(DWORD pid);
 // Человеческое имя: FileDescription из ресурса версии, иначе имя файла
 std::wstring displayNameForExe(const std::wstring& exePath);

@@ -1,6 +1,7 @@
 #include "platform/AppIdentity.h"
 
 #include <appmodel.h>
+#include <tlhelp32.h>
 #include <propvarutil.h>
 
 namespace tahoe {
@@ -17,6 +18,22 @@ std::wstring exePathForPid(DWORD pid) {
 }
 
 namespace {
+
+// Имя exe процесса из снимка списка процессов — без OpenProcess: путь процесса SYSTEM (consent.exe — запрос UAC)
+// оболочке без прав администратора не узнать (доступ запрещён)
+std::wstring exeNameForPid(DWORD pid) {
+    std::wstring name;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return name;
+    PROCESSENTRY32W pe{sizeof(pe)};
+    for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe))
+        if (pe.th32ProcessID == pid) {
+            name = pe.szExeFile;
+            break;
+        }
+    CloseHandle(snap);
+    return name;
+}
 
 std::wstring aumidForPid(DWORD pid) {
     std::wstring id;
@@ -97,6 +114,17 @@ AppIdentity identifyWindow(HWND hwnd) {
     }
     id.exePath = exePathForPid(id.pid);
     if (id.aumid.empty()) id.aumid = aumidForPid(id.pid);
+    if (id.empty()) {
+        // [≈] Процесс SYSTEM (оболочка — без прав администратора): у панели задач Windows его окно есть — запрос UAC,
+        // отложенный, пока впереди другая программа (мигающая кнопка «Контроль учётных записей»). Без этого Dock его
+        // не показывал вовсе. Путь — из папки System32, если там такой файл есть (другие — не угадать)
+        const std::wstring name = exeNameForPid(id.pid);
+        wchar_t sys[MAX_PATH] = L"";
+        if (!name.empty() && GetSystemDirectoryW(sys, MAX_PATH)) {
+            const std::wstring path = std::wstring(sys) + L"\\" + name;
+            if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) id.exePath = toLower(path);
+        }
+    }
     return id;
 }
 

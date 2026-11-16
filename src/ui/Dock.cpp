@@ -846,6 +846,16 @@ void Dock::onWindowsChanged() {
                 item->entry.args = settingsAppArgs();
                 item->entry.icon = settingsAppIconPath(*env_.dev);
             }
+            // Запрос прав администратора (consent.exe): имя — заголовок окна («Контроль учётных записей»), значок — щит.
+            // Не запускается и не закрепляется (запуск пустой): живёт, пока висит запрос
+            if (isConsentExe(app.exePath)) {
+                wchar_t title[128] = L"";
+                GetWindowTextW(w.hwnd, title, (int)std::size(title));
+                item->entry.name = title[0] ? title : L"Контроль учётных записей";
+                item->entry.icon = L"stock:shield";
+                item->entry.launch.clear();
+                pendingFlash_.push_back(w.hwnd); // [M] просит внимания сразу — как программа, ждущая ответа на Mac
+            }
             item->slot.setEpsilon(0.001);
             item->dot.setEpsilon(0.002);
             item->press.setEpsilon(0.002);
@@ -857,6 +867,8 @@ void Dock::onWindowsChanged() {
         }
         it->windows.push_back(w.hwnd);
     }
+    // Мигнувшие до того, как попали в Dock
+    std::erase_if(pendingFlash_, [this](HWND h) { return !IsWindow(h) || attention(h); });
     const auto& mo = env_.cfg->motion().dock;
     for (auto it = precaptured_.begin(); it != precaptured_.end();)
         it = IsWindow(it->first) ? std::next(it) : precaptured_.erase(it);
@@ -939,12 +951,26 @@ std::vector<Dock::SwitcherApp> Dock::switcherApps(float squirclePx) {
 }
 
 void Dock::onFlash(HWND hwnd) {
-    for (auto& it : items_) {
-        if (std::find(it->windows.begin(), it->windows.end(), hwnd) == it->windows.end()) continue;
-        if (std::find(it->windows.begin(), it->windows.end(), env_.tracker->foreground()) != it->windows.end()) return;
-        if (it->bounce == DockItem::Bounce::None) startBounce(*it, DockItem::Bounce::Attention);
-        return;
+    if (!attention(hwnd) && IsWindow(hwnd)) {
+        // Окна ещё нет в Dock: мигает сразу, как появилось (до пересчёта списка окон), — внимание при его появлении
+        if (std::find(pendingFlash_.begin(), pendingFlash_.end(), hwnd) == pendingFlash_.end()) pendingFlash_.push_back(hwnd);
+        if (pendingFlash_.size() > 16) pendingFlash_.erase(pendingFlash_.begin()); // мигающие окна, которых в Dock не будет
     }
+}
+
+// [M] Программа просит внимания (мигает кнопка в панели задач Windows): значок подпрыгивает, пока на неё не перейдут.
+// Мигать может и диалог, принадлежащий главному окну (у него нет своей кнопки), — тогда это значок его владельца.
+// false — такого окна в Dock нет
+bool Dock::attention(HWND hwnd) {
+    HWND root = hwnd ? GetAncestor(hwnd, GA_ROOTOWNER) : nullptr;
+    for (auto& it : items_) {
+        auto has = [&](HWND w) { return w && std::find(it->windows.begin(), it->windows.end(), w) != it->windows.end(); };
+        if (!has(hwnd) && !has(root)) continue;
+        if (has(env_.tracker->foreground())) return true;
+        if (it->bounce == DockItem::Bounce::None) startBounce(*it, DockItem::Bounce::Attention);
+        return true;
+    }
+    return false;
 }
 
 bool Dock::keepOnTop() {
@@ -961,9 +987,12 @@ bool Dock::keepOnTop() {
 }
 
 void Dock::onForeground(HWND hwnd) {
+    // Впереди окно программы или её диалог (свой владелец) — внимание получено
+    HWND owner = hwnd ? GetAncestor(hwnd, GA_ROOTOWNER) : nullptr;
     for (auto& it : items_)
         if (it->bounce == DockItem::Bounce::Attention &&
-            std::find(it->windows.begin(), it->windows.end(), hwnd) != it->windows.end())
+            (std::find(it->windows.begin(), it->windows.end(), hwnd) != it->windows.end() ||
+             (owner && std::find(it->windows.begin(), it->windows.end(), owner) != it->windows.end())))
             requestBounceStop(*it);
     if (hidden_.empty()) return;
     // Скрытые, которые вернул кто-то другой (сама программа, Windows), — уже не скрыты
@@ -1419,19 +1448,8 @@ void Dock::layout() {
     const float R = std::max(1.0f, t.influenceTiles * slot);
     float uc = 0, vc = 0;
     fromWindow(hoverX_, hoverY_, uc, vc);
-    auto G = [R](float x) {
-        if (std::abs(x) >= R) return std::copysign(R * 0.5f, x);
-        return x * 0.5f + R / (2.0f * (float)kPi) * std::sin((float)kPi * x / R);
-    };
-    auto X = [&](float u) { return u + k * G(u - uc); };
 
-    const float platterH = pt(icon + 2 * padV);
-    // Автоскрытие уводит весь Dock за край экрана
-    const float hideShift = (layoutHide_ >= 0 ? layoutHide_ : (float)hide_.value()) *
-                            (platterH + pt(t.bottomMargin) + pt(env_.cfg->glass().shadowRadius) + 2);
-    const float platV0 = pt(t.bottomMargin) - hideShift; // край плашки у края экрана
-    const float iconBase = platV0 + pt(padV);            // ближний к краю экрана край видимой иконки
-
+    // Места значков «в покое» — до увеличения: край ряда нужен, чтобы ограничить курсор (ниже)
     float u = restLeft;
     float minEdge = 1e9f, maxEdge = -1e9f;
     const SpringParams& move = env_.cfg->motion().dock.slot;
@@ -1446,9 +1464,32 @@ void Dock::layout() {
         } else {
             it.restX.setTarget(target, move);
         }
-        float c = (float)it.restX.value();
+        const float c = (float)it.restX.value();
         minEdge = std::min(minEdge, c - widths[i] * 0.5f);
         maxEdge = std::max(maxEdge, c + widths[i] * 0.5f);
+    }
+    if (items_.empty()) minEdge = maxEdge = (axisFrom_ + axisTo_) * 0.5f;
+    // [M] Курсор на поле плашки за крайним значком — как на внешнем краю этого значка. Без этого край плашки
+    // уезжал к середине (X(край) = край + k·G(край − курсор) > край), из-под курсора: курсор вне Dock → увеличение
+    // гаснет → край возвращается под курсор → снова увеличение — Dock дёргался на крайних пикселях. С ограничением
+    // край ряда стоит на месте покоя, Dock растёт только в сторону от курсора — как на Mac
+    uc = std::clamp(uc, minEdge, maxEdge);
+    auto G = [R](float x) {
+        if (std::abs(x) >= R) return std::copysign(R * 0.5f, x);
+        return x * 0.5f + R / (2.0f * (float)kPi) * std::sin((float)kPi * x / R);
+    };
+    auto X = [&](float u) { return u + k * G(u - uc); };
+
+    const float platterH = pt(icon + 2 * padV);
+    // Автоскрытие уводит весь Dock за край экрана
+    const float hideShift = (layoutHide_ >= 0 ? layoutHide_ : (float)hide_.value()) *
+                            (platterH + pt(t.bottomMargin) + pt(env_.cfg->glass().shadowRadius) + 2);
+    const float platV0 = pt(t.bottomMargin) - hideShift; // край плашки у края экрана
+    const float iconBase = platV0 + pt(padV);            // ближний к краю экрана край видимой иконки
+
+    for (size_t i = 0; i < items_.size(); ++i) {
+        auto& it = *items_[i];
+        const float c = (float)it.restX.value();
         float a = X(c - widths[i] * 0.5f), b = X(c + widths[i] * 0.5f);
         it.slotLeft = a;
         it.slotRight = b;
@@ -1463,7 +1504,6 @@ void Dock::layout() {
         it.iconRect = RectF{it.visibleRect.cx() - tile * 0.5f, it.visibleRect.cy() - tile * 0.5f, tile, tile};
     }
     const float extra = pt(padH) - gapPx * 0.5f;
-    if (items_.empty()) minEdge = maxEdge = (axisFrom_ + axisTo_) * 0.5f;
     platU0_ = std::round(X(minEdge) - extra);
     platU1_ = std::round(X(maxEdge) + extra);
     platV0_ = platV0;
@@ -1715,6 +1755,17 @@ DWORD Dock::testFileOver(int index, bool drop) {
     return effect;
 }
 
+DWORD Dock::testFileBetween(int index, const std::wstring& file, bool drop) {
+    layout();
+    if (index < 0 || index >= (int)items_.size()) return DROPEFFECT_NONE;
+    const D2D1_POINT_2F c = toWindow(items_[(size_t)index]->slotRight, (platV0_ + platV1_) * 0.5f);
+    POINT p{(LONG)std::lround(c.x), (LONG)std::lround(c.y)};
+    ClientToScreen(hit_, &p);
+    const DWORD effect = externalDragOver(POINTL{p.x, p.y}, {file}, drop);
+    if (drop) externalDragLeave();
+    return effect;
+}
+
 int Dock::testItemWithWindow(HWND window, bool thumbnail) {
     for (size_t k = 0; k < items_.size(); ++k) {
         const DockItem& it = *items_[k];
@@ -1783,6 +1834,8 @@ Dock::TestInfo Dock::testInfo() {
     for (auto& it : items_) {
         t.names.push_back(it->kind == PinnedEntry::Kind::Separator ? L"|" : it->name());
         t.icons.push_back(it->visibleRect);
+        t.pinned.push_back(it->pinned);
+        t.attention.push_back(it->bounce == DockItem::Bounce::Attention && (it->bounceEnd < 0 || it->bounceTime < it->bounceEnd));
     }
     return t;
 }
@@ -1793,6 +1846,11 @@ void Dock::testMouse(UINT msg, float fractionX, float dyPt) {
     const int x = (int)std::round(p.x), y = (int)std::round(p.y);
     WPARAM keys = (msg == WM_MOUSEMOVE && pressIndex_ >= 0) ? MK_LBUTTON : 0;
     onHitMessage(msg, keys, MAKELPARAM(x, y));
+}
+
+void Dock::testMousePx(UINT msg, int x, int y) {
+    layout();
+    onHitMessage(msg, 0, MAKELPARAM(x, y));
 }
 
 void Dock::requestSnapshot(std::wstring path, std::function<void()> done) {
@@ -2220,6 +2278,16 @@ std::wstring extOf(const std::wstring& path) {
     return toLower(path.substr(dot));
 }
 
+// [M] Что можно оставить в Dock, бросив между значками: программы, их ярлыки и папки — как у Mac (документ слева от
+// разделителя не встаёт). Раньше закреплялся любой файл: у пользователя в Dock сам собой оказался en.json — файл,
+// который несли мимо Dock и отпустили над ним
+bool keepableInDock(const std::wstring& f) {
+    const DWORD attr = GetFileAttributesW(f.c_str());
+    if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY)) return true;
+    const std::wstring ext = extOf(f);
+    return ext == L".exe" || ext == L".lnk" || ext == L".appref-ms";
+}
+
 } // namespace
 
 DWORD Dock::externalDragOver(POINTL screen, const std::vector<std::wstring>& files, bool drop) {
@@ -2250,7 +2318,8 @@ DWORD Dock::externalDragOver(POINTL screen, const std::vector<std::wstring>& fil
     }
     markDirty();
     // Миниатюра свёрнутого окна файл не принимает (у Mac тоже) — над ней только ждут, пока окно развернётся
-    DWORD effect = !target                                        ? DROPEFFECT_LINK
+    const bool keepable = std::any_of(files.begin(), files.end(), keepableInDock);
+    DWORD effect = !target                                        ? (keepable ? DROPEFFECT_LINK : DROPEFFECT_NONE)
                    : target->kind == PinnedEntry::Kind::Window   ? DROPEFFECT_NONE
                    : target->kind == PinnedEntry::Kind::Trash || target->kind == PinnedEntry::Kind::Stack ? DROPEFFECT_MOVE
                                                                   : DROPEFFECT_COPY;
@@ -2288,13 +2357,14 @@ DWORD Dock::externalDragOver(POINTL screen, const std::vector<std::wstring>& fil
         std::wstring exe = target->entry.exe;
         if (!exe.empty() && fileExists(exe)) launchApp(exe, args);
         else for (auto& f : files) openShellPath(f);
-    } else {
+    } else if (keepable) {
         // Закрепить: программы, ярлыки, папки — место между иконками (среди закреплённых)
         int end = pinnedEnd();
         int k = 0;
         for (int j = 0; j < end; ++j)
             if (items_[j]->restX.value() < pu) k = j + 1;
         for (auto& f : files) {
+            if (!keepableInDock(f)) continue;
             auto item = std::make_unique<DockItem>();
             item->kind = PinnedEntry::Kind::App;
             item->pinned = true;
@@ -2481,6 +2551,13 @@ void Dock::startDrag(int index, POINT p) {
     DockItem* it = items_[index].get();
     dragItem_ = it;
     it->dragging = true;
+    dragWasPinned_ = it->pinned;
+    dragHomeNext_ = index + 1 < (int)items_.size() ? items_[(size_t)index + 1].get() : nullptr;
+    {
+        float v = 0;
+        fromWindow((float)pressPt_.x, (float)pressPt_.y, dragStartU_, v);
+    }
+    dragMaxShift_ = 0;
     it->press.setTarget(0.0, env_.cfg->motion().dock.press);
     dragGrab_ = POINT{(LONG)std::round(p.x - it->iconRect.cx()), (LONG)std::round(p.y - it->iconRect.cy())};
     POINT c{p.x - dragGrab_.x, p.y - dragGrab_.y};
@@ -2503,6 +2580,7 @@ void Dock::updateDrag(POINT p) {
     magnify_.setTarget(inside ? 1.0 : 0.0, inside ? env_.cfg->motion().dock.magnifyEnter : env_.cfg->motion().dock.magnifyExit);
     float pu = 0, pv = 0;
     fromWindow((float)p.x, (float)p.y, pu, pv);
+    dragMaxShift_ = std::max(dragMaxShift_, std::abs(pu - dragStartU_));
     const D2D1_POINT_2F h = toWindow(pu, (platV0_ + platV1_) * 0.5f);
     hoverX_ = h.x;
     hoverY_ = h.y;
@@ -2528,6 +2606,32 @@ void Dock::endDrag(POINT p) {
     const bool inside = dragInside(p) || !removable(*it);
     POINT screen = p;
     ClientToScreen(hit_, &screen);
+    // [M] Незакреплённый значок (запущенная программа, недавняя) закрепляется, только если его и правда перенесли — дальше
+    // половины места значка вдоль Dock. Раньше любой сдвиг больше 5 pt при щелчке (рука дрогнула) начинал перенос, значок
+    // переезжал к закреплённым и сохранялся в user.json — Dock «сам» закреплял программы
+    if (inside && !dragWasPinned_ && it->kind == PinnedEntry::Kind::App &&
+        (dragMaxShift_ < pt(iconPt()) * 0.5f || it->entry.launch.empty())) { // запустить нечем (запрос UAC) — не закрепить
+        auto self = std::find_if(items_.begin(), items_.end(), [it](auto& u) { return u.get() == it; });
+        if (self != items_.end()) {
+            std::unique_ptr<DockItem> moving = std::move(*self);
+            items_.erase(self);
+            auto home = std::find_if(items_.begin(), items_.end(), [this](auto& u) { return u.get() == dragHomeNext_; });
+            if (!dragHomeNext_ || home == items_.end()) home = items_.begin() + std::min((int)items_.size(), runningInsertIndex());
+            items_.insert(home, std::move(moving));
+        }
+        it->slot.setTarget(1.0, env_.cfg->motion().dock.slot);
+        if (landingItem_) landingItem_->landing = false;
+        landingItem_ = it;
+        it->landing = true;
+        layout();
+        POINT home{(LONG)std::lround(it->iconRect.cx()), (LONG)std::lround(it->iconRect.cy())};
+        ClientToScreen(hit_, &home);
+        ghost_.flyTo(home);
+        hovering_ = false;
+        magnify_.setTarget(0.0, env_.cfg->motion().dock.magnifyExit);
+        markDirty();
+        return; // список закреплённых не менялся — не сохраняем
+    }
     if (inside) {
         // Брошенное в Dock приложение закрепляется (как в macOS)
         it->pinned = true;
@@ -2628,7 +2732,7 @@ void Dock::clickItem(int index) {
 
 void Dock::togglePin(int index) {
     auto& it = *items_[index];
-    if (it.kind != PinnedEntry::Kind::App) return;
+    if (it.kind != PinnedEntry::Kind::App || (!it.pinned && it.entry.launch.empty())) return; // запрос UAC — не закрепить
     it.pinned = !it.pinned;
     if (it.pinned && index > pinnedEnd()) {
         // «Оставить в Dock» у недавнего — в конец закреплённых (как у Mac)

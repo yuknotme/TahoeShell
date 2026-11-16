@@ -141,6 +141,7 @@ public:
 
     void onWindowsChanged();
     void onFlash(HWND hwnd);
+    bool attention(HWND hwnd);
     void onForeground(HWND hwnd);
     // Куда встаёт значок новой запущенной незакреплённой программы: перед первым своим разделителем, иначе — в конец
     // раздела программ (с «Недавними» — в их раздел)
@@ -243,6 +244,8 @@ public:
         RectF platter;
         std::vector<std::wstring> names;
         std::vector<RectF> icons;
+        std::vector<bool> pinned;      // значок закреплён (сохраняется в dock.json)
+        std::vector<bool> attention;   // подпрыгивает «внимание» (программа просит его)
         int windowItems = 0;           // миниатюр свёрнутых окон
         float iconSize = 0;            // текущий размер иконки, pt
         bool genie = false;            // идёт анимация «Джинн»
@@ -262,10 +265,13 @@ public:
     TestInfo testInfo();
     // fractionX — доля длины плашки вдоль Dock; msg — WM_MOUSEMOVE / WM_MOUSELEAVE / WM_RBUTTONUP / WM_LBUTTONDOWN …
     void testMouse(UINT msg, float fractionX, float dyPt = 0); // dyPt — дальше от края экрана, чем центр плашки, на столько pt
+    void testMousePx(UINT msg, int x, int y); // точка окна Dock как есть: курсор стоит на одном пикселе
     void testEdge(bool touching);                               // курсор у кромки экрана (автоскрытие)
     // Файл из Проводника над значком index (середина сквиркла; drop — отпустили) и уход с Dock — без настоящей мыши
     DWORD testFileOver(int index, bool drop = false);
     void testFileLeave() { externalDragLeave(); }
+    // Файл file между значками index и index + 1 (место для закрепления); drop — отпустили
+    DWORD testFileBetween(int index, const std::wstring& file, bool drop);
     // Значок с этим окном: программа (thumbnail = false) или миниатюра свёрнутого окна (true); −1 — нет
     int testItemWithWindow(HWND window, bool thumbnail);
     void testBeginReveal();                                     // спрятанный Dock начинает выезжать (как по курсору у края)
@@ -420,6 +426,13 @@ private:
     DockItem* dragItem_ = nullptr;   // перетаскиваемая иконка
     DockItem* landingItem_ = nullptr; // отпущенная над Dock иконка, которая летит на место
     POINT dragGrab_{};               // где за иконку «схватились»
+    // Перетаскивание незакреплённого (запущенного или недавнего) значка: где он стоял до него. Закрепляется он, только если
+    // его на самом деле перенесли (dragPinnedIntent), — дрожание руки при щелчке возвращает его на место незакреплённым
+    bool dragWasPinned_ = true;
+    std::vector<HWND> pendingFlash_; // мигнули, когда их ещё не было в Dock (Dock::onFlash)
+    DockItem* dragHomeNext_ = nullptr; // значок, что стоял сразу за ним (nullptr — был последним)
+    float dragStartU_ = 0;
+    float dragMaxShift_ = 0; // дальше всего от точки нажатия вдоль Dock, точки окна
     DragGhost ghost_;
     GenieEffect genie_;
     // [M] Фон стекла, пока идёт «Джинн»: копия области фона с воронкой поверх (у Mac сквозь стекло Dock видна размытая

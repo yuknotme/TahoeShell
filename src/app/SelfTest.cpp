@@ -452,6 +452,50 @@ void App::startSelfTest() {
         check(pos != 4, "icon dragged out leaves its place (removed or moved to running apps)");
         note("dragged out: " + narrow(gone) + (pos < 0 ? " -> removed" : " -> stays as running app"));
     }});
+    // Dock сам ничего не закрепляет [M]: щелчок с дрожью руки по незакреплённому значку (запущенная программа) — не перенос,
+    // значок остаётся незакреплённым на своём месте; документ, отпущенный между значками, в Dock не встаёт
+    {
+        auto loose = std::make_shared<int>(-1);
+        auto before = std::make_shared<std::vector<std::wstring>>();
+        S.push_back({200, [=]() mutable {
+            auto t = dock_.testInfo();
+            *before = t.names;
+            *loose = -1;
+            for (size_t i = 0; i < t.names.size(); ++i)
+                if (!t.pinned[i] && t.names[i] != L"|" && t.icons[i].w > 4) { *loose = (int)i; break; }
+            if (*loose < 0) {
+                note("no running unpinned app in the Dock: the shaky-click check is skipped");
+                return;
+            }
+            note("unpinned app: " + narrow(t.names[*loose]));
+            dock_.testMouse(WM_LBUTTONDOWN, fracOf(*loose));
+        }});
+        S.push_back({60, [=]() mutable { if (*loose >= 0) dock_.testMouse(WM_MOUSEMOVE, fracOf(*loose), -8); }});
+        S.push_back({60, [=]() mutable { if (*loose >= 0) dock_.testMouse(WM_MOUSEMOVE, fracOf(*loose), -4); }});
+        S.push_back({60, [=]() mutable { if (*loose >= 0) dock_.testMouse(WM_LBUTTONUP, fracOf(*loose), -4); }});
+        S.push_back({600, [=]() mutable {
+            if (*loose < 0) return;
+            auto t = dock_.testInfo();
+            bool stillLoose = false;
+            for (size_t i = 0; i < t.names.size(); ++i)
+                if (t.names[i] == (*before)[*loose]) stillLoose = !t.pinned[i];
+            check(stillLoose, "a shaky click on an unpinned app does not pin it");
+            check(t.names == *before, "…and it stays where it was");
+            dock_.testMouse(WM_MOUSELEAVE, 0);
+        }});
+        S.push_back({100, [=]() mutable {
+            const std::wstring doc = L"C:\TahoeShell-selftest-no-such-file.json";
+            const size_t n = dock_.testInfo().names.size();
+            const DWORD over = dock_.testFileBetween(0, doc, false);
+            dock_.testFileBetween(0, doc, true);
+            check(over == DROPEFFECT_NONE && dock_.testInfo().names.size() == n,
+                  "a document dropped between Dock icons is not kept in the Dock (only apps and folders)");
+            const DWORD app = dock_.testFileBetween(0, L"C:\TahoeShell-selftest-no-such-app.exe", false);
+            dock_.testFileLeave();
+            check(app == DROPEFFECT_LINK, "…a program dragged between icons is still offered a place");
+            dock_.testMouse(WM_MOUSELEAVE, 0);
+        }});
+    }
     section("dock-autohide");
     // 4в. Автоскрытие
     S.push_back({100, [=]() mutable {
@@ -742,6 +786,49 @@ void App::startSelfTest() {
         auto t = info("dock bottom again");
         check(t.platter.w > t.platter.h * 2 && dock_.platterTop() > 0, "the Dock returns to the bottom");
     }});
+    // Край Dock: курсор стоит на крайнем пикселе плашки (слева и справа) — Dock увеличивается один раз и стоит спокойно,
+    // без «дрожи» (увеличение не уводит край из-под курсора). Курсор не двигается: те же WM_MOUSEMOVE в одну точку,
+    // как система шлёт их при смене формы окна под курсором
+    for (int end = 0; end < 2; ++end) {
+        auto at = std::make_shared<POINT>();
+        auto samples = std::make_shared<std::vector<std::pair<float, float>>>(); // (край плашки под курсором, увеличение)
+        const char* side = end == 0 ? "left" : "right";
+        S.push_back({100, [=]() mutable {
+            dock_.testMouse(WM_MOUSELEAVE, 0);
+        }});
+        S.push_back({1500, [=]() mutable { // Dock только что вернулся вниз — значки ещё расходятся по местам
+            const auto t = dock_.testInfo();
+            const float cy = t.platter.y + t.platter.h * 0.5f;
+            *at = end == 0 ? POINT{(LONG)std::ceil(t.platter.x), (LONG)cy} : POINT{(LONG)std::ceil(t.platter.right()) - 1, (LONG)cy};
+            samples->clear();
+            dock_.testMousePx(WM_MOUSEMOVE, at->x, at->y);
+        }});
+        for (int k = 0; k < 14; ++k)
+            S.push_back({40, [=]() mutable {
+                dock_.testMousePx(WM_MOUSEMOVE, at->x, at->y);
+                const auto t = dock_.testInfo();
+                samples->push_back({end == 0 ? t.platter.x : t.platter.right(), t.magnify});
+            }});
+        S.push_back({20, [=]() mutable {
+            bool under = true, rising = true;
+            float lo = 1e9f, hi = -1e9f;
+            for (size_t i = 0; i < samples->size(); ++i) {
+                const float e = (*samples)[i].first;
+                lo = std::min(lo, e);
+                hi = std::max(hi, e);
+                under &= end == 0 ? e <= (float)at->x + 0.5f : e >= (float)at->x + 0.5f;
+                if (i > 0) rising &= (*samples)[i].second >= (*samples)[i - 1].second - 0.001f;
+            }
+            std::string seq;
+            for (auto& [e, m] : *samples) seq += " " + std::to_string((int)std::lround(e)) + "/" + std::to_string((int)std::lround(m * 100));
+            note(std::string("dock ") + side + " edge pixel " + std::to_string(at->x) + ": edge/magnify%" + seq);
+            check(under, std::string("cursor on the ") + side + " edge pixel stays over the Dock while it magnifies");
+            check(rising && !samples->empty() && samples->back().second > 0.9f,
+                  std::string("…magnification on the ") + side + " edge pixel grows once and holds (no jitter)");
+            check(hi - lo <= 1.0f, std::string("…the ") + side + " end of the Dock stays put under the cursor");
+            dock_.testMouse(WM_MOUSELEAVE, 0);
+        }});
+    }
     section("dock-size");
     // 4в''. Размер Dock — за разделитель [M]: само нажатие размер не меняет (окно на время растёт — значки не прыгают),
     // курсор от края экрана — значки больше
@@ -1578,6 +1665,33 @@ void App::startSelfTest() {
     S.push_back({1200, [=]() mutable {
         check(testWindow_ && !IsIconic(testWindow_), "clicking it restores the window");
         check(!dock_.ownsWindow(testWindow_), "…and the thumbnail leaves the Dock");
+        if (testWindow_) DestroyWindow(testWindow_);
+        testWindow_ = nullptr;
+    }});
+    // [M] Программа просит внимания из фона (FlashWindowEx — так мигает и запрос UAC, оставшийся позади): значок подпрыгивает,
+    // даже если окно мигнуло сразу, как появилось (его ещё нет в Dock), и перестаёт, когда окно вышло вперёд
+    auto flashItem = [this](HWND w) {
+        const int i = dock_.testItemWithWindow(w, false);
+        const auto t = dock_.testInfo();
+        return std::pair{i, i >= 0 && i < (int)t.attention.size() && t.attention[(size_t)i]};
+    };
+    S.push_back({200, [=]() mutable {
+        const RECT& mr = dockMonitor_.rect;
+        testWindow_ = CreateWindowExW(0, L"TahoeShell.TestWindow", L"Тестовое окно TahoeShell", WS_OVERLAPPEDWINDOW, mr.left + 300,
+                                      mr.top + 200, 720, 450, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+        ShowWindow(testWindow_, SW_SHOWNOACTIVATE);
+        FLASHWINFO fi{sizeof(fi), testWindow_, FLASHW_ALL | FLASHW_TIMERNOFG, 0, 0};
+        FlashWindowEx(&fi);
+    }});
+    S.push_back({700, [=]() mutable {
+        const auto [i, bouncing] = flashItem(testWindow_);
+        note("flashing window: item " + std::to_string(i) + (GetForegroundWindow() == testWindow_ ? " (it is in front!)" : ""));
+        check(i >= 0, "a window flashing from the background is in the Dock");
+        check(bouncing, "…its icon bounces for attention (flashed right as it appeared)");
+        activateWindow(testWindow_);
+    }});
+    S.push_back({1500, [=]() mutable {
+        check(!flashItem(testWindow_).second, "…and stops bouncing once the window is in front");
         if (testWindow_) DestroyWindow(testWindow_);
         testWindow_ = nullptr;
     }});
