@@ -452,6 +452,50 @@ void App::startSelfTest() {
         check(pos != 4, "icon dragged out leaves its place (removed or moved to running apps)");
         note("dragged out: " + narrow(gone) + (pos < 0 ? " -> removed" : " -> stays as running app"));
     }});
+    // Dock сам ничего не закрепляет [M]: щелчок с дрожью руки по незакреплённому значку (запущенная программа) — не перенос,
+    // значок остаётся незакреплённым на своём месте; документ, отпущенный между значками, в Dock не встаёт
+    {
+        auto loose = std::make_shared<int>(-1);
+        auto before = std::make_shared<std::vector<std::wstring>>();
+        S.push_back({200, [=]() mutable {
+            auto t = dock_.testInfo();
+            *before = t.names;
+            *loose = -1;
+            for (size_t i = 0; i < t.names.size(); ++i)
+                if (!t.pinned[i] && t.names[i] != L"|" && t.icons[i].w > 4) { *loose = (int)i; break; }
+            if (*loose < 0) {
+                note("no running unpinned app in the Dock: the shaky-click check is skipped");
+                return;
+            }
+            note("unpinned app: " + narrow(t.names[*loose]));
+            dock_.testMouse(WM_LBUTTONDOWN, fracOf(*loose));
+        }});
+        S.push_back({60, [=]() mutable { if (*loose >= 0) dock_.testMouse(WM_MOUSEMOVE, fracOf(*loose), -8); }});
+        S.push_back({60, [=]() mutable { if (*loose >= 0) dock_.testMouse(WM_MOUSEMOVE, fracOf(*loose), -4); }});
+        S.push_back({60, [=]() mutable { if (*loose >= 0) dock_.testMouse(WM_LBUTTONUP, fracOf(*loose), -4); }});
+        S.push_back({600, [=]() mutable {
+            if (*loose < 0) return;
+            auto t = dock_.testInfo();
+            bool stillLoose = false;
+            for (size_t i = 0; i < t.names.size(); ++i)
+                if (t.names[i] == (*before)[*loose]) stillLoose = !t.pinned[i];
+            check(stillLoose, "a shaky click on an unpinned app does not pin it");
+            check(t.names == *before, "…and it stays where it was");
+            dock_.testMouse(WM_MOUSELEAVE, 0);
+        }});
+        S.push_back({100, [=]() mutable {
+            const std::wstring doc = L"C:\TahoeShell-selftest-no-such-file.json";
+            const size_t n = dock_.testInfo().names.size();
+            const DWORD over = dock_.testFileBetween(0, doc, false);
+            dock_.testFileBetween(0, doc, true);
+            check(over == DROPEFFECT_NONE && dock_.testInfo().names.size() == n,
+                  "a document dropped between Dock icons is not kept in the Dock (only apps and folders)");
+            const DWORD app = dock_.testFileBetween(0, L"C:\TahoeShell-selftest-no-such-app.exe", false);
+            dock_.testFileLeave();
+            check(app == DROPEFFECT_LINK, "…a program dragged between icons is still offered a place");
+            dock_.testMouse(WM_MOUSELEAVE, 0);
+        }});
+    }
     section("dock-autohide");
     // 4в. Автоскрытие
     S.push_back({100, [=]() mutable {

@@ -1726,6 +1726,17 @@ DWORD Dock::testFileOver(int index, bool drop) {
     return effect;
 }
 
+DWORD Dock::testFileBetween(int index, const std::wstring& file, bool drop) {
+    layout();
+    if (index < 0 || index >= (int)items_.size()) return DROPEFFECT_NONE;
+    const D2D1_POINT_2F c = toWindow(items_[(size_t)index]->slotRight, (platV0_ + platV1_) * 0.5f);
+    POINT p{(LONG)std::lround(c.x), (LONG)std::lround(c.y)};
+    ClientToScreen(hit_, &p);
+    const DWORD effect = externalDragOver(POINTL{p.x, p.y}, {file}, drop);
+    if (drop) externalDragLeave();
+    return effect;
+}
+
 int Dock::testItemWithWindow(HWND window, bool thumbnail) {
     for (size_t k = 0; k < items_.size(); ++k) {
         const DockItem& it = *items_[k];
@@ -1794,6 +1805,7 @@ Dock::TestInfo Dock::testInfo() {
     for (auto& it : items_) {
         t.names.push_back(it->kind == PinnedEntry::Kind::Separator ? L"|" : it->name());
         t.icons.push_back(it->visibleRect);
+        t.pinned.push_back(it->pinned);
     }
     return t;
 }
@@ -2236,6 +2248,16 @@ std::wstring extOf(const std::wstring& path) {
     return toLower(path.substr(dot));
 }
 
+// [M] Что можно оставить в Dock, бросив между значками: программы, их ярлыки и папки — как у Mac (документ слева от
+// разделителя не встаёт). Раньше закреплялся любой файл: у пользователя в Dock сам собой оказался en.json — файл,
+// который несли мимо Dock и отпустили над ним
+bool keepableInDock(const std::wstring& f) {
+    const DWORD attr = GetFileAttributesW(f.c_str());
+    if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY)) return true;
+    const std::wstring ext = extOf(f);
+    return ext == L".exe" || ext == L".lnk" || ext == L".appref-ms";
+}
+
 } // namespace
 
 DWORD Dock::externalDragOver(POINTL screen, const std::vector<std::wstring>& files, bool drop) {
@@ -2266,7 +2288,8 @@ DWORD Dock::externalDragOver(POINTL screen, const std::vector<std::wstring>& fil
     }
     markDirty();
     // Миниатюра свёрнутого окна файл не принимает (у Mac тоже) — над ней только ждут, пока окно развернётся
-    DWORD effect = !target                                        ? DROPEFFECT_LINK
+    const bool keepable = std::any_of(files.begin(), files.end(), keepableInDock);
+    DWORD effect = !target                                        ? (keepable ? DROPEFFECT_LINK : DROPEFFECT_NONE)
                    : target->kind == PinnedEntry::Kind::Window   ? DROPEFFECT_NONE
                    : target->kind == PinnedEntry::Kind::Trash || target->kind == PinnedEntry::Kind::Stack ? DROPEFFECT_MOVE
                                                                   : DROPEFFECT_COPY;
@@ -2304,13 +2327,14 @@ DWORD Dock::externalDragOver(POINTL screen, const std::vector<std::wstring>& fil
         std::wstring exe = target->entry.exe;
         if (!exe.empty() && fileExists(exe)) launchApp(exe, args);
         else for (auto& f : files) openShellPath(f);
-    } else {
+    } else if (keepable) {
         // Закрепить: программы, ярлыки, папки — место между иконками (среди закреплённых)
         int end = pinnedEnd();
         int k = 0;
         for (int j = 0; j < end; ++j)
             if (items_[j]->restX.value() < pu) k = j + 1;
         for (auto& f : files) {
+            if (!keepableInDock(f)) continue;
             auto item = std::make_unique<DockItem>();
             item->kind = PinnedEntry::Kind::App;
             item->pinned = true;
@@ -2497,6 +2521,13 @@ void Dock::startDrag(int index, POINT p) {
     DockItem* it = items_[index].get();
     dragItem_ = it;
     it->dragging = true;
+    dragWasPinned_ = it->pinned;
+    dragHomeNext_ = index + 1 < (int)items_.size() ? items_[(size_t)index + 1].get() : nullptr;
+    {
+        float v = 0;
+        fromWindow((float)pressPt_.x, (float)pressPt_.y, dragStartU_, v);
+    }
+    dragMaxShift_ = 0;
     it->press.setTarget(0.0, env_.cfg->motion().dock.press);
     dragGrab_ = POINT{(LONG)std::round(p.x - it->iconRect.cx()), (LONG)std::round(p.y - it->iconRect.cy())};
     POINT c{p.x - dragGrab_.x, p.y - dragGrab_.y};
@@ -2519,6 +2550,7 @@ void Dock::updateDrag(POINT p) {
     magnify_.setTarget(inside ? 1.0 : 0.0, inside ? env_.cfg->motion().dock.magnifyEnter : env_.cfg->motion().dock.magnifyExit);
     float pu = 0, pv = 0;
     fromWindow((float)p.x, (float)p.y, pu, pv);
+    dragMaxShift_ = std::max(dragMaxShift_, std::abs(pu - dragStartU_));
     const D2D1_POINT_2F h = toWindow(pu, (platV0_ + platV1_) * 0.5f);
     hoverX_ = h.x;
     hoverY_ = h.y;
@@ -2544,6 +2576,31 @@ void Dock::endDrag(POINT p) {
     const bool inside = dragInside(p) || !removable(*it);
     POINT screen = p;
     ClientToScreen(hit_, &screen);
+    // [M] Незакреплённый значок (запущенная программа, недавняя) закрепляется, только если его и правда перенесли — дальше
+    // половины места значка вдоль Dock. Раньше любой сдвиг больше 5 pt при щелчке (рука дрогнула) начинал перенос, значок
+    // переезжал к закреплённым и сохранялся в user.json — Dock «сам» закреплял программы
+    if (inside && !dragWasPinned_ && it->kind == PinnedEntry::Kind::App && dragMaxShift_ < pt(iconPt()) * 0.5f) {
+        auto self = std::find_if(items_.begin(), items_.end(), [it](auto& u) { return u.get() == it; });
+        if (self != items_.end()) {
+            std::unique_ptr<DockItem> moving = std::move(*self);
+            items_.erase(self);
+            auto home = std::find_if(items_.begin(), items_.end(), [this](auto& u) { return u.get() == dragHomeNext_; });
+            if (!dragHomeNext_ || home == items_.end()) home = items_.begin() + std::min((int)items_.size(), runningInsertIndex());
+            items_.insert(home, std::move(moving));
+        }
+        it->slot.setTarget(1.0, env_.cfg->motion().dock.slot);
+        if (landingItem_) landingItem_->landing = false;
+        landingItem_ = it;
+        it->landing = true;
+        layout();
+        POINT home{(LONG)std::lround(it->iconRect.cx()), (LONG)std::lround(it->iconRect.cy())};
+        ClientToScreen(hit_, &home);
+        ghost_.flyTo(home);
+        hovering_ = false;
+        magnify_.setTarget(0.0, env_.cfg->motion().dock.magnifyExit);
+        markDirty();
+        return; // список закреплённых не менялся — не сохраняем
+    }
     if (inside) {
         // Брошенное в Dock приложение закрепляется (как в macOS)
         it->pinned = true;
