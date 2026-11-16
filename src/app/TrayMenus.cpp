@@ -24,6 +24,10 @@ void App::trayPress(MenuBar* bar, bool inPopup, const TrayIcon& icon, bool right
     trayMenu_.bar = bar;
     trayMenu_.inPopup = inPopup;
     trayMenu_.icon = rect;
+    // [M] Правый щелчок в полосе: меню программ не Win32 после чтения пунктов отдают фокус прежнему окну (браузеру),
+    // программа на миг делает активным своё окно — полоса закрывалась, а наше меню оставалось висеть одно. Как у Mac:
+    // пока меню значка открыто (или его ждём), полоса держится; закрываются вместе (trayMenuClosed)
+    trayPopup_.holdForMenu(inPopup && right);
     const POINT anchor{rect.left, rect.bottom};
     // Меню не Win32 (Discord, Steam) выбранный пункт выполняет повтором щелчка — копия значка: повтор идёт из потока
     // меню трея, а список значков живёт в потоке интерфейса
@@ -112,6 +116,7 @@ void App::trayMenuClosed() {
     if (!trayMenu_.shown) return;
     trayMenu_.shown = false;
     if (trayMenu_.bar) trayMenu_.bar->setTrayActive(0);
+    if (trayMenu_.inPopup) trayPopup_.holdForMenu(false);
     // Выбран пункт программы — её меню закроет само выполнение; иначе (мимо, Esc, «Убрать из строки меню») — закрыть.
     // Пункт выполняется сразу после закрытия нашего меню — решаем, когда он уже выполнен
     PostMessageW(wnd_, WM_APP_NATIVEMENU, kOurMenuClosed, (LPARAM)trayMenu_.token);
@@ -119,7 +124,16 @@ void App::trayMenuClosed() {
 
 void App::onNativeMenu(WPARAM event, uint64_t token) {
     if (event == kOurMenuClosed) {
-        if (token == trayMenu_.token && !trayMenu_.chosen) nativeMenus_.cancel(token);
+        if (token != trayMenu_.token) return; // уже щёлкнули другой значок
+        if (!trayMenu_.chosen) nativeMenus_.cancel(token);
+        // Меню значка из полосы закрылось: выбран пункт (он уже выполнен) или щелчок мимо обоих — полоса тоже. Esc или
+        // щелчок по другому значку полосы (курсор над ней) — полоса остаётся, как подменю у Mac
+        POINT c{};
+        GetCursorPos(&c);
+        if (trayMenu_.inPopup && trayPopup_.isOpen() && (trayMenu_.chosen || !PtInRect(&trayPopup_.contentRect(), c))) {
+            TLOG("tray: bar closes with the icon menu%s", trayMenu_.chosen ? " (item chosen)" : "");
+            trayPopup_.hide();
+        }
         return;
     }
     using E = NativeMenus::Event;
@@ -128,6 +142,9 @@ void App::onNativeMenu(WPARAM event, uint64_t token) {
         if (e == E::Opened) nativeMenus_.cancel(token); // меню старого щелчка — уже не нужно
         return;
     }
+    // Нашего меню не будет (программа показала своё как есть, открыла окно, промолчала): полосу дальше держит её
+    // собственное меню на экране (TrayPopup::keepOpenFor); наше меню — держит до своего закрытия
+    if (e != E::Opened && e != E::Silent && !trayMenu_.shown) trayPopup_.holdForMenu(false);
     switch (e) {
     case E::Opened: {
         std::vector<NativeMenuItem> items;
@@ -136,6 +153,7 @@ void App::onNativeMenu(WPARAM event, uint64_t token) {
         std::vector<MenuItem> menu = trayMenuItems(items, {}, token);
         if (menu.empty()) {
             nativeMenus_.cancel(token);
+            if (!trayMenu_.shown) trayPopup_.holdForMenu(false);
             return;
         }
         TLOG("traymenu: app menu shown as ours (%zu items)", menu.size());
@@ -148,11 +166,17 @@ void App::onNativeMenu(WPARAM event, uint64_t token) {
         return;
     case E::Silent: {
         // Уже открыто другое меню (своё меню программы-оболочки, меню строки) — не мешаем
-        if (!trayMenu_.right || menus_.tracking()) return;
+        if (!trayMenu_.right || menus_.tracking()) {
+            if (!trayMenu_.shown) trayPopup_.holdForMenu(false);
+            return;
+        }
         // Правый щелчок, а программа не ответила ничем (значок программы, которая занята, закрылась без NIM_DELETE или
         // работает от администратора): своё меню — открыть её и убрать значок. Иначе значок было не убрать правым щелчком
         const TrayIcon* icon = trayHost_.find(trayMenu_.uid);
-        if (!icon) return;
+        if (!icon) {
+            trayPopup_.holdForMenu(false);
+            return;
+        }
         TLOG("traymenu: the app showed no menu — our own");
         std::vector<MenuItem> items;
         MenuItem open;

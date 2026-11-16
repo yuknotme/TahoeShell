@@ -1116,6 +1116,9 @@ bool App::init() {
     trayPopup_.onTrayPress = [this](const TrayIcon& icon, bool right, RECT cell) { trayPress(nullptr, true, icon, right, cell); };
     trayPopup_.onTrayRelease = [this](const TrayIcon& icon, bool right) { trayRelease(icon, right); };
     trayPopup_.onHidden = [this] {
+        trayPopup_.holdForMenu(false);
+        // Полоса закрылась — меню её значка вместе с ней, а не висит одно
+        if (trayMenu_.inPopup && trayMenu_.shown && menus_.tracking()) menus_.closeAll(true);
         for (auto& b : bars_) b->setStatusActive(MenuBar::Status::TrayMore, false);
     };
     // Щелчок в меню программы, открытом правым щелчком по её значку в полосе, — не «мимо»: полоса остаётся

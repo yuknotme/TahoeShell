@@ -290,6 +290,19 @@ void NativeMenus::hideWindow(HWND hwnd) {
     SetWindowPos(hwnd, nullptr, -32000, -32000, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
 }
 
+namespace {
+// Окно для журнала: класс и pid (кто стал активным, пока открыто меню программы)
+std::string describeWindow(HWND h) {
+    wchar_t cls[64] = L"";
+    if (h) GetClassNameW(h, cls, 64);
+    DWORD pid = 0;
+    if (h) GetWindowThreadProcessId(h, &pid);
+    char b[160];
+    sprintf_s(b, "[%s] pid %lu%s", narrow(cls).c_str(), pid, pid == GetCurrentProcessId() ? " (ours)" : "");
+    return b;
+}
+} // namespace
+
 void NativeMenus::handle(DWORD event, HWND hwnd, LONG idObject) {
     Capture& c = cap_;
     if (!c.token || c.done) return;
@@ -379,11 +392,14 @@ void NativeMenus::handle(DWORD event, HWND hwnd, LONG idObject) {
     }
     case EVENT_SYSTEM_MENUPOPUPEND:
         if (hwnd == c.menu && c.opened) {
-            TLOG("traymenu: app menu closed%s", path_.empty() ? " by itself" : "");
+            TLOG("traymenu: app menu closed%s, active window %s", path_.empty() ? " by itself" : "",
+                 describeWindow(GetForegroundWindow()).c_str());
             finish(Event::Closed);
         }
         return;
     case EVENT_SYSTEM_FOREGROUND:
+        // Меню Win32 закрывается, когда активным становится другое окно: кто это был — в журнал
+        if (c.opened) TLOG("traymenu: active window changed while the app menu is open: %s", describeWindow(hwnd).c_str());
         if (!c.menu && now <= c.until) {
             DWORD pid = 0;
             GetWindowThreadProcessId(hwnd, &pid);

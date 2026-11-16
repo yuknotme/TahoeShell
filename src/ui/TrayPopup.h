@@ -31,6 +31,11 @@ public:
     // Активным стало окно fg: это меню программы, открытое правым щелчком по её значку здесь (или её служебное окно, через
     // которое Windows показывает такое меню), — полоса остаётся открытой. Своё окно программы, другая программа — нет
     bool keepOpenFor(HWND fg) const;
+    // Открыто меню значка из полосы (наше меню с пунктами программы или её собственное, пока его ждём): полоса не
+    // закрывается ни от смены активного окна (меню программ отдают фокус прежнему окну), ни от щелчка по меню — как у
+    // Mac, меню значка и ряд значков закрываются вместе (App::trayMenuClosed)
+    void holdForMenu(bool on) { menuHold_ = on; }
+    bool heldForMenu() const { return isOpen() && menuHold_; }
 
     // Самопроверка
     int count() const { return (int)cells_.size(); }
@@ -70,6 +75,7 @@ private:
     bool pressedRight_ = false, pressedPin_ = false;
     DWORD rightPid_ = 0;          // чей значок нажали правой кнопкой (его меню не закрывает полосу)
     ULONGLONG rightAt_ = 0;
+    bool menuHold_ = false;       // holdForMenu
     // Двойной клик — как в Windows: второе нажатие на тот же значок в пределах GetDoubleClickTime и SM_CXDOUBLECLK
     uint64_t lastDownUid_ = 0;
     ULONGLONG lastDownAt_ = 0;

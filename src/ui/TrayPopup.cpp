@@ -333,7 +333,9 @@ bool TrayPopup::tickContent(double dt) {
 }
 
 bool TrayPopup::keepOpenFor(HWND fg) const {
-    if (!isOpen() || !rightPid_) return false;
+    if (!isOpen()) return false;
+    if (menuHold_) return true;
+    if (!rightPid_) return false;
     // [M] Программа на правый щелчок на миг делает активным временное окно и тут же его убирает (Steam, ChatGPT): к
     // проверке его уже нет — сразу после щелчка это не повод закрываться
     if (!fg || !IsWindow(fg)) return GetTickCount64() - rightAt_ <= 3000;
@@ -348,7 +350,9 @@ bool TrayPopup::keepOpenFor(HWND fg) const {
     // щелчка — любое такое окно
     const LONG style = GetWindowLongW(fg, GWL_STYLE), ex = GetWindowLongW(fg, GWL_EXSTYLE);
     const bool popup = (ex & WS_EX_TOOLWINDOW) || ((style & WS_POPUP) && (style & WS_CAPTION) != WS_CAPTION);
-    if (pid == rightPid_ && since <= 10000) return !IsWindowVisible(fg) || popup;
+    // Своё меню программы на экране (Qt — Telegram, меню от администратора) — сколько угодно, пока открыто
+    if (pid == rightPid_ && popup && IsWindowVisible(fg)) return true;
+    if (pid == rightPid_ && since <= 10000) return !IsWindowVisible(fg);
     return since <= 3000 && popup && GetWindowThreadProcessId(fg, nullptr) != GetCurrentThreadId();
 }
 

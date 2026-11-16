@@ -103,7 +103,7 @@ private:
     // панель задач по-прежнему держит кнопки значков, показанных на панели, и UI Automation может нажать такую кнопку,
     // а Explorer передаст программе клик тем сообщением, которое знает только он (в фоновом потоке: вызовы в чужой
     // процесс ждут ответа). Не вышло — открываем главное окно программы
-    void clickByExplorer(const TrayIcon& icon);
+    void clickByExplorer(const TrayIcon& icon, bool right = false);
     static bool activateApp(DWORD pid);
     bool removeDead();
     void ensureTopmost();
