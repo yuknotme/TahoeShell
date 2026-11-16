@@ -826,14 +826,20 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) out += "FAIL  the test app did not start\n";
         NotificationService notices;
         notices.start(nullptr, 0.5);
-        Notice found;
-        for (int i = 0; i < 160 && !found.id; ++i) {
+        Notice found, hero;
+        for (int i = 0; i < 160 && !(found.id && hero.id); ++i) {
             Sleep(50);
             for (const Notice& n : notices.current())
-                if (n.aumid == L"TahoeShell.ReplyTest") found = n;
+                if (n.aumid == L"TahoeShell.ReplyTest") (n.title == L"Hero chat" ? hero : found) = n;
         }
         notices.stop();
         out += std::string(found.id ? "PASS" : "FAIL") + "  the test app's notification is in the list\n";
+        // Картинки тоста: аватар (appLogoOverride) — фото отправителя, картинка в тексте и сверху (hero) — картинка сообщения
+        out += std::string(found.photoSide && found.photoRound ? "PASS" : "FAIL") + "  the avatar (appLogoOverride) is the sender photo\n";
+        out += std::string(found.pictureW == 320 && found.pictureH == 200 ? "PASS" : "FAIL") + "  the inline picture is read (" +
+               std::to_string(found.pictureW) + "x" + std::to_string(found.pictureH) + ")\n";
+        out += std::string(hero.pictureW == 360 && hero.pictureH == 180 && !hero.photoSide ? "PASS" : "FAIL") + "  the hero picture is read, not as a photo (" +
+               std::to_string(hero.pictureW) + "x" + std::to_string(hero.pictureH) + ")\n";
         if (found.id) {
             out += std::string(found.title == L"Test chat" && found.body == L"Tester: Reply to me" ? "PASS" : "FAIL") +
                    "  title and \"Sender: text\" (" + narrow(found.title) + " / " + narrow(found.body) + ")\n";

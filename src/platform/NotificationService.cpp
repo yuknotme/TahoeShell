@@ -271,6 +271,13 @@ void NotificationService::sync(bool initial) {
                     const std::wstring path = toastImagePath(image.src, n.aumid);
                     if (!path.empty() && noticePhotoFromFile(path, image.round, n) && !initial) TLOG("notifications: %u has a sender photo", id);
                 }
+                // Картинка сообщения (присланное фото, кадр из игры) — тоже сразу из файла. Адреса https:// не скачиваются:
+                // Windows сама их у программ без пакета не показывает, а запрос по адресу из чужого тоста — метка «прочитано»
+                const ToastImage pic = toastPicture(xml);
+                if (!pic.src.empty()) {
+                    const std::wstring path = toastImagePath(pic.src, n.aumid);
+                    if (!path.empty() && noticePictureFromFile(path, pictureMax_, n) && !initial) TLOG("notifications: %u has a picture", id);
+                }
                 fresh.push_back(std::move(n));
             } catch (...) {
             }
@@ -607,6 +614,19 @@ ToastImage toastImage(const std::string& xml) {
     return out;
 }
 
+ToastImage toastPicture(const std::string& xml) {
+    ToastImage out;
+    const auto bindings = tags(xml, "binding");
+    if (bindings.empty() || _wcsicmp(tagAttr(bindings.front(), "template").c_str(), L"ToastGeneric") != 0) return out; // у старых — значок
+    for (const std::string& img : tags(xml, "image")) {
+        const std::wstring src = tagAttr(img, "src"), place = tagAttr(img, "placement");
+        if (src.empty() || (!place.empty() && _wcsicmp(place.c_str(), L"hero") != 0 && _wcsicmp(place.c_str(), L"inline") != 0)) continue;
+        out.src = src;
+        break;
+    }
+    return out;
+}
+
 std::wstring toastImagePath(const std::wstring& src, const std::wstring& aumid) {
     auto starts = [&](const wchar_t* p) { return _wcsnicmp(src.c_str(), p, wcslen(p)) == 0; };
     std::wstring path;
@@ -729,6 +749,35 @@ void NotificationService::reply(const Notice& n, const std::wstring& text, HWND 
     }).detach();
 }
 
+bool noticePictureFromFile(const std::wstring& path, UINT maxSide, Notice& n) {
+    WIN32_FILE_ATTRIBUTE_DATA fa;
+    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fa) || (fa.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fa.nFileSizeHigh ||
+        fa.nFileSizeLow > (32u << 20))
+        return false;
+    ComPtr<IWICImagingFactory> wic;
+    ComPtr<IWICBitmapDecoder> dec;
+    ComPtr<IWICBitmapFrameDecode> frame;
+    ComPtr<IWICBitmapScaler> scaler;
+    ComPtr<IWICFormatConverter> conv;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)))) return false;
+    if (FAILED(wic->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec)) || FAILED(dec->GetFrame(0, &frame)))
+        return false;
+    UINT w = 0, h = 0;
+    if (FAILED(frame->GetSize(&w, &h)) || std::min(w, h) < 16) return false;
+    const double k = std::min(1.0, (double)maxSide / std::max(w, h));
+    const UINT sw = std::max(1u, (UINT)std::lround(w * k)), sh = std::max(1u, (UINT)std::lround(h * k));
+    if (FAILED(wic->CreateBitmapScaler(&scaler)) || FAILED(scaler->Initialize(frame.Get(), sw, sh, WICBitmapInterpolationModeHighQualityCubic))) return false;
+    if (FAILED(wic->CreateFormatConverter(&conv)) ||
+        FAILED(conv->Initialize(scaler.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)))
+        return false;
+    std::vector<uint8_t> px((size_t)sw * sh * 4);
+    if (FAILED(conv->CopyPixels(nullptr, sw * 4, (UINT)px.size(), px.data()))) return false;
+    n.picture = std::move(px);
+    n.pictureW = sw;
+    n.pictureH = sh;
+    return true;
+}
+
 std::string NotificationService::describe(uint32_t id, const std::wstring& aumid) {
     const std::string xml = toastPayload(id);
     const CLSID clsid = activatorFor(aumid);
@@ -743,6 +792,15 @@ std::string NotificationService::describe(uint32_t id, const std::wstring& aumid
         photo = narrow(image.src).substr(0, 200) + (image.round ? " (circle)" : "") + " -> " +
                 (path.empty() ? std::string("not a local file") : noticePhotoFromFile(path, image.round, probe) ? "ok" : "not loaded");
     }
+    const ToastImage pic = toastPicture(xml);
+    std::string picture = "-";
+    if (!pic.src.empty()) {
+        const std::wstring path = toastImagePath(pic.src, aumid);
+        Notice probe;
+        picture = narrow(pic.src).substr(0, 200) + " -> " +
+                  (path.empty() ? std::string("not a local file") : noticePictureFromFile(path, 360, probe) ? "ok" : "not loaded");
+    }
+    photo += " | picture " + picture;
     char line[2560];
     snprintf(line, sizeof(line), "%u | %s | payload %zu B | launch=\"%s\" | activationType=%s | activator %s | photo %s", id, narrow(aumid).c_str(), xml.size(),
              narrow(toastAttr(xml, "launch")).substr(0, 300).c_str(), narrow(toastAttr(xml, "activationType")).c_str(), narrow(guid).c_str(), photo.c_str());

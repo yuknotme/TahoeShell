@@ -19,6 +19,8 @@ struct Notice {
     std::vector<uint8_t> photo;       // фото отправителя из тоста (PBGRA, photoSide², квадрат из середины), если программа его кладёт
     UINT photoSide = 0;
     bool photoRound = false;          // программа просила круг (hint-crop="circle"); иначе — скруглённый квадрат
+    std::vector<uint8_t> picture;     // картинка сообщения из тоста (PBGRA, pictureW × pictureH, не больше pictureMax по стороне)
+    UINT pictureW = 0, pictureH = 0;
     bool canReply = false;            // в тосте поле ответа и кнопка к нему, у программы свой активатор COM (Telegram Desktop)
     std::wstring replyHint;           // подсказка поля ответа из тоста (placeHolderContent)
 };
@@ -37,6 +39,11 @@ struct ToastImage {
     bool round = false;
 };
 ToastImage toastImage(const std::string& xml);
+// Картинка самого сообщения: <image> ToastGeneric без placement (в тексте) или placement="hero" (крупно сверху) — не аватар
+// (appLogoOverride). Пусто — картинки нет
+ToastImage toastPicture(const std::string& xml);
+// Картинка из файла → n.picture, по большей стороне не больше maxSide px (пропорции — как есть)
+bool noticePictureFromFile(const std::wstring& path, UINT maxSide, Notice& n);
 // Строки текста тоста (непустые, по порядку) → заголовок и текст уведомления
 void noticeLines(const std::vector<std::wstring>& lines, Notice& n);
 // Текст в одну строку (баннер, строка списка): переводы строк сообщения — пробелами, иначе видна только первая
@@ -57,6 +64,7 @@ public:
     void start(HWND notify, double pollSeconds);
     void stop();
     void setPoll(double seconds);
+    void setPictureMax(UINT px) { pictureMax_ = std::max(16u, px); } // картинки сообщений — не больше по стороне
     bool available() const { return available_; }        // доступ есть
     bool alive() const { return alive_; }                 // поток сверки работает (самопроверка: переживает выкл./вкл.)
     void take(std::vector<Notice>& added, std::vector<uint32_t>& removed);
@@ -90,6 +98,7 @@ private:
     std::vector<uint32_t> removed_, toRemove_;
     std::vector<uint32_t> seen_;
     double poll_ = 3.0;
+    std::atomic<UINT> pictureMax_ = 360;
     bool quit_ = false, pending_ = false;
     std::atomic<bool> available_ = false, alive_ = false;
 };

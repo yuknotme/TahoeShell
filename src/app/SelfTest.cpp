@@ -5083,6 +5083,33 @@ void App::startSelfTest() {
         check(island_.testLog().find("notice") != std::string::npos && !island_.replying(), "no reply in the app — a click opens it right away");
         island_.testMouse(WM_MOUSELEAVE, -1, -1);
     }});
+    // Картинка сообщения [пользователь 16.11: «отправили картинку — в острове только текст»]: миниатюра справа в баннере,
+    // крупно под текстом в раскрытом (наведение)
+    S.push_back({600, [=]() mutable {
+        island_.testReset();
+        Notice n = longNotice(74, false);
+        n.body = L"Anna: Photo";
+        n.pictureW = 160;
+        n.pictureH = 100;
+        n.picture.assign((size_t)n.pictureW * n.pictureH * 4, 0);
+        for (size_t i = 0; i < n.picture.size(); i += 4) n.picture[i] = n.picture[i + 1] = 160, n.picture[i + 2] = 230, n.picture[i + 3] = 255;
+        island_.testNotice(n);
+    }});
+    S.push_back({700, [=]() mutable {
+        check(island_.view() == Island::View::Banner && island_.testPictures() >= 1, "a picture in a notification shows as a thumbnail in the banner");
+        islandShoot(L"island-notice-picture.png");
+    }});
+    S.push_back({300, [=]() mutable {
+        const POINT c = island_.testPoint("center");
+        island_.testMouse(WM_MOUSEMOVE, (float)c.x, (float)c.y);
+    }});
+    S.push_back({800, [=]() mutable {
+        const auto& th = cfg_.theme().island;
+        check(island_.testNoticeStage() == 1 && island_.testHeight() > th.bannerHeight + th.noticePictureGap + 60,
+              "the cursor stays on it — the picture shows large under the text (" + std::to_string((int)island_.testHeight()) + " pt)");
+        islandShoot(L"island-notice-picture-full.png");
+    }});
+    S.push_back({300, [=]() mutable { island_.testMouse(WM_MOUSELEAVE, -1, -1); }});
     S.push_back({900, [=]() mutable {
         island_.testReset();
         island_.showHud(Island::Hud::Volume, 0.6f, false, L"");

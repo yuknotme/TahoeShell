@@ -694,6 +694,29 @@ bool Island::drawPhoto(ID2D1DeviceContext* d2d, const Notice& n, ID2D1Bitmap1* a
     return true;
 }
 
+ID2D1Bitmap1* Island::pictureBitmap(const Notice& n) {
+    if (n.picture.empty() || !n.pictureW || !n.pictureH || n.picture.size() < (size_t)n.pictureW * n.pictureH * 4) return nullptr;
+    auto it = pictureCache_.find(n.id);
+    if (it == pictureCache_.end()) {
+        if (pictureCache_.size() > 24) pictureCache_.clear(); // нужны только видимым
+        it = pictureCache_.emplace(n.id, bitmap(n.picture, n.pictureW, n.pictureH)).first;
+    }
+    return it->second.Get();
+}
+
+void Island::drawPicture(ID2D1DeviceContext* d2d, const Notice& n, const RectF& r, float radius, float alpha) {
+    ID2D1Bitmap1* bmp = pictureBitmap(n);
+    if (!bmp || r.w < 1 || r.h < 1) return;
+    ComPtr<ID2D1RoundedRectangleGeometry> frame;
+    env_.dev->d2dFactory->CreateRoundedRectangleGeometry(D2D1::RoundedRect(D2D1::RectF(r.x, r.y, r.right(), r.bottom()), radius, radius), &frame);
+    const D2D1_SIZE_F sz = bmp->GetSize();
+    const float fit = std::max(r.w / sz.width, r.h / sz.height); // заполняя рамку, лишнее по краям — за ней
+    d2d->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), frame.Get()), nullptr);
+    d2d->DrawBitmap(bmp, D2D1::RectF(r.cx() - sz.width * fit * 0.5f, r.cy() - sz.height * fit * 0.5f, r.cx() + sz.width * fit * 0.5f, r.cy() + sz.height * fit * 0.5f),
+                    alpha, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+    d2d->PopLayer();
+}
+
 ID2D1Bitmap1* Island::fileIcon(const std::wstring& path) {
     const std::wstring key = L"file:" + path;
     if (auto it = iconCache_.find(key); it != iconCache_.end()) return it->second.Get();
@@ -823,12 +846,21 @@ float Island::noticeBodyHeight(const Notice& n) const {
     return lines * f.lineHeight;
 }
 
+float Island::noticePictureHeight(const Notice& n) const {
+    if (n.picture.empty() || !n.pictureW || !n.pictureH) return 0;
+    const auto& t = env_.cfg->theme().island;
+    const float tw = 2.0f * std::round(px(t.cardWidth) * 0.5f) - 2 * px(t.margin) - px(t.iconBanner) - px(12);
+    return std::round(std::min(tw * n.pictureH / (float)n.pictureW, px(t.noticePictureMaxHeight)));
+}
+
 float Island::noticeFullHeight(const Notice& n, int stage) const {
-    // Верх — как у баннера (значок и заголовок на тех же местах), текст ниже растёт вниз; снизу поле — как сверху у значка
+    // Верх — как у баннера (значок и заголовок на тех же местах), текст ниже растёт вниз, под ним — картинка сообщения;
+    // снизу поле — как сверху у значка
     const auto& t = env_.cfg->theme().island;
     const float bh = std::round(px(t.bannerHeight));
     const float pad = (bh - px(t.iconBanner)) * 0.5f;
-    float h = bh * 0.5f + px(1) + noticeBodyHeight(n) + pad;
+    const float pic = noticePictureHeight(n);
+    float h = bh * 0.5f + px(1) + noticeBodyHeight(n) + (pic > 0 ? px(t.noticePictureGap) + pic : 0.0f) + pad;
     if (stage >= 2) h += px(t.replyGap) + px(t.replyHeight);
     return std::max(bh, h);
 }
@@ -837,7 +869,8 @@ RectF Island::replyFieldRect(const RectF& r, const Notice& n) const {
     const auto& t = env_.cfg->theme().island;
     const float m = px(t.margin), is = px(t.iconBanner);
     const float bh = std::round(px(t.bannerHeight));
-    const float y = bh * 0.5f + px(1) + noticeBodyHeight(n) + px(t.replyGap);
+    const float pic = noticePictureHeight(n);
+    const float y = bh * 0.5f + px(1) + noticeBodyHeight(n) + (pic > 0 ? px(t.noticePictureGap) + pic : 0.0f) + px(t.replyGap);
     const float x = r.x + m + is + px(12);
     return RectF{x, y, r.right() - m - x, px(t.replyHeight)};
 }
@@ -2464,6 +2497,9 @@ void Island::drawBanner(ID2D1DeviceContext* d2d, const RectF& r, float q, int id
                 brush_->SetColor(white(t.secondary * a2));
                 d2d->DrawTextLayout(D2D1::Point2F(tx, cy + px(1)), lay.Get(), brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
             }
+            // Картинка сообщения — крупно под текстом, во всю его ширину [A iOS: раскрытое уведомление с фото]
+            if (const float ph = noticePictureHeight(n); ph > 0)
+                drawPicture(d2d, n, RectF{tx, cy + px(1) + bodyH + px(t.noticePictureGap), tw, ph}, px(t.noticePictureRadius), a2);
             if (stage >= 2) {
                 // Поле ответа [A iOS: ответ в уведомлении] — капсула светлее карточки, подсказка из тоста, справа — стрелка
                 // «отправить» цветом акцента (пока пусто — серая)
@@ -2496,18 +2532,28 @@ void Island::drawBanner(ID2D1DeviceContext* d2d, const RectF& r, float q, int id
             }
             break;
         }
+        // Картинка сообщения — миниатюрой справа, текст и время — левее неё [A iOS]
+        float thumbW = 0;
+        if (pictureBitmap(n)) {
+            const float ts = px(t.noticeThumb);
+            thumbW = ts + px(10);
+            drawPicture(d2d, n, RectF{r.right() - m - ts, cy - ts * 0.5f, ts, ts}, px(t.noticeThumbRadius), a2);
+        }
+        const float ctw = tw - thumbW;
         // Обновилось на месте — прежнее тает и уходит вверх, новое проявляется снизу (noticeSwap_, как подписи плеера)
         const float sw = noticeSwapId_ == b.id ? clamp01((float)noticeSwap_.value()) : 1.0f;
         const bool swapping = sw < 0.999f && !noticePrevTitle_.empty();
         const float oa = clamp01(1.0f - sw / t.titleSwapOut), na = swapping ? clamp01((sw - t.titleSwapIn) / (1.0f - t.titleSwapIn)) : 1.0f;
         const float ody = -px(t.titleSwapRise) * sw, ndy = swapping ? px(t.titleSwapRise) * (1 - sw) : 0.0f;
         if (swapping) {
-            text(d2d, noticePrevTitle_, tx, cy - px(18) + ody, tw - timeW - px(4), t.bannerTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a1 * oa));
-            text(d2d, noticePrevBody_, tx, cy + px(1) + ody, tw, t.bannerBody, DWRITE_FONT_WEIGHT_REGULAR, white(t.secondary * a2 * oa), true);
+            text(d2d, noticePrevTitle_, tx, cy - px(18) + ody, ctw - timeW - px(4), t.bannerTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a1 * oa));
+            text(d2d, noticePrevBody_, tx, cy + px(1) + ody, ctw, t.bannerBody, DWRITE_FONT_WEIGHT_REGULAR, white(t.secondary * a2 * oa), true);
         }
-        text(d2d, title, tx, cy - px(18) + ndy, tw - timeW - px(4), t.bannerTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a1 * na));
-        text(d2d, agoText(n.time), r.right() - m - timeW, cy - px(17), timeW, t.captionSize, DWRITE_FONT_WEIGHT_REGULAR, white(t.tertiary * a1), false, TextAlign::Trailing);
-        text(d2d, preview && !n.body.empty() ? noticeOneLine(n.body) : n.app, tx, cy + px(1) + ndy, tw, t.bannerBody, DWRITE_FONT_WEIGHT_REGULAR, white(t.secondary * a2 * na), true);
+        text(d2d, title, tx, cy - px(18) + ndy, ctw - timeW - px(4), t.bannerTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a1 * na));
+        text(d2d, agoText(n.time), r.right() - m - thumbW - timeW, cy - px(17), timeW, t.captionSize, DWRITE_FONT_WEIGHT_REGULAR, white(t.tertiary * a1), false,
+             TextAlign::Trailing);
+        text(d2d, preview && !n.body.empty() ? noticeOneLine(n.body) : n.app, tx, cy + px(1) + ndy, ctw, t.bannerBody, DWRITE_FONT_WEIGHT_REGULAR,
+             white(t.secondary * a2 * na), true);
         break;
     }
     case BannerKind::Download: {
