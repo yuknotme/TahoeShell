@@ -262,6 +262,7 @@ public:
     TestInfo testInfo();
     // fractionX — доля длины плашки вдоль Dock; msg — WM_MOUSEMOVE / WM_MOUSELEAVE / WM_RBUTTONUP / WM_LBUTTONDOWN …
     void testMouse(UINT msg, float fractionX, float dyPt = 0); // dyPt — дальше от края экрана, чем центр плашки, на столько pt
+    void testMousePx(UINT msg, int x, int y); // точка окна Dock как есть: курсор стоит на одном пикселе
     void testEdge(bool touching);                               // курсор у кромки экрана (автоскрытие)
     // Файл из Проводника над значком index (середина сквиркла; drop — отпустили) и уход с Dock — без настоящей мыши
     DWORD testFileOver(int index, bool drop = false);

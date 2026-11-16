@@ -1419,19 +1419,8 @@ void Dock::layout() {
     const float R = std::max(1.0f, t.influenceTiles * slot);
     float uc = 0, vc = 0;
     fromWindow(hoverX_, hoverY_, uc, vc);
-    auto G = [R](float x) {
-        if (std::abs(x) >= R) return std::copysign(R * 0.5f, x);
-        return x * 0.5f + R / (2.0f * (float)kPi) * std::sin((float)kPi * x / R);
-    };
-    auto X = [&](float u) { return u + k * G(u - uc); };
 
-    const float platterH = pt(icon + 2 * padV);
-    // Автоскрытие уводит весь Dock за край экрана
-    const float hideShift = (layoutHide_ >= 0 ? layoutHide_ : (float)hide_.value()) *
-                            (platterH + pt(t.bottomMargin) + pt(env_.cfg->glass().shadowRadius) + 2);
-    const float platV0 = pt(t.bottomMargin) - hideShift; // край плашки у края экрана
-    const float iconBase = platV0 + pt(padV);            // ближний к краю экрана край видимой иконки
-
+    // Места значков «в покое» — до увеличения: край ряда нужен, чтобы ограничить курсор (ниже)
     float u = restLeft;
     float minEdge = 1e9f, maxEdge = -1e9f;
     const SpringParams& move = env_.cfg->motion().dock.slot;
@@ -1446,9 +1435,32 @@ void Dock::layout() {
         } else {
             it.restX.setTarget(target, move);
         }
-        float c = (float)it.restX.value();
+        const float c = (float)it.restX.value();
         minEdge = std::min(minEdge, c - widths[i] * 0.5f);
         maxEdge = std::max(maxEdge, c + widths[i] * 0.5f);
+    }
+    if (items_.empty()) minEdge = maxEdge = (axisFrom_ + axisTo_) * 0.5f;
+    // [M] Курсор на поле плашки за крайним значком — как на внешнем краю этого значка. Без этого край плашки
+    // уезжал к середине (X(край) = край + k·G(край − курсор) > край), из-под курсора: курсор вне Dock → увеличение
+    // гаснет → край возвращается под курсор → снова увеличение — Dock дёргался на крайних пикселях. С ограничением
+    // край ряда стоит на месте покоя, Dock растёт только в сторону от курсора — как на Mac
+    uc = std::clamp(uc, minEdge, maxEdge);
+    auto G = [R](float x) {
+        if (std::abs(x) >= R) return std::copysign(R * 0.5f, x);
+        return x * 0.5f + R / (2.0f * (float)kPi) * std::sin((float)kPi * x / R);
+    };
+    auto X = [&](float u) { return u + k * G(u - uc); };
+
+    const float platterH = pt(icon + 2 * padV);
+    // Автоскрытие уводит весь Dock за край экрана
+    const float hideShift = (layoutHide_ >= 0 ? layoutHide_ : (float)hide_.value()) *
+                            (platterH + pt(t.bottomMargin) + pt(env_.cfg->glass().shadowRadius) + 2);
+    const float platV0 = pt(t.bottomMargin) - hideShift; // край плашки у края экрана
+    const float iconBase = platV0 + pt(padV);            // ближний к краю экрана край видимой иконки
+
+    for (size_t i = 0; i < items_.size(); ++i) {
+        auto& it = *items_[i];
+        const float c = (float)it.restX.value();
         float a = X(c - widths[i] * 0.5f), b = X(c + widths[i] * 0.5f);
         it.slotLeft = a;
         it.slotRight = b;
@@ -1463,7 +1475,6 @@ void Dock::layout() {
         it.iconRect = RectF{it.visibleRect.cx() - tile * 0.5f, it.visibleRect.cy() - tile * 0.5f, tile, tile};
     }
     const float extra = pt(padH) - gapPx * 0.5f;
-    if (items_.empty()) minEdge = maxEdge = (axisFrom_ + axisTo_) * 0.5f;
     platU0_ = std::round(X(minEdge) - extra);
     platU1_ = std::round(X(maxEdge) + extra);
     platV0_ = platV0;
@@ -1793,6 +1804,11 @@ void Dock::testMouse(UINT msg, float fractionX, float dyPt) {
     const int x = (int)std::round(p.x), y = (int)std::round(p.y);
     WPARAM keys = (msg == WM_MOUSEMOVE && pressIndex_ >= 0) ? MK_LBUTTON : 0;
     onHitMessage(msg, keys, MAKELPARAM(x, y));
+}
+
+void Dock::testMousePx(UINT msg, int x, int y) {
+    layout();
+    onHitMessage(msg, 0, MAKELPARAM(x, y));
 }
 
 void Dock::requestSnapshot(std::wstring path, std::function<void()> done) {

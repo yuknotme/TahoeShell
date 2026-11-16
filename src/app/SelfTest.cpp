@@ -742,6 +742,49 @@ void App::startSelfTest() {
         auto t = info("dock bottom again");
         check(t.platter.w > t.platter.h * 2 && dock_.platterTop() > 0, "the Dock returns to the bottom");
     }});
+    // Край Dock: курсор стоит на крайнем пикселе плашки (слева и справа) — Dock увеличивается один раз и стоит спокойно,
+    // без «дрожи» (увеличение не уводит край из-под курсора). Курсор не двигается: те же WM_MOUSEMOVE в одну точку,
+    // как система шлёт их при смене формы окна под курсором
+    for (int end = 0; end < 2; ++end) {
+        auto at = std::make_shared<POINT>();
+        auto samples = std::make_shared<std::vector<std::pair<float, float>>>(); // (край плашки под курсором, увеличение)
+        const char* side = end == 0 ? "left" : "right";
+        S.push_back({100, [=]() mutable {
+            dock_.testMouse(WM_MOUSELEAVE, 0);
+        }});
+        S.push_back({1500, [=]() mutable { // Dock только что вернулся вниз — значки ещё расходятся по местам
+            const auto t = dock_.testInfo();
+            const float cy = t.platter.y + t.platter.h * 0.5f;
+            *at = end == 0 ? POINT{(LONG)std::ceil(t.platter.x), (LONG)cy} : POINT{(LONG)std::ceil(t.platter.right()) - 1, (LONG)cy};
+            samples->clear();
+            dock_.testMousePx(WM_MOUSEMOVE, at->x, at->y);
+        }});
+        for (int k = 0; k < 14; ++k)
+            S.push_back({40, [=]() mutable {
+                dock_.testMousePx(WM_MOUSEMOVE, at->x, at->y);
+                const auto t = dock_.testInfo();
+                samples->push_back({end == 0 ? t.platter.x : t.platter.right(), t.magnify});
+            }});
+        S.push_back({20, [=]() mutable {
+            bool under = true, rising = true;
+            float lo = 1e9f, hi = -1e9f;
+            for (size_t i = 0; i < samples->size(); ++i) {
+                const float e = (*samples)[i].first;
+                lo = std::min(lo, e);
+                hi = std::max(hi, e);
+                under &= end == 0 ? e <= (float)at->x + 0.5f : e >= (float)at->x + 0.5f;
+                if (i > 0) rising &= (*samples)[i].second >= (*samples)[i - 1].second - 0.001f;
+            }
+            std::string seq;
+            for (auto& [e, m] : *samples) seq += " " + std::to_string((int)std::lround(e)) + "/" + std::to_string((int)std::lround(m * 100));
+            note(std::string("dock ") + side + " edge pixel " + std::to_string(at->x) + ": edge/magnify%" + seq);
+            check(under, std::string("cursor on the ") + side + " edge pixel stays over the Dock while it magnifies");
+            check(rising && !samples->empty() && samples->back().second > 0.9f,
+                  std::string("…magnification on the ") + side + " edge pixel grows once and holds (no jitter)");
+            check(hi - lo <= 1.0f, std::string("…the ") + side + " end of the Dock stays put under the cursor");
+            dock_.testMouse(WM_MOUSELEAVE, 0);
+        }});
+    }
     section("dock-size");
     // 4в''. Размер Dock — за разделитель [M]: само нажатие размер не меняет (окно на время растёт — значки не прыгают),
     // курсор от края экрана — значки больше
