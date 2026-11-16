@@ -1,8 +1,13 @@
 #include "platform/IslandSources.h"
 #include "core/Log.h"
 
+#include <audiopolicy.h>
+#include <mmdeviceapi.h>
 #include <shlobj.h>
 #include <tlhelp32.h>
+
+#include <atomic>
+#include <set>
 
 namespace tahoe {
 
@@ -252,6 +257,152 @@ void DownloadWatcher::worker() {
 
 // ─── микрофон и камера ───
 
+namespace {
+
+// Перемены устройств записи и их сессий → событие потоку PrivacyWatcher (тот перечитывает всё сам: регистрировать и снимать
+// подписки внутри этих вызовов Core Audio нельзя)
+class MicEvents : public IMMNotificationClient, public IAudioSessionNotification, public IAudioSessionEvents {
+public:
+    explicit MicEvents(HANDLE ev) : ev_(ev) {}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override {
+        if (riid == IID_IUnknown || riid == __uuidof(IMMNotificationClient)) *out = static_cast<IMMNotificationClient*>(this);
+        else if (riid == __uuidof(IAudioSessionNotification)) *out = static_cast<IAudioSessionNotification*>(this);
+        else if (riid == __uuidof(IAudioSessionEvents)) *out = static_cast<IAudioSessionEvents*>(this);
+        else {
+            *out = nullptr;
+            return E_NOINTERFACE;
+        }
+        AddRef();
+        return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs_; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG r = --refs_;
+        if (!r) delete this;
+        return r;
+    }
+    // Устройства
+    HRESULT STDMETHODCALLTYPE OnDefaultDeviceChanged(EDataFlow, ERole, LPCWSTR) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR, DWORD) override { return deviceChanged(); }
+    HRESULT STDMETHODCALLTYPE OnDeviceAdded(LPCWSTR) override { return deviceChanged(); }
+    HRESULT STDMETHODCALLTYPE OnDeviceRemoved(LPCWSTR) override { return deviceChanged(); }
+    HRESULT STDMETHODCALLTYPE OnPropertyValueChanged(LPCWSTR, const PROPERTYKEY) override { return S_OK; }
+    // Сессии
+    HRESULT STDMETHODCALLTYPE OnSessionCreated(IAudioSessionControl*) override { return changed(); }
+    HRESULT STDMETHODCALLTYPE OnStateChanged(AudioSessionState) override { return changed(); }
+    HRESULT STDMETHODCALLTYPE OnSessionDisconnected(AudioSessionDisconnectReason) override { return changed(); }
+    HRESULT STDMETHODCALLTYPE OnSimpleVolumeChanged(float, BOOL, LPCGUID) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnDisplayNameChanged(LPCWSTR, LPCGUID) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnIconPathChanged(LPCWSTR, LPCGUID) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnChannelVolumeChanged(DWORD, float[], DWORD, LPCGUID) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnGroupingParamChanged(LPCGUID, LPCGUID) override { return S_OK; }
+
+    std::atomic<bool> devices{true}; // список устройств записи перечитать
+
+private:
+    HRESULT changed() {
+        SetEvent(ev_);
+        return S_OK;
+    }
+    HRESULT deviceChanged() {
+        devices = true;
+        return changed();
+    }
+    HANDLE ev_;
+    std::atomic<ULONG> refs_{1};
+};
+
+} // namespace
+
+// Кто сейчас пишет с микрофона: активные сессии записи (AudioSessionStateActive) на всех включённых устройствах записи.
+// Живёт в потоке PrivacyWatcher (MTA); подписки — только оттуда
+class PrivacyWatcher::MicSessions {
+public:
+    bool start(HANDLE ev) {
+        if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator_)))) return false;
+        events_ = new MicEvents(ev);
+        enumerator_->RegisterEndpointNotificationCallback(events_);
+        return true;
+    }
+    ~MicSessions() {
+        clear();
+        if (enumerator_ && events_) enumerator_->UnregisterEndpointNotificationCallback(events_);
+        if (events_) events_->Release();
+    }
+    std::vector<DWORD> active() {
+        std::vector<DWORD> out;
+        if (!enumerator_) return out;
+        if (events_->devices.exchange(false)) rebuild();
+        std::set<std::wstring> seen;
+        for (auto& m : managers_) {
+            ComPtr<IAudioSessionEnumerator> list;
+            int n = 0;
+            if (FAILED(m->GetSessionEnumerator(&list)) || FAILED(list->GetCount(&n))) continue;
+            for (int i = 0; i < n; ++i) {
+                ComPtr<IAudioSessionControl> c;
+                ComPtr<IAudioSessionControl2> c2;
+                if (FAILED(list->GetSession(i, &c)) || FAILED(c.As(&c2))) continue;
+                std::wstring key;
+                if (LPWSTR id = nullptr; SUCCEEDED(c2->GetSessionInstanceIdentifier(&id)) && id) {
+                    key = id;
+                    CoTaskMemFree(id);
+                }
+                // Подписка на перемены состояния — один раз на сессию (начала / перестала писать, закрылась)
+                if (!key.empty()) {
+                    seen.insert(key);
+                    if (!watched_.count(key) && SUCCEEDED(c->RegisterAudioSessionNotification(events_))) watched_[key] = c;
+                }
+                AudioSessionState st = AudioSessionStateInactive;
+                if (FAILED(c->GetState(&st)) || st != AudioSessionStateActive) continue;
+                if (c2->IsSystemSoundsSession() == S_OK) continue;
+                DWORD pid = 0;
+                if (FAILED(c2->GetProcessId(&pid)) || !pid || pid == GetCurrentProcessId()) continue;
+                if (std::find(out.begin(), out.end(), pid) == out.end()) out.push_back(pid);
+            }
+        }
+        for (auto it = watched_.begin(); it != watched_.end();) {
+            if (seen.count(it->first)) {
+                ++it;
+                continue;
+            }
+            it->second->UnregisterAudioSessionNotification(events_);
+            it = watched_.erase(it);
+        }
+        return out;
+    }
+
+private:
+    void rebuild() {
+        clear();
+        ComPtr<IMMDeviceCollection> devs;
+        UINT n = 0;
+        if (FAILED(enumerator_->EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE, &devs)) || FAILED(devs->GetCount(&n))) return;
+        for (UINT i = 0; i < n; ++i) {
+            ComPtr<IMMDevice> dev;
+            ComPtr<IAudioSessionManager2> mgr;
+            if (FAILED(devs->Item(i, &dev)) ||
+                FAILED(dev->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(mgr.GetAddressOf()))))
+                continue;
+            // Уведомления о новых сессиях приходят, только если список уже запрашивали (так устроен Core Audio)
+            ComPtr<IAudioSessionEnumerator> list;
+            mgr->GetSessionEnumerator(&list);
+            mgr->RegisterSessionNotification(events_);
+            managers_.push_back(mgr);
+        }
+        TLOG("privacy: capture devices %u", n);
+    }
+    void clear() {
+        for (auto& [key, c] : watched_) c->UnregisterAudioSessionNotification(events_);
+        watched_.clear();
+        for (auto& m : managers_) m->UnregisterSessionNotification(events_);
+        managers_.clear();
+    }
+    ComPtr<IMMDeviceEnumerator> enumerator_;
+    MicEvents* events_ = nullptr;
+    std::vector<ComPtr<IAudioSessionManager2>> managers_;
+    std::map<std::wstring, ComPtr<IAudioSessionControl>> watched_;
+};
+
 void PrivacyWatcher::start(HWND notify) {
     notify_ = notify;
     stop_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
@@ -270,7 +421,7 @@ PrivacyWatcher::State PrivacyWatcher::state() {
     return state_;
 }
 
-PrivacyWatcher::State PrivacyWatcher::scan(std::vector<DWORD>& pids) {
+PrivacyWatcher::State PrivacyWatcher::scan(std::vector<DWORD>& pids, MicSessions* mic) {
     State s;
     pids.clear();
     // [M] 02.11.2026: программа, закрытая без отметки конца (обновилась, упала), остаётся «работающей» навсегда — старая
@@ -337,6 +488,18 @@ PrivacyWatcher::State PrivacyWatcher::scan(std::vector<DWORD>& pids) {
     };
     scanKey(L"microphone", s.mic);
     scanKey(L"webcam", s.camera);
+    // Сессии записи Core Audio — микрофон и там, где Windows журнал не ведёт
+    if (mic)
+        for (DWORD pid : mic->active()) {
+            s.mic = true;
+            ++s.recording;
+            if (std::find(pids.begin(), pids.end(), pid) == pids.end()) pids.push_back(pid);
+            auto it = std::find_if(running.begin(), running.end(), [&](const auto& r) { return r.second == pid; });
+            if (it == running.end()) continue;
+            std::wstring app = it->first.substr(it->first.find_last_of(L'\\') + 1);
+            const bool known = std::any_of(s.apps.begin(), s.apps.end(), [&](const std::wstring& a) { return _wcsicmp(a.c_str(), app.c_str()) == 0; });
+            if (!known) s.apps.push_back(app);
+        }
     return s;
 }
 
@@ -347,6 +510,12 @@ void PrivacyWatcher::worker() {
                       KEY_NOTIFY | KEY_READ, &root) != ERROR_SUCCESS)
         return;
     HANDLE ev = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    HANDLE audioEv = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    const bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
+    {
+    MicSessions mic;
+    const bool micOk = com && mic.start(audioEv);
+    if (!micOk) TLOG("privacy: Core Audio unavailable");
     // Процессы «работающих» программ без пакета: ждём и их выхода. Прежде проверка «exe ещё запущен» шла только при перемене
     // в реестре — программа упала во время звонка (отметки конца нет), и точка микрофона горела, пока реестр не изменится
     // [аудит 09.11]. Не больше MAXIMUM_WAIT_OBJECTS − 2 (событие реестра и stop_): остальные дождёмся при следующем обходе
@@ -361,18 +530,23 @@ void PrivacyWatcher::worker() {
         if (arm && RegNotifyChangeKeyValue(root, TRUE, REG_NOTIFY_CHANGE_LAST_SET | REG_NOTIFY_CHANGE_NAME, ev, TRUE) != ERROR_SUCCESS) break;
         arm = false;
         std::vector<DWORD> pids;
-        State s = scan(pids);
+        State s = scan(pids, micOk ? &mic : nullptr);
         bool changed;
         {
             std::lock_guard lock(mutex_);
             changed = s.mic != state_.mic || s.camera != state_.camera || s.apps != state_.apps;
             state_ = s;
         }
-        if (changed) PostMessageW(notify_, WM_APP_PRIVACY, 0, 0);
+        if (changed) {
+            std::wstring who;
+            for (const auto& a : s.apps) who += (who.empty() ? L"" : L", ") + a;
+            TLOG("privacy: mic %d camera %d [%s] core audio %d", (int)s.mic, (int)s.camera, narrow(who).c_str(), s.recording);
+            PostMessageW(notify_, WM_APP_PRIVACY, 0, 0);
+        }
         closeProcs();
         bool gone = false; // процесс вышел между снимком списка и OpenProcess — обойти ещё раз
         for (DWORD pid : pids) {
-            if (procs.size() >= (size_t)(MAXIMUM_WAIT_OBJECTS - 2)) break;
+            if (procs.size() >= (size_t)(MAXIMUM_WAIT_OBJECTS - 3)) break;
             HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, pid);
             if (!h) {
                 gone |= GetLastError() == ERROR_INVALID_PARAMETER;
@@ -391,16 +565,19 @@ void PrivacyWatcher::worker() {
             continue;
         }
         retries = 0;
-        std::vector<HANDLE> waits{ev, stop_};
+        std::vector<HANDLE> waits{ev, stop_, audioEv};
         waits.insert(waits.end(), procs.begin(), procs.end());
         const DWORD w = WaitForMultipleObjects((DWORD)waits.size(), waits.data(), FALSE, INFINITE);
         if (w == WAIT_OBJECT_0) arm = true;
-        else if (w < WAIT_OBJECT_0 + 2 || w >= WAIT_OBJECT_0 + (DWORD)waits.size()) break; // stop_ или ошибка
+        else if (w == WAIT_OBJECT_0 + 1 || w >= WAIT_OBJECT_0 + (DWORD)waits.size()) break; // stop_ или ошибка
         // Программа пишет начало и конец несколькими значениями подряд (и вышедшая — тоже может дописать) — дождаться, пока
         // успокоится
         if (WaitForSingleObject(stop_, 120) == WAIT_OBJECT_0) break;
     }
     closeProcs();
+    } // mic — до CoUninitialize
+    if (com) CoUninitialize();
+    CloseHandle(audioEv);
     CloseHandle(ev);
     RegCloseKey(root);
 }

@@ -60,20 +60,26 @@ private:
 };
 
 // Микрофон и камера сейчас работают (CapabilityAccessManager: у программы начало использования без конца). Изменения
-// реестра — RegNotifyChangeKeyValue в своём потоке, без опроса; WM_APP_PRIVACY окну notify
+// реестра — RegNotifyChangeKeyValue в своём потоке, без опроса; WM_APP_PRIVACY окну notify.
+// Микрофон — ещё и по Core Audio: активная сессия записи на любом устройстве записи (события сессий, без опроса). На втором
+// ПК пользователя Windows журнал CapabilityAccessManager не вела (16.11: звонок в Telegram и Discord — записей нет)
 class PrivacyWatcher {
 public:
     struct State {
         bool mic = false, camera = false;
         std::vector<std::wstring> apps; // кто (имя exe или пакета)
+        int recording = 0;              // из них — процессов с активной сессией записи Core Audio (для журнала)
     };
     void start(HWND notify);
     void stop();
     State state();
 
+    class MicSessions; // сессии записи Core Audio (IslandSources.cpp)
+
 private:
     void worker();
-    State scan(std::vector<DWORD>& pids); // pids — процессы «работающих» программ без пакета (ждать их выхода)
+    // pids — процессы «работающих» программ без пакета и тех, что пишут с микрофона (ждать их выхода)
+    State scan(std::vector<DWORD>& pids, MicSessions* mic);
     HWND notify_ = nullptr;
     std::thread thread_;
     HANDLE stop_ = nullptr;
