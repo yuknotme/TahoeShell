@@ -251,12 +251,12 @@ void NotificationService::sync(bool initial) {
                 auto binding = visual.GetBinding(wn::KnownNotificationBindings::ToastGeneric());
                 if (!binding && visual.Bindings().Size() > 0) binding = visual.Bindings().GetAt(0); // старый шаблон (ToastImageAndText…)
                 if (binding) {
-                    int i = 0;
+                    std::vector<std::wstring> lines;
                     for (const auto& t : binding.GetTextElements()) {
                         std::wstring text = t.Text().c_str();
-                        if (i++ == 0) n.title = text;
-                        else n.body += (n.body.empty() ? L"" : L"\n") + text;
+                        if (!text.empty()) lines.push_back(std::move(text)); // пустые — места под необязательную строку
                     }
+                    noticeLines(lines, n);
                 }
                 if (n.title.empty() && n.body.empty()) continue;
                 // Фото отправителя: Windows его через список не отдаёт — адрес из самого тоста (база уведомлений), файл —
@@ -292,6 +292,36 @@ void NotificationService::sync(bool initial) {
     } catch (const winrt::hresult_error& e) {
         TLOG("notifications: read failed 0x%08x", (unsigned)e.code());
     }
+}
+
+std::wstring noticeOneLine(const std::wstring& s) {
+    std::wstring out;
+    out.reserve(s.size());
+    for (wchar_t c : s) {
+        if (c == L'\r') continue;
+        if (c == L'\n') {
+            if (!out.empty() && out.back() != L' ') out += L' ';
+            continue;
+        }
+        out += c;
+    }
+    return out;
+}
+
+void noticeLines(const std::vector<std::wstring>& lines, Notice& n) {
+    n.title.clear();
+    n.body.clear();
+    if (lines.empty()) return;
+    n.title = lines[0];
+    // Три строки — заголовок, кто, что: Telegram Desktop в группе кладёт «группа», «имя отправителя», «текст» (в личном
+    // чате средняя пустая). В одну строку баннера — «Имя: текст», как сообщения групп на iPhone; раньше в баннер попадало
+    // только имя (вторая строка текста не видна)
+    size_t from = 1;
+    if (lines.size() >= 3) {
+        n.body = lines[1] + L": " + lines[2];
+        from = 3;
+    }
+    for (size_t i = from; i < lines.size(); ++i) n.body += (n.body.empty() ? L"" : L"\n") + lines[i];
 }
 
 // ───────────────────────── нажатие на уведомление ─────────────────────────

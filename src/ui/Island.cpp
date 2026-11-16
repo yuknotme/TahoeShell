@@ -2080,7 +2080,7 @@ void Island::testNotice(const Notice& in) {
                 const bool mid = noticeSwapId_ == b.id && !noticeSwap_.resting() && noticeSwap_.value() < t.titleSwapIn;
                 if (!mid) {
                     noticePrevTitle_ = b.notice.title.empty() ? b.notice.app : b.notice.title;
-                    noticePrevBody_ = t.notifyPreview && !b.notice.body.empty() ? b.notice.body : b.notice.app;
+                    noticePrevBody_ = t.notifyPreview && !b.notice.body.empty() ? noticeOneLine(b.notice.body) : b.notice.app;
                     noticeSwap_.setEpsilon(0.002);
                     noticeSwap_.snap(0);
                 }

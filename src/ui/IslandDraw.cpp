@@ -1392,7 +1392,7 @@ void Island::drawHeroNotice(ID2D1DeviceContext* d2d, const std::function<void(fl
     const float right = lerp(s.right() - m * k0, rr.right() - px(8), p);
     const float ks = lerp(k0, 13.0f / 14.0f, p), kb = lerp(k0, 12.0f / 13.0f, p);
     const std::wstring title = n.title.empty() ? n.app : n.title;
-    const std::wstring body = t.notifyPreview && !n.body.empty() ? n.body : n.app;
+    const std::wstring body = t.notifyPreview && !n.body.empty() ? noticeOneLine(n.body) : n.app;
     const float titleY = cy - lerp(px(18) * k0, px(17), p), bodyY = cy + lerp(px(1) * k0, px(1), p);
     paint(px(env_.cfg->theme().island.heroNoticeBlur) * std::sin(3.14159265f * p), [&] {
         ID2D1Bitmap1* app = appIcon(n);
@@ -2119,7 +2119,7 @@ void Island::drawNoticesPage(ID2D1DeviceContext* d2d, const RectF& r, float q) {
         const bool preview = t.notifyPreview;
         const std::wstring title = row.n.title.empty() ? row.n.app : row.n.title;
         text(d2d, title, tx, rr.cy() - px(17), tw, t.rowTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a));
-        text(d2d, preview && !row.n.body.empty() ? row.n.body : row.n.app, tx, rr.cy() + px(1), bw, t.rowSubtitle, DWRITE_FONT_WEIGHT_REGULAR, white(t.secondary * a));
+        text(d2d, preview && !row.n.body.empty() ? noticeOneLine(row.n.body) : row.n.app, tx, rr.cy() + px(1), bw, t.rowSubtitle, DWRITE_FONT_WEIGHT_REGULAR, white(t.secondary * a));
         // «×» сменяет время — растворением [аудит 05.11: подменялось в кадр]
         if (hv > 0.01f) {
             const RectF c = rowCloseRect(rr);
@@ -2412,7 +2412,7 @@ void Island::drawBanner(ID2D1DeviceContext* d2d, const RectF& r, float q, int id
         }
         text(d2d, title, tx, cy - px(18) + ndy, tw - timeW - px(4), t.bannerTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a1 * na));
         text(d2d, agoText(n.time), r.right() - m - timeW, cy - px(17), timeW, t.captionSize, DWRITE_FONT_WEIGHT_REGULAR, white(t.tertiary * a1), false, TextAlign::Trailing);
-        text(d2d, preview && !n.body.empty() ? n.body : n.app, tx, cy + px(1) + ndy, tw, t.bannerBody, DWRITE_FONT_WEIGHT_REGULAR, white(t.secondary * a2 * na), true);
+        text(d2d, preview && !n.body.empty() ? noticeOneLine(n.body) : n.app, tx, cy + px(1) + ndy, tw, t.bannerBody, DWRITE_FONT_WEIGHT_REGULAR, white(t.secondary * a2 * na), true);
         break;
     }
     case BannerKind::Download: {

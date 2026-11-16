@@ -5042,6 +5042,16 @@ void App::startSelfTest() {
               "a banner that arrives while the previous one leaves keeps the banner size (" + std::to_string((int)island_.testHeight()) + " pt high)");
         islandShoot(L"island-banner-badge.png");
     }});
+    // Строки тоста → заголовок и текст: группа Telegram Desktop — «группа», «отправитель», «текст» (текст был не виден)
+    S.push_back({100, [=]() mutable {
+        Notice g, p, m;
+        noticeLines({L"Group", L"Anna", L"See you at 8"}, g);
+        noticeLines({L"Anna", L"See you at 8"}, p);
+        noticeLines({L"Anna", L"line one\nline two"}, m);
+        check(g.title == L"Group" && g.body == L"Anna: See you at 8", "a Telegram group message: title is the group, text is \"Sender: message\"");
+        check(p.title == L"Anna" && p.body == L"See you at 8", "a private message: title is the sender, text is the message");
+        check(noticeOneLine(m.body) == L"line one line two", "a multi-line message reads on one banner line");
+    }});
     // Игра во весь экран (окно без рамки): строка меню уехала — уведомление всё равно баннером поверх, как у iPhone, и остров
     // над ней; новая песня во время игры не копится до её конца
     S.push_back({300, [=]() mutable {

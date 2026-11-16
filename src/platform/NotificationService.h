@@ -28,6 +28,10 @@ struct ToastImage {
     bool round = false;
 };
 ToastImage toastImage(const std::string& xml);
+// Строки текста тоста (непустые, по порядку) → заголовок и текст уведомления
+void noticeLines(const std::vector<std::wstring>& lines, Notice& n);
+// Текст в одну строку (баннер, строка списка): переводы строк сообщения — пробелами, иначе видна только первая
+std::wstring noticeOneLine(const std::wstring& s);
 // Адрес картинки → файл: file:///…, путь на диске, ms-appdata:/// упакованной программы. Сеть и ms-appx (картинки из
 // установки программы — её же значок, не фото) — пусто
 std::wstring toastImagePath(const std::wstring& src, const std::wstring& aumid);
