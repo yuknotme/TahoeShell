@@ -1183,7 +1183,7 @@ void App::startSelfTest() {
               "test tray app started (separate process, like a real program)");
     }});
     S.push_back({1500, [=]() mutable {
-        check(trayAppIcon(1) && trayAppIcon(2), "its two icons reached our tray");
+        check(trayAppIcon(1) && trayAppIcon(2) && trayAppIcon(3), "its three icons reached our tray");
         check(rightClickTrayApp(1), "right click on its icon");
     }});
     S.push_back({900, [=]() mutable {
@@ -1245,6 +1245,61 @@ void App::startSelfTest() {
         if (p && p->count() > 0) note("first item: " + narrow(p->item(0).title));
         shoot(L"tray-menu-silent", "m");
         menus_.closeAll(false);
+    }});
+    // Правый щелчок в полосе под шевроном. [M] Пользователь: «закрывает раскрытый трей и остаётся менюшка с функциями
+    // приложений» — меню программ отдают фокус прежнему окну (браузеру), полоса закрывалась от смены активного окна.
+    // Теперь полоса держится, пока открыто меню значка, и закрывается вместе с ним
+    auto countIn = [](const std::string& s, const char* what) {
+        int n = 0;
+        for (size_t at = s.find(what); at != std::string::npos; at = s.find(what, at + 1)) ++n;
+        return n;
+    };
+    auto returned101 = std::make_shared<int>(0);
+    auto rightClickInBar = [this, trayAppIcon](UINT id) {
+        const TrayIcon* icon = trayAppIcon(id);
+        if (!icon || bars_.empty()) return false;
+        if (!trayPopup_.isOpen()) toggleTrayPopup(bars_.front().get());
+        const RECT c = trayPopup_.contentRect();
+        const RECT r{c.left + 8, c.top + 4, c.left + 32, c.top + 28};
+        const POINT at{(r.left + r.right) / 2, r.bottom};
+        trayPress(nullptr, true, *icon, true, r);
+        trayHost_.mouse(*icon, WM_RBUTTONDOWN, at);
+        trayHost_.mouse(*icon, WM_RBUTTONUP, at);
+        trayRelease(*icon, true);
+        return true;
+    };
+    S.push_back({300, [=]() mutable {
+        *returned101 = countIn(readTrayLog(), "returned 101");
+        check(rightClickInBar(1), "right click on its icon in the hidden icons bar");
+    }});
+    S.push_back({900, [=]() mutable {
+        check(menus_.tracking() && trayPopup_.isOpen(), "the bar: its menu shows as ours, the bar stays open");
+        // Как меню программы, вернувшее фокус браузеру: активным стало обычное окно другой программы
+        const RECT& mr = dockMonitor_.rect;
+        HWND other = CreateWindowExW(WS_EX_NOACTIVATE, L"TahoeShell.TestWindow", L"Другое окно", WS_OVERLAPPEDWINDOW, mr.left + 300,
+                                     mr.top + 300, 400, 300, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+        ShowWindow(other, SW_SHOWNOACTIVATE);
+        if (tracker_.onForeground) tracker_.onForeground(other);
+        check(trayPopup_.isOpen() && menus_.tracking(), "…another window becoming active closes neither the bar nor the menu");
+        shoot(L"tray-bar-menu", "m");
+        DestroyWindow(other);
+        menus_.testKey(VK_DOWN);
+        menus_.testKey(VK_RETURN);
+    }});
+    S.push_back({1000, [=]() mutable {
+        check(countIn(readTrayLog(), "returned 101") > *returned101, "…choosing an item runs the app's command");
+        check(!menus_.tracking() && !trayPopup_.isOpen(), "…and the bar closes together with the menu");
+        check(rightClickInBar(3), "an old-protocol icon (no NIM_SETVERSION, menu without SetForegroundWindow) in the bar");
+    }});
+    S.push_back({900, [=]() mutable {
+        MenuPanel* p = menus_.panelAt(0);
+        check(menus_.tracking() && p && p->count() >= 9 && p->item(0).title == L"Открыть окно",
+              "…its menu (WM_RBUTTONUP, old format) shows as ours with all items");
+        trayPopup_.hide();
+    }});
+    S.push_back({900, [=]() mutable {
+        check(!menus_.tracking(), "…the bar closing closes its icon menu too");
+        check(readTrayLog().find("returned3 0") != std::string::npos, "…and the app's hidden menu (nothing chosen)");
         if (HWND w = FindWindowW(L"TahoeShell.TestTrayApp", nullptr)) PostMessageW(w, WM_CLOSE, 0, 0);
     }});
     S.push_back({900, [=]() mutable {
@@ -1255,7 +1310,7 @@ void App::startSelfTest() {
             trayApp->hProcess = nullptr;
         }
         trayCheck();
-        check(!trayAppIcon(1) && !trayAppIcon(2), "the app's icons leave with it");
+        check(!trayAppIcon(1) && !trayAppIcon(2) && !trayAppIcon(3), "the app's icons leave with it");
     }});
 
     section("tray-foreign");
@@ -1323,6 +1378,94 @@ void App::startSelfTest() {
         }});
     }
     S.push_back({100, [=]() mutable { note("apps with a non-Win32 tray menu checked: " + std::to_string(*foreignShown)); }});
+    // Все остальные значки трея этого ПК (пользователь: «на некоторых программах правая кнопка не показывает меню»):
+    // правый щелчок из полосы под шевроном, что показалось — в журнал; меню закрывается Esc (наше — нашей клавишей,
+    // меню программы, показанное как есть, — Esc его окну). Пункты не выбираются, программы не закрываются
+    auto survey = std::make_shared<std::vector<uint64_t>>();
+    auto surveyIcon = [this](uint64_t uid) { return trayHost_.find(uid); };
+    S.push_back({200, [=]() mutable {
+        survey->clear();
+        for (const TrayIcon& i : trayHost_.icons()) {
+            const size_t slash = i.exePath.find_last_of(L'\\');
+            const std::wstring exe = i.exePath.substr(slash == std::wstring::npos ? 0 : slash + 1);
+            if (!i.shown() || i.pid == GetCurrentProcessId() || exe == L"tahoeshell.exe" || exe == L"discord.exe" ||
+                exe == L"steam.exe" || exe == L"eartrumpet.exe")
+                continue;
+            survey->push_back(i.uid);
+        }
+        note("other tray icons to right-click: " + std::to_string(survey->size()));
+    }});
+    constexpr int kSurveyMax = 16;
+    auto surveyMenus = std::make_shared<int>(0);
+    for (int k = 0; k < kSurveyMax; ++k) {
+        S.push_back({300, [=]() mutable {
+            if (k >= (int)survey->size() || bars_.empty()) return;
+            const TrayIcon* icon = surveyIcon((*survey)[k]);
+            if (!icon) return;
+            menus_.closeAll(false);
+            if (!trayPopup_.isOpen()) toggleTrayPopup(bars_.front().get());
+            const RECT c = trayPopup_.contentRect();
+            const RECT r{c.left + 8, c.top + 4, c.left + 32, c.top + 28};
+            const POINT at{(r.left + r.right) / 2, r.bottom};
+            trayPress(nullptr, true, *icon, true, r);
+            trayHost_.mouse(*icon, WM_RBUTTONDOWN, at);
+            trayHost_.mouse(*icon, WM_RBUTTONUP, at);
+            trayRelease(*icon, true);
+        }});
+        S.push_back({1500, [=]() mutable {
+            if (k >= (int)survey->size()) return;
+            const TrayIcon* icon = surveyIcon((*survey)[k]);
+            if (!icon) return;
+            const size_t slash = icon->exePath.find_last_of(L'\\');
+            const std::string name = narrow(icon->exePath.substr(slash == std::wstring::npos ? 0 : slash + 1)) + " '" +
+                                     narrow(icon->tip.substr(0, icon->tip.find_first_of(L"\r\n"))) + "'";
+            MenuPanel* p = menus_.panelAt(0);
+            if (menus_.tracking() && p) {
+                std::string titles;
+                for (int i = 0; i < p->count(); ++i) {
+                    const MenuItem& it = p->item(i);
+                    titles += (it.separator ? std::string("—") : narrow(it.title)) + (it.enabled ? "" : " (grey)") + " | ";
+                }
+                note(name + ": our menu — " + titles);
+                ++*surveyMenus;
+                check(trayPopup_.isOpen(), name + ": the bar stays open while its menu is open");
+                menus_.testKey(VK_ESCAPE);
+                return;
+            }
+            // Меню программы как есть (нарисовано ей, от администратора, Qt) — Esc его окну
+            HWND fg = GetForegroundWindow();
+            DWORD pid = 0;
+            if (fg) GetWindowThreadProcessId(fg, &pid);
+            HWND menu = FindWindowW(L"#32768", nullptr);
+            DWORD menuPid = 0;
+            if (menu) GetWindowThreadProcessId(menu, &menuPid);
+            if (menu && IsWindowVisible(menu) && menuPid == icon->pid) {
+                note(name + ": its own Win32 menu shown as is");
+                PostMessageW(menu, WM_KEYDOWN, VK_ESCAPE, 0);
+                PostMessageW(menu, WM_KEYUP, VK_ESCAPE, 0);
+            } else if (fg && pid == icon->pid) {
+                wchar_t cls[64] = L"";
+                GetClassNameW(fg, cls, 64);
+                note(name + ": its own window/menu is active [" + narrow(cls) + "]");
+                const LONG st = GetWindowLongW(fg, GWL_STYLE);
+                if ((st & WS_POPUP) && (st & WS_CAPTION) != WS_CAPTION) {
+                    PostMessageW(fg, WM_KEYDOWN, VK_ESCAPE, 0);
+                    PostMessageW(fg, WM_KEYUP, VK_ESCAPE, 0);
+                }
+            } else {
+                note(name + ": no menu seen (app quiet, elevated or its menu is elsewhere)");
+            }
+        }});
+        S.push_back({700, [=]() mutable {
+            if (k >= (int)survey->size()) return;
+            check(!menus_.tracking(), "survey " + std::to_string(k) + ": our menu closes");
+        }});
+    }
+    S.push_back({1600, [=]() mutable {
+        if (trayPopup_.isOpen()) trayPopup_.hide();
+        note("other tray icons whose menu showed as ours: " + std::to_string(*surveyMenus) + " of " + std::to_string(survey->size()));
+        check(nativeMenus_.testConcealed() == 0, "after the survey no app menu stays hidden (regions removed)");
+    }});
 
     section("taskbar");
     // [M] Бета-тестер: Windows «откатывает» автоскрытие панели задач — спрятанная панель снова держит место внизу, и

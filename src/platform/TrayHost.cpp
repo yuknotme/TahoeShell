@@ -172,8 +172,11 @@ LRESULT CALLBACK TrayHost::wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_COPYDATA && g_host && g_host->hwnd_ == hwnd)
         return g_host->onCopyData(reinterpret_cast<HWND>(wp), reinterpret_cast<COPYDATASTRUCT*>(lp));
     if (msg == kMsgExplorerClicked && g_host && g_host->hwnd_ == hwnd) {
-        if (wp) {
+        if (wp == 1) {
             TLOG("tray: clicked by explorer (pid %u)", (unsigned)lp);
+        } else if (wp == 2) {
+            // Правый щелчок: меню не открылось — окно не открываем, на правый щелчок без меню наше меню (App, Silent)
+            TLOG("tray: explorer could not open its menu (pid %u)", (unsigned)lp);
         } else {
             const bool ok = activateApp((DWORD)lp);
             TLOG("tray: explorer has no button for it (pid %u) — %s", (unsigned)lp, ok ? "opened its window" : "no window to open");
@@ -461,9 +464,12 @@ void TrayHost::mouse(const TrayIcon& icon, UINT msg, POINT anchor) {
     if (!icon.callback) {
         // Программа так и не сообщила, каким сообщением передавать ей клики (значок подобран, а заново она его не
         // зарегистрировала): нажимаем его руками Explorer, иначе открываем её окно
+        // [M] Правый щелчок раньше нажимал кнопку Explorer как левый (Invoke): меню программы не открывалось, вместо него —
+        // её окно. Теперь правый — меню кнопки (ShowContextMenu)
         if (up) {
-            TLOG("tray: click %s — the app gave no click message, asking explorer", describe(icon).c_str());
-            clickByExplorer(icon);
+            const bool right = msg == WM_RBUTTONUP;
+            TLOG("tray: click %s %s — the app gave no click message, asking explorer", right ? "right" : "left", describe(icon).c_str());
+            clickByExplorer(icon, right);
         }
         return;
     }
@@ -477,7 +483,9 @@ void TrayHost::mouse(const TrayIcon& icon, UINT msg, POINT anchor) {
 namespace {
 
 // Кнопка значка в скрытой панели задач Explorer по подписи; true — нажата. Вызывается в фоновом потоке (MTA)
-bool invokeExplorerButton(HWND tray, const std::wstring& tip) {
+// right — меню значка: ShowContextMenu (IUIAutomationElement3) — XAML панели задач открывает его как от правого щелчка,
+// программе уходит её WM_CONTEXTMENU / WM_RBUTTONUP. Левый — Invoke
+bool invokeExplorerButton(HWND tray, const std::wstring& tip, bool right) {
     HWND bridge = FindWindowExW(tray, nullptr, L"Windows.UI.Composition.DesktopWindowContentBridge", nullptr);
     if (!bridge || tip.empty()) return false;
     ComPtr<IUIAutomation> uia;
@@ -514,24 +522,30 @@ bool invokeExplorerButton(HWND tray, const std::wstring& tip) {
             best = e;
         }
     }
+    if (!best) return false;
+    if (right) {
+        ComPtr<IUIAutomationElement3> e3;
+        return SUCCEEDED(best.As(&e3)) && e3 && SUCCEEDED(e3->ShowContextMenu());
+    }
     ComPtr<IUIAutomationInvokePattern> invoke;
     return best && SUCCEEDED(best->GetCurrentPatternAs(UIA_InvokePatternId, IID_PPV_ARGS(&invoke))) && invoke && SUCCEEDED(invoke->Invoke());
 }
 
 } // namespace
 
-void TrayHost::clickByExplorer(const TrayIcon& icon) {
+void TrayHost::clickByExplorer(const TrayIcon& icon, bool right) {
     AllowSetForegroundWindow(icon.pid); // программа откроет своё окно поверх всех
+    const WPARAM failed = right ? 2 : 0;
     HWND tray = explorerTray();
     if (!tray || !hwnd_) {
-        PostMessageW(hwnd_, kMsgExplorerClicked, 0, icon.pid);
+        PostMessageW(hwnd_, kMsgExplorerClicked, failed, icon.pid);
         return;
     }
-    std::thread([tray, host = hwnd_, tip = icon.tip, pid = icon.pid] {
+    std::thread([tray, host = hwnd_, tip = icon.tip, pid = icon.pid, right, failed] {
         const bool mta = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
-        const bool ok = invokeExplorerButton(tray, tip);
+        const bool ok = invokeExplorerButton(tray, tip, right);
         if (mta) CoUninitialize();
-        PostMessageW(host, kMsgExplorerClicked, ok ? 1 : 0, pid);
+        PostMessageW(host, kMsgExplorerClicked, ok ? 1 : failed, pid);
     }).detach();
 }
 

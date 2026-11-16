@@ -2,7 +2,9 @@
 // platform/NativeMenus). Отдельный процесс — как настоящая программа: оболочка своё меню не перехватывает.
 // Значок 1 по правому щелчку показывает меню Win32 (TrackPopupMenu с TPM_RETURNCMD): пункт с сочетанием, серый,
 // подменю, которое наполняется в WM_INITMENUPOPUP (как у многих программ), с галочкой; выбор пишет в журнал
-// «returned <команда>». Значок 2 на щелчки не отвечает — у него оболочка покажет своё меню. Выход — WM_CLOSE окну
+// «returned <команда>». Значок 2 на щелчки не отвечает — у него оболочка покажет своё меню. Значок 3 — старый протокол
+// (без NIM_SETVERSION: wParam — номер значка, lParam — WM_RBUTTONUP) и меню без SetForegroundWindow (так делают многие
+// программы; меню тогда не активно), выбор пишет «returned3 <команда>». Выход — WM_CLOSE окну
 // TahoeShell.TestTrayApp или через минуту сам
 #include "common.h"
 
@@ -25,7 +27,7 @@ void logLine(const char* line) {
     }
 }
 
-void addIcon(HWND hwnd, UINT id, const wchar_t* tip) {
+void addIcon(HWND hwnd, UINT id, const wchar_t* tip, bool v4 = true) {
     NOTIFYICONDATAW nid{sizeof(nid)};
     nid.hWnd = hwnd;
     nid.uID = id;
@@ -34,12 +36,13 @@ void addIcon(HWND hwnd, UINT id, const wchar_t* tip) {
     nid.hIcon = LoadIconW(nullptr, id == 1 ? IDI_APPLICATION : IDI_INFORMATION);
     wcscpy_s(nid.szTip, tip);
     Shell_NotifyIconW(NIM_ADD, &nid);
+    if (!v4) return;
     nid.uVersion = NOTIFYICON_VERSION_4;
     Shell_NotifyIconW(NIM_SETVERSION, &nid);
 }
 
 void removeIcons(HWND hwnd) {
-    for (UINT id : {1u, 2u}) {
+    for (UINT id : {1u, 2u, 3u}) {
         NOTIFYICONDATAW nid{sizeof(nid)};
         nid.hWnd = hwnd;
         nid.uID = id;
@@ -47,7 +50,7 @@ void removeIcons(HWND hwnd) {
     }
 }
 
-void showMenu(HWND hwnd, POINT at) {
+void showMenu(HWND hwnd, POINT at, bool foreground = true, const char* tag = "returned") {
     HMENU menu = CreatePopupMenu();
     AppendMenuW(menu, MF_STRING, 101, L"&Открыть окно\tCtrl+O");
     AppendMenuW(menu, MF_STRING | MF_GRAYED, 102, L"Серый пункт");
@@ -57,10 +60,10 @@ void showMenu(HWND hwnd, POINT at) {
     AppendMenuW(menu, MF_STRING | MF_CHECKED, 103, L"С галочкой");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, 104, L"Выход...");
-    SetForegroundWindow(hwnd); // как делают программы трея — иначе меню не закрывается щелчком мимо
+    if (foreground) SetForegroundWindow(hwnd); // как делают программы трея — иначе меню не закрывается щелчком мимо
     const int r = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, 0, hwnd, nullptr);
     char line[64];
-    sprintf_s(line, "returned %d", r);
+    sprintf_s(line, "%s %d", tag, r);
     logLine(line);
     PostMessageW(hwnd, WM_NULL, 0, 0);
     DestroyMenu(menu);
@@ -70,6 +73,14 @@ void showMenu(HWND hwnd, POINT at) {
 LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case kCallback: {
+        // Значок 3 — старый протокол: wParam — номер, lParam — событие мыши; точка — курсор, как у таких программ
+        if (wp == 3 && lp == WM_RBUTTONUP) {
+            POINT c{};
+            GetCursorPos(&c);
+            showMenu(hwnd, c, false, "returned3");
+            return 0;
+        }
+        if (wp == 3) return 0;
         // Версия 4: LOWORD(lParam) — событие, HIWORD — номер значка, wParam — точка привязки
         const UINT event = LOWORD(lp), id = HIWORD(lp);
         if (id == 1 && event == WM_CONTEXTMENU) showMenu(hwnd, POINT{(short)LOWORD(wp), (short)HIWORD(wp)});
@@ -107,6 +118,7 @@ int runTestTrayApp(const std::wstring& logPath) {
     if (!hwnd) return 1;
     addIcon(hwnd, 1, L"Проверка меню трея");
     addIcon(hwnd, 2, L"Молчаливый значок");
+    addIcon(hwnd, 3, L"Старый протокол", false);
     logLine("ready");
     SetTimer(hwnd, 1, 60000, nullptr);
     MSG m;
