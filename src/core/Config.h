@@ -703,6 +703,9 @@ struct IslandTheme {
     bool media = true, notifications = true, notifyPreview = true, shelf = true, shelfPersist = true, timer = true, hudVolume = true,
          hudKeyboard = true, downloads = true, screenshots = true, charging = true, privacy = true, split = true, sounds = true,
          peekOnTrackChange = true;
+    // Ответ из острова (в тосте есть поле «Ответить», у программы активатор — Telegram Desktop): первое нажатие на баннер —
+    // поле ответа, второе — открыть чат; выключено — нажатие сразу открывает программу
+    bool notifyReply = true;
     // Замена системного: баннеры уведомлений Windows выключаются у программ (ShowBanner = 0, с откатом), клавиши громкости
     // и музыки обрабатывает оболочка — индикатор громкости и медиа-панель Windows не появляются
     bool replaceBanners = true, replaceVolumeOsd = true;
@@ -734,6 +737,9 @@ struct IslandTheme {
     // высота по странице). Ширина у баннеров и карточек одна — баннер раскрывается в карточку только вниз
     float cardWidth = 330;
     float bannerHeight = 72;
+    // Уведомление под курсором раскрывается: текст целиком, не больше noticeLines строк; с полем ответа (replyHeight, над
+    // ним replyGap, угол replyRadius) — ниже на него
+    float noticeLines = 5, replyHeight = 32, replyGap = 10, replyRadius = 16;
     float chargeWidth = 330;  // «Зарядка»: капсула по содержимому, не шире
     float chargeHeight = 30;
     float chargeBattery = 24; // и батарейка в ней
@@ -935,6 +941,10 @@ struct IslandTheme {
         f("hudGap", hudGap);
         f("cardWidth", cardWidth);
         f("bannerHeight", bannerHeight);
+        f("noticeLines", noticeLines);
+        f("replyHeight", replyHeight);
+        f("replyGap", replyGap);
+        f("replyRadius", replyRadius);
         f("chargeWidth", chargeWidth);
         f("chargeHeight", chargeHeight);
         f("chargeBattery", chargeBattery);

@@ -9,6 +9,7 @@
 #include "render/IconTile.h"
 
 #include <chrono>
+#include <cwctype>
 #include <mmsystem.h>
 #include <shellapi.h>
 
@@ -21,6 +22,7 @@ constexpr UINT_PTR kTimerHover = 1, kTimerLeave = 2, kTimerGone = 4, kTimerWave 
 // Разбудить кадр в назначенный миг вместо кадров подряд: конец паузы бегущей строки, кнопка плеера посерела (13 — DragOut,
 // 14–15 — плашка «вживую»)
 constexpr UINT_PTR kTimerMarquee = 16, kTimerCtlOff = 17;
+constexpr UINT_PTR kTimerCaret = 19; // мигание курсора в поле ответа (18 — kTimerLogo)
 constexpr UINT kVerifyMs = 700; // проверка «остров сверху и ловит мышь» — когда форма уже улеглась
 
 UINT ms(double seconds) { return (UINT)std::max(1.0, seconds * 1000.0); }
@@ -151,8 +153,10 @@ Island::Shape Island::shapeFor(View v, int sub) const {
     case View::Banner: {
         const Banner* b = nullptr;
         for (const Banner& x : banners_)
-            if (x.id == sub) b = &x;
+            if (x.id == sub % kStageStride) b = &x;
         const BannerKind k = b ? b->kind : BannerKind::Notice;
+        if (b && k == BannerKind::Notice && sub / kStageStride > 0)
+            return Shape{even(t.cardWidth), std::round(noticeFullHeight(b->notice, sub / kStageStride)), px(t.radiusNotice)};
         if (k == BannerKind::Charging || k == BannerKind::LowBattery) {
             // «Зарядка» — не баннер, а капсула (как у iPhone): по содержимому
             const float h = std::round(px(t.chargeHeight));
@@ -290,6 +294,7 @@ float Island::bannerScale() const {
     // уезжали из своих кругов [M запись 04.11 14:40]
     const Banner* b = view_ == View::Banner ? bannerById(sub_) : nullptr;
     if (!b || (b->kind != BannerKind::Notice && b->kind != BannerKind::Track)) return 1.0f;
+    if (sub_ / kStageStride > 0) return 1.0f; // раскрытое уведомление уже выросло — само по себе
     return 1.0f + env_.cfg->theme().island.bannerHoverGrow * std::max(0.0f, (float)hover_.value());
 }
 
@@ -467,7 +472,7 @@ Island::View Island::wantedView(int& sub) const {
         // Уведомление — поверх игры или видео во весь экран, как у iPhone: окно острова фокус не берёт (WS_EX_NOACTIVATE,
         // SWP_NOACTIVATE), ввод игры не трогает. Раскрыть его над игрой нельзя (openExpanded), нажатие — откроет программу
         if (!banners_.empty() && overFullscreen(banners_.front().kind)) {
-            sub = banners_.front().id;
+            sub = banners_.front().id + (noticeStageId_ == banners_.front().id ? noticeStage_ : 0) * kStageStride;
             return View::Banner;
         }
         return View::None;
@@ -482,7 +487,7 @@ Island::View Island::wantedView(int& sub) const {
         return View::Hud;
     }
     if (!banners_.empty()) {
-        sub = banners_.front().id;
+        sub = banners_.front().id + (noticeStageId_ == banners_.front().id ? noticeStage_ : 0) * kStageStride;
         return View::Banner;
     }
     if (primary() != Act::None) return View::Compact;
@@ -1257,7 +1262,7 @@ bool Island::tickWave(double dt) {
 
 void Island::onTimer(UINT_PTR id) {
     HWND hit = inputWindow();
-    if (id != kTimerTick && id != kTimerWave && id != kTimerRecord && id != kTimerDragOut) KillTimer(hit, id);
+    if (id != kTimerTick && id != kTimerWave && id != kTimerRecord && id != kTimerDragOut && id != kTimerCaret) KillTimer(hit, id);
     switch (id) {
     case 14: // kTimerLiveTip (IslandLive.cpp): курсор задержался на кнопке плашки — кадр для подсказки
     case 15: // kTimerLiveToast: сообщению под плашкой пора гаснуть
@@ -1284,7 +1289,13 @@ void Island::onTimer(UINT_PTR id) {
         // Наведение раскрывает, только если есть что показать; нечего — вырез просто чуть раздаётся под курсором
         if (inside_ && !expanded_ && (view_ == View::Idle || view_ == View::Compact) && !pages().empty())
             openExpanded(view_ == View::Compact ? pageFor(primary()) : pageFor(Act::None));
-        // Баннер: уведомление — во весь список уведомлений, новая песня — в плеер (сначала вид, потом баннер прочь, как по нажатию)
+        // Уведомление под курсором — раскрывается на месте: текст целиком (на iPhone — долгое нажатие), ниже — поле ответа
+        // по нажатию. [пользователь 16.11: «навести — станет больше»; раньше — весь список уведомлений]
+        if (inside_ && !expanded_ && view_ == View::Banner && !banners_.empty() && banners_.front().kind == BannerKind::Notice) {
+            if (noticeStage_ == 0 || noticeStageId_ != banners_.front().id) setNoticeStage(1);
+            break;
+        }
+        // Баннер новой песни — в плеер (сначала вид, потом баннер прочь, как по нажатию)
         if (Page page = Page::Media; inside_ && !expanded_ && view_ == View::Banner && bannerPage(page)) {
             // [M запись 04.11 14:06] навели на одно уведомление — в списке первым было другое: программа уже сняла показанное
             // (Telegram заменяет свои уведомления), а баннер его ещё показывал. Показанное — в списке, по времени
@@ -1326,8 +1337,12 @@ void Island::onTimer(UINT_PTR id) {
         if (pruneDownloads()) apply(); // замершая загрузка уходит (тикает, пока она на виду: она и держит часы)
         invalidate();
         break;
+    case kTimerCaret:
+        if (replyBlink_.onTimer(id)) invalidate();
+        break;
     case kTimerBanner:
-        if (inside_) SetTimer(hit, kTimerBanner, ms(1.0), nullptr); // курсор на баннере — ждёт
+        // курсор на баннере или в поле ответа печатают — ждёт
+        if (inside_ || noticeStage_ == 2) SetTimer(hit, kTimerBanner, ms(1.0), nullptr);
         else nextBanner();
         break;
     case kTimerHud:
@@ -1741,6 +1756,9 @@ void Island::bannerVisible(bool visible) {
 
 void Island::nextBanner() {
     if (!banners_.empty()) banners_.pop_front();
+    if (noticeStage_ == 2) leaveReply();
+    noticeStage_ = 0;
+    noticeStageId_ = 0;
     swipeYRaw_ = 0;
     apply();
 }
@@ -2254,6 +2272,7 @@ void Island::onMouse(UINT msg, POINT p) {
         startHot_.setTarget(0, spring(mo.hover));
         KillTimer(hit, kTimerHover);
         if ((expanded_ && !keyboard_) || revealed_) SetTimer(hit, kTimerLeave, ms(mo.leaveDelay), nullptr);
+        if (noticeStage_ == 1) setNoticeStage(0); // поле ответа остаётся: в нём печатают
         invalidate();
         break;
     case WM_LBUTTONDOWN:
@@ -2264,6 +2283,10 @@ void Island::onMouse(UINT msg, POINT p) {
         swipe_ = 0;
         swipeYRaw_ = 0;
         if (pressed_.kind == Hit::Body || pressed_.kind == Hit::Banner || pressed_.kind == Hit::Bubble) press_.setTarget(1, spring(mo.press));
+        if (pressed_.kind == Hit::Field && reply_.mouseDown((float)p.x, GetKeyState(VK_SHIFT) < 0) != TextEdit::Result::Ignored) {
+            replyBlink_.restart(); // курсор ответа — по месту щелчка
+            invalidate();
+        }
         // Плитка, строка и обложка — тоже отзываются нажатием (чуть сжимаются) [аудит 05.11: самые нажимаемые — «мёртвые»]
         if (pressed_.kind == Hit::Button || pressed_.kind == Hit::Preset || pressed_.kind == Hit::Clear || pressed_.kind == Hit::Tab ||
             pressed_.kind == Hit::TileClose || pressed_.kind == Hit::RowClose || pressed_.kind == Hit::ShelfArrow || pressed_.kind == Hit::Tile ||
@@ -2515,7 +2538,16 @@ void Island::act(const Hit& h, POINT) {
         if (banners_.empty()) break;
         const Banner b = banners_.front();
         switch (b.kind) {
-        case BannerKind::Notice: openNotice(b.notice); break;
+        case BannerKind::Notice:
+            // [пользователь 16.11, как на iPhone] первое нажатие — поле ответа (если программа его даёт), второе — чат
+            if (noticeStage_ != 2 && env_.cfg->theme().island.notifyReply && b.notice.canReply) {
+                testActions_ += "reply-field ";
+                setNoticeStage(2);
+                return;
+            }
+            if (noticeStage_ == 2) leaveReply();
+            openNotice(b.notice);
+            break;
         case BannerKind::Track:
             // Сначала плеер, потом баннер прочь: иначе на миг цель формы — капсула, и обложка ехала не из баннера, а из неё
             openExpanded(Page::Media);
@@ -2535,6 +2567,15 @@ void Island::act(const Hit& h, POINT) {
         dismissBanner();
         break;
     }
+    case Hit::Field:
+        // Поле ответа: курсор — по месту щелчка, фокус — снова острову (могли щёлкнуть в другую программу и вернуться)
+        if (HWND w = inputWindow(); w && !testMode()) {
+            SetForegroundWindow(w);
+            SetFocus(w);
+        }
+        replyBlink_.restart();
+        invalidate();
+        break;
     case Hit::Thumb:
         if (!banners_.empty() && !banners_.front().path.empty()) {
             const Banner& b = banners_.front();
@@ -2679,6 +2720,11 @@ void Island::act(const Hit& h, POINT) {
 }
 
 bool Island::onKeyMsg(UINT msg, WPARAM wp) {
+    if (noticeStage_ == 2 && view_ == View::Banner) {
+        if (msg == WM_KEYDOWN) replyKey((UINT)wp);
+        else if (msg == WM_CHAR) replyChar((wchar_t)wp);
+        return msg == WM_KEYDOWN || msg == WM_CHAR;
+    }
     if (msg != WM_KEYDOWN || !expanded_) return false;
     switch (wp) {
     case VK_ESCAPE:
@@ -2699,7 +2745,83 @@ bool Island::onKeyMsg(UINT msg, WPARAM wp) {
     }
 }
 
+void Island::replyKey(UINT vk) {
+    if (noticeStage_ != 2) return;
+    if (vk == VK_ESCAPE) {
+        setNoticeStage(0);
+        return;
+    }
+    if (vk == VK_RETURN) {
+        sendReply();
+        return;
+    }
+    if (reply_.keyDown(vk, testMode() ? 0 : -1) != TextEdit::Result::Ignored) {
+        replyBlink_.restart();
+        invalidate();
+    }
+}
+
+void Island::replyChar(wchar_t c) {
+    if (noticeStage_ != 2 || c == L'\r' || c == L'\n' || c == 27) return; // Enter и Esc — в replyKey
+    if (reply_.character(c) != TextEdit::Result::Ignored) {
+        replyBlink_.restart();
+        invalidate();
+    }
+}
+
+void Island::setNoticeStage(int stage) {
+    if (banners_.empty() || banners_.front().kind != BannerKind::Notice) stage = 0;
+    const bool wasReply = noticeStage_ == 2;
+    noticeStage_ = stage;
+    noticeStageId_ = stage ? banners_.front().id : 0;
+    if (stage == 2 && !wasReply) {
+        reply_.reset(L"");
+        replyBlink_.start(inputWindow(), kTimerCaret, env_.cfg->motion().caretBlink);
+        // Печатать — в остров: фокус ему (нажали сами — Windows даёт), потом — обратно тому, кто был впереди
+        if (HWND w = inputWindow(); w && !testMode()) {
+            replyPrevForeground_ = GetForegroundWindow();
+            SetForegroundWindow(w);
+            SetFocus(w);
+        }
+        TLOG("island: reply field opened");
+    } else if (stage != 2 && wasReply) {
+        leaveReply();
+    }
+    apply();
+}
+
+void Island::leaveReply() {
+    replyBlink_.stop();
+    HWND prev = replyPrevForeground_;
+    replyPrevForeground_ = nullptr;
+    if (prev && IsWindow(prev) && !testMode() && GetForegroundWindow() == inputWindow()) SetForegroundWindow(prev);
+}
+
+void Island::sendReply() {
+    if (noticeStage_ != 2 || banners_.empty()) return;
+    std::wstring text = reply_.text();
+    while (!text.empty() && iswspace(text.back())) text.pop_back();
+    while (!text.empty() && iswspace(text.front())) text.erase(text.begin());
+    if (text.empty()) return; // пустое не отправляется (как у iPhone: кнопка серая)
+    const Notice n = banners_.front().notice;
+    if (testMode() || testMedia_) testActions_ += "reply ";
+    else if (onReplyNotice) onReplyNotice(n, text);
+    TLOG("island: reply sent (%zu chars)", text.size());
+    leaveReply();
+    dismissBanner(); // ответили — баннер уходит, как на iPhone
+}
+
+void Island::replyResult(bool ok) {
+    if (ok) return; // ушло — ничего: как у iPhone
+    showHud(Hud::Info, 0, false, lang::tr(L"Не удалось ответить"), IslandIcon::Bell);
+}
+
 void Island::onActivated(bool active) {
+    // Поле ответа: фокус ушёл в другую программу — пустое закрывается, набранное ждёт (вернуться — щелчком по полю)
+    if (!active && noticeStage_ == 2 && reply_.empty() && !testMode()) {
+        replyPrevForeground_ = nullptr;
+        setNoticeStage(inside_ ? 1 : 0);
+    }
     if (!active && keyboard_) {
         keyboard_ = false;
         if (!inside_) {

@@ -960,7 +960,7 @@ bool Config::load(const std::wstring& dir) {
                 if (is[key].isString()) *ptr = is[key].str();
             if (is["hotkey"].isString()) i.hotkey = widen(is["hotkey"].str());
             for (auto [key, ptr] : std::initializer_list<std::pair<const char*, bool*>>{
-                     {"media", &i.media}, {"notifications", &i.notifications}, {"notifyPreview", &i.notifyPreview}, {"shelf", &i.shelf},
+                     {"media", &i.media}, {"notifications", &i.notifications}, {"notifyPreview", &i.notifyPreview}, {"notifyReply", &i.notifyReply}, {"shelf", &i.shelf},
                      {"shelfPersist", &i.shelfPersist}, {"timer", &i.timer}, {"hudVolume", &i.hudVolume}, {"hudKeyboard", &i.hudKeyboard},
                      {"downloads", &i.downloads}, {"screenshots", &i.screenshots}, {"charging", &i.charging}, {"privacy", &i.privacy},
                      {"split", &i.split}, {"sounds", &i.sounds}, {"peekOnTrackChange", &i.peekOnTrackChange},

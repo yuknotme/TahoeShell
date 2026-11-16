@@ -11,6 +11,7 @@
 #include "ui/GlassPopup.h"
 #include "ui/IslandIcons.h"
 #include "ui/MenuModel.h"
+#include "ui/TextEdit.h"
 
 #include <array>
 #include <chrono>
@@ -149,6 +150,11 @@ public:
     std::function<void(const std::wstring& appId)> onOpenApp;        // программа музыки или уведомления — вперёд
     std::function<void(const std::wstring& aumid)> onNoticeApp;      // программа впервые прислала уведомление (не в самопроверке)
     std::function<void(const Notice&)> onOpenNotice;                 // нажали на уведомление — открыть то, на что оно ведёт
+    std::function<void(const Notice&, const std::wstring&)> onReplyNotice; // ответ из поля под уведомлением — программе
+    void replyResult(bool ok);                                        // ответ ушёл или нет (NotificationService::reply)
+    bool replying() const { return noticeStage_ == 2; }               // под уведомлением открыто поле ответа
+    void replyKey(UINT vk);                                           // --live-key: клавиша полю ответа
+    void replyChar(wchar_t c);                                        // --live-type
     std::function<void(std::vector<MenuItem>, POINT)> onMenu;        // контекстное меню (MenuController)
     std::function<void()> onOpenSettings;                            // «Системные настройки» → «Остров»
     std::function<void(POINT)> onAudioOutput;                        // плеер: вывод звука — меню «Звук» под кнопкой
@@ -188,6 +194,8 @@ public:
     int testFrontBannerCount() const { return banners_.empty() ? 0 : banners_.front().count; }
     bool testOnTop() const;                        // окно ввода острова — над строкой меню (z-порядок)
     int testBannerCount() const { return (int)banners_.size(); }
+    int testNoticeStage() const { return noticeStage_; }             // 0 баннер, 1 раскрыт наведением, 2 с полем ответа
+    const std::wstring& testReplyText() const { return reply_.text(); }
     // Полноэкранная игра без игры: строка меню «уехала» (окно без рамки) и монопольный режим D3D (exclusive)
     void testSetFullscreen(bool fullscreen, bool exclusive);
     int testMissed() const { return (int)missed_.size(); }
@@ -268,7 +276,7 @@ private:
         bool placed = false;
     };
     struct Hit {                   // что под курсором
-        enum Kind { None, Body, Tab, Clear, Button, Seek, Tile, TileClose, ShelfArrow, Row, RowClose, Banner, Bubble, Preset, Ruler, Thumb, Art } kind = None;
+        enum Kind { None, Body, Tab, Clear, Button, Seek, Tile, TileClose, ShelfArrow, Row, RowClose, Banner, Bubble, Preset, Ruler, Thumb, Art, Field } kind = None;
         int index = 0;
         bool operator==(const Hit& o) const { return kind == o.kind && index == o.index; }
     };
@@ -490,6 +498,20 @@ private:
     bool haveMonitor_ = false;
     MonitorInfo targetMonitor() const;
     bool suppressed_ = false;
+    // Уведомление на баннере: 0 — обычное, 1 — под курсором раскрыто (текст целиком), 2 — с полем ответа. Ступень входит в
+    // номер вида баннера (sub = id + ступень · kStageStride): смена — как смена содержимого, форма растёт пружиной
+    static constexpr int kStageStride = 1 << 20;
+    int noticeStage_ = 0, noticeStageId_ = 0;
+    TextEdit reply_;
+    CaretBlink replyBlink_;
+    HWND replyPrevForeground_ = nullptr; // кто был впереди до поля ответа — ему фокус обратно
+    void setNoticeStage(int stage);
+    void sendReply();
+    void leaveReply();                   // Esc, отправили: поле прочь, фокус — тому, кто был впереди
+    float noticeFullHeight(const Notice& n, int stage) const; // высота раскрытого уведомления, px
+    float noticeBodyHeight(const Notice& n) const;            // текст целиком (не больше noticeLines строк), px
+    RectF replyFieldRect(const RectF& r, const Notice& n) const;
+    std::wstring noticeFullBody(const Notice& n) const;
     std::vector<uint32_t> missed_; // уведомления, пришедшие при монопольном полноэкранном режиме (показать их было нельзя)
     bool testFullscreen_ = false, testExclusive_ = false;
     View view_ = View::None;

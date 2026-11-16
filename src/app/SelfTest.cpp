@@ -4734,15 +4734,96 @@ void App::startSelfTest() {
         island_.testMouse(WM_MOUSELEAVE, -1, -1);
         check(island_.testLog().find("swipe") != std::string::npos && island_.testBannerCount() == 1, "a swipe dismisses the banner, the next one waits");
     }});
-    // Курсор задержался на баннере уведомления — раскрывается список уведомлений, как капсула с музыкой — плеер [04.11:
-    // «навёлся — ничего не происходит»]
+    // Курсор задержался на баннере уведомления — оно раскрывается на месте: текст целиком [пользователь 16.11: «навести — станет
+    // больше»]; ушёл — обратно. Нажатие — поле ответа (программа его даёт), печать, Enter — ответ ушёл, баннер прочь.
+    // Второе нажатие (по раскрытому, не по полю) — открыть чат. Без поля ответа — нажатие сразу открывает программу
+    auto longNotice = [](uint32_t id, bool reply) {
+        Notice n;
+        n.id = id;
+        n.aumid = L"TelegramDesktop";
+        n.app = L"Telegram";
+        n.title = L"Family";
+        n.body = L"Anna: we are leaving at eight, please bring the blue bag and the charger, and call me when you are at the station";
+        n.canReply = reply;
+        n.replyHint = L"Reply";
+        n.time = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+        return n;
+    };
     S.push_back({500, [=]() mutable {
+        island_.testReset();
+        island_.testNotice(longNotice(70, true));
+    }});
+    S.push_back({600, [=]() mutable {
         const POINT c = island_.testPoint("center");
         island_.testMouse(WM_MOUSEMOVE, (float)c.x, (float)c.y);
     }});
     S.push_back({800, [=]() mutable {
-        check(island_.view() == Island::View::Expanded && island_.page() == Island::Page::Notices,
-              "the cursor stays on a notification banner — the notifications list opens");
+        const float bh = cfg_.theme().island.bannerHeight;
+        check(island_.view() == Island::View::Banner && island_.testNoticeStage() == 1 && island_.testHeight() > bh + 8,
+              "the cursor stays on a notification — it grows in place and shows the whole text (" + std::to_string((int)island_.testHeight()) + " pt)");
+        islandShoot(L"island-notice-full.png");
+    }});
+    S.push_back({300, [=]() mutable {
+        island_.testMouse(WM_MOUSELEAVE, -1, -1);
+    }});
+    S.push_back({700, [=]() mutable {
+        check(island_.testNoticeStage() == 0 && std::abs(island_.testHeight() - cfg_.theme().island.bannerHeight) <= 1,
+              "the cursor leaves — the notification shrinks back to a banner");
+        const POINT c = island_.testPoint("center");
+        island_.testMouse(WM_MOUSEMOVE, (float)c.x, (float)c.y);
+        island_.testMouse(WM_LBUTTONDOWN, (float)c.x, (float)c.y);
+        island_.testMouse(WM_LBUTTONUP, (float)c.x, (float)c.y);
+    }});
+    S.push_back({700, [=]() mutable {
+        check(island_.testNoticeStage() == 2 && island_.replying() && island_.testLog().find("notice") == std::string::npos,
+              "the first click opens a reply field (the app is not opened)");
+        for (wchar_t ch : std::wstring(L"On my way")) island_.replyChar(ch);
+        island_.replyChar(L''); // Backspace приходит буквой (WM_CHAR 8)
+        island_.replyChar(L'!');
+        check(island_.testReplyText() == L"On my wa!", "typing in the reply field (Backspace too)");
+        islandShoot(L"island-notice-reply.png");
+    }});
+    S.push_back({300, [=]() mutable {
+        island_.replyKey(VK_RETURN);
+        check(island_.testLog().find("reply ") != std::string::npos && island_.testBannerCount() == 0 && !island_.replying(),
+              "Return sends the reply and the banner goes away");
+        island_.testReset();
+        island_.testNotice(longNotice(71, true));
+    }});
+    S.push_back({600, [=]() mutable {
+        const POINT c = island_.testPoint("center");
+        island_.testMouse(WM_MOUSEMOVE, (float)c.x, (float)c.y);
+        island_.testMouse(WM_LBUTTONDOWN, (float)c.x, (float)c.y);
+        island_.testMouse(WM_LBUTTONUP, (float)c.x, (float)c.y);
+    }});
+    S.push_back({700, [=]() mutable {
+        const POINT c = island_.testPoint("center"); // над полем — шапка уведомления (заголовок), не поле
+        island_.testMouse(WM_LBUTTONDOWN, (float)c.x, (float)c.y);
+        island_.testMouse(WM_LBUTTONUP, (float)c.x, (float)c.y);
+        check(island_.testLog().find("notice") != std::string::npos && !island_.replying(), "the second click opens the chat");
+        island_.testMouse(WM_MOUSELEAVE, -1, -1);
+        island_.testReset();
+        island_.testNotice(longNotice(72, true));
+    }});
+    S.push_back({600, [=]() mutable {
+        const POINT c = island_.testPoint("center");
+        island_.testMouse(WM_MOUSEMOVE, (float)c.x, (float)c.y);
+        island_.testMouse(WM_LBUTTONDOWN, (float)c.x, (float)c.y);
+        island_.testMouse(WM_LBUTTONUP, (float)c.x, (float)c.y);
+    }});
+    S.push_back({600, [=]() mutable {
+        island_.replyKey(VK_ESCAPE);
+        check(!island_.replying() && island_.testBannerCount() == 1, "Esc closes the reply field, the notification stays");
+        island_.testMouse(WM_MOUSELEAVE, -1, -1);
+        island_.testReset();
+        island_.testNotice(longNotice(73, false));
+    }});
+    S.push_back({600, [=]() mutable {
+        const POINT c = island_.testPoint("center");
+        island_.testMouse(WM_MOUSEMOVE, (float)c.x, (float)c.y);
+        island_.testMouse(WM_LBUTTONDOWN, (float)c.x, (float)c.y);
+        island_.testMouse(WM_LBUTTONUP, (float)c.x, (float)c.y);
+        check(island_.testLog().find("notice") != std::string::npos && !island_.replying(), "no reply in the app — a click opens it right away");
         island_.testMouse(WM_MOUSELEAVE, -1, -1);
     }});
     S.push_back({900, [=]() mutable {

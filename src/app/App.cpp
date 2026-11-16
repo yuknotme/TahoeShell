@@ -1020,6 +1020,7 @@ bool App::init() {
     };
     island_.onOpenApp = [this](const std::wstring& appId) { openMediaApp(appId); };
     island_.onOpenNotice = [this](const Notice& n) { NotificationService::activate(n, wnd_, cfg_.motion().island.notifyOpenWait); };
+    island_.onReplyNotice = [this](const Notice& n, const std::wstring& text) { NotificationService::reply(n, text, wnd_); };
     island_.onNoticeApp = [this](const std::wstring& aumid) {
         if (bannersOn_) sysover::suppressBannerFor(aumid); // новая программа: со следующего уведомления — только в острове
     };
@@ -1741,7 +1742,14 @@ void App::runShellCommand(const std::string& json) {
         startEditingControls();
     } else if (cmd == "liveKey") {
         // TahoeShell.exe --live-key <клавиша> [ctrl] [shift] | --live-type <текст> — как с клавиатуры у замёрзшего экрана
-        if (captureState_ == CaptureState::Live) {
+        // или у поля ответа под уведомлением в острове
+        if (island_.replying()) {
+            for (char ch : j["text"].str("")) island_.replyChar((wchar_t)(unsigned char)ch);
+            if (const UINT vk = (UINT)j["vk"].num(0)) {
+                if (vk == VK_BACK) island_.replyChar(L''); // у настоящей клавиатуры Backspace — буква WM_CHAR 8
+                else island_.replyKey(vk);
+            }
+        } else if (captureState_ == CaptureState::Live) {
             const std::string text = j["text"].str("");
             for (char ch : text) captureOverlay_.testChar((wchar_t)(unsigned char)ch);
             if (const UINT vk = (UINT)j["vk"].num(0)) captureOverlay_.testKey(vk, j["ctrl"].boolean(false), j["shift"].boolean(false));
@@ -2675,6 +2683,10 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             std::unique_ptr<std::wstring> aumid(reinterpret_cast<std::wstring*>(lp));
             if (aumid && !openMediaApp(*aumid))
                 ShellExecuteW(nullptr, L"open", (L"shell:AppsFolder\\" + *aumid).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            return 0;
+        }
+        if (wp == 3) {
+            island_.replyResult(lp != 0); // ответ из острова ушёл программе (или нет)
             return 0;
         }
         island_.noticesChanged(wp == 1);
