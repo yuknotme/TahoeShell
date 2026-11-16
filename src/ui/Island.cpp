@@ -156,7 +156,7 @@ Island::Shape Island::shapeFor(View v, int sub) const {
             if (x.id == sub % kStageStride) b = &x;
         const BannerKind k = b ? b->kind : BannerKind::Notice;
         if (b && k == BannerKind::Notice && sub / kStageStride > 0)
-            return Shape{even(t.cardWidth), std::round(noticeFullHeight(b->notice, sub / kStageStride)), px(t.radiusNotice)};
+            return Shape{even(t.cardWidth), std::round(noticeFullHeight(b->notice, sub / kStageStride)), px(t.radiusNoticeOpen)};
         if (k == BannerKind::Charging || k == BannerKind::LowBattery) {
             // «Зарядка» — не баннер, а капсула (как у iPhone): по содержимому
             const float h = std::round(px(t.chargeHeight));

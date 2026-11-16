@@ -321,6 +321,9 @@
     // noticePictureMax — px по стороне при чтении файла
     "noticeThumb": 40, "noticeThumbRadius": 8, "noticePictureMaxHeight": 170, "noticePictureRadius": 12, "noticePictureGap": 8,
     "noticePictureMax": 360,
+    // раскрытое уведомление: шапка (значок, заголовок, программа), ниже через noticeOpenGap — текст во всю ширину; угол —
+    // концентричен аватарке (16 + 20), тот же, что у баннера высотой 72
+    "noticeOpenGap": 10, "radiusNoticeOpen": 36,
     // [A iOS: «Зарядка» в острове] капсула чуть выше простой: слева «Зарядка», справа процент и батарейка цветом; ширина —
     // по содержимому, не шире chargeWidth. [M] Было 330 × 56 со скруглением 25 — пустая середина, молния липла к батарейке
     "chargeWidth": 330,

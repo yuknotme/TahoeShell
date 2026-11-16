@@ -830,13 +830,19 @@ std::wstring Island::noticeFullBody(const Notice& n) const {
     return env_.cfg->theme().island.notifyPreview && !n.body.empty() ? n.body : n.app;
 }
 
+// Ширина содержимого раскрытого уведомления: вся карточка без полей (текст, картинка, поле ответа — под шапкой, не в
+// колонке справа от значка: под значком оставалась пустая чёрная полоса [пользователь 16.11])
+static float noticeOpenWidth(float cardW, float margin) { return 2.0f * std::round(cardW * 0.5f) - 2 * margin; }
+
+// Верх текста раскрытого уведомления — под шапкой (значок 40 на месте баннера) через noticeOpenGap
+static float noticeOpenTop(float bannerH, float icon, float gap) { return std::round(bannerH) * 0.5f + icon * 0.5f + gap; }
+
 float Island::noticeBodyHeight(const Notice& n) const {
-    // Текст с переносами по словам, не больше noticeLines строк — ширина та же, что у текста баннера
+    // Текст с переносами по словам, не больше noticeLines строк — во всю ширину карточки
     const auto& t = env_.cfg->theme().island;
     const float sc = scale() * t.sizeScale();
     Font f = design().font(t.bannerBody, sc, DWRITE_FONT_WEIGHT_REGULAR);
-    const float m = px(t.margin), is = px(t.iconBanner);
-    const float tw = 2.0f * std::round(px(t.cardWidth) * 0.5f) - 2 * m - is - px(12);
+    const float tw = noticeOpenWidth(px(t.cardWidth), px(t.margin));
     ComPtr<IDWriteTextLayout> lay = design().layoutRaw(f, noticeFullBody(n), tw, f.lineHeight);
     if (!lay) return f.lineHeight;
     lay->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
@@ -849,30 +855,30 @@ float Island::noticeBodyHeight(const Notice& n) const {
 float Island::noticePictureHeight(const Notice& n) const {
     if (n.picture.empty() || !n.pictureW || !n.pictureH) return 0;
     const auto& t = env_.cfg->theme().island;
-    const float tw = 2.0f * std::round(px(t.cardWidth) * 0.5f) - 2 * px(t.margin) - px(t.iconBanner) - px(12);
+    const float tw = noticeOpenWidth(px(t.cardWidth), px(t.margin));
     return std::round(std::min(tw * n.pictureH / (float)n.pictureW, px(t.noticePictureMaxHeight)));
 }
 
 float Island::noticeFullHeight(const Notice& n, int stage) const {
-    // Верх — как у баннера (значок и заголовок на тех же местах), текст ниже растёт вниз, под ним — картинка сообщения;
-    // снизу поле — как сверху у значка
+    // Шапка — как у баннера (значок на том же месте), под ней текст во всю ширину, ниже — картинка сообщения; снизу
+    // поле — как сверху у значка
     const auto& t = env_.cfg->theme().island;
     const float bh = std::round(px(t.bannerHeight));
     const float pad = (bh - px(t.iconBanner)) * 0.5f;
     const float pic = noticePictureHeight(n);
-    float h = bh * 0.5f + px(1) + noticeBodyHeight(n) + (pic > 0 ? px(t.noticePictureGap) + pic : 0.0f) + pad;
+    float h = noticeOpenTop(px(t.bannerHeight), px(t.iconBanner), px(t.noticeOpenGap)) + noticeBodyHeight(n) +
+              (pic > 0 ? px(t.noticePictureGap) + pic : 0.0f) + pad;
     if (stage >= 2) h += px(t.replyGap) + px(t.replyHeight);
     return std::max(bh, h);
 }
 
 RectF Island::replyFieldRect(const RectF& r, const Notice& n) const {
     const auto& t = env_.cfg->theme().island;
-    const float m = px(t.margin), is = px(t.iconBanner);
-    const float bh = std::round(px(t.bannerHeight));
+    const float m = px(t.margin);
     const float pic = noticePictureHeight(n);
-    const float y = bh * 0.5f + px(1) + noticeBodyHeight(n) + (pic > 0 ? px(t.noticePictureGap) + pic : 0.0f) + px(t.replyGap);
-    const float x = r.x + m + is + px(12);
-    return RectF{x, y, r.right() - m - x, px(t.replyHeight)};
+    const float y = noticeOpenTop(px(t.bannerHeight), px(t.iconBanner), px(t.noticeOpenGap)) + noticeBodyHeight(n) +
+                    (pic > 0 ? px(t.noticePictureGap) + pic : 0.0f) + px(t.replyGap);
+    return RectF{r.x + m, y, r.w - 2 * m, px(t.replyHeight)};
 }
 
 std::vector<RectF> Island::buttonRects(const RectF& r, Page page) const {
@@ -2479,27 +2485,38 @@ void Island::drawBanner(ID2D1DeviceContext* d2d, const RectF& r, float q, int id
         const bool preview = t.notifyPreview;
         const std::wstring title = n.title.empty() ? n.app : n.title;
         if (stage > 0) {
-            // Раскрытое: заголовок и время — на местах баннера, текст целиком ниже (переносы по словам, не больше
-            // noticeLines строк, дальше — многоточие); с полем ответа — оно под текстом
-            text(d2d, title, tx, cy - px(18), tw - timeW - px(4), t.bannerTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a1));
+            // Раскрытое [A iOS: уведомление, раскрытое долгим нажатием]: шапка — значок, заголовок и под ним программа
+            // (серым), справа — когда; текст целиком ниже, во всю ширину карточки от того же поля, что значок (переносы по
+            // словам, не больше noticeLines строк, дальше — многоточие); под ним картинка и поле ответа той же ширины.
+            // Раньше текст шёл колонкой справа от значка — под значком пустая чёрная полоса [пользователь 16.11]
+            const std::wstring appLine = n.title.empty() || n.title == n.app ? std::wstring() : n.app;
+            if (appLine.empty()) {
+                Font tf = design().font(t.bannerTitle, scale() * t.sizeScale(), DWRITE_FONT_WEIGHT_SEMI_BOLD);
+                text(d2d, title, tx, cy - tf.lineHeight * 0.5f, tw - timeW - px(4), t.bannerTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a1));
+            } else {
+                text(d2d, title, tx, cy - px(18), tw - timeW - px(4), t.bannerTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a1));
+                text(d2d, appLine, tx, cy + px(1), tw, t.bannerSubtitle, DWRITE_FONT_WEIGHT_REGULAR, white(t.tertiary * a1), true);
+            }
             text(d2d, agoText(n.time), r.right() - m - timeW, cy - px(17), timeW, t.captionSize, DWRITE_FONT_WEIGHT_REGULAR, white(t.tertiary * a1), false,
                  TextAlign::Trailing);
             const float sc = scale() * t.sizeScale();
             Font f = design().font(t.bannerBody, sc, DWRITE_FONT_WEIGHT_REGULAR);
             const float bodyH = noticeBodyHeight(n);
-            if (ComPtr<IDWriteTextLayout> lay = design().layoutRaw(f, noticeFullBody(n), tw, bodyH)) {
+            const float bx = r.x + m, bw = r.w - 2 * m, by = noticeOpenTop(px(t.bannerHeight), is, px(t.noticeOpenGap));
+            if (ComPtr<IDWriteTextLayout> lay = design().layoutRaw(f, noticeFullBody(n), bw, bodyH)) {
                 lay->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
                 ComPtr<IDWriteInlineObject> dots;
                 env_.dev->dwrite->CreateEllipsisTrimmingSign(f.format.Get(), &dots);
                 DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_WORD, 0, 0};
                 lay->SetTrimming(&trim, dots.Get());
                 lay->SetMaxHeight(bodyH + 0.5f);
-                brush_->SetColor(white(t.secondary * a2));
-                d2d->DrawTextLayout(D2D1::Point2F(tx, cy + px(1)), lay.Get(), brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                // текст сообщения — главное в раскрытом: почти белый, не серый второстепенный, как у баннера
+                brush_->SetColor(white(0.92f * a2));
+                d2d->DrawTextLayout(D2D1::Point2F(bx, by), lay.Get(), brush_.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
             }
             // Картинка сообщения — крупно под текстом, во всю его ширину [A iOS: раскрытое уведомление с фото]
             if (const float ph = noticePictureHeight(n); ph > 0)
-                drawPicture(d2d, n, RectF{tx, cy + px(1) + bodyH + px(t.noticePictureGap), tw, ph}, px(t.noticePictureRadius), a2);
+                drawPicture(d2d, n, RectF{bx, by + bodyH + px(t.noticePictureGap), bw, ph}, px(t.noticePictureRadius), a2);
             if (stage >= 2) {
                 // Поле ответа [A iOS: ответ в уведомлении] — капсула светлее карточки, подсказка из тоста, справа — стрелка
                 // «отправить» цветом акцента (пока пусто — серая)

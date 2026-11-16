@@ -744,6 +744,9 @@ struct IslandTheme {
     // во всю его ширину, не выше noticePictureMaxHeight (угол noticePictureRadius, сверху noticePictureGap); из файла —
     // не больше noticePictureMax px по стороне (память)
     float noticeThumb = 40, noticeThumbRadius = 8, noticePictureMaxHeight = 170, noticePictureRadius = 12, noticePictureGap = 8, noticePictureMax = 360;
+    // Раскрытое уведомление: шапка (значок, заголовок, программа), под ней noticeOpenGap — текст во всю ширину карточки;
+    // угол radiusNoticeOpen — концентричен аватарке (поле 16 + её радиус 20), как у баннера: при раскрытии углы те же
+    float noticeOpenGap = 10, radiusNoticeOpen = 36;
     float chargeWidth = 330;  // «Зарядка»: капсула по содержимому, не шире
     float chargeHeight = 30;
     float chargeBattery = 24; // и батарейка в ней
@@ -955,6 +958,8 @@ struct IslandTheme {
         f("noticePictureRadius", noticePictureRadius);
         f("noticePictureGap", noticePictureGap);
         f("noticePictureMax", noticePictureMax);
+        f("noticeOpenGap", noticeOpenGap);
+        f("radiusNoticeOpen", radiusNoticeOpen);
         f("chargeWidth", chargeWidth);
         f("chargeHeight", chargeHeight);
         f("chargeBattery", chargeBattery);
