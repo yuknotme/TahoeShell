@@ -115,6 +115,7 @@ struct Args {
     std::wstring appStoreCheck;            // --appstore-check <папка>: поиск значков App Store на известных программах (сеть)
     std::wstring searchCheck;              // --search-check <файл> <запрос>…: выдача Spotlight на запросы (настройка поиска)
     std::wstring noticeCheck;              // --notice-check <файл>: уведомления и куда ведёт нажатие на каждое («Остров»)
+    std::wstring launchCheck, launchCheckTarget; // --launch-check <журнал> <exe|lnk>: запуск как из Dock (RelaunchGuard)
     // --text-check <файл> <картинка> [--translate]: текст и QR-коды картинки (Live Text снимка) и, по желанию, перевод
     std::wstring textCheck, textCheckImage;
     bool textCheckTranslate = false;
@@ -205,6 +206,10 @@ Args parseArgs() {
         }
         else if (s == L"--appstore-check" && i + 1 < argc) a.appStoreCheck = argv[++i];
         else if (s == L"--notice-check" && i + 1 < argc) a.noticeCheck = argv[++i];
+        else if (s == L"--launch-check" && i + 2 < argc) {
+            a.launchCheck = argv[++i];
+            a.launchCheckTarget = argv[++i];
+        }
         else if (s == L"--text-check" && i + 2 < argc) {
             a.textCheck = argv[++i];
             a.textCheckImage = argv[++i];
@@ -866,6 +871,16 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, LPWSTR, int) {
         writeFileUtf8(args.replyCheck, out);
         CoUninitialize();
         return out.find("FAIL") == std::string::npos ? 0 : 1;
+    }
+    if (!args.launchCheck.empty()) {
+        // Запуск программы, как щелчком по значку в Dock, со страховкой от сломанной фоновой копии — в журнал, что решено
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        logInit(args.launchCheck);
+        TLOG("launch-check: %s", narrow(args.launchCheckTarget).c_str());
+        const bool ok = launchAppNow(args.launchCheckTarget, {});
+        TLOG("launch-check: done, %s", ok ? "launched" : "failed");
+        CoUninitialize();
+        return ok ? 0 : 1;
     }
     if (!args.noticeCheck.empty()) {
         // Уведомления Центра уведомлений и куда повело бы нажатие на каждое (без нажатия) — «Остров», docs/architecture.md

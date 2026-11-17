@@ -6,6 +6,22 @@ namespace tahoe {
 // source: путь к exe/lnk/url или "aumid:<AUMID>". Запуск идёт в фоновом потоке — ShellExecute бывает медленным.
 // ms-settings:… открываются в «Системных настройках» TahoeShell, если там есть такая страница (см. setSettingsApp)
 void launchApp(const std::wstring& source, const std::wstring& args = {});
+// Повторный запуск программы, что уже работает в фоне (Telegram в трее: второй Telegram.exe только просит первый показать
+// окно и выходит). [M 17.11] Фоновая копия бывает сломана — не отвечает или не слушает вторую, и вторая вместо окна
+// показывает «Could not start Telegram Desktop» с журналом; помогало только снять процесс в Диспетчере задач. Защита
+// (в фоновом потоке): beforeRelaunch — до запуска (зависшую фоновую копию закрывает сразу), relaunchFailed — после
+// (вторая копия не вышла, первая так и не показала окна — обе закрыты, запустить заново). docs/architecture.md →
+// «Запуск программ из Dock»
+struct RelaunchGuard {
+    std::wstring exe;
+    DWORD oldPid = 0; // единственная фоновая копия (без видимых окон); 0 — защита не нужна
+};
+RelaunchGuard beforeRelaunch(const std::wstring& exe);
+// newProcess — вторая копия (nullptr — найти по имени среди процессов, кроме старой)
+bool relaunchFailed(const RelaunchGuard& guard, HANDLE newProcess);
+// Запуск exe/lnk/папки сразу, в этом потоке (COM уже включён), с той же страховкой; launchApp делает это в фоновом.
+// Сам по себе — для проверки --launch-check
+bool launchAppNow(const std::wstring& file, const std::wstring& args);
 // «Системные настройки» — отдельный процесс того же exe (--app settings). Оболочка задаёт команду запуска при старте;
 // до этого (и в самом приложении настроек) ms-settings уходят в «Параметры» Windows
 void setSettingsApp(const std::wstring& exe, const std::wstring& args);

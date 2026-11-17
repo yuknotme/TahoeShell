@@ -102,6 +102,8 @@ C++/WinRT (из Windows SDK) для Windows.Graphics.Capture. Внешних з�
   `TahoeShell.exe --notice-check out.txt`, без нажатий. Что остров меняет в Windows (баннеры уведомлений у программ, клавиши
   громкости) — `docs/architecture.md` → «Остров» → «Вместо окон Windows»; откат — при выходе, `--restore-taskbar` и кнопкой в
   настройках. Пока работает самопроверка или снимки, остров систему не трогает.
+- Запуск программы как из Dock (путь буква в букву, страховка от сломанной фоновой копии — Telegram «Could not start»):
+  `TahoeShell.exe --launch-check <журнал> <exe|lnk>` → решения в журнал (`docs/architecture.md` → «Запуск программ из Dock»).
 - Текст и QR-коды картинки, как «Скопировать текст» снимка (Windows OCR), и перевод (сеть, Google):
   `TahoeShell.exe --config <папка> --text-check out.txt картинка.png [--translate]` (`docs/architecture.md` → «Снимок экрана в острове»).
 - Выдача Spotlight: `TahoeShell.exe --config <папка> --search-check out.txt "запрос" …` → первые результаты с баллами

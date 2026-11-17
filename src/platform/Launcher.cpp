@@ -2,6 +2,7 @@
 #include "core/Log.h"
 
 #include <shlobj.h>
+#include <tlhelp32.h>
 #include <thread>
 
 namespace tahoe {
@@ -27,6 +28,25 @@ bool routeToSettings(const std::wstring& target) {
     return openSettingsApp(target);
 }
 
+// exe, который запустится по file без аргументов: сам exe или ярлык на него без своих аргументов; иначе пусто
+std::wstring plainExe(const std::wstring& file) {
+    auto endsWith = [&](const wchar_t* ext) {
+        const size_t n = wcslen(ext);
+        return file.size() > n && _wcsicmp(file.c_str() + file.size() - n, ext) == 0;
+    };
+    if (endsWith(L".exe")) return file;
+    if (!endsWith(L".lnk")) return {};
+    ComPtr<IShellLinkW> link;
+    ComPtr<IPersistFile> pf;
+    if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link))) || FAILED(link.As(&pf)) ||
+        FAILED(pf->Load(file.c_str(), STGM_READ)))
+        return {};
+    wchar_t path[MAX_PATH]{}, args[1024]{};
+    if (FAILED(link->GetPath(path, MAX_PATH, nullptr, 0)) || FAILED(link->GetArguments(args, (int)std::size(args))) || args[0]) return {};
+    const size_t n = wcslen(path);
+    return n > 4 && _wcsicmp(path + n - 4, L".exe") == 0 ? std::wstring(path) : std::wstring();
+}
+
 void shellExecuteAsync(std::wstring file, std::wstring args) {
     // Запускаем по щелчку (Dock, меню, Spotlight): право выйти на передний план есть у нас (щелчок получили мы), а не у
     // нового процесса — Windows открыла бы его окно неактивным, и первый щелчок в нём только активировал бы окно.
@@ -34,16 +54,229 @@ void shellExecuteAsync(std::wstring file, std::wstring args) {
     AllowSetForegroundWindow(ASFW_ANY);
     std::thread([file = std::move(file), args = std::move(args)] {
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-        SHELLEXECUTEINFOW sei{sizeof(sei)};
-        sei.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
-        sei.lpVerb = L"open";
-        sei.lpFile = file.c_str();
-        sei.lpParameters = args.empty() ? nullptr : args.c_str();
-        sei.nShow = SW_SHOWNORMAL;
-        if (!ShellExecuteExW(&sei)) TLOG("launch: failed %s (%lu)", narrow(file).c_str(), GetLastError());
+        launchAppNow(file, args);
         CoUninitialize();
     }).detach();
 }
+
+// ───────── повторный запуск фоновой программы (RelaunchGuard) ─────────
+
+// Сколько ждать ответа окна фоновой копии. С SMTO_ABORTIFHUNG Windows сразу отвечает «не отвечает» про окно, которое
+// не берёт сообщения 5 с, — дольше ждать незачем
+constexpr UINT kHungProbeMs = 5000;
+// Сколько вторая копия может жить: обычная передаёт просьбу первой и выходит за доли секунды (Telegram — ~0.5 с).
+// Ошибиться в долгую сторону безопасно: сломанной считается, только если у второй на экране окно, а первая так и
+// осталась без окон (обычная вторая копия Telegram окон не показывает); всё это время окно ошибки видно
+constexpr DWORD kHandoffMs = 2500;
+
+std::wstring processPath(DWORD pid) {
+    std::wstring path;
+    if (HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+        wchar_t buf[MAX_PATH * 2];
+        DWORD n = (DWORD)std::size(buf);
+        if (QueryFullProcessImageNameW(h, 0, buf, &n)) path.assign(buf, n);
+        CloseHandle(h);
+    }
+    return path;
+}
+
+std::wstring fullPath(const std::wstring& p) {
+    wchar_t buf[MAX_PATH * 2];
+    DWORD n = GetFullPathNameW(p.c_str(), (DWORD)std::size(buf), buf, nullptr);
+    if (!n || n >= std::size(buf)) return p;
+    // Короткие имена (WHOISL~1) — в полные: так путь отдаёт QueryFullProcessImageName
+    wchar_t full[MAX_PATH * 2];
+    const DWORD m = GetLongPathNameW(buf, full, (DWORD)std::size(full));
+    return m && m < std::size(full) ? std::wstring(full, m) : std::wstring(buf, n);
+}
+
+// Путь с регистром букв, как на диске (c:\users\…\telegram.exe → C:\Users\…\Telegram.exe). По частям через
+// FindFirstFile, а не GetFinalPathNameByHandle: та раскрыла бы и ссылки на папки — путь стал бы другим не только буквами
+std::wstring realCase(const std::wstring& path) {
+    if (path.size() < 3 || path[1] != L':' || (path[2] != L'\\' && path[2] != L'/')) return {};
+    std::wstring out{(wchar_t)towupper(path[0]), L':'};
+    size_t pos = 3;
+    while (pos < path.size()) {
+        size_t next = path.find_first_of(L"\\/", pos);
+        if (next == std::wstring::npos) next = path.size();
+        const std::wstring part = path.substr(pos, next - pos);
+        pos = next + 1;
+        if (part.empty()) continue;
+        if (part.find_first_of(L"*?") != std::wstring::npos) return {};
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileW((out + L"\\" + part).c_str(), &fd);
+        if (h == INVALID_HANDLE_VALUE) return {};
+        FindClose(h);
+        out += L"\\";
+        out += fd.cFileName;
+    }
+    return out;
+}
+
+// Процессы этого exe (по полному пути), кроме нашего
+std::vector<DWORD> processesOf(const std::wstring& exe) {
+    std::vector<DWORD> out;
+    const std::wstring want = fullPath(exe);
+    const size_t slash = want.find_last_of(L"\\/");
+    const std::wstring name = slash == std::wstring::npos ? want : want.substr(slash + 1);
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return out;
+    PROCESSENTRY32W pe{sizeof(pe)};
+    for (BOOL more = Process32FirstW(snap, &pe); more; more = Process32NextW(snap, &pe))
+        if (pe.th32ProcessID != GetCurrentProcessId() && _wcsicmp(pe.szExeFile, name.c_str()) == 0 &&
+            _wcsicmp(processPath(pe.th32ProcessID).c_str(), want.c_str()) == 0)
+            out.push_back(pe.th32ProcessID);
+    CloseHandle(snap);
+    return out;
+}
+
+// Окна процесса верхнего уровня: есть ли видимые и по одному на поток (проверить, отвечает ли поток)
+struct ProcessWindows {
+    bool visible = false;
+    std::vector<HWND> probes;
+};
+ProcessWindows windowsOf(DWORD pid) {
+    struct Ctx {
+        DWORD pid;
+        ProcessWindows w;
+        std::vector<DWORD> threads;
+    } ctx{pid, {}, {}};
+    EnumWindows(
+        [](HWND h, LPARAM lp) -> BOOL {
+            auto& c = *reinterpret_cast<Ctx*>(lp);
+            DWORD p = 0;
+            const DWORD tid = GetWindowThreadProcessId(h, &p);
+            if (p != c.pid) return TRUE;
+            if (IsWindowVisible(h)) {
+                BOOL cloaked = FALSE;
+                DwmGetWindowAttribute(h, DWMWA_CLOAKED, &cloaked, sizeof(cloaked));
+                if (!cloaked) c.w.visible = true;
+            }
+            if (std::find(c.threads.begin(), c.threads.end(), tid) == c.threads.end()) {
+                c.threads.push_back(tid);
+                c.w.probes.push_back(h);
+            }
+            return TRUE;
+        },
+        (LPARAM)&ctx);
+    return ctx.w;
+}
+
+// Отвечает ли хоть один поток окон (поток окон зависшей программы не берёт даже пустое сообщение)
+bool responds(const std::vector<HWND>& probes) {
+    for (HWND h : probes) {
+        DWORD_PTR r = 0;
+        if (SendMessageTimeoutW(h, WM_NULL, 0, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK, kHungProbeMs, &r)) return true;
+    }
+    return probes.empty(); // окон нет — проверить нечем, считаем живой
+}
+
+bool alive(DWORD pid) {
+    HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, pid);
+    if (!h) return false;
+    const bool running = WaitForSingleObject(h, 0) == WAIT_TIMEOUT;
+    CloseHandle(h);
+    return running;
+}
+
+void endProcess(DWORD pid) {
+    if (HANDLE h = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pid)) {
+        TerminateProcess(h, 1);
+        WaitForSingleObject(h, 3000); // файлы и имя программы освобождаются только с концом процесса
+        CloseHandle(h);
+    }
+}
+
+} // namespace
+
+RelaunchGuard beforeRelaunch(const std::wstring& exe) {
+    RelaunchGuard g;
+    if (exe.empty()) return g;
+    // Только единственная копия: у Chrome, Discord и других программ из многих процессов «фоновые» процессы — норма
+    const std::vector<DWORD> pids = processesOf(exe);
+    if (pids.size() != 1) return g;
+    const ProcessWindows w = windowsOf(pids.front());
+    if (w.visible) return g; // окна на экране — программа живая, запуск просто покажет её
+    if (!responds(w.probes)) {
+        // Как «Завершить принудительно» у Mac: окон на экране у неё нет, терять нечего
+        TLOG("launch: background %s (pid %lu) not responding - ended before launch", narrow(exe).c_str(), (unsigned long)pids.front());
+        endProcess(pids.front());
+        return g;
+    }
+    g.exe = exe;
+    g.oldPid = pids.front();
+    return g;
+}
+
+bool launchAppNow(const std::wstring& file, const std::wstring& args) {
+    // Программа без аргументов, уже работающая в фоне, — со страховкой от сломанной фоновой копии (RelaunchGuard)
+    const std::wstring exe = args.empty() ? plainExe(file) : std::wstring();
+    const RelaunchGuard guard = exe.empty() ? RelaunchGuard{} : beforeRelaunch(exe);
+    // [M 17.11] Telegram узнаёт свою работающую копию по пути к exe с учётом регистра букв (из пути — имя канала связи
+    // и AUMID): запущенный «c:\users\…\telegram.exe» (так значок хранил Dock, путь — из MyDockFinder) и «C:\Users\…\
+    // Telegram.exe» (меню «Пуск», уведомление) друг друга не видят, вторая падает с «Could not start Telegram Desktop».
+    // Запускаем тем же путём, что у работающей копии, буква в букву; копии нет — путём как на диске
+    std::wstring target = file;
+    if (!exe.empty()) {
+        const std::vector<DWORD> running = processesOf(exe);
+        const std::wstring same = running.empty() ? realCase(fullPath(exe)) : processPath(running.front());
+        if (!same.empty() && same != exe) {
+            TLOG("launch: %s - as %s (%s)", narrow(exe).c_str(), narrow(same).c_str(), running.empty() ? "letter case on disk" : "path of running copy");
+            target = same;
+        }
+    }
+    bool launched = false;
+    auto run = [&](bool watch) {
+        SHELLEXECUTEINFOW sei{sizeof(sei)};
+        sei.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI | (watch ? SEE_MASK_NOCLOSEPROCESS : 0);
+        sei.lpVerb = L"open";
+        sei.lpFile = target.c_str();
+        sei.lpParameters = args.empty() ? nullptr : args.c_str();
+        sei.nShow = SW_SHOWNORMAL;
+        launched = ShellExecuteExW(&sei) != FALSE;
+        if (!launched) {
+            TLOG("launch: failed %s (%lu)", narrow(target).c_str(), GetLastError());
+            return false;
+        }
+        bool failed = false;
+        if (watch) failed = relaunchFailed(guard, sei.hProcess);
+        if (sei.hProcess) CloseHandle(sei.hProcess);
+        return failed;
+    };
+    if (run(guard.oldPid != 0)) {
+        AllowSetForegroundWindow(ASFW_ANY);
+        run(false); // обе копии закрыты — обычный запуск, один раз
+    }
+    return launched;
+}
+
+bool relaunchFailed(const RelaunchGuard& g, HANDLE newProcess) {
+    if (!g.oldPid) return false;
+    HANDLE own = nullptr;
+    DWORD newPid = newProcess ? GetProcessId(newProcess) : 0;
+    if (!newProcess) {
+        for (DWORD pid : processesOf(g.exe))
+            if (pid != g.oldPid) {
+                newPid = pid;
+                break;
+            }
+        if (!newPid || !(own = OpenProcess(SYNCHRONIZE, FALSE, newPid))) return false;
+        newProcess = own;
+    }
+    const bool exited = WaitForSingleObject(newProcess, kHandoffMs) != WAIT_TIMEOUT;
+    if (own) CloseHandle(own);
+    if (exited || !newPid || newPid == g.oldPid) return false;
+    // Вторая копия осталась. Нормально — если первая показала окно (передача прошла) или вторая работает сама без окна
+    // на экране (ещё грузится); сломано — первая жива, но окна так и нет, а у второй на экране окно (ошибка)
+    if (!alive(g.oldPid) || windowsOf(g.oldPid).visible || !windowsOf(newPid).visible) return false;
+    TLOG("launch: %s - second copy (pid %lu) did not hand over to background one (pid %lu): both ended, launching again",
+         narrow(g.exe).c_str(), (unsigned long)newPid, (unsigned long)g.oldPid);
+    endProcess(newPid);
+    endProcess(g.oldPid);
+    return true;
+}
+
+namespace {
 
 } // namespace
 

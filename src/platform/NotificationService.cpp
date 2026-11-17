@@ -1,5 +1,6 @@
 #include "platform/NotificationService.h"
 #include "core/Log.h"
+#include "platform/Launcher.h"
 #include "platform/MediaService.h"
 
 #include <chrono>
@@ -34,6 +35,7 @@ NotificationService* g_service = nullptr;
 
 std::string toastPayload(uint32_t id); // XML тоста из базы уведомлений Windows (ниже)
 CLSID activatorFor(const std::wstring& aumid); // активатор уведомлений программы (ниже)
+std::wstring shortcutFor(const std::wstring& aumid); // ярлык меню «Пуск» программы (ниже)
 DWORD g_shellHost = 0; // процесс ShellExperienceHost: его окна — баннеры уведомлений
 
 std::wstring exeName(DWORD pid) {
@@ -489,7 +491,19 @@ CLSID findActivator(const std::wstring& aumid) {
         if (RegGetValueW(root, key.c_str(), L"CustomActivator", RRF_RT_REG_SZ, nullptr, buf, &size) == ERROR_SUCCESS && SUCCEEDED(CLSIDFromString(buf, &clsid)))
             return clsid;
     }
-    // Ярлыки меню «Пуск» — у кого этот AUMID, у того и ToastActivatorCLSID
+    // Ярлык меню «Пуск» с этим AUMID — у него и ToastActivatorCLSID
+    const std::wstring lnk = shortcutFor(aumid);
+    if (lnk.empty()) return clsid;
+    ComPtr<IPropertyStore> props;
+    if (FAILED(SHGetPropertyStoreFromParsingName(lnk.c_str(), nullptr, GPS_DEFAULT, IID_PPV_ARGS(&props)))) return clsid;
+    PROPVARIANT v;
+    PropVariantInit(&v);
+    if (SUCCEEDED(props->GetValue(PKEY_AppUserModel_ToastActivatorCLSID, &v)) && v.vt == VT_CLSID && v.puuid) clsid = *v.puuid;
+    PropVariantClear(&v);
+    return clsid;
+}
+
+std::wstring findShortcut(const std::wstring& aumid) {
     wchar_t dirs[2][MAX_PATH]{};
     SHGetFolderPathW(nullptr, CSIDL_PROGRAMS, nullptr, 0, dirs[0]);
     SHGetFolderPathW(nullptr, CSIDL_COMMON_PROGRAMS, nullptr, 0, dirs[1]);
@@ -519,14 +533,26 @@ CLSID findActivator(const std::wstring& aumid) {
             if (SUCCEEDED(props->GetValue(PKEY_AppUserModel_ID, &v)) && v.vt == VT_LPWSTR && v.pwszVal) match = _wcsicmp(v.pwszVal, aumid.c_str()) == 0;
             PropVariantClear(&v);
             if (!match) continue;
-            if (SUCCEEDED(props->GetValue(PKEY_AppUserModel_ToastActivatorCLSID, &v)) && v.vt == VT_CLSID && v.puuid) clsid = *v.puuid;
-            PropVariantClear(&v);
             FindClose(h);
-            return clsid;
+            return path;
         } while (FindNextFileW(h, &fd));
         FindClose(h);
     }
-    return clsid;
+    return {};
+}
+
+std::wstring shortcutFor(const std::wstring& aumid) {
+    // Обход ярлыков — доли секунды: ответ запоминаем на программу
+    static std::mutex m;
+    static std::map<std::wstring, std::wstring> cache;
+    {
+        std::lock_guard lock(m);
+        if (auto it = cache.find(toLower(aumid)); it != cache.end()) return it->second;
+    }
+    std::wstring lnk = findShortcut(aumid);
+    std::lock_guard lock(m);
+    cache[toLower(aumid)] = lnk;
+    return lnk;
 }
 
 // Вышло ли вперёд чужое окно (не наше и не то, что было впереди до нажатия) за wait секунд: событие смены активного окна
@@ -554,6 +580,40 @@ bool cameForward(HWND before, double wait) {
     }
     if (hook) UnhookWinEvent(hook);
     return ok;
+}
+
+// exe активатора уведомлений программы (LocalServer32 его CLSID: "…\Telegram.exe" -ToastActivated); нет — пусто
+std::wstring activatorExe(const std::wstring& aumid) {
+    const CLSID clsid = activatorFor(aumid);
+    wchar_t guid[64];
+    if (clsid == CLSID{} || !StringFromGUID2(clsid, guid, (int)std::size(guid))) guid[0] = 0;
+    const std::wstring key = std::wstring(L"Software\\Classes\\CLSID\\") + guid + L"\\LocalServer32";
+    for (HKEY root : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}) {
+        if (!guid[0]) break;
+        wchar_t buf[MAX_PATH * 2];
+        DWORD size = sizeof(buf);
+        if (RegGetValueW(root, key.c_str(), nullptr, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, nullptr, buf, &size) != ERROR_SUCCESS) continue;
+        std::wstring cmd = buf;
+        if (!cmd.empty() && cmd[0] == L'"') {
+            const size_t end = cmd.find(L'"', 1);
+            cmd = end == std::wstring::npos ? std::wstring() : cmd.substr(1, end - 1);
+        } else {
+            const size_t exe = toLower(cmd).find(L".exe");
+            cmd = exe == std::wstring::npos ? std::wstring() : cmd.substr(0, exe + 4);
+        }
+        return cmd;
+    }
+    // [M 17.11] Telegram свой активатор в реестре не пишет (регистрирует только у работающей копии) — exe его ярлыка
+    const std::wstring lnk = shortcutFor(aumid);
+    if (lnk.empty()) return {};
+    ComPtr<IShellLinkW> link;
+    ComPtr<IPersistFile> pf;
+    wchar_t path[MAX_PATH]{};
+    if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link))) || FAILED(link.As(&pf)) ||
+        FAILED(pf->Load(lnk.c_str(), STGM_READ)) || FAILED(link->GetPath(path, MAX_PATH, nullptr, 0)))
+        return {};
+    const size_t n = wcslen(path);
+    return n > 4 && _wcsicmp(path + n - 4, L".exe") == 0 ? std::wstring(path) : std::wstring();
 }
 
 bool activateNow(const std::wstring& aumid, uint32_t id, HWND before, double wait) {
@@ -815,7 +875,11 @@ void NotificationService::activate(const Notice& n, HWND notify, double wait) {
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         bool ok = false;
         try {
+            // Активатор запускает вторую копию программы (Telegram.exe -ToastActivated), и она, как из Dock, просит первую
+            // открыть чат — со страховкой от сломанной фоновой копии (platform/Launcher.h → RelaunchGuard)
+            const RelaunchGuard guard = aumid.empty() ? RelaunchGuard{} : beforeRelaunch(activatorExe(aumid));
             ok = !aumid.empty() && activateNow(aumid, id, before, wait);
+            if (guard.oldPid && relaunchFailed(guard, nullptr)) ok = activateNow(aumid, id, before, wait);
         } catch (...) {
         }
         CoUninitialize();
