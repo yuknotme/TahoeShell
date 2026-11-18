@@ -38,6 +38,7 @@
 #include "ui/Spotlight.h"
 #include "ui/AppSwitcher.h"
 #include "ui/StackPopup.h"
+#include "ui/WindowPreview.h"
 #include "ui/TrayPins.h"
 #include "ui/TrayPopup.h"
 #include "ui/VolumeHud.h"
@@ -414,6 +415,8 @@ private:
     VolumeHud hud_;
     Island island_;                                      // вырез вверху экрана с тем, что сейчас происходит
     StackPopup stack_;
+    WindowPreview preview_; // окна программы над значком Dock при наведении (theme.dock.windowPreviews)
+    std::vector<HWND> previewWarm_; // окна программы, над значком которой ждёт курсор, — их захваты уже идут
     TrayPins trayPins_;
     TrayPopup trayPopup_;
     Spotlight spotlight_;

@@ -333,6 +333,15 @@ void registerShellPanes(Registry& r) {
         p.groups.back().rows.push_back(toggle("dock.minimizeInto", L"Убирать окно в Dock в значок приложения",
                                               [&th] { return th.dock.minimizeIntoAppIcon; },
                                               [c](bool on) { c.setUser("theme.dock.minimizeInto", Json(on ? "appIcon" : "dock")); }));
+        // Не из macOS: окна программы при наведении на значок, как у панели задач Windows, или как у Mac — только в меню значка
+        {
+            Row previews = popup("dock.windowPreviews", L"Окна программы при наведении на значок",
+                                 {opt("hover", L"Показывать, как в Windows"), opt("menu", L"Только в меню значка, как на Mac")},
+                                 [&th] { return std::string(th.dock.windowPreviews ? "hover" : "menu"); },
+                                 [c](const std::string& v) { c.setUser("theme.dock.windowPreviews", Json(v)); });
+            previews.keywords = {"окна", "эскиз", "превью", "наведение", "windows", "preview", "thumbnail"};
+            p.groups.back().rows.push_back(previews);
+        }
         p.groups.push_back(group({
             toggle("dock.autohide", L"Автоматически скрывать/показывать Dock", [&mo] { return mo.dock.autohide; },
                    [c](bool on) { c.setUser("motion.dock.autohide.enabled", Json(on)); }),

@@ -315,6 +315,9 @@ struct DockTheme {
     float thumbnailBadge = 0.5f;     // значок приложения в углу миниатюры, доля иконки
     float thumbnailPlaceholderIcon = 0.5f; // миниатюра без кадра окна: значок посреди карточки, доля её меньшей стороны
     float minIconSize = 24, maxIconSize = 96; // пределы при изменении размера за разделитель
+    // Не из macOS: окна программы при наведении на её значок (theme.dock.windowPreviews): true — курсор задержался на значке —
+    // над ним панель с картинками всех окон программы, как у панели задач Windows; false — как у Mac, окна только в меню значка
+    bool windowPreviews = true;
 };
 
 // Модуль Пункта управления в настройках: id элемента (ui/Controls.h), размер ("small" 1×1, "medium" 2×1, "large" 2×2,
@@ -637,6 +640,23 @@ struct PanelTheme {
 struct StackTheme {
     int columns = 4, maxRows = 4, maxItems = 60;
     float cell = 86, icon = 54, radius = 18, headerHeight = 36, labelSize = 11, gap = 10;
+};
+
+// Окна программы над значком Dock при наведении (theme.windowPreview): как переключатель программ, только с окнами, pt
+struct WindowPreviewTheme {
+    float pictureHeight = 112;                 // картинки окон в строке (Dock внизу) — одной высоты, ширина по пропорциям
+    float pictureWidth = 176;                  // в столбце (Dock сбоку) — одной ширины
+    float minAspect = 0.75f, maxAspect = 1.9f; // слишком узкое или широкое окно — в этих пропорциях (картинка обрезается)
+    float padding = 10, cellPadding = 10, gap = 2;
+    float pictureRadius = 8, cornerExponent = 2.6f;
+    float labelGap = 7, labelSize = 12, labelHeight = 15;
+    float highlight = 0.12f;                   // ячейка под курсором осветляет стекло (сложение), как в переключателе
+    float labelDim = 0.7f;                     // подписи остальных окон — тусклее
+    float shadowSize = 9, shadowOpacity = 0.32f, outline = 0.14f;
+    float closeSize = 20, closeSymbol = 9;
+    float minimizedOpacity = 0.62f;
+    float gapToDock = 8, screenMargin = 8, minScale = 0.4f;
+    int maxCards = 10, refreshMs = 33;
 };
 
 // Окно настроек — как «Системные настройки» Tahoe. [M] reference/tahoe-2025/ms-menubar-settings.png
@@ -1288,6 +1308,7 @@ struct Theme {
     AppExposeTheme appExpose;
     TrayPopupTheme trayPopup;
     StackTheme stack;
+    WindowPreviewTheme windowPreview;
     PanelTheme panel;
     SettingsTheme settings;
     PrefsTheme prefs;                                           // приложение «Системные настройки» (src/settings)
@@ -1397,6 +1418,13 @@ struct Motion {
             int blinks = 2;
         } springLoad;
         UINT hoverCheckMs = 120; // как часто увеличенный Dock сверяет положение курсора
+        // Окна программы при наведении (theme.dock.windowPreviews): курсор задержался на значке previewDelay с — панель окон;
+        // ушёл и с значка, и с панели — она закрывается через previewCloseDelay с (успеть перевести курсор со значка на панель)
+        double previewDelay = 0.5, previewCloseDelay = 0.35;
+        SpringParams previewMorph{0.34, 0.86};  // панель переезжает к соседнему значку и меняет размер
+        SpringParams previewFade{0.16, 1.0};    // содержимое другой программы проявляется
+        SpringParams previewLift{0.22, 0.8};    // картинка окна под курсором чуть подрастает
+        double previewLiftScale = 1.035;
         // «Джинн» при сворачивании: длительность, доля времени на вытягивание воронки, начало втягивания,
         // форма горлышка, начало растворения
         struct {

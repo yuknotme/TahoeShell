@@ -91,6 +91,13 @@ public:
         // Стопка: папка, название, точка у иконки, порядок файлов (PinnedEntry::sort)
         std::function<void(const std::wstring& folder, const std::wstring& title, POINT anchor, const std::string& sort)> openStack;
         std::function<void(const std::vector<HWND>& windows)> showAllWindows; // «Показать все окна» (App Exposé)
+        // Окна программы при наведении (theme.dock.windowPreviews): панель окон над значком (anchor — как у стопки), курсор над
+        // значком, для которого она открыта (или ушёл с него), закрыть, открыта ли
+        std::function<void(const std::vector<HWND>& windows, const std::wstring& name, const IconImage& icon, POINT anchor)> showPreviews;
+        std::function<void(bool overIcon)> previewHover;
+        std::function<void(const std::vector<HWND>& windows)> previewWarm; // курсор ждёт на значке — картинки окон готовить заранее
+        std::function<void()> hidePreviews;
+        std::function<bool()> previewsOpen;
         std::function<void(const std::string& path, Json value)> setUser; // сохранить личную настройку (user.json)
         // Снимок окна, которое сворачивается (окно уже помечено свёрнутым, но его последний кадр ещё есть):
         // windowRect — полный прямоугольник до сворачивания, visible — видимая часть, part — какую её часть взять
@@ -302,6 +309,15 @@ private:
     static LRESULT CALLBACK visualProc(HWND, UINT, WPARAM, LPARAM);
     LRESULT onHitMessage(UINT msg, WPARAM wp, LPARAM lp);
     void checkHover(); // курсор действительно над Dock? Иначе — снять увеличение
+    // Окна программы при наведении: курсор задержался на значке запущенной программы — панель её окон (WindowPreview)
+    void updatePreview(bool menuOpen);
+    void showPreviewFor(DockItem* item);
+    void closePreview(); // нажали на Dock — панель закрыть и не открывать снова, пока курсор на том же значке
+    bool previewShownFor(const DockItem* item) const;
+    DockItem* previewCand_ = nullptr;     // значок под курсором, для которого ждём или показываем панель (только сравнение)
+    DockItem* previewShown_ = nullptr;    // для какого значка панель открыта
+    DockItem* previewSuppress_ = nullptr; // по нему нажали — до ухода курсора с него панели нет
+    std::vector<HWND> previewWindows_;    // какие окна панель показывает (сменились — обновить её)
 
     void createWindows();
     void positionWindows();

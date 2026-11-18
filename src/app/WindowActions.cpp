@@ -102,6 +102,7 @@ void App::showAppWindows(Dock& dock, const std::vector<HWND>& windows) {
     menus_.closeAll(false);
     if (cc_.isOpen()) cc_.hide(false);
     if (stack_.isOpen()) stack_.hide(true);
+    if (preview_.isOpen()) preview_.hide(false);
     if (trayPopup_.isOpen()) trayPopup_.hide();
     // Свёрнутые — в порядке их миниатюр в Dock; свёрнутые мимо Dock (без миниатюры) — за ними
     std::vector<HWND> minimized;

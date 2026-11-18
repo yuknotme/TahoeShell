@@ -477,6 +477,7 @@ bool Config::load(const std::wstring& dir) {
         dt.allMonitors = mon == "all";
         dt.followCursor = mon == "follow";
         dt.minimizeIntoAppIcon = d["minimizeInto"].str("dock") == "appIcon";
+        dt.windowPreviews = d["windowPreviews"].str("hover") == "hover";
         readF(d["thumbnailRadius"], dt.thumbnailRadius);
         readF(d["thumbnailBadge"], dt.thumbnailBadge);
         readF(d["thumbnailPlaceholderIcon"], dt.thumbnailPlaceholderIcon);
@@ -948,6 +949,29 @@ bool Config::load(const std::wstring& dir) {
         sk.columns = std::clamp(sk.columns, 2, 10);
         sk.maxRows = std::clamp(sk.maxRows, 1, 10);
         sk.maxItems = std::clamp(sk.maxItems, 1, 500);
+        {
+            const Json& wp = t["windowPreview"];
+            auto& w = th.windowPreview;
+            for (auto [key, ptr] : std::initializer_list<std::pair<const char*, float*>>{
+                     {"pictureHeight", &w.pictureHeight}, {"pictureWidth", &w.pictureWidth}, {"minAspect", &w.minAspect},
+                     {"maxAspect", &w.maxAspect}, {"padding", &w.padding}, {"cellPadding", &w.cellPadding}, {"gap", &w.gap},
+                     {"pictureRadius", &w.pictureRadius}, {"cornerExponent", &w.cornerExponent}, {"labelGap", &w.labelGap},
+                     {"labelSize", &w.labelSize}, {"labelHeight", &w.labelHeight}, {"highlight", &w.highlight},
+                     {"labelDim", &w.labelDim}, {"shadowSize", &w.shadowSize}, {"shadowOpacity", &w.shadowOpacity},
+                     {"outline", &w.outline}, {"closeSize", &w.closeSize}, {"closeSymbol", &w.closeSymbol},
+                     {"minimizedOpacity", &w.minimizedOpacity}, {"gapToDock", &w.gapToDock}, {"screenMargin", &w.screenMargin},
+                     {"minScale", &w.minScale}})
+                readF(wp[key], *ptr);
+            readI(wp["maxCards"], w.maxCards);
+            readI(wp["refreshMs"], w.refreshMs);
+            w.maxCards = std::clamp(w.maxCards, 1, 30);
+            w.refreshMs = std::clamp(w.refreshMs, 0, 1000);
+            w.pictureHeight = std::clamp(w.pictureHeight, 40.0f, 400.0f);
+            w.pictureWidth = std::clamp(w.pictureWidth, 60.0f, 500.0f);
+            w.minAspect = std::clamp(w.minAspect, 0.2f, 1.0f);
+            w.maxAspect = std::clamp(w.maxAspect, 1.0f, 5.0f);
+            w.minScale = std::clamp(w.minScale, 0.2f, 1.0f);
+        }
 
         {
             const Json& is = t["island"];
@@ -1212,6 +1236,15 @@ bool Config::load(const std::wstring& dir) {
         md.genie.pullFraction = std::clamp(md.genie.pullFraction, 0.1, 1.0);
         md.genie.slideStart = std::clamp(md.genie.slideStart, 0.0, 0.9);
         md.genie.fadeStart = std::clamp(md.genie.fadeStart, 0.5, 1.0);
+        readD(d.at("preview.delay"), md.previewDelay);
+        readD(d.at("preview.closeDelay"), md.previewCloseDelay);
+        md.previewDelay = std::clamp(md.previewDelay, 0.0, 3.0);
+        md.previewCloseDelay = std::clamp(md.previewCloseDelay, 0.05, 3.0);
+        readSpring(d.at("preview.morph"), md.previewMorph);
+        readSpring(d.at("preview.fade"), md.previewFade);
+        readSpring(d.at("preview.lift"), md.previewLift);
+        readD(d.at("preview.liftScale"), md.previewLiftScale);
+        md.previewLiftScale = std::clamp(md.previewLiftScale, 1.0, 1.3);
         if (d["hoverCheckMs"].isNumber()) md.hoverCheckMs = (UINT)std::clamp(d["hoverCheckMs"].num(), 30.0, 1000.0);
         readSpring(m.at("menu.open"), mo.menu.open);
         readSpring(m.at("menu.close"), mo.menu.close);

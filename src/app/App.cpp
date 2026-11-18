@@ -199,6 +199,7 @@ void App::destroyDisplays() {
     island_.forgetBackdrops();
     switcher_.forgetBackdrops();
     stack_.forgetBackdrops();
+    preview_.forgetBackdrops();
     trayPopup_.forgetBackdrops();
     about_.forgetMaterial();
     about_.forgetBackdrops(); // фоны пересоздаются вместе с мониторами — окно закрывается, как и всплывающие
@@ -285,6 +286,22 @@ Dock::Env App::dockEnv(Dock* dock) {
         menus_.closeAll(false);
         stack_.open(folder, title, anchor, dock->monitor(), backdropFor(dock->monitor().handle), dock->edge(), sort);
     };
+    // Окна программы при наведении на значок (theme.dock.windowPreviews): панель над значком того Dock, где курсор
+    env.showPreviews = [this, dock](const std::vector<HWND>& windows, const std::wstring& name, const IconImage& icon, POINT anchor) {
+        if (menus_.tracking() || stack_.isOpen()) return; // открыто меню или стопка — не поверх них
+        preview_.open(windows, name, icon, anchor, dock->monitor(), backdropFor(dock->monitor().handle), dock->edge());
+    };
+    env.previewHover = [this](bool over) { preview_.setDockHover(over); };
+    // Курсор остановился на значке — захваты окон программы запускаются сразу: к появлению панели картинки уже есть
+    env.previewWarm = [this](const std::vector<HWND>& windows) {
+        previewWarm_ = windows;
+        for (HWND w : windows)
+            if (!IsIconic(w)) captures_.want(w);
+    };
+    env.hidePreviews = [this] {
+        if (preview_.isOpen()) preview_.hide();
+    };
+    env.previewsOpen = [this] { return preview_.isOpen(); };
     // Снимок окна для миниатюры в Dock: последний кадр захвата окна, иначе кусок кадра экрана
     env.captureWindow = [this](HWND h, const RECT& windowRect, const RECT& visible, const RECT& part, IconImage& img) {
         if (captures_.readback(h, windowRect, visible, part, 384, img)) return true;
@@ -386,6 +403,7 @@ void App::moveDockTo(HMONITOR handle) {
         TLOG("dock: moves to %s (the pointer stayed at its edge)", narrow(m.device).c_str());
         menus_.closeAll(false);
         if (stack_.isOpen()) stack_.hide();
+        if (preview_.isOpen()) preview_.hide(false);
         dockMonitor_ = m;
         dock_.moveTo(m, backdropFor(m.handle));
         armActive(GetForegroundWindow()); // картинка активного окна наготове — на мониторе Dock
@@ -1007,6 +1025,12 @@ bool App::init() {
         setSettingsApp(exe, args);
     }
     stack_.init(popupEnv);
+    preview_.init(popupEnv);
+    preview_.setSources(&captures_, [this](HWND w, ComPtr<ID3D11Texture2D>& tex, RECT& crop) {
+        bool ok = false;
+        forDocks([&](Dock& d) { ok = ok || d.minimizedPicture(w, tex, crop); });
+        return ok;
+    });
     stack_.setIconLoader(&icons_);
     hud_.init(popupEnv);
     hud_.onHidden = [this] { setCcActive(cc_.isOpen()); };
@@ -1368,6 +1392,7 @@ void App::shutdown() {
     devices_.stop();
     stats_.stop();
     stack_.destroy();
+    preview_.destroy();
     trayPopup_.destroy();
     for (auto& w : infos_) w->destroy();
     setAboutComputerHook(nullptr);
@@ -1516,6 +1541,7 @@ void App::frame() {
     anim |= switcher_.tick(dt);
     anim |= spotlight_.tick(dt);
     anim |= stack_.tick(dt);
+    anim |= preview_.tick(dt);
     anim |= trayPopup_.tick(dt);
     for (auto& w : infos_) anim |= w->tick(dt);
     for (auto& w : pins_) anim |= w->tick(dt);
@@ -1549,6 +1575,7 @@ void App::frame() {
     switcher_.render();
     spotlight_.render();
     stack_.render();
+    preview_.render();
     trayPopup_.render();
     for (auto& w : infos_) w->render();
     for (auto& w : pins_) w->render();
@@ -1581,7 +1608,7 @@ void App::frame() {
     }
     bool pending = std::any_of(extraDocks_.begin(), extraDocks_.end(), [](auto& d) { return d->needsRender(); }) || dock_.needsRender() || menus_.needsRender() || cc_.needsRender() || hud_.needsRender() || island_.needsRender() || spotlight_.needsRender() ||
                    switcher_.needsRender() ||
-                   stack_.needsRender() || trayPopup_.needsRender() || gallery_.needsRender() || ghost_.needsRender() ||
+                   stack_.needsRender() || preview_.needsRender() || trayPopup_.needsRender() || gallery_.needsRender() || ghost_.needsRender() ||
                    viewOptions_.needsRender() || quickLook_.needsRender() || about_.needsRender() || expose_.needsRender() ||
                    captureOverlay_.needsRender();
     for (auto& w : infos_) pending |= w->needsRender();
@@ -1867,6 +1894,8 @@ void App::updateLayersOnce() {
                 layers.insert(layers.begin(), l); // под строкой меню оно верхнее
             }
     std::vector<HWND> keep = expose_.windows(); // их картинки — в «Показать все окна»
+    for (HWND h : preview_.liveWindows()) keep.push_back(h); // и в окнах программы над значком Dock
+    for (HWND h : previewWarm_) keep.push_back(h);
     // Активное окно захватываем всегда: его кадр нужен для миниатюры, когда его сворачивают
     if (HWND fg = tracker_.foreground())
         for (auto& l : layers)
@@ -2653,6 +2682,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             captures_.clearDirty();
             forDocks([](Dock& d) { d.windowFramesArrived(); });
             expose_.framesArrived();
+            preview_.framesArrived();
         }
         maybeLogStats(cfg_.theme().statsLog);
         return 0;

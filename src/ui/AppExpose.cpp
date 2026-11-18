@@ -16,8 +16,10 @@ float smooth01(double t) {
     return x * x * (3 - 2 * x);
 }
 
-// Видимая часть окна на экране (без невидимых рамок); у свёрнутого — где оно встанет, когда развернут
-RECT visibleRectOf(HWND w, bool minimized) {
+RectF inflate(const RectF& r, float d) { return RectF{r.x - d, r.y - d, r.w + 2 * d, r.h + 2 * d}; }
+} // namespace
+
+RECT windowVisibleRect(HWND w, bool minimized) {
     RECT r{};
     if (minimized) {
         WINDOWPLACEMENT wp{sizeof(wp)};
@@ -27,9 +29,6 @@ RECT visibleRectOf(HWND w, bool minimized) {
     if (FAILED(DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof(r)))) GetWindowRect(w, &r);
     return r;
 }
-
-RectF inflate(const RectF& r, float d) { return RectF{r.x - d, r.y - d, r.w + 2 * d, r.h + 2 * d}; }
-} // namespace
 
 LRESULT CALLBACK AppExpose::wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (g_expose && g_expose->hwnd_ == hwnd) return g_expose->onMessage(msg, wp, lp);
@@ -124,8 +123,8 @@ bool AppExpose::ensureWindow() {
     return true;
 }
 
-ComPtr<ID2D1Bitmap1> AppExpose::bitmapFrom(ID3D11Texture2D* src, const RECT& crop) {
-    if (!src || !env_.dev) return nullptr;
+ComPtr<ID2D1Bitmap1> croppedBitmap(Device& dev, ID3D11Texture2D* src, const RECT& crop) {
+    if (!src) return nullptr;
     D3D11_TEXTURE2D_DESC d{};
     src->GetDesc(&d);
     const LONG l = std::clamp<LONG>(crop.left, 0, (LONG)d.Width - 1), t = std::clamp<LONG>(crop.top, 0, (LONG)d.Height - 1);
@@ -139,15 +138,19 @@ ComPtr<ID2D1Bitmap1> AppExpose::bitmapFrom(ID3D11Texture2D* src, const RECT& cro
     td.Usage = D3D11_USAGE_DEFAULT;
     td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
     ComPtr<ID3D11Texture2D> tex;
-    if (FAILED(env_.dev->d3d->CreateTexture2D(&td, nullptr, &tex))) return nullptr;
+    if (FAILED(dev.d3d->CreateTexture2D(&td, nullptr, &tex))) return nullptr;
     const D3D11_BOX box{(UINT)l, (UINT)t, 0, (UINT)r, (UINT)b, 1};
-    env_.dev->ctx->CopySubresourceRegion(tex.Get(), 0, 0, 0, 0, src, 0, &box);
+    dev.ctx->CopySubresourceRegion(tex.Get(), 0, 0, 0, 0, src, 0, &box);
     ComPtr<IDXGISurface> surf;
     if (FAILED(tex.As(&surf))) return nullptr;
     const D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE, D2D1::PixelFormat(td.Format, D2D1_ALPHA_MODE_PREMULTIPLIED));
     ComPtr<ID2D1Bitmap1> bmp;
-    if (FAILED(env_.dev->d2d->CreateBitmapFromDxgiSurface(surf.Get(), &props, &bmp))) return nullptr;
+    if (FAILED(dev.d2d->CreateBitmapFromDxgiSurface(surf.Get(), &props, &bmp))) return nullptr;
     return bmp;
+}
+
+ComPtr<ID2D1Bitmap1> AppExpose::bitmapFrom(ID3D11Texture2D* src, const RECT& crop) {
+    return env_.dev ? croppedBitmap(*env_.dev, src, crop) : nullptr;
 }
 
 bool AppExpose::refreshPicture(Item& it) {
@@ -160,7 +163,7 @@ bool AppExpose::refreshPicture(Item& it) {
     }
     WindowCapture* c = env_.captures ? env_.captures->get(it.hwnd) : nullptr;
     if (!c || !c->texture() || c->frameCount() == it.frames) return false;
-    RECT wr{}, vis = visibleRectOf(it.hwnd, false);
+    RECT wr{}, vis = windowVisibleRect(it.hwnd, false);
     GetWindowRect(it.hwnd, &wr);
     ComPtr<ID3D11Texture2D> tex;
     RECT crop{};
@@ -206,7 +209,7 @@ bool AppExpose::open(const std::vector<HWND>& windows, const std::vector<HWND>& 
         wchar_t title[256] = {};
         GetWindowTextW(w, title, (int)std::size(title));
         it.title = title;
-        const RECT r = visibleRectOf(w, mini);
+        const RECT r = windowVisibleRect(w, mini);
         const float rw = (float)std::max<LONG>(1, r.right - r.left), rh = (float)std::max<LONG>(1, r.bottom - r.top);
         it.aspect = std::clamp(rw / rh, 0.2f, 5.0f);
         it.natH = rh;

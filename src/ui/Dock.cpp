@@ -29,6 +29,7 @@ constexpr wchar_t kHitClass[] = L"TahoeShell.DockHit";
 constexpr wchar_t kRecycleBin[] = L"::{645FF040-5081-101B-9F08-00AA002F954E}";
 constexpr UINT_PTR kTimerHoverCheck = 7;
 constexpr UINT_PTR kTimerTrash = 8;
+constexpr UINT_PTR kTimerPreview = 15; // курсор задержался на значке — панель окон программы (Dock::updatePreview)
 constexpr UINT_PTR kTimerStandBy = 9; // картинка активного окна наготове — обновить (Dock::scheduleStandBy)
 constexpr UINT_PTR kTimerArm = 10;    // анимации Windows у активного окна — снова выключить (Dock::suspendArm)
 // Страховка: картинку, которую показал сторож сворачиваний, «Джинн» подхватывает в потоке окон по тому же событию; не
@@ -1701,7 +1702,10 @@ void Dock::render(const std::wstring& fpsText) {
     // Подпись над иконкой
     // Пока открыто меню значка или Dock, подписи нет — как у Mac
     const bool menuOpen = env_.menus && env_.menus->tracking() && !env_.menus->bar();
-    const bool showTip = hovering_ && hoverIndex_ >= 0 && pressIndex_ < 0 && !dragItem_ && !menuOpen && !items_[hoverIndex_]->name().empty();
+    updatePreview(menuOpen);
+    // Над значком открыта панель его окон — подписи нет (в панели и так имя программы и окон)
+    const bool showTip = hovering_ && hoverIndex_ >= 0 && pressIndex_ < 0 && !dragItem_ && !menuOpen && !items_[hoverIndex_]->name().empty() &&
+                         !previewShownFor(items_[hoverIndex_].get());
     if (showTip) {
         tipIndex_ = hoverIndex_;
         const std::wstring& name = items_[tipIndex_]->name();
@@ -2007,6 +2011,11 @@ LRESULT Dock::onHitMessage(UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_TIMER:
         if (wp == kTimerHoverCheck) checkHover();
+        if (wp == kTimerPreview) {
+            KillTimer(hit_, kTimerPreview);
+            for (auto& it : items_)
+                if (it.get() == previewCand_) showPreviewFor(previewCand_);
+        }
         if (wp == kTimerStandBy) {
             KillTimer(hit_, kTimerStandBy);
             standByTimer_ = false;
@@ -2079,6 +2088,7 @@ LRESULT Dock::onHitMessage(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_LBUTTONDOWN: {
         layout();
+        closePreview();
         int idx = itemAt((float)GET_X_LPARAM(lp), (float)GET_Y_LPARAM(lp));
         if (idx < 0 && separatorAt((float)GET_X_LPARAM(lp), (float)GET_Y_LPARAM(lp)) >= 0) {
             resizing_ = true;
@@ -2147,6 +2157,7 @@ LRESULT Dock::onHitMessage(UINT msg, WPARAM wp, LPARAM lp) {
         markDirty();
         return 0;
     case WM_RBUTTONUP: {
+        closePreview();
         const float x = (float)GET_X_LPARAM(lp), y = (float)GET_Y_LPARAM(lp);
         int idx = itemAt(x, y);
         POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
@@ -2697,6 +2708,73 @@ void Dock::endDrag(POINT p) {
     magnify_.setTarget(0.0, env_.cfg->motion().dock.magnifyExit);
     savePinned();
     markDirty();
+}
+
+bool Dock::previewShownFor(const DockItem* item) const {
+    return item && item == previewShown_ && env_.previewsOpen && env_.previewsOpen();
+}
+
+void Dock::updatePreview(bool menuOpen) {
+    if (!env_.showPreviews) return;
+    DockItem* hovered = hovering_ && hoverIndex_ >= 0 && hoverIndex_ < (int)items_.size() ? items_[hoverIndex_].get() : nullptr;
+    if (hovered != previewSuppress_) previewSuppress_ = nullptr;
+    DockItem* cand = nullptr;
+    // Панель — только у программ с окнами; не во время нажатия, перетаскивания, меню значка и самопроверки
+    if (env_.cfg->theme().dock.windowPreviews && hovered && hovered != previewSuppress_ && pressIndex_ < 0 && !dragItem_ && !menuOpen &&
+        !testMode_ && hovered->kind == PinnedEntry::Kind::App && hovered->running())
+        cand = hovered;
+    if (previewShown_ && !(env_.previewsOpen && env_.previewsOpen())) previewShown_ = nullptr; // закрылась сама (щелчок мимо, выбор окна)
+    if (cand == previewCand_) {
+        // Окна программы сменились, пока панель открыта (окно открыли или закрыли) — панель обновляется на месте
+        if (cand && previewShown_ == cand) {
+            std::vector<HWND> list = cand->windows;
+            if (env_.tracker)
+                std::stable_sort(list.begin(), list.end(),
+                                 [this](HWND a, HWND b) { return env_.tracker->createdOrder(a) < env_.tracker->createdOrder(b); });
+            if (list != previewWindows_) showPreviewFor(cand);
+        }
+        return;
+    }
+    previewCand_ = cand;
+    if (env_.previewHover) env_.previewHover(cand != nullptr && cand == previewShown_);
+    if (!cand) {
+        KillTimer(hit_, kTimerPreview);
+        if (env_.previewWarm) env_.previewWarm({});
+        return;
+    }
+    if (env_.previewWarm) env_.previewWarm(cand->windows);
+    // Панель уже открыта (у соседнего значка) — сразу на новый значок, без ожидания, как у панели задач Windows
+    if (previewShown_) {
+        KillTimer(hit_, kTimerPreview);
+        showPreviewFor(cand);
+        return;
+    }
+    SetTimer(hit_, kTimerPreview, (UINT)std::lround(env_.cfg->motion().dock.previewDelay * 1000), nullptr);
+}
+
+void Dock::showPreviewFor(DockItem* item) {
+    if (!item || !env_.showPreviews || !item->running()) return;
+    std::vector<HWND> list = item->windows;
+    // Как меню значка: по порядку открытия — карточки не переставляются, когда другое окно выходит вперёд
+    if (env_.tracker)
+        std::stable_sort(list.begin(), list.end(), [this](HWND a, HWND b) { return env_.tracker->createdOrder(a) < env_.tracker->createdOrder(b); });
+    previewWindows_ = list;
+    // Середина края значка, обращённого от края экрана (как у стопки), — над увеличенным значком
+    const D2D1_POINT_2F a = toWindow(item->centerU, std::max(item->farV, platV1_));
+    POINT anchor{(LONG)std::round(a.x), (LONG)std::round(a.y)};
+    ClientToScreen(hit_, &anchor);
+    previewShown_ = item;
+    env_.showPreviews(list, item->name(), item->image, anchor);
+    if (env_.previewHover) env_.previewHover(previewCand_ == item);
+    markDirty(); // подпись над значком гаснет
+}
+
+void Dock::closePreview() {
+    KillTimer(hit_, kTimerPreview);
+    if (previewShown_ && env_.hidePreviews) env_.hidePreviews();
+    previewShown_ = nullptr;
+    previewSuppress_ = hovering_ && hoverIndex_ >= 0 && hoverIndex_ < (int)items_.size() ? items_[hoverIndex_].get() : nullptr;
+    previewCand_ = nullptr;
 }
 
 void Dock::clickItem(int index) {

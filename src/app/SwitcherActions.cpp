@@ -67,6 +67,7 @@ void App::appSwitcherKey(WPARAM key) {
         menus_.closeAll(false);
         if (cc_.isOpen()) cc_.hide(false);
         if (stack_.isOpen()) stack_.hide(true);
+        if (preview_.isOpen()) preview_.hide(false);
         if (trayPopup_.isOpen()) trayPopup_.hide();
         switcher_.begin(switcherApps(switcherMonitor_), switcherMonitor_, backdropFor(switcherMonitor_.handle), dir);
         if (const AppSwitcher::App* a = switcher_.selected())
