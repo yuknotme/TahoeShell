@@ -8,6 +8,11 @@ namespace tahoe {
 
 class WindowCaptures;
 
+// Курсор идёт к прямоугольнику r наискосок [≈ подменю Mac, «menu aim»]: p — внутри треугольника с вершиной apex (откуда пошёл)
+// и основанием — ближним к нему краем r (у Dock внизу — нижним, сбоку — обращённым к Dock), шире r на slack с каждой
+// стороны, и к этому краю он приблизился хотя бы на minStep. dist — сколько ещё до края (≤ 0 — уже на его уровне)
+bool aimsAt(POINT apex, POINT p, const RECT& r, DockEdge edge, float slack, float minStep, float* dist = nullptr);
+
 // Окна программы над значком Dock при наведении (theme.dock.windowPreviews = "hover"). У Mac такого нет (окна — в меню
 // значка и «Показать все окна»), поэтому сделано из того, что в оболочке уже есть: стекло и ячейки — как у переключателя
 // программ (Alt+Tab), картинки окон — как в «Показать все окна» (захват окна, скруглённые углы, тень), «×» — как у
@@ -31,6 +36,7 @@ public:
     const std::vector<HWND>& windows() const { return shownWindows_; }
     std::vector<HWND> liveWindows() const; // чьи захваты держать, пока открыта (не свёрнутые)
     void framesArrived();                   // пришли кадры захватов — картинки окон свежее
+    RECT screenRect() const;                // где стекло на экране (куда оно едет); закрыта — пусто
 
 protected:
     void drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, float appear) override;
@@ -88,6 +94,9 @@ private:
     bool closeHover_ = false, closePressed_ = false;
     bool dockHover_ = false, selfHover_ = false;
     ULONGLONG lastRefresh_ = 0;
+    POINT closeFrom_{};           // где был курсор, когда пошёл отсчёт закрытия (идёт к панели — подождать)
+    ULONGLONG closeSince_ = 0;    // с какого времени панель ждёт закрытия
+    bool closePending_ = false;
     bool refreshQueued_ = false;
     Font label_;
     static constexpr UINT_PTR kTimerClose = 1, kTimerRefresh = 2;

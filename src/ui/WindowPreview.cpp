@@ -1,4 +1,5 @@
 #include "ui/WindowPreview.h"
+#include "core/Log.h"
 #include "platform/Launcher.h"
 #include "platform/WindowCapture.h"
 #include "render/Draw2D.h"
@@ -12,6 +13,34 @@ RectF moved(const RectF& r, D2D1_POINT_2F o) { return RectF{r.x + o.x, r.y + o.y
 // Растёт около своего центра (картинка под курсором подрастает)
 RectF grown(const RectF& r, float s) { return RectF{r.cx() - r.w * s * 0.5f, r.cy() - r.h * s * 0.5f, r.w * s, r.h * s}; }
 } // namespace
+
+bool aimsAt(POINT apex, POINT p, const RECT& r, DockEdge edge, float slack, float minStep, float* dist) {
+    if (IsRectEmpty(&r)) return false;
+    // Основание треугольника — ближний край; d0 / d — расстояние до него от вершины и от курсора (по оси к панели)
+    float c1x, c1y, c2x, c2y, d0, d;
+    if (edge == DockEdge::Bottom) {
+        c1x = r.left - slack, c2x = r.right + slack, c1y = c2y = (float)r.bottom;
+        d0 = (float)(apex.y - r.bottom), d = (float)(p.y - r.bottom);
+    } else if (edge == DockEdge::Left) {
+        c1x = c2x = (float)r.left, c1y = r.top - slack, c2y = r.bottom + slack;
+        d0 = (float)(r.left - apex.x), d = (float)(r.left - p.x);
+    } else {
+        c1x = c2x = (float)r.right, c1y = r.top - slack, c2y = r.bottom + slack;
+        d0 = (float)(apex.x - r.right), d = (float)(p.x - r.right);
+    }
+    if (dist) *dist = d;
+    if (d0 - d < minStep) return false; // к панели не приблизился (ведут вдоль Dock или назад)
+    if (d <= 0) {
+        // Уже на уровне панели (в зазоре сбоку от неё) — засчитывается, если напротив неё с запасом
+        return edge == DockEdge::Bottom ? p.x >= c1x && p.x <= c2x : p.y >= c1y && p.y <= c2y;
+    }
+    // Точка в треугольнике: по одну сторону от всех трёх рёбер
+    auto side = [](float ax, float ay, float bx, float by, float px, float py) { return (bx - ax) * (py - ay) - (by - ay) * (px - ax); };
+    const float ax = (float)apex.x, ay = (float)apex.y, px = (float)p.x, py = (float)p.y;
+    const float s1 = side(ax, ay, c1x, c1y, px, py), s2 = side(c1x, c1y, c2x, c2y, px, py), s3 = side(c2x, c2y, ax, ay, px, py);
+    const bool neg = s1 < 0 || s2 < 0 || s3 < 0, pos = s1 > 0 || s2 > 0 || s3 > 0;
+    return !(neg && pos);
+}
 
 void WindowPreview::open(const std::vector<HWND>& windows, const std::wstring& appName, const IconImage& icon, POINT anchor,
                          const MonitorInfo& monitor, Backdrop* backdrop, DockEdge edge) {
@@ -394,6 +423,7 @@ void WindowPreview::onHide() {
         KillTimer(h, kTimerRefresh);
     }
     refreshQueued_ = false;
+    closePending_ = false;
     dockHover_ = selfHover_ = false;
     hover_ = pressed_ = -1;
 }
@@ -415,13 +445,26 @@ int WindowPreview::cardAt(POINT p) const {
 
 void WindowPreview::setDockHover(bool on) {
     dockHover_ = on;
-    if (on && inputWindow()) KillTimer(inputWindow(), kTimerClose);
+    if (on && inputWindow()) {
+        KillTimer(inputWindow(), kTimerClose);
+        closePending_ = false;
+    }
     scheduleClose();
 }
 
 void WindowPreview::scheduleClose() {
     if (!isOpen() || dockHover_ || selfHover_ || !inputWindow()) return;
+    GetCursorPos(&closeFrom_);
+    closeSince_ = GetTickCount64();
+    closePending_ = true;
     SetTimer(inputWindow(), kTimerClose, (UINT)std::lround(env_.cfg->motion().dock.previewCloseDelay * 1000), nullptr);
+}
+
+RECT WindowPreview::screenRect() const {
+    if (!isOpen()) return RECT{};
+    const RECT& c = contentRect();
+    return RECT{c.left + (LONG)std::floor(gx_.target()), c.top + (LONG)std::floor(gy_.target()),
+                c.left + (LONG)std::ceil(gx_.target() + gw_.target()), c.top + (LONG)std::ceil(gy_.target() + gh_.target())};
 }
 
 void WindowPreview::onTimer(UINT_PTR id) {
@@ -434,7 +477,22 @@ void WindowPreview::onTimer(UINT_PTR id) {
     }
     if (id != kTimerClose) return;
     KillTimer(inputWindow(), kTimerClose);
-    if (!dockHover_ && !selfHover_ && pressed_ < 0) hide();
+    if (dockHover_ || selfHover_ || pressed_ >= 0 || !closePending_) return;
+    // Курсор ушёл из Dock, но идёт к панели (наискосок, через зазор) — подождать ещё, пока приближается (не дольше aimMax)
+    const auto& mo = env_.cfg->motion().dock;
+    const auto& wp = env_.cfg->theme().windowPreview;
+    POINT p{};
+    GetCursorPos(&p);
+    if (GetTickCount64() - closeSince_ < (ULONGLONG)(mo.previewAimMax * 1000) &&
+        aimsAt(closeFrom_, p, screenRect(), edge_, pt(wp.aimSlack), pt(wp.aimStep))) {
+        closeFrom_ = p;
+        SetTimer(inputWindow(), kTimerClose, (UINT)std::lround(mo.previewAimHold * 1000), nullptr);
+        TLOG("window panel: the pointer left the Dock towards it - waits");
+        return;
+    }
+    closePending_ = false;
+    TLOG("window panel: closes (the pointer left the icon and the panel)");
+    hide();
 }
 
 void WindowPreview::closeWindow(int index) {
@@ -475,6 +533,7 @@ void WindowPreview::onMouse(UINT msg, POINT p) {
     case WM_MOUSEMOVE: {
         selfHover_ = true;
         KillTimer(inputWindow(), kTimerClose);
+        closePending_ = false;
         int h = cardAt(p);
         // «×» торчит из угла картинки за ячейку — он всё равно её
         if (h < 0 && hover_ >= 0 && onCloseOf(hover_)) h = hover_;

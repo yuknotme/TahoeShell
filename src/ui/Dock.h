@@ -15,6 +15,7 @@
 #include "ui/GenieEffect.h"
 #include "ui/MenuModel.h"
 
+#include <deque>
 #include <map>
 
 namespace tahoe {
@@ -98,6 +99,7 @@ public:
         std::function<void(const std::vector<HWND>& windows)> previewWarm; // курсор ждёт на значке — картинки окон готовить заранее
         std::function<void()> hidePreviews;
         std::function<bool()> previewsOpen;
+        std::function<RECT()> previewRect; // где панель окон на экране (куда едет её стекло); закрыта — пусто
         std::function<void(const std::string& path, Json value)> setUser; // сохранить личную настройку (user.json)
         // Снимок окна, которое сворачивается (окно уже помечено свёрнутым, но его последний кадр ещё есть):
         // windowRect — полный прямоугольник до сворачивания, visible — видимая часть, part — какую её часть взять
@@ -318,6 +320,16 @@ private:
     DockItem* previewShown_ = nullptr;    // для какого значка панель открыта
     DockItem* previewSuppress_ = nullptr; // по нему нажали — до ухода курсора с него панели нет
     std::vector<HWND> previewWindows_;    // какие окна панель показывает (сменились — обновить её)
+    // Курсор идёт к панели наискосок, над соседними значками [≈ подменю Mac]: панель не переключается, пока он приближается
+    // к ней внутри треугольника от точки ухода со значка (aimsAt); замер — через aimHold переключается
+    bool aimingAtPreview(POINT cursor);
+    void recordTrail(POINT screen);       // след курсора над Dock (откуда он идёт)
+    struct TrailPoint {
+        ULONGLONG t;
+        POINT p;
+    };
+    std::deque<TrailPoint> trail_;        // последние точки: всё моложе aimLookback и одна старше — вершина треугольника
+    bool aimHolding_ = false;
 
     void createWindows();
     void positionWindows();

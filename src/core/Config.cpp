@@ -960,7 +960,7 @@ bool Config::load(const std::wstring& dir) {
                      {"labelDim", &w.labelDim}, {"shadowSize", &w.shadowSize}, {"shadowOpacity", &w.shadowOpacity},
                      {"outline", &w.outline}, {"closeSize", &w.closeSize}, {"closeSymbol", &w.closeSymbol},
                      {"minimizedOpacity", &w.minimizedOpacity}, {"gapToDock", &w.gapToDock}, {"screenMargin", &w.screenMargin},
-                     {"minScale", &w.minScale}})
+                     {"minScale", &w.minScale}, {"aimSlack", &w.aimSlack}, {"aimStep", &w.aimStep}})
                 readF(wp[key], *ptr);
             readI(wp["maxCards"], w.maxCards);
             readI(wp["refreshMs"], w.refreshMs);
@@ -1245,6 +1245,12 @@ bool Config::load(const std::wstring& dir) {
         readSpring(d.at("preview.lift"), md.previewLift);
         readD(d.at("preview.liftScale"), md.previewLiftScale);
         md.previewLiftScale = std::clamp(md.previewLiftScale, 1.0, 1.3);
+        readD(d.at("preview.aimHold"), md.previewAimHold);
+        readD(d.at("preview.aimMax"), md.previewAimMax);
+        md.previewAimHold = std::clamp(md.previewAimHold, 0.05, 2.0);
+        md.previewAimMax = std::clamp(md.previewAimMax, 0.1, 5.0);
+        readD(d.at("preview.aimLookback"), md.previewAimLookback);
+        md.previewAimLookback = std::clamp(md.previewAimLookback, 0.02, 0.5);
         if (d["hoverCheckMs"].isNumber()) md.hoverCheckMs = (UINT)std::clamp(d["hoverCheckMs"].num(), 30.0, 1000.0);
         readSpring(m.at("menu.open"), mo.menu.open);
         readSpring(m.at("menu.close"), mo.menu.close);

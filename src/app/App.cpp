@@ -302,6 +302,7 @@ Dock::Env App::dockEnv(Dock* dock) {
         if (preview_.isOpen()) preview_.hide();
     };
     env.previewsOpen = [this] { return preview_.isOpen(); };
+    env.previewRect = [this] { return preview_.screenRect(); };
     // Снимок окна для миниатюры в Dock: последний кадр захвата окна, иначе кусок кадра экрана
     env.captureWindow = [this](HWND h, const RECT& windowRect, const RECT& visible, const RECT& part, IconImage& img) {
         if (captures_.readback(h, windowRect, visible, part, 384, img)) return true;

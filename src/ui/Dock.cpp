@@ -1,5 +1,6 @@
 #include "platform/CaptureVisibility.h"
 #include "ui/Dock.h"
+#include "ui/WindowPreview.h"
 #include "platform/InputHooks.h"
 #include "platform/AppIdentity.h"
 #include "platform/JumpLists.h"
@@ -30,6 +31,7 @@ constexpr wchar_t kRecycleBin[] = L"::{645FF040-5081-101B-9F08-00AA002F954E}";
 constexpr UINT_PTR kTimerHoverCheck = 7;
 constexpr UINT_PTR kTimerTrash = 8;
 constexpr UINT_PTR kTimerPreview = 15; // курсор задержался на значке — панель окон программы (Dock::updatePreview)
+constexpr UINT_PTR kTimerAim = 16;     // курсор шёл к панели окон и замер над соседним значком — переключить панель
 constexpr UINT_PTR kTimerStandBy = 9; // картинка активного окна наготове — обновить (Dock::scheduleStandBy)
 constexpr UINT_PTR kTimerArm = 10;    // анимации Windows у активного окна — снова выключить (Dock::suspendArm)
 // Страховка: картинку, которую показал сторож сворачиваний, «Джинн» подхватывает в потоке окон по тому же событию; не
@@ -1705,7 +1707,7 @@ void Dock::render(const std::wstring& fpsText) {
     updatePreview(menuOpen);
     // Над значком открыта панель его окон — подписи нет (в панели и так имя программы и окон)
     const bool showTip = hovering_ && hoverIndex_ >= 0 && pressIndex_ < 0 && !dragItem_ && !menuOpen && !items_[hoverIndex_]->name().empty() &&
-                         !previewShownFor(items_[hoverIndex_].get());
+                         !previewShownFor(items_[hoverIndex_].get()) && !aimHolding_;
     if (showTip) {
         tipIndex_ = hoverIndex_;
         const std::wstring& name = items_[tipIndex_]->name();
@@ -1983,6 +1985,11 @@ LRESULT Dock::onHitMessage(UINT msg, WPARAM wp, LPARAM lp) {
         leaveTime_ = 0;
         hoverX_ = (float)GET_X_LPARAM(lp);
         hoverY_ = (float)GET_Y_LPARAM(lp);
+        {
+            POINT sp{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+            ClientToScreen(hit_, &sp);
+            recordTrail(sp);
+        }
         // Курсор должен быть над самим Dock (плашка или поднятая иконка), а не просто в окне
         {
             POINT pnt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
@@ -2011,6 +2018,12 @@ LRESULT Dock::onHitMessage(UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_TIMER:
         if (wp == kTimerHoverCheck) checkHover();
+        if (wp == kTimerAim) {
+            KillTimer(hit_, kTimerAim);
+            // Замер по пути к панели: вершина треугольника догнала курсор — проверка в updatePreview отдаст значок под ним
+            recordTrail(trail_.empty() ? POINT{} : trail_.back().p);
+            markDirty();
+        }
         if (wp == kTimerPreview) {
             KillTimer(hit_, kTimerPreview);
             for (auto& it : items_)
@@ -2079,6 +2092,7 @@ LRESULT Dock::onHitMessage(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_MOUSELEAVE:
         tracking_ = false;
+        trail_.clear(); // вернётся — след начнётся заново (старая точка дала бы ложный треугольник)
         edgeHover_ = edgeHook_; // курсор ещё у края (хук) — окно под Dock могло перехватить его своей рамкой
         if (!edgeHook_) edgeTime_ = 0;
         if (GetCapture() == hit_) return 0;
@@ -2724,6 +2738,20 @@ void Dock::updatePreview(bool menuOpen) {
         !testMode_ && hovered->kind == PinnedEntry::Kind::App && hovered->running())
         cand = hovered;
     if (previewShown_ && !(env_.previewsOpen && env_.previewsOpen())) previewShown_ = nullptr; // закрылась сама (щелчок мимо, выбор окна)
+    // [≈ подменю Mac, «menu aim»] Панель открыта, курсор ушёл с её значка наискосок к ней — над соседними значками и
+    // пустым местом Dock она не переключается и не закрывается, пока курсор к ней приближается. Замер на соседнем значке
+    // (aimHold) — переключается на него; ведут вдоль Dock — переключается сразу, как раньше
+    // Вершина треугольника — где курсор был aimLookback назад (откуда пошёл); замер — вершина его догоняет, треугольник
+    // пропадает, и панель переключается на значок под ним (будильник kTimerAim — проверить и без движения)
+    if (previewShown_ && hovering_ && hovered != previewShown_ && cand != previewShown_) {
+        POINT cursor{(LONG)std::lround(hoverX_), (LONG)std::lround(hoverY_)};
+        ClientToScreen(hit_, &cursor);
+        if (aimingAtPreview(cursor)) return; // идёт к панели — она та же; подписи соседнего значка нет (aimHolding_)
+    }
+    if (aimHolding_) {
+        KillTimer(hit_, kTimerAim);
+        aimHolding_ = false;
+    }
     if (cand == previewCand_) {
         // Окна программы сменились, пока панель открыта (окно открыли или закрыли) — панель обновляется на месте
         if (cand && previewShown_ == cand) {
@@ -2752,6 +2780,27 @@ void Dock::updatePreview(bool menuOpen) {
     SetTimer(hit_, kTimerPreview, (UINT)std::lround(env_.cfg->motion().dock.previewDelay * 1000), nullptr);
 }
 
+bool Dock::aimingAtPreview(POINT cursor) {
+    if (!env_.previewRect || trail_.empty()) return false;
+    const auto& wp = env_.cfg->theme().windowPreview;
+    const POINT apex = trail_.front().p;
+    float dist = 0;
+    if (!aimsAt(apex, cursor, env_.previewRect(), edge_, pt(wp.aimSlack), pt(wp.aimStep), &dist)) return false;
+    // Идёт к панели — ждать дальше; замрёт — будильник проверит снова (вершина к тому времени догонит курсор)
+    SetTimer(hit_, kTimerAim, (UINT)std::lround(env_.cfg->motion().dock.previewAimHold * 1000), nullptr);
+    if (!aimHolding_) TLOG("dock: the pointer heads for the window panel - it stays (%.0f px to go)", dist);
+    aimHolding_ = true;
+    return true;
+}
+
+void Dock::recordTrail(POINT screen) {
+    const ULONGLONG now = GetTickCount64(), look = (ULONGLONG)(env_.cfg->motion().dock.previewAimLookback * 1000);
+    trail_.push_back({now, screen});
+    // Всё моложе look и одна точка старше (откуда пошли; после остановки — где стояли)
+    while (trail_.size() >= 2 && now - trail_[1].t >= look) trail_.pop_front();
+    if (trail_.size() > 256) trail_.pop_front();
+}
+
 void Dock::showPreviewFor(DockItem* item) {
     if (!item || !env_.showPreviews || !item->running()) return;
     std::vector<HWND> list = item->windows;
@@ -2763,6 +2812,8 @@ void Dock::showPreviewFor(DockItem* item) {
     const D2D1_POINT_2F a = toWindow(item->centerU, std::max(item->farV, platV1_));
     POINT anchor{(LONG)std::round(a.x), (LONG)std::round(a.y)};
     ClientToScreen(hit_, &anchor);
+    TLOG("dock: window panel for '%s' (%zu windows, %s)", narrow(item->name()).c_str(), list.size(),
+         previewShown_ == item ? "same app" : previewShown_ ? "moved from another icon" : "opened");
     previewShown_ = item;
     env_.showPreviews(list, item->name(), item->image, anchor);
     if (env_.previewHover) env_.previewHover(previewCand_ == item);
@@ -2771,6 +2822,8 @@ void Dock::showPreviewFor(DockItem* item) {
 
 void Dock::closePreview() {
     KillTimer(hit_, kTimerPreview);
+    KillTimer(hit_, kTimerAim);
+    aimHolding_ = false;
     if (previewShown_ && env_.hidePreviews) env_.hidePreviews();
     previewShown_ = nullptr;
     previewSuppress_ = hovering_ && hoverIndex_ >= 0 && hoverIndex_ < (int)items_.size() ? items_[hoverIndex_].get() : nullptr;

@@ -656,6 +656,9 @@ struct WindowPreviewTheme {
     float closeSize = 20, closeSymbol = 9;
     float minimizedOpacity = 0.62f;
     float gapToDock = 8, screenMargin = 8, minScale = 0.4f;
+    // Курсор идёт к панели наискосок (над соседними значками, через зазор): треугольник от точки ухода со значка к ближнему
+    // краю панели, шире её на aimSlack с каждой стороны; к краю должен приблизиться хотя бы на aimStep
+    float aimSlack = 16, aimStep = 2;
     int maxCards = 10, refreshMs = 33;
 };
 
@@ -1425,6 +1428,10 @@ struct Motion {
         SpringParams previewFade{0.16, 1.0};    // содержимое другой программы проявляется
         SpringParams previewLift{0.22, 0.8};    // картинка окна под курсором чуть подрастает
         double previewLiftScale = 1.035;
+        // Курсор в «треугольнике» к панели — она не переключается на значок под ним и не закрывается, пока он приближается;
+        // замер (остановился) aimHold с — переключается. Уйти из Dock к панели — не дольше aimMax с
+        double previewAimHold = 0.25, previewAimMax = 1.2;
+        double previewAimLookback = 0.08; // вершина треугольника — где курсор был столько с назад (откуда пошёл)
         // «Джинн» при сворачивании: длительность, доля времени на вытягивание воронки, начало втягивания,
         // форма горлышка, начало растворения
         struct {
