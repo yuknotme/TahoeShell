@@ -793,6 +793,8 @@ bool App::init() {
         menuWindow_ = nullptr;
         updateAppMenus(GetForegroundWindow());
     });
+    // Программы, которые отдают меню сами (Lumity), узнают по общей памяти, что строка меню здесь
+    MenuProvider::startAppMenuHost(wnd_);
     provider_.setHost(wnd_, [this](const std::string& path, Json v) {
         cfg_.setUser(path, std::move(v));
         reloadConfig();
@@ -2585,6 +2587,11 @@ void App::onTrayCommand(UINT cmd) {
 
 LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
     if (LRESULT res = 0; tracker_.handleMessage(msg, wp, lp, res)) return res;
+    if (const UINT changed = MenuProvider::appMenuChangedMessage(); changed && msg == changed) {
+        // Программа, которая отдаёт меню сама (Lumity), сменила набор меню — строку меню её окна собрать заново
+        provider_.refreshWindow((HWND)wp);
+        return 0;
+    }
     if (taskbarCreatedMsg_ && msg == taskbarCreatedMsg_) {
         // Explorer перезапустился (или мы сами попросили приложения повторить значки): панель задач снова видна,
         // иконка трея пропала, окно Explorer Shell_TrayWnd — новое и выше нашего

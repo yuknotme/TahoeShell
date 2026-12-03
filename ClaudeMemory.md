@@ -211,3 +211,15 @@ TahoeShell — нативная замена панели задач Windows 11 
   `--test-window` запускать копией exe под другим именем (иначе `--grab-screen` — тот же TahoeShell.exe — считается окном
   их программы); после перезапуска оболочки значки Dock сдвигаются — сначала снимок Dock, потом координаты; пользователь
   может водить мышью одновременно (лишние строки журнала, свёрнутые окна) — смотреть журнал по времени сценария.
+- **03.12.2026 — меню, которое программа отдаёт сама (Lumity).** Просьба пользователя из проекта TahoeStudio: «для
+  тех, у кого есть TahoeShell, панель Файл, Правка, Дорожка… в окне убрать, оставить в верхней панели TahoeShell».
+  Lumity рисует меню сама (egui) — ни Win32, ни UI Automation его не видят, строка показывала `default.json`, а имя
+  жирным — FileDescription «Lumity Pro — сведение и дубляж». Сделано (сессия TahoeStudio): `MenuProvider` —
+  `readPublishedMenu` (общая память `Local\TahoeShell.AppMenu.<pid>`: «TSAM», счётчик — нечётный, пока пишется,
+  длина, JSON `{app, menus:[{title, items:[{title, shortcut, id, enabled, checked, separator, items}]}]}`; у окна
+  свойство `TahoeShell.AppMenu`), пункты — `WM_COPYDATA` окну (dwData «TSMC», текст — id), пункты меню читаются
+  заново при каждом открытии; «О программе / Настройки / Выход» — по `roleOf` в меню программы; имя жирным — поле
+  `app`. Оболочка держит `Local\TahoeShell.AppMenuHost` (8 байт — `wnd_`), программа шлёт ей
+  «TahoeShell.AppMenuChanged» (wParam — окно) → `refreshWindow` → заголовки заново. В Lumity FileDescription теперь
+  «Lumity Pro». Проверено со стороны Lumity (публикация читается, команда через WM_COPYDATA выполняется); сама
+  оболочка собрана в `build-dev`.

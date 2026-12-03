@@ -37,6 +37,11 @@ public:
     }
     // Строка меню окна стала известна позже (UI Automation ответил) — заголовки для hwnd пора собрать заново
     void setRefresh(std::function<void(HWND)> fn) { refresh_ = std::move(fn); }
+    // Меню, которое программа отдаёт сама (Lumity): общая память «Local\TahoeShell.AppMenuHost» с окном notify — по
+    // ней программа знает, что строка меню есть; сообщение «набор меню окна сменился» (wParam — окно программы)
+    static void startAppMenuHost(HWND notify);
+    static UINT appMenuChangedMessage();
+    void refreshWindow(HWND hwnd) const;
     // Окна оболочки, которые открывают пункты Finder (в потоке интерфейса)
     struct FinderHooks {
         std::function<void(const std::wstring& parsing)> getInfo;              // «Свойства» (наше окно, как у Mac)

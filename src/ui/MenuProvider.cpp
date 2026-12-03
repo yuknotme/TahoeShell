@@ -180,6 +180,115 @@ std::vector<MenuItem> readNativeMenu(HWND hwnd, HMENU menu, int index, bool mac,
     return items;
 }
 
+// ── Меню, которое программа отдаёт сама ([M] у Mac строка меню — всегда меню самой программы) ──────────────────
+// Программы со своей отрисовкой меню (Lumity — egui) снаружи меню не показывают: ни Win32, ни UI Automation. Такая
+// программа публикует меню JSON-ом в общей памяти «Local\TahoeShell.AppMenu.<pid>» (заголовок «TSAM», счётчик —
+// нечётный, пока пишется, длина, текст) и ставит окну свойство «TahoeShell.AppMenu»; выбранный пункт уходит ей
+// WM_COPYDATA (dwData «TSMC», текст — id пункта). Оболочка держит «Local\TahoeShell.AppMenuHost» (своё окно):
+// по нему программа знает, что строка меню здесь, и шлёт «TahoeShell.AppMenuChanged», когда набор меню сменился.
+constexpr uint32_t kAppMenuMagic = 'T' | ('S' << 8) | ('A' << 16) | ((uint32_t)'M' << 24);
+constexpr ULONG_PTR kAppMenuCommand = 'T' | ('S' << 8) | ('M' << 16) | ((uint32_t)'C' << 24);
+
+// Опубликованное меню окна (свежее — читается при каждом открытии меню); пусто — программа меню не публикует
+Json readPublishedMenu(HWND hwnd) {
+    if (!hwnd || !GetPropW(hwnd, L"TahoeShell.AppMenu")) return Json();
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    const std::wstring name = L"Local\\TahoeShell.AppMenu." + std::to_wstring(pid);
+    HANDLE h = OpenFileMappingW(FILE_MAP_READ, FALSE, name.c_str());
+    if (!h) return Json();
+    std::string text;
+    if (const uint8_t* base = (const uint8_t*)MapViewOfFile(h, FILE_MAP_READ, 0, 0, 0)) {
+        MEMORY_BASIC_INFORMATION mbi{};
+        const size_t size = VirtualQuery(base, &mbi, sizeof(mbi)) ? mbi.RegionSize : 0;
+        auto u32 = [base](size_t at) { return *(const volatile uint32_t*)(base + at); };
+        for (int attempt = 0; attempt < 20 && size >= 12; ++attempt) {
+            if (u32(0) != kAppMenuMagic) break;
+            const uint32_t seq = u32(4);
+            if (seq & 1) { Sleep(1); continue; } // программа как раз пишет
+            const uint32_t len = u32(8);
+            if (len > size - 12) break;
+            text.assign((const char*)base + 12, len);
+            if (u32(4) == seq) break;
+            text.clear();
+        }
+        UnmapViewOfFile(base);
+    }
+    CloseHandle(h);
+    if (text.empty()) return Json();
+    std::string err;
+    Json j = Json::parse(text, &err);
+    if (!err.empty() || !j["menus"].isArray()) return Json();
+    return j;
+}
+
+// Выбранный пункт — программе (её окно и так активно: окна меню оболочки фокус не берут)
+void sendAppCommand(HWND hwnd, const std::string& id) {
+    if (!IsWindow(hwnd) || id.empty()) return;
+    focusTarget(hwnd);
+    COPYDATASTRUCT cds{kAppMenuCommand, (DWORD)id.size(), (PVOID)id.data()};
+    DWORD_PTR res = 0;
+    SendMessageTimeoutW(hwnd, WM_COPYDATA, 0, (LPARAM)&cds, SMTO_ABORTIFHUNG | SMTO_NORMAL, 1000, &res);
+}
+
+std::vector<MenuItem> publishedItems(HWND hwnd, const Json& items, bool mac, bool search) {
+    std::vector<MenuItem> out;
+    if (search) {
+        MenuItem s;
+        s.search = true;
+        s.icon = "magnifyingglass";
+        out.push_back(std::move(s));
+    }
+    for (const Json& j : items.items()) {
+        if (j["separator"].boolean()) {
+            if (!out.empty() && !out.back().separator) out.push_back(MenuItem::sep());
+            continue;
+        }
+        MenuItem m;
+        m.title = widen(j["title"].str(""));
+        if (m.title.empty()) continue;
+        const bool sub = j["items"].isArray() && j["items"].size() > 0;
+        if (!sub && roleOf(m.title) != Role::None) continue; // [M] «О программе», «Настройки», «Выход» — в меню программы
+        m.raw = true; // меню самой программы — на её языке
+        const std::wstring keys = widen(j["shortcut"].str(""));
+        const KeyCombo combo = parseKeys(keys);
+        m.shortcut = combo.valid() ? formatShortcut(combo, mac) : keys;
+        m.enabled = j["enabled"].boolean(true);
+        m.checked = j["checked"].boolean(false);
+        if (sub) {
+            m.children = publishedItems(hwnd, j["items"], mac, false);
+        } else {
+            const std::string id = j["id"].str("");
+            if (id.empty()) m.enabled = false;
+            m.action = [hwnd, id] { sendAppCommand(hwnd, id); };
+        }
+        out.push_back(std::move(m));
+    }
+    while (!out.empty() && out.back().separator) out.pop_back();
+    if (!out.empty() && out.front().separator) out.erase(out.begin());
+    return out;
+}
+
+// Пункт опубликованного меню с ролью «О программе» / «Настройки» / «Выход» (на любом уровне)
+struct PublishedRole {
+    std::string id;
+    bool found = false, enabled = false;
+};
+PublishedRole findPublishedRole(const Json& items, Role role) {
+    for (const Json& j : items.items()) {
+        if (j["items"].isArray() && j["items"].size() > 0) {
+            PublishedRole r = findPublishedRole(j["items"], role);
+            if (r.found) return r;
+            continue;
+        }
+        if (j["separator"].boolean() || roleOf(widen(j["title"].str(""))) != role) continue;
+        return PublishedRole{j["id"].str(""), true, j["enabled"].boolean(true)};
+    }
+    return {};
+}
+
+HANDLE g_appMenuHost = nullptr;
+
 std::wstring pathKey(const uiamenu::Path& path) {
     std::wstring k;
     for (auto& s : path) k += (k.empty() ? L"" : L"›") + s.name;
@@ -524,7 +633,18 @@ MenuItem MenuProvider::buildItem(const Json& j, const AppContext& ctx) const {
             // Как у Mac: «О программе», «Настройки…», «Завершить» — команды самой программы, если в её меню такие есть
             const Role role = name == "app-settings" ? Role::Settings : name == "about-app" ? Role::About : Role::Quit;
             const NativeRole nr = findNativeRole(target, role);
-            if (nr.found && !ctx.elevated) {
+            PublishedRole pr;
+            if (!ctx.elevated) {
+                const Json pub = readPublishedMenu(target);
+                for (const Json& menu : pub["menus"].items())
+                    if (!pr.found) pr = findPublishedRole(menu["items"], role);
+            }
+            if (pr.found) {
+                // Меню, которое программа отдаёт сама: её же пункт
+                const std::string id = pr.id;
+                m.enabled = pr.enabled && !id.empty();
+                m.action = [target, id] { sendAppCommand(target, id); };
+            } else if (nr.found && !ctx.elevated) {
                 const UINT id = nr.id;
                 m.enabled = nr.enabled;
                 m.action = [target, id] { postCommand(target, id); };
@@ -879,7 +999,34 @@ std::vector<MenuTitle> MenuProvider::build(const AppContext& source) const {
     AppContext ctx = source;
     ctx.elevated = ctx.hwnd && isElevatedWindow(ctx.hwnd);
     std::vector<MenuTitle> out;
+    // Меню, которое программа отдаёт сама, — её имя жирным (как она себя называет) и её меню
+    const Json pub = ctx.elevated ? Json() : readPublishedMenu(ctx.hwnd);
+    if (pub["menus"].size() > 0 && !pub["app"].str("").empty()) ctx.name = widen(pub["app"].str());
     if (system_["menus"].size() > 0) out.push_back(makeTitle(system_["menus"][0], ctx));
+    if (pub["menus"].size() > 0) {
+        std::vector<MenuTitle> own;
+        const HWND hwnd = ctx.hwnd;
+        const bool mac = cfg_->theme().menu.macShortcuts;
+        for (const Json& menu : pub["menus"].items()) {
+            MenuTitle t;
+            t.title = widen(menu["title"].str(""));
+            if (t.title.empty()) continue;
+            const bool help = isHelpTitle(t.title);
+            const std::string title = menu["title"].str();
+            // Пункты — заново при открытии (доступность, галочки, «Отменить: …» — как сейчас в программе)
+            t.build = [hwnd, title, mac, help] {
+                const Json now = readPublishedMenu(hwnd);
+                for (const Json& m : now["menus"].items())
+                    if (m["title"].str("") == title) return publishedItems(hwnd, m["items"], mac, help);
+                return std::vector<MenuItem>{};
+            };
+            own.push_back(std::move(t));
+        }
+        if (!own.empty()) {
+            for (auto& t : mergeAppMenus(std::move(own), ctx)) out.push_back(std::move(t));
+            return out;
+        }
+    }
 
     if (const Profile* p = profileFor(ctx.app)) {
         if (p->finder && finderFor_ != ctx.hwnd) {
@@ -920,6 +1067,26 @@ std::vector<MenuTitle> MenuProvider::build(const AppContext& source) const {
         out.push_back(makeTitle(m, ctx));
     }
     return out;
+}
+
+void MenuProvider::startAppMenuHost(HWND notify) {
+    if (g_appMenuHost || !notify) return;
+    // Своё окно — программам, публикующим меню: «набор меню сменился» шлётся ему
+    g_appMenuHost = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, 16, L"Local\\TahoeShell.AppMenuHost");
+    if (!g_appMenuHost) return;
+    if (void* v = MapViewOfFile(g_appMenuHost, FILE_MAP_WRITE, 0, 0, 16)) {
+        *(volatile uint64_t*)v = (uint64_t)(uintptr_t)notify;
+        UnmapViewOfFile(v);
+    }
+}
+
+UINT MenuProvider::appMenuChangedMessage() {
+    static const UINT msg = RegisterWindowMessageW(L"TahoeShell.AppMenuChanged");
+    return msg;
+}
+
+void MenuProvider::refreshWindow(HWND hwnd) const {
+    if (refresh_) refresh_(hwnd);
 }
 
 } // namespace tahoe
