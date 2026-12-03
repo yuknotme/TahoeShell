@@ -375,17 +375,29 @@ float4 PSMain(VSOut input) : SV_Target
             col[i + kMax] = s / max((float)rows, 1.0);
             valid[i + kMax] = x >= 0.0 && x <= 1.0 ? 1.0 : 0.0;
         }
-        float3 m = 0.0;
-        float wsum = 0.0;
+        // Начало сдвига — цвет столбца с наибольшей «поддержкой» (сколько рядом столбцов того же цвета, с весом по
+        // расстоянию): мода, а не среднее. Среднее фона и букв далеко от обоих — веса всех столбцов гасли до нуля,
+        // сдвиг стоял, и в каждой точке оставалось своё среднее: белые полосы над заголовком окна под строкой меню
+        // (Lumity «Новый проект • — Запись — Lumity Pro», 03.12.2026)
+        float inv = 1.0 / max(extend.w * extend.w, 1e-6);
+        float3 m = col[kMax];
+        float best = -1.0;
         [loop] for (int a = -n; a <= n; ++a)
         {
-            float d = (float)a * stepPx / sigmaX;
-            float w = exp(-0.5 * d * d) * valid[a + kMax];
-            m += col[a + kMax] * w;
-            wsum += w;
+            if (valid[a + kMax] < 0.5) continue;
+            float dens = 0.0;
+            [loop] for (int c2 = -n; c2 <= n; ++c2)
+            {
+                float d = (float)c2 * stepPx / sigmaX;
+                float3 e = col[c2 + kMax] - col[a + kMax];
+                dens += exp(-0.5 * d * d - dot(e, e) * inv) * valid[c2 + kMax];
+            }
+            if (dens > best)
+            {
+                best = dens;
+                m = col[a + kMax];
+            }
         }
-        m /= max(wsum, 1e-5);
-        float inv = 1.0 / max(extend.w * extend.w, 1e-6);
         [loop] for (int it = 0; it < 3; ++it)
         {
             float3 acc = 0.0;
