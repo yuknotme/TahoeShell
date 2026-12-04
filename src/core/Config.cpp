@@ -1365,7 +1365,7 @@ bool Config::load(const std::wstring& dir) {
                      {"chargeHold", &mi.chargeHold}, {"pausedHold", &mi.pausedHold}, {"goneDelay", &mi.goneDelay}, {"downloadStale", &mi.downloadStale},
                      {"progressTick", &mi.progressTick}, {"notifyPoll", &mi.notifyPoll}, {"missedBanners", &mi.missedBanners}, {"notifyOpenWait", &mi.notifyOpenWait}, {"notifyPollFast", &mi.notifyPollFast}, {"marqueeSpeed", &mi.marqueeSpeed},
                      {"marqueePause", &mi.marqueePause}, {"spin", &mi.spin}, {"waveAttack", &mi.waveAttack}, {"waveRelease", &mi.waveRelease},
-                     {"waveCeilFall", &mi.waveCeilFall}, {"waveFloorRise", &mi.waveFloorRise}, {"waveStale", &mi.waveStale},
+                     {"waveCeilFall", &mi.waveCeilFall}, {"waveFloorRise", &mi.waveFloorRise}, {"waveStale", &mi.waveStale}, {"waveFps", &mi.waveFps},
                      {"seekSettle", &mi.seekSettle}, {"positionSlack", &mi.positionSlack}, {"buttonOffDelay", &mi.buttonOffDelay},
                      {"glyphOut", &mi.glyphOut}, {"glyphFrom", &mi.glyphFrom}, {"glyphDim", &mi.glyphDim}, {"tickHold", &mi.tickHold},
                      {"flipBlurHold", &mi.flipBlurHold}, {"flipBlurFade", &mi.flipBlurFade}, {"flipWashFade", &mi.flipWashFade},

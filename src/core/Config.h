@@ -1594,6 +1594,7 @@ struct Motion {
         double notifyOpenWait = 1.5; // нажали на уведомление: программа не вышла вперёд за столько секунд — её окно вперёд самим
         double progressTick = 0.25, notifyPoll = 3.0, notifyPollFast = 1.0, marqueeSpeed = 30.0, marqueePause = 1.5, spin = 1.1;
         double waveAttack = 0.018, waveRelease = 0.09, waveCeilFall = 1.2, waveFloorRise = 2.4, waveStale = 0.2;
+        double waveFps = 60; // волна — не чаще стольких кадров в секунду (шаг — по сообщению о звуке); 0 — каждый кадр монитора
         // Полоса положения: после своей перемотки — ждать, пока программа догонит (не дольше seekSettle, с); расхождения с
         // нашими часами меньше positionSlack, с, — не дёргать полосу. Кнопка плеера серая, только если «нельзя» дольше
         // buttonOffDelay, с (при смене трека программа на миг их выключает)

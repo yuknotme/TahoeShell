@@ -23,6 +23,7 @@ constexpr UINT_PTR kTimerHover = 1, kTimerLeave = 2, kTimerGone = 4, kTimerWave 
 // 14–15 — плашка «вживую»)
 constexpr UINT_PTR kTimerMarquee = 16, kTimerCtlOff = 17;
 constexpr UINT_PTR kTimerCaret = 19; // мигание курсора в поле ответа (18 — kTimerLogo)
+constexpr UINT_PTR kTimerWaveStep = 20; // волна в движении, а сообщения о звуке кончились — следующий шаг (см. tickWave)
 constexpr UINT kVerifyMs = 700; // проверка «остров сверху и ловит мышь» — когда форма уже улеглась
 
 UINT ms(double seconds) { return (UINT)std::max(1.0, seconds * 1000.0); }
@@ -1246,9 +1247,17 @@ bool Island::tickContent(double dt) {
     return anim;
 }
 
+// [M 03.12] Волна не держит кадры подряд. Раньше «столбики ещё в пути» означало кадр на каждый кадр монитора: на 240 Гц,
+// пока играет музыка, часы тикали 240 раз в секунду без остановки — оболочка полядра, композитор Windows ещё четверть
+// ядра, и вместе с тяжёлой программой на экране (Claude с голосовой записью) композитор упирался в ядро, курсор замирал.
+// Теперь шаг волны будит сообщение о звуке (spectrumChanged, 60 раз в секунду; не чаще motion.island.waveFps), а
+// сглаживание считается по часам, а не по шагу кадра. Кадры подряд — только пока столбики опадают в тишине (полсекунды)
 bool Island::tickWave(double dt) {
     if (testWave_) return false;
     const auto& mo = env_.cfg->motion().island;
+    const auto now = std::chrono::steady_clock::now();
+    if (waveMoving_ && waveAt_.time_since_epoch().count()) dt = std::clamp(std::chrono::duration<double>(now - waveAt_).count(), 0.0, 0.1);
+    waveAt_ = now;
     bool moving = false;
     const int n = std::clamp((int)env_.cfg->theme().island.waveBars, 1, kMaxBars);
     const float k[2] = {1.0f - (float)std::exp(-dt / mo.waveAttack), 1.0f - (float)std::exp(-dt / mo.waveRelease)};
@@ -1258,7 +1267,13 @@ bool Island::tickWave(double dt) {
         if (std::abs(target - barLevel_[i]) < 0.004f) barLevel_[i] = target;
         else moving = true;
     }
-    return moving;
+    waveMoving_ = moving;
+    if (!moving || mo.waveFps <= 0 || !waveLive_ || !media_.playing) return moving; // опадают в тишине — кадрами подряд
+    // Звук идёт: следующий шаг разбудит сообщение о звуке. Не придёт (тишина: подряд тихие разборы не шлются) — будильник
+    // через два шага: иначе столбики стояли бы на полпути до waveStale. Каждый шаг будильник заводится заново
+    if (HWND hit = inputWindow()) SetTimer(hit, kTimerWaveStep, (UINT)std::max(1.0, std::ceil(2000.0 / mo.waveFps)), nullptr);
+    else return true;
+    return false;
 }
 
 void Island::onTimer(UINT_PTR id) {
@@ -1334,6 +1349,7 @@ void Island::onTimer(UINT_PTR id) {
         waveLive_ = false;
         invalidate();
         break;
+    case kTimerWaveStep: invalidate(); break; // одноразовый — снят выше
     case kTimerTick:
         if (pruneDownloads()) apply(); // замершая загрузка уходит (тикает, пока она на виду: она и держит часы)
         invalidate();
@@ -1544,7 +1560,9 @@ void Island::spectrumChanged() {
     }
     waveLive_ = true;
     if (HWND hit = inputWindow()) SetTimer(hit, kTimerWave, ms(mo.waveStale), nullptr);
-    invalidate();
+    // Шаг волны — по этому сообщению, но не чаще waveFps (0 — каждое); из покоя — сразу (tickWave)
+    if (mo.waveFps <= 0 || !waveMoving_ || std::chrono::duration<double>(std::chrono::steady_clock::now() - waveAt_).count() >= 0.8 / mo.waveFps)
+        invalidate();
 }
 
 bool Island::tickRulerGlow(double dt) {
@@ -2902,7 +2920,7 @@ void Island::onHide() {
     press_.snap(0);
     layers_.clear();
     if (HWND hit = inputWindow())
-        for (UINT_PTR id : {kTimerHover, kTimerLeave, kTimerWave, kTimerTick, kTimerHud}) KillTimer(hit, id);
+        for (UINT_PTR id : {kTimerHover, kTimerLeave, kTimerWave, kTimerWaveStep, kTimerTick, kTimerHud}) KillTimer(hit, id);
     if (svc_.spectrum) svc_.spectrum->setActive(false);
     gap_ = -1;
     updateGap();

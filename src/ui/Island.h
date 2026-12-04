@@ -702,6 +702,9 @@ private:
     float barLevel_[kMaxBars]{}, barTarget_[kMaxBars]{}, barCeil_[kMaxBars]{}, barFloor_[kMaxBars]{};
     ULONGLONG spectrumAt_ = 0;
     bool waveLive_ = false, testWave_ = false;
+    // Шаг волны (tickWave) — по часам: между шагами часы кадров спят, шаг кадра после пробуждения — не время с прошлого шага
+    std::chrono::steady_clock::time_point waveAt_{};
+    bool waveMoving_ = false; // столбики ещё не дошли до цели на прошлом шаге
     double marquee_ = 0, marqueeTime_ = 0;
 
     // Таймер и секундомер
