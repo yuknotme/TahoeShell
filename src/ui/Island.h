@@ -330,6 +330,7 @@ private:
     void syncTimers();
     bool hiddenIdle() const;       // в простое острова нет (настройка «при наведении» / «только события»)
     bool reducedMotion() const;
+    bool moveNotices() const {return env_.cfg->motion().effects.notices && !reducedMotion();}
     mutable int reducedCache_ = -1; // «Показывать анимацию» Windows выключено: 1, включено: 0, не читали: −1
     const SpringParams& spring(const SpringParams& normal) const;
 

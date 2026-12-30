@@ -562,25 +562,25 @@ bool Config::load(const std::wstring& dir) {
         readF(cc["outputButtonGlyph"], c.outputButtonGlyph);
         {
             const Json& dj = cc["detail"];
-            auto& d = c.detail;
+            auto& detail = c.detail;
             for (auto [key, ptr] : std::initializer_list<std::pair<const char*, float*>>{
-                     {"padX", &d.padX}, {"padTop", &d.padTop}, {"padBottom", &d.padBottom}, {"headerHeight", &d.headerHeight},
-                     {"headerTitleSize", &d.headerTitleSize}, {"headerBaseline", &d.headerBaseline}, {"switchWidth", &d.switchWidth},
-                     {"switchHeight", &d.switchHeight}, {"sectionHeight", &d.sectionHeight}, {"sectionTitleSize", &d.sectionTitleSize},
-                     {"sectionBaseline", &d.sectionBaseline}, {"itemHeight", &d.itemHeight}, {"itemCircle", &d.itemCircle},
-                     {"itemSymbol", &d.itemSymbol}, {"itemTextSize", &d.itemTextSize}, {"itemTextX", &d.itemTextX},
-                     {"itemBaseline", &d.itemBaseline}, {"footerHeight", &d.footerHeight}, {"footerBaseline", &d.footerBaseline},
-                     {"separatorHeight", &d.separatorHeight}, {"sliderHeight", &d.sliderHeight},
-                     {"highlightInset", &d.highlightInset}, {"highlightRadius", &d.highlightRadius},
-                     {"sliderTrackStart", &d.sliderTrackStart}, {"sliderTrackEndInset", &d.sliderTrackEndInset},
-                     {"sliderIconX", &d.sliderIconX}, {"sliderIconRightX", &d.sliderIconRightX}, {"appHeight", &d.appHeight},
-                     {"appIcon", &d.appIcon}, {"appIconX", &d.appIconX}, {"appNameX", &d.appNameX}, {"appTitleSize", &d.appTitleSize},
-                     {"appTitleBaseline", &d.appTitleBaseline}, {"appNameMin", &d.appNameMin}, {"appNameMax", &d.appNameMax},
-                     {"appNameGap", &d.appNameGap}, {"appTrackEndInset", &d.appTrackEndInset}, {"meterHeight", &d.meterHeight},
-                     {"meterBaseline", &d.meterBaseline}, {"meterBarY", &d.meterBarY}, {"meterBar", &d.meterBar}})
+                     {"padX", &detail.padX}, {"padTop", &detail.padTop}, {"padBottom", &detail.padBottom}, {"headerHeight", &detail.headerHeight},
+                     {"headerTitleSize", &detail.headerTitleSize}, {"headerBaseline", &detail.headerBaseline}, {"switchWidth", &detail.switchWidth},
+                     {"switchHeight", &detail.switchHeight}, {"sectionHeight", &detail.sectionHeight}, {"sectionTitleSize", &detail.sectionTitleSize},
+                     {"sectionBaseline", &detail.sectionBaseline}, {"itemHeight", &detail.itemHeight}, {"itemCircle", &detail.itemCircle},
+                     {"itemSymbol", &detail.itemSymbol}, {"itemTextSize", &detail.itemTextSize}, {"itemTextX", &detail.itemTextX},
+                     {"itemBaseline", &detail.itemBaseline}, {"footerHeight", &detail.footerHeight}, {"footerBaseline", &detail.footerBaseline},
+                     {"separatorHeight", &detail.separatorHeight}, {"sliderHeight", &detail.sliderHeight},
+                     {"highlightInset", &detail.highlightInset}, {"highlightRadius", &detail.highlightRadius},
+                     {"sliderTrackStart", &detail.sliderTrackStart}, {"sliderTrackEndInset", &detail.sliderTrackEndInset},
+                     {"sliderIconX", &detail.sliderIconX}, {"sliderIconRightX", &detail.sliderIconRightX}, {"appHeight", &detail.appHeight},
+                     {"appIcon", &detail.appIcon}, {"appIconX", &detail.appIconX}, {"appNameX", &detail.appNameX}, {"appTitleSize", &detail.appTitleSize},
+                     {"appTitleBaseline", &detail.appTitleBaseline}, {"appNameMin", &detail.appNameMin}, {"appNameMax", &detail.appNameMax},
+                     {"appNameGap", &detail.appNameGap}, {"appTrackEndInset", &detail.appTrackEndInset}, {"meterHeight", &detail.meterHeight},
+                     {"meterBaseline", &detail.meterBaseline}, {"meterBarY", &detail.meterBarY}, {"meterBar", &detail.meterBar}})
                 readF(dj[key], *ptr);
-            readI(dj["maxItems"], d.maxItems);
-            readI(dj["maxApps"], d.maxApps);
+            readI(dj["maxItems"], detail.maxItems);
+            readI(dj["maxApps"], detail.maxApps);
         }
         {
             const Json& sj = cc["stats"];
@@ -1163,9 +1163,9 @@ bool Config::load(const std::wstring& dir) {
                     p->tint = accentize(p->tint, *blue, *target);
                     p->textSelection = accentize(p->textSelection, *blue, *target);
                 }
-                for (PrefsColors* c : {&th.prefs.light, &th.prefs.dark})
-                    for (Color* x : {&c->sidebarSelection, &c->wallSelectionFocus, &c->buttonDefault, &c->switchOn, &c->sliderFill,
-                                     &c->sliderFillPressed, &c->checkOn, &c->link, &c->segmentSelected, &c->focusRing})
+                for (PrefsColors* colors : {&th.prefs.light, &th.prefs.dark})
+                    for (Color* x : {&colors->sidebarSelection, &colors->wallSelectionFocus, &colors->buttonDefault, &colors->switchOn, &colors->sliderFill,
+                                     &colors->sliderFillPressed, &colors->checkOn, &colors->link, &colors->segmentSelected, &colors->focusRing})
                         *x = accentize(*x, *blue, *target);
             }
         }
@@ -1274,6 +1274,25 @@ bool Config::load(const std::wstring& dir) {
         if (d["hoverCheckMs"].isNumber()) md.hoverCheckMs = (UINT)std::clamp(d["hoverCheckMs"].num(), 30.0, 1000.0);
         readSpring(m.at("menu.open"), mo.menu.open);
         readSpring(m.at("menu.close"), mo.menu.close);
+        {
+            auto& effects=mo.effects;
+            readD(m.at("effects.softDuration"),effects.softDuration);
+            readD(m.at("effects.riseDuration"),effects.riseDuration);
+            readD(m.at("effects.smoothDuration"),effects.smoothDuration);
+            readD(m.at("effects.quickDuration"),effects.quickDuration);
+            readF(m.at("effects.softScale"),effects.softScale);
+            readF(m.at("effects.riseScale"),effects.riseScale);
+            readF(m.at("effects.maxInset"),effects.maxInset);
+            readF(m.at("effects.risePt"),effects.risePt);
+            readF(m.at("effects.menuScale"),effects.menuScale);
+            readF(m.at("effects.menuTravel"),effects.menuTravel);
+            readB(m.at("effects.notices"),effects.notices);
+            readB(m.at("effects.theme"),effects.theme);
+            readD(m.at("effects.themeDuration"),effects.themeDuration);
+            effects.sanitize();
+        }
+        mo.menu.style=m.at("menu.style").str("reveal");
+        if (tahoe::motion::menu(mo.menu.style)==tahoe::motion::Menu::Fade) mo.menu.style="fade";
         readD(m.at("menu.blink"), mo.menu.blink);
         readD(m.at("menu.submenuDelay"), mo.menu.submenuDelay);
         readD(m.at("menu.asyncWait"), mo.menu.asyncWait);
@@ -1409,6 +1428,10 @@ bool Config::load(const std::wstring& dir) {
             auto& wt = mo.windowTransition;
             readB(m.at("windowTransition.enabled"), wt.enabled);
             readB(m.at("windowTransition.respectWindows"), wt.respectWindows);
+            wt.openStyle=m.at("windowTransition.openStyle").str("classic");
+            if (tahoe::motion::opening(wt.openStyle)==tahoe::motion::Open::Classic) wt.openStyle="classic";
+            wt.resizeStyle=m.at("windowTransition.resizeStyle").str("system");
+            if (tahoe::motion::sizing(wt.resizeStyle)==tahoe::motion::Resize::System) wt.resizeStyle="system";
             wt.closeStyle = m.at("windowTransition.closeStyle").str("classic");
             if (closeStyle(wt.closeStyle) == CloseStyle::Classic) wt.closeStyle = "classic";
             auto& ct = wt.closeTuning;

@@ -37,6 +37,7 @@ public:
 
     // Крючок спрашивает: окно вот-вот появится или исчезнет. Ответ — tahoehook::TransitionReply или на сколько мс спрятать окно
     LRESULT opening(HWND window);
+    LRESULT resizing(HWND window,bool maximize);
     LRESULT closing(HWND window);
     // Окна этого процесса исчезают сразу, без анимации, ms миллисекунд: [M] E4 — у Mac при выходе из программы окна исчезают
     // одним кадром
@@ -49,7 +50,8 @@ public:
     HWND overlayOf(HWND window) const;     // окно-накладка анимации этого окна (самопроверка)
 
 private:
-    enum class Stage { Free, Waiting, Playing, Holding };
+    friend struct GeometryTestPeer;
+    enum class Stage { Free, Waiting, Playing, Resizing, Holding };
     struct Slot {
         HWND hwnd = nullptr;        // прозрачное окно поверх всего, что под окном программы
         Surface surface;            // тень
@@ -74,6 +76,13 @@ private:
         RECT bounds{};              // накладка на экране
         float scale = 1, scaleY = 1, opacity = 1, offsetY = 0;
         CloseMotion close;
+        motion::OpenPath open;
+        motion::ResizePath layout;
+        RECT cover{};
+        bool resizing=false,maximizing=false;
+        HMONITOR monitor=nullptr;
+        double deadline=0;
+        HANDLE cloak=nullptr; // номер именно нашего показа, а не последующего на том же окне
         bool dirty = false;
         bool shown = false;
     };
@@ -100,6 +109,8 @@ private:
     bool attach(Slot& s, HWND window);
     bool place(Slot& s);          // накладка — на место окна, тень — под размер
     void keepAbove(Slot& s);      // накладка прямо над окном по порядку окон
+    bool resizeFrame(Slot& s,double t);
+    void transformShadow(Slot& s);
     bool applyThumbnail(Slot& s); // масштаб и прозрачность картинки
     float layerOpacity(const Slot& s) const;
     void draw(Slot& s);

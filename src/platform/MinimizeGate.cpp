@@ -51,6 +51,12 @@ LRESULT CALLBACK MinimizeGate::wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
+void MinimizeGate::setResizeAnimation(bool on) {
+    if (!hwnd_) return;
+    if (on) SetPropW(hwnd_,tahoehook::kResizeEnabled,reinterpret_cast<HANDLE>(1));
+    else RemovePropW(hwnd_,tahoehook::kResizeEnabled);
+}
+
 void MinimizeGate::setCaptureFlags(UINT_PTR flags) {
     if (flags == captureFlags_) return;
     captureFlags_ = flags;

@@ -79,6 +79,7 @@ public:
     bool create(const Env& env, const MonitorInfo& monitor);
     void destroy();
     void showWindow();                         // показать (и активировать)
+    void appearanceChanged(bool wasDark);
     void activate();                           // вывести вперёд (повторный запуск)
     void navigate(const std::string& pageId, bool remember = true, const std::string& rowId = {});
     void goBack();
@@ -491,6 +492,7 @@ private:
     double appearAge_ = 0;
     bool reopening_ = false;
     CloseMotion closeMotion_;
+    motion::OpenPath openMotion_;
     WindowPose pose_, reopenFrom_;
     int appearRenders_ = 0;     // сколько кадров нарисовано, пока окно ждёт появления
     ULONGLONG appearSince_ = 0; // когда окно начало ждать

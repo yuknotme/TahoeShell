@@ -280,7 +280,9 @@ void GlassPopup::show(const RECT& content, const MonitorInfo& monitor, Backdrop*
     updateHitRegion();
     if (!open_) {
         open_ = true;
-        appear_.setTarget(1.0, openSpring ? *openSpring : env_.cfg->motion().controlCenter.open);
+        if (windowMotionAllowed(env_.cfg->motion().windowTransition.respectWindows))
+            appear_.setTarget(1.0,openSpring?*openSpring:env_.cfg->motion().controlCenter.open);
+        else appear_.snap(1);
         if (composedScale > 0) {
             // Окно ещё не показано: композитор сразу получит его невидимым, а не прошлым кадром в полный размер
             composedStage_ = 0;
@@ -364,7 +366,7 @@ void GlassPopup::hide(bool animated) {
     updateWatch();
     if (hit_) ShowWindow(hit_, SW_HIDE);
     if (GetCapture() == hit_) ReleaseCapture();
-    if (animated && visual_ && IsWindowVisible(visual_)) {
+    if (animated && visual_ && IsWindowVisible(visual_) && windowMotionAllowed(env_.cfg->motion().windowTransition.respectWindows)) {
         appear_.setTarget(0.0, closeSpring ? *closeSpring : env_.cfg->motion().controlCenter.close);
     } else {
         // Сразу и без анимации: окно прячется тут же, а не в следующем кадре — его может тут же открыть снова в другом месте
@@ -495,7 +497,7 @@ bool GlassPopup::tick(double dt) {
         trimLater();
     }
     if (content || (moved && composedScale <= 0)) dirty_ = true;
-    return moved || content;
+    return surface_.tickThemeFade(dt) || moved || content;
 }
 
 void GlassPopup::render() {

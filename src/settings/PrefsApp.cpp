@@ -246,7 +246,9 @@ void PrefsApp::applyTextRendering() {
 }
 
 void PrefsApp::userChanged(const std::string& path) {
+    const bool wasDark=cfg_.isDark();
     cfg_.load(configDir_);
+    win_.appearanceChanged(wasDark);
     applyAppleIconSettings(cfg_);
     userTime_ = fileWriteTime(Config::userPath());
     // Шрифты и цвета перечитываем, только если поменяли оформление: Dock, строка меню, движение их не трогают
@@ -786,7 +788,11 @@ LRESULT PrefsApp::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
                 b->reloadWallpaper();
                 b->update();
             }
-        if (lp && wcscmp(reinterpret_cast<const wchar_t*>(lp), L"ImmersiveColorSet") == 0) cfg_.refreshAppearance();
+        if (lp && wcscmp(reinterpret_cast<const wchar_t*>(lp),L"ImmersiveColorSet")==0) {
+            const bool wasDark=cfg_.isDark();
+            cfg_.refreshAppearance();
+            win_.appearanceChanged(wasDark);
+        }
         win_.refresh();
         win_.invalidate();
         return 0;
@@ -865,7 +871,9 @@ LRESULT PrefsApp::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             // перечитывается. (Раньше первая же запись в папку после запуска перечитывала всё: настройки, шрифты, страницу)
             if (CompareFileTime(&t, &userSeen_) != 0 && CompareFileTime(&t, &userTime_) != 0) {
                 userSeen_ = t;
+                const bool wasDark=cfg_.isDark();
                 cfg_.load(configDir_);
+                win_.appearanceChanged(wasDark);
                 applyAppleIconSettings(cfg_);
                 design().reload();
                 applyTextRendering();

@@ -477,7 +477,7 @@ void Island::shelfRemove(const std::vector<int>& index) {
 
 void Island::noticeLayout() {
     const auto& mo = env_.cfg->motion().island;
-    const bool shown = view_ == View::Expanded && page_ == Page::Notices;
+    const bool shown = view_ == View::Expanded && page_ == Page::Notices && moveNotices();
     for (size_t i = 0; i < history_.size(); ++i) {
         NoticeRow& row = history_[i];
         const double at = (double)i;
@@ -485,11 +485,15 @@ void Island::noticeLayout() {
             row.placed = true;
             row.slot.setEpsilon(0.002);
             row.appear.setEpsilon(0.002);
-            row.slot.snap(at);
+            // New cards enter in the space that is opening above the previous
+            // first row. Hit testing reads the same physical slot as drawing.
+            row.slot.snap(shown ? at-.27 : at);
+            if (shown) row.slot.setTarget(at,spring(mo.tileSlide));
             row.appear.snap(shown ? 0 : 1);
             if (shown) row.appear.setTarget(1, spring(mo.tile));
         } else if (!shown) {
             row.slot.snap(at);
+            row.appear.snap(1);
         } else if (row.slot.target() != at) {
             row.slot.setTarget(at, spring(mo.tileSlide));
         }

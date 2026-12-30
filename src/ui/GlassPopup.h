@@ -44,6 +44,7 @@ public:
     bool needsRender() const { return dirty_; }
     void render();
     void invalidate();
+    void themeChanged(double seconds) { if (isOpen() && surface_.beginThemeFade(seconds)) invalidate(); }
     // Рабочий стол под окном сменился (стекло видит его) — по умолчанию перерисовать
     virtual void backdropChanged() { invalidate(); }
     void requestSnapshot(std::wstring path, std::function<void()> done);

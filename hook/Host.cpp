@@ -18,6 +18,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include "HookProtocol.h"
+#include "WindowKind.h"
 
 namespace {
 
@@ -118,7 +119,7 @@ bool framedWindow(HWND hwnd) {
 }
 
 bool appWindow(HWND hwnd, bool created = false) {
-    if (GetAncestor(hwnd, GA_ROOT) != hwnd || !(created ? framedWindow(hwnd) : IsWindowVisible(hwnd))) return false;
+    if (!(created ? framedWindow(hwnd) : IsWindowVisible(hwnd)) || !tahoehook::desktopRoot(hwnd)) return false;
     const LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
     if (ex & WS_EX_TOOLWINDOW) return false;
     if (GetWindow(hwnd, GW_OWNER) && !(ex & WS_EX_APPWINDOW)) return false;

@@ -21,10 +21,10 @@ public:
     std::function<void()> afterClose;
 
     void openFromBar(MenuBar* bar, int titleIndex);
-    // Открыть произвольное меню у точки (контекстные меню Dock и т.п.). flipRightX ≥ 0 — не влезает вправо: правый край
+    // Открыть произвольное меню у точки (контекстные меню Dock и т.п.). flipRightX ≠ INT_MIN — не влезает вправо: правый край
     // меню встаёт сюда (контекстное меню у курсора — по другую сторону курсора, как в macOS)
     void openAt(std::vector<MenuItem> items, POINT anchor, const MonitorInfo& monitor, Backdrop* backdrop, MenuPlace place = MenuPlace::Below,
-                int flipRightX = -1);
+                int flipRightX = INT_MIN);
     // Меню только что открыто нажатием кнопки мыши в точке press (кнопка выбора, как NSPopUpButton [M]): отпустили быстро,
     // не сдвинув мышь, — щелчок, меню остаётся открытым; повели или подержали — отпускание выбирает пункт под курсором,
     // а мимо пунктов закрывает меню без выбора
@@ -54,7 +54,7 @@ private:
     void startTracking();
     void stopTracking();
     void openRoot(std::vector<MenuItem> items, POINT anchor, const MonitorInfo& monitor, Backdrop* backdrop, MenuPlace place = MenuPlace::Below,
-                  int flipRightX = -1);
+                  int flipRightX = INT_MIN);
     void openSubmenu(int level, int index);
     // Подменю пункта index уровня level с готовыми пунктами; replace — пункты «пришли позже»: та же панель на том же
     // месте, без нового появления

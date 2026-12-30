@@ -1,6 +1,7 @@
 #pragma once
 #include "ui/ControlCenter.h"
 #include "ui/Dock.h"
+#include "ui/MenuPanel.h"
 #include "core/RuntimeMetrics.h"
 namespace tahoe {
 struct SurfaceTestPeer {
@@ -26,6 +27,38 @@ struct SurfaceTestPeer {
                   p.isOpen() && !p.showPending_ && p.surface_.d2dTarget(),"popup ready");
         };
         show();
+        auto& s=p.surface_;
+        auto render=[&]{
+            const auto end=GetTickCount64()+600;
+            do {p.render();dev.flushCommit();pump();Sleep(2);} while ((s.compFresh_ || s.undelivered_) && GetTickCount64()<end);
+            check(!s.compFresh_ && !s.undelivered_,"compositor accepted new frame");
+        };
+        check(!s.beginThemeFade(0) && !s.beginThemeFade(-.17) && !s.fadeLayer_,"zero fade");
+        for (int i=0;i<28;++i) {
+            auto prior=s.comp_;
+            p.themeChanged(.175);
+            check(s.fadeLayer_ && s.compFresh_ && s.comp_.Get()!=prior.Get() && s.fadeOpacity_ && s.fadeAge_==0,"one prior surface");
+            render();
+            check(p.tick(.047) && s.fadeLayer_ && s.fadeAge_>0,"fade mid-frame");
+            dev.flushCommit();
+            if (i%4==3) {
+                p.tick(.129);
+                check(!s.fadeLayer_ && !s.fadeOpacity_ && s.fadeAge_==0,"release previous");
+            }
+        }
+        p.themeChanged(.175);
+        render();
+        check(s.fadeLayer_ && s.resize(128,128) && !s.fadeLayer_ && !s.fadeOpacity_,"resize drops old theme");
+        p.hide(false);
+        check(!s.beginThemeFade(.175),"no theme resource for hidden HWND");
+        show();
+        p.themeChanged(.175);
+        render();
+        p.hide(false);
+        p.tick(.016);
+        check(!s.fadeLayer_ && !s.fadeOpacity_,"hide during fade");
+        show();
+        std::puts("THEME OK 28 theme switches on real surface, resize and hide");
         const auto w=p.surface_.width(),h=p.surface_.height();
         p.hide(false);
         check(p.surface_.width()==w && !IsWindowVisible(p.visual_),"short cache");
@@ -47,6 +80,49 @@ struct SurfaceTestPeer {
         p.destroy();
         check(!p.visual_ && !p.hit_ && !dev.lost,"popup released");
         std::printf("SURFACE: %ux%u -> 1x1, animated dismissal, fast reopen, 8 full release cycles OK\n",w,h);
+    }
+    static void menu(Device& dev,Config& cfg,const std::wstring& config) {
+        design().init(&dev,&cfg);
+        GlassRenderer renderer;
+        check(renderer.init(dev,L""),"menu renderer");
+        MenuPanel m;m.init({&dev,&cfg,&renderer});
+        MonitorInfo mon;
+        LONG edge=GetSystemMetrics(SM_XVIRTUALSCREEN)-5800;
+        mon.work=mon.rect={edge,-1200,edge+2400,300};
+        for (auto key:{"reveal","none","fade"}) {
+            cfg.setUser("motion.menu.style",Json(std::string(key)));
+            check(cfg.load(config) && cfg.motion().menu.style==key,"menu config");
+            for (float scale:{1.f,1.25f,1.5f,2.f}) {
+                mon.scale=scale;mon.dpi=UINT(96*scale);
+                for (bool child:{true,false}) {
+                    const POINT anchor{mon.work.right-15,mon.work.bottom-12};
+                    const int flip=mon.work.right-215;
+                    m.open({MenuItem{L"Open"},MenuItem{L"Open in Explorer"}},anchor,child?flip:INT_MIN,mon,nullptr,MenuPlace::Below,child);
+                    check(m.motionStyle_==motion::menu(key) && m.submenu_==child && m.window_.right<GetSystemMetrics(SM_XVIRTUALSCREEN),"menu style and left screen");
+                    check(m.content_.right==(child?flip:mon.work.right) && m.content_.bottom==mon.work.bottom && m.side_>0,
+                        "negative flip coordinate and above anchor");
+                    check((m.opacity_.value()==1)==(m.motionStyle_==motion::Menu::None),"none shows immediately");
+                    for(int i=0;i<10;++i)m.tick(.016);
+                    const auto limit=GetTickCount64()+400;
+                    do {
+                        m.render();dev.flushCommit();DwmFlush();
+                        if(m.needsRender()) m.tick(.005);
+                    } while(m.needsRender() && GetTickCount64()<limit);
+                    check(IsWindowVisible(m.hwnd_) && !m.showPending_,"menu rendered");
+                    for(int i=0;i<100;++i)m.tick(.016);
+                    RECT row=m.itemScreenRect(1);
+                    check(m.opacity_.value()==1 && m.itemAt({(row.left+row.right)/2,(row.top+row.bottom)/2})==1,"settled menu hit");
+                    m.close(true);
+                    if (m.motionStyle_==motion::Menu::None) check(!IsWindowVisible(m.hwnd_),"none closes immediately");
+                    for(int i=0;i<140;++i)m.tick(.016);
+                    check(!m.visible() && !IsWindowVisible(m.hwnd_) && !dev.lost,"menu close");
+                }
+            }
+        }
+        m.destroy();
+        cfg.setUser("motion.menu.style",Json(std::string("reveal")));
+        check(cfg.load(config),"menu restored");
+        std::puts("MENU OK 24 cases at negative coordinates and 4 DPI, normal, flipped submenu, hit and dismissal");
     }
     static void icons(Device& dev,Config& cfg,HWND win,const std::wstring& png) {
         IconLoader loader;

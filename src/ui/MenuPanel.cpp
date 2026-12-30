@@ -117,7 +117,7 @@ void MenuPanel::layoutRows() {
 }
 
 void MenuPanel::open(std::vector<MenuItem> items, POINT anchor, int flipRightX, const MonitorInfo& monitor, Backdrop* backdrop,
-                     MenuPlace place) {
+                     MenuPlace place,bool submenu) {
     ensureWindow();
     items_ = std::move(items);
     monitor_ = monitor;
@@ -139,7 +139,7 @@ void MenuPanel::open(std::vector<MenuItem> items, POINT anchor, int flipRightX, 
         y = anchor.y - h / 2;
     }
     const RECT& work = monitor.work;
-    if (x + w > work.right) x = flipRightX >= 0 ? flipRightX - w : work.right - w;
+    if (x + w > work.right) x = flipRightX!=INT_MIN ? std::min<LONG>(work.right,flipRightX)-w : work.right-w;
     x = std::max<int>(x, work.left);
     if (y + h > work.bottom && place != MenuPlace::Above) y = std::max<int>(work.top, work.bottom - h);
     if (place == MenuPlace::Right || place == MenuPlace::Left) y = std::max<int>(y, work.top);
@@ -163,9 +163,22 @@ void MenuPanel::open(std::vector<MenuItem> items, POINT anchor, int flipRightX, 
         backdrop_->update();
     }
 
-    open_ = true;
-    opacity_.snap(0);
-    opacity_.setTarget(1, env_.cfg->motion().menu.open);
+    const auto& spec=env_.cfg->motion();
+    motionStyle_=windowMotionAllowed(spec.windowTransition.respectWindows)?motion::menu(spec.menu.style):motion::Menu::None;
+    submenu_=submenu;
+    const bool horizontal=submenu || place==MenuPlace::Left || place==MenuPlace::Right;
+    pivotX_=float(anchor.x-window_.left);
+    pivotY_=float(anchor.y-window_.top);
+    side_=horizontal ? (x+w/2>anchor.x?-1:1) : (y+h/2>anchor.y?-1:1);
+    if (horizontal) pivotX_=float(side_<0?m:m+w);
+    if (place==MenuPlace::Right || place==MenuPlace::Left) submenu_=true;
+    const double start=visible() && IsWindowVisible(hwnd_) ? clamp01(opacity_.value()) : 0;
+    open_=true;
+    if (motionStyle_==motion::Menu::None) opacity_.snap(1);
+    else {
+        opacity_.snap(start);
+        opacity_.setTarget(1,spec.menu.open);
+    }
     // [M] flicker-scan: на экран — только со своим первым кадром. Закрытое сразу (выбрали пункт) меню прячется с прошлой
     // картинкой в полную непрозрачность, после смены размера поверхность пуста — композитор успевал показать это кадром
     // раньше нового: при открытии мелькало прошлое меню с подсвеченным пунктом
@@ -176,8 +189,15 @@ void MenuPanel::open(std::vector<MenuItem> items, POINT anchor, int flipRightX, 
 
 void MenuPanel::replace(std::vector<MenuItem> items, POINT anchor, int flipRightX) {
     const bool shown = open_;
-    open(std::move(items), anchor, flipRightX, monitor_, backdrop_);
+    open(std::move(items), anchor, flipRightX, monitor_, backdrop_,MenuPlace::Below,submenu_);
     if (shown) opacity_.snap(1);
+}
+
+void MenuPanel::conceal() {
+    if (hwnd_ && IsWindowVisible(hwnd_)) ShowWindow(hwnd_,SW_HIDE);
+    if (backdrop_ && regions_.count(backdrop_)) backdrop_->setRegionRect(regions_[backdrop_],RECT{});
+    images_.clear();
+    if (uint64_t(surface_.width())*surface_.height()>256*1024) surface_.resize(1,1);
 }
 
 void MenuPanel::close(bool animated) {
@@ -185,10 +205,11 @@ void MenuPanel::close(bool animated) {
     open_ = false;
     showPending_ = false;
     blinkDone_ = nullptr;
-    if (animated) {
-        opacity_.setTarget(0, env_.cfg->motion().menu.close);
+    if (animated && motionStyle_!=motion::Menu::None && IsWindowVisible(hwnd_)) {
+        opacity_.setTarget(0,env_.cfg->motion().menu.close);
     } else {
         opacity_.snap(0);
+        conceal();
     }
     markDirty();
 }
@@ -252,15 +273,14 @@ bool MenuPanel::tick(double dt) {
     if (blinkDone_) {
         blinkTime_ += dt;
         anim = true;
-        if (blinkTime_ >= env_.cfg->motion().menu.blink * 2) {
+        if (motionStyle_==motion::Menu::None || blinkTime_>=env_.cfg->motion().menu.blink*2) {
             auto done = std::move(blinkDone_);
             blinkDone_ = nullptr;
             done();
         }
     }
     if (!open_ && opacity_.resting() && opacity_.value() <= 0.002 && hwnd_ && IsWindowVisible(hwnd_)) {
-        ShowWindow(hwnd_, SW_HIDE);
-        if (backdrop_ && regions_.count(backdrop_)) backdrop_->setRegionRect(regions_[backdrop_], RECT{});
+        conceal();
     }
     if (anim) dirty_ = true;
     return anim;
@@ -281,6 +301,8 @@ void MenuPanel::render() {
     auto* d2d = env_.dev->d2d.Get();
     const UINT W = surface_.width(), H = surface_.height();
     const float a = (float)clamp01(opacity_.value());
+    const auto pose=motion::menuPose(motionStyle_,a,submenu_,side_,pivotX_,pivotY_,float(W),float(H),scale_,env_.cfg->motion().effects);
+    surface_.setAppearance(pose.scale,1,pose.dy,-1,pose.dx);
 
     ID3D11RenderTargetView* rtv = surface_.beginFrame();
     BackdropView bg;

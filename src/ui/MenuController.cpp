@@ -121,7 +121,7 @@ void MenuController::openFromBar(MenuBar* bar, int titleIndex) {
             if (token != rootToken_ || bar_ != bar || barIndex_ != titleIndex || depth_ != 1 || items.empty()) return;
             if (searchLevel_ >= 0 || panel(0).blinking() || async_.token) return;
             const int hl = panel(0).highlight();
-            panel(0).replace(std::move(items), anchor, -1);
+            panel(0).replace(std::move(items),anchor,INT_MIN);
             if (hl >= 0 && hl < panel(0).count() && panel(0).item(hl).selectable()) panel(0).setHighlight(hl);
         });
     }
@@ -175,7 +175,7 @@ void MenuController::showSubmenu(int level, int index, std::vector<MenuItem> chi
     POINT anchor{c.right + (LONG)std::round(2 * s), r.top - (LONG)std::round(mt.paddingV * s)};
     const int flipX = c.left - (LONG)std::round(2 * s);
     if (replace && depth_ > level + 1) panel(level + 1).replace(std::move(children), anchor, flipX);
-    else panel(level + 1).open(std::move(children), anchor, flipX, monitor_, backdrop_);
+    else panel(level + 1).open(std::move(children), anchor, flipX, monitor_, backdrop_, MenuPlace::Below,true);
     depth_ = level + 2;
     if ((int)openedFrom_.size() <= level) openedFrom_.resize(level + 1, -1);
     openedFrom_[level] = index;
@@ -483,7 +483,7 @@ void MenuController::updateSearch() {
     }
     truncate(searchLevel_ + 1);
     const RECT c = p.contentRect();
-    p.replace(std::move(items), POINT{c.left, c.top}, -1);
+    p.replace(std::move(items), POINT{c.left, c.top}, INT_MIN);
     if (first >= 0) p.setHighlight(first);
 }
 

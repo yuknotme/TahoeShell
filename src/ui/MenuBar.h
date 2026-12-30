@@ -69,6 +69,8 @@ public:
     void setTrayActive(uint64_t uid);
     void destroy();
     void applyConfig();
+    void themeChanged(double seconds) { if (surface_.beginThemeFade(seconds)) markDirty(); }
+    bool tickTheme(double dt) { return surface_.tickThemeFade(dt); }
     void setTitles(std::vector<MenuTitle> titles);
     void setFullscreenHidden(bool hidden);
     // Место посередине строки под вырез «Острова», px: заголовки и значки его обтекают, как вырез MacBook; 0 — места не нужно

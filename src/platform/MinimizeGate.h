@@ -18,6 +18,7 @@ public:
     // (что, VK) — как WM_APP_CAPTURE_KEY. setCaptureFlags — что ему брать (tahoehook::CaptureFlags, свойство шлюза)
     std::function<void(WPARAM, LPARAM)> onCaptureKey;
     void setCaptureFlags(UINT_PTR flags);
+    void setResizeAnimation(bool on);
     // Заряд трекпада Apple — от помощника администратора (HookProtocol.h, kBatteryMessage): requestBattery просит,
     // onBattery(заряд 0…100 или −1 — трекпада нет, tahoehook::BatterySource) — ответ. Помощника нет — ответа не будет
     std::function<void(int, int)> onBattery;

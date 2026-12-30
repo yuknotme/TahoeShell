@@ -1385,7 +1385,7 @@ void Island::drawContent(ID2D1DeviceContext* d2d, float) {
             else heroArt_ = true;
         }
         // Баннер уведомления → список: пока едут края, содержимое баннера едет в свою строку (как обложка у плеера)
-        if (heroNotice_ && !reduced && view_ == View::Expanded && page_ == Page::Notices && heroRow_ < (int)history_.size() &&
+        if (heroNotice_ && !reduced && moveNotices() && view_ == View::Expanded && page_ == Page::Notices && heroRow_ < (int)history_.size() &&
             history_[heroRow_].n.id == heroNote_.id) {
             if (settled) heroNotice_ = false;
             else heroNotes_ = true;

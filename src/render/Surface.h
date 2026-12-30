@@ -41,7 +41,9 @@ public:
     // Сдвиг изображения окна (визуала DirectComposition) без перерисовки — выезд строки меню
     void setOffset(float x, float y);
     // Масштаб вокруг середины окна и прозрачность всего содержимого — одной командой композитору, без перерисовки (окно «Системных настроек»)
-    void setAppearance(float scale, float opacity, float offsetY = 0, float scaleY = -1);
+    void setAppearance(float scale, float opacity, float offsetY = 0, float scaleY = -1, float offsetX=0);
+    bool beginThemeFade(double seconds);
+    bool tickThemeFade(double dt);
     // Показывать ли кадры вообще (пустая обрезка визуала окна — или никакой). Окно может оставаться показанным, пустым, —
     // показать картинку тогда быстрее, чем ShowWindow (GenieEffect::stage). [M] Не SetContent(nullptr): кадр, присланный в
     // цепочку, отцепленную от визуала, композитор не забирает — цепочка «застревала» (ожидание кадра — навсегда, картинка
@@ -62,6 +64,7 @@ public:
     HWND hwnd() const { return hwnd_; }
 
 private:
+    friend struct SurfaceTestPeer;
     bool createTargets(); // текстура кадра, её RTV и цель D2D
     void releaseTargets();
     bool applySize();
@@ -91,6 +94,10 @@ private:
     HWND hwnd_ = nullptr;
     UINT width_ = 0, height_ = 0;
     ComPtr<ID3D11Texture2D> frame_;        // кадр: в него рисуют D3D и D2D
+    ComPtr<IDCompositionVisual> fadeLayer_;
+    ComPtr<IDCompositionEffectGroup> fadeOpacity_;
+    double fadeAge_=0,fadeDuration_=0;
+    void endThemeFade();
     ComPtr<IDCompositionSurface> comp_;    // то, что показывает визуал окна
     bool compFresh_ = false;               // поверхность новая (создана, сменился размер) — визуалу её отдать с первым кадром
     bool undelivered_ = false;             // кадр нарисован, а в поверхность не попал — ещё раз из ready()

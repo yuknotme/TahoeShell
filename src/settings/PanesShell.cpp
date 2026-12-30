@@ -338,6 +338,9 @@ void registerShellPanes(Registry& r) {
         closing.keywords = {"закрытие", "анимация", "исчезновение", "растворение", "подъём", "в глубину", "кинескоп", "телевизор", "close windows", "fade", "depth", "lift", "crt"};
         p.groups.back().rows.push_back(std::move(closing));
         p.groups.back().rows.push_back(closeMotionCard(c));
+        Row moreEffects=nav("window.motion",L"Окна и движение",icon("play.fill",tint::indigo),"dock/motion");
+        moreEffects.keywords={"анимация","открытие","разворот","эффекты","тема","движение","motion","animations"};
+        p.groups.back().rows.push_back(std::move(moreEffects));
         if (!mo.windowTransition.enabled || mo.windowTransition.closeDuration <= 0)
             p.groups.back().rows.push_back(action("window.enableMotion",L"Включить анимации окон",icon("play.fill",tint::blue),
                 [c] { c.setUsers({{"motion.windowTransition.enabled",Json(true)},{"motion.windowTransition.closeDuration",Json(0.165)}}); }));
@@ -544,6 +547,53 @@ void registerShellPanes(Registry& r) {
         // [M] s8: внизу «Сочетания клавиш…», «Активные углы…» и «?»
         p.buttons.push_back({L"Сочетания клавиш…", [c] { missionShortcutsSheet(c); }});
         p.buttons.push_back({L"Активные углы…", [c] { hotCornersSheet(c); }});
+        return p;
+    });
+
+    // ───────────── Окна и движение ─────────────
+    r.page("dock/motion",[](const Ctx& c) {
+        Page p;
+        p.title=L"Окна и движение";
+        p.toolbarTitleAlways=true;
+        const auto& mo=c.motion();
+        const auto& wt=mo.windowTransition;
+        auto style=[c](std::string path,std::string sample) {
+            return [c,path,sample](const std::string& v) { c.setUser("motion."+path,Json(v));c.win->playSample(sample); };
+        };
+        auto flag=[c](std::string key) {
+            return [c,key](bool on) { c.setUser("motion.effects."+key,Json(on));c.win->playSample(key); };
+        };
+        p.groups.push_back(group({
+            toggle("window.enabled",L"Выполнять переходы окон",[&wt]{return wt.enabled;},
+                [c](bool on){c.setUser("motion.windowTransition.enabled",Json(on));}),
+            toggle("window.systemMotion",L"Учитывать анимации Windows",[&wt]{return wt.respectWindows;},
+                [c](bool on){c.setUser("motion.windowTransition.respectWindows",Json(on));},
+                L"Если Windows ограничивает движение, переходы окон пропускаются. Отключение влияет только на TahoeShell.")
+        },L"Эффекты окон",L"Выберите эффект, чтобы увидеть пример. Для разворота по умолчанию сохранено прежнее поведение."));
+        p.groups.push_back(group({
+            popup("window.openStyle",L"Открытие окон",{opt("classic",L"Стандартная"),opt("soft",L"Плавное появление"),
+                  opt("rise",L"Мягкий подъём"),opt("none",L"Без анимации")},[&wt]{return wt.openStyle;},
+                  style("windowTransition.openStyle","open")),
+            effectMotionCard(c,"open",L"Предпросмотр открытия",L"Появление окна программы")
+        }));
+        p.groups.push_back(group({
+            popup("window.resizeStyle",L"Разворот и восстановление",{opt("system",L"По умолчанию"),opt("smooth",L"Плавно"),opt("quick",L"Быстро")},
+                [&wt]{return wt.resizeStyle;},style("windowTransition.resizeStyle","resize")),
+            effectMotionCard(c,"resize",L"Предпросмотр разворота",wt.resizeStyle=="system"?L"Без перехода TahoeShell":L"Размер и положение окна")
+        },{},L"При быстром повторном развороте, в играх и для неподдерживаемых окон размер меняет сама Windows."));
+        p.groups.push_back(group({
+            popup("window.menuStyle",L"Анимация меню",{opt("reveal",L"От точки нажатия"),opt("fade",L"Растворение"),opt("none",L"Без анимации")},
+                [&mo]{return mo.menu.style;},style("menu.style","menu")),
+            effectMotionCard(c,"menu",L"Предпросмотр меню",L"Меню и подменю TahoeShell")
+        }));
+        p.groups.push_back(group({
+            toggle("motion.theme",L"Плавная смена темы",[&mo]{return mo.effects.theme;},flag("theme")),
+            effectMotionCard(c,"theme",L"Предпросмотр темы",L"Смена светлого и тёмного оформления")
+        }));
+        p.groups.push_back(group({
+            toggle("motion.notices",L"Движение карточек уведомлений",[&mo]{return mo.effects.notices;},flag("notices")),
+            effectMotionCard(c,"notices",L"Предпросмотр уведомлений",L"Новые карточки в истории острова")
+        }));
         return p;
     });
 

@@ -11,6 +11,10 @@ inline int asks = 0;
 inline LRESULT answer = -1;
 inline double elapsed = 0;
 inline LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
+    if (msg==transitionMsg && receiver && (HWND)wp==subject.load()) {
+        if (lp==tahoehook::kMaximizing || lp==tahoehook::kRestoring) return receiver->resizing((HWND)wp,lp==tahoehook::kMaximizing);
+        if (lp==tahoehook::kOpening && IsWindowEnabled(hwnd) && GetPropW(hwnd,L"QA.Open")) return receiver->opening((HWND)wp);
+    }
     if (msg == transitionMsg && (HWND)wp == subject.load() && lp == tahoehook::kClosing) {
         ++asks;
         auto t = Clock::now();
@@ -38,7 +42,34 @@ inline const char* name(How how) {
         default: return "reopen";
     }
 }
+// Keep the test on its private off-screen rectangle, including real SC_MAXIMIZE.
+inline UINT realCommands=0;
+inline LRESULT CALLBACK noFocus(int code,WPARAM wp,LPARAM lp) {
+    if (reinterpret_cast<HWND>(wp)==subject.load()) {
+        if (code==HCBT_ACTIVATE || code==HCBT_SETFOCUS) return 1;
+        if (code==HCBT_MINMAX) ++realCommands;
+    }
+    return CallNextHookEx(nullptr,code,wp,lp);
+}
 inline LRESULT CALLBACK ownProc(HWND h,UINT msg,WPARAM wp,LPARAM lp) {
+    if (GetPropW(h,L"QA.Bounded")) {
+        const int x=GetSystemMetrics(SM_XVIRTUALSCREEN)-4800;
+        if (msg==WM_GETMINMAXINFO) {
+            auto& m=*reinterpret_cast<MINMAXINFO*>(lp);
+            m.ptMaxPosition={x-18,2};
+            m.ptMaxSize={756,521};
+            m.ptMaxTrackSize={756,521};
+            return 0;
+        }
+        if (msg==WM_WINDOWPOSCHANGING) {
+            auto& p=*reinterpret_cast<WINDOWPOS*>(lp);
+            p.x=std::clamp<int>(p.x,x-18,x);
+            p.y=std::clamp<int>(p.y,2,20);
+            p.cx=std::min(p.cx,756);
+            p.cy=std::min(p.cy,521);
+            return 0;
+        }
+    }
     if(msg==WM_CLOSE && GetPropW(h,L"QA.Veto")) return 0;
     return DefWindowProcW(h,msg,wp,lp);
 }
@@ -48,7 +79,7 @@ inline void run(WindowTransition& tr,const std::function<void(const std::string&
     wc.hInstance=GetModuleHandleW(nullptr);wc.lpfnWndProc=proc;wc.lpszClassName=L"TahoeShell.QA.CloseGate";
     check(RegisterClassW(&wc)!=0,"local gate class");
     transitionMsg=RegisterWindowMessageW(tahoehook::kTransitionMessage);
-    gate=CreateWindowExW(0,wc.lpszClassName,L"",0,0,0,0,0,HWND_MESSAGE,nullptr,wc.hInstance,nullptr);
+    gate=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,wc.lpszClassName,L"",WS_POPUP,0,0,0,0,HWND_MESSAGE,nullptr,wc.hInstance,nullptr);
     check(gate!=nullptr,"loopback gate");
     wc.lpfnWndProc=ownProc;wc.hbrBackground=(HBRUSH)(COLOR_WINDOW+1);wc.lpszClassName=L"TahoeShell.QA.PrivateOwned";
     check(RegisterClassW(&wc)!=0,"fixture class");

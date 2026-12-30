@@ -27,7 +27,9 @@ enum Reply : LRESULT {
 // Ответ — TransitionReply или больше: столько мс окно спрятано (DWMWA_CLOAK в своём процессе), а оболочка показывает его
 // живую картинку (ui/WindowTransition). Больше kTransitionMaxMs окно не прячем, что бы ни ответили
 constexpr wchar_t kTransitionMessage[] = L"TahoeShell.WindowTransition";
-enum Transition : LPARAM { kOpening = 1, kClosing = 2 };
+enum Transition : LPARAM { kOpening=1, kClosing=2, kMaximizing=3, kRestoring=4 };
+constexpr wchar_t kResizeEnabled[] = L"TahoeShell.ResizeAnimation";
+constexpr wchar_t kOwnedCloak[] = L"TahoeShell.OwnedCloak";
 enum TransitionReply : LRESULT {
     kTransitionLeave = 0, // ничего не менять
     kTransitionNone = 1,  // без анимации, и без анимации Windows: окно появляется или исчезает сразу

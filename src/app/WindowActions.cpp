@@ -241,6 +241,8 @@ LRESULT App::onMinimizing(HWND w, bool foreign) {
 void App::publishMotion(CloseResult result) {
     if (!wnd_ || quitting_) return;
     const auto& m=cfg_.motion().windowTransition;
+    if (result==CloseResult::Ready)
+        gate_.setResizeAnimation(m.enabled && motion::sizing(m.resizeStyle)!=motion::Resize::System && windowMotionAllowed(m.respectWindows));
     if (!m.enabled) result=CloseResult::Disabled;
     else if (!windowMotionAllowed(m.respectWindows)) result=CloseResult::Reduced;
     else if (result!=CloseResult::Ready) ++motionCount_;
@@ -249,8 +251,12 @@ void App::publishMotion(CloseResult result) {
 }
 
 LRESULT App::onWindowTransition(HWND w, LPARAM what) {
-    if (!ready_ || quitting_ || sessionLocked_ || displayUpdating_ || (what!=tahoehook::kOpening && what!=tahoehook::kClosing))
-        return tahoehook::kTransitionLeave;
+    if (!ready_ || quitting_ || sessionLocked_ || displayUpdating_) return tahoehook::kTransitionLeave;
+    if (what==tahoehook::kMaximizing || what==tahoehook::kRestoring) {
+        if (memory_.constrained() || expose_.isOpen() || dockFor(w).genieActive()) return tahoehook::kTransitionLeave;
+        return transition_.resizing(w,what==tahoehook::kMaximizing);
+    }
+    if (what!=tahoehook::kOpening && what!=tahoehook::kClosing) return tahoehook::kTransitionLeave;
     const LRESULT reply = what == tahoehook::kOpening ? transition_.opening(w) : transition_.closing(w);
     TLOG("window transition: %p %s - %lld (style=%s enabled=%d system=%d)", (void*)w, what == tahoehook::kOpening ? "opening" : "closing",
          (long long)reply, cfg_.motion().windowTransition.closeStyle.c_str(), cfg_.motion().windowTransition.enabled, windowMotionAllowed());

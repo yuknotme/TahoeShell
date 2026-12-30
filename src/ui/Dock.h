@@ -127,6 +127,8 @@ public:
     DockEdge edge() const { return edge_; }
     void destroy();
     void applyConfig();
+    void themeChanged(double seconds) { if (surface_.beginThemeFade(seconds)) invalidate(); }
+    bool tickTheme(double dt) { return surface_.tickThemeFade(dt); }
     void liveChanged() { markDirty(); } // размер поменяли в памяти (ползунок настроек тянут) — перерисовать
     // Только после пересоздания фонов (App::checkMonitors): области на прежних фонах забываются
     void setMonitor(const MonitorInfo& monitor, Backdrop* backdrop);

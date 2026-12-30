@@ -81,7 +81,7 @@ bool Island::reducedMotion() const {
         SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &anim, 0);
         reducedCache_ = anim ? 0 : 1;
     }
-    return reducedCache_ == 1;
+    return reducedCache_==1 && env_.cfg->motion().windowTransition.respectWindows;
 }
 
 const SpringParams& Island::spring(const SpringParams& normal) const {
@@ -2214,7 +2214,7 @@ void Island::testNotice(const Notice& in) {
     for (Banner& b : banners_)
         if (b.kind == BannerKind::Notice && !n.aumid.empty() && b.notice.aumid == n.aumid &&
             !(noticeStage_ > 0 && noticeStageId_ == b.id)) {
-            if (b.visibleSince && !reducedMotion()) {
+            if (b.visibleSince && moveNotices()) {
                 // Смена на месте: уходит то, что на виду (листают подряд, а новое ещё не проявилось, — прежнее, своим ходом)
                 const auto& t = env_.cfg->theme().island;
                 const bool mid = noticeSwapId_ == b.id && !noticeSwap_.resting() && noticeSwap_.value() < t.titleSwapIn;
@@ -2300,7 +2300,7 @@ void Island::openNotice(const Notice& n) {
 }
 
 void Island::removeNotice(uint32_t id) {
-    if (view_ == View::Expanded && page_ == Page::Notices && !reducedMotion())
+    if (view_ == View::Expanded && page_ == Page::Notices && moveNotices())
         for (const NoticeRow& r : history_)
             if (r.n.id == id) {
                 RowGhost g{r, r.placed ? (float)r.slot.value() : (float)(&r - history_.data())};

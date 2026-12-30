@@ -136,6 +136,24 @@ struct IslandTestPeer {
         check(island.testReplyText()==L"offline draft" && island.replyInvalid_,"baseline after resume doesn't retarget draft");
         island.replyKey(VK_ESCAPE);
         check(!island.busyForUpdate() && island.banners_.empty(),"no blocker after dismiss");
+        {
+            const auto view=island.view_;const auto page=island.page_;
+            island.view_=Island::View::Expanded;island.page_=Island::Page::Notices;
+            island.reducedCache_=0;
+            island.history_.clear();
+            island.history_.push_back(Island::NoticeRow{notice(22)});
+            island.noticeLayout();
+            const auto& card=island.history_.front();
+            const RectF box{0,0,480,280};
+            check(!card.slot.resting() && card.appear.value()==0 && card.slot.value()<0 &&
+                std::abs(island.rowRect(box,0).y-island.rowAt(box,-.27f).y)<.005,"notification first card position");
+            island.reducedCache_=1;
+            island.noticeLayout();
+            check(!island.moveNotices() && card.slot.resting() && card.appear.value()==1 &&
+                island.rowRect(box,0).y==island.rowAt(box,0).y,"reduced motion snaps active notice");
+            island.view_=view;island.page_=page;
+            island.settingsChanged();
+        }
         t.notifyPreview=false;
         island.configChanged();
         check(island.noticeFullBody(notice(5))!=L"body","hidden content in expanded notice");
@@ -333,6 +351,27 @@ static void settingsUI(Device& dev, prefs::Registry& registry, const std::wstrin
             std::printf("prefs %s x%.2f row=%.0f,%.0f %.0fx%.0f control %.0fx%.0f\n",target.first,w.scale(),row.x,row.y,row.w,row.h,ctrl.w,ctrl.h);
             std::fflush(stdout);
         }
+        cfg.setUser("motion.windowTransition.openStyle",Json(std::string("rise")));
+        cfg.setUser("motion.windowTransition.resizeStyle",Json(std::string("smooth")));
+        check(cfg.load(config),"motion page choices");
+        w.navigate("dock/motion",false);
+        for (std::string name:{"open","resize","menu","theme","notices"}) {
+            const auto rowId="window."+name+"Preview";
+            w.testReveal(rowId);
+            for(int i=0;i<90;++i) w.tick(1./60);
+            RectF box;
+            check(w.testFind(rowId,box) && box.h>=90 && box.y>=0 && box.bottom()<=w.testHeight()+1,"effect preview visible");
+            w.testClick(box.x+214,box.y+80);
+            check(w.sampleAge(name)>=0,"effect sample button");
+            for(int i=0;i<(name=="theme"?41:26);++i) w.tick(1./120);
+            bool shot=false;
+            auto file=testData+L"\\motion-"+widen(name)+L"-"+std::to_wstring(dpi[variant])+L".png";
+            w.requestSnapshot(file,[&]{shot=true;});
+            for(int i=0;!shot && i<80;++i) {w.render();dev.flushCommit();if(!shot) Sleep(3);}
+            check(shot && fileExists(file) && !dev.lost,"motion page snapshot");
+            for(int i=0;i<150;++i) w.tick(1./120);
+            check(w.sampleAge(name)<0,"sample idle");
+        }
         const char* style[]={"depth","lift","dissolve","none"};
         cfg.setUser("motion.windowTransition.closeStyle",Json(std::string(style[variant])));
         check(cfg.load(config),"actual settings window style");
@@ -426,6 +465,7 @@ static void fallback(Device& dev,WindowTransition& tr,const std::function<void(c
     tr.clearHistory();
 }
 #include "CloseFixture.h"
+#include "GeometryFixture.h"
 static int run(const std::wstring& config, bool live) {
     auto app = std::make_unique<prefs::PrefsApp>();
     app->configDir_ = config;
@@ -480,6 +520,33 @@ static int run(const std::wstring& config, bool live) {
     check(cfg.load(config) && getPicker().choice() == "classic", "bad type -> classic");
     std::printf("PICKER OK 6 choices, two fallback cases, isolated user.json, unchanged minimize and dock\n");
     std::fflush(stdout);
+    auto more=[&](std::string id) {
+        prefs::Row result;
+        auto page=reg.pages.at("dock/motion")(context);
+        for(auto& group:page.groups) for(auto& row:group.rows) if(row.id==id) result=row;
+        check(result.id==id && result.enabled,"registered motion row");
+        return result;
+    };
+    for(auto test:{std::pair{"window.openStyle","open"},std::pair{"window.resizeStyle","resize"},std::pair{"window.menuStyle","menu"}}) {
+        const auto row=more(test.first);
+        check(row.options.size()==(std::string_view(test.second)=="open"?4:3) && row.choose && row.choice,"style choices");
+        const auto initial=row.choice();
+        for(const auto& option:row.options) {
+            row.choose(option.key);
+            check(cfg.load(config) && more(test.first).choice()==option.key && app->win_.sampleAge(test.second)==0,"effect persisted and preview started");
+        }
+        row.choose(initial);
+    }
+    for(auto name:{"theme","notices"}) {
+        auto row=more(std::string("motion.")+name);
+        check(row.get && row.set && row.get(),"theme and notice switches");
+        for(bool on:{false,true}) {
+            row.set(on);
+            check(cfg.load(config) && more(row.id).get()==on && app->win_.sampleAge(name)==0,"switch persists and starts sample");
+        }
+    }
+    check(cfg.motion().windowTransition.openStyle=="classic" && cfg.motion().windowTransition.resizeStyle=="system" &&
+        cfg.motion().menu.style=="reveal" && cfg.motion().effects.theme && cfg.motion().effects.notices,"motion defaults");
     if (!live) return 0;
     check(windowMotionAllowed(), "system animation setting is on (not changed)");
     BOOL dwm = FALSE;
@@ -507,6 +574,7 @@ static int run(const std::wstring& config, bool live) {
         DwmFlush();
     };
     closelab::run(transition,pick,tick,true);
+    GeometryTestPeer::run(transition,cfg,config,tick);
     fallback(dev,transition,pick,tick);
     int slow = 0;
     for (int round = 0; round < 3; ++round) {
@@ -566,6 +634,7 @@ static int run(const std::wstring& config, bool live) {
     IslandTestPeer::privacy(dev,cfg);
     IslandTestPeer::notifications(dev,cfg);
     settingsUI(dev,reg,config);
+    SurfaceTestPeer::menu(dev,cfg,config);
     runShellFlows(dev,cfg);
     CaptureTestPeer::run(dev,cfg,config);
     return 0;

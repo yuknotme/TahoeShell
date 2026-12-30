@@ -1700,9 +1700,9 @@ void App::frame() {
     };
     slowPart_ = SlowPart{};
     part("start");
-    forDocks([&anim, dt](Dock& d) { anim |= d.tick(dt); });
+    forDocks([&anim, dt](Dock& d) { anim |= d.tick(dt); anim |= d.tickTheme(dt); });
     part("dock tick");
-    for (auto& b : bars_) anim |= b->tick(dt);
+    for (auto& b : bars_) { anim |= b->tick(dt); anim |= b->tickTheme(dt); }
     part("menu bar tick");
     updateDockEdges();
     // Хук верхнего края — только пока какая-то строка меню спрятана автоскрытием
@@ -1803,13 +1803,30 @@ void App::frame() {
     if (cfg_.theme().fpsOverlay) dock_.invalidate(); // замер: рисуем каждый кадр композитора
 }
 
+void App::appearanceChanged(bool wasDark) {
+    const auto& mo=cfg_.motion();
+    if (wasDark==cfg_.isDark() || sessionLocked_ || !mo.effects.theme || memory_.constrained() ||
+        !windowMotionAllowed(mo.windowTransition.respectWindows)) return;
+    const double duration=mo.effects.themeDuration;
+    forDocks([duration](Dock& d){d.themeChanged(duration);});
+    for (auto& b:bars_) b->themeChanged(duration);
+    cc_.themeChanged(duration);
+    spotlight_.themeChanged(duration);
+    stack_.themeChanged(duration);
+    gallery_.themeChanged(duration);
+    requestFrame();
+}
+
 void App::reloadConfig() {
+    const bool wasDark=cfg_.isDark();
     const bool wasVisible = capture::visible();
     const bool allBars = cfg_.theme().menuBar.allMonitors;
     auto oldMotion=cfg_.motion().windowTransition;
     cfg_.load(opts_.configDir);
+    appearanceChanged(wasDark);
     const auto& motion=cfg_.motion().windowTransition;
-    if (oldMotion.closeStyle!=motion.closeStyle || oldMotion.enabled!=motion.enabled ||
+    if (oldMotion.openStyle!=motion.openStyle || oldMotion.resizeStyle!=motion.resizeStyle ||
+        oldMotion.closeStyle!=motion.closeStyle || oldMotion.enabled!=motion.enabled ||
         oldMotion.respectWindows!=motion.respectWindows || oldMotion.closeDuration!=motion.closeDuration) {
         transition_.cancel();
         publishMotion(CloseResult::Ready);
@@ -3597,6 +3614,10 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SETTINGCHANGE:
         if (!ready_) return 0; // во время запуска (см. ready_)
         island_.settingsChanged(); // «Показывать анимацию» могли переключить
+        if (wp==SPI_SETCLIENTAREAANIMATION) {
+            if (!windowMotionAllowed(cfg_.motion().windowTransition.respectWindows)) transition_.cancel();
+            publishMotion(CloseResult::Ready);
+        }
         // Выключение автоскрытия панели задач приходит сюда же («TraySettings», смена рабочей области) — раньше всего
         // остального: резервы строки меню и Dock считаются по рабочей области без места панели
         taskbar_.enforceAutoHide(lp ? narrow(reinterpret_cast<const wchar_t*>(lp)).c_str() : "settings changed");
@@ -3611,7 +3632,9 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
                 if (std::find(wallStale_.begin(), wallStale_.end(), wall.first) == wallStale_.end()) wallStale_.push_back(wall.first);
         }
         if (lp && wcscmp(reinterpret_cast<const wchar_t*>(lp), L"ImmersiveColorSet") == 0) {
+            const bool wasDark=cfg_.isDark();
             cfg_.refreshAppearance();
+            appearanceChanged(wasDark);
             forDocks([](Dock& d) { d.applyConfig(); });
             for (auto& b : bars_) b->applyConfig();
             controlsStateChanged(); // «Тёмный режим» в Пункте управления, галерее и строке меню

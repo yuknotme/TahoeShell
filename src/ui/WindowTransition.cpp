@@ -190,7 +190,8 @@ bool WindowTransition::attach(Slot& s, HWND window) {
         s.thumb = nullptr;
         return false;
     }
-    s.frozen = false;
+    s.frozen = s.resizing = false;
+    s.cloak=nullptr;
     s.window = window;
     s.above = nullptr;
     s.shown = false;
@@ -222,7 +223,7 @@ bool WindowTransition::place(Slot& s) {
         mx += (int)std::ceil((vis.right - vis.left) * (m.alertPeak - 1) / 2);
         my += (int)std::ceil((vis.bottom - vis.top) * (m.alertPeak - 1) / 2);
     }
-    RECT b = vis;
+    RECT b = s.resizing ? s.cover : vis;
     InflateRect(&b, mx, my);
     const int w = b.right - b.left, h = b.bottom - b.top;
     if (w<1 || h<1 || w>16384 || h>16384 || uint64_t(w)*h>24'000'000) return false;
@@ -281,8 +282,9 @@ void WindowTransition::draw(Slot& s) {
     if (!rtv) { s.dirty=true; return; }
     const auto& m = cfg_->motion().windowTransition;
     const float dpi = (float)std::max<UINT>(96, GetDpiForWindow(s.hwnd)) / 96.0f;
-    const float cx = (s.vis.left + s.vis.right) / 2.0f - s.bounds.left, cy = (s.vis.top + s.vis.bottom) / 2.0f - s.bounds.top + s.offsetY;
-    const float hw = (s.vis.right - s.vis.left) / 2.0f * s.scale, hh = (s.vis.bottom - s.vis.top) / 2.0f * (s.closing ? s.scaleY : s.scale);
+    const auto& canvas=s.resizing?s.cover:s.vis;
+    const float cx = (canvas.left + canvas.right) / 2.0f - s.bounds.left, cy = (canvas.top + canvas.bottom) / 2.0f - s.bounds.top + s.offsetY;
+    const float hw = (canvas.right - canvas.left) / 2.0f * s.scale, hh = (canvas.bottom - canvas.top) / 2.0f * (s.closing ? s.scaleY : s.scale);
     const float radius = IsZoomed(s.window) ? 0.0f : std::min({hw,hh,8.0f*dpi});
     const float gray = (float)(cfg_->isDark() ? m.fillDark : m.fillLight) / 255.0f;
     const float cb[12] = {cx, cy, hw, hh, (float)m.shadow[1] * dpi * s.scale, (float)m.shadow[0] * s.opacity, (float)m.shadow[2] * dpi * s.scale, radius,
@@ -340,7 +342,12 @@ bool WindowTransition::show(Slot& s) {
 }
 
 void WindowTransition::finish(Slot& s) {
-    if (s.frozen) s.surface.setAppearance(1,1);
+    if (!s.closing && s.window) {
+        const auto token=GetPropW(s.window,tahoehook::kOwnedCloak);
+        if (token && (!s.cloak || token==s.cloak)) SetPropW(s.window,tahoehook::kRevealProp,token);
+    }
+    if (s.frozen || s.resizing) s.surface.setAppearance(1,1);
+    s.resizing=false;
     s.first.Reset();
     s.frozen=false;
     if (s.thumb) DwmUnregisterThumbnail(s.thumb);
@@ -410,6 +417,7 @@ bool WindowTransition::still(const Saved& source, WindowPose initial) {
     s->above=nullptr;
     s->closing=true;
     s->shown=s->alert=false;
+    s->resizing=false;
     s->frozen=true;
     s->seenHidden=!IsWindowVisible(source.window);
     s->fill=false;
@@ -445,15 +453,94 @@ LRESULT WindowTransition::opening(HWND window) {
     if (handled_==window) handled_=nullptr;
     if (!dev_ || !cfg_->motion().windowTransition.enabled || !suitable(window)) return tahoehook::kTransitionLeave;
     const auto& m = cfg_->motion().windowTransition;
+    const auto style=motion::opening(m.openStyle);
+    if (style==motion::Open::None) return tahoehook::kTransitionNone;
     Slot* s = takeSlot();
     if (!s || !attach(*s, window)) return tahoehook::kTransitionNone;
+    s->alert &= style==motion::Open::Classic;
+    s->open=motion::OpenPath::make(style,m.openDuration,m.scale,1,1,1,cfg_->motion().effects);
     s->closing = false;
     s->stage = Stage::Waiting;
     s->started = now();
+    s->deadline=s->started+kWaitShowS;
     if (requestFrame_) requestFrame_();
     // Срок — на случай, если оболочка не сможет вернуть окно раньше (Reveal); обычно окно возвращается сразу после анимации
-    const double total = (s->alert ? m.hold + m.alertGrow + m.alertSettle : m.holdMax + m.openDuration) + m.unhideMargin;
-    return (LRESULT)std::lround(total * 1000);
+    const double total = (s->alert ? m.hold + m.alertGrow + m.alertSettle : m.holdMax + s->open.duration) + m.unhideMargin + kWaitShowS;
+    return std::min(tahoehook::kTransitionMaxMs,(LRESULT)std::lround(total * 1000));
+}
+
+// Windows решает, где именно окно окажется после разворота, включая ограничения
+// WM_GETMINMAXINFO и панель задач. После ответа ждём его фактическую рамку, без Sleep.
+LRESULT WindowTransition::resizing(HWND window,bool maximize) {
+    constexpr auto skip=tahoehook::kTransitionLeave;
+    if (!dev_ || !cfg_ || !cfg_->motion().windowTransition.enabled || overlayOf(window)) return skip;
+    const auto kind=motion::sizing(cfg_->motion().windowTransition.resizeStyle);
+    if (kind==motion::Resize::System || !suitable(window) || !IsWindowVisible(window) || IsIconic(window) ||
+        (IsZoomed(window)!=FALSE)==maximize || !(GetWindowLongPtrW(window,GWL_STYLE)&WS_MAXIMIZEBOX)) return skip;
+    RECT vis{};
+    const auto monitor=MonitorFromWindow(window,MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{sizeof(mi)};
+    if (!GetMonitorInfoW(monitor,&mi) || FAILED(DwmGetWindowAttribute(window,DWMWA_EXTENDED_FRAME_BOUNDS,&vis,sizeof(vis))) ||
+        IsRectEmpty(&vis) || IsRectEmpty(&mi.rcWork)) return skip;
+    RECT cover{},overlap{};
+    if (IntersectRect(&overlap,&vis,&mi.rcMonitor)) UnionRect(&cover,&vis,&mi.rcWork);
+    else cover=vis;
+    // Нельзя растягивать временную поверхность между удалёнными друг от друга мониторами.
+    if (int64_t(cover.right)-cover.left>8192 || int64_t(cover.bottom)-cover.top>8192 ||
+        (int64_t(cover.right)-cover.left)*(int64_t(cover.bottom)-cover.top)>12'000'000) return skip;
+    auto* s=takeSlot();
+    if (!s || !attach(*s,window)) return skip;
+    s->closing=s->alert=false;
+    s->stage=Stage::Resizing;
+    s->resizing=true;
+    s->maximizing=maximize;
+    s->monitor=monitor;
+    s->cover=cover;
+    s->started=0;
+    if (!place(*s)) { finish(*s); return skip; }
+    s->layout=motion::ResizePath::make(kind,s->vis,s->vis,cfg_->motion().effects);
+    transformShadow(*s);
+    if (!show(*s)) return skip;
+    constexpr double wait=.10;
+    s->deadline=now()+wait;
+    if (requestFrame_) requestFrame_();
+    return std::min(tahoehook::kTransitionMaxMs,LRESULT(std::ceil((wait+s->layout.duration+.048)*1000)));
+}
+
+void WindowTransition::transformShadow(Slot& s) {
+    const auto& a=s.cover;
+    const auto& b=s.vis;
+    const float x=float(b.right-b.left)/float(a.right-a.left), y=float(b.bottom-b.top)/float(a.bottom-a.top);
+    s.surface.setAppearance(x,1,float((b.top-a.top)+(b.bottom-a.bottom))*.5f,y,float((b.left-a.left)+(b.right-a.right))*.5f);
+}
+
+bool WindowTransition::resizeFrame(Slot& s,double t) {
+    if (MonitorFromWindow(s.window,MONITOR_DEFAULTTONEAREST)!=s.monitor)
+        return false;
+    RECT actual{};
+    if (FAILED(DwmGetWindowAttribute(s.window,DWMWA_EXTENDED_FRAME_BOUNDS,&actual,sizeof(actual))) || IsRectEmpty(&actual))
+        return false;
+    const bool changed=(IsZoomed(s.window)!=FALSE)==s.maximizing;
+    if (!s.started) {
+        if (t>s.deadline) return false;
+        if (!changed || EqualRect(&actual,&s.layout.from)) return true;
+        if (actual.left<s.bounds.left || actual.right>s.bounds.right || actual.top<s.bounds.top || actual.bottom>s.bounds.bottom)
+            return false;
+        s.layout.to=actual;
+        s.started=t;
+    } else if (!changed || !EqualRect(&actual,&s.layout.to)) {
+        return false; // повторный разворот, перетаскивание или другая фактическая рамка
+    }
+    s.vis=s.layout.at(t-s.started);
+    transformShadow(s);
+    keepAbove(s);
+    if (!applyThumbnail(s)) return false;
+    if (t-s.started>=s.layout.duration) {
+        s.stage=Stage::Holding;
+        s.started=t;
+        SetPropW(s.window,tahoehook::kRevealProp,s.cloak);
+    }
+    return true;
 }
 
 LRESULT WindowTransition::closing(HWND window) {
@@ -541,12 +628,25 @@ bool WindowTransition::tick() {
                 continue;
             }
         }
-        if (!s.frozen && !IsWindow(s.window)) {
+        if (!s.frozen && (!IsWindow(s.window) || (!s.closing && s.stage!=Stage::Waiting &&
+            (!IsWindowVisible(s.window) || IsIconic(s.window))))) {
             finish(s);
             continue;
         }
         running = true;
+        // Показ/разворот запускает UI-поток, а окно скрывается после возврата ответа.
+        // Первый tick может успеть раньше. Пока заявка жива, ждём подтверждения
+        // без блокировки. При истечении таймера или смене владельца копия не нужна.
+        if (!s.closing && s.stage!=Stage::Holding) {
+            const auto token=GetPropW(s.window,tahoehook::kOwnedCloak);
+            if (!token && !s.cloak && t<s.deadline) continue;
+            if (!token || (s.cloak && s.cloak!=token)) { finish(s);continue; }
+            s.cloak=token;
+        }
         switch (s.stage) {
+        case Stage::Resizing:
+            if (!resizeFrame(s,t)) finish(s);
+            break;
         case Stage::Waiting: {
             const double age = t - s.started;
             if (!IsWindowVisible(s.window)) {
@@ -564,7 +664,9 @@ bool WindowTransition::tick() {
                 s.lastFrame = t;
             }
             const bool settled = s.frames > 0 && t - s.lastFrame >= m.settleQuiet;
-            if (shown < m.hold || (!s.alert && !settled && shown < m.holdMax)) break;
+            const double spare=.43-(s.alert ? m.alertGrow+m.alertSettle : s.open.duration);
+            if (age<spare && (shown < m.hold || (!s.alert && !settled && shown < m.holdMax))) break;
+            if (age>=.43) { finish(s);break; }
             TLOG("window transition: %p drawn after %.0f ms, %llu frames", (void*)s.window, shown * 1000, (unsigned long long)s.frames);
             if (!place(s)) {
                 finish(s);
@@ -576,7 +678,12 @@ bool WindowTransition::tick() {
             s.progress.setTarget(1, m.spring);
             s.progress.step(m.openSkip);
             s.started = s.last = t;
-            s.scale = s.alert ? 0.01f : (float)(m.scale + (1 - m.scale) * s.progress.value());
+            s.open=motion::OpenPath::make(s.open.style,m.openDuration,m.scale,float(s.vis.right-s.vis.left),
+                float(s.vis.bottom-s.vis.top),float(GetDpiForWindow(s.hwnd))/96.f,cfg_->motion().effects);
+            const auto pose=s.open.at(0,float(s.progress.value()));
+            s.scale=s.alert?.01f:pose.scale;
+            s.opacity=pose.opacity;
+            s.offsetY=pose.offsetY;
             if (!show(s)) break;
             break;
         }
@@ -596,18 +703,22 @@ bool WindowTransition::tick() {
                 s.opacity = pose.opacity;
                 s.offsetY = pose.offsetY;
             } else {
-                s.scale = (float)m.scale * (1 - k) + k;
+                const auto pose=s.open.at(age,k);
+                s.scale=pose.scale;
+                s.opacity=pose.opacity;
+                s.offsetY=pose.offsetY;
                 if (s.alert) {
                     const double settle = (age - m.alertGrow) / m.alertSettle;
                     const double x = std::clamp(settle, 0.0, 1.0);
                     s.scale = (float)(age < m.alertGrow ? std::max(0.01, m.alertPeak * std::pow(age / m.alertGrow, m.alertPower))
                                                         : m.alertPeak + (1 - m.alertPeak) * x * x * (3 - 2 * x));
                 }
-                if (age >= (s.alert ? m.alertGrow + m.alertSettle : m.openDuration)) {
-                    s.scale = 1;
+                if (age >= (s.alert ? m.alertGrow + m.alertSettle : s.open.duration)) {
+                    s.scale = s.opacity = 1;
+                    s.offsetY = 0;
                     s.stage = Stage::Holding;
                     s.started = t;
-                    SetPropW(s.window, tahoehook::kRevealProp, reinterpret_cast<HANDLE>(1));
+                    SetPropW(s.window,tahoehook::kRevealProp,s.cloak);
                 }
             }
             if (s.frozen) {

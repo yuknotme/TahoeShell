@@ -186,6 +186,13 @@ void PrefsWindow::destroy() {
     shadow_ = hwnd_ = nullptr;
 }
 
+void PrefsWindow::appearanceChanged(bool wasDark) {
+    if (!hwnd_ || !env_.cfg || env_.cfg->isDark()==wasDark) return;
+    const auto& mo=env_.cfg->motion();
+    if (mo.effects.theme && windowMotionAllowed(mo.windowTransition.respectWindows) &&
+        surface_.beginThemeFade(mo.effects.themeDuration)) invalidate();
+}
+
 void PrefsWindow::showWindow() {
     if (!hwnd_) return;
     // Окно уже на экране (открыли другую страницу) — только вывести вперёд
@@ -200,7 +207,9 @@ void PrefsWindow::showWindow() {
         appear_.setTarget(1, m.spring);
         if (env_.requestFrame) env_.requestFrame();
     }
-    const bool appear = animateShowClose && m.enabled && windowMotionAllowed(m.respectWindows) && !IsWindowVisible(hwnd_);
+    const auto kind=motion::opening(m.openStyle);
+    const bool appear=animateShowClose && m.enabled && kind!=motion::Open::None &&
+        windowMotionAllowed(m.respectWindows) && !IsWindowVisible(hwnd_);
     if (!appear && !IsWindowVisible(hwnd_)) {
         surface_.setContentVisible(true);
         setAppearance(1, 1);
@@ -212,7 +221,9 @@ void PrefsWindow::showWindow() {
         appearRenders_ = 0;
         appearSince_ = GetTickCount64();
         surface_.setContentVisible(false);
-        setAppearance((float)m.scale, 1);
+        openMotion_=motion::OpenPath::make(kind,m.openDuration,m.scale,float(surface_.width()),float(surface_.height()),scale_,env_.cfg->motion().effects);
+        const auto pose=openMotion_.at(0,0);
+        setAppearance(pose.scale,pose.opacity,pose.offsetY,pose.scaleY);
     }
     ShowWindow(hwnd_, SW_SHOW);
     if (shadow_ && !appear) ShowWindow(shadow_, SW_SHOWNOACTIVATE);
@@ -2535,6 +2546,7 @@ bool PrefsWindow::tick(double dt) {
     clock_ += dt;
     retiredPages_.clear(); // кадр идёт из главного цикла — ни одна кнопка сейчас не выполняется
     bool anim = scroll_.step(dt);
+    anim |= surface_.tickThemeFade(dt);
     if (!sample_.empty()) {
         sampleAge_+=std::clamp(dt,0.,0.05);
         if (sampleAge_>1.1) sample_.clear();
@@ -2552,8 +2564,8 @@ bool PrefsWindow::tick(double dt) {
         if (shadow_ && !closing && !IsWindowVisible(shadow_)) ShowWindow(shadow_, SW_SHOWNOACTIVATE);
         appearAge_ += dt;
         appear_.step(dt);
-        const float k = (float)appear_.value(), s = (float)m.scale;
-        if (appearAge_ >= (closing ? closeMotion_.duration : m.openDuration)) {
+        const float k=float(appear_.value());
+        if (appearAge_ >= (closing ? closeMotion_.duration : reopening_?m.openDuration:openMotion_.duration)) {
             appearing_ = Appear::None;
             if (closing) {
                 closeNow();
@@ -2567,7 +2579,8 @@ bool PrefsWindow::tick(double dt) {
             const auto pose = reopenPose(reopenFrom_, k);
             setAppearance(pose.scale, pose.opacity, pose.offsetY, pose.scaleY);
         } else {
-            setAppearance(s + (1 - s) * k, 1.0f);
+            const auto pose=openMotion_.at(appearAge_,k);
+            setAppearance(pose.scale,pose.opacity,pose.offsetY,pose.scaleY);
         }
     }
     // Заголовок панели инструментов и эффект края — по прокрутке

@@ -2,6 +2,7 @@
 #include "common.h"
 #include "core/Json.h"
 #include "core/CloseMotion.h"
+#include "core/MotionPaths.h"
 #include "core/ImmersiveInsets.h"
 #include "core/Spring.h"
 #include "settings/PrefsTheme.h"
@@ -1397,6 +1398,7 @@ struct Theme {
 };
 
 struct Motion {
+    motion::Tuning effects;
     SpringParams smooth{0.5, 1.0}, snappy{0.5, 0.85}, bouncy{0.5, 0.7}, interactive{0.15, 0.86};
     double restDistance = 0.001;
     double caretBlink = 0.53;       // курсор ввода (Spotlight, поиск в настройках): полупериод мигания, с
@@ -1449,6 +1451,7 @@ struct Motion {
     } dock;
     struct {
         SpringParams open{0.10, 1.0}, close{0.20, 1.0};
+        std::string style = "reveal";
         double blink = 0.065;
         double submenuDelay = 0.08;
         double asyncWait = 0.15; // подменю, чьи пункты приходят позже: дольше — сначала «Загрузка…»
@@ -1526,6 +1529,7 @@ struct Motion {
         double scale = 0.98;
         double openSkip = 0.025, openDuration = 0.11, closeDuration = 0.165;
         bool respectWindows = true;
+        std::string openStyle = "classic", resizeStyle = "system";
         std::string closeStyle = "classic";
         CloseTuning closeTuning;
         double hold = 0.05, holdMax = 0.25, settleQuiet = 0.04; // окно дорисовывается спрятанным: не меньше, не больше, сколько без новых кадров, с

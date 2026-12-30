@@ -58,6 +58,33 @@
 
   "Запись остановлена из-за задержки": "Recording stopped after a delay",
 
+  "Окна и движение": "Windows and Motion",
+  "Открытие окон": "Opening windows",
+  "Плавное появление": "Soft Fade In",
+  "Предпросмотр открытия": "Opening preview",
+  "Появление окна программы": "How an app window appears",
+  "Разворот и восстановление": "Maximize and restore",
+  "Плавно": "Smooth",
+  "Предпросмотр разворота": "Maximize preview",
+  "Размер и положение окна": "Window size and position",
+  "Эффекты окон": "Window effects",
+  "При быстром повторном развороте, в играх и для неподдерживаемых окон размер меняет сама Windows.": "Windows handles rapid changes, games and unsupported windows.",
+  "Анимация меню": "Menu animation",
+  "От точки нажатия": "From Click",
+  "Предпросмотр меню": "Menu preview",
+  "Меню и подменю TahoeShell": "TahoeShell menus and submenus",
+  "Плавная смена темы": "Fade between themes",
+  "Предпросмотр темы": "Theme preview",
+  "Смена светлого и тёмного оформления": "Light and dark appearance",
+  "Движение карточек уведомлений": "Animate notification cards",
+  "Предпросмотр уведомлений": "Notification preview",
+  "Новые карточки в истории острова": "New cards in island history",
+  "Без перехода TahoeShell": "No TahoeShell transition",
+  "Выполнять переходы окон": "Animate app windows",
+  "Выберите эффект, чтобы увидеть пример. Для разворота по умолчанию сохранено прежнее поведение.": "Select an effect to preview it. The default keeps the existing maximize behavior.",
+
+  "Выберите «Плавно» или «Быстро»": "Choose Smooth or Fast",
+
   // ── оболочка, трей, платформа, клавиатура/мышь/трекпад/автозапуск/принтеры ──
   "TahoeShell несколько раз завершился с ошибкой и остановлен.\nПанель задач Windows возвращена. Подробности — в %LOCALAPPDATA%\\TahoeShell\\log-crash.txt": "TahoeShell quit unexpectedly several times and was stopped.\nThe Windows taskbar has been restored. Details are in %LOCALAPPDATA%\\TahoeShell\\log-crash.txt",
   "Убрать из строки меню": "Remove from Menu Bar",

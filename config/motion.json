@@ -117,7 +117,16 @@
       "slide": { "response": 0.45, "damping": 1.00 }
     }
   },
+  // Открытие и изменение размера. Единицы времени — секунды. Отступы заданы в pt.
+  "effects": {
+    "softDuration": 0.178, "riseDuration": 0.214,
+    "softScale": 0.966, "riseScale": 0.952, "maxInset": 38, "risePt": 14,
+    "smoothDuration": 0.225, "quickDuration": 0.145,
+    "menuScale": 0.975, "menuTravel": 3,
+    "theme": true, "themeDuration": 0.175, "notices": true
+  },
   "menu": {
+    "style": "reveal", // reveal, fade, none
     "open":  { "response": 0.10, "damping": 1.00 },  // меню появляется почти сразу
     "close": { "response": 0.20, "damping": 1.00 },  // и мягко гаснет
     "blink": 0.065,                                  // мигание выбранного пункта перед закрытием, с
@@ -167,6 +176,8 @@
   "windowTransition": {
     "enabled": true,
     "respectWindows": true, // учитывать системное сокращение анимаций
+    "openStyle": "classic", // classic, soft, rise, none
+    "resizeStyle": "system", // system, smooth, quick
     "closeStyle": "classic", // classic, dissolve, depth, lift, tube, none. Не меняет сворачивание или открытие.
     "depthScale": 0.86, "depthMaxInset": 104, // «В глубину». Максимум с каждой стороны, в логических пикселях
     "liftScale": 0.914, "liftFraction": 0.038, "liftMax": 34, // «Мягкий подъём». Доля высоты и предел в логических пикселях

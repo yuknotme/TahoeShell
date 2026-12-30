@@ -32,7 +32,7 @@ public:
     // place: Above — anchor — середина нижнего края панели (меню над иконкой Dock внизу); Right / Left — середина левого
     // / правого края (меню сбоку от иконки Dock слева / справа)
     void open(std::vector<MenuItem> items, POINT anchor, int flipRightX, const MonitorInfo& monitor, Backdrop* backdrop,
-              MenuPlace place = MenuPlace::Below);
+              MenuPlace place = MenuPlace::Below,bool submenu=false);
     // Пункты пришли позже («Загрузка…» → настоящие): та же панель на том же месте, без нового появления
     void replace(std::vector<MenuItem> items, POINT anchor, int flipRightX);
     void close(bool animated);
@@ -65,6 +65,7 @@ public:
     void requestSnapshot(std::wstring path, std::function<void()> done) { snapshotPath_ = std::move(path); snapshotDone_ = std::move(done); markDirty(); }
 
 private:
+    friend struct SurfaceTestPeer;
     struct Row {
         float y = 0, h = 0;
         ComPtr<IDWriteTextLayout> title, shortcut;
@@ -97,7 +98,13 @@ private:
     ID2D1Bitmap* imageFor(ID2D1DeviceContext* d2d, const MenuImage& img);
     int highlight_ = -1;
     bool open_ = false;
+    friend struct SurfaceTestPeer;
     Spring opacity_{0};
+    motion::Menu motionStyle_=motion::Menu::Fade;
+    float pivotX_=0,pivotY_=0;
+    int side_=1;
+    bool submenu_=false;
+    void conceal();
     std::function<void()> blinkDone_;
     double blinkTime_ = 0;
     bool dirty_ = false;

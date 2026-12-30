@@ -110,6 +110,7 @@ private:
     void frame();
     void requestFrame();
     void reloadConfig();
+    void appearanceChanged(bool wasDark);
     void restart(); // штатный выход с kExitRestart — watchdog запустит оболочку заново
     void syncAppStoreIcons(); // значки из App Store: поиск в фоне по переключателю (theme.appStoreIcons)
     void checkMonitors(bool force = false);

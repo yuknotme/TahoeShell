@@ -88,6 +88,7 @@ void Surface::destroy() {
     mirror_.Reset();
     mirrorTarget_.Reset();
     mirrorOn_ = false;
+    contentVisible_=true;
     effect_.Reset();
     visual_.Reset();
     target_.Reset();
@@ -116,6 +117,7 @@ bool Surface::createTargets() {
 }
 
 void Surface::releaseTargets() {
+    endThemeFade();
     rtv_.Reset();
     d2dTarget_.Reset();
     frame_.Reset();
@@ -237,10 +239,60 @@ void Surface::setOffset(float x, float y) {
     commit();
 }
 
-void Surface::setAppearance(float scale, float opacity, float offsetY, float scaleY) {
+void Surface::endThemeFade() {
+    if (!fadeLayer_) return;
+    std::lock_guard lock(compLock());
+    if (visual_) visual_->RemoveVisual(fadeLayer_.Get());
+    fadeLayer_.Reset();
+    fadeOpacity_.Reset();
+    fadeAge_=fadeDuration_=0;
+    commit();
+}
+
+bool Surface::beginThemeFade(double seconds) {
+    // Reuse the last committed surface belonging to this window. No readback,
+    // desktop screenshot or additional rerasterization during the crossfade.
+    endThemeFade();
+    if (!hwnd_ || !IsWindowVisible(hwnd_) || !comp_ || !dcomp_ || !visual_ || own_ || mirror_ ||
+        !contentVisible_ || compFresh_ || undelivered_ || uint64_t(width_)*height_>6'000'000 ||
+        !std::isfinite(seconds) || seconds<=0) return false;
+    std::lock_guard lock(compLock());
+    ComPtr<IDCompositionSurface> next;
+    ComPtr<IDCompositionVisual> previous;
+    ComPtr<IDCompositionEffectGroup> effect;
+    if (FAILED(dcomp_->CreateSurface(width_,height_,DXGI_FORMAT_B8G8R8A8_UNORM,DXGI_ALPHA_MODE_PREMULTIPLIED,&next)) ||
+        FAILED(dcomp_->CreateVisual(&previous)) || FAILED(previous->SetContent(comp_.Get())) ||
+        FAILED(dcomp_->CreateEffectGroup(&effect)) || FAILED(effect->SetOpacity(1.f)) ||
+        FAILED(previous->SetEffect(effect.Get())) || FAILED(visual_->AddVisual(previous.Get(),TRUE,nullptr))) return false;
+    comp_=std::move(next);
+    compFresh_=true;
+    fadeLayer_=std::move(previous);
+    fadeOpacity_=std::move(effect);
+    fadeDuration_=std::clamp(seconds,.05,.35);
+    fadeAge_=0;
+    return true;
+}
+bool Surface::tickThemeFade(double dt) {
+    if (!fadeLayer_) return false;
+    fadeAge_+=std::max(0.,dt);
+    if (fadeAge_>=fadeDuration_ || !IsWindowVisible(hwnd_) || !contentVisible_) {
+        endThemeFade();
+        return false;
+    }
+    if (!compFresh_) {
+        const float k=float(fadeAge_/fadeDuration_);
+        std::lock_guard lock(compLock());
+        fadeOpacity_->SetOpacity(1.f-k*k*(3.f-2.f*k));
+        commit();
+    }
+    return true;
+}
+
+void Surface::setAppearance(float scale, float opacity, float offsetY, float scaleY, float offsetX) {
     std::lock_guard lock(compLock());
     if (!visual_ || !dcomp_) return;
     auto transform = D2D1::Matrix3x2F::Scale(scale, scaleY < 0 ? scale : scaleY, D2D1::Point2F(wantW_ / 2.0f, wantH_ / 2.0f));
+    transform._31 += offsetX;
     transform._32 += offsetY;
     visual_->SetTransform(transform);
     if (!effect_) dcomp_->CreateEffectGroup(&effect_);
