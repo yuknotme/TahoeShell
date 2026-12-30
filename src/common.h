@@ -104,7 +104,14 @@ enum : UINT {
     WM_APP_SHELF_IMAGE,     // в очереди полки появилась готовая картинка или сообщение об ошибке
     WM_APP_QUICKLOOK,       // одно готовое превью, данные у быстрого просмотра
     WM_APP_RUNTIME,         // числовой показатель процесса в ответ на ручной запрос Настроек
+    WM_APP_SHELF_NEAR,      // жест при переносе, без путей и содержимого
+    WM_APP_SHELF_EXPORT,    // очередь готовых копий
+    WM_APP_MENU_POINTER,    // software mouse inside a TahoeShell menu
 };
+
+// Mark only this shell's own compatibility replays. The Windows injected flag
+// alone does not distinguish a remote user's click from one of our own.
+inline constexpr ULONG_PTR kTahoePointerReplay=0x54485052u;
 
 struct RectF {
     float x = 0, y = 0, w = 0, h = 0;

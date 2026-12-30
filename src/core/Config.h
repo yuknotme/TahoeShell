@@ -729,6 +729,8 @@ struct IslandTheme {
     std::string openOn = "hover";        // раскрытие: hover — курсором, click — нажатием
     std::string monitor = "primary";     // primary — на основном мониторе, cursor — на мониторе с курсором
     std::string size = "medium";         // small | medium | large
+    bool shelfShake=true,shelfNotes=true;
+    std::string shelfLifetime="never";
     std::string shelfMode = "copy";      // что делать с файлами, которые забирают с полки: copy | move
     std::wstring hotkey = L"Ctrl+Alt+Shift+I"; // раскрыть или свернуть с клавиатуры ("" — нет)
     bool media = true, notifications = true, notifyPreview = true, shelf = true, shelfPersist = true, timer = true, hudVolume = true,
@@ -786,7 +788,7 @@ struct IslandTheme {
     float chargeHeight = 30;
     float chargeBattery = 24; // и батарейка в ней
     float mediaHeight = 162;
-    float shelfHeight = 128;
+    float shelfHeight = 164;
     float notesRow = 52;
     float notesRows = 3;
     float timerHeight = 72;

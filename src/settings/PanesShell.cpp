@@ -620,7 +620,7 @@ void registerShellPanes(Registry& r) {
             segmented("island.size", L"Размер", {opt("small", L"Мелкий"), opt("medium", L"Средний"), opt("large", L"Крупный")}, [&is] { return is.size; },
                       pick("size")),
             toggle("island.split", L"Второе событие — отдельной «каплей»", [&is] { return is.split; }, flag("split")),
-            toggle("island.third", L"Третье событие слева", [&is] {return is.showThird;},flag("showThird"),L"Когда справа уже есть второе событие"),
+            toggle("island.third", L"Третье и четвёртое события", [&is] {return is.showThird;},flag("showThird"),L"По бокам острова, когда занята вторая кнопка"),
             popup("island.priority", L"В центре острова",
                   {opt("auto",L"Автоматически"),opt("media",L"Музыка и видео"),opt("timer",L"Таймер и секундомер"),opt("download",L"Загрузки")},
                   [&is]{return is.priority;},pick("priority")),
@@ -728,6 +728,13 @@ void registerShellPanes(Registry& r) {
         p.groups.push_back(group(
             {
                 toggle("island.shelfPersist", L"Помнить полку после перезапуска", [&is] { return is.shelfPersist; }, flag("shelfPersist")),
+                toggle("island.shelfShake", L"Полка рядом с курсором", [&is]{return is.shelfShake;}, flag("shelfShake"),
+                       L"При перетаскивании быстро покачайте мышью из стороны в сторону"),
+                toggle("island.shelfNotes",L"Принимать текст и ссылки",[&is]{return is.shelfNotes;},flag("shelfNotes"),
+                       L"Сохраняются локально, когда вы переносите их на полку"),
+                popup("island.shelfLifetime",L"Убирать незакреплённые",
+                      {opt("never",L"Никогда"),opt("hour",L"Через час"),opt("day",L"Через сутки"),opt("week",L"Через неделю")},
+                      [&is]{return is.shelfLifetime;},pick("shelfLifetime")),
                 popup("island.shelfMode", L"Файлы, которые забирают с полки", {opt("copy", L"Копируются"), opt("move", L"Перемещаются")},
                       [&is] { return is.shelfMode; }, pick("shelfMode")),
                 info("island.hotkey", L"Раскрыть остров с клавиатуры", is.hotkey.empty() ? std::wstring(L"—") : is.hotkey),

@@ -1,4 +1,5 @@
 #include "platform/InputHooks.h"
+#include <utility>
 #include "core/Log.h"
 #include "platform/DesktopShell.h"
 
@@ -66,6 +67,7 @@ void InputHooks::reinstall() {
 
 void InputHooks::setMenuTracking(bool on) {
     if (on) stallBypass_ = false;
+    ++menuEpoch_;
     menu_ = on;
     if (!on) oldestUnacked_ = 0;
     if (threadId_) PostThreadMessageW(threadId_, kMsgUpdate, 0, 0);
@@ -74,6 +76,10 @@ void InputHooks::setMenuTracking(bool on) {
 void InputHooks::setPopupWatch(bool on) {
     popup_ = on;
     if (threadId_) PostThreadMessageW(threadId_, kMsgUpdate, 0, 0);
+}
+
+void InputHooks::setShelfShake(bool on) {
+    if(shakeEnabled_.exchange(on)!=on && threadId_) PostThreadMessageW(threadId_,kMsgUpdate,0,0);
 }
 
 void InputHooks::setMoveWatch(bool on) {
@@ -240,7 +246,7 @@ void InputHooks::updateHooks() {
     HINSTANCE inst = GetModuleHandleW(nullptr);
     // Клавиатура: пока открыто меню, и всегда при своём меню рабочего стола (клавиша меню, Shift+F10)
     const bool wantMouse = menu_ || popup_ || moves_ || desktop_ || corners_ || topEdge_ || dockEdgesOn_ || title_ || wallpaper_ ||
-                           mouseShortcuts_ || minimize_,
+                           mouseShortcuts_ || minimize_ || shakeEnabled_,
                wantKeys = menu_ || desktop_ || keyShortcuts_ || switcher_ || minimize_ || islandKeys_ || mediaKeys_ || captureKeys_ || captureSession_;
     if (wantMouse && !mouse_) {
         mouse_ = SetWindowsHookExW(WH_MOUSE_LL, mouseProc, inst, 0);
@@ -379,9 +385,9 @@ LRESULT CALLBACK InputHooks::mouseProc(int code, WPARAM wp, LPARAM lp) {
 // куда бы он ни пришёлся: первый щелчок в окне, открытом из меню, «не срабатывал». Меню отпускание всё равно видит
 // («нажал на заголовок — повёл — отпустил на пункте»)
 bool InputHooks::handleMouse(WPARAM wp, const MSLLHOOKSTRUCT& m) {
-    const bool injected = (m.flags & LLMHF_INJECTED) != 0;
+    if (m.flags & (LLMHF_INJECTED|LLMHF_LOWER_IL_INJECTED)) return softwareMouse(wp,m);
     const unsigned bit = buttonBit(wp);
-    if (!bit || injected) return onMouse(wp, m);
+    if (!bit) return onMouse(wp, m);
     if (buttonDown(wp)) {
         const bool swallowed = onMouse(wp, m);
         if (swallowed) passed_ &= ~bit;
@@ -418,6 +424,67 @@ bool InputHooks::testKey(WPARAM wp, DWORD vk, bool alt) {
     return swallowed;
 }
 
+// The DComp menu is mouse-transparent. Remote desktops and accessibility
+// pointers can therefore reach ordinary buttons but miss every menu item.
+// Route software input strictly to the already-open menu or popup dismissal.
+// Never apply desktop actions, hot corners, shortcuts, gestures or key handling.
+bool InputHooks::softwareMouse(WPARAM wp,const MSLLHOOKSTRUCT& m) {
+    if ((m.flags&LLMHF_LOWER_IL_INJECTED) || m.dwExtraInfo==kTahoePointerReplay) return false;
+    const auto bit=buttonBit(wp);
+    if(wp!=WM_MOUSEMOVE && bit!=kLeft && bit!=kRight) return false;
+    const bool tracking=menu_.load();
+    const uint32_t current=menuEpoch_.load();
+    const bool ready=target_ && !stallBypass_ && !stalled();
+    const auto pt=MAKELPARAM(SHORT(m.pt.x),SHORT(m.pt.y));
+    auto send=[&](WPARAM flags=0) {
+        if(!ready) return false;
+        const auto payload=(WPARAM(current)<<18)|flags|wp;
+        ULONGLONG empty=0;
+        oldestUnacked_.compare_exchange_strong(empty,GetTickCount64());
+        return PostMessageW(target_,WM_APP_MENU_POINTER,payload,pt)!=FALSE;
+    };
+    if(wp==WM_MOUSEMOVE) {
+        if(!tracking || !ready) return false;
+        menuPoint_.store(pt);
+        if(!menuMovePosted_.exchange(true) && !send()) menuMovePosted_=false;
+        return false;
+    }
+    auto& press=menuPress_[bit==kRight?1:0];
+    if(buttonDown(wp)) {
+        press=0;
+        openerPress_&=~bit;
+        if(!tracking) {
+            openerPress_|=bit;
+            if(popup_) send(1u<<17);
+            return false; // normal WM_*BUTTONDOWN opens the menu
+        }
+        if(!send()) return false;
+        press=current;
+        return true;
+    }
+    const auto held=std::exchange(press,0u);
+    const bool opened=(openerPress_&bit)!=0;
+    openerPress_&=~bit;
+    if(held) {
+        if(tracking && current==held) send();
+        return true; // match swallowed down, also when an outside click closed the menu
+    }
+    if(tracking && opened) send(1u<<16);
+    return false; // the down went to the original window, so must its release
+}
+
+InputHooks::MenuPointer InputHooks::takeMenuPointer(WPARAM wp,LPARAM lp) {
+    acknowledge();
+    const auto msg=UINT(LOWORD(wp));
+    if(msg==WM_MOUSEMOVE) {
+        menuMovePosted_=false;
+        lp=menuPoint_.load();
+    }
+    const bool popup=(wp&(1u<<17))!=0;
+    if(uint32_t(wp>>18)!=menuEpoch_ || (popup?(!popup_ || menu_):!menu_)) return {};
+    return {msg,{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)},(wp&(1u<<16))!=0,popup};
+}
+
 bool InputHooks::onMouse(WPARAM wp, const MSLLHOOKSTRUCT& m) {
     const bool injected = (m.flags & LLMHF_INJECTED) != 0;
     const LPARAM pt = MAKELPARAM((SHORT)m.pt.x, (SHORT)m.pt.y);
@@ -428,9 +495,13 @@ bool InputHooks::onMouse(WPARAM wp, const MSLLHOOKSTRUCT& m) {
         stallBypass_ = true;
         TLOG("hooks: UI thread stalled, input released");
     }
-    // Подложенные (свои SendInput оболочки) меню не трогают; в живой проверке острова (--island-demo) — трогают: щелчок по пункту
-    // меню острова — тот же путь, что у человека
-    const bool menu = menu_ && !stallBypass_ && (!injected || islandInjected_);
+    const bool menu = menu_ && !stallBypass_;
+    if(!injected && shakeEnabled_) {
+        if(menu || captureSession_ || wp==WM_LBUTTONUP || wp==WM_RBUTTONDOWN) shake_.end();
+        else if(wp==WM_LBUTTONDOWN) shake_.begin(m.pt,m.time,GetDpiForWindow(GetForegroundWindow()));
+        else if(wp==WM_MOUSEMOVE && (passed_&kLeft) && shake_.update(m.pt,m.time))
+            post(WM_APP_SHELF_NEAR,0,pt);
+    }
     if (bit && !injected) {
         // Отпускание — той же судьбы, что нажатие: нажатие проглочено — отпускание тоже. Иначе окно под курсором
         // получило бы отпускание без нажатия, а правое отпускание для Windows — «покажи своё меню»: так второй правый
@@ -599,7 +670,7 @@ bool InputHooks::onMouse(WPARAM wp, const MSLLHOOKSTRUCT& m) {
         if ((menu || (moves_ && !injected)) && !movePending_.exchange(true)) post(WM_APP_HOOK_MOUSE, wp, pt);
         return false;
     }
-    if (bit && (!injected || islandInjected_) && (menu_ || popup_)) {
+    if (bit && (menu_ || popup_)) {
         post(WM_APP_HOOK_MOUSE, wp, pt);
         if (menu) {
             if (down) swallowed_ |= bit;

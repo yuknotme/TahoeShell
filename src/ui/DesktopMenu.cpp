@@ -55,6 +55,7 @@ void replayToWindows(bool keyboard) {
         // SendInput — «физические» кнопки: при поменянных кнопках (для левшей) правая — это левая
         const bool swap = GetSystemMetrics(SM_SWAPBUTTON) != 0;
         in[0].type = in[1].type = INPUT_MOUSE;
+        in[0].mi.dwExtraInfo=in[1].mi.dwExtraInfo=kTahoePointerReplay;
         in[0].mi.dwFlags = swap ? MOUSEEVENTF_LEFTDOWN : MOUSEEVENTF_RIGHTDOWN;
         in[1].mi.dwFlags = swap ? MOUSEEVENTF_LEFTUP : MOUSEEVENTF_RIGHTUP;
     }

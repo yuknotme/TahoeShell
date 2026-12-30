@@ -1,4 +1,5 @@
 #pragma once
+#include "core/WatchMotion.h"
 namespace tahoe {
 struct IslandActivityPeer {
     using Page=Island::Page;
@@ -74,7 +75,180 @@ struct IslandActivityPeer {
         for(int i=0;!done && i<100;++i) {s.render();dev.flushCommit();if(!done) Sleep(3);}
         check(done && fileExists(path) && !dev.lost,"island snapshot");
     }
+    static void watchMotion() {
+        for(int hz:{30,48,60,75,90,120,144,165,240}) {
+            for (double start:{0.,9.8,59.75,3599.75,359999.75}) {
+                uint64_t stamp=0;
+                float last=0;
+                for(int i=0;i<hz*3;++i) {
+                    const double t=start+double(i)/hz;
+                    const auto ms=watch::milliseconds(t);
+                    watch::Frame f(t,true);
+                    check(f.progress>=0 && f.progress<=1,"fraction bounded");
+                    check(f.current.column(0)==wchar_t(L'0'+(ms/100)%10),"no early carry");
+                    if(stamp==ms/100) check(f.progress>=last,"smooth fraction advances monotonically");
+                    check(watch::Frame(t,false).progress==1,"pause and reduced motion are exact");
+                    stamp=ms/100;last=f.progress;
+                }
+            }
+        }
+        check(watch::Frame(59.999,true).current.text()==L"00:59,9","minute before");
+        check(watch::Frame(60,true).current.text()==L"01:00,0","minute after");
+        check(watch::Frame(3600,true).current.text()==L"1:00:00,0","hours keep fraction");
+        check(watch::Frame(360000,false).current.text()==L"100:00:00,0","long stopwatch");
+        std::printf("WATCH MOTION OK 9 rates 30-240 Hz, minute, hour, 100 hours, pause, reduced motion\n");
+    }
+    static void click(Island& s,const char* target) {
+        auto pt=s.testPoint(target);
+        s.testMouse(WM_LBUTTONDOWN,float(pt.x),float(pt.y));
+        s.testMouse(WM_LBUTTONUP,float(pt.x),float(pt.y));
+    }
+    static void clockFrame(Island& s) {
+        auto rect=s.shapeRect();
+        const auto right=s.satellite(0),left=s.satellite(1),outer=s.satellite(2);
+        check(right.w<=.1f || (right.x>rect.right() && right.right()<=s.contentW()+.1f),"right button cannot cover body");
+        check(left.w<=.1f || (left.x>=-.1f && left.right()<rect.x),"left button cannot cover body");
+        check(outer.w<=.1f || (outer.x>right.right() && outer.right()<=s.contentW()+.1f),"outer button cannot cover other button");
+        int clocks=0;
+        for(const auto& l:s.layers_) {
+            const bool clock=(l.view==View::Expanded && (Page(l.sub)==Page::Timer || Page(l.sub)==Page::Stopwatch))
+                || (l.view==View::Compact && (Act(l.sub)==Act::Timer || Act(l.sub)==Act::Stopwatch));
+            if(clock && l.presence.value()>.05) ++clocks;
+        }
+        check(clocks<=1,"never composite two competing readouts");
+        check(!s.watchAnimating() || (s.page_==Page::Stopwatch && s.view_==View::Expanded && s.stopwatchRunning_),"background stopwatch never drives frames");
+    }
+    static void allFour(Island& s,Device& dev,int dpi) {
+        const auto tag=std::to_wstring(dpi);
+        s.openStopwatch();settle(s);
+        check(s.page_==Page::Stopwatch && s.stopwatchRunning_ && s.timerTotal_>0 && s.pages().size()==6,"timer then stopwatch, both independently present");
+        check(s.watchAnimating() && s.watchGlyph_.shown==0,"watch drives frames and offers Pause when running");
+        s.watchTestTime_=3599.985;
+        shot(s,dev,L"watch-"+tag);
+        s.watchTestTime_=3600.092;
+        if (dpi==100 || dpi==175) shot(s,dev,L"hours-"+tag);
+        s.watchTestTime_=-1;
+        const auto track=s.shapeRect();
+        check(s.clearRect(track,Page::Downloads).x>s.tabRect(track,5).right(),"six tabs leave room for clear");
+        for(int i=0;i<6;++i) {
+            auto tab=s.tabRect(track,i);
+            check(s.hitAt({LONG(tab.cx()),LONG(tab.cy())})==Hit{Hit::Tab,i},"six tab hit regions");
+        }
+        const auto end=s.timerEnd_;
+        s.stopwatchAcc_=11.123;
+        click(s,"button0");settle(s);
+        const auto paused=s.stopwatchElapsed();
+        check(s.watchGlyph_.shown==1 && s.watchPrecision_.value()>.999,"paused offers resume and milliseconds");
+        check(paused>=11.123 && !s.stopwatchRunning_ && !s.watchAnimating() && s.timerEnd_==end && s.timerPaused_<0,"pause affects only stopwatch");
+        s.openStopwatch();settle(s);
+        check(s.stopwatchElapsed()==paused,"opening stopped watch preserves elapsed time");
+        if(dpi==100 || dpi==200) shot(s,dev,L"paused-"+tag);
+        click(s,"tab@timer");settle(s);
+        check(s.page_==Page::Timer && s.timerEnd_==end && s.timerTotal_>0,"select running timer");
+        click(s,"button0");settle(s);
+        check(s.timerPaused_>0 && s.stopwatchElapsed()==paused,"timer and stopwatch paused independently");
+        const auto remaining=s.timerPaused_;
+        click(s,"tab@stopwatch");settle(s);
+        check(s.page_==Page::Stopwatch,"select other clock by tab");
+        click(s,"button0");settle(s);
+        check(s.watchPrecision_.value()<.001 && s.watchGlyph_.shown==0,"resume returns to smooth tenths");
+        check(s.stopwatchRunning_ && s.stopwatchElapsed()>=paused && s.timerRemaining()==remaining,"watch resumes independently");
+        s.testOpen(View::Compact);settle(s);
+        const auto acts=s.activities();
+        check(acts.size()==4 && acts[0]==Act::Stopwatch && acts[1]==Act::Timer && acts[2]==Act::Download && acts[3]==Act::Media,"four distinct activities and preferred clock");
+        check(!s.watchAnimating(),"compact uses whole seconds");
+        check(s.gap_*.5f>s.satellite(2).right()-s.centerX(),"reserve width through outer button");
+        if(dpi==100 || dpi==150 || dpi==250) shot(s,dev,L"four-"+tag);
+        for(auto key:{"outer","other","bubble","center"}) {
+            const auto before=s.activities();
+            const auto expect=s.pageFor(before[!strcmp(key,"outer")?3:!strcmp(key,"other")?2:!strcmp(key,"bubble")?1:0]);
+            click(s,key);settle(s);
+            check(s.view_==View::Expanded && s.page_==expect,"all four routes by mouse");
+            s.testOpen(View::Compact);settle(s);
+        }
+        for(int i=0;i<52;++i) {
+            if(i%4==0) s.openStopwatch();
+            if(i%4==1) s.testOpen(View::Compact);
+            if(i%4==2) s.openPage(Page::Timer);
+            if(i%4==3) s.openStopwatch();
+            for(int j=0;j<8+(i*31)%55;++j) {s.tick(1./120.);clockFrame(s);}
+        }
+        s.openPage(Page::Timer);settle(s);
+        click(s,"button0");settle(s);
+        check(s.timerPaused_<0 && s.stopwatchRunning_,"timer resumes independently");
+        s.openStopwatch();settle(s);
+        click(s,"button1");settle(s);
+        check(s.page_==Page::Timer && !s.stopwatchOn_ && s.timerTotal_>0,"stop watch returns to running timer");
+        s.testOpen(View::Expanded,Page::Downloads);settle(s);
+    }
+    static void bothOrders(Island& s,Device& dev,int dpi) {
+        s.testReset();
+        s.openStopwatch();settle(s);
+        s.stopwatchAcc_=8;
+        s.openPage(Page::Timer);settle(s);
+        check(s.page_==Page::Timer && s.timerMode_.value()<.01 && s.timerPicker_ && s.stopwatchElapsed()>=8,"watch then timer opens picker");
+        click(s,"start");settle(s);
+        check(s.timerTotal_>0 && s.stopwatchRunning_ && s.page_==Page::Timer,"timer starts with watch running");
+        s.openStopwatch();settle(s);
+        check(s.page_==Page::Stopwatch && s.stopwatchElapsed()>=8 && s.timerTotal_>0,"second opening does not restart watch");
+        if(dpi==100 || dpi==200) shot(s,dev,L"dual-"+std::to_wstring(dpi));
+        s.testOpen(View::Compact);settle(s);
+        if(dpi==100) shot(s,dev,L"pair-"+std::to_wstring(dpi));
+        check(s.primary()==Act::Stopwatch && s.activities()[1]==Act::Timer,"compact most recent clock");
+        click(s,"bubble");settle(s);
+        check(s.page_==Page::Timer,"second button opens countdown");
+        click(s,"button1");settle(s);
+        check(s.page_==Page::Stopwatch && s.stopwatchRunning_ && s.timerTotal_==0,"cancel timer leaves stopwatch");
+        s.startTimer(90);s.openPage(Page::Timer);settle(s);
+        auto pt=s.testPoint("button1");
+        s.testMouse(WM_LBUTTONDOWN,float(pt.x),float(pt.y));
+        s.timerEnd_=GetTickCount64();
+        s.onTimer(9);settle(s);
+        s.testMouse(WM_LBUTTONUP,float(pt.x),float(pt.y));
+        check(s.stopwatchRunning_ && s.timerTotal_==0 && s.page_==Page::Stopwatch,"expire while pressed cannot stop another clock");
+        check(!s.banners_.empty() && s.banners_.front().kind==Island::BannerKind::TimerDone,"expiration alert retained");
+        s.banners_.clear();
+        s.reducedCache_=1;s.apply();settle(s);
+        check(!s.watchAnimating(),"reduced motion avoids continuous ticks");
+        s.reducedCache_=0;
+        if(dpi==200 && GetEnvironmentVariableW(L"TAHOE_WATCH_FILM",nullptr,0)) {
+            const auto english=lang::en();
+            lang::force("ru");
+            s.privacy_={};
+            s.startTimer(300);
+            s.openPage(Page::Timer);
+            s.watchTestTime_=58.547;
+            settle(s);
+            for(int i=0;i<420;++i) {
+                if (i==36) s.openStopwatch();
+                if (i==168 || i==231) click(s,"button0");
+                if (i==265) s.testOpen(View::Compact);
+                if (i==319) click(s,"bubble");
+                if (i==361) click(s,"button1");
+                if(s.stopwatchRunning_) s.watchTestTime_+=1./60.;
+                if(s.timerTotal_>0) s.timerEnd_=GetTickCount64()+300000-i*1000/60;
+                s.tick(1./60.);
+                clockFrame(s);
+                shot(s,dev,L"film-"+std::to_wstring(i+1000));
+            }
+            check(s.timerTotal_==0 && s.stopwatchRunning_,"clock film ran through both controls");
+            s.watchTestTime_=-1;
+            lang::force(english?"en":"ru");
+            settle(s);
+        }
+        if(dpi==100 && GetEnvironmentVariableW(L"TAHOE_WATCH_FRAMES",nullptr,0)) {
+            for(int i=0;i<132;++i) {
+                s.watchTestTime_=58.9+i/60.;
+                s.tick(1./60.);
+                shot(s,dev,L"roll-"+std::to_wstring(1000+i));
+            }
+            s.watchTestTime_=-1;
+        }
+        click(s,"button1");settle(s);
+        check(!s.stopwatchOn_ && !s.timerTotal_ && !s.watchAnimating(),"last counter exits");
+    }
     static void run(Device& dev,Config& cfg) {
+        watchMotion();
         design().init(&dev,&cfg);
         events(dev,cfg);
         auto& t=cfg.islandForTest();
@@ -158,6 +332,7 @@ struct IslandActivityPeer {
                 check(h.kind==Hit::Tab && h.index==idx,"all five tabs clickable");
             }
             shot(s,dev,L"transfers-"+std::to_wstring(dpi));++renders;
+            allFour(s,dev,dpi);
             s.testActions_.clear();
             check(s.onKeyMsg(WM_KEYDOWN,VK_DOWN) && s.transferFocus_==s.transferAt(1)->rowId,"select second transfer");
             check(s.onKeyMsg(WM_KEYDOWN,VK_RETURN) && s.testActions_=="steam ","Enter on selected Steam row");
@@ -213,6 +388,8 @@ struct IslandActivityPeer {
             s.resetDownloads();
             check(!s.transferCount() && !s.spinVisible() && s.textCache_.empty(),"session lock reset");
             s.testReset();s.testSetMedia({});
+            bothOrders(s,dev,dpi);
+            s.testReset();
             t.audioEvents=true;
             s.systemEvent({Source::Audio,IslandEvent::Changed,L"Наушники"});
             settle(s);
@@ -222,6 +399,7 @@ struct IslandActivityPeer {
         }
         lang::force(originalEnglish?"en":"ru");
         t=old;
+        std::printf("DUAL CLOCKS OK timer-first and watch-first, 4 activities, 6 tabs, rapid reversals, 6 DPI, independent pause/stop, expiry mid-click\n");
         std::printf("ISLAND ACTIVITIES OK 6 DPI, 24 priorities, both buttons, 5 tabs, 12 results, stable menus, %d GPU snapshots\n",renders);
         std::fflush(stdout);
     }

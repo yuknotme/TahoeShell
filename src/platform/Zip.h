@@ -10,6 +10,7 @@ struct Progress {
     // Сколько байт из скольких сжато и какой файл сейчас (не чаще 10 раз в секунду)
     std::function<void(uint64_t done, uint64_t total, const std::wstring& name)> update;
     std::function<bool()> cancelled; // true — бросить: недописанный архив удаляется
+    bool requireNew=false; // export must not replace an existing destination
 };
 
 // Сжать файлы и папки (папки — со всем содержимым) в новый архив zipPath. Внутри — их имена и пути от папки, где

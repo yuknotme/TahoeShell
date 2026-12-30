@@ -2,6 +2,7 @@
 #include "HookProtocol.h"
 #include "core/Lang.h"
 #include "core/Log.h"
+#include "platform/ShellOps.h"
 #include "core/Stats.h"
 #include "core/Version.h"
 #include "core/Paths.h"
@@ -1139,10 +1140,10 @@ bool App::init() {
     island_.init(popupEnv);
     island_.setServices(Island::Services{&media_, &spectrum_, &icons_, &notices_, &downloadWatch_, &privacyWatch_});
     island_.initShape(opts_.shaderDir, systemTouchAllowed() ? appDataDir() : std::wstring{});
-    island_.onShelfPreview = [this](const std::wstring& path, const std::wstring& name) {
+    island_.onShelfPreview = [this](const std::wstring& path, const std::wstring& name,std::wstring note) {
         POINT c{};
         GetCursorPos(&c);
-        if (MenuBar* bar = barAt(c)) quickLook_.openFor({path}, bar->monitor(), &icons_, name);
+        if (MenuBar* bar = barAt(c)) quickLook_.openFor({path}, bar->monitor(), shelfops::convertible(path)?&icons_:nullptr, name,std::move(note));
     };
     island_.backdropFor = [this](HMONITOR monitor) { return backdropFor(monitor); };
     island_.onGapChanged = [this](HMONITOR monitor, float px) {
@@ -1596,6 +1597,7 @@ void App::setSessionLocked(bool locked) {
     captures_.suspend(locked);
     if (!ready_ || quitting_) return;
     if (locked) {
+        island_.shelfLocked();
         if (spotlight_.isOpen()) spotlight_.hide(false);
         clipboard_.discard();
         clipboardWrite_.reset();
@@ -1721,6 +1723,7 @@ void App::frame() {
     anim |= hud_.tick(dt);
     if (MenuBar* bar = barFor(island_.monitorHandle())) island_.setSuppressed(!bar->barShown()); // строка меню уехала — вырез с ней
     anim |= island_.tick(dt);
+    anim |= island_.shelfPadTick(dt);
     anim |= switcher_.tick(dt);
     anim |= spotlight_.tick(dt);
     anim |= stack_.tick(dt);
@@ -1759,6 +1762,7 @@ void App::frame() {
     ghost_.render();
     hud_.render();
     island_.render();
+    island_.renderShelfPad();
     switcher_.render();
     spotlight_.render();
     stack_.render();
@@ -2697,6 +2701,7 @@ void App::syncIslandServices() {
     noticesOn_ = notices;
     downloadsOn_ = downloads;
     privacyOn_ = privacy;
+    InputHooks::get().setShelfShake(t.enabled && t.shelf && t.shelfShake && systemTouchAllowed() && !sessionLocked_ && !quitting_);
     InputHooks::get().setIslandKeys((t.enabled && t.hudKeyboard) || cfg_.theme().menuBar.showKeyboardLayout);
     // Замена системного (platform/SystemOverrides): баннеры Windows — у программ выключены, пока остров показывает уведомления
     // сам; клавиши громкости и музыки — у оболочки (индикатор громкости Windows не появляется). Выключили — как было
@@ -3209,6 +3214,23 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP_DESKTOP:
         desktopMenu_.onWorker(lp);
         return 0;
+    case WM_APP_SHELF_NEAR: {
+        InputHooks::get().acknowledge();
+        if (!ready_ || sessionLocked_ || quitting_ || displayUpdating_ || captureSessionOn_ || !(GetAsyncKeyState(VK_LBUTTON)&0x8000)) return 0;
+        GUITHREADINFO gui{sizeof(gui)};
+        if(GetGUIThreadInfo(0,&gui) && (gui.flags&(GUI_INMOVESIZE|GUI_INMENUMODE|GUI_SYSTEMMENUMODE|GUI_POPUPMENUMODE))) return 0;
+        POINT point{};
+        if(GetCursorPos(&point)) if(auto bar=barAt(point)) island_.openShelfPad(point,bar->monitor());
+        return 0;
+    }
+    case WM_APP_MENU_POINTER: {
+        const auto input=InputHooks::get().takeMenuPointer(wp,lp);
+        if(input.message) {
+            if(input.popup) GlassPopup::onGlobalMouse(input.message,input.point);
+            else menus_.onHookMouse(input.message,input.point,input.opener);
+        }
+        return 0;
+    }
     case WM_APP_HOOK_MOUSE: {
         InputHooks::get().acknowledge();
         if (wp == WM_MOUSEMOVE) InputHooks::get().moveConsumed();

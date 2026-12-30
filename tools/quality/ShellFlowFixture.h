@@ -224,7 +224,15 @@ struct QuickLookTestPeer {
         q.open_=false;
         q.releaseIfClosed();
         check(q.items_.empty() && !q.testImage() && q.cache_.empty() && !q.retained_,"preview resources released");
-        q.stopJobs();
+        q.items_={png};q.index_=0;q.open_=true;q.photoName_=L"Пример";q.note_=std::wstring(45000,L'П');q.height_=320;
+    q.load();
+    check(!q.testImage() && !q.requests_->ready && q.title_==L"Пример","Quick Look text opens without a decoder");
+    q.noteMax_=5400;
+    check(q.bodyKey(WM_KEYDOWN,VK_END) && q.noteScroll_==5400 && q.bodyKey(WM_KEYDOWN,VK_PRIOR) && q.noteScroll_<5400,"note keyboard scroll");
+    check(q.bodyKey(WM_KEYDOWN,VK_HOME) && q.noteScroll_==0,"note keyboard home");
+    q.open_=false;q.releaseIfClosed();
+    check(q.note_.empty() && !q.noteLayout_ && !q.noteMax_,"note cleared after preview");
+    q.stopJobs();
         std::printf("QUICK LOOK: 10000 rapid selections + 22 real PNGs, cache hit, purge OK\n");
     }
 };

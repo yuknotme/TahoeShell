@@ -2,6 +2,7 @@
 #include "core/Lang.h"
 
 #include <cstring>
+#include <set>
 
 namespace tahoe::zip {
 
@@ -593,6 +594,7 @@ struct Reporter {
 // Папки OneDrive «по запросу» — тоже точки повторной обработки, но не ссылки: их обходим (файлы докачаются при чтении)
 bool walk(const std::wstring& dir, const std::wstring& rel, const std::wstring& skip, std::vector<Entry>& out, Reporter& rep,
           std::wstring& error) {
+    if(std::count(rel.begin(),rel.end(),L'/')>128) {error=lang::tr(L"Слишком глубокая вложенность папок");return false;}
     WIN32_FIND_DATAW fd;
     HANDLE f = FindFirstFileExW(extended(dir + L"\\*").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
     if (f == INVALID_HANDLE_VALUE) {
@@ -602,6 +604,7 @@ bool walk(const std::wstring& dir, const std::wstring& rel, const std::wstring& 
     }
     bool ok = true;
     do {
+        if(rep.p.requireNew && out.size()>=100000) {ok=false;error=lang::tr(L"Слишком много файлов в архиве");break;}
         const std::wstring name = fd.cFileName;
         if (name == L"." || name == L"..") continue;
         Entry e;
@@ -626,6 +629,9 @@ bool walk(const std::wstring& dir, const std::wstring& rel, const std::wstring& 
         rep.tick(name);
         if (rep.cancelled()) ok = false;
     } while (ok && FindNextFileW(f, &fd));
+    if(ok && GetLastError()!=ERROR_NO_MORE_FILES) {
+        ok=false;error=lang::trf(L"нет доступа к папке {0}.",{lang::quoted(nameOf(dir))});
+    }
     FindClose(f);
     return ok;
 }
@@ -738,6 +744,7 @@ bool create(const std::wstring& zipPath, const std::vector<std::wstring>& paths,
     Reporter rep{progress};
     // 1. Что сжимать: объекты и всё в папках
     std::vector<Entry> entries;
+    std::set<std::wstring> top;
     for (const std::wstring& p : paths) {
         WIN32_FILE_ATTRIBUTE_DATA a{};
         if (!GetFileAttributesExW(extended(p).c_str(), GetFileExInfoStandard, &a)) {
@@ -747,6 +754,23 @@ bool create(const std::wstring& zipPath, const std::vector<std::wstring>& paths,
         Entry e;
         e.path = p;
         e.shown = nameOf(p);
+        if(e.shown.empty() || e.shown==L"." || e.shown==L".." || e.shown.find(L':')!=std::wstring::npos) {
+            error=lang::tr(L"Недопустимое имя файла");return false;
+        }
+        if(progress.requireNew) {
+            const auto original=e.shown;
+            auto dot=original.find_last_of(L'.');
+            if(!dot || dot==std::wstring::npos || (a.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)) dot=original.size();
+            for(unsigned n=2;!top.insert(toLower(e.shown)).second;++n) {
+                const auto suffix=L" ("+std::to_wstring(n)+L")";
+                auto stem=original.substr(0,dot);
+                auto ext=original.substr(dot);
+                if(suffix.size()+ext.size()>=255) {stem=original;ext.clear();}
+                stem.resize(std::min(stem.size(),255-suffix.size()-ext.size()));
+                if(!stem.empty() && stem.back()>=0xd800 && stem.back()<=0xdbff) stem.pop_back();
+                e.shown=stem+suffix+ext;
+            }
+        }
         e.attrs = a.dwFileAttributes;
         e.mtime = a.ftLastWriteTime;
         e.dir = (a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
@@ -769,7 +793,7 @@ bool create(const std::wstring& zipPath, const std::vector<std::wstring>& paths,
         }
 
     // 2. Архив: заголовок и данные каждого файла, затем оглавление (центральный каталог)
-    HANDLE h = CreateFileW(extended(zipPath).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN,
+    HANDLE h = CreateFileW(extended(zipPath).c_str(), GENERIC_WRITE|(progress.requireNew?DELETE:0), 0, nullptr, progress.requireNew?CREATE_NEW:CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN,
                            nullptr);
     if (h == INVALID_HANDLE_VALUE) {
         error = lang::trf(L"не удалось создать архив {0}.", {lang::quoted(nameOf(zipPath))});
@@ -877,9 +901,13 @@ bool create(const std::wstring& zipPath, const std::vector<std::wstring>& paths,
         b.u16(0);
         ok = out.write(b) && out.flush();
     }
+    if(!ok && progress.requireNew) {
+        FILE_DISPOSITION_INFO remove{TRUE};
+        SetFileInformationByHandle(h,FileDispositionInfo,&remove,sizeof(remove));
+    }
     CloseHandle(h);
     if (!ok) {
-        DeleteFileW(extended(zipPath).c_str());
+        if(!progress.requireNew) DeleteFileW(extended(zipPath).c_str());
         if (error.empty() && !rep.cancelled()) error = lang::tr(L"не удалось записать архив (нет места на диске?).");
         return false;
     }

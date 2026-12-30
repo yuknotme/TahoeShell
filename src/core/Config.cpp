@@ -987,7 +987,7 @@ bool Config::load(const std::wstring& dir) {
             if (is["hotkey"].isString()) i.hotkey = widen(is["hotkey"].str());
             for (auto [key, ptr] : std::initializer_list<std::pair<const char*, bool*>>{
                      {"media", &i.media}, {"notifications", &i.notifications}, {"notifyPreview", &i.notifyPreview}, {"notifyReply", &i.notifyReply}, {"shelf", &i.shelf},
-                     {"shelfPersist", &i.shelfPersist}, {"timer", &i.timer}, {"hudVolume", &i.hudVolume}, {"hudKeyboard", &i.hudKeyboard},
+                     {"shelfPersist", &i.shelfPersist}, {"shelfShake",&i.shelfShake}, {"shelfNotes",&i.shelfNotes}, {"timer", &i.timer}, {"hudVolume", &i.hudVolume}, {"hudKeyboard", &i.hudKeyboard},
                      {"showThird",&i.showThird}, {"downloadHistory",&i.downloadHistory}, {"downloadSpeed",&i.downloadSpeed},
                      {"audioEvents",&i.audioEvents}, {"networkEvents",&i.networkEvents},
                      {"downloads", &i.downloads}, {"screenshots", &i.screenshots}, {"charging", &i.charging}, {"privacy", &i.privacy},
@@ -1001,6 +1001,8 @@ bool Config::load(const std::wstring& dir) {
         i.usbEvents=optIn("usbEvents");
         i.bluetoothEvents=optIn("bluetoothEvents");
         i.gamepadEvents=optIn("gamepadEvents");
+        i.shelfLifetime=is["shelfLifetime"].str("never");
+        if(i.shelfLifetime!="hour" && i.shelfLifetime!="day" && i.shelfLifetime!="week") i.shelfLifetime="never";
         i.priority=is["priority"].str("auto");
         if (i.priority!="timer" && i.priority!="media" && i.priority!="download") i.priority="auto";
         i.focusUntil = focus::parse(is["focusUntil"].num());
@@ -1015,6 +1017,7 @@ bool Config::load(const std::wstring& dir) {
             readColor(is["rulerLit"], i.rulerLit);
             readColor(is["rulerHaloColor"], i.rulerHaloColor);
             i.eachFloat([&](const char* key, float& v) { readF(is[key], v); });
+            i.shelfHeight=std::max(i.shelfHeight,i.contentTop+i.tileIcon+2*i.tilePad+i.tileName+2*i.tileLine+50.f);
             i.waveBars = std::clamp(i.waveBars, 1.0f, 9.0f);
         }
         {

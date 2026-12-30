@@ -337,6 +337,7 @@ private:
         RectF leading;           // своя картинка слева от группы (превью обоев)
     };
 
+    friend struct PointerTestPeer;
     Env env_;
     HWND hwnd_ = nullptr, shadow_ = nullptr;
     Surface surface_, shadowSurface_;

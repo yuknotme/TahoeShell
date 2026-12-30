@@ -928,6 +928,7 @@ void CaptureOverlay::focus() {
     TLOG("screenshot: live keyboard not given yet - asking with the mouse");
     INPUT in{};
     in.type = INPUT_MOUSE;
+    in.mi.dwExtraInfo=kTahoePointerReplay;
     in.mi.dwFlags = MOUSEEVENTF_MOVE;
     SendInput(1, &in, sizeof(in));
 }

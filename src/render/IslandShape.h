@@ -14,6 +14,7 @@ public:
         float radius = 0, exponent = 2.6f, shoulder = 0;
         float bubbleX = 0, bubbleY = 0, bubbleR = 0, goo = 0;
         float otherX=0, otherY=0, otherR=0;
+        float outerX=0, outerY=0, outerR=0;
         float shadowOpacity = 0, shadowSigma = 1, shadowOffsetY = 0;
         float fill[3] = {0, 0, 0};
         float opacity = 1;

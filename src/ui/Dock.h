@@ -473,6 +473,7 @@ private:
     ID3D11ShaderResourceView* genieBackdrop(); // nullptr — «Джинна» нет или фона нет
     // Кадры свёрнутых окон для обратного «Джинна»: не больше стольких (кадр окна во весь экран — ~8 МБ видеопамяти)
     friend struct SurfaceTestPeer;
+    friend struct PointerTestPeer;
     static constexpr size_t kGenieFramesKept=8;
     static constexpr uint64_t kGenieBytesKept=96ull<<20;
     void trimGenieFrames();

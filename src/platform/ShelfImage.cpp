@@ -125,6 +125,21 @@ Result save(const std::wstring& dir, const std::vector<uint8_t>& bytes, const st
 }
 
 Result storeImage(const std::wstring& dir, Source& src, const std::atomic<bool>& cancel) {
+    if(!src.note.empty()) {
+        auto utf8=narrow(src.note);
+        if(utf8.empty() || widen(utf8)!=src.note || cancel) return {};
+        if(utf8.size()>128*1024) return {{},{},Error::TooLarge};
+        std::vector<uint8_t> data{0xef,0xbb,0xbf};
+        data.insert(data.end(),utf8.begin(),utf8.end());
+        auto result=save(dir,data,L".txt");
+        result.link=src.link;
+        auto label=src.note.substr(src.link?8:0,120);
+        if(src.link) label.resize(std::min(label.size(),label.find_first_of(L"/?#")));
+        for(auto& c:label) if(c<32 || (c>=0x2028 && c<=0x202e) || (c>=0x2066 && c<=0x2069)) c=L' ';
+        if(!label.empty() && label.back()>=0xd800 && label.back()<=0xdbff) label.pop_back();
+        result.label=std::move(label);
+        return result;
+    }
     std::wstring ext;
     Error e = validate(src.bytes, ext);
     if (e != Error::None && !src.url.empty() && !cancel) {
@@ -155,13 +170,41 @@ IconImage preview(const std::wstring& path, int maxSide) {
     return image;
 }
 
+static bool managed(const std::wstring& dir,const std::wstring& path,const std::wstring& identity) {
+    if(identity.empty() || !path.starts_with(dir+L"\\Tahoe-") || !localFolder(dir)) return false;
+    const auto name=path.substr(dir.size()+1);
+    if(name.size()<34 || name.size()>35 || name[14]!=L'-' || name[21]!=L'-' || name[30]!=L'.') return false;
+    for(int i=6;i<30;++i) {
+        if(i==14 || i==21) continue;
+        if(name[i]>=L'0' && name[i]<=L'9') continue;
+        if(i>21 && name[i]>=L'A' && name[i]<=L'F') continue;
+        return false;
+    }
+    const auto ext=name.substr(30);
+    return ext==L".png" || ext==L".jpg" || ext==L".webp" || ext==L".gif" || ext==L".bmp" ||
+        ext==L".heic" || ext==L".avif" || ext==L".txt";
+}
+bool ownsCopy(const std::wstring& dir,const std::wstring& path,const std::wstring& identity) {
+    if(!managed(dir,path,identity)) return false;
+    File file{CreateFileW(path.c_str(),FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+                          nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr)};
+    return file.h!=INVALID_HANDLE_VALUE && fileIdentity(file.h)==identity;
+}
+std::wstring readNote(const std::wstring& dir,const std::wstring& path,const std::wstring& identity) {
+    if(!path.ends_with(L".txt") || !ownsCopy(dir,path,identity)) return {};
+    File file{CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr)};
+    if(file.h==INVALID_HANDLE_VALUE || fileIdentity(file.h)!=identity) return {};
+    DWORD length=GetFileSize(file.h,nullptr);
+    if(length>128*1024+3 || length<=3) return {};
+    std::string bytes(length,'\0');
+    DWORD read=0;
+    if(!ReadFile(file.h,bytes.data(),length,&read,nullptr) || read!=length || !bytes.starts_with("\xef\xbb\xbf") ||
+       bytes.find('\0')!=bytes.npos) return {};
+    return widen(std::string_view(bytes).substr(3));
+}
 bool discard(const std::wstring& dir, const std::wstring& path, const std::wstring& identity) {
     // Ни чужой путь из JSON, ни подмена файла/папки после добавления не должны удалить пользовательский оригинал.
-    if (identity.empty() || !path.starts_with(dir + L"\\Tahoe-") || !localFolder(dir)) return false;
-    const auto name = path.substr(dir.size() + 1);
-    if (name.size() < 34 || name.find_first_of(L"/\\:") != name.npos || name.find(L'.') != 30) return false;
-    const auto ext = name.substr(30);
-    if (ext != L".png" && ext != L".jpg" && ext != L".webp" && ext != L".gif" && ext != L".bmp" && ext != L".heic" && ext != L".avif") return false;
+    if(!managed(dir,path,identity)) return false;
     File file{CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES | DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                           nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr)};
     if (file.h == INVALID_HANDLE_VALUE || fileIdentity(file.h) != identity) return false;
@@ -179,7 +222,7 @@ struct Importer::State {
 
 Importer::~Importer() { cancel(); }
 
-Error Importer::start(HWND notify, const std::wstring& dir, IDataObject* data, DWORD effect) {
+Error Importer::start(HWND notify, const std::wstring& dir, IDataObject* data, DWORD effect,unsigned board,uint64_t generation,bool allowNotes) {
     if (!notify || dir.empty() || !data) return Error::Storage;
     if (effect != DROPEFFECT_COPY && effect != DROPEFFECT_LINK) return Error::Unsupported;
     if (!state_) {
@@ -191,6 +234,7 @@ Error Importer::start(HWND notify, const std::wstring& dir, IDataObject* data, D
     if (state->active >= 2) return Error::Busy;
     ++state->active;
     Source src = read(data);
+    if(!allowNotes) src.note.clear();
     ComPtr<IStream> marshal;
     ComPtr<IDataObjectAsyncCapability> operation;
     const unsigned id = ++serial_;
@@ -208,30 +252,33 @@ Error Importer::start(HWND notify, const std::wstring& dir, IDataObject* data, D
         // чтобы не ждать сетевой загрузки в GetData в потоке окон.
         if (!marshal && src.url.empty()) src.bytes = virtualContents(data);
     }
-    if ((!marshal && src.bytes.empty() && src.url.empty()) || state->cancelled) {
+    if ((!marshal && src.bytes.empty() && src.url.empty() && src.note.empty()) || state->cancelled) {
         if (marshal) CoReleaseMarshalData(marshal.Get());
         if (auto op = operations_.extract(id)) op.mapped()(false);
         --state->active;
         return Error::Unsupported;
     }
     try {
-        std::thread([state, notify, id, src = std::move(src), marshal]() mutable {
+        std::thread([state, notify, id, board, generation, src = std::move(src), marshal]() mutable {
             const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
             Result result;
             if (SUCCEEDED(co)) {
+                try {
                 if (marshal) {
                     ComPtr<IDataObject> obj;
                     if (SUCCEEDED(CoGetInterfaceAndReleaseStream(marshal.Detach(), IID_PPV_ARGS(&obj))) && !state->cancelled)
                         src.bytes = virtualContents(obj.Get());
                 }
                 if (!state->cancelled) result = storeImage(state->directory, src, state->cancelled);
+                } catch (...) {result.error=Error::Storage;}
                 CoUninitialize();
             }
+            result.board=board;
+            result.generation=generation;
             {
                 std::lock_guard lock(state->mutex);
                 if (!state->cancelled && PostMessageW(notify, WM_APP_SHELF_IMAGE, 0, 0)) {
-                    state->done.emplace_back(id, std::move(result));
-                    --state->active;
+                    state->done.emplace_back(id, std::move(result)); // still in-flight until the UI receives it
                     return;
                 }
             }
@@ -255,6 +302,7 @@ std::vector<Result> Importer::take() {
     {
         std::lock_guard lock(state_->mutex);
         done.swap(state_->done);
+        state_->active-=int(done.size());
     }
     std::vector<Result> results;
     for (auto& [id, result] : done) {

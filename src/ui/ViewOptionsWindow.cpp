@@ -255,15 +255,18 @@ void QuickLookWindow::stopJobs() {
     cache_.clear();
     retained_ = 0;
     image_.Reset();
+    noteLayout_.Reset();note_.clear();
     items_.clear();
 }
 
-void QuickLookWindow::openFor(std::vector<std::wstring> parsing, const MonitorInfo& monitor, IconLoader* photos, std::wstring photoName) {
+void QuickLookWindow::openFor(std::vector<std::wstring> parsing, const MonitorInfo& monitor, IconLoader* photos, std::wstring photoName,std::wstring note) {
     if (parsing.empty()) return;
     items_ = std::move(parsing);
     index_ = 0;
     shelfPhoto_ = photos && items_.size()==1;
     photoName_ = std::move(photoName);
+    note_=items_.size()==1?std::move(note):std::wstring{};
+    noteLayout_.Reset();noteScroll_=noteMax_=noteWidth_=0;
     cache_.clear();
     retained_ = 0;
     const auto& d = env_.cfg->theme().desktopWindows;
@@ -284,6 +287,7 @@ void QuickLookWindow::releaseIfClosed() {
     retained_ = 0;
     items_.clear();
     photoName_.clear();
+    note_.clear();noteLayout_.Reset();noteScroll_=noteMax_=0;
     title_.clear();
     info_.clear();
     destroy();
@@ -300,6 +304,12 @@ void QuickLookWindow::load() {
     title_ = (shelfPhoto_ && !photoName_.empty() ? photoName_ : slash==p.npos ? p : p.substr(slash+1)) + suffix;
     image_.Reset();
     info_.clear();
+    if(!note_.empty()) {
+        title_=photoName_;
+        info_=lang::tr(L"Текст с полки");
+        invalidate();
+        return;
+    }
     if (shelfPhoto_) {
         const size_t dot = p.find_last_of(L'.');
         info_ = dot == p.npos ? L"" : p.substr(dot+1);
@@ -388,7 +398,31 @@ void QuickLookWindow::drawBody(ID2D1DeviceContext* d2d, float a) {
     const Palette& pal = env_.cfg->palette();
     auto P = [&](float v) { return pt(v); };
     const float top = titleHeight(), bottom = height_ - P(44);
-    if (image_) {
+    if(!note_.empty()) {
+        const float x=P(22),y=top+P(14),w=std::max(1.f,width_-2*x),h=std::max(1.f,bottom-y-P(10));
+        if(!noteLayout_ || noteWidth_!=w) {
+            noteWidth_=w;
+            noteLayout_=design().layoutRaw(design().font(15,scale()),note_,w,5000000.f);
+            if(noteLayout_) {
+                noteLayout_->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+                noteLayout_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+                DWRITE_TEXT_METRICS metrics{};
+                noteLayout_->GetMetrics(&metrics);
+                noteMax_=std::max(0.f,metrics.height-h);
+                noteScroll_=std::clamp(noteScroll_,0.f,noteMax_);
+            }
+        }
+        if(noteLayout_) {
+            d2d->PushAxisAlignedClip(D2D1::RectF(x,y,x+w,y+h),D2D1_ANTIALIAS_MODE_ALIASED);
+            d2d->DrawTextLayout(D2D1::Point2F(x,y-noteScroll_),noteLayout_.Get(),col(pal.label,a));
+            d2d->PopAxisAlignedClip();
+            if(noteMax_>0) {
+                const float thumb=std::min(h,std::max(P(18),h*h/(h+noteMax_)));
+                const float at=y+(h-thumb)*noteScroll_/noteMax_;
+                d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(width_-P(10),at,width_-P(6),at+thumb),P(2),P(2)),col(pal.secondaryLabel,.55f*a));
+            }
+        }
+    } else if (image_) {
         const D2D1_SIZE_F bs = image_->GetSize();
         const float bw = width_ - P(24), bh = bottom - top - P(12);
         const float k = std::min({bw / std::max(1.0f, bs.width), bh / std::max(1.0f, bs.height), 2.0f});
@@ -417,6 +451,11 @@ void QuickLookWindow::drawBody(ID2D1DeviceContext* d2d, float a) {
 }
 
 bool QuickLookWindow::bodyMouse(UINT msg, POINT p) {
+    if(msg==WM_MOUSEWHEEL && !note_.empty()) {
+        noteScroll_=std::clamp(noteScroll_-pt(60)*float(p.x)/WHEEL_DELTA,0.f,noteMax_);
+        invalidate();
+        return true;
+    }
     const float fx = (float)p.x, fy = (float)p.y;
     if (msg == WM_LBUTTONDOWN) {
         pressed_ = openBox_.contains(fx, fy) ? 0 : prevBox_.contains(fx, fy) ? 1 : nextBox_.contains(fx, fy) ? 2 : -1;
@@ -444,6 +483,11 @@ bool QuickLookWindow::bodyMouse(UINT msg, POINT p) {
 
 bool QuickLookWindow::bodyKey(UINT msg, WPARAM wp) {
     if (msg != WM_KEYDOWN) return false;
+    if(!note_.empty() && (wp==VK_UP || wp==VK_DOWN || wp==VK_PRIOR || wp==VK_NEXT || wp==VK_HOME || wp==VK_END)) {
+        const auto delta=wp==VK_UP || wp==VK_DOWN?pt(24):std::max(pt(24),height_-titleHeight()-pt(84));
+        noteScroll_=wp==VK_HOME?0:wp==VK_END?noteMax_:std::clamp(noteScroll_+(wp==VK_UP || wp==VK_PRIOR?-delta:delta),0.f,noteMax_);
+        invalidate();return true;
+    }
     if (wp == VK_SPACE) {
         hide(true); // пробел снова — закрыть, как в Finder
         return true;

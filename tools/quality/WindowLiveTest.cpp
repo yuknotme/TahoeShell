@@ -248,6 +248,8 @@ struct MenuBarTestPeer {
 }
 #include "TransferFixture.h"
 #include "IslandFixture.h"
+#include "ShelfFixture.h"
+#include "PointerFixture.h"
 #include "CaptureFixture.h"
 namespace tahoe::prefs { Page runtimePage(const Ctx&,const RuntimeMetrics&); }
 #include "ShellFlowFixture.h"
@@ -594,6 +596,8 @@ static int run(const std::wstring& config, bool live) {
     check(RegisterClassW(&wc) != 0, "fixture class");
     Device dev;
     check(dev.create(), "graphics device");
+    if(GetEnvironmentVariableW(L"TAHOE_TEST_SHELF_ONLY",nullptr,0)) {ShelfTestPeer::run(dev,cfg);return 0;}
+    if(GetEnvironmentVariableW(L"TAHOE_TEST_POINTER_ONLY",nullptr,0)) {PointerTestPeer::run(dev,cfg);return 0;}
     if(GetEnvironmentVariableW(L"TAHOE_TEST_ISLAND_ONLY",nullptr,0)) {
         IslandActivityPeer::run(dev,cfg);
         return 0;
@@ -672,6 +676,8 @@ static int run(const std::wstring& config, bool live) {
     check(!IsWindow(over) && !dev.lost, "no overlay remains");
     std::printf("DWM OK 15 effects + 3 off; tiny, destroyed, multiwindow. Replies >= %u ms: %d\n", tahoehook::kTransitionTimeoutMs, slow);
     std::fflush(stdout);
+    ShelfTestPeer::run(dev,cfg);
+    PointerTestPeer::run(dev,cfg);
     MenuBarTestPeer::run(dev,cfg,config);
     transferfixture::run();
     IslandActivityPeer::run(dev,cfg);

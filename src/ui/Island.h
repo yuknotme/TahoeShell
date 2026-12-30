@@ -6,12 +6,14 @@
 #include "platform/MediaService.h"
 #include "platform/NotificationService.h"
 #include "platform/ShelfImage.h"
+#include "platform/ShelfExport.h"
 #include "platform/ResultJobs.h"
 #include "design/Design.h"
 #include "render/IslandShape.h"
 #include "render/LiquidMorph.h"
 #include "ui/MarkupDoc.h"
 #include "ui/GlassPopup.h"
+#include "ui/ShelfPad.h"
 #include "ui/IslandIcons.h"
 #include "ui/MenuModel.h"
 #include "ui/TextEdit.h"
@@ -32,7 +34,7 @@ namespace tahoe {
 class Island : public GlassPopup {
 public:
     enum class View { None, Idle, Compact, Hud, Banner, Expanded, Drop, Capture };
-    enum class Page { Media, Shelf, Notices, Timer, Downloads };
+    enum class Page { Media, Shelf, Notices, Timer, Downloads, Stopwatch };
     enum class Hud { Volume, Brightness, Layout, CapsLock, Info }; // Info — значок и подпись («Текст скопирован», «Скопировано»)
     enum class BannerKind { Notice, Track, Download, Screenshot, Charging, LowBattery, TimerDone, Shelf, Device };
     enum class Act { None, Media, Timer, Stopwatch, Download, Privacy };
@@ -64,6 +66,10 @@ public:
     bool iconReady(uint64_t id, const IconImage& img);
     void noticesChanged();
     void clearNotifications(bool preserveDraft=false);
+    void openShelfPad(POINT p,const MonitorInfo& monitor);
+    void shelfLocked();
+    bool shelfPadTick(double dt) {return shelfPad_.tick(dt);}
+    void renderShelfPad() {shelfPad_.render();}
     void downloadsChanged();
     void transferBatch(std::vector<DownloadItem> batch);
     void downloadProgress(const DownloadItem& item);
@@ -144,7 +150,7 @@ public:
     // Проводнике, на полку, удалить); у записи экрана — открыть, в Проводнике, на полку
     std::function<void(const std::wstring& path)> onShotText, onShotPin;
     void openPage(Page page, bool focus = false);
-    void openStopwatch();          // Пункт управления → «Секундомер»: сразу идёт, страница таймера раскрыта
+    void openStopwatch();          // Пункт управления → «Секундомер»: открывает свой счётчик, не сбрасывая предыдущий
     void toggleFromKeyboard();
     bool clipboardChanged();                       // WM_CLIPBOARDUPDATE окна полосы: снимок экрана?
 
@@ -162,13 +168,13 @@ public:
     std::function<bool(const Notice&, const std::wstring&, uint32_t)> onReplyNotice; // ответ из поля под уведомлением — программе
     void replyResult(uint32_t request, bool ok);                                        // ответ ушёл или нет (NotificationService::reply)
     bool busyForUpdate() const {
-        return replying() || replyPending_ || draggingOut_ || imageImporter_.busy() || zipJobs_.busy() || snipJobs_.busy();
+        return replying() || replyPending_ || draggingOut_ || dropping_ || padOver_ || imageImporter_.busy() || exports_.busy() || snipJobs_.busy();
     }
     bool replying() const { return noticeStage_ == 2; }               // под уведомлением открыто поле ответа
     void replyKey(UINT vk);                                           // --live-key: клавиша полю ответа
     void replyChar(wchar_t c);                                        // --live-type
     std::function<void(std::vector<MenuItem>, POINT)> onMenu;        // контекстное меню (MenuController)
-    std::function<void(const std::wstring&, const std::wstring&)> onShelfPreview;
+    std::function<void(const std::wstring&,const std::wstring&,std::wstring)> onShelfPreview;
     std::function<void()> onOpenSettings;                            // «Системные настройки» → «Остров»
     std::function<void(POINT)> onAudioOutput;                        // плеер: вывод звука — меню «Звук» под кнопкой
     std::function<HMONITOR()> cursorMonitor;                         // монитор под курсором (настройка «монитор с курсором»)
@@ -197,6 +203,7 @@ public:
     void testNotice(const Notice& n);
     void testShelfAdd(const std::vector<std::wstring>& paths);
     void testShelfClear();
+    IDropTarget* testPadTarget() const;
     bool testShelfDrop(IDataObject* data, const std::wstring& testDir, DWORD offered = DROPEFFECT_COPY);
     std::wstring testShelfLast() const { return shelf_.empty() ? L"" : shelf_.back().path; }
     void testReloadShelf();
@@ -248,6 +255,7 @@ private:
     friend class IslandDropTarget;
     friend struct IslandTestPeer;
     friend struct IslandActivityPeer;
+    friend struct ShelfTestPeer;
     void batteryChanged(bool ac,int level,bool baseline);
     float privacySpace() const;
     void drawPrivacy(ID2D1DeviceContext* d2d, float right, float cy, float alpha);
@@ -283,7 +291,10 @@ private:
     };
     struct ShelfItem {
         std::wstring path, name;
-        std::wstring imageId; // задан только у собственной копии с полки
+        std::wstring imageId; // идентификатор только у собственной копии с полки
+        int64_t created=0;
+        uint64_t id=0;
+        bool pinned=false,note=false,link=false;
         bool dir = false, missing = false;
         uint64_t iconRequest = 0;
         ComPtr<ID2D1Bitmap1> icon;
@@ -303,7 +314,7 @@ private:
         bool placed = false;
     };
     struct Hit {                   // что под курсором
-        enum Kind { None, Body, Tab, Clear, Button, Seek, Tile, TileClose, ShelfArrow, Row, RowClose, Banner, Bubble, Preset, Ruler, Thumb, Art, Field, Transfer, SaveTransfer } kind = None;
+        enum Kind { None, Body, Tab, Clear, Button, Seek, Tile, TileClose, ShelfArrow, Row, RowClose, Banner, Bubble, Preset, Ruler, Thumb, Art, Field, Transfer, SaveTransfer, Board, ShelfMore } kind = None;
         int index = 0;
         bool operator==(const Hit& o) const { return kind == o.kind && index == o.index; }
     };
@@ -318,7 +329,11 @@ private:
     float contentH() const;
     Shape shapeFor(View v, int sub) const;
     Shape targetShape() const;
-    float centerX() const { return contentW() * 0.5f + (float)magnet_.value(); }
+    float placedWidth() const {
+        const auto r=contentRect();
+        return isOpen() && r.right>r.left?float(r.right-r.left):contentW();
+    }
+    float centerX() const { return placedWidth() * 0.5f + (float)magnet_.value(); }
     RectF shapeRect() const;       // нынешняя форма (с наведением и нажатием), px содержимого
     // «Остров 2.0»: зазор от верха экрана до формы, px (0 — прежний вырез у края). Раскладка видов — по-прежнему от y = 0;
     // рисование, кнопки стекла, окно ввода, мышь и точки для меню сдвигаются на него одним переносом (drawContent,
@@ -330,6 +345,7 @@ private:
     POINT toScreen(float x, float y) const; // точка раскладки (px содержимого) → экран, с зазором
     RectF designRect(const Layer& l) const; // вид слоя своего размера, сверху посередине нынешней формы
     void place();
+    float layoutScale_=0;
     void apply(bool animate = true); // пересчитать вид и форму по состоянию
     View wantedView(int& sub) const;
     void setView(View v, int sub);
@@ -346,7 +362,7 @@ private:
 
     // ── активности и страницы ──
     struct Activities {
-        std::array<Act,3> values{};
+        std::array<Act,4> values{};
         unsigned count=0;
         void push_back(Act v) { if(count<values.size()) values[count++]=v; }
         unsigned size() const { return count; }
@@ -355,7 +371,9 @@ private:
         Act operator[](size_t i) const { return i<count?values[i]:Act::None; }
     };
     Activities activities() const;
-    RectF satellite(bool left) const;
+    RectF satellite(unsigned side) const; // 0 справа, 1 слева, 2 за правой кнопкой
+    void selectClock(Page page);
+    bool watchAnimating() const;
     Act primary() const;
     bool mediaActive() const;
     double timerRemaining() const;
@@ -384,8 +402,8 @@ private:
     // ── содержимое ──
     void drawLayer(ID2D1DeviceContext* d2d, Layer& l);
     void drawLayerContent(ID2D1DeviceContext* d2d, const Layer& l, const RectF& r, float q);
-    void drawCompact(ID2D1DeviceContext* d2d, const RectF& s, float q);
-    void drawBubble(ID2D1DeviceContext* d2d, bool left);
+    void drawCompact(ID2D1DeviceContext* d2d, const RectF& s, float q, Act activity);
+    void drawBubble(ID2D1DeviceContext* d2d, unsigned side);
     void drawHudView(ID2D1DeviceContext* d2d, const RectF& s, float q, int kind);
     void drawBanner(ID2D1DeviceContext* d2d, const RectF& r, float q, int id);
     void drawExpanded(ID2D1DeviceContext* d2d, const RectF& r, float q, Page page);
@@ -394,7 +412,8 @@ private:
     void drawMediaPage(ID2D1DeviceContext* d2d, const RectF& r, float q, bool peek);
     void drawShelfPage(ID2D1DeviceContext* d2d, const RectF& r, float q);
     void drawNoticesPage(ID2D1DeviceContext* d2d, const RectF& r, float q);
-    void drawTimerPage(ID2D1DeviceContext* d2d, const RectF& r, float q);
+    void drawTimerPage(ID2D1DeviceContext* d2d, const RectF& r, float q, bool watch);
+    void drawWatch(ID2D1DeviceContext* d2d, double elapsed, float left, float right, float base, float size, D2D1_COLOR_F color, bool animate);
     void drawDrop(ID2D1DeviceContext* d2d, const RectF& r, float q);
     void drawCapture(ID2D1DeviceContext* d2d, const RectF& r, float q, int sub);
     RectF recordStopButton(const RectF& r) const; // запись экрана: «стоп» у правого торца
@@ -505,7 +524,30 @@ private:
     bool exclusiveFullscreen() const;              // игра в монопольном полноэкранном режиме (QUNS_RUNNING_D3D_FULL_SCREEN)
     static bool overFullscreen(BannerKind k);      // баннер, который виден и над полноэкранной игрой (как на iPhone)
     void flushMissed();                            // игра вышла из монопольного режима — пропущенное, что ещё не прочитано
-    void shelfAdd(const std::vector<std::wstring>& paths, const std::wstring& imageId = {});
+    bool shelfAdd(const std::vector<std::wstring>& paths,const std::wstring& imageId={},int destination=-1,const shelfimage::Result* saved=nullptr);
+    using Board=std::vector<ShelfItem>;
+    Board& board(unsigned index) {return index==currentBoard_?shelf_:storedBoards_.at(index);}
+    const Board& board(unsigned index) const {return index==currentBoard_?shelf_:storedBoards_.at(index);}
+    bool shelfAvailable() const;
+    void switchBoard(unsigned index);
+    void moveToBoard(unsigned index);
+    void pinSelection(bool pinned);
+    void shelfPreview(int index);
+    void shelfLaunch(int index);
+    void shelfMore(POINT screen);
+    void shelfExport(shelfops::Mode mode,const std::wstring& folder={});
+    void shelfExportReady();
+    bool shelfKey(UINT key);
+    void selectTile(int index,bool additive,bool range);
+    void rememberShelf(const ShelfItem& item,unsigned index);
+    void restoreShelf();
+    void expireShelf(int64_t time);
+    void syncShelf();
+    RectF boardRect(const RectF& r,int index) const;
+    void drawBoardControls(ID2D1DeviceContext*,const RectF& r,float q);
+    void stopShelfPad();
+    void dismissShelfPad();
+    static constexpr UINT_PTR kPadClose=3,kShelfExpire=4;
     void forgetItem(const ShelfItem& item);
     void clearShelf();
     void showShelfDrop();
@@ -598,14 +640,14 @@ private:
 
     Spring w_{0}, h_{0}, radius_{0};
     Spring hover_{0}, press_{0}, magnet_{0}, swipeX_{0}, swipeY_{0};
-    Spring bubbleR_{0}, bubbleX_{0}, otherR_{0}, otherX_{0};
+    Spring bubbleR_{0}, bubbleX_{0}, otherR_{0}, otherX_{0}, outerR_{0};
     Spring seekGrow_{0}, artFade_{1};
     Spring hudLevel_{0};           // полоска громкости едет к новому уровню
     Spring bump_{0};               // «толчок» (ещё одно уведомление той же программы): вырез на миг раздаётся
     Spring hotGlow_[10];
     Spring tabX_{0};               // «таблетка» переключателя: номер выбранной страницы (едет пружиной)
     Spring tabN_{0};               // сколько сегментов (дорожка меняет ширину плавно)
-    Spring tabHot_[5];             // подсветка сегмента под курсором
+    Spring tabHot_[6];             // подсветка сегмента под курсором
     Spring clearHot_{0};           // «Очистить» под курсором: стекло проявляется, текст белеет
     Spring shelfArrow_[2];         // «‹ ›» у краёв полки: видны, пока курсор над полкой, а с той стороны есть спрятанные плитки
     Spring header_{0};             // шапка есть (0…1): содержимое страницы опускается вместе с формой
@@ -691,9 +733,9 @@ private:
     }
     // Идущий таймер, каким его видно в последний раз: отменили — уходящая капсула так и уходит (не сменяется линейкой)
     struct {
-        bool timer = true, paused = false;
-        std::wstring time;
-    } runShown_;
+        bool paused = false, valid = false;
+        double elapsed = 0;
+    } runShown_,watchShown_;
     // Плеер: смена «пауза ↔ играть» [M IMG_3028 по кадрам]: прежний символ за glyphOut сжимается и тускнеет (glyphPhase_ 1),
     // новый растёт из glyphFrom с перелётом и разгорается (glyphScale_, glyphAlpha_). Смена посреди смены — с того, что на
     // экране, без скачка. На паузе обложка меньше (artPause_, с отскоком — без зажима в 0…1) и темнее (pauseK_)
@@ -709,13 +751,14 @@ private:
     struct GlyphSwap {
         int shown = 0;            // какой символ нарисован (состояние)
         int phase = 0;            // 1 — прежний уходит
-        ULONGLONG at = 0;
+        double elapsed = 0;
         float out0 = 1, outA0 = 1;
         Spring scale{1}, alpha{1};
     };
     bool glyphSwapTick(GlyphSwap& g, int want, bool visible, double dt);
     void glyphSwapNow(const GlyphSwap& g, float& scale, float& alpha) const;
-    GlyphSwap runGlyph_, compactTimerGlyph_, capsGlyph_, muteGlyph_, infoGlyph_;
+    Spring watchPrecision_{0};
+    GlyphSwap runGlyph_, watchGlyph_, compactTimerGlyph_, capsGlyph_, muteGlyph_, infoGlyph_;
     // Баннер уведомления обновился на месте (ещё одно от той же программы): прежние заголовок и текст тают и уходят вверх, новые
     // проявляются снизу — как подписи плеера при смене песни (titleSwap*) [аудит согласованности 05.11: подменялись в кадр]
     std::wstring noticePrevTitle_, noticePrevBody_;
@@ -759,8 +802,10 @@ private:
     double timerTotal_ = 0;
     ULONGLONG timerEnd_ = 0;
     double timerPaused_ = -1;      // ≥ 0 — на паузе, осталось столько
-    ULONGLONG stopwatchStart_ = 0;
+    Act preferredClock_ = Act::Timer;
+    std::chrono::steady_clock::time_point stopwatchStart_{};
     double stopwatchAcc_ = 0;
+    double watchTestTime_ = -1; // only for deterministic capture of D2D test frames
     bool stopwatchRunning_ = false, stopwatchOn_ = false;
     double spin_ = 0;
 
@@ -840,9 +885,23 @@ private:
     bool mediaWasActive_ = false;
 
     // Полка
-    std::vector<ShelfItem> shelf_;
+    struct SavedReference {std::wstring path;unsigned board=0;};
+    Board shelf_;
+    std::array<Board,shelf::boards> storedBoards_;
+    std::deque<SavedReference> shelfUndo_;
+    unsigned currentBoard_=0;
+    int shelfAnchor_=-1;
+    uint64_t shelfSeq_=0;
+    std::array<uint64_t,shelf::boards> shelfGeneration_{};
+    ShelfPad shelfPad_;
+    class IslandDropTarget* padDrop_=nullptr;
+    ULONGLONG padOpened_=0;
+    bool padOver_=false,shelfInitialized_=false,shelfPersisted_=false;
+    std::string lastLifetime_;
+    SerialJobs shelfWriter_{SerialJobs::Apartment::MTA};
     shelfimage::Importer imageImporter_;
-    ResultJobs<std::wstring> zipJobs_{SerialJobs::Apartment::STA},snipJobs_;
+    ResultJobs<shelfops::Exported> exports_{SerialJobs::Apartment::STA};
+    ResultJobs<std::wstring> snipJobs_;
     std::wstring shelfRoot_, shelfImages_;
     std::wstring lastShelfPath_;
     ULONGLONG lastShelfClick_ = 0;

@@ -59,7 +59,9 @@ void MenuController::stopTracking() {
     InputHooks::get().setMenuTracking(false);
 }
 
-void MenuController::onHookMouse(WPARAM msg, POINT pt) {
+void MenuController::onHookMouse(WPARAM msg, POINT pt, bool opener) {
+    // A context menu opened by button-up must never select a row on that same release.
+    if (opener && !pressArmed_ && !bar_) return;
     if (tracking_) onMouse(msg, pt);
 }
 

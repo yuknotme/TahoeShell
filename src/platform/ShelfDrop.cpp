@@ -241,11 +241,7 @@ Kind probe(IDataObject* data) {
         if (offered(data, type)) return Kind::Image;
     if (offered(data, f.files)) return Kind::Image;
     if (offered(data, f.url) || offered(data, f.urlA) || offered(data, f.moz)) return Kind::Link;
-    if (offered(data, CF_UNICODETEXT)) {
-        const auto text = textOf(blob(data, CF_UNICODETEXT), true);
-        if (usable(text) && (isImageName(text.substr(0, text.find_first_of(L"?#"))) ||
-            _wcsnicmp(text.c_str(), L"data:image/", 11) == 0)) return Kind::Link;
-    }
+    if (offered(data, CF_UNICODETEXT)) return Kind::Text;
     return Kind::None;
 }
 
@@ -303,6 +299,24 @@ Source read(IDataObject* data) {
         }
     }
     if (src.bytes.empty()) src.virtualFile = hasVirtualImage(data);
+    if(src.bytes.empty() && !src.virtualFile && src.url.empty()) {
+        // Не загружаем адрес самой страницы. Только явный URL от источника или
+        // выделенный текст. Разметка HTML не выполняется и не пишется на диск.
+        for(auto format:{f.url,f.moz,f.urlA}) {
+            auto url=textOf(blob(data,format,16384),format!=f.urlA);
+            if(publicUrl(url)){src.note=std::move(url);src.link=true;break;}
+        }
+        if(src.note.empty()) {
+            auto chars=blob(data,CF_UNICODETEXT,128*1024);
+            if(!chars.empty() && !(chars.size()%2)) {
+                src.note.resize(chars.size()/2);
+                memcpy(src.note.data(),chars.data(),chars.size());
+                src.note.resize(wcsnlen_s(src.note.data(),src.note.size()));
+                if(src.note.find_first_not_of(L" \t\r\n")==src.note.npos) src.note.clear();
+                src.link=publicUrl(src.note);
+            }
+        }
+    }
     return src;
 }
 

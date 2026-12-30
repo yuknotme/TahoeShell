@@ -107,7 +107,7 @@ bool Island::spinVisible() const {
     if (downloads_.empty() || !t.enabled || !t.downloads || reducedMotion()) return false;
     if (view_==View::Compact) {
         const auto acts=activities();
-        if (acts[0]!=Act::Download && !(t.split && (acts[1]==Act::Download || (t.showThird && acts[2]==Act::Download)))) return false;
+        if (acts[0]!=Act::Download && !(t.split && (acts[1]==Act::Download || (t.showThird && (acts[2]==Act::Download || acts[3]==Act::Download))))) return false;
     } else if (view_==View::Expanded && page_==Page::Downloads) {
         for(int i=0;i<transferRows;++i) {
             const auto d=transferAt(i+transferIndex_);

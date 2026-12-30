@@ -176,6 +176,7 @@ bool clickForForeground() {
     }
     INPUT in[2]{};
     in[0].type = in[1].type = INPUT_MOUSE;
+    in[0].mi.dwExtraInfo=in[1].mi.dwExtraInfo=kTahoePointerReplay;
     in[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
     in[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
     return SendInput(2, in, sizeof(INPUT)) == 2;

@@ -1,5 +1,6 @@
 #pragma once
 #include "common.h"
+#include "core/Shelf.h"
 
 #include <thread>
 
@@ -35,6 +36,7 @@ public:
     void setPopupWatch(bool on);
     // Нужны движения мыши по всему экрану (Spotlight: повели мышью — выплывают кнопки режимов): WM_APP_HOOK_MOUSE с
     // WM_MOUSEMOVE, по одному в очереди; подложенные программами движения (самопроверка) — нет
+    void setShelfShake(bool on);
     void setMoveWatch(bool on);
     // Правый клик по рабочему столу — своё меню вместо меню Windows (ui/DesktopMenu): нажатие и отпускание правой
     // кнопки над рабочим столом не доходят до Проводника, в поток интерфейса приходит WM_APP_DESKTOP_RCLICK
@@ -78,8 +80,7 @@ public:
     // «Остров»: отпускание Caps Lock и клавиш смены раскладки — WM_APP_KEYBOARD (wParam 1 — Caps Lock, 2 — проверить раскладку);
     // первая клавиша сочетания нажата — wParam 3 (запомнить раскладку до смены)
     void setIslandKeys(bool on);
-    // Живая проверка острова (--island-demo): подложенные нажатия смены раскладки и щелчки по меню тоже считаются (обычно хук их
-    // пропускает — свои SendInput оболочки). Windows раскладку меняет и от них — путь от клавиши до подсказки тот же, что у человека
+    // Только живая проверка подсказок клавиатуры (--island-demo).
     void setIslandInjected(bool on) { islandInjected_ = on; }
     // Клавиши громкости и музыки — оболочке (индикатор громкости и медиа-панель Windows не появляются): нажатие глотается и
     // уходит в поток интерфейса — WM_APP_MEDIAKEY (wParam — VK, lParam — 1, если зажаты Alt и Shift: мелкий шаг, как ⌥⇧ у Mac).
@@ -103,6 +104,8 @@ public:
     // lParam — окно
     void setGenieArmed(HWND window) { armed_ = window; }
     bool menuTracking() const { return menu_.load(); }
+    struct MenuPointer {UINT message=0;POINT point{};bool opener=false,popup=false;};
+    MenuPointer takeMenuPointer(WPARAM wp,LPARAM lp);
 
     // Поток интерфейса разобрал событие (для страховки от зависания)
     void acknowledge();
@@ -119,7 +122,14 @@ public:
     std::function<bool()> testDesktopKeys;
 
 private:
+    friend struct PointerTestPeer;
     InputHooks() = default;
+    bool softwareMouse(WPARAM wp,const MSLLHOOKSTRUCT& m);
+    std::atomic<uint32_t> menuEpoch_{1};
+    std::atomic<LPARAM> menuPoint_{0};
+    std::atomic<bool> menuMovePosted_{false};
+    uint32_t menuPress_[2]{}; // owned down, per left/right button, independent of hardware
+    unsigned openerPress_=0;
     static LRESULT CALLBACK mouseProc(int code, WPARAM wp, LPARAM lp);
     static LRESULT CALLBACK keyProc(int code, WPARAM wp, LPARAM lp);
     bool handleMouse(WPARAM wp, const MSLLHOOKSTRUCT& m); // true — проглотить; отпускание прошедшего нажатия — пропустить
@@ -138,6 +148,8 @@ private:
     std::thread thread_;
     DWORD threadId_ = 0;
     HHOOK mouse_ = nullptr, key_ = nullptr;
+    std::atomic<bool> shakeEnabled_{false};
+    shelf::Shake shake_;
     std::atomic<bool> menu_{false}, popup_{false}, movePending_{false}, desktop_{false}, moves_{false};
     std::atomic<unsigned> corners_{0};
     std::atomic<bool> topEdge_{false};

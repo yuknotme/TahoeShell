@@ -64,7 +64,7 @@ public:
         titleRaw_ = true; // заголовок — имя файла
     }
     void setAppWindow(HWND app) { std::lock_guard lock(requests_->mutex); requests_->notify=app; }
-    void openFor(std::vector<std::wstring> parsing, const MonitorInfo& monitor, IconLoader* photos = nullptr, std::wstring photoName = {});
+    void openFor(std::vector<std::wstring> parsing, const MonitorInfo& monitor, IconLoader* photos = nullptr, std::wstring photoName = {}, std::wstring note = {});
     void deliver();
     void stopJobs();
     ~QuickLookWindow() { stopJobs(); }
@@ -107,7 +107,9 @@ private:
     std::vector<std::wstring> items_;
     size_t index_ = 0;
     bool shelfPhoto_=false;
-    std::wstring photoName_;
+    std::wstring photoName_,note_;
+    ComPtr<IDWriteTextLayout> noteLayout_;
+    float noteScroll_=0,noteMax_=0,noteWidth_=0;
     std::wstring info_;
     ComPtr<ID2D1Bitmap> image_;
     RectF openBox_, prevBox_, nextBox_;

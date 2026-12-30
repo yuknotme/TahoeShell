@@ -39,7 +39,7 @@ public:
     MenuBar* bar() const { return bar_; }
     int barIndex() const { return barIndex_; }
     // События из потока хуков (App пересылает WM_APP_HOOK_MOUSE / WM_APP_HOOK_KEY)
-    void onHookMouse(WPARAM msg, POINT pt);
+    void onHookMouse(WPARAM msg, POINT pt, bool opener=false);
     void onHookKey(DWORD vk);
 
     bool tick(double dt);

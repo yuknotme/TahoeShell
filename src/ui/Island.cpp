@@ -35,7 +35,7 @@ UINT ms(double seconds) { return (UINT)std::max(1.0, seconds * 1000.0); }
 Island::Island() {
     dismissOnOutsideClick = false;
     windowTitle = L"Остров";
-    for (Spring* s : {&w_, &h_, &radius_, &magnet_, &swipeX_, &swipeY_, &bubbleR_, &bubbleX_, &otherR_, &otherX_, &shelfScrollShown_, &noticeScrollShown_}) s->setEpsilon(0.05);
+    for (Spring* s : {&w_, &h_, &radius_, &magnet_, &swipeX_, &swipeY_, &bubbleR_, &bubbleX_, &otherR_, &otherX_, &outerR_, &shelfScrollShown_, &noticeScrollShown_}) s->setEpsilon(0.05);
     for (Spring* s : {&hover_, &press_, &seekGrow_, &artFade_, &hudLevel_, &bump_, &hudOld_, &hudNew_, &tabX_, &tabN_, &clearHot_, &header_, &headerShow_,
                       &shelfCount_})
         s->setEpsilon(0.002);
@@ -71,8 +71,10 @@ void Island::initShape(const std::wstring& shaderDir, const std::wstring& shelfR
     D3D11_SUBRESOURCE_DATA init{black, 16, 0};
     ComPtr<ID3D11Texture2D> tex;
     if (SUCCEEDED(env_.dev->d3d->CreateTexture2D(&td, &init, &tex))) env_.dev->d3d->CreateShaderResourceView(tex.Get(), nullptr, &blackSrv_);
+    shelfPad_.init(env_);
     createEdge();
     loadShelf();
+    syncShelf();
 }
 
 bool Island::reducedMotion() const {
@@ -93,7 +95,7 @@ const SpringParams& Island::spring(const SpringParams& normal) const {
 
 float Island::contentW() const {
     const auto& t = env_.cfg->theme().island;
-    const float widest = std::max({t.cardWidth, t.hudWidth, t.layoutWidth, t.chargeWidth, t.compactWidth + 2 * (t.activeHeight + t.bubbleGap)});
+    const float widest = std::max({t.cardWidth, t.hudWidth, t.layoutWidth, t.chargeWidth, t.compactWidth + 4 * (t.activeHeight + t.bubbleGap)});
     // Плашка снимка «вживую» — по подписям кнопок (шире всего остального); окошко прямо под крайней кнопкой выходит за край
     // плашки — запас livePopOverhang по бокам
     return 2.0f * std::ceil(std::max(px(widest + 2 * t.overflow), liveBar(RectF{}).width + px(2 * (t.overflow + t.livePopOverhang))) * 0.5f);
@@ -209,10 +211,11 @@ Island::Shape Island::pageShape(Page page) const {
     case Page::Downloads:
         return Shape{even(t.cardWidth),std::round(px(t.contentTop+transferLine*std::clamp(transferCount(),1,transferRows)+t.notesBottom)),0};
     case Page::Shelf: return Shape{even(t.cardWidth), std::round(px(t.shelfHeight)), 0};
+    case Page::Stopwatch: return Shape{even(t.cardWidth), std::round(px(t.timerHeight)), 0};
     case Page::Timer:
         // [M iOS 27] идёт — капсула timerHeight (угол карточки больше половины высоты — торцы полукругами); не идёт — карточка
         // с линейкой pickerHeight
-        return Shape{even(t.cardWidth), std::round(px(timerTotal_ > 0 || stopwatchOn_ ? t.timerHeight : t.pickerHeight)), 0};
+        return Shape{even(t.cardWidth), std::round(px(timerTotal_ > 0 ? t.timerHeight : t.pickerHeight)), 0};
     case Page::Notices: {
         const int rows = std::clamp((int)history_.size(), 1, (int)t.notesRows);
         return Shape{even(t.cardWidth), std::round(px(t.contentTop + rows * t.notesRow + t.notesBottom)), 0};
@@ -253,6 +256,7 @@ void Island::markSeen() {
 void Island::showPage(Page p) {
     if (p == page_ || !hasPage(p)) return;
     page_ = p;
+    selectClock(p);
     noticeScroll_ = 0;
     apply();
 }
@@ -329,7 +333,7 @@ RectF Island::designRect(const Layer& l) const {
     return RectF{s.cx() - l.w * 0.5f, 0, l.w, l.h};
 }
 
-bool Island::testResting() const { return w_.resting() && h_.resting() && radius_.resting() && bubbleR_.resting() && bubbleX_.resting() && otherR_.resting() && otherX_.resting(); }
+bool Island::testResting() const { return w_.resting() && h_.resting() && radius_.resting() && bubbleR_.resting() && bubbleX_.resting() && otherR_.resting() && otherX_.resting() && outerR_.resting(); }
 
 float Island::testBubbleGoo() const { return (float)bubbleX_.value() / scale(); }
 
@@ -354,18 +358,21 @@ double Island::timerRemaining() const {
 }
 
 double Island::stopwatchElapsed() const {
-    return stopwatchAcc_ + (stopwatchRunning_ ? (double)(GetTickCount64() - stopwatchStart_) / 1000.0 : 0);
+    if (testMode() && watchTestTime_>=0) return watchTestTime_;
+    return stopwatchAcc_ + (stopwatchRunning_ ? std::chrono::duration<double>(std::chrono::steady_clock::now() - stopwatchStart_).count() : 0);
 }
 
 Island::Activities Island::activities() const {
     const auto& t = env_.cfg->theme().island;
     Activities a;
+    const bool watchFirst = t.timer && stopwatchOn_ && preferredClock_==Act::Stopwatch;
+    if (watchFirst) a.push_back(Act::Stopwatch);
     if (t.timer && timerTotal_ > 0) a.push_back(Act::Timer);
+    if (t.timer && stopwatchOn_ && !watchFirst) a.push_back(Act::Stopwatch);
     if (shownDownloads() > 0) a.push_back(Act::Download);
     if (mediaActive()) a.push_back(Act::Media);
-    if (t.timer && stopwatchOn_ && timerTotal_<=0) a.push_back(Act::Stopwatch);
     const auto preferred=t.priority=="media"?Act::Media:t.priority=="download"?Act::Download:
-        t.priority=="timer"?(timerTotal_>0?Act::Timer:Act::Stopwatch):Act::None;
+        t.priority=="timer"?a[0]:Act::None;
     for (unsigned i=1;i<a.size();++i)
         if (a[i]==preferred) std::rotate(a.values.begin(),a.values.begin()+i,a.values.begin()+i+1);
     // Микрофон или камера — точка в вырезе. В простое «всегда» её рисует пустой вырез (Idle), рядом с другим событием — его
@@ -382,8 +389,8 @@ Island::Act Island::primary() const {
 
 Island::Page Island::pageFor(Act a) const {
     switch (a) {
-    case Act::Timer:
-    case Act::Stopwatch: return Page::Timer;
+    case Act::Timer: return Page::Timer;
+    case Act::Stopwatch: return Page::Stopwatch;
     case Act::Download: return Page::Downloads;
     case Act::Media: return Page::Media;
     default: break;
@@ -395,8 +402,9 @@ std::vector<Island::Page> Island::pages() const {
     const auto& t = env_.cfg->theme().island;
     std::vector<Page> out;
     if (t.media && media_.has) out.push_back(Page::Media);
-    if (t.timer && (timerTotal_ > 0 || stopwatchOn_ || timerPicker_)) out.push_back(Page::Timer);
-    if (t.shelf && (!shelf_.empty() || shownDownloads() > 0)) out.push_back(Page::Shelf);
+    if (t.timer && (timerTotal_ > 0 || timerPicker_)) out.push_back(Page::Timer);
+    if (t.timer && stopwatchOn_) out.push_back(Page::Stopwatch);
+    if (t.shelf && (shelfAvailable() || shownDownloads() > 0)) out.push_back(Page::Shelf);
     if (t.downloads && transferCount()>0) out.push_back(Page::Downloads);
     if (t.notifications && !history_.empty()) out.push_back(Page::Notices);
     return out;
@@ -407,6 +415,11 @@ bool Island::hasPage(Page p) const {
     return std::find(ps.begin(), ps.end(), p) != ps.end();
 }
 
+void Island::selectClock(Page page) {
+    if (page==Page::Timer) preferredClock_=Act::Timer;
+    if (page==Page::Stopwatch) preferredClock_=Act::Stopwatch;
+}
+
 void Island::openExpanded(Page preferred) {
     if (suppressed_) return; // над полноэкранной программой видна только подсказка — раскрывать некуда
     const auto ps = pages();
@@ -414,8 +427,12 @@ void Island::openExpanded(Page preferred) {
         bump(); // раскрывать нечего — вырез только отзывается
         return;
     }
-    KillTimer(inputWindow(), kTimerHover);
+    if (auto w=inputWindow()) {
+        KillTimer(w, kTimerHover);
+        KillTimer(w, kTimerLeave);
+    }
     page_ = std::find(ps.begin(), ps.end(), preferred) != ps.end() ? preferred : ps.front();
+    selectClock(page_);
     expanded_ = true;
     apply();
 }
@@ -502,7 +519,7 @@ Island::View Island::wantedView(int& sub) const {
         sub = banners_.front().id + (noticeStageId_ == banners_.front().id ? noticeStage_ : 0) * kStageStride;
         return View::Banner;
     }
-    if (primary() != Act::None) return View::Compact;
+    if (auto active=primary(); active != Act::None) { sub=int(active); return View::Compact; }
     if (t.idle == "always" || (t.idle == "hover" && revealed_)) return View::Idle;
     return View::None;
 }
@@ -516,9 +533,14 @@ void Island::apply(bool) {
     if (expanded_) {
         const auto ps = pages();
         if (ps.empty()) expanded_ = keyboard_ = false;
-        else if (std::find(ps.begin(), ps.end(), page_) == ps.end()) page_ = ps.front();
+        else if (std::find(ps.begin(), ps.end(), page_) == ps.end()) {
+            const auto other=page_==Page::Timer ? Page::Stopwatch : Page::Timer;
+            const bool clock=page_==Page::Timer || page_==Page::Stopwatch;
+            page_=clock && std::find(ps.begin(),ps.end(),other)!=ps.end()?other:ps.front();
+            selectClock(page_);
+        }
     }
-    if (!expanded_ && !(timerTotal_ > 0 || stopwatchOn_)) timerPicker_ = false;
+    if (!expanded_) timerPicker_ = false;
     int sub = 0;
     const View v = wantedView(sub);
     const bool wasExpanded = view_ == View::Expanded;
@@ -628,6 +650,24 @@ void Island::verifyReachable() {
 void Island::place() {
     if (!haveMonitor_) return;
     prepareFor(monitor_);
+    // Measurements and scrolling are in physical pixels. Keep the same item
+    // in view when changing display, OS DPI, or island size.
+    const auto nextScale=px(1);
+    if(std::abs(nextScale-layoutScale_)>.0001f) {
+        const auto& t=env_.cfg->theme().island;
+        const float factor=layoutScale_>0?nextScale/layoutScale_:1.f;
+        layoutScale_=nextScale;
+        textCache_.clear();widthCache_.clear();nameCache_.clear();marqueeCache_.clear();
+        ++layoutGen_;
+        const auto count=static_cast<float>(shelf_.size()+shownDownloads());
+        const auto width=count*px(t.tile)+std::max(0.f,count-1)*px(t.tileGap);
+        shelfScroll_=std::clamp(shelfScroll_*factor,0.f,std::max(0.f,width-pageShape(Page::Shelf).w+2*px(t.margin)));
+        noticeScroll_=std::clamp(noticeScroll_*factor,0.f,std::max(0.f,float(history_.size())-t.notesRows)*px(t.notesRow));
+        shelfScrollShown_.snap(shelfScroll_);
+        noticeScrollShown_.snap(noticeScroll_);
+        pressed_=hot_=pressGlass_={};
+        rulerDrag_=false;btnPress_.snap(0);
+    }
     const int W = (int)contentW(), H = (int)contentH();
     const LONG left = monitor_.rect.left + ((monitor_.rect.right - monitor_.rect.left) - W) / 2;
     // Рабочий стол под окном — только пока открыта плашка снимка «вживую»: её окошко цвета — стекло над ним. В остальное
@@ -644,6 +684,11 @@ void Island::place() {
 void Island::setView(View v, int sub) {
     if (v == view_ && sub == sub_) return;
     const View was = view_;
+    if (pressed_.kind==Hit::Button || pressed_.kind==Hit::Tab || pressed_.kind==Hit::Preset || pressed_.kind==Hit::Ruler) {
+        pressed_=pressGlass_=Hit{};
+        rulerDrag_=false;
+        btnPress_.snap(0);
+    }
     if (isOpen() && (capture_.on && capture_.live) != liveBackdrop_) place(); // рабочий стол под окном — только плашке «вживую»
     if (v != View::None && !isOpen()) {
         // Вырез появляется: монитор (с курсором — если так настроено), окно на месте, форма — из-за края экрана
@@ -658,7 +703,7 @@ void Island::setView(View v, int sub) {
         swipeY_.snap(0);
         bubbleR_.snap(0);
         bubbleX_.snap(0);
-        otherR_.snap(0);otherX_.snap(0);
+        otherR_.snap(0);otherX_.snap(0);outerR_.snap(0);
         shapeFrom_ = Shape{from.w, 0, from.radius};
         pendingWait_ = -1;
         layers_.clear();
@@ -798,6 +843,7 @@ void Island::retarget() {
     const bool third=split && t.showThird && acts.size()>2;
     otherX_.setTarget(third?px(t.bubbleGap)+r:0,spring(mo.bubble));
     otherR_.setTarget(third?r:0,spring(mo.bubble));
+    outerR_.setTarget(third && acts.size()>3?r:0,spring(mo.bubble));
     if (!dropping_) magnet_.setTarget(0, spring(mo.magnet));
     if (view_ != View::Banner) {
         swipeX_.setTarget(0, spring(mo.close));
@@ -805,10 +851,24 @@ void Island::retarget() {
     }
 }
 
-RectF Island::satellite(bool left) const {
+RectF Island::satellite(unsigned side) const {
+    // One geometry for shader, hit testing and icons. Never grow a button through
+    // the body or beyond the reserved compact strip, even on reversed springs.
     const auto s=shapeRect();
-    const float r=std::max(0.f,float(left?otherR_.value():bubbleR_.value()));
-    const float cx=left?s.x-float(otherX_.value()):s.right()+float(bubbleX_.value());
+    if (s.h<1 || side>2) return {};
+    const auto& t=env_.cfg->theme().island;
+    const float full=activeH()*.5f;
+    const float sep=std::max(px(2),px(t.bubbleGap));
+    const bool left=side==1;
+    const auto r1=std::clamp(float(left?otherR_.value():bubbleR_.value()),0.f,full);
+    const float radius=side==2?std::clamp(float(outerR_.value()),0.f,r1):r1;
+    const float gap=std::clamp(float(left?otherX_.value():bubbleX_.value())-r1,sep*.35f,sep);
+    float edge=left?s.x:s.right();
+    if (side==2) edge+=gap+2*r1;
+    const float half=px(t.compactWidth+t.hoverGrowWidth*2)*.5f+(2*full+sep)*(side==2?2:1);
+    const float available=std::min(half,left?centerX():placedWidth()-centerX())-std::abs(edge-centerX())-gap;
+    const float r=std::max(0.f,std::min({radius,available*.5f,s.h*.5f}));
+    const float cx=edge+(left?-1.f:1.f)*(gap+r);
     const float cy=std::min(s.h,activeH())*.5f;
     return {cx-r,cy-r,r*2,r*2};
 }
@@ -827,8 +887,8 @@ std::vector<RECT> Island::hitRects() {
     const bool detached = topGap() > 0;
     out.push_back(RECT{(LONG)std::floor(s.x), (LONG)std::floor(detached ? y0 + r : y0), (LONG)std::ceil(s.right()), (LONG)std::ceil(y1 - r)});
     out.push_back(RECT{(LONG)std::floor(s.x + r), (LONG)std::floor(y0), (LONG)std::ceil(s.right() - r), (LONG)std::ceil(y1)});
-    for (bool left:{false,true}) {
-        const auto b=satellite(left);
+    for (unsigned side=0;side<3;++side) {
+        const auto b=satellite(side);
         if (b.w>4 && view_==View::Compact)
             out.push_back(RECT{LONG(std::floor(b.x)),LONG(std::floor(b.y+topGap())),LONG(std::ceil(b.right())),LONG(std::ceil(b.bottom()+topGap()))});
     }
@@ -842,7 +902,11 @@ void Island::updateGap() {
     if (view_ != View::None) {
         const Act a = primary();
         gap = px((a != Act::None ? (a == Act::Privacy ? t.privacyWidth : t.compactWidth) : t.idleWidth) + t.gapPadding * 2);
-        if (bubbleR_.target() > 0.5) gap += 2.0f * (float)(bubbleX_.target() + bubbleR_.target());
+        const unsigned count=activities().size();
+        if (t.split && count>=2) gap+=2*(activeH()+std::max(px(2),px(t.bubbleGap)))*(count>=4 && t.showThird?2:1);
+        // Reflow once per state change. Keep menu icons outside a clock card while it opens.
+        if (view_==View::Expanded && (page_==Page::Timer || page_==Page::Stopwatch))
+            gap=std::max(gap,targetShape().w+2*px(t.gapPadding));
     }
     if (gap == gap_ && monitor_.handle == gapMonitor_) return;
     if (gapMonitor_ && gapMonitor_ != monitor_.handle && onGapChanged) onGapChanged(gapMonitor_, 0);
@@ -869,13 +933,21 @@ void Island::syncSpectrum() {
     if (svc_.spectrum) svc_.spectrum->setActive(!testMedia_ && shown && media_.playing && env_.cfg->theme().island.media);
 }
 
+bool Island::watchAnimating() const {
+    return stopwatchRunning_ && view_==View::Expanded && page_==Page::Stopwatch && !reducedMotion();
+}
+
 void Island::syncTimers() {
     HWND hit = inputWindow();
     if (!hit) return;
     // Часы на виду (таймер, секундомер, время трека, загрузка) — обновлять раз в progressTick; иначе — никаких кадров
-    const bool clock = view_ != View::None && (timerTotal_ > 0 || stopwatchRunning_ || (view_ == View::Expanded && page_ == Page::Media && media_.playing) ||
-                                               !downloads_.empty());
-    if (clock) SetTimer(hit, kTimerTick, ms(env_.cfg->motion().island.progressTick), nullptr);
+    const bool watching=stopwatchRunning_ && view_==View::Expanded && page_==Page::Stopwatch;
+    const bool ticking=timerTotal_>0 && timerPaused_<0 &&
+        ((view_==View::Expanded && page_==Page::Timer) || (view_==View::Compact && primary()==Act::Timer));
+    const bool clock=view_!=View::None && (ticking || (watching && reducedMotion()) ||
+        (view_==View::Compact && stopwatchRunning_ && primary()==Act::Stopwatch) ||
+        (view_==View::Expanded && page_==Page::Media && media_.playing) || !downloads_.empty());
+    if (clock) SetTimer(hit,kTimerTick,watching && reducedMotion()?50:ms(env_.cfg->motion().island.progressTick),nullptr);
     else KillTimer(hit, kTimerTick);
     if (spinVisible()) SetTimer(hit,kTimerTransfer,33,nullptr);
     else KillTimer(hit,kTimerTransfer);
@@ -899,6 +971,7 @@ void Island::setMonitor(const MonitorInfo& monitor) {
     else if (monitorInfo && want.handle) next = monitorInfo(want.handle);
     const bool moved = monitor_.handle == nullptr || next.handle != monitor_.handle || !EqualRect(&next.rect, &monitor_.rect) || next.scale != monitor_.scale;
     monitor_ = next;
+    if (moved && shelfPad_.isOpen()) dismissShelfPad();
     if (moved && isOpen()) {
         place();
         layers_.clear();
@@ -930,6 +1003,7 @@ void Island::setSuppressed(bool on) {
     if (on == suppressed_) return;
     suppressed_ = on;
     if (on) {
+        dismissShelfPad();
         expanded_ = keyboard_ = dropping_ = false;
         // Над игрой — только уведомления, таймер, батарея и снимок. Остальное (новая песня, загрузка, зарядка) не копится
         // до выхода из игры: тогда оно уже не новость, а пачка устаревших баннеров подряд
@@ -998,11 +1072,12 @@ bool Island::heroMedia(View v, int sub) const {
         const Banner* b = bannerById(sub);
         return b && b->kind == BannerKind::Track;
     }
-    return (v == View::Compact && primary() == Act::Media) || (v == View::Expanded && (Page)sub == Page::Media && media_.has);
+    return (v == View::Compact && (Act)sub == Act::Media) || (v == View::Expanded && (Page)sub == Page::Media && media_.has);
 }
 
 void Island::configChanged() {
     resetDownloads(false);
+    syncShelf();
     if(focus::active(env_.cfg->theme().island.focusUntil)) clearSystemEvents();
     const auto& prefs = env_.cfg->theme().island;
     if (!prefs.enabled || !prefs.notifications) clearNotifications();
@@ -1060,7 +1135,7 @@ bool Island::tickContent(double dt) {
         }
         anim = true;
     }
-    for (Spring* s : {&w_, &h_, &radius_, &hover_, &press_, &magnet_, &swipeX_, &swipeY_, &bubbleR_, &bubbleX_, &otherR_, &otherX_, &seekGrow_, &artFade_, &hudLevel_, &bump_,
+    for (Spring* s : {&w_, &h_, &radius_, &hover_, &press_, &magnet_, &swipeX_, &swipeY_, &bubbleR_, &bubbleX_, &otherR_, &otherX_, &outerR_, &seekGrow_, &artFade_, &hudLevel_, &bump_,
                       &btnPress_, &hudOld_, &hudNew_, &titleSwap_, &noticeSwap_})
         anim |= s->step(dt);
     for (auto& g : hotGlow_) anim |= g.step(dt);
@@ -1113,7 +1188,9 @@ bool Island::tickContent(double dt) {
         float others = 0;
         for (const Layer& o : layers_)
             if (&o != &l) others = std::max(others, (float)o.presence.value());
-        const bool clear = others <= gone;
+        const bool clockLayer=(l.view==View::Expanded && (Page(l.sub)==Page::Timer || Page(l.sub)==Page::Stopwatch))
+            || (l.view==View::Compact && (Act(l.sub)==Act::Timer || Act(l.sub)==Act::Stopwatch));
+        const bool clear = others <= (clockLayer?std::min(gone,.025f):gone);
         if (clear && shapeReady && l.presence.target() < 0.5) l.presence.setTarget(1, spring(mo.contentIn));
         else if (!clear && l.presence.target() > 0.5) l.presence.setTarget(0, spring(mo.contentOut));
         anim |= l.presence.target() > 0.5 && l.presence.value() < 0.999;
@@ -1193,7 +1270,7 @@ bool Island::tickContent(double dt) {
         // Таймер: «выбор → идёт» на виду — сменой на месте, иначе сразу
         // [M запись пользователя 04.11: отменили крестиком — уходящая капсула на миг становилась линейкой] Таймер кончился, а его
         // страница ещё уходит, — она так и уходит идущей; выбор — когда страницы не видно
-        const double running = timerTotal_ > 0 || stopwatchOn_ ? 1.0 : 0.0;
+        const double running = timerTotal_ > 0 ? 1.0 : 0.0;
         if (timerMode_.target() != running) {
             const bool onTimer = view_ == View::Expanded && page_ == Page::Timer;
             bool timerShown = false;
@@ -1205,9 +1282,14 @@ bool Island::tickContent(double dt) {
         for (Spring* sp : {&glyphScale_, &glyphAlpha_, &pauseK_, &artPause_, &timerMode_, &startHot_, &pick_}) anim |= sp->step(dt);
         // Смена символа у таймера: пауза ↔ идёт (кнопка в карточке и значок в капсуле)
         {
-            const bool timerRuns = timerTotal_ > 0 || stopwatchOn_;
-            const bool timerPausedNow = timerTotal_ > 0 ? timerPaused_ >= 0 : !stopwatchRunning_;
-            anim |= glyphSwapTick(runGlyph_, timerPausedNow ? 1 : 0, timerRuns && view_ == View::Expanded && page_ == Page::Timer, dt);
+            anim |= glyphSwapTick(runGlyph_, timerPaused_>=0 ? 1 : 0, timerTotal_>0 && view_==View::Expanded && page_==Page::Timer, dt);
+            anim |= glyphSwapTick(watchGlyph_, stopwatchRunning_ ? 0 : 1, stopwatchOn_ && view_==View::Expanded && page_==Page::Stopwatch, dt);
+            const bool precision=stopwatchOn_ && !stopwatchRunning_;
+            const double fine=precision?1.:0.;
+            if(reducedMotion() || view_!=View::Expanded || page_!=Page::Stopwatch) watchPrecision_.snap(fine);
+            else if(watchPrecision_.target()!=fine) watchPrecision_.setTarget(fine,spring(mo.contentIn));
+            anim|=watchPrecision_.step(dt);
+            anim |= watchAnimating();
             anim |= glyphSwapTick(compactTimerGlyph_, timerPaused_ >= 0 ? 1 : 0, view_ == View::Compact && primary() == Act::Timer, dt);
             // Подсказки: Caps Lock вкл ↔ выкл, громкость ↔ «без звука», значок сообщения
             const bool hudShown = view_ == View::Hud && hud_.on;
@@ -1277,7 +1359,7 @@ bool Island::tickContent(double dt) {
     // уведомлениях крутило 240 кадров в секунду впустую]
     // Indeterminate downloads use a paced timer. A download alone must not keep
     // the shell rendering at the display's maximum refresh rate.
-    if (!w_.resting() || !h_.resting() || !bubbleR_.resting() || !bubbleX_.resting() || !otherX_.resting() || !otherR_.resting() || !hover_.resting() || !press_.resting() || !swipeX_.resting() ||
+    if (!w_.resting() || !h_.resting() || !bubbleR_.resting() || !bubbleX_.resting() || !otherX_.resting() || !otherR_.resting() || !outerR_.resting() || !hover_.resting() || !press_.resting() || !swipeX_.resting() ||
         !swipeY_.resting() || !bump_.resting())
         updateHit();
     if (view_ == View::None && isOpen() && h_.resting() && h_.value() < 0.5) {
@@ -1622,7 +1704,7 @@ bool Island::tickRulerGlow(double dt) {
     }
     const ULONGLONG now = GetTickCount64();
     if (rulerNudge_ && pick_.resting() && (double)(now - rulerNudgeAt_) >= mo.tickHold * 1000.0) rulerNudge_ = false;
-    const bool picker = view_ == View::Expanded && page_ == Page::Timer && timerTotal_ <= 0 && !stopwatchOn_;
+    const bool picker = view_ == View::Expanded && page_ == Page::Timer && timerTotal_ <= 0;
     const bool moving = picker && !reducedMotion() && (rulerDrag_ || rulerNudge_);
     const int cur = moving ? (int)std::lround(std::clamp(pick_.value(), 0.0, (double)(n - 1))) : -1;
     bool anim = rulerNudge_;
@@ -1733,6 +1815,7 @@ void Island::mediaCommand(int which) {
 void Island::startTimer(double seconds) {
     if (testMode()) testActions_ += "timer ";
     timerPicker_ = false; // отменили — остров сворачивается (как у Apple), а не возвращается к выбору
+    preferredClock_=Act::Timer;
     timerTotal_ = seconds;
     timerEnd_ = GetTickCount64() + (ULONGLONG)(seconds * 1000.0);
     timerPaused_ = -1;
@@ -1744,20 +1827,25 @@ void Island::testTimer(double seconds) { startTimer(seconds); }
 
 void Island::startStopwatch() {
     if (testMode()) testActions_ += "stopwatch ";
+    preferredClock_=Act::Stopwatch;
+    glyphSwapTick(watchGlyph_,0,false,0);
+    watchPrecision_.snap(0);
     stopwatchOn_ = stopwatchRunning_ = true;
     stopwatchAcc_ = 0;
-    stopwatchStart_ = GetTickCount64();
-    apply();
+    stopwatchStart_ = std::chrono::steady_clock::now();
 }
 
 void Island::stopTimer() {
     timerTotal_ = 0;
+    timerPicker_=false;
     timerPaused_ = -1;
-    KillTimer(inputWindow(), kTimerFinish);
+    if (auto w=inputWindow()) KillTimer(w,kTimerFinish);
     apply();
 }
 
 void Island::finishTimer() {
+    if (auto w=inputWindow()) KillTimer(w,kTimerFinish);
+    timerPicker_=false;
     timerTotal_ = 0;
     timerPaused_ = -1;
     Banner b;
@@ -2560,7 +2648,7 @@ void Island::onMouse(UINT msg, POINT p) {
         if (t.timer) items.push_back(item(L"Таймер", "timer", [this] { openPage(Page::Timer); }));
         if (t.timer) items.push_back(item(L"Секундомер", "stopwatch", [this] { openStopwatch(); }));
         if (hasPage(Page::Downloads)) items.push_back(item(L"Загрузки","arrow.down.circle",[this] {openPage(Page::Downloads);}));
-        if (t.shelf && !shelf_.empty()) items.push_back(item(L"Полка", "tray.and.arrow.down", [this] { openExpanded(Page::Shelf); }));
+        if (t.shelf && shelfAvailable()) items.push_back(item(L"Полка", "tray.and.arrow.down", [this] { openExpanded(Page::Shelf); }));
         if (t.notifications && !history_.empty()) items.push_back(item(L"Уведомления", "bell", [this] { openExpanded(Page::Notices); }));
         if (!items.empty()) items.push_back(MenuItem::sep());
         items.push_back(item(L"Настройки острова…", "gearshape", [this] {
@@ -2580,7 +2668,7 @@ void Island::onMouse(UINT msg, POINT p) {
         GetCursorPos(&c);
         // Над шапкой (переключатель страниц) — листает страницы
         const bool inBand = (float)(c.y - contentRect().top) - topGap() < pageTop();
-        if (view_ == View::Expanded && page_ == Page::Timer && !(timerTotal_ > 0 || stopwatchOn_) && !inBand) {
+        if (view_ == View::Expanded && page_ == Page::Timer && timerTotal_ <= 0 && !inBand) {
             // Выбор времени: колесо крутит линейку — по минуте за щелчок (вниз — больше)
             wheelPick_ += delta;
             const double step = std::trunc(wheelPick_);
@@ -2590,7 +2678,7 @@ void Island::onMouse(UINT msg, POINT p) {
                 nudgeRuler();
                 invalidate();
             }
-        } else if (view_ == View::Expanded && (inBand || page_ == Page::Media || page_ == Page::Timer)) {
+        } else if (view_ == View::Expanded && (inBand || page_ == Page::Media || page_ == Page::Timer || page_==Page::Stopwatch)) {
             // Над шапкой (и на страницах без прокрутки) колесо листает страницы — по целому щелчку
             wheelAcc_ += delta;
             if (std::abs(wheelAcc_) >= 1) {
@@ -2619,7 +2707,7 @@ void Island::onMouse(UINT msg, POINT p) {
             POINT c{};
             GetCursorPos(&c);
             const bool inBand = (float)(c.y - contentRect().top) - topGap() < pageTop();
-            if (page_ == Page::Timer && !(timerTotal_ > 0 || stopwatchOn_) && !inBand) {
+            if (page_ == Page::Timer && timerTotal_ <= 0 && !inBand) {
                 wheelPick_ += (float)p.x / WHEEL_DELTA;
                 const double step = std::trunc(wheelPick_);
                 if (step != 0) {
@@ -2647,7 +2735,7 @@ void Island::onMouse(UINT msg, POINT p) {
     }
 }
 
-void Island::act(const Hit& h, POINT) {
+void Island::act(const Hit& h, POINT p) {
     // Нажатие — только по виду, который уже проявился: во время смены вида кнопки прежнего не срабатывают
     // (Переключатель страниц — в шапке, она не уходит при смене страницы: его нажатия работают и тогда)
     const bool tabLive = h.kind == Hit::Tab && headerShow_.value() > 0.5;
@@ -2687,6 +2775,8 @@ void Island::act(const Hit& h, POINT) {
         invalidate();
         break;
     }
+    case Hit::Board: switchBoard(unsigned(h.index));break;
+    case Hit::ShelfMore: shelfMore(toScreen(float(p.x),float(p.y))); break;
     case Hit::TileClose:
         if (h.index >= 0 && h.index < (int)shelf_.size()) {
             if (testMode() || testMedia_) testActions_ += "untile ";
@@ -2836,25 +2926,27 @@ void Island::act(const Hit& h, POINT) {
                         timerPaused_ = -1;
                     } else {
                         timerPaused_ = timerRemaining();
-                        KillTimer(inputWindow(), kTimerFinish);
+                        if (auto w=inputWindow()) KillTimer(w,kTimerFinish);
                     }
                     apply();
                 } else {
                     stopTimer();
                 }
-            } else if (stopwatchOn_) {
+            }
+            break;
+        case Page::Stopwatch:
+            if (stopwatchOn_) {
                 if (i == 0) {
                     if (stopwatchRunning_) {
                         stopwatchAcc_ = stopwatchElapsed();
                         stopwatchRunning_ = false;
                     } else {
-                        stopwatchStart_ = GetTickCount64();
+                        stopwatchStart_ = std::chrono::steady_clock::now();
                         stopwatchRunning_ = true;
                     }
                 } else {
                     stopwatchOn_ = stopwatchRunning_ = false;
                     stopwatchAcc_ = 0;
-                    timerPicker_ = false; // остановили — как отмена таймера: остров сворачивается
                 }
                 apply();
             }
@@ -2877,23 +2969,20 @@ void Island::act(const Hit& h, POINT) {
         // Двойное нажатие — открыть; Ctrl — добавить к выбору; просто нажатие — выбрать только эту
         const ULONGLONG now = GetTickCount64();
         const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
-        if (!ctrl && lastShelfPath_ == shelf_[h.index].path && now - lastShelfClick_ < GetDoubleClickTime()) {
+        const bool shift=(GetKeyState(VK_SHIFT)&0x8000)!=0;
+        if (!ctrl && !shift && lastShelfPath_ == shelf_[h.index].path && now - lastShelfClick_ < GetDoubleClickTime()) {
             if (testMode()) testActions_ += "open ";
-            if (!shelf_[h.index].missing) {
-                const auto& tile = shelf_[h.index];
-                if (!tile.imageId.empty() && onShelfPreview && (!testMode() || isolatedShelf_)) onShelfPreview(tile.path, tile.name);
-                else if (!testMode()) openShellPath(tile.path);
-            }
+            shelfLaunch(h.index);
             lastShelfPath_.clear();
             break;
         }
         lastShelfClick_ = now;
-        lastShelfPath_ = ctrl ? L"" : shelf_[h.index].path;
-        const bool was = shelf_[h.index].selected;
-        if (!ctrl)
-            for (auto& it : shelf_) it.selected = false;
-        shelf_[h.index].selected = ctrl ? !was : true;
-        invalidate();
+        lastShelfPath_ = ctrl || shift ? L"" : shelf_[h.index].path;
+        selectTile(h.index,ctrl,shift);
+        if(!testMode() && inputWindow()) {
+            SetForegroundWindow(inputWindow());SetFocus(inputWindow());
+            keyboard_=GetFocus()==inputWindow();
+        }
         break;
     }
     case Hit::Row:
@@ -2913,6 +3002,7 @@ bool Island::onKeyMsg(UINT msg, WPARAM wp) {
         return msg == WM_KEYDOWN || msg == WM_CHAR;
     }
     if (msg != WM_KEYDOWN || !expanded_) return false;
+    if(page_==Page::Shelf && shelfKey(UINT(wp))) return true;
     switch (wp) {
     case VK_ESCAPE:
         expanded_ = keyboard_ = false;
@@ -2928,6 +3018,7 @@ bool Island::onKeyMsg(UINT msg, WPARAM wp) {
         return transferKey(UINT(wp));
     case VK_SPACE:
         if (page_ == Page::Media) mediaCommand(1);
+        else if ((page_==Page::Timer && timerTotal_>0) || page_==Page::Stopwatch) act({Hit::Button,0},{});
         return true;
     case VK_DELETE:
         if (page_ == Page::Shelf && !shelfSelection().empty()) shelfAction(4);
@@ -3066,11 +3157,14 @@ void Island::toggleFromKeyboard() {
 void Island::openStopwatch() {
     if (!env_.cfg->theme().island.timer) return;
     if (!stopwatchOn_) startStopwatch();
-    openExpanded(Page::Timer);
+    keyboard_=false;
+    if (suppressed_) apply();
+    else openExpanded(Page::Stopwatch);
 }
 
 void Island::openPage(Page page, bool focus) {
-    if (page == Page::Timer && !(timerTotal_ > 0 || stopwatchOn_)) {
+    if (page==Page::Stopwatch && !stopwatchOn_) {openStopwatch();return;}
+    if (page == Page::Timer && timerTotal_ <= 0) {
         timerPicker_ = true;
         timerMode_.snap(0);
         if (!pickInit_) {
@@ -3087,7 +3181,7 @@ void Island::openPage(Page page, bool focus) {
 void Island::testOpen(View view, Page page) {
     switch (view) {
     case View::Expanded:
-        if (page == Page::Timer) timerPicker_ = true;
+        if (page == Page::Timer && timerTotal_<=0) timerPicker_ = true;
         expanded_ = true;
         dropping_ = false;
         page_ = page;
@@ -3165,6 +3259,7 @@ void Island::setTitleForAccessibility() {
     case View::Compact:
         if (primary() == Act::Media && media_.has) name += L": " + media_.title + (media_.artist.empty() ? L"" : L" — " + media_.artist);
         else if (primary() == Act::Timer) name += L": " + lang::tr(L"Таймер");
+        else if (primary() == Act::Stopwatch) name += L": " + lang::tr(L"Секундомер");
         else if (primary() == Act::Download) name += L": " + lang::tr(L"Загрузка");
         break;
     case View::Banner:
