@@ -168,14 +168,17 @@ bool View::attach() {
     return true;
 }
 
-std::vector<Item> View::items() {
+std::vector<Item> View::items(size_t bound,bool* complete,const std::atomic<bool>* stop) {
+    if(complete) *complete=false;
     std::vector<Item> out;
     if (!folderView_) return out;
     int n = 0;
     if (FAILED(folderView_->ItemCount(SVGIO_ALLVIEW, &n))) return out;
-    const std::vector<int> sel = selection();
+    if(n<0 || (bound && size_t(n)>bound)) return out;
+    const std::vector<int> sel = bound?std::vector<int>{}:selection();
     const int iconPx = info().iconSize;
     for (int i = 0; i < n; ++i) {
+        if(stop && stop->load()) return {};
         Item it;
         it.index = i;
         ComPtr<IShellItem> si;
@@ -203,6 +206,8 @@ std::vector<Item> View::items() {
         }
         out.push_back(std::move(it));
     }
+    if(complete) *complete=out.size()==size_t(n);
+    if(bound) return out;
     // Точные прямоугольники — у самого списка значков (MSAA: дочерний элемент i + 1 — значок i)
     ComPtr<IAccessible> acc;
     if (wins_.list && SUCCEEDED(AccessibleObjectFromWindow(wins_.list, (DWORD)OBJID_CLIENT, IID_PPV_ARGS(&acc)))) {
@@ -745,7 +750,7 @@ int runProbe(const std::wstring& outPath) {
         // прямоугольника MSAA, ответ MSAA, по местам, «горячий» значок списка
         fwprintf(f, L"\n== hit tests (spacing %ld x %ld)\n", vi.spacing.cx, vi.spacing.cy);
         int shown = 0;
-        const bool hover = _wgetenv(L"TAHOE_PROBE_HOVER") != nullptr; // и что подсветит сам список (движение мыши ему одному)
+        const bool hover = GetEnvironmentVariableW(L"TAHOE_PROBE_HOVER",nullptr,0) != 0; // и что подсветит сам список (движение мыши ему одному)
         for (const Item& it : v.items()) {
             const RECT r = v.itemRect(it.index);
             if (r.right <= r.left) continue;

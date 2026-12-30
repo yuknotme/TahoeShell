@@ -336,7 +336,11 @@ std::vector<MenuItem> DesktopMenu::build(const Context& c) {
             }));
         m.push_back(item(L"Сменить обои…", "", [] { openShellPath(L"ms-settings:personalization-background"); }));
         // «Виджеты» Windows — Win+W (панель виджетов, там же их добавляют и убирают)
-        if (c.widgets) m.push_back(item(L"Изменить виджеты…", "", [] { sendKeys(parseKeys(L"Win+W")); }));
+        if(boardOptions) {
+            auto extra=boardOptions();
+            m.insert(m.end(),extra.begin(),extra.end());
+        }
+        if (c.widgets) m.push_back(item(L"Виджеты Windows…", "", [] { sendKeys(parseKeys(L"Win+W")); }));
         m.push_back(MenuItem::sep());
         // «Сортировать» — порядок держится (автоупорядочивание Windows); «не выбрано» — значки где положили
         std::vector<MenuItem> sort;

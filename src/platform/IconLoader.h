@@ -28,6 +28,8 @@ public:
     // типа файла по расширению), "stock:shield" — щит UAC, "shelf:<путь>" — фото с полки через WIC
     uint64_t request(const std::wstring& source, int size = 256);
     // Вызывать из UI-потока по WM_APP_ICON_READY
+    // Drop just this subscriber. Other clients of the same decode keep their result.
+    void cancel(uint64_t requestId);
     void deliver(const Callback& cb);
 
     static IconImage loadNow(const std::wstring& source, int size, const std::wstring& packDir);

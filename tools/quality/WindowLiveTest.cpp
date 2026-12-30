@@ -252,6 +252,7 @@ struct MenuBarTestPeer {
 #include "PointerFixture.h"
 #include "CommandFixture.h"
 #include "MissionFixture.h"
+#include "DesktopFixture.h"
 #include "CaptureFixture.h"
 namespace tahoe::prefs { Page runtimePage(const Ctx&,const RuntimeMetrics&); }
 #include "ShellFlowFixture.h"
@@ -312,7 +313,7 @@ static void settingsUI(Device& dev, prefs::Registry& registry, const std::wstrin
         check(w.create(env,m),"PrefsWindow surfaces");
         w.ignoreRealMouse(true);
         w.setActiveForTest(true);
-        for (const auto& target : {std::pair{"dock","window.closeStyle"},std::pair{"island","island.steam"},std::pair{"menubar","stats.argus"},std::pair{"general/runtime","runtime.refresh"}}) {
+        for (const auto& target : {std::pair{"dock","window.closeStyle"},std::pair{"island","island.steam"},std::pair{"menubar","stats.argus"},std::pair{"general/runtime","runtime.refresh"},std::pair{"dock/board","board.widgets"}}) {
             w.navigate(target.first,false);
             w.testReveal(target.second);
             for (int i=0;i<90;++i) w.tick(1.0/60);
@@ -320,7 +321,7 @@ static void settingsUI(Device& dev, prefs::Registry& registry, const std::wstrin
             check(w.testFind(target.second,row) && w.testFindControl(target.second,ctrl),"row and control rendered");
             check(ctrl.w>0 && ctrl.h>0 && ctrl.x>=row.x-1 && ctrl.x+ctrl.w<=row.x+row.w+1 &&
                   ctrl.cy()>=row.y-1 && ctrl.cy()<=row.y+row.h+1 && ctrl.y>=0 && ctrl.y+ctrl.h<=w.testHeight()+1,"selector inside row");
-            const auto path=testData+L"\\"+(std::string(target.first)=="general/runtime"?std::wstring(L"runtime"):widen(target.first))+L"-"+std::to_wstring(dpi[variant])+L".png";
+            const auto path=testData+L"\\"+(std::string(target.first)=="general/runtime"?std::wstring(L"runtime"):std::string(target.first)=="dock/board"?std::wstring(L"board"):widen(target.first))+L"-"+std::to_wstring(dpi[variant])+L".png";
             bool done=false;
             w.requestSnapshot(path,[&]{done=true;});
             for (int i=0;!done && i<100;++i) {
@@ -564,6 +565,37 @@ static int run(const std::wstring& config, bool live) {
         }
         check(cfg.theme().mission==Theme::Mission{},"MC preferences round-trip");
     }
+    {
+        auto item=[&](std::string key) {
+            auto page=reg.pages.at("dock/board")(context);
+            for(auto& group:page.groups) for(auto& row:group.rows) if(row.id=="board."+key) return row;
+            check(false,"board control missing");return prefs::Row{};
+        };
+        auto initial=cfg.theme().board;
+        check(!initial.anyWidgets() && !initial.stacks && !initial.useWeather() &&
+              !item("forecast").enabled && !item("group").enabled && !item("wall").enabled,"board defaults and gated choices");
+        for(auto name:{"widgets","stacks","clock","calendar","battery","weather","media","system","locked"}) {
+            auto row=item(name);
+            check(row.enabled && row.get && row.set,"board switches usable");
+            const bool prior=row.get();
+            for(bool on:{!prior,prior}) {
+                item(name).set(on);
+                check(cfg.load(config) && item(name).get()==on && !cfg.theme().dock.showDots && !cfg.theme().island.enabled,"board toggle persistent and isolated");
+            }
+        }
+        item("stacks").set(true);
+        check(cfg.load(config) && item("group").enabled && item("wall").enabled,"board stacks unlock wall and groups");
+        for(auto [id,v]:{std::pair{"group","date"},{"wall","sky"},{"look","color"},{"anchor","right"},{"size","large"}}) {
+            auto r=item(id);check(r.choose && r.choice,"board picker callbacks");
+            r.choose(v);check(cfg.load(config) && item(id).choice()==v,"board persisted picker");
+        }
+        cfg.setUser("theme.board.city",Json("Paris"));
+        check(cfg.load(config) && item("forecast").enabled && !cfg.theme().board.useWeather(),"board city alone makes no requests");
+        item("forecast").set(true);item("widgets").set(true);item("weather").set(true);
+        check(cfg.load(config) && cfg.theme().board.useWeather(),"board explicit opt-in");
+        cfg.setUser("theme.board",Json::object());
+        check(cfg.load(config) && cfg.theme().board==initial,"board defaults recovered");
+    }
     auto getPicker = [&] {
         prefs::Row result;
         int n = 0;
@@ -633,6 +665,7 @@ static int run(const std::wstring& config, bool live) {
     check(RegisterClassW(&wc) != 0, "fixture class");
     Device dev;
     check(dev.create(), "graphics device");
+    if(GetEnvironmentVariableW(L"TAHOE_TEST_DESKTOP_ONLY",nullptr,0)) {DesktopTestPeer::run(dev,cfg);return 0;}
     if(GetEnvironmentVariableW(L"TAHOE_TEST_MISSION_ONLY",nullptr,0)) {MissionTestPeer::run(dev,cfg);return 0;}
     if(GetEnvironmentVariableW(L"TAHOE_TEST_COMMAND_ONLY",nullptr,0)) {CommandTestPeer::run(dev,cfg);return 0;}
     if(GetEnvironmentVariableW(L"TAHOE_TEST_SHELF_ONLY",nullptr,0)) {ShelfTestPeer::run(dev,cfg);return 0;}
@@ -719,6 +752,7 @@ static int run(const std::wstring& config, bool live) {
     PointerTestPeer::run(dev,cfg);
     CommandTestPeer::run(dev,cfg);
     MissionTestPeer::run(dev,cfg);
+    DesktopTestPeer::run(dev,cfg);
     MenuBarTestPeer::run(dev,cfg,config);
     transferfixture::run();
     IslandActivityPeer::run(dev,cfg);

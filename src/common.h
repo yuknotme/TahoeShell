@@ -108,6 +108,8 @@ enum : UINT {
     WM_APP_SHELF_EXPORT,    // очередь готовых копий
     WM_APP_MENU_POINTER,    // software mouse inside a TahoeShell menu
     WM_APP_SPOT_QUERY,      // bounded local file queries, tags and workflows
+    WM_APP_BOARD_CHANGED,   // invalidation from the desktop namespace
+    WM_APP_BOARD_SETTINGS,  // apply preferences outside the input callback
 };
 
 // Mark only this shell's own compatibility replays. The Windows injected flag

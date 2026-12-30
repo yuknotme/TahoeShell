@@ -1,4 +1,5 @@
 #include "platform/IconLoader.h"
+#include "platform/LocalPreview.h"
 #include "platform/ShelfImage.h"
 #include "core/Log.h"
 #include "core/Paths.h"
@@ -185,6 +186,12 @@ IconImage IconLoader::loadNow(const std::wstring& source, int size, const std::w
         }
         return img;
     }
+    if (source.starts_with(L"preview:") || source.starts_with(L"fileicon:")) {
+        const bool photo = source.starts_with(L"preview:");
+        const auto path = source.substr(photo ? 8 : 9);
+        if (!preview::accessible(path)) return {};
+        return loadNow(photo ? L"thumb:" + path : path, size, {});
+    }
     if (source.rfind(L"thumb:", 0) == 0) {
         IconImage img;
         ComPtr<IShellItemImageFactory> f;
@@ -288,7 +295,7 @@ uint64_t IconLoader::request(const std::wstring& source, int size) {
     // Один путь/размер запрашивают одновременно панель, несколько Dock и поиск.
     // Декодируем единожды, но каждое окно получит собственный номер ответа.
     auto match = [&](const Entry& e) {
-        if (!e || size != e->size || source != e->source) return false;
+        if (!e || e->ids.empty() || size != e->size || source != e->source) return false;
         e->ids.push_back(id);
         ++q->outstanding;
         return true;
@@ -303,6 +310,33 @@ uint64_t IconLoader::request(const std::wstring& source, int size) {
     q->jobs.push_back(std::make_shared<Job>(Job{source,size,{id},{}}));
     ++q->outstanding;
     return id;
+}
+
+void IconLoader::cancel(uint64_t id) {
+    auto q = queue_;
+    if (!q || !id) return;
+    std::lock_guard lock(q->mutex);
+    auto remove = [&](const Entry& job) {
+        if (!job) return false;
+        auto pos = std::find(job->ids.begin(), job->ids.end(), id);
+        if (pos == job->ids.end()) return false;
+        job->ids.erase(pos);
+        --q->outstanding;
+        return true;
+    };
+    // The worker may be decoding q->active outside this lock. Never touch its pixels here.
+    if (remove(q->active)) return;
+    for (auto* queue : { &q->jobs, &q->done }) {
+        for (auto it = queue->begin(); it != queue->end(); ++it) {
+            if (!remove(*it)) continue;
+            if ((*it)->ids.empty()) {
+                if (queue == &q->done) q->bytes -= (*it)->image.pixels.size();
+                queue->erase(it);
+                q->cv.notify_one();
+            }
+            return;
+        }
+    }
 }
 
 void IconLoader::deliver(const Callback& cb) {
@@ -327,8 +361,8 @@ void IconLoader::deliver(const Callback& cb) {
 void IconLoader::pump(const std::shared_ptr<Queue>& q) {
     std::unique_lock lock(q->mutex);
     while (!q->quit && !q->jobs.empty()) {
-        q->cv.wait(lock,[&] { return q->quit || (q->bytes < (8u<<20) && q->done.size() < 64); });
-        if (q->quit) break;
+        q->cv.wait(lock,[&] { return q->quit || q->jobs.empty() || (q->bytes < (8u<<20) && q->done.size() < 64); });
+        if (q->quit || q->jobs.empty()) break;
         auto job = q->active = std::move(q->jobs.front());
         q->jobs.pop_front();
         lock.unlock();
@@ -336,6 +370,7 @@ void IconLoader::pump(const std::shared_ptr<Queue>& q) {
         lock.lock();
         q->active.reset();
         if (q->quit) break;
+        if (job->ids.empty()) continue;
         q->bytes += job->image.pixels.size();
         q->done.push_back(job);
         // Только одно сообщение для всей партии. Если очередь Windows заполнена,

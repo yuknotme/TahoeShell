@@ -186,6 +186,43 @@ struct IconLoaderTestPeer {
             Sleep(2);
         }
         check(delivered==90,"multiple delivery batches");
+        auto cancel=icons.request(png,50), keep=icons.request(png,50);
+        check(cancel && keep && icons.worker_->waitIdle(2s),"cancellable completed work");
+        icons.cancel(cancel);icons.cancel(cancel);icons.cancel(0);
+        delivered=0;
+        icons.deliver([&](auto id,IconImage image){
+            check(id==keep && image.valid(),"cancel retains other subscriber");++delivered;
+        });
+        check(delivered==1,"one remaining icon subscriber");
+        for(int i=0;i<180;++i) {
+            auto id=icons.request(png,16+i);
+            check(id!=0,"pending icon before cancellation");
+            ids.insert(id);
+        }
+        {
+            auto t=GetTickCount64();bool full=false;
+            while(!full && GetTickCount64()-t<4000) {
+                Sleep(2);
+                std::lock_guard hold(icons.queue_->mutex);
+                full=icons.queue_->done.size()==64 && !icons.queue_->jobs.empty();
+            }
+            check(full,"worker wait on full result queue");
+        }
+        for(auto id:ids) icons.cancel(id);
+        check(icons.worker_->waitIdle(4s),"cancel while worker backpressured");
+        {
+            std::lock_guard hold(icons.queue_->mutex);
+            auto& queue=*icons.queue_;
+            check(queue.jobs.empty() && queue.done.empty() && !queue.active && !queue.bytes && !queue.outstanding,
+                "cancel releases pending images and subscription budget");
+        }
+        ids.clear();
+        for(int i=0;i<2000;++i) {
+            auto id=icons.request(png,16+i%96);icons.cancel(id);
+            check(id!=0,"rapidly replaced preview");
+        }
+        check(icons.worker_->waitIdle(4s),"fast scrolling idle");
+        icons.deliver([&](auto,IconImage){check(false,"canceled results not delivered");});
         icons.stop();
         check(!icons.request(png,64),"no work after close");
         icons.start(window,{});

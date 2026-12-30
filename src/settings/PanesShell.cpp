@@ -240,12 +240,14 @@ void missionShortcutsSheet(const Ctx& c) {
 
 } // namespace
 
+void registerDesktopBoard(Registry& r);
 void registerShellPanes(Registry& r) {
+    registerDesktopBoard(r);
     // ───────────── Рабочий стол и Dock ─────────────
     // [M] s8 #15240–18630 (тёмное): «Панель Dock» — ползунки размера и увеличения, расположение, анимация, двойное нажатие
     // на заголовок, «в значок приложения»; автоскрытие, анимация запуска, индикаторы; «Рабочий стол и Постановщик»;
     // браузер; «Окна» (плитки); «Mission Control»; внизу «Активные углы…» и «?». Чего у Windows нет (Постановщик,
-    // виджеты, вкладки документов, Spaces) — строк нет (docs/architecture.md → «Отличия от macOS»)
+    // вкладки документов, Spaces) — строк нет (docs/architecture.md → «Отличия от macOS»)
     r.page("dock", [](const Ctx& c) {
         const Theme& th = c.theme();
         const Motion& mo = c.motion();
@@ -461,6 +463,8 @@ void registerShellPanes(Registry& r) {
                 win::setRegDword(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", L"HideIcons", on ? 0 : 1);
         }};
         items.keywords = {"значки рабочего стола", "icons"};
+        auto boardSettings=nav("desktop.board",L"Стопки и виджеты",icon("rectangle.3.group",tint::indigo),"dock/board");
+        boardSettings.keywords={"стопки","виджеты","погода","динамические обои","stacks","widgets","weather"};
         // [M] s8: «Показывать Рабочий стол при нажатии на обои — Всегда / Только в Постановщике»; Постановщика нет —
         // второе значение честно «Никогда». Щелчок по обоям — Win+D (окна уходят, повторный щелчок их возвращает)
         Row reveal = popup("desktop.reveal", L"Показывать Рабочий стол при нажатии на обои", {opt("always", L"Всегда"), opt("never", L"Никогда")},
@@ -470,7 +474,7 @@ void registerShellPanes(Registry& r) {
                            L"возвращает окна.");
         reveal.keywords = {"обои", "показать рабочий стол", "win+d"};
         p.groups.push_back(group(
-            {items, reveal,
+            {items, boardSettings, reveal,
              toggle("desktop.menu", L"Меню рабочего стола в стиле macOS", [&th] { return th.desktopMenu; },
                     [c](bool on) { c.setUser("theme.desktopMenu", Json(on)); },
                     L"Правый клик по рабочему столу и значкам открывает меню Finder. Полное меню Windows — в его пункте «Показать "

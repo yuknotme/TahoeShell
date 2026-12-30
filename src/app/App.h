@@ -29,6 +29,7 @@
 #include "ui/ControlCenter.h"
 #include "ui/ControlGallery.h"
 #include "ui/DesktopMenu.h"
+#include "ui/DesktopBoard.h"
 #include "ui/InfoWindow.h"
 #include "ui/PinnedShot.h"
 #include "ui/AboutWindow.h"
@@ -175,6 +176,10 @@ private:
     void wallpaperClick(POINT pt);
     void missionShortcut(int action);
     void bindMission();
+    void bindBoard();
+    void syncBoard();
+    DesktopBoard board_;
+    std::vector<std::pair<std::string,Json>> boardPending_;
     void toggleMission();
     std::vector<overview::Source> missionList() const;
     bool missionCommand(const MissionControl::Command& command);

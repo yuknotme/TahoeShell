@@ -64,7 +64,7 @@ public:
     bool ok() const { return (bool)folderView_; }
     const Windows& windows() const { return wins_; }
 
-    std::vector<Item> items();
+    std::vector<Item> items(size_t bound=0,bool* complete=nullptr,const std::atomic<bool>* stop=nullptr);
     Item item(int index);                      // один значок (без места на экране)
     PITEMID_CHILD pidlOf(const std::wstring& path); // значок файла рабочего стола; освободить CoTaskMemFree
     bool renamePidl(PCUITEMID_CHILD pidl);

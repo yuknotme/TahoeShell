@@ -401,6 +401,7 @@ bool Config::load(const std::wstring& dir) {
         for (const auto& [model, file] : t["colorProfiles"].fields())
             if (file.isString() && !file.str().empty()) th.colorProfiles.emplace_back(widen(model), widen(file.str()));
         th.titleDoubleClick = t["titleDoubleClick"].str("zoom");
+        th.board=board::Options::parse(t["board"]);
         {
             static const char* names[3] = {"missionControl", "appWindows", "desktop"};
             const auto& view=t["mission"];

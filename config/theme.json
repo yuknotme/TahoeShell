@@ -43,6 +43,12 @@
   // Правый клик по рабочему столу — меню Finder из macOS Tahoe (ui/DesktopMenu) вместо меню Windows; всё меню Windows —
   // в подменю «Меню Windows», Shift+правый клик — меню Windows как было. false — как в Windows
   "desktopMenu": true,
+  "board": {
+    "stacks": false, "group": "kind", "wall": "system",
+    "widgets": false, "anchor": "left", "look": "auto", "size": "normal", "locked": false,
+    "clock": true, "calendar": true, "media": false, "system": false, "battery": false, "weather": false,
+    "forecast": false, "city": "", "layout": []
+  },
   // «Рабочий стол и Dock» → «Окна» (Системные настройки). Двойное нажатие на строку заголовка окна: "zoom" — развернуть
   // (как Windows, «Увеличить окно» Mac), "fill" — заполнить экран без разворачивания (повторно — прежний размер),
   // "minimize" — убрать в Dock, "none" — ничего

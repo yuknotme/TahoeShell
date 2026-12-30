@@ -210,6 +210,8 @@ TahoeShell — нативная замена панели задач Windows 11 
 
 ## 4. Журнал сессий
 
+- **30.12.2026, v288.** В `theme.board` появились обратимые стопки, шесть виджетов и фон «Залив». Код в DesktopActions, DesktopBoard, DesktopDraw, DesktopLayout, DesktopFeed и DesktopWeather. Опции выключены до выбора пользователя. При нехватке памяти, блокировке и смене дисплеев поверхности снимаются. Эскизы загружаются только для видимой страницы, IconLoader.cancel снимает отдельную подписку. См. [v288](docs/v288.md) и DesktopFixture.
+
 - **30.12.2026, v287.** Mission Control из CC, Spotlight, углов и назначений. ui/MissionControl, core/MissionLayout, app/MissionActions, platform/MissionPlacement. App Exposé освобождает буфер при закрытии. Детали и границы проверок в [docs/v287.md](docs/v287.md).
 
 - **30.12.2026, v286.** После стабильной v285 добавлены Spotlight с командами и сценариями, подтверждения с повторной проверкой цели, Quick Look, полка и девять тегов из меню, календарные запросы и история вычислений. Файлы состояния file-tags.json и spotlight-workflows.json. Тесты используют изолированную папку и имитацию системных действий. См. docs/v286.md и tools/quality/CommandFixture.h.

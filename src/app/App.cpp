@@ -195,6 +195,7 @@ void App::createDisplays(std::vector<MonitorInfo> monitors) {
 }
 
 void App::destroyDisplays() {
+    board_.stop();
     finishEditingControls();
     menus_.forgetBackdrops();
     cc_.forgetBackdrops();
@@ -317,6 +318,7 @@ void App::checkMonitors(bool force) {
     for (auto& w : pins_) rebind(*w);
     old.clear(); // старые захваты — после того как Dock переключился на новые
     displayUpdating_ = false;
+    syncBoard();
     menuWindow_ = nullptr;
     updateAppMenus(GetForegroundWindow());
     refreshKeyboardLayout(true);
@@ -1089,6 +1091,7 @@ bool App::init() {
         };
         expose_.init(std::move(ee));
         bindMission();
+        bindBoard();
     }
     viewOptions_.init(popupEnv);
     viewOptions_.onSort = [this](desk::SortKey k) { desktopMenu_.setSort(k, true); };
@@ -1353,6 +1356,7 @@ bool App::init() {
     };
     tracker_.onForeground = [this](HWND h) {
         if (displayUpdating_) return;
+        board_.wake();
         refreshKeyboardLayout();
         // Dock и строка меню — наверху слоя «поверх всех»: опустил ли их кто-то под обычные окна (keepTopmost)
         forDocks([](Dock& d) { d.keepOnTop(); });
@@ -1394,6 +1398,7 @@ bool App::init() {
     // во время запуска, догоняем сразу
     ready_ = true;
     checkMonitors();
+    syncBoard();
     watchFiles();
     if (!opts_.snapshotPath.empty()) SetTimer(wnd_, kTimerSnapshot, 3000, nullptr);
     if (opts_.islandDemo) {
@@ -1486,6 +1491,7 @@ void App::shutdown() {
     // Смена экранов и настроек во время выхода — не наша забота: вложенный WM_SETTINGCHANGE (его шлёт Проводник прямо
     // внутри возврата панели задач ниже) пересоздавал бы строки меню и сверял резервы места уходящих окон
     ready_ = false;
+    board_.stop();boardPending_.clear();
     UnregisterHotKey(wnd_, kHotkeyQuit);
     UnregisterHotKey(wnd_, kHotkeyRestart);
     UnregisterHotKey(wnd_, kHotkeySpotlight);
@@ -1611,6 +1617,7 @@ void App::setSessionLocked(bool locked) {
     captures_.suspend(locked);
     if (!ready_ || quitting_) return;
     if (locked) {
+        board_.stop();boardPending_.clear();
         island_.shelfLocked();
         if (spotlight_.isOpen()) spotlight_.hide(false);
         spotlight_.clearPrivate();
@@ -1635,6 +1642,7 @@ void App::setSessionLocked(bool locked) {
                 b->start(dev_,monitors_[i].handle,wnd_,WPARAM(i),monitors_[i].primary?0:100);
         }
         trimIdle_=false;
+        syncBoard();
         armActive(GetForegroundWindow());
         updateLayers();
         requestFrame();
@@ -1893,6 +1901,7 @@ void App::reloadConfig() {
     cc_.layoutChanged(); // набор модулей могли сменить (настройки, user.json)
     spotlight_.syncTools();
     mission_.refreshPreferences();
+    syncBoard();
     spotlight_.setQuickKeys(cfg_.theme().spotlight.quickKeys); // быстрые клавиши действий (могли поменять в user.json)
     gallery_.refresh();
     InputHooks::get().setDesktopMenu(cfg_.theme().desktopMenu);
@@ -3170,6 +3179,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_APP_MEDIA:
         if (media_.consumeTimelineOnly()) { island_.mediaChanged(true); return 0; }
+        board_.updateMedia();
         island_.mediaChanged(false); // только положение в треке — оно нужно одному «Острову»
         InputHooks::get().setMediaSession(media_.state().has); // клавиши музыки — оболочке, пока есть что переключать
         cc_.mediaChanged();
@@ -3301,7 +3311,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         icons_.deliver([this](uint64_t id, IconImage img) {
             bool dock = false;
             forDocks([&](Dock& d) { dock = dock || d.onIconReady(id, img); });
-            if (!dock && !mission_.iconReady(id,img) && !island_.iconReady(id,img) && !stack_.onIconReady(id,img) && !cc_.onIconReady(id,img)) spotlight_.onIconReady(id,img);
+            if (!dock && !board_.iconReady(id,img) && !mission_.iconReady(id,img) && !island_.iconReady(id,img) && !stack_.onIconReady(id,img) && !cc_.onIconReady(id,img)) spotlight_.onIconReady(id,img);
         });
         return 0;
     case WM_HOTKEY:
@@ -3310,7 +3320,20 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == kHotkeySpotlight || wp == kHotkeySpotlightAlt) toggleSpotlight();
         if (wp == kHotkeyIsland) island_.toggleFromKeyboard();
         return 0;
+    case WM_APP_BOARD_CHANGED: {
+        PIDLIST_ABSOLUTE* pidls=nullptr;LONG change=0;
+        if(auto lock=SHChangeNotification_Lock((HANDLE)wp,DWORD(lp),&pidls,&change)) SHChangeNotification_Unlock(lock);
+        board_.refreshFiles();return 0;
+    }
+    case WM_APP_BOARD_SETTINGS:
+        if(!boardPending_.empty() && ready_ && !sessionLocked_ && !quitting_ && systemTouchAllowed()) {
+            auto pending=std::move(boardPending_);boardPending_.clear();
+            for(auto& [key,value]:pending) cfg_.setUser(key,std::move(value));
+            reloadConfig();
+        }
+        return 0;
     case WM_TIMER:
+        if(wp==DesktopBoard::timer) {if(ready_ && !displayUpdating_ && !sessionLocked_ && !quitting_) board_.service();return 0;}
         if(wp==kTimerSearchPower) {searchPowerDue();return 0;}
         if(wp==kTimerAttached || wp==kTimerAttachedLate) {
             KillTimer(wnd_,wp);
@@ -3775,6 +3798,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         // остального: резервы строки меню и Dock считаются по рабочей области без места панели
         taskbar_.enforceAutoHide(lp ? narrow(reinterpret_cast<const wchar_t*>(lp)).c_str() : "settings changed");
         if (wp == SPI_SETDESKWALLPAPER) {
+            board_.wallpaperChanged();
             for (auto& b : backdrops_) {
                 b->reloadWallpaper();
                 b->update();
@@ -3885,6 +3909,7 @@ int App::run(const AppOptions& opts) {
             const bool low=memory_.constrained();
             TLOG("app: available physical memory %s",low?"low":"recovered");
             captures_.conserve(low);
+            syncBoard();
             if (low) {
                 previewWarm_.clear();
                 forDocks([](Dock& d) { d.releaseFrameCache(); });

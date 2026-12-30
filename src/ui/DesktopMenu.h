@@ -45,6 +45,7 @@ public:
     std::function<void()> onViewOptions;                                      // «Показать параметры вида»
     std::function<void(const std::vector<std::wstring>& parsing)> onQuickLook; // «Быстрый просмотр»
 
+    std::function<std::vector<MenuItem>()> boardOptions;
     void init(const Env& env);
     void shutdown();
     // Правый клик по рабочему столу (из хука): выделить, как Windows, и открыть меню. keyboard — клавиша меню или

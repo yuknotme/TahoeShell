@@ -1,6 +1,7 @@
 #pragma once
 #include "common.h"
 #include "core/Json.h"
+#include "core/DesktopLayout.h"
 #include "core/CloseMotion.h"
 #include "core/MotionPaths.h"
 #include "core/ImmersiveInsets.h"
@@ -1375,6 +1376,7 @@ struct Theme {
     // [M] «Непрерывные» углы скруглённых прямоугольников Tahoe: показатель суперэллипса (2 — обычная дуга)
     float cornerExponent = 2.6f;
     float scrollLine = 20.0f;   // pt на одну «строку» прокрутки колесом (строк за щелчок — из настроек Windows)
+    board::Options board;
     bool desktopMenu = true;    // правый клик по рабочему столу — меню Finder вместо меню Windows
     // «Рабочий стол и Dock» (Системные настройки): двойное нажатие на строку заголовка окна — "zoom" (развернуть, как
     // Windows), "fill" (заполнить экран), "minimize" (убрать в Dock), "none"; нажатие на обои открывает рабочий стол;

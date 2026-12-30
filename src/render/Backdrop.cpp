@@ -907,6 +907,7 @@ void Backdrop::reloadWallpaper() {
     if (impl_->wallpaper) impl_->buildWallpaper();
 }
 
+ID3D11Texture2D* Backdrop::wallpaperTexture() const {return impl_?impl_->wallTex.Get():nullptr;}
 bool Backdrop::wallpaperMode() const { return impl_->wallpaper; }
 Backdrop::~Backdrop() { stop(); }
 

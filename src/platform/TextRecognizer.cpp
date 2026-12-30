@@ -172,9 +172,9 @@ TextScan recognizeTextNow(const uint8_t* bgra, UINT w, UINT h, float upscale) {
                 // Строка в основном латиницей (слова с латинскими буквами, цифры не считаются) — и «похожие» кириллические слова
                 // берём у английского
                 size_t latin = 0, cyr = 0;
-                for (const TextWord& w : l.words) {
-                    if (hasCyrillic(w.text)) ++cyr;
-                    else if (std::any_of(w.text.begin(), w.text.end(), [](wchar_t c) { return (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z'); })) ++latin;
+                for (const TextWord& word : l.words) {
+                    if (hasCyrillic(word.text)) ++cyr;
+                    else if (std::any_of(word.text.begin(), word.text.end(), [](wchar_t c) { return (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z'); })) ++latin;
                 }
                 const bool latinLine = latin > cyr;
                 for (TextWord& word : l.words) {

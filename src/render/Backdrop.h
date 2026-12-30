@@ -56,6 +56,7 @@ public:
     std::vector<HWND> neededWindows() const;                  // окна под областями стекла — их захваты нужны
     bool compositeMode() const;
     void reloadWallpaper(); // обои сменились (WM_SETTINGCHANGE)
+    ID3D11Texture2D* wallpaperTexture() const;
     bool wallpaperMode() const;
     // Кусок последнего кадра экрана (только живой захват монитора), уменьшенный до maxSide px
     bool readScreen(const RECT& screenRect, int maxSide, IconImage& out) const;
