@@ -22,6 +22,7 @@ struct RecordRequest {
 struct RecordResult {
     std::wstring path;
     bool ok = false;
+    bool limited = false;        // кодировщик отстал или система приостанавливалась
     bool cancelled = false;      // cancel(): файла нет
     std::wstring error;          // что не вышло — по-русски (журнал)
     double seconds = 0;          // длина записи
@@ -44,6 +45,8 @@ public:
     void cancel();        // закончить без файла (недописанный файл удаляется); результат — сообщением с cancelled
     // Закончить и дождаться, пока файл допишется (не дольше timeoutMs): выход оболочки во время записи — запись не пропадает
     void finish(DWORD timeoutMs);
+    std::unique_ptr<RecordResult> takeResult();
+    bool busy() const;
     bool running() const; // идёт (от start до stop/cancel)
     double elapsed() const; // секунд с начала записи (0 — не идёт)
 

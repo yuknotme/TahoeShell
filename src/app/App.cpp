@@ -3,6 +3,7 @@
 #include "core/Lang.h"
 #include "core/Log.h"
 #include "core/Stats.h"
+#include "core/Version.h"
 #include "core/Paths.h"
 #include "design/Design.h"
 #include "platform/AppCategories.h"
@@ -60,6 +61,7 @@ constexpr UINT_PTR kTimerAppBarCheck = 12;
 constexpr UINT_PTR kTimerCapturePrune = 46;
 constexpr UINT_PTR kTimerLayoutLabel = 47; // выбор из меню асинхронный, приложение вправе отказать
 constexpr UINT_PTR kTimerDisplays = 48;
+constexpr UINT_PTR kTimerUserFile = 49;
 constexpr UINT kDisplaySettleMs = 160; // пачка WM_DISPLAYCHANGE / WM_DPICHANGED при выходе из игры
 constexpr UINT kAppBarCheckMs = 1500;
 // Свёрнутое мимо Dock окно получает миниатюру-заглушку не сразу: свёрнутое у нас за это время получит настоящую
@@ -135,7 +137,7 @@ void App::createDisplays(std::vector<MonitorInfo> monitors) {
                 b->startWallpaper(dev_, monitors_[i].handle, monitors_[i].rect);
         } else {
             // Там, где нет Dock, фон нужен только для цвета текста строки меню — хватит 10 кадров в секунду
-            b->start(dev_, monitors_[i].handle, wnd_, (WPARAM)i, monitors_[i].primary ? 0 : 100);
+            if (!sessionLocked_) b->start(dev_, monitors_[i].handle, wnd_, (WPARAM)i, monitors_[i].primary ? 0 : 100);
         }
         backdrops_.push_back(std::move(b));
     }
@@ -570,6 +572,7 @@ void App::adoptMinimized() {
 }
 
 void App::armActive(HWND window) {
+    if (sessionLocked_ || memory_.constrained()) window=nullptr;
     Dock& owner = extraDocks_.empty() || !window ? dock_ : dockOn(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST));
     forDocks([&owner](Dock& d) {
         if (&d != &owner) d.armMinimize(nullptr);
@@ -815,6 +818,7 @@ bool App::init() {
     wnd_ = CreateWindowExW(WS_EX_TOOLWINDOW, kAppClass, L"TahoeShell", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, inst, nullptr);
     if (!wnd_) return false;
     taskbarCreatedMsg_ = RegisterWindowMessageW(L"TaskbarCreated");
+    safeUpdateMsg_=RegisterWindowMessageW(L"TahoeShell.SafeUpdate.v1");
     gate_.create([this](HWND w, bool foreign) { return onMinimizing(w, foreign); });
     gate_.onTransition = [this](HWND w, LPARAM what) { return onWindowTransition(w, what); };
     gate_.onCaptureKey = [this](WPARAM what, LPARAM vk) { captureKey(what, vk); };
@@ -840,6 +844,12 @@ bool App::init() {
     dev_.lostNotify = wnd_;
     dev_.commitNotify = wnd_; // кадры окон — одним Commit в конце кадра (render/Surface)
     transition_.init(dev_, cfg_, [this] { requestFrame(); });
+    transition_.setReport([this](CloseResult result) { publishMotion(result); });
+    publishMotion(CloseResult::Ready);
+    transition_.setStillFrame([this](HWND h, const RECT& window, const RECT& visible) {
+        if (quitting_ || sessionLocked_ || displayUpdating_ || !capture::visible()) return ComPtr<ID3D11Texture2D>{};
+        return captures_.stillFrame(h,window,visible);
+    });
     transition_.setCapture([this](HWND h) { captures_.want(h); }, [this](HWND h) -> uint64_t {
         const WindowCapture* c = captures_.get(h);
         return c ? c->frameCount() : 0;
@@ -863,6 +873,7 @@ bool App::init() {
     hookExplorerShow();
 
     clock_.start();
+    memory_.start();
     provider_.load(opts_.configDir, &cfg_, &tracker_);
     // Строка меню программы пришла через UI Automation позже — заголовки заново (открытое меню не трогаем)
     provider_.setRefresh([this](HWND hwnd) {
@@ -929,9 +940,9 @@ bool App::init() {
     cc_.colorManaged = true;
     search_.start(wnd_);
     syncAppStoreIcons();
-    clipboard_.start(wnd_);
+    if (systemTouchAllowed()) clipboard_.start(wnd_);
     spotlight_.init(popupEnv);
-    spotlight_.setServices(&search_, &icons_, &clipboard_, wnd_);
+    spotlight_.setServices(&search_, &icons_, systemTouchAllowed() ? &clipboard_ : nullptr, wnd_);
     spotlight_.onAction = [this](const std::string& a) { runSpotlightAction(a); };
     // «Действия»: включён ли переключатель Пункта управления (справа в строке — «Вкл.» / «Выкл.»)
     spotlight_.actionState = [this](const std::wstring& target) {
@@ -999,7 +1010,7 @@ bool App::init() {
         }
         search_.addActions(std::move(acts));
     }
-    cc_.setServices({&audio_, &brightness_, &net_, &media_, &devices_});
+    cc_.setServices({&audio_, &brightness_, &net_, &media_, &devices_, &icons_});
     cc_.setControls(&controls_);
     cc_.onHidden = [this] {
         setCcActive(hud_.isOpen());
@@ -1137,10 +1148,10 @@ bool App::init() {
             if (b->monitor().handle == monitor) b->setCenterGap(px);
     };
     island_.onOpenApp = [this](const std::wstring& appId) { openMediaApp(appId); };
-    island_.onOpenNotice = [this](const Notice& n) { NotificationService::activate(n, wnd_, cfg_.motion().island.notifyOpenWait); };
-    island_.onReplyNotice = [this](const Notice& n, const std::wstring& text) { NotificationService::reply(n, text, wnd_); };
+    island_.onOpenNotice = [this](const Notice& n) { notices_.activate(n, cfg_.motion().island.notifyOpenWait); };
+    island_.onReplyNotice = [this](const Notice& n, const std::wstring& text, uint32_t request) { return notices_.reply(n, text, request); };
     island_.onNoticeApp = [this](const std::wstring& aumid) {
-        if (bannersOn_ && notices_.available() && !quitting_) sysover::suppressBannerFor(aumid);
+        if (bannersOn_ && notices_.delivering() && !quitting_) sysover::suppressBannerFor(aumid);
     };
     island_.onOpenSettings = [this] { showSettings(L"island"); };
     island_.onAudioOutput = [this](POINT at) {
@@ -1262,6 +1273,13 @@ bool App::init() {
     env.backdrop = backdropFor(dockMonitor_.handle);
     dock_.create(env, dockMonitor_);
     syncExtraDocks();
+    tracker_.onHidden = [this](HWND h) {
+        if (quitting_ || sessionLocked_ || expose_.isOpen() || displayUpdating_ || !ready_ || !capture::visible() || IsIconic(h) || IsWindowVisible(h)) return;
+        bool busy=false;
+        forDocks([&](Dock& d){busy |= d.isHidden(h) || d.minimizeWaiting()==h || d.genieBusy(h);});
+        if (!busy && transition_.hidden(h)) TLOG("window transition: %p already hidden, restored last frame (style=%s)",
+            (void*)h,cfg_.motion().windowTransition.closeStyle.c_str());
+    };
     tracker_.onChanged = [this] {
         if (displayUpdating_) return;
         forDocks([](Dock& d) { d.onWindowsChanged(); });
@@ -1425,9 +1443,14 @@ bool App::retrySpotlightHotkey() {
 void App::watchFiles() {
     if (configWatch_ != INVALID_HANDLE_VALUE) FindCloseChangeNotification(configWatch_);
     if (shaderWatch_ != INVALID_HANDLE_VALUE) FindCloseChangeNotification(shaderWatch_);
+    if (userWatch_ != INVALID_HANDLE_VALUE) FindCloseChangeNotification(userWatch_);
+    userWatch_ = INVALID_HANDLE_VALUE;
     // С подпапками — профили меню лежат в config\menus
     configWatch_ = FindFirstChangeNotificationW(opts_.configDir.c_str(), TRUE, FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME);
     shaderWatch_ = INVALID_HANDLE_VALUE;
+    // user.json записывается атомарной заменой. Нет наблюдения за каждой строкой логов.
+    if (!opts_.noUser && systemTouchAllowed())
+        userWatch_ = FindFirstChangeNotificationW(appDataDir().c_str(),FALSE,FILE_NOTIFY_CHANGE_FILE_NAME);
     if (!opts_.shaderDir.empty())
         shaderWatch_ = FindFirstChangeNotificationW(opts_.shaderDir.c_str(), FALSE, FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME);
 }
@@ -1479,10 +1502,15 @@ void App::shutdown() {
     cc_.destroy();
     hud_.destroy();
     cancelCapture();
-    if (captureState_ == CaptureState::Recording) {
-        stopRecording();
+    if (captureState_==CaptureState::Recording) stopRecording();
+    if (recorder_.busy()) {
         recorder_.finish(4000); // запись при выходе — дописывается, не пропадает (деструктор отменил бы недописанную)
     }
+    freezeJobs_.close();
+    shotWrites_.wait(std::chrono::milliseconds(1500));
+    shotWrites_.close();
+    recentWrites_.waitIdle(std::chrono::milliseconds(350));
+    recentWrites_.close();
     captureOverlay_.destroy();
     for (auto& p : pins_) p->destroy();
     pins_.clear();
@@ -1507,6 +1535,7 @@ void App::shutdown() {
     expose_.destroy();
     infos_.clear();
     viewOptions_.destroy();
+    quickLook_.stopJobs();
     quickLook_.destroy();
     InputHooks::get().setDesktopMenu(false);
     InputHooks::get().setHotCorners(0);
@@ -1532,6 +1561,7 @@ void App::shutdown() {
     audio_.stop();
     captures_.stopAll();
     retop(true); // окна «поверх всех», опущенные на время «Джинна», — обратно
+    if (wnd_) RemovePropW(wnd_,MotionStatus::name);
     gate_.destroy();
     destroyDisplays();
     for (auto& d : extraDocks_) d->destroy();
@@ -1540,10 +1570,13 @@ void App::shutdown() {
     backdrops_.clear();
     tray_.destroy();
     tracker_.stop();
+    memory_.stop();
     clock_.stop();
     icons_.stop();
     if (configWatch_ != INVALID_HANDLE_VALUE) FindCloseChangeNotification(configWatch_);
     if (shaderWatch_ != INVALID_HANDLE_VALUE) FindCloseChangeNotification(shaderWatch_);
+    if (userWatch_ != INVALID_HANDLE_VALUE) FindCloseChangeNotification(userWatch_);
+    userWatch_ = INVALID_HANDLE_VALUE;
     configWatch_ = shaderWatch_ = INVALID_HANDLE_VALUE;
     if (wnd_) WTSUnRegisterSessionNotification(wnd_); // до уничтожения окна (так требует Windows)
     if (wnd_) DestroyWindow(wnd_);
@@ -1553,13 +1586,53 @@ void App::shutdown() {
 
 // ───────────────────────────── кадр ─────────────────────────────
 
+void App::setSessionLocked(bool locked) {
+    if (locked==sessionLocked_) return;
+    sessionLocked_=locked;
+    transition_.cancel();
+    captures_.suspend(locked);
+    if (!ready_ || quitting_) return;
+    if (locked) {
+        if (spotlight_.isOpen()) spotlight_.hide(false);
+        clipboard_.discard();
+        clipboardWrite_.reset();
+        if (captureState_==CaptureState::Freezing) cancelCapture();
+        if (captureState_==CaptureState::Recording) stopRecording();
+        for (auto& b:backdrops_) if (!b->wallpaperMode() && !b->compositeMode()) b->stop();
+        armActive(nullptr);
+        forDocks([](Dock& d) { d.releaseFrameCache(); });
+        trimIdle_=true;
+        requestFrame(); // drain any active minimization before pausing
+    } else {
+        for (size_t i=0;i<backdrops_.size() && i<monitors_.size();++i) {
+            auto& b=backdrops_[i];
+            if (!b->wallpaperMode() && !b->compositeMode() && !b->active())
+                b->start(dev_,monitors_[i].handle,wnd_,WPARAM(i),monitors_[i].primary?0:100);
+        }
+        trimIdle_=false;
+        armActive(GetForegroundWindow());
+        updateLayers();
+        requestFrame();
+    }
+    syncIslandServices();
+}
+
 void App::requestFrame() {
+    if (sessionLocked_ && !trimIdle_) return;
     if (!clock_.running()) QueryPerformanceCounter(&lastTick_); // после простоя dt считаем с этого момента
     clock_.setRunning(true);
 }
 
 void App::frame() {
     if (displayUpdating_) return;
+    if (sessionLocked_) {
+        bool running=false;
+        forDocks([&](Dock& d){running|=d.genieActive();});
+        if (!running) {
+            clock_.setRunning(false);
+            return;
+        }
+    }
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
     const double gap = seconds(lastTick_, now, freq_);
@@ -1733,7 +1806,14 @@ void App::frame() {
 void App::reloadConfig() {
     const bool wasVisible = capture::visible();
     const bool allBars = cfg_.theme().menuBar.allMonitors;
+    auto oldMotion=cfg_.motion().windowTransition;
     cfg_.load(opts_.configDir);
+    const auto& motion=cfg_.motion().windowTransition;
+    if (oldMotion.closeStyle!=motion.closeStyle || oldMotion.enabled!=motion.enabled ||
+        oldMotion.respectWindows!=motion.respectWindows || oldMotion.closeDuration!=motion.closeDuration) {
+        transition_.cancel();
+        publishMotion(CloseResult::Ready);
+    }
     appleicons::load(opts_.configDir); // заново — только если выгрузка или таблица соответствий поменялись
     appcategories::load(opts_.configDir);
     applyAppleIconSettings(cfg_);
@@ -1743,6 +1823,7 @@ void App::reloadConfig() {
     syncIslandServices();
     uisound::setEnabled(cfg_.theme().uiSounds, cfg_.theme().volumeFeedback);
     if (cfg_.theme().captureVisible != wasVisible) {
+        transition_.cancel();
         // Видимость на скриншотах сменилась — меняем и окна, и источник фона для стекла
         capture::setVisible(cfg_.theme().captureVisible);
         scheduleMonitorCheck(true);
@@ -1860,7 +1941,14 @@ bool App::onShellCommand(const std::string& json) {
         cmd != "prepareMinimize" && cmd != "screenshot" && cmd != "liveKey")
         return false;
     // Остальное — после WM_COPYDATA: он приходит и посреди ожидания COM, когда наш код может быть на полпути
-    PostMessageW(wnd_, WM_APP_SHELLCMD, 0, (LPARAM) new std::string(json));
+    if (quitting_) return false;
+    if (!shellCommands_.empty() && shellCommands_.back().first==cmd && (cmd=="dockLive" || cmd=="reload")) {
+        shellCommands_.back().second=json;
+        return true;
+    }
+    if (shellCommands_.size()>=64) return false;
+    shellCommands_.emplace_back(cmd,json);
+    if (!PostMessageW(wnd_,WM_APP_SHELLCMD,0,0)) { shellCommands_.pop_back(); return false; }
     return true;
 }
 
@@ -1981,6 +2069,7 @@ void App::updateLayers() {
 }
 
 void App::updateLayersOnce() {
+    if (sessionLocked_) return;
     std::vector<HWND> keep = expose_.windows();
     for (HWND h : preview_.liveWindows()) keep.push_back(h);
     for (HWND h : previewWarm_) keep.push_back(h);
@@ -2018,12 +2107,20 @@ void App::updateLayersOnce() {
                 layers.insert(layers.begin(), l); // под строкой меню оно верхнее
             }
     // Активное окно захватываем всегда: его кадр нужен для миниатюры, когда его сворачивают
-    if (HWND fg = tracker_.foreground())
+    bool remembered = false;
+    if (HWND fg=memory_.constrained()?nullptr:tracker_.foreground())
         for (auto& l : layers)
             if (l.hwnd == fg) {
-                captures_.want(fg);
+                if (fullscreenWindow(fg)) break; // игра или видео во весь монитор без рамки
+                captures_.want(fg,16);
+                if (!sessionLocked_) {
+                    transition_.remember(fg,l.rect,l.frame);
+                    remembered=true;
+                }
                 keep.push_back(fg);
+                break;
             }
+    if (!remembered) transition_.remember(nullptr,{},{});
     for (auto& b : backdrops_) {
         b->setLayers(layers);
         for (HWND h : b->neededWindows()) keep.push_back(h);
@@ -2500,7 +2597,7 @@ void App::syncIsland() {
 void App::syncBannerOverride() {
     const bool allowed = systemTouchAllowed();
     const auto& t = cfg_.theme().island;
-    const bool enabled = sysover::shouldReplace(noticesOn_ && t.replaceBanners, notices_.available(), allowed, quitting_);
+    const bool enabled = sysover::shouldReplace(noticesOn_ && !sessionLocked_ && t.replaceBanners, notices_.delivering(), allowed, quitting_);
     if (enabled && !bannersOn_) sysover::applyBanners();
     if (!enabled && (bannersOn_ || (allowed && sysover::bannersOverridden()))) sysover::restoreBanners();
     bannersOn_ = enabled;
@@ -2510,11 +2607,15 @@ void App::syncIslandServices() {
     // Источники «Острова» работают, только пока их функции включены
     const auto& t = cfg_.theme().island;
     // Живая проверка (--island-demo): уведомления и загрузки — только пример, настоящие (личные) не читаются
-    const bool notices = t.enabled && t.notifications && !opts_.islandDemo, downloads = t.enabled && t.downloads && !opts_.islandDemo,
+    const bool notices = !sessionLocked_ && t.enabled && t.notifications && !opts_.islandDemo && systemTouchAllowed(), downloads = t.enabled && t.downloads && !opts_.islandDemo,
                privacy = (t.enabled && t.privacy) || cfg_.theme().menuBar.showPrivacy;
-    notices_.setPictureMax((UINT)std::max(16.0f, t.noticePictureMax));
+    notices_.setPictureMax((UINT)std::clamp(t.noticePictureMax, 16.0f, (float)kNoticeMaxSide));
     if (notices && !noticesOn_) notices_.start(wnd_, cfg_.motion().island.notifyPoll);
-    if (!notices && noticesOn_) notices_.stop();
+    if (!notices && noticesOn_) {
+        syncBannerOverride();
+        notices_.stop();
+        island_.clearNotifications(sessionLocked_);
+    }
     // Баннеры Windows выключены — их появление больше не будит сверку списка: сверка чаще (другого события у программы без
     // пакета нет — docs/architecture.md → «Остров»)
     if (notices) notices_.setPoll(notices && t.replaceBanners && systemTouchAllowed() ? cfg_.motion().island.notifyPollFast : cfg_.motion().island.notifyPoll);
@@ -2752,6 +2853,16 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         provider_.refreshWindow((HWND)wp);
         return 0;
     }
+    if (safeUpdateMsg_ && msg==safeUpdateMsg_) {
+        if (wp!=RuntimeMetrics::signature || lp || !ready_ || quitting_ || sessionLocked_ ||
+            captureState_!=CaptureState::Idle || recorder_.busy() || freezeJobs_.busy() ||
+            shotWrites_.busy() || clipboardWrite_ || island_.busyForUpdate() || editingControls_ ||
+            !recentWrites_.waitIdle(std::chrono::milliseconds(0))) return 0;
+        for (const auto& pin:pins_) if (pin->isOpen() || pin->visible()) return 0;
+        quitting_=true;
+        PostQuitMessage(0);
+        return 1;
+    }
     if (taskbarCreatedMsg_ && msg == taskbarCreatedMsg_) {
         // Explorer перезапустился (или мы сами попросили приложения повторить значки): панель задач снова видна,
         // иконка трея пропала, окно Explorer Shell_TrayWnd — новое и выше нашего
@@ -2780,7 +2891,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_COPYDATA: {
         // Команда «Системных настроек» (src/settings/PrefsApp.cpp, 'TSHS')
         const auto* cd = reinterpret_cast<const COPYDATASTRUCT*>(lp);
-        if (!cd || cd->dwData != 0x54534853 || !cd->lpData) return FALSE;
+        if (!cd || cd->dwData != 0x54534853 || !cd->lpData || !cd->cbData || cd->cbData > 131072) return FALSE;
         return onShellCommand(std::string((const char*)cd->lpData, cd->cbData)) ? TRUE : FALSE;
     }
     case WM_APP_HOT_CORNER:
@@ -2822,9 +2933,16 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         InputHooks::get().acknowledge();
         missionShortcut((int)wp);
         return 0;
+    case WM_APP_RUNTIME:
+        if (quitting_ || !ready_ || wp!=RuntimeMetrics::signature || lp<0 || lp>=RuntimeMetrics::Count) return 0;
+        return runtime_.sample(dev_.dxgi.Get(),version::number(),captures_.count(),captures_.queued(),
+                               captures_.estimatedBytes(),!noticesOn_?0u:notices_.delivering()?2u:1u).result(wp,lp);
     case WM_APP_SHELLCMD: {
-        std::unique_ptr<std::string> json(reinterpret_cast<std::string*>(lp));
-        if (json) runShellCommand(*json);
+        if (!shellCommands_.empty()) {
+            auto json = std::move(shellCommands_.front().second);
+            shellCommands_.pop_front();
+            if (!quitting_) runShellCommand(json);
+        }
         return 0;
     }
     case WM_APP_APPLEICONS:
@@ -2833,7 +2951,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         forDocks([](Dock& d) { d.applyConfig(); });
         return 0;
     case WM_APP_BACKDROP:
-        if (wp < backdrops_.size()) backdrops_[wp]->update();
+        if (!sessionLocked_ && wp<backdrops_.size()) backdrops_[wp]->update();
         maybeLogStats(cfg_.theme().statsLog);
         return 0;
     case WM_APP_WINCAPTURE:
@@ -2882,21 +3000,24 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP_NOTIFY:
         if (wp == NotificationService::kAvailabilityChanged) {
             syncBannerOverride();
-            if (!notices_.available() && noticesOn_ && !quitting_) island_.noticesChanged(true);
+            if (!notices_.available() && noticesOn_ && !quitting_) island_.clearNotifications(true);
             return 0;
         }
         if (wp == 2) {
             // Уведомление не знает, куда вести (или активатор отказал): программу — вперёд, не запущена — запустить
-            std::unique_ptr<std::wstring> aumid(reinterpret_cast<std::wstring*>(lp));
-            if (aumid && !openMediaApp(*aumid))
-                ShellExecuteW(nullptr, L"open", (L"shell:AppsFolder\\" + *aumid).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            const auto aumid = notices_.takeFallback();
+            if (!quitting_ && !aumid.empty() && !openMediaApp(aumid))
+                ShellExecuteW(nullptr, L"open", (L"shell:AppsFolder\\" + aumid).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
             return 0;
         }
         if (wp == 3) {
-            island_.replyResult(lp != 0); // ответ из острова ушёл программе (или нет)
+            for (const auto& [request,ok]:notices_.takeReplies()) island_.replyResult(request,ok);
             return 0;
         }
-        island_.noticesChanged(wp == 1);
+        if (noticesOn_ && !quitting_) {
+            island_.noticesChanged();
+            if (bannersOn_ != (notices_.delivering() && cfg_.theme().island.replaceBanners)) syncBannerOverride();
+        }
         return 0;
     case WM_APP_DOWNLOAD:
         island_.downloadsChanged();
@@ -2921,15 +3042,14 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         captureKey(wp, lp);
         return 0;
     case WM_APP_CAPTURE: {
-        std::unique_ptr<std::vector<FrozenScreen>> frames(reinterpret_cast<std::vector<FrozenScreen>*>(lp));
-        if (frames) captureFrozen(wp, *frames);
+        if (auto result=freezeJobs_.take()) captureFrozen(result->tag,result->frames);
         return 0;
     }
     case WM_APP_CAPTURE_SAVED:
-        captureSaved(lp);
+        captureSaved(shotWrites_.take());
         return 0;
     case WM_APP_RECORD_DONE:
-        recordDone(lp);
+        recordDone();
         return 0;
     case WM_APP_TEXT_FOUND:
         textFound(wp, lp);
@@ -2938,8 +3058,8 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         translated(wp, lp);
         return 0;
     case WM_APP_MEDIA:
-        island_.mediaChanged(wp == 1);
-        if (wp == 1) return 0; // только положение в треке — оно нужно одному «Острову»
+        if (media_.consumeTimelineOnly()) { island_.mediaChanged(true); return 0; }
+        island_.mediaChanged(false); // только положение в треке — оно нужно одному «Острову»
         InputHooks::get().setMediaSession(media_.state().has); // клавиши музыки — оболочке, пока есть что переключать
         cc_.mediaChanged();
         gallery_.refresh();
@@ -2953,6 +3073,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         gallery_.refresh();
         return 0;
     case WM_POWERBROADCAST:
+        if (wp==PBT_APMSUSPEND && captureState_==CaptureState::Recording) stopRecording();
         if (wp == PBT_APMPOWERSTATUSCHANGE) {
             controlsStateChanged(); // заряд, питание от сети — «Аккумулятор»
             island_.powerChanged(); // подключили зарядку, заряд кончается — баннер острова
@@ -3003,18 +3124,20 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         spotlight_.clipboardReady();
         return 0;
     case WM_APP_BROWSE:
-        spotlight_.recentReady(std::unique_ptr<SpotlightRecent>(reinterpret_cast<SpotlightRecent*>(lp)));
+        spotlight_.readRecentReply();
         return 0;
     case WM_APP_HOOK_KEY:
         InputHooks::get().acknowledge();
         menus_.onHookKey((DWORD)wp);
         return 0;
+    case WM_APP_QUICKLOOK:
+        if (!quitting_) quickLook_.deliver();
+        return 0;
     case WM_APP_ICON_READY:
         icons_.deliver([this](uint64_t id, IconImage img) {
-            if (quickLook_.photoReady(id, img)) return;
             bool dock = false;
             forDocks([&](Dock& d) { dock = dock || d.onIconReady(id, img); });
-            if (!dock && !island_.iconReady(id, img) && !stack_.onIconReady(id, img)) spotlight_.onIconReady(id, img);
+            if (!dock && !island_.iconReady(id,img) && !stack_.onIconReady(id,img) && !cc_.onIconReady(id,img)) spotlight_.onIconReady(id,img);
         });
         return 0;
     case WM_HOTKEY:
@@ -3032,6 +3155,9 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == kTimerDisplays) {
             KillTimer(wnd_, wp);
             displayPending_ = true;
+        } else if (wp == kTimerUserFile) {
+            KillTimer(wnd_,wp);
+            if (ready_ && !quitting_ && cfg_.userFileChanged()) reloadConfig();
         } else if (wp == kTimerReload) {
             KillTimer(wnd_, kTimerReload);
             reloadConfig();
@@ -3506,14 +3632,19 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             SetTimer(wnd_, kTimerAppBarCheck, kAppBarCheckMs, nullptr);
         }
         return 0;
-    case WM_WTSSESSION_CHANGE:
-        // Сеанс разблокировали: хуки клавиатуры и мыши — заново (как после сна, InputHooks::reinstall)
+    case WM_WTSSESSION_CHANGE: {
+        if (wp==WTS_SESSION_LOCK) lockScreen_=true;
+        if (wp==WTS_SESSION_UNLOCK) lockScreen_=false;
+        if (wp==WTS_CONSOLE_DISCONNECT || wp==WTS_REMOTE_DISCONNECT) disconnected_=true;
+        if (wp==WTS_CONSOLE_CONNECT || wp==WTS_REMOTE_CONNECT || wp==WTS_SESSION_UNLOCK) disconnected_=false;
+        setSessionLocked(lockScreen_ || disconnected_);
         if (wp == WTS_SESSION_UNLOCK) {
             InputHooks::get().reinstall();
             refreshKeyboardLayout(true);
             scheduleMonitorCheck();
         }
         return 0;
+    }
     case WM_QUERYENDSESSION:
         return TRUE;
     case WM_ENDSESSION:
@@ -3557,12 +3688,15 @@ int App::run(const AppOptions& opts) {
         return 2;
     }
     for (;;) {
-        HANDLE handles[3];
+        HANDLE handles[5];
         DWORD n = 0;
         handles[n++] = clock_.tickEvent();
-        DWORD cfgIndex = MAXDWORD, shaderIndex = MAXDWORD;
+        DWORD cfgIndex = MAXDWORD, shaderIndex = MAXDWORD, userIndex = MAXDWORD;
         if (configWatch_ != INVALID_HANDLE_VALUE) { cfgIndex = n; handles[n++] = configWatch_; }
         if (shaderWatch_ != INVALID_HANDLE_VALUE) { shaderIndex = n; handles[n++] = shaderWatch_; }
+        if (userWatch_ != INVALID_HANDLE_VALUE) { userIndex=n; handles[n++]=userWatch_; }
+        const DWORD memoryIndex=n;
+        if (auto event=memory_.next()) handles[n++]=event;
         DWORD r = MsgWaitForMultipleObjectsEx(n, handles, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         if (r == WAIT_OBJECT_0) {
             frame();
@@ -3571,6 +3705,25 @@ int App::run(const AppOptions& opts) {
             TLOG("app: message wait failed %lu", GetLastError());
             shutdown();
             return 2;
+        } else if (memoryIndex<n && r==WAIT_OBJECT_0+memoryIndex && memory_.signaled(handles[memoryIndex])) {
+            const bool low=memory_.constrained();
+            TLOG("app: available physical memory %s",low?"low":"recovered");
+            captures_.conserve(low);
+            if (low) {
+                previewWarm_.clear();
+                forDocks([](Dock& d) { d.releaseFrameCache(); });
+                trimIdle_=true;
+            }
+            if (!sessionLocked_) {
+                armActive(GetForegroundWindow());
+                updateLayers();
+            }
+        } else if (userIndex<n && r==WAIT_OBJECT_0+userIndex) {
+            if (!FindNextChangeNotification(userWatch_)) {
+                FindCloseChangeNotification(userWatch_);
+                userWatch_=INVALID_HANDLE_VALUE;
+            }
+            if (cfg_.userFileChanged()) SetTimer(wnd_,kTimerUserFile,90,nullptr);
         } else if ((cfgIndex < n && r == WAIT_OBJECT_0 + cfgIndex) || (shaderIndex < n && r == WAIT_OBJECT_0 + shaderIndex)) {
             if (!FindNextChangeNotification(handles[r - WAIT_OBJECT_0])) {
                 auto& watch = r == WAIT_OBJECT_0 + cfgIndex ? configWatch_ : shaderWatch_;
@@ -3607,6 +3760,11 @@ int App::run(const AppOptions& opts) {
             const bool force = displayForce_;
             displayPending_ = displayForce_ = false;
             checkMonitors(force);
+        }
+        if (trimIdle_ && !clock_.running() && !framePumping_ && !displayUpdating_) {
+            trimIdle_=false;
+            if (sessionLocked_) forDocks([](Dock& d) { d.releaseFrameCache(); });
+            dev_.trimIdle();
         }
         dev_.flushCommit(); // нарисованное по сообщениям (открыли меню, сменился значок) — до ожидания
     }

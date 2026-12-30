@@ -36,6 +36,7 @@ HOOKPROC g_proc = nullptr, g_wndProc = nullptr;
 DWORD g_shellPid = 0;
 struct ThreadHooks {
     HHOOK cbt = nullptr, wnd = nullptr;
+    DWORD process = 0;
 };
 std::unordered_map<DWORD, ThreadHooks> g_hooks; // поток → крючки
 std::unordered_map<DWORD, bool> g_processOk; // процесс → брать ли его окна (решается один раз)
@@ -138,9 +139,6 @@ bool shellWindow(HWND hwnd) {
 
 // Процесс — Проводник (окна WorkerW заводят и другие программы)
 bool explorerProcess(DWORD pid) {
-    static std::unordered_map<DWORD, bool> known;
-    auto it = known.find(pid);
-    if (it != known.end()) return it->second;
     bool yes = false;
     if (HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
         wchar_t buf[MAX_PATH * 2];
@@ -151,7 +149,7 @@ bool explorerProcess(DWORD pid) {
         }
         CloseHandle(proc);
     }
-    return known[pid] = yes;
+    return yes;
 }
 
 void consider(HWND hwnd, bool created = false) {
@@ -159,26 +157,36 @@ void consider(HWND hwnd, bool created = false) {
     const DWORD tid = GetWindowThreadProcessId(hwnd, &pid);
     const bool app = appWindow(hwnd, created), shell = !app && shellWindow(hwnd) && explorerProcess(pid);
     if (!app && !shell) return;
-    if (!tid || pid == GetCurrentProcessId() || pid == g_shellPid || g_hooks.count(tid) || !processOk(pid)) return;
-    HHOOK h = SetWindowsHookExW(WH_CBT, g_proc, g_dll, tid);
-    if (!h) {
-        if (++g_failures <= 20) log("hook on thread %lu (process %lu) failed: %lu", tid, pid, GetLastError());
-        g_processOk[pid] = false; // не пробовать на каждом окне
-        return;
+    if (!tid || !pid || pid==GetCurrentProcessId() || pid==g_shellPid) return;
+    auto found=g_hooks.find(tid);
+    if (found!=g_hooks.end() && found->second.process!=pid) {
+        UnhookWindowsHookEx(found->second.cbt);
+        if (found->second.wnd) UnhookWindowsHookEx(found->second.wnd);
+        g_hooks.erase(found);
+        g_processOk.erase(pid);
+        found=g_hooks.end();
     }
-    // Потоку рабочего стола и панели задач открытие и закрытие окон не нужны
-    g_hooks[tid] = ThreadHooks{h, app ? SetWindowsHookExW(WH_CALLWNDPROC, g_wndProc, g_dll, tid) : nullptr};
-    // Название — латиницей (журнал — в кодировке ANSI: эмодзи и кириллица в %ls обрывали строку)
-    wchar_t title[96] = L"", cls[64] = L"";
-    GetWindowTextW(hwnd, title, (int)std::size(title));
-    GetClassNameW(hwnd, cls, (int)std::size(cls));
-    auto ascii = [](const wchar_t* s) {
-        std::string out;
-        for (; *s && out.size() < 80; ++s) out += *s >= 32 && *s < 127 ? (char)*s : '?';
-        return out;
-    };
-    log("hooked thread %lu of process %lu (window %p [%s] '%s'), %zu threads", tid, pid, (void*)hwnd, ascii(cls).c_str(), ascii(title).c_str(),
-        g_hooks.size());
+    if (!processOk(pid)) return;
+    if (found==g_hooks.end()) {
+        HHOOK h = SetWindowsHookExW(WH_CBT, g_proc, g_dll, tid);
+        if (!h) {
+            if (++g_failures <= 20) log("hook on thread %lu (process %lu) failed: %lu", tid, pid, GetLastError());
+            return;
+        }
+        found = g_hooks.emplace(tid,ThreadHooks{h,nullptr,pid}).first;
+        log("window thread %lu of process %lu, %zu active",tid,pid,g_hooks.size());
+    }
+    // Тот же поток Проводника мог сначала создать служебное окно и только
+    // затем обычное окно папки. Подписка на показ нужна для второго случая.
+    auto& entry = found->second;
+    if (app && !entry.wnd) {
+        entry.wnd=SetWindowsHookExW(WH_CALLWNDPROC,g_wndProc,g_dll,tid);
+        if (!entry.wnd && ++g_failures<=20) log("window events unavailable for %lu: %lu",tid,GetLastError());
+    }
+    if (created && app && entry.wnd) {
+        const BOOL off=TRUE;
+        DwmSetWindowAttribute(hwnd,DWMWA_TRANSITIONS_FORCEDISABLED,&off,sizeof(off));
+    }
 }
 
 // Потоки, которых уже нет, — из списка (их крючки Windows сняла вместе с потоком); процессы — заново решать по pid
@@ -200,15 +208,7 @@ void prune() {
 
 void CALLBACK onShow(HWINEVENTHOOK, DWORD event, HWND hwnd, LONG idObject, LONG idChild, DWORD, DWORD) {
     if (idObject != OBJID_WINDOW || idChild != CHILDID_SELF || !hwnd) return;
-    const bool created = event == EVENT_OBJECT_CREATE;
-    // [M] Анимация открытия Windows выключается и из другого процесса, если успеть до показа (прототип: по EVENT_OBJECT_CREATE
-    // окно появилось одним кадром, даже когда показ идёт сразу за созданием) — поэтому раньше всего остального: крючок
-    // к такому показу не успевает, и окно просто появится сразу. Чужого в процесс не приносит: играм тоже можно
-    if (created && GetAncestor(hwnd, GA_ROOT) == hwnd && framedWindow(hwnd)) {
-        BOOL off = TRUE;
-        DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, &off, sizeof(off));
-    }
-    consider(hwnd, created);
+    consider(hwnd, event==EVENT_OBJECT_CREATE);
 }
 
 BOOL CALLBACK enumProc(HWND hwnd, LPARAM) {

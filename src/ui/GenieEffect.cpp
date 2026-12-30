@@ -312,6 +312,18 @@ void GenieEffect::stage(const RECT& from, const RECT& area) {
     staged_ = true;
 }
 
+void GenieEffect::trimIdle() {
+    if (active_ || prepared_ || fastShown_.load()) return;
+    unstage();
+    frame_.Reset();
+    frameSrv_.Reset();
+    if (surface_.hwnd()) {
+        surface_.setContentVisible(false);
+        surface_.resize(1,1);
+        bounds_={};
+    }
+}
+
 void GenieEffect::unstage() {
     staged_ = false;
     dropStandBy();
@@ -319,7 +331,11 @@ void GenieEffect::unstage() {
     // [M] Сторож уже показал картинку свернувшегося окна: о смене активного окна поток окон бывает слышит раньше, чем о
     // сворачивании (--genie-lab, поток окон занят 25 мс) — и прятал окно эффекта вместе с картинкой: три кадра без окна.
     // Спрячет hideWindow, когда «Джинн» доиграет (или settleFastShow)
-    if (hwnd_ && !active_ && !prepared_ && !fastShown_.load()) ShowWindow(hwnd_, SW_HIDE);
+    if (hwnd_ && !active_ && !prepared_ && !fastShown_.load()) {
+        ShowWindow(hwnd_,SW_HIDE);
+        frame_.Reset();
+        frameSrv_.Reset();
+    }
 }
 
 bool GenieEffect::standBy(HWND window, ComPtr<ID3D11Texture2D> frame, const RECT& crop, const RECT& from, const RECT& area) {

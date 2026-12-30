@@ -90,6 +90,8 @@ public:
     const Services& services() const { return svc_; }
 
     bool isOn(ControlId id) const;
+    bool doNotDisturbOn() const;
+    void setFocusMinutes(int minutes); // -1 до отмены, 0 выключить
     // Элемент «используется» — для «Показывать во время использования» в строке меню [M] s8: Фокусирование включено, что-то
     // играет (Исполняется, Звук), подключён второй экран (Дисплей, Повтор экрана); у остальных — всегда
     bool inUse(ControlId id) const;
@@ -119,10 +121,8 @@ std::wstring ethernetSpeed(uint64_t bps); // «1 Гбит/с» — подпис�
 std::wstring statsTemp(float celsius);
 std::wstring statsLoad(float load);
 
-// Тёмное оформление Windows и «Не беспокоить» (общие для Пункта управления и строки меню)
+// Тёмное оформление Windows для Пункта управления и строки меню
 bool systemDarkMode();
 void setSystemDarkMode(bool dark);
-bool doNotDisturbOn();
-void setDoNotDisturbOn(bool on);
 
 } // namespace tahoe

@@ -1,7 +1,7 @@
 # Run from an x64 VS 2022 Developer PowerShell. Output is written only below -Output.
 param(
     [Parameter(Mandatory=$true)][string]$Output,
-    [ValidateSet('Argus','Motion','Camera','Banners','Bands','Index','Windows','All')][string]$Suite='All',
+    [ValidateSet('Argus','Motion','Recorder','Stability','Camera','Banners','Bands','Index','Windows','All')][string]$Suite='All',
     [string]$Build,
     [string]$Baseline,
     [switch]$Hardware,
@@ -46,6 +46,14 @@ try {
         Build-QualityBinary MotionTest @("$PSScriptRoot\MotionTest.cpp")
         Invoke-QualityBinary MotionTest
     }
+    if($Suite -in 'All','Recorder'){
+    Build-QualityBinary RecorderTest @("$PSScriptRoot\RecorderTest.cpp","$root\src\core\Log.cpp")
+    Invoke-QualityBinary RecorderTest
+}
+if($Suite -in 'All','Stability'){
+        Build-QualityBinary StabilityTest @("$PSScriptRoot\StabilityTest.cpp")
+        Invoke-QualityBinary StabilityTest
+    }
     if($Suite -in 'All','Banners'){
         Build-QualityBinary BannerTest @("$PSScriptRoot\BannerTest.cpp","$root\src\core\Json.cpp")
         Invoke-QualityBinary BannerTest
@@ -55,7 +63,12 @@ try {
         Invoke-QualityBinary CameraTest
     }
     if($Suite -in 'All','Bands'){
-        foreach($version in 280,281){
+        $tested=282
+        if ($Build -and (Test-Path -LiteralPath "$Build\Release\TahoeShell.exe")) {
+            $tested=[int](Get-Item -LiteralPath "$Build\Release\TahoeShell.exe").VersionInfo.FileBuildPart
+            if($tested -lt 282){throw "Expected the current release build, got $tested"}
+        }
+        foreach($version in 280,$tested){
             $project=if($version -eq 280){$Baseline}else{$root}
             if(!$project){continue}
             foreach($required in 'src\render\GlassRenderer.cpp','shaders\glass.hlsl'){

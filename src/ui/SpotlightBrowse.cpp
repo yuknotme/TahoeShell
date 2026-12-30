@@ -91,7 +91,7 @@ void Spotlight::setMode(Mode m) {
     mode_ = m;
     resultsWait_ = false;
     hoverButton_ = pressButton_ = labelButton_ = -1;
-    chip_ = bsel_ = pressCell_ = copyHover_ = copyPressed_ = copied_ = category_ = -1;
+    chip_ = bsel_ = pressCell_ = copyHover_ = copyPressed_ = category_ = -1;
     hoverMenu_ = pressMenu_ = pressEnable_ = false;
     scroll_.jumpTo(0);
     holdHover();
@@ -99,11 +99,7 @@ void Spotlight::setMode(Mode m) {
     modeFileGen_ = 0;
     modeFilesDone_ = false;
     blink_.restart();
-    if (was == Mode::Clipboard) {
-        // Содержимое журнала не держим дольше, чем оно на экране
-        clips_.clear();
-        clipThumbs_.clear();
-    }
+    if (was == Mode::Clipboard) discardClips();
     query_.clear();
     quick_.clear();
     files_.clear();
@@ -144,10 +140,9 @@ void Spotlight::startRecent() {
     const HWND notify = notify_;
     recentAt_ = GetTickCount64();
     // Журнал запусков, ярлыки «Недавних» и программы документов — в своём потоке (оболочка отвечает не мгновенно)
-    std::thread([gen, notify] {
-        SetThreadDescription(GetCurrentThread(), L"TahoeShell Spotlight recent");
-        const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-        auto r = std::make_unique<SpotlightRecent>();
+    recentJobs_.discard();
+    if (!recentJobs_.submit(notify,WM_APP_BROWSE,[gen](SpotlightRecent& result) {
+        auto* r=&result;
         r->generation = gen;
         r->lists = readRecentItems(12, 120, 0);
         for (const RecentItem& d : r->lists.docs) {
@@ -155,9 +150,7 @@ void Spotlight::startRecent() {
             r->docAppIcons.push_back(defaultAppIcon(d.launch));
             r->docFolders.push_back(folderName(d.launch)); // оболочка (и сетевые папки) — не в потоке интерфейса
         }
-        if (SUCCEEDED(co)) CoUninitialize();
-        if (PostMessageW(notify, WM_APP_BROWSE, 0, reinterpret_cast<LPARAM>(r.get()))) r.release();
-    }).detach();
+    })) recentAt_=0;
 }
 
 void Spotlight::recentReady(std::unique_ptr<SpotlightRecent> recent) {
@@ -170,9 +163,56 @@ void Spotlight::recentReady(std::unique_ptr<SpotlightRecent> recent) {
     if (mode_ == Mode::Apps || mode_ == Mode::Files) rebuildBrowse(true);
 }
 
+void Spotlight::discardClips() {
+    if (clipboard_) clipboard_->discard();
+    if (mode_ == Mode::Clipboard) {
+        cells_.clear();
+        sections_.clear();
+    }
+    clips_.clear();
+    clipThumbs_.clear();
+    copiedId_.clear();
+    pendingCopy_.clear();
+    copyFailed_.clear();
+    hideAfterCopy_ = false;
+    clipStatus_ = ClipboardHistory::Status::Unknown;
+    // В ключах разметки могут оставаться строки из истории.
+    textCache_.clear();
+}
+
+void Spotlight::copyClip(int index, bool closeWhenReady) {
+    if (!clipboard_ || clipTest_ || index < 0 || index >= (int)clips_.size()) return;
+    pendingCopy_ = clips_[index].id;
+    if (pendingCopy_.empty()) return;
+    hideAfterCopy_ = closeWhenReady;
+    copiedId_.clear();
+    copyFailed_.clear();
+    clipboard_->copy(pendingCopy_);
+    invalidate();
+}
+
 void Spotlight::clipboardReady() {
-    if (!clipboard_ || mode_ != Mode::Clipboard || clipTest_) return;
-    takeClips(clipboard_->items(), clipboard_->status());
+    if (!clipboard_) return;
+    auto answer = clipboard_->take();
+    if (!answer || mode_ != Mode::Clipboard || clipTest_ || !isOpen()) return;
+    if (answer->copiedId.empty()) {
+        takeClips(std::move(answer->items),answer->status);
+        return;
+    }
+    if (answer->copiedId != pendingCopy_) return;
+    const bool closeWhenReady = hideAfterCopy_;
+    pendingCopy_.clear();
+    hideAfterCopy_ = false;
+    if (answer->status == ClipboardHistory::Status::Ok) {
+        copiedId_ = answer->copiedId;
+        if (closeWhenReady) { hide(true); return; }
+    } else if (answer->status == ClipboardHistory::Status::Denied || answer->status == ClipboardHistory::Status::Disabled) {
+        discardClips();
+        takeClips({},answer->status);
+    } else {
+        copyFailed_ = answer->copiedId;
+    }
+    invalidate();
 }
 
 void Spotlight::testSetRecent(std::unique_ptr<SpotlightRecent> r) {
@@ -816,7 +856,10 @@ void Spotlight::drawCell(ID2D1DeviceContext* d2d, const Cell& c, int index, floa
         brush_->SetColor(col(fill, a));
         d2d->FillEllipse(D2D1::Ellipse(bc, pt(t.copyButton) * 0.5f, pt(t.copyButton) * 0.5f), brush_.Get());
         brush_->SetColor(col(pal.label, a));
-        design().drawSymbol(d2d, copied_ == index ? "checkmark" : "doc.on.doc.fill", bc, pt(t.copyIcon), brush_.Get(), DWRITE_FONT_WEIGHT_MEDIUM);
+        const auto& id = c.clip >= 0 && c.clip < (int)clips_.size() ? clips_[c.clip].id : std::wstring();
+        const char* symbol = !id.empty() && id == copiedId_ ? "checkmark" : !id.empty() && id == pendingCopy_ ? "ellipsis" :
+                             !id.empty() && id == copyFailed_ ? "xmark" : "doc.on.doc.fill";
+        design().drawSymbol(d2d, symbol, bc, pt(t.copyIcon), brush_.Get(), DWRITE_FONT_WEIGHT_MEDIUM);
         right = bc.x - pt(t.copyButton) * 0.5f - pt(12);
     }
     if (mode_ == Mode::Actions) {
@@ -896,6 +939,7 @@ void Spotlight::drawMessage(ID2D1DeviceContext* d2d, const RectF& r, float top, 
             msg = L"Журнал буфера обмена выключен";
             enable = true;
             break;
+        case ClipboardHistory::Status::Unavailable: msg = L"Журнал временно недоступен. Откройте его ещё раз"; break;
         case ClipboardHistory::Status::Denied: msg = L"Windows не дала прочитать журнал буфера обмена"; break;
         case ClipboardHistory::Status::Ok: msg = filter_.empty() ? L"Журнал буфера обмена пуст" : L"Ничего не найдено"; break;
         default: break;
@@ -1047,8 +1091,7 @@ bool Spotlight::browseMouse(UINT msg, POINT p) {
         if (copyPressed >= 0) {
             // Кнопка «скопировать»: запись — в буфер, Spotlight остаётся открытым
             if (cell == copyPressed && onCopyButton(p, cell) && clipboard_ && cells_[cell].clip >= 0 && cells_[cell].clip < (int)clips_.size()) {
-                clipboard_->copy(clips_[cells_[cell].clip].id);
-                copied_ = cell;
+                copyClip(cells_[cell].clip,false);
             }
             invalidate();
             return true;
@@ -1118,25 +1161,16 @@ void Spotlight::ensureVisible(int index) {
 void Spotlight::openCell(int index) {
     if (index < 0 || index >= (int)cells_.size()) return;
     const Cell c = cells_[index];
-    hide(true);
     if (mode_ == Mode::Clipboard) {
-        // Запись — снова в буфер обмена: вставить её можно сразу (Ctrl+V)
-        if (clipboard_ && c.clip >= 0 && c.clip < (int)clips_.size()) clipboard_->copy(clips_[c.clip].id);
+        // Windows проверяет передний план. Не прячем окно до ответа.
+        copyClip(c.clip,true);
         return;
     }
+    hide(true);
     open(c.item);
 }
 
-void Spotlight::revealCell(int index) {
-    if (index < 0 || index >= (int)cells_.size() || mode_ == Mode::Clipboard) return;
-    const SearchItem it = cells_[index].item;
-    const std::wstring& p = it.target;
-    const bool onDisk = p.size() > 2 && ((p[1] == L':' && (p[2] == L'\\' || p[2] == L'/')) || (p[0] == L'\\' && p[1] == L'\\'));
-    if (!onDisk) return;
-    hide(true);
-    if (search_) search_->noteLaunch(it);
-    revealInExplorer(p);
-}
+void Spotlight::revealCell(int index) { reveal(index); }
 
 void Spotlight::showModeMenu() {
     if (!onMenu) return;

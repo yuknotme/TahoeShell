@@ -377,22 +377,13 @@ void ControlCenter::testSetModules(const std::vector<std::string>& ids) {
 
 void ControlCenter::decodeArtwork() {
     if (!svc_.media) return;
-    MediaState m = svc_.media->state();
+    MediaState m = svc_.media->stateWithArt(artworkSerial_);
     if (m.artworkSerial == artworkSerial_) return;
-    artworkSerial_ = m.artworkSerial;
     artwork_.Reset();
-    if (m.artwork.empty() || !env_.dev->wic) return;
-    ComPtr<IWICStream> stream;
-    ComPtr<IWICBitmapDecoder> dec;
-    ComPtr<IWICBitmapFrameDecode> frame;
-    ComPtr<IWICFormatConverter> conv;
-    auto* wic = env_.dev->wic.Get();
-    if (FAILED(wic->CreateStream(&stream)) || FAILED(stream->InitializeFromMemory(m.artwork.data(), (DWORD)m.artwork.size()))) return;
-    if (FAILED(wic->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnLoad, &dec))) return;
-    if (FAILED(dec->GetFrame(0, &frame)) || FAILED(wic->CreateFormatConverter(&conv))) return;
-    if (FAILED(conv->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)))
-        return;
-    env_.dev->d2d->CreateBitmapFromWicBitmap(conv.Get(), nullptr, &artwork_);
+    artworkSerial_ = m.artworkSerial;
+    if (m.artSide && m.artPixels.size() == size_t(m.artSide)*m.artSide*4)
+        env_.dev->d2d->CreateBitmap(D2D1::SizeU(m.artSide,m.artSide),m.artPixels.data(),m.artSide*4,
+            D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED)), &artwork_);
 }
 
 RectF ControlCenter::animated(const RectF& r, float a) const {
@@ -669,7 +660,6 @@ void ControlCenter::drawModules(ControlPainter& P, float a0, float gridA) {
     // заголовок и полоса). Плитка далеко внизу («Дисплей», «Звук») иначе показывала свой текст, пока панель ещё ехала
     const float tDetail = detailShown_ != Id::None ? (float)std::clamp(detailT_.value(), 0.0, 1.0) : 0.0f;
     const float srcA = std::clamp(1.0f - tDetail / 0.1f, 0.0f, 1.0f);
-    const float editA = (float)std::clamp(editT_.value(), 0.0, 1.0);
     // idx — номер в modules_ (−1 у исчезающих модулей)
     auto drawOne = [&](const Module& m, float a, int idx) {
         const bool inHand = idx >= 0 && m.id == moveId_ && moveLifted_;
@@ -829,20 +819,27 @@ float ControlCenter::appTrackStartPt() const {
 ID2D1Bitmap* ControlCenter::appIcon(const Row& r) {
     if (r.appKey.empty()) return nullptr;
     if (auto it = appIconBitmaps_.find(r.appKey); it != appIconBitmaps_.end()) return it->second.Get();
-    auto img = appIconImages_.find(r.appKey);
-    if (img == appIconImages_.end()) {
-        // Как в Dock: программа с двойником на Mac — значок Apple из выгрузки, иначе значок exe
-        const appleicons::Style style = appleicons::styleFrom(env_.cfg->theme().iconAppearance, env_.cfg->isDark());
-        const std::wstring apple = appleicons::forWindowsApp(r.title, r.appExe, L"", style, 64);
-        img = appIconImages_.emplace(r.appKey, IconLoader::loadNow(apple.empty() ? r.appExe : apple, 64, {})).first;
+    if (!isOpen() || !svc_.icons || appIconBitmaps_.size()>=maxAppIcons) return nullptr;
+    const auto style=appleicons::styleFrom(env_.cfg->theme().iconAppearance,env_.cfg->isDark());
+    auto source=appleicons::forWindowsApp(r.title,r.appExe,L"",style,64);
+    if (source.empty()) source=r.appExe;
+    if (auto id=svc_.icons->request(source,64)) {
+        pendingIcons_.emplace(id,r.appKey);
+        appIconBitmaps_.try_emplace(r.appKey); // placeholder prevents duplicate work on every frame
     }
-    ComPtr<ID2D1Bitmap> bmp;
-    const IconImage& ii = img->second;
-    if (ii.valid() && ii.pixels.size() >= (size_t)ii.width * ii.height * 4)
-        env_.dev->d2d->CreateBitmap(D2D1::SizeU(ii.width, ii.height), ii.pixels.data(), ii.width * 4,
-                                    D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)), &bmp);
-    appIconBitmaps_[r.appKey] = bmp;
-    return bmp.Get();
+    return nullptr;
+}
+
+bool ControlCenter::onIconReady(uint64_t id,const IconImage& image) {
+    auto request=pendingIcons_.extract(id);
+    if (request.empty()) return false;
+    if (!isOpen() || !image.valid() || image.width>256 || image.height>256) return true;
+    auto it=appIconBitmaps_.find(request.mapped());
+    if (it==appIconBitmaps_.end()) return true;
+    env_.dev->d2d->CreateBitmap(D2D1::SizeU(image.width,image.height),image.pixels.data(),image.width*4,
+        D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED)), &it->second);
+    invalidate();
+    return true;
 }
 
 bool ControlCenter::navigateBack() {
@@ -1116,12 +1113,21 @@ void ControlCenter::buildRows() {
     }
     case Id::Focus: {
         header(L"Фокусирование", false, false, nullptr);
-        item(L"Не беспокоить", "moon.fill", doNotDisturbOn(), [refreshRows] {
-            setDoNotDisturbOn(!doNotDisturbOn());
+        const bool quiet = controls_ && controls_->doNotDisturbOn();
+        item(L"Не беспокоить в острове", "moon.fill", quiet, [this, refreshRows, quiet] {
+            if (controls_ && !testMode()) controls_->setFocusMinutes(quiet ? 0 : -1);
             refreshRows();
         });
+        auto duration = [&](const wchar_t* name, int minutes) {
+            item(name, "clock", false, [this, minutes, refreshRows] {
+                if (controls_ && !testMode()) controls_->setFocusMinutes(minutes);
+                refreshRows();
+            });
+        };
+        duration(L"На 30 минут", 30);
+        duration(L"На 1 час", 60);
         sep();
-        footer(L"Настройки уведомлений…", openSettings(L"ms-settings:notifications"));
+        footer(L"Фокусирование Windows…", openSettings(L"ms-settings:quiethours"));
         break;
     }
     case Id::SystemStats: {

@@ -3,6 +3,14 @@
 
 namespace tahoe {
 
+void Device::trimIdle() {
+    if (lost || !dxgi || !ctx) return;
+    if (d2dDevice) d2dDevice->ClearResources();
+    ctx->ClearState();
+    ComPtr<IDXGIDevice3> trim;
+    if (SUCCEEDED(dxgi.As(&trim))) trim->Trim();
+}
+
 void Device::reportLost(HRESULT hr) {
     if (lost) return;
     lost = true;

@@ -6,6 +6,7 @@
 #include "platform/SystemOverrides.h"
 #include "render/Draw2D.h"
 #include "settings/PrefsBuild.h"
+#include "settings/MotionCard.h"
 #include "core/Lang.h"
 #include "settings/WinSettings.h"
 #include "ui/Controls.h"
@@ -331,11 +332,20 @@ void registerShellPanes(Registry& r) {
                   [c](const std::string& v) { c.setUser("motion.dock.genie.enabled", Json(v == "true")); }));
         Row closing = popup("window.closeStyle", L"Анимация закрытия окон",
                             {opt("classic", L"Стандартная"), opt("dissolve", L"Растворение"), opt("depth", L"В глубину"),
-                             opt("lift", L"Мягкий подъём"), opt("none", L"Без анимации")},
+                             opt("lift", L"Мягкий подъём"), opt("tube", L"Кинескоп"), opt("none", L"Без анимации")},
                             [&mo] { return mo.windowTransition.closeStyle; },
-                            [c](const std::string& v) { c.setUser("motion.windowTransition.closeStyle", Json(v)); });
-        closing.keywords = {"закрытие", "анимация", "исчезновение", "растворение", "подъём", "в глубину", "close windows", "fade", "depth", "lift"};
+                            [c](const std::string& v) { c.setUser("motion.windowTransition.closeStyle", Json(v)); c.win->playSample("close"); });
+        closing.keywords = {"закрытие", "анимация", "исчезновение", "растворение", "подъём", "в глубину", "кинескоп", "телевизор", "close windows", "fade", "depth", "lift", "crt"};
         p.groups.back().rows.push_back(std::move(closing));
+        p.groups.back().rows.push_back(closeMotionCard(c));
+        if (!mo.windowTransition.enabled || mo.windowTransition.closeDuration <= 0)
+            p.groups.back().rows.push_back(action("window.enableMotion",L"Включить анимации окон",icon("play.fill",tint::blue),
+                [c] { c.setUsers({{"motion.windowTransition.enabled",Json(true)},{"motion.windowTransition.closeDuration",Json(0.165)}}); }));
+        if (!windowMotionAllowed() || !mo.windowTransition.respectWindows)
+            p.groups.back().rows.push_back(toggle("window.respectMotion",L"Учитывать анимации Windows",
+                [&mo] { return mo.windowTransition.respectWindows; },
+                [c](bool on) { c.setUser("motion.windowTransition.respectWindows",Json(on)); },
+                L"Если Windows ограничивает движение, переходы окон пропускаются. Отключение влияет только на TahoeShell."));
         p.groups.back().rows.push_back(title);
         p.groups.back().rows.push_back(toggle("dock.minimizeInto", L"Убирать окно в Dock в значок приложения",
                                               [&th] { return th.dock.minimizeIntoAppIcon; },

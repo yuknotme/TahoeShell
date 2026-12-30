@@ -1,8 +1,8 @@
 #pragma once
 #include "common.h"
 
-#include <condition_variable>
-#include <thread>
+#include "platform/SerialJobs.h"
+#include <optional>
 
 namespace tahoe {
 
@@ -28,29 +28,34 @@ struct ClipItem {
 // Содержимое буфера в журнал TahoeShell не пишется никогда — только число записей
 class ClipboardHistory {
 public:
-    enum class Status { Unknown, Ok, Disabled, Denied };
-
+    enum class Status { Unknown, Ok, Disabled, Denied, Unavailable };
+    struct Result {
+        Status status = Status::Unknown;
+        std::vector<ClipItem> items;
+        std::wstring copiedId;
+    };
+    ~ClipboardHistory() { stop(); }
     void start(HWND notify);
     void stop();
-    void refresh();                         // перечитать журнал
-    void copy(const std::wstring& id);      // положить запись в буфер обмена (как щелчок в Win+V)
-    Status status() const;
-    std::vector<ClipItem> items() const;
-    // Сколько раз журнал уже прочитан (самопроверка ждёт ответа)
-    int generation() const;
+    void discard();
+    void refresh() { request({}); }
+    void copy(const std::wstring& id) { if (!id.empty()) request(id); }
+    std::optional<Result> take();
 
 private:
-    void worker();
-
-    HWND notify_ = nullptr;
-    std::thread thread_;
-    mutable std::mutex mutex_;
-    std::condition_variable cv_;
-    bool quit_ = false, refresh_ = false;
-    std::wstring copyId_;
-    Status status_ = Status::Unknown;
-    std::vector<ClipItem> items_;
-    int generation_ = 0;
+    friend struct ClipboardTestPeer;
+    struct State {
+        std::mutex mutex;
+        std::shared_ptr<std::atomic<bool>> cancel;
+        std::optional<Result> result;
+        HWND notify = nullptr;
+    };
+    std::shared_ptr<State> state_ = std::make_shared<State>();
+    SerialJobs jobs_{SerialJobs::Apartment::MTA};
+    using Provider = std::function<Result(const std::wstring&,const std::atomic<bool>&)>;
+    Provider provider_;
+    static Result read(const std::wstring&,const std::atomic<bool>&);
+    void request(const std::wstring& id);
 };
 
 } // namespace tahoe

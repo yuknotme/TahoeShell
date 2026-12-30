@@ -1,6 +1,7 @@
 #pragma once
 #include "app/Tray.h"
 #include "core/Config.h"
+#include "core/RuntimeMetrics.h"
 #include "platform/IconLoader.h"
 #include "platform/Taskbar.h"
 #include "platform/TrayHost.h"
@@ -21,6 +22,9 @@
 #include "platform/ClipboardHistory.h"
 #include "platform/SearchService.h"
 #include "platform/ScreenRecorder.h"
+#include "platform/ClipboardTransfer.h"
+#include "platform/MemoryWatch.h"
+#include "platform/ResultJobs.h"
 #include "ui/ControlCenter.h"
 #include "ui/ControlGallery.h"
 #include "ui/DesktopMenu.h"
@@ -261,6 +265,16 @@ private:
     // сразу, 5 — прошлая область сразу. Замёрзший экран (freezeScreens, остров исключён из захвата) → «вживую» или выбор →
     // снимок → файл, буфер обмена, баннер в острове; «Запись области» плашки — запись экрана (ScreenRecorder) до «стоп»
     enum class CaptureState { Idle, Freezing, Choosing, Live, Recording };
+    struct Captured { WPARAM tag=0; std::vector<FrozenScreen> frames; };
+    struct CaptureSaved {
+        std::wstring path,where;
+        ClipboardTransfer clip;
+        bool ok=false,banner=true,movie=false;
+    };
+    ResultJobs<Captured> freezeJobs_;
+    ResultJobs<CaptureSaved> shotWrites_;
+    std::unique_ptr<CaptureSaved> clipboardWrite_;
+    SerialJobs recentWrites_{SerialJobs::Apartment::MTA};
     CaptureState captureState_ = CaptureState::Idle;
     int captureHow_ = 0;
     CaptureOverlay::Pick capturePick_;
@@ -271,7 +285,7 @@ private:
     void captureFrozen(WPARAM tag, std::vector<FrozenScreen>& frames);
     void capturePicked(const CaptureOverlay::Pick& pick);
     void finishCapture(std::vector<uint8_t> bgra, UINT w, UINT h);
-    void captureSaved(LPARAM result);              // файл записан (WM_APP_CAPTURE_SAVED): буфер обмена и баннер
+    void captureSaved(std::unique_ptr<CaptureSaved> result,bool superseded=false);              // файл записан (WM_APP_CAPTURE_SAVED): буфер обмена и баннер
     void cancelCapture();
     void captureKey(WPARAM what, LPARAM vk);       // из хука (WM_APP_CAPTURE_KEY) или от помощника администратора (шлюз)
     // Идёт выбор снимка: Esc, Return, Пробел — наши (хук оболочки и, над окнами администратора, хук помощника)
@@ -312,14 +326,14 @@ private:
     bool liveKey(UINT vk, bool ctrl, bool shift);  // клавиши замёрзшего экрана, которые не взяла разметка
     void startRecording(const CaptureOverlay::Pick& pick);
     void stopRecording();
-    void recordDone(LPARAM result);                // WM_APP_RECORD_DONE
+    void recordDone();                // WM_APP_RECORD_DONE
     // Перенесённое из Kadr (docs/architecture.md → «Снимок экрана в острове»): закреплённые снимки, текст со снимка (Windows
     // OCR), перевод, файл и буфер обмена
     std::vector<std::unique_ptr<PinnedShot>> pins_;
     void pinShot(std::vector<uint8_t> bgra, UINT w, UINT h, std::optional<RECT> at = std::nullopt);
     // Картинка — в файл (path не пуст, .png или .jpg; перезаписывается) и (или) в буфер обмена; кодирование — в фоне
     void exportShot(std::vector<uint8_t> bgra, UINT w, UINT h, std::wstring path, bool clipboard);
-    void copyText(const std::wstring& text);       // текст — в буфер обмена (самопроверка — только в журнал теста)
+    bool copyText(const std::wstring& text);       // текст — в буфер обмена (самопроверка — только в журнал теста)
     void shotText(const std::wstring& path);       // «Скопировать текст» баннера: распознать файл, текст — в буфер
     void textFound(WPARAM tag, LPARAM scan);       // WM_APP_TEXT_FOUND: 0 — в буфер обмена, иначе разметке «вживую» с этим номером
     void translated(WPARAM tag, LPARAM result);    // WM_APP_TRANSLATED
@@ -359,6 +373,7 @@ private:
     AppOptions opts_;
     HWND wnd_ = nullptr;
     Config cfg_;
+    RuntimeSampler runtime_;
     Device dev_;
     GlassRenderer glass_;
     IconLoader icons_;
@@ -387,6 +402,13 @@ private:
     MenuController menus_;
     MenuProvider provider_;
     TrayHost trayHost_;
+    void publishMotion(CloseResult state);
+    uint32_t motionCount_ = 0;
+    bool sessionLocked_ = false;
+    bool lockScreen_=false,disconnected_=false;
+    MemoryWatch memory_;
+    bool trimIdle_=false;
+    void setSessionLocked(bool locked);
     WindowTransition transition_;                        // открытие и закрытие окон программ, как у Mac
     MinimizeGate gate_;                                  // крючок сворачивания в программах (hook/) спрашивает оболочку
     WindowCaptures captures_;                            // захваты окон под панелями (составной фон) и активного окна
@@ -449,10 +471,12 @@ private:
     Tray tray_;
     HWINEVENTHOOK explorerShowHook_ = nullptr;
     DWORD explorerPid_ = 0;
-    UINT taskbarCreatedMsg_ = 0;
+    UINT taskbarCreatedMsg_ = 0, safeUpdateMsg_ = 0;
     ULONGLONG trayResyncAt_ = 0;     // когда последний раз просили приложения заново зарегистрировать значки
     HANDLE configWatch_ = INVALID_HANDLE_VALUE;
     HANDLE shaderWatch_ = INVALID_HANDLE_VALUE;
+    HANDLE userWatch_ = INVALID_HANDLE_VALUE;
+    std::deque<std::pair<std::string,std::string>> shellCommands_;
     FILETIME shaderTime_{};
     MonitorInfo dockMonitor_;
     // Край экрана у Dock (хук мыши): зона 0 — у самого Dock, дальше — тот же край других мониторов (переезд Dock туда,

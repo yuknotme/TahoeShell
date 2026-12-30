@@ -45,6 +45,13 @@ try {
     Write-Host "== $(Get-Date -Format 's')"
     $sha = (git -C $root rev-parse HEAD).Trim()
     $count = [int](git -C $root rev-list --count HEAD).Trim()
+    # В опубликованной v281 два коммита после v280.
+    $base281 = '0feb368318bc1c5c482816734db22283cf84873b'
+    git -C $root merge-base --is-ancestor $base281 HEAD
+    if ($LASTEXITCODE -eq 0) {
+        $count = 281 + [int](git -C $root rev-list --count "$base281..HEAD").Trim()
+        if ($LASTEXITCODE) { throw 'Не удалось получить номер выпуска' }
+    }
     $tag = "v$count"
     $remote = (git -C $root remote get-url origin).Trim()
     if ($remote -notmatch 'github\.com[/:]([^/]+)/(.+?)(\.git)?$') { throw "origin — не GitHub: $remote" }
@@ -94,10 +101,7 @@ try {
     Copy-Item (Join-Path $src 'config') (Join-Path $pkg 'config') -Recurse
     Copy-Item (Join-Path $src 'tools\update.ps1') $pkg
     Copy-Item (Join-Path $src 'tools\Обновить TahoeShell.cmd') $pkg
-    # Отпечаток программы — обновлятор проверяет по нему, что скачал целый архив
-    $sha256 = (Get-FileHash (Join-Path $pkg 'TahoeShell.exe') -Algorithm SHA256).Hash
-    $info = [ordered]@{ repo = $repo; version = $count; tag = $tag; commit = $sha; date = (Get-Date -Format 's'); sha256 = $sha256 }
-    [IO.File]::WriteAllText((Join-Path $pkg 'update.json'), ($info | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
+    & (Join-Path $src 'tools\write-update-manifest.ps1') -Directory $pkg -Repository $repo -Version $count -Commit $sha
     $zip = Join-Path $work 'TahoeShell-update.zip'
     if (Test-Path $zip) { Remove-Item -Force $zip }
     # Встроенный zip .NET: tar в PATH может оказаться tar из Git, который zip не умеет

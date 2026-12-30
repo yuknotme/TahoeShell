@@ -18,16 +18,16 @@ int main() {
     FILE* csv=nullptr;
     fopen_s(&csv,"motion.csv","w");
     if(!csv)return 2;
-    fprintf(csv,"style,ms,scale,opacity,offsetY\n");
+    fprintf(csv,"style,ms,scale,opacity,offsetY,scaleY\n");
     int runs=0;
-    for (auto id : {"classic","dissolve","depth","lift","none"}) {
+    for (auto id : {"classic","dissolve","depth","lift","tube","none"}) {
         const auto style=closeStyle(id);
         CloseMotion demo=CloseMotion::make(style,0.165,0.98,1000,718,1);
         auto s=spring();
-        for(int ms=0;ms<=165;ms++) {
+        for(int ms=0;ms<=(int)std::ceil(demo.duration*1000.0);ms++) {
             if(ms) s.step(0.001);
             const auto pose=demo.at(ms*0.001,(float)s.value());
-            fprintf(csv,"%s,%d,%.7f,%.7f,%.4f\n",id,ms,pose.scale,pose.opacity,pose.offsetY);
+            fprintf(csv,"%s,%d,%.7f,%.7f,%.4f,%.7f\n",id,ms,pose.scale,pose.opacity,pose.offsetY,pose.scaleY);
         }
         if(style==CloseStyle::None) {
             check(demo.duration==0 && demo.at(0,0).opacity==0,"immediate");
@@ -44,10 +44,16 @@ int main() {
                 double age=(double)j/hz;
                 p.step(1.0/hz);
                 auto cur=m.at(age,(float)p.value());
-                check(cur.scale<=prev.scale+0.000001 && cur.scale>=0.935f && cur.scale<=1.f,"bounded scale");
+                check(cur.scale<=prev.scale+0.000001 && cur.scale>=(style==CloseStyle::Tube ? 0.0001f : 0.85f) && cur.scale<=1.f,"bounded scale");
+                check(cur.scaleY>0 && cur.scaleY<=prev.scaleY+0.000001f,"monotone height");
+                if (style==CloseStyle::Tube) {
+                    auto line=m.at(.57*m.duration,0), point=m.at(.93*m.duration,1);
+                    check(line.scale>.9f && std::abs(line.scaleY*h-2.5f*dpi)<.01f && line.opacity>.75f,"tube horizontal line");
+                    check(std::abs(point.scale*w-2.5f*dpi)<.01f && std::abs(point.scaleY*h-2.5f*dpi)<.01f && point.opacity>.2f,"tube terminal dot");
+                }
                 check(cur.opacity<=prev.opacity+1e-6 && cur.opacity>=0 && cur.opacity<=1,"monotonic fade");
-                check(cur.offsetY<=prev.offsetY+1e-5 && cur.offsetY>=-12*dpi,"vertical travel");
-                check(std::abs(cur.offsetY)<=0.5f*h*(1-cur.scale)+0.001,"fits clip");
+                check(cur.offsetY<=prev.offsetY+1e-5 && cur.offsetY>=-34*dpi,"vertical travel");
+                check(std::abs(cur.offsetY)<=0.5f*h*(1-cur.scaleY)+0.001,"fits clip");
                 const float layer=1-std::sqrt(1-cur.opacity);
                 check(std::abs(1-(1-layer)*(1-layer)-cur.opacity)<1e-5f,"thumbnail and shade composite");
                 auto start=reopenPose(cur,0);
@@ -57,7 +63,7 @@ int main() {
                 if(style==CloseStyle::Classic && age<m.duration)
                     check(std::abs(cur.opacity-(float)(1-p.value()))<2e-6 && std::abs(cur.scale-(float)(1-.02*p.value()))<2e-6,"match v280");
                 if(style==CloseStyle::Dissolve)check(cur.scale==1 && cur.offsetY==0,"stationary");
-                if(style==CloseStyle::Depth)check((1-cur.scale)*w/2<=39*dpi+0.001,"large-window travel capped");
+                if(style==CloseStyle::Depth)check((1-cur.scale)*w/2<=104*dpi+0.001,"large-window travel capped");
                 if(age>=m.duration){check(cur.opacity==0,"ends on time");break;}
                 auto same=spring();same.step(age);
                 auto direct=m.at(age,(float)same.value());
@@ -68,7 +74,7 @@ int main() {
         WindowPose mid{.993f,.61f,-1.f};
         auto fast=CloseMotion::make(style,.165,.98,800,600,1,mid);
         check(fast.at(0,0).opacity==mid.opacity && fast.at(0,0).scale==mid.scale && fast.at(0,0).offsetY==mid.offsetY,"resume from opening");
-        check(fast.at(.25,0).opacity==0,"discarded frames");
+        check(fast.at(.41,0).opacity==0,"discarded frames");
     }
     check(closeStyle("newerUnknownStyle")==CloseStyle::Classic,"unknown config is classic");
     check(CloseMotion::make(CloseStyle::Lift,5,.98,900,700,1).duration<=.4,"inside safety timer");

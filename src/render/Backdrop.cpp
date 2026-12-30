@@ -3,6 +3,8 @@
 #include "core/Log.h"
 #include "core/Stats.h"
 #include "platform/WindowCapture.h"
+#include "platform/AsyncRead.h"
+#include "platform/CallbackTarget.h"
 
 #include <array>
 #include <chrono>
@@ -78,6 +80,7 @@ struct Backdrop::Impl {
     ComPtr<ID3D11Texture2D> currentTex;
     winrt::Windows::Graphics::SizeInt32 size{};
     std::atomic<bool> pending{false};
+    CallbackTarget<Impl> frameTarget;
     bool dirtySupported = false;
     std::vector<Region> regions;
     // Режим «обои»
@@ -307,7 +310,7 @@ struct Backdrop::Impl {
 
     static void CALLBACK onSignatureReady(PVOID param, BOOLEAN) {
         auto* s = static_cast<Impl*>(param);
-        if (!s->sigPosted.exchange(true)) PostMessageW(s->notify, WM_APP_BACKDROP, s->tag, 0);
+        if (!s->sigPosted.exchange(true) && !PostMessageW(s->notify,WM_APP_BACKDROP,s->tag,0)) s->sigPosted=false;
     }
 
     // Нужно окно для WM_APP_BACKDROP (notify/tag) и забор GPU (D3D11.4); без них сверка — сразу, с ожиданием GPU
@@ -567,7 +570,7 @@ void Backdrop::Impl::blitLayer(Region& r, const RECT& regionScreen, const Backdr
         // он ложился на неё, и всё под стеклом съезжало вниз, а полоса под строкой меню («Погружение») видела прозрачный
         // верх кадра — обои вместо заголовка окна
         dst = RECT{l.frame.left + shift.x, l.frame.top + shift.y, l.frame.left + shift.x + (LONG)cw, l.frame.top + shift.y + (LONG)ch};
-    } else if (std::abs(cw - fw) > 2 && std::abs(cw - rw) <= 2 && std::abs(ch - rh) <= 2) {
+    } else if ((std::abs(cw - fw) > 2 || std::abs(ch - fh) > 2) && std::abs(cw - rw) <= 2 && std::abs(ch - rh) <= 2) {
         // кадр — всё окно с рамками: берём из него видимую часть
         u0 = (l.frame.left - l.rect.left) / TW;
         v0 = (l.frame.top - l.rect.top) / TH;
@@ -704,7 +707,7 @@ void Backdrop::Impl::updateComposite() {
     if (desktop && GetWindowRect(desktop, &desktopLayer.rect)) desktopLayer.frame = desktopLayer.rect;
     else desktopLayer.hwnd = nullptr;
     // Своя копия: указатели на слои живут до конца обхода, даже если слои тем временем сменят
-    const std::vector<BackdropLayer> layers = this->layers;
+    const std::vector<BackdropLayer> snapshot = layers;
     for (size_t i = 0; i < regions.size(); ++i) {
         auto& r = regions[i];
         if (IsRectEmpty(&r.rect)) continue;
@@ -717,12 +720,12 @@ void Backdrop::Impl::updateComposite() {
             hit.push_back(&desktopLayer);
             order.push_back(&desktopLayer);
         }
-        for (size_t k = layers.size(), top = hiddenTop(r, layers); k-- > top;) {
-            RECT tmp, area = layers[k].frame;
-            const LONG reach = shadowReach(layers[k]);
+        for (size_t k = snapshot.size(), top = hiddenTop(r, snapshot); k-- > top;) {
+            RECT tmp, area = snapshot[k].frame;
+            const LONG reach = shadowReach(snapshot[k]);
             InflateRect(&area, reach, reach);
-            if (IntersectRect(&tmp, &layers[k].frame, &rs)) hit.push_back(&layers[k]);
-            if (IntersectRect(&tmp, &area, &rs)) order.push_back(&layers[k]);
+            if (IntersectRect(&tmp, &snapshot[k].frame, &rs)) hit.push_back(&snapshot[k]);
+            if (IntersectRect(&tmp, &area, &rs)) order.push_back(&snapshot[k]);
         }
         // Что важно в области: её «окно наблюдения» (например, плашка Dock) или вся область
         RECT interest = rs;
@@ -919,27 +922,36 @@ bool Backdrop::start(Device& dev, HMONITOR monitor, HWND notifyWindow, WPARAM ta
             return false;
         }
         // Разрешение на захват без жёлтой рамки. Блокирующий вызов — в MTA-потоке.
-        std::thread([] {
-            try {
-                winrt::init_apartment(winrt::apartment_type::multi_threaded);
-                auto status = wgc::GraphicsCaptureAccess::RequestAccessAsync(wgc::GraphicsCaptureAccessKind::Borderless).get();
-                TLOG("backdrop: borderless access status %d", (int)status);
-            } catch (...) {
-                TLOG("backdrop: borderless access request failed");
-            }
-        }).join();
+        static std::once_flag borderless;
+        std::call_once(borderless,[] {
+            std::thread([] {
+                const HRESULT hr=RoInitialize(RO_INIT_MULTITHREADED);
+                if (FAILED(hr)) return;
+                try {
+                    const std::atomic<bool> stop{false};
+                    auto status=readAsync(wgc::GraphicsCaptureAccess::RequestAccessAsync(wgc::GraphicsCaptureAccessKind::Borderless),stop,500);
+                    TLOG("backdrop: borderless access status %d",(int)status);
+                } catch (...) { TLOG("backdrop: borderless access unavailable"); }
+                RoUninitialize();
+            }).join();
+        });
 
         winrt::com_ptr<::IInspectable> insp;
         winrt::check_hresult(CreateDirect3D11DeviceFromDXGIDevice(dev.dxgi.Get(), insp.put()));
+        if (!insp) throw winrt::hresult_error(E_POINTER);
         s.winrtDevice = insp.as<wdx::Direct3D11::IDirect3DDevice>();
 
         auto interop = winrt::get_activation_factory<wgc::GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
         winrt::check_hresult(interop->CreateForMonitor(monitor, winrt::guid_of<wgc::GraphicsCaptureItem>(),
                                                        winrt::put_abi(s.item)));
+        if (!s.item) throw winrt::hresult_error(E_POINTER);
         s.size = s.item.Size();
+        if (s.size.Width<=0 || s.size.Height<=0 || s.size.Width>16384 || s.size.Height>16384) throw winrt::hresult_error(E_INVALIDARG);
         s.pool = wgc::Direct3D11CaptureFramePool::CreateFreeThreaded(
             s.winrtDevice, wdx::DirectXPixelFormat::B8G8R8A8UIntNormalized, 3, s.size);
+        if (!s.pool) throw winrt::hresult_error(E_POINTER);
         s.session = s.pool.CreateCaptureSession(s.item);
+        if (!s.session) throw winrt::hresult_error(E_POINTER);
         try { s.session.IsCursorCaptureEnabled(false); } catch (...) {}
         if (minIntervalMs > 0) {
             // Не чаще, чем нужно потребителям этого монитора (Windows 11 24H2+)
@@ -952,10 +964,14 @@ bool Backdrop::start(Device& dev, HMONITOR monitor, HWND notifyWindow, WPARAM ta
         } catch (...) {
             s.dirtySupported = false;
         }
-        Impl* raw = impl_.get();
-        s.frameToken = s.pool.FrameArrived([raw](auto&&, auto&&) {
-            ++g_stats.captureFrames;
-            if (!raw->pending.exchange(true)) PostMessageW(raw->notify, WM_APP_BACKDROP, raw->tag, 0);
+        s.pending=false;
+        s.frameTarget=CallbackTarget<Impl>(&s);
+        s.frameToken=s.pool.FrameArrived([gate=s.frameTarget](auto&&,auto&&) {
+            gate.signal([](Impl& owner) {
+                ++g_stats.captureFrames;
+                if (!owner.pending.exchange(true) && !PostMessageW(owner.notify,WM_APP_BACKDROP,owner.tag,0))
+                    owner.pending=false;
+            });
         });
         s.session.StartCapture();
         s.initSignatures();
@@ -970,18 +986,18 @@ bool Backdrop::start(Device& dev, HMONITOR monitor, HWND notifyWindow, WPARAM ta
 
 void Backdrop::stop() {
     auto& s = *impl_;
+    s.frameTarget.disconnect();
     s.stopSignatures();
-    try {
-        if (s.pool) s.pool.FrameArrived(s.frameToken);
-        if (s.current) s.current.Close();
-        if (s.session) s.session.Close();
-        if (s.pool) s.pool.Close();
-    } catch (...) {}
-    s.current = nullptr;
     s.currentTex.Reset();
-    s.session = nullptr;
-    s.pool = nullptr;
-    s.item = nullptr;
+    if (s.pool || s.item || s.session || s.current) {
+        retireCapture([token=s.frameToken,pool=std::move(s.pool),session=std::move(s.session),
+                       current=std::move(s.current),item=std::move(s.item),device=std::move(s.winrtDevice)] {
+            try { if (pool && token.value) pool.FrameArrived(token); } catch (...) {}
+            try { if (current) current.Close(); } catch (...) {}
+            try { if (session) session.Close(); } catch (...) {}
+            try { if (pool) pool.Close(); } catch (...) {}
+        });
+    }
 }
 
 bool Backdrop::active() const { return impl_->session != nullptr || (impl_->wallpaper && impl_->wallTex); }
@@ -1193,26 +1209,40 @@ void Backdrop::updateOnce() {
     s.resolveSignatures(false);
     try {
         wgc::Direct3D11CaptureFrame latest{nullptr};
-        while (auto f = s.pool.TryGetNextFrame()) {
+        for (int i=0;i<3;++i) {
+            auto f=s.pool.TryGetNextFrame();
+            if (!f) break;
             if (latest) latest.Close();
             latest = f;
         }
         std::vector<RECT> dirty;
         bool allDirty = false;
         if (latest) {
+            auto contentSize=latest.ContentSize();
+            if (contentSize.Width<=0 || contentSize.Height<=0 || contentSize.Width>16384 || contentSize.Height>16384) {
+                latest.Close();
+                return;
+            }
+            auto surface=latest.Surface();
+            if (!surface) throw winrt::hresult_error(E_POINTER);
+            auto access=surface.as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>();
+            if (!access) throw winrt::hresult_error(E_POINTER);
+            ComPtr<ID3D11Texture2D> next;
+            winrt::check_hresult(access->GetInterface(IID_PPV_ARGS(next.GetAddressOf())));
+            if (!next) throw winrt::hresult_error(E_POINTER);
             if (s.current) s.current.Close();
-            s.current = latest;
-            s.currentTex.Reset();
-            auto access = latest.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>();
-            winrt::check_hresult(access->GetInterface(IID_PPV_ARGS(s.currentTex.GetAddressOf())));
-            auto contentSize = latest.ContentSize();
+            s.current=latest;
+            s.currentTex=std::move(next);
             if (contentSize.Width != s.size.Width || contentSize.Height != s.size.Height) {
                 s.size = contentSize;
                 s.pool.Recreate(s.winrtDevice, wdx::DirectXPixelFormat::B8G8R8A8UIntNormalized, 3, s.size);
                 allDirty = true;
             }
-            if (s.dirtySupported) {
-                for (auto&& r : latest.DirtyRegions()) {
+            if (s.dirtySupported && !allDirty) {
+                auto changed=latest.DirtyRegions();
+                if (!changed) allDirty=true;
+                if (changed) for (auto&& r : changed) {
+                    if (dirty.size()>=256) {allDirty=true;break;}
                     RECT d{r.X, r.Y, r.X + r.Width, r.Y + r.Height};
                     // Наши окна исключены из картинки захвата, но DWM всё равно отмечает их прямоугольник
                     // «грязным», когда мы перерисовываемся. Иначе — петля: кадр → захват → кадр…

@@ -12,7 +12,8 @@ namespace {
 IconImage fromHBitmap(HBITMAP hbm, bool* hadAlpha = nullptr) {
     IconImage img;
     BITMAP bm{};
-    if (!GetObjectW(hbm, sizeof(bm), &bm)) return img;
+    if (!GetObjectW(hbm, sizeof(bm), &bm) || bm.bmWidth <= 0 || bm.bmHeight <= 0 ||
+        bm.bmWidth > 2048 || bm.bmHeight > 2048) return img;
     BITMAPINFO bi{};
     bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
     bi.bmiHeader.biWidth = bm.bmWidth;
@@ -47,7 +48,7 @@ IconImage fromHBitmap(HBITMAP hbm, bool* hadAlpha = nullptr) {
     return img;
 }
 
-IconImage loadPng(const std::wstring& path) {
+IconImage loadPng(const std::wstring& path, UINT size) {
     IconImage img;
     ComPtr<IWICImagingFactory> wic;
     if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)))) return img;
@@ -55,13 +56,22 @@ IconImage loadPng(const std::wstring& path) {
     if (FAILED(wic->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec))) return img;
     ComPtr<IWICBitmapFrameDecode> frame;
     if (FAILED(dec->GetFrame(0, &frame))) return img;
-    ComPtr<IWICFormatConverter> conv;
-    wic->CreateFormatConverter(&conv);
-    if (FAILED(conv->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0,
-                                WICBitmapPaletteTypeCustom)))
-        return img;
     UINT w = 0, h = 0;
-    conv->GetSize(&w, &h);
+    if (FAILED(frame->GetSize(&w,&h)) || !w || !h || uint64_t(w)*h > 48'000'000 || std::max(w,h) > 32768) return {};
+    ComPtr<IWICBitmapSource> src(frame);
+    if (std::max(w,h) > size) {
+        const auto large = std::max(w,h);
+        w = std::max(1u, (w * size + large / 2) / large);
+        h = std::max(1u, (h * size + large / 2) / large);
+        ComPtr<IWICBitmapScaler> scaler;
+        if (FAILED(wic->CreateBitmapScaler(&scaler)) ||
+            FAILED(scaler->Initialize(frame.Get(),w,h,WICBitmapInterpolationModeFant))) return {};
+        src = scaler;
+    }
+    ComPtr<IWICFormatConverter> conv;
+    if (FAILED(wic->CreateFormatConverter(&conv)) ||
+        FAILED(conv->Initialize(src.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0,
+                                WICBitmapPaletteTypeCustom))) return {};
     img.width = (int)w;
     img.height = (int)h;
     img.pixels.resize((size_t)w * h * 4);
@@ -155,6 +165,8 @@ std::wstring sanitize(std::wstring s) {
 } // namespace
 
 IconImage IconLoader::loadNow(const std::wstring& source, int size, const std::wstring& packDir) {
+    if (source.empty() || source.size() > 32768) return {};
+    size = std::clamp(size, 16, 1536);
     if (source.starts_with(L"shelf:")) return shelfimage::preview(source.substr(6), size);
     // Значок типа файла по расширению («ext:.txt» — текст из буфера обмена): файла нет, поэтому простой PIDL —
     // оболочка берёт значок по расширению, на диск не обращаясь
@@ -164,7 +176,7 @@ IconImage IconLoader::loadNow(const std::wstring& source, int size, const std::w
             ComPtr<IShellItemImageFactory> f;
             if (SUCCEEDED(SHCreateItemFromIDList(pidl, IID_PPV_ARGS(&f)))) {
                 HBITMAP hbm = nullptr;
-                if (SUCCEEDED(f->GetImage(SIZE{size, size}, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK, &hbm)) && hbm) {
+                if (SUCCEEDED(f->GetImage(SIZE{size, size}, SIIGBF_ICONONLY, &hbm)) && hbm) {
                     img = fromHBitmap(hbm);
                     DeleteObject(hbm);
                 }
@@ -178,7 +190,7 @@ IconImage IconLoader::loadNow(const std::wstring& source, int size, const std::w
         ComPtr<IShellItemImageFactory> f;
         if (SUCCEEDED(SHCreateItemFromParsingName(source.substr(6).c_str(), nullptr, IID_PPV_ARGS(&f)))) {
             HBITMAP hbm = nullptr;
-            if (SUCCEEDED(f->GetImage(SIZE{size, size}, SIIGBF_RESIZETOFIT | SIIGBF_BIGGERSIZEOK, &hbm)) && hbm) {
+            if (SUCCEEDED(f->GetImage(SIZE{size, size}, SIIGBF_RESIZETOFIT, &hbm)) && hbm) {
                 img = fromHBitmap(hbm);
                 DeleteObject(hbm);
             }
@@ -200,7 +212,7 @@ IconImage IconLoader::loadNow(const std::wstring& source, int size, const std::w
     const bool isAumid = source.rfind(L"aumid:", 0) == 0;
     // Готовая картинка (например, иконки из MyDockFinder) — рисуется как есть
     std::wstring lower = toLower(source);
-    if (lower.size() > 4 && lower.compare(lower.size() - 4, 4, L".png") == 0) return loadPng(source);
+    if (lower.size() > 4 && lower.compare(lower.size() - 4, 4, L".png") == 0) return loadPng(source, size);
     std::wstring parse = isAumid ? L"shell:AppsFolder\\" + source.substr(6) : source;
 
     // 1) Пак пользователя
@@ -217,7 +229,7 @@ IconImage IconLoader::loadNow(const std::wstring& source, int size, const std::w
         for (auto& n : names) {
             std::wstring p = packDir + L"\\" + n + L".png";
             if (fileExists(p)) {
-                IconImage img = loadPng(p);
+                IconImage img = loadPng(p, size);
                 if (img.valid()) return img;
             }
         }
@@ -227,11 +239,11 @@ IconImage IconLoader::loadNow(const std::wstring& source, int size, const std::w
     IconImage img;
     ComPtr<IShellItemImageFactory> factory;
     if (FAILED(SHCreateItemFromParsingName(parse.c_str(), nullptr, IID_PPV_ARGS(&factory)))) {
-        TLOG("icons: cannot resolve %s", narrow(parse).c_str());
+        TLOG("icons: cannot resolve item");
         return img;
     }
     HBITMAP hbm = nullptr;
-    if (SUCCEEDED(factory->GetImage(SIZE{size, size}, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK, &hbm)) && hbm) {
+    if (SUCCEEDED(factory->GetImage(SIZE{size, size}, SIIGBF_ICONONLY, &hbm)) && hbm) {
         bool alpha = true;
         img = fromHBitmap(hbm, &alpha);
         DeleteObject(hbm);
@@ -245,57 +257,97 @@ IconImage IconLoader::loadNow(const std::wstring& source, int size, const std::w
 }
 
 void IconLoader::start(HWND notifyWindow, std::wstring packDir) {
-    notify_ = notifyWindow;
-    packDir_ = std::move(packDir);
-    quit_ = false;
-    thread_ = std::thread([this] { worker(); });
+    stop();
+    queue_ = std::make_shared<Queue>();
+    queue_->notify = notifyWindow;
+    queue_->pack = std::move(packDir);
+    worker_ = std::make_unique<SerialJobs>();
 }
 
 void IconLoader::stop() {
+    auto q = std::move(queue_);
+    if (!q) return;
     {
-        std::lock_guard lock(mutex_);
-        quit_ = true;
+        std::lock_guard lock(q->mutex);
+        q->quit = true;
+        q->notify = nullptr;
+        q->jobs.clear();
+        q->done.clear();
+        q->cv.notify_all();
     }
-    cv_.notify_all();
-    if (thread_.joinable()) thread_.join();
+    worker_.reset();
 }
 
 uint64_t IconLoader::request(const std::wstring& source, int size) {
-    std::lock_guard lock(mutex_);
-    uint64_t id = nextId_++;
-    jobs_.push_back({id, source, size});
-    cv_.notify_one();
+    auto q = queue_;
+    if (!q || source.empty() || source.size() > 32768) return 0;
+    size = std::clamp(size,16,1536);
+    std::lock_guard lock(q->mutex);
+    if (q->quit || q->outstanding >= 1024) return 0;
+    const uint64_t id = nextId_++;
+    // Один путь/размер запрашивают одновременно панель, несколько Dock и поиск.
+    // Декодируем единожды, но каждое окно получит собственный номер ответа.
+    auto match = [&](const Entry& e) {
+        if (!e || size != e->size || source != e->source) return false;
+        e->ids.push_back(id);
+        ++q->outstanding;
+        return true;
+    };
+    if (match(q->active)) return id;
+    for (const auto& e : q->done) if (match(e)) return id;
+    for (const auto& e : q->jobs) if (match(e)) return id;
+    if (!q->busy) {
+        if (!worker_->submit([q]{ pump(q); })) return 0;
+        q->busy = true;
+    }
+    q->jobs.push_back(std::make_shared<Job>(Job{source,size,{id},{}}));
+    ++q->outstanding;
     return id;
 }
 
 void IconLoader::deliver(const Callback& cb) {
-    std::vector<std::pair<uint64_t, IconImage>> done;
+    auto q = queue_;
+    if (!q) return;
+    std::deque<Entry> batch;
     {
-        std::lock_guard lock(mutex_);
-        done.swap(done_);
+        std::lock_guard lock(q->mutex);
+        batch.swap(q->done);
+        q->bytes = 0;
+        for (const auto& e : batch) q->outstanding -= e->ids.size();
+        q->cv.notify_one();
     }
-    for (auto& [id, img] : done) cb(id, std::move(img));
+    for (auto& e : batch) {
+        for (uint64_t id : e->ids) {
+            if (id == e->ids.back()) cb(id,std::move(e->image));
+            else cb(id,e->image); // Dock может оставить себе исходные пиксели
+        }
+    }
 }
 
-void IconLoader::worker() {
-    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-    for (;;) {
-        Job job;
-        {
-            std::unique_lock lock(mutex_);
-            cv_.wait(lock, [&] { return quit_ || !jobs_.empty(); });
-            if (quit_) break;
-            job = std::move(jobs_.front());
-            jobs_.pop_front();
+void IconLoader::pump(const std::shared_ptr<Queue>& q) {
+    std::unique_lock lock(q->mutex);
+    while (!q->quit && !q->jobs.empty()) {
+        q->cv.wait(lock,[&] { return q->quit || (q->bytes < (8u<<20) && q->done.size() < 64); });
+        if (q->quit) break;
+        auto job = q->active = std::move(q->jobs.front());
+        q->jobs.pop_front();
+        lock.unlock();
+        try { job->image = loadNow(job->source,job->size,q->pack); } catch (...) {}
+        lock.lock();
+        q->active.reset();
+        if (q->quit) break;
+        q->bytes += job->image.pixels.size();
+        q->done.push_back(job);
+        // Только одно сообщение для всей партии. Если очередь Windows заполнена,
+        // ждём место, сохраняя возможность остановиться даже без UI.
+        if (q->done.size() == 1) {
+            while (!q->quit && !q->done.empty() && q->notify && !PostMessageW(q->notify,WM_APP_ICON_READY,0,0)) {
+                if (!IsWindow(q->notify)) { q->quit = true; break; }
+                q->cv.wait_for(lock,std::chrono::milliseconds(30));
+            }
         }
-        IconImage img = loadNow(job.source, job.size, packDir_);
-        {
-            std::lock_guard lock(mutex_);
-            done_.emplace_back(job.id, std::move(img));
-        }
-        PostMessageW(notify_, WM_APP_ICON_READY, 0, 0);
     }
-    CoUninitialize();
+    q->busy = false;
 }
 
 } // namespace tahoe

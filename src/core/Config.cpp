@@ -1,4 +1,5 @@
 #include "core/Config.h"
+#include "core/Focus.h"
 #include "core/Lang.h"
 #include "core/Log.h"
 #include "core/Paths.h"
@@ -993,6 +994,7 @@ bool Config::load(const std::wstring& dir) {
                      {"captureCursor", &i.captureCursor}, {"captureLoupe", &i.captureLoupe},
                      {"recordAudio", &i.recordAudio}, {"recordMic", &i.recordMic}})
                 readB(is[key], *ptr);
+            i.focusUntil = focus::parse(is["focusUntil"].num());
             if (is["notifyBlocked"].isArray())
                 for (const Json& a : is["notifyBlocked"].items())
                     if (a.isString()) i.notifyBlocked.push_back(widen(a.str()));
@@ -1406,6 +1408,7 @@ bool Config::load(const std::wstring& dir) {
         {
             auto& wt = mo.windowTransition;
             readB(m.at("windowTransition.enabled"), wt.enabled);
+            readB(m.at("windowTransition.respectWindows"), wt.respectWindows);
             wt.closeStyle = m.at("windowTransition.closeStyle").str("classic");
             if (closeStyle(wt.closeStyle) == CloseStyle::Classic) wt.closeStyle = "classic";
             auto& ct = wt.closeTuning;
@@ -1438,11 +1441,18 @@ bool Config::load(const std::wstring& dir) {
             readD(m.at("windowTransition.shadowSigma"), wt.shadow[1]);
             readD(m.at("windowTransition.shadowOffsetY"), wt.shadow[2]);
             wt.scale = std::clamp(wt.scale, 0.5, 1.0);
-            wt.shadow[1] = std::max(wt.shadow[1], 1.0);
+            wt.shadow[0] = std::clamp(wt.shadow[0], 0.0, 1.0);
+            wt.shadow[1] = std::clamp(wt.shadow[1], 1.0, 64.0);
+            wt.shadow[2] = std::clamp(wt.shadow[2], -32.0, 48.0);
+            wt.hold = std::clamp(wt.hold,0.0,0.25);
+            wt.openSkip = std::clamp(wt.openSkip,0.0,0.1);
+            wt.alertPower = std::clamp(wt.alertPower,0.25,6.0);
+            wt.alertPeak = std::clamp(wt.alertPeak,1.0,1.25);
+            wt.unhideMargin = std::clamp(wt.unhideMargin,0.0,0.08);
             // Спрятанное окно держит крючок: дольше он не держит (hook/HookProtocol.h, kTransitionMaxMs)
             wt.openDuration = std::clamp(wt.openDuration, 0.01, 0.15);
             wt.holdMax = std::clamp(wt.holdMax, wt.hold, 0.25);
-            wt.closeDuration = std::clamp(wt.closeDuration, 0.01, 0.3);
+            wt.closeDuration = wt.closeDuration <= 0 ? 0 : std::clamp(wt.closeDuration, 0.01, 0.3);
             wt.alertGrow = std::clamp(wt.alertGrow, 0.01, 0.2);
             wt.alertSettle = std::clamp(wt.alertSettle, 0.01, 0.15);
         }
@@ -1467,6 +1477,8 @@ bool Config::load(const std::wstring& dir) {
 
 std::wstring Config::userPath() { return appDataDir() + L"\\user.json"; }
 
+bool Config::userFileChanged() const { return !ignoreUser_ && userStamp_ != fileStamp(userPath()); }
+
 void Config::setUser(const std::string& path, Json value) {
     // Файл переписал другой процесс после нашего чтения или записи (оболочка и «Системные настройки» пишут его оба): ключ
     // ложится на его свежую копию. Раньше на диск уходило всё дерево из памяти — правка другого процесса, сделанная
@@ -1474,7 +1486,11 @@ void Config::setUser(const std::string& path, Json value) {
     // чтении (load): в сторону, на его место — настройки из памяти
     if (!ignoreUser_) {
         const auto stamp = fileStamp(userPath());
-        if (stamp.first != 0 && stamp != userStamp_) {
+        if (!stamp.first && stamp != userStamp_ && GetFileAttributesW(userPath().c_str()) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND) {
+            user_ = Json::object();
+            userBroken_ = false;
+            userStamp_=stamp;
+        } else if (stamp.first != 0 && stamp != userStamp_) {
             Json fresh;
             if (parseFile(userPath(), fresh) && fresh.isObject()) {
                 user_ = std::move(fresh);

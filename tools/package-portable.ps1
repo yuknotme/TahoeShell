@@ -43,10 +43,8 @@ if ($remote -match 'github\.com[/:]([^/]+)/(.+?)(\.git)?$') {
     # Номер — тот, что вшит в саму программу (CMakeLists.txt): update.json описывает именно этот exe
     $built = [int](Get-Item $exe).VersionInfo.FileBuildPart
     if ($built -le 0) { $built = [int](git -C $root rev-list --count HEAD) }
-    $info = [ordered]@{ repo = "$($Matches[1])/$($Matches[2])"; version = $built; tag = '';
-                        commit = (git -C $root rev-parse HEAD); date = (Get-Date -Format 's');
-                        sha256 = (Get-FileHash $exe -Algorithm SHA256).Hash }
-    [IO.File]::WriteAllText((Join-Path $dest 'update.json'), ($info | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
+    $repo = "$($Matches[1])/$($Matches[2])"
+    & (Join-Path $root 'tools\write-update-manifest.ps1') -Directory $dest -Repository $repo -Version $built -Commit (git -C $root rev-parse HEAD)
 }
 
 # 2. Шрифты: SF Pro (переменный — с символами SF Symbols), SF Pro Text и SF Pro Display — прямые начертания (курсив

@@ -1,5 +1,6 @@
 #include "ui/Controls.h"
 #include "core/Lang.h"
+#include "core/Focus.h"
 #include "platform/AudioService.h"
 #include "platform/BrightnessService.h"
 #include "platform/ConnectivityService.h"
@@ -129,7 +130,6 @@ const std::vector<std::pair<ControlId, ControlSize>> kSuggestions = {
 };
 
 const wchar_t kPersonalize[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
-const wchar_t kPush[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications";
 
 DWORD regDword(const wchar_t* key, const wchar_t* name, DWORD def) {
     DWORD v = def, size = sizeof(v);
@@ -202,9 +202,13 @@ void setSystemDarkMode(bool dark) {
     broadcastSettingChange(L"ImmersiveColorSet");
 }
 
-// «Не беспокоить» Windows: общий выключатель всплывающих уведомлений
-bool doNotDisturbOn() { return regDword(kPush, L"ToastEnabled", 1) == 0; }
-void setDoNotDisturbOn(bool on) { setRegDword(kPush, L"ToastEnabled", on ? 0 : 1); }
+// Фокусирование приглушает баннеры острова, история остаётся доступной.
+bool Controls::doNotDisturbOn() const {
+    return svc_.cfg && focus::active(svc_.cfg->theme().island.focusUntil);
+}
+void Controls::setFocusMinutes(int minutes) {
+    if (svc_.setUser && svc_.cfg) svc_.setUser(focus::key, Json((double)focus::afterMinutes(minutes)));
+}
 
 // ───────────────────────────── состояние ─────────────────────────────
 
@@ -410,7 +414,7 @@ bool Controls::perform(ControlId id) {
         if (svc_.setUser && svc_.cfg && svc_.cfg->theme().appearance != "auto") svc_.setUser("theme.appearance", Json(dark ? "dark" : "light"));
         return true;
     }
-    case ControlId::Focus: setDoNotDisturbOn(!doNotDisturbOn()); return true;
+    case ControlId::Focus: setFocusMinutes(doNotDisturbOn() ? 0 : -1); return true;
     case ControlId::AutohideDock:
         if (svc_.setUser && svc_.cfg) svc_.setUser("motion.dock.autohide.enabled", Json(!svc_.cfg->motion().dock.autohide));
         return true;

@@ -34,6 +34,7 @@ public:
     std::wstring foregroundAppKey() const;
 
     std::function<void()> onChanged;              // состав окон изменился
+    std::function<void(HWND)> onHidden;           // ранее отслеживаемое окно исчезло без предупреждения
     std::function<void(HWND)> onFlash;            // окно просит внимания (FlashWindowEx)
     std::function<void(HWND)> onForeground;       // сменилось активное окно
     std::function<void()> onLanguage;             // смена языка ввода, в том числе мышью

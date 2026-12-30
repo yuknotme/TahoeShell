@@ -1,5 +1,7 @@
 #pragma once
 #include "common.h"
+#include "platform/CallbackTarget.h"
+#include "platform/SerialJobs.h"
 
 #include <condition_variable>
 #include <thread>
@@ -31,6 +33,7 @@ struct ConnectivityState {
 // Всё асинхронное — в своём MTA-потоке; изменения → WM_APP_RADIO окну notify.
 class ConnectivityService {
 public:
+    ~ConnectivityService() { stop(); }
     void start(HWND notify);
     void stop();
     ConnectivityState state() const;
@@ -41,7 +44,8 @@ public:
     void refresh(); // перечитать (например, при открытии Пункта управления)
 
 private:
-    struct Impl;
+    CallbackTarget<ConnectivityService> signals_;
+    SerialJobs switches_;
     void worker();
     HANDLE ipNotify_ = nullptr; // NotifyIpInterfaceChange: адаптер подключили, отключили, сменился адрес
 
@@ -51,7 +55,8 @@ private:
     std::condition_variable cv_;
     ConnectivityState state_;
     int wantWifi_ = -1, wantBluetooth_ = -1;
-    bool refresh_ = true, quit_ = false;
+    bool refresh_ = true;
+    std::atomic<bool> quit_ = false;
     bool rescanRadios_ = false;                 // модуль Wi-Fi / Bluetooth появился или пропал — найти заново
     std::atomic<bool> radiosEnumerated_{false}; // наблюдатель модулей перечислил уже имеющиеся (дальше — настоящие перемены)
 };

@@ -200,7 +200,7 @@ void PrefsWindow::showWindow() {
         appear_.setTarget(1, m.spring);
         if (env_.requestFrame) env_.requestFrame();
     }
-    const bool appear = animateShowClose && m.enabled && windowMotionAllowed() && !IsWindowVisible(hwnd_);
+    const bool appear = animateShowClose && m.enabled && windowMotionAllowed(m.respectWindows) && !IsWindowVisible(hwnd_);
     if (!appear && !IsWindowVisible(hwnd_)) {
         surface_.setContentVisible(true);
         setAppearance(1, 1);
@@ -220,10 +220,10 @@ void PrefsWindow::showWindow() {
     invalidate();
 }
 
-void PrefsWindow::setAppearance(float scale, float opacity, float offsetY) {
-    pose_ = {scale, opacity, offsetY};
-    surface_.setAppearance(scale, opacity, offsetY);
-    shadowSurface_.setAppearance(scale, opacity, offsetY);
+void PrefsWindow::setAppearance(float scale, float opacity, float offsetY, float scaleY) {
+    pose_ = {scale, opacity, offsetY, scaleY};
+    surface_.setAppearance(scale, opacity, offsetY, scaleY);
+    shadowSurface_.setAppearance(scale, opacity, offsetY, scaleY);
 }
 
 void PrefsWindow::startAppear(Appear what) {
@@ -2341,14 +2341,14 @@ void PrefsWindow::layoutSheet(SheetState& s) {
                            s.sheet.title, w - hx * 2, 0);
         DWRITE_TEXT_METRICS m{};
         if (lay) lay->GetMetrics(&m);
-        y += std::ceil(m.height) + pt(compact ? 1 : 6);
+        y += std::ceil(m.height) + pt(compact ? 1.f : 6.f);
     }
     if (!s.sheet.message.empty()) {
         auto lay = wrapped(font(s.sheet.alert ? t.alertTextSize : compact ? t.descSize : t.descSize + 1), s.sheet.message, w - hx * 2,
                            compact ? pt(t.descLine) : 0);
         DWRITE_TEXT_METRICS m{};
         if (lay) lay->GetMetrics(&m);
-        y += std::ceil(m.height) + pt(compact ? 10 : 12);
+        y += std::ceil(m.height) + pt(compact ? 10.f : 12.f);
     }
     s.groups.clear();
     s.rows.clear();
@@ -2491,7 +2491,7 @@ void PrefsWindow::drawSheets(ID2D1DeviceContext* d2d) {
                 DWRITE_TEXT_METRICS mt{};
                 lay->GetMetrics(&mt);
                 d2d->DrawTextLayout(D2D1::Point2F(hx, y), lay.Get(), brush(c.label, a));
-                y += std::ceil(mt.height) + pt(compact ? 1 : 6);
+                y += std::ceil(mt.height) + pt(compact ? 1.f : 6.f);
             }
         }
         if (!s.sheet.message.empty()) {
@@ -2535,6 +2535,11 @@ bool PrefsWindow::tick(double dt) {
     clock_ += dt;
     retiredPages_.clear(); // кадр идёт из главного цикла — ни одна кнопка сейчас не выполняется
     bool anim = scroll_.step(dt);
+    if (!sample_.empty()) {
+        sampleAge_+=std::clamp(dt,0.,0.05);
+        if (sampleAge_>1.1) sample_.clear();
+        anim=true;
+    }
     anim |= sideScroll_.step(dt);
     if (appearing_ == Appear::Waiting) {
         anim = true;
@@ -2557,10 +2562,10 @@ bool PrefsWindow::tick(double dt) {
             setAppearance(1, 1);
         } else if (closing) {
             const auto pose = closeMotion_.at(appearAge_, k);
-            setAppearance(pose.scale, pose.opacity, pose.offsetY);
+            setAppearance(pose.scale, pose.opacity, pose.offsetY, pose.scaleY);
         } else if (reopening_) {
             const auto pose = reopenPose(reopenFrom_, k);
-            setAppearance(pose.scale, pose.opacity, pose.offsetY);
+            setAppearance(pose.scale, pose.opacity, pose.offsetY, pose.scaleY);
         } else {
             setAppearance(s + (1 - s) * k, 1.0f);
         }

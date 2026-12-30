@@ -76,7 +76,7 @@ enum : UINT {
     WM_APP_TRASH_STATE,     // прочитано, пуста ли Корзина (wParam = 1 — в ней что-то есть)
     WM_APP_APPLEICONS,      // появились новые значки Apple (значки из App Store — platform/AppStoreIcons)
     WM_APP_CLIPBOARD,       // прочитан журнал буфера обмена (platform/ClipboardHistory, Spotlight → «Буфер обмена»)
-    WM_APP_BROWSE,          // готовы недавние программы и документы для режимов Spotlight (lParam — new RecentLists)
+    WM_APP_BROWSE,          // сигнал для очереди результатов, без передачи указателя
     WM_APP_DEVICELOST,      // устройство D3D потеряно (render/Device::reportLost) — перезапуститься
     WM_APP_SWITCHER,        // переключатель программ: клавиша из хука (wParam — InputHooks::SwitcherKey)
     WM_APP_MINIMIZE_SOON,   // окно, похоже, вот-вот свернут (хук: wParam 0 — нажатие, 2 — отпускание, lParam — точка; 1 — Win+↓)
@@ -91,17 +91,19 @@ enum : UINT {
     WM_APP_NOTIFY,          // «Остров»: пришли или ушли уведомления Windows (platform/NotificationService)
     WM_APP_DOWNLOAD,        // «Остров»: загрузка в папке «Загрузки» идёт или закончилась (platform/IslandSources)
     WM_APP_PRIVACY,         // «Остров»: микрофон или камера начали или перестали работать (platform/IslandSources)
-    WM_APP_SCREENSHOT,      // «Остров»: снимок экрана сохранён во временный файл (lParam — new std::wstring путь)
+    WM_APP_SCREENSHOT,          // сигнал для очереди результатов, без передачи указателя
     WM_APP_MEDIAKEY,        // клавиша громкости или музыки (хук; wParam — VK, lParam 1 — мелкий шаг): Windows её не получила
     WM_APP_CAPTURE_KEY,     // «Снимок экрана»: из хука — сочетание (wParam 0 панель, 1 область, 2 весь экран, 4 активное окно, 5 прошлая область) или клавиша панели (3, lParam — VK)
-    WM_APP_CAPTURE,         // «Снимок экрана»: мониторы сняты (platform/ScreenFreeze; wParam — зачем, lParam — new std::vector<FrozenScreen>)
-    WM_APP_CAPTURE_SAVED,   // «Снимок экрана»: файл записан (lParam — new CaptureSaved, App)
-    WM_APP_RECORD_DONE,     // «Запись экрана»: файл дописан или запись не вышла (lParam — new RecordResult, platform/ScreenRecorder)
+    WM_APP_CAPTURE,          // сигнал для очереди результатов, без передачи указателя
+    WM_APP_CAPTURE_SAVED,          // сигнал для очереди результатов, без передачи указателя
+    WM_APP_RECORD_DONE,      // запись дописана, результат забирает App из ScreenRecorder
     WM_APP_TEXT_FOUND,      // распознавание текста готово (wParam — номер запроса, lParam — new TextScan, platform/TextRecognizer)
     WM_APP_TRANSLATED,      // перевод готов (wParam — номер запроса, lParam — new Translation, platform/Translator)
-    WM_APP_SHELF_ZIP,       // «Остров»: архив с полки готов (окну полосы острова; lParam — new std::wstring путь)
+    WM_APP_SHELF_ZIP,          // сигнал для очереди результатов, без передачи указателя
     WM_APP_MONITOR_DPI,     // у окна на дополнительном экране изменился масштаб
     WM_APP_SHELF_IMAGE,     // в очереди полки появилась готовая картинка или сообщение об ошибке
+    WM_APP_QUICKLOOK,       // одно готовое превью, данные у быстрого просмотра
+    WM_APP_RUNTIME,         // числовой показатель процесса в ответ на ручной запрос Настроек
 };
 
 struct RectF {

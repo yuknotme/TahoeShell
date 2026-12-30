@@ -688,7 +688,9 @@ void MenuBar::layout() {
     auto addStatus = [&](Status kind, float contentW, ComPtr<IDWriteTextLayout> layout) {
         StatusSlot s;
         s.kind = kind;
-        s.w = contentW + pt(mb.statusSpacing) * 2;
+        // Постоянное поле для меток даже при ручном уменьшении расстояния между значками.
+        const float padding = kind == Status::ControlCenter && mb.showPrivacy ? std::max(10.0f, mb.statusSpacing) : mb.statusSpacing;
+        s.w = contentW + pt(padding) * 2;
         if (centerGap_ > 0 && right > gapLeft && right - s.w < gapRight) right = gapLeft;
         s.x = right - s.w;
         s.layout = layout;
@@ -879,12 +881,27 @@ void MenuBar::drawStatusIcon(ID2D1DeviceContext* d2d, const StatusSlot& s, ID2D1
         if (mb.showPrivacy && (cameraActive_ || micActive_)) {
             const auto& theme = env_.cfg->theme().island;
             const auto saved = brush_->GetColor();
-            const float radius = pt(std::clamp(theme.dot, 5.0f, 7.0f)) * 0.5f;
-            const auto center = D2D1::Point2F(s.x + s.w - std::min(pt(mb.statusSpacing) * mb.privacyInset, radius), cy);
-            brush_->SetColor(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.42f));
-            d2d->FillEllipse(D2D1::Ellipse(center, radius + pt(mb.privacyRim), radius + pt(mb.privacyRim)), brush_.Get());
-            brush_->SetColor(toD2D(cameraActive_ ? theme.green : theme.orange));
-            d2d->FillEllipse(D2D1::Ellipse(center, radius, radius), brush_.Get());
+            const bool pair = cameraActive_ && micActive_;
+            const float rim = pt(std::clamp(mb.privacyRim, 0.f, 1.f));
+            const float gap = pt(2);
+            const float h = height_ > 0 ? height_ : pt(mb.height);
+            const float radius = std::max(pt(1), std::min(pt(std::clamp(theme.dot, 5.f, 7.f)) * 0.5f,
+                                                    (h - pt(2) - (pair ? gap : 0.f)) / (pair ? 4.f : 2.f) - rim));
+            const float outer = radius + rim;
+            const float inset = pt(std::max(10.f, mb.statusSpacing));
+            const float x = s.x + s.w - std::clamp(inset * mb.privacyInset, outer + pt(0.5f), inset - outer);
+            const float delta = pair ? outer + gap * 0.5f : 0;
+            const float half = outer + delta;
+            const float y = std::clamp(cy, std::min(half, h * 0.5f), std::max(h - half, h * 0.5f));
+            auto dot = [&](float dy, Color color) {
+                const auto center = D2D1::Point2F(x, y + dy);
+                brush_->SetColor(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.42f));
+                d2d->FillEllipse(D2D1::Ellipse(center, outer, outer), brush_.Get());
+                brush_->SetColor(toD2D(color));
+                d2d->FillEllipse(D2D1::Ellipse(center, radius, radius), brush_.Get());
+            };
+            if (cameraActive_) dot(-delta, theme.green);
+            if (micActive_) dot(delta, theme.orange);
             brush_->SetColor(saved);
         }
     } else if (s.kind == Status::Control && s.control == ControlId::SystemStats && env_.controls && env_.controls->services().stats) {

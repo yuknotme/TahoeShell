@@ -467,8 +467,8 @@ void AboutWindow::drawBody(ID2D1DeviceContext* d2d, float a) {
         } else {
             bez = RectF{cx - W / 2, top, W, W * 0.56f};
         }
-        d2d->FillRoundedRectangle(D2D1::RoundedRect(toD2D(bez), P(laptop_ ? 5 : 4), P(laptop_ ? 5 : 4)), col(bezelC, a));
-        const float inset = P(laptop_ ? 4 : 3);
+        d2d->FillRoundedRectangle(D2D1::RoundedRect(toD2D(bez), P(laptop_ ? 5.f : 4.f), P(laptop_ ? 5.f : 4.f)), col(bezelC, a));
+        const float inset = P(laptop_ ? 4.f : 3.f);
         const RectF scr{bez.x + inset, bez.y + inset, bez.w - inset * 2, bez.h - inset * 2 - (laptop_ ? P(2) : 0)};
         if (wallpaper_) {
             const D2D1_SIZE_F bs = wallpaper_->GetSize();

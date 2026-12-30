@@ -276,6 +276,7 @@
     "media": true, "notifications": true, "notifyPreview": true, "shelf": true, "shelfPersist": true, "timer": true,
     "hudVolume": true, "hudKeyboard": true, "downloads": true, "screenshots": true, "charging": true, "privacy": true,
     "split": true, "sounds": true, "peekOnTrackChange": true,
+    "focusUntil": 0,             // без баннеров острова до указанного времени UTC в секундах (-1 до отмены). История остаётся
     "replaceBanners": true,      // баннеры Windows у программ выключаются (ShowBanner = 0), при выходе — как было
     "replaceVolumeOsd": true,    // клавиши громкости и музыки — оболочке: индикатор и медиа-панель Windows не появляются
     "captureKeys": true,         // Win+Shift+S, Print Screen, Win+Shift+3/4/5 — снимок экрана в острове вместо «Ножниц»

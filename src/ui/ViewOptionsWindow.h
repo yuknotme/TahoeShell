@@ -1,6 +1,7 @@
 #pragma once
 #include "platform/DesktopShell.h"
 #include "platform/IconLoader.h"
+#include "platform/SerialJobs.h"
 #include "core/Spring.h"
 #include "ui/MenuModel.h"
 #include "ui/Slider.h"
@@ -62,9 +63,11 @@ public:
         windowTitle = L"Быстрый просмотр";
         titleRaw_ = true; // заголовок — имя файла
     }
-    void setAppWindow(HWND app) { app_ = app; }
+    void setAppWindow(HWND app) { std::lock_guard lock(requests_->mutex); requests_->notify=app; }
     void openFor(std::vector<std::wstring> parsing, const MonitorInfo& monitor, IconLoader* photos = nullptr, std::wstring photoName = {});
-    bool photoReady(uint64_t id, const IconImage& image);
+    void deliver();
+    void stopJobs();
+    ~QuickLookWindow() { stopJobs(); }
     void releaseIfClosed();
     bool testImage() const { return image_.Get() != nullptr; }
 
@@ -74,13 +77,37 @@ protected:
     bool bodyKey(UINT msg, WPARAM wp) override;
 
 private:
+    friend struct QuickLookTestPeer;
     void load();
-    static void postUi(HWND app, std::function<void()> fn);
-    uint64_t photoId_ = 0;
-    HWND app_ = nullptr;
+    void newRequest();
+    struct Result {
+        uint64_t gen=0;
+        int px=0;
+        ULONGLONG bytes=0;
+        IconImage image;
+        std::wstring name,type;
+    };
+    struct Requests {
+        std::mutex mutex;
+        std::atomic<uint64_t> generation=0;
+        HWND notify=nullptr;
+        std::optional<Result> ready;
+        bool posted=false;
+    };
+    struct Cached {
+        size_t index,bytes;
+        int px;
+        std::wstring title,info;
+        ComPtr<ID2D1Bitmap> image;
+    };
+    std::shared_ptr<Requests> requests_=std::make_shared<Requests>();
+    SerialJobs work_,openJobs_;
+    std::deque<Cached> cache_;
+    size_t retained_=0;
     std::vector<std::wstring> items_;
     size_t index_ = 0;
-    uint64_t gen_ = 0;
+    bool shelfPhoto_=false;
+    std::wstring photoName_;
     std::wstring info_;
     ComPtr<ID2D1Bitmap> image_;
     RectF openBox_, prevBox_, nextBox_;

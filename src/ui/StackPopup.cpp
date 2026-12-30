@@ -170,8 +170,8 @@ void StackPopup::drawContent(ID2D1DeviceContext* d2d, float a) {
         D2D1_RECT_F ir = D2D1::RectF(r.cx() - icon / 2, r.y + pt(6), r.cx() + icon / 2, r.y + pt(6) + icon);
         if (it.icon) {
             D2D1_SIZE_F sz = it.icon->GetSize();
-            float k = std::min(icon / std::max(1.0f, sz.width), icon / std::max(1.0f, sz.height));
-            float w = sz.width * k, h = sz.height * k;
+            float fit = std::min(icon / std::max(1.0f, sz.width), icon / std::max(1.0f, sz.height));
+            float w = sz.width * fit, h = sz.height * fit;
             d2d->DrawBitmap(it.icon.Get(), D2D1::RectF(r.cx() - w / 2, ir.bottom - h, r.cx() + w / 2, ir.bottom), a,
                             D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
         }

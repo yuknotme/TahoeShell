@@ -621,9 +621,22 @@ void Island::ring(ID2D1DeviceContext* d2d, float cx, float cy, float r, float wi
 
 // ───────────────────────── значки ─────────────────────────
 
+void Island::trimIcons() {
+    // В истории могут смениться тысячи программ и файлов. На экране — лишь
+    // последние строки. Плитки строятся до 128 px (около 6 МиБ на 96 плиток).
+    while (iconCache_.size() > 96) {
+        auto old = std::min_element(iconCache_.begin(),iconCache_.end(),[&](auto& a, auto& b){
+            return iconUsed_.at(a.first) < iconUsed_.at(b.first);
+        });
+        iconTile_.erase(old->first);
+        iconUsed_.erase(old->first);
+        iconCache_.erase(old);
+    }
+}
+
 ID2D1Bitmap1* Island::appIcon(const Notice& n) {
     const std::wstring key = L"app:" + n.aumid + L"|" + n.app;
-    if (auto it = iconCache_.find(key); it != iconCache_.end()) return it->second.Get();
+    if (auto it = iconCache_.find(key); it != iconCache_.end()) { iconUsed_[key] = ++iconClock_; return it->second.Get(); }
     if (iconTile_.count(key) || !svc_.icons) return nullptr; // уже ждём
     // Как в Dock: двойник на Mac — значок Apple из выгрузки; иначе — значок Windows на подложке Tahoe
     const auto style = appleicons::styleFrom(env_.cfg->theme().iconAppearance, env_.cfg->isDark());
@@ -642,7 +655,7 @@ ID2D1Bitmap1* Island::appIcon(const Notice& n) {
         // рисовался битым) [аудит 09.11]. Строится сразу после кадра (kTimerLogo → buildLogoTiles), этот кадр — без значка
         IconImage img;
         img.width = img.height = (int)n.logoSide;
-        img.pixels = n.logo;
+        img.pixels = n.logo.get();
         logoWait_[key] = std::move(img);
         iconTile_[key] = (int)IconTileKind::Plate;
         if (HWND hit = inputWindow()) SetTimer(hit, kTimerLogo, USER_TIMER_MINIMUM, nullptr);
@@ -650,16 +663,17 @@ ID2D1Bitmap1* Island::appIcon(const Notice& n) {
     }
     if (src.empty()) src = L"aumid:" + n.aumid;
     iconTile_[key] = kind;
-    iconWait_[svc_.icons->request(src, 128)] = key;
+    if (auto id = svc_.icons->request(src,128)) iconWait_[id] = key;
+    else iconTile_.erase(key);
     return nullptr;
 }
 
 bool Island::drawPhoto(ID2D1DeviceContext* d2d, const Notice& n, ID2D1Bitmap1* app, const RectF& ir, float fill, float alpha) {
-    if (n.photo.empty() || !n.photoSide) return false;
+    if (!env_.cfg->theme().island.notifyPreview || n.photo.empty() || !n.photoSide) return false;
     auto it = photoCache_.find(n.id);
     if (it == photoCache_.end()) {
         if (photoCache_.size() > 48) photoCache_.clear(); // нужны только видимым: баннер и строки списка
-        it = photoCache_.emplace(n.id, bitmap(n.photo, n.photoSide, n.photoSide)).first;
+        it = photoCache_.emplace(n.id, bitmap(n.photo.get(), n.photoSide, n.photoSide)).first;
     }
     if (!it->second) return false;
     const auto& t = env_.cfg->theme().island;
@@ -695,11 +709,11 @@ bool Island::drawPhoto(ID2D1DeviceContext* d2d, const Notice& n, ID2D1Bitmap1* a
 }
 
 ID2D1Bitmap1* Island::pictureBitmap(const Notice& n) {
-    if (n.picture.empty() || !n.pictureW || !n.pictureH || n.picture.size() < (size_t)n.pictureW * n.pictureH * 4) return nullptr;
+    if (!env_.cfg->theme().island.notifyPreview || n.picture.empty() || !n.pictureW || !n.pictureH || n.picture.size() < (size_t)n.pictureW * n.pictureH * 4) return nullptr;
     auto it = pictureCache_.find(n.id);
     if (it == pictureCache_.end()) {
         if (pictureCache_.size() > 24) pictureCache_.clear(); // нужны только видимым
-        it = pictureCache_.emplace(n.id, bitmap(n.picture, n.pictureW, n.pictureH)).first;
+        it = pictureCache_.emplace(n.id, bitmap(n.picture.get(), n.pictureW, n.pictureH)).first;
     }
     return it->second.Get();
 }
@@ -719,7 +733,7 @@ void Island::drawPicture(ID2D1DeviceContext* d2d, const Notice& n, const RectF& 
 
 ID2D1Bitmap1* Island::fileIcon(const std::wstring& path, bool photo) {
     const std::wstring key = L"file:" + path;
-    if (auto it = iconCache_.find(key); it != iconCache_.end()) return it->second.Get();
+    if (auto it = iconCache_.find(key); it != iconCache_.end()) { iconUsed_[key] = ++iconClock_; return it->second.Get(); }
     if (iconTile_.count(key) || !svc_.icons) return nullptr;
     std::wstring src = (photo ? L"shelf:" : L"thumb:") + path;
     const DWORD attr = remotePath(path) ? INVALID_FILE_ATTRIBUTES : GetFileAttributesW(path.c_str()); // сетевой — без проверки: без сети ждала бы минутами
@@ -729,14 +743,19 @@ ID2D1Bitmap1* Island::fileIcon(const std::wstring& path, bool photo) {
         if (!folder.empty()) src = folder;
     }
     iconTile_[key] = (int)IconTileKind::Original;
-    iconWait_[svc_.icons->request(src, 128)] = key;
+    if (auto id = svc_.icons->request(src,128)) iconWait_[id] = key;
+    else iconTile_.erase(key);
     return nullptr;
 }
 
 void Island::buildLogoTiles() {
     // Вне рисования (по таймеру): renderIconTile ставит контексту D2D свою цель и рисует сама
     if (logoWait_.empty()) return;
-    for (const auto& [key, img] : logoWait_) iconCache_[key] = renderIconTile(*env_.dev, *env_.cfg, img, IconTileKind::Plate, 96);
+    for (const auto& [key, img] : logoWait_) {
+        iconCache_[key] = renderIconTile(*env_.dev, *env_.cfg, img, IconTileKind::Plate, 96);
+        iconUsed_[key] = ++iconClock_;
+    }
+    trimIcons();
     logoWait_.clear();
     if (view_ != View::None) invalidate();
 }
@@ -751,6 +770,8 @@ bool Island::iconReady(uint64_t id, const IconImage& img) {
     } else {
         const int kind = iconTile_.count(key) ? iconTile_[key] : (int)IconTileKind::Original;
         iconCache_[key] = kind == (int)IconTileKind::Original ? bitmap(img) : renderIconTile(*env_.dev, *env_.cfg, img, (IconTileKind)kind, 128);
+        iconUsed_[key] = ++iconClock_;
+        trimIcons();
     }
     if (view_ != View::None) invalidate();
     return true;
@@ -827,7 +848,7 @@ const Island::Banner* Island::bannerById(int id) const {
 }
 
 std::wstring Island::noticeFullBody(const Notice& n) const {
-    return env_.cfg->theme().island.notifyPreview && !n.body.empty() ? n.body : n.app;
+    return !env_.cfg->theme().island.notifyPreview ? lang::tr(L"Новое уведомление") : n.body.empty() ? n.app : n.body;
 }
 
 // Ширина содержимого раскрытого уведомления: вся карточка без полей (текст, картинка, поле ответа — под шапкой, не в
@@ -853,7 +874,7 @@ float Island::noticeBodyHeight(const Notice& n) const {
 }
 
 float Island::noticePictureHeight(const Notice& n) const {
-    if (n.picture.empty() || !n.pictureW || !n.pictureH) return 0;
+    if (!env_.cfg->theme().island.notifyPreview || n.picture.empty() || !n.pictureW || !n.pictureH) return 0;
     const auto& t = env_.cfg->theme().island;
     const float tw = noticeOpenWidth(px(t.cardWidth), px(t.margin));
     return std::round(std::min(tw * n.pictureH / (float)n.pictureW, px(t.noticePictureMaxHeight)));
@@ -1423,7 +1444,7 @@ Island::HeroGeom Island::heroGeom(View v, int sub, const RectF& s) const {
         g.radius = px(t.artCompactRadius);
         g.dim = pausedDim(true);
         g.waveRight = s.right() - px(t.waveCompactX);
-        if (t.privacy && (privacy_.mic || privacy_.camera)) g.waveRight -= px(t.dot) + px(8); // левее точки микрофона
+        g.waveRight -= privacySpace();
         g.waveCy = activeH() * 0.5f;
         g.waveH = px(t.waveCompactHeight), g.waveBar = px(t.waveCompactBar), g.waveGap = px(t.waveCompactGap);
         return g;
@@ -1472,8 +1493,8 @@ void Island::drawHeroNotice(ID2D1DeviceContext* d2d, const std::function<void(fl
     const float tx = ir.right() + lerp(px(12) * k0, px(12), p);
     const float right = lerp(s.right() - m * k0, rr.right() - px(8), p);
     const float ks = lerp(k0, 13.0f / 14.0f, p), kb = lerp(k0, 12.0f / 13.0f, p);
-    const std::wstring title = n.title.empty() ? n.app : n.title;
-    const std::wstring body = t.notifyPreview && !n.body.empty() ? noticeOneLine(n.body) : n.app;
+    const std::wstring title = !t.notifyPreview || n.title.empty() ? n.app : n.title;
+    const std::wstring body = t.notifyPreview && !n.body.empty() ? noticeOneLine(n.body) : t.notifyPreview ? n.app : lang::tr(L"Новое уведомление");
     const float titleY = cy - lerp(px(18) * k0, px(17), p), bodyY = cy + lerp(px(1) * k0, px(1), p);
     paint(px(env_.cfg->theme().island.heroNoticeBlur) * std::sin(3.14159265f * p), [&] {
         ID2D1Bitmap1* app = appIcon(n);
@@ -1516,6 +1537,28 @@ void Island::drawHeroArt(ID2D1DeviceContext* d2d, const std::function<void(float
     });
 }
 
+float Island::privacySpace() const {
+    const auto& t = env_.cfg->theme().island;
+    if (!t.privacy || (!privacy_.mic && !privacy_.camera)) return 0;
+    const float d = px(std::clamp(t.dot, 5.f, 7.f));
+    return d + px(8) + (privacy_.mic && privacy_.camera ? d + px(3) : 0);
+}
+
+void Island::drawPrivacy(ID2D1DeviceContext* d2d, float right, float cy, float alpha) {
+    if (!privacySpace()) return;
+    const auto& t = env_.cfg->theme().island;
+    const float r = px(std::clamp(t.dot, 5.f, 7.f)) * 0.5f;
+    const auto saved = brush_->GetColor();
+    auto dot = [&](Color color) {
+        brush_->SetColor(withAlpha(color, alpha));
+        d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(right - r, cy), r, r), brush_.Get());
+        right -= r * 2 + px(3);
+    };
+    if (privacy_.camera) dot(t.green);
+    if (privacy_.mic) dot(t.orange);
+    brush_->SetColor(saved);
+}
+
 void Island::drawLayer(ID2D1DeviceContext* d2d, Layer& l) {
     const float q = clamp01((float)l.presence.value());
     const RectF s = shapeRect();
@@ -1527,13 +1570,8 @@ void Island::drawLayer(ID2D1DeviceContext* d2d, Layer& l) {
     case View::Drop: drawDrop(d2d, designRect(l), q); break;
     case View::Capture: drawCapture(d2d, designRect(l), q, l.sub); break;
     case View::Idle: {
-        // Простой вырез пуст, как у MacBook; только точка, пока работают микрофон или камера
         const auto& t = env_.cfg->theme().island;
-        if (t.privacy && (privacy_.mic || privacy_.camera)) {
-            const float cy = std::round(px(t.compactHeight)) * 0.5f, d = px(t.dot);
-            brush_->SetColor(withAlpha(privacy_.camera ? t.green : t.orange, stage(q, 1)));
-            d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(s.right() - px(t.waveCompactX) - d * 0.5f, cy), d * 0.5f, d * 0.5f), brush_.Get());
-        }
+        drawPrivacy(d2d, s.right() - px(t.waveCompactX), std::round(px(t.compactHeight)) * 0.5f, stage(q, 1));
         break;
     }
     default: break;
@@ -1549,12 +1587,8 @@ void Island::drawCompact(ID2D1DeviceContext* d2d, const RectF& s, float q) {
     float right = s.right() - px(t.waveCompactX);
     const float a0 = stage(q, 0), a1 = stage(q, 1);
     const Act a = primary();
-    // Микрофон или камера работают — точка справа (как индикаторы iPhone)
-    if (t.privacy && (privacy_.mic || privacy_.camera)) {
-        brush_->SetColor(withAlpha(privacy_.camera ? t.green : t.orange, a1));
-        d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(right - px(t.dot) * 0.5f, cy), px(t.dot) * 0.5f, px(t.dot) * 0.5f), brush_.Get());
-        right -= px(t.dot) + px(8);
-    }
+    drawPrivacy(d2d, right, cy, a1);
+    right -= privacySpace();
     switch (a) {
     case Act::Media: {
         // [M v2 кадры 140–190] обложка — скруглённый квадрат с отступом от торца (не «в центре полукруга», как значки): угол
@@ -2198,9 +2232,9 @@ void Island::drawNoticesPage(ID2D1DeviceContext* d2d, const RectF& r, float q) {
         // Заголовок — до столбца «когда»; текст под ним — во всю ширину строки (время только в первой строке)
         const float tx = ix + is + px(12), tw = rr.right() - px(8) - px(48) - tx, bw = rr.right() - px(8) - tx;
         const bool preview = t.notifyPreview;
-        const std::wstring title = row.n.title.empty() ? row.n.app : row.n.title;
+        const std::wstring title = !preview || row.n.title.empty() ? row.n.app : row.n.title;
         text(d2d, title, tx, rr.cy() - px(17), tw, t.rowTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a));
-        text(d2d, preview && !row.n.body.empty() ? noticeOneLine(row.n.body) : row.n.app, tx, rr.cy() + px(1), bw, t.rowSubtitle, DWRITE_FONT_WEIGHT_REGULAR, white(t.secondary * a));
+        text(d2d, preview && !row.n.body.empty() ? noticeOneLine(row.n.body) : preview ? row.n.app : lang::tr(L"Новое уведомление"), tx, rr.cy() + px(1), bw, t.rowSubtitle, DWRITE_FONT_WEIGHT_REGULAR, white(t.secondary * a));
         // «×» сменяет время — растворением [аудит 05.11: подменялось в кадр]
         if (hv > 0.01f) {
             const RectF c = rowCloseRect(rr);
@@ -2459,8 +2493,8 @@ void Island::drawBanner(ID2D1DeviceContext* d2d, const RectF& r, float q, int id
         if (heroNotes_ && n.id == heroNote_.id) break; // едет в строку списка (drawHeroNotice)
         // Раскрытое (наведением, с полем ответа) — верх на месте баннера: значок и заголовок не сдвигаются, растёт вниз
         const int stage = id / kStageStride;
-        const float cy = stage > 0 ? std::round(px(t.bannerHeight)) * 0.5f : r.h * 0.5f;
-        const RectF ir{r.x + m, cy - is * 0.5f, is, is};
+        const float centerY = stage > 0 ? std::round(px(t.bannerHeight)) * 0.5f : r.h * 0.5f;
+        const RectF ir{r.x + m, centerY - is * 0.5f, is, is};
         ID2D1Bitmap1* app = appIcon(n);
         const float fill = t.iconFill; // у плитки Apple — поля сетки (тот же, что у строк списка: баннер → строка без скачка)
         if (drawPhoto(d2d, n, app, ir, fill, a0)) {
@@ -2484,21 +2518,21 @@ void Island::drawBanner(ID2D1DeviceContext* d2d, const RectF& r, float q, int id
         }
         const float tx = ir.right() + px(12), timeW = px(48), tw = r.right() - m - tx;
         const bool preview = t.notifyPreview;
-        const std::wstring title = n.title.empty() ? n.app : n.title;
+        const std::wstring title = !t.notifyPreview || n.title.empty() ? n.app : n.title;
         if (stage > 0) {
             // Раскрытое [A iOS: уведомление, раскрытое долгим нажатием]: шапка — значок, заголовок и под ним программа
             // (серым), справа — когда; текст целиком ниже, во всю ширину карточки от того же поля, что значок (переносы по
             // словам, не больше noticeLines строк, дальше — многоточие); под ним картинка и поле ответа той же ширины.
             // Раньше текст шёл колонкой справа от значка — под значком пустая чёрная полоса [пользователь 16.11]
-            const std::wstring appLine = n.title.empty() || n.title == n.app ? std::wstring() : n.app;
+            const std::wstring appLine = !preview || n.title.empty() || n.title == n.app ? std::wstring() : n.app;
             if (appLine.empty()) {
                 Font tf = design().font(t.bannerTitle, scale() * t.sizeScale(), DWRITE_FONT_WEIGHT_SEMI_BOLD);
-                text(d2d, title, tx, cy - tf.lineHeight * 0.5f, tw - timeW - px(4), t.bannerTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a1));
+                text(d2d, title, tx, centerY - tf.lineHeight * 0.5f, tw - timeW - px(4), t.bannerTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a1));
             } else {
-                text(d2d, title, tx, cy - px(18), tw - timeW - px(4), t.bannerTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a1));
-                text(d2d, appLine, tx, cy + px(1), tw, t.bannerSubtitle, DWRITE_FONT_WEIGHT_REGULAR, white(t.tertiary * a1), true);
+                text(d2d, title, tx, centerY - px(18), tw - timeW - px(4), t.bannerTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a1));
+                text(d2d, appLine, tx, centerY + px(1), tw, t.bannerSubtitle, DWRITE_FONT_WEIGHT_REGULAR, white(t.tertiary * a1), true);
             }
-            text(d2d, agoText(n.time), r.right() - m - timeW, cy - px(17), timeW, t.captionSize, DWRITE_FONT_WEIGHT_REGULAR, white(t.tertiary * a1), false,
+            text(d2d, agoText(n.time), r.right() - m - timeW, centerY - px(17), timeW, t.captionSize, DWRITE_FONT_WEIGHT_REGULAR, white(t.tertiary * a1), false,
                  TextAlign::Trailing);
             const float sc = scale() * t.sizeScale();
             Font f = design().font(t.bannerBody, sc, DWRITE_FONT_WEIGHT_REGULAR);
@@ -2527,14 +2561,14 @@ void Island::drawBanner(ID2D1DeviceContext* d2d, const RectF& r, float q, int id
                 d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(fr.x, fr.y, fr.right(), fr.bottom()), rr, rr), brush_.Get());
                 const float send = fr.h - px(6);
                 const RectF sr{fr.right() - px(3) - send, fr.y + px(3), send, send};
-                const bool ready = !reply_.empty();
+                const bool ready = !replyPending_ && !replyInvalid_ && !reply_.empty();
                 brush_->SetColor(ready ? withAlpha(env_.cfg->palette().accent, a2) : white(0.18f * a2));
                 d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(sr.cx(), sr.cy()), send * 0.5f, send * 0.5f), brush_.Get());
                 icon(d2d, IslandIcon::ArrowUp, sr.cx(), sr.cy(), send * 0.5f, white((ready ? 1.0f : 0.5f) * a2));
                 const float fx = fr.x + px(12), fw = sr.x - px(6) - fx;
                 Font ff = design().font(t.bannerBody, sc, DWRITE_FONT_WEIGHT_REGULAR);
                 if (reply_.empty())
-                    text(d2d, n.replyHint.empty() ? lang::tr(L"Ответить") : n.replyHint, fx, fr.cy() - ff.lineHeight * 0.5f, fw, t.bannerBody,
+                    text(d2d, !preview || n.replyHint.empty() ? lang::tr(L"Ответить") : n.replyHint, fx, fr.cy() - ff.lineHeight * 0.5f, fw, t.bannerBody,
                          DWRITE_FONT_WEIGHT_REGULAR, white(t.tertiary * a2), true);
                 TextEdit::Style st;
                 st.text = white(a2);
@@ -2555,7 +2589,7 @@ void Island::drawBanner(ID2D1DeviceContext* d2d, const RectF& r, float q, int id
         if (pictureBitmap(n)) {
             const float ts = px(t.noticeThumb);
             thumbW = ts + px(10);
-            drawPicture(d2d, n, RectF{r.right() - m - ts, cy - ts * 0.5f, ts, ts}, px(t.noticeThumbRadius), a2);
+            drawPicture(d2d, n, RectF{r.right() - m - ts, centerY - ts * 0.5f, ts, ts}, px(t.noticeThumbRadius), a2);
         }
         const float ctw = tw - thumbW;
         // Обновилось на месте — прежнее тает и уходит вверх, новое проявляется снизу (noticeSwap_, как подписи плеера)
@@ -2564,13 +2598,13 @@ void Island::drawBanner(ID2D1DeviceContext* d2d, const RectF& r, float q, int id
         const float oa = clamp01(1.0f - sw / t.titleSwapOut), na = swapping ? clamp01((sw - t.titleSwapIn) / (1.0f - t.titleSwapIn)) : 1.0f;
         const float ody = -px(t.titleSwapRise) * sw, ndy = swapping ? px(t.titleSwapRise) * (1 - sw) : 0.0f;
         if (swapping) {
-            text(d2d, noticePrevTitle_, tx, cy - px(18) + ody, ctw - timeW - px(4), t.bannerTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a1 * oa));
-            text(d2d, noticePrevBody_, tx, cy + px(1) + ody, ctw, t.bannerBody, DWRITE_FONT_WEIGHT_REGULAR, white(t.secondary * a2 * oa), true);
+            text(d2d, noticePrevTitle_, tx, centerY - px(18) + ody, ctw - timeW - px(4), t.bannerTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a1 * oa));
+            text(d2d, noticePrevBody_, tx, centerY + px(1) + ody, ctw, t.bannerBody, DWRITE_FONT_WEIGHT_REGULAR, white(t.secondary * a2 * oa), true);
         }
-        text(d2d, title, tx, cy - px(18) + ndy, ctw - timeW - px(4), t.bannerTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a1 * na));
-        text(d2d, agoText(n.time), r.right() - m - thumbW - timeW, cy - px(17), timeW, t.captionSize, DWRITE_FONT_WEIGHT_REGULAR, white(t.tertiary * a1), false,
+        text(d2d, title, tx, centerY - px(18) + ndy, ctw - timeW - px(4), t.bannerTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a1 * na));
+        text(d2d, agoText(n.time), r.right() - m - thumbW - timeW, centerY - px(17), timeW, t.captionSize, DWRITE_FONT_WEIGHT_REGULAR, white(t.tertiary * a1), false,
              TextAlign::Trailing);
-        text(d2d, preview && !n.body.empty() ? noticeOneLine(n.body) : n.app, tx, cy + px(1) + ndy, ctw, t.bannerBody, DWRITE_FONT_WEIGHT_REGULAR,
+        text(d2d, preview && !n.body.empty() ? noticeOneLine(n.body) : preview ? n.app : lang::tr(L"Новое уведомление"), tx, centerY + px(1) + ndy, ctw, t.bannerBody, DWRITE_FONT_WEIGHT_REGULAR,
              white(t.secondary * a2 * na), true);
         break;
     }

@@ -5,6 +5,7 @@
 #include "platform/AppleIcons.h"
 #include "platform/InputHooks.h"
 #include "platform/Launcher.h"
+#include "platform/ShellOps.h"
 #include "platform/SystemSearch.h"
 #include "render/Draw2D.h"
 #include "render/IconTile.h"
@@ -75,8 +76,7 @@ void Spotlight::toggle(const MonitorInfo& monitor, Backdrop* backdrop) {
     hoverButton_ = pressButton_ = labelButton_ = -1;
     appsList_ = t.appsList;
     filesList_ = t.filesList;
-    clips_.clear();
-    clipThumbs_.clear();
+    discardClips();
     clipStatus_ = ClipboardHistory::Status::Unknown;
     clipGen_ = 0;
     clipTest_ = false;
@@ -103,7 +103,10 @@ void Spotlight::toggle(const MonitorInfo& monitor, Backdrop* backdrop) {
 }
 
 void Spotlight::onHide() {
+    contextPressed_.clear();
     InputHooks::get().setMoveWatch(false);
+    if (mode_ == Mode::Clipboard) discardClips();
+    trimIcons(72, 6u<<20);
     textCache_.clear(); // разметка подписей — на следующее открытие заново (язык, шрифты могли смениться)
     if (inputWindow()) {
         if (buttonsTimer_) KillTimer(inputWindow(), kButtonsTimer);
@@ -645,6 +648,26 @@ void Spotlight::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const Bac
     glassShape(rtv, w, h, bg, env_.cfg->spotlightGlass(), r, radius, a, a, nullptr, nullptr, blobs.count ? &blobs : nullptr);
 }
 
+void Spotlight::trimIcons(size_t limit, size_t bytes) {
+    size_t total = 0;
+    const auto size = [](const Icon& ic) -> size_t {
+        if (!ic.bitmap) return 0;
+        const auto s = ic.bitmap->GetPixelSize();
+        return size_t(s.width)*s.height*4;
+    };
+    for (const auto& [key,ic] : iconCache_) total += size(ic);
+    if (iconCache_.size() <= limit && total <= bytes) return;
+    std::vector<decltype(iconCache_)::iterator> oldest;
+    oldest.reserve(iconCache_.size());
+    for (auto it = iconCache_.begin(); it != iconCache_.end(); ++it) oldest.push_back(it);
+    std::sort(oldest.begin(),oldest.end(),[](auto a, auto b){return a->second.lastUse < b->second.lastUse;});
+    for (auto it : oldest) {
+        if (iconCache_.size() <= limit && total <= bytes) break;
+        total -= size(it->second);
+        iconCache_.erase(it);
+    }
+}
+
 ID2D1Bitmap* Spotlight::bitmapFor(const std::wstring& src, int px, bool* framed, int tile) {
     if (src.empty() || !icons_) return nullptr;
     // Плитка — со светлой или тёмной подложкой (сменили стиль значков — нарисовать заново)
@@ -652,15 +675,17 @@ ID2D1Bitmap* Spotlight::bitmapFor(const std::wstring& src, int px, bool* framed,
                              iconKey(src, px);
     auto found = iconCache_.find(key);
     if (found != iconCache_.end()) {
+        found->second.lastUse = ++iconClock_;
         if (framed) *framed = found->second.framed;
         return found->second.bitmap.Get();
     }
-    if (iconCache_.size() > 800) iconCache_.clear(); // не копим бесконечно (значки нужны только видимым)
+    if (iconCache_.size() >= 256) trimIcons(224,20u<<20);
     Icon ic;
+    ic.lastUse = ++iconClock_;
     ic.tile = tile;
     ic.px = px;
     ic.request = icons_->request(src, px);
-    iconCache_[key] = ic;
+    if (ic.request) iconCache_[key] = ic;
     return nullptr;
 }
 
@@ -720,6 +745,7 @@ ID2D1Bitmap* Spotlight::iconFor(const SearchItem& it, float sizePt, bool* framed
 bool Spotlight::onIconReady(uint64_t id, IconImage& img) {
     for (auto& [src, ic] : iconCache_) {
         if (ic.request != id) continue;
+        ic.request = 0;
         if (img.valid() && ic.tile >= 0) {
             // Значок программы — плитка в сетке Apple, та же, что у Dock (подложка, обрезка сквирклом, значок Apple)
             ic.bitmap = renderIconTile(*env_.dev, *env_.cfg, img, (IconTileKind)ic.tile, (float)ic.px);
@@ -732,6 +758,8 @@ bool Spotlight::onIconReady(uint64_t id, IconImage& img) {
             const int r = img.width - 1, b = img.height - 1;
             ic.framed = alphaAt(0, 0) > 250 && alphaAt(r, 0) > 250 && alphaAt(0, b) > 250 && alphaAt(r, b) > 250;
         }
+        if (isOpen()) trimIcons(256,24u<<20);
+        else trimIcons(72,6u<<20);
         invalidate();
         return true;
     }
@@ -1121,6 +1149,23 @@ void Spotlight::onMouse(UINT msg, POINT p) {
         return;
     }
     // Строка поиска: щелчок ставит курсор, двойной — выделяет слово, тройной — всё, протягивание — выделение
+    if (msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP) {
+        const int i = mode_ == Mode::Search ? rowAt(p) : cellAt(p);
+        const auto* hit = contextItem(i);
+        std::wstring path = hit ? locationOf(*hit) : std::wstring();
+        if (msg == WM_RBUTTONDOWN) {
+            contextPressed_ = std::move(path);
+            if (!contextPressed_.empty()) {
+                (mode_ == Mode::Search ? sel_ : bsel_) = i;
+                holdHover();
+                invalidate();
+            }
+        } else {
+            const auto pressed = std::exchange(contextPressed_,{});
+            if (!pressed.empty() && pressed == path) showItemMenu(i,p);
+        }
+        return;
+    }
     if (msg == WM_LBUTTONDOWN && cursorAt(p)) {
         selectingText_ = true;
         edited(edit_.mouseDown((float)p.x, GetKeyState(VK_SHIFT) < 0));
@@ -1196,6 +1241,10 @@ bool Spotlight::keyDown(WPARAM vk, int mods) {
         return true;
     }
     // Ctrl+1…4 — режимы (⌘1…⌘4 у Mac)
+    if (vk == VK_APPS || (vk == VK_F10 && (mods & TextEdit::kShift))) {
+        showItemMenu(mode_ == Mode::Search ? sel_ : bsel_);
+        return true;
+    }
     if ((mods & TextEdit::kCtrl) && !(mods & TextEdit::kShift) && vk >= '1' && vk <= '4') {
         setMode(Mode(vk - '0'));
         return true;
@@ -1298,16 +1347,69 @@ bool Spotlight::onKeyMsg(UINT msg, WPARAM wp) {
     return true;
 }
 
-void Spotlight::reveal(int index) {
-    if (index < 0 || index >= (int)results_.size()) return;
-    const SearchItem it = results_[index];
-    // Только то, что лежит на диске (файл, папка, ярлык или программа); у действий и разделов настроек места нет
-    const std::wstring& p = it.target;
-    const bool onDisk = p.size() > 2 && ((p[1] == L':' && (p[2] == L'\\' || p[2] == L'/')) || (p[0] == L'\\' && p[1] == L'\\'));
-    if (!onDisk) return;
+std::wstring Spotlight::locationOf(const SearchItem& item) {
+    if (item.kind != SearchItem::Kind::File && item.kind != SearchItem::Kind::Folder && item.kind != SearchItem::Kind::App) return {};
+    auto path = item.kind == SearchItem::Kind::App && !item.exe.empty() ? item.exe : item.target;
+    if (path.size() < 3 || path.find_first_of(L"\"\r\n") != std::wstring::npos || path.find(L'\0') != std::wstring::npos) return {};
+    const bool disk = ((path[0]>=L'A' && path[0]<=L'Z') || (path[0]>=L'a' && path[0]<=L'z')) &&
+                      path[1] == L':' && (path[2] == L'\\' || path[2] == L'/');
+    if (!disk && (!path.starts_with(L"\\\\") || path.starts_with(L"\\\\.\\"))) return {};
+    std::replace(path.begin(),path.end(),L'/',L'\\');
+    while (path.size()>3 && path.back() == L'\\') path.pop_back();
+    return path;
+}
+
+const SearchItem* Spotlight::contextItem(int i) const {
+    if (i < 0) return nullptr;
+    if (mode_ == Mode::Search) return i < (int)results_.size() ? &results_[i] : nullptr;
+    if (mode_ == Mode::Files || mode_ == Mode::Apps) return i < (int)cells_.size() ? &cells_[i].item : nullptr;
+    return nullptr;
+}
+
+void Spotlight::showItemMenu(int index,std::optional<POINT> anchor) {
+    const SearchItem* hit = contextItem(index);
+    if (!onMenu || !hit) return;
+    // Не запоминаем индекс. Ответ поиска может изменить выдачу за время выбора.
+    const SearchItem item = *hit;
+    const auto path = locationOf(item);
+    if (path.empty()) return;
+    if (!anchor) {
+        const RectF r = panelRect(1);
+        const bool rows = mode_ == Mode::Search;
+        const float x = rows ? r.x + pt(env_.cfg->theme().spotlight.textX) : r.x + cells_[index].rect.cx();
+        const float y0 = rows ? r.y + resultsTop() : browseTop(r);
+        const float y = y0 + (rows ? (index+0.5f)*pt(env_.cfg->theme().spotlight.rowHeight) : cells_[index].rect.cy()) - scroll_.value();
+        anchor = POINT{LONG(std::lround(x)),LONG(std::lround(std::clamp(y,y0,std::max(y0,r.bottom()-1))))};
+    }
+    const auto& cr = contentRect();
+    anchor->x += cr.left;
+    anchor->y += cr.top;
+    MenuItem show, launchHere, copy;
+    show.title = L"Показать в Проводнике";
+    show.icon = "folder";
+    show.shortcut = L"Ctrl+Enter";
+    show.action = [this,item]{ revealItem(item); };
+    launchHere.title = L"Открыть";
+    launchHere.icon = "arrow.up.forward.square";
+    launchHere.shortcut = L"Enter";
+    launchHere.action = [this,item]{ if (!testMode()) { hide(true); open(item); } };
+    copy.title = L"Скопировать путь";
+    copy.icon = "doc.on.doc";
+    copy.action = [this,path]{ if (!testMode()) shellops::copyPathsAsText({path}); };
+    onMenu({std::move(launchHere),std::move(show),MenuItem::sep(),std::move(copy)},*anchor,monitor_);
+}
+
+void Spotlight::revealItem(SearchItem item) {
+    auto path = locationOf(item);
+    if (path.empty()) return;
+    if (locationHandler_) { locationHandler_(path); return; }
+    if (testMode()) return;
     hide(true);
-    if (search_) search_->noteLaunch(it);
-    revealInExplorer(p);
+    revealInExplorer(path);
+}
+
+void Spotlight::reveal(int index) {
+    if (const auto* item = contextItem(index)) revealItem(*item);
 }
 
 void Spotlight::launch(int index) {
@@ -1347,17 +1449,7 @@ void Spotlight::open(const SearchItem& it) {
         if (onAction) onAction(narrow(it.target));
         break;
     case SearchItem::Kind::Calc:
-        // Результат — в буфер обмена (Enter в калькуляторе Spotlight делает так же)
-        if (OpenClipboard(nullptr)) {
-            EmptyClipboard();
-            size_t bytes = (it.target.size() + 1) * sizeof(wchar_t);
-            if (HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, bytes)) {
-                memcpy(GlobalLock(g), it.target.c_str(), bytes);
-                GlobalUnlock(g);
-                SetClipboardData(CF_UNICODETEXT, g);
-            }
-            CloseClipboard();
-        }
+        if (!testMode()) shellops::copyText(it.target,inputWindow());
         break;
     default: openShellPath(it.target); break;
     }

@@ -237,10 +237,10 @@ void Surface::setOffset(float x, float y) {
     commit();
 }
 
-void Surface::setAppearance(float scale, float opacity, float offsetY) {
+void Surface::setAppearance(float scale, float opacity, float offsetY, float scaleY) {
     std::lock_guard lock(compLock());
     if (!visual_ || !dcomp_) return;
-    auto transform = D2D1::Matrix3x2F::Scale(scale, scale, D2D1::Point2F(wantW_ / 2.0f, wantH_ / 2.0f));
+    auto transform = D2D1::Matrix3x2F::Scale(scale, scaleY < 0 ? scale : scaleY, D2D1::Point2F(wantW_ / 2.0f, wantH_ / 2.0f));
     transform._32 += offsetY;
     visual_->SetTransform(transform);
     if (!effect_) dcomp_->CreateEffectGroup(&effect_);

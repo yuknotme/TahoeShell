@@ -1,5 +1,7 @@
 #include "platform/Launcher.h"
 #include "platform/SteamClient.h"
+#include "platform/SerialJobs.h"
+#include "platform/ExplorerSelection.h"
 #include "core/Log.h"
 
 #include <shlobj.h>
@@ -316,7 +318,15 @@ void openShellPath(const std::wstring& path) {
 }
 
 void revealInExplorer(const std::wstring& path) {
-    shellExecuteAsync(L"explorer.exe", L"/select,\"" + path + L"\"");
+    if (path.empty() || path.find_first_of(L"\"\r\n") != std::wstring::npos || path.find(L'\0') != std::wstring::npos) return;
+    // Полный PIDL нужен и для самой папки, и для имени с запятой. Разбор UNC —
+    // только вне потока интерфейса. Ограничиваем и число ожидающих переходов.
+    static SerialJobs selections;
+    selections.submit([path] {
+        if (SUCCEEDED(selectInFolder(path))) return;
+        // Старая оболочка или нет обработчика выбора.
+        launchAppNow(L"explorer.exe", L"/select,\"" + path + L"\"");
+    },8,false);
 }
 
 void setRestoreHook(std::function<bool(HWND)> fn) { g_restoreHook = std::move(fn); }

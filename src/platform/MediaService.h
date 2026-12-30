@@ -1,5 +1,6 @@
 #pragma once
 #include "common.h"
+#include "platform/CallbackTarget.h"
 
 #include <chrono>
 #include <condition_variable>
@@ -14,7 +15,6 @@ struct MediaState {
     bool canPrevious = false, canNext = false, canSeek = false;
     double position = 0, duration = 0; // положение и длина трека, с; duration 0 — программа их не сообщает
     ULONGLONG positionAt = 0;          // когда положение было таким (GetTickCount64)
-    std::vector<uint8_t> artwork;  // закодированная картинка обложки (PNG/JPEG) — декодирует UI
     uint64_t artworkSerial = 0;
     // Обложка, уже разобранная в потоке службы: квадрат из её середины (PBGRA), artSide × artSide; пусто — нет обложки.
     // На потоке окон разбор большой обложки стоил бы кадров посреди анимации
@@ -37,16 +37,26 @@ void mediaArtTint(const std::vector<uint8_t>& pbgra, float out[3]);
 // Свой MTA-поток; изменения → WM_APP_MEDIA окну notify (wParam = 1 — сменилось только положение в треке).
 class MediaService {
 public:
+    ~MediaService() { stop(); }
     void start(HWND notify);
     void stop();
-    MediaState state() const;
+    MediaState state() const; // без пикселей, в том числе во время анимации
+    MediaState stateWithArt(uint64_t currentSerial) const;
     void playPause();
     void next();
     void previous();
     void seek(double seconds);
 
 private:
+    friend struct MediaTestPeer;
+    CallbackTarget<MediaService> signals_;
     void worker();
+    void post(bool timeline);
+    void acceptArt(MediaState& row,std::vector<uint8_t>& bytes,bool unavailable);
+    std::vector<uint8_t> pixels_;
+    uint64_t serial_ = 0;
+    size_t signature_ = 0, artLength_ = 0;
+    bool posted_ = false, fullUpdate_ = false;
     void holdPending(MediaState& s); // под замком: пока программа не подтвердила нажатие — показываем нажатое
     enum Cmd { None, Play, Pause, Next, Prev, Seek };
 
@@ -57,10 +67,14 @@ private:
     MediaState state_;
     Cmd cmd_ = None;
     double seekTo_ = 0;
-    bool refresh_ = true, timeline_ = false, quit_ = false;
+    bool refresh_ = true, timeline_ = false;
+    std::atomic<bool> quit_ = false;
+public:
+    bool consumeTimelineOnly();
     // [M запись пользователя 04.11.2026] После «пауза/играть» программа (браузер, Spotify) ещё до 1 с сообщает прежнее
     // состояние — значок менялся трижды: нажатое → прежнее → нажатое. Нажатое держится, пока программа его не подтвердит
     // (или не пройдёт kPendingMs — тогда верим программе)
+private:
     bool pending_ = false, pendingPlaying_ = false;
     std::chrono::steady_clock::time_point pendingUntil_{};
 };

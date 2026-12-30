@@ -1044,7 +1044,7 @@ void App::startSelfTest() {
     }});
     // Ползунок подробной панели «Звук» — та же общая логика: таблетка под курсором, стекло при зажатии, ручка идёт за
     // курсором (рисуется там, куда тянут) [M]
-    auto dsl = std::make_shared<float>(0);
+    auto dsl = std::make_shared<float>(0.f);
     S.push_back({300, [=]() mutable { cc_.testOpenDetail(ControlCenter::Id::Sound); }});
     S.push_back({900, [=]() mutable { cc_.testDetailSlider(WM_MOUSEMOVE, 0.6f); }});
     S.push_back({300, [=]() mutable {
@@ -2369,7 +2369,7 @@ void App::startSelfTest() {
         check(transition_.played() == *wtPlayed + 2 && !transition_.active(), "…the animation played to its end");
         const RECT r = *wtRect;
         const POINT mid{(r.left + r.right) / 2, (r.top + r.bottom) / 2};
-        const uint32_t want = (uint32_t)((GetRValue(kWtColor) << 16) | (GetGValue(kWtColor) << 8) | GetBValue(kWtColor));
+        const uint32_t want=((kWtColor & 255u)<<16) | (kWtColor & 0xff00u) | ((kWtColor>>16)&255u);
         auto close = [](uint32_t a, uint32_t b, int tol) {
             return std::abs((int)((a >> 16) & 255) - (int)((b >> 16) & 255)) + std::abs((int)((a >> 8) & 255) - (int)((b >> 8) & 255)) +
                        std::abs((int)(a & 255) - (int)(b & 255)) <= tol;
@@ -4249,11 +4249,9 @@ void App::startSelfTest() {
         spotlight_.testKey('4', TextEdit::kCtrl);
         check(spotlight_.mode() == Spotlight::Mode::Clipboard, "Spotlight: Ctrl+4 — «Буфер обмена»");
     }});
-    S.push_back({1500, [=]() mutable {
-        // Настоящий журнал — только ответил ли он и сколько записей; на снимок — свои записи
-        note(std::string("spotlight clipboard: ") + (spotlight_.clipboardArrived() ? "answered" : "no answer") + ", " +
-             std::to_string(spotlight_.browseCount()) + " items");
-        check(spotlight_.clipboardArrived(), "Spotlight «Буфер обмена»: the Windows clipboard history answers (or says why not)");
+    S.push_back({100, [=]() mutable {
+        spotlight_.testSetClips({},ClipboardHistory::Status::Denied);
+        check(spotlight_.clipboardArrived() && !spotlight_.browseCount(), "Spotlight: no history remains on permission loss");
         const std::wstring repo = opts_.configDir.substr(0, opts_.configDir.find_last_of(L"\\/"));
         const uint64_t now = fileTimeNow(), minute = 600000000ull;
         std::vector<ClipItem> clips;
@@ -5107,8 +5105,9 @@ void App::startSelfTest() {
         n.body = L"Anna: Photo";
         n.pictureW = 160;
         n.pictureH = 100;
-        n.picture.assign((size_t)n.pictureW * n.pictureH * 4, 0);
-        for (size_t i = 0; i < n.picture.size(); i += 4) n.picture[i] = n.picture[i + 1] = 160, n.picture[i + 2] = 230, n.picture[i + 3] = 255;
+        std::vector<uint8_t> image((size_t)n.pictureW * n.pictureH * 4, 0);
+        for (size_t i = 0; i < image.size(); i += 4) image[i] = image[i + 1] = 160, image[i + 2] = 230, image[i + 3] = 255;
+        n.picture = std::move(image);
         island_.testNotice(n);
     }});
     S.push_back({700, [=]() mutable {

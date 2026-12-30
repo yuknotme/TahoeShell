@@ -5,6 +5,10 @@
 #include "core/Lang.h"
 #include "ui/WindowTransition.h"
 #include "ui/MenuBar.h"
+#include "ui/Island.h"
+#include "ui/Spotlight.h"
+#include "ui/ViewOptionsWindow.h"
+#include "platform/ExplorerSelection.h"
 #include "HookProtocol.h"
 #include "core/Paths.h"
 #include <chrono>
@@ -50,6 +54,131 @@ static HWND specimen(int w, int h) {
     return wnd;
 }
 namespace tahoe {
+static void privacyPixels(ID2D1Bitmap1* read, ID2D1Bitmap1* target, bool mic, bool camera, bool vertical) {
+    check(SUCCEEDED(read->CopyFromBitmap(nullptr,target,nullptr)),"status copy");
+    D2D1_MAPPED_RECT mapped{};
+    check(SUCCEEDED(read->Map(D2D1_MAP_OPTIONS_READ,&mapped)),"status readback");
+    const auto sz=read->GetPixelSize();
+    struct Range { int lo=100000,hi=-1,n=0; void add(int p){lo=std::min(p,lo);hi=std::max(p,hi);++n;} } orange,green;
+    for(UINT y=0;y<sz.height;++y) for(UINT x=0;x<sz.width;++x) {
+        const auto* p=mapped.bits+y*mapped.pitch+x*4;
+        const int b=p[0],g=p[1],r=p[2],axis=(int)(vertical?y:x);
+        if(r>213 && g>116 && g<198 && b<57) orange.add(axis);
+        if(g>174 && r<100 && b<139) green.add(axis);
+    }
+    read->Unmap();
+    check(mic ? orange.n>=5 : orange.n==0,"mic pixels");
+    check(camera ? green.n>=5 : green.n==0,"camera pixels");
+    if(mic && camera) check(vertical ? green.hi+1<orange.lo : orange.hi+1<green.lo,"distinct indicators with visible gap");
+}
+struct IslandTestPeer {
+    static void notifications(Device& dev,Config& cfg) {
+        auto& t=cfg.islandForTest();
+        const auto old=t;
+        Island island;
+        island.env_.cfg=&cfg;
+        island.env_.dev=&dev;
+        island.testMode_=true;
+        t.enabled=t.notifications=true;
+        t.focusUntil=0;t.notifyBlocked.clear();t.notifyPreview=true;
+        auto notice=[](uint32_t id){
+            Notice n;n.id=id;n.app=L"Chat";n.aumid=L"Test.Only";n.title=L"Test";n.time=id;
+            n.body=L"body";n.canReply=true;n.inputId=L"msg";n.replyAction=std::to_wstring(id);
+            return n;
+        };
+        NoticeInbox inbox;
+        inbox.publish({notice(1)},true);
+        auto sync=[&] {auto batch=inbox.take();check(batch.has_value(),"delivered batch");island.updateNotices(std::move(*batch));};
+        sync();
+        check(island.history_.size()==1 && island.banners_.empty(),"history without replay");
+        inbox.publish({notice(2),notice(1)},false);
+        sync();
+        check(island.banners_.size()==1 && island.banners_.front().notice.id==2,"new banner");
+        island.setNoticeStage(2);
+        island.reply_.reset(L"draft");
+        inbox.publish({notice(3),notice(2),notice(1)},false);sync();
+        check(island.banners_.size()==2 && island.reply_.text()==L"draft" && island.banners_.front().notice.id==2,"same-app message cannot retarget reply");
+        island.replyPending_=24;
+        island.replyResult(23,true);
+        check(island.replyPending_==24 && island.replying(),"late callback ignored");
+        island.replyResult(24,false);
+        check(!island.replyPending_ && island.replying() && island.testReplyText()==L"draft","failed reply preserves draft");
+        island.replyPending_=25;
+        island.replyResult(25,true);
+        check(!island.replying() && island.testReplyText().empty() && island.banners_.front().notice.id==3,"send removes only the correct banner");
+        island.setNoticeStage(2);
+        island.reply_.reset(L"unsent");
+        inbox.publish({notice(2),notice(1)},false);sync();
+        check(island.replyInvalid_ && island.replying() && island.reply_.text()==L"unsent","recalled message cannot receive reply");
+        island.sendReply();
+        check(island.replying(),"no redirect after recall");
+        island.replyKey(VK_ESCAPE);
+        check(island.banners_.empty() && !island.replying() && island.testReplyText().empty(),"escape cannot reopen a recalled reply");
+        t.focusUntil=-1;
+        island.configChanged();
+        inbox.publish({notice(4),notice(2),notice(1)},false);sync();
+        check(island.banners_.empty() && island.history_.size()==3,"focus preserves history");
+        t.focusUntil=0;
+        island.configChanged();
+        check(island.banners_.empty(),"no replay at end of focus");
+        inbox.publish({notice(5),notice(4)},false);sync();
+        check(island.history_.size()==2 && island.banners_.size()==1,"resumed notifications");
+        island.setNoticeStage(2);
+        island.reply_.reset(L"offline draft");
+        island.replyPending_=101;
+        island.clearNotifications(true);
+        check(island.busyForUpdate() && island.testReplyText()==L"offline draft" && island.replyInvalid_ &&
+              island.history_.empty() && island.banners_.size()==1 && !island.banners_.front().notice.id &&
+              island.banners_.front().notice.body.empty() && !island.replyPending_,"lock retains only the draft");
+        island.replyResult(101,true);
+        check(island.testReplyText()==L"offline draft","completion before lock cannot target resumed session");
+        inbox.publish({notice(6)},true);sync();
+        check(island.testReplyText()==L"offline draft" && island.replyInvalid_,"baseline after resume doesn't retarget draft");
+        island.replyKey(VK_ESCAPE);
+        check(!island.busyForUpdate() && island.banners_.empty(),"no blocker after dismiss");
+        t.notifyPreview=false;
+        island.configChanged();
+        check(island.noticeFullBody(notice(5))!=L"body","hidden content in expanded notice");
+        t.notifications=false;
+        island.configChanged();
+        check(island.banners_.empty() && island.history_.empty() && island.missed_.empty() && island.photoCache_.empty(),"disabled notifications clear display");
+        t=old;
+        std::printf("NOTICES OK baseline, replacement, drafts, recall, focus, privacy and cleanup\n");
+    }
+    static void privacy(Device& dev,Config& cfg) {
+        auto& t=cfg.islandForTest();
+        const auto old=t;
+        Island island;
+        island.env_.cfg=&cfg;island.env_.dev=&dev;island.testMode_=true;
+        auto d=dev.d2d.Get();
+        check(SUCCEEDED(d->CreateSolidColorBrush(D2D1::ColorF(1.f,1.f,1.f),&island.brush_)),"island brush");
+        auto pixel=D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED);
+        for(float k:{1.f,1.25f,1.5f,1.75f,2.f,2.5f}) {
+            MonitorInfo m{};m.scale=k;island.prepareFor(m);
+            const auto wh=D2D1::SizeU((UINT)(80*k),(UINT)(28*k));
+            ComPtr<ID2D1Bitmap1> target,read;
+            check(SUCCEEDED(d->CreateBitmap(wh,nullptr,0,D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET,pixel),&target)),"island target");
+            check(SUCCEEDED(d->CreateBitmap(wh,nullptr,0,D2D1::BitmapProperties1(
+                D2D1_BITMAP_OPTIONS_CPU_READ|D2D1_BITMAP_OPTIONS_CANNOT_DRAW,pixel),&read)),"island read");
+            for(auto size:{"small","normal","large"}) for(bool enabled:{true,false}) for(int state:{0,1,3,2,3,1,0}) {
+                t.size=size;t.privacy=enabled;
+                bool mic=(state&1)!=0,camera=(state&2)!=0;
+                island.privacy_.mic=mic;island.privacy_.camera=camera;
+                d->SetTarget(target.Get()); d->SetTransform(D2D1::Matrix3x2F::Identity());
+                d->BeginDraw();d->Clear(D2D1::ColorF(0.08f,0.09f,0.1f,1.f));
+                island.drawPrivacy(d,60*k,14*k,1.f);
+                check(SUCCEEDED(d->EndDraw()),"island privacy render");
+                d->SetTarget(nullptr);
+                privacyPixels(read.Get(),target.Get(),enabled&&mic,enabled&&camera,false);
+                const auto geom=island.heroGeom(Island::View::Compact,0,RectF{0,0,172*k,30*k});
+                const float space=enabled&&state ? island.px(state==3 ? 23.f : 14.f) : 0;
+                check(std::abs(geom.waveRight-(172*k-island.px(t.waveCompactX)-space))<0.1f,"wave avoids both indicators");
+            }
+        }
+        t=old;
+        std::printf("ISLAND PRIVACY OK 252 D2D renders, 6 DPI, 3 sizes, toggles and simultaneous activity\n");
+    }
+};
 struct MenuBarTestPeer {
     static void run(Device& dev, Config& cfg, const std::wstring& config) {
         design().init(&dev,&cfg);
@@ -63,7 +192,7 @@ struct MenuBarTestPeer {
         auto pixel=D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED);
         for(float k:{1.f,1.25f,1.5f,2.f}) {
             bar.scale_=k;
-            bar.capY_=14*k;
+            bar.capY_=14*k;bar.height_=28*k;
             const auto wh=D2D1::SizeU((UINT)(80*k),(UINT)(28*k));
             ComPtr<ID2D1Bitmap1> target,read;
             check(SUCCEEDED(d->CreateBitmap(wh,nullptr,0,D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET,pixel),&target)),"status target");
@@ -86,15 +215,7 @@ struct MenuBarTestPeer {
                     bar.drawStatusIcon(d,slot,bar.brush_.Get());
                     check(SUCCEEDED(d->EndDraw()),"status render");
                     d->SetTarget(nullptr);
-                    check(SUCCEEDED(read->CopyFromBitmap(nullptr,target.Get(),nullptr)),"status copy");
-                    D2D1_MAPPED_RECT mapped{};
-                    check(SUCCEEDED(read->Map(D2D1_MAP_OPTIONS_READ,&mapped)),"status readback");
-                    const BYTE* center=mapped.bits+((int)(14*k))*mapped.pitch+4*(int)(47*k);
-                    const int b=center[0],g=center[1],r=center[2];
-                    const bool expected=(!enabled || !state) ? (r<40 && g<40 && b<40) :
-                        camera ? (g>185 && r<90 && b<140) : (r>225 && g>130 && g<195 && b<50);
-                    read->Unmap();
-                    check(expected,"idle, microphone, camera, both priority, disabled");
+                    privacyPixels(read.Get(),target.Get(),enabled&&mic,enabled&&camera,true);
                     const auto color=bar.brush_->GetColor();
                     check(color.r==1 && color.b==1 && color.g==1 && color.a==1,"brush restored");
                 }
@@ -107,6 +228,9 @@ struct MenuBarTestPeer {
     }
 };
 }
+#include "CaptureFixture.h"
+namespace tahoe::prefs { Page runtimePage(const Ctx&,const RuntimeMetrics&); }
+#include "ShellFlowFixture.h"
 static void settingsUI(Device& dev, prefs::Registry& registry, const std::wstring& config) {
     // Только наш D3D-буфер. Backdrop и захват окон не создаём. Запись/команды работающей оболочке запрещены.
     win::setSandbox([](const std::wstring&){});
@@ -145,6 +269,14 @@ static void settingsUI(Device& dev, prefs::Registry& registry, const std::wstrin
         w.sideOf=[](const std::string& id){return id;};
         w.buildPage=[&](const std::string& id) {
             c.pageId=id;
+            if (id=="general/runtime") {
+                using M=RuntimeMetrics;
+                M m;
+                m.data={282,142394,212846,653,115,75,278009,15423,17,4300,4,1,98304,2};
+                auto page=prefs::runtimePage(c,m);
+                page.id=id;
+                return page;
+            }
             auto p=registry.pages.at(id)(c);
             p.id=id;
             return p;
@@ -156,7 +288,7 @@ static void settingsUI(Device& dev, prefs::Registry& registry, const std::wstrin
         check(w.create(env,m),"PrefsWindow surfaces");
         w.ignoreRealMouse(true);
         w.setActiveForTest(true);
-        for (const auto& target : {std::pair{"dock","window.closeStyle"},std::pair{"menubar","stats.argus"}}) {
+        for (const auto& target : {std::pair{"dock","window.closeStyle"},std::pair{"menubar","stats.argus"},std::pair{"general/runtime","runtime.refresh"}}) {
             w.navigate(target.first,false);
             w.testReveal(target.second);
             for (int i=0;i<90;++i) w.tick(1.0/60);
@@ -164,7 +296,7 @@ static void settingsUI(Device& dev, prefs::Registry& registry, const std::wstrin
             check(w.testFind(target.second,row) && w.testFindControl(target.second,ctrl),"row and control rendered");
             check(ctrl.w>0 && ctrl.h>0 && ctrl.x>=row.x-1 && ctrl.x+ctrl.w<=row.x+row.w+1 &&
                   ctrl.cy()>=row.y-1 && ctrl.cy()<=row.y+row.h+1 && ctrl.y>=0 && ctrl.y+ctrl.h<=w.testHeight()+1,"selector inside row");
-            const auto path=testData+L"\\"+widen(target.first)+L"-"+std::to_wstring(dpi[variant])+L".png";
+            const auto path=testData+L"\\"+(std::string(target.first)=="general/runtime"?std::wstring(L"runtime"):widen(target.first))+L"-"+std::to_wstring(dpi[variant])+L".png";
             bool done=false;
             w.requestSnapshot(path,[&]{done=true;});
             for (int i=0;!done && i<100;++i) {
@@ -174,6 +306,30 @@ static void settingsUI(Device& dev, prefs::Registry& registry, const std::wstrin
                 if (!done) Sleep(5);
             }
             check(done && fileExists(path) && !dev.lost,"isolated settings render saved");
+            if (std::string(target.first)=="general/runtime") {
+                RectF value;
+                check(w.testFind("runtime.priv",value) && value.h>18,"runtime metrics visible");
+            }
+            if (std::string(target.first)=="dock") {
+                RectF card;
+                check(w.testFind("window.closePreview",card) && card.h>80 && card.y>=row.bottom()-1 &&
+                      card.bottom()<=w.testHeight()+1,"preview laid out below the picker");
+                cfg.setUser("motion.windowTransition.closeStyle",Json(std::string("tube")));
+                check(cfg.load(config),"prepare CRT preview");
+                w.testClick(card.x+220,card.y+80);
+                check(w.sampleAge("close")>=0,"interactive play button");
+                for(int i=0;i<39;++i) w.tick(1./120.);
+                bool shot=false;
+                auto file=testData+L"\\tube-"+std::to_wstring(dpi[variant])+L".png";
+                w.requestSnapshot(file,[&]{shot=true;});
+                for(int i=0;!shot && i<100;++i) {
+                    w.render();dev.flushCommit();
+                    if (!shot) Sleep(4);
+                }
+                check(shot && fileExists(file) && !dev.lost,"CRT stripe captured");
+                for (int i=0;i<120;++i) w.tick(1./120.);
+                check(w.sampleAge("close")<0,"preview stops requesting frames");
+            }
             std::printf("prefs %s x%.2f row=%.0f,%.0f %.0fx%.0f control %.0fx%.0f\n",target.first,w.scale(),row.x,row.y,row.w,row.h,ctrl.w,ctrl.h);
             std::fflush(stdout);
         }
@@ -195,7 +351,11 @@ static void settingsUI(Device& dev, prefs::Registry& registry, const std::wstrin
             w.tick(.072);
             dev.flushCommit();
             check(!closed && IsWindowVisible(self),"double close mid-flight");
-            w.tick(.105);
+            const auto& spec=cfg.motion().windowTransition;
+            const auto duration=CloseMotion::make(closeStyle(spec.closeStyle),spec.closeDuration,spec.scale,700,480,1).duration;
+            w.tick(duration-.073);
+            check(!closed,"active until final millisecond");
+            w.tick(.002);
             dev.flushCommit();
         }
         check(closed==1 && !IsWindowVisible(self),"settings close exactly once");
@@ -203,6 +363,69 @@ static void settingsUI(Device& dev, prefs::Registry& registry, const std::wstrin
     }
     win::setSandbox({});
 }
+static void fallback(Device& dev,WindowTransition& tr,const std::function<void(const std::string&)>& pick,
+                     const std::function<void()>& tick) {
+    unsigned frames=0;
+    tr.setStillFrame([&](HWND,const RECT&,const RECT& vis){
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width=vis.right-vis.left;desc.Height=vis.bottom-vis.top;
+        desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;desc.SampleDesc.Count=1;desc.MipLevels=1;desc.ArraySize=1;
+        desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+        std::vector<uint32_t> data((size_t)desc.Width*desc.Height,0xff1067d0);
+        D3D11_SUBRESOURCE_DATA initial{data.data(),desc.Width*4u,0};
+        ComPtr<ID3D11Texture2D> tex;
+        check(SUCCEEDED(dev.d3d->CreateTexture2D(&desc,&initial,&tex)),"test pattern");
+        ++frames;
+        return tex;
+    });
+    for (auto style:{"tube","lift","dissolve","depth","classic","none"}) for (bool hidden:{true,false}) {
+        pick(style);
+        const bool off=std::string(style)=="none";
+        HWND wnd=specimen(810,512);
+        RECT r{},v{};
+        check(GetWindowRect(wnd,&r) && SUCCEEDED(DwmGetWindowAttribute(wnd,DWMWA_EXTENDED_FRAME_BOUNDS,&v,sizeof(v))),"fixture geometry");
+        tr.remember(wnd,r,v);
+        check(!tr.hidden(wnd),"never animate a visible window as missing");
+        const auto before=frames;
+        auto begin=Clock::now();
+        if (hidden) {
+            check(SetWindowPos(wnd,nullptr,0,0,0,0,SWP_HIDEWINDOW|SWP_NOACTIVATE|SWP_NOZORDER|SWP_NOSIZE|SWP_NOMOVE|SWP_NOSENDCHANGING),"hide without notice");
+            check(tr.hidden(wnd)==!off,"already hidden uses stored frame");
+        } else check(tr.closing(wnd)==tahoehook::kTransitionNone,"ready texture permits immediate return");
+        const auto ack=ms(begin);
+        check(tr.usesStill(wnd)==!off && !tr.hidden(wnd),"one frozen effect per window");
+        auto overlay=tr.overlayOf(wnd);
+        DestroyWindow(wnd);
+        check(!tr.hidden(wnd),"no duplicate destroy");
+        tick();
+        if(!off) check(tr.active() && overlay && IsWindowVisible(overlay),"effect survives source destruction");
+        int n=0;
+        while(tr.active() && ms(begin)<700) {tick();++n;Sleep(2);}
+        check(!tr.active() && !dev.lost && !IsWindowVisible(overlay),"frozen cleanup");
+        check(frames==before+(off?0:1) && (off || n>=2),"only one texture requested");
+        std::printf("STILL %s hidden=%d ack=%.2fms frames=%d\n",style,hidden,ack,n);
+    }
+    pick("tube");
+    HWND again=specimen(600,360);
+    RECT r{},v{};
+    GetWindowRect(again,&r);
+    DwmGetWindowAttribute(again,DWMWA_EXTENDED_FRAME_BOUNDS,&v,sizeof(v));
+    tr.remember(again,r,v);
+    ShowWindow(again,SW_HIDE);
+    check(tr.hidden(again) && tr.usesStill(again),"hidden window starts recovery");
+    ShowWindow(again,SW_SHOWNOACTIVATE);
+    tick();
+    check(!tr.active() && IsWindowVisible(again),"tray reopen cancels frozen overlay");
+    tr.remember(again,r,v);
+    tr.remember(nullptr,{},{});
+    Sleep(330);
+    ShowWindow(again,SW_HIDE);
+    check(!tr.hidden(again),"old foreground frame expires");
+    DestroyWindow(again);
+    tr.setStillFrame({});
+    tr.clearHistory();
+}
+#include "CloseFixture.h"
 static int run(const std::wstring& config, bool live) {
     auto app = std::make_unique<prefs::PrefsApp>();
     app->configDir_ = config;
@@ -234,7 +457,7 @@ static int run(const std::wstring& config, bool live) {
         for (auto& group : page.groups) for (auto& r : group.rows) {
             if (r.id == "window.closeStyle") { result = r; ++n; }
         }
-        check(n == 1 && result.enabled && result.options.size() == 5 && result.choose && result.choice, "one usable picker");
+        check(n == 1 && result.enabled && result.options.size() == 6 && result.choose && result.choice, "one usable picker");
         return result;
     };
     auto pick = [&](const std::string& key) {
@@ -242,16 +465,20 @@ static int run(const std::wstring& config, bool live) {
         check(std::count_if(r.options.begin(), r.options.end(), [&](auto& op){ return op.key == key && !op.title.empty(); }) == 1, "picker item");
         r.choose(key);
         check(r.choice() == key && getPicker().choice() == key, "immediate picker refresh");
+        check(app->win_.sampleAge("close")==0,"animation choice starts sample");
         auto next = std::make_unique<Config>();
         check(next->load(config) && next->motion().windowTransition.closeStyle == key, "reload in another instance");
         check(!next->theme().dock.showDots && next->motion().dock.genie.enabled == genie, "adjacent settings intact");
+        check(!next->userFileChanged(),"unchanged profile stamp");
+        next->setUser("motion.sampleQA",Json(key+"-external"));
+        check(cfg.userFileChanged() && cfg.load(config) && !cfg.userFileChanged(),"external atomic settings change observed");
     };
-    for (auto k : {"dissolve", "depth", "lift", "none", "classic"}) pick(k);
+    for (auto k : {"dissolve", "depth", "lift", "tube", "none", "classic"}) pick(k);
     cfg.setUser("motion.windowTransition.closeStyle", Json(std::string("future-style")));
     check(cfg.load(config) && getPicker().choice() == "classic", "unknown -> classic");
     cfg.setUser("motion.windowTransition.closeStyle", Json(true));
     check(cfg.load(config) && getPicker().choice() == "classic", "bad type -> classic");
-    std::printf("PICKER OK 5 choices, two fallback cases, isolated user.json, unchanged minimize and dock\n");
+    std::printf("PICKER OK 6 choices, two fallback cases, isolated user.json, unchanged minimize and dock\n");
     std::fflush(stdout);
     if (!live) return 0;
     check(windowMotionAllowed(), "system animation setting is on (not changed)");
@@ -265,6 +492,10 @@ static int run(const std::wstring& config, bool live) {
     check(RegisterClassW(&wc) != 0, "fixture class");
     Device dev;
     check(dev.create(), "graphics device");
+    if (GetEnvironmentVariableW(L"TAHOE_TEST_CAPTURE_ONLY",nullptr,0)) {
+        CaptureTestPeer::run(dev,cfg,config);
+        return 0;
+    }
     int requests = 0;
     WindowTransition transition;
     transition.init(dev, cfg, [&]{ ++requests; });
@@ -275,10 +506,12 @@ static int run(const std::wstring& config, bool live) {
         dev.flushCommit();
         DwmFlush();
     };
+    closelab::run(transition,pick,tick,true);
+    fallback(dev,transition,pick,tick);
     int slow = 0;
     for (int round = 0; round < 3; ++round) {
         HWND wnd = specimen(round == 0 ? 610 : round == 1 ? 950 : 350, round == 0 ? 380 : round == 1 ? 703 : 220);
-        for (const char* style : {"classic", "dissolve", "depth", "lift", "none"}) {
+        for (const char* style : {"classic", "dissolve", "depth", "lift", "tube", "none"}) {
             pick(style);
             const int played = transition.played(), frames0 = requests;
             auto start = Clock::now();
@@ -327,18 +560,35 @@ static int run(const std::wstring& config, bool live) {
     check(!transition.active(), "quit cleanup");
     transition.destroy();
     check(!IsWindow(over) && !dev.lost, "no overlay remains");
-    std::printf("DWM OK 12 effects + 3 off; tiny, destroyed, multiwindow. Replies >= %u ms: %d\n", tahoehook::kTransitionTimeoutMs, slow);
+    std::printf("DWM OK 15 effects + 3 off; tiny, destroyed, multiwindow. Replies >= %u ms: %d\n", tahoehook::kTransitionTimeoutMs, slow);
     std::fflush(stdout);
     MenuBarTestPeer::run(dev,cfg,config);
+    IslandTestPeer::privacy(dev,cfg);
+    IslandTestPeer::notifications(dev,cfg);
     settingsUI(dev,reg,config);
+    runShellFlows(dev,cfg);
+    CaptureTestPeer::run(dev,cfg,config);
     return 0;
 }
 int wmain(int argc, wchar_t** argv) {
-    if (argc < 2 || argc > 3) return 4;
+    const bool explorer=argc==4 && std::wstring(argv[2])==L"--explorer";
+    if (argc<2 || (argc>3 && !explorer)) return 4;
     testData = exeDir() + L"\\qa-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64());
     check(CreateDirectoryW(testData.c_str(), nullptr) != FALSE, "create isolated folder");
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     check(SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)), "COM");
+    if (explorer) {
+        const std::wstring path=argv[3];
+        check(path.starts_with(exeDir()+L"\\Explorer-test-") && path.ends_with(L"\\Образец, 1.txt") &&
+              path.find(L"..")==std::wstring::npos && fileExists(path),"private test path only");
+        Device dev;
+        Config cfg;
+        check(dev.create() && cfg.load(argv[1]),"Explorer test device");
+        design().init(&dev,&cfg);
+        SpotlightTestPeer::explorer(dev,cfg,path);
+        std::printf("PASS native Spotlight context action\n");
+        return 0;
+    }
     int result = run(argv[1], argc == 3 && std::wstring(argv[2]) == L"--dwm");
     CoUninitialize();
     std::printf("PASS %d checks\n", countChecks);

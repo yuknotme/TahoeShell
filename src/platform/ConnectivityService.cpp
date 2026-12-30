@@ -1,5 +1,6 @@
 #include "platform/ConnectivityService.h"
 #include "core/Log.h"
+#include "platform/AsyncRead.h"
 
 #include "settings/WinSettings.h"
 
@@ -92,11 +93,27 @@ bool isOnline() {
 } // namespace
 
 void ConnectivityService::start(HWND notify) {
+    if (thread_.joinable()) return;
     notify_ = notify;
-    thread_ = std::thread([this] { worker(); });
+    quit_ = false;
+    refresh_ = true;
+    wantWifi_ = wantBluetooth_ = -1;
+    signals_ = CallbackTarget(this);
+    try {
+        thread_ = std::thread([this] {
+            bool init = false;
+            try { winrt::init_apartment(winrt::apartment_type::multi_threaded); init=true; worker(); }
+            catch (...) { TLOG("connectivity: worker unavailable"); }
+            if (ipNotify_) CancelMibChangeNotify2(ipNotify_);
+            ipNotify_=nullptr;
+            if (init) winrt::uninit_apartment();
+        });
+    } catch (...) { TLOG("connectivity: worker creation failed"); }
 }
 
 void ConnectivityService::stop() {
+    signals_.disconnect();
+    switches_.cancelPending();
     {
         std::lock_guard lock(mutex_);
         quit_ = true;
@@ -126,8 +143,8 @@ void ConnectivityService::setBluetooth(bool on) {
 
 void ConnectivityService::setEthernet(const std::wstring& alias, bool on) {
     // Запуск с правами ждёт окно подтверждения Windows — не в потоке окон
-    std::thread([this, alias, on] {
-        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    if (quit_ || alias.empty()) return;
+    switches_.submit([target=signals_, alias, on] {
         // Имя подключения — шестнадцатеричной строкой UTF-16 (пробелы и кавычки в имени не ломают командную строку)
         std::wstring hex;
         for (wchar_t ch : alias) {
@@ -136,9 +153,8 @@ void ConnectivityService::setEthernet(const std::wstring& alias, bool on) {
             hex += b;
         }
         if (!win::runElevated(std::wstring(L"ethernet ") + hex + (on ? L" on" : L" off"))) TLOG("connectivity: ethernet switch failed");
-        CoUninitialize();
-        refresh();
-    }).detach();
+        target.signal([](ConnectivityService& self){ self.refresh(); });
+    },4,false);
 }
 
 void ConnectivityService::refresh() {
@@ -149,10 +165,12 @@ void ConnectivityService::refresh() {
 
 void ConnectivityService::worker() {
     SetThreadDescription(GetCurrentThread(), L"TahoeShell Connectivity");
-    winrt::init_apartment(winrt::apartment_type::multi_threaded);
     radios::Radio wifi{nullptr}, bt{nullptr};
     winrt::event_token wifiToken{}, btToken{};
-    bool accessGranted = false;
+    bool requested = false;
+    const auto changed = [target=signals_](auto&&,auto&&) {
+        target.signal([](ConnectivityService& self) { self.refresh(); });
+    };
     // Модули искались один раз при старте: USB-адаптер Bluetooth, вставленный позже, модуль, который драйвер пересоздал
     // после сна, или служба модулей, не готовая при входе в Windows, — до перезапуска оболочки hasWifi / hasBluetooth
     // оставались прежними (а у старого объекта Radio не менялось состояние). Теперь — заново при каждом появлении или
@@ -167,16 +185,19 @@ void ConnectivityService::worker() {
         bt = nullptr;
         wifiToken = btToken = {};
         try {
-            if (!accessGranted) {
-                radios::Radio::RequestAccessAsync().get();
-                accessGranted = true;
+            if (!requested) {
+                readAsync(radios::Radio::RequestAccessAsync(),quit_,4500);
+                requested = true;
             }
-            for (auto&& r : radios::Radio::GetRadiosAsync().get()) {
+            auto found = readAsync(radios::Radio::GetRadiosAsync(),quit_);
+            if (!found || quit_) return;
+            for (auto&& r : found) {
+                if (!r) continue;
                 if (r.Kind() == radios::RadioKind::WiFi && !wifi) wifi = r;
                 if (r.Kind() == radios::RadioKind::Bluetooth && !bt) bt = r;
             }
-            if (wifi) wifiToken = wifi.StateChanged([this](auto&&, auto&&) { refresh(); });
-            if (bt) btToken = bt.StateChanged([this](auto&&, auto&&) { refresh(); });
+            if (wifi) wifiToken = wifi.StateChanged(changed);
+            if (bt) btToken = bt.StateChanged(changed);
         } catch (const winrt::hresult_error& e) {
             TLOG("connectivity: radios unavailable 0x%08x", (unsigned)e.code());
         }
@@ -191,22 +212,21 @@ void ConnectivityService::worker() {
     winrt::event_token addedToken{}, removedToken{}, updatedToken{}, enumeratedToken{};
     radiosEnumerated_ = false;
     try {
-        const auto rescan = [this] {
-            if (!radiosEnumerated_) return;
-            {
-                std::lock_guard lock(mutex_);
-                rescanRadios_ = true;
-            }
-            cv_.notify_one();
+        const auto rescan = [target=signals_](bool initial) {
+            target.signal([initial](ConnectivityService& self) {
+                if (initial) self.radiosEnumerated_=true;
+                if (!self.radiosEnumerated_) return;
+                std::lock_guard lock(self.mutex_);
+                self.rescanRadios_=true;
+                self.cv_.notify_one();
+            });
         };
         watcher = devenum::DeviceInformation::CreateWatcher(radios::Radio::GetDeviceSelector());
-        addedToken = watcher.Added([rescan](auto&&, auto&&) { rescan(); });
-        removedToken = watcher.Removed([rescan](auto&&, auto&&) { rescan(); });
+        if (!watcher) throw winrt::hresult_error(E_POINTER);
+        addedToken = watcher.Added([rescan](auto&&, auto&&) { rescan(false); });
+        removedToken = watcher.Removed([rescan](auto&&, auto&&) { rescan(false); });
         updatedToken = watcher.Updated([](auto&&, auto&&) {});
-        enumeratedToken = watcher.EnumerationCompleted([this, rescan](auto&&, auto&&) {
-            radiosEnumerated_ = true;
-            rescan();
-        });
+        enumeratedToken = watcher.EnumerationCompleted([rescan](auto&&, auto&&) {rescan(true);});
         watcher.Start();
     } catch (const winrt::hresult_error& e) {
         TLOG("connectivity: radio watcher unavailable 0x%08x", (unsigned)e.code());
@@ -231,22 +251,26 @@ void ConnectivityService::worker() {
         }
         if (rescan) findRadios();
         try {
-            if (wantWifi >= 0 && wifi) wifi.SetStateAsync(wantWifi ? radios::RadioState::On : radios::RadioState::Off).get();
-            if (wantBt >= 0 && bt) bt.SetStateAsync(wantBt ? radios::RadioState::On : radios::RadioState::Off).get();
+            if (wantWifi >= 0 && wifi) readAsync(wifi.SetStateAsync(wantWifi ? radios::RadioState::On : radios::RadioState::Off),quit_,3500);
+            if (wantBt >= 0 && bt) readAsync(bt.SetStateAsync(wantBt ? radios::RadioState::On : radios::RadioState::Off),quit_,3500);
         } catch (...) {
             TLOG("connectivity: cannot switch radio");
         }
+        if (quit_) break;
         ConnectivityState s;
-        s.hasWifi = (bool)wifi;
-        s.wifiOn = wifi && wifi.State() == radios::RadioState::On;
-        s.hasBluetooth = (bool)bt;
-        s.bluetoothOn = bt && bt.State() == radios::RadioState::On;
+        // Модуль может физически исчезнуть прямо во время чтения State.
+        try { if (wifi) { s.wifiOn=wifi.State()==radios::RadioState::On; s.hasWifi=true; } }
+        catch (...) {}
+        try { if (bt) { s.bluetoothOn=bt.State()==radios::RadioState::On; s.hasBluetooth=true; } }
+        catch (...) {}
         s.ssid = s.wifiOn ? currentSsid() : L"";
         s.online = isOnline();
         s.ethernet = ethernetAdapters();
         {
             std::lock_guard lock(mutex_);
-            state_ = s;
+            if (wantWifi_ >= 0) s.wifiOn = wantWifi_ != 0;
+            if (wantBluetooth_ >= 0) s.bluetoothOn = wantBluetooth_ != 0;
+            state_ = std::move(s);
         }
         PostMessageW(notify_, WM_APP_RADIO, 0, 0);
     }
@@ -268,7 +292,6 @@ void ConnectivityService::worker() {
     watcher = nullptr;
     wifi = nullptr;
     bt = nullptr;
-    winrt::uninit_apartment();
 }
 
 } // namespace tahoe

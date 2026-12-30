@@ -5,6 +5,7 @@
 #include "platform/MediaService.h"
 #include "platform/NotificationService.h"
 #include "platform/ShelfImage.h"
+#include "platform/ResultJobs.h"
 #include "design/Design.h"
 #include "render/IslandShape.h"
 #include "render/LiquidMorph.h"
@@ -60,7 +61,8 @@ public:
     void mediaChanged(bool timelineOnly);
     void spectrumChanged();
     bool iconReady(uint64_t id, const IconImage& img);
-    void noticesChanged(bool initial);
+    void noticesChanged();
+    void clearNotifications(bool preserveDraft=false);
     void downloadsChanged();
     void privacyChanged();
     void powerChanged();
@@ -151,8 +153,11 @@ public:
     std::function<void(const std::wstring& appId)> onOpenApp;        // программа музыки или уведомления — вперёд
     std::function<void(const std::wstring& aumid)> onNoticeApp;      // программа впервые прислала уведомление (не в самопроверке)
     std::function<void(const Notice&)> onOpenNotice;                 // нажали на уведомление — открыть то, на что оно ведёт
-    std::function<void(const Notice&, const std::wstring&)> onReplyNotice; // ответ из поля под уведомлением — программе
-    void replyResult(bool ok);                                        // ответ ушёл или нет (NotificationService::reply)
+    std::function<bool(const Notice&, const std::wstring&, uint32_t)> onReplyNotice; // ответ из поля под уведомлением — программе
+    void replyResult(uint32_t request, bool ok);                                        // ответ ушёл или нет (NotificationService::reply)
+    bool busyForUpdate() const {
+        return replying() || replyPending_ || draggingOut_ || imageImporter_.busy() || zipJobs_.busy() || snipJobs_.busy();
+    }
     bool replying() const { return noticeStage_ == 2; }               // под уведомлением открыто поле ответа
     void replyKey(UINT vk);                                           // --live-key: клавиша полю ответа
     void replyChar(wchar_t c);                                        // --live-type
@@ -236,6 +241,9 @@ protected:
 
 private:
     friend class IslandDropTarget;
+    friend struct IslandTestPeer;
+    float privacySpace() const;
+    void drawPrivacy(ID2D1DeviceContext* d2d, float right, float cy, float alpha);
     // ── геометрия и виды ──
     struct Shape {
         float w = 0, h = 0, radius = 0;
@@ -469,6 +477,9 @@ private:
     void bump();                                    // «толчок» выреза: ещё одно событие в том же виде
     void openNotice(const Notice& n);
     void removeNotice(uint32_t id);
+    void forgetNotice(uint32_t id);
+    void silenceNotices(bool keepDraft);
+    void updateNotices(NoticeBatch batch);
     bool noticeAllowed(const Notice& n) const;
     bool exclusiveFullscreen() const;              // игра в монопольном полноэкранном режиме (QUNS_RUNNING_D3D_FULL_SCREEN)
     static bool overFullscreen(BannerKind k);      // баннер, который виден и над полноэкранной игрой (как на iPhone)
@@ -517,6 +528,9 @@ private:
     static constexpr int kStageStride = 1 << 20;
     int noticeStage_ = 0, noticeStageId_ = 0;
     TextEdit reply_;
+    uint32_t replyRequest_ = 0, replyPending_ = 0;
+    bool replyInvalid_ = false;
+    bool batchingNotices_ = false;
     CaretBlink replyBlink_;
     HWND replyPrevForeground_ = nullptr; // кто был впереди до поля ответа — ему фокус обратно
     void setNoticeStage(int stage);
@@ -757,6 +771,9 @@ private:
     Spring hudOld_{0}, hudNew_{1};
     std::vector<NoticeRow> history_;
     // Значки: запрос IconLoader → ключ («app:<AUMID>», «file:<путь>», «shot»), готовые — по ключу; вид плитки — по ключу
+    void trimIcons();
+    uint64_t iconClock_ = 0;
+    std::map<std::wstring,uint64_t> iconUsed_;
     std::map<uint64_t, std::wstring> iconWait_;
     std::map<std::wstring, ComPtr<ID2D1Bitmap1>> iconCache_;
     std::map<std::wstring, int> iconTile_;
@@ -776,12 +793,17 @@ private:
     ID2D1Bitmap1* fileIcon(const std::wstring& path, bool photo = false);
     void rememberApp(const Notice& n);            // программы, что присылали уведомления, — для «Системных настроек»
     std::vector<std::wstring> knownApps_;
+    std::vector<std::pair<std::wstring,std::wstring>> appNames_;
+    bool appNamesDirty_=false;
+    SerialJobs appNameWriter_{SerialJobs::Apartment::MTA};
+    void saveAppNames();
     ULONGLONG mediaLostAt_ = 0;   // программа музыки пропала (смена трека тоже ненадолго «теряет» её)
     bool mediaWasActive_ = false;
 
     // Полка
     std::vector<ShelfItem> shelf_;
     shelfimage::Importer imageImporter_;
+    ResultJobs<std::wstring> zipJobs_{SerialJobs::Apartment::STA},snipJobs_;
     std::wstring shelfRoot_, shelfImages_;
     std::wstring lastShelfPath_;
     ULONGLONG lastShelfClick_ = 0;

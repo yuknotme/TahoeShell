@@ -1,10 +1,12 @@
 ﻿// «Основные» и подстраницы, «Энергия/Аккумулятор», «Экран блокировки», «Универсальный доступ», «Уведомления»,
 // «Фокусирование». Строки — по Mac пользователя [M] s1, s3, s5, s6; содержимое — настоящие настройки Windows
 #include "core/DateText.h"
+#include "core/Focus.h"
 #include "core/LocaleNames.h"
 #include "core/Log.h"
 #include "core/Paths.h"
 #include "core/Version.h"
+#include "core/RuntimeMetrics.h"
 #include "render/Draw2D.h"
 #include "platform/AppIdentity.h"
 #include "platform/Autostart.h"
@@ -557,7 +559,49 @@ bool updatesAvailable() {
     return g_updates.done && !g_updates.titles.empty();
 }
 
+Page runtimePage(const Ctx& c,const RuntimeMetrics& m) {
+    using M=RuntimeMetrics;
+    Page p;
+    p.title=L"Состояние TahoeShell";
+    auto number=[&](M::Field f)->std::wstring {
+        return m[f]==M::missing ? L"—" : std::to_wstring(m[f]);
+    };
+    auto bytes=[&](M::Field f)->std::wstring {
+        return m[f]==M::missing ? L"—" : win::formatBytes(uint64_t(m[f])*1024);
+    };
+    auto refresh=button("runtime.refresh",L"Основной процесс",L"Обновить",[c]{ c.win->refreshSoon(); });
+    if (m[M::Version]==M::missing) {
+        refresh.desc=L"Запустите TahoeShell v282 или новее и обновите показания.";
+        p.groups.push_back(group({refresh}));
+        return p;
+    }
+    refresh.title=lang::tr(L"Основной процесс")+L" · v"+number(M::Version);
+    std::wstring cpu=L"—";
+    if (m[M::CpuTenths]!=M::missing)
+        cpu=std::to_wstring(m[M::CpuTenths]/10)+L"."+std::to_wstring(m[M::CpuTenths]%10)+L" %";
+    p.groups.push_back(group({refresh,
+        info("runtime.cpu",L"Процессор между замерами",cpu),
+        info("runtime.ws",L"Рабочий набор",bytes(M::WorkingKiB)),
+        info("runtime.priv",L"Выделено процессу",bytes(M::PrivateKiB)),
+        info("runtime.handles",L"Дескрипторы",number(M::Handles)),
+        info("runtime.ui",L"GDI / USER",number(M::Gdi)+L" / "+number(M::User)),
+        info("runtime.nt",L"Приём уведомлений",m[M::Listener]==2 ? L"Работает" : m[M::Listener]==1 ? L"Нет данных" : L"Выключено")
+    }));
+    p.groups.push_back(group({
+        info("runtime.local",L"Локальная память GPU",bytes(M::GpuLocalKiB)),
+        info("runtime.nonlocal",L"Нелокальная память GPU",bytes(M::GpuSharedKiB)),
+        info("runtime.captures",L"Захваты окон / в очереди",number(M::Captures)+L" / "+number(M::Waiting)),
+        info("runtime.buffers",L"Буферы захвата, оценка",bytes(M::BufferKiB))
+    },L"Графика"));
+    p.groups.push_back(group({text("runtime.tip",
+        L"Нажмите «Обновить» повторно, чтобы увидеть среднюю загрузку ЦП. Показатели памяти могут пересекаться. Складывать их не нужно.")}));
+    return p;
+}
+
 void registerSystemPanes(Registry& r) {
+    r.page("general/runtime",[](const Ctx& c) {
+        return runtimePage(c,c.win && c.win->page()=="general/runtime" ? RuntimeMetrics::read(FindWindowW(L"TahoeShell.App",nullptr)) : RuntimeMetrics{});
+    },"general/about");
     // ───────────── Основные ─────────────
     r.page("general", [](const Ctx& c) {
         Page p;
@@ -651,11 +695,12 @@ void registerSystemPanes(Registry& r) {
         {
             // TahoeShell — как «macOS Tahoe, версия» на Mac; здесь же — всё, что было в «О TahoeShell» прежнего окна настроек
             const std::wstring font = pickFontFamily(c.win->device()->dwrite.Get(), c.cfg->theme().typography.textFamilies);
-            std::vector<Row> rows{info("about.tahoe", L"TahoeShell", L"Версия 0.5 · оформление macOS Tahoe 26"),
+            std::vector<Row> rows{info("about.tahoe", L"TahoeShell", L"v"+std::to_wstring(version::number())+L" · macOS Tahoe 26"),
                                   info("about.font", L"Шрифт интерфейса", font)};
             if (font.rfind(L"SF Pro", 0) != 0)
                 rows.push_back(text("about.fontNote", L"Шрифт SF Pro не установлен — текст рисуется шрифтом Windows. Для точного вида macOS "
                                                       L"установите SF Pro с developer.apple.com/fonts."));
+            rows.push_back(nav("about.runtime",L"Состояние TahoeShell",icon("waveform.path.ecg",tint::blue,.6f),"general/runtime"));
             rows.push_back(button("about.config", L"Файлы настроек", L"Открыть папку", [c] { c.open(c.cfg->dir()); }));
             rows.push_back(button("about.restart", L"Перезапустить Dock и строку меню", L"Перезапустить", [c] {
                 if (!c.shell("{\"cmd\":\"restart\"}"))
@@ -1922,13 +1967,15 @@ void registerSystemPanes(Registry& r) {
         Row hdr;
         hdr.kind = Kind::HeaderRow;
         hdr.id = "notif.header";
-        hdr.title = L"Уведомления";
+        hdr.title = L"Уведомления в острове";
         hdr.icon = apple("NotificationsSettings.appex", icon("bell.badge.fill", tint::red, 0.6f));
-        hdr.desc = L"Вы можете выбрать, когда и при каких условиях будут приходить уведомления, будут ли они сопровождаться звуком и какие приложения "
-                   L"смогут их отправлять.";
-        hdr.get = [] { return win::regDword(HKEY_CURRENT_USER, kPush, L"ToastEnabled", 1) != 0; };
-        hdr.set = [](bool on) { win::setRegDword(HKEY_CURRENT_USER, kPush, L"ToastEnabled", on ? 1 : 0); };
+        hdr.desc = L"Показывать сообщения из Центра уведомлений в острове. Уведомления Windows настраиваются отдельно.";
+        hdr.get = [c] { return c.theme().island.notifications; };
+        hdr.set = [c](bool on) { c.setUser("theme.island.notifications", Json(on)); };
+        const bool windowsOn = win::regDword(HKEY_CURRENT_USER, kPush, L"ToastEnabled", 1) != 0;
         p.groups.push_back(group({hdr}));
+        p.groups.push_back(group({action("notif.windows", L"Уведомления Windows", icon("bell.fill", tint::red),
+                                         [c] { c.openWindows(L"ms-settings:notifications"); }, windowsOn ? L"Вкл." : L"Выкл.")}));
         Row label = info("notif.show", L"Показывать уведомления:", L"");
         p.groups.push_back(group(
             {label,
@@ -2102,7 +2149,7 @@ void registerSystemPanes(Registry& r) {
         p.toolbarTitleAlways = true;
         p.helpUri = L"ms-settings:quiethours";
         // [M] s6, s8: список режимов — значок 30 в цветном квадрате, «›»
-        const bool dndOn = win::regDword(HKEY_CURRENT_USER, kPush, L"ToastEnabled", 1) == 0;
+        const bool dndOn = focus::active(c.theme().island.focusUntil);
         Row dnd = nav("focus.dnd", L"Не беспокоить", apple("type:com.apple.graphic-icon.focus|FocusSettingsExtension.appex", icon("moon.fill", tint::indigo, 0.6f)),
                       "focus/dnd", dndOn ? L"Вкл." : L"");
         dnd.subtitle.clear();
@@ -2126,11 +2173,16 @@ void registerSystemPanes(Registry& r) {
         Page p;
         p.title = L"Не беспокоить";
         p.helpUri = L"ms-settings:quiethours";
-        Row dnd = toggle("focus.dnd.on", L"Не беспокоить", [] { return win::regDword(HKEY_CURRENT_USER, kPush, L"ToastEnabled", 1) == 0; },
-                         [](bool on) { win::setRegDword(HKEY_CURRENT_USER, kPush, L"ToastEnabled", on ? 0 : 1); },
-                         L"Пока включено, уведомления Windows не показываются — они не тревожат, но и не копятся в центре уведомлений.");
+        Row dnd = toggle("focus.dnd.on", L"Не беспокоить в острове", [c] { return focus::active(c.theme().island.focusUntil); },
+                         [c](bool on) { c.setUser(focus::key, Json(on ? -1 : 0)); },
+                         L"Сообщения остаются в истории. Системные баннеры и звуки Windows управляются отдельно.");
         dnd.icon = apple("type:com.apple.graphic-icon.focus|FocusSettingsExtension.appex", icon("moon.fill", tint::indigo, 0.6f));
         p.groups.push_back(group({dnd}));
+        auto duration = [c](int minutes) { return [c, minutes] { c.setUser(focus::key, Json((double)focus::afterMinutes(minutes))); }; };
+        p.groups.push_back(group({action("focus.halfHour", L"На 30 минут", icon("clock", tint::indigo), duration(30)),
+                                  action("focus.hour", L"На 1 час", icon("clock", tint::indigo), duration(60)),
+                                  action("focus.windows", L"Фокусирование Windows…", icon("moon.fill", tint::indigo),
+                                         [c] { c.openWindows(L"ms-settings:quiethours"); })}));
         p.groups.push_back(group({nav("focus.dnd.apps", L"Уведомления от приложений",
                                       apple("NotificationsSettings.appex", icon("app.badge.fill", tint::red, 0.58f)), "notifications")},
                                  L"Разрешённые уведомления"));

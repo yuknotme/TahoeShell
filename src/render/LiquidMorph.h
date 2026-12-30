@@ -61,7 +61,7 @@ struct LiquidMorph {
     // (закрываясь — гаснет: втягиваясь, капля кнопку не раздувает)
     static LiquidMorph at(const RectF& source, const RectF& target, float targetRadius, float p, const LiquidMorphParams& m,
                           float puff = 1) {
-        constexpr float kPi = 3.14159265f;
+        constexpr float piMorph = 3.14159265f;
         auto smooth = [](float a, float b, float x) {
             const float t = std::clamp((x - a) / std::max(b - a, 1e-4f), 0.0f, 1.0f);
             return t * t * (3 - 2 * t);
@@ -113,7 +113,7 @@ struct LiquidMorph {
         const float k = std::max(0.0f, spline(neckPs, {0.0f, m.neck * m0, m.neckReach * std::max(tNear, 0.0f), 0.0f}, p)) *
                         smooth(0.0f, m0 * 0.4f, farU);
         // Раскрываясь, кнопка вспухает к капле и отпускает её; влилось — пружинит вся, от середины (не сползая к окошку)
-        const float gulp = m.gulpTo > 0 ? puff * m.gulp * m0 * std::sin(kPi * std::clamp(p / m.gulpTo, 0.0f, 1.0f)) : 0.0f;
+        const float gulp = m.gulpTo > 0 ? puff * m.gulp * m0 * std::sin(piMorph * std::clamp(p / m.gulpTo, 0.0f, 1.0f)) : 0.0f;
         const float nx = vertical ? 0.0f : sgn, ny = vertical ? sgn : 0.0f;
         s.source = GlassShape::Blob{source.cx() + nx * gulp * 0.5f, source.cy() + ny * gulp * 0.5f, (m0 * 0.5f + gulp) * swell, k,
                                     std::max(0.0f, (source.w - source.h) * 0.5f) * swell};

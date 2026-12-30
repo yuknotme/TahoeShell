@@ -1,6 +1,6 @@
 #pragma once
 #include "core/Config.h"
-#include "core/CloseMotion.h"
+#include "core/MotionStatus.h"
 #include "core/Spring.h"
 #include "render/Surface.h"
 
@@ -21,6 +21,19 @@ public:
         captureFrames_ = std::move(frames);
     }
     void destroy();
+    // Изображение уже есть у стекла/Dock. Возвращает отдельную одномасштабную текстуру
+    // лишь на время первого кадра. Затем DirectComposition меняет матрицу и прозрачность.
+    using Frame = std::function<ComPtr<ID3D11Texture2D>(HWND,const RECT&,const RECT&)>;
+    void setStillFrame(Frame get) { frame_=std::move(get); }
+    void remember(HWND window, RECT rect, RECT visible);
+    bool hidden(HWND window);
+    void cancel();
+    void setReport(std::function<void(CloseResult)> report) { report_=std::move(report); }
+    void clearHistory() { front_={};previous_={};handled_=nullptr; }
+    bool usesStill(HWND window) const {
+        for (const auto& s : slots_) if (s->window==window && s->frozen) return true;
+        return false;
+    }
 
     // Крючок спрашивает: окно вот-вот появится или исчезнет. Ответ — tahoehook::TransitionReply или на сколько мс спрятать окно
     LRESULT opening(HWND window);
@@ -44,6 +57,9 @@ private:
         HWND window = nullptr;      // окно программы
         HWND above = nullptr;       // окно, под которым стоит накладка
         bool closing = false;
+        bool frozen = false;
+        bool seenHidden = false;
+        ComPtr<ID2D1Bitmap1> first;
         bool alert = false;         // окно-предупреждение: вырастает с перелётом
         bool fill = false;          // под картинкой — форма окна сплошным цветом
         Stage stage = Stage::Free;
@@ -56,7 +72,7 @@ private:
         uint64_t frames = 0;
         RECT vis{};                 // видимая часть окна
         RECT bounds{};              // накладка на экране
-        float scale = 1, opacity = 1, offsetY = 0;
+        float scale = 1, scaleY = 1, opacity = 1, offsetY = 0;
         CloseMotion close;
         bool dirty = false;
         bool shown = false;
@@ -65,15 +81,29 @@ private:
     static LRESULT CALLBACK wndProc(HWND, UINT, WPARAM, LPARAM);
     bool suitable(HWND window) const;
     Slot* takeSlot();
+    struct Saved {
+        HWND window=nullptr;
+        DWORD pid=0;
+        RECT rect{},visible{};
+        ULONGLONG expires=0;
+    };
+    Saved front_,previous_;
+    HWND handled_=nullptr;
+    ULONGLONG handledUntil_=0;
+    Frame frame_;
+    ComPtr<ID2D1DeviceContext> stillContext_;
+    std::function<void(CloseResult)> report_;
+    void report(CloseResult r) const { if (report_) report_(r); }
+    bool still(const Saved& source, WindowPose initial);
     bool ensureWindow(Slot& s);
     bool ensurePipeline();
     bool attach(Slot& s, HWND window);
     bool place(Slot& s);          // накладка — на место окна, тень — под размер
     void keepAbove(Slot& s);      // накладка прямо над окном по порядку окон
-    void applyThumbnail(Slot& s); // масштаб и прозрачность картинки
+    bool applyThumbnail(Slot& s); // масштаб и прозрачность картинки
     float layerOpacity(const Slot& s) const;
     void draw(Slot& s);
-    void show(Slot& s);           // первый кадр на экран
+    bool show(Slot& s);           // первый кадр на экран
     void finish(Slot& s);
     double now() const;
 

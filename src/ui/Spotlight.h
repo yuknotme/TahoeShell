@@ -3,6 +3,7 @@
 #include "platform/ClipboardHistory.h"
 #include "platform/IconLoader.h"
 #include "platform/RecentItems.h"
+#include "platform/ResultJobs.h"
 #include "platform/SearchService.h"
 #include "ui/GlassPopup.h"
 #include "ui/MenuModel.h"
@@ -65,6 +66,7 @@ public:
     void setQuickKeys(const std::vector<std::pair<std::wstring, std::wstring>>& keys);
     void filesReady(uint64_t generation);
     void recentReady(std::unique_ptr<SpotlightRecent> recent);
+    void readRecentReply() { recentReady(recentJobs_.take()); }
     void clipboardReady();
     bool onIconReady(uint64_t id, IconImage& img);
 
@@ -127,6 +129,7 @@ private:
     // Кнопки режимов: Out — выходят или вышли; In — уходят или ушли в строку; Absorb — уходят в панель режима
     enum class Liquid { In, Out, Absorb };
     struct Icon {
+        uint64_t lastUse = 0;
         uint64_t request = 0;
         ComPtr<ID2D1Bitmap> bitmap;
         bool framed = false; // превью файла (картинка без прозрачных углов) — с тонкой рамкой и тенью, как у Finder
@@ -165,6 +168,13 @@ private:
     void drawChips(ID2D1DeviceContext* d2d, const RectF& r, float reveal);
     bool wanted(const SearchItem& it) const; // результат этого вида включён в настройках Spotlight
     void launch(int index);
+    friend struct SpotlightTestPeer;
+    std::function<void(const std::wstring&)> locationHandler_;
+    std::wstring contextPressed_;
+    static std::wstring locationOf(const SearchItem& item);
+    const SearchItem* contextItem(int index) const;
+    void showItemMenu(int index, std::optional<POINT> anchor = {});
+    void revealItem(SearchItem item);
     void reveal(int index); // показать в Проводнике (⌘↩)
     void open(const SearchItem& it); // открыть программу, файл, действие, раздел настроек
     bool keyDown(WPARAM vk, int mods); // клавиши (mods — TextEdit::kShift | kCtrl)
@@ -317,6 +327,8 @@ private:
     static constexpr UINT_PTR kCaretTimer = 1;
     float maxW_ = 0, maxH_ = 0;   // pt — размер окна под самую большую панель
     std::unordered_map<std::wstring, Icon> iconCache_;
+    uint64_t iconClock_ = 0;
+    void trimIcons(size_t limit, size_t bytes);
     // Чем показать результат (описание значка → путь картинки и вид плитки) — iconFor
     struct IconSrc {
         std::wstring src;
@@ -360,9 +372,13 @@ private:
     int bsel_ = -1;               // выбранный элемент
     bool pressMenu_ = false, hoverMenu_ = false, pressEnable_ = false;
     int pressCell_ = -1, copyHover_ = -1, copyPressed_ = -1;
-    int copied_ = -1;             // только что скопированная запись: на кнопке — галочка
+    std::wstring copiedId_, pendingCopy_, copyFailed_; // ID сохраняется при фильтрации списка
+    bool hideAfterCopy_ = false;
+    void discardClips();
+    void copyClip(int index, bool closeWhenReady);
     float contentH_ = 0;          // высота содержимого прокручиваемой области, px
     SmoothScroll scroll_;
+    ResultJobs<SpotlightRecent> recentJobs_{SerialJobs::Apartment::STA};
     std::unique_ptr<SpotlightRecent> recent_;
     uint64_t recentGen_ = 0;
     ULONGLONG recentAt_ = 0;      // когда недавнее собирали (не чаще раза в 15 с — Spotlight открывают часто)

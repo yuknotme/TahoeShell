@@ -517,12 +517,12 @@ Row wallpaperStrip(const Ctx& c, std::string id, std::vector<WallItem> items, bo
                     // нет полосы цвета окна
                     const float rad = w.pt(T.wallTileRadius);
                     d.d2d->DrawRoundedRectangle(D2D1::RoundedRect(toD2D(cr), rad, rad), w.brush(ring), e);
-                    const float g = std::max(1.0f, std::round(w.pt(1)));
-                    const float gi = e / 2 + g / 2;
+                    const float gap = std::max(1.0f, std::round(w.pt(1)));
+                    const float gi = e / 2 + gap / 2;
                     d.d2d->DrawRoundedRectangle(
                         D2D1::RoundedRect(D2D1::RectF(cr.x + gi, cr.y + gi, cr.right() - gi, cr.bottom() - gi), std::max(0.0f, rad - gi),
                                           std::max(0.0f, rad - gi)),
-                        w.brush(C.wallSelectionGap), g);
+                        w.brush(C.wallSelectionGap), gap);
                 }
             }
             if (!it.label.empty()) drawTileLabel(d, it.label, cr.cx(), cr.bottom() + w.pt(T.wallLabelTop), g.pitch - w.pt(4));

@@ -1,4 +1,5 @@
 #include "ui/Island.h"
+#include "core/Focus.h"
 #include "core/Lang.h"
 #include "core/Log.h"
 #include "core/Paths.h"
@@ -499,6 +500,7 @@ Island::View Island::wantedView(int& sub) const {
 }
 
 void Island::apply(bool) {
+    if (batchingNotices_) return;
     // Раскрытому — страница, которой есть что показать; нечего — сворачивается
     if (expanded_) {
         const auto ps = pages();
@@ -805,7 +807,7 @@ std::vector<RECT> Island::hitRects() {
         const float bx = s.right() + (float)bubbleX_.value(), by = topGap() + std::min(s.h, activeH()) * 0.5f, br = (float)bubbleR_.value();
         out.push_back(RECT{(LONG)(bx - br), (LONG)(by - br), (LONG)(bx + br), (LONG)(by + br)});
     }
-    for (const RECT& r : livePopHitRects()) out.push_back(r); // окошко плашки «вживую» — под островом
+    for (const RECT& hit : livePopHitRects()) out.push_back(hit); // окошко плашки «вживую» — под островом
     return out;
 }
 
@@ -880,14 +882,13 @@ void Island::setMonitor(const MonitorInfo& monitor) {
         sub_ = -12345; // слой содержимого — заново
     }
     if (svc_.media && !testMedia_ && !media_.has) {
-        MediaState m = svc_.media->state();
+        MediaState m = svc_.media->stateWithArt(artSerial_);
         const bool usable = m.has && !m.title.empty();
         if (m.artworkSerial != artSerial_) {
             artSerial_ = m.artworkSerial;
             art_ = m.artPixels.empty() ? nullptr : bitmap(m.artPixels, m.artSide, m.artSide);
             setArtTints(m);
         }
-        m.artwork.clear();
         m.artPixels.clear();
         m.has = usable;
         media_ = std::move(m); // первая песня после запуска — без баннера «новая песня»
@@ -974,12 +975,24 @@ bool Island::heroMedia(View v, int sub) const {
 }
 
 void Island::configChanged() {
+    const auto& prefs = env_.cfg->theme().island;
+    if (!prefs.enabled || !prefs.notifications) clearNotifications();
+    else {
+        if (focus::active(prefs.focusUntil)) silenceNotices(true);
+        if (!prefs.notifyPreview) {
+            noticePrevTitle_.clear();
+            noticePrevBody_.clear();
+            noticeSwap_.snap(1);
+        }
+    }
     textCache_.clear();
     widthCache_.clear();
     ++layoutGen_;
     marqueeCache_.clear();
     nameCache_.clear();
     iconCache_.clear();
+    iconUsed_.clear();
+    iconWait_.clear();
     iconTile_.clear();
     logoWait_.clear();
     photoCache_.clear();
@@ -1383,7 +1396,7 @@ void Island::onTimer(UINT_PTR id) {
 
 void Island::mediaChanged(bool timelineOnly) {
     if (testMedia_ || !svc_.media) return;
-    MediaState m = svc_.media->state();
+    MediaState m = timelineOnly ? svc_.media->state() : svc_.media->stateWithArt(artSerial_);
     takeTimeline(m);
     if (timelineOnly) {
         media_.position = m.position;
@@ -1415,7 +1428,6 @@ void Island::mediaChanged(bool timelineOnly) {
         }
     }
     const bool wasPlaying = media_.has && media_.playing;
-    m.artwork.clear();
     m.artPixels.clear();
     m.has = usable;
     if (newTrack && hadTrack) trackSwap(media_.title, media_.artist);
@@ -1738,6 +1750,7 @@ void Island::playSound(const wchar_t* name) {
 
 void Island::pushBanner(Banner b) {
     const auto& mo = env_.cfg->motion().island;
+    if (bannerSerial_ >= kStageStride - 1) bannerSerial_ = 0;
     b.id = ++bannerSerial_;
     if (b.hold <= 0) b.hold = mo.bannerHold;
     // Очередь: за видимым баннером ждут другие — каждый держится короче, видимый тоже не задерживает их дольше этого
@@ -1748,7 +1761,7 @@ void Island::pushBanner(Banner b) {
             const double left = front.hold - (double)(GetTickCount64() - front.visibleSince) / 1000.0;
             if (left > mo.bannerHoldQueued) {
                 front.hold = mo.bannerHoldQueued + (front.hold - left);
-                SetTimer(inputWindow(), kTimerBanner, ms(mo.bannerHoldQueued), nullptr);
+                if (HWND window = inputWindow()) SetTimer(window,kTimerBanner, ms(mo.bannerHoldQueued), nullptr);
             }
         }
     }
@@ -1897,8 +1910,11 @@ void Island::testCharging(float level) {
 }
 
 void Island::privacyChanged() {
+    const bool oldMic = privacy_.mic, oldCamera = privacy_.camera;
     if (svc_.privacy) privacy_ = svc_.privacy->state();
+    if (oldMic == privacy_.mic && oldCamera == privacy_.camera) return;
     apply();
+    invalidate(); // камера добавилась к звонку, форма капсулы та же
 }
 
 void Island::downloadsChanged() {
@@ -1996,13 +2012,13 @@ bool Island::pruneDownloads() {
 
 bool Island::noticeAllowed(const Notice& n) const {
     const auto& t = env_.cfg->theme().island;
-    if (!t.enabled || !t.notifications) return false;
+    if (!t.enabled || !t.notifications || focus::active(t.focusUntil)) return false;
     for (const auto& a : t.notifyBlocked)
         if (_wcsicmp(a.c_str(), n.aumid.c_str()) == 0) return false;
     // «Не беспокоить» и презентация — без баннера (в истории уведомление будет). Игра или видео во весь экран (QUNS_BUSY,
     // окно без рамки) — баннер поверх, как у iPhone (wantedView). Монопольный режим D3D — отдельно: exclusiveFullscreen
     QUERY_USER_NOTIFICATION_STATE q{};
-    if (!testMode() && SUCCEEDED(SHQueryUserNotificationState(&q)) && (q == QUNS_QUIET_TIME || q == QUNS_PRESENTATION_MODE)) return false;
+    if (!testMode() && SUCCEEDED(SHQueryUserNotificationState(&q)) && (q == QUNS_NOT_PRESENT || q == QUNS_QUIET_TIME || q == QUNS_PRESENTATION_MODE)) return false;
     return true;
 }
 
@@ -2022,8 +2038,7 @@ void Island::testSetFullscreen(bool fullscreen, bool exclusive) {
 }
 
 void Island::testRemoveNotice(uint32_t id) {
-    history_.erase(std::remove_if(history_.begin(), history_.end(), [&](const NoticeRow& r) { return r.n.id == id; }), history_.end());
-    std::erase_if(banners_, [&](const Banner& b) { return b.kind == BannerKind::Notice && !b.visibleSince && b.notice.id == id && b.count == 1; });
+    forgetNotice(id);
     apply();
 }
 
@@ -2064,29 +2079,114 @@ void Island::flushMissed() {
     for (Banner& b : out) pushBanner(std::move(b));
 }
 
-void Island::noticesChanged(bool initial) {
+void Island::silenceNotices(bool keepDraft) {
+    const bool drafting = keepDraft && replying() && (!reply_.empty() || replyPending_);
+    const bool front = !banners_.empty() && banners_.front().kind == BannerKind::Notice;
+    if (front && !drafting) {
+        if (HWND w = inputWindow()) KillTimer(w,kTimerBanner);
+        if (replying()) leaveReply();
+        noticeStage_ = noticeStageId_ = 0;
+        swipeYRaw_ = 0;
+    }
+    std::erase_if(banners_,[&](const Banner& b){
+        return b.kind == BannerKind::Notice && (!drafting || b.id != noticeStageId_);
+    });
+    missed_.clear();
+    noticePrevTitle_.clear();
+    noticePrevBody_.clear();
+    noticeSwapId_ = 0;
+    noticeSwap_.snap(1);
+}
+
+void Island::clearNotifications(bool preserveDraft) {
+    silenceNotices(preserveDraft);
+    if (preserveDraft && replying() && !banners_.empty()) {
+        // The user may still need to copy their text. Never send it after
+        // loss of access, even if a different toast reuses the same id.
+        replyInvalid_=true;
+        replyPending_=0;
+        banners_.front().notice={};
+        banners_.front().notice.title=lang::tr(L"Сообщение уже закрыто");
+    }
+    history_.clear();
+    knownApps_.clear();
+    logoWait_.clear();
+    const auto isApp = [](const auto& key) { return key.starts_with(L"app:"); };
+    std::erase_if(iconWait_,[&](const auto& p){return isApp(p.second);});
+    std::erase_if(iconCache_,[&](const auto& p){return isApp(p.first);});
+    std::erase_if(iconUsed_,[&](const auto& p){return isApp(p.first);});
+    std::erase_if(iconTile_,[&](const auto& p){return isApp(p.first);});
+    if (HWND w=inputWindow()) KillTimer(w,kTimerLogo);
+    rowGhosts_.clear();
+    noticeScroll_ = 0;
+    noticeScrollShown_.snap(0);
+    unseen_ &= ~(1 << (int)Page::Notices);
+    if (!preserveDraft || !replying()) reply_.reset(L"");
+    photoCache_.clear();
+    pictureCache_.clear();
+    textCache_.clear();
+    widthCache_.clear();
+    marqueeCache_.clear();
+    ++layoutGen_;
+    apply();
+    invalidate();
+}
+
+void Island::forgetNotice(uint32_t id) {
+    std::erase_if(history_,[&](const auto& row){return row.n.id == id;});
+    std::erase(missed_,id);
+    photoCache_.erase(id);
+    pictureCache_.erase(id);
+    const bool front = !banners_.empty() && banners_.front().kind == BannerKind::Notice && banners_.front().notice.id == id;
+    const bool draft = front && replying() && (!reply_.empty() || replyPending_);
+    if (draft) {
+        replyInvalid_ = true;
+        banners_.front().notice.canReply = false;
+    } // сохранить набранное для копирования, исключить отправку в другой чат
+    if (front && !draft) {
+        if (HWND w = inputWindow()) KillTimer(w,kTimerBanner);
+        if (replying()) leaveReply();
+        noticeStage_ = noticeStageId_ = 0;
+        swipeYRaw_ = 0;
+    }
+    std::erase_if(banners_,[&](const Banner& b){
+        return b.kind == BannerKind::Notice && b.notice.id == id && (!draft || b.id != noticeStageId_);
+    });
+}
+
+void Island::noticesChanged() {
     if (!svc_.notices) return;
-    std::vector<Notice> added;
-    std::vector<uint32_t> removed;
-    svc_.notices->take(added, removed);
-    if (initial) {
-        history_.clear();
-        auto all = svc_.notices->current();
-        std::sort(all.begin(), all.end(), [](const Notice& a, const Notice& b) { return a.time > b.time; });
-        for (auto& n : all) {
-            if (history_.size() >= 20) break;
-            rememberApp(n);
-            history_.push_back(NoticeRow{std::move(n)});
+    if (auto batch = svc_.notices->take()) updateNotices(std::move(*batch));
+}
+
+void Island::updateNotices(NoticeBatch batch) {
+    const auto& t = env_.cfg->theme().island;
+    if (!t.enabled || !t.notifications) return;
+    batchingNotices_ = true;
+    if (batch.reset) clearNotifications(true);
+    auto live = [&](const Notice& n) {
+        return std::any_of(batch.history.begin(),batch.history.end(),[&](const Notice& now){return n.same(now);});
+    };
+    std::vector<uint32_t> gone;
+    for (const auto& r : history_) if (!live(r.n)) gone.push_back(r.n.id);
+    for (const auto& b : banners_) if (b.kind == BannerKind::Notice && !live(b.notice)) gone.push_back(b.notice.id);
+    for (auto id : gone) forgetNotice(id);
+    for (auto it = batch.history.rbegin(); it != batch.history.rend(); ++it) {
+        if (batch.isNew(*it)) testNotice(*it);
+        else if (std::none_of(history_.begin(),history_.end(),[&](const NoticeRow& row){return it->same(row.n);})) {
+            rememberApp(*it);
+            history_.push_back(NoticeRow{*it});
         }
     }
-    for (uint32_t id : removed) {
-        history_.erase(std::remove_if(history_.begin(), history_.end(), [&](const NoticeRow& r) { return r.n.id == id; }), history_.end());
-        // Ещё не показанный баннер того, что уже прочитали (убрали из Центра уведомлений), — прочь из очереди
-        std::erase_if(banners_, [&](const Banner& b) { return b.kind == BannerKind::Notice && !b.visibleSince && b.notice.id == id && b.count == 1; });
-    }
-    for (Notice& n : added) testNotice(n);
-    flushMissed(); // игра вышла из монопольного режима, а строка меню так и не пряталась
+    std::sort(history_.begin(),history_.end(),[](const NoticeRow& a,const NoticeRow& b){
+        return a.n.time != b.n.time ? a.n.time > b.n.time : a.n.id > b.n.id;
+    });
+    if (history_.size() > kNoticeCount) history_.resize(kNoticeCount);
+    flushMissed();
+    batchingNotices_ = false;
+    saveAppNames();
     apply();
+    invalidate();
 }
 
 void Island::testNotice(const Notice& in) {
@@ -2096,7 +2196,7 @@ void Island::testNotice(const Notice& in) {
     rememberApp(n);
     history_.erase(std::remove_if(history_.begin(), history_.end(), [&](const NoticeRow& r) { return r.n.id == n.id; }), history_.end());
     history_.insert(history_.begin(), NoticeRow{n});
-    if (history_.size() > 20) history_.resize(20);
+    if (history_.size() > kNoticeCount) history_.resize(kNoticeCount);
     // Пришло, пока раскрыта другая страница, — синяя точка на значке уведомлений в переключателе
     if (view_ == View::Expanded && page_ != Page::Notices) unseen_ |= 1 << (int)Page::Notices;
     // Список уведомлений открыт — новое появляется в нём, баннер не нужен
@@ -2112,14 +2212,15 @@ void Island::testNotice(const Notice& in) {
     }
     // Поток уведомлений одной программы — одним баннером: свежее заменяет прежнее, на значке — счётчик, вырез «толкается»
     for (Banner& b : banners_)
-        if (b.kind == BannerKind::Notice && b.notice.aumid == n.aumid) {
+        if (b.kind == BannerKind::Notice && !n.aumid.empty() && b.notice.aumid == n.aumid &&
+            !(noticeStage_ > 0 && noticeStageId_ == b.id)) {
             if (b.visibleSince && !reducedMotion()) {
                 // Смена на месте: уходит то, что на виду (листают подряд, а новое ещё не проявилось, — прежнее, своим ходом)
                 const auto& t = env_.cfg->theme().island;
                 const bool mid = noticeSwapId_ == b.id && !noticeSwap_.resting() && noticeSwap_.value() < t.titleSwapIn;
                 if (!mid) {
-                    noticePrevTitle_ = b.notice.title.empty() ? b.notice.app : b.notice.title;
-                    noticePrevBody_ = t.notifyPreview && !b.notice.body.empty() ? noticeOneLine(b.notice.body) : b.notice.app;
+                    noticePrevTitle_ = !t.notifyPreview || b.notice.title.empty() ? b.notice.app : b.notice.title;
+                    noticePrevBody_ = !t.notifyPreview ? lang::tr(L"Новое уведомление") : b.notice.body.empty() ? b.notice.app : noticeOneLine(b.notice.body);
                     noticeSwap_.setEpsilon(0.002);
                     noticeSwap_.snap(0);
                 }
@@ -2136,7 +2237,7 @@ void Island::testNotice(const Notice& in) {
                 const auto& mq = env_.cfg->motion().island;
                 const double hold = banners_.size() > 1 ? std::min(mq.bannerHold, mq.bannerHoldQueued) : mq.bannerHold;
                 b.hold = hold + (double)(GetTickCount64() - b.visibleSince) / 1000.0;
-                SetTimer(inputWindow(), kTimerBanner, ms(hold), nullptr);
+                if (HWND window = inputWindow()) SetTimer(window,kTimerBanner, ms(hold), nullptr);
                 bump();
             }
             invalidate();
@@ -2150,20 +2251,43 @@ void Island::testNotice(const Notice& in) {
 
 void Island::rememberApp(const Notice& n) {
     if (n.aumid.empty() || std::find(knownApps_.begin(), knownApps_.end(), n.aumid) != knownApps_.end()) return;
+    if (knownApps_.size() >= 512) knownApps_.erase(knownApps_.begin());
     knownApps_.push_back(n.aumid);
     if (testMode() || testMedia_) return;
     if (onNoticeApp) onNoticeApp(n.aumid);
     // Список программ для «Системных настроек» → «Остров» → «Уведомления»
-    const std::wstring path = appDataDir() + L"\\island-apps.json";
-    Json root = Json::parse(readFileUtf8(path));
-    if (!root.isArray()) root = Json::array();
-    for (const Json& a : root.items())
-        if (a["aumid"].str("") == narrow(n.aumid)) return;
-    Json item = Json::object();
-    item.setPath("aumid", Json(narrow(n.aumid)));
-    item.setPath("name", Json(narrow(n.app.empty() ? n.aumid : n.app)));
-    root.push(std::move(item));
-    writeFileUtf8(path, root.dump());
+    if (n.aumid.size()>1024 || std::any_of(appNames_.begin(),appNames_.end(),[&](auto& a){return a.first==n.aumid;})) return;
+    if (appNames_.size()>=512) appNames_.erase(appNames_.begin());
+    appNames_.emplace_back(n.aumid,n.app.empty()?n.aumid:n.app.substr(0,512));
+    appNamesDirty_=true;
+    if (!batchingNotices_) saveAppNames();
+}
+
+void Island::saveAppNames() {
+    if (!appNamesDirty_ || appNames_.empty()) return;
+    // One merged write per batch. Keep only identifiers/display names.
+    appNamesDirty_=!appNameWriter_.submit([apps=appNames_,path=appDataDir()+L"\\island-apps.json"] {
+        const auto contents=readFileUtf8(path);
+        Json root=Json::parse(contents);
+        if (!root.isArray()) {
+            if (!contents.empty()) return;
+            root=Json::array();
+        }
+        std::unordered_map<std::string,bool> known;
+        for (const auto& a:root.items()) known[a["aumid"].str("")]=true;
+        bool changed=false;
+        for (const auto& [id,name]:apps) {
+            if (root.size()>=1024) break;
+            auto key=narrow(id);
+            if (!known.emplace(key,true).second) continue;
+            Json item=Json::object();
+            item.set("aumid",Json(key));
+            item.set("name",Json(narrow(name)));
+            root.push(std::move(item));
+            changed=true;
+        }
+        if (changed) writeFileUtf8(path,root.dump());
+    });
 }
 
 void Island::openNotice(const Notice& n) {
@@ -2184,8 +2308,9 @@ void Island::removeNotice(uint32_t id) {
                 g.fade.setTarget(0, spring(env_.cfg->motion().island.tileOut));
                 rowGhosts_.push_back(std::move(g));
             }
-    history_.erase(std::remove_if(history_.begin(), history_.end(), [&](const NoticeRow& r) { return r.n.id == id; }), history_.end());
-    if (svc_.notices && !testMode() && !testMedia_) svc_.notices->remove(id);
+    if (svc_.notices && !testMode() && !testMedia_)
+        for (const auto& row : history_) if (row.n.id == id) svc_.notices->remove(row.n);
+    forgetNotice(id);
     apply();
 }
 
@@ -2549,8 +2674,8 @@ void Island::act(const Hit& h, POINT) {
             shelfAction(5);
         } else if (page_ == Page::Notices) {
             for (const NoticeRow& r : history_)
-                if (svc_.notices && !testMode() && !testMedia_) svc_.notices->remove(r.n.id);
-            history_.clear();
+                if (svc_.notices && !testMode() && !testMedia_) svc_.notices->remove(r.n);
+            clearNotifications();
             if (testMode() || testMedia_) testActions_ += "clear ";
             apply();
         }
@@ -2566,6 +2691,7 @@ void Island::act(const Hit& h, POINT) {
                 setNoticeStage(2);
                 return;
             }
+            if (noticeStage_ == 2 && replyInvalid_) { dismissBanner(); return; }
             if (noticeStage_ == 2) leaveReply();
             openNotice(b.notice);
             break;
@@ -2778,6 +2904,7 @@ void Island::replyKey(UINT vk) {
         sendReply();
         return;
     }
+    if (replyPending_) return;
     if (reply_.keyDown(vk, testMode() ? 0 : -1) != TextEdit::Result::Ignored) {
         replyBlink_.restart();
         invalidate();
@@ -2785,7 +2912,7 @@ void Island::replyKey(UINT vk) {
 }
 
 void Island::replyChar(wchar_t c) {
-    if (noticeStage_ != 2 || c == L'\r' || c == L'\n' || c == 27) return; // Enter и Esc — в replyKey
+    if (noticeStage_ != 2 || replyPending_ || c == L'\r' || c == L'\n' || c == 27) return; // Enter и Esc — в replyKey
     if (reply_.character(c) != TextEdit::Result::Ignored) {
         replyBlink_.restart();
         invalidate();
@@ -2795,11 +2922,16 @@ void Island::replyChar(wchar_t c) {
 void Island::setNoticeStage(int stage) {
     if (banners_.empty() || banners_.front().kind != BannerKind::Notice) stage = 0;
     const bool wasReply = noticeStage_ == 2;
+    if (wasReply && replyInvalid_ && stage != 2) {
+        dismissBanner(); // закрытый источник больше нельзя открыть по старому ID
+        return;
+    }
     noticeStage_ = stage;
     noticeStageId_ = stage ? banners_.front().id : 0;
     if (stage == 2 && !wasReply) {
+        replyInvalid_ = false;
         reply_.reset(L"");
-        replyBlink_.start(inputWindow(), kTimerCaret, env_.cfg->motion().caretBlink);
+        if (HWND w = inputWindow()) replyBlink_.start(w,kTimerCaret,env_.cfg->motion().caretBlink);
         // Печатать — в остров: фокус ему (нажали сами — Windows даёт), потом — обратно тому, кто был впереди
         if (HWND w = inputWindow(); w && !testMode()) {
             replyPrevForeground_ = GetForegroundWindow();
@@ -2814,6 +2946,9 @@ void Island::setNoticeStage(int stage) {
 }
 
 void Island::leaveReply() {
+    replyPending_ = 0;
+    replyInvalid_ = false;
+    reply_.reset(L"");
     replyBlink_.stop();
     HWND prev = replyPrevForeground_;
     replyPrevForeground_ = nullptr;
@@ -2821,22 +2956,35 @@ void Island::leaveReply() {
 }
 
 void Island::sendReply() {
-    if (noticeStage_ != 2 || banners_.empty()) return;
-    std::wstring text = reply_.text();
+    if (!replying() || replyPending_ || banners_.empty()) return;
+    const auto& front = banners_.front();
+    if (front.kind != BannerKind::Notice || front.id != noticeStageId_ || replyInvalid_) {
+        showHud(Hud::Info,0,false,lang::tr(L"Сообщение уже закрыто"),IslandIcon::Bell);
+        return;
+    }
+    auto text = reply_.text();
     while (!text.empty() && iswspace(text.back())) text.pop_back();
-    while (!text.empty() && iswspace(text.front())) text.erase(text.begin());
-    if (text.empty()) return; // пустое не отправляется (как у iPhone: кнопка серая)
-    const Notice n = banners_.front().notice;
-    if (testMode() || testMedia_) testActions_ += "reply ";
-    else if (onReplyNotice) onReplyNotice(n, text);
-    TLOG("island: reply sent (%zu chars)", text.size());
-    leaveReply();
-    dismissBanner(); // ответили — баннер уходит, как на iPhone
+    const auto first = std::find_if_not(text.begin(),text.end(),[](wchar_t ch){return iswspace(ch) != 0;});
+    text.erase(text.begin(),first);
+    if (text.empty()) return;
+    if (++replyRequest_ == 0) ++replyRequest_;
+    replyPending_ = replyRequest_;
+    if (testMode() || testMedia_) {
+        testActions_ += "reply ";
+        replyResult(replyPending_,true);
+    } else if (!onReplyNotice || !onReplyNotice(front.notice,text,replyPending_)) replyResult(replyPending_,false);
+    invalidate();
 }
 
-void Island::replyResult(bool ok) {
-    if (ok) return; // ушло — ничего: как у iPhone
-    showHud(Hud::Info, 0, false, lang::tr(L"Не удалось ответить"), IslandIcon::Bell);
+void Island::replyResult(uint32_t request, bool ok) {
+    if (!request || request != replyPending_) return;
+    replyPending_ = 0;
+    if (ok) {
+        if (replying() && !banners_.empty() && banners_.front().id == noticeStageId_) dismissBanner();
+    } else {
+        showHud(Hud::Info,0,false,lang::tr(L"Не удалось ответить"),IslandIcon::Bell);
+        invalidate(); // черновик остаётся доступным
+    }
 }
 
 void Island::onActivated(bool active) {

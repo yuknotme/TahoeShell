@@ -27,6 +27,7 @@ constexpr WPARAM kRescan = 1;
 constexpr WPARAM kMoved = 2;
 constexpr WPARAM kForeground = 3;
 constexpr WPARAM kMoveStart = 4;
+constexpr WPARAM kHidden = 6;
 constexpr WPARAM kMinimizeStart = 5; // lParam — окно
 }
 
@@ -74,6 +75,7 @@ bool WindowTracker::start(HWND messageWindow) {
     // Сворачивание — и своих окон (окна Finder, самопроверка): «Джинн» подготовленного окна начинается по этому событию
     hook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, 0);
     hook(EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED);
+    hook(EVENT_OBJECT_HIDE, EVENT_OBJECT_HIDE);
     hook(EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND);
     // [M] Окна двигает не только мышь: система (подгонка под рабочую область, разворачивание, прилипание к краю,
     // перенос между мониторами) и сами программы. Без этого события стекло показывало окно на старом месте.
@@ -110,6 +112,10 @@ void CALLBACK WindowTracker::winEventProc(HWINEVENTHOOK, DWORD event, HWND hwnd,
             g_tracker->foregroundPending_ = true;
             PostMessageW(g_tracker->msgWnd_, WM_APP_WINEVENT, kForeground, 0);
         }
+        break;
+    case EVENT_OBJECT_HIDE:
+        if (g_tracker->onHidden && g_tracker->identityCache_.count(hwnd))
+            PostMessageW(g_tracker->msgWnd_,WM_APP_WINEVENT,kHidden,reinterpret_cast<LPARAM>(hwnd));
         break;
     case EVENT_SYSTEM_MINIMIZESTART:
         if (g_tracker->onMinimizeStart) {
@@ -174,6 +180,10 @@ bool WindowTracker::handleMessage(UINT msg, WPARAM wp, LPARAM lp, LRESULT& resul
         rescan();
         return true;
     }
+    if (msg == WM_APP_WINEVENT && wp == kHidden) {
+        if (onHidden && GetTickCount() - (DWORD)GetMessageTime() < 120) onHidden(reinterpret_cast<HWND>(lp));
+        return true;
+    }
     if (msg == WM_APP_WINEVENT && wp == kMoved) {
         movedPending_ = false;
         if (onMoved) onMoved();
@@ -196,8 +206,11 @@ bool WindowTracker::handleMessage(UINT msg, WPARAM wp, LPARAM lp, LRESULT& resul
         case HSHELL_LANGUAGE:
             if (onLanguage) onLanguage();
             break;
-        case HSHELL_WINDOWCREATED:
         case HSHELL_WINDOWDESTROYED:
+            if (onHidden && GetTickCount() - (DWORD)GetMessageTime() < 120 && identityCache_.count(hwnd)) onHidden(hwnd);
+            scheduleRescan();
+            break;
+        case HSHELL_WINDOWCREATED:
         case HSHELL_WINDOWREPLACED:
             scheduleRescan();
             break;

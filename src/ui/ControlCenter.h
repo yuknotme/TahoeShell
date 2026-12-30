@@ -27,12 +27,14 @@ public:
         ConnectivityService* net = nullptr;
         MediaService* media = nullptr;
         DeviceLists* devices = nullptr;
+        IconLoader* icons = nullptr;
     };
     std::function<void()> onEditControls;
     // Набор модулей изменили в режиме правки — сохранить (user.json, у самопроверки — в памяти)
     std::function<void(std::vector<ModuleSlot>)> onModulesChanged;
 
     void setServices(const Services& s) { svc_ = s; }
+    bool onIconReady(uint64_t id,const IconImage& image);
     void setControls(Controls* c) { controls_ = c; }
     // anchorCenterTop — середина верхнего края (под значком Пункта управления), экранные координаты
     bool navigateBack() override; // значок в строке меню из подробной панели возвращает к сетке, а не закрывает
@@ -263,7 +265,10 @@ private:
     float pendingAppV_ = -1;
     void flushAppVolume();
     // Значки программ «Громкости программ» (по ключу программы): картинка и её растр Direct2D
-    std::map<std::wstring, IconImage> appIconImages_;
+    friend struct SurfaceTestPeer;
+    static constexpr size_t maxAppIcons=128;
+    std::map<uint64_t,std::wstring> pendingIcons_;
+    void onHide() override {pendingIcons_.clear();appIconBitmaps_.clear();}
     std::map<std::wstring, ComPtr<ID2D1Bitmap>> appIconBitmaps_;
     float appNameCol_ = 0;             // ширина колонки имён программ, pt (по самому длинному имени)
     float appTrackStartPt() const;     // где начинается ползунок программы, pt от поля панели

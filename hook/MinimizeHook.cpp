@@ -25,6 +25,8 @@
 namespace {
 
 UINT g_message = 0, g_transition = 0;
+constexpr wchar_t kOwnedCloak[] = L"TahoeShell.OwnedCloak";
+constexpr wchar_t kClosingSeen[] = L"TahoeShell.ClosingSeen";
 
 bool minimizing(int cmd) {
     return cmd == SW_MINIMIZE || cmd == SW_SHOWMINIMIZED || cmd == SW_SHOWMINNOACTIVE || cmd == SW_FORCEMINIMIZE;
@@ -40,7 +42,15 @@ bool transitionWindow(HWND hwnd) {
     return (style & WS_CAPTION) == WS_CAPTION || (style & (WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX));
 }
 
-void setCloak(HWND hwnd, BOOL on) { DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, &on, sizeof(on)); }
+bool setCloak(HWND hwnd, BOOL on) { return SUCCEEDED(DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, &on, sizeof(on))); }
+
+// Снимаем только своё скрытие. HWND может успеть перейти другому окну, а та же программа
+// может открыть прежнее окно сразу после сворачивания в трей.
+void restoreOwned(HWND hwnd, HANDLE token) {
+    if (!token || GetPropW(hwnd,kOwnedCloak) != token || RemovePropW(hwnd,kOwnedCloak) != token) return;
+    setCloak(hwnd,FALSE);
+    RemovePropW(hwnd,tahoehook::kRevealProp);
+}
 
 bool cloaked(HWND hwnd) {
     DWORD c = 0;
@@ -51,6 +61,7 @@ struct Unhide {
     HWND hwnd;
     DWORD ms;
     bool closing;
+    HANDLE token; // номер операции, не адрес памяти процесса
     HMODULE self; // библиотеку держит сам поток: пока он спит, Windows может её выгрузить (снятие крючка)
 };
 
@@ -59,17 +70,14 @@ struct Unhide {
 // Спрятанное окно без этого потока осталось бы невидимым навсегда
 DWORD WINAPI unhideThread(void* param) {
     const Unhide u = *static_cast<Unhide*>(param);
-    HeapFree(GetProcessHeap(), 0, param);
     if (u.closing) {
         Sleep(u.ms);
     } else {
-        for (const ULONGLONG end = GetTickCount64() + u.ms; GetTickCount64() < end && !GetPropW(u.hwnd, tahoehook::kRevealProp);) Sleep(2);
+        for (const ULONGLONG end = GetTickCount64() + u.ms; GetTickCount64() < end && GetPropW(u.hwnd,kOwnedCloak)==u.token && !GetPropW(u.hwnd, tahoehook::kRevealProp);) Sleep(2);
     }
-    for (int i = 0; u.closing && i < 60 && IsWindow(u.hwnd) && IsWindowVisible(u.hwnd); ++i) Sleep(5);
-    if (IsWindow(u.hwnd)) {
-        setCloak(u.hwnd, FALSE);
-        RemovePropW(u.hwnd, tahoehook::kRevealProp);
-    }
+    for (int i = 0; u.closing && i < 60 && GetPropW(u.hwnd,kOwnedCloak) == u.token && IsWindowVisible(u.hwnd); ++i) Sleep(5);
+    restoreOwned(u.hwnd,u.token);
+    HeapFree(GetProcessHeap(),0,param);
     FreeLibraryAndExitThread(u.self, 0);
 }
 
@@ -82,12 +90,21 @@ bool hideFor(HWND hwnd, DWORD ms, bool closing) {
         HeapFree(GetProcessHeap(), 0, u);
         return false;
     }
-    *u = Unhide{hwnd, ms, closing, self};
+    static volatile LONG next = 0;
+    DWORD id = (DWORD)InterlockedIncrement(&next);
+    if (!id) id=(DWORD)InterlockedIncrement(&next);
+    const HANDLE token = reinterpret_cast<HANDLE>((UINT_PTR)id);
+    *u = Unhide{hwnd, ms, closing, token, self};
     RemovePropW(hwnd, tahoehook::kRevealProp);
-    setCloak(hwnd, TRUE);
+    if (!SetPropW(hwnd,kOwnedCloak,token) || !setCloak(hwnd,TRUE)) {
+        if (GetPropW(hwnd,kOwnedCloak) == token) RemovePropW(hwnd,kOwnedCloak);
+        FreeLibrary(self);
+        HeapFree(GetProcessHeap(),0,u);
+        return false;
+    }
     HANDLE t = CreateThread(nullptr, 0, unhideThread, u, 0, nullptr);
     if (!t) {
-        setCloak(hwnd, FALSE);
+        restoreOwned(hwnd,token);
         FreeLibrary(self);
         HeapFree(GetProcessHeap(), 0, u);
         return false;
@@ -113,7 +130,9 @@ void setTransitions(HWND hwnd, BOOL off) { DwmSetWindowAttribute(hwnd, DWMWA_TRA
 
 void transition(HWND hwnd, tahoehook::Transition what) {
     // Уже спрятано (нами, оболочкой, другой рабочий стол) — не наше дело
-    if (!transitionWindow(hwnd) || cloaked(hwnd)) return;
+    if (!transitionWindow(hwnd)) return;
+    if (what == tahoehook::kOpening && RemovePropW(hwnd,kClosingSeen)) restoreOwned(hwnd,GetPropW(hwnd,kOwnedCloak));
+    if (cloaked(hwnd) || (what == tahoehook::kClosing && GetPropW(hwnd,kClosingSeen))) return;
     HWND gate = gateWindow();
     if (!gate) return;
     if (!g_transition) g_transition = RegisterWindowMessageW(tahoehook::kTransitionMessage);
@@ -122,6 +141,7 @@ void transition(HWND hwnd, tahoehook::Transition what) {
                              tahoehook::kTransitionTimeoutMs, &reply) ||
         reply == tahoehook::kTransitionLeave)
         return;
+    if (what == tahoehook::kClosing) SetPropW(hwnd,kClosingSeen,reinterpret_cast<HANDLE>(1));
     setTransitions(hwnd, TRUE);
     if (reply == tahoehook::kTransitionNone) return;
     const DWORD ms = (DWORD)(reply < (DWORD_PTR)tahoehook::kTransitionMaxMs ? reply : tahoehook::kTransitionMaxMs);
@@ -163,6 +183,12 @@ extern "C" LRESULT CALLBACK tahoeCbt(int code, WPARAM wp, LPARAM lp) {
 extern "C" LRESULT CALLBACK tahoeCallWnd(int code, WPARAM wp, LPARAM lp) {
     if (code == HC_ACTION) {
         const auto* c = reinterpret_cast<const CWPSTRUCT*>(lp);
+        if (c->message == WM_SHOWWINDOW && c->wParam && RemovePropW(c->hwnd,kClosingSeen))
+            restoreOwned(c->hwnd,GetPropW(c->hwnd,kOwnedCloak));
+        if (c->message == WM_NCDESTROY) {
+            RemovePropW(c->hwnd,kClosingSeen);
+            RemovePropW(c->hwnd,kOwnedCloak);
+        }
         if (c->message == WM_WINDOWPOSCHANGING && c->lParam) {
             const UINT flags = reinterpret_cast<const WINDOWPOS*>(c->lParam)->flags;
             if ((flags & SWP_SHOWWINDOW) && !IsWindowVisible(c->hwnd)) transition(c->hwnd, tahoehook::kOpening);

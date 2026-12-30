@@ -20,13 +20,18 @@ RECT visibleFrame(HWND hwnd, const RECT& windowRect);
 // перерисовывается, текстура живёт на GPU. Нужен там, где стекло должно видеть окна под панелями,
 // а захват всего экрана увидел бы и сами панели (они видны на скриншотах), и для миниатюры окна,
 // которое сворачивается в Dock (в момент сворачивания окно с экрана уже снято).
+void retireCapture(std::function<void()> job);
+
 class WindowCapture {
 public:
     explicit WindowCapture(HWND hwnd = nullptr);
     ~WindowCapture();
     // minIntervalMs > 0 — не получать кадры чаще (Windows 11 24H2+). Можно звать в любом потоке (WindowCaptures — в фоне);
     // пока не вернулся, к захвату не обращаться: итог — startResult()
-    bool start(Device& dev, HWND hwnd, HWND notify, WPARAM tag, int minIntervalMs = 0);
+    bool start(Device& dev, HWND hwnd, HWND notify, WPARAM tag, int minIntervalMs = 0) {
+        return startOn(dev.dxgi.Get(),hwnd,notify,tag,minIntervalMs);
+    }
+    void retire() { *retired_=true; }
     int startResult() const { return startResult_.load(); } // 0 — ещё запускается, 1 — идёт, −1 — не вышло
     // Не вышло, потому что окно оболочки ещё ждёт свой первый кадр (визуальное окно скрыто, GlassPopup): это не ошибка —
     // снимать, когда окно выйдет на экран (WindowCaptures::retry)
@@ -55,7 +60,10 @@ public:
     }
 
 private:
-    bool begin(Device& dev, HWND hwnd, HWND notify, WPARAM tag, int minIntervalMs);
+    friend class WindowCaptures;
+    bool startOn(IDXGIDevice* dev, HWND hwnd, HWND notify, WPARAM tag, int minIntervalMs);
+    bool begin(IDXGIDevice* dev, HWND hwnd, HWND notify, WPARAM tag, int minIntervalMs);
+    std::shared_ptr<std::atomic<bool>> retired_=std::make_shared<std::atomic<bool>>(false);
     void updateShift();
 
     struct Impl;
@@ -67,6 +75,10 @@ private:
     SIZE shiftFor_{}; // для кадра какого размера посчитан сдвиг
     uint64_t frames_ = 0;
     ULONGLONG lastFrameAt_ = 0;
+    // A growth frame may have ContentSize larger than its old surface. If
+    // Recreate doesn't repaint static content, refresh without a blank gap.
+    ULONGLONG clippedAt_=0, retryAt_=0, replacementDeadline_=0;
+    int interval_=0;
     std::vector<RECT> dirty_;
     bool allDirty_ = false;
     bool resized_ = false;
@@ -87,7 +99,11 @@ public:
     static constexpr WPARAM kService = 1; // WM_APP_WINCAPTURE: есть что запустить или остановить
     static constexpr ULONGLONG kGraceMs = 1500; // ненужный захват живёт ещё столько (кадр для сворачивания) — с того мига, как стал не нужен
 
-    ~WindowCaptures() { stopAll(); } // запускающиеся в фоне — дождаться
+    ~WindowCaptures() { stopAll(); }
+    void suspend(bool on);
+    void conserve(bool on) {conserve_=on;}
+    uint64_t estimatedBytes() const;
+    size_t queued() const {return pending_.size()+starting_.size();}
     void init(Device& dev, HWND notify, UINT_PTR pruneTimer = 0);
     // Список потребителей мог измениться. Одноразовый будильник, а не опрос окон.
     void requestPrune(UINT delayMs = 1);
@@ -113,6 +129,7 @@ public:
     // часть окна взять (экранные координаты, внутри visible)
     bool readback(HWND hwnd, const RECT& windowRect, const RECT& visible, const RECT& part, int maxSide, IconImage& out);
     // Копия последнего кадра окна (текстура на GPU) и где в её пикселях часть окна part
+    ComPtr<ID3D11Texture2D> stillFrame(HWND hwnd,const RECT& window,const RECT& visible) const;
     bool copyFrame(HWND hwnd, const RECT& windowRect, const RECT& visible, const RECT& part, ComPtr<ID3D11Texture2D>& out, RECT& crop);
     // Последний кадр окна — один сплошной цвет (сетка 10×8 точек): окно только что развернули, а программа ещё рисует
     // пустой фон (Steam — чёрный ~70 мс)
@@ -130,14 +147,16 @@ private:
     };
     Device* dev_ = nullptr;
     HWND notify_ = nullptr;
-    std::vector<std::unique_ptr<WindowCapture>> captures_;  // идущие захваты
-    std::vector<std::unique_ptr<WindowCapture>> starting_;  // запускаются в фоне (до startResult() ≠ 0 их не трогать)
-    std::vector<std::unique_ptr<WindowCapture>> graveyard_; // ждут остановки в service()
+    std::vector<std::shared_ptr<WindowCapture>> captures_;  // идущие захваты
+    std::vector<std::shared_ptr<WindowCapture>> starting_;  // запускаются в фоне (до startResult() ≠ 0 их не трогать)
+    std::vector<std::shared_ptr<WindowCapture>> graveyard_; // ждут остановки в service()
     std::vector<Pending> pending_;                          // ждут запуска в service()
     std::unordered_map<HWND, ULONGLONG> lastWanted_;        // когда захват был нужен в последний раз
     std::vector<HWND> kept_;                                // список нужных окон прошлого prune()
     std::unordered_map<HWND, ULONGLONG> failedAt_; // окна, захват которых не удался: не пробовать чаще раза в секунду
-    bool servicing_ = false, servicePosted_ = false;
+    bool servicing_ = false, servicePosted_ = false, suspended_ = false;
+    bool conserve_=false;
+    friend struct CaptureTestPeer;
     UINT_PTR pruneTimer_ = 0;
     ULONGLONG pruneDue_ = 0;
 };

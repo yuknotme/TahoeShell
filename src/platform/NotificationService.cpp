@@ -1,4 +1,5 @@
 #include "platform/NotificationService.h"
+#include "platform/AsyncRead.h"
 #include "core/Log.h"
 #include "platform/Launcher.h"
 #include "platform/MediaService.h"
@@ -31,12 +32,12 @@ constexpr UINT kMsgPoke = WM_APP + 77;
 constexpr UINT kLogoSide = 96;
 constexpr UINT kPhotoSide = 128; // фото отправителя: на значке 40 pt при 200 % — 80 px, с запасом
 constexpr UINT kPhotoMin = 32;   // мельче — растянутое пятно: лучше значок программы
-NotificationService* g_service = nullptr;
+thread_local NotificationService* g_service = nullptr;
 
 std::string toastPayload(uint32_t id); // XML тоста из базы уведомлений Windows (ниже)
 CLSID activatorFor(const std::wstring& aumid); // активатор уведомлений программы (ниже)
 std::wstring shortcutFor(const std::wstring& aumid); // ярлык меню «Пуск» программы (ниже)
-DWORD g_shellHost = 0; // процесс ShellExperienceHost: его окна — баннеры уведомлений
+thread_local DWORD g_shellHost = 0; // процесс ShellExperienceHost: его окна — баннеры уведомлений
 
 std::wstring exeName(DWORD pid) {
     std::wstring name;
@@ -51,13 +52,15 @@ std::wstring exeName(DWORD pid) {
 }
 
 // Значок программы от Windows: поток картинки → квадрат kLogoSide (PBGRA) и его живой цвет
-void decodeLogo(const winrt::Windows::Storage::Streams::RandomAccessStreamReference& ref, Notice& n) {
+void decodeLogo(const winrt::Windows::Storage::Streams::RandomAccessStreamReference& ref, Notice& n, const std::atomic<bool>& quit) {
     if (!ref) return;
-    auto stream = ref.OpenReadAsync().get();
-    if (!stream || stream.Size() == 0 || stream.Size() > (4u << 20)) return;
-    winrt::Windows::Storage::Streams::Buffer buf((uint32_t)stream.Size());
-    auto read = stream.ReadAsync(buf, (uint32_t)stream.Size(), winrt::Windows::Storage::Streams::InputStreamOptions::None).get();
-    if (!read || read.Length() == 0) return;
+    auto stream = readAsync(ref.OpenReadAsync(), quit, 140);
+    if (!stream) return;
+    const auto bytes = stream.Size();
+    if (!bytes || bytes > (4u << 20)) return;
+    winrt::Windows::Storage::Streams::Buffer buf((uint32_t)bytes);
+    auto read = readAsync(stream.ReadAsync(buf, buf.Capacity(), winrt::Windows::Storage::Streams::InputStreamOptions::None), quit, 140);
+    if (!read || read.Length() != bytes) return;
     ComPtr<IWICImagingFactory> wic;
     ComPtr<IWICStream> ws;
     ComPtr<IWICBitmapDecoder> dec;
@@ -67,6 +70,8 @@ void decodeLogo(const winrt::Windows::Storage::Streams::RandomAccessStreamRefere
     if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)))) return;
     if (FAILED(wic->CreateStream(&ws)) || FAILED(ws->InitializeFromMemory(read.data(), read.Length()))) return;
     if (FAILED(wic->CreateDecoderFromStream(ws.Get(), nullptr, WICDecodeMetadataCacheOnLoad, &dec)) || FAILED(dec->GetFrame(0, &frame))) return;
+    UINT w = 0, h = 0;
+    if (FAILED(frame->GetSize(&w,&h)) || !reasonableImage(w,h)) return;
     if (FAILED(wic->CreateBitmapScaler(&scaler)) || FAILED(scaler->Initialize(frame.Get(), kLogoSide, kLogoSide, WICBitmapInterpolationModeHighQualityCubic))) return;
     if (FAILED(wic->CreateFormatConverter(&conv)) ||
         FAILED(conv->Initialize(scaler.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)))
@@ -82,242 +87,326 @@ void decodeLogo(const winrt::Windows::Storage::Streams::RandomAccessStreamRefere
 
 void NotificationService::start(HWND notify, double pollSeconds) {
     if (thread_.joinable()) return;
+    dispatch_ = std::make_shared<Dispatch>();
+    dispatch_->window = notify;
     notify_ = notify;
-    {
-        // Запуск после stop() — с чистого листа: иначе поток видит прежний quit_ и выходит сразу после первой сверки
-        // (так остров переставал видеть уведомления после переключения в настройках)
-        std::lock_guard lock(mutex_);
-        quit_ = false;
-        pending_ = false;
-        poll_ = std::max(0.5, pollSeconds);
-        added_.clear();
-        removed_.clear();
-        all_.clear();
-        toRemove_.clear();
-        seen_.clear();
-    }
+    quit_ = false;
+    poke_ = false;
     available_ = false;
     alive_ = false;
     threadId_ = 0;
-    g_service = this;
-    thread_ = std::thread([this] { worker(); });
+    {
+        std::lock_guard lock(mutex_);
+        inbox_.clear();
+        toRemove_.clear();
+        poll_ = std::clamp(pollSeconds, 0.5, 120.);
+    }
+    consumed_ = false;
+    disabledReads_ = 0;
+    availabilityPending_ = retryPost_ = false;
+    try { thread_ = std::thread([this] { worker(); }); }
+    catch (...) { TLOG("notifications: could not start worker"); }
 }
 
 void NotificationService::stop() {
     {
-        std::lock_guard lock(mutex_);
-        quit_ = true;
+        std::lock_guard lock(dispatch_->mutex);
+        dispatch_->window = nullptr;
+        dispatch_->fallback.clear();
+        dispatch_->replies.clear();
+        dispatch_->repliesPosted=false;
     }
-    if (threadId_) PostThreadMessageW(threadId_, WM_QUIT, 0, 0);
+    actions_.cancelPending();
+    quit_ = true;
+    if (DWORD id = threadId_.load()) PostThreadMessageW(id, WM_QUIT, 0, 0);
     if (thread_.joinable()) thread_.join();
     available_ = false;
+    consumed_ = false;
     threadId_ = 0;
-    g_service = nullptr;
+    notify_ = nullptr;
+    std::lock_guard lock(mutex_);
+    inbox_.clear();
+    toRemove_.clear();
 }
 
 void NotificationService::setPoll(double seconds) {
-    std::lock_guard lock(mutex_);
-    poll_ = std::max(0.5, seconds);
+    {
+        std::lock_guard lock(mutex_);
+        const double next = std::clamp(seconds, 0.5, 120.);
+        if (poll_ == next) return;
+        poll_ = next;
+    }
+    refresh();
 }
 
-void NotificationService::take(std::vector<Notice>& added, std::vector<uint32_t>& removed) {
+std::optional<NoticeBatch> NotificationService::take() {
     std::lock_guard lock(mutex_);
-    added = std::move(added_);
-    removed = std::move(removed_);
-    added_.clear();
-    removed_.clear();
-    pending_ = false;
+    auto batch = inbox_.take();
+    if (batch) consumed_ = true;
+    return batch;
 }
 
 std::vector<Notice> NotificationService::current() {
     std::lock_guard lock(mutex_);
-    return all_;
+    return inbox_.current();
 }
 
-void NotificationService::remove(uint32_t id) {
+void NotificationService::remove(const Notice& n) {
+    const NoticeStamp stamp{n.id,n.time};
     {
         std::lock_guard lock(mutex_);
-        toRemove_.push_back(id);
+        if (quit_ || !available_ || toRemove_.size() >= kNoticeCount ||
+            std::find(toRemove_.begin(),toRemove_.end(),stamp) != toRemove_.end()) return;
+        toRemove_.push_back(stamp);
     }
-    if (threadId_) PostThreadMessageW(threadId_, kMsgPoke, 0, 0);
+    refresh();
 }
 
 void NotificationService::refresh() {
-    if (threadId_) PostThreadMessageW(threadId_, kMsgPoke, 0, 0);
+    const DWORD id = threadId_.load();
+    if (id && !quit_ && !poke_.exchange(true) && !PostThreadMessageW(id,kMsgPoke,0,0)) poke_ = false;
 }
 
 void CALLBACK NotificationService::winEvent(HWINEVENTHOOK, DWORD, HWND hwnd, LONG obj, LONG child, DWORD, DWORD) {
-    if (obj != OBJID_WINDOW || child != CHILDID_SELF || !hwnd || !g_service || !g_service->available()) return;
+    if (obj != OBJID_WINDOW || child != CHILDID_SELF || !hwnd || !g_service || !g_service->available() || g_service->bannerTimer_) return;
     DWORD pid = 0;
     GetWindowThreadProcessId(hwnd, &pid);
+    if (!pid) return;
     if (pid != g_shellHost) {
-        // Процесс баннеров мог смениться (перезапуск оболочки Windows): узнаём по имени, один раз на процесс
-        static DWORD checked = 0;
+        static thread_local DWORD checked = 0;
         if (pid == checked) return;
         checked = pid;
         if (exeName(pid) != L"shellexperiencehost.exe") return;
         g_shellHost = pid;
     }
-    // Баннер появляется чуть раньше, чем уведомление встаёт в список: сверка — через миг
-    SetTimer(nullptr, 0, 150, nullptr);
+    // Один таймер на пачку событий. Чужие WM_TIMER не трогаем.
+    g_service->bannerTimer_ = SetTimer(nullptr, 0, 150, nullptr);
 }
 
 void NotificationService::worker() {
     SetThreadDescription(GetCurrentThread(), L"TahoeShell Notifications");
-    threadId_ = GetCurrentThreadId();
-    winrt::init_apartment(winrt::apartment_type::multi_threaded);
-    MSG msg;
-    PeekMessageW(&msg, nullptr, WM_USER, WM_USER, PM_NOREMOVE); // очередь сообщений потока
-    sync(true);
-    HWINEVENTHOOK hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, nullptr, winEvent, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+    bool initialized = false;
+    try {
+        winrt::init_apartment(winrt::apartment_type::multi_threaded);
+        initialized = true;
+        run();
+    } catch (...) {
+        setAvailable(false);
+        TLOG("notifications: worker stopped after an exception");
+    }
+    alive_ = false;
+    threadId_ = 0;
+    g_service = nullptr;
+    if (bannerTimer_) KillTimer(nullptr, std::exchange(bannerTimer_, 0));
+    if (initialized) winrt::uninit_apartment();
+}
+
+void NotificationService::run() {
+    MSG msg{};
+    PeekMessageW(&msg, nullptr, WM_USER, WM_USER, PM_NOREMOVE);
+    threadId_ = GetCurrentThreadId(); // очередь уже существует
+    if (quit_) return;
+    g_service = this; // callbacks OUTOFCONTEXT приходят в установивший их поток
     alive_ = true;
+    sync(true);
+    if (quit_) return;
+    struct Hook {
+        HWINEVENTHOOK handle;
+        ~Hook() { if (handle) UnhookWinEvent(handle); }
+    } hook{SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, nullptr, winEvent, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS)};
     ULONGLONG lastSync = GetTickCount64();
-    for (;;) {
+    while (!quit_) {
         double poll;
         {
             std::lock_guard lock(mutex_);
-            if (quit_) break;
-            poll = available_ ? poll_ : std::max(15.0, poll_);
+            // Ошибка чтения после сна часто временна. Первые попытки быстрые,
+            // затем спим дольше при постоянном отказе в доступе.
+            poll = available_ ? poll_ : disabledReads_ <= 3 ? 2.0 : std::max(15.0,poll_);
+            if (retryPost_ || availabilityPending_) poll = 0.5;
         }
-        const ULONGLONG now = GetTickCount64();
-        const DWORD wait = (DWORD)std::max<LONGLONG>(10, (LONGLONG)(poll * 1000) - (LONGLONG)(now - lastSync));
+        const ULONGLONG elapsed = GetTickCount64() - lastSync;
+        const DWORD interval = (DWORD)(poll * 1000);
+        const DWORD wait = elapsed >= interval ? 0 : (DWORD)(interval - elapsed);
         const DWORD r = MsgWaitForMultipleObjectsEx(0, nullptr, wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-        bool doSync = r == WAIT_TIMEOUT;
-        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
-            if (msg.message == WM_QUIT) goto done;
-            if (msg.message == kMsgPoke) doSync = true;
-            if (msg.message == WM_TIMER && msg.hwnd == nullptr) {
-                KillTimer(nullptr, msg.wParam);
+        if (r == WAIT_FAILED) { setAvailable(false); return; }
+        bool doSync = r == WAIT_TIMEOUT || !wait;
+        for (unsigned i = 0; i < 64 && !quit_ && PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE); ++i) {
+            if (msg.message == WM_QUIT) return;
+            if (msg.message == kMsgPoke && !msg.hwnd) { poke_ = false; doSync = true; continue; }
+            if (msg.message == WM_TIMER && !msg.hwnd && bannerTimer_ && msg.wParam == bannerTimer_) {
+                KillTimer(nullptr, std::exchange(bannerTimer_, 0));
                 doSync = true;
                 continue;
             }
             DispatchMessageW(&msg);
         }
-        if (doSync) {
-            sync(!available_); // после возврата доступа — текущая история без повторного показа старых баннеров
+        if (doSync && !quit_) {
+            sync(!available_);
             lastSync = GetTickCount64();
         }
     }
-done:
-    alive_ = false;
-    if (hook) UnhookWinEvent(hook);
-    winrt::uninit_apartment();
 }
 
 void NotificationService::setAvailable(bool now) {
-    if (available_.exchange(now) == now) return;
+    const bool changed = available_.exchange(now) != now;
+    if (now) disabledReads_ = 0;
     if (!now) {
+        disabledReads_ = std::min(disabledReads_ + 1,4u);
+        retryPost_ = false;
         std::lock_guard lock(mutex_);
-        all_.clear();
-        added_.clear();
-        removed_.clear();
-        seen_.clear();
-        pending_ = false;
+        consumed_ = false;
+        inbox_.clear();
+        toRemove_.clear();
     }
-    TLOG("notifications: listener %s", now ? "ready" : "unavailable");
-    PostMessageW(notify_, WM_APP_NOTIFY, kAvailabilityChanged, 0);
+    if (changed) TLOG("notifications: listener %s", now ? "ready" : "unavailable");
+    if (notify_ && !quit_ && (changed || availabilityPending_))
+        availabilityPending_ = !PostMessageW(notify_, WM_APP_NOTIFY, kAvailabilityChanged, 0);
 }
 
 void NotificationService::sync(bool initial) {
-    std::vector<uint32_t> removeNow;
+    {
+        std::lock_guard lock(dispatch_->mutex);
+        dispatch_->wakeReplies(); // retry if the window queue had no room
+    }
+    std::vector<NoticeStamp> removeNow;
     {
         std::lock_guard lock(mutex_);
         removeNow.swap(toRemove_);
     }
     try {
-        auto listener = wm::UserNotificationListener::Current();
-        // Разрешение может быть отозвано после запуска. Пустой список сам по себе не подтверждает доступ.
-        if (listener.GetAccessStatus() != wm::UserNotificationListenerAccessStatus::Allowed) {
-            setAvailable(false);
-            return;
-        }
-        for (uint32_t id : removeNow) {
+        const auto listener = wm::UserNotificationListener::Current();
+        auto allowed = [&] { return listener && listener.GetAccessStatus() == wm::UserNotificationListenerAccessStatus::Allowed; };
+        if (!allowed()) { setAvailable(false); return; }
+        auto stamp = [](const wn::UserNotification& un) {
+            using namespace std::chrono;
+            return NoticeStamp{un.Id(),duration_cast<milliseconds>(winrt::clock::to_sys(un.CreationTime()).time_since_epoch()).count()};
+        };
+        for (const auto& item : removeNow) {
+            if (quit_) return;
             try {
-                listener.RemoveNotification(id);
-            } catch (...) {
-            }
+                const auto original = listener.GetNotification(item.id);
+                if (original && stamp(original) == item) listener.RemoveNotification(item.id);
+            } catch (...) {}
         }
-        auto list = listener.GetNotificationsAsync(wn::NotificationKinds::Toast).get();
-        if (listener.GetAccessStatus() != wm::UserNotificationListenerAccessStatus::Allowed) {
-            setAvailable(false);
-            return;
-        }
-        std::vector<uint32_t> ids;
-        std::vector<Notice> fresh;
-        for (const auto& un : list) {
-            const uint32_t id = un.Id();
-            ids.push_back(id);
-            if (std::find(seen_.begin(), seen_.end(), id) != seen_.end()) continue;
-            // Одно уведомление не должно ломать остальные
+        auto list = readAsync(listener.GetNotificationsAsync(wn::NotificationKinds::Toast), quit_);
+        if (!list || !allowed()) { setAvailable(false); return; }
+        NewestNotices<wn::UserNotification> newest;
+        const uint32_t count = list.Size();
+        for (uint32_t i=0; i<count; ++i) {
+            if (quit_) return;
             try {
-                Notice n;
-                n.id = id;
-                if (auto info = un.AppInfo()) {
-                    n.aumid = info.AppUserModelId().c_str();
-                    try {
-                        n.app = info.DisplayInfo().DisplayName().c_str();
-                        decodeLogo(info.DisplayInfo().GetLogo(winrt::Windows::Foundation::Size(64, 64)), n);
-                    } catch (...) {
-                    }
-                }
-                const auto when = un.CreationTime();
-                n.time = std::chrono::duration_cast<std::chrono::milliseconds>(winrt::clock::to_sys(when).time_since_epoch()).count();
-                auto visual = un.Notification().Visual();
-                auto binding = visual.GetBinding(wn::KnownNotificationBindings::ToastGeneric());
-                if (!binding && visual.Bindings().Size() > 0) binding = visual.Bindings().GetAt(0); // старый шаблон (ToastImageAndText…)
-                if (binding) {
-                    std::vector<std::wstring> lines;
-                    for (const auto& t : binding.GetTextElements()) {
-                        std::wstring text = t.Text().c_str();
-                        if (!text.empty()) lines.push_back(std::move(text)); // пустые — места под необязательную строку
-                    }
-                    noticeLines(lines, n);
-                }
-                if (n.title.empty() && n.body.empty()) continue;
-                // Фото отправителя: Windows его через список не отдаёт — адрес из самого тоста (база уведомлений), файл —
-                // сразу: временные файлы программы (Chrome) живут недолго
-                const std::string xml = toastPayload(id);
-                const ToastReply rp = toastReply(xml);
-                n.canReply = !rp.arguments.empty() && !n.aumid.empty() && activatorFor(n.aumid) != CLSID{};
-                n.replyHint = rp.placeholder;
-                const ToastImage image = toastImage(xml);
-                if (!image.src.empty()) {
-                    const std::wstring path = toastImagePath(image.src, n.aumid);
-                    if (!path.empty() && noticePhotoFromFile(path, image.round, n) && !initial) TLOG("notifications: %u has a sender photo", id);
-                }
-                // Картинка сообщения (присланное фото, кадр из игры) — тоже сразу из файла. Адреса https:// не скачиваются:
-                // Windows сама их у программ без пакета не показывает, а запрос по адресу из чужого тоста — метка «прочитано»
-                const ToastImage pic = toastPicture(xml);
-                if (!pic.src.empty()) {
-                    const std::wstring path = toastImagePath(pic.src, n.aumid);
-                    if (!path.empty() && noticePictureFromFile(path, pictureMax_, n) && !initial) TLOG("notifications: %u has a picture", id);
-                }
-                fresh.push_back(std::move(n));
-            } catch (...) {
-            }
+                const auto un = list.GetAt(i);
+                if (un) newest.offer(stamp(un),un);
+            } catch (const winrt::hresult_error&) {}
         }
-        std::vector<uint32_t> gone;
-        for (uint32_t id : seen_)
-            if (std::find(ids.begin(), ids.end(), id) == ids.end()) gone.push_back(id);
-        seen_ = ids;
-        setAvailable(true);
-        if (fresh.empty() && gone.empty() && !initial) return;
-        std::sort(fresh.begin(), fresh.end(), [](const Notice& a, const Notice& b) { return a.time < b.time; });
+        if (count && newest.items.empty()) { setAvailable(false); return; }
         {
             std::lock_guard lock(mutex_);
-            all_.erase(std::remove_if(all_.begin(), all_.end(), [&](const Notice& n) { return std::find(gone.begin(), gone.end(), n.id) != gone.end(); }),
-                       all_.end());
-            for (const Notice& n : fresh) all_.push_back(n);
-            if (!initial) {
-                for (auto& n : fresh) added_.push_back(std::move(n));
-                removed_.insert(removed_.end(), gone.begin(), gone.end());
-            }
-            if (pending_) return;
-            pending_ = true;
+            if (!initial && removeNow.empty() && !availabilityPending_ && available_ && !retryPost_ &&
+                std::equal(newest.items.begin(),newest.items.end(),inbox_.current().begin(),inbox_.current().end(),
+                           [](const auto& p,const auto& n){return p.first.matches(n);})) return;
         }
-        PostMessageW(notify_, WM_APP_NOTIFY, initial ? 1 : 0, 0);
+        auto previous = current();
+        std::vector<Notice> next;
+        next.reserve(newest.items.size());
+        const ULONGLONG decorationDeadline = GetTickCount64() + 650;
+        size_t pictures = 0;
+        for (const auto& [key,un] : newest.items) {
+            if (quit_) return;
+            const auto old = std::find_if(previous.begin(),previous.end(),[&](const Notice& n){return key.matches(n);});
+            if (old != previous.end()) {
+                next.push_back(std::move(*old));
+                pictures += next.back().bytes();
+                continue;
+            }
+            try {
+                Notice n;
+                n.id = key.id;
+                n.time = key.time;
+                auto visualOwner = un.Notification();
+                if (!visualOwner) continue;
+                auto visual = visualOwner.Visual();
+                if (!visual) continue;
+                auto binding = visual.GetBinding(wn::KnownNotificationBindings::ToastGeneric());
+                if (!binding) {
+                    auto bindings = visual.Bindings();
+                    if (bindings && bindings.Size()) binding = bindings.GetAt(0);
+                }
+                if (!binding) continue;
+                std::vector<std::wstring> lines;
+                size_t remaining = 8192;
+                if (const auto texts = binding.GetTextElements()) {
+                    for (const auto& t : texts) {
+                        if (lines.size() >= 32 || !remaining) break;
+                        if (!t) continue;
+                        const auto text = t.Text();
+                        if (text.empty()) continue;
+                        lines.emplace_back(text.c_str(),std::min<size_t>(text.size(),remaining));
+                    if (IS_HIGH_SURROGATE(lines.back().back())) lines.back().pop_back();
+                        remaining -= lines.back().size();
+                    }
+                }
+                noticeLines(lines,n);
+                if (n.title.empty() && n.body.empty()) continue;
+                try {
+                    if (auto info = un.AppInfo()) {
+                        n.aumid = info.AppUserModelId().c_str();
+                        if (auto display = info.DisplayInfo()) {
+                            n.app = display.DisplayName().c_str();
+                            const auto known = std::find_if(next.begin(),next.end(),[&](const Notice& row){
+                                return !n.aumid.empty() && row.aumid == n.aumid && !row.logo.empty();
+                            });
+                            if (known != next.end()) {
+                                n.logo = known->logo;
+                                n.logoSide = known->logoSide;
+                                std::copy_n(known->accent,3,n.accent);
+                            } else if (GetTickCount64() < decorationDeadline) {
+                                decodeLogo(display.GetLogo({64,64}),n,quit_);
+                            }
+                        }
+                    }
+                } catch (...) {}
+                if (quit_) return;
+                // Отсутствующие или занятые XML и картинки не должны терять само сообщение.
+                if (GetTickCount64() < decorationDeadline) try {
+                    const std::string xml = toastPayload(n.id);
+                    const ToastReply rp = toastReply(xml);
+                    n.canReply = !rp.inputId.empty() && !rp.arguments.empty() && !n.aumid.empty() && activatorFor(n.aumid) != CLSID{};
+                    if (n.canReply) {
+                        n.replyHint = rp.placeholder;
+                        n.replyAction = rp.arguments;
+                        n.inputId = rp.inputId;
+                    }
+                    const ToastImage image = toastImage(xml);
+                    if (!image.src.empty()) {
+                        const auto path = toastImagePath(image.src,n.aumid);
+                        if (!path.empty()) noticePhotoFromFile(path,image.round,n);
+                    }
+                    if (pictures < kNoticeBytes && !quit_) {
+                        const auto pic = toastPicture(xml);
+                        const auto path = toastImagePath(pic.src,n.aumid);
+                        if (!path.empty()) noticePictureFromFile(path,pictureMax_,n);
+                    }
+                } catch (...) {}
+                pictures += n.bytes();
+                next.push_back(std::move(n));
+            } catch (const winrt::hresult_error&) {}
+        }
+        if (quit_) return;
+        if (!allowed() || (count && next.empty())) { setAvailable(false); return; }
+        {
+            std::lock_guard lock(mutex_);
+            if (inbox_.publish(std::move(next),initial,!removeNow.empty()) && notify_) {
+                retryPost_ = !PostMessageW(notify_, WM_APP_NOTIFY, 0, 0);
+                inbox_.posted(!retryPost_);
+                if (retryPost_) consumed_ = false;
+            }
+        }
+        setAvailable(true);
     } catch (const winrt::hresult_error& e) {
-        if (available_) TLOG("notifications: read failed 0x%08x", (unsigned)e.code());
+        if (!quit_ && available_) TLOG("notifications: read failed 0x%08x", (unsigned)e.code());
+        setAvailable(false);
+    } catch (...) {
         setAvailable(false);
     }
 }
@@ -398,19 +487,20 @@ std::string toastPayload(uint32_t id) {
     static const bool ok = sql.load();
     if (!ok) return {};
     wchar_t local[MAX_PATH];
-    if (!GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH)) return {};
+    const DWORD localLength = GetEnvironmentVariableW(L"LOCALAPPDATA",local,MAX_PATH);
+    if (!localLength || localLength >= MAX_PATH) return {};
     const std::string path = narrow(std::wstring(local) + L"\\Microsoft\\Windows\\Notifications\\wpndatabase.db");
     void* db = nullptr;
     std::string out;
     if (sql.open(path.c_str(), &db, 0x00000001 /*SQLITE_OPEN_READONLY*/, nullptr) == 0 && db) {
-        if (sql.busy) sql.busy(db, 300);
+        if (sql.busy) sql.busy(db, 50);
         void* st = nullptr;
         if (sql.prepare(db, "SELECT Payload FROM Notification WHERE Id = ?", -1, &st, nullptr) == 0 && st) {
             sql.bind(st, 1, id);
             if (sql.step(st) == 100 /*SQLITE_ROW*/) {
                 const char* p = (const char*)sql.blob(st, 0);
                 const int n = sql.bytes(st, 0);
-                if (p && n > 0) out.assign(p, p + n);
+                if (p && n > 0 && n <= (1 << 20)) out.assign(p, p + n);
             }
             sql.finalize(st);
         }
@@ -726,7 +816,8 @@ std::wstring toastImagePath(const std::wstring& src, const std::wstring& aumid) 
             if (rest.find(L"..") != std::wstring::npos) return {}; // не выше папки программы
             std::replace(rest.begin(), rest.end(), L'/', L'\\');
             wchar_t local[MAX_PATH];
-            if (!GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH)) return {};
+            const DWORD localLength = GetEnvironmentVariableW(L"LOCALAPPDATA",local,MAX_PATH);
+            if (!localLength || localLength >= MAX_PATH) return {};
             path = std::wstring(local) + L"\\Packages\\" + aumid.substr(0, bang) + L"\\" + dir + L"\\" + rest;
             break;
         }
@@ -751,7 +842,7 @@ bool noticePhotoFromFile(const std::wstring& path, bool round, Notice& n) {
     if (FAILED(wic->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec)) || FAILED(dec->GetFrame(0, &frame)))
         return false;
     UINT w = 0, h = 0;
-    if (FAILED(frame->GetSize(&w, &h)) || std::min(w, h) < kPhotoMin) return false;
+    if (FAILED(frame->GetSize(&w, &h)) || !reasonableImage(w,h) || std::min(w, h) < kPhotoMin) return false;
     // Квадрат из середины — как обрезает Windows
     const UINT side = std::min(w, h);
     const WICRect square{(INT)(w - side) / 2, (INT)(h - side) / 2, (INT)side, (INT)side};
@@ -787,7 +878,7 @@ ToastReply toastReply(const std::string& xml) {
     return ToastReply{};
 }
 
-bool NotificationService::replyNow(const std::wstring& aumid, uint32_t id, const std::wstring& text, std::string* why) {
+bool NotificationService::replyNow(const std::wstring& aumid, uint32_t id, const std::wstring& text, std::string* why, const ToastReply* expected) {
     auto fail = [&](const char* w) {
         if (why) *why = w;
         TLOG("notifications: reply to %u: %s", id, w);
@@ -795,6 +886,7 @@ bool NotificationService::replyNow(const std::wstring& aumid, uint32_t id, const
     };
     const ToastReply rp = toastReply(toastPayload(id));
     if (rp.arguments.empty()) return fail("no reply field in the toast");
+    if (expected && (expected->inputId != rp.inputId || expected->arguments != rp.arguments)) return fail("reply destination changed");
     const CLSID clsid = activatorFor(aumid);
     if (clsid == CLSID{}) return fail("the app has no activator");
     ComPtr<INotificationActivationCallback> cb;
@@ -808,19 +900,18 @@ bool NotificationService::replyNow(const std::wstring& aumid, uint32_t id, const
     return true;
 }
 
-void NotificationService::reply(const Notice& n, const std::wstring& text, HWND notify) {
-    const std::wstring aumid = n.aumid;
-    const uint32_t id = n.id;
-    std::thread([aumid, id, text, notify] {
-        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+bool NotificationService::reply(const Notice& n, const std::wstring& text, uint32_t request) {
+    if (!available_ || !n.canReply || n.replyAction.empty() || n.inputId.empty() || !request) return false;
+    auto out = dispatch_;
+    return actions_.submit([out, aumid=n.aumid, id=n.id, text, request, expected=ToastReply{n.inputId,{},n.replyAction}] {
         bool ok = false;
-        try {
-            ok = replyNow(aumid, id, text);
-        } catch (...) {
-        }
-        CoUninitialize();
-        if (notify) PostMessageW(notify, WM_APP_NOTIFY, 3, ok ? 1 : 0);
-    }).detach();
+        try { ok = replyNow(aumid,id,text,nullptr,&expected); } catch (...) {}
+        std::lock_guard lock(out->mutex);
+        if (!out->window) return;
+        if (out->replies.size()>=8) out->replies.erase(out->replies.begin());
+        out->replies.emplace_back(request,ok);
+        out->wakeReplies();
+    }, 4, false);
 }
 
 bool noticePictureFromFile(const std::wstring& path, UINT maxSide, Notice& n) {
@@ -837,7 +928,8 @@ bool noticePictureFromFile(const std::wstring& path, UINT maxSide, Notice& n) {
     if (FAILED(wic->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec)) || FAILED(dec->GetFrame(0, &frame)))
         return false;
     UINT w = 0, h = 0;
-    if (FAILED(frame->GetSize(&w, &h)) || std::min(w, h) < 16) return false;
+    if (FAILED(frame->GetSize(&w, &h)) || !reasonableImage(w,h) || std::min(w, h) < 16) return false;
+    maxSide = std::clamp(maxSide,16u,kNoticeMaxSide);
     const double k = std::min(1.0, (double)maxSide / std::max(w, h));
     const UINT sw = std::max(1u, (UINT)std::lround(w * k)), sh = std::max(1u, (UINT)std::lround(h * k));
     if (FAILED(wic->CreateBitmapScaler(&scaler)) || FAILED(scaler->Initialize(frame.Get(), sw, sh, WICBitmapInterpolationModeHighQualityCubic))) return false;
@@ -881,24 +973,39 @@ std::string NotificationService::describe(uint32_t id, const std::wstring& aumid
     return line;
 }
 
-void NotificationService::activate(const Notice& n, HWND notify, double wait) {
-    const std::wstring aumid = n.aumid;
-    const uint32_t id = n.id;
-    HWND before = GetForegroundWindow();
-    std::thread([aumid, id, notify, before, wait] {
-        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+std::vector<std::pair<uint32_t,bool>> NotificationService::takeReplies() {
+    auto out=dispatch_;
+    std::lock_guard lock(out->mutex);
+    out->repliesPosted=false;
+    return std::exchange(out->replies,{});
+}
+
+std::wstring NotificationService::takeFallback() {
+    auto out = dispatch_;
+    std::lock_guard lock(out->mutex);
+    if (out->fallback.empty()) return {};
+    auto app = std::move(out->fallback.front());
+    out->fallback.pop_front();
+    return app;
+}
+
+void NotificationService::activate(const Notice& n, double wait) {
+    if (!available_ || n.aumid.empty()) return;
+    auto out = dispatch_;
+    auto before = GetForegroundWindow();
+    actions_.submit([out, aumid=n.aumid, id=n.id, before, wait=std::clamp(wait,0.,3.)] {
         bool ok = false;
         try {
-            // Активатор запускает вторую копию программы (Telegram.exe -ToastActivated), и она, как из Dock, просит первую
-            // открыть чат — со страховкой от сломанной фоновой копии (platform/Launcher.h → RelaunchGuard)
-            const RelaunchGuard guard = aumid.empty() ? RelaunchGuard{} : beforeRelaunch(activatorExe(aumid));
-            ok = !aumid.empty() && activateNow(aumid, id, before, wait);
-            if (guard.oldPid && relaunchFailed(guard, nullptr)) ok = activateNow(aumid, id, before, wait);
-        } catch (...) {
-        }
-        CoUninitialize();
-        if (!ok && notify) PostMessageW(notify, WM_APP_NOTIFY, 2, (LPARAM) new std::wstring(aumid)); // просто программу вперёд
-    }).detach();
+            const RelaunchGuard guard = beforeRelaunch(activatorExe(aumid));
+            ok = activateNow(aumid,id,before,wait);
+            if (guard.oldPid && relaunchFailed(guard,nullptr)) ok = activateNow(aumid,id,before,wait);
+        } catch (...) {}
+        if (ok) return;
+        std::lock_guard lock(out->mutex);
+        if (!out->window || out->fallback.size() >= 4) return;
+        out->fallback.push_back(aumid);
+        if (!PostMessageW(out->window,WM_APP_NOTIFY,2,0)) out->fallback.pop_back();
+    }, 4, false);
 }
 
 } // namespace tahoe

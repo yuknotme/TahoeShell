@@ -56,15 +56,30 @@ void WindowTransition::init(Device& dev, Config& cfg, std::function<void()> requ
     dev_ = &dev;
     cfg_ = &cfg;
     requestFrame_ = std::move(requestFrame);
+    if (cfg.motion().windowTransition.enabled) ensurePipeline(); // без компиляции HLSL внутри ответа на закрытие
+}
+
+void WindowTransition::cancel() {
+    clearHistory();
+    for (auto& s: slots_) if (s->stage!=Stage::Free) finish(*s);
 }
 
 void WindowTransition::destroy() {
+    cancel();
     for (auto& s : slots_) {
         if (s->thumb) DwmUnregisterThumbnail(s->thumb);
         s->surface.destroy();
         if (s->hwnd) DestroyWindow(s->hwnd);
     }
     slots_.clear();
+    clearHistory();
+    stillContext_.Reset();
+    frame_={};
+    report_={};
+    quitting_.clear();
+    vs_.Reset(); ps_.Reset(); cb_.Reset(); raster_.Reset(); blend_.Reset();
+    dev_=nullptr;
+    cfg_=nullptr;
 }
 
 double WindowTransition::now() const {
@@ -91,7 +106,7 @@ void WindowTransition::quitting(DWORD pid, DWORD ms) {
 }
 
 bool WindowTransition::suitable(HWND w) const {
-    if (!IsWindow(w) || !windowMotionAllowed()) return false;
+    if (!IsWindow(w) || !windowMotionAllowed(cfg_->motion().windowTransition.respectWindows)) return false;
     wchar_t cls[64] = L"";
     GetClassNameW(w, cls, (int)std::size(cls));
     static const wchar_t* const kSkip[] = {L"#32768", L"tooltips_class32", L"Progman", L"WorkerW", L"Shell_TrayWnd", L"Shell_SecondaryTrayWnd",
@@ -175,11 +190,12 @@ bool WindowTransition::attach(Slot& s, HWND window) {
         s.thumb = nullptr;
         return false;
     }
+    s.frozen = false;
     s.window = window;
     s.above = nullptr;
     s.shown = false;
     s.uncloakedAt = 0;
-    s.scale = 1;
+    s.scale = s.scaleY = 1;
     s.opacity = 1;
     s.offsetY = 0;
     wchar_t cls[64] = L"";
@@ -195,13 +211,13 @@ bool WindowTransition::attach(Slot& s, HWND window) {
 }
 
 bool WindowTransition::place(Slot& s) {
-    RECT vis{};
-    if (FAILED(DwmGetWindowAttribute(s.window, DWMWA_EXTENDED_FRAME_BOUNDS, &vis, sizeof(vis))) || IsRectEmpty(&vis)) return false;
+    RECT vis=s.vis;
+    if ((!s.frozen && FAILED(DwmGetWindowAttribute(s.window, DWMWA_EXTENDED_FRAME_BOUNDS, &vis, sizeof(vis)))) || IsRectEmpty(&vis)) return false;
     s.vis = vis;
     // С запасом на тень и перелёт предупреждения
     const auto& m = cfg_->motion().windowTransition;
-    const float dpi = (float)std::max<UINT>(96, GetDpiForWindow(s.window)) / 96.0f;
-    int mx = (int)std::ceil((m.shadow[1] * 3 + m.shadow[2]) * dpi), my = mx;
+    const float dpi = (float)std::max<UINT>(96, GetDpiForWindow(s.window)) / 96.0f; // исходный монитор
+    int mx = (int)std::ceil((m.shadow[1] * 3 + std::abs(m.shadow[2])) * dpi), my = mx;
     if (s.alert) {
         mx += (int)std::ceil((vis.right - vis.left) * (m.alertPeak - 1) / 2);
         my += (int)std::ceil((vis.bottom - vis.top) * (m.alertPeak - 1) / 2);
@@ -209,12 +225,13 @@ bool WindowTransition::place(Slot& s) {
     RECT b = vis;
     InflateRect(&b, mx, my);
     const int w = b.right - b.left, h = b.bottom - b.top;
+    if (w<1 || h<1 || w>16384 || h>16384 || uint64_t(w)*h>24'000'000) return false;
     s.bounds = b;
-    SetWindowPos(s.hwnd, nullptr, b.left, b.top, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+    if (!SetWindowPos(s.hwnd, nullptr, b.left, b.top, w, h, SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOOWNERZORDER)) return false;
     if (!s.surface.hwnd()) {
         if (!s.surface.create(*dev_, s.hwnd, w, h)) return false;
     } else if (s.surface.width() != (UINT)w || s.surface.height() != (UINT)h) {
-        s.surface.resize(w, h);
+        if (!s.surface.resize(w, h)) return false;
     }
     return true;
 }
@@ -237,16 +254,17 @@ void WindowTransition::keepAbove(Slot& s) {
     SetWindowPos(s.hwnd, prev ? prev : top ? HWND_TOPMOST : HWND_TOP, 0, 0, 0, 0, kFlags);
 }
 
-void WindowTransition::applyThumbnail(Slot& s) {
+bool WindowTransition::applyThumbnail(Slot& s) {
     const float cx = (s.vis.left + s.vis.right) / 2.0f - s.bounds.left, cy = (s.vis.top + s.vis.bottom) / 2.0f - s.bounds.top + s.offsetY;
-    const float hw = (s.vis.right - s.vis.left) / 2.0f * s.scale, hh = (s.vis.bottom - s.vis.top) / 2.0f * s.scale;
+    const float hw = (s.vis.right - s.vis.left) / 2.0f * s.scale, hh = (s.vis.bottom - s.vis.top) / 2.0f * (s.closing ? s.scaleY : s.scale);
     DWM_THUMBNAIL_PROPERTIES tp{};
     tp.dwFlags = DWM_TNP_VISIBLE | DWM_TNP_RECTDESTINATION | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY;
     tp.fVisible = TRUE;
     tp.fSourceClientAreaOnly = FALSE;
     tp.opacity = (BYTE)std::lround(layerOpacity(s) * 255);
     tp.rcDestination = RECT{(LONG)std::lround(cx - hw), (LONG)std::lround(cy - hh), (LONG)std::lround(cx + hw), (LONG)std::lround(cy + hh)};
-    DwmUpdateThumbnailProperties(s.thumb, &tp);
+    if (IsRectEmpty(&tp.rcDestination)) tp.fVisible=FALSE;
+    return SUCCEEDED(DwmUpdateThumbnailProperties(s.thumb,&tp));
 }
 
 // Эскиз и подложка — два слоя друг над другом: непрозрачность итога 1 − (1 − слой)². Чтобы непрозрачное окно гасло точно по кривой, каждому —
@@ -257,15 +275,15 @@ float WindowTransition::layerOpacity(const Slot& s) const {
 }
 
 void WindowTransition::draw(Slot& s) {
-    if (!s.surface.ready()) return;
+    if (s.first ? !s.surface.waitReady(0) : !s.surface.ready()) return;
     s.dirty = false;
     ID3D11RenderTargetView* rtv = s.surface.beginFrame();
-    if (!rtv) return;
+    if (!rtv) { s.dirty=true; return; }
     const auto& m = cfg_->motion().windowTransition;
     const float dpi = (float)std::max<UINT>(96, GetDpiForWindow(s.hwnd)) / 96.0f;
     const float cx = (s.vis.left + s.vis.right) / 2.0f - s.bounds.left, cy = (s.vis.top + s.vis.bottom) / 2.0f - s.bounds.top + s.offsetY;
-    const float hw = (s.vis.right - s.vis.left) / 2.0f * s.scale, hh = (s.vis.bottom - s.vis.top) / 2.0f * s.scale;
-    const float radius = IsZoomed(s.window) ? 0.0f : 8.0f * dpi;
+    const float hw = (s.vis.right - s.vis.left) / 2.0f * s.scale, hh = (s.vis.bottom - s.vis.top) / 2.0f * (s.closing ? s.scaleY : s.scale);
+    const float radius = IsZoomed(s.window) ? 0.0f : std::min({hw,hh,8.0f*dpi});
     const float gray = (float)(cfg_->isDark() ? m.fillDark : m.fillLight) / 255.0f;
     const float cb[12] = {cx, cy, hw, hh, (float)m.shadow[1] * dpi * s.scale, (float)m.shadow[0] * s.opacity, (float)m.shadow[2] * dpi * s.scale, radius,
                           gray, s.fill ? layerOpacity(s) : 0.0f, 1.0f, 0.0f};
@@ -289,31 +307,142 @@ void WindowTransition::draw(Slot& s) {
     ctx->Draw(3, 0);
     ID3D11RenderTargetView* noRtv = nullptr;
     ctx->OMSetRenderTargets(1, &noRtv, nullptr);
+    if (s.first) {
+        // Снимок участвует только в первом кадре. Команду изменения размера дальше
+        // получает композитор, повторных проходов шейдера по всему экрану нет.
+        auto* d=stillContext_.Get();
+        ComPtr<ID2D1Image> previous;
+        d->GetTarget(&previous);
+        D2D1_MATRIX_3X2_F transform;
+        d->GetTransform(&transform);
+        d->SetTarget(s.surface.d2dTarget());
+        d->SetTransform(D2D1::Matrix3x2F::Identity());
+        d->BeginDraw();
+        d->DrawBitmap(s.first.Get(),D2D1::RectF(cx-hw,cy-hh,cx+hw,cy+hh),1,D2D1_INTERPOLATION_MODE_LINEAR);
+        const HRESULT hr=d->EndDraw();
+        d->SetTarget(previous.Get());
+        d->SetTransform(transform);
+        s.first.Reset();
+        if (FAILED(hr)) { s.frozen=false; return; }
+    }
     s.surface.present();
 }
 
-void WindowTransition::show(Slot& s) {
+bool WindowTransition::show(Slot& s) {
     keepAbove(s);
-    applyThumbnail(s);
+    if (!applyThumbnail(s)) { finish(s); return false; }
     s.dirty = true;
     draw(s);
     dev_->flushCommit();
     if (!s.shown) ShowWindow(s.hwnd, SW_SHOWNOACTIVATE);
     s.shown = true;
+    return true;
 }
 
 void WindowTransition::finish(Slot& s) {
+    if (s.frozen) s.surface.setAppearance(1,1);
+    s.first.Reset();
+    s.frozen=false;
     if (s.thumb) DwmUnregisterThumbnail(s.thumb);
     s.thumb = nullptr;
     if (s.hwnd) ShowWindow(s.hwnd, SW_HIDE);
     // Большой буфер держать незачем, следующая анимация выделит свой
     if (s.surface.hwnd() && (s.surface.width() > 1 || s.surface.height() > 1)) s.surface.resize(1, 1);
-    if (s.stage == Stage::Playing || s.stage == Stage::Holding) ++played_;
+    if (s.shown && (s.stage == Stage::Playing || s.stage == Stage::Holding)) ++played_;
+    s.shown=s.seenHidden=s.dirty=false;
     s.window = nullptr;
     s.stage = Stage::Free;
 }
 
+void WindowTransition::remember(HWND window, RECT rect, RECT vis) {
+    if (!frame_ || !cfg_ || !cfg_->motion().windowTransition.enabled ||
+        closeStyle(cfg_->motion().windowTransition.closeStyle)==CloseStyle::None) { clearHistory(); return; }
+    DWORD pid=0;
+    if (window && (!GetWindowThreadProcessId(window,&pid) || !pid || IsIconic(window) || IsRectEmpty(&vis))) window=nullptr;
+    if (window && (window!=front_.window || !EqualRect(&vis,&front_.visible)) && !suitable(window)) window=nullptr;
+    if (front_.window && (front_.window!=window || front_.pid!=pid)) {
+        previous_=front_;
+        previous_.expires=GetTickCount64()+300;
+    }
+    if (window && previous_.window==window) previous_={};
+    front_=window ? Saved{window,pid,rect,vis,0} : Saved{};
+}
+
+bool WindowTransition::hidden(HWND w) {
+    // Нет перехвата, либо приложение обошло WM_WINDOWPOSCHANGING. Берём только
+    // последнее активное окно и уже имеющийся кадр. Смена рабочих столов сюда не попадает.
+    if (!dev_ || !cfg_ || !w || IsWindowVisible(w) || IsIconic(w) || overlayOf(w) ||
+        !cfg_->motion().windowTransition.enabled || !windowMotionAllowed(cfg_->motion().windowTransition.respectWindows)) return false;
+    const auto nowMs=GetTickCount64();
+    Saved hit{};
+    if (front_.window==w) hit=front_;
+    else if (previous_.window==w && previous_.expires>=nowMs) hit=previous_;
+    if (hit.window!=w || !hit.pid || (handled_==w && nowMs<handledUntil_)) return false;
+    DWORD live=0;
+    if (GetWindowThreadProcessId(w,&live) && live!=hit.pid) return false;
+    if (auto q=quitting_.find(hit.pid); q!=quitting_.end() && q->second>nowMs) return false;
+    const auto& m=cfg_->motion().windowTransition;
+    if (closeStyle(m.closeStyle)==CloseStyle::None || m.closeDuration<=0) return false;
+    if (front_.window==w) front_={};
+    if (previous_.window==w) previous_={};
+    const bool ok=still(hit,{});
+    report(ok ? CloseResult::Hidden : CloseResult::Missing);
+    return ok;
+}
+
+bool WindowTransition::still(const Saved& source, WindowPose initial) {
+    const RECT vis=source.visible;
+    const LONG w=vis.right-vis.left,h=vis.bottom-vis.top;
+    if (!frame_ || w<kMinSide || h<kMinSide || w>8192 || h>8192 || uint64_t(w)*h>12'000'000) return false;
+    auto s=takeSlot();
+    if (!s || !ensureWindow(*s) || !ensurePipeline()) return false;
+    if (!stillContext_ && FAILED(dev_->d2dDevice->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,&stillContext_))) return false;
+    auto tex=frame_(source.window,source.rect,vis);
+    if (!tex) return false;
+    ComPtr<IDXGISurface> surface;
+    if (FAILED(tex.As(&surface))) return false;
+    const auto props=D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED));
+    ComPtr<ID2D1Bitmap1> bitmap;
+    if (FAILED(stillContext_->CreateBitmapFromDxgiSurface(surface.Get(),&props,&bitmap))) return false;
+    const auto& m=cfg_->motion().windowTransition;
+    s->window=source.window;
+    s->above=nullptr;
+    s->closing=true;
+    s->shown=s->alert=false;
+    s->frozen=true;
+    s->seenHidden=!IsWindowVisible(source.window);
+    s->fill=false;
+    s->stage=Stage::Playing;
+    s->vis=vis;
+    s->scale=s->scaleY=s->opacity=1;
+    s->offsetY=0;
+    if (!place(*s) || !s->surface.waitReady(0)) { finish(*s); return false; }
+    s->close=CloseMotion::make(closeStyle(m.closeStyle),m.closeDuration,m.scale,(float)w,(float)h,
+                               (float)GetDpiForWindow(s->hwnd)/96.f,initial,m.closeTuning);
+    s->first=std::move(bitmap);
+    s->dirty=true;
+    draw(*s);
+    if (s->dirty || !s->frozen) { finish(*s); return false; }
+    s->surface.setAppearance(initial.scale,initial.opacity,initial.offsetY,initial.scaleY);
+    dev_->flushCommit();
+    if (IsWindow(s->window) && IsWindowVisible(s->window)) keepAbove(*s);
+    else SetWindowPos(s->hwnd,HWND_NOTOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER);
+    ShowWindow(s->hwnd,SW_SHOWNOACTIVATE);
+    s->shown=true;
+    s->progress.setEpsilon(0.0005);
+    s->progress.snap(0);
+    s->progress.setTarget(1,m.spring);
+    s->started=s->last=now();
+    handled_=source.window;
+    handledUntil_=GetTickCount64()+480;
+    if (requestFrame_) requestFrame_();
+    return true;
+}
+
 LRESULT WindowTransition::opening(HWND window) {
+    for (auto& o:slots_) if (o->window==window && o->stage!=Stage::Free) finish(*o);
+    if (handled_==window) handled_=nullptr;
     if (!dev_ || !cfg_->motion().windowTransition.enabled || !suitable(window)) return tahoehook::kTransitionLeave;
     const auto& m = cfg_->motion().windowTransition;
     Slot* s = takeSlot();
@@ -328,7 +457,12 @@ LRESULT WindowTransition::opening(HWND window) {
 }
 
 LRESULT WindowTransition::closing(HWND window) {
-    if (!dev_ || !cfg_->motion().windowTransition.enabled || !suitable(window)) return tahoehook::kTransitionLeave;
+    if (!dev_ || !cfg_ || !cfg_->motion().windowTransition.enabled) { report(CloseResult::Disabled); return tahoehook::kTransitionLeave; }
+    if (!suitable(window)) {
+        report(windowMotionAllowed(cfg_->motion().windowTransition.respectWindows) ? CloseResult::Excluded : CloseResult::Reduced);
+        return tahoehook::kTransitionLeave;
+    }
+    if (usesStill(window)) return tahoehook::kTransitionNone;
     const auto& m = cfg_->motion().windowTransition;
     const auto style = closeStyle(m.closeStyle);
     DWORD pid = 0;
@@ -341,34 +475,46 @@ LRESULT WindowTransition::closing(HWND window) {
     WindowPose initial;
     for (auto& o : slots_)
         if (o->stage != Stage::Free && o->window == window) {
-            if (o->shown && style != CloseStyle::Classic) initial = {o->scale, o->opacity, o->offsetY};
+            if (o->shown && style != CloseStyle::Classic) initial = {o->scale, o->opacity, o->offsetY, o->closing ? o->scaleY : o->scale};
             finish(*o);
         }
-    if (style == CloseStyle::None || m.closeDuration <= 0) return tahoehook::kTransitionNone;
+    handled_=window;
+    handledUntil_=GetTickCount64()+480;
+    if (style == CloseStyle::None || m.closeDuration <= 0) { report(CloseResult::Instant); return tahoehook::kTransitionNone; }
     // Несколько окон одной программы подряд: у Mac выход из программы убирает окна разом, без анимации (E4)
     for (auto& o : slots_) {
         DWORD other = 0;
         if (o->closing && o->stage == Stage::Playing && o->window && GetWindowThreadProcessId(o->window, &other) && other == pid) {
             quitting(pid, 300);
+            report(CloseResult::Busy);
             return tahoehook::kTransitionNone;
         }
     }
+    // Окно с готовым кадром может закрыться сразу. Эффект больше не блокирует
+    // интерфейс программы и не зависит от срока жизни исходного HWND.
+    if (frame_) {
+        Saved current{window,pid};
+        if (GetWindowRect(window,&current.rect) &&
+            SUCCEEDED(DwmGetWindowAttribute(window,DWMWA_EXTENDED_FRAME_BOUNDS,&current.visible,sizeof(RECT))) &&
+            still(current,initial)) { report(CloseResult::Frame); return tahoehook::kTransitionNone; }
+    }
     Slot* s = takeSlot();
-    if (!s || !attach(*s, window)) return tahoehook::kTransitionNone;
+    if (!s || !attach(*s, window)) { report(s ? CloseResult::Missing : CloseResult::Busy); return tahoehook::kTransitionLeave; }
     s->closing = true;
     s->stage = Stage::Playing;
     if (!place(*s)) {
-        DwmUnregisterThumbnail(s->thumb);
-        s->thumb = nullptr;
-        s->stage = Stage::Free;
-        return tahoehook::kTransitionNone;
+        finish(*s);
+        report(CloseResult::Missing);
+        return tahoehook::kTransitionLeave;
     }
     s->close = CloseMotion::make(style, m.closeDuration, m.scale, (float)(s->vis.right - s->vis.left), (float)(s->vis.bottom - s->vis.top),
                                  (float)GetDpiForWindow(s->hwnd) / 96.f, initial, m.closeTuning);
     s->scale = initial.scale;
+    s->scaleY = initial.scaleY;
     s->opacity = initial.opacity;
     s->offsetY = initial.offsetY;
-    show(*s);
+    if (!show(*s)) { report(CloseResult::Missing); return tahoehook::kTransitionLeave; }
+    report(CloseResult::Thumbnail);
     DwmFlush(); // картинка уже на экране, когда окно спрячут
     s->progress.setEpsilon(0.0005);
     s->progress.snap(0);
@@ -385,7 +531,17 @@ bool WindowTransition::tick() {
     for (auto& ps : slots_) {
         Slot& s = *ps;
         if (s.stage == Stage::Free) continue;
-        if (!IsWindow(s.window)) {
+        if (s.frozen) {
+            const bool visible=IsWindowVisible(s.window);
+            if (!visible) s.seenHidden=true;
+            if (visible && (s.seenHidden || t-s.started>0.090)) {
+                // Быстрый повторный показ, отмена закрытия или новый HWND.
+                finish(s);
+                report(CloseResult::Interrupted);
+                continue;
+            }
+        }
+        if (!s.frozen && !IsWindow(s.window)) {
             finish(s);
             continue;
         }
@@ -421,7 +577,7 @@ bool WindowTransition::tick() {
             s.progress.step(m.openSkip);
             s.started = s.last = t;
             s.scale = s.alert ? 0.01f : (float)(m.scale + (1 - m.scale) * s.progress.value());
-            show(s);
+            if (!show(s)) break;
             break;
         }
         case Stage::Playing: {
@@ -436,6 +592,7 @@ bool WindowTransition::tick() {
                 }
                 const auto pose = s.close.at(age, k);
                 s.scale = pose.scale;
+                s.scaleY = pose.scaleY;
                 s.opacity = pose.opacity;
                 s.offsetY = pose.offsetY;
             } else {
@@ -453,8 +610,12 @@ bool WindowTransition::tick() {
                     SetPropW(s.window, tahoehook::kRevealProp, reinterpret_cast<HANDLE>(1));
                 }
             }
+            if (s.frozen) {
+                s.surface.setAppearance(s.scale,s.opacity,s.offsetY,s.scaleY);
+                break;
+            }
             keepAbove(s);
-            applyThumbnail(s);
+            if (!applyThumbnail(s)) { finish(s); break; }
             s.dirty = true;
             break;
         }

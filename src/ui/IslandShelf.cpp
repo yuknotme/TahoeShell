@@ -4,6 +4,7 @@
 #include "core/Log.h"
 #include "core/Paths.h"
 #include "platform/CaptureVisibility.h"
+#include "platform/ClipboardBitmap.h"
 #include "platform/Launcher.h"
 #include "platform/ShellOps.h"
 
@@ -168,16 +169,16 @@ LRESULT CALLBACK Island::edgeProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         self->clipboardChanged();
         return 0;
     case WM_APP_SCREENSHOT: {
-        std::unique_ptr<std::wstring> path(reinterpret_cast<std::wstring*>(lp));
-        if (path) self->screenshotSaved(*path);
+        auto path=self->snipJobs_.take();
+        if (path && !path->empty() && self->env_.cfg->theme().island.screenshots) self->screenshotSaved(*path);
         return 0;
     }
     case WM_APP_SHELF_ZIP: {
-        std::unique_ptr<std::wstring> zip(reinterpret_cast<std::wstring*>(lp));
-        if (zip) {
+        auto zip=self->zipJobs_.take();
+        if (zip && !zip->empty()) {
             self->shelfAdd({*zip});
             revealInExplorer(*zip);
-        }
+        } else if (zip) self->showHud(Hud::Info,0,false,lang::tr(L"Не удалось создать архив"),IslandIcon::Copy);
         return 0;
     }
     case WM_APP_SHELF_IMAGE:
@@ -232,6 +233,11 @@ void Island::updateEdge() {
 }
 
 void Island::shutdown() {
+    appNameWriter_.waitIdle(std::chrono::milliseconds(250));
+    appNameWriter_.close();
+    snipJobs_.close();
+    zipJobs_.wait(std::chrono::milliseconds(1500));
+    zipJobs_.close();
     imageImporter_.cancel();
     if (!env_.cfg->theme().island.shelfPersist)
         for (const auto& item : shelf_) forgetItem(item);
@@ -418,6 +424,7 @@ void Island::forgetItem(const ShelfItem& item) {
     if (lastShelfPath_ == item.path) lastShelfPath_.clear();
     const auto key = L"file:" + item.path;
     iconCache_.erase(key);
+    iconUsed_.erase(key);
     iconTile_.erase(key);
     std::erase_if(iconWait_, [&](const auto& request) { return request.second == key; });
     if (!item.imageId.empty()) shelfimage::discard(shelfImages_, item.path, item.imageId);
@@ -573,23 +580,9 @@ void Island::shelfAction(int which) {
         // Сжатие большой папки — минуты: в своём потоке с COM (как в меню рабочего стола, DesktopMenu::runOp). В потоке
         // окон оно замораживало Dock и строку меню, и сторож зависаний перезапускал оболочку. Готовый архив — сообщением
         // окну полосы: оно живёт, пока жив остров
-        const HWND notify = edge_;
-        if (!notify) { // окна полосы нет (не создалось) — по-старому, на месте
-            const std::wstring zip = shellops::compress(paths);
-            if (!zip.empty()) {
-                shelfAdd({zip});
-                revealInExplorer(zip);
-            }
-            break;
-        }
-        std::thread([paths, notify] {
-            const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-            const std::wstring zip = shellops::compress(paths);
-            if (SUCCEEDED(co)) CoUninitialize();
-            if (zip.empty()) return;
-            auto* out = new std::wstring(zip);
-            if (!PostMessageW(notify, WM_APP_SHELF_ZIP, 0, (LPARAM)out)) delete out;
-        }).detach();
+        if (!zipJobs_.submit(edge_,WM_APP_SHELF_ZIP,[paths=std::move(paths)](std::wstring& zip) {
+                zip=shellops::compress(paths);
+            },2)) showHud(Hud::Info,0,false,lang::tr(L"Полка занята"),IslandIcon::Copy);
         break;
     }
     case 4: shelfRemove(sel); break;
@@ -795,65 +788,43 @@ bool Island::clipboardChanged() {
     const auto& t = env_.cfg->theme().island;
     if (!t.enabled || !t.screenshots) return false;
     // Снимок положили «Ножницы» (Win+Shift+S): владелец буфера — их процесс
-    DWORD pid = 0;
-    if (HWND owner = GetClipboardOwner()) GetWindowThreadProcessId(owner, &pid);
-    const std::wstring exe = pid ? exeOfPid(pid) : std::wstring();
-    if (exe != L"screenclippinghost.exe" && exe != L"snippingtool.exe") return false;
-    const ULONGLONG now = GetTickCount64();
-    if (now - lastShot_ < 1500) return false; // «Ножницы» кладут картинку в нескольких видах подряд
-    if (!IsClipboardFormatAvailable(CF_DIB) && !IsClipboardFormatAvailable(CF_DIBV5)) return false;
-    std::vector<uint8_t> dib;
-    for (int attempt = 0; attempt < 5 && dib.empty(); ++attempt) {
-        if (!OpenClipboard(edge_)) {
-            Sleep(20);
-            continue;
-        }
-        HANDLE h = GetClipboardData(CF_DIB);
-        if (h) {
-            if (const void* p = GlobalLock(h)) {
-                const SIZE_T n = GlobalSize(h);
-                dib.assign((const uint8_t*)p, (const uint8_t*)p + n);
-                GlobalUnlock(h);
+    const HWND owner=GetClipboardOwner();
+    DWORD pid=0;
+    if (!owner || !GetWindowThreadProcessId(owner,&pid)) return false;
+    const auto now=GetTickCount64();
+    if (now-lastShot_<1500 || snipJobs_.busy() || (!IsClipboardFormatAvailable(CF_DIB) && !IsClipboardFormatAvailable(CF_DIBV5))) return false;
+    const auto seq=GetClipboardSequenceNumber();
+    if (!snipJobs_.submit(edge_,WM_APP_SCREENSHOT,[owner,pid,seq](std::wstring& out) {
+        const auto exe=exeOfPid(pid);
+        if (exe!=L"screenclippinghost.exe" && exe!=L"snippingtool.exe") return;
+        UINT w=0,h=0;
+        std::vector<uint8_t> px;
+        for (int attempt=0;attempt<5 && px.empty();++attempt) {
+            if (seq!=GetClipboardSequenceNumber() || owner!=GetClipboardOwner()) return;
+            if (!OpenClipboard(nullptr)) {Sleep(20);continue;}
+            struct Close {~Close(){CloseClipboard();}} close;
+            if (seq!=GetClipboardSequenceNumber() || owner!=GetClipboardOwner()) return;
+            for (UINT format:{CF_DIB,CF_DIBV5}) {
+                HANDLE mem=GetClipboardData(format);
+                if (!mem) continue;
+                const auto* data=GlobalLock(mem);
+                if (!data) continue;
+                struct Unlock {HANDLE mem;~Unlock(){GlobalUnlock(mem);}} unlock{mem};
+                if (readClipboardBitmap(data,GlobalSize(mem),w,h,px)) break;
             }
         }
-        CloseClipboard();
-    }
-    if (dib.size() < sizeof(BITMAPINFOHEADER)) return false;
-    lastShot_ = now;
-    HWND notify = edge_;
-    // Файл снимка — в своём потоке: PNG во весь экран пишется десятки мс
-    std::thread([dib = std::move(dib), notify] {
-        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-        const auto* bi = reinterpret_cast<const BITMAPINFOHEADER*>(dib.data());
-        const int w = bi->biWidth, h = std::abs(bi->biHeight);
-        const bool bottomUp = bi->biHeight > 0;
-        const int bpp = bi->biBitCount;
-        size_t offset = bi->biSize + (bi->biCompression == BI_BITFIELDS && bi->biSize == sizeof(BITMAPINFOHEADER) ? 12 : 0) + bi->biClrUsed * 4;
-        const size_t stride = ((size_t)w * bpp + 31) / 32 * 4;
-        std::wstring out;
-        if (w > 0 && h > 0 && (bpp == 32 || bpp == 24) && offset + stride * h <= dib.size()) {
-            std::vector<uint8_t> px((size_t)w * h * 4);
-            for (int y = 0; y < h; ++y) {
-                const uint8_t* src = dib.data() + offset + stride * (bottomUp ? h - 1 - y : y);
-                uint8_t* dst = px.data() + (size_t)y * w * 4;
-                for (int x = 0; x < w; ++x) {
-                    dst[x * 4 + 0] = src[x * (bpp / 8) + 0];
-                    dst[x * 4 + 1] = src[x * (bpp / 8) + 1];
-                    dst[x * 4 + 2] = src[x * (bpp / 8) + 2];
-                    dst[x * 4 + 3] = 255;
-                }
-            }
-            // Имя — как у Mac: «Снимок экрана 2026-11-02 в 01.23.45»
+        if (!px.empty()) {
             SYSTEMTIME st;
             GetLocalTime(&st);
             wchar_t name[128];
             swprintf_s(name, lang::tr(L"Снимок экрана %04d-%02d-%02d в %02d.%02d.%02d.png").c_str(), st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute,
                        st.wSecond);
-            wchar_t temp[MAX_PATH];
-            GetTempPathW(MAX_PATH, temp);
+            wchar_t temp[MAX_PATH]{};
+            auto length=GetTempPathW(MAX_PATH,temp);
+            if (!length || length>=MAX_PATH) return;
             const std::wstring dir = std::wstring(temp) + L"TahoeShell";
             CreateDirectoryW(dir.c_str(), nullptr);
-            const std::wstring path = dir + L"\\" + name;
+            const auto path=dir+L"\\"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(seq)+L"-"+name;
             ComPtr<IWICImagingFactory> wic;
             ComPtr<IWICBitmap> bmp;
             ComPtr<IWICStream> stream;
@@ -869,9 +840,7 @@ bool Island::clipboardChanged() {
                 if (SUCCEEDED(frame->WriteSource(bmp.Get(), nullptr)) && SUCCEEDED(frame->Commit()) && SUCCEEDED(enc->Commit())) out = path;
             }
         }
-        if (!out.empty()) PostMessageW(notify, WM_APP_SCREENSHOT, 0, (LPARAM) new std::wstring(out));
-        CoUninitialize();
-    }).detach();
+    })) return false;
     return true;
 }
 
@@ -879,31 +848,13 @@ void Island::screenshotSaved(const std::wstring& path, bool ours, const std::wst
     // «Ножницы» сами сохраняют снимок в «Снимки экрана» — тогда на него и показываем (свой временный — запасной)
     std::wstring shown = path;
     shotWhere_ = ours ? where : std::wstring();
-    PWSTR dir = nullptr;
-    if (!ours && SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Screenshots, 0, nullptr, &dir))) {
-        WIN32_FIND_DATAW fd;
-        const std::wstring folder = dir;
-        HANDLE h = FindFirstFileW((folder + L"\\*.png").c_str(), &fd);
-        FILETIME newest{};
-        std::wstring best;
-        if (h != INVALID_HANDLE_VALUE) {
-            do {
-                if (CompareFileTime(&fd.ftLastWriteTime, &newest) > 0) {
-                    newest = fd.ftLastWriteTime;
-                    best = folder + L"\\" + fd.cFileName;
-                }
-            } while (FindNextFileW(h, &fd));
-            FindClose(h);
-        }
-        FILETIME nowFt;
-        GetSystemTimeAsFileTime(&nowFt);
-        const ULONGLONG age = ((ULONGLONG)nowFt.dwHighDateTime << 32 | nowFt.dwLowDateTime) - ((ULONGLONG)newest.dwHighDateTime << 32 | newest.dwLowDateTime);
-        if (!best.empty() && age < 10ull * 10000000ull) shown = best;
-    }
-    CoTaskMemFree(dir);
+    // Do not redirect a banner (especially "Delete") to an unrelated PNG
+    // that happened to appear in the Screenshots directory at the same time.
+    if (!ours) lastShot_=GetTickCount64();
     shotPath_ = shown;
     shotBitmap_.Reset();
-    if (svc_.icons) iconWait_[svc_.icons->request(L"thumb:" + path, 256)] = L"shot";
+    std::erase_if(iconWait_,[](const auto& r) { return r.second == L"shot"; });
+    if (svc_.icons) if (auto id = svc_.icons->request(L"thumb:" + path, 256)) iconWait_[id] = L"shot";
     Banner b;
     b.kind = BannerKind::Screenshot;
     b.path = shown;

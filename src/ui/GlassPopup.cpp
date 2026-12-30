@@ -61,7 +61,8 @@ LRESULT CALLBACK GlassPopup::hitProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
         if (msg == WM_SYSKEYDOWN) break;
         return 0;
     case WM_TIMER:
-        self->onTimer(wp);
+        if (wp==trimTimer) self->trimHidden();
+        else self->onTimer(wp);
         return 0;
     case WM_SETCURSOR:
         if (LOWORD(lp) == HTCLIENT) {
@@ -187,6 +188,35 @@ void GlassPopup::destroy() {
     for (auto& [bg, region] : regions_) bg->removeRegion(region);
     backdrop_ = nullptr;
     surface_.destroy();
+    releaseLayers();
+    trackingLeave_ = false;
+    systemMove_ = false;
+    if (hit_) {
+        KillTimer(hit_,trimTimer);
+        for (const wchar_t* prop : {kVisualWindowProp, kVisualMarginProp, kCornerRadiusProp, kCornerExponentProp}) RemovePropW(hit_, prop);
+    }
+    for (HWND w : {visual_, hit_})
+        if (w) DestroyWindow(w);
+    visual_ = hit_ = nullptr;
+    regions_.clear();
+}
+
+void GlassPopup::trimLater() {
+    // Keep a quick reopen cheap, reclaim full-screen layers after dismissal.
+    if (!open_ && hit_ && uint64_t(surface_.width())*surface_.height()>=128*1024 &&
+        !SetTimer(hit_,trimTimer,1500,nullptr)) trimHidden();
+}
+
+void GlassPopup::trimHidden() {
+    if (hit_) KillTimer(hit_,trimTimer);
+    if (open_ || showPending_ || !visual_ || IsWindowVisible(visual_) || !surface_.hwnd()) return;
+    releaseLayers();
+    surface_.setColorManagement(nullptr);
+    surface_.resize(1,1);
+}
+
+void GlassPopup::releaseLayers() {
+    displayTxOn_=false;
     cmDevice_.clear();
     cmInverse_.Reset();
     bgFlat_.Reset();
@@ -196,15 +226,6 @@ void GlassPopup::destroy() {
     bgOutBitmap_.Reset();
     bgMipSrv_.Reset();
     contentColor_ = {};
-    trackingLeave_ = false;
-    systemMove_ = false;
-    if (hit_) {
-        for (const wchar_t* prop : {kVisualWindowProp, kVisualMarginProp, kCornerRadiusProp, kCornerExponentProp}) RemovePropW(hit_, prop);
-    }
-    for (HWND w : {visual_, hit_})
-        if (w) DestroyWindow(w);
-    visual_ = hit_ = nullptr;
-    regions_.clear();
 }
 
 void GlassPopup::invalidate() {
@@ -214,6 +235,7 @@ void GlassPopup::invalidate() {
 
 void GlassPopup::show(const RECT& content, const MonitorInfo& monitor, Backdrop* backdrop) {
     ensureWindows();
+    if (hit_) KillTimer(hit_,trimTimer);
     monitor_ = monitor;
     scale_ = env_.cfg->scaleFor(monitor.scale);
     // Поле под тень — по самой большой тени из стилей, которыми рисуют всплывающие окна
@@ -342,7 +364,7 @@ void GlassPopup::hide(bool animated) {
     updateWatch();
     if (hit_) ShowWindow(hit_, SW_HIDE);
     if (GetCapture() == hit_) ReleaseCapture();
-    if (animated) {
+    if (animated && visual_ && IsWindowVisible(visual_)) {
         appear_.setTarget(0.0, closeSpring ? *closeSpring : env_.cfg->motion().controlCenter.close);
     } else {
         // Сразу и без анимации: окно прячется тут же, а не в следующем кадре — его может тут же открыть снова в другом месте
@@ -350,6 +372,7 @@ void GlassPopup::hide(bool animated) {
         appear_.snap(0);
         if (visual_) ShowWindow(visual_, SW_HIDE);
         if (backdrop_ && regions_.count(backdrop_)) backdrop_->setRegionRect(regions_[backdrop_], RECT{});
+        trimLater();
     }
     invalidate();
     if (onHidden) onHidden();
@@ -469,6 +492,7 @@ bool GlassPopup::tick(double dt) {
     if (!open_ && appear_.resting() && appear_.value() <= 0.002 && visual_ && IsWindowVisible(visual_)) {
         ShowWindow(visual_, SW_HIDE);
         if (backdrop_ && regions_.count(backdrop_)) backdrop_->setRegionRect(regions_[backdrop_], RECT{});
+        trimLater();
     }
     if (content || (moved && composedScale <= 0)) dirty_ = true;
     return moved || content;

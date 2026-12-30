@@ -46,36 +46,52 @@ public:
     void run(std::function<void()> job) {
         std::lock_guard lock(m_);
         jobs_.push_back(std::move(job));
-        const ULONGLONG now = GetTickCount64();
-        bool available = false;
-        for (ULONGLONG since : busy_) available |= since == 0 || now - since < kStuckMs;
+        wake();
+    }
+    bool congested() {
+        std::lock_guard lock(m_);
+        if (!jobs_.empty()) wake();
+        return jobs_.size()>=12;
+    }
+private:
+    static constexpr ULONGLONG kStuckMs = 2000, kRetired = ~0ull;
+    explicit CaptureWorker(const wchar_t* name) : name_(name) {}
+    void wake() {
+        const auto now=GetTickCount64();
+        bool available=false;
+        for (auto busy : busy_) if (busy!=kRetired && (!busy || now-busy<kStuckMs)) available=true;
         if (!available) {
-            const size_t id = busy_.size();
-            busy_.push_back(0);
-            std::thread([this, id] { loop(id); }).detach();
+            size_t id=0;
+            while (id<busy_.size() && busy_[id]!=kRetired) ++id;
+            if (id<3) {
+                if (id==busy_.size()) busy_.push_back(0);
+                else busy_[id]=0;
+                try { std::thread([this,id]{ loop(id); }).detach(); }
+                catch (...) { busy_[id]=kRetired; }
+            }
         }
         cv_.notify_one();
     }
-
-private:
-    static constexpr ULONGLONG kStuckMs = 2000;
-    explicit CaptureWorker(const wchar_t* name) : name_(name) {}
     void loop(size_t id) {
         SetThreadDescription(GetCurrentThread(), name_);
-        winrt::init_apartment(winrt::apartment_type::multi_threaded);
+        const auto hr=RoInitialize(RO_INIT_MULTITHREADED);
         for (;;) {
             std::function<void()> j;
             {
                 std::unique_lock lock(m_);
-                busy_[id] = 0;
-                cv_.wait(lock, [&] { return !jobs_.empty(); });
+                busy_[id]=0;
+                if (!cv_.wait_for(lock,std::chrono::seconds(12),[&]{return !jobs_.empty();})) {
+                    busy_[id]=kRetired;
+                    break;
+                }
                 j = std::move(jobs_.front());
                 jobs_.pop_front();
                 busy_[id] = GetTickCount64();
             }
-            j();
-            j = nullptr; // последние ссылки (и их освобождение) — тоже здесь
+            try { j(); } catch (...) { TLOG("wincapture: background task failed"); }
+            j=nullptr;
         }
+        if (SUCCEEDED(hr)) RoUninitialize();
     }
     const wchar_t* name_;
     std::mutex m_;
@@ -92,6 +108,8 @@ private:
 // рисует сначала пустой фон, потом содержимое; потерялось содержимое, а окно больше не менялось — последним кадром так и
 // оставался пустой фон, и «Джинн» сворачивал серый прямоугольник (видео пользователя, Discord). Теперь кадры из пула
 // забирает сам поток кадров (FrameArrived), оставляя только самый свежий, — третий буфер всегда свободен для следующего
+void retireCapture(std::function<void()> job) { CaptureWorker::closer().run(std::move(job)); }
+
 constexpr int32_t kBuffers = 3;
 
 namespace {
@@ -104,6 +122,7 @@ struct Inbox {
     winrt::Windows::Graphics::SizeInt32 poolSize{};   // под какой размер сейчас буферы пула
     std::vector<RECT> dirty;                          // что изменилось с прошлого забора (экранные координаты)
     bool allDirty = false, resized = false;
+    std::shared_ptr<std::atomic<bool>> retired;
     bool closed = false; // захват остановлен — кадры больше не брать
     // Не меняются после запуска
     HWND hwnd = nullptr, notify = nullptr;
@@ -116,18 +135,26 @@ struct Inbox {
 };
 
 void onFrameArrived(Inbox& in, const wgc::Direct3D11CaptureFramePool& pool) {
+    if (*in.retired || !pool) return;
     ++g_stats.captureFrames;
     {
         std::lock_guard lock(in.m);
-        if (in.closed) return;
+        if (in.closed || *in.retired) return;
         RECT origin{};
         GetWindowRect(in.hwnd, &origin);
         OffsetRect(&origin, in.originX.load(), in.originY.load());
         try {
-            while (auto f = pool.TryGetNextFrame()) {
+            for (int n=0;n<kBuffers && !*in.retired;++n) {
+                auto f=pool.TryGetNextFrame();
+                if (!f) break;
+                auto size=f.ContentSize();
+                if (size.Width<1 || size.Height<1 || size.Width>16384 || size.Height>16384 ||
+                    uint64_t(size.Width)*size.Height>48'000'000) { f.Close(); continue; }
                 if (in.dirtySupported && !in.allDirty) {
                     try {
-                        for (auto&& d : f.DirtyRegions()) {
+                        const auto changed = f.DirtyRegions();
+                        if (!changed) throw winrt::hresult_error(E_POINTER);
+                        for (auto&& d : changed) {
                             if (in.dirty.size() == kMaxDirty) {
                                 in.allDirty = true;
                                 in.dirty.clear();
@@ -143,12 +170,12 @@ void onFrameArrived(Inbox& in, const wgc::Direct3D11CaptureFramePool& pool) {
                 }
                 if (in.latest) in.latest.Close(); // буфер — следующему кадру
                 in.latest = f;
-                in.latestSize = f.ContentSize();
+                in.latestSize = size;
             }
             // Окно изменило размер: буферы — под новый (этот кадр ещё в буфере старого размера)
-            if (in.latest && (in.latestSize.Width != in.poolSize.Width || in.latestSize.Height != in.poolSize.Height)) {
+            if (!*in.retired && in.latest && (in.latestSize.Width != in.poolSize.Width || in.latestSize.Height != in.poolSize.Height)) {
+                pool.Recreate(in.device, wdx::DirectXPixelFormat::B8G8R8A8UIntNormalized, kBuffers, in.latestSize);
                 in.poolSize = in.latestSize;
-                pool.Recreate(in.device, wdx::DirectXPixelFormat::B8G8R8A8UIntNormalized, kBuffers, in.poolSize);
                 in.allDirty = true;
                 in.resized = true;
             }
@@ -156,13 +183,12 @@ void onFrameArrived(Inbox& in, const wgc::Direct3D11CaptureFramePool& pool) {
             TLOG("wincapture: frame of %p failed 0x%08x", (void*)in.hwnd, (unsigned)e.code());
         }
     }
-    if (!in.posted.exchange(true)) PostMessageW(in.notify, WM_APP_WINCAPTURE, in.tag, 0);
+    if (!*in.retired && !in.posted.exchange(true) && !PostMessageW(in.notify,WM_APP_WINCAPTURE,in.tag,0)) in.posted=false;
 }
 
 } // namespace
 
 struct WindowCapture::Impl {
-    Device* dev = nullptr;
     wdx::Direct3D11::IDirect3DDevice winrtDevice{nullptr};
     wgc::GraphicsCaptureItem item{nullptr};
     wgc::Direct3D11CaptureFramePool pool{nullptr};
@@ -205,8 +231,10 @@ POINT captureOrigin(HWND hwnd, const RECT& windowRect, const RECT& visible) {
 WindowCapture::WindowCapture(HWND hwnd) : impl_(std::make_unique<Impl>()), hwnd_(hwnd) {}
 WindowCapture::~WindowCapture() { stop(); }
 
-bool WindowCapture::start(Device& dev, HWND hwnd, HWND notify, WPARAM tag, int minIntervalMs) {
-    const bool ok = begin(dev, hwnd, notify, tag, minIntervalMs);
+bool WindowCapture::startOn(IDXGIDevice* dev, HWND hwnd, HWND notify, WPARAM tag, int minIntervalMs) {
+    bool ok=false;
+    try { if (dev && !*retired_) ok=begin(dev,hwnd,notify,tag,minIntervalMs); }
+    catch (...) { ok=false; }
     startResult_ = ok ? 1 : -1;
     return ok;
 }
@@ -221,17 +249,19 @@ RECT visibleFrame(HWND hwnd, const RECT& windowRect) {
     return vis;
 }
 
-bool WindowCapture::begin(Device& dev, HWND hwnd, HWND notify, WPARAM tag, int minIntervalMs) {
+bool WindowCapture::begin(IDXGIDevice* dev, HWND hwnd, HWND notify, WPARAM tag, int minIntervalMs) {
     auto& s = *impl_;
     if (hwnd_ != hwnd) hwnd_ = hwnd; // поток окон читает window(), пока захват запускается в фоне — заранее задан тем же
-    s.dev = &dev;
     auto in = std::make_shared<Inbox>();
+    interval_=minIntervalMs;
+    in->retired=retired_;
     in->hwnd = hwnd;
     in->notify = notify;
     in->tag = tag;
     try {
         winrt::com_ptr<::IInspectable> insp;
-        winrt::check_hresult(CreateDirect3D11DeviceFromDXGIDevice(dev.dxgi.Get(), insp.put()));
+        winrt::check_hresult(CreateDirect3D11DeviceFromDXGIDevice(dev, insp.put()));
+        if (!insp || *retired_) return false;
         s.winrtDevice = insp.as<wdx::Direct3D11::IDirect3DDevice>();
         auto interop = winrt::get_activation_factory<wgc::GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
         // Окно ввода оболочки пустое — снимаем его визуальное окно (тот же прямоугольник; GlassPopup)
@@ -244,13 +274,17 @@ bool WindowCapture::begin(Device& dev, HWND hwnd, HWND notify, WPARAM tag, int m
             return false;
         }
         winrt::check_hresult(interop->CreateForWindow(source, winrt::guid_of<wgc::GraphicsCaptureItem>(), winrt::put_abi(s.item)));
+        if (!s.item || *retired_) return false;
         s.size = s.item.Size();
-        if (s.size.Width <= 0 || s.size.Height <= 0) return false;
+        if (s.size.Width<=0 || s.size.Height<=0 || s.size.Width>16384 || s.size.Height>16384 ||
+            uint64_t(s.size.Width)*s.size.Height>48'000'000) return false;
         in->device = s.winrtDevice;
         in->poolSize = s.size;
         s.pool = wgc::Direct3D11CaptureFramePool::CreateFreeThreaded(s.winrtDevice, wdx::DirectXPixelFormat::B8G8R8A8UIntNormalized, kBuffers,
                                                                        s.size);
+        if (!s.pool || *retired_) return false;
         s.session = s.pool.CreateCaptureSession(s.item);
+        if (!s.session || *retired_) return false;
         try { s.session.IsCursorCaptureEnabled(false); } catch (...) {}
         try { s.session.IsBorderRequired(false); } catch (...) {}
         if (minIntervalMs > 0) {
@@ -266,6 +300,7 @@ bool WindowCapture::begin(Device& dev, HWND hwnd, HWND notify, WPARAM tag, int m
         }
         s.inbox = in;
         s.frameToken = s.pool.FrameArrived([in](const wgc::Direct3D11CaptureFramePool& pool, auto&&) { onFrameArrived(*in, pool); });
+        if (*retired_) return false;
         s.session.StartCapture();
         return true;
     } catch (const winrt::hresult_error& e) {
@@ -276,22 +311,21 @@ bool WindowCapture::begin(Device& dev, HWND hwnd, HWND notify, WPARAM tag, int m
 }
 
 void WindowCapture::stop() {
+    retire();
     auto& s = *impl_;
-    wgc::Direct3D11CaptureFrame waiting{nullptr};
-    if (s.inbox) {
-        std::lock_guard lock(s.inbox->m);
-        s.inbox->closed = true; // обработчик, который уже идёт, кадров больше не возьмёт
-        waiting = std::move(s.inbox->latest);
-        s.inbox->latest = nullptr;
-    }
-    try {
-        if (s.pool) s.pool.FrameArrived(s.frameToken); // кадры больше не приходят — сразу, здесь
-    } catch (...) {}
+    // The callback can be waiting for a driver in Recreate(). Never join it
+    // while processing a window message. Retirement prevents new callbacks.
     s.currentTex.Reset();
-    // Сами Close() — в фоне (см. CaptureWorker): поток окон не ждёт системы
-    if (s.current || waiting || s.session || s.pool || s.item)
-        CaptureWorker::closer().run([frame = std::move(s.current), waiting = std::move(waiting), session = std::move(s.session),
-                                     pool = std::move(s.pool), item = std::move(s.item)] {
+    if (s.current || s.session || s.pool || s.item || s.inbox)
+        CaptureWorker::closer().run([frame=std::move(s.current), in=std::move(s.inbox), token=s.frameToken,
+                                    session=std::move(s.session), pool=std::move(s.pool), item=std::move(s.item)] {
+            try { if (pool && token.value) pool.FrameArrived(token); } catch (...) {}
+            wgc::Direct3D11CaptureFrame waiting{nullptr};
+            if (in) {
+                std::lock_guard lock(in->m);
+                in->closed=true;
+                waiting=std::move(in->latest);
+            }
             try { if (frame) frame.Close(); } catch (...) {}
             try { if (waiting) waiting.Close(); } catch (...) {}
             try { if (session) session.Close(); } catch (...) {}
@@ -309,13 +343,15 @@ bool WindowCapture::fetch() {
     if (!s.inbox) return false;
     Inbox& in = *s.inbox;
     in.posted = false;
+    winrt::Windows::Graphics::SizeInt32 content{};
     wgc::Direct3D11CaptureFrame latest{nullptr};
     {
-        std::lock_guard lock(in.m);
-        if (!in.latest) return false;
+        // If a new frame is still being delivered the writer will post again.
+        std::unique_lock lock(in.m,std::try_to_lock);
+        if (!lock || !in.latest) return false;
         latest = std::move(in.latest);
         in.latest = nullptr;
-        s.size = in.latestSize;
+        content = in.latestSize;
         allDirty_ |= in.allDirty || dirty_.size() + in.dirty.size() > kMaxDirty;
         if (allDirty_) dirty_.clear();
         else dirty_.insert(dirty_.end(), in.dirty.begin(), in.dirty.end());
@@ -323,11 +359,27 @@ bool WindowCapture::fetch() {
         resized_ |= in.resized;
         in.allDirty = in.resized = false;
     }
-    if (s.size.Width != shiftFor_.cx || s.size.Height != shiftFor_.cy) updateShift();
     try {
         ComPtr<ID3D11Texture2D> tex;
-        auto access = latest.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>();
+        auto surface=latest.Surface();
+        if (!surface) throw winrt::hresult_error(E_POINTER);
+        auto access = surface.as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>();
+        if (!access) throw winrt::hresult_error(E_POINTER);
         winrt::check_hresult(access->GetInterface(IID_PPV_ARGS(tex.GetAddressOf())));
+        if (!tex) throw winrt::hresult_error(E_POINTER);
+        D3D11_TEXTURE2D_DESC desc{};
+        tex->GetDesc(&desc);
+        if ((UINT)content.Width>desc.Width || (UINT)content.Height>desc.Height) {
+            // Do not describe a clipped texture as if it had the new size.
+            // A static window may never invalidate itself after Recreate.
+            clippedAt_=GetTickCount64();
+            latest.Close();
+            return false;
+        }
+        if (clippedAt_) allDirty_=resized_=true;
+        clippedAt_=0;
+        s.size=content;
+        if (s.size.Width!=shiftFor_.cx || s.size.Height!=shiftFor_.cy) updateShift();
         if (s.current) s.current.Close();
         s.current = latest;
         s.currentTex = std::move(tex);
@@ -364,7 +416,35 @@ SIZE WindowCapture::size() const { return SIZE{impl_->size.Width, impl_->size.He
 
 // ───────────────────────────── набор ─────────────────────────────
 
+uint64_t WindowCaptures::estimatedBytes() const {
+    uint64_t total=0;
+    for (auto& capture: captures_) {
+        const auto s=capture->size();
+        if (s.cx>0 && s.cy>0) total+=uint64_t(s.cx)*s.cy*4*kBuffers;
+    }
+    return total;
+}
+
+void WindowCaptures::suspend(bool on) {
+    if (on==suspended_) return;
+    suspended_=on;
+    if (!on) return;
+    if (pruneTimer_ && pruneDue_) KillTimer(notify_,pruneTimer_);
+    pruneDue_=0;
+    for (auto& job:starting_) job->retire();
+    for (auto& live:captures_) live->retire();
+    starting_.clear();
+    pending_.clear();
+    captures_.clear();
+    graveyard_.clear();
+    lastWanted_.clear();
+    kept_.clear();
+    failedAt_.clear();
+    servicePosted_=false;
+}
+
 void WindowCaptures::init(Device& dev, HWND notify, UINT_PTR pruneTimer) {
+    suspended_=false;
     dev_ = &dev;
     notify_ = notify;
     pruneTimer_ = pruneTimer;
@@ -381,6 +461,8 @@ bool WindowCaptures::takePruneTimer(UINT_PTR id) {
     if (!pruneTimer_ || id != pruneTimer_) return false;
     KillTimer(notify_, pruneTimer_);
     pruneDue_ = 0;
+    if (!starting_.empty() || !graveyard_.empty() || !pending_.empty() ||
+        std::any_of(captures_.begin(),captures_.end(),[](auto& c){return c->clippedAt_!=0;})) postService();
     return true;
 }
 
@@ -397,12 +479,13 @@ bool WindowCaptures::pendingFor(HWND hwnd) const {
 
 void WindowCaptures::postService() {
     if (servicePosted_ || !notify_) return;
-    servicePosted_ = true;
-    PostMessageW(notify_, WM_APP_WINCAPTURE, kService, 0);
+    servicePosted_=!!PostMessageW(notify_,WM_APP_WINCAPTURE,kService,0);
+    if (!servicePosted_) requestPrune(50);
 }
 
 void WindowCaptures::want(HWND hwnd, int minIntervalMs) {
-    if (!dev_ || !hwnd) return;
+    if (!dev_ || !hwnd || suspended_) return;
+    if (pending_.size()>=48 && !get(hwnd)) return;
     lastWanted_[hwnd] = GetTickCount64();
     if (get(hwnd) || pendingFor(hwnd)) return;
     if (auto it = failedAt_.find(hwnd); it != failedAt_.end() && GetTickCount64() - it->second < 1000) return;
@@ -413,7 +496,7 @@ void WindowCaptures::want(HWND hwnd, int minIntervalMs) {
 
 void WindowCaptures::retry(HWND hwnd) {
     failedAt_.erase(hwnd);
-    if (!dev_ || !hwnd || !lastWanted_.count(hwnd) || get(hwnd) || pendingFor(hwnd)) return; // не нужен, идёт или запускается
+    if (!dev_ || !hwnd || suspended_ || pending_.size()>=48 || !lastWanted_.count(hwnd) || get(hwnd) || pendingFor(hwnd)) return; // не нужен, идёт или запускается
     pending_.push_back(Pending{hwnd, 0});
     postService();
 }
@@ -421,6 +504,10 @@ void WindowCaptures::retry(HWND hwnd) {
 void WindowCaptures::release(HWND hwnd) {
     kept_.erase(std::remove(kept_.begin(), kept_.end(), hwnd), kept_.end());
     lastWanted_.erase(hwnd);
+    failedAt_.erase(hwnd);
+    for (auto& c:starting_) if (c->window()==hwnd) c->retire();
+    starting_.erase(std::remove_if(starting_.begin(),starting_.end(),
+        [&](const auto& c){return c->window()==hwnd;}),starting_.end());
     pending_.erase(std::remove_if(pending_.begin(), pending_.end(), [&](const Pending& p) { return p.hwnd == hwnd; }), pending_.end());
     for (size_t i = 0; i < captures_.size(); ++i)
         if (captures_[i]->window() == hwnd) {
@@ -432,6 +519,7 @@ void WindowCaptures::release(HWND hwnd) {
 }
 
 void WindowCaptures::prune(const std::vector<HWND>& keep) {
+    if (suspended_) return;
     const ULONGLONG now = GetTickCount64();
     // [M] Срок — с того мига, как окно стало не нужно, а не с последнего вызова: prune() зовут по событиям, и у активного
     // окна, которое долго ничего не меняло, «последний раз нужен» — давно. Его сворачивают — активным становится другое,
@@ -439,6 +527,9 @@ void WindowCaptures::prune(const std::vector<HWND>& keep) {
     for (HWND h : kept_)
         if (std::find(keep.begin(), keep.end(), h) == keep.end()) lastWanted_[h] = now;
     kept_ = keep;
+    // При быстром переключении не держим десятки полных окон ещё 1,5 с.
+    // Короткий запас нужен «Джинну» и скрытию в трей, живые потребители сохраняются.
+    const auto grace = captures_.size()>6 || estimatedBytes()>(192ull<<20) ? 320ull : kGraceMs; // normally keep a warm frame
     for (HWND h : keep) lastWanted_[h] = now;
     // Ненужные захваты не закрываем сразу: у свернувшегося окна последний кадр ещё понадобится
     // (миниатюра и «Джинн»), а HSHELL_GETMINRECT может прийти и после смены активного окна
@@ -446,7 +537,8 @@ void WindowCaptures::prune(const std::vector<HWND>& keep) {
         HWND h = captures_[i]->window();
         auto lw = lastWanted_.find(h);
         const bool gone = !IsWindow(h);
-        const bool expired = lw == lastWanted_.end() || now - lw->second >= kGraceMs;
+        const bool expired=lw==lastWanted_.end() || now-lw->second>=grace ||
+            (conserve_ && std::find(keep.begin(),keep.end(),h)==keep.end());
         if (gone || expired) {
             graveyard_.push_back(std::move(captures_[i]));
             captures_.erase(captures_.begin() + i);
@@ -455,7 +547,7 @@ void WindowCaptures::prune(const std::vector<HWND>& keep) {
             // Даже если новые события окон не придут, по окончании запаса ещё раз спросим,
             // нужен ли кадр. Запуск и остановка WGC по-прежнему только через service().
             if (std::find(keep.begin(), keep.end(), h) == keep.end())
-                requestPrune((UINT)(kGraceMs - (now - lw->second)));
+                requestPrune((UINT)(grace - (now - lw->second)));
             ++i;
         }
     }
@@ -466,13 +558,14 @@ void WindowCaptures::prune(const std::vector<HWND>& keep) {
                                   }),
                    pending_.end());
     for (auto it = lastWanted_.begin(); it != lastWanted_.end();)
-        it = IsWindow(it->first) ? std::next(it) : lastWanted_.erase(it);
+        it = IsWindow(it->first) && now-it->second<kGraceMs ? std::next(it) : lastWanted_.erase(it);
     for (auto it = failedAt_.begin(); it != failedAt_.end();)
-        it = IsWindow(it->first) ? std::next(it) : failedAt_.erase(it);
+        it = IsWindow(it->first) && now-it->second<1000 ? std::next(it) : failedAt_.erase(it);
 }
 
 void WindowCaptures::service() {
     servicePosted_ = false;
+    if (suspended_ || !dev_) return;
     if (servicing_) {
         // Мы уже внутри service() ниже по стеку (сообщение пришло, пока система отвечала) — повторим потом
         postService();
@@ -480,6 +573,27 @@ void WindowCaptures::service() {
     }
     servicing_ = true;
     bool started = false;
+    const auto now=GetTickCount64();
+    // Avoid restarting continuously during an interactive resize. Only a
+    // clipped frame that stayed unchanged for 140 ms may need a second pool.
+    for (auto& live:captures_) {
+        const HWND h=live->window();
+        if (!live->clippedAt_ || !IsWindowVisible(h) || IsIconic(h) ||
+            !lastWanted_.count(h) || pendingFor(h)) continue;
+        const auto due=std::max(live->clippedAt_+140,live->retryAt_);
+        if (now<due) {requestPrune(UINT(due-now));continue;}
+        if (starting_.size()>=4 || CaptureWorker::closer().congested() || CaptureWorker::starter().congested()) {
+            requestPrune(250);break;
+        }
+        live->retryAt_=now+2000;
+        auto c=std::make_shared<WindowCapture>(h);
+        c->replacementDeadline_=now+1200;
+        starting_.push_back(c);
+        CaptureWorker::starter().run([c,device=dev_->dxgi,h,notify=notify_,interval=live->interval_] {
+            c->startOn(device.Get(),h,notify,kFrames,interval);
+            if (!*c->retired_) PostMessageW(notify,WM_APP_WINCAPTURE,kService,0);
+        });
+    }
     // Запущенные в фоне — в работу; ставшие ненужными, пока запускались (release, окно закрыли), — на остановку
     for (size_t i = 0; i < starting_.size();) {
         const int result = starting_[i]->startResult();
@@ -487,11 +601,33 @@ void WindowCaptures::service() {
             ++i;
             continue;
         }
-        std::unique_ptr<WindowCapture> c = std::move(starting_[i]);
+        auto& job=starting_[i];
+        if (job->replacementDeadline_) {
+            auto old=std::find_if(captures_.begin(),captures_.end(),
+                [&](auto& live){return live->window()==job->window();});
+            if (result>0 && old!=captures_.end() && (*old)->clippedAt_ && lastWanted_.count(job->window())) {
+                if (job->fetch()) {
+                    job->resized_=job->allDirty_=true;
+                    job->frames_+=(*old)->frames_;
+                    graveyard_.push_back(std::move(*old));
+                    *old=std::move(job);
+                    started=true;
+                    PostMessageW(notify_,WM_APP_WINCAPTURE,kFrames,0);
+                } else if (now<job->replacementDeadline_) {
+                    ++i;
+                    requestPrune(40);
+                    continue;
+                } else requestPrune(1200);
+            } else if (result<0) requestPrune(2000);
+            starting_.erase(starting_.begin()+i);
+            continue;
+        }
+        auto c = std::move(starting_[i]);
         starting_.erase(starting_.begin() + i);
         const HWND h = c->window();
         if (result < 0) {
             // закрывать нечего — start() убрал за собой
+            if (!lastWanted_.count(h)) continue;
             if (!c->sourceHidden()) {
                 failedAt_[h] = GetTickCount64();
                 continue;
@@ -499,7 +635,7 @@ void WindowCaptures::service() {
             // Окно оболочки ждало первый кадр — не ошибка: снимать, когда выйдет на экран (retry). Уже вышло, пока
             // запускались, — сразу ещё раз
             const HWND v = (HWND)GetPropW(h, kVisualWindowProp);
-            if (v && IsWindowVisible(v) && lastWanted_.count(h)) pending_.push_back(Pending{h, 0});
+            if (v && IsWindowVisible(v) && lastWanted_.count(h) && pending_.size()<48) pending_.push_back(Pending{h, 0});
             continue;
         }
         failedAt_.erase(h);
@@ -507,14 +643,16 @@ void WindowCaptures::service() {
             graveyard_.push_back(std::move(c));
             continue;
         }
+        // The first FrameArrived can precede StartCapture's return.
         captures_.push_back(std::move(c));
+        PostMessageW(notify_,WM_APP_WINCAPTURE,kFrames,0);
         TLOG("wincapture: started %p (%zu active)", (void*)h, captures_.size());
         started = true;
     }
     for (int step = 0; step < 32; ++step) {
         if (!graveyard_.empty()) {
             // Сначала вынимаем из списка, потом закрываем: Close() может прокачать сообщения
-            std::unique_ptr<WindowCapture> dead = std::move(graveyard_.back());
+            auto dead = std::move(graveyard_.back());
             graveyard_.pop_back();
             const HWND h = dead->window();
             dead.reset();
@@ -522,23 +660,28 @@ void WindowCaptures::service() {
             continue;
         }
         if (!pending_.empty()) {
+            if (starting_.size()>=4 || CaptureWorker::closer().congested() || CaptureWorker::starter().congested()) break;
             const Pending p = pending_.front();
             pending_.erase(pending_.begin());
             if (!IsWindow(p.hwnd) || get(p.hwnd) || pendingFor(p.hwnd)) continue;
             // Запуск — в фоне; запущенный вернётся сюда (service по kService из фонового потока)
-            auto c = std::make_unique<WindowCapture>(p.hwnd);
-            WindowCapture* raw = c.get();
-            starting_.push_back(std::move(c));
-            CaptureWorker::starter().run([raw, dev = dev_, hwnd = p.hwnd, notify = notify_, interval = p.minIntervalMs] {
-                raw->start(*dev, hwnd, notify, kFrames, interval);
-                PostMessageW(notify, WM_APP_WINCAPTURE, kService, 0);
+            auto c = std::make_shared<WindowCapture>(p.hwnd);
+            starting_.push_back(c);
+            CaptureWorker::starter().run([c, device=dev_->dxgi, hwnd=p.hwnd, notify=notify_, interval=p.minIntervalMs] {
+                c->startOn(device.Get(),hwnd,notify,kFrames,interval);
+                if (!*c->retired_) PostMessageW(notify,WM_APP_WINCAPTURE,kService,0);
             });
             continue;
         }
         break;
     }
     servicing_ = false;
-    if (!pending_.empty() || !graveyard_.empty()) postService();
+    if (!graveyard_.empty()) postService();
+    if (!starting_.empty() || !pending_.empty()) {
+        CaptureWorker::starter().congested();
+        CaptureWorker::closer().congested();
+        requestPrune(pending_.empty() ? 1500 : 320);
+    }
     if (started) {
         // В том числе если запуск задержался и предыдущий будильник уже прошёл.
         requestPrune((UINT)kGraceMs);
@@ -548,7 +691,11 @@ void WindowCaptures::service() {
 
 bool WindowCaptures::fetchAll() {
     bool any = false;
-    for (size_t i = 0; i < captures_.size(); ++i) any |= captures_[i]->fetch();
+    for (auto& c:captures_) {
+        any |= c->fetch();
+        if (c->clippedAt_) requestPrune(140);
+    }
+    for (auto& c:starting_) if (c->replacementDeadline_ && c->startResult()!=0) { postService(); break; }
     return any;
 }
 
@@ -563,28 +710,12 @@ void WindowCaptures::clearDirty() {
 }
 
 void WindowCaptures::stopAll() {
-    if (pruneTimer_ && pruneDue_) KillTimer(notify_, pruneTimer_);
-    pruneTimer_ = 0;
-    pruneDue_ = 0;
-    // Сначала из списков, потом закрываем (см. service)
-    auto live = std::move(captures_);
-    auto dead = std::move(graveyard_);
-    auto starting = std::move(starting_);
-    captures_.clear();
-    graveyard_.clear();
-    starting_.clear();
-    pending_.clear();
-    live.clear();
-    dead.clear();
-    // Запускающиеся — дождаться фонового потока (обычно миллисекунды); не вернулся за kStartWaitMs — оставить ему: объект
-    // не освобождаем, раз фоновый поток ещё пишет в него
-    constexpr ULONGLONG kStartWaitMs = 2000;
-    const ULONGLONG until = GetTickCount64() + kStartWaitMs;
-    for (auto& c : starting) {
-        while (c->startResult() == 0 && GetTickCount64() < until) Sleep(1);
-        if (c->startResult() == 0) (void)c.release();
-    }
-    starting.clear();
+    // Запускающий поток сам владеет захватом и COM-ссылкой DXGI. Он может
+    // закончить после разрушения окна без утечки и без обращения к Device.
+    suspend(true);
+    pruneTimer_=0;
+    dev_=nullptr;
+    notify_=nullptr;
 }
 
 void downscaleBGRA(const uint8_t* src, size_t pitch, int w, int h, int maxSide, IconImage& out, bool opaque) {
@@ -640,12 +771,37 @@ static RECT frameCrop(const WindowCapture& c, const D3D11_TEXTURE2D_DESC& d, con
     return r;
 }
 
+ComPtr<ID3D11Texture2D> WindowCaptures::stillFrame(HWND hwnd,const RECT& window,const RECT& visible) const {
+    // Последний кадр, который уже принял UI. Без нового захвата, ожидания GPU, чтения на ЦП или mip-цепочки.
+    auto c=get(hwnd);
+    if (!dev_ || !c || !c->texture() || !c->frameCount()) return {};
+    auto tex=c->texture();
+    D3D11_TEXTURE2D_DESC d{};
+    tex->GetDesc(&d);
+    if (!d.Width || !d.Height || d.Format!=DXGI_FORMAT_B8G8R8A8_UNORM || d.SampleDesc.Count!=1) return {};
+    const RECT crop=frameCrop(*c,d,window,visible,visible);
+    d.Width=crop.right-crop.left;
+    d.Height=crop.bottom-crop.top;
+    if (std::abs((LONG)d.Width-(visible.right-visible.left))>3 ||
+        std::abs((LONG)d.Height-(visible.bottom-visible.top))>3 || uint64_t(d.Width)*d.Height>12'000'000) return {};
+    d.Usage=D3D11_USAGE_DEFAULT;
+    d.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+    d.CPUAccessFlags=d.MiscFlags=0;
+    d.MipLevels=d.ArraySize=1;
+    ComPtr<ID3D11Texture2D> out;
+    if (FAILED(dev_->d3d->CreateTexture2D(&d,nullptr,&out))) return {};
+    const D3D11_BOX box{(UINT)crop.left,(UINT)crop.top,0,(UINT)crop.right,(UINT)crop.bottom,1};
+    dev_->ctx->CopySubresourceRegion(out.Get(),0,0,0,0,tex,0,&box);
+    return out;
+}
+
 bool WindowCaptures::copyFrame(HWND hwnd, const RECT& windowRect, const RECT& visible, const RECT& part, ComPtr<ID3D11Texture2D>& out,
                                RECT& crop) {
     WindowCapture* c = get(hwnd);
     if (!c || !c->texture()) return false;
     c->fetch();
     ID3D11Texture2D* tex = c->texture();
+    if (!tex) return false;
     D3D11_TEXTURE2D_DESC d{};
     tex->GetDesc(&d);
     const D3D11_TEXTURE2D_DESC src = d;

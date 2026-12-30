@@ -201,6 +201,7 @@ public:
     // Анимации Windows у окна уже выключены: активное окно (armMinimize) или его картинка ждёт на месте
     bool transitionsOff(HWND w) const { return w && (genie_.armed() == w || genie_.prepared() == w); }
     bool genieActive() const { return genie_.active(); }
+    void releaseFrameCache();
     // Нажали у правого верхнего угла активного окна, не по кнопкам Windows (HTCLIENT): может быть кнопка «Свернуть»,
     // которую программа рисует сама. Картинка окна — под ним (GenieEffect::underlay), и её не перерисовывать до
     // сворачивания (Steam закрашивает окно чёрным, едва нажали его «Свернуть»). endUnderlay — не свернули (App, после
@@ -402,8 +403,6 @@ private:
     static inline std::vector<HWND> unhidden_; // только что вернулись из скрытых — анимации Windows у них ещё выключены
     void restoreHiddenAnimations();
     void buildDividerTile(DockItem& item); // картинка своего разделителя для перетаскивания
-    void precaptureWindow(HWND hwnd); // снимок окна до того, как мы сами его свернём
-    std::unordered_map<HWND, IconImage> precaptured_;
     RECT screenRectOf(const DockItem& it) const;
     void togglePin(int index);
     DockItem* findItemForApp(const AppIdentity& app);
@@ -471,7 +470,10 @@ private:
     ComPtr<ID3D11RenderTargetView> genieBgRtv_;
     ID3D11ShaderResourceView* genieBackdrop(); // nullptr — «Джинна» нет или фона нет
     // Кадры свёрнутых окон для обратного «Джинна»: не больше стольких (кадр окна во весь экран — ~8 МБ видеопамяти)
-    static constexpr size_t kGenieFramesKept = 8;
+    friend struct SurfaceTestPeer;
+    static constexpr size_t kGenieFramesKept=8;
+    static constexpr uint64_t kGenieBytesKept=96ull<<20;
+    void trimGenieFrames();
     void keepGenieFrame(DockItem& item);
     // Где стояли последние активные окна (armMinimize): свернувшееся окно своего места уже не скажет (GetWindowRect —
     // −32000), а rcNormalPosition у прилепленного к краю окна — прежнее место, до прилепления. Два: событие о новом

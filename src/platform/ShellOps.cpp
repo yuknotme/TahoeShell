@@ -243,19 +243,33 @@ bool copyToClipboard(const std::vector<std::wstring>& paths, bool cut) {
     return true;
 }
 
+bool copyText(const std::wstring& text, HWND owner) {
+    if (text.empty()) return false;
+    const size_t bytes = (text.size()+1)*sizeof(wchar_t);
+    HGLOBAL data = GlobalAlloc(GMEM_MOVEABLE,bytes);
+    if (!data) return false;
+    void* out = GlobalLock(data);
+    if (!out) { GlobalFree(data); return false; }
+    memcpy(out,text.c_str(),bytes);
+    GlobalUnlock(data);
+    // В worker STA нет активного окна. Для передачи владения нужен HWND.
+    HWND temp = nullptr;
+    if (!owner) owner = GetActiveWindow();
+    if (!owner) owner = temp = CreateWindowExW(0,L"STATIC",L"",0,0,0,0,0,HWND_MESSAGE,nullptr,GetModuleHandleW(nullptr),nullptr);
+    bool ok = false;
+    if (owner && OpenClipboard(owner)) {
+        ok = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT,data) != nullptr;
+        CloseClipboard();
+    }
+    if (temp) DestroyWindow(temp);
+    if (!ok) GlobalFree(data);
+    return ok;
+}
+
 bool copyPathsAsText(const std::vector<std::wstring>& paths) {
     std::wstring text;
     for (const auto& p : paths) text += (text.empty() ? L"" : L"\r\n") + (L"\"" + p + L"\"");
-    if (!OpenClipboard(nullptr)) return false;
-    EmptyClipboard();
-    HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, (text.size() + 1) * sizeof(wchar_t));
-    if (g) {
-        memcpy(GlobalLock(g), text.c_str(), (text.size() + 1) * sizeof(wchar_t));
-        GlobalUnlock(g);
-        if (!SetClipboardData(CF_UNICODETEXT, g)) GlobalFree(g);
-    }
-    CloseClipboard();
-    return g != nullptr;
+    return copyText(text);
 }
 
 bool clipboardHasFiles() {

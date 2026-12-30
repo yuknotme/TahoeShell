@@ -237,103 +237,151 @@ bool ViewOptionsWindow::bodyTick(double dt) {
 
 // ───────────────────────────── «Быстрый просмотр» ─────────────────────────────
 
-void QuickLookWindow::postUi(HWND app, std::function<void()> fn) {
-    auto* p = new std::function<void()>(std::move(fn));
-    if (!app || !PostMessageW(app, WM_APP_DESKTOP, 0, reinterpret_cast<LPARAM>(p))) delete p;
+void QuickLookWindow::newRequest() {
+    ++requests_->generation;
+    work_.cancelPending();
+    std::lock_guard lock(requests_->mutex);
+    requests_->ready.reset();
+}
+
+void QuickLookWindow::stopJobs() {
+    newRequest();
+    {
+        std::lock_guard lock(requests_->mutex);
+        requests_->notify = nullptr;
+    }
+    work_.close();
+    openJobs_.close();
+    cache_.clear();
+    retained_ = 0;
+    image_.Reset();
+    items_.clear();
 }
 
 void QuickLookWindow::openFor(std::vector<std::wstring> parsing, const MonitorInfo& monitor, IconLoader* photos, std::wstring photoName) {
     if (parsing.empty()) return;
     items_ = std::move(parsing);
     index_ = 0;
+    shelfPhoto_ = photos && items_.size()==1;
+    photoName_ = std::move(photoName);
+    cache_.clear();
+    retained_ = 0;
     const auto& d = env_.cfg->theme().desktopWindows;
-    const float s = env_.cfg->scaleFor(monitor.scale);
+    const float s = std::max(0.1f,env_.cfg->scaleFor(monitor.scale));
     const float maxW = (monitor.work.right - monitor.work.left) * d.quickLookScreen / s;
     const float maxH = (monitor.work.bottom - monitor.work.top) * d.quickLookScreen / s;
-    const float side = std::min({d.quickLook, maxW, maxH - d.titleHeight - 44});
+    const float side = std::max(90.f,std::min({d.quickLook, maxW, maxH - d.titleHeight - 44}));
     openWindow(monitor, SIZE{(LONG)side, (LONG)(side + d.titleHeight + 44)});
-    photoId_ = 0;
     pressed_ = -1;
-    if (photos && items_.size() == 1) {
-        // Очередь одного фонового потока: быстрое переключение снимков не плодит декодеры.
-        ++gen_;
-        image_.Reset();
-        title_ = std::move(photoName);
-        const size_t dot = items_.front().find_last_of(L'.');
-        info_ = dot == std::wstring::npos ? L"" : items_.front().substr(dot + 1);
-        if (!info_.empty()) CharUpperBuffW(info_.data(), (DWORD)info_.size());
-        photoId_ = photos->request(L"shelf:" + items_.front(), (int)std::ceil(width_ * 1.5f));
-        invalidate();
-        return;
-    }
     load();
-}
-
-bool QuickLookWindow::photoReady(uint64_t id, const IconImage& image) {
-    if (!photoId_ || photoId_ != id) return false;
-    photoId_ = 0;
-    if (isOpen()) {
-        if (image.valid()) image_ = makeBitmap(image);
-        if (!image_) info_ = lang::tr(L"Не удалось получить фото");
-        invalidate();
-    }
-    return true;
 }
 
 void QuickLookWindow::releaseIfClosed() {
     if (items_.empty() || visible() || !appear_.resting()) return;
-    ++gen_;
-    photoId_ = 0;
+    newRequest();
     image_.Reset();
+    cache_.clear();
+    retained_ = 0;
     items_.clear();
+    photoName_.clear();
+    title_.clear();
     info_.clear();
     destroy();
 }
 
 void QuickLookWindow::load() {
-    const uint64_t gen = ++gen_;
+    if (index_ >= items_.size()) return;
+    newRequest();
+    const auto state=requests_;
+    const uint64_t gen=state->generation.load();
     const std::wstring p = items_[index_];
     const size_t slash = p.find_last_of(L"\\/");
-    title_ = (slash == std::wstring::npos ? p : p.substr(slash + 1)) +
-             (items_.size() > 1 ? L"  (" + lang::trf(L"{0} из {1}", {std::to_wstring(index_ + 1), std::to_wstring(items_.size())}) + L")" : std::wstring());
+    const auto suffix = items_.size()>1 ? L"  (" + lang::trf(L"{0} из {1}",{std::to_wstring(index_+1),std::to_wstring(items_.size())}) + L")" : L"";
+    title_ = (shelfPhoto_ && !photoName_.empty() ? photoName_ : slash==p.npos ? p : p.substr(slash+1)) + suffix;
     image_.Reset();
     info_.clear();
+    if (shelfPhoto_) {
+        const size_t dot = p.find_last_of(L'.');
+        info_ = dot == p.npos ? L"" : p.substr(dot+1);
+        if (!info_.empty()) CharUpperBuffW(info_.data(),(DWORD)info_.size());
+    }
+    const int px = (int)std::clamp(std::ceil(width_*1.5f),64.f,1536.f);
+    for (auto it=cache_.begin();it!=cache_.end();++it) {
+        if (it->index!=index_ || it->px!=px) continue;
+        image_=it->image;
+        info_=it->info;
+        title_=it->title;
+        std::rotate(cache_.begin(),it,it+1);
+        invalidate();
+        return;
+    }
     invalidate();
-    const int px = (int)std::ceil(width_ * 1.5f);
-    std::thread([this, gen, p, px, app = app_] {
-        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-        IconImage img = IconLoader::loadNow(L"thumb:" + p, px, {});
-        if (!img.valid()) img = IconLoader::loadNow(p, 256, {});
-        std::wstring info, name;
-        ComPtr<IShellItem2> si;
-        if (SUCCEEDED(SHCreateItemFromParsingName(p.c_str(), nullptr, IID_PPV_ARGS(&si)))) {
-            PWSTR s = nullptr;
-            if (SUCCEEDED(si->GetDisplayName(SIGDN_NORMALDISPLAY, &s))) {
-                name = s;
-                CoTaskMemFree(s);
+    // Никогда не захватывать this. Результат на поколение один, сообщение не содержит указателей.
+    if (!work_.submit([state,gen,p,px,shelf=shelfPhoto_]{
+        if (gen!=state->generation) return;
+        Result result{};
+        result.gen=gen;
+        result.px=px;
+        try {
+            result.image=IconLoader::loadNow((shelf?L"shelf:":L"thumb:")+p,px,{});
+            if (gen!=state->generation) return;
+            if (!shelf && !result.image.valid()) result.image=IconLoader::loadNow(p,256,{});
+            ComPtr<IShellItem2> si;
+            if (!shelf && gen==state->generation && SUCCEEDED(SHCreateItemFromParsingName(p.c_str(),nullptr,IID_PPV_ARGS(&si)))) {
+                PWSTR raw=nullptr;
+                if (SUCCEEDED(si->GetDisplayName(SIGDN_NORMALDISPLAY,&raw)) && raw) {
+                    result.name=raw;
+                    CoTaskMemFree(raw);
+                    raw=nullptr;
+                }
+                if (SUCCEEDED(si->GetString(PKEY_ItemTypeText,&raw)) && raw) {
+                    result.type=raw;
+                    CoTaskMemFree(raw);
+                }
+                si->GetUInt64(PKEY_Size,&result.bytes);
             }
-            if (SUCCEEDED(si->GetString(PKEY_ItemTypeText, &s))) {
-                info = s;
-                CoTaskMemFree(s);
-            }
-            ULONGLONG size = 0;
-            if (SUCCEEDED(si->GetUInt64(PKEY_Size, &size)) && size) {
-                // «135,8 КБ» / «135.8 KB» — число и единицы на языке интерфейса
-                const double v = size >= 1000000000 ? size / 1e9 : size >= 1000000 ? size / 1e6 : size / 1e3;
-                const std::wstring unit = lang::tr(size >= 1000000000 ? L"ГБ" : size >= 1000000 ? L"МБ" : L"КБ");
-                info += (info.empty() ? L"" : L" — ") + lang::number(v, 1) + L" " + unit;
-            }
+        } catch (...) {}
+        std::lock_guard lock(state->mutex);
+        if (gen!=state->generation || !state->notify) return;
+        state->ready=std::move(result);
+        if (!state->posted) state->posted=!!PostMessageW(state->notify,WM_APP_QUICKLOOK,0,0);
+        if (!state->posted) state->ready.reset();
+    })) {
+        info_=lang::tr(L"Не удалось получить фото");
+    }
+}
+
+void QuickLookWindow::deliver() {
+    std::optional<Result> result;
+    {
+        std::lock_guard lock(requests_->mutex);
+        requests_->posted=false;
+        requests_->ready.swap(result);
+    }
+    if (!result || result->gen!=requests_->generation || !isOpen() || index_>=items_.size()) return;
+    image_=makeBitmap(result->image);
+    if (!shelfPhoto_) {
+        info_=result->type;
+        if (!result->name.empty()) title_=result->name+(items_.size()>1 ?
+            L"  (" + lang::trf(L"{0} из {1}",{std::to_wstring(index_+1),std::to_wstring(items_.size())}) + L")" : L"");
+        const auto bytes=result->bytes;
+        if (bytes) {
+            const double v=bytes>=1000000000 ? bytes/1e9 : bytes>=1000000 ? bytes/1e6 : bytes/1e3;
+            info_+=(info_.empty()?L"":L" — ")+lang::number(v,1)+L" "+lang::tr(bytes>=1000000000?L"ГБ":bytes>=1000000?L"МБ":L"КБ");
         }
-        postUi(app, [this, gen, img = std::move(img), info, name] {
-            if (gen != gen_) return;
-            image_ = makeBitmap(img);
-            info_ = info;
-            if (!name.empty())
-                title_ = name + (items_.size() > 1 ? L"  (" + lang::trf(L"{0} из {1}", {std::to_wstring(index_ + 1), std::to_wstring(items_.size())}) + L")" : std::wstring());
-            invalidate();
-        });
-        CoUninitialize();
-    }).detach();
+    }
+    if (!image_) info_=lang::tr(L"Не удалось получить фото");
+    const auto bytes=result->image.pixels.size();
+    constexpr size_t limit=12u<<20;
+    if (image_ && items_.size()>1 && bytes<=limit) {
+        while (!cache_.empty() && (cache_.size()>=6 || retained_+bytes>limit)) {
+            retained_-=cache_.back().bytes;
+            cache_.pop_back();
+        }
+        cache_.push_front({index_,bytes,result->px,title_,info_,image_});
+        retained_+=bytes;
+    }
+    invalidate();
 }
 
 void QuickLookWindow::drawBody(ID2D1DeviceContext* d2d, float a) {
@@ -381,12 +429,7 @@ bool QuickLookWindow::bodyMouse(UINT msg, POINT p) {
         invalidate();
         if (was == 0 && openBox_.contains(fx, fy)) {
             const std::wstring item = items_[index_];
-            std::thread([item] {
-                CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-                shellops::open({item});
-                CoUninitialize();
-            }).detach();
-            hide(true);
+            if (openJobs_.submit([item]{shellops::open({item});},2,false)) hide(true);
         } else if (was == 1 && prevBox_.contains(fx, fy)) {
             index_ = (index_ + items_.size() - 1) % items_.size();
             load();

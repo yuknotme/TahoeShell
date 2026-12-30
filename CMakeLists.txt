@@ -9,8 +9,8 @@ file(GLOB_RECURSE TAHOE_SOURCES CONFIGURE_DEPENDS
     ${CMAKE_SOURCE_DIR}/src/*.cpp
     ${CMAKE_SOURCE_DIR}/src/*.h)
 
-# Версия — число коммитов (как номер выпуска на GitHub, tools/release.ps1) и коммит; вшивается в exe (VERSIONINFO и
-# core/Version) — обновлятор сверяет установленную программу по самому exe. Выпуск может задать её явно
+# The official v281 includes two commits after v280. Count only commits
+# after that published milestone in the full repository (see release.ps1).
 if(DEFINED TAHOE_VERSION_OVERRIDE)
     set(TAHOE_VERSION ${TAHOE_VERSION_OVERRIDE})
 else()
@@ -18,6 +18,17 @@ else()
                     OUTPUT_VARIABLE TAHOE_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET RESULT_VARIABLE TAHOE_GIT_RC)
     if(NOT TAHOE_GIT_RC EQUAL 0 OR TAHOE_VERSION STREQUAL "")
         set(TAHOE_VERSION 0)
+    else()
+        set(TAHOE_BASE_281 "0feb368318bc1c5c482816734db22283cf84873b")
+        execute_process(COMMAND git merge-base --is-ancestor ${TAHOE_BASE_281} HEAD WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+                        ERROR_QUIET RESULT_VARIABLE TAHOE_HAS_281)
+        if(TAHOE_HAS_281 EQUAL 0)
+            execute_process(COMMAND git rev-list --count ${TAHOE_BASE_281}..HEAD WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+                            OUTPUT_VARIABLE TAHOE_SINCE_281 OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+            if(TAHOE_SINCE_281 MATCHES "^[0-9]+$")
+                math(EXPR TAHOE_VERSION "281 + ${TAHOE_SINCE_281}")
+            endif()
+        endif()
     endif()
 endif()
 execute_process(COMMAND git rev-parse --short=10 HEAD WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}

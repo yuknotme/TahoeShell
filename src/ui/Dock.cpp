@@ -159,46 +159,7 @@ RECT onScreenPart(const RECT& r) {
     return IsRectEmpty(&acc.out) ? r : acc.out;
 }
 
-// Снимок окна, которое ещё на экране (PrintWindow с содержимым DWM — работает и для окон с GPU),
-// без невидимых рамок, уменьшенный до kThumbMax px по большей стороне
 constexpr int kThumbMax = 384;
-bool printWindowImage(HWND hwnd, IconImage& out) {
-    RECT wr{};
-    if (!GetWindowRect(hwnd, &wr) || IsIconic(hwnd)) return false;
-    const RECT fb = visibleFrame(hwnd, wr);
-    const int W = wr.right - wr.left, H = wr.bottom - wr.top;
-    if (W <= 0 || H <= 0) return false;
-    HDC screen = GetDC(nullptr);
-    HDC mem = CreateCompatibleDC(screen);
-    BITMAPINFO bi{};
-    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    bi.bmiHeader.biWidth = W;
-    bi.bmiHeader.biHeight = -H;
-    bi.bmiHeader.biPlanes = 1;
-    bi.bmiHeader.biBitCount = 32;
-    bi.bmiHeader.biCompression = BI_RGB;
-    void* bits = nullptr;
-    HBITMAP bmp = CreateDIBSection(mem, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
-    bool ok = false;
-    if (bmp && bits) {
-        HGDIOBJ old = SelectObject(mem, bmp);
-        ok = PrintWindow(hwnd, mem, PW_RENDERFULLCONTENT) != FALSE;
-        GdiFlush();
-        if (ok) {
-            RECT c{std::clamp<LONG>(fb.left - wr.left, 0, W), std::clamp<LONG>(fb.top - wr.top, 0, H),
-                   std::clamp<LONG>(fb.right - wr.left, 0, W), std::clamp<LONG>(fb.bottom - wr.top, 0, H)};
-            if (c.right - c.left < 8 || c.bottom - c.top < 8) c = RECT{0, 0, W, H};
-            // GDI оставляет альфу нулевой — окно непрозрачно
-            downscaleBGRA(static_cast<const uint8_t*>(bits) + ((size_t)c.top * W + c.left) * 4, (size_t)W * 4, c.right - c.left,
-                          c.bottom - c.top, kThumbMax, out, true);
-        }
-        SelectObject(mem, old);
-    }
-    if (bmp) DeleteObject(bmp);
-    DeleteDC(mem);
-    ReleaseDC(nullptr, screen);
-    return ok && out.valid();
-}
 
 } // namespace
 
@@ -400,6 +361,11 @@ void Dock::destroy() {
     appBar_.remove();
     ghost_.destroy();
     genie_.destroy();
+    iconGenies_.clear();
+    for (auto& item:items_) item->genieFrame.Reset();
+    genieBgSrv_.Reset();
+    genieBgRtv_.Reset();
+    genieBg_.Reset();
     revokeDrop();
     for (auto& [bg, region] : backdropRegions_) bg->removeRegion(region);
     backdropRegions_.clear();
@@ -916,8 +882,10 @@ void Dock::onWindowsChanged() {
     // Мигнувшие до того, как попали в Dock
     std::erase_if(pendingFlash_, [this](HWND h) { return !IsWindow(h) || attention(h); });
     const auto& mo = env_.cfg->motion().dock;
-    for (auto it = precaptured_.begin(); it != precaptured_.end();)
-        it = IsWindow(it->first) ? std::next(it) : precaptured_.erase(it);
+    const auto checkedAt=GetTickCount64();
+    std::erase_if(iconGenies_,[checkedAt](const auto& e) {
+        return !IsWindow(e.first) || (!IsIconic(e.first) && checkedAt-e.second.at>600);
+    });
     // Миниатюра свёрнутого окна живёт, пока окно свёрнуто (первые полсекунды — пока сворачивание не завершилось)
     for (auto& it : items_) {
         if (it->kind != PinnedEntry::Kind::Window || it->removing) continue;
@@ -3355,12 +3323,6 @@ void Dock::showDockMenu(POINT screen) {
     markDirty(); // подпись гаснет, пока открыто меню
 }
 
-void Dock::precaptureWindow(HWND hwnd) {
-    if (env_.cfg->theme().dock.minimizeIntoAppIcon || IsIconic(hwnd)) return;
-    IconImage img;
-    if (printWindowImage(hwnd, img)) precaptured_[hwnd] = std::move(img);
-}
-
 DockItem* Dock::findWindowItem(HWND hwnd) {
     for (auto& it : items_)
         if (it->kind == PinnedEntry::Kind::Window && it->window == hwnd && !it->removing) return it.get();
@@ -3496,12 +3458,44 @@ void Dock::keepGenieFrame(DockItem& item) {
     item.genieRect = genie_.preparedFrom(); // откуда «Джинн» начался — где окно стояло
     item.genieAt = GetTickCount64();
     // Лишние — с самых давно свёрнутых: их развернёт Windows, своим масштабированием
-    std::vector<DockItem*> kept;
-    for (auto& it : items_)
-        if (it->kind == PinnedEntry::Kind::Window && it->genieFrame) kept.push_back(it.get());
-    if (kept.size() <= kGenieFramesKept) return;
-    std::sort(kept.begin(), kept.end(), [](const DockItem* a, const DockItem* b) { return a->genieAt > b->genieAt; });
-    for (size_t i = kGenieFramesKept; i < kept.size(); ++i) kept[i]->genieFrame.Reset();
+    trimGenieFrames();
+}
+
+void Dock::releaseFrameCache() {
+    iconGenies_.clear();
+    for (auto& item:items_) item->genieFrame.Reset();
+    if (!genie_.active()) {
+        genie_.trimIdle();
+        genieBgSrv_.Reset();
+        genieBgRtv_.Reset();
+        genieBg_.Reset();
+    }
+}
+
+void Dock::trimGenieFrames() {
+    // Both minimize modes compete for the same budget. Eight 4K frames
+    // with mip maps would otherwise take over 330 MiB per display.
+    struct Cached {
+        ULONGLONG when;
+        ComPtr<ID3D11Texture2D>* image;
+    };
+    std::vector<Cached> cached;
+    for (auto& it:items_) if (it->genieFrame) cached.push_back({it->genieAt,std::addressof(it->genieFrame)});
+    for (auto& [hwnd,g]:iconGenies_) if (g.frame) cached.push_back({g.at,std::addressof(g.frame)});
+    std::sort(cached.begin(),cached.end(),[](auto& a,auto& b) {return a.when>b.when;});
+    uint64_t left=kGenieBytesKept;
+    size_t count=0;
+    for (auto& entry:cached) {
+        D3D11_TEXTURE2D_DESC d{};
+        entry.image->Get()->GetDesc(&d);
+        uint64_t cost=0;
+        for (UINT i=0;i<std::max(1u,d.MipLevels);++i) {
+            cost+=uint64_t(std::max(1u,d.Width>>i))*std::max(1u,d.Height>>i)*4;
+        }
+        if (!cost || cost>left || count>=kGenieFramesKept) entry.image->Reset();
+        else {left-=cost;++count;}
+    }
+    std::erase_if(iconGenies_,[](const auto& pair) {return !pair.second.frame;});
 }
 
 bool Dock::restoreWithGenie(HWND window) {
@@ -3573,12 +3567,7 @@ void Dock::keepIconGenie(HWND hwnd) {
     std::erase_if(iconGenies_, [](const auto& e) { return !IsWindow(e.first) || !IsIconic(e.first); });
     iconGenies_[hwnd] = std::move(g);
     // Лишние — с самых давно свёрнутых (кадр окна во весь экран — ~8 МБ видеопамяти)
-    while (iconGenies_.size() > kGenieFramesKept) {
-        auto oldest = iconGenies_.begin();
-        for (auto e = iconGenies_.begin(); e != iconGenies_.end(); ++e)
-            if (e->second.at < oldest->second.at) oldest = e;
-        iconGenies_.erase(oldest);
-    }
+    trimGenieFrames();
 }
 
 void Dock::armMinimize(HWND window) {
@@ -3747,9 +3736,9 @@ void Dock::refreshStandBy() {
     // окно непрозрачное — её не видно). Без неё — кадр-два без окна и без картинки (--genie-lab, ext-taskmgr)
     if (ok && !labNoUnderlay_ && genie_.underlaid() != w && isElevatedWindow(w)) {
         const bool laid = genie_.underlay(w);
-        const char* why = laid ? "" : genie_.underlayFailure();
-        if (why != underlayWhy_) TLOG("dock: administrator's window %p - its picture %s%s", (void*)w, laid ? "lies under it" : "is not under it: ", why);
-        underlayWhy_ = why;
+        const char* underlay = laid ? "" : genie_.underlayFailure();
+        if (underlay != underlayWhy_) TLOG("dock: administrator's window %p - its picture %s%s", (void*)w, laid ? "lies under it" : "is not under it: ", underlay);
+        underlayWhy_ = underlay;
     }
 }
 
@@ -3989,11 +3978,7 @@ bool Dock::onMinRect(HWND hwnd, RECT& out) {
         RECT wr = minimizeFrom_.wr, vis = minimizeFrom_.vis;
         const bool rects = minimizeFrom_.hwnd == hwnd || preMinimizeRects(hwnd, wr, vis);
         const RECT shown = onScreenPart(vis);
-        if (auto pre = precaptured_.find(hwnd); pre != precaptured_.end()) {
-            thumb = std::move(pre->second);
-            precaptured_.erase(pre);
-            captured = thumb.valid();
-        } else if (waiting && thumbFromGenie(thumb)) {
+        if (waiting && thumbFromGenie(thumb)) {
             captured = true;
         } else if (rects && env_.captureWindow) {
             captured = env_.captureWindow(hwnd, wr, vis, shown, thumb);

@@ -178,12 +178,12 @@ void TahoeWindow::drawContent(ID2D1DeviceContext* d2d, float a) {
         d2d->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), dia / 2 - rw / 2, dia / 2 - rw / 2), col(r, a), rw);
         if (!trafficHover_ || disabled) continue;
         ID2D1SolidColorBrush* g = col(Color{0, 0, 0, 0.55f}, a);
-        const float k = dia * 0.22f, sw = std::max(1.0f, P(1.1f));
+        const float glyphHalf = dia * 0.22f, sw = std::max(1.0f, P(1.1f));
         if (i == 0) {
-            d2d->DrawLine(D2D1::Point2F(cx - k, cy - k), D2D1::Point2F(cx + k, cy + k), g, sw);
-            d2d->DrawLine(D2D1::Point2F(cx - k, cy + k), D2D1::Point2F(cx + k, cy - k), g, sw);
+            d2d->DrawLine(D2D1::Point2F(cx - glyphHalf, cy - glyphHalf), D2D1::Point2F(cx + glyphHalf, cy + glyphHalf), g, sw);
+            d2d->DrawLine(D2D1::Point2F(cx - glyphHalf, cy + glyphHalf), D2D1::Point2F(cx + glyphHalf, cy - glyphHalf), g, sw);
         } else {
-            d2d->DrawLine(D2D1::Point2F(cx - k * 1.2f, cy), D2D1::Point2F(cx + k * 1.2f, cy), g, sw);
+            d2d->DrawLine(D2D1::Point2F(cx - glyphHalf * 1.2f, cy), D2D1::Point2F(cx + glyphHalf * 1.2f, cy), g, sw);
         }
     }
     // Заголовок по центру: значок и текст (у панели — мельче и тусклее); у окна с панелью инструментов его рисует наследник

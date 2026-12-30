@@ -3,6 +3,61 @@
   // «ключ|строка» — перевод в особом месте (lang::trc): «меню|Отменить» — Undo, просто «Отменить» — Cancel.
   // Сохраните файл — TahoeShell перечитает его на лету. Список строк собирает tools/i18n (см. docs/architecture.md).
 
+  "Не беспокоить в острове": "Silence Island Banners",
+  "На 30 минут": "For 30 Minutes",
+  "На 1 час": "For 1 Hour",
+  "Фокусирование Windows…": "Windows Focus…",
+  "Уведомления в острове": "Island Notifications",
+  "Показывать сообщения из Центра уведомлений в острове. Уведомления Windows настраиваются отдельно.": "Show Notification Center messages in the island. Windows notifications are configured separately.",
+  "Сообщения остаются в истории. Системные баннеры и звуки Windows управляются отдельно.": "Messages stay in your history. Windows banners and sounds are controlled separately.",
+
+  "Сообщение уже закрыто": "Message No Longer Available",
+
+  "Кинескоп": "CRT",
+  "Включить анимации окон": "Enable Window Animations",
+  "Учитывать анимации Windows": "Follow Windows Animation Settings",
+  "Если Windows ограничивает движение, переходы окон пропускаются. Отключение влияет только на TahoeShell.": "Window transitions are skipped when Windows reduces motion. Turning this off affects only TahoeShell.",
+
+  "Журнал временно недоступен. Откройте его ещё раз": "Clipboard history is temporarily unavailable. Open it again",
+
+  "Эффекты окон выключены": "Window effects are off",
+  "Движение ограничено в Windows": "Windows animations are off",
+  "Работает только предпросмотр": "Preview only",
+  "Оболочка не сообщила версию": "Shell version unavailable",
+  "Ожидаем применения настройки": "Waiting for the new setting",
+  "Показан кадр окна": "Used the last window frame",
+  "Приложение скрыло окно": "The app hid its window",
+  "Переход через Windows": "Used a Windows thumbnail",
+  "Окно закрыто мгновенно": "Closed instantly",
+  "Нет доступного кадра окна": "Window frame unavailable",
+  "Закрытие нескольких окон": "Closing several windows",
+  "Окно без поддержки эффекта": "Unsupported window",
+  "Окно снова открыто": "Window reopened",
+  "Ждём закрытия окна": "Waiting for a window to close",
+  "Предпросмотр закрытия": "Close animation preview",
+  "Воспроизвести": "Play",
+
+  "Состояние TahoeShell": "TahoeShell Status",
+  "Основной процесс": "Main Process",
+  "Запустите TahoeShell v282 или новее и обновите показания.": "Start TahoeShell v282 or later and refresh these readings.",
+  "Процессор между замерами": "CPU Since Last Reading",
+  "Рабочий набор": "Working Set",
+  "Выделено процессу": "Private Commit",
+  "Дескрипторы": "Handles",
+  "Приём уведомлений": "Notification Listener",
+  "Работает": "Running",
+  "Локальная память GPU": "Local GPU Memory",
+  "Нелокальная память GPU": "Non-local GPU Memory",
+  "Захваты окон / в очереди": "Window Captures / Pending",
+  "Буферы захвата, оценка": "Estimated Capture Buffers",
+  "Нажмите «Обновить» повторно, чтобы увидеть среднюю загрузку ЦП. Показатели памяти могут пересекаться. Складывать их не нужно.": "Refresh again for average CPU usage. Memory figures can overlap and should not be added together.",
+
+  "Дождитесь сохранения снимка": "Wait for the screenshot to finish saving",
+  "Не удалось создать архив": "Couldn’t create the archive",
+  "Полка занята": "Shelf is busy",
+
+  "Запись остановлена из-за задержки": "Recording stopped after a delay",
+
   // ── оболочка, трей, платформа, клавиатура/мышь/трекпад/автозапуск/принтеры ──
   "TahoeShell несколько раз завершился с ошибкой и остановлен.\nПанель задач Windows возвращена. Подробности — в %LOCALAPPDATA%\\TahoeShell\\log-crash.txt": "TahoeShell quit unexpectedly several times and was stopped.\nThe Windows taskbar has been restored. Details are in %LOCALAPPDATA%\\TahoeShell\\log-crash.txt",
   "Убрать из строки меню": "Remove from Menu Bar",

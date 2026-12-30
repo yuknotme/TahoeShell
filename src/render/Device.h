@@ -22,6 +22,7 @@ struct Device {
     bool lost = false;
 
     bool create();
+    void trimIdle(); // render thread, only between frames on suspend or memory pressure
     // Сброс или обновление видеодрайвера: Present вернул DEVICE_REMOVED/RESET — сообщить окну lostNotify (один раз)
     void reportLost(HRESULT hr);
 

@@ -190,9 +190,16 @@ protected:
     ComPtr<ID2D1SolidColorBrush> brush_;
     Spring appear_{0};
 
-bool testMode_ = false;
+    bool testMode_ = false;
     bool testEvent_ = false;
-    private:
+private:
+    friend struct SpotlightTestPeer;
+    friend struct QuickLookTestPeer;
+    friend struct SurfaceTestPeer;
+    static constexpr UINT_PTR trimTimer=0x77a0;
+    void releaseLayers();
+    void trimLater();
+    void trimHidden();
     static LRESULT CALLBACK visualProc(HWND, UINT, WPARAM, LPARAM);
     static LRESULT CALLBACK hitProc(HWND, UINT, WPARAM, LPARAM);
     static void updateWatch(); // нужны ли хуку нажатия кнопок

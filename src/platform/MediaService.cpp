@@ -1,5 +1,6 @@
 #include "platform/MediaService.h"
 #include "core/Log.h"
+#include "platform/AsyncRead.h"
 
 #include <chrono>
 #include <wincodec.h>
@@ -51,18 +52,18 @@ void mediaArtTint(const std::vector<uint8_t>& px, float out[3]) {
 namespace {
 
 // Обложка → квадрат из середины, kArtSide px (обложки видео — 16:9). Поток службы: большая обложка разбирается десятки мс
-void decodeArt(MediaState& s) {
-    if (s.artwork.empty()) return;
+void decodeArt(MediaState& s, std::vector<uint8_t>& bytes) {
+    if (bytes.empty()) return;
     ComPtr<IWICImagingFactory> wic;
     if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)))) return;
     ComPtr<IWICStream> stream;
     ComPtr<IWICBitmapDecoder> dec;
     ComPtr<IWICBitmapFrameDecode> frame;
-    if (FAILED(wic->CreateStream(&stream)) || FAILED(stream->InitializeFromMemory(s.artwork.data(), (DWORD)s.artwork.size()))) return;
-    if (FAILED(wic->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnLoad, &dec))) return;
+    if (FAILED(wic->CreateStream(&stream)) || FAILED(stream->InitializeFromMemory(bytes.data(), (DWORD)bytes.size()))) return;
+    if (FAILED(wic->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand, &dec))) return;
     if (FAILED(dec->GetFrame(0, &frame))) return;
     UINT w = 0, h = 0;
-    if (FAILED(frame->GetSize(&w, &h)) || !w || !h) return;
+    if (FAILED(frame->GetSize(&w, &h)) || !w || !h || std::max(w,h)>16384 || uint64_t(w)*h>48'000'000) return;
     const UINT side = std::min(w, h);
     const WICRect middle{(INT)((w - side) / 2), (INT)((h - side) / 2), (INT)side, (INT)side};
     ComPtr<IWICBitmapClipper> clip;
@@ -98,17 +99,35 @@ void readTimeline(const smtc::GlobalSystemMediaTransportControlsSession& session
 } // namespace
 
 void MediaService::start(HWND notify) {
+    if (thread_.joinable()) return;
     notify_ = notify;
-    thread_ = std::thread([this] { worker(); });
+    signals_ = CallbackTarget(this);
+    quit_ = timeline_ = posted_ = fullUpdate_ = pending_ = false;
+    refresh_ = true;
+    cmd_ = None;
+    try {
+        thread_ = std::thread([this] {
+            bool init = false;
+            try { winrt::init_apartment(winrt::apartment_type::multi_threaded); init=true; worker(); }
+            catch (...) { TLOG("media: worker unavailable"); }
+            if (init) winrt::uninit_apartment();
+        });
+    } catch (...) { TLOG("media: worker creation failed"); }
 }
 
 void MediaService::stop() {
+    signals_.disconnect();
     {
         std::lock_guard lock(mutex_);
         quit_ = true;
     }
     cv_.notify_all();
     if (thread_.joinable()) thread_.join();
+    std::lock_guard lock(mutex_);
+    state_ = {};
+    pixels_ = {};
+    pixels_.shrink_to_fit();
+    artLength_ = signature_ = 0;
 }
 
 MediaState MediaService::state() const {
@@ -116,8 +135,54 @@ MediaState MediaService::state() const {
     return state_;
 }
 
+MediaState MediaService::stateWithArt(uint64_t currentSerial) const {
+    std::lock_guard lock(mutex_);
+    auto copy = state_;
+    if (currentSerial != copy.artworkSerial) copy.artPixels = pixels_;
+    return copy;
+}
+
+void MediaService::post(bool timeline) {
+    std::lock_guard lock(mutex_);
+    if (quit_) return;
+    if (!timeline) fullUpdate_ = true;
+    if (!posted_) posted_ = !!PostMessageW(notify_,WM_APP_MEDIA,0,0);
+}
+
+bool MediaService::consumeTimelineOnly() {
+    std::lock_guard lock(mutex_);
+    posted_ = false;
+    return !std::exchange(fullUpdate_,false);
+}
+
+void MediaService::acceptArt(MediaState& row,std::vector<uint8_t>& bytes,bool unavailable) {
+    const size_t code = bytes.empty() ? 0 : std::hash<std::string_view>{}({reinterpret_cast<const char*>(bytes.data()),bytes.size()});
+    {
+        std::lock_guard lock(mutex_);
+        if (row.has && state_.has && row.title == state_.title && row.artist == state_.artist && row.appId == state_.appId &&
+            (unavailable || (bytes.size()==artLength_ && signature_==code))) {
+            row.artworkSerial=state_.artworkSerial;
+            row.artSide=state_.artSide;
+            std::copy_n(state_.artTint,3,row.artTint);
+            holdPending(row);
+            state_=std::move(row);
+            return;
+        }
+    }
+    if (row.has && !unavailable && !bytes.empty()) decodeArt(row,bytes);
+    std::lock_guard lock(mutex_);
+    artLength_=bytes.size();
+    signature_=code;
+    pixels_=std::move(row.artPixels);
+    row.artPixels.clear();
+    row.artworkSerial=row.has ? ++serial_ : 0;
+    holdPending(row);
+    state_=std::move(row);
+}
+
 void MediaService::playPause() {
     std::lock_guard lock(mutex_);
+    if (!state_.has || quit_) return;
     state_.position = state_.positionNow(); // с этого места положение идёт (или стоит) по новому состоянию
     state_.positionAt = GetTickCount64();
     state_.playing = !state_.playing; // сразу меняем значок, подтверждение придёт событием
@@ -164,29 +229,43 @@ void MediaService::seek(double seconds) {
 
 void MediaService::worker() {
     SetThreadDescription(GetCurrentThread(), L"TahoeShell Media");
-    winrt::init_apartment(winrt::apartment_type::multi_threaded);
     smtc::GlobalSystemMediaTransportControlsSessionManager manager{nullptr};
     smtc::GlobalSystemMediaTransportControlsSession session{nullptr};
     winrt::event_token propsToken{}, playToken{}, timelineToken{};
-    auto poke = [this] {
-        std::lock_guard lock(mutex_);
-        refresh_ = true;
-        cv_.notify_one();
+    winrt::event_token currentToken{}, sessionsToken{};
+    const auto poke = [target=signals_] {
+        target.signal([](MediaService& self){
+            std::lock_guard lock(self.mutex_);
+            self.refresh_=true;
+            self.cv_.notify_one();
+        });
     };
-    // Положение программы сообщают часто — обложку и свойства из-за него не перечитываем
-    auto pokeTimeline = [this] {
-        std::lock_guard lock(mutex_);
-        timeline_ = true;
-        cv_.notify_one();
+    const auto pokeTimeline = [target=signals_] {
+        target.signal([](MediaService& self){
+            std::lock_guard lock(self.mutex_);
+            self.timeline_=true;
+            self.cv_.notify_one();
+        });
     };
-    try {
-        manager = smtc::GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
-        manager.CurrentSessionChanged([poke](auto&&, auto&&) { poke(); });
-        manager.SessionsChanged([poke](auto&&, auto&&) { poke(); });
-    } catch (const winrt::hresult_error& e) {
-        TLOG("media: SMTC unavailable 0x%08x", (unsigned)e.code());
-    }
-    uint64_t serial = 0;
+    auto forgetSession = [&] {
+        if (session) {
+            try { if (propsToken.value) session.MediaPropertiesChanged(propsToken); } catch (...) {}
+            try { if (playToken.value) session.PlaybackInfoChanged(playToken); } catch (...) {}
+            try { if (timelineToken.value) session.TimelinePropertiesChanged(timelineToken); } catch (...) {}
+        }
+        session=nullptr;
+        propsToken=playToken=timelineToken={};
+    };
+    auto disconnect = [&] {
+        forgetSession();
+        if (manager) {
+            try { if (currentToken.value) manager.CurrentSessionChanged(currentToken); } catch (...) {}
+            try { if (sessionsToken.value) manager.SessionsChanged(sessionsToken); } catch (...) {}
+        }
+        manager=nullptr;
+        currentToken=sessionsToken={};
+    };
+    unsigned failures = 0;
     for (;;) {
         Cmd cmd;
         double seekTo;
@@ -195,8 +274,13 @@ void MediaService::worker() {
             std::unique_lock lock(mutex_);
             auto ready = [&] { return quit_ || refresh_ || timeline_ || cmd_ != None; };
             // Нажатое ждёт подтверждения: программа так и не ответила — перечитать её состояние, когда срок выйдет
-            if (pending_) {
-                if (!cv_.wait_until(lock, pendingUntil_, ready)) refresh_ = true;
+            if (!manager || failures) {
+                if (!cv_.wait_for(lock,std::chrono::seconds(failures<3 ? 2 : 15),ready)) refresh_=true;
+            } else if (pending_) {
+                if (!cv_.wait_until(lock, pendingUntil_, ready)) {
+                    pending_ = false;
+                    refresh_ = true;
+                }
             } else {
                 cv_.wait(lock, ready);
             }
@@ -207,8 +291,14 @@ void MediaService::worker() {
             timelineOnly = !refresh_ && cmd == None;
             refresh_ = timeline_ = false;
         }
-        if (!manager) continue;
         try {
+            if (!manager) {
+                manager = readAsync(smtc::GlobalSystemMediaTransportControlsSessionManager::RequestAsync(),quit_);
+                if (!manager) throw winrt::hresult_error(E_POINTER);
+                currentToken=manager.CurrentSessionChanged([poke](auto&&,auto&&){poke();});
+                sessionsToken=manager.SessionsChanged([poke](auto&&,auto&&){poke();});
+                timelineOnly=false;
+            }
             if (timelineOnly) {
                 if (!session) continue;
                 auto info = session.GetPlaybackInfo();
@@ -223,16 +313,12 @@ void MediaService::worker() {
                     state_.duration = t.duration;
                     state_.positionAt = t.positionAt;
                 }
-                PostMessageW(notify_, WM_APP_MEDIA, 1, 0);
+                post(true);
                 continue;
             }
             auto current = manager.GetCurrentSession();
             if (current != session) {
-                if (session) {
-                    session.MediaPropertiesChanged(propsToken);
-                    session.PlaybackInfoChanged(playToken);
-                    session.TimelinePropertiesChanged(timelineToken);
-                }
+                forgetSession();
                 session = current;
                 if (session) {
                     propsToken = session.MediaPropertiesChanged([poke](auto&&, auto&&) { poke(); });
@@ -243,28 +329,30 @@ void MediaService::worker() {
             if (session) {
                 if (cmd == Play || cmd == Pause) {
                     // Нужное состояние; программа не умеет отдельно «играть»/«пауза» (отказала) — переключить, если ещё не то
-                    const bool ok = cmd == Play ? session.TryPlayAsync().get() : session.TryPauseAsync().get();
+                    const bool ok = cmd == Play ? readAsync(session.TryPlayAsync(),quit_) : readAsync(session.TryPauseAsync(),quit_);
                     if (!ok) {
                         auto info = session.GetPlaybackInfo();
                         const bool now = info && info.PlaybackStatus() == smtc::GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
-                        if (now != (cmd == Play)) session.TryTogglePlayPauseAsync().get();
+                        if (now != (cmd == Play)) readAsync(session.TryTogglePlayPauseAsync(),quit_);
                     }
                 }
-                else if (cmd == Next) session.TrySkipNextAsync().get();
-                else if (cmd == Prev) session.TrySkipPreviousAsync().get();
+                else if (cmd == Next) readAsync(session.TrySkipNextAsync(),quit_);
+                else if (cmd == Prev) readAsync(session.TrySkipPreviousAsync(),quit_);
                 else if (cmd == Seek) {
                     auto t = session.GetTimelineProperties();
                     const int64_t ticks = (t ? t.StartTime().count() : 0) + (int64_t)(seekTo * 10000000.0);
-                    session.TryChangePlaybackPositionAsync(ticks).get();
+                    readAsync(session.TryChangePlaybackPositionAsync(ticks),quit_);
                 }
             }
             MediaState s;
-            auto props = session ? session.TryGetMediaPropertiesAsync().get() : nullptr;
+            auto props = session ? readAsync(session.TryGetMediaPropertiesAsync(),quit_) : nullptr;
             auto info = session ? session.GetPlaybackInfo() : nullptr;
             // [M] Сеанс в этот миг закрывается (программа перестала играть, вкладку закрыли): свойства и состояние бывают
             // пустыми. Вызов у пустого объекта C++/WinRT — не исключение, а обращение по нулевому адресу: так 24.10.2026 в
             // 12:48 упала оболочка (info.PlaybackStatus(), поток «Исполняется»). Пусто — как «ничего не играет»; сеанс,
             // если он жив, пришлёт событие снова
+            std::vector<uint8_t> bytes;
+            bool unavailable = false;
             if (props && info) {
                 s.has = true;
                 s.title = props.Title().c_str();
@@ -278,41 +366,36 @@ void MediaService::worker() {
                 }
                 readTimeline(session, s);
                 // Обложка: читаем байты потока целиком (декодирует UI-поток через WIC)
-                if (auto thumb = props.Thumbnail()) {
-                    if (auto stream = thumb.OpenReadAsync().get()) {
-                        uint32_t size = (uint32_t)std::min<uint64_t>(stream.Size(), 8u << 20);
-                        streams::Buffer buf(size);
-                        if (auto read = stream.ReadAsync(buf, size, streams::InputStreamOptions::None).get())
-                            s.artwork.assign(read.data(), read.data() + read.Length());
+                try {
+                    if (auto thumb = props.Thumbnail()) {
+                        auto stream = readAsync(thumb.OpenReadAsync(),quit_,400);
+                        uint64_t n = stream ? stream.Size() : 0;
+                        if (n && n <= (8u<<20)) {
+                            streams::Buffer buf((uint32_t)n);
+                            auto read = readAsync(stream.ReadAsync(buf,(uint32_t)n,streams::InputStreamOptions::None),quit_,500);
+                            if (read && read.Length()==n) bytes.assign(read.data(),read.data()+read.Length());
+                            else unavailable=true;
+                        }
                     }
-                }
-                bool sameArt;
-                {
-                    std::lock_guard lock(mutex_);
-                    sameArt = s.title == state_.title && s.artist == state_.artist && s.artwork.size() == state_.artwork.size();
-                    if (sameArt) {
-                        s.artworkSerial = state_.artworkSerial;
-                        s.artPixels = state_.artPixels;
-                        s.artSide = state_.artSide;
-                        std::copy(std::begin(state_.artTint), std::end(state_.artTint), std::begin(s.artTint));
-                    }
-                }
-                if (!sameArt) {
-                    decodeArt(s); // вне замка: большая обложка разбирается десятки мс
-                    s.artworkSerial = ++serial;
-                }
+                } catch (...) { unavailable=true; }
             }
+            if (quit_) break;
+            acceptArt(s,bytes,unavailable);
+            post(false);
+            failures=0;
+        } catch (...) {
+            if (quit_) break;
+            if (++failures==1) TLOG("media: refresh failed, will retry");
+            disconnect();
             {
                 std::lock_guard lock(mutex_);
-                holdPending(s);
-                state_ = std::move(s);
+                pending_=false;
+                if (failures>=3) { state_={}; pixels_.clear(); }
             }
-            PostMessageW(notify_, WM_APP_MEDIA, 0, 0);
-        } catch (const winrt::hresult_error& e) {
-            TLOG("media: refresh failed 0x%08x", (unsigned)e.code());
+            if (failures==3) post(false);
         }
     }
-    winrt::uninit_apartment();
+    disconnect();
 }
 
 } // namespace tahoe

@@ -433,7 +433,7 @@ Island::LivePop Island::livePopLayout(const LiveBar& bar, LivePopKind kind, int 
     const int tl = live_.tool;
     const float pad = px(t.livePopPad);
     std::vector<PopItem>& items = pop.items;
-    float w = 0, h = 0;
+    float w = 0;
     // Окошко — под кнопкой, по её середине, в пределах плашки [окошки-меню: поле livePopMenuPad, строка livePopRow]
     auto place = [&](float width) {
         w = width;

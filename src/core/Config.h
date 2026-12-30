@@ -736,6 +736,7 @@ struct IslandTheme {
     // Ответ из острова (в тосте есть поле «Ответить», у программы активатор — Telegram Desktop): первое нажатие на баннер —
     // поле ответа, второе — открыть чат; выключено — нажатие сразу открывает программу
     bool notifyReply = true;
+    int64_t focusUntil = 0; // 0 — выключен, -1 — до отмены, иначе UTC в секундах (core/Focus.h)
     // Замена системного: баннеры уведомлений Windows выключаются у программ (ShowBanner = 0, с откатом), клавиши громкости
     // и музыки обрабатывает оболочка — индикатор громкости и медиа-панель Windows не появляются
     bool replaceBanners = true, replaceVolumeOsd = true;
@@ -1524,6 +1525,7 @@ struct Motion {
         SpringParams spring{0.157, 1.0};
         double scale = 0.98;
         double openSkip = 0.025, openDuration = 0.11, closeDuration = 0.165;
+        bool respectWindows = true;
         std::string closeStyle = "classic";
         CloseTuning closeTuning;
         double hold = 0.05, holdMax = 0.25, settleQuiet = 0.04; // окно дорисовывается спрятанным: не меньше, не больше, сколько без новых кадров, с
@@ -1663,6 +1665,7 @@ public:
     void setUser(const std::string& path, Json value);
     const Json& user(const std::string& path) const;
     static std::wstring userPath();
+    bool userFileChanged() const;
     void setGlassDebug(GlassDebug mode) { theme_.glassDebug = mode; }
     // Ползунки «Размер» и «Размер увеличения» Системных настроек тянут — Dock меняется сразу, только в памяти
     void setDockLive(float iconSize, bool magnification, float magnifiedSize) {

@@ -1,4 +1,6 @@
 #include "platform/ScreenRecorder.h"
+#include "platform/RecordLimits.h"
+#include "platform/OnExit.h"
 #include "core/Log.h"
 
 #include <audioclient.h>
@@ -43,10 +45,8 @@ namespace {
 constexpr LONGLONG kSecond = 10'000'000;         // 100 нс в секунде
 constexpr UINT kRate = 48000;                    // частота звука в файле
 constexpr LONGLONG kAudioLag = kRate * 150 / 1000; // звук смешивается с отставанием 150 мс: пакеты устройств успевают прийти
-constexpr LONGLONG kGapFill = kRate * 20 / 1000;   // разрыв больше 20 мс между пакетами — тишина
-constexpr LONGLONG kAheadDrop = kRate * 50 / 1000; // источник убежал вперёд больше чем на 50 мс — лишнее отбросить
 constexpr LONGLONG kKeepAlive = kSecond;           // кадр без изменений повторяется в MP4 не реже раза в секунду
-constexpr size_t kVideoQueueMp4 = 3, kVideoQueueGif = 2; // кадров в очереди кодировщика (больше — пропуск)
+static_assert(kRate==recording::rate);
 
 LONGLONG qpcFreq() {
     static const LONGLONG f = [] {
@@ -85,7 +85,10 @@ struct AudioChunk {
 // Одна запись — от start до готового файла. Живёт, пока не дописан файл, даже если ScreenRecorder уже начал новую
 struct Session {
     RecordRequest req;
-    HWND notify = nullptr;
+    std::atomic<HWND> notify{nullptr};
+    std::wstring destination;
+    std::unique_ptr<RecordResult> result;
+    std::atomic<bool> limited{false};
     LONGLONG t0 = 0;                // начало записи, 100 нс QPC
     UINT cropW = 0, cropH = 0;      // сколько точек берём с экрана
     UINT outW = 0, outH = 0;        // кадр в файле
@@ -117,20 +120,24 @@ struct Session {
         const LONGLONG s = stopAt.load();
         return rel(s ? s : now100ns());
     }
-    void requestStop() {
+    void requestStop(LONGLONG at=0) {
         LONGLONG expected = 0;
-        stopAt.compare_exchange_strong(expected, now100ns());
+        const auto stop=at?at:now100ns();
+        while ((!expected || stop<expected) && !stopAt.compare_exchange_weak(expected,stop)) {}
         running = false;
         SetEvent(stopEvent);
+    }
+    void fault() noexcept {
+        failed=true;
+        requestStop();
+        cv.notify_all();
     }
     void fail(const std::wstring& what) {
         {
             std::lock_guard lock(m);
             if (error.empty()) error = what;
         }
-        failed = true;
-        requestStop();
-        cv.notify_all();
+        fault();
     }
 };
 
@@ -218,13 +225,16 @@ struct AudioSource {
     void place(LONGLONG packetPos) {
         const size_t n = tmpOut.size() / 2;
         if (!n) return;
-        const LONGLONG end = endPos();
-        size_t skip = 0;
-        if (packetPos - end > kGapFill) {
-            fifo.insert(fifo.end(), (size_t)(packetPos - end) * 2, 0.0f);
-        } else if (end - packetPos > kAheadDrop) {
-            skip = (size_t)std::min<LONGLONG>(end - packetPos, (LONGLONG)n);
+        const auto where=recording::place(endPos(),packetPos,avail(),n);
+        if (where.reset) {
+            // A clock discontinuity (e.g. suspend) is a new timestamp, not
+            // a request to materialize hours of zeros in a single vector.
+            fifo.clear();
+            head=0;
+            pos=packetPos;
         }
+        if (where.silence) fifo.insert(fifo.end(),where.silence*2,0.0f);
+        const auto skip=where.skip;
         fifo.insert(fifo.end(), tmpOut.begin() + (ptrdiff_t)skip * 2, tmpOut.end());
     }
 
@@ -242,6 +252,7 @@ struct AudioSource {
             hr = capture->GetBuffer(&data, &frames, &flags, &devPos, &qpcPos);
             if (FAILED(hr)) return false;
             if (hr == AUDCLNT_S_BUFFER_EMPTY) return true;
+            if (frames>rate) {capture->ReleaseBuffer(frames);return false;}
             toStereo(data, frames, (flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0);
             capture->ReleaseBuffer(frames);
             resample();
@@ -310,7 +321,7 @@ std::unique_ptr<AudioSource> openAudio(IMMDeviceEnumerator* en, EDataFlow flow, 
     src->bits = wf->wBitsPerSample;
     src->blockAlign = wf->nBlockAlign;
     src->isFloat = tag == WAVE_FORMAT_IEEE_FLOAT;
-    const bool supported = src->rate && src->channels && src->blockAlign >= src->channels * (src->bits / 8) &&
+    const bool supported = src->rate>=8000 && src->rate<=384000 && src->channels && src->channels<=128 && src->blockAlign >= src->channels * (src->bits / 8) &&
                            ((src->isFloat && (src->bits == 32 || src->bits == 64)) ||
                             (tag == WAVE_FORMAT_PCM && (src->bits == 8 || src->bits == 16 || src->bits == 24 || src->bits == 32)));
     if (!supported) {
@@ -354,7 +365,8 @@ std::unique_ptr<AudioSource> openAudio(IMMDeviceEnumerator* en, EDataFlow flow, 
 // Поток звука: читает источники, смешивает по шкале (с отставанием kAudioLag), отдаёт кодировщику кусками
 void audioThread(Session* s, std::vector<std::unique_ptr<AudioSource>>* sources) {
     SetThreadDescription(GetCurrentThread(), L"TahoeShell Screen Recorder Audio");
-    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    winrt::check_hresult(CoInitializeEx(nullptr,COINIT_MULTITHREADED));
+    OnExit leave([] { CoUninitialize(); });
     for (auto& src : *sources) {
         src->pos = 0;
         if (FAILED(src->client->Start())) TLOG("record: %s start failed", src->name);
@@ -379,6 +391,11 @@ void audioThread(Session* s, std::vector<std::unique_ptr<AudioSource>>* sources)
             }
         }
         const LONGLONG target = stopping ? s->stopRel() * kRate / kSecond : s->rel(now100ns()) * kRate / kSecond - kAudioLag;
+        if (target-written>recording::maxAudio) {
+            s->limited=true;
+            s->requestStop(s->t0+written*kSecond/kRate);
+            break;
+        }
         while (written < target) {
             const size_t n = (size_t)std::min<LONGLONG>(target - written, kRate / 10);
             mix.assign(n * 2, 0.0f);
@@ -390,11 +407,17 @@ void audioThread(Session* s, std::vector<std::unique_ptr<AudioSource>>* sources)
             written += (LONGLONG)n;
             {
                 std::lock_guard lock(s->m);
+                const auto queued=s->audio.empty()?0:written-s->audio.front().pos;
+                if (!recording::acceptsAudio(queued,s->audio.size())) {
+                    s->limited=true;
+                    s->requestStop();
+                    break;
+                }
                 s->audio.push_back(std::move(chunk));
             }
             s->cv.notify_all();
         }
-        if (stopping) break;
+        if (stopping || s->limited) break;
     }
     for (auto& src : *sources)
         if (src->capture) src->client->Stop();
@@ -403,7 +426,6 @@ void audioThread(Session* s, std::vector<std::unique_ptr<AudioSource>>* sources)
         s->audioDone = true;
     }
     s->cv.notify_all();
-    CoUninitialize();
 }
 
 // ---------------------------------------------------------------- кодировщики
@@ -416,7 +438,7 @@ struct Mp4Writer {
 
 ComPtr<IMFMediaType> videoType(const GUID& subtype, UINT w, UINT h, UINT fps) {
     ComPtr<IMFMediaType> t;
-    MFCreateMediaType(&t);
+    winrt::check_hresult(MFCreateMediaType(&t));
     t->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
     t->SetGUID(MF_MT_SUBTYPE, subtype);
     t->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
@@ -436,7 +458,7 @@ HRESULT createMp4(Session* s, bool withAudio, Mp4Writer& out, std::wstring& err)
         const bool hardware = attempt < 2, high = attempt % 2 == 0;
         out = {};
         ComPtr<IMFAttributes> attrs;
-        MFCreateAttributes(&attrs, 3);
+        winrt::check_hresult(MFCreateAttributes(&attrs,3));
         attrs->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, hardware ? TRUE : FALSE);
         attrs->SetGUID(MF_TRANSCODE_CONTAINERTYPE, MFTranscodeContainerType_MPEG4);
         hr = MFCreateSinkWriterFromURL(s->req.path.c_str(), nullptr, attrs.Get(), &out.writer);
@@ -463,14 +485,14 @@ HRESULT createMp4(Session* s, bool withAudio, Mp4Writer& out, std::wstring& err)
     }
     if (withAudio) {
         ComPtr<IMFMediaType> aout, ain;
-        MFCreateMediaType(&aout);
+        winrt::check_hresult(MFCreateMediaType(&aout));
         aout->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
         aout->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_AAC);
         aout->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
         aout->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, kRate);
         aout->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, 2);
         aout->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 20000); // 160 кбит/с
-        MFCreateMediaType(&ain);
+        winrt::check_hresult(MFCreateMediaType(&ain));
         ain->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
         ain->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_PCM);
         ain->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
@@ -481,7 +503,11 @@ HRESULT createMp4(Session* s, bool withAudio, Mp4Writer& out, std::wstring& err)
         HRESULT ahr = out.writer->AddStream(aout.Get(), &out.audioStream);
         if (SUCCEEDED(ahr)) ahr = out.writer->SetInputMediaType(out.audioStream, ain.Get(), nullptr);
         if (SUCCEEDED(ahr)) out.hasAudio = true;
-        else TLOG("record: AAC setup failed 0x%08x, video only", (unsigned)ahr);
+        else {
+            TLOG("record: AAC setup failed 0x%08x, video only",(unsigned)ahr);
+            out={}; // discard a partially added audio stream before BeginWriting
+            return createMp4(s,false,out,err);
+        }
     }
     hr = out.writer->BeginWriting();
     if (FAILED(hr)) {
@@ -612,8 +638,9 @@ HRESULT writeAudioSample(Mp4Writer& w, const AudioChunk& c) {
     if (SUCCEEDED(hr)) hr = buf->Lock(&p, nullptr, nullptr);
     if (FAILED(hr)) return hr;
     memcpy(p, c.pcm.data(), bytes);
-    buf->Unlock();
-    buf->SetCurrentLength(bytes);
+    hr=buf->Unlock();
+    if (SUCCEEDED(hr)) hr=buf->SetCurrentLength(bytes);
+    if (FAILED(hr)) return hr;
     ComPtr<IMFSample> sample;
     hr = MFCreateSample(&sample);
     const LONGLONG frames = (LONGLONG)c.pcm.size() / 2;
@@ -629,7 +656,8 @@ HRESULT writeAudioSample(Mp4Writer& w, const AudioChunk& c) {
 // со следующим
 void encoderThread(Session* s, bool withAudio, bool* finalized) {
     SetThreadDescription(GetCurrentThread(), L"TahoeShell Screen Recorder Encoder");
-    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    winrt::check_hresult(CoInitializeEx(nullptr,COINIT_MULTITHREADED));
+    OnExit leave([] { CoUninitialize(); });
     std::optional<VideoFrame> pending;
     bool broken = false;
     Mp4Writer mp4w;
@@ -691,7 +719,10 @@ void encoderThread(Session* s, bool withAudio, bool* finalized) {
         // MP4: экран не меняется — повторить кадр, чтобы в файле не было многосекундной дыры (перемотка, проигрыватели)
         if (mp4 && pending && !s->stopAt.load()) {
             const LONGLONG now = s->rel(now100ns()) - kSecond / 10;
-            if (now - pending->t >= kKeepAlive) {
+            if (now-pending->t>6*kSecond) {
+                s->limited=true;
+                s->requestStop(s->t0+pending->t+kKeepAlive);
+            } else if (now - pending->t >= kKeepAlive) {
                 emit(*pending, now);
                 pending->t = now;
             }
@@ -701,7 +732,9 @@ void encoderThread(Session* s, bool withAudio, bool* finalized) {
     const LONGLONG end = s->stopRel();
     if (pending && !s->cancelled) emit(*pending, std::max(end, pending->t + 10'000));
     if (!s->cancelled && !broken) {
-        if (mp4) {
+        if (!pending) {
+            s->fail(L"нет кадров записи");
+        } else if (mp4) {
             const HRESULT hr = mp4->writer->Finalize();
             if (FAILED(hr)) s->fail(hrText(L"файл MP4 не дописан", hr));
             else *finalized = true;
@@ -716,7 +749,6 @@ void encoderThread(Session* s, bool withAudio, bool* finalized) {
     // отпустить файл здесь же, в своём потоке
     mp4w = {};
     gifw = {};
-    CoUninitialize();
 }
 
 // ---------------------------------------------------------------- захват
@@ -724,7 +756,7 @@ void encoderThread(Session* s, bool withAudio, bool* finalized) {
 void pushFrame(Session* s, VideoFrame&& f) {
     {
         std::lock_guard lock(s->m);
-        const size_t cap = s->req.gif ? kVideoQueueGif : kVideoQueueMp4;
+        const size_t cap=recording::videoQueue(s->req.gif,s->cropW,s->cropH);
         if (s->video.size() >= cap) { // кодировщик не успевает: самый новый из ждущих заменить свежим
             s->video.pop_back();
             ++s->droppedFrames;
@@ -735,19 +767,58 @@ void pushFrame(Session* s, VideoFrame&& f) {
 }
 
 // Главный поток записи: всё готовит, захватывает, дожидается кодировщика, сообщает результат
-void recordThread(std::shared_ptr<Session> sp) {
+void publishRecording(Session* s, bool finalized, const std::wstring& startError, size_t framesCaptured) {
+    auto& r=s->result;
+    r->path=s->req.path;
+    r->limited=s->limited;
+    r->cancelled = s->cancelled;
+    {
+        std::lock_guard lock(s->m);
+        r->error = startError.empty() ? s->error : startError;
+    }
+    if (s->failed && r->error.empty()) r->error=L"запись прервана";
+    r->limited=r->limited || s->failed;
+    r->ok=!r->cancelled && finalized;
+    if (r->ok) {
+        // Publish without overwriting a file another application created
+        // during the recording. The completed work file is a safe fallback.
+        if (MoveFileExW(s->req.path.c_str(),s->destination.c_str(),MOVEFILE_WRITE_THROUGH)) r->path=s->destination;
+        r->seconds = (double)s->stopRel() / kSecond;
+        r->width = s->outW;
+        r->height = s->outH;
+    } else if (finalized && r->cancelled) {
+        // Отмена пришла, когда файл уже дописан (Finalize/Commit прошли): он целый — не удалять запись пользователя
+        TLOG("record: cancelled after the file was finished, file kept");
+    } else {
+        // недописанный файл не оставлять (сам он отпускается чуть позже закрытия кодировщика)
+        for (int i = 0; i < 20 && !DeleteFileW(s->req.path.c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND; ++i) Sleep(25);
+        if (!r->cancelled && r->error.empty()) r->error = L"файл не дописан";
+    }
+    s->running = false;
+    TLOG("record: %s, %.2f s, %zu frames captured, %zu dropped", r->ok ? "done" : r->cancelled ? "cancelled" : "failed",
+         (double)s->stopRel() / kSecond, framesCaptured, s->droppedFrames);
+    if (!r->error.empty()) TLOG("record: error: %s", narrow(r->error).c_str());
+}
+
+void recordSession(std::shared_ptr<Session> sp) {
     Session* s = sp.get();
     SetThreadDescription(GetCurrentThread(), L"TahoeShell Screen Recorder");
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
-    const bool mfStarted = !s->req.gif && SUCCEEDED(MFStartup(MF_VERSION, MFSTARTUP_FULL));
+    OnExit leave([] { winrt::uninit_apartment(); });
+    bool mfStarted = !s->req.gif && SUCCEEDED(MFStartup(MF_VERSION, MFSTARTUP_FULL));
+    OnExit cleanupMF([&] { if (mfStarted) MFShutdown(); });
     std::wstring startError;
     bool finalized = false;
     std::vector<std::unique_ptr<AudioSource>> sources;
     std::thread encoder, audio;
     size_t framesCaptured = 0;
     // событие кадра и флаг «монитор пропал» живут дольше захвата: на них ссылаются обработчики WGC
-    HANDLE frameEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    std::atomic<bool> itemClosed{false};
+    struct Signal {
+        winrt::handle event{CreateEventW(nullptr,FALSE,FALSE,nullptr)};
+        std::atomic<bool> closed=false;
+    };
+    const auto signal=std::make_shared<Signal>();
+    if (!signal->event) startError=L"нет события кадра";
     try {
         // звук — до файла: от него зависит, будет ли в MP4 вторая дорожка (файл создаёт поток кодировщика)
         if (!s->req.gif && (s->req.systemAudio || s->req.microphone)) {
@@ -775,7 +846,9 @@ void recordThread(std::shared_ptr<Session> sp) {
         if (startError.empty()) {
             winrt::com_ptr<::IInspectable> insp;
             winrt::check_hresult(CreateDirect3D11DeviceFromDXGIDevice(dxgi.Get(), insp.put()));
+            if (!insp) throw winrt::hresult_error(E_POINTER);
             device = insp.as<wdx::Direct3D11::IDirect3DDevice>();
+            if (!device) throw winrt::hresult_error(E_POINTER);
         }
 
         // текстура с последним видом области и staging для чтения
@@ -804,8 +877,13 @@ void recordThread(std::shared_ptr<Session> sp) {
             try {
                 auto interop = winrt::get_activation_factory<wgc::GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
                 winrt::check_hresult(interop->CreateForMonitor(s->req.monitor, winrt::guid_of<wgc::GraphicsCaptureItem>(), winrt::put_abi(item)));
-                pool = wgc::Direct3D11CaptureFramePool::CreateFreeThreaded(device, fmt, 2, item.Size());
-                session = pool.CreateCaptureSession(item);
+                if (!item) throw winrt::hresult_error(E_POINTER);
+                auto size=item.Size();
+                if (!recording::validFrame(size.Width,size.Height)) throw winrt::hresult_error(E_INVALIDARG);
+                pool=wgc::Direct3D11CaptureFramePool::CreateFreeThreaded(device,fmt,2,size);
+                if (!pool) throw winrt::hresult_error(E_POINTER);
+                session=pool.CreateCaptureSession(item);
+                if (!session) throw winrt::hresult_error(E_POINTER);
             } catch (const winrt::hresult_error& e) {
                 startError = hrText(L"захват монитора не запустился", e.code());
             }
@@ -817,18 +895,28 @@ void recordThread(std::shared_ptr<Session> sp) {
             try { session.IsBorderRequired(false); } catch (...) {}
             // не будить чаще, чем вдвое против нужного (монитор 240 Гц) — Windows 11 24H2 и новее
             try { session.MinUpdateInterval(winrt::Windows::Foundation::TimeSpan{interval / 2}); } catch (...) {}
-            frameToken = pool.FrameArrived([frameEvent](auto&&, auto&&) { SetEvent(frameEvent); });
-            closedToken = item.Closed([frameEvent, &itemClosed](auto&&, auto&&) {
-                itemClosed = true;
-                SetEvent(frameEvent);
+            frameToken=pool.FrameArrived([signal](auto&&,auto&&) { SetEvent(signal->event.get()); });
+            closedToken=item.Closed([signal](auto&&,auto&&) {
+                signal->closed=true;
+                SetEvent(signal->event.get());
             });
         }
 
         if (startError.empty()) {
             s->videoDone = false;
             s->audioDone = sources.empty();
-            encoder = std::thread(encoderThread, s, !sources.empty(), &finalized);
-            if (!sources.empty()) audio = std::thread(audioThread, s, &sources);
+            encoder=std::thread([s,withAudio=!sources.empty(),&finalized] {
+                try { encoderThread(s,withAudio,&finalized); }
+                catch (...) { s->fault(); }
+            });
+            if (!sources.empty()) audio=std::thread([s,&sources] {
+                try { audioThread(s,&sources); }
+                catch (...) {
+                    s->fault();
+                    { std::lock_guard lock(s->m); s->audioDone=true; }
+                    s->cv.notify_all();
+                }
+            });
             try {
                 session.StartCapture();
             } catch (const winrt::hresult_error& e) {
@@ -839,6 +927,7 @@ void recordThread(std::shared_ptr<Session> sp) {
             auto poolSize = item.Size();
             const LONG offX = s->req.rect.left - s->req.monitorRect.left, offY = s->req.rect.top - s->req.monitorRect.top;
             bool dirty = false, emittedAny = false;
+            auto heartbeat=now100ns();
             LONGLONG latestT = 0, lastEmitT = 0;
             const LONGLONG minGap = interval * 9 / 10;
 
@@ -863,8 +952,8 @@ void recordThread(std::shared_ptr<Session> sp) {
                     if (SUCCEEDED(hr)) hr = f.buffer->Lock(&p, nullptr, nullptr);
                     if (SUCCEEDED(hr)) {
                         for (UINT y = 0; y < rows; ++y) memcpy(p + y * rowBytes, (const uint8_t*)m.pData + (size_t)y * m.RowPitch, rowBytes);
-                        f.buffer->Unlock();
-                        f.buffer->SetCurrentLength((DWORD)(rowBytes * rows));
+                        hr=f.buffer->Unlock();
+                        if (SUCCEEDED(hr)) hr=f.buffer->SetCurrentLength((DWORD)(rowBytes*rows));
                     }
                 }
                 ctx->Unmap(staging.Get(), 0);
@@ -879,31 +968,54 @@ void recordThread(std::shared_ptr<Session> sp) {
                 ++framesCaptured;
             };
 
-            const HANDLE waits[2] = {s->stopEvent, frameEvent};
+            const HANDLE waits[2] = {s->stopEvent,signal->event.get()};
             for (;;) {
                 DWORD timeout = INFINITE;
                 if (dirty) {
                     const LONGLONG due = lastEmitT + minGap - s->rel(now100ns());
                     timeout = due <= 0 ? 0 : (DWORD)((due + 9'999) / 10'000);
                 }
-                const DWORD w = WaitForMultipleObjects(2, waits, FALSE, timeout);
+                const DWORD w=WaitForMultipleObjects(2,waits,FALSE,std::min<DWORD>(timeout,1500));
+                const auto tick=now100ns();
+                if (tick-heartbeat>6*kSecond || (!emittedAny && tick-s->t0>10*kSecond)) {
+                    s->limited=true;
+                    s->requestStop(heartbeat);
+                    break;
+                }
+                heartbeat=tick;
                 if (w == WAIT_OBJECT_0) break;
-                if (itemClosed) {
+                if (w==WAIT_FAILED) {s->fail(L"ошибка ожидания кадра");break;}
+                if (signal->closed) {
                     TLOG("record: monitor capture closed, stopping");
                     s->requestStop();
                     break;
                 }
-                bool recreate = false;
                 winrt::Windows::Graphics::SizeInt32 contentSize{};
                 try {
-                    while (auto frame = pool.TryGetNextFrame()) {
+                    for (int step=0;step<2 && s->running;++step) {
+                        auto frame=pool.TryGetNextFrame();
+                        if (!frame) break;
                         contentSize = frame.ContentSize();
-                        if (contentSize.Width != poolSize.Width || contentSize.Height != poolSize.Height) recreate = true;
-                        auto access = frame.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>();
+                        if (contentSize.Width!=poolSize.Width || contentSize.Height!=poolSize.Height) {
+                            // After a mode change a fixed crop may show a different window.
+                            // Finish the valid part and let the user select again.
+                            s->limited=true;
+                            s->requestStop();
+                            break;
+                        }
+                        if (!recording::validFrame(contentSize.Width,contentSize.Height)) throw winrt::hresult_error(E_INVALIDARG);
+                        auto surface=frame.Surface();
+                        if (!surface) throw winrt::hresult_error(E_POINTER);
+                        auto access = surface.as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>();
                         ComPtr<ID3D11Texture2D> tex;
-                        if (SUCCEEDED(access->GetInterface(IID_PPV_ARGS(&tex)))) {
+                        if (access && SUCCEEDED(access->GetInterface(IID_PPV_ARGS(&tex))) && tex) {
                             // область в координатах монитора, обрезанная по тому, что в кадре есть
-                            const LONG cw = std::min<LONG>(contentSize.Width, poolSize.Width), ch = std::min<LONG>(contentSize.Height, poolSize.Height);
+                            D3D11_TEXTURE2D_DESC desc{};
+                            tex->GetDesc(&desc);
+                            if (desc.Width<UINT(contentSize.Width) || desc.Height<UINT(contentSize.Height) ||
+                                offX<0 || offY<0 || UINT(offX)+s->cropW>UINT(contentSize.Width) ||
+                                UINT(offY)+s->cropH>UINT(contentSize.Height)) continue;
+                            const LONG cw=contentSize.Width, ch=contentSize.Height;
                             D3D11_BOX box{};
                             box.left = (UINT)std::clamp<LONG>(offX, 0, cw);
                             box.top = (UINT)std::clamp<LONG>(offY, 0, ch);
@@ -913,14 +1025,10 @@ void recordThread(std::shared_ptr<Session> sp) {
                             if (box.right > box.left && box.bottom > box.top)
                                 ctx->CopySubresourceRegion(latest.Get(), 0, box.left - (UINT)offX, box.top - (UINT)offY, 0, tex.Get(), 0, &box);
                         }
+                        if (!tex) throw winrt::hresult_error(E_POINTER);
                         latestT = s->rel(frame.SystemRelativeTime().count());
                         dirty = true;
                         frame.Close();
-                    }
-                    if (recreate && contentSize.Width > 0 && contentSize.Height > 0) {
-                        TLOG("record: monitor size changed to %dx%d", contentSize.Width, contentSize.Height);
-                        pool.Recreate(device, fmt, 2, contentSize);
-                        poolSize = contentSize;
                     }
                 } catch (const winrt::hresult_error& e) {
                     s->fail(hrText(L"захват монитора прервался", e.code()));
@@ -956,9 +1064,10 @@ void recordThread(std::shared_ptr<Session> sp) {
         pool = nullptr;
         item = nullptr;
         if (device) device.Close();
-    } catch (const winrt::hresult_error& e) {
-        if (startError.empty()) startError = hrText(L"запись не запустилась", e.code());
-        s->requestStop();
+    } catch (...) {
+        HRESULT hr=E_FAIL;
+        try { throw; } catch (const winrt::hresult_error& e) { hr=e.code(); } catch (...) {}
+        s->fault();
         if (audio.joinable()) audio.join();
         {
             std::lock_guard lock(s->m);
@@ -966,38 +1075,19 @@ void recordThread(std::shared_ptr<Session> sp) {
         }
         s->cv.notify_all();
         if (encoder.joinable()) encoder.join();
+        if (startError.empty()) startError=hrText(L"запись прервана",hr);
     }
     sources.clear();
-    if (frameEvent) CloseHandle(frameEvent);
-    if (mfStarted) MFShutdown();
+    if (mfStarted) { MFShutdown(); mfStarted=false; }
+    publishRecording(s,finalized,startError,framesCaptured);
+}
 
-    auto* r = new RecordResult();
-    r->path = s->req.path;
-    r->cancelled = s->cancelled;
-    {
-        std::lock_guard lock(s->m);
-        r->error = startError.empty() ? s->error : startError;
-    }
-    r->ok = !r->cancelled && r->error.empty() && finalized;
-    if (r->ok) {
-        r->seconds = (double)s->stopRel() / kSecond;
-        r->width = s->outW;
-        r->height = s->outH;
-    } else if (finalized && r->cancelled) {
-        // Отмена пришла, когда файл уже дописан (Finalize/Commit прошли): он целый — не удалять запись пользователя
-        TLOG("record: cancelled after the file was finished, file kept");
-    } else {
-        // недописанный файл не оставлять (сам он отпускается чуть позже закрытия кодировщика)
-        for (int i = 0; i < 20 && !DeleteFileW(s->req.path.c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND; ++i) Sleep(25);
-        if (!r->cancelled && r->error.empty()) r->error = L"файл не дописан";
-    }
-    s->running = false;
-    TLOG("record: %s, %.2f s, %zu frames captured, %zu dropped", r->ok ? "done" : r->cancelled ? "cancelled" : "failed",
-         (double)s->stopRel() / kSecond, framesCaptured, s->droppedFrames);
-    if (!r->error.empty()) TLOG("record: error: %s", narrow(r->error).c_str());
-    winrt::uninit_apartment();
-    s->finished = true;
-    if (!PostMessageW(s->notify, WM_APP_RECORD_DONE, 0, (LPARAM)r)) delete r;
+void recordThread(std::shared_ptr<Session> s) noexcept {
+    try { recordSession(s); }
+    catch (...) { s->fault(); }
+    s->running=false;
+    s->finished=true;
+    if (auto wnd=s->notify.load()) PostMessageW(wnd,WM_APP_RECORD_DONE,0,0);
 }
 
 } // namespace
@@ -1007,10 +1097,14 @@ struct ScreenRecorder::Impl {
     std::shared_ptr<Session> current;
     std::vector<std::pair<std::shared_ptr<Session>, std::thread>> threads;
 
-    void reap(bool all) {
+    void reap(bool all) { // each recording owns all of its resources
         for (auto it = threads.begin(); it != threads.end();) {
             if (all || it->first->finished) {
-                if (it->second.joinable()) it->second.join();
+                if (it->second.joinable()) {
+                    it->first->notify=nullptr;
+                    if (it->first->finished) it->second.join();
+                    else it->second.detach(); // hung driver at process exit, no UI references
+                }
                 it = threads.erase(it);
             } else {
                 ++it;
@@ -1022,9 +1116,9 @@ struct ScreenRecorder::Impl {
 ScreenRecorder::ScreenRecorder() : impl_(std::make_unique<Impl>()) {}
 
 ScreenRecorder::~ScreenRecorder() {
-    // Остановить, а не отменить: потоки ниже всё равно дожидаемся (reap — join), а отмена при выходе оболочки (App ждёт
-    // finish не дольше 4 с; медленный диск, OneDrive) пропускала Finalize и удаляла запись, которую почти дописали
-    stop();
+    // App already gave the writer up to four seconds. A stuck driver must
+    // not keep the shell alive indefinitely. No cancellation of valid output.
+    finish(250);
     std::lock_guard lock(impl_->m);
     impl_->reap(true);
 }
@@ -1037,18 +1131,21 @@ bool ScreenRecorder::start(const RecordRequest& req, HWND notify, std::wstring* 
     };
     std::lock_guard lock(impl_->m);
     impl_->reap(false);
-    if (impl_->current && impl_->current->running) return fail(L"запись уже идёт");
+    if (impl_->current) return fail(L"предыдущая запись ещё сохраняется");
     if (req.path.empty()) return fail(L"не задан файл записи");
+    if (GetFileAttributesW(req.path.c_str())!=INVALID_FILE_ATTRIBUTES) return fail(L"файл уже существует");
     if (!req.monitor) return fail(L"не задан монитор");
     RECT r{};
     if (!IntersectRect(&r, &req.rect, &req.monitorRect)) return fail(L"область записи вне монитора");
 
     auto s = std::make_shared<Session>();
+    s->result=std::make_unique<RecordResult>();
     s->req = req;
     s->req.rect = r;
     s->notify = notify;
     s->cropW = (UINT)(r.right - r.left);
     s->cropH = (UINT)(r.bottom - r.top);
+    if (!recording::validFrame(LONG(s->cropW),LONG(s->cropH))) return fail(L"область записи слишком большая");
     if (req.gif) {
         const UINT maxW = std::max<UINT>(req.gifMaxWidth, 16);
         s->outW = std::min(s->cropW, maxW);
@@ -1061,11 +1158,19 @@ bool ScreenRecorder::start(const RecordRequest& req, HWND notify, std::wstring* 
         if (s->outW < 16 || s->outH < 16) return fail(L"область записи слишком мала");
     }
     if (!s->stopEvent) return fail(L"нет события для записи");
-    s->t0 = now100ns();
+    s->destination=req.path;
+    s->req.path=req.path+L"."+std::to_wstring(GetCurrentProcessId())+L"."+std::to_wstring(GetTickCount64())+
+                (req.gif?L".part.gif":L".part.mp4");
+    HANDLE file=CreateFileW(s->req.path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if (file==INVALID_HANDLE_VALUE) return fail(L"невозможно создать файл записи");
+    CloseHandle(file);
+    s->t0=now100ns();
     try {
-        std::thread t(recordThread, s);
+        impl_->threads.reserve(impl_->threads.size()+1);
+        std::thread t(recordThread,s);
         impl_->threads.emplace_back(s, std::move(t));
     } catch (...) {
+        DeleteFileW(s->req.path.c_str());
         return fail(L"не запустить поток записи");
     }
     impl_->current = s;
@@ -1097,6 +1202,20 @@ void ScreenRecorder::finish(DWORD timeoutMs) {
         }
         Sleep(20);
     }
+}
+
+std::unique_ptr<RecordResult> ScreenRecorder::takeResult() {
+    std::lock_guard lock(impl_->m);
+    if (!impl_->current || !impl_->current->finished) return {};
+    auto result=std::move(impl_->current->result);
+    impl_->reap(false);
+    impl_->current.reset();
+    return result;
+}
+
+bool ScreenRecorder::busy() const {
+    std::lock_guard lock(impl_->m);
+    return impl_->current && !impl_->current->finished;
 }
 
 bool ScreenRecorder::running() const {

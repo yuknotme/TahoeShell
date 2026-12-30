@@ -3,6 +3,7 @@
 #include "app/App.h"
 #include "core/Log.h"
 #include "core/Paths.h"
+#include "core/Version.h"
 #include "HookProtocol.h"
 #include "platform/DesktopShell.h"
 #include "platform/InputHooks.h"
@@ -237,12 +238,25 @@ LRESULT App::onMinimizing(HWND w, bool foreign) {
     return ok ? tahoehook::kPictureUp : tahoehook::kLetWindowsAnimate;
 }
 
+void App::publishMotion(CloseResult result) {
+    if (!wnd_ || quitting_) return;
+    const auto& m=cfg_.motion().windowTransition;
+    if (!m.enabled) result=CloseResult::Disabled;
+    else if (!windowMotionAllowed(m.respectWindows)) result=CloseResult::Reduced;
+    else if (result!=CloseResult::Ready) ++motionCount_;
+    const MotionStatus status{(unsigned)version::number(),closeStyle(m.closeStyle),result,motionCount_};
+    SetPropW(wnd_,MotionStatus::name,reinterpret_cast<HANDLE>(status.encode()));
+}
+
 LRESULT App::onWindowTransition(HWND w, LPARAM what) {
+    if (!ready_ || quitting_ || sessionLocked_ || displayUpdating_ || (what!=tahoehook::kOpening && what!=tahoehook::kClosing))
+        return tahoehook::kTransitionLeave;
     const LRESULT reply = what == tahoehook::kOpening ? transition_.opening(w) : transition_.closing(w);
-    TLOG("window transition: %p %s - %lld", (void*)w, what == tahoehook::kOpening ? "opening" : "closing", (long long)reply);
+    TLOG("window transition: %p %s - %lld (style=%s enabled=%d system=%d)", (void*)w, what == tahoehook::kOpening ? "opening" : "closing",
+         (long long)reply, cfg_.motion().windowTransition.closeStyle.c_str(), cfg_.motion().windowTransition.enabled, windowMotionAllowed());
     if (what == tahoehook::kOpening) return reply;
     // Подкладка лежит под окном (нажали свой крестик программы): окно гаснет — она не должна проступить
-    if (reply > tahoehook::kTransitionNone) forDocks([](Dock& d) { d.endUnderlay(); });
+    if (reply > tahoehook::kTransitionNone || transition_.usesStill(w)) forDocks([](Dock& d) { d.endUnderlay(); });
     return reply;
 }
 

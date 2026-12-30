@@ -1,4 +1,6 @@
 #include "platform/ScreenFreeze.h"
+#include "platform/OnExit.h"
+#include "platform/RecordLimits.h"
 #include "core/Log.h"
 
 #include <d3d11.h>
@@ -22,21 +24,37 @@ bool grabMonitor(ID3D11Device* d3d, ID3D11DeviceContext* ctx, const wdx::Direct3
     auto interop = winrt::get_activation_factory<wgc::GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
     wgc::GraphicsCaptureItem item{nullptr};
     winrt::check_hresult(interop->CreateForMonitor(out.monitor, winrt::guid_of<wgc::GraphicsCaptureItem>(), winrt::put_abi(item)));
-    auto pool = wgc::Direct3D11CaptureFramePool::CreateFreeThreaded(device, wdx::DirectXPixelFormat::B8G8R8A8UIntNormalized, 1, item.Size());
+    if (!item) return false;
+    const auto size=item.Size();
+    if (!recording::validFrame(size.Width,size.Height) ||
+        size.Width!=out.rect.right-out.rect.left || size.Height!=out.rect.bottom-out.rect.top) return false;
+    auto pool=wgc::Direct3D11CaptureFramePool::CreateFreeThreaded(device,wdx::DirectXPixelFormat::B8G8R8A8UIntNormalized,1,size);
+    if (!pool) return false;
     auto session = pool.CreateCaptureSession(item);
+    if (!session) return false;
     try { session.IsCursorCaptureEnabled(cursor); } catch (...) {}
     try { session.IsBorderRequired(false); } catch (...) {}
-    HANDLE arrived = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    auto token = pool.FrameArrived([arrived](auto&&, auto&&) { SetEvent(arrived); });
+    auto arrived=std::make_shared<winrt::handle>(CreateEventW(nullptr,FALSE,FALSE,nullptr));
+    if (!*arrived) return false;
+    auto token = pool.FrameArrived([arrived](auto&&, auto&&) { SetEvent(arrived->get()); });
+    OnExit closePool([&] { pool.Close(); });
+    OnExit closeSession([&] { session.Close(); });
+    OnExit unsubscribe([&] { pool.FrameArrived(token); });
     session.StartCapture();
     bool ok = false;
-    if (WaitForSingleObject(arrived, 1500) == WAIT_OBJECT_0) {
+    if (WaitForSingleObject(arrived->get(), 1500) == WAIT_OBJECT_0) {
         if (auto frame = pool.TryGetNextFrame()) {
-            auto access = frame.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>();
+            auto surface=frame.Surface();
+            if (!surface) return false;
+            auto access = surface.as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>();
             ComPtr<ID3D11Texture2D> tex;
-            if (SUCCEEDED(access->GetInterface(IID_PPV_ARGS(&tex)))) {
+            if (access && SUCCEEDED(access->GetInterface(IID_PPV_ARGS(&tex))) && tex) {
+                auto content=frame.ContentSize();
+                if (content.Width!=size.Width || content.Height!=size.Height) return false;
                 D3D11_TEXTURE2D_DESC d{};
                 tex->GetDesc(&d);
+                if (!d.Width || !d.Height || uint64_t(d.Width)*d.Height>48'000'000 ||
+                    d.Width!=UINT(size.Width) || d.Height!=UINT(size.Height)) return false;
                 d.MipLevels = d.ArraySize = 1;
                 d.Usage = D3D11_USAGE_STAGING;
                 d.BindFlags = 0;
@@ -44,12 +62,12 @@ bool grabMonitor(ID3D11Device* d3d, ID3D11DeviceContext* ctx, const wdx::Direct3
                 d.MiscFlags = 0;
                 ComPtr<ID3D11Texture2D> staging;
                 if (SUCCEEDED(d3d->CreateTexture2D(&d, nullptr, &staging))) {
+                    out.bgra.resize((size_t)d.Width * d.Height * 4);
                     ctx->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, tex.Get(), 0, nullptr);
                     D3D11_MAPPED_SUBRESOURCE m{};
                     if (SUCCEEDED(ctx->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m))) {
                         out.width = d.Width;
                         out.height = d.Height;
-                        out.bgra.resize((size_t)d.Width * d.Height * 4);
                         for (UINT y = 0; y < d.Height; ++y)
                             memcpy(out.bgra.data() + (size_t)y * d.Width * 4, (const uint8_t*)m.pData + (size_t)y * m.RowPitch, (size_t)d.Width * 4);
                         ctx->Unmap(staging.Get(), 0);
@@ -61,21 +79,21 @@ bool grabMonitor(ID3D11Device* d3d, ID3D11DeviceContext* ctx, const wdx::Direct3
             frame.Close();
         }
     }
-    pool.FrameArrived(token);
-    session.Close();
-    pool.Close();
-    CloseHandle(arrived);
     return ok;
 }
 
 } // namespace
 
-void freezeScreens(std::vector<std::pair<HMONITOR, RECT>> monitors, bool cursor, HWND notify, UINT msg, WPARAM tag) {
-    std::thread([monitors = std::move(monitors), cursor, notify, msg, tag] {
-        SetThreadDescription(GetCurrentThread(), L"TahoeShell Screen Freeze");
-        auto* frames = new std::vector<FrozenScreen>();
+std::vector<FrozenScreen> freezeScreens(const std::vector<std::pair<HMONITOR,RECT>>& monitors,bool cursor) {
+        std::vector<FrozenScreen> result;
+        uint64_t pixels=0;
+        for (auto& [mon,r]:monitors) {
+            if (!mon || r.right<=r.left || r.bottom<=r.top) return {};
+            pixels+=uint64_t(r.right-r.left)*(r.bottom-r.top);
+            if (pixels>64'000'000) return {};
+        }
+        auto* frames=&result;
         const ULONGLONG t0 = GetTickCount64();
-        winrt::init_apartment(winrt::apartment_type::multi_threaded);
         {
             ComPtr<ID3D11Device> d3d;
             ComPtr<ID3D11DeviceContext> ctx;
@@ -86,7 +104,9 @@ void freezeScreens(std::vector<std::pair<HMONITOR, RECT>> monitors, bool cursor,
                 try {
                     winrt::com_ptr<::IInspectable> insp;
                     winrt::check_hresult(CreateDirect3D11DeviceFromDXGIDevice(dxgi.Get(), insp.put()));
+                    if (!insp) return {};
                     auto device = insp.as<wdx::Direct3D11::IDirect3DDevice>();
+                    if (!device) return {};
                     for (const auto& [mon, rect] : monitors) {
                         FrozenScreen f;
                         f.monitor = mon;
@@ -103,18 +123,21 @@ void freezeScreens(std::vector<std::pair<HMONITOR, RECT>> monitors, bool cursor,
                 }
             }
         }
-        winrt::uninit_apartment();
         TLOG("screenshot: %zu of %zu monitors frozen in %llu ms", frames->size(), monitors.size(), GetTickCount64() - t0);
-        if (!PostMessageW(notify, msg, tag, (LPARAM)frames)) delete frames;
-    }).detach();
+        return result;
 }
 
 bool cropFrozen(const std::vector<const FrozenScreen*>& frames, const RECT& want, float corner, std::vector<uint8_t>& bgra, UINT& w, UINT& h) {
     RECT all{}, r{};
-    for (const FrozenScreen* f : frames) UnionRect(&all, &all, &f->rect);
+    for (const FrozenScreen* f : frames) {
+        if (!f || !f->width || !f->height || uint64_t(f->width)*f->height>48'000'000 ||
+            f->bgra.size()<size_t(f->width)*f->height*4) return false;
+        UnionRect(&all,&all,&f->rect);
+    }
     if (!IntersectRect(&r, &want, &all)) return false;
     w = (UINT)(r.right - r.left);
     h = (UINT)(r.bottom - r.top);
+    if (!w || !h || uint64_t(w)*h>64'000'000) return false;
     bgra.assign((size_t)w * h * 4, 0);
     for (const FrozenScreen* f : frames) {
         RECT part{};
@@ -127,6 +150,7 @@ bool cropFrozen(const std::vector<const FrozenScreen*>& frames, const RECT& want
         }
     }
     if (corner > 0.5f && EqualRect(&r, &want)) {
+        corner=std::min(corner,float(std::min(w,h))*.5f);
         const int n = (int)std::ceil(corner);
         for (int cy = 0; cy < n; ++cy)
             for (int cx = 0; cx < n; ++cx) {

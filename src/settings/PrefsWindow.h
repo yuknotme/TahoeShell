@@ -201,6 +201,8 @@ public:
     // Фон окна (sRGB) — с оттенком обоев, как его рисует стекло: вырезы и заливки «под цвет фона»
     Color windowColor() const { return windowColor_; }
     double clock() const { return clock_; }
+    void playSample(std::string name) { sample_=std::move(name); sampleAge_=0; invalidate(); }
+    double sampleAge(std::string_view name) const { return sample_==name ? sampleAge_ : -1.; }
     // Анимации элементов по ключу строки (переключатели, флажки, наведение)
     Spring& anim(const std::string& key, double initial);
     // Значение пружины, которая идёт к target: новая — сразу в нём, при смене цели — плавно с параметрами p
@@ -357,6 +359,8 @@ private:
     void profAdd(int slot, LARGE_INTEGER since) const;
     bool active_ = true, shadowActive_ = true;
     double clock_ = 0;
+    std::string sample_;
+    double sampleAge_ = 0;
 
     // Боковая панель
     std::vector<SideItem> side_;
@@ -490,7 +494,7 @@ private:
     WindowPose pose_, reopenFrom_;
     int appearRenders_ = 0;     // сколько кадров нарисовано, пока окно ждёт появления
     ULONGLONG appearSince_ = 0; // когда окно начало ждать
-    void setAppearance(float scale, float opacity, float offsetY = 0);
+    void setAppearance(float scale, float opacity, float offsetY = 0, float scaleY = -1);
     void startAppear(Appear what);
     void closeNow();
     Spring titleShown_{0};       // заголовок в панели инструментов (появляется, когда шапка уехала)
