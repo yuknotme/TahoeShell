@@ -13,6 +13,7 @@ struct TrackedWindow {
     // Порядок появления (больше — новее). Окнам, что были до запуска оболочки, — по порядку окон снизу вверх (верхнее
     // считается новее): когда окно создано, Windows не говорит
     uint64_t created = 0;
+    DWORD ownerPid = 0, ownerTid = 0;
 };
 
 // Список окон «как на панели задач» (правила Alt+Tab). Источники событий:
@@ -63,7 +64,8 @@ private:
     UINT shellHookMsg_ = 0;
     std::vector<HWINEVENTHOOK> hooks_;
     std::vector<TrackedWindow> windows_;
-    std::unordered_map<HWND, AppIdentity> identityCache_;
+    struct WindowOwner { DWORD pid,tid; AppIdentity app; };
+    std::unordered_map<HWND, WindowOwner> identityCache_;
     std::unordered_map<HWND, uint64_t> createdOrder_; // порядок появления окон (TrackedWindow::created)
     uint64_t createdCounter_ = 0;
     std::set<HWND> excluded_;

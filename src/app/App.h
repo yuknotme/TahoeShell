@@ -33,6 +33,7 @@
 #include "ui/PinnedShot.h"
 #include "ui/AboutWindow.h"
 #include "ui/AppExpose.h"
+#include "ui/MissionControl.h"
 #include "ui/CaptureOverlay.h"
 #include "ui/ViewOptionsWindow.h"
 #include "ui/ControlGhost.h"
@@ -173,6 +174,23 @@ private:
     void minimizeButtonMissed(HWND window);
     void wallpaperClick(POINT pt);
     void missionShortcut(int action);
+    void bindMission();
+    void toggleMission();
+    std::vector<overview::Source> missionList() const;
+    bool missionCommand(const MissionControl::Command& command);
+    bool validMissionWindow(const overview::Source& source) const;
+    void desktopKey(overview::Button action);
+    struct MissionPosition {
+        HWND hwnd=nullptr;
+        DWORD pid=0;
+        uint64_t id=0;
+        WINDOWPLACEMENT placement{sizeof(WINDOWPLACEMENT)};
+    };
+    bool recallMission(std::vector<MissionPosition>& snapshot,bool undo);
+    std::vector<MissionPosition> missionSave_,missionUndo_;
+    uint64_t missionDisplays_=0;
+    HWND missionFront_=nullptr;
+    MissionControl mission_;
     std::string shortcutLog_;      // самопроверка: какие сочетания сработали (клавиш не жмём)
     std::unordered_map<HWND, RECT> filled_; // окна, «заполнившие экран» двойным нажатием, и их прежние места
     bool desktopRevealed_ = false; // рабочий стол открыт нажатием на обои — следующее нажатие вернёт окна

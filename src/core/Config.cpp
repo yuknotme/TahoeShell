@@ -403,6 +403,11 @@ bool Config::load(const std::wstring& dir) {
         th.titleDoubleClick = t["titleDoubleClick"].str("zoom");
         {
             static const char* names[3] = {"missionControl", "appWindows", "desktop"};
+            const auto& view=t["mission"];
+            for(auto [key,ptr]:{std::pair{"enabled",&th.mission.enabled},{"group",&th.mission.group},
+                {"previews",&th.mission.previews},{"minimized",&th.mission.minimized},{"allScreens",&th.mission.allScreens},
+                {"close",&th.mission.close}})
+                if(view[key].type()==Json::Type::Bool) *ptr=view[key].boolean();
             const Json& ms = t["missionShortcuts"];
             for (size_t i = 0; i < 3; ++i) {
                 const Json& v = ms[names[i]];

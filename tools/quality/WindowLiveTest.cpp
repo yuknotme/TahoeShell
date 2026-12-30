@@ -251,6 +251,7 @@ struct MenuBarTestPeer {
 #include "ShelfFixture.h"
 #include "PointerFixture.h"
 #include "CommandFixture.h"
+#include "MissionFixture.h"
 #include "CaptureFixture.h"
 namespace tahoe::prefs { Page runtimePage(const Ctx&,const RuntimeMetrics&); }
 #include "ShellFlowFixture.h"
@@ -545,6 +546,24 @@ static int run(const std::wstring& config, bool live) {
         }
         std::printf("ISLAND SETTINGS OK nine toggles, four priorities, robust fallback\n");
     }
+    {
+        auto control=[&](std::string key) {
+            auto page=reg.pages.at("dock")(context);
+            for(auto& group:page.groups) for(auto& row:group.rows) if(row.id=="mc."+key) return row;
+            check(false,"MC control missing");return prefs::Row{};
+        };
+        for(auto id:{"enabled","previews","minimized","allScreens","group","close"}) {
+            auto row=control(id);
+            bool initial=std::string(id)!="group";
+            check(row.enabled && row.get && row.get()==initial && row.set,"MC enabled switch and defaults");
+            for(auto on:{!initial,initial}) {
+                control(id).set(on);
+                check(cfg.load(config) && control(id).get()==on && !cfg.theme().dock.showDots &&
+                      !cfg.theme().island.enabled,"MC setting survives reload independently");
+            }
+        }
+        check(cfg.theme().mission==Theme::Mission{},"MC preferences round-trip");
+    }
     auto getPicker = [&] {
         prefs::Row result;
         int n = 0;
@@ -614,6 +633,7 @@ static int run(const std::wstring& config, bool live) {
     check(RegisterClassW(&wc) != 0, "fixture class");
     Device dev;
     check(dev.create(), "graphics device");
+    if(GetEnvironmentVariableW(L"TAHOE_TEST_MISSION_ONLY",nullptr,0)) {MissionTestPeer::run(dev,cfg);return 0;}
     if(GetEnvironmentVariableW(L"TAHOE_TEST_COMMAND_ONLY",nullptr,0)) {CommandTestPeer::run(dev,cfg);return 0;}
     if(GetEnvironmentVariableW(L"TAHOE_TEST_SHELF_ONLY",nullptr,0)) {ShelfTestPeer::run(dev,cfg);return 0;}
     if(GetEnvironmentVariableW(L"TAHOE_TEST_POINTER_ONLY",nullptr,0)) {PointerTestPeer::run(dev,cfg);return 0;}
@@ -698,6 +718,7 @@ static int run(const std::wstring& config, bool live) {
     ShelfTestPeer::run(dev,cfg);
     PointerTestPeer::run(dev,cfg);
     CommandTestPeer::run(dev,cfg);
+    MissionTestPeer::run(dev,cfg);
     MenuBarTestPeer::run(dev,cfg,config);
     transferfixture::run();
     IslandActivityPeer::run(dev,cfg);

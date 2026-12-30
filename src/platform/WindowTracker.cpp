@@ -208,6 +208,8 @@ bool WindowTracker::handleMessage(UINT msg, WPARAM wp, LPARAM lp, LRESULT& resul
             break;
         case HSHELL_WINDOWDESTROYED:
             if (onHidden && GetTickCount() - (DWORD)GetMessageTime() < 120 && identityCache_.count(hwnd)) onHidden(hwnd);
+            identityCache_.erase(hwnd);
+            createdOrder_.erase(hwnd);
             scheduleRescan();
             break;
         case HSHELL_WINDOWCREATED:
@@ -264,13 +266,17 @@ void WindowTracker::rescanOnce() {
     }, reinterpret_cast<LPARAM>(&found));
 
     std::vector<TrackedWindow> next;
-    std::unordered_map<HWND, AppIdentity> cache;
+    std::unordered_map<HWND, WindowOwner> cache;
     for (HWND h : found) {
         if (excluded_.count(h) || !isTaskbarWindow(h)) continue;
         TrackedWindow w;
         w.hwnd = h;
         auto it = identityCache_.find(h);
-        w.app = it != identityCache_.end() ? it->second : identifyWindow(h);
+        w.ownerTid=GetWindowThreadProcessId(h,&w.ownerPid);
+        if(!w.ownerTid || !w.ownerPid) continue;
+        const bool same=it!=identityCache_.end() && it->second.pid==w.ownerPid && it->second.tid==w.ownerTid;
+        if(!same) createdOrder_.erase(h);
+        w.app = same ? it->second.app : identifyWindow(h);
         if (w.app.empty()) continue;
         // Служебные окна оболочки Windows — не приложения
         {
@@ -288,7 +294,9 @@ void WindowTracker::rescanOnce() {
             w.app.exePath.compare(w.app.exePath.size() - 23, 23, L"applicationframehost.exe") == 0)
             continue;
         w.minimized = IsIconic(h) != FALSE;
-        cache[h] = w.app;
+        DWORD current=0;
+        if(GetWindowThreadProcessId(h,&current)!=w.ownerTid || current!=w.ownerPid) continue;
+        cache[h] = {w.ownerPid,w.ownerTid,w.app};
         next.push_back(std::move(w));
     }
     identityCache_ = std::move(cache);
@@ -303,14 +311,19 @@ void WindowTracker::rescanOnce() {
 
     bool changed = next.size() != windows_.size();
     for (size_t i = 0; !changed && i < next.size(); ++i)
-        changed = next[i].hwnd != windows_[i].hwnd || next[i].minimized != windows_[i].minimized;
+        changed = next[i].hwnd != windows_[i].hwnd || next[i].created != windows_[i].created ||
+                  next[i].minimized != windows_[i].minimized;
     windows_ = std::move(next);
     if (changed && onChanged) onChanged();
 }
 
 uint64_t WindowTracker::createdOrder(HWND hwnd) const {
+    if(!createdOrder_.contains(hwnd)) return 0;
     for (const auto& w : windows_)
-        if (w.hwnd == hwnd) return w.created;
+        if (w.hwnd == hwnd) {
+            DWORD pid=0;
+            return GetWindowThreadProcessId(hwnd,&pid)==w.ownerTid && pid==w.ownerPid ? w.created : 0;
+        }
     return 0;
 }
 

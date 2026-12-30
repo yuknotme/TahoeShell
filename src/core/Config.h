@@ -1391,6 +1391,10 @@ struct Theme {
     std::array<std::string, 4> hotCorners;
     // «Сочетания клавиш…» Mission Control: для Mission Control, окон приложения и рабочего стола — клавиша ("f11",
     // "ctrl+up", "rshift"…) и кнопка мыши ("right", "middle", "x1", "x2"); "" — нет
+    struct Mission {
+        bool enabled=true,group=false,previews=true,minimized=true,allScreens=true,close=true;
+        bool operator==(const Mission&) const=default;
+    } mission;
     struct MissionShortcut {
         std::string key, mouse;
     };

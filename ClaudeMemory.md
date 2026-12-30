@@ -210,6 +210,8 @@ TahoeShell — нативная замена панели задач Windows 11 
 
 ## 4. Журнал сессий
 
+- **30.12.2026, v287.** Mission Control из CC, Spotlight, углов и назначений. ui/MissionControl, core/MissionLayout, app/MissionActions, platform/MissionPlacement. App Exposé освобождает буфер при закрытии. Детали и границы проверок в [docs/v287.md](docs/v287.md).
+
 - **30.12.2026, v286.** После стабильной v285 добавлены Spotlight с командами и сценариями, подтверждения с повторной проверкой цели, Quick Look, полка и девять тегов из меню, календарные запросы и история вычислений. Файлы состояния file-tags.json и spotlight-workflows.json. Тесты используют изолированную папку и имитацию системных действий. См. docs/v286.md и tools/quality/CommandFixture.h.
 
 - **30.12.2026, v285.** v284 опубликована стабильной (`543d2626cb`). См. [docs/v285.md](docs/v285.md).

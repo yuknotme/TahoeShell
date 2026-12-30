@@ -215,7 +215,9 @@ void App::destroyDisplays() {
     quickLook_.dropBackdrops();
     for (auto& w : infos_) w->dropBackdrops();
     for (auto& w : pins_) w->dropBackdrops();
-    expose_.cancel();
+    mission_.reset();
+    missionSave_.clear();missionUndo_.clear();missionDisplays_=0;
+    expose_.reset();
     exposeRegions_.clear();
     wallBackdrops_.clear();
     wallStale_.clear(); // новые фоны «только рабочий стол» прочитают обои сами
@@ -1002,6 +1004,7 @@ bool App::init() {
             it.kind = SearchItem::Kind::Action;
             it.title = c.title;
             if (c.tileTitle) it.aliases.push_back(c.tileTitle);
+            if (c.id==ControlId::Overview) {it.aliases.push_back(L"Обзор окон");it.aliases.push_back(L"Windows overview");}
             it.target = L"control:" + widen(c.key);
             it.symbol = c.symbol;
             it.detail = L"Действие";
@@ -1063,7 +1066,9 @@ bool App::init() {
             return ok;
         };
         // Открыто — стекло Dock видит только обои (окна под нами спрятаны), захваты окон программы держим
-        ee.onOpenChanged = [this](bool) { updateLayers(); };
+        ee.onOpenChanged = [this](bool) {
+            if(!quitting_ && !sessionLocked_ && ready_ && !displayUpdating_) updateLayers();
+        };
         ee.background = [this](const MonitorInfo& m, RECT& crop) -> ComPtr<ID3D11Texture2D> {
             Backdrop* desk = deskBackdrop(m);
             if (!desk) return nullptr;
@@ -1083,6 +1088,7 @@ bool App::init() {
             return tex;
         };
         expose_.init(std::move(ee));
+        bindMission();
     }
     viewOptions_.init(popupEnv);
     viewOptions_.onSort = [this](desk::SortKey k) { desktopMenu_.setSort(k, true); };
@@ -1195,6 +1201,7 @@ bool App::init() {
     };
     // «Таймер» и «Секундомер» Пункта управления — страница таймера острова, а не «Часы» Windows
     controls_.intercept = [this](ControlId id) {
+        if(id==ControlId::Overview) {toggleMission();return true;}
         const auto& t = cfg_.theme().island;
         if ((id == ControlId::Screenshot || id == ControlId::ScreenshotFull) && captureEnabled()) {
             // Снимок экрана — в острове; сначала уходит Пункт управления (на снимке его быть не должно)
@@ -1278,7 +1285,7 @@ bool App::init() {
     dock_.create(env, dockMonitor_);
     syncExtraDocks();
     tracker_.onHidden = [this](HWND h) {
-        if (quitting_ || sessionLocked_ || expose_.isOpen() || displayUpdating_ || !ready_ || !capture::visible() || IsIconic(h) || IsWindowVisible(h)) return;
+        if (quitting_ || sessionLocked_ || expose_.isOpen() || mission_.isOpen() || displayUpdating_ || !ready_ || !capture::visible() || IsIconic(h) || IsWindowVisible(h)) return;
         bool busy=false;
         forDocks([&](Dock& d){busy |= d.isHidden(h) || d.minimizeWaiting()==h || d.genieBusy(h);});
         if (!busy && transition_.hidden(h)) TLOG("window transition: %p already hidden, restored last frame (style=%s)",
@@ -1286,6 +1293,7 @@ bool App::init() {
     };
     tracker_.onChanged = [this] {
         if (displayUpdating_) return;
+        mission_.changed();
         forDocks([](Dock& d) { d.onWindowsChanged(); });
         adoptMinimized();
         if (switcher_.choosing()) switcher_.refresh(switcherApps(switcherMonitor_)); // Q закрыл программу — её значок уходит
@@ -1296,6 +1304,7 @@ bool App::init() {
     };
     tracker_.onMoved = [this] {
         if (displayUpdating_) return;
+        mission_.changed();
         // Части — по времени: медленное срабатывание (Win+D вернул много окон — 133 мс) пишется в журнал с разбивкой
         LARGE_INTEGER t0{}, t1{}, t2{}, t3{}, f{};
         QueryPerformanceCounter(&t0);
@@ -1539,6 +1548,7 @@ void App::shutdown() {
     setAboutComputerHook(nullptr);
     about_.destroy();
     transition_.destroy();
+    mission_.reset();
     expose_.destroy();
     infos_.clear();
     viewOptions_.destroy();
@@ -1604,6 +1614,9 @@ void App::setSessionLocked(bool locked) {
         island_.shelfLocked();
         if (spotlight_.isOpen()) spotlight_.hide(false);
         spotlight_.clearPrivate();
+        mission_.reset();
+        missionSave_.clear();missionUndo_.clear();missionDisplays_=0;
+        expose_.reset();
         searchTarget_=nullptr;searchOrder_=0;searchPid_=0;
         KillTimer(wnd_,kTimerSearchPower);searchPower_.cancel();
         clipboard_.discard();
@@ -1747,6 +1760,7 @@ void App::frame() {
     quickLook_.releaseIfClosed();
     anim |= transition_.tick();
     anim |= expose_.tick(dt);
+    anim |= mission_.tick(dt);
     anim |= captureOverlay_.tick(dt);
     // Режим правки Пункта управления: экран темнеет вместе с появлением пустых ячеек, над затемнением — только
     // Пункт управления, галерея и элемент «в руке»
@@ -1782,6 +1796,7 @@ void App::frame() {
     quickLook_.render();
     transition_.render();
     expose_.render();
+    mission_.render();
     captureOverlay_.render();
 
     part("other renders");
@@ -1807,7 +1822,7 @@ void App::frame() {
     bool pending = std::any_of(extraDocks_.begin(), extraDocks_.end(), [](auto& d) { return d->needsRender(); }) || dock_.needsRender() || menus_.needsRender() || cc_.needsRender() || hud_.needsRender() || island_.needsRender() || spotlight_.needsRender() ||
                    switcher_.needsRender() ||
                    stack_.needsRender() || preview_.needsRender() || trayPopup_.needsRender() || gallery_.needsRender() || ghost_.needsRender() ||
-                   viewOptions_.needsRender() || quickLook_.needsRender() || about_.needsRender() || expose_.needsRender() ||
+                   viewOptions_.needsRender() || quickLook_.needsRender() || about_.needsRender() || expose_.needsRender() || mission_.needsRender() ||
                    captureOverlay_.needsRender();
     for (auto& w : infos_) pending |= w->needsRender();
     for (auto& w : pins_) pending |= w->needsRender();
@@ -1877,6 +1892,7 @@ void App::reloadConfig() {
     refreshKeyboardLayout(true);
     cc_.layoutChanged(); // набор модулей могли сменить (настройки, user.json)
     spotlight_.syncTools();
+    mission_.refreshPreferences();
     spotlight_.setQuickKeys(cfg_.theme().spotlight.quickKeys); // быстрые клавиши действий (могли поменять в user.json)
     gallery_.refresh();
     InputHooks::get().setDesktopMenu(cfg_.theme().desktopMenu);
@@ -2114,7 +2130,7 @@ void App::updateLayersOnce() {
     }
     std::vector<BackdropLayer> layers;
     // Копия: список окон может смениться, пока мы его обходим. «Показать все окна» открыто — под стеклом только обои
-    const std::vector<TrackedWindow> windows = expose_.isOpen() ? std::vector<TrackedWindow>{} : tracker_.windows();
+    const std::vector<TrackedWindow> windows = (expose_.isOpen() || mission_.isOpen()) ? std::vector<TrackedWindow>{} : tracker_.windows();
     for (auto& w : windows) {
         if (!IsWindowVisible(w.hwnd) || IsIconic(w.hwnd) || WindowTracker::isInvisible(w.hwnd)) continue;
         DWORD cloaked = 0;
@@ -2247,6 +2263,7 @@ void App::setCcActive(bool active) {
 
 void App::toggleSpotlight() {
     if(sessionLocked_ || quitting_) return;
+    if(mission_.isOpen()) mission_.reset();
     if(!spotlight_.isOpen()) {
         searchTarget_=activeAppWindow();searchPid_=0;
         searchOrder_=tracker_.createdOrder(searchTarget_);
@@ -2943,7 +2960,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         if (wp!=RuntimeMetrics::signature || lp || !ready_ || quitting_ || sessionLocked_ ||
             captureState_!=CaptureState::Idle || recorder_.busy() || freezeJobs_.busy() ||
             shotWrites_.busy() || clipboardWrite_ || island_.busyForUpdate() || editingControls_ ||
-            spotlight_.toolsBusy() || searchPower_.due ||
+            spotlight_.toolsBusy() || searchPower_.due || mission_.isOpen() || expose_.isOpen() ||
             !recentWrites_.waitIdle(std::chrono::milliseconds(0))) return 0;
         for (const auto& pin:pins_) if (pin->isOpen() || pin->visible()) return 0;
         quitting_=true;
@@ -3284,7 +3301,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         icons_.deliver([this](uint64_t id, IconImage img) {
             bool dock = false;
             forDocks([&](Dock& d) { dock = dock || d.onIconReady(id, img); });
-            if (!dock && !island_.iconReady(id,img) && !stack_.onIconReady(id,img) && !cc_.onIconReady(id,img)) spotlight_.onIconReady(id,img);
+            if (!dock && !mission_.iconReady(id,img) && !island_.iconReady(id,img) && !stack_.onIconReady(id,img) && !cc_.onIconReady(id,img)) spotlight_.onIconReady(id,img);
         });
         return 0;
     case WM_HOTKEY:

@@ -191,8 +191,7 @@ void hotCornersSheet(const Ctx& c) {
 
 // «Сочетания клавиш…» [M] s8 #17220–17550: лист «Сочетания клавиш клавиатуры и мыши» с описанием; три группы — Mission
 // Control, Окна приложения, Показывать Рабочий стол — по две кнопки выбора: клавиша и кнопка мыши; внизу подсказка и
-// «Готово». Делает оболочка (хук клавиатуры и мыши, app/WindowActions.cpp): Mission Control — «Представление задач»
-// (Win+Tab), рабочий стол — Win+D; «Окна приложения» у Windows нет — недоступны
+// Назначения обрабатывает оболочка. Системная комбинация Win+Tab остаётся у Windows.
 void missionShortcutsSheet(const Ctx& c) {
     std::vector<Option> keys = {opt("ctrl+up", L"\u2303\u2191"), opt("ctrl+down", L"\u2303\u2193")};
     for (int i = 1; i <= 12; ++i) keys.push_back(opt("f" + std::to_string(i), L"F" + std::to_wstring(i), i == 1));
@@ -531,9 +530,18 @@ void registerShellPanes(Registry& r) {
                        win::broadcastSetting(L"TraySettings");
                    }),
         }));
-        // Mission Control [M] s8 — в Windows это «Представление задач» (Win+Tab) и рабочие столы
+        // Mission Control и переход в системное представление задач Windows.
+        auto mcFlag=[c](std::string option){return [c,key="theme.mission."+option](bool on){c.setUser(key,Json(on));};};
         p.groups.push_back(group(
-            {toggle("mc.switch", L"При переключении на программу переключаться в пространство с открытыми окнами программы",
+            {toggle("mc.enabled",L"Обзор окон TahoeShell",[c]{return c.theme().mission.enabled;},mcFlag("enabled"),
+                    L"Откройте Mission Control из Пункта управления, активного угла или Spotlight. Win+Tab всегда открывает обзор Windows."),
+             toggle("mc.allScreens",L"Показывать обзор на всех экранах",[c]{return c.theme().mission.allScreens;},mcFlag("allScreens"),
+                    L"На каждом экране будут его окна. Если выключить, все окна соберутся на экране указателя."),
+             toggle("mc.group",L"Группировать окна по приложениям",[c]{return c.theme().mission.group;},mcFlag("group")),
+             toggle("mc.minimized",L"Показывать свёрнутые окна",[c]{return c.theme().mission.minimized;},mcFlag("minimized")),
+             toggle("mc.previews",L"Живые миниатюры",[c]{return c.theme().mission.previews;},mcFlag("previews")),
+             toggle("mc.close",L"Разрешить закрытие окон из обзора",[c]{return c.theme().mission.close;},mcFlag("close")),
+             toggle("mc.switch", L"При переключении на программу переключаться в пространство с открытыми окнами программы",
                     [adv] { return win::regDword(HKEY_CURRENT_USER, adv, L"VirtualDesktopAltTabFilter", 1) == 0; },
                     [adv](bool on) {
                         // Alt+Tab показывает окна всех рабочих столов: выбранное окно переключает на свой стол
@@ -541,8 +549,8 @@ void registerShellPanes(Registry& r) {
                         win::broadcastSetting(L"TraySettings");
                     })},
             L"Mission Control",
-            L"В Mission Control (в Windows — «Представление задач», Win+Tab) можно одновременно увидеть все открытые окна и "
-            L"рабочие столы."));
+            L"Перетащите окно к краю экрана для размещения или на другой монитор для переноса. "
+            L"Кнопка «Рабочие столы» открывает системное представление задач."));
 
         // [M] s8: внизу «Сочетания клавиш…», «Активные углы…» и «?»
         p.buttons.push_back({L"Сочетания клавиш…", [c] { missionShortcutsSheet(c); }});

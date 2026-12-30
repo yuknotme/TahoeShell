@@ -23,7 +23,12 @@ RECT windowVisibleRect(HWND w, bool minimized) {
     RECT r{};
     if (minimized) {
         WINDOWPLACEMENT wp{sizeof(wp)};
-        if (GetWindowPlacement(w, &wp)) r = wp.rcNormalPosition;
+        if(GetWindowPlacement(w,&wp)) {
+            r=wp.rcNormalPosition;
+            MONITORINFO m{sizeof(m)};
+            if(GetMonitorInfoW(MonitorFromWindow(w,MONITOR_DEFAULTTONEAREST),&m))
+                r=placementOnScreen(r,m.rcMonitor,m.rcWork,(GetWindowLongW(w,GWL_EXSTYLE)&WS_EX_TOOLWINDOW)!=0);
+        }
         return r;
     }
     if (FAILED(DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof(r)))) GetWindowRect(w, &r);
@@ -106,7 +111,7 @@ bool AppExpose::ensureWindow() {
             registered = true;
         }
         // Активное (клавиши — наши: Esc, стрелки, Return), без кнопки на панели задач, вывод — DirectComposition
-        hwnd_ = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP, kClass, L"TahoeShell App Exposé", WS_POPUP,
+        hwnd_ = CreateWindowExW((testMode_ ? WS_EX_NOACTIVATE : WS_EX_TOPMOST) | WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP, kClass, L"TahoeShell App Exposé", WS_POPUP,
                                 0, 0, 1, 1, nullptr, nullptr, inst, nullptr);
         if (!hwnd_) return false;
         capture::protect(hwnd_);
@@ -198,7 +203,7 @@ bool AppExpose::open(const std::vector<HWND>& windows, const std::vector<HWND>& 
     dock_ = dock;
     dockVisual_ = dockVisual;
     dockHit_ = dockHit;
-    if (!ensureWindow()) return false;
+    if (!ensureWindow()) { surface_.destroy(); return false; }
     items_.clear();
     const RECT& m = monitor_.rect;
     auto add = [this, &m](HWND w, bool mini) {
@@ -221,12 +226,12 @@ bool AppExpose::open(const std::vector<HWND>& windows, const std::vector<HWND>& 
         if (!IsIconic(w)) add(w, false);
     for (HWND w : minimized)
         if (IsIconic(w)) add(w, true);
-    if (items_.empty()) return false;
+    if (items_.empty()) { surface_.destroy(); return false; }
     for (Item& it : items_) refreshPicture(it);
     background_ = nullptr;
     takeBackground();
     layout();
-    prevForeground_ = GetForegroundWindow();
+    prevForeground_ = testMode_ ? nullptr : GetForegroundWindow();
     selected_ = pressed_ = springItem_ = -1;
     lastMouse_ = POINT{LONG_MIN, LONG_MIN};
     chosen_ = nullptr;
@@ -478,12 +483,21 @@ void AppExpose::finishClose() {
     else if (!chosen_ && prevForeground_ && IsWindow(prevForeground_) && !IsIconic(prevForeground_)) activateWindowNow(prevForeground_);
     if (surface_.hwnd()) surface_.setContentVisible(false);
     if (hwnd_) ShowWindow(hwnd_, SW_HIDE);
+    // An inactive overview must not retain a swap chain at monitor resolution.
+    if(surface_.hwnd()) surface_.destroy();
     items_.clear();
     background_ = nullptr;
     if (env_.onOpenChanged) env_.onOpenChanged(false);
 }
 
 void AppExpose::cancel() { startClose(nullptr); }
+
+void AppExpose::reset() {
+    if(state_==State::Closed) return;
+    chosen_=prevForeground_=nullptr;
+    pressed_=springItem_=selected_=-1;
+    finishClose();
+}
 
 bool AppExpose::tick(double dt) {
     if (state_ == State::Closed) return false;
@@ -613,8 +627,8 @@ void AppExpose::render() {
         surface_.setContentVisible(true);
         // Активное окно «поверх всех» Windows ставит наверх слоя — над строкой меню и над всеми окнами (и «поверх всех»,
         // как Claude); Dock — снова над нами: у Mac он виден и работает
-        SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        activateWindowNow(hwnd_); // клавиши — нам
+        SetWindowPos(hwnd_, testMode_ ? HWND_BOTTOM : HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        if(!testMode_) activateWindowNow(hwnd_); // клавиши — нам
         for (HWND d : {dockVisual_, dockHit_})
             if (d && IsWindow(d)) SetWindowPos(d, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
         if (env_.requestFrame) env_.requestFrame();

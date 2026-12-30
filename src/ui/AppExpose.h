@@ -40,6 +40,7 @@ public:
     // экране (пусто — спрятан); dockVisual, dockHit — окна Dock (наше — сразу под ними)
     bool open(const std::vector<HWND>& windows, const std::vector<HWND>& minimized, const MonitorInfo& monitor, const RECT& dock,
               HWND dockVisual, HWND dockHit);
+    void reset();
     void cancel(); // как Esc
     bool isOpen() const { return state_ != State::Closed; }
     HWND window() const { return hwnd_; }
@@ -96,6 +97,8 @@ private:
     void fileLeave();
     bool springLit() const; // рамка выбранного окна не в «погасшей» половине мигания
 
+    friend struct MissionTestPeer;
+    bool testMode_=false;
     Env env_;
     HWND hwnd_ = nullptr;
     Surface surface_;

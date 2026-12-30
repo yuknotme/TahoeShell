@@ -90,12 +90,22 @@ void App::missionShortcut(int action) {
         return;
     }
     TLOG("mission shortcut: %d", action);
-    if (action == 1) pressKeys({VK_LWIN, VK_TAB});      // Mission Control → Представление задач
+    if (action == 1) toggleMission();
     else if (action == 2) showFrontAppWindows();        // Окна приложения (повторно — закрыть)
     else if (action == 3) showDesktop('D');             // Показать рабочий стол (повторно — вернуть окна)
 }
 
+void App::desktopKey(overview::Button action) {
+    using B=overview::Button;
+    if(!systemTouchAllowed() || sessionLocked_ || quitting_ || !ready_) return;
+    if(action==B::Previous) pressKeys({VK_LWIN,VK_CONTROL,VK_LEFT});
+    else if(action==B::Next) pressKeys({VK_LWIN,VK_CONTROL,VK_RIGHT});
+    else if(action==B::NewDesktop) pressKeys({VK_LWIN,VK_CONTROL,'D'});
+    else if(action==B::Desktop) pressKeys({VK_LWIN,VK_TAB});
+}
+
 void App::showAppWindows(Dock& dock, const std::vector<HWND>& windows) {
+    if(mission_.isOpen()) mission_.reset();
     if (expose_.isOpen()) {
         expose_.cancel();
         return;
@@ -147,7 +157,7 @@ void App::hotCorner(int corner, bool enter) {
     }
     if (!enter || a.empty()) return;
     TLOG("hotcorner: %d %s", corner, a.c_str());
-    if (a == "missionControl") pressKeys({VK_LWIN, VK_TAB});        // Представление задач
+    if (a == "missionControl") toggleMission();
     else if (a == "desktop") showDesktop('D');                     // показать рабочий стол (повторно — вернуть окна)
     else if (a == "appWindows") showFrontAppWindows();             // окна активной программы (повторно — закрыть)
     else if (a == "notifications") pressKeys({VK_LWIN, 'N'});       // центр уведомлений
@@ -252,6 +262,7 @@ void App::publishMotion(CloseResult result) {
 
 LRESULT App::onWindowTransition(HWND w, LPARAM what) {
     if (!ready_ || quitting_ || sessionLocked_ || displayUpdating_) return tahoehook::kTransitionLeave;
+    if (mission_.isOpen()) return tahoehook::kTransitionLeave;
     if (what==tahoehook::kMaximizing || what==tahoehook::kRestoring) {
         if (memory_.constrained() || expose_.isOpen() || dockFor(w).genieActive()) return tahoehook::kTransitionLeave;
         return transition_.resizing(w,what==tahoehook::kMaximizing);
