@@ -965,7 +965,13 @@ void App::pinShot(std::vector<uint8_t> bgra, UINT w, UINT h, std::optional<RECT>
     GetCursorPos(&c);
     const MonitorInfo* m = monitorAtPoint(monitors_, c);
     if (!m) return;
-    pin->pin(std::move(bgra), w, h, *m, backdropFor(m->handle), at);
+    if (at) {
+        HMONITOR which = MonitorFromRect(&*at, MONITOR_DEFAULTTONEAREST);
+        for (const auto& display : monitors_)
+            if (display.handle == which) m = &display;
+    }
+    // Снимок рисует свои пиксели и тень. Захват окон под ним ему не нужен.
+    pin->pin(std::move(bgra), w, h, *m, nullptr, at);
 }
 
 void App::exportShot(std::vector<uint8_t> bgra, UINT w, UINT h, std::wstring path, bool clipboard) {

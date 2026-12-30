@@ -34,8 +34,8 @@ constexpr int kMaxFixes = 3;
 constexpr ULONGLONG kWindowMs = 10000;
 
 bool bandFor(const RECT& r, Band& out) {
-    POINT c{(r.left + r.right) / 2, r.top};
-    HMONITOR mon = MonitorFromPoint(c, MONITOR_DEFAULTTONEAREST);
+    HMONITOR mon = MonitorFromRect(&r, MONITOR_DEFAULTTONULL);
+    if (!mon) return false;
     MONITORINFO mi{sizeof(mi)};
     if (!GetMonitorInfoW(mon, &mi)) return false;
     std::lock_guard lk(g_mx);
@@ -68,6 +68,9 @@ void check(HWND h, const char* why) {
     const LONG barBottom = mon.top + band.thickness;
     if (vis.top >= barBottom - 1 || vis.bottom <= barBottom) return;
     const bool zoomed = IsZoomed(h) != 0;
+    // Заголовок на другом экране выше нашего — пользователь оставил окно поперёк границы.
+    if (!zoomed && vis.top < mon.top &&
+        MonitorFromPoint(POINT{vis.left + (vis.right - vis.left) / 2, vis.top}, MONITOR_DEFAULTTONULL)) return;
     MONITORINFO mi{sizeof(mi)};
     if (!GetMonitorInfoW(MonitorFromRect(&mon, MONITOR_DEFAULTTONEAREST), &mi)) return;
     const RECT& work = mi.rcWork;
@@ -85,6 +88,7 @@ void check(HWND h, const char* why) {
         if (frame && to.bottom > work.bottom && work.bottom - to.top >= 200) to.bottom = work.bottom;
     }
     if (EqualRect(&to, &vis)) return;
+    if (g_counts.size() > 256) std::erase_if(g_counts, [](const auto& p) { return !IsWindow(p.first); });
     Count& c = g_counts[h];
     const ULONGLONG now = GetTickCount64();
     if (now - c.since > kWindowMs) c = Count{now, 0, false};
@@ -150,6 +154,8 @@ void setBand(const RECT& monitor, int thickness) {
         if (it == g_bands.end()) {
             if (thickness <= 0) return;
             g_bands.push_back(Band{monitor, thickness, false});
+        } else if (thickness <= 0) {
+            g_bands.erase(it);
         } else {
             it->thickness = thickness;
         }

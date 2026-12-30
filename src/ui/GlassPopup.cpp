@@ -35,6 +35,19 @@ LRESULT CALLBACK GlassPopup::hitProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
     case WM_CLOSE:
         self->hide(false);
         return 0;
+    case WM_WINDOWPOSCHANGED:
+        if (self->open_ && self->windowMode && self->env_.relocate && !IsIconic(hwnd)) {
+            const auto* pos = reinterpret_cast<const WINDOWPOS*>(lp);
+            if (!(pos->flags & SWP_NOMOVE) && (pos->x != self->window_.left || pos->y != self->window_.top)) {
+                // Win+Shift+стрелка перемещает только окно ввода. Картинку и фон переносим в кадре.
+                self->systemMove_ = true;
+                self->invalidate();
+            }
+        }
+        break;
+    case WM_SIZE:
+        if (wp == SIZE_RESTORED && self->systemMove_) self->invalidate();
+        break;
     case WM_ACTIVATE:
         self->onActivated(LOWORD(wp) != WA_INACTIVE);
         // Окно с вводом (Spotlight) закрывается, когда фокус уходит в другую программу
@@ -171,8 +184,20 @@ void GlassPopup::ensureWindows() {
 
 void GlassPopup::destroy() {
     hide(false);
-    if (backdrop_ && regions_.count(backdrop_)) backdrop_->setRegionRect(regions_[backdrop_], RECT{});
+    for (auto& [bg, region] : regions_) bg->removeRegion(region);
+    backdrop_ = nullptr;
     surface_.destroy();
+    cmDevice_.clear();
+    cmInverse_.Reset();
+    bgFlat_.Reset();
+    bgOut_.Reset();
+    bgMip_.Reset();
+    bgFlatBitmap_.Reset();
+    bgOutBitmap_.Reset();
+    bgMipSrv_.Reset();
+    contentColor_ = {};
+    trackingLeave_ = false;
+    systemMove_ = false;
     if (hit_) {
         for (const wchar_t* prop : {kVisualWindowProp, kVisualMarginProp, kCornerRadiusProp, kCornerExponentProp}) RemovePropW(hit_, prop);
     }
@@ -265,9 +290,40 @@ void GlassPopup::raise() {
         if (hw && IsWindowVisible(hw)) SetWindowPos(hw, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 }
 
-void GlassPopup::moveBy(int dx, int dy) {
+void GlassPopup::relocate(const MonitorInfo& monitor, Backdrop* backdrop, std::optional<POINT> cursor) {
+    if (!open_ || IsRectEmpty(&content_) || IsRectEmpty(&monitor.work)) return;
+    if (windowMode && IsIconic(hit_)) {
+        systemMove_ = true; // пересчитаем после восстановления, не разворачиваем окно при смене разрешения
+        return;
+    }
+    const float w = (float)(content_.right - content_.left), h = (float)(content_.bottom - content_.top);
+    // Размер обычного окна — в точках. У закреплённого снимка 100 % означает пиксель в пиксель.
+    const float factor = windowMode ? env_.cfg->scaleFor(monitor.scale) / std::max(0.01f, scale_)
+                                   : (cursor ? 1.0f : std::min({1.0f, (monitor.work.right - monitor.work.left) / w,
+                                                           (monitor.work.bottom - monitor.work.top) / h}));
+    RECT target = fitToWorkArea(content_, monitor.work, factor);
+    if (cursor) {
+        const LONG x = cursor->x - std::lround((cursor->x - content_.left) * factor);
+        const LONG y = cursor->y - std::lround((cursor->y - content_.top) * factor);
+        if (!windowMode) target = content_;
+        OffsetRect(&target, x - target.left, y - target.top);
+    }
+    const bool activate = activateOnShow;
+    activateOnShow = false;
+    show(target, monitor, backdrop);
+    onRelocated(backdrop);
+    updateHitRegion();
+    activateOnShow = activate;
+    systemMove_ = false;
+}
+
+void GlassPopup::moveBy(int dx, int dy, std::optional<POINT> cursor) {
     OffsetRect(&window_, dx, dy);
     OffsetRect(&content_, dx, dy);
+    if (cursor && env_.relocate) {
+        const HMONITOR at = MonitorFromPoint(*cursor, MONITOR_DEFAULTTONEAREST);
+        if (at && at != monitor_.handle && env_.relocate(*this, at, cursor)) return;
+    }
     for (HWND hw : {visual_, hit_}) SetWindowPos(hw, nullptr, window_.left, window_.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     if (backdrop_ && regions_.count(backdrop_)) {
         RECT rel = window_;
@@ -390,6 +446,14 @@ void GlassPopup::showComposedAppear() {
 }
 
 bool GlassPopup::tick(double dt) {
+    if (systemMove_ && open_ && !IsIconic(hit_) && env_.relocate) {
+        systemMove_ = false;
+        RECT r{};
+        if (GetWindowRect(hit_, &r)) {
+            OffsetRect(&content_, r.left - window_.left, r.top - window_.top);
+            env_.relocate(*this, MonitorFromRect(&content_, MONITOR_DEFAULTTONEAREST), std::nullopt);
+        }
+    }
     double appearDt = dt;
     if (composedScale > 0 && open_ && composedStage_ < 2) {
         // Первый кадр такого окна рисуется долго (раскладка, всё стекло): отсчёт — от него, иначе пружина проскочит начало.

@@ -6,7 +6,8 @@
 namespace tahoe {
 
 void PinnedShot::pin(std::vector<uint8_t> bgra, UINT w, UINT h, const MonitorInfo& monitor, Backdrop* backdrop, std::optional<RECT> at) {
-    if (bgra.empty() || !w || !h) return;
+    if (!w || !h || (size_t)w * h > bgra.size() / 4) return;
+    bgra.resize((size_t)w * h * 4);
     pixels_ = std::move(bgra);
     w_ = w;
     h_ = h;
@@ -27,7 +28,7 @@ void PinnedShot::pin(std::vector<uint8_t> bgra, UINT w, UINT h, const MonitorInf
     baseScale_ = 1;
     zoom_ = fit;
     opacity_ = 1;
-    const LONG cw = (LONG)std::lround(w * zoom_), ch = (LONG)std::lround(h * zoom_);
+    const LONG cw = std::max(1L, std::lround(w * zoom_)), ch = std::max(1L, std::lround(h * zoom_));
     LONG x = (work.left + work.right) / 2 - cw / 2, y = (work.top + work.bottom) / 2 - ch / 2;
     if (at) {
         x = std::clamp(at->left, work.left, work.right - cw);
@@ -165,7 +166,7 @@ void PinnedShot::onMouse(UINT msg, POINT p) {
         if (dragging_) {
             POINT now;
             GetCursorPos(&now);
-            moveBy(now.x - dragFrom_.x, now.y - dragFrom_.y);
+            moveBy(now.x - dragFrom_.x, now.y - dragFrom_.y, now);
             dragFrom_ = now;
         }
         break;
@@ -298,6 +299,20 @@ void PinnedShot::menu(POINT screen) {
 
 void PinnedShot::onHide() {
     if (onClosed) onClosed();
+}
+
+void PinnedShot::releaseIfClosed() {
+    if (isOpen() || visible() || !appear_.resting() || pixels_.empty()) return;
+    // App держит до 20 объектов для повторного использования. До конца анимации снимок нужен,
+    // после — освобождаем BGRA, D2D-копию, поверхность композитора и область стекла.
+    destroy();
+    std::vector<uint8_t>().swap(pixels_);
+    bitmap_.Reset();
+    w_ = h_ = 0;
+    lastClick_ = 0;
+    hover_ = dragging_ = closePressed_ = false;
+    hoverShow_.snap(0);
+    labelLeft_ = 0;
 }
 
 void PinnedShot::onCaptureLost() {

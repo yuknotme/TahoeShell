@@ -25,7 +25,8 @@ public:
     // Вызывать из оконной процедуры messageWindow; true — сообщение обработано.
     bool handleMessage(UINT msg, WPARAM wp, LPARAM lp, LRESULT& result);
 
-    void excludeWindow(HWND hwnd) { excluded_.insert(hwnd); }
+    void excludeWindow(HWND hwnd) { if (hwnd) excluded_.insert(hwnd); }
+    void forgetWindow(HWND hwnd) { excluded_.erase(hwnd); }
     const std::vector<TrackedWindow>& windows() const { return windows_; }
     HWND foreground() const { return foreground_; }
     uint64_t createdOrder(HWND hwnd) const; // TrackedWindow::created (0 — окна нет в списке)
@@ -35,6 +36,7 @@ public:
     std::function<void()> onChanged;              // состав окон изменился
     std::function<void(HWND)> onFlash;            // окно просит внимания (FlashWindowEx)
     std::function<void(HWND)> onForeground;       // сменилось активное окно
+    std::function<void()> onLanguage;             // смена языка ввода, в том числе мышью
     // Окно только что свернулось или развернулось, анимация ещё не началась (HSHELL_GETMINRECT, синхронно).
     // Вернуть true и прямоугольник (экранные координаты), куда Windows анимирует окно, —
     // так сворачивание «улетает» в Dock, как на Mac. IsIconic(hwnd) == true — это сворачивание.

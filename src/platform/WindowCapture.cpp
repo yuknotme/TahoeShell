@@ -22,6 +22,9 @@ namespace wdx = winrt::Windows::Graphics::DirectX;
 
 namespace {
 
+// Если интерфейс задержался, быстрее сравнить весь кадр, чем копить тысячи прямоугольников от WGC.
+constexpr size_t kMaxDirty = 256;
+
 // Запуск и закрытие захвата — в фоновых потоках (многопоточный COM; объекты захвата годятся в любом потоке).
 // GraphicsCaptureSession::Close() — вызов в систему, и у окна, которое уже уничтожено, он может не вернуться вовсе (поймали
 // самопроверкой: окно нашего процесса, сессия закрывалась после DestroyWindow). В потоке окон такой вызов крутит вложенную
@@ -122,10 +125,16 @@ void onFrameArrived(Inbox& in, const wgc::Direct3D11CaptureFramePool& pool) {
         OffsetRect(&origin, in.originX.load(), in.originY.load());
         try {
             while (auto f = pool.TryGetNextFrame()) {
-                if (in.dirtySupported) {
+                if (in.dirtySupported && !in.allDirty) {
                     try {
-                        for (auto&& d : f.DirtyRegions())
+                        for (auto&& d : f.DirtyRegions()) {
+                            if (in.dirty.size() == kMaxDirty) {
+                                in.allDirty = true;
+                                in.dirty.clear();
+                                break;
+                            }
                             in.dirty.push_back(RECT{origin.left + d.X, origin.top + d.Y, origin.left + d.X + d.Width, origin.top + d.Y + d.Height});
+                        }
                     } catch (...) {
                         in.allDirty = true;
                     }
@@ -307,9 +316,10 @@ bool WindowCapture::fetch() {
         latest = std::move(in.latest);
         in.latest = nullptr;
         s.size = in.latestSize;
-        dirty_.insert(dirty_.end(), in.dirty.begin(), in.dirty.end());
+        allDirty_ |= in.allDirty || dirty_.size() + in.dirty.size() > kMaxDirty;
+        if (allDirty_) dirty_.clear();
+        else dirty_.insert(dirty_.end(), in.dirty.begin(), in.dirty.end());
         in.dirty.clear();
-        allDirty_ |= in.allDirty;
         resized_ |= in.resized;
         in.allDirty = in.resized = false;
     }
@@ -354,9 +364,24 @@ SIZE WindowCapture::size() const { return SIZE{impl_->size.Width, impl_->size.He
 
 // ───────────────────────────── набор ─────────────────────────────
 
-void WindowCaptures::init(Device& dev, HWND notify) {
+void WindowCaptures::init(Device& dev, HWND notify, UINT_PTR pruneTimer) {
     dev_ = &dev;
     notify_ = notify;
+    pruneTimer_ = pruneTimer;
+}
+
+void WindowCaptures::requestPrune(UINT delayMs) {
+    if (!pruneTimer_ || !notify_) return;
+    const auto due = GetTickCount64() + delayMs;
+    if (pruneDue_ && pruneDue_ <= due) return; // более позднее событие не откладывает освобождение
+    if (SetTimer(notify_, pruneTimer_, delayMs, nullptr)) pruneDue_ = due;
+}
+
+bool WindowCaptures::takePruneTimer(UINT_PTR id) {
+    if (!pruneTimer_ || id != pruneTimer_) return false;
+    KillTimer(notify_, pruneTimer_);
+    pruneDue_ = 0;
+    return true;
 }
 
 WindowCapture* WindowCaptures::get(HWND hwnd) const {
@@ -382,6 +407,7 @@ void WindowCaptures::want(HWND hwnd, int minIntervalMs) {
     if (get(hwnd) || pendingFor(hwnd)) return;
     if (auto it = failedAt_.find(hwnd); it != failedAt_.end() && GetTickCount64() - it->second < 1000) return;
     pending_.push_back(Pending{hwnd, minIntervalMs});
+    requestPrune((UINT)kGraceMs); // одноразовый захват для открытия окна или предварительного просмотра
     postService();
 }
 
@@ -426,6 +452,10 @@ void WindowCaptures::prune(const std::vector<HWND>& keep) {
             captures_.erase(captures_.begin() + i);
             postService();
         } else {
+            // Даже если новые события окон не придут, по окончании запаса ещё раз спросим,
+            // нужен ли кадр. Запуск и остановка WGC по-прежнему только через service().
+            if (std::find(keep.begin(), keep.end(), h) == keep.end())
+                requestPrune((UINT)(kGraceMs - (now - lw->second)));
             ++i;
         }
     }
@@ -509,7 +539,11 @@ void WindowCaptures::service() {
     }
     servicing_ = false;
     if (!pending_.empty() || !graveyard_.empty()) postService();
-    if (started && onStarted) onStarted();
+    if (started) {
+        // В том числе если запуск задержался и предыдущий будильник уже прошёл.
+        requestPrune((UINT)kGraceMs);
+        if (onStarted) onStarted();
+    }
 }
 
 bool WindowCaptures::fetchAll() {
@@ -529,6 +563,9 @@ void WindowCaptures::clearDirty() {
 }
 
 void WindowCaptures::stopAll() {
+    if (pruneTimer_ && pruneDue_) KillTimer(notify_, pruneTimer_);
+    pruneTimer_ = 0;
+    pruneDue_ = 0;
     // Сначала из списков, потом закрываем (см. service)
     auto live = std::move(captures_);
     auto dead = std::move(graveyard_);

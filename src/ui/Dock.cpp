@@ -3,6 +3,7 @@
 #include "ui/WindowPreview.h"
 #include "platform/InputHooks.h"
 #include "platform/AppIdentity.h"
+#include "platform/SteamClient.h"
 #include "platform/JumpLists.h"
 #include "design/Design.h"
 #include "core/Lang.h"
@@ -55,7 +56,7 @@ std::string appleFolderColor(const Config& cfg) { return appleicons::folderColor
 bool isPackagedExe(const std::wstring& exe) { return exe.find(L"\\windowsapps\\") != std::wstring::npos; }
 
 // Где стояло окно, которое только что свернулось (HSHELL_GETMINRECT приходит, когда окно уже помечено
-// свёрнутым): rcNormalPosition в координатах рабочей области основного монитора, либо рабочая область
+// свёрнутым): rcNormalPosition в координатах рабочей области его монитора, либо рабочая область
 // монитора, если окно было развёрнуто. visible — без невидимых рамок (слева, справа, снизу; у развёрнутого
 // окна рамки уходят за край экрана со всех сторон)
 int invisibleBorder(HWND hwnd) {
@@ -113,16 +114,14 @@ double gridDetail(const std::vector<uint8_t>& g, int cols, int rows) {
 bool preMinimizeRects(HWND hwnd, RECT& windowRect, RECT& visible) {
     WINDOWPLACEMENT wp{sizeof(wp)};
     if (!GetWindowPlacement(hwnd, &wp)) return false;
-    RECT wr = wp.rcNormalPosition;
-    MONITORINFO primary{sizeof(primary)};
-    GetMonitorInfoW(MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY), &primary);
-    OffsetRect(&wr, primary.rcWork.left, primary.rcWork.top);
+    MONITORINFO mi{sizeof(mi)};
+    if (!GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi)) return false;
+    const bool tool = (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) != 0;
+    RECT wr = placementOnScreen(wp.rcNormalPosition, mi.rcMonitor, mi.rcWork, tool);
     RECT fb = wr;
     const auto measured = measuredBorders().find(hwnd);
     const int border = measured != measuredBorders().end() ? measured->second : invisibleBorder(hwnd);
     if (wp.flags & WPF_RESTORETOMAXIMIZED) {
-        MONITORINFO mi{sizeof(mi)};
-        GetMonitorInfoW(MonitorFromRect(&wr, MONITOR_DEFAULTTONEAREST), &mi);
         fb = mi.rcWork;
         wr = fb;
         InflateRect(&wr, border, border);
@@ -352,17 +351,8 @@ namespace {
 float monitorFit(const MonitorInfo& m, const Config& cfg) {
     const auto& d = cfg.theme().dock;
     if (!d.fitMonitor || m.primary) return 1.0f;
-    for (const MonitorInfo& p : enumerateMonitors()) {
-        if (!p.primary) continue;
-        // По короткой стороне: вертикальный монитор того же разрешения — тот же Dock
-        auto side = [](const MonitorInfo& x) {
-            return std::min(x.rect.right - x.rect.left, x.rect.bottom - x.rect.top) / std::max(0.5f, x.scale);
-        };
-        const float mine = side(m), main = side(p);
-        if (main <= 0) break;
-        return std::clamp(mine / main, d.fitMonitorMin, d.fitMonitorMax);
-    }
-    return 1.0f;
+    const float lo = std::max(0.1f, d.fitMonitorMin);
+    return std::clamp(m.relativeSize, lo, std::max(lo, d.fitMonitorMax));
 }
 } // namespace
 
@@ -399,13 +389,22 @@ bool Dock::create(const Env& env, const MonitorInfo& monitor) {
 }
 
 void Dock::destroy() {
+    if (env_.previewWarm) env_.previewWarm({});
+    appBar_.onFullscreen({});
+    if (env_.tracker) {
+        env_.tracker->forgetWindow(visual_);
+        env_.tracker->forgetWindow(hit_);
+    }
     if (trashNotify_) SHChangeNotifyDeregister(trashNotify_);
     trashNotify_ = 0;
     appBar_.remove();
     ghost_.destroy();
     genie_.destroy();
     revokeDrop();
-    if (backdrop_ && backdropRegion_ >= 0) backdrop_->setRegionRect(backdropRegion_, RECT{});
+    for (auto& [bg, region] : backdropRegions_) bg->removeRegion(region);
+    backdropRegions_.clear();
+    backdrop_ = nullptr;
+    backdropRegion_ = -1;
     surface_.destroy();
     for (HWND w : {visual_, hit_})
         if (w) DestroyWindow(w);
@@ -437,11 +436,22 @@ void Dock::setMonitor(const MonitorInfo& monitor, Backdrop* backdrop) {
 }
 
 void Dock::changeMonitor(const MonitorInfo& monitor, Backdrop* backdrop) {
+    // Прежние координаты пружин — в пикселях старого экрана. Не анимируем переезд сквозь рабочий стол.
+    if (!EqualRect(&monitor.rect, &monitor_.rect) || monitor.dpi != monitor_.dpi ||
+        monitor.relativeSize != monitor_.relativeSize || monitor.handle != monitor_.handle) {
+        closePreview();
+        hovering_ = false;
+        hoverIndex_ = tipIndex_ = -1;
+        tipOpacity_.snap(0);
+        magnify_.snap(0);
+        for (auto& it : items_) it->placed = false;
+    }
     monitor_ = monitor;
     useBackdrop(backdrop);
-    const bool recolor = colorLayer_.setMonitor(*env_.dev, *env_.cfg, monitor.device);
-    applyConfig();
-    if (recolor) rebuildAllTiles();
+    colorLayer_.setMonitor(*env_.dev, *env_.cfg, monitor.device);
+    applyConfig(); // в том числе перестраивает плитки в новом цветовом профиле
+    layout();
+    updateHitRegion();
 }
 
 void Dock::moveTo(const MonitorInfo& monitor, Backdrop* backdrop) {
@@ -611,8 +621,9 @@ bool healMovedExe(PinnedEntry& e) {
 
 void Dock::loadPinned() {
     items_.clear();
-    bool healed = false;
-    for (auto e : store_.load()) {
+    auto entries = store_.load();
+    bool healed = DockStore::normalizeSteam(entries);
+    for (auto& e : entries) {
         healed |= healMovedExe(e);
         auto item = std::make_unique<DockItem>();
         item->kind = e.kind;
@@ -630,7 +641,7 @@ void Dock::loadPinned() {
     for (auto& it : items_) requestIcon(*it);
     if (healed) savePinned();
     recents_ = store_.loadRecents();
-    bool recentsHealed = false;
+    bool recentsHealed = DockStore::normalizeSteam(recents_);
     for (auto& e : recents_) recentsHealed |= healMovedExe(e);
     if (recentsHealed && !testMode_) store_.saveRecents(recents_);
     // Записи прежних версий: «Параметры» Windows отдельным приложением (теперь их окна — у «Системных настроек») и
@@ -745,6 +756,7 @@ int Dock::pinnedEnd() const {
 
 namespace {
 bool sameApp(const PinnedEntry& a, const PinnedEntry& b) {
+    if ((steam::isClient(a.launch) || steam::isClient(b.launch)) && a.args != b.args) return false;
     if (!a.aumid.empty() && a.aumid == b.aumid) return true;
     if (!a.exe.empty() && stableExeKey(a.exe) == stableExeKey(b.exe)) return true; // Discord прошлой версии — тот же
     return !a.launch.empty() && toLower(a.launch) == toLower(b.launch);
@@ -1453,11 +1465,31 @@ void Dock::layout() {
     const auto& t = env_.cfg->theme().dock;
     // Все значки не влезают вдоль края — Dock целиком меньше (как у Mac); считаем по размеру «в покое», без увеличения
     {
-        float natural = 2 * (t.paddingH() - t.gapRatio * 0.5f * t.iconSize) + 2 * t.bottomMargin;
-        for (auto& it : items_)
-            if (!it->removing) natural += it->kind == PinnedEntry::Kind::Separator ? t.iconSize * t.separatorSlot : t.slot();
-        const float avail = (axisTo_ - axisFrom_) / scale_;
-        fit_ = natural > avail && avail > 0 ? std::max(0.25f, avail / natural) : 1.0f;
+        int icons = 0, separators = 0;
+        for (const auto& it : items_) {
+            if (it->removing) continue;
+            if (it->kind == PinnedEntry::Kind::Separator) ++separators;
+            else ++icons;
+        }
+        // Округление промежутка до чётного числа пикселей на дробном DPI может съесть по пикселю
+        // на значок. Ищем размер с тем же округлением, что ниже в самой раскладке.
+        const float available = axisTo_ - axisFrom_ - pt(2 * t.bottomMargin);
+        auto needed = [&](float k) {
+            const float size = t.iconSize * k;
+            const float gap = 2 * std::round(pt(size * t.gapRatio) * 0.5f);
+            const float pad = pt(std::min(t.paddingHRatio * size, t.paddingHMax));
+            return 2 * pad + icons * pt(size) + std::max(0, icons - 1) * gap + separators * std::round(pt(size * t.separatorSlot));
+        };
+        fit_ = 1;
+        if (available > 0 && needed(1) > available) {
+            float lo = 0, hi = 1;
+            for (int step = 0; step < 12; ++step) {
+                const float mid = (lo + hi) * 0.5f;
+                if (needed(mid) <= available) lo = mid;
+                else hi = mid;
+            }
+            fit_ = std::max(lo, 1.0f / std::max(1.0f, pt(t.iconSize)));
+        }
     }
     const float icon = iconPt();
     const float padV = std::min(t.paddingVRatio * icon, t.paddingVMax), padH = std::min(t.paddingHRatio * icon, t.paddingHMax);
@@ -1478,7 +1510,7 @@ void Dock::layout() {
     // Магнификация: масштаб — cos² от расстояния до курсора; позиции — интеграл масштаба,
     // поэтому точка под курсором неподвижна, а соседи раздвигаются в обе стороны.
     const float M = t.magnification ? t.magnifiedSize / icon : 1.0f;
-    const float k = (M - 1.0f) * (float)std::max(0.0, magnify_.value());
+    float k = (M - 1.0f) * (float)std::max(0.0, magnify_.value());
     const float R = std::max(1.0f, t.influenceTiles * slot);
     float uc = 0, vc = 0;
     fromWindow(hoverX_, hoverY_, uc, vc);
@@ -1512,6 +1544,13 @@ void Dock::layout() {
         if (std::abs(x) >= R) return std::copysign(R * 0.5f, x);
         return x * 0.5f + R / (2.0f * (float)kPi) * std::sin((float)kPi * x / R);
     };
+    const float extra = pt(padH) - gapPx * 0.5f;
+    if (k > 0) {
+        // При увеличении не уводить крайние значки за границу экрана. Точка под мышью остаётся на месте.
+        const float growLeft = G(uc - minEdge), growRight = G(maxEdge - uc);
+        if (growLeft > 0) k = std::min(k, std::max(0.0f, minEdge - extra - axisFrom_) / growLeft);
+        if (growRight > 0) k = std::min(k, std::max(0.0f, axisTo_ - maxEdge - extra) / growRight);
+    }
     auto X = [&](float u) { return u + k * G(u - uc); };
 
     const float platterH = pt(icon + 2 * padV);
@@ -1537,7 +1576,6 @@ void Dock::layout() {
         const float tile = visible / t.iconFraction;
         it.iconRect = RectF{it.visibleRect.cx() - tile * 0.5f, it.visibleRect.cy() - tile * 0.5f, tile, tile};
     }
-    const float extra = pt(padH) - gapPx * 0.5f;
     platU0_ = std::round(X(minEdge) - extra);
     platU1_ = std::round(X(maxEdge) + extra);
     platV0_ = platV0;
@@ -1877,6 +1915,36 @@ Dock::TestInfo Dock::testInfo() {
     return t;
 }
 
+bool Dock::testNarrowAxis() {
+    if (!testMode_) return false;
+    const float from = axisFrom_, to = axisTo_, x = hoverX_, y = hoverY_, savedScale = scale_;
+    const auto oldMagnify = magnify_;
+    bool ok = true;
+    auto reset = [&] { for (auto& it : items_) it->placed = false; };
+    for (float scale : {1.0f, 1.25f, 1.5f, 2.0f}) {
+        scale_ = scale;
+        for (float span : {390.0f, 768.0f, 1080.0f, 1440.0f}) {
+            axisFrom_ = 17;
+            axisTo_ = axisFrom_ + span;
+            reset();
+            magnify_.snap(1);
+            for (float ratio : {0.0f, 0.5f, 1.0f}) {
+                auto p = toWindow(axisFrom_ + span * ratio, 0);
+                hoverX_ = p.x;
+                hoverY_ = p.y;
+                layout();
+                ok &= platU0_ >= axisFrom_ && platU1_ <= axisTo_ && platU1_ > platU0_;
+            }
+        }
+    }
+    axisFrom_ = from; axisTo_ = to;
+    hoverX_ = x; hoverY_ = y; scale_ = savedScale;
+    magnify_ = oldMagnify;
+    reset();
+    layout();
+    return ok;
+}
+
 void Dock::testMouse(UINT msg, float fractionX, float dyPt) {
     layout();
     const D2D1_POINT_2F p = toWindow(platU0_ + (platU1_ - platU0_) * fractionX, (platV0_ + platV1_) * 0.5f + pt(dyPt));
@@ -1927,6 +1995,9 @@ LRESULT CALLBACK Dock::hitProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 LRESULT Dock::onHitMessage(UINT msg, WPARAM wp, LPARAM lp) {
     const auto& mo = env_.cfg->motion().dock;
     switch (msg) {
+    case WM_DPICHANGED:
+        if (env_.appWindow && LOWORD(wp) != monitor_.dpi) PostMessageW(env_.appWindow, WM_APP_MONITOR_DPI, 0, 0);
+        return 0;
     case WM_MOUSEACTIVATE:
         return MA_NOACTIVATE;
     case WM_SETCURSOR: {
@@ -2435,6 +2506,10 @@ DWORD Dock::externalDragOver(POINTL screen, const std::vector<std::wstring>& fil
                 if (!ext.empty() && name.size() > ext.size()) name.resize(name.size() - ext.size());
                 item->entry.name = name;
             }
+            DockStore::normalizeSteamEntry(item->entry);
+            if (steam::isClient(item->entry.exe) && std::any_of(items_.begin(), items_.end(), [&](const auto& other) {
+                return other->pinned && !other->removing && other->entry.exe == item->entry.exe && other->entry.args == item->entry.args;
+            })) continue;
             item->slot.setEpsilon(0.001);
             item->dot.setEpsilon(0.002);
             item->press.setEpsilon(0.002);
@@ -2821,6 +2896,7 @@ void Dock::showPreviewFor(DockItem* item) {
 }
 
 void Dock::closePreview() {
+    if (env_.previewWarm) env_.previewWarm({});
     KillTimer(hit_, kTimerPreview);
     KillTimer(hit_, kTimerAim);
     aimHolding_ = false;
@@ -2852,6 +2928,19 @@ void Dock::clickItem(int index) {
         return;
     }
     if (it.kind != PinnedEntry::Kind::App) return;
+    if (steam::isClient(it.entry.exe) && it.entry.args.empty()) {
+        // Если открыты только друзья или клиент в трее, запросить именно главное окно.
+        // У уже показанного окна срабатывает обычная активация, в том числе обратный «Джинн».
+        if (HWND main = steam::mainWindow(it.windows)) {
+            if (!showHidden({main}, main)) activateWindow(main);
+        } else {
+            if (toLower(it.entry.launch).ends_with(L".lnk")) launchApp(it.entry.launch);
+            else if (fileExists(it.entry.exe)) launchApp(it.entry.exe, steam::mainArgs);
+            else launchApp(L"steam://open/main");
+            if (!it.running() && env_.cfg->motion().dock.launchBounce) startBounce(it, DockItem::Bounce::Launch);
+        }
+        return;
+    }
     // У «Системных настроек» открыты только «Параметры» Windows (окна под тем же значком) — щелчок открывает само приложение
     const bool onlyWindowsSettings = it.entry.aumid == L"tahoeshell.settings" && it.running() &&
                                      std::none_of(it.windows.begin(), it.windows.end(), isOwnSettingsWindow);

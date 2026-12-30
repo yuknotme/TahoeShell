@@ -672,6 +672,8 @@ void registerShellPanes(Registry& r) {
                   [c](const std::string& v) { c.setUser("theme.menuBar.recentItems", Json((double)std::stoi(v))); }),
             toggle("menubar.all", L"Строка меню на всех мониторах", [&th] { return th.menuBar.allMonitors; },
                    [c](bool on) { c.setUser("theme.menuBar.allMonitors", Json(on)); }),
+            toggle("menubar.keyboardLayout", L"Показывать раскладку клавиатуры", [&th] { return th.menuBar.showKeyboardLayout; },
+                   [c](bool on) { c.setUser("theme.menuBar.showKeyboardLayout", Json(on)); }),
             popup("menubar.shortcuts", L"Сочетания клавиш в меню", {opt("mac", L"Как в Mac (⌘)"), opt("windows", L"Как в Windows (Ctrl)")},
                   [&th] { return std::string(th.menu.macShortcuts ? "mac" : "windows"); },
                   [c](const std::string& v) { c.setUser("theme.menu.shortcutStyle", Json(v)); }),

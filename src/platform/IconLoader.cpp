@@ -1,4 +1,5 @@
 #include "platform/IconLoader.h"
+#include "platform/ShelfImage.h"
 #include "core/Log.h"
 #include "core/Paths.h"
 
@@ -154,6 +155,7 @@ std::wstring sanitize(std::wstring s) {
 } // namespace
 
 IconImage IconLoader::loadNow(const std::wstring& source, int size, const std::wstring& packDir) {
+    if (source.starts_with(L"shelf:")) return shelfimage::preview(source.substr(6), size);
     // Значок типа файла по расширению («ext:.txt» — текст из буфера обмена): файла нет, поэтому простой PIDL —
     // оболочка берёт значок по расширению, на диск не обращаясь
     if (source.rfind(L"ext:", 0) == 0) {

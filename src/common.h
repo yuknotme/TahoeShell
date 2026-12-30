@@ -100,6 +100,8 @@ enum : UINT {
     WM_APP_TEXT_FOUND,      // распознавание текста готово (wParam — номер запроса, lParam — new TextScan, platform/TextRecognizer)
     WM_APP_TRANSLATED,      // перевод готов (wParam — номер запроса, lParam — new Translation, platform/Translator)
     WM_APP_SHELF_ZIP,       // «Остров»: архив с полки готов (окну полосы острова; lParam — new std::wstring путь)
+    WM_APP_MONITOR_DPI,     // у окна на дополнительном экране изменился масштаб
+    WM_APP_SHELF_IMAGE,     // в очереди полки появилась готовая картинка или сообщение об ошибке
 };
 
 struct RectF {

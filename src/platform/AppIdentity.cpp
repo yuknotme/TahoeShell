@@ -1,4 +1,5 @@
 #include "platform/AppIdentity.h"
+#include "platform/SteamClient.h"
 
 #include <appmodel.h>
 #include <tlhelp32.h>
@@ -201,6 +202,7 @@ AppIdentity identifyWindow(HWND hwnd) {
             if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) id.exePath = toLower(path);
         }
     }
+    steam::normalizeWindow(id);
     return id;
 }
 

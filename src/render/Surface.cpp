@@ -76,10 +76,19 @@ void Surface::destroy() {
     retries_ = 0;
     resizeFailed_ = false;
     releaseTargets();
+    // Объект можно использовать снова (в частности, после закрытия закреплённого снимка).
+    // Старый HWND заставлял show() делать resize уже уничтоженной поверхности.
+    hwnd_ = nullptr;
+    width_ = height_ = wantW_ = wantH_ = reserveW_ = reserveH_ = 0;
+    lastFrame_ = {};
+    periodMonitor_ = nullptr;
+    periodAt_ = 0;
+    cm_.Reset();
     std::lock_guard lock(compLock());
     mirror_.Reset();
     mirrorTarget_.Reset();
     mirrorOn_ = false;
+    effect_.Reset();
     visual_.Reset();
     target_.Reset();
     comp_.Reset();

@@ -237,12 +237,12 @@ bool ViewOptionsWindow::bodyTick(double dt) {
 
 // ───────────────────────────── «Быстрый просмотр» ─────────────────────────────
 
-void QuickLookWindow::postUi(std::function<void()> fn) {
+void QuickLookWindow::postUi(HWND app, std::function<void()> fn) {
     auto* p = new std::function<void()>(std::move(fn));
-    if (!app_ || !PostMessageW(app_, WM_APP_DESKTOP, 0, reinterpret_cast<LPARAM>(p))) delete p;
+    if (!app || !PostMessageW(app, WM_APP_DESKTOP, 0, reinterpret_cast<LPARAM>(p))) delete p;
 }
 
-void QuickLookWindow::openFor(std::vector<std::wstring> parsing, const MonitorInfo& monitor) {
+void QuickLookWindow::openFor(std::vector<std::wstring> parsing, const MonitorInfo& monitor, IconLoader* photos, std::wstring photoName) {
     if (parsing.empty()) return;
     items_ = std::move(parsing);
     index_ = 0;
@@ -252,7 +252,42 @@ void QuickLookWindow::openFor(std::vector<std::wstring> parsing, const MonitorIn
     const float maxH = (monitor.work.bottom - monitor.work.top) * d.quickLookScreen / s;
     const float side = std::min({d.quickLook, maxW, maxH - d.titleHeight - 44});
     openWindow(monitor, SIZE{(LONG)side, (LONG)(side + d.titleHeight + 44)});
+    photoId_ = 0;
+    pressed_ = -1;
+    if (photos && items_.size() == 1) {
+        // Очередь одного фонового потока: быстрое переключение снимков не плодит декодеры.
+        ++gen_;
+        image_.Reset();
+        title_ = std::move(photoName);
+        const size_t dot = items_.front().find_last_of(L'.');
+        info_ = dot == std::wstring::npos ? L"" : items_.front().substr(dot + 1);
+        if (!info_.empty()) CharUpperBuffW(info_.data(), (DWORD)info_.size());
+        photoId_ = photos->request(L"shelf:" + items_.front(), (int)std::ceil(width_ * 1.5f));
+        invalidate();
+        return;
+    }
     load();
+}
+
+bool QuickLookWindow::photoReady(uint64_t id, const IconImage& image) {
+    if (!photoId_ || photoId_ != id) return false;
+    photoId_ = 0;
+    if (isOpen()) {
+        if (image.valid()) image_ = makeBitmap(image);
+        if (!image_) info_ = lang::tr(L"Не удалось получить фото");
+        invalidate();
+    }
+    return true;
+}
+
+void QuickLookWindow::releaseIfClosed() {
+    if (items_.empty() || visible() || !appear_.resting()) return;
+    ++gen_;
+    photoId_ = 0;
+    image_.Reset();
+    items_.clear();
+    info_.clear();
+    destroy();
 }
 
 void QuickLookWindow::load() {
@@ -265,7 +300,7 @@ void QuickLookWindow::load() {
     info_.clear();
     invalidate();
     const int px = (int)std::ceil(width_ * 1.5f);
-    std::thread([this, gen, p, px] {
+    std::thread([this, gen, p, px, app = app_] {
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         IconImage img = IconLoader::loadNow(L"thumb:" + p, px, {});
         if (!img.valid()) img = IconLoader::loadNow(p, 256, {});
@@ -289,7 +324,7 @@ void QuickLookWindow::load() {
                 info += (info.empty() ? L"" : L" — ") + lang::number(v, 1) + L" " + unit;
             }
         }
-        postUi([this, gen, img, info, name] {
+        postUi(app, [this, gen, img = std::move(img), info, name] {
             if (gen != gen_) return;
             image_ = makeBitmap(img);
             info_ = info;

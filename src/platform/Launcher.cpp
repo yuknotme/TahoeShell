@@ -1,4 +1,5 @@
 #include "platform/Launcher.h"
+#include "platform/SteamClient.h"
 #include "core/Log.h"
 
 #include <shlobj.h>
@@ -191,7 +192,9 @@ void endProcess(DWORD pid) {
 
 RelaunchGuard beforeRelaunch(const std::wstring& exe) {
     RelaunchGuard g;
-    if (exe.empty()) return g;
+    // Окон у основного процесса Steam обычно нет даже при открытом клиенте.
+    // Не считать его зависшей фоновой копией и не завершать идущую игру.
+    if (exe.empty() || steam::isClient(exe) || !steam::clientForHelper(exe).empty()) return g;
     // Только единственная копия: у Chrome, Discord и других программ из многих процессов «фоновые» процессы — норма
     const std::vector<DWORD> pids = processesOf(exe);
     if (pids.size() != 1) return g;
@@ -209,6 +212,8 @@ RelaunchGuard beforeRelaunch(const std::wstring& exe) {
 }
 
 bool launchAppNow(const std::wstring& file, const std::wstring& args) {
+    if (auto client = steam::clientForHelper(file); !client.empty())
+        return launchAppNow(client, steam::mainArgs); // старая запись с WebHelper (в том числе в Spotlight)
     // Программа без аргументов, уже работающая в фоне, — со страховкой от сломанной фоновой копии (RelaunchGuard)
     const std::wstring exe = args.empty() ? plainExe(file) : std::wstring();
     const RelaunchGuard guard = exe.empty() ? RelaunchGuard{} : beforeRelaunch(exe);

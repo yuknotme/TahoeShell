@@ -212,6 +212,7 @@ struct MenuBarTheme {
     // использования» (по умолчанию, как у Mac) или «Всегда»: id → "active" / "always"
     std::map<std::string, std::string> controlModes;
     bool showSpotlight = true;         // лупа Spotlight в строке меню (флажок «Spotlight» в настройках)
+    bool showKeyboardLayout = true;    // раскладка окна с фокусом (RU, EN…) рядом со значками программ
 };
 
 struct MenuTheme {
@@ -1669,6 +1670,7 @@ public:
     }
     void setAutohideForTest(bool on) { motion_.dock.autohide = on; }
     void setMenuBarAutohideForTest(std::string mode) { theme_.menuBar.autohide = std::move(mode); }
+    void setLayoutIndicatorForTest(bool enabled) { theme_.menuBar.showKeyboardLayout = enabled; }
     void setShowRecentsForTest(bool on) { theme_.dock.showRecents = on; }
     void setDockEdgeForTest(DockEdge e) { theme_.dock.position = e; }
     void setUserForTest(const std::string& path, Json v) { user_.setPath(path, std::move(v)); } // только в памяти

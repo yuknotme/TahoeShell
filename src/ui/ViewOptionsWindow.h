@@ -63,7 +63,10 @@ public:
         titleRaw_ = true; // заголовок — имя файла
     }
     void setAppWindow(HWND app) { app_ = app; }
-    void openFor(std::vector<std::wstring> parsing, const MonitorInfo& monitor);
+    void openFor(std::vector<std::wstring> parsing, const MonitorInfo& monitor, IconLoader* photos = nullptr, std::wstring photoName = {});
+    bool photoReady(uint64_t id, const IconImage& image);
+    void releaseIfClosed();
+    bool testImage() const { return image_.Get() != nullptr; }
 
 protected:
     void drawBody(ID2D1DeviceContext* d2d, float a) override;
@@ -72,7 +75,8 @@ protected:
 
 private:
     void load();
-    void postUi(std::function<void()> fn);
+    static void postUi(HWND app, std::function<void()> fn);
+    uint64_t photoId_ = 0;
     HWND app_ = nullptr;
     std::vector<std::wstring> items_;
     size_t index_ = 0;

@@ -1,4 +1,5 @@
 #include "ui/DockStore.h"
+#include "platform/SteamClient.h"
 #include "core/Config.h"
 #include "core/Json.h"
 #include "core/Log.h"
@@ -223,6 +224,66 @@ void DockStore::saveRecents(const std::vector<PinnedEntry>& entries) {
     Json root = Json::object();
     root.set("items", std::move(items));
     writeFileUtf8(appDataDir() + L"\\dock-recents.json", root.dump(2));
+}
+
+bool DockStore::normalizeSteamEntry(PinnedEntry& e) {
+    if (e.kind != PinnedEntry::Kind::App) return false;
+    auto client = steam::clientForHelper(e.exe);
+    if (client.empty()) client = steam::clientForHelper(e.launch);
+    if (client.empty() && !steam::isClient(e.exe) && !steam::isClient(e.launch)) return false;
+    // Ярлык игры запускает steam.exe с аргументами. Его нельзя использовать для группировки окон клиента.
+    bool game = steam::isGameCommand(e.launch) || steam::isGameCommand(e.args);
+    if (!game && !e.exe.empty() && toLower(e.launch).ends_with(L".lnk")) {
+        ComPtr<IShellLinkW> link;
+        ComPtr<IPersistFile> file;
+        wchar_t args[2048] = {};
+        if (SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link))) &&
+            SUCCEEDED(link.As(&file)) && SUCCEEDED(file->Load(e.launch.c_str(), STGM_READ)) &&
+            SUCCEEDED(link->GetArguments(args, (int)std::size(args)))) game = steam::isGameCommand(args);
+    }
+    if (game) {
+        if (e.exe.empty() && e.aumid.empty()) return false;
+        e.exe.clear();
+        e.aumid.clear();
+        return true;
+    }
+    if (client.empty()) {
+        if (!e.exe.empty() || !steam::isClient(e.launch)) return false;
+        e.exe = toLower(e.launch);
+        return true;
+    }
+    if (e.name.empty() || toLower(e.name).find(L"webhelper") != std::wstring::npos) e.name = L"Steam";
+    if (!steam::clientForHelper(e.icon).empty()) e.icon.clear();
+    e.exe = client;
+    e.launch = client;
+    e.args.clear(); // параметры CEF не должны попасть к клиенту
+    e.aumid.clear();
+    return true;
+}
+
+bool DockStore::normalizeSteam(std::vector<PinnedEntry>& entries) {
+    // Если уже закреплён настоящий клиент, убрать только старый дубликат WebHelper.
+    // Сохраняем место, имя, иконку и аргументы пользовательской записи.
+    std::vector<std::wstring> clients;
+    std::vector<size_t> helpers;
+    bool changed = false;
+    for (size_t i = 0; i < entries.size(); ++i) {
+        auto& e = entries[i];
+        if (e.kind != PinnedEntry::Kind::App) continue;
+        const bool helper = !steam::clientForHelper(e.exe).empty() || !steam::clientForHelper(e.launch).empty();
+        changed |= normalizeSteamEntry(e);
+        if (!steam::isClient(e.exe)) continue;
+        if (helper) helpers.push_back(i);
+        else if (e.args.empty()) clients.push_back(e.exe);
+    }
+    for (size_t i : helpers) {
+        auto& e = entries[i];
+        if (std::find(clients.begin(), clients.end(), e.exe) == clients.end()) clients.push_back(e.exe);
+        else e.exe.clear();
+    }
+    for (auto it = helpers.rbegin(); it != helpers.rend(); ++it)
+        if (entries[*it].exe.empty()) entries.erase(entries.begin() + *it);
+    return changed;
 }
 
 void DockStore::save(const std::vector<PinnedEntry>& entries) {

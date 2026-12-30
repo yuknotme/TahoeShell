@@ -32,7 +32,7 @@ public:
         std::function<bool(HWND, ComPtr<ID3D11Texture2D>&, RECT&)> minimizedPicture;
         std::function<void(bool open)> onOpenChanged; // App: фон стекла без окон, захваты окон программы
         // Фон «только рабочий стол» монитора: текстура и где в ней монитор (nullptr — кадра ещё нет)
-        std::function<ID3D11Texture2D*(const MonitorInfo&, RECT& crop)> background;
+        std::function<ComPtr<ID3D11Texture2D>(const MonitorInfo&, RECT& crop)> background;
     };
     void init(Env env);
     void destroy();

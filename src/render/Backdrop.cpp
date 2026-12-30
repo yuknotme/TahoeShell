@@ -36,6 +36,7 @@ struct Backdrop::Impl {
         RECT rect{};
         bool rectChanged = true;
         bool hasContent = false;
+        bool unused = false, notifyPending = false;
         ComPtr<ID3D11Texture2D> tex;
         ComPtr<ID3D11ShaderResourceView> srv;
         ComPtr<ID3D11RenderTargetView> rtv; // mip 0 — для рисования окон поверх обоев
@@ -126,7 +127,17 @@ struct Backdrop::Impl {
     void drawShadow(Region& r, const RECT& regionScreen, const BackdropLayer& l);
     void drawQuad(Region& r, const float cb[8], ID3D11ShaderResourceView* srv, ID3D11BlendState* blend, ID3D11PixelShader* ps = nullptr);
     void extendEdges(Region& r);
-    uint32_t updateComposite();
+    void updateComposite();
+    // Один флаг на область. Маска uint32_t ошибочно связывала 33-ю область с первой.
+    void notifyChanges() {
+        const size_t count = regions.size();
+        for (size_t i = 0; i < count; ++i) {
+            if (!regions[i].notifyPending) continue;
+            regions[i].notifyPending = false;
+            // Обработчик может закрыть своё окно и освободить область.
+            if (auto callback = regions[i].onChanged) callback();
+        }
+    }
 
     bool ensureRegionTexture(Region& r) {
         UINT w = (UINT)std::max<LONG>(1, r.rect.right - r.rect.left);
@@ -256,11 +267,10 @@ struct Backdrop::Impl {
     }
 
     // Сверить отпечатки, которые GPU уже закончил (wait — все, с ожиданием). Маска областей, которые надо разбудить
-    uint32_t resolveSignatures(bool wait) {
+    void resolveSignatures(bool wait) {
         sigPosted = false; // до чтения: сигнал о следующих копиях снова разбудит
         const UINT64 done = fence ? fence->GetCompletedValue() : 0; // у потерянного устройства — UINT64_MAX
         const bool late = GetTickCount64() - sigArmedAt > kSigTimeoutMs;
-        uint32_t changed = 0;
         for (size_t i = 0; i < regions.size(); ++i) {
             auto& r = regions[i];
             if (!r.sigPending) continue;
@@ -275,13 +285,12 @@ struct Backdrop::Impl {
             ++r.sigChecks;
             if (!differs) continue;
             ++r.sigChanges;
-            changed |= 1u << i;
+            r.notifyPending = true;
         }
-        return changed;
     }
 
     // Копии отпечатков отправлены: за ними — отметка забора, событие — когда GPU её пройдёт. Нечем — читаем сразу
-    uint32_t armSignatures() {
+    void armSignatures() {
         sigQueued = false;
         sigArmedAt = GetTickCount64();
         if (sigEvent && fence) {
@@ -290,10 +299,10 @@ struct Backdrop::Impl {
                 if (r.sigPending && !r.sigFence) r.sigFence = fenceValue;
             if (SUCCEEDED(ctx4->Signal(fence.Get(), fenceValue)) && SUCCEEDED(fence->SetEventOnCompletion(fenceValue, sigEvent))) {
                 dev->ctx->Flush(); // иначе команды так и лежат в очереди, и GPU до отметки не дойдёт
-                return 0;
+                return;
             }
         }
-        return resolveSignatures(true);
+        resolveSignatures(true);
     }
 
     static void CALLBACK onSignatureReady(PVOID param, BOOLEAN) {
@@ -688,8 +697,8 @@ void Backdrop::Impl::drawQuad(Region& r, const float cb[8], ID3D11ShaderResource
     ctx->OMSetRenderTargets(1, &noRtv, nullptr);
 }
 
-uint32_t Backdrop::Impl::updateComposite() {
-    uint32_t changed = resolveSignatures(false);
+void Backdrop::Impl::updateComposite() {
+    resolveSignatures(false);
     if (!desktop || !IsWindow(desktop)) desktop = FindWindowW(L"Progman", nullptr);
     BackdropLayer desktopLayer{desktop};
     if (desktop && GetWindowRect(desktop, &desktopLayer.rect)) desktopLayer.frame = desktopLayer.rect;
@@ -764,15 +773,13 @@ uint32_t Backdrop::Impl::updateComposite() {
         r.hasContent = true;
         r.composed = std::move(frames);
         ++g_stats.regionCopies;
-        if (!queueSignature(r, !now) || now) changed |= 1u << i;
+        if (!queueSignature(r, !now) || now) r.notifyPending = true;
         r.rectChanged = false;
     }
     wallpaperChanged = false;
     layersChanged = false;
-    if (sigQueued) changed |= armSignatures();
-    for (size_t i = 0; i < regions.size(); ++i)
-        if ((changed & (1u << i)) && regions[i].onChanged) regions[i].onChanged();
-    return changed;
+    if (sigQueued) armSignatures();
+    notifyChanges();
 }
 
 bool Backdrop::startComposite(Device& dev, HMONITOR monitor, const RECT& monitorRect, WindowCaptures* captures, int desktopMaxFps,
@@ -980,14 +987,42 @@ void Backdrop::stop() {
 bool Backdrop::active() const { return impl_->session != nullptr || (impl_->wallpaper && impl_->wallTex); }
 
 int Backdrop::addRegion(std::function<void()> onChanged) {
+    for (size_t i = 0; i < impl_->regions.size(); ++i) {
+        auto& r = impl_->regions[i];
+        if (!r.unused) continue;
+        r.unused = false;
+        r.onChanged = std::move(onChanged);
+        return (int)i;
+    }
     impl_->regions.emplace_back();
     impl_->regions.back().onChanged = std::move(onChanged);
     return (int)impl_->regions.size() - 1;
 }
 
+void Backdrop::removeRegion(int region) {
+    if (region < 0 || region >= (int)impl_->regions.size()) return;
+    auto& r = impl_->regions[region];
+    if (impl_->captures && !IsRectEmpty(&r.rect)) impl_->captures->requestPrune();
+    r = {};
+    r.unused = true;
+}
+
 void Backdrop::setRegionRect(int region, const RECT& rc) {
     auto& r = impl_->regions[region];
     if (EqualRect(&r.rect, &rc)) return;
+    // Всплывающее окно ушло. Пересчитать, какие захваты ещё нужны другим панелям.
+    if (IsRectEmpty(&rc)) {
+        if (impl_->captures) impl_->captures->requestPrune();
+        // При закрытии отпускать и полноэкранные текстуры, и буфер чтения отпечатка.
+        r.tex.Reset();
+        r.rtv.Reset();
+        r.srv.Reset();
+        r.sigStaging.Reset();
+        r.w = r.h = 0;
+        r.hasContent = r.sigPending = r.notifyPending = false;
+        r.signature.clear();
+        r.composed.clear();
+    }
     r.rect = rc;
     r.rectChanged = true;
 }
@@ -1120,46 +1155,42 @@ SIZE Backdrop::regionSize(int region) const {
     return SIZE{(LONG)r.w, (LONG)r.h};
 }
 
-uint32_t Backdrop::update() {
+void Backdrop::update() {
     auto& s = *impl_;
     if (s.updating) {
         s.updateAgain = true; // повторим, когда закончится внешний вызов
-        return 0;
+        return;
     }
     s.updating = true;
-    uint32_t changed = 0;
     for (int pass = 0; pass < 4; ++pass) {
         s.updateAgain = false;
-        changed |= updateOnce();
+        updateOnce();
         if (!s.updateAgain) break;
     }
     s.updating = false;
-    return changed;
 }
 
-uint32_t Backdrop::updateOnce() {
+void Backdrop::updateOnce() {
     auto& s = *impl_;
     if (s.composite) return s.updateComposite();
     if (s.wallpaper) {
         // Фон неподвижен: копируем, только когда область сдвинулась или сменились обои
-        uint32_t changed = 0;
         for (size_t i = 0; i < s.regions.size(); ++i) {
             auto& r = s.regions[i];
             if (IsRectEmpty(&r.rect)) continue;
             if (r.rectChanged || !r.hasContent || s.wallpaperChanged) {
-                if (s.copyRegion(r) || r.rectChanged || s.wallpaperChanged) changed |= 1u << i;
+                if (s.copyRegion(r) || r.rectChanged || s.wallpaperChanged) r.notifyPending = true;
                 r.rectChanged = false;
             }
         }
         s.wallpaperChanged = false;
-        for (size_t i = 0; i < s.regions.size(); ++i)
-            if ((changed & (1u << i)) && s.regions[i].onChanged) s.regions[i].onChanged();
-        return changed;
+        s.notifyChanges();
+        return;
     }
-    if (!s.pool) return 0;
+    if (!s.pool) return;
     s.pending = false;
     ++g_stats.backdropUpdates;
-    uint32_t changed = s.resolveSignatures(false);
+    s.resolveSignatures(false);
     try {
         wgc::Direct3D11CaptureFrame latest{nullptr};
         while (auto f = s.pool.TryGetNextFrame()) {
@@ -1214,9 +1245,9 @@ uint32_t Backdrop::updateOnce() {
                 // Сдвинулась или впервые — будим сразу; новый кадр на том же месте — только если отпечаток стал другим
                 const bool fresh = r.rectChanged || !r.hasContent;
                 if (s.copyRegion(r)) {
-                    if (!s.queueSignature(r, !fresh) || fresh) changed |= 1u << i;
+                    if (!s.queueSignature(r, !fresh) || fresh) r.notifyPending = true;
                 } else if (r.rectChanged) {
-                    changed |= 1u << i;
+                    r.notifyPending = true;
                 }
                 ++g_stats.regionCopies;
                 r.rectChanged = false;
@@ -1225,10 +1256,8 @@ uint32_t Backdrop::updateOnce() {
     } catch (const winrt::hresult_error& e) {
         TLOG("backdrop: update failed 0x%08x", (unsigned)e.code());
     }
-    if (s.sigQueued) changed |= s.armSignatures();
-    for (size_t i = 0; i < s.regions.size(); ++i)
-        if ((changed & (1u << i)) && s.regions[i].onChanged) s.regions[i].onChanged();
-    return changed;
+    if (s.sigQueued) s.armSignatures();
+    s.notifyChanges();
 }
 
 } // namespace tahoe

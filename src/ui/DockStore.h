@@ -32,6 +32,8 @@ public:
 
     static std::vector<PinnedEntry> importMyDockFinder();
     static std::vector<PinnedEntry> defaults();
+    static bool normalizeSteam(std::vector<PinnedEntry>& entries);
+    static bool normalizeSteamEntry(PinnedEntry& entry);
     static std::wstring findMyDockFinder();
     void ensureDownloadsStack(std::vector<PinnedEntry>& entries);
 

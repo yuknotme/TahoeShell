@@ -4,6 +4,7 @@
 #include "platform/IslandSources.h"
 #include "platform/MediaService.h"
 #include "platform/NotificationService.h"
+#include "platform/ShelfImage.h"
 #include "design/Design.h"
 #include "render/IslandShape.h"
 #include "render/LiquidMorph.h"
@@ -46,7 +47,7 @@ public:
     Island();
     ~Island() override;
     void setServices(const Services& s) { svc_ = s; }
-    void initShape(const std::wstring& shaderDir);
+    void initShape(const std::wstring& shaderDir, const std::wstring& shelfRoot);
     void shutdown();                               // до destroy(): приём файлов, буфер обмена, окно-полоса
     HMONITOR monitorHandle() const { return haveMonitor_ ? monitor_.handle : nullptr; }
     void reloadShader() { shape_.reloadShader(); }
@@ -156,6 +157,7 @@ public:
     void replyKey(UINT vk);                                           // --live-key: клавиша полю ответа
     void replyChar(wchar_t c);                                        // --live-type
     std::function<void(std::vector<MenuItem>, POINT)> onMenu;        // контекстное меню (MenuController)
+    std::function<void(const std::wstring&, const std::wstring&)> onShelfPreview;
     std::function<void()> onOpenSettings;                            // «Системные настройки» → «Остров»
     std::function<void(POINT)> onAudioOutput;                        // плеер: вывод звука — меню «Звук» под кнопкой
     std::function<HMONITOR()> cursorMonitor;                         // монитор под курсором (настройка «монитор с курсором»)
@@ -184,10 +186,15 @@ public:
     void testNotice(const Notice& n);
     void testShelfAdd(const std::vector<std::wstring>& paths);
     void testShelfClear();
+    bool testShelfDrop(IDataObject* data, const std::wstring& testDir, DWORD offered = DROPEFFECT_COPY);
+    std::wstring testShelfLast() const { return shelf_.empty() ? L"" : shelf_.back().path; }
+    void testReloadShelf();
+    bool testShelfThumbnail() const { return !shelf_.empty() && shelf_.back().icon.Get(); }
     void testTimer(double seconds);
     void testDownload(const DownloadItem& d);
     void testCharging(float level);                // баннер «Зарядка» (как при подключении питания)
     int testShownDownloads() const { return shownDownloads(); }
+    void enableSelfTest() { testMode_ = true; }     // даже если раздел не посылает событий мыши
     void testReset();                              // баннеры, подсказка, таймер, полка, история — пусто
     int testShelfCount() const { return (int)shelf_.size(); }
     int testShelfMissing() const { return (int)std::count_if(shelf_.begin(), shelf_.end(), [](const ShelfItem& it) { return it.missing; }); }
@@ -258,6 +265,7 @@ private:
     };
     struct ShelfItem {
         std::wstring path, name;
+        std::wstring imageId; // задан только у собственной копии с полки
         bool dir = false, missing = false;
         uint64_t iconRequest = 0;
         ComPtr<ID2D1Bitmap1> icon;
@@ -465,7 +473,12 @@ private:
     bool exclusiveFullscreen() const;              // игра в монопольном полноэкранном режиме (QUNS_RUNNING_D3D_FULL_SCREEN)
     static bool overFullscreen(BannerKind k);      // баннер, который виден и над полноэкранной игрой (как на iPhone)
     void flushMissed();                            // игра вышла из монопольного режима — пропущенное, что ещё не прочитано
-    void shelfAdd(const std::vector<std::wstring>& paths);
+    void shelfAdd(const std::vector<std::wstring>& paths, const std::wstring& imageId = {});
+    void forgetItem(const ShelfItem& item);
+    void clearShelf();
+    void showShelfDrop();
+    void shelfImageReady();
+    void shelfImageMessage(shelfimage::Error error);
     void shelfRemove(const std::vector<int>& index);
     void shelfAction(int which);                     // 0 открыть, 1 в Проводнике, 2 путь, 3 ZIP, 4 убрать, 5 очистить
     std::vector<int> shelfSelection() const;
@@ -760,7 +773,7 @@ private:
     ID2D1Bitmap1* pictureBitmap(const Notice& n);
     void drawPicture(ID2D1DeviceContext* d2d, const Notice& n, const RectF& r, float radius, float alpha); // заполняя рамку (середина)
     float noticePictureHeight(const Notice& n) const; // в раскрытом: во всю ширину текста, не выше noticePictureMaxHeight, px
-    ID2D1Bitmap1* fileIcon(const std::wstring& path);
+    ID2D1Bitmap1* fileIcon(const std::wstring& path, bool photo = false);
     void rememberApp(const Notice& n);            // программы, что присылали уведомления, — для «Системных настроек»
     std::vector<std::wstring> knownApps_;
     ULONGLONG mediaLostAt_ = 0;   // программа музыки пропала (смена трека тоже ненадолго «теряет» её)
@@ -768,6 +781,11 @@ private:
 
     // Полка
     std::vector<ShelfItem> shelf_;
+    shelfimage::Importer imageImporter_;
+    std::wstring shelfRoot_, shelfImages_;
+    std::wstring lastShelfPath_;
+    ULONGLONG lastShelfClick_ = 0;
+    bool dropImage_ = false, isolatedShelf_ = false;
     // Убранные на виду плитки и строки — тают на своём месте (fade → 0), потом удаляются; в раскладке и нажатиях их нет
     struct ShelfGhost {
         ShelfItem item;

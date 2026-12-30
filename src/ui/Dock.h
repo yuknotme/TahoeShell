@@ -272,6 +272,7 @@ public:
         bool springFired = false;      // …и он уже сработал
     };
     TestInfo testInfo();
+    bool testNarrowAxis();
     // fractionX — доля длины плашки вдоль Dock; msg — WM_MOUSEMOVE / WM_MOUSELEAVE / WM_RBUTTONUP / WM_LBUTTONDOWN …
     void testMouse(UINT msg, float fractionX, float dyPt = 0); // dyPt — дальше от края экрана, чем центр плашки, на столько pt
     void testMousePx(UINT msg, int x, int y); // точка окна Dock как есть: курсор стоит на одном пикселе

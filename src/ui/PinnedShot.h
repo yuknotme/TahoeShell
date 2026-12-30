@@ -24,6 +24,8 @@ public:
     float testZoom() const { return zoom_; }
     float testOpacity() const { return opacity_; }
     void testWheel(int delta, bool ctrl);
+    void releaseIfClosed();
+    bool testHasImage() const { return !pixels_.empty() || bitmap_.Get(); }
 
 protected:
     void drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, float appear) override;
@@ -34,6 +36,9 @@ protected:
     bool tickContent(double dt) override;
     LPCWSTR cursorAt(POINT local) override;
     void onHide() override;
+    void onRelocated(Backdrop*) override {
+        if (w_) zoom_ = (float)(contentRect().right - contentRect().left) / w_;
+    }
     void onCaptureLost() override;
     float shadowExtentPt() const override;
 

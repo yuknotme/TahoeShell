@@ -16,6 +16,54 @@ std::wstring monitorPnpId(const std::wstring& device) {
     return id.substr(a + 1, b == std::wstring::npos ? std::wstring::npos : b - a - 1);
 }
 
+bool validDisplays(const std::vector<MonitorInfo>& monitors) {
+    int primary = 0;
+    for (const auto& m : monitors) {
+        if (!m.handle || IsRectEmpty(&m.rect) || !m.dpi || m.scale <= 0) return false;
+        if (m.primary) ++primary;
+    }
+    return primary == 1;
+}
+
+bool sameDisplays(const std::vector<MonitorInfo>& a, const std::vector<MonitorInfo>& b) {
+    if (a.size() != b.size()) return false;
+    // EnumDisplayMonitors не обещает порядка. Собственный резерв меняет rcWork — это не смена экранов.
+    for (const auto& x : a)
+        if (std::none_of(b.begin(), b.end(), [&](const MonitorInfo& y) {
+                return x.handle == y.handle && x.device == y.device && EqualRect(&x.rect, &y.rect) &&
+                       x.primary == y.primary && x.dpi == y.dpi && x.refreshHz == y.refreshHz;
+            })) return false;
+    return true;
+}
+
+MonitorInfo primaryDisplay(const std::vector<MonitorInfo>& monitors) {
+    for (const auto& m : monitors)
+        if (m.primary) return m;
+    return monitors.empty() ? MonitorInfo{} : monitors.front();
+}
+
+void measureDisplays(std::vector<MonitorInfo>& monitors) {
+    auto side = [](const MonitorInfo& x) {
+        return std::min(x.rect.right - x.rect.left, x.rect.bottom - x.rect.top) / std::max(0.5f, x.scale);
+    };
+    const float home = side(primaryDisplay(monitors));
+    for (auto& m : monitors) m.relativeSize = !m.primary && home > 0 ? side(m) / home : 1.0f;
+}
+
+RECT placementOnScreen(RECT r, const RECT& monitor, const RECT& work, bool toolWindow) {
+    if (!toolWindow) OffsetRect(&r, work.left - monitor.left, work.top - monitor.top);
+    return r;
+}
+
+RECT fitToWorkArea(RECT r, const RECT& work, float ratio) {
+    if (IsRectEmpty(&work) || IsRectEmpty(&r)) return r;
+    const LONG w = std::clamp(std::lround((r.right - r.left) * ratio), 1L, work.right - work.left);
+    const LONG h = std::clamp(std::lround((r.bottom - r.top) * ratio), 1L, work.bottom - work.top);
+    const LONG x = std::clamp(r.left + (r.right - r.left - w) / 2, work.left, work.right - w);
+    const LONG y = std::clamp(r.top + (r.bottom - r.top - h) / 2, work.top, work.bottom - h);
+    return {x, y, x + w, y + h};
+}
+
 std::vector<MonitorInfo> enumerateMonitors() {
     std::vector<MonitorInfo> out;
     EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR hm, HDC, LPRECT, LPARAM lp) -> BOOL {
@@ -39,6 +87,7 @@ std::vector<MonitorInfo> enumerateMonitors() {
         list.push_back(m);
         return TRUE;
     }, reinterpret_cast<LPARAM>(&out));
+    measureDisplays(out);
     return out;
 }
 
@@ -75,10 +124,7 @@ bool setDisplayPositions(const std::vector<std::pair<std::wstring, POINT>>& posi
 }
 
 MonitorInfo primaryMonitor() {
-    for (auto& m : enumerateMonitors())
-        if (m.primary) return m;
-    auto all = enumerateMonitors();
-    return all.empty() ? MonitorInfo{} : all.front();
+    return primaryDisplay(enumerateMonitors());
 }
 
 } // namespace tahoe

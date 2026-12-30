@@ -296,6 +296,10 @@ bool AboutWindow::computeMaterial() {
     IntersectRect(&big, &big, &monitor_.rect);
     if (IsRectEmpty(&big)) return false;
     if (regionOn_ != source_) {
+        if (regionOn_) {
+            regionOn_->removeRegion(region_);
+            regionOn_->removeRegion(picRegion_);
+        }
         // Новый кадр рабочего стола (живые обои) — пересчитать фон окна (и картинку устройства)
         auto dirty = [this] {
             frameDirty_ = true;
@@ -398,6 +402,17 @@ void AboutWindow::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const B
     const bool frame = frameDirty_ && GetTickCount64() - computedAt_ >= (ULONGLONG)(env_.cfg->theme().desktopWindows.aboutRefresh * 1000);
     if (!material_ || !EqualRect(&now, &materialFor_) || frame) computeMaterial();
     TahoeWindow::drawGlass(rtv, w, h, bg, a);
+}
+
+void AboutWindow::onRelocated(Backdrop* b) {
+    TahoeWindow::onRelocated(b);
+    source_ = b;
+    background_.reset();
+    material_.Reset();
+    materialFor_ = RECT{};
+    layoutRows();
+    loadWallpaper();
+    computeMaterial();
 }
 
 void AboutWindow::onHide() {

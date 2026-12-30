@@ -39,13 +39,18 @@ void FrameClock::loop() {
     HANDLE startWait[2] = {quit_, run_};
     for (;;) {
         // Спим, пока не попросят тикать
-        if (WaitForMultipleObjects(2, startWait, FALSE, INFINITE) == WAIT_OBJECT_0) break;
+        if (WaitForMultipleObjects(2, startWait, FALSE, INFINITE) != WAIT_OBJECT_0 + 1) break;
+        bool unavailable = false;
         if (waitClock) {
-            DWORD r = waitClock(1, &quit_, 100);
-            if (r == WAIT_OBJECT_0) break;
+            const DWORD r = waitClock(1, &quit_, 100);
+            if (WaitForSingleObject(quit_, 0) == WAIT_OBJECT_0) break;
+            unavailable = (LONG)r < 0;
         } else {
-            DwmFlush();
+            unavailable = FAILED(DwmFlush());
         }
+        // При отключённом экране часы DComp могут сразу вернуть STATUS_GRAPHICS_PRESENT_OCCLUDED.
+        // Не раскручивать поток с высоким приоритетом, пока дисплей спит или драйвер меняет режим.
+        if (unavailable && WaitForSingleObject(quit_, 80) != WAIT_TIMEOUT) break;
         if (running_) SetEvent(tick_);
     }
 }

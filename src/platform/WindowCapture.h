@@ -88,7 +88,10 @@ public:
     static constexpr ULONGLONG kGraceMs = 1500; // ненужный захват живёт ещё столько (кадр для сворачивания) — с того мига, как стал не нужен
 
     ~WindowCaptures() { stopAll(); } // запускающиеся в фоне — дождаться
-    void init(Device& dev, HWND notify);
+    void init(Device& dev, HWND notify, UINT_PTR pruneTimer = 0);
+    // Список потребителей мог измениться. Одноразовый будильник, а не опрос окон.
+    void requestPrune(UINT delayMs = 1);
+    bool takePruneTimer(UINT_PTR id);
     // Захват этого окна нужен: запустится в service(), если его ещё нет
     void want(HWND hwnd, int minIntervalMs = 0);
     WindowCapture* get(HWND hwnd) const; // уже идущий захват (nullptr — ещё нет)
@@ -135,6 +138,8 @@ private:
     std::vector<HWND> kept_;                                // список нужных окон прошлого prune()
     std::unordered_map<HWND, ULONGLONG> failedAt_; // окна, захват которых не удался: не пробовать чаще раза в секунду
     bool servicing_ = false, servicePosted_ = false;
+    UINT_PTR pruneTimer_ = 0;
+    ULONGLONG pruneDue_ = 0;
 };
 
 // Сетка cols×rows средних цветов (B, G, R по клетке) части crop текстуры с уменьшенными копиями (mip — как у

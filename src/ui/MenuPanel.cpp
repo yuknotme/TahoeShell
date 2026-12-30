@@ -46,7 +46,8 @@ void MenuPanel::ensureWindow() {
 }
 
 void MenuPanel::destroy() {
-    if (backdrop_ && regions_.count(backdrop_)) backdrop_->setRegionRect(regions_[backdrop_], RECT{});
+    for (auto& [bg, region] : regions_) bg->removeRegion(region);
+    backdrop_ = nullptr;
     surface_.destroy();
     if (hwnd_) DestroyWindow(hwnd_);
     hwnd_ = nullptr;

@@ -21,6 +21,7 @@ public:
         Config* cfg = nullptr;
         GlassRenderer* glass = nullptr;
         std::function<void()> requestFrame;
+        std::function<bool(GlassPopup&, HMONITOR, std::optional<POINT>)> relocate;
     };
     virtual ~GlassPopup() = default;
 
@@ -95,7 +96,8 @@ public:
     float composedScale = 0;
     std::wstring windowTitle = L"TahoeShell";
     bool windowTitleRaw = false; // заголовок уже на языке интерфейса (собран через lang::trf) — не переводить ещё раз
-    void moveBy(int dx, int dy);
+    void moveBy(int dx, int dy, std::optional<POINT> cursor = std::nullopt);
+    void relocate(const MonitorInfo& monitor, Backdrop* backdrop, std::optional<POINT> cursor = std::nullopt);
     HWND inputWindow() const { return hit_; }
     HWND visualWindow() const { return visual_; }
     RECT ignoreClickRect{};
@@ -140,6 +142,7 @@ protected:
     virtual void onActivated(bool active) {}
     // Окно закрывается (hide: щелчок мимо, уход фокуса, Esc) — до анимации исчезновения
     virtual void onHide() {}
+    virtual void onRelocated(Backdrop*) {}
     // Мышь отняли посреди нажатия (Win, Alt+Tab, окно UAC, чужое меню): WM_LBUTTONUP уже не придёт — наследник
     // заканчивает перетаскивание как при отпускании, но без «щелчка». Зовётся и после обычного отпускания
     // (ReleaseCapture тоже шлёт WM_CAPTURECHANGED) — сброс уже сброшенного должен быть безвреден
@@ -198,6 +201,7 @@ bool testMode_ = false;
     static constexpr double kComposedWait = 0.2;
 
     HWND visual_ = nullptr, hit_ = nullptr;
+    bool systemMove_ = false;
     Surface surface_;
     std::wstring cmDevice_;   // для какого монитора настроен пересчёт цвета всего окна (colorManaged)
     // Окно пересчитывается целиком — фон под стеклом сначала обратно в sRGB: Windows обои не пересчитывает, они на экране

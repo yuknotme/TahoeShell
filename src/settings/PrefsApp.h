@@ -143,7 +143,10 @@ private:
     void applyTextRendering();
     void shutdown();
     void frame();
-    void createBackdrops();
+    void createBackdrops(std::vector<MonitorInfo> displays);
+    void checkDisplays();
+    bool displaysPending_ = false;
+    unsigned displayRetries_ = 0;
     void updateLayers();
     Backdrop* backdropFor(HMONITOR monitor);
     std::vector<PrefsWindow::SideItem> sideItems();

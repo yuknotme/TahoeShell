@@ -52,7 +52,9 @@ Island::Island() {
 
 Island::~Island() = default;
 
-void Island::initShape(const std::wstring& shaderDir) {
+void Island::initShape(const std::wstring& shaderDir, const std::wstring& shelfRoot) {
+    shelfRoot_ = shelfRoot;
+    if (!shelfRoot.empty()) shelfImages_ = shelfRoot + L"\\ShelfImages";
     shape_.init(*env_.dev, shaderDir);
     // Чёрный фон для стекла кнопок: сквозь них виден чёрный вырез
     uint32_t black[16];
@@ -2531,25 +2533,25 @@ void Island::act(const Hit& h, POINT) {
         const float step = px(t.tile + t.tileGap), room = (float)w_.target() - 2 * px(t.margin);
         const float n = std::max(1.0f, std::floor((room + px(t.tileGap)) / step) - 1);
         shelfScroll_ = std::clamp(shelfScroll_ + (h.index == 0 ? -n : n) * step, 0.0f, shelfMaxScroll());
-        testActions_ += "shelf-scroll ";
+        if (testMode() || testMedia_) testActions_ += "shelf-scroll ";
         invalidate();
         break;
     }
     case Hit::TileClose:
         if (h.index >= 0 && h.index < (int)shelf_.size()) {
-            testActions_ += "untile ";
+            if (testMode() || testMedia_) testActions_ += "untile ";
             shelfRemove({h.index});
         }
         break;
     case Hit::Clear:
         if (page_ == Page::Shelf) {
-            testActions_ += "clear ";
+            if (testMode() || testMedia_) testActions_ += "clear ";
             shelfAction(5);
         } else if (page_ == Page::Notices) {
             for (const NoticeRow& r : history_)
                 if (svc_.notices && !testMode() && !testMedia_) svc_.notices->remove(r.n.id);
             history_.clear();
-            testActions_ += "clear ";
+            if (testMode() || testMedia_) testActions_ += "clear ";
             apply();
         }
         break;
@@ -2560,7 +2562,7 @@ void Island::act(const Hit& h, POINT) {
         case BannerKind::Notice:
             // [пользователь 16.11, как на iPhone] первое нажатие — поле ответа (если программа его даёт), второе — чат
             if (noticeStage_ != 2 && env_.cfg->theme().island.notifyReply && b.notice.canReply) {
-                testActions_ += "reply-field ";
+                if (testMode() || testMedia_) testActions_ += "reply-field ";
                 setNoticeStage(2);
                 return;
             }
@@ -2610,13 +2612,13 @@ void Island::act(const Hit& h, POINT) {
         const int i = h.index;
         if (view_ == View::Capture && capture_.live) {
             // Плашка «вживую» (IslandLive.cpp): инструменты, окошки, действия
-            testActions_ += "live" + std::to_string(i) + " ";
+            if (testMode() || testMedia_) testActions_ += "live" + std::to_string(i) + " ";
             liveClick(i);
             break;
         }
         if (view_ == View::Capture) {
             // Идёт запись: единственная кнопка — «стоп»
-            testActions_ += "capture" + std::to_string(i) + " ";
+            if (testMode() || testMedia_) testActions_ += "capture" + std::to_string(i) + " ";
             if (capture_.recording && i == 0 && onRecordStop) onRecordStop();
             break;
         }
@@ -2625,10 +2627,10 @@ void Island::act(const Hit& h, POINT) {
             if (b.kind == BannerKind::Screenshot && !shotIsVideo(b) && !b.path.empty()) {
                 // Снимок: «Скопировать текст» (Live Text) и «⋯»; меню держит баннер, пока открыто
                 if (i == 0) {
-                    testActions_ += "text ";
+                    if (testMode() || testMedia_) testActions_ += "text ";
                     if (onShotText) onShotText(b.path);
                 } else {
-                    testActions_ += "shotmenu ";
+                    if (testMode() || testMedia_) testActions_ += "shotmenu ";
                     const auto buttons = bannerButtons(designRect(layers_.back()), b);
                     if (buttons.size() > 1) shotMenu(b.path, toScreen(buttons[1].x, buttons[1].bottom() + px(6)));
                     break;
@@ -2652,7 +2654,7 @@ void Island::act(const Hit& h, POINT) {
         case Page::Media:
             if (i == 3) {
                 // Вывод звука — меню «Звук» под кнопкой (устройства и громкость), как AirPlay у Apple
-                testActions_ += "output ";
+                if (testMode() || testMedia_) testActions_ += "output ";
                 if (onAudioOutput && !testMode() && !layers_.empty()) {
                     const RectF o = outputRect(designRect(layers_.back()));
                     onAudioOutput(toScreen(o.cx(), o.bottom() + px(6)));
@@ -2709,18 +2711,20 @@ void Island::act(const Hit& h, POINT) {
     case Hit::Tile: {
         if (h.index < 0 || h.index >= (int)shelf_.size()) break;
         // Двойное нажатие — открыть; Ctrl — добавить к выбору; просто нажатие — выбрать только эту
-        static ULONGLONG lastClick = 0;
-        static int lastIndex = -1;
         const ULONGLONG now = GetTickCount64();
-        if (lastIndex == h.index && now - lastClick < GetDoubleClickTime()) {
+        const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+        if (!ctrl && lastShelfPath_ == shelf_[h.index].path && now - lastShelfClick_ < GetDoubleClickTime()) {
             if (testMode()) testActions_ += "open ";
-            else if (!shelf_[h.index].missing) openShellPath(shelf_[h.index].path);
-            lastIndex = -1;
+            if (!shelf_[h.index].missing) {
+                const auto& tile = shelf_[h.index];
+                if (!tile.imageId.empty() && onShelfPreview && (!testMode() || isolatedShelf_)) onShelfPreview(tile.path, tile.name);
+                else if (!testMode()) openShellPath(tile.path);
+            }
+            lastShelfPath_.clear();
             break;
         }
-        lastClick = now;
-        lastIndex = h.index;
-        const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+        lastShelfClick_ = now;
+        lastShelfPath_ = ctrl ? L"" : shelf_[h.index].path;
         const bool was = shelf_[h.index].selected;
         if (!ctrl)
             for (auto& it : shelf_) it.selected = false;

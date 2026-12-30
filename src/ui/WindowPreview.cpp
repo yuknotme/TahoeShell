@@ -413,6 +413,7 @@ bool WindowPreview::tickContent(double dt) {
     if (!isOpen() && appear_.value() <= 0.002 && !cards_.empty()) {
         cards_.clear();
         shownWindows_.clear();
+        if (captures_) captures_->requestPrune();
     }
     return moving;
 }

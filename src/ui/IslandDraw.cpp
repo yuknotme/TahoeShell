@@ -717,11 +717,11 @@ void Island::drawPicture(ID2D1DeviceContext* d2d, const Notice& n, const RectF& 
     d2d->PopLayer();
 }
 
-ID2D1Bitmap1* Island::fileIcon(const std::wstring& path) {
+ID2D1Bitmap1* Island::fileIcon(const std::wstring& path, bool photo) {
     const std::wstring key = L"file:" + path;
     if (auto it = iconCache_.find(key); it != iconCache_.end()) return it->second.Get();
     if (iconTile_.count(key) || !svc_.icons) return nullptr;
-    std::wstring src = L"thumb:" + path;
+    std::wstring src = (photo ? L"shelf:" : L"thumb:") + path;
     const DWORD attr = remotePath(path) ? INVALID_FILE_ATTRIBUTES : GetFileAttributesW(path.c_str()); // сетевой — без проверки: без сети ждала бы минутами
     if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) && appleicons::available()) {
         const auto& th = env_.cfg->theme();
@@ -953,6 +953,7 @@ float Island::chargeFit(const Banner& b) const {
 }
 
 std::wstring Island::dropCount() const {
+    if (dropImage_) return lang::tr(L"Сохранить изображение");
     return dropPaths_.empty() ? lang::tr(L"Файлы останутся на полке")
                               : lang::plural((long long)dropPaths_.size(), L"объект", L"объекта", L"объектов", L"item", L"items");
 }
@@ -2086,8 +2087,8 @@ void Island::drawShelfPage(ID2D1DeviceContext* d2d, const RectF& r, float q) {
         }
         const float ic = px(t.tileIcon);
         const float cx = tr.cx();
-        if (!it.icon) {
-            if (ID2D1Bitmap1* b = fileIcon(it.path)) it.icon = b;
+        if (!it.icon && !ghost) {
+            if (ID2D1Bitmap1* b = fileIcon(it.path, !it.imageId.empty())) it.icon = b;
         }
         if (it.icon) {
             const D2D1_SIZE_F sz = it.icon->GetSize();

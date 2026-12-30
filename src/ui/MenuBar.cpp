@@ -53,6 +53,9 @@ LRESULT CALLBACK MenuBar::wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
 LRESULT MenuBar::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
+    case WM_DPICHANGED:
+        if (env_.appWindow && LOWORD(wp) != monitor_.dpi) PostMessageW(env_.appWindow, WM_APP_MONITOR_DPI, 0, 0);
+        return 0;
     case WM_NCHITTEST:
         // Над строкой — «Остров»: мышь ему, а не строке (окна одного потока — Windows спросит следующее под строкой)
         if (env_.passThrough && env_.passThrough(POINT{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)})) return HTTRANSPARENT;
@@ -157,9 +160,14 @@ bool MenuBar::create(const Env& env, const MonitorInfo& monitor, Backdrop* backd
 }
 
 void MenuBar::destroy() {
+    appBar_.onFullscreen({}); // удаляемая строка не должна снова показать себя во время ABM_REMOVE
     appBar_.remove();
-    if (backdrop_ && region_ >= 0) backdrop_->setRegionRect(region_, RECT{});
-    if (backdrop_ && stripRegion_ >= 0) backdrop_->setRegionRect(stripRegion_, RECT{});
+    if (backdrop_) {
+        backdrop_->removeRegion(region_);
+        backdrop_->removeRegion(stripRegion_);
+    }
+    region_ = stripRegion_ = -1;
+    backdrop_ = nullptr;
     surface_.destroy();
     content_.Reset();
     if (hwnd_) DestroyWindow(hwnd_);
@@ -356,6 +364,17 @@ void MenuBar::scheduleClock() {
     SetTimer(hwnd_, kTimerClock, ms, nullptr);
 }
 
+void MenuBar::setKeyboardLayout(const std::wstring& label) {
+    if (keyboardLayout_ == label) return;
+    keyboardLayout_ = label;
+    layoutDirty_ = true;
+    markDirty();
+}
+
+bool MenuBar::hasStatus(Status kind) const {
+    return std::any_of(status_.begin(), status_.end(), [kind](const StatusSlot& s) { return s.kind == kind; });
+}
+
 RECT MenuBar::statusScreenRect(Status kind) const {
     for (auto& s : status_)
         if (s.kind == kind)
@@ -547,6 +566,9 @@ void MenuBar::onStatusClick(const StatusSlot& slot, bool right) {
     // Пока своих Spotlight и Пункта управления нет — открываем ближайшие аналоги Windows
     switch (slot.kind) {
     case Status::Tray: break;
+    case Status::Keyboard:
+        if (env_.onKeyboardLayout) env_.onKeyboardLayout(this);
+        break;
     case Status::TrayMore:
         if (env_.onTrayMore) env_.onTrayMore(this);
         break;
@@ -675,6 +697,13 @@ void MenuBar::layout() {
             addStatus(Status::Control, std::max(w, pt(mb.controlSymbol) * 0.6f), nullptr);
             status_.back().control = info->id;
         }
+    if (mb.showKeyboardLayout && !keyboardLayout_.empty()) {
+        // Одинаковый шаг для RU и EN: закреплённые слева значки не прыгают при наборе.
+        const Font font = design().font(mb.fontSize, scale_, DWRITE_FONT_WEIGHT_SEMI_BOLD, TextAlign::Center);
+        const float w = std::ceil(std::max({design().measureRaw(font, L"RU"), design().measureRaw(font, L"EN"),
+                                            design().measureRaw(font, keyboardLayout_)}));
+        addStatus(Status::Keyboard, w, design().layoutRaw(font, keyboardLayout_, w, H));
+    }
     if (env_.tray) {
         // Значки приложений: первый добавленный — правее, новые появляются слева (как в macOS)
         const auto& icons = env_.tray->icons();

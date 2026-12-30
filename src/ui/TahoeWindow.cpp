@@ -33,10 +33,17 @@ void TahoeWindow::openWindow(const MonitorInfo& monitor, SIZE sizePt, std::optio
     invalidate();
 }
 
+void TahoeWindow::onRelocated(Backdrop*) {
+    const RECT r = contentRect();
+    width_ = (float)(r.right - r.left);
+    height_ = (float)(r.bottom - r.top);
+    SetPropW(inputWindow(), kCornerRadiusProp, (HANDLE)(INT_PTR)std::lround(windowRadius() * 100));
+}
+
 void TahoeWindow::setHeightPt(float hPt) {
     if (!isOpen()) return;
     const RECT cur = contentRect();
-    const int h = std::min((int)std::ceil(pt(hPt)), (int)(monitor_.work.bottom - cur.top));
+    const int h = std::max(1, std::min((int)std::ceil(pt(hPt)), (int)(monitor_.work.bottom - cur.top)));
     if (h == cur.bottom - cur.top) return;
     reshow(RECT{cur.left, cur.top, cur.right, cur.top + h});
     height_ = (float)h;
@@ -233,7 +240,7 @@ void TahoeWindow::onMouse(UINT msg, POINT p) {
         if (movingWindow_) {
             POINT now;
             GetCursorPos(&now);
-            moveBy(now.x - moveStart_.x, now.y - moveStart_.y);
+            moveBy(now.x - moveStart_.x, now.y - moveStart_.y, now);
             moveStart_ = now;
             return;
         }

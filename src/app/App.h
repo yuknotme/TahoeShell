@@ -109,6 +109,9 @@ private:
     void restart(); // штатный выход с kExitRestart — watchdog запустит оболочку заново
     void syncAppStoreIcons(); // значки из App Store: поиск в фоне по переключателю (theme.appStoreIcons)
     void checkMonitors(bool force = false);
+    void scheduleMonitorCheck(bool force = false);
+    bool displayUpdating_ = false, displayPending_ = false, displayForce_ = false;
+    unsigned displayRetries_ = 0, displayEpoch_ = 0;
     // «Системные настройки» (отдельный процесс, src/settings) на странице page
     void showSettings(const std::wstring& page = L"dock");
     // Команды «Системных настроек» оболочке (WM_COPYDATA 'TSHS', JSON): reload, editControls, quit, trayPin, exportTray,
@@ -247,6 +250,9 @@ private:
     void syncIslandServices();                     // источники «Острова» (уведомления, загрузки, микрофон) — по настройкам
     void keyboardChanged(WPARAM what);             // Caps Lock или, может быть, раскладка (WM_APP_KEYBOARD)
     void checkLayout();                            // сменилась ли раскладка активного окна с начала сочетания — подсказка
+    void refreshKeyboardLayout(bool force = false);
+    void showKeyboardLayouts(MenuBar* bar);
+    HKL menuLayout_ = nullptr;
     void mediaKey(DWORD vk, bool fine);            // клавиша громкости или музыки, которую Windows не получила (WM_APP_MEDIAKEY)
     ULONGLONG mediaKeyAt_ = 0;                     // когда её нажимали: сигнал громкости — один, из mediaKey
     // «Снимок экрана» в острове (docs/architecture.md → «Снимок экрана в острове»): how — 0 «вживую» (плашка в острове, разметка
@@ -335,7 +341,7 @@ private:
     void setUserFlag(const std::string& path, bool value);
     std::wstring autostartCommand() const;
     void watchFiles();
-    void createDisplays();
+    void createDisplays(std::vector<MonitorInfo> monitors);
     void destroyDisplays();
     void updateAppMenus(HWND foreground);
     // «Погружение» (theme.immersive): строка меню продолжает развёрнутое окно под собой, Dock уступает активному
@@ -416,6 +422,7 @@ private:
     Island island_;                                      // вырез вверху экрана с тем, что сейчас происходит
     StackPopup stack_;
     WindowPreview preview_; // окна программы над значком Dock при наведении (theme.dock.windowPreviews)
+    Dock* previewWarmDock_ = nullptr; // другой монитор не сбрасывает ожидание у этого значка
     std::vector<HWND> previewWarm_; // окна программы, над значком которой ждёт курсор, — их захваты уже идут
     TrayPins trayPins_;
     TrayPopup trayPopup_;

@@ -179,8 +179,8 @@ bool AppExpose::refreshPicture(Item& it) {
 void AppExpose::takeBackground() {
     if (background_ || !env_.background) return;
     RECT crop{};
-    if (ID3D11Texture2D* tex = env_.background(monitor_, crop)) {
-        background_ = bitmapFrom(tex, crop); // снимок: живые обои за время показа не меняем
+    if (auto tex = env_.background(monitor_, crop)) {
+        background_ = bitmapFrom(tex.Get(), crop); // снимок: живые обои за время показа не меняем
         dirty_ = true;
     }
 }

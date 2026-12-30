@@ -56,7 +56,10 @@ C++/WinRT (из Windows SDK) для Windows.Graphics.Capture. Внешних з�
   всегда), секунды вместо минут. Разделы: dock-hover, dock-menu, dock-drag, dock-autohide, immersive, dock-edges, dock-size,
   control-center, tray, tray-menu, tray-foreign, taskbar, appbar, window-fit, jumplist, dock-settings-menu, dock-adopt, genie, minimize-hook, window-transition, window-shadow, dock-hide, switcher, expose, dock-spring, stacks, settings-app, cc-elements, cc-edit,
   desktop-menu, menus, spotlight, menubar, dock-recents, window-prefs, leaks, about, island, island-scenarios, island-capture, island-downloads, island-film, flicker-scan, language; шагов и секунд у каждого —
-  первая строка selftest.log. `flicker-scan` — запись экрана по кадрам, пока открываются и закрываются остров, снимок
+  первая строка selftest.log. Дополнительная проверка v280 запускается через
+  `--only steam-client,layout-indicator,mixed-monitors,backdrop-regions,pin-memory,web-shelf`. Она использует тестовые файлы,
+  виртуальную геометрию мониторов и настоящее пересоздание панелей на доступных экранах.
+  `flicker-scan` — запись экрана по кадрам, пока открываются и закрываются остров, снимок
   экрана, Пункт управления, Spotlight, меню, «Об этом ПК»: кадр-вспышка (не похож на соседей, а они — друг на друга) — ошибка,
   он в `flash-<сцена>-N.png` (до, кадр, после). `tray-menu` сам запускает «программу» со значками трея (`--test-tray-app <журнал>`, отдельный
   процесс с меню Win32), чужие значки не трогает; `tray-foreign` открывает меню Discord, Steam, EarTrumpet, если они

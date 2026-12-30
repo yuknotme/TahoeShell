@@ -37,6 +37,7 @@ protected:
     void drawBody(ID2D1DeviceContext* d2d, float a) override;
     void drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, float a) override;
     void onHide() override;
+    void onRelocated(Backdrop* b) override;
     bool bodyMouse(UINT msg, POINT p) override;
 
 private:

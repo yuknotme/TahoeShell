@@ -42,6 +42,7 @@ protected:
     void drawBody(ID2D1DeviceContext* d2d, float a) override;
     bool bodyMouse(UINT msg, POINT p) override;
     void onHide() override;
+    void onRelocated(Backdrop* b) override { TahoeWindow::onRelocated(b); relayout(); }
 
 private:
     struct Line {          // строка раздела: подпись справа до колонки, значение слева (с переносом)

@@ -193,6 +193,9 @@ bool WindowTracker::handleMessage(UINT msg, WPARAM wp, LPARAM lp, LRESULT& resul
     if (shellHookMsg_ && msg == shellHookMsg_) {
         HWND hwnd = reinterpret_cast<HWND>(lp);
         switch (wp & 0x7FFF) {
+        case HSHELL_LANGUAGE:
+            if (onLanguage) onLanguage();
+            break;
         case HSHELL_WINDOWCREATED:
         case HSHELL_WINDOWDESTROYED:
         case HSHELL_WINDOWREPLACED:
@@ -237,6 +240,10 @@ void WindowTracker::rescan() {
 }
 
 void WindowTracker::rescanOnce() {
+    std::erase_if(excluded_, [](HWND h) {
+        DWORD pid = 0;
+        return !GetWindowThreadProcessId(h, &pid) || pid != GetCurrentProcessId();
+    });
     std::vector<HWND> found;
     EnumWindows([](HWND hwnd, LPARAM lp) -> BOOL {
         reinterpret_cast<std::vector<HWND>*>(lp)->push_back(hwnd);

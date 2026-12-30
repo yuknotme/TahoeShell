@@ -27,7 +27,7 @@ constexpr WPARAM kClosedByWindow = 1;         // WM_CLOSE приложению: 
 constexpr DWORD kWaitFirstExitMs = 5000;
 constexpr UINT_PTR kTimerSelfTest = 1, kTimerSnapshot = 2, kTimerQuit = 3, kTimerUser = 4, kTimerConfig = 5, kTimerTool = 6,
                    kTimerUserApply = 7, // 8 — обход всех кнопок (ClickAll::kTimer)
-                   kTimerLayers = 9;    // меню закрылись: снимок своего окна больше не нужен — остановить после запаса
+                   kTimerLayers = 9, kTimerDisplays = 10;
 PrefsApp* g_app = nullptr;
 
 std::wstring lowerW(std::wstring s) {
@@ -335,11 +335,13 @@ bool PrefsApp::init() {
     if (!glass_.init(dev_, shaderDir_)) TLOG("settings: glass shader failed");
     clock_.start();
     menus_.init(MenuPanel::Env{&dev_, &cfg_, &glass_, [this] { requestFrame(); }});
-    captures_.init(dev_, wnd_);
+    captures_.init(dev_, wnd_, kTimerLayers);
     captures_.onStarted = [this] {
         for (auto& b : backdrops_) b->update();
     };
-    createBackdrops();
+    auto displays = enumerateMonitors();
+    if (!validDisplays(displays)) return false;
+    createBackdrops(std::move(displays));
 
     registerSidebar(reg_);
     registerShellPanes(reg_);
@@ -390,23 +392,21 @@ bool PrefsApp::init() {
     env.menus = &menus_;
     env.requestFrame = [this] { requestFrame(); };
     env.backdropFor = [this](HMONITOR m) { return backdropFor(m); };
-    env.menuSoon = [this] {
-        captures_.want(win_.hwnd(), 0);
-        SetTimer(wnd_, kTimerLayers, (UINT)WindowCaptures::kGraceMs + 100, nullptr); // меню так и не открылось — остановить
-    };
+    env.dpiChanged = [this] { PostMessageW(wnd_, WM_APP_MONITOR_DPI, 0, 0); };
+    env.menuSoon = [this] { captures_.want(win_.hwnd(), 0); };
     // Окно — на мониторе под курсором (как у Mac — на активном экране)
     POINT cur;
     GetCursorPos(&cur);
     HMONITOR hm = MonitorFromPoint(cur, MONITOR_DEFAULTTOPRIMARY);
-    MonitorInfo mon = primaryMonitor();
+    MonitorInfo mon = primaryDisplay(monitors_);
     for (const MonitorInfo& m : monitors_)
         if (m.handle == hm) mon = m;
-    if (!opts_.snapshot.empty() || !opts_.selfTest.empty()) mon = primaryMonitor();
+    if (!opts_.snapshot.empty() || !opts_.selfTest.empty()) mon = primaryDisplay(monitors_);
     if (!win_.create(env, mon)) return false;
     // Своё окно — слой фона меню: перед открытием меню — на его нынешнем месте (о своих перемещениях события не приходят).
     // Меню закрылись — его снимок больше не нужен: захват остановится, когда пройдёт запас (WindowCaptures::kGraceMs)
     menus_.beforeOpen = [this] { updateLayers(); };
-    menus_.afterClose = [this] { SetTimer(wnd_, kTimerLayers, (UINT)WindowCaptures::kGraceMs + 100, nullptr); };
+    menus_.afterClose = [this] { captures_.requestPrune(); };
     menus_.workArea = [](const MonitorInfo& m) {
         MONITORINFO mi{sizeof(mi)};
         RECT w = m.work;
@@ -505,9 +505,36 @@ void PrefsApp::shutdown() {
     g_app = nullptr;
 }
 
-void PrefsApp::createBackdrops() {
+void PrefsApp::checkDisplays() {
+    auto now = enumerateMonitors();
+    if (!validDisplays(now)) {
+        if (++displayRetries_ <= 5) SetTimer(wnd_, kTimerDisplays, 160, nullptr);
+        return;
+    }
+    displayRetries_ = 0;
+    if (sameDisplays(now, monitors_)) {
+        bool workChanged = false;
+        for (auto& old : monitors_)
+            for (const auto& m : now)
+                if (old.handle == m.handle && !EqualRect(&old.work, &m.work)) {
+                    old.work = m.work;
+                    workChanged = true;
+                }
+        if (workChanged) win_.displaysChanged();
+        return;
+    }
+    menus_.closeAll(false);
+    menus_.forgetBackdrops();
+    win_.forgetBackdrops();
+    createBackdrops(std::move(now));
+    win_.displaysChanged();
+    updateLayers();
+    win_.refresh();
+}
+
+void PrefsApp::createBackdrops(std::vector<MonitorInfo> displays) {
     backdrops_.clear();
-    monitors_ = enumerateMonitors();
+    monitors_ = std::move(displays);
     for (size_t i = 0; i < monitors_.size(); ++i) {
         const MonitorInfo& m = monitors_[i];
         auto b = std::make_unique<Backdrop>();
@@ -753,6 +780,7 @@ LRESULT PrefsApp::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         win_.refresh();
         return TRUE;
     case WM_SETTINGCHANGE:
+        if (wp == SPI_SETWORKAREA) SetTimer(wnd_, kTimerDisplays, 160, nullptr);
         if (wp == SPI_SETDESKWALLPAPER)
             for (auto& b : backdrops_) {
                 b->reloadWallpaper();
@@ -762,18 +790,16 @@ LRESULT PrefsApp::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         win_.refresh();
         win_.invalidate();
         return 0;
+    case WM_DPICHANGED:
+    case WM_APP_MONITOR_DPI:
     case WM_DISPLAYCHANGE:
-        // Старые подложки удаляются — сначала их забывают окно и меню, потом новые
-        menus_.closeAll(false);
-        menus_.forgetBackdrops();
-        win_.forgetBackdrops();
-        createBackdrops();
-        win_.displaysChanged();
-        updateLayers();
-        win_.refresh();
+        if (!SetTimer(wnd_, kTimerDisplays, 160, nullptr)) displaysPending_ = true;
         return 0;
     case WM_TIMER:
-        if (wp == kTimerSelfTest) {
+        if (wp == kTimerDisplays) {
+            KillTimer(wnd_, kTimerDisplays);
+            displaysPending_ = true;
+        } else if (wp == kTimerSelfTest) {
             KillTimer(wnd_, kTimerSelfTest);
             runSelfTestStep();
         } else if (wp == kTimerSnapshot) {
@@ -823,9 +849,8 @@ LRESULT PrefsApp::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
             win_.refresh();
             win_.invalidate();
             TLOG("settings: config reloaded");
-        } else if (wp == kTimerLayers) {
-            KillTimer(wnd_, kTimerLayers);
-            if (!menus_.tracking()) updateLayers(); // ненужные захваты (своё окно) — на остановку
+        } else if (captures_.takePruneTimer(wp)) {
+            if (!quitting_ && !menus_.tracking()) updateLayers();
         } else if (wp == kTimerUserApply) {
             KillTimer(wnd_, kTimerUserApply);
             applyUserChange();
@@ -898,21 +923,36 @@ int PrefsApp::run(const LaunchOptions& opts) {
         if (r == WAIT_OBJECT_0) {
             frame();
             dev_.flushCommit();
-        } else if (r == WAIT_OBJECT_0 + userIndex) {
-            FindNextChangeNotification(userWatch_);
+        } else if (r == WAIT_FAILED) {
+            TLOG("settings: message wait failed %lu", GetLastError());
+            shutdown();
+            return 2;
+        } else if (userIndex < n && r == WAIT_OBJECT_0 + userIndex) {
+            if (!FindNextChangeNotification(userWatch_)) {
+                FindCloseChangeNotification(userWatch_);
+                userWatch_ = INVALID_HANDLE_VALUE;
+            }
             SetTimer(wnd_, kTimerUser, 200, nullptr);
-        } else if (r == WAIT_OBJECT_0 + configIndex) {
-            FindNextChangeNotification(configWatch_);
+        } else if (configIndex < n && r == WAIT_OBJECT_0 + configIndex) {
+            if (!FindNextChangeNotification(configWatch_)) {
+                FindCloseChangeNotification(configWatch_);
+                configWatch_ = INVALID_HANDLE_VALUE;
+            }
             SetTimer(wnd_, kTimerConfig, 200, nullptr); // редактор пишет файл в несколько приёмов — ждём, пока затихнет
         }
         MSG msg;
-        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+        for (int i = 0; i < 96 && PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE); ++i) {
             if (msg.message == WM_QUIT) {
                 shutdown();
                 return exitCode_ ? exitCode_ : testFail_ > 0 ? 1 : 0;
             }
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
+        }
+        // Удаление фонов — только во внешнем цикле, после выхода из оконных и COM-вызовов.
+        if (displaysPending_) {
+            displaysPending_ = false;
+            checkDisplays();
         }
         dev_.flushCommit();
     }

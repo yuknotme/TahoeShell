@@ -50,8 +50,9 @@ bool reallyFullscreen(const RECT& mon) {
 AppBar::AppBar() { g_bars.push_back(this); }
 
 AppBar::~AppBar() {
-    remove();
+    fullscreenCb_ = {};
     g_bars.erase(std::remove(g_bars.begin(), g_bars.end(), this), g_bars.end());
+    remove();
 }
 
 void AppBar::setSuppressFullscreen(bool on) {
@@ -84,7 +85,7 @@ void AppBar::evaluateFullscreen() {
     reportedFullscreen_ = fs;
     if (edge_ == ABE_TOP) windowfit::setSuspended(monitor_, fs); // строка спрятана над полноэкранной программой
     TLOG("appbar: fullscreen %d (windows says %d, active window %d)", fs ? 1 : 0, systemFullscreen_ ? 1 : 0, activeFullscreen_ ? 1 : 0);
-    if (fullscreenCb_) fullscreenCb_(fs);
+    if (auto callback = fullscreenCb_) callback(fs);
 }
 
 bool AppBar::reserve(UINT edge, const RECT& monitor, int thickness) {
@@ -206,11 +207,11 @@ void AppBar::verify(const char* why) {
     }
     rememberWorkArea();
     if (registered_) {
+        registered_ = false;
         APPBARDATA abd{sizeof(abd)};
         abd.hWnd = hwnd_;
         TrayHost::ExplorerFirst explorerFirst;
         SHAppBarMessage(ABM_REMOVE, &abd);
-        registered_ = false;
     }
     if (registerBar()) applyPos();
 }
@@ -296,19 +297,26 @@ void AppBar::remove() {
     wanted_ = false;
     repairs_ = 0;
     setRect_ = RECT{};
+    // SHAppBarMessage может разбирать сообщения до возврата. Снятая панель уже не принимает ABN_*,
+    // повторный remove не уничтожает её окно повторно, новый reserve получает своё окно.
+    HWND old = hwnd_;
+    hwnd_ = nullptr;
+    if (old) {
+        SetWindowLongPtrW(old, GWLP_USERDATA, 0);
+        KillTimer(old, kTimerVerify);
+        KillTimer(old, kTimerRefit);
+    }
     if (registered_) {
+        registered_ = false;
         APPBARDATA abd{sizeof(abd)};
-        abd.hWnd = hwnd_;
+        abd.hWnd = old;
         // [M] При нашем окне трея первым Проводник и снятие резерва применяет не сразу: Dock, переехавший к боковому краю,
         // считал середину по старой рабочей области (самопроверка dock-edges). Его окно — вперёд и здесь
         TrayHost::ExplorerFirst explorerFirst;
         SHAppBarMessage(ABM_REMOVE, &abd);
-        registered_ = false;
     }
-    if (hwnd_) {
-        DestroyWindow(hwnd_);
-        hwnd_ = nullptr;
-    }
+    if (old) DestroyWindow(old);
+    if (wanted_) return;
     // Без резерва Windows больше ничего не сообщит — её прежнее «полноэкранная программа» не держит панель спрятанной
     if (systemFullscreen_) {
         systemFullscreen_ = false;

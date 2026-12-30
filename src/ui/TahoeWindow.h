@@ -57,6 +57,7 @@ protected:
     bool onKeyMsg(UINT msg, WPARAM wp) override;
     bool tickContent(double dt) override { return bodyTick(dt); }
     void onActivated(bool active) override;
+    void onRelocated(Backdrop*) override;
     void onCaptureLost() override; // наследник со своим перетаскиванием — переопределяет и зовёт этот
 
 private:

@@ -12,6 +12,8 @@
 #include "ui/MenuActions.h"
 #include "platform/AppleIcons.h"
 #include "platform/InputHooks.h"
+#include "platform/InputLanguage.h"
+#include <wincrypt.h>
 #include "platform/MacIcons.h"
 #include "platform/AppStoreIcons.h"
 #include "platform/Zip.h"
@@ -19,6 +21,7 @@
 #include "render/Snapshot.h"
 #include "render/SettingsIcon.h"
 #include "platform/AppIdentity.h"
+#include "platform/SteamClient.h"
 #include "platform/JumpLists.h"
 #include "platform/Launcher.h"
 
@@ -272,6 +275,9 @@ void renameCheck(std::wstring dir, std::shared_ptr<RenameResult> r) {
 } // namespace
 
 void App::startSelfTest() {
+    // В отдельном --only island-scenarios первая проверка полноэкранного режима идёт до testMouse.
+    // С самого начала брать состояние из сценария и не совершать действий с живыми уведомлениями.
+    island_.enableSelfTest();
     CreateDirectoryW(opts_.selfTestDir.c_str(), nullptr);
     registerTestWindowClass();
     dock_.setTestMode(true);
@@ -484,13 +490,13 @@ void App::startSelfTest() {
             dock_.testMouse(WM_MOUSELEAVE, 0);
         }});
         S.push_back({100, [=]() mutable {
-            const std::wstring doc = L"C:\TahoeShell-selftest-no-such-file.json";
+            const std::wstring doc = L"C:\\TahoeShell-selftest-no-such-file.json";
             const size_t n = dock_.testInfo().names.size();
             const DWORD over = dock_.testFileBetween(0, doc, false);
             dock_.testFileBetween(0, doc, true);
             check(over == DROPEFFECT_NONE && dock_.testInfo().names.size() == n,
                   "a document dropped between Dock icons is not kept in the Dock (only apps and folders)");
-            const DWORD app = dock_.testFileBetween(0, L"C:\TahoeShell-selftest-no-such-app.exe", false);
+            const DWORD app = dock_.testFileBetween(0, L"C:\\TahoeShell-selftest-no-such-app.exe", false);
             dock_.testFileLeave();
             check(app == DROPEFFECT_LINK, "…a program dragged between icons is still offered a place");
             dock_.testMouse(WM_MOUSELEAVE, 0);
@@ -1612,12 +1618,17 @@ void App::startSelfTest() {
         AppBar::suspendVerifyForTest(true);
         APPBARDATA abd{sizeof(abd)};
         abd.hWnd = bars_.front()->testAppBarWindow();
-        SHAppBarMessage(ABM_REMOVE, &abd); // так Проводник «забывает» резерв, когда перезапускается
+        // Как в AppBar::remove, на время запроса первым должно быть окно трея Проводника.
+        // Иначе снятие резерва иногда ещё не применено к моменту замера rcWork.
+        check(IsWindow(abd.hWnd), "the reservation is attached to a live AppBar window");
+        TrayHost::ExplorerFirst explorerFirst;
+        SHAppBarMessage(ABM_REMOVE, &abd); // результат проверяем ниже по рабочей области
     }});
     S.push_back({500, [=]() mutable {
         if (bars_.empty()) return;
-        note("work area top after explorer forgot the bar: " + std::to_string(workTop()));
-        check(workTop() < barHeight(), "…without the reservation windows would reach the top edge (the reported bug)");
+        const auto top = workTop();
+        note("work area top after explorer forgot the bar: " + std::to_string(top));
+        check(top >= 0 && top < barHeight(), "…without the reservation windows would reach the top edge (the reported bug)");
         const RECT& mr = bars_.front()->monitor().rect;
         testWindow_ = CreateWindowExW(0, L"TahoeShell.TestWindow", L"Тестовое окно TahoeShell", WS_OVERLAPPEDWINDOW, mr.left + 200,
                                       mr.top + 200, 600, 400, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
@@ -2297,7 +2308,12 @@ void App::startSelfTest() {
         HWND w = g_foreign.hwnd();
         check(gatePictures_ == *gateBefore + 1, "the title menu's Minimize asks TahoeShell first: the window's picture is up before it disappears");
         const auto info = dock_.testInfo();
-        check(IsIconic(w) && info.windowItems == *hookItems + 1, "…the window goes into its Dock thumbnail");
+        // Остальные окна рабочего стола могут развернуться или закрыться параллельно тесту.
+        // Проверяем именно миниатюру нашего HWND, а не общее число на меняющемся рабочем столе.
+        const int thumb = dock_.testItemWithWindow(w, true);
+        note("minimize-hook: iconic=" + std::to_string(IsIconic(w)) + " own thumbnail=" + std::to_string(thumb) +
+             " total=" + std::to_string(*hookItems) + " -> " + std::to_string(info.windowItems));
+        check(IsIconic(w) && thumb >= 0, "…the window goes into its Dock thumbnail");
         check(!info.genieStandIn, "…from the picture put up beforehand, not one shown after the window had gone");
         gate_.unhookThread(GetWindowThreadProcessId(w, nullptr));
         g_foreign.stop();
@@ -6250,6 +6266,313 @@ void App::startSelfTest() {
         lang::force(opts_.lang.empty() ? "ru" : narrow(opts_.lang));
         reloadConfig();
     }});
+    section("steam-client");
+    S.push_back({100, [=]() mutable {
+        const std::wstring root = L"d:\\games\\steam", client = root + L"\\steam.exe";
+        const auto helper = root + L"\\bin\\cef\\cef.win64\\SteamWebHelper.exe";
+        AppIdentity ui{helper, L"Steam.Friends", 3001}, app{client, L"Valve.Steam", 1201};
+        steam::normalizeWindow(ui);
+        steam::normalizeWindow(app);
+        check(ui.pid == 3001 && ui.exePath == client && ui.key() == app.key(),
+              "Steam: WebHelper and the client share one identity while native window ownership stays intact");
+        check(steam::clientForHelper(root + L"\\bin\\cef\\SteamWebHelper.exe") == client &&
+              steam::clientForHelper(root + L"\\bin\\cef\\cef.win32\\SteamWebHelper.exe") == client &&
+              steam::clientForHelper(root + L"\\steamapps\\common\\game\\SteamWebHelper.exe").empty() &&
+              steam::clientForHelper(root + L"\\gameoverlayui.exe").empty(),
+              "Steam: old and new CEF paths, not an overlay or another game's helper");
+        PinnedEntry old;
+        old.launch = old.exe = old.icon = helper;
+        old.name = L"Steam Client WebHelper";
+        old.aumid = L"steam.friends";
+        old.args = L"--type=renderer";
+        std::vector<PinnedEntry> entries{old};
+        check(DockStore::normalizeSteam(entries) && entries[0].launch == client && entries[0].exe == client &&
+              entries[0].icon.empty() && entries[0].args.empty() && entries[0].aumid.empty() && entries[0].name == L"Steam" &&
+              !DockStore::normalizeSteam(entries), "Steam: pinned and recent entries are repaired once, without CEF arguments");
+        auto pin = entries[0];
+        pin.icon = L"D:\\Custom\\Steam.png";
+        auto game = pin;
+        game.args = L"-applaunch 123";
+        auto url = pin;
+        url.launch = L"steam://rungameid/123";
+        entries = {old, game, pin, old, url};
+        check(DockStore::normalizeSteam(entries) && entries.size() == 3 && entries[0].exe.empty() &&
+              entries[0].args == game.args && entries[0].launch == client && entries[1].icon == pin.icon &&
+              entries[2].launch == url.launch && entries[2].exe.empty() && !DockStore::normalizeSteam(entries),
+              "Steam: keep the original icon and both types of game shortcut, remove only helper duplicates");
+        HWND friends = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, L"STATIC", L"Friends", WS_POPUP | WS_VISIBLE,
+                                       -30000, -30000, 1, 1, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+        HWND main = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, L"STATIC", L"Steam", WS_POPUP | WS_VISIBLE,
+                                    -30000, -30000, 1, 1, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+        check(main && friends && steam::mainWindow({friends, main}) == main,
+              "Steam: Dock prefers the main window to Friends");
+        if (main) ShowWindow(main, SW_HIDE);
+        check(main && friends && !steam::mainWindow({friends, main}), "Steam: when only Friends is visible ask the client to reopen");
+        if (friends) DestroyWindow(friends);
+        if (main) DestroyWindow(main);
+    }});
+    section("layout-indicator");
+    auto layoutBox = std::make_shared<RECT>();
+    S.push_back({150, [=]() mutable {
+        check(inputlang::languageCode((HKL)(INT_PTR)0x0409) == L"EN" && inputlang::languageCode((HKL)(INT_PTR)0x0419) == L"RU",
+              "keyboard layout: English and Russian labels are independent of the interface language");
+        check(!inputlang::installed().empty(), "keyboard layout: Windows returned installed layouts");
+        check(!inputlang::select({}, GetKeyboardLayout(0)), "keyboard layout: a stale target cannot change a layout");
+        cfg_.setLayoutIndicatorForTest(true);
+        for (auto& b : bars_) { b->applyConfig(); b->setKeyboardLayout(L"RU"); }
+    }});
+    S.push_back({350, [=]() mutable {
+        auto* b = primaryBar();
+        check(b && b->hasStatus(MenuBar::Status::Keyboard), "keyboard layout: the status item is visible");
+        if (!b) return;
+        *layoutBox = b->statusScreenRect(MenuBar::Status::Keyboard);
+        RECT common{};
+        const auto time = b->statusScreenRect(MenuBar::Status::Clock);
+        const auto control = b->statusScreenRect(MenuBar::Status::ControlCenter);
+        check(layoutBox->left > (b->monitor().rect.left + b->monitor().rect.right) / 2 &&
+              !IsRectEmpty(layoutBox.get()) && !IntersectRect(&common, layoutBox.get(), &time) &&
+              !IntersectRect(&common, layoutBox.get(), &control), "keyboard layout: right of center, clear of clock and controls");
+        shoot(L"layout-ru", "b");
+    }});
+    S.push_back({250, [=]() mutable { for (auto& b : bars_) b->setKeyboardLayout(L"EN"); }});
+    S.push_back({350, [=]() mutable {
+        if (auto* b = primaryBar()) {
+            const RECT en = b->statusScreenRect(MenuBar::Status::Keyboard);
+            check(EqualRect(&en, layoutBox.get()), "keyboard layout: switching RU / EN does not move other status icons");
+            showKeyboardLayouts(b);
+        }
+    }});
+    S.push_back({400, [=]() mutable {
+        check(menus_.tracking(), "keyboard layout: list opens");
+        shoot(L"layout-menu", "bm");
+    }});
+    S.push_back({250, [=]() mutable {
+        menus_.closeAll(false);
+        cfg_.setLayoutIndicatorForTest(false);
+        refreshKeyboardLayout(true);
+        for (auto& b : bars_) b->applyConfig();
+    }});
+    S.push_back({350, [=]() mutable {
+        check(primaryBar() && !primaryBar()->hasStatus(MenuBar::Status::Keyboard), "keyboard layout: toggle removes status item");
+        cfg_.setLayoutIndicatorForTest(true);
+        refreshKeyboardLayout(true);
+        for (auto& b : bars_) b->applyConfig();
+    }});
+
+    section("mixed-monitors");
+    auto epoch = std::make_shared<unsigned>(0);
+    S.push_back({300, [=]() mutable {
+        std::vector<MonitorInfo> m{
+            {(HMONITOR)(INT_PTR)1, {0,0,1920,1080}, {0,29,1920,1000}, 96, 1, true, 240, L"center"},
+            {(HMONITOR)(INT_PTR)2, {-2560,-180,0,1260}, {-2500,-138,0,1170}, 144, 1.5f, false, 60, L"left"},
+            {(HMONITOR)(INT_PTR)3, {-960,-2160,2880,0}, {-960,-2102,2880,-144}, 192, 2, false, 120, L"above"},
+            {(HMONITOR)(INT_PTR)4, {1920,-380,3000,1540}, {1920,-344,3000,1450}, 120, 1.25f, false, 75, L"portrait"}
+        };
+        measureDisplays(m);
+        check(validDisplays(m) && !validDisplays({}), "monitors: reject empty snapshots");
+        check(std::abs(m[2].relativeSize - 1) < 0.001f && std::abs(m[1].relativeSize - 960.0f / 1080) < 0.001f &&
+              std::abs(m[3].relativeSize - 0.8f) < 0.001f, "monitors: Dock uses logical short sides at 100/125/150/200% DPI");
+        auto other = m;
+        other[1].work.top += 24;
+        std::reverse(other.begin(), other.end());
+        check(sameDisplays(m, other) && primaryDisplay(other).handle == m[0].handle, "monitors: enumeration order and work area are not mode changes");
+        other[0].dpi = 144;
+        check(!sameDisplays(m, other), "monitors: secondary DPI change alone triggers reconfiguration");
+        other = m;
+        other[1].refreshHz = 144;
+        check(!sameDisplays(m, other), "monitors: refresh rate change is detected");
+        other = m;
+        other[1].primary = true;
+        check(!validDisplays(other), "monitors: ignore transient dual-primary topology");
+        other[0].primary = false;
+        check(!sameDisplays(m, other) && primaryDisplay(other).device == L"left", "monitors: primary switched");
+        other.pop_back();
+        check(!sameDisplays(m, other), "monitors: detach detected");
+        const RECT src{-2400,-80,-1200,780};
+        const RECT normal = placementOnScreen(src, m[1].rect, m[1].work, false);
+        const RECT tool = placementOnScreen(src, m[1].rect, m[1].work, true);
+        check(normal.left == -2340 && normal.top == -38 && EqualRect(&tool, &src),
+              "monitors: restore uses this display's own left/top reserves, tool windows stay in screen coordinates");
+        bool fit = true;
+        for (const auto& from : m) for (const auto& to : m) {
+            const RECT r = fitToWorkArea(from.rect, to.work, to.scale / from.scale);
+            RECT intersection{};
+            fit &= IntersectRect(&intersection, &r, &to.work) && EqualRect(&intersection, &r);
+        }
+        check(fit, "monitors: recovered windows fit all 16 work-area and DPI combinations");
+        check(dock_.testNarrowAxis(), "monitors: Dock fits at four widths, four DPI scales and three cursor positions");
+        *epoch = displayEpoch_;
+        for (int i = 0; i < 30; ++i) {
+            SendMessageW(wnd_, WM_DISPLAYCHANGE, 32, 0);
+            SendMessageW(wnd_, WM_APP_MONITOR_DPI, 0, 0);
+        }
+        check(displayEpoch_ == *epoch && !displayUpdating_, "monitors: burst does not tear down panels inside window callbacks");
+        scheduleMonitorCheck(true);
+    }});
+    S.push_back({900, [=]() mutable {
+        check(displayEpoch_ == *epoch + 1 && !displayUpdating_ && validDisplays(monitors_),
+              "monitors: a burst and a forced rebuild produce just one replacement");
+        check(primaryBar() && IsWindow(primaryBar()->window()) && dock_.monitorHandle() && !backdrops_.empty(),
+              "monitors: menu bar, Dock and backdrops have live targets after rebuilding");
+        shoot(L"after-rebuild", "db");
+    }});
+    section("backdrop-regions");
+    S.push_back({300, [=]() mutable {
+        Backdrop bg;
+        if (!bg.startWallpaper(dev_, dockMonitor_.handle, RECT{0,0,128,128})) {
+            check(false, "backdrop: temporary background available"); return;
+        }
+        std::array<unsigned, 65> counts{};
+        for (size_t i = 0; i < counts.size(); ++i)
+            bg.addRegion([&, i] { ++counts[i]; });
+        bg.setRegionRect(64, {0,0,32,32});
+        bg.update();
+        check(counts[64] == 1 && counts[32] == 0 && counts[0] == 0 && bg.regionTexture(64),
+              "backdrop: region 65 redraws without an aliased callback for 1 or 33");
+        bg.setRegionRect(64, {});
+        check(!bg.regionTexture(64) && !bg.regionSrv(64), "backdrop: hidden region releases texture and view");
+        bg.removeRegion(32);
+        int fresh = 0;
+        const int slot = bg.addRegion([&] { ++fresh; bg.removeRegion(32); });
+        bg.setRegionRect(slot, {8,8,24,24});
+        bg.update();
+        check(slot == 32 && fresh == 1 && counts[32] == 0 && !bg.regionTexture(slot),
+              "backdrop: slots reused, old callbacks removed and self-removal safe");
+    }});
+
+    section("pin-memory");
+    auto pinBufferTest = [this] {
+        pinShot(std::vector<uint8_t>(1024 * 576 * 4, 255), 1024, 576);
+    };
+    S.push_back({100, [=]() mutable { pinBufferTest(); }});
+    S.push_back({500, [=]() mutable {
+        check(!pins_.empty() && pins_.back()->isOpen() && pins_.back()->testHasImage(), "pin: test image is ready");
+        if (!pins_.empty()) pins_.back()->hide(true);
+    }});
+    S.push_back({1300, [=]() mutable {
+        check(!pins_.empty() && !pins_.back()->testHasImage() && !pins_.back()->visualWindow(),
+              "pin: closing releases pixels, bitmap and composition window after animation");
+        pinBufferTest();
+    }});
+    S.push_back({500, [=]() mutable {
+        check(!pins_.empty() && pins_.back()->testHasImage() && IsWindow(pins_.back()->visualWindow()),
+              "pin: another image works on a reused slot");
+        if (!pins_.empty()) pins_.back()->hide(false);
+    }});
+    S.push_back({250, [=]() mutable {
+        check(!pins_.empty() && !pins_.back()->testHasImage(), "pin: immediate close also releases buffers");
+    }});
+
+    section("web-shelf");
+    // Локальная картинка внутри ссылки на страницу, как при переносе из ленты. Без браузера и сети.
+    auto webPhoto = [] {
+        std::vector<uint8_t> bmp(sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER) + 128 * 128 * 4);
+        BITMAPFILEHEADER bf{0x4d42, (DWORD)bmp.size(), 0, 0, sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER)};
+        BITMAPINFOHEADER bi{sizeof(BITMAPINFOHEADER), 128, 128, 1, 32, BI_RGB, 128 * 128 * 4};
+        memcpy(bmp.data(), &bf, sizeof(bf));
+        memcpy(bmp.data() + sizeof(bf), &bi, sizeof(bi));
+        for (unsigned y = 0; y < 128; ++y) for (unsigned x = 0; x < 128; ++x) {
+            auto* pixel = bmp.data() + bf.bfOffBits + (128 * y + x) * 4;
+            pixel[0] = (uint8_t)(60 + y);
+            pixel[1] = (uint8_t)(45 + x);
+            pixel[2] = (uint8_t)(220 - y);
+            pixel[3] = 255;
+        }
+        DWORD n = 0;
+        const DWORD mode = CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF;
+        CryptBinaryToStringA(bmp.data(), (DWORD)bmp.size(), mode, nullptr, &n);
+        std::string encoded(n, 0);
+        CryptBinaryToStringA(bmp.data(), (DWORD)bmp.size(), mode, encoded.data(), &n);
+        encoded.resize(n);
+        std::string html = "Version:1.0\r\n<html><!--StartFragment--><a href='https://www.pinterest.com/pin/0/'>"
+                           "<img src=\"data:image/bmp;base64," + encoded + "\"></a><!--EndFragment--></html>";
+        ComPtr<IDataObject> data;
+        if (FAILED(SHCreateDataObject(nullptr, 0, nullptr, nullptr, IID_PPV_ARGS(&data)))) return data;
+        FORMATETC fmt{(CLIPFORMAT)RegisterClipboardFormatW(L"HTML Format"), nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+        STGMEDIUM med{TYMED_HGLOBAL};
+        med.hGlobal = GlobalAlloc(GMEM_MOVEABLE, html.size() + 1);
+        if (!med.hGlobal) return ComPtr<IDataObject>{};
+        memcpy(GlobalLock(med.hGlobal), html.c_str(), html.size() + 1);
+        GlobalUnlock(med.hGlobal);
+        if (FAILED(data->SetData(&fmt, &med, TRUE))) { GlobalFree(med.hGlobal); data.Reset(); }
+        return data;
+    };
+    auto copyPath = std::make_shared<std::wstring>();
+    S.push_back({200, [=]() mutable {
+        cfg_.islandForTest() = IslandTheme{};
+        cfg_.islandForTest().enabled = cfg_.islandForTest().shelf = cfg_.islandForTest().shelfPersist = true;
+        island_.testSetMedia(MediaState{});
+        island_.testReset();
+        island_.configChanged();
+        check(shelfimage::imageSource("<a href='https://www.pinterest.com/pin/0'><IMG src='https://i.pinimg.com/a.jpg?a=1&amp;b=2'></a>") ==
+              L"https://i.pinimg.com/a.jpg?a=1&b=2", "web shelf: prefer the image, keep encoded query parameters");
+        check(shelfimage::imageSource("<img src='file:///C:/local.jpg'>").empty() &&
+              !shelfimage::publicUrl(L"https://127.0.0.1/1.png") && !shelfimage::publicUrl(L"https://u:p@host.com/"),
+              "web shelf: reject file URLs, loopback and embedded credentials");
+        check(island_.testShelfDrop(webPhoto().Get(), opts_.selfTestDir), "web shelf: OLE DragEnter/Over/Drop via island edge");
+    }});
+    S.push_back({1200, [=]() mutable {
+        *copyPath = island_.testShelfLast();
+        check(island_.testShelfCount() == 1 && copyPath->ends_with(L".bmp") && fileExists(*copyPath),
+              "web shelf: decoded local copy has the real image extension");
+        check(island_.testShelfThumbnail(), "web shelf: a tile has a thumbnail");
+        islandShoot(L"web-shelf.png");
+        island_.testReloadShelf();
+        check(!copyPath->empty() && island_.testShelfLast() == *copyPath, "web shelf: restart restores the saved copy");
+        island_.testOpen(Island::View::Expanded, Island::Page::Shelf);
+        const auto pt = island_.testPoint("tile0");
+        island_.testMouse(WM_MOUSEMOVE, (float)pt.x, (float)pt.y); // курсор вошёл до таймера сворачивания после Drop
+    }});
+    S.push_back({600, [=]() mutable {
+        islandClick(island_.testPoint("tile0"));
+        islandClick(island_.testPoint("tile0"));
+        check(island_.testLog().find("open ") != std::string::npos, "web shelf: both clicks reached the tile");
+    }});
+    S.push_back({850, [=]() mutable {
+        check(quickLook_.isOpen(), "web shelf: double click opens the built-in image viewer");
+        check(quickLook_.testImage(), "web shelf: preview has a decoded image");
+        if (quickLook_.isOpen()) { quickLook_.requestSnapshot(dir + L"web-preview.png", nullptr); requestFrame(); }
+    }});
+    S.push_back({250, [=]() mutable {
+        if (quickLook_.isOpen()) {
+            auto scaled = primaryDisplay(monitors_);
+            scaled.dpi = 144;
+            scaled.scale = 1.5f;
+            quickLook_.relocate(scaled, nullptr);
+            const auto rect = quickLook_.contentRect();
+            RECT clip{};
+            check(std::abs(quickLook_.scale() - cfg_.scaleFor(1.5f)) < 0.01f &&
+                  IntersectRect(&clip, &rect, &scaled.work) && EqualRect(&clip, &rect),
+                  "web shelf: preview on simulated 150% DPI stays within work area");
+        }
+        scheduleMonitorCheck(true);
+    }});
+    S.push_back({800, [=]() mutable {
+        check(quickLook_.isOpen() && fileExists(*copyPath), "web shelf: open viewer and copy survive panel reconfiguration");
+        quickLook_.hide(false);
+        island_.testOpen(Island::View::Expanded, Island::Page::Shelf);
+    }});
+    S.push_back({600, [=]() mutable {
+        const auto pt = island_.testPoint("tile0");
+        island_.testMouse(WM_MOUSEMOVE, (float)pt.x, (float)pt.y);
+        islandClick(island_.testPoint("untile0"));
+        check(island_.testShelfCount() == 0 && !fileExists(*copyPath), "web shelf: close badge removes the saved copy");
+        check(!quickLook_.testImage() && !quickLook_.inputWindow(), "web shelf: a closed preview releases its bitmap and surface");
+        check(!island_.testShelfDrop(webPhoto().Get(), opts_.selfTestDir, DROPEFFECT_MOVE), "web shelf: never move the source image");
+        check(island_.testShelfDrop(webPhoto().Get(), opts_.selfTestDir, DROPEFFECT_LINK), "web shelf: link-only browser drag after monitor change");
+    }});
+    S.push_back({900, [=]() mutable {
+        const auto second = island_.testShelfLast();
+        const auto original = opts_.configDir + L"\\theme.json";
+        island_.testShelfAdd({original});
+        island_.testShelfClear();
+        island_.testReloadShelf();
+        check(!second.empty() && !fileExists(second) && fileExists(original) && island_.testShelfCount() == 0,
+              "web shelf: clear removes only the managed copy, normal local files survive");
+        island_.testReset();
+        island_.configChanged();
+    }});
+
     section("end");
     // Итог
     S.push_back({300, [=]() mutable {

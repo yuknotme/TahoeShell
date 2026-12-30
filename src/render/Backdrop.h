@@ -67,6 +67,7 @@ public:
 
     // onChanged вызывается из update(), когда содержимое области обновилось
     int addRegion(std::function<void()> onChanged = {});
+    void removeRegion(int region);
     // Прямоугольник в физических координатах монитора (относительно его левого верхнего угла).
     // Пустой прямоугольник выключает область.
     void setRegionRect(int region, const RECT& rc);
@@ -96,12 +97,11 @@ public:
     // прямоугольник — для чтения без ожидания GPU (render/Readback.h)
     bool regionMip(int region, const RECT& sub, int detail, ID3D11Texture2D*& tex, UINT& level, D3D11_BOX& box) const;
 
-    // Из UI-потока по WM_APP_BACKDROP (и при смене областей). Возвращает маску изменившихся областей
-    // и вызывает их onChanged.
-    uint32_t update();
+    // Из UI-потока по WM_APP_BACKDROP (и при смене областей). Вызывает onChanged изменившихся областей.
+    void update();
 
 private:
-    uint32_t updateOnce();
+    void updateOnce();
     struct Impl;
     std::unique_ptr<Impl> impl_;
     HMONITOR monitor_ = nullptr;

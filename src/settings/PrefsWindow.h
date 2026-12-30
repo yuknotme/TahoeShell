@@ -44,6 +44,7 @@ public:
         MenuController* menus = nullptr;
         std::function<void()> requestFrame;
         std::function<Backdrop*(HMONITOR)> backdropFor; // фон монитора, на котором окно
+        std::function<void()> dpiChanged;
         // Нажали на кнопку, которая откроет меню: стеклу меню понадобится снимок самого окна — начать его заранее
         std::function<void()> menuSoon;
     };
@@ -349,6 +350,8 @@ private:
     // запоминается и применяется раз в кадр, прямо перед его рисованием (окно и картинка меняются вместе)
     RECT pendingRect_{};
     bool pendingRectSet_ = false;
+    std::optional<RECT> dpiRect_;
+    bool settingRect_ = false;
     void reserveForResize(bool on);
     void profAdd(int slot, LARGE_INTEGER since) const;
     bool active_ = true, shadowActive_ = true;

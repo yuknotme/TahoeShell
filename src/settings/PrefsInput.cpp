@@ -71,7 +71,7 @@ LRESULT PrefsWindow::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         if (!(wpos->flags & SWP_NOMOVE) || !(wpos->flags & SWP_NOSIZE)) {
             RECT r{};
             GetWindowRect(hwnd_, &r);
-            if (!EqualRect(&r, &rect_) && !IsIconic(hwnd_)) setRect(r);
+            if (!settingRect_ && !EqualRect(&r, &rect_) && !IsIconic(hwnd_)) setRect(r);
         }
         break;
     }
@@ -81,7 +81,9 @@ LRESULT PrefsWindow::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_DPICHANGED:
-        updateBackdrop();
+        if (lp && !settingRect_ && drag_ == Drag::None && !IsIconic(hwnd_)) dpiRect_ = *reinterpret_cast<const RECT*>(lp);
+        if (env_.dpiChanged) env_.dpiChanged();
+        invalidate();
         return 0;
     case WM_SETCURSOR:
         if (LOWORD(lp) == HTCLIENT) {

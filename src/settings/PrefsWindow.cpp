@@ -20,6 +20,15 @@ constexpr ULONGLONG kAppearWaitMs = 160; // окно ждёт картинку �
 constexpr wchar_t kShadowClass[] = L"TahoeShell.SettingsShadow";
 constexpr wchar_t kAppId[] = L"TahoeShell.Settings";
 
+// На узком/вертикальном экране должны помещаться обе колонки и кнопки заголовка.
+float settingsScale(const Config& cfg, const MonitorInfo& m) {
+    const auto& t = cfg.theme().prefs;
+    const float normal = cfg.scaleFor(m.scale);
+    if (IsRectEmpty(&m.work)) return normal;
+    return std::min({normal, (m.work.right - m.work.left) / std::max(1.0f, t.windowWidth),
+                     (m.work.bottom - m.work.top) / std::max(1.0f, t.windowMinHeight + 24.0f)});
+}
+
 Color withA(Color c, float k) {
     c.a *= k;
     return c;
@@ -100,7 +109,7 @@ LRESULT CALLBACK PrefsWindow::shadowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
 bool PrefsWindow::create(const Env& env, const MonitorInfo& monitor) {
     env_ = env;
     monitor_ = monitor;
-    scale_ = env_.cfg->scaleFor(monitor.scale);
+    scale_ = settingsScale(*env_.cfg, monitor);
     HINSTANCE inst = GetModuleHandleW(nullptr);
     static bool registered = false;
     if (!registered) {
@@ -118,7 +127,7 @@ bool PrefsWindow::create(const Env& env, const MonitorInfo& monitor) {
         registered = true;
     }
     const auto& T = env_.cfg->theme().prefs;
-    const int w = (int)std::ceil(T.windowWidth * scale_);
+    const int w = std::min((int)std::ceil(T.windowWidth * scale_), (int)(monitor.work.right - monitor.work.left));
     const int workH = monitor.work.bottom - monitor.work.top;
     const int h = std::min((int)std::ceil(T.windowHeight * scale_), workH - (int)std::round(24 * scale_));
     // [M] Mac открывает окно по центру по горизонтали, чуть выше середины
@@ -266,17 +275,20 @@ void PrefsWindow::profAdd(int slot, LARGE_INTEGER since) const {
 }
 
 void PrefsWindow::setRect(RECT r, bool moveShadow) {
+    if (settingRect_ || IsRectEmpty(&r)) return;
     const bool resized = (r.right - r.left) != (rect_.right - rect_.left) || (r.bottom - r.top) != (rect_.bottom - rect_.top);
     rect_ = r;
     const int w = r.right - r.left, h = r.bottom - r.top;
     const int m = (int)shadowMargin_;
     LARGE_INTEGER t;
     QueryPerformanceCounter(&t);
+    settingRect_ = true;
     HDWP dwp = BeginDeferWindowPos(2);
     dwp = DeferWindowPos(dwp, hwnd_, nullptr, r.left, r.top, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
     if (shadow_ && moveShadow) dwp = DeferWindowPos(dwp, shadow_, nullptr, r.left - m, r.top - m, w + 2 * m, h + 2 * m,
                                                    SWP_NOZORDER | SWP_NOACTIVATE);
     EndDeferWindowPos(dwp);
+    settingRect_ = false;
     profAdd(0, t);
     if (resized) {
         width_ = (float)w;
@@ -301,6 +313,7 @@ void PrefsWindow::setRect(RECT r, bool moveShadow) {
 }
 
 void PrefsWindow::displaysChanged() {
+    if (drag_ == Drag::None) pendingRectSet_ = false;
     monitor_.handle = nullptr; // монитор окна — заново (его место на рабочем столе могло смениться)
     updateBackdrop();
     invalidate();
@@ -308,27 +321,44 @@ void PrefsWindow::displaysChanged() {
 
 void PrefsWindow::updateBackdrop() {
     if (!env_.backdropFor) return;
-    HMONITOR hm = MonitorFromRect(&rect_, MONITOR_DEFAULTTONEAREST);
-    if (hm != monitor_.handle) {
+    const bool force = !monitor_.handle;
+    auto suggested = dpiRect_;
+    dpiRect_.reset();
+    POINT cursor{};
+    const bool moving = drag_ == Drag::Window && GetCursorPos(&cursor);
+    HMONITOR hm = moving ? MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST)
+                         : MonitorFromRect(suggested ? &*suggested : &rect_, MONITOR_DEFAULTTONEAREST);
+    if (hm != monitor_.handle || suggested) {
         for (const MonitorInfo& m : enumerateMonitors())
             if (m.handle == hm) {
                 monitor_ = m;
-                const float s = env_.cfg->scaleFor(m.scale);
-                if (std::abs(s - scale_) > 0.001f) {
-                    // Другой масштаб на другом мониторе: окно — того же размера в pt (ширина у окна одна, как у Mac;
-                    // высота — какую выбрал пользователь, но не выше рабочей области нового монитора)
+                const float s = settingsScale(*env_.cfg, m);
+                if (std::abs(s - scale_) > 0.001f || force || suggested) {
                     const float old = std::max(0.01f, scale_);
                     scale_ = s;
                     const auto& T = env_.cfg->theme().prefs;
                     shadowMargin_ = std::ceil((std::max(T.shadowRadius, T.shadowInactiveRadius) * 2 + std::abs(T.shadowOffsetY) + 4) * scale_);
                     const int workH = m.work.bottom - m.work.top;
-                    RECT r = rect_;
-                    r.right = r.left + (LONG)std::ceil(T.windowWidth * scale_);
-                    r.bottom = r.top + std::min((LONG)std::ceil(height_ / old * scale_), (LONG)(workH - std::lround(24 * scale_)));
+                    RECT r = suggested.value_or(rect_);
+                    if (moving) {
+                        // Точка захвата заголовка остаётся под курсором при смене масштаба.
+                        r.left = cursor.x - std::lround((cursor.x - rect_.left) * scale_ / old);
+                        r.top = cursor.y - std::lround((cursor.y - rect_.top) * scale_ / old);
+                    }
+                    r.right = r.left + std::min((LONG)std::ceil(T.windowWidth * scale_), m.work.right - m.work.left);
+                    r.bottom = r.top + std::min(std::lround(height_ * scale_ / old), workH - std::lround(24 * scale_));
+                    if (moving) {
+                        dragRect_ = r;
+                        dragStart_ = cursor;
+                    } else r = fitToWorkArea(r, m.work);
                     contentLayer_.Reset();
                     sideLayer_.Reset();
-                    setRect(r);
+                    if (!EqualRect(&r, &rect_)) {
+                        setRect(r);
+                        return;
+                    }
                 }
+                break;
             }
     }
     Backdrop* b = env_.backdropFor(hm);
@@ -1297,6 +1327,7 @@ void PrefsWindow::reserveForResize(bool on) {
 
 void PrefsWindow::render() {
     LARGE_INTEGER t;
+    if (dpiRect_ && !pendingRectSet_) updateBackdrop();
     if (pendingRectSet_) {
         pendingRectSet_ = false;
         setRect(pendingRect_);

@@ -12,8 +12,17 @@ struct MonitorInfo {
     bool primary = false;
     int refreshHz = 60;
     std::wstring device;
+    float relativeSize = 1; // короткая сторона в логических точках относительно главного экрана
 };
 
+bool validDisplays(const std::vector<MonitorInfo>& monitors);
+bool sameDisplays(const std::vector<MonitorInfo>& a, const std::vector<MonitorInfo>& b);
+MonitorInfo primaryDisplay(const std::vector<MonitorInfo>& monitors);
+void measureDisplays(std::vector<MonitorInfo>& monitors);
+// Координаты WINDOWPLACEMENT обычных окон отсчитываются от рабочей области. WS_EX_TOOLWINDOW — от экрана.
+RECT placementOnScreen(RECT normal, const RECT& monitor, const RECT& work, bool toolWindow);
+// Сохраним центр и размер в точках, но оставим всё окно в рабочей области нового монитора.
+RECT fitToWorkArea(RECT window, const RECT& work, float ratio = 1);
 std::vector<MonitorInfo> enumerateMonitors();
 // Код модели монитора (PnP: «WAM2700») по имени устройства («\\.\DISPLAY1»); пусто — не узнали
 std::wstring monitorPnpId(const std::wstring& device);

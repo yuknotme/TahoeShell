@@ -18,11 +18,18 @@ namespace {
 
 constexpr wchar_t kEdgeClass[] = L"TahoeShell.IslandEdge";
 constexpr UINT_PTR kEdgeReveal = 1;
+constexpr UINT_PTR kEdgeSaving = 2;
 
 std::wstring fileName(const std::wstring& path) {
     const size_t slash = path.find_last_of(L"\\/");
     std::wstring name = slash == std::wstring::npos ? path : path.substr(slash + 1);
     return name.empty() ? path : name;
+}
+
+std::wstring tileName(const std::wstring& path, const std::wstring& imageId) {
+    const auto name = fileName(path);
+    if (imageId.empty() || !name.starts_with(L"Tahoe-") || name.size() < 34) return name;
+    return lang::tr(L"Фото с полки") + L" " + name.substr(15, 2) + L":" + name.substr(17, 2) + L":" + name.substr(19, 2);
 }
 
 std::wstring exeOfPid(DWORD pid) {
@@ -38,7 +45,7 @@ std::wstring exeOfPid(DWORD pid) {
 
 } // namespace
 
-// Приём файлов, перетаскиваемых к острову (OLE): файлы — ссылками, оригиналы остаются на месте
+// Обычные файлы — ссылками, оригиналы остаются на месте. Изображение браузера — собственной копией.
 class IslandDropTarget : public IDropTarget {
 public:
     explicit IslandDropTarget(Island* owner) : owner_(owner) {}
@@ -63,29 +70,23 @@ public:
             *effect = DROPEFFECT_NONE;
             return S_OK;
         }
-        FORMATETC fmt{CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
-        STGMEDIUM med{};
-        std::vector<std::wstring> paths;
-        if (SUCCEEDED(data->GetData(&fmt, &med))) {
-            if (HDROP drop = (HDROP)GlobalLock(med.hGlobal)) {
-                const UINT n = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
-                for (UINT i = 0; i < n && i < 500; ++i) {
-                    wchar_t buf[MAX_PATH * 4];
-                    if (DragQueryFileW(drop, i, buf, (UINT)std::size(buf))) paths.push_back(buf);
-                }
-                GlobalUnlock(med.hGlobal);
-            }
-            ReleaseStgMedium(&med);
-        }
-        if (paths.empty()) {
+        const auto kind = shelfimage::probe(data);
+        owner_->dropImage_ = kind == shelfimage::Kind::Image || kind == shelfimage::Kind::Link;
+        owner_->dropPaths_.clear();
+        if (kind == shelfimage::Kind::Files) owner_->dropPaths_ = shelfimage::paths(data);
+        // В браузере перенос картинки внутри ссылки иногда предлагает только LINK.
+        // Никогда не возвращаем MOVE: оригинал не должен пропасть у отправителя.
+        effect_ = (*effect & DROPEFFECT_COPY) ? DROPEFFECT_COPY : (*effect & DROPEFFECT_LINK);
+        if ((!owner_->dropImage_ && owner_->dropPaths_.empty()) || !effect_) {
+            owner_->dropImage_ = false;
+            owner_->dropPaths_.clear();
             *effect = DROPEFFECT_NONE;
             return S_OK;
         }
         accepted_ = true;
-        owner_->dropPaths_ = std::move(paths);
         owner_->beginDrop();
         owner_->dropOver(POINT{pt.x, pt.y});
-        *effect = DROPEFFECT_COPY;
+        *effect = effect_;
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE DragOver(DWORD, POINTL pt, DWORD* effect) override {
@@ -94,7 +95,7 @@ public:
             return S_OK;
         }
         owner_->dropOver(POINT{pt.x, pt.y});
-        *effect = DROPEFFECT_COPY;
+        *effect = effect_;
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE DragLeave() override {
@@ -102,19 +103,30 @@ public:
         accepted_ = false;
         return S_OK;
     }
-    HRESULT STDMETHODCALLTYPE Drop(IDataObject*, DWORD, POINTL, DWORD* effect) override {
+    HRESULT STDMETHODCALLTYPE Drop(IDataObject* data, DWORD, POINTL, DWORD* effect) override {
         if (!accepted_) {
             *effect = DROPEFFECT_NONE;
             return S_OK;
         }
         accepted_ = false;
-        owner_->endDrop(true, owner_->dropPaths_);
-        *effect = DROPEFFECT_COPY;
+        if (owner_->dropImage_) {
+            auto e = owner_->imageImporter_.start(owner_->edge_, owner_->shelfImages_, data, effect_);
+            owner_->endDrop(false, {});
+            if (e != shelfimage::Error::None) {
+                owner_->shelfImageMessage(e);
+                *effect = DROPEFFECT_NONE;
+                return S_OK;
+            }
+            if (owner_->imageImporter_.busy())
+                SetTimer(owner_->edge_, kEdgeSaving, (UINT)std::max(1.0, owner_->env_.cfg->motion().island.revealDelay * 1000), nullptr);
+        } else owner_->endDrop(true, owner_->dropPaths_);
+        *effect = effect_;
         return S_OK;
     }
 
 private:
     Island* owner_;
+    DWORD effect_ = DROPEFFECT_NONE;
     std::atomic<ULONG> refs_{1};
     bool accepted_ = false;
 };
@@ -133,6 +145,11 @@ LRESULT CALLBACK Island::edgeProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             SetTimer(hwnd, kEdgeReveal, (UINT)std::max(1.0, self->env_.cfg->motion().island.revealDelay * 1000), nullptr);
         return 0;
     case WM_TIMER:
+        if (wp == kEdgeSaving) {
+            KillTimer(hwnd, kEdgeSaving);
+            if (self->imageImporter_.busy()) self->shelfImageMessage(shelfimage::Error::None);
+            return 0;
+        }
         if (wp == kEdgeReveal) {
             KillTimer(hwnd, kEdgeReveal);
             POINT c{};
@@ -163,6 +180,9 @@ LRESULT CALLBACK Island::edgeProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     }
+    case WM_APP_SHELF_IMAGE:
+        self->shelfImageReady();
+        return 0;
     default: break;
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
@@ -212,6 +232,9 @@ void Island::updateEdge() {
 }
 
 void Island::shutdown() {
+    imageImporter_.cancel();
+    if (!env_.cfg->theme().island.shelfPersist)
+        for (const auto& item : shelf_) forgetItem(item);
     saveShelf();
     if (HWND hit = inputWindow(); hit && drop_) RevokeDragDrop(hit);
     if (drop_) drop_->Release();
@@ -266,14 +289,11 @@ void Island::dropOver(POINT screen) {
 
 void Island::endDrop(bool dropped, const std::vector<std::wstring>& paths) {
     dropping_ = false;
+    dropImage_ = false;
     magnet_.setTarget(0, spring(env_.cfg->motion().island.magnet));
     if (dropped && !paths.empty()) {
         shelfAdd(paths);
-        // Полка раскрывается — файлы влетают на неё; курсор ушёл — свернётся
-        expanded_ = true;
-        page_ = Page::Shelf;
-        apply();
-        armLeave(env_.cfg->motion().island.leaveDelay * 5);
+        showShelfDrop();
     } else {
         apply();
     }
@@ -282,15 +302,59 @@ void Island::endDrop(bool dropped, const std::vector<std::wstring>& paths) {
 
 // ───────────────────────── полка ─────────────────────────
 
-void Island::shelfAdd(const std::vector<std::wstring>& paths) {
+void Island::showShelfDrop() {
+    expanded_ = true;
+    page_ = Page::Shelf;
+    apply();
+    armLeave(env_.cfg->motion().island.leaveDelay * 5);
+}
+
+void Island::shelfImageMessage(shelfimage::Error error) {
+    Banner b;
+    b.kind = BannerKind::Shelf;
+    using enum shelfimage::Error;
+    switch (error) {
+    case None: b.text = lang::tr(L"Сохраняю изображение…"); break;
+    case Network: b.text = lang::tr(L"Не удалось получить фото"); break;
+    case TooLarge: b.text = lang::tr(L"Слишком большое фото"); break;
+    case Storage: b.text = lang::tr(L"Нет места для фото"); break;
+    case Busy: b.text = lang::tr(L"Дождитесь загрузки фото"); break;
+    default: b.text = lang::tr(L"Нужна картинка или её адрес"); break;
+    }
+    pushBanner(std::move(b));
+}
+
+void Island::shelfImageReady() {
+    auto ready = imageImporter_.take();
+    if (ready.empty()) return;
+    if (!imageImporter_.busy()) {
+        KillTimer(edge_, kEdgeSaving);
+        std::erase_if(banners_, [](const Banner& b) { return b.kind == BannerKind::Shelf && b.text == lang::tr(L"Сохраняю изображение…"); });
+    }
+    for (const auto& result : ready) {
+        if (result.error != shelfimage::Error::None) {
+            shelfImageMessage(result.error);
+            continue;
+        }
+        if (!env_.cfg->theme().island.shelf || !env_.cfg->theme().island.enabled) {
+            shelfimage::discard(shelfImages_, result.path, result.identity);
+            continue;
+        }
+        shelfAdd({result.path}, result.identity);
+        if (!suppressed_ && !dropping_ && (!expanded_ || page_ == Page::Shelf)) showShelfDrop();
+    }
+}
+
+void Island::shelfAdd(const std::vector<std::wstring>& paths, const std::wstring& imageId) {
     int added = 0;
     for (const std::wstring& p : paths) {
         if (p.empty()) continue;
         if (std::any_of(shelf_.begin(), shelf_.end(), [&](const ShelfItem& it) { return _wcsicmp(it.path.c_str(), p.c_str()) == 0; })) continue;
         ShelfItem it;
         it.path = p;
-        it.name = fileName(p);
-        const DWORD attr = GetFileAttributesW(p.c_str());
+        it.imageId = imageId;
+        it.name = tileName(p, it.imageId);
+        const DWORD attr = remotePath(p) ? FILE_ATTRIBUTE_NORMAL : GetFileAttributesW(p.c_str());
         it.dir = attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY);
         it.missing = attr == INVALID_FILE_ATTRIBUTES;
         it.appear.setEpsilon(0.002);
@@ -302,7 +366,11 @@ void Island::shelfAdd(const std::vector<std::wstring>& paths) {
         shelf_.push_back(std::move(it));
         ++added;
     }
-    if (shelf_.size() > 200) shelf_.erase(shelf_.begin(), shelf_.begin() + (shelf_.size() - 200));
+    if (shelf_.size() > 200) {
+        const auto keep = shelf_.end() - 200;
+        for (auto it = shelf_.begin(); it != keep; ++it) forgetItem(*it);
+        shelf_.erase(shelf_.begin(), keep);
+    }
     // Новые — видны: прокрутка к концу (ширина полки — какой она будет: своя или общая для нескольких страниц)
     const auto& t = env_.cfg->theme().island;
     const int n = shownDownloads() + (int)shelf_.size();
@@ -318,8 +386,52 @@ void Island::shelfAdd(const std::vector<std::wstring>& paths) {
 void Island::testShelfAdd(const std::vector<std::wstring>& paths) { shelfAdd(paths); }
 
 void Island::testShelfClear() {
+    if (isolatedShelf_) { clearShelf(); return; }
     shelf_.clear();
     shelfScroll_ = 0;
+    apply();
+}
+
+bool Island::testShelfDrop(IDataObject* data, const std::wstring& testDir, DWORD offered) {
+    if (!edgeDrop_ || !data || testDir.empty() || (!shelfRoot_.empty() && !isolatedShelf_)) return false;
+    isolatedShelf_ = true;
+    shelfRoot_ = testDir;
+    shelfImages_ = testDir + L"\\ShelfImages";
+    const POINTL pos{(monitor_.rect.left + monitor_.rect.right) / 2, monitor_.rect.top};
+    DWORD effect = offered;
+    edgeDrop_->DragEnter(data, MK_LBUTTON, pos, &effect);
+    if (!effect) return false;
+    edgeDrop_->DragOver(MK_LBUTTON, pos, &effect);
+    edgeDrop_->Drop(data, 0, pos, &effect);
+    return (effect == DROPEFFECT_COPY || effect == DROPEFFECT_LINK) && (effect & offered);
+}
+
+void Island::testReloadShelf() {
+    if (!isolatedShelf_) return;
+    shelf_.clear();
+    shelfLoaded_ = false;
+    loadShelf();
+    apply();
+}
+
+void Island::forgetItem(const ShelfItem& item) {
+    if (lastShelfPath_ == item.path) lastShelfPath_.clear();
+    const auto key = L"file:" + item.path;
+    iconCache_.erase(key);
+    iconTile_.erase(key);
+    std::erase_if(iconWait_, [&](const auto& request) { return request.second == key; });
+    if (!item.imageId.empty()) shelfimage::discard(shelfImages_, item.path, item.imageId);
+}
+
+void Island::clearShelf() {
+    imageImporter_.cancel();
+    if (edge_) KillTimer(edge_, kEdgeSaving);
+    for (const auto& item : shelf_) forgetItem(item);
+    shelf_.clear();
+    shelfGhosts_.clear();
+    shelfScroll_ = 0;
+    hot_ = Hit{};
+    saveShelf();
     apply();
 }
 
@@ -343,6 +455,7 @@ void Island::shelfRemove(const std::vector<int>& index) {
                 g.fade.setTarget(0, spring(env_.cfg->motion().island.tileOut));
                 shelfGhosts_.push_back(std::move(g));
             }
+            forgetItem(shelf_[i]);
             shelf_.erase(shelf_.begin() + i);
         }
     // Прокрутка — не дальше нового конца ряда (а не в начало: убрали плитку в конце — соседние остаются на виду)
@@ -480,12 +593,7 @@ void Island::shelfAction(int which) {
         break;
     }
     case 4: shelfRemove(sel); break;
-    case 5:
-        shelf_.clear();
-        shelfScroll_ = 0;
-        saveShelf();
-        apply();
-        break;
+    case 5: clearShelf(); break;
     }
 }
 
@@ -512,6 +620,12 @@ void Island::shelfMenu(int index, POINT screen) {
         item(L"Скопировать путь", "doc.on.doc", [this] { shelfAction(2); }, !missing),
         item(L"Сжать в ZIP", "doc.zipper", [this] { shelfAction(3); }, !missing),
     };
+    if (!missing && !shelf_[index].imageId.empty() && onShelfPreview) {
+        const auto path = shelf_[index].path, name = shelf_[index].name;
+        items.insert(items.begin(), item(L"Быстрый просмотр", "eye", [this, path, name] {
+            if (!testMode() && fileExists(path)) onShelfPreview(path, name);
+        }));
+    }
     MenuItem sep;
     sep.separator = true;
     items.push_back(sep);
@@ -590,6 +704,7 @@ void Island::dragOutPaths(const std::vector<std::wstring>& paths) {
         // Сетевые — только те, что сейчас несли (до них только что дотянулись); остальные без сети ждали бы минутами
         if (remotePath(shelf_[i].path) && std::find(paths.begin(), paths.end(), shelf_[i].path) == paths.end()) continue;
         if (GetFileAttributesW(shelf_[i].path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+            forgetItem(shelf_[i]);
             shelf_.erase(shelf_.begin() + i);
             changed = true;
         }
@@ -603,13 +718,15 @@ void Island::dragOutPaths(const std::vector<std::wstring>& paths) {
 void Island::loadShelf() {
     if (shelfLoaded_) return;
     shelfLoaded_ = true;
-    if (!env_.cfg->theme().island.shelfPersist) return;
-    const Json root = Json::parse(readFileUtf8(appDataDir() + L"\\island-shelf.json"));
+    if (shelfRoot_.empty() || !env_.cfg->theme().island.shelfPersist) return;
+    const Json root = Json::parse(readFileUtf8(shelfRoot_ + L"\\island-shelf.json"));
     for (const Json& p : root["items"].items()) {
+        if (shelf_.size() >= 200) break;
         if (!p.isString()) continue;
         ShelfItem it;
         it.path = widen(p.str());
-        it.name = fileName(it.path);
+        it.imageId = widen(root["imageCopies"][p.str()].str());
+        it.name = tileName(it.path, it.imageId);
         // Сетевой — без проверки (remotePath: без сети ждали бы минутами): лежит на полке, папка или файл — не знаем
         const DWORD attr = remotePath(it.path) ? FILE_ATTRIBUTE_NORMAL : GetFileAttributesW(it.path.c_str());
         it.missing = attr == INVALID_FILE_ATTRIBUTES;
@@ -623,20 +740,25 @@ void Island::loadShelf() {
 }
 
 void Island::saveShelf() {
-    if (testMode() || testMedia_) return;
-    const std::wstring path = appDataDir() + L"\\island-shelf.json";
+    if (shelfRoot_.empty() || (!isolatedShelf_ && (testMode() || testMedia_))) return;
+    const std::wstring path = shelfRoot_ + L"\\island-shelf.json";
     if (!env_.cfg->theme().island.shelfPersist) {
         DeleteFileW(path.c_str());
         return;
     }
     Json root = Json::object();
     Json items = Json::array();
-    for (const ShelfItem& it : shelf_) items.push(Json(narrow(it.path)));
+    Json copies = Json::object();
+    for (const ShelfItem& it : shelf_) {
+        items.push(Json(narrow(it.path)));
+        if (!it.imageId.empty()) copies.set(narrow(it.path), Json(narrow(it.imageId)));
+    }
     root.setPath("items", std::move(items));
+    if (copies.size()) root.set("imageCopies", std::move(copies));
     writeFileUtf8(path, root.dump());
 }
 
-void Island::requestIcon(ShelfItem& item) { item.icon = fileIcon(item.path); }
+void Island::requestIcon(ShelfItem& item) { item.icon = fileIcon(item.path, !item.imageId.empty()); }
 
 bool Island::remotePath(const std::wstring& path) {
     // Сетевой путь (\\server\…, \\?\UNC\…) или сетевой диск. Проверка наличия такого файла в потоке окон при пропавшей сети
