@@ -1,5 +1,6 @@
 #pragma once
 #include "common.h"
+#include "platform/SerialJobs.h"
 
 #include <condition_variable>
 #include <thread>
@@ -75,6 +76,7 @@ public:
 private:
     struct Usage {
         int count = 0;
+        uint64_t order=0;
         double last = 0; // секунды с 1970
     };
     // Набранное и его варианты (другая раскладка, транслитерация) — считаются один раз на запрос
@@ -93,7 +95,8 @@ private:
     double usageBoost(const std::wstring& target) const; // под mutex_
     double quickBonus(const std::wstring& target, const std::wstring& folded) const; // под mutex_
     void loadUsage();
-    void saveUsage() const; // под mutex_
+    void saveUsage();
+    SerialJobs saveJobs_{SerialJobs::Apartment::MTA}; // под mutex_
 
     HWND notify_ = nullptr;
     std::thread thread_;
@@ -112,6 +115,7 @@ private:
     std::vector<SearchItem> system_;  // Панель управления, её задачи, страницы «Параметров Windows» (platform/SystemSearch)
     std::vector<SearchItem> actions_;
     std::unordered_map<std::wstring, Usage> usage_;
+    uint64_t usageOrder_=0;
     std::unordered_map<std::wstring, std::wstring> quickKeys_; // действие → быстрые клавиши
     std::wstring fileQuery_;
     std::atomic<uint64_t> fileGen_{0};

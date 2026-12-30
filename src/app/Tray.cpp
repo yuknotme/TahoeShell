@@ -67,6 +67,15 @@ bool Tray::create(HWND owner) {
 
 void Tray::readd() { create(owner_); }
 
+void Tray::notice(const std::wstring& detail) {
+    if(!added_ || detail.empty()) return;
+    NOTIFYICONDATAW n{sizeof(n)};
+    n.hWnd=owner_;n.uID=1;n.uFlags=NIF_INFO;n.dwInfoFlags=NIIF_INFO|NIIF_NOSOUND|NIIF_RESPECT_QUIET_TIME;
+    wcscpy_s(n.szInfoTitle,L"TahoeShell");
+    wcsncpy_s(n.szInfo,detail.c_str(),_TRUNCATE);
+    Shell_NotifyIconW(NIM_MODIFY,&n);
+}
+
 void Tray::destroy() {
     NOTIFYICONDATAW nid{sizeof(nid)};
     nid.hWnd = owner_;

@@ -393,7 +393,11 @@ struct Calc {
         }
         return v;
     }
+    unsigned depth=0;
     double factor() {
+        if(depth>=64) {ok=false;return 0;}
+        ++depth;
+        struct Guard {unsigned& n;~Guard(){--n;}} guard{depth};
         double v = number();
         ws();
         if (*p == L'^') {
@@ -450,6 +454,7 @@ std::wstring usagePath() { return appDataDir() + L"\\spotlight-usage.json"; }
 } // namespace
 
 bool SearchService::calculate(const std::wstring& expr, double& result) {
+    if(expr.size()>512 || expr.find(L'\0')!=expr.npos) return false;
     bool digit = false, op = false;
     for (wchar_t c : expr) {
         digit |= iswdigit(c) != 0;
@@ -553,6 +558,8 @@ void SearchService::stop() {
     convert::cancelFetch();
     if (thread_.joinable()) thread_.join();
     if (ratesThread_.joinable()) ratesThread_.join();
+    saveJobs_.waitIdle(std::chrono::milliseconds(600));
+    saveJobs_.close();
 }
 
 void SearchService::refreshApps() {
@@ -571,6 +578,7 @@ bool SearchService::appsReady() const {
 
 std::vector<SearchItem> SearchService::quick(const std::wstring& query) const {
     std::vector<SearchItem> out;
+    if(query.size()>512 || query.find(L'\0')!=query.npos) return out;
     std::wstring q = query;
     while (!q.empty() && q.back() == L' ') q.pop_back();
     while (!q.empty() && q.front() == L' ') q.erase(q.begin());
@@ -804,49 +812,69 @@ void SearchService::addActions(std::vector<SearchItem> items) {
 }
 
 void SearchService::noteLaunch(const SearchItem& item) {
-    if (item.target.empty() || item.kind == SearchItem::Kind::Calc) return;
+    if (item.target.empty() || item.kind == SearchItem::Kind::Calc || item.target.starts_with(L"web:") ||
+        item.target.starts_with(L"spot:") || item.target.size()>2048) return;
     std::lock_guard lock(mutex_);
     Usage& u = usage_[item.target];
-    ++u.count;
+    if(u.count<1000000) ++u.count;
     u.last = nowSeconds();
+    u.order=++usageOrder_;
     saveUsage();
 }
 
 void SearchService::loadUsage() {
     bool ok = false;
-    const Json j = Json::parse(readFileUtf8(usagePath(), &ok));
+    auto file=usagePath();
+    WIN32_FILE_ATTRIBUTE_DATA info{};
+    if(!GetFileAttributesExW(file.c_str(),GetFileExInfoStandard,&info) || info.nFileSizeHigh ||
+       info.nFileSizeLow>4u<<20 || (info.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))) return;
+    const Json j = Json::parse(readFileUtf8(file, &ok));
     if (!ok || !j.isObject()) return;
     std::lock_guard lock(mutex_);
     for (const auto& [k, v] : j["items"].fields()) {
         Usage u;
-        u.count = (int)v["n"].num(0);
-        u.last = v["t"].num(0);
+        if(k.size()>8192 || k.starts_with("web:") || k.starts_with("spot:") || usage_.size()>=300) continue;
+        u.count = int(std::clamp(v["n"].num(0),0.,1000000.));
+        u.last = std::clamp(v["t"].num(0),0.,nowSeconds());
+        u.order=uint64_t(std::clamp(v["order"].num(),0.,300.));
+        usageOrder_=std::max(usageOrder_,u.order);
         if (u.count > 0) usage_[widen(k)] = u;
     }
 }
 
-void SearchService::saveUsage() const {
+void SearchService::saveUsage() {
     // Самые нужные: не больше 300 записей, давно забытые — первыми за борт
     std::vector<std::pair<std::wstring, Usage>> list(usage_.begin(), usage_.end());
-    std::sort(list.begin(), list.end(), [](const auto& a, const auto& b) { return a.second.last > b.second.last; });
-    if (list.size() > 300) list.resize(300);
-    Json items = Json::object();
-    for (const auto& [k, u] : list) {
-        Json e = Json::object();
-        e.set("n", Json((double)u.count));
-        e.set("t", Json(std::round(u.last)));
-        items.set(narrow(k), std::move(e));
+    std::sort(list.begin(), list.end(), [](const auto& a, const auto& b) {
+        if(a.second.last!=b.second.last) return a.second.last>b.second.last;
+        if(a.second.order!=b.second.order) return a.second.order>b.second.order;
+        return a.first<b.first;
+    });
+    if(list.size()>300) {
+        for(size_t i=300;i<list.size();++i) usage_.erase(list[i].first);
+        list.resize(300);
     }
-    Json root = Json::object();
-    root.set("items", std::move(items));
-    writeFileUtf8(usagePath(), root.dump(1));
+    saveJobs_.submit([list=std::move(list),path=usagePath()] {
+        Json items=Json::object();
+        int order=int(list.size());
+        for(const auto& [key,u]:list) {
+            Json entry=Json::object();
+            entry.set("n",Json(u.count));
+            entry.set("t",Json(std::round(u.last)));
+            entry.set("order",Json(order--));
+            items.set(narrow(key),std::move(entry));
+        }
+        Json root=Json::object();
+        root.set("items",std::move(items));
+        writeFileUtf8(path,root.dump(1));
+    });
 }
 
 uint64_t SearchService::requestFiles(const std::wstring& query) {
     uint64_t gen;
     {
         std::lock_guard lock(mutex_);
-        fileQuery_ = query;
+        fileQuery_ = query.size()<=512 && query.find(L'\0')==query.npos ? query : L"";
         gen = ++fileGen_;
     }
     cv_.notify_all();
@@ -921,7 +949,10 @@ void SearchService::worker() {
         if (gen) {
             handled = gen;
             // Небольшая пауза: пока пользователь печатает, старые запросы не запускаем
-            Sleep(90);
+            if(!q.empty()) {
+                std::unique_lock lock(mutex_);
+                if(cv_.wait_for(lock,std::chrono::milliseconds(90),[&]{return quit_ || fileGen_!=gen;})) continue;
+            }
             if (fileGen_ != gen) continue;
             auto list = searchFiles(q, gen);
             if (fileGen_ != gen) continue;

@@ -966,6 +966,7 @@ bool App::init() {
         reloadConfig();
     };
     spotlight_.setQuickKeys(cfg_.theme().spotlight.quickKeys);
+    bindSearchTools();
     devices_.start(wnd_);
     stats_.start(wnd_);
     {
@@ -1522,6 +1523,9 @@ void App::shutdown() {
     island_.destroy();
     // Баннеры уведомлений, которые остров выключал, уже возвращены в начале; хук клавиш уходит вместе с InputHooks
     switcher_.destroy();
+    KillTimer(wnd_,kTimerSearchPower);
+    searchPower_.cancel();
+    spotlight_.stopTools();
     spotlight_.destroy();
     clipboard_.stop();
     search_.stop();
@@ -1599,6 +1603,9 @@ void App::setSessionLocked(bool locked) {
     if (locked) {
         island_.shelfLocked();
         if (spotlight_.isOpen()) spotlight_.hide(false);
+        spotlight_.clearPrivate();
+        searchTarget_=nullptr;searchOrder_=0;searchPid_=0;
+        KillTimer(wnd_,kTimerSearchPower);searchPower_.cancel();
         clipboard_.discard();
         clipboardWrite_.reset();
         if (captureState_==CaptureState::Freezing) cancelCapture();
@@ -1869,6 +1876,7 @@ void App::reloadConfig() {
     for (auto& b : bars_) b->applyConfig();
     refreshKeyboardLayout(true);
     cc_.layoutChanged(); // набор модулей могли сменить (настройки, user.json)
+    spotlight_.syncTools();
     spotlight_.setQuickKeys(cfg_.theme().spotlight.quickKeys); // быстрые клавиши действий (могли поменять в user.json)
     gallery_.refresh();
     InputHooks::get().setDesktopMenu(cfg_.theme().desktopMenu);
@@ -2238,6 +2246,12 @@ void App::setCcActive(bool active) {
 }
 
 void App::toggleSpotlight() {
+    if(sessionLocked_ || quitting_) return;
+    if(!spotlight_.isOpen()) {
+        searchTarget_=activeAppWindow();searchPid_=0;
+        searchOrder_=tracker_.createdOrder(searchTarget_);
+        if(searchTarget_) GetWindowThreadProcessId(searchTarget_,&searchPid_);
+    }
     // Spotlight — на мониторе под курсором (как в macOS — на активном экране)
     POINT cur;
     GetCursorPos(&cur);
@@ -2929,6 +2943,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         if (wp!=RuntimeMetrics::signature || lp || !ready_ || quitting_ || sessionLocked_ ||
             captureState_!=CaptureState::Idle || recorder_.busy() || freezeJobs_.busy() ||
             shotWrites_.busy() || clipboardWrite_ || island_.busyForUpdate() || editingControls_ ||
+            spotlight_.toolsBusy() || searchPower_.due ||
             !recentWrites_.waitIdle(std::chrono::milliseconds(0))) return 0;
         for (const auto& pin:pins_) if (pin->isOpen() || pin->visible()) return 0;
         quitting_=true;
@@ -3163,7 +3178,10 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         gallery_.refresh();
         return 0;
     case WM_POWERBROADCAST:
-        if (wp==PBT_APMSUSPEND && captureState_==CaptureState::Recording) stopRecording();
+        if(wp==PBT_APMSUSPEND) {
+            if(captureState_==CaptureState::Recording) stopRecording();
+            KillTimer(wnd_,kTimerSearchPower);searchPower_.cancel();
+        }
         if (wp == PBT_APMPOWERSTATUSCHANGE) {
             controlsStateChanged(); // заряд, питание от сети — «Аккумулятор»
             if(islandEvents_.wants(EventSource::Power)) island_.powerChanged(); // подключили зарядку, заряд кончается — баннер острова
@@ -3243,6 +3261,9 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == WM_MOUSEMOVE) spotlight_.pointerMoved(); // повели мышью — кнопки режимов Spotlight
         return 0;
     }
+    case WM_APP_SPOT_QUERY:
+        if(!quitting_) spotlight_.toolsReady();
+        return 0;
     case WM_APP_SEARCH:
         spotlight_.filesReady((uint64_t)wp);
         return 0;
@@ -3273,6 +3294,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == kHotkeyIsland) island_.toggleFromKeyboard();
         return 0;
     case WM_TIMER:
+        if(wp==kTimerSearchPower) {searchPowerDue();return 0;}
         if(wp==kTimerAttached || wp==kTimerAttachedLate) {
             KillTimer(wnd_,wp);
             collectAccessories();

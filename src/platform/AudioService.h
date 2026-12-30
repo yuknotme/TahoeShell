@@ -31,6 +31,7 @@ public:
     bool start(HWND notify);
     void stop();
 
+    bool supported() const {return volume_.Get()!=nullptr;}
     float volume() const;            // 0..1
     bool muted() const;
     std::wstring deviceName() const;

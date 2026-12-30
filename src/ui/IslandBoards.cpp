@@ -325,4 +325,30 @@ void Island::saveShelf() {
     if(isolatedShelf_) write();
     else shelfWriter_.submit(std::move(write));
 }
+bool Island::acceptSearchFile(const std::wstring& path) {
+    const auto& t=env_.cfg->theme().island;
+    if(!t.enabled || !t.shelf || !edge_ || draggingOut_ || dropping_ || suppressed_ || !validReference(path)) return false;
+    if(!hasPath(shelf_,path) && !shelfAdd({path})) return false;
+    showShelfDrop();return true;
+}
+bool Island::startSearchTimer(int seconds) {
+    const auto& t=env_.cfg->theme().island;
+    if(!t.enabled || !t.timer || hasTimer() || seconds<1 || seconds>86400) return false;
+    startTimer(seconds);
+    if(!suppressed_) openExpanded(Page::Timer);
+    return true;
+}
+size_t Island::removableItems() const {
+    return std::count_if(shelf_.begin(),shelf_.end(),[](const auto& x){return !x.pinned;});
+}
+std::wstring Island::shelfTitle() const {return lang::tr(shelf::title(currentBoard_));}
+uint64_t Island::shelfToken() const {
+    uint64_t value=(1+currentBoard_)+shelfGeneration_[currentBoard_]*shelf::boards;
+    for(auto& x:shelf_) value=value*1099511628211ull+x.id*2+x.pinned;
+    return value;
+}
+bool Island::clearCurrentShelf(uint64_t token) {
+    if(token!=shelfToken() || !removableItems() || busyForUpdate() || !env_.cfg->theme().island.shelf) return false;
+    clearShelf();return true;
+}
 } // namespace tahoe

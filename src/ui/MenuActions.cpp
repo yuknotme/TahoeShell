@@ -9,6 +9,7 @@
 #include <winnetwk.h>
 
 #include <map>
+#include <mutex>
 #include <thread>
 
 namespace tahoe {
@@ -54,18 +55,6 @@ std::vector<HWND> appWindows(HWND fg, WindowTracker* tracker) {
     return out;
 }
 
-bool enableShutdownPrivilege() {
-    HANDLE token;
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token)) return false;
-    TOKEN_PRIVILEGES tp{};
-    LookupPrivilegeValueW(nullptr, SE_SHUTDOWN_NAME, &tp.Privileges[0].Luid);
-    tp.PrivilegeCount = 1;
-    tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
-    AdjustTokenPrivileges(token, FALSE, &tp, 0, nullptr, nullptr);
-    bool ok = GetLastError() == ERROR_SUCCESS;
-    CloseHandle(token);
-    return ok;
-}
 
 // Вопрос «Вы действительно…?» и действие по ответу — в своём потоке. Окно вопроса в потоке окон крутило свою очередь
 // сообщений, а кадры рисует только главный цикл: меню-логотип застывало полупрозрачным посреди закрытия, Dock, остров и
@@ -286,6 +275,25 @@ std::function<void()> g_aboutComputer;
 
 void setAboutComputerHook(std::function<void()> hook) { g_aboutComputer = std::move(hook); }
 
+bool requestPowerOff(bool reboot) {
+    static std::mutex serial;
+    const std::lock_guard lock(serial);
+    HANDLE token=nullptr;
+    if(!OpenProcessToken(GetCurrentProcess(),TOKEN_ADJUST_PRIVILEGES|TOKEN_QUERY,&token)) return false;
+    TOKEN_PRIVILEGES tp{},old{};
+    DWORD size=0;
+    tp.PrivilegeCount=1;
+    tp.Privileges[0].Attributes=SE_PRIVILEGE_ENABLED;
+    bool requested=false;
+    if(LookupPrivilegeValueW(nullptr,SE_SHUTDOWN_NAME,&tp.Privileges[0].Luid) &&
+       AdjustTokenPrivileges(token,FALSE,&tp,sizeof(old),&old,&size) && GetLastError()==ERROR_SUCCESS) {
+        requested=ExitWindowsEx(reboot?EWX_REBOOT:EWX_POWEROFF,SHTDN_REASON_MAJOR_OTHER|SHTDN_REASON_FLAG_PLANNED)!=FALSE;
+        if(old.PrivilegeCount) AdjustTokenPrivileges(token,FALSE,&old,0,nullptr,nullptr);
+    }
+    CloseHandle(token);
+    return requested;
+}
+
 bool runBuiltinAction(const std::string& name, HWND fg, WindowTracker* tracker) {
     if (name == "about-computer") {
         if (g_aboutComputer) g_aboutComputer();
@@ -371,11 +379,11 @@ bool runBuiltinAction(const std::string& name, HWND fg, WindowTracker* tracker) 
         SetSuspendState(FALSE, FALSE, FALSE);
     } else if (name == "restart") {
         confirmThen(lang::tr(L"Вы действительно хотите перезагрузить компьютер?"), [] {
-            if (enableShutdownPrivilege()) ExitWindowsEx(EWX_REBOOT, SHTDN_REASON_MAJOR_OTHER | SHTDN_REASON_FLAG_PLANNED);
+            requestPowerOff(true);
         });
     } else if (name == "shutdown") {
         confirmThen(lang::tr(L"Вы действительно хотите выключить компьютер?"), [] {
-            if (enableShutdownPrivilege()) ExitWindowsEx(EWX_POWEROFF, SHTDN_REASON_MAJOR_OTHER | SHTDN_REASON_FLAG_PLANNED);
+            requestPowerOff();
         });
     } else if (name == "logout") {
         confirmThen(lang::trf(L"Вы действительно хотите завершить сеанс {0}?", {lang::quoted(userName())}),

@@ -250,6 +250,7 @@ struct MenuBarTestPeer {
 #include "IslandFixture.h"
 #include "ShelfFixture.h"
 #include "PointerFixture.h"
+#include "CommandFixture.h"
 #include "CaptureFixture.h"
 namespace tahoe::prefs { Page runtimePage(const Ctx&,const RuntimeMetrics&); }
 #include "ShellFlowFixture.h"
@@ -495,6 +496,23 @@ static int run(const std::wstring& config, bool live) {
     prefs::registerShellPanes(reg);
     prefs::Ctx context{app.get(), &cfg, &app->win_, "dock"};
     {
+        auto control=[&](std::string key){
+            auto page=reg.pages.at("spotlight")(context);
+            for(auto& group:page.groups) for(auto& row:group.rows) if(row.id=="spotlight."+key) return row;
+            check(false,"Spotlight control not found");
+            return prefs::Row{};
+        };
+        for(auto id:{"commands","activityHistory","resultTools","smartFiles"}) {
+            auto row=control(id);
+            check(row.enabled && row.get && row.get() && row.set,"Spotlight switch defaults");
+            for(auto on:{false,true}) {
+                control(id).set(on);
+                check(cfg.load(config) && control(id).get()==on && !cfg.theme().island.enabled &&
+                      !cfg.theme().dock.showDots,"Spotlight preferences saved without changing other options");
+            }
+        }
+    }
+    {
         auto islandControl=[&](const char* id){
             auto page=reg.pages.at("island")(context);
             for(auto& group:page.groups) for(auto& row:group.rows) if(row.id==id) return row;
@@ -596,6 +614,7 @@ static int run(const std::wstring& config, bool live) {
     check(RegisterClassW(&wc) != 0, "fixture class");
     Device dev;
     check(dev.create(), "graphics device");
+    if(GetEnvironmentVariableW(L"TAHOE_TEST_COMMAND_ONLY",nullptr,0)) {CommandTestPeer::run(dev,cfg);return 0;}
     if(GetEnvironmentVariableW(L"TAHOE_TEST_SHELF_ONLY",nullptr,0)) {ShelfTestPeer::run(dev,cfg);return 0;}
     if(GetEnvironmentVariableW(L"TAHOE_TEST_POINTER_ONLY",nullptr,0)) {PointerTestPeer::run(dev,cfg);return 0;}
     if(GetEnvironmentVariableW(L"TAHOE_TEST_ISLAND_ONLY",nullptr,0)) {
@@ -678,6 +697,7 @@ static int run(const std::wstring& config, bool live) {
     std::fflush(stdout);
     ShelfTestPeer::run(dev,cfg);
     PointerTestPeer::run(dev,cfg);
+    CommandTestPeer::run(dev,cfg);
     MenuBarTestPeer::run(dev,cfg,config);
     transferfixture::run();
     IslandActivityPeer::run(dev,cfg);

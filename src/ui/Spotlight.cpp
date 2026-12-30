@@ -36,11 +36,13 @@ void Spotlight::toggle(const MonitorInfo& monitor, Backdrop* backdrop) {
     // Окно — под самую большую панель (результаты, панель «Приложений», строка в начале появления — она шире); форма
     // стекла внутри него растёт и сжимается
     maxW_ = std::max({t.width * (float)std::max(mo.expandWidth, mo.openWidthFrom), t.appsWidth});
-    maxH_ = std::max({t.barHeight + t.listPad * 2 + t.maxRows * t.rowHeight, t.browseHeight, t.appsHeight});
-    const int w = (int)std::ceil(maxW_ * s), h = (int)std::ceil(maxH_ * s);
-    const int cx = (monitor.rect.left + monitor.rect.right) / 2;
-    const int top = monitor.rect.top + (int)std::round((monitor.rect.bottom - monitor.rect.top) * t.top);
-    RECT content{cx - w / 2, top, cx - w / 2 + w, top + h};
+    // Results scroll within resultsMaxHeight. Allocating maxRows here also made the
+    // backing surface spill onto another monitor and waste up to three panels.
+    maxH_ = std::max({t.resultsMaxHeight,t.browseHeight,t.appsHeight})+24.f;
+    const auto [content,actual] = fitPanel(monitor,s,maxW_,maxH_,t.top);
+    auto fitted=monitor;
+    fitted.scale*=actual/std::max(.01f,s);
+    abortLocal(); selectingText_=historyKey_=false;
     // Как у Mac: Spotlight открывается с прошлым запросом, выделенным целиком, — набор заменяет его, ↵ ищет снова.
     // Режимы — нет: открывается всегда строка поиска
     const std::wstring last = mode_ == Mode::Search ? query_ : std::wstring();
@@ -87,24 +89,29 @@ void Spotlight::toggle(const MonitorInfo& monitor, Backdrop* backdrop) {
     width_.setEpsilon(0.05);
     barShrink_.setEpsilon(0.002);
     if (search_) search_->refreshApps();
-    show(content, monitor, backdrop);
-    InputHooks::get().setMoveWatch(true); // повели мышью где угодно — выплывают кнопки режимов
+    show(content, fitted, backdrop);
+    monitor_=monitor; // menus still use the native scale
+    if (!testMode()) InputHooks::get().setMoveWatch(true); // повели мышью где угодно — выплывают кнопки режимов
     holdHover();
     // Недавние программы и документы — для «Программ» и «Файлов», пока пользователь думает
-    if (!recent_ || GetTickCount64() - recentAt_ > 15000) startRecent();
+    if (!testMode() && (!recent_ || GetTickCount64() - recentAt_ > 15000)) startRecent();
     blink_.start(inputWindow(), kCaretTimer, env_.cfg->motion().caretBlink);
     edit_.set(L"");
     if (!last.empty()) {
         setQuery(last);
         edit_.selectAll();
-    }
+    } else if(context && context().powerLeft) setQuery({});
     backTimer_ = false;
     updateButtons();
 }
 
 void Spotlight::onHide() {
-    contextPressed_.clear();
-    InputHooks::get().setMoveWatch(false);
+    abortLocal();
+    ++menuToken_; tagMenu_={};
+    if(search_) search_->requestFiles({});
+    fileGen_=modeFileGen_=0;
+    selectingText_=historyKey_=false;
+    if (!testMode()) InputHooks::get().setMoveWatch(false);
     if (mode_ == Mode::Clipboard) discardClips();
     trimIcons(72, 6u<<20);
     textCache_.clear(); // разметка подписей — на следующее открытие заново (язык, шрифты могли смениться)
@@ -138,6 +145,13 @@ void Spotlight::setQuery(std::wstring q) {
     query_ = std::move(q);
     if (edit_.text() != query_) edit_.set(query_);
     blink_.restart();
+    sel_=chip_=-1;
+    if(localQuery()) {
+        fileGen_=0;
+        if(search_) search_->requestFiles({});
+        rebuild();
+        return;
+    }
     quick_ = search_ ? search_->quick(query_) : std::vector<SearchItem>{};
     std::erase_if(quick_, [this](const SearchItem& it) { return !wanted(it); });
     files_.clear();
@@ -188,14 +202,14 @@ void Spotlight::scheduleBack() {
 }
 
 void Spotlight::filesReady(uint64_t generation) {
-    if (!search_) return;
+    if (!generation || !search_ || !isOpen()) return;
     if (mode_ == Mode::Files && generation == modeFileGen_) {
         modeFiles_ = search_->takeFiles(generation);
         modeFilesDone_ = true;
         rebuildBrowse(true);
         return;
     }
-    if (generation != fileGen_) return;
+    if (generation != fileGen_ || mode_!=Mode::Search) return;
     files_ = search_->takeFiles(generation);
     std::erase_if(files_, [this](const SearchItem& it) { return !wanted(it); });
     rebuild();
@@ -227,7 +241,7 @@ void Spotlight::rebuild() {
             const std::wstring src = sourceOf(it);
             if (!src.empty() && std::find(sources.begin(), sources.end(), src) == sources.end()) sources.push_back(src);
         }
-        if (sources.size() >= 2) {
+        if (sources.size() >= 2 && offers_.empty()) {
             Font f = design().font(t.chipSize, scale(), DWRITE_FONT_WEIGHT_REGULAR, TextAlign::Center);
             float x = pt(t.browseInset);
             const float right = pt(t.width - t.chipEdge);
@@ -245,6 +259,7 @@ void Spotlight::rebuild() {
     sel_ = 0;
     for (size_t i = 0; i < results_.size(); ++i)
         if (!selTarget.empty() && results_[i].target == selTarget) sel_ = (int)i;
+    ensureResultVisible(sel_);
     holdHover();
     const bool expanded = !results_.empty();
     // Набрали при выдвинутых кнопках — панель раскроется, когда они уйдут в строку (tickContent); строка до тех пор
@@ -273,6 +288,8 @@ std::wstring Spotlight::sourceOf(const SearchItem& it) {
 }
 
 void Spotlight::applyResultChip() {
+    confirm_.clear();pressedResult_.clear();contextPressed_.clear();
+    confirmButton_=previewPressed_=false;
     const std::wstring want = chip_ >= 0 && chip_ < (int)chips_.size() ? chips_[chip_].title : std::wstring();
     results_.clear();
     for (const SearchItem& it : allResults_)
@@ -363,7 +380,7 @@ RectF Spotlight::panelRect(float appear) const {
     return RectF{x, y, capW, std::max(barH * k, H)};
 }
 
-float Spotlight::buttonsTarget() const { return mode_ == Mode::Search && edit_.empty() && pointer_ ? 1.0f : 0.0f; }
+float Spotlight::buttonsTarget() const { return mode_ == Mode::Search && edit_.empty() && results_.empty() && pointer_ ? 1.0f : 0.0f; }
 
 bool Spotlight::resultsHeld() const {
     // [M] У Mac уход кнопок в строку и раскрытие результатов не накладываются: пока кнопки снаружи или строка ещё
@@ -613,6 +630,20 @@ bool Spotlight::tickContent(double dt) {
 }
 
 void Spotlight::onTimer(UINT_PTR id) {
+    if(id==kPowerStatusTimer) {
+        if(!isOpen() || mode_!=Mode::Search || !context || results_.size()!=1) {
+            KillTimer(inputWindow(),id);return;
+        }
+        auto it=offers_.find(results_[0].target);
+        if(it==offers_.end() || it->second.plan.op!=spot::Op::CancelPower) {KillTimer(inputWindow(),id);return;}
+        const auto left=context().powerLeft;
+        if(!left) {refreshQuery();return;}
+        auto value=lang::trf(L"Осталось {0}",{spot::duration(int((left+999)/1000))});
+        if(query_.empty() || spot::parse(query_).op==spot::Op::ShowPower) results_[0].title=std::move(value);
+        else results_[0].subtitle=std::move(value);
+        invalidate();
+        return;
+    }
     if (id == kButtonsTimer) {
         // Повели мышью buttonsDelay назад — кнопки выплывают
         if (inputWindow()) KillTimer(inputWindow(), kButtonsTimer);
@@ -878,7 +909,7 @@ void Spotlight::drawField(ID2D1DeviceContext* d2d, const RectF& r, float a) {
     // [M] Результаты: справа в поле — значок выделенного результата (26 pt в 33 от края)
     const SearchItem* hit =
         mode_ == Mode::Search && !edit_.empty() && !resultsWait_ && sel_ >= 0 && sel_ < (int)results_.size() ? &results_[sel_] : nullptr;
-    if (hit) {
+    if (hit && !hit->target.starts_with(L"spot:")) {
         const float isz = pt(t.topIcon), icx = r.right() - pt(t.topIconRight);
         float box = 1;
         if (ID2D1Bitmap* bmp = iconFor(*hit, t.topIcon, nullptr, &box)) {
@@ -922,7 +953,7 @@ void Spotlight::drawField(ID2D1DeviceContext* d2d, const RectF& r, float a) {
     edit_.draw(d2d, brush_.Get(), typedFont, RectF{tx, r.y, maxText, barH}, st);
     // [M] Набранное — начало названия выделенного результата: остаток названия тем же шрифтом на светлой плашке, за ним
     // «— Открыть» вторичным; не начало — «— название». Пока в поле выделение (прошлый запрос при открытии) — нет
-    if (hit && !edit_.hasSelection()) {
+    if (hit && !edit_.hasSelection() && offers_.empty() && !cancel_ && !hit->target.starts_with(L"spot:")) {
         const std::wstring& typed = edit_.text();
         const std::wstring title = hit->system ? hit->title : lang::tr(hit->title);
         const float typedW = design().measureRaw(typedFont, typed);
@@ -1063,16 +1094,18 @@ void Spotlight::drawBody(ID2D1DeviceContext* d2d, float layout, float a) {
             design().drawSymbol(d2d, it.symbol, D2D1::Point2F(icx, icy), isz * 0.5f, brush_.Get(), DWRITE_FONT_WEIGHT_MEDIUM);
         }
         const float textX = r.x + pt(t.rowTextX);
-        const float titleW = r.right() - pt(t.selectionInsetRight + t.scroller) - textX;
+        const float titleW = std::max(0.f,drawTools(d2d,r,i,icy,r.right()-pt(t.selectionInsetRight+t.scroller),reveal)-textX);
         // Названия программ Windows, имена и пути файлов — как есть (не через таблицу перевода). [M] У Mac у строк две
         // строки — под названием, откуда результат; у программ и разделов настроек — их вид («Приложение», «Настройки»)
         const bool ownSub = !it.subtitle.empty();
-        const std::wstring sub = ownSub ? it.subtitle : it.detail;
+        std::wstring sub=ownSub ? it.subtitle : it.detail;
+        std::wstring dragging;
+        const auto& title=dragLabels(it,dragging,sub)?dragging:it.title;
         if (sub.empty()) {
-            textMid(d2d, it.title, t.titleSize, DWRITE_FONT_WEIGHT_SEMI_BOLD, textX, y + rh * 0.5f, titleW, ink(pal.label, reveal), TextAlign::Leading,
+            textMid(d2d, title, t.titleSize, DWRITE_FONT_WEIGHT_SEMI_BOLD, textX, y + rh * 0.5f, titleW, ink(pal.label, reveal), TextAlign::Leading,
                     it.system);
         } else {
-            textMid(d2d, it.title, t.titleSize, DWRITE_FONT_WEIGHT_SEMI_BOLD, textX, y + pt(t.titleY), titleW, ink(pal.label, reveal), TextAlign::Leading,
+            textMid(d2d, title, t.titleSize, DWRITE_FONT_WEIGHT_SEMI_BOLD, textX, y + pt(t.titleY), titleW, ink(pal.label, reveal), TextAlign::Leading,
                     it.system);
             textMid(d2d, sub, t.subtitleSize, DWRITE_FONT_WEIGHT_REGULAR, textX, y + pt(t.subtitleY), titleW, ink(pal.secondaryLabel, reveal),
                     TextAlign::Leading, ownSub && it.system);
@@ -1112,7 +1145,7 @@ int Spotlight::rowAt(POINT p) const {
     const auto& t = env_.cfg->theme().spotlight;
     RectF r = panelRect(1.0f);
     const float y0 = r.y + resultsTop();
-    if (p.x < r.x || p.x > r.right() || p.y < y0 || p.y > r.y + pt(targetHeightPt())) return -1;
+    if (p.x < r.x || p.x > r.right() || p.y < y0 || p.y >= std::min(r.bottom(),r.y + pt(targetHeightPt()))) return -1;
     int i = (int)((p.y - y0 + scroll_.value()) / pt(t.rowHeight));
     return i >= 0 && i < (int)results_.size() ? i : -1;
 }
@@ -1149,6 +1182,11 @@ void Spotlight::onMouse(UINT msg, POINT p) {
         return;
     }
     // Строка поиска: щелчок ставит курсор, двойной — выделяет слово, тройной — всё, протягивание — выделение
+    if(mode_==Mode::Search && changeLevel(msg,p)) return;
+    if(msg==WM_LBUTTONDOWN || msg==WM_RBUTTONDOWN) {
+        pressedResult_.clear();confirmButton_=previewPressed_=false;
+        if(msg==WM_RBUTTONDOWN && !confirm_.empty()) {confirm_.clear();invalidate();}
+    }
     if (msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP) {
         const int i = mode_ == Mode::Search ? rowAt(p) : cellAt(p);
         const auto* hit = contextItem(i);
@@ -1224,14 +1262,33 @@ void Spotlight::onMouse(UINT msg, POINT p) {
     }
     int i = rowAt(p);
     if (msg == WM_MOUSEMOVE && i >= 0 && i != sel_) {
+        confirm_.clear();confirmButton_=false;
         sel_ = i;
         invalidate();
-    } else if (msg == WM_LBUTTONUP && i >= 0) {
-        launch(i);
+    } else if(msg==WM_LBUTTONDOWN && i>=0) {
+        const auto& key=results_[i].target;
+        if(key!=confirm_) confirm_.clear();
+        pressedResult_=key;
+        confirmButton_=!confirm_.empty() && confirmButton(panelRect(1),i).contains(float(p.x),float(p.y));
+        previewPressed_=previewAt(p,i);
+        sel_=i;invalidate();
+    } else if(msg==WM_LBUTTONUP) {
+        auto key=std::exchange(pressedResult_,{});
+        const bool ok=std::exchange(confirmButton_,false);
+        const bool look=std::exchange(previewPressed_,false);
+        invalidate();
+        if(i<0 || key.empty() || key!=results_[i].target) return;
+        if(ok) {
+            if(key==confirm_ && confirmButton(panelRect(1),i).contains(float(p.x),float(p.y))) accept(key,true);
+        } else if(look) {
+            if(previewAt(p,i)) preview(results_[i]);
+        } else if(!previewAt(p,i)) launch(i);
     }
 }
 
 bool Spotlight::keyDown(WPARAM vk, int mods) {
+    if(dragLevel_>=0) {onCaptureLost();return true;}
+    historyKey_=false;
     // Набирают быстрые клавиши действия — все клавиши в их поле (↩ и Esc — в WM_CHAR)
     if (quickEditCell_ >= 0) {
         if (vk != VK_TAB && quickEdit_.keyDown(vk, mods) != TextEdit::Result::Ignored) {
@@ -1241,6 +1298,23 @@ bool Spotlight::keyDown(WPARAM vk, int mods) {
         return true;
     }
     // Ctrl+1…4 — режимы (⌘1…⌘4 у Mac)
+    const auto& t=env_.cfg->theme().spotlight;
+    if(vk=='H' && mods==TextEdit::kCtrl && t.activityHistory && env_.cfg->theme().spotlightResults.calc) {
+        setMode(Mode::Search);typed();setQuery(lang::tr(L"история вычислений"));
+        historyKey_=true;return true;
+    }
+    if(const auto* item=contextItem(mode_==Mode::Search?sel_:bsel_)) {
+        if(!edit_.hasSelection() && vk=='C' && mods==TextEdit::kCtrl && item->kind==SearchItem::Kind::Calc) {
+            if(testMode() || shellops::copyText(item->target,inputWindow())) trackMath(*item);
+            return true;
+        }
+        if(t.resultTools && vk==VK_F3 && !mods && onPreview) {preview(*item);return true;}
+        if(t.resultTools && vk=='S' && mods==TextEdit::kCtrl && onShelf &&
+           env_.cfg->theme().island.enabled && env_.cfg->theme().island.shelf) {
+            const auto path=locationOf(*item);
+            if(!path.empty()) {hide(true);onShelf(path);return true;}
+        }
+    }
     if (vk == VK_APPS || (vk == VK_F10 && (mods & TextEdit::kShift))) {
         showItemMenu(mode_ == Mode::Search ? sel_ : bsel_);
         return true;
@@ -1265,6 +1339,7 @@ bool Spotlight::keyDown(WPARAM vk, int mods) {
             break;
         }
     } else {
+        if(vk==VK_DOWN || vk==VK_UP) {confirm_.clear();pressedResult_.clear();confirmButton_=false;}
         switch (vk) {
         case VK_DOWN:
             if (!results_.empty()) sel_ = (sel_ + 1) % (int)results_.size();
@@ -1293,6 +1368,8 @@ bool Spotlight::onKeyMsg(UINT msg, WPARAM wp) {
     }
     if (msg != WM_CHAR) return false;
     const wchar_t c = (wchar_t)wp;
+    if(std::exchange(historyKey_,false) && c==8) return true;
+    if(c==27 && !confirm_.empty()) {confirm_.clear();pressedResult_.clear();confirmButton_=false;invalidate();return true;}
     if (quickEditCell_ >= 0) {
         // Поле быстрых клавиш: ↩ — сохранить, Esc — отменить; не длиннее quickKeysMax
         const auto& t = env_.cfg->theme().spotlight;
@@ -1327,7 +1404,11 @@ bool Spotlight::onKeyMsg(UINT msg, WPARAM wp) {
         else openCell(bsel_);
         return true;
     case 10: // Ctrl+Enter — ⌘↩ у Mac: показать файл, папку или программу в Проводнике (в Finder)
-        if (mode_ == Mode::Search) reveal(sel_);
+        if(mode_==Mode::Search && sel_>=0 && sel_<int(results_.size()) &&
+           !confirm_.empty() && confirm_==results_[sel_].target) {
+            const auto key=confirm_;
+            accept(key,true);
+        } else if (mode_ == Mode::Search) reveal(sel_);
         else revealCell(bsel_);
         return true;
     case 8: // Backspace в пустом поле режима — стереть метку категории, без неё — назад к строке поиска
@@ -1396,7 +1477,9 @@ void Spotlight::showItemMenu(int index,std::optional<POINT> anchor) {
     copy.title = L"Скопировать путь";
     copy.icon = "doc.on.doc";
     copy.action = [this,path]{ if (!testMode()) shellops::copyPathsAsText({path}); };
-    onMenu({std::move(launchHere),std::move(show),MenuItem::sep(),std::move(copy)},*anchor,monitor_);
+    std::vector<MenuItem> items{std::move(launchHere),std::move(show),MenuItem::sep(),std::move(copy)};
+    addFileTools(items,item);
+    onMenu(std::move(items),*anchor,monitor_);
 }
 
 void Spotlight::revealItem(SearchItem item) {
@@ -1415,11 +1498,14 @@ void Spotlight::reveal(int index) {
 void Spotlight::launch(int index) {
     if (index < 0 || index >= (int)results_.size()) return;
     const SearchItem it = results_[index];
+    if(it.target.starts_with(L"spot:")) {accept(it.target,false);return;}
     hide(true);
     open(it);
 }
 
 void Spotlight::open(const SearchItem& it) {
+    if(it.target.starts_with(L"spot:")) return;
+    if(testMode()) {trackMath(it);return;}
     if (search_) search_->noteLaunch(it); // открытое чаще — выше в следующий раз
     // Раздел «Системных настроек» (и сами настройки — «pane:» без раздела)
     if (it.target.rfind(L"pane:", 0) == 0) {
@@ -1449,7 +1535,7 @@ void Spotlight::open(const SearchItem& it) {
         if (onAction) onAction(narrow(it.target));
         break;
     case SearchItem::Kind::Calc:
-        if (!testMode()) shellops::copyText(it.target,inputWindow());
+        if (shellops::copyText(it.target,inputWindow())) trackMath(it);
         break;
     default: openShellPath(it.target); break;
     }

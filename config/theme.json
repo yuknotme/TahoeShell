@@ -954,6 +954,7 @@
     "completionHeight": 30, "completionRadius": 7, "completionAlpha": 0.12, "completionPad": 4, "completionHint": 17,
     "topIcon": 26, "topIconRight": 33,
     "maxRows": 30,
+    "commands": true, "activityHistory": true, "resultTools": true, "smartFiles": true,
     "hotkey": "Alt+Space",        // как Cmd+Пробел на Mac (Win+S занят поиском Windows)
     // Режимы Tahoe — четыре круглые стеклянные кнопки справа от строки: «Приложения», «Файлы», «Действия», «Буфер обмена»
     // (⌘1…⌘4; у нас Ctrl+1…4). Появляются, когда повели мышью (курсор где угодно), уходят, когда печатают. [M] Mac

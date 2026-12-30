@@ -25,6 +25,8 @@ void sendText(const std::wstring& text);
 
 // Встроенные действия, которые можно указать в профилях меню ("action": "...").
 // fg — окно, для которого строилось меню; tracker — чтобы найти все окна приложения.
+// Call only after explicit confirmation. Does not force applications to quit.
+bool requestPowerOff(bool reboot=false);
 bool runBuiltinAction(const std::string& name, HWND fg, WindowTracker* tracker);
 // Доступно ли действие сейчас (недоступное — серым, как у Mac): нет окна, окно нельзя развернуть, нечего вернуть…
 bool builtinActionAvailable(const std::string& name, HWND fg, WindowTracker* tracker);

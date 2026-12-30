@@ -2,6 +2,7 @@
 #include "design/Design.h"
 #include "platform/ClipboardHistory.h"
 #include "platform/IconLoader.h"
+#include "platform/FileTags.h"
 #include "platform/RecentItems.h"
 #include "platform/ResultJobs.h"
 #include "platform/SearchService.h"
@@ -65,6 +66,16 @@ public:
     // Быстрые клавиши действий из настроек (theme.spotlight.quickKeys) — и в поиск
     void setQuickKeys(const std::vector<std::pair<std::wstring, std::wstring>>& keys);
     void filesReady(uint64_t generation);
+    std::function<spot::Snapshot()> context;
+    std::function<bool(const spot::Plan&,const spot::Snapshot&)> perform;
+    std::function<void(const std::wstring&)> onShelf,onPreview;
+    std::function<void(std::wstring)> feedback;
+    void startTools(const std::wstring& storage);
+    void toolsReady();
+    void clearPrivate();
+    void syncTools();
+    bool toolsBusy() const {return saving_ || stateJobs_.busy() || !confirm_.empty();}
+    void stopTools();
     void recentReady(std::unique_ptr<SpotlightRecent> recent);
     void readRecentReply() { recentReady(recentJobs_.take()); }
     void clipboardReady();
@@ -169,6 +180,59 @@ private:
     bool wanted(const SearchItem& it) const; // результат этого вида включён в настройках Spotlight
     void launch(int index);
     friend struct SpotlightTestPeer;
+    friend struct CommandTestPeer;
+    struct Suggestion {
+        spot::Plan plan;
+        std::wstring text;
+        bool disabled=false;
+        int percent=-1;
+        bool confirm=false;
+        spot::Snapshot snapshot;
+    };
+    struct LocalResult {
+        enum Kind {Query,Loaded,Saved,Tagged,Inspected} kind=Query;
+        spot::Found found;
+        std::vector<spot::Recipe> recipes;
+        std::wstring path;
+        unsigned tags=0;
+        bool success=false;
+        uint64_t token=0;
+    };
+    std::wstring storage_;
+    std::vector<spot::Recipe> recipes_;
+    std::vector<SearchItem> mathHistory_;
+    std::unordered_map<std::wstring,Suggestion> offers_;
+    std::function<void(std::vector<MenuItem>)> tagMenu_;
+    ResultJobs<LocalResult> localQueries_,stateJobs_;
+    spot::QueryContext fixture_;
+    std::shared_ptr<std::atomic<bool>> cancel_;
+    uint64_t token_=0,menuToken_=0;
+    bool loading_=false,saving_=false,protectedStorage_=false;
+    std::wstring confirm_,pressedResult_;
+    bool confirmButton_=false,previewPressed_=false,historyKey_=false;
+    int dragLevel_=-1;
+    void onCaptureLost() override;
+    RectF levelTrack(const RectF& panel,int index) const;
+    bool changeLevel(UINT msg,POINT p);
+    bool dragLabels(const SearchItem& item,std::wstring& title,std::wstring& subtitle) const;
+    RectF previewButton(const RectF& panel,int row) const;
+    bool previewAt(POINT p,int row) const;
+    void abortLocal();
+    void commitRecipe(const spot::Plan& action);
+    bool localQuery();
+    void addSuggestion(std::wstring title,std::wstring subtitle,std::string symbol,Suggestion value);
+    void command(spot::Plan action);
+    void accept(const std::wstring& key,bool explicitConfirmation);
+    void refreshQuery();
+    void addFileTools(std::vector<MenuItem>& items,const SearchItem& item);
+    void preview(const SearchItem& item);
+    void tagItems(const std::wstring& path,unsigned mask);
+    void requestTags(const std::wstring& path,int index);
+    void trackMath(const SearchItem& item);
+    RectF confirmButton(const RectF& panel,int row) const;
+    float drawTools(ID2D1DeviceContext* d,const RectF& panel,size_t row,float cy,float right,float a);
+    static std::pair<RECT,float> fitPanel(const MonitorInfo& monitor,float scale,float width,float height,float top);
+
     std::function<void(const std::wstring&)> locationHandler_;
     std::wstring contextPressed_;
     static std::wstring locationOf(const SearchItem& item);
@@ -324,7 +388,7 @@ private:
     int sel_ = 0;
     Spring height_{0}, width_{0}; // pt
     CaretBlink blink_;            // мигание курсора ввода (будильник окна, без кадров в простое)
-    static constexpr UINT_PTR kCaretTimer = 1;
+    static constexpr UINT_PTR kCaretTimer = 1,kPowerStatusTimer=4;
     float maxW_ = 0, maxH_ = 0;   // pt — размер окна под самую большую панель
     std::unordered_map<std::wstring, Icon> iconCache_;
     uint64_t iconClock_ = 0;

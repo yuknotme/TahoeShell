@@ -839,7 +839,18 @@ bool Config::load(const std::wstring& dir) {
                      {"apps", &r.apps}, {"settings", &r.settings}, {"actions", &r.actions}, {"folders", &r.folders}, {"files", &r.files}, {"calc", &r.calc}})
                 if (!res[key].isNull()) *ptr = res[key].boolean(*ptr);
         }
+        s.commands=sp["commands"].boolean(true);
+        s.activityHistory=sp["activityHistory"].boolean(true);
+        s.resultTools=sp["resultTools"].boolean(true);
+        s.smartFiles=sp["smartFiles"].boolean(true);
         s.maxRows = std::clamp(s.maxRows, 1, 60);
+        s.rowHeight=std::clamp(s.rowHeight,42.f,92.f);
+        s.resultsMaxHeight=std::clamp(s.resultsMaxHeight,260.f,780.f);
+        s.appsHeight=std::clamp(s.appsHeight,320.f,880.f);
+        s.browseHeight=std::clamp(s.browseHeight,320.f,880.f);
+        s.appsWidth=std::clamp(s.appsWidth,460.f,1240.f);
+        s.width=std::clamp(s.width,480.f,1000.f);
+        s.top=std::clamp(s.top,0.f,.8f);
 
         const Json& as = t["appSwitcher"];
         auto& sw = th.appSwitcher;

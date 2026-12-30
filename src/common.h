@@ -107,6 +107,7 @@ enum : UINT {
     WM_APP_SHELF_NEAR,      // жест при переносе, без путей и содержимого
     WM_APP_SHELF_EXPORT,    // очередь готовых копий
     WM_APP_MENU_POINTER,    // software mouse inside a TahoeShell menu
+    WM_APP_SPOT_QUERY,      // bounded local file queries, tags and workflows
 };
 
 // Mark only this shell's own compatibility replays. The Windows injected flag

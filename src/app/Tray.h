@@ -18,6 +18,7 @@ public:
 
     bool create(HWND owner);
     void destroy();
+    void notice(const std::wstring& detail);
     void readd(); // после перезапуска Explorer
     // Показать меню; возвращает выбранную команду или 0
     UINT showMenu(bool fpsOn, int glassDebug);

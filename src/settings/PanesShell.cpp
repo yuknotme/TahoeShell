@@ -1069,6 +1069,19 @@ void registerShellPanes(Registry& r) {
                                         [c](const std::string& v) { c.setUser("theme.spotlight.hotkey", Json(v)); },
                                         L"Если сочетание занято другой программой (Raycast, PowerToys Run), Spotlight берёт следующее свободное.")}));
         // [M] s5 «Результаты из буфера обмена» — журнал буфера обмена Windows (Win+V)
+        auto choice=[c](const char* key) {
+            return [c,name=std::string("theme.spotlight.")+key](bool on) {c.setUser(name,Json(on));};
+        };
+        p.groups.push_back(group({
+            toggle("spotlight.commands",L"Команды и сценарии",[&th]{return th.spotlight.commands;},choice("commands"),
+                   L"Введите «команды» или «сценарии» в Spotlight, чтобы посмотреть примеры."),
+            toggle("spotlight.smartFiles",L"Поиск по дате и тегам",[&th]{return th.spotlight.smartFiles;},choice("smartFiles"),
+                   L"Например, «фото вчера», «последние загрузки» или «#работа»."),
+            toggle("spotlight.resultTools",L"Действия с файлами",[&th]{return th.spotlight.resultTools;},choice("resultTools"),
+                   L"Просмотр, отправка на полку и теги в контекстном меню."),
+            toggle("spotlight.activityHistory",L"История вычислений",[&th]{return th.spotlight.activityHistory;},choice("activityHistory"),
+                   L"Ctrl+H показывает до 20 выбранных результатов. Блокировка экрана очищает список.")
+        }));
         p.groups.push_back(group({toggle("clipboard", L"Результаты из буфера обмена",
                                          [] { return win::regDword(HKEY_CURRENT_USER, L"Software\\Microsoft\\Clipboard", L"EnableClipboardHistory", 0) != 0; },
                                          [](bool on) {

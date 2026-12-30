@@ -152,6 +152,13 @@ public:
     void openPage(Page page, bool focus = false);
     void openStopwatch();          // Пункт управления → «Секундомер»: открывает свой счётчик, не сбрасывая предыдущий
     void toggleFromKeyboard();
+    bool acceptSearchFile(const std::wstring& path);
+    bool startSearchTimer(int seconds);
+    bool hasTimer() const {return timerTotal_>0;}
+    size_t removableItems() const;
+    std::wstring shelfTitle() const;
+    uint64_t shelfToken() const;
+    bool clearCurrentShelf(uint64_t token);
     bool clipboardChanged();                       // WM_CLIPBOARDUPDATE окна полосы: снимок экрана?
 
     // Мышь и z-порядок. Строку меню и другие окна «поверх всех» поднимают заново (настройки, мониторы, тема) — тогда они

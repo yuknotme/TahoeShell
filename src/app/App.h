@@ -240,6 +240,16 @@ private:
     RECT liveRect_{};
     bool updatingLayers_ = false, layersAgain_ = false;
     void toggleSpotlight();
+    void bindSearchTools();
+    spot::Snapshot searchContext() const;
+    bool performSearchCommand(const spot::Plan& command,const spot::Snapshot& shown);
+    void searchPowerDue();
+    void searchFeedback(std::wstring text);
+    spot::Countdown searchPower_;
+    static constexpr UINT_PTR kTimerSearchPower=86;
+    HWND searchTarget_=nullptr;
+    uint64_t searchOrder_=0;
+    DWORD searchPid_=0;
     void registerSpotlightHotkey();
     bool retrySpotlightHotkey(); // сочетание из настроек занять; занято — будильник на новую попытку
     std::wstring spotlightHotkey_; // сочетание Spotlight, которое пытаемся занять

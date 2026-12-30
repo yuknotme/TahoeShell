@@ -85,6 +85,10 @@ std::wstring firstLine(const std::wstring& s) {
 
 void Spotlight::setMode(Mode m) {
     if (m == mode_) return;
+    abortLocal();
+    ++menuToken_;tagMenu_={};
+    if(search_) search_->requestFiles({});
+    fileGen_=0;
     endQuickEdit(true); // набранные быстрые клавиши сохраняются, как при уходе фокуса
     const auto& mo = env_.cfg->motion().spotlight;
     const Mode was = mode_;
@@ -415,6 +419,22 @@ void Spotlight::rebuildBrowse(bool keepScroll) {
     }
     case Mode::Actions: {
         const std::vector<SearchItem> acts = search_ ? search_->browseActions(filter_) : std::vector<SearchItem>{};
+        if(env_.cfg->theme().spotlight.commands && env_.cfg->theme().spotlightResults.actions && context) {
+            auto link=[&](std::wstring title,const wchar_t* sub,std::wstring command) {
+                SearchItem it;
+                it.kind=SearchItem::Kind::Action;it.system=true;it.symbol="bolt.fill";
+                it.title=std::move(title);it.subtitle=lang::tr(sub);it.target=L"spot:"+command;
+                add(std::move(it));
+            };
+            if(filter_.empty()) {
+                begin(L"Быстрые команды");
+                link(lang::tr(L"Команды с параметрами"),L"Громкость, яркость, таймер и другие действия",lang::tr(L"команды"));
+                link(lang::tr(L"Сценарии"),L"Создание и запуск быстрых команд",lang::tr(L"сценарии"));
+            } else if(spot::parse(filter_).op!=spot::Op::None) {
+                begin({});
+                link(filter_,L"Проверить команду в Spotlight",filter_);
+            }
+        }
         // Справа — включено ли (у переключателей Пункта управления), как на момент входа в режим
         auto state = [&](const SearchItem& a) -> std::wstring {
             if (!actionState) return {};
@@ -862,7 +882,7 @@ void Spotlight::drawCell(ID2D1DeviceContext* d2d, const Cell& c, int index, floa
         design().drawSymbol(d2d, symbol, bc, pt(t.copyIcon), brush_.Get(), DWRITE_FONT_WEIGHT_MEDIUM);
         right = bc.x - pt(t.copyButton) * 0.5f - pt(12);
     }
-    if (mode_ == Mode::Actions) {
+    if (mode_ == Mode::Actions && !c.item.target.starts_with(L"spot:")) {
         // «Добавить быстрые клавиши» (или уже заданные клавиши; при наборе — поле с курсором) [≈ ms-spotlight-actions]
         const float qw = quickWidth(index), qh = pt(t.quickKeysHeight), qr = pt(t.quickKeysRadius);
         const RectF q{r.right() - pt(t.browseInset) - qw, cy - qh * 0.5f, qw, qh};
@@ -1016,7 +1036,7 @@ bool Spotlight::browseMouse(UINT msg, POINT p) {
         const bool menu = onMenuButton(p);
         const int cell = cellAt(p);
         const int copy = onCopyButton(p, cell) ? cell : -1;
-        const int quick = mode_ == Mode::Actions && cell >= 0 && quickRect(cell).contains((float)p.x, (float)p.y) ? cell : -1;
+        const int quick = mode_ == Mode::Actions && cell >= 0 && !cells_[cell].item.target.starts_with(L"spot:") && quickRect(cell).contains((float)p.x, (float)p.y) ? cell : -1;
         bool changed = menu != hoverMenu_ || copy != copyHover_ || quick != quickHover_;
         hoverMenu_ = menu;
         copyHover_ = copy;
@@ -1034,7 +1054,7 @@ bool Spotlight::browseMouse(UINT msg, POINT p) {
         // Плашка быстрых клавиш — набрать их; щелчок мимо поля — набранное сохраняется
         if (mode_ == Mode::Actions) {
             const int cell = cellAt(p);
-            if (cell >= 0 && quickRect(cell).contains((float)p.x, (float)p.y)) {
+            if (cell >= 0 && !cells_[cell].item.target.starts_with(L"spot:") && quickRect(cell).contains((float)p.x, (float)p.y)) {
                 if (cell != quickEditCell_) {
                     endQuickEdit(true);
                     beginQuickEdit(cell);
@@ -1166,6 +1186,10 @@ void Spotlight::openCell(int index) {
         copyClip(c.clip,true);
         return;
     }
+    if(mode_==Mode::Actions && c.item.target.starts_with(L"spot:")) {
+        setMode(Mode::Search);
+        typed();setQuery(c.item.target.substr(5));return;
+    }
     hide(true);
     open(c.item);
 }
@@ -1250,6 +1274,7 @@ RectF Spotlight::quickRect(int cell) const {
 
 void Spotlight::beginQuickEdit(int cell) {
     if (mode_ != Mode::Actions || cell < 0 || cell >= (int)cells_.size()) return;
+    if(cells_[cell].item.target.starts_with(L"spot:")) return;
     quickEditCell_ = cell;
     bsel_ = cell;
     auto it = quickKeys_.find(cells_[cell].item.target);

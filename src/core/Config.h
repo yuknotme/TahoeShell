@@ -582,6 +582,7 @@ struct SpotlightTheme {
     float completionHeight = 30, completionRadius = 7, completionAlpha = 0.12f, completionPad = 4, completionHint = 17;
     float topIcon = 26, topIconRight = 33;
     int maxRows = 30;
+    bool commands=true, activityHistory=true, resultTools=true, smartFiles=true;
     // Режимы Tahoe (⌘1…⌘4): кнопки справа от строки и панель режима (theme.json → spotlight)
     float buttonSize = 54, buttonGap = 10, buttonIcon = 20;
     float keycapSize = 11, keycapBox = 16.5f, keycapGap = 5.5f, keycapRight = 18.5f, keycapRadius = 4, keycapAlpha = 0.06f;
