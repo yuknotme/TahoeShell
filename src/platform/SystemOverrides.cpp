@@ -40,42 +40,85 @@ void collect(HKEY root, const std::wstring& path, std::vector<std::wstring>& out
     RegCloseKey(k);
 }
 
-Json loadBackup() {
-    Json root = Json::parse(readFileUtf8(backupPath()));
-    if (!root.isObject()) root = Json::object();
-    if (!root["banners"].isObject()) root.set("banners", Json::object());
-    return root;
+// Снимок сохраняем одним файлом ДО первого изменения. Иначе сбой записи или закрытие
+// процесса оставляли Windows с выключенными баннерами, но без сведений о том, как их вернуть.
+struct Change {
+    std::wstring path;
+    std::string name;
+    int prior = -1; // отсутствовавший параметр при восстановлении удаляется
+};
+
+bool snapshot(HKEY key, int& prior) {
+    DWORD value = 0, size = sizeof(value), type = 0;
+    const LONG rc = RegQueryValueExW(key, L"ShowBanner", nullptr, &type, (BYTE*)&value, &size);
+    if (rc == ERROR_FILE_NOT_FOUND) {
+        prior = -1;
+        return true;
+    }
+    if (rc != ERROR_SUCCESS || type != REG_DWORD || size != sizeof(value) || value > 1) return false;
+    prior = (int)value;
+    return true;
 }
 
-void saveBackup(const Json& root) {
-    if (root["banners"].size() == 0) {
-        DeleteFileW(backupPath().c_str());
+bool enabled(HKEY key) {
+    DWORD value = 0, size = sizeof(value), type = 0;
+    const LONG rc = RegQueryValueExW(key, L"Enabled", nullptr, &type, (BYTE*)&value, &size);
+    return rc == ERROR_FILE_NOT_FOUND ||
+           (rc == ERROR_SUCCESS && type == REG_DWORD && size == sizeof(value) && value != 0);
+}
+
+void suppress(const std::vector<std::wstring>& apps) {
+    Json root = Json::object(), banners = Json::object();
+    if (bannersOverridden()) {
+        root = Json::parse(readFileUtf8(backupPath()));
+        // Не затираем уцелевший файл при ошибке чтения или разбора.
+        if (!root["banners"].isObject()) return;
+        banners = root["banners"];
+    }
+    Json committed = banners;
+    std::vector<Change> plan;
+    for (const auto& app : apps) {
+        if (app.empty() || systemApp(app)) continue;
+        Change c{std::wstring(kSettings) + L"\\" + app, narrow(app)};
+        HKEY k = nullptr;
+        const LONG rc = RegOpenKeyExW(HKEY_CURRENT_USER, c.path.c_str(), 0, KEY_READ, &k);
+        if (rc == ERROR_SUCCESS) {
+            const bool eligible = enabled(k) && snapshot(k, c.prior) && c.prior != 0;
+            RegCloseKey(k);
+            if (!eligible) continue;
+        } else if (rc != ERROR_FILE_NOT_FOUND) continue;
+        if (c.name.empty()) continue;
+        banners.set(c.name, Json(c.prior));
+        plan.push_back(std::move(c));
+    }
+    if (plan.empty()) return;
+    root.set("banners", std::move(banners));
+    if (!writeFileUtf8(backupPath(), root.dump())) {
+        TLOG("sysover: unable to save backup, keeping Windows banners");
         return;
     }
-    writeFileUtf8(backupPath(), root.dump());
-}
-
-// Программе — без баннеров Windows; прежнее значение — в запись (если его там ещё нет: после падения там уже «как было»)
-bool suppress(Json& banners, const std::wstring& app) {
-    if (app.empty() || systemApp(app)) return false;
-    const std::wstring path = std::wstring(kSettings) + L"\\" + app;
-    HKEY k = nullptr;
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, path.c_str(), 0, nullptr, 0, KEY_READ | KEY_WRITE, nullptr, &k, nullptr) != ERROR_SUCCESS) return false;
-    DWORD value = 0, size = sizeof(value), type = 0;
-    const bool had = RegQueryValueExW(k, L"ShowBanner", nullptr, &type, (BYTE*)&value, &size) == ERROR_SUCCESS && type == REG_DWORD;
-    DWORD enabled = 1;
-    size = sizeof(enabled);
-    RegQueryValueExW(k, L"Enabled", nullptr, nullptr, (BYTE*)&enabled, &size);
-    bool changed = false;
-    // Уведомления программы выключены совсем или баннеры уже выключены пользователем — не наше дело
-    if (enabled != 0 && !(had && value == 0)) {
-        const std::string key = narrow(app);
-        if (banners[key].isNull()) banners.set(key, Json(had ? (int)value : -1));
+    int n = 0;
+    for (const auto& c : plan) {
+        HKEY k = nullptr;
+        if (RegCreateKeyExW(HKEY_CURRENT_USER, c.path.c_str(), 0, nullptr, 0, KEY_READ | KEY_WRITE, nullptr, &k, nullptr) != ERROR_SUCCESS) continue;
+        // Если выбор уже изменился, не заменяем новую настройку по старому снимку.
+        int current = -1;
         const DWORD zero = 0;
-        changed = RegSetValueExW(k, L"ShowBanner", 0, REG_DWORD, (const BYTE*)&zero, sizeof(zero)) == ERROR_SUCCESS;
+        if (enabled(k) && snapshot(k, current) && current == c.prior &&
+            RegSetValueExW(k, L"ShowBanner", 0, REG_DWORD, (const BYTE*)&zero, sizeof(zero)) == ERROR_SUCCESS) {
+            committed.set(c.name, Json(c.prior));
+            ++n;
+        }
+        RegCloseKey(k);
     }
-    RegCloseKey(k);
-    return changed;
+    if ((size_t)n != plan.size()) {
+        if (!committed.size()) DeleteFileW(backupPath().c_str());
+        else {
+            root.set("banners", std::move(committed));
+            if (!writeFileUtf8(backupPath(), root.dump())) TLOG("sysover: could not prune skipped banners");
+        }
+    }
+    if (n) TLOG("sysover: Windows banners off for %d apps", n);
 }
 
 } // namespace
@@ -83,48 +126,47 @@ bool suppress(Json& banners, const std::wstring& app) {
 void applyBanners() {
     std::vector<std::wstring> apps;
     collect(HKEY_CURRENT_USER, kSettings, apps, 0);
-    Json root = loadBackup();
-    Json banners = root["banners"];
-    int n = 0;
-    for (const std::wstring& app : apps) n += suppress(banners, app);
-    root.set("banners", banners);
-    saveBackup(root);
-    if (n) TLOG("sysover: Windows banners off for %d apps", n);
+    suppress(apps);
 }
 
-void suppressBannerFor(const std::wstring& aumid) {
-    Json root = loadBackup();
-    Json banners = root["banners"];
-    if (suppress(banners, aumid)) {
-        root.set("banners", banners);
-        saveBackup(root);
-        TLOG("sysover: Windows banners off for %s", narrow(aumid).c_str());
-    }
-}
+void suppressBannerFor(const std::wstring& aumid) { suppress({aumid}); }
 
 void restoreBanners() {
-    const Json root = Json::parse(readFileUtf8(backupPath()));
-    if (!root.isObject()) return;
+    Json root = Json::parse(readFileUtf8(backupPath()));
+    if (!root["banners"].isObject()) return;
+    Json retry = Json::object();
     int n = 0;
     for (const auto& [key, was] : root["banners"].fields()) {
-        const std::wstring path = std::wstring(kSettings) + L"\\" + widen(key);
+        if (key.empty() || !was.isNumber() || (was.num() != -1 && was.num() != 1)) {
+            retry.set(key, was);
+            continue;
+        }
+        const std::wstring name = widen(key);
+        if (name.empty() || systemApp(name)) continue;
+        const std::wstring path = std::wstring(kSettings) + L"\\" + name;
         HKEY k = nullptr;
-        if (RegOpenKeyExW(HKEY_CURRENT_USER, path.c_str(), 0, KEY_READ | KEY_WRITE, &k) != ERROR_SUCCESS) continue;
-        // Пользователь сам успел поменять (не наш 0) — его выбор не трогаем
-        DWORD value = 1, size = sizeof(value);
-        const bool ours = RegQueryValueExW(k, L"ShowBanner", nullptr, nullptr, (BYTE*)&value, &size) == ERROR_SUCCESS && value == 0;
-        if (ours) {
-            const int old = (int)was.num(-1);
-            if (old < 0) RegDeleteValueW(k, L"ShowBanner");
-            else {
-                const DWORD v = (DWORD)old;
-                RegSetValueExW(k, L"ShowBanner", 0, REG_DWORD, (const BYTE*)&v, sizeof(v));
-            }
-            ++n;
+        const LONG rc = RegOpenKeyExW(HKEY_CURRENT_USER, path.c_str(), 0, KEY_READ | KEY_WRITE, &k);
+        if (rc == ERROR_FILE_NOT_FOUND || rc == ERROR_PATH_NOT_FOUND) continue;
+        if (rc != ERROR_SUCCESS) {
+            retry.set(key, was);
+            continue;
+        }
+        int current = -1;
+        if (!snapshot(k, current)) retry.set(key, was);
+        else if (current == 0) { // настройка, которую пользователь уже поменял, остаётся как есть
+            const DWORD one = 1;
+            const LONG result = was.num() < 0 ? RegDeleteValueW(k, L"ShowBanner")
+                : RegSetValueExW(k, L"ShowBanner", 0, REG_DWORD, (const BYTE*)&one, sizeof(one));
+            if (result == ERROR_SUCCESS || result == ERROR_FILE_NOT_FOUND) ++n;
+            else retry.set(key, was);
         }
         RegCloseKey(k);
     }
-    DeleteFileW(backupPath().c_str());
+    if (!retry.size()) DeleteFileW(backupPath().c_str());
+    else {
+        root.set("banners", std::move(retry));
+        if (!writeFileUtf8(backupPath(), root.dump())) TLOG("sysover: keep previous backup for retry");
+    }
     TLOG("sysover: Windows banners restored for %d apps", n);
 }
 

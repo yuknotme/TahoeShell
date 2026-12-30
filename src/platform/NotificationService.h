@@ -64,8 +64,9 @@ public:
     void start(HWND notify, double pollSeconds);
     void stop();
     void setPoll(double seconds);
+    static constexpr WPARAM kAvailabilityChanged = 4;
     void setPictureMax(UINT px) { pictureMax_ = std::max(16u, px); } // картинки сообщений — не больше по стороне
-    bool available() const { return available_; }        // доступ есть
+    bool available() const { return available_; }        // последнее чтение действительно удалось
     bool alive() const { return alive_; }                 // поток сверки работает (самопроверка: переживает выкл./вкл.)
     void take(std::vector<Notice>& added, std::vector<uint32_t>& removed);
     std::vector<Notice> current();                        // всё, что сейчас в Центре уведомлений (история при запуске)
@@ -88,6 +89,7 @@ public:
 private:
     void worker();
     void sync(bool initial);
+    void setAvailable(bool available);
     static void CALLBACK winEvent(HWINEVENTHOOK, DWORD event, HWND hwnd, LONG obj, LONG child, DWORD thread, DWORD time);
 
     HWND notify_ = nullptr;

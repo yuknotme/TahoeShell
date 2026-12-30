@@ -312,7 +312,14 @@ public:
         for (;;) {
             ComPtr<IWbemClassObject> o;
             ULONG n = 0;
-            if (items->Next(2000, 1, &o, &n) != WBEM_S_NO_ERROR || !n) break;
+            const auto hrNext = items->Next(500, 1, &o, &n);
+            if (hrNext == WBEM_S_FALSE) break;
+            if (hrNext != WBEM_S_NO_ERROR || !n || !o || GetTickCount64() - now > 1200) {
+                // Провайдер исчез уже в процессе перечисления. Не держим старое соединение и неполную выборку.
+                svc_.Reset();
+                retryAt_ = GetTickCount64() + 15000;
+                return kNoApp;
+            }
             ++count;
             VARIANT name, value, parent;
             VariantInit(&name);
@@ -334,7 +341,7 @@ public:
                 best = v;
             }
         }
-        // Датчики температуры есть (видеокарта, диски), а процессора нет — программа без прав администратора.
+        // Другие датчики есть, а процессор не опознан. Причину по этому признаку определить нельзя.
         // Совсем ничего — программа закрыта (пространство WMI может остаться после неё)
         return best > 0 ? best : count ? kNoSensor : kNoApp;
     }
@@ -384,7 +391,7 @@ public:
             take("OpenHardwareMonitor", ohm_.read()) ||
             take("Core Temp", readMapping({L"CoreTempMappingObjectEx", L"CoreTempMappingObject", L"Global\\CoreTempMappingObjectEx"}, coreTempParse));
         if (v > 0) noAccess = false;
-        const std::string now = from ? from : noAccess ? "no access" : "none";
+        const std::string now = from ? from : noAccess ? "no CPU sensor" : "none";
         if (now != last_) { // в журнал — только когда источник сменился
             TLOG("stats: cpu temperature from %s", now.c_str());
             last_ = now;
@@ -408,16 +415,23 @@ void SystemStats::stop() {
     {
         std::lock_guard lock(mutex_);
         quit_ = true;
+        ++revision_;
     }
     cv_.notify_all();
     if (thread_.joinable()) thread_.join();
 }
 
-void SystemStats::setActive(bool active) {
+void SystemStats::setActive(bool active, bool useArgus) {
     {
         std::lock_guard lock(mutex_);
-        if (active_ == active) return;
+        if (active_ == active && useArgus_ == useArgus) return;
         active_ = active;
+        useArgus_ = useArgus;
+        ++revision_;
+        sample_.cpuTemp = -1;
+        sample_.cpuTempMissing = false;
+        sample_.argus = ArgusState::Off;
+        sample_.argusExpires = 0;
     }
     cv_.notify_all();
 }
@@ -429,7 +443,12 @@ void SystemStats::setInterval(float seconds) {
 
 SystemStatsSample SystemStats::sample() const {
     std::lock_guard lock(mutex_);
-    return sample_;
+    auto s = sample_;
+    if (s.argus == ArgusState::Ok && GetTickCount64() >= s.argusExpires) {
+        s.cpuTemp = -1;
+        s.argus = ArgusState::Stale;
+    }
+    return s;
 }
 
 void SystemStats::worker() {
@@ -449,19 +468,39 @@ void SystemStats::worker() {
     std::wstring tags;
     for (const std::wstring& t : gpu.luidTags) tags += L" " + t;
     TLOG("stats: cpu '%s', gpu '%s'%s", narrow(cpuNm).c_str(), narrow(gpu.name).c_str(), narrow(tags).c_str());
-    bool fresh = true; // после простоя первые замеры загрузки — точка отсчёта, сразу второй
+    ArgusTemperature argus;
+    uint64_t consumed = ~uint64_t{0};
     for (;;) {
+        bool useArgus = false, fresh = false;
+        uint64_t revision = 0;
         {
             std::unique_lock lock(mutex_);
             if (!quit_ && !active_) {
+                lock.unlock();
+                argus.disconnect(); // закрытие stdio не должно задерживать читателей sample()
+                lock.lock();
                 cv_.wait(lock, [&] { return quit_ || active_; });
-                fresh = true;
-            } else if (!quit_ && !fresh) {
-                const auto wait = std::chrono::milliseconds((int)(interval_ * 1000));
-                cv_.wait_for(lock, wait, [&] { return quit_ || !active_; });
-                if (!active_ && !quit_) continue;
+            }
+            if (!quit_ && consumed == revision_.load()) {
+                auto wait = std::chrono::milliseconds((int)(interval_ * 1000));
+                if (sample_.argus == ArgusState::Ok) {
+                    const auto now = GetTickCount64();
+                    auto remaining = std::chrono::milliseconds(sample_.argusExpires > now ? sample_.argusExpires - now : 0);
+                    wait = std::min(wait, std::max(remaining, std::chrono::milliseconds(250)));
+                }
+                cv_.wait_for(lock, wait, [&] { return quit_ || consumed != revision_.load(); });
             }
             if (quit_) break;
+            if (!active_) continue;
+            revision = revision_.load();
+            fresh = consumed != revision;
+            consumed = revision;
+            useArgus = useArgus_;
+        }
+        const auto cancelled = [&] { return revision_.load() != revision; };
+        if (fresh) {
+            argus.disconnect();
+            cpuTemp.retryNow();
         }
         SystemStatsSample s;
         s.cpuName = cpuNm;
@@ -469,8 +508,14 @@ void SystemStats::worker() {
         s.cpuLoad = cpu.read();
         s.gpuLoad = hasGpu ? gpuLoad.read(gpu.luidTags) : -1;
         s.gpuTemp = hasGpu ? gpu.temperature() : -1;
-        if (fresh) cpuTemp.retryNow(); // показания снова открыли — программу-датчик могли запустить только что
-        s.cpuTemp = cpuTemp.read(s.cpuTempNoAccess);
+        if (useArgus) {
+            const auto reading = argus.read(cancelled);
+            s.argus = reading.state;
+            s.argusExpires = reading.expires;
+            s.cpuTemp = reading.celsius;
+        }
+        if (cancelled()) continue;
+        if (s.cpuTemp < 0) s.cpuTemp = cpuTemp.read(s.cpuTempMissing);
         MEMORYSTATUSEX ms{sizeof(ms)};
         if (GlobalMemoryStatusEx(&ms)) {
             s.memTotal = (double)ms.ullTotalPhys;
@@ -478,20 +523,20 @@ void SystemStats::worker() {
         }
         if (fresh) {
             // Точка отсчёта для загрузки — через короткую паузу второй замер, чтобы сразу показать числа
-            fresh = false;
             std::unique_lock lock(mutex_);
-            cv_.wait_for(lock, std::chrono::milliseconds(300), [&] { return quit_; });
-            if (quit_) break;
+            if (cv_.wait_for(lock, std::chrono::milliseconds(300), cancelled)) continue;
             lock.unlock();
             s.cpuLoad = cpu.read();
             s.gpuLoad = hasGpu ? gpuLoad.read(gpu.luidTags) : -1;
         }
         {
             std::lock_guard lock(mutex_);
+            if (cancelled()) continue;
             sample_ = s;
         }
         if (notify_) PostMessageW(notify_, WM_APP_STATS, 0, 0);
     }
+    argus.disconnect();
     if (SUCCEEDED(co)) CoUninitialize();
 }
 

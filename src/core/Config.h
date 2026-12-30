@@ -1,6 +1,8 @@
 #pragma once
 #include "common.h"
 #include "core/Json.h"
+#include "core/CloseMotion.h"
+#include "core/ImmersiveInsets.h"
 #include "core/Spring.h"
 #include "settings/PrefsTheme.h"
 
@@ -192,7 +194,8 @@ struct MenuBarTheme {
     // Берутся строки окна, начиная с immersiveSample pt под строкой меню (рамку окна пропустить), immersiveRows pt,
     // сглаженные по горизонтали на ±immersiveSpread pt; immersiveReject — допуск по цвету: буквы и значки заголовка окна
     // (дальше от цвета фона окна) не в счёт, полос не дают
-    float immersiveSample = 1, immersiveRows = 2, immersiveSpread = 48, immersiveReject = 0.12f;
+    float immersiveSample = 2, immersiveRows = 5, immersiveSpread = 48, immersiveReject = 0.12f;
+    CaptionMetrics caption;
     std::wstring dateFormat = L"ddd, d MMM";
     // Язык названий дней и месяцев: "auto" — как у Mac, язык интерфейса (у нас — TahoeShell); "" — регион Windows.
     // 12- или 24-часовое время — всегда как в Windows
@@ -213,6 +216,8 @@ struct MenuBarTheme {
     std::map<std::string, std::string> controlModes;
     bool showSpotlight = true;         // лупа Spotlight в строке меню (флажок «Spotlight» в настройках)
     bool showKeyboardLayout = true;    // раскладка окна с фокусом (RU, EN…) рядом со значками программ
+    bool showPrivacy = true;           // точка у Пункта управления может работать и без острова
+    float privacyRim = 0.8f, privacyInset = 0.3f;
 };
 
 struct MenuTheme {
@@ -384,6 +389,7 @@ struct ControlCenterTheme {
         float meterHeight = 40, meterBaseline = 17, meterBarY = 29, meterBar = 4;
     } detail;
     struct Stats { // «Система» (не из macOS): кольца загрузки, температура, опрос датчиков
+        bool useArgus = false;                  // только по выбору пользователя, локальный MCP Argus
         float interval = 2;                       // с между замерами, пока показания видны
         float ringMedium = 34, ringLarge = 56;    // диаметр кольца на плитке 2×1 и квадрате 2×2
         float mediumRingY = 25, mediumLabelBaseline = 56; // 2×1: центр кольца и подпись под ним (от верха плитки)
@@ -1518,6 +1524,8 @@ struct Motion {
         SpringParams spring{0.157, 1.0};
         double scale = 0.98;
         double openSkip = 0.025, openDuration = 0.11, closeDuration = 0.165;
+        std::string closeStyle = "classic";
+        CloseTuning closeTuning;
         double hold = 0.05, holdMax = 0.25, settleQuiet = 0.04; // окно дорисовывается спрятанным: не меньше, не больше, сколько без новых кадров, с
         double fillDark = 32, fillLight = 243; // подложка под картинкой окна (его материала Windows на картинке нет), серый 0…255
         double unhideMargin = 0.02;  // настоящее окно возвращается на столько позже конца анимации

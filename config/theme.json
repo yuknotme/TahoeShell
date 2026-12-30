@@ -233,7 +233,8 @@
     // immersiveRows pt, сглаженные по горизонтали на ±immersiveSpread pt; цвет текста — по ним. Сглаживание берёт цвет
     // фона окна, а не каждую точку: что дальше immersiveReject (0–1) от него — буквы, значки, кнопки заголовка — не в счёт
     // (пользователь: «оно не размывает, а как бы просто продолжает пиксели» — полосы от надписи в заголовке Reaper)
-    "immersiveSample": 1, "immersiveRows": 2, "immersiveSpread": 48, "immersiveReject": 0.12, // ниже — уже значки заголовка Windows
+    "immersiveSample": 2, "immersiveRows": 5, "immersiveSpread": 48, "immersiveReject": 0.12, // без рамки и кнопок заголовка
+    "caption": { "icon": 28, "close": 72, "group": 144, "clearance": 3 }, // поля в логических пикселях самого монитора
     "trayTemplateMono": true,     // в цветном режиме одноцветные значки Windows красятся цветом текста (шаблоны macOS)
     "dateFormat": "ddd, d MMM",   // [M] Mac пользователя: «Чт, 22 окт.  2:01 AM»; по-английски — «Thu Oct 22  2:01 AM»
     "dateLocale": "auto",         // язык дней и месяцев: "auto" — язык TahoeShell, "" — регион Windows; 12/24 часа — как в Windows
@@ -254,6 +255,8 @@
     "controlModes": {},
     "showSpotlight": true,         // лупа Spotlight справа в строке меню
     "showKeyboardLayout": true,    // RU, EN… у значков программ. Нажатие открывает список раскладок
+    "showPrivacy": null,           // до явного выбора — как у прежнего индикатора на острове
+    "privacyRim": 0.8, "privacyInset": 0.3, // ширина обводки и отступ как доля поля значка
     "controlSymbol": 14            // [≈] символ элемента, кегль (как значки состояния справа)
   },
 
@@ -773,6 +776,7 @@
     // подпись «CPU» 8 pt (прозрачность 0.7, базовая линия 12.5 от верха строки 29), под ней «5% 41°» 11 pt (23.5),
     // между столбиками 9
     "stats": {
+      "useArgus": false, // Argus 0.10.1+ в Program Files, локальный MCP только с разрешения пользователя
       "interval": 2, "ringMedium": 34, "ringLarge": 56, "ringWidth": 4, "ringWidthLarge": 6,
       "mediumRingY": 25, "mediumLabelBaseline": 56,
       "ringLabelSize": 10, "ringValueSize": 15, "tempMax": 100, "hotTemp": 85,

@@ -176,10 +176,12 @@ void App::createDisplays(std::vector<MonitorInfo> monitors) {
         if (captureOverlay_.isOpen()) captureOverlay_.raise(); // замёрзший экран — над строкой меню, остров — над ним
         island_.keepOnTop("menu bar raised");
     };
+    const auto privacy = privacyWatch_.state();
     for (size_t i = 0; i < monitors_.size(); ++i) {
         if (!monitors_[i].primary && !cfg_.theme().menuBar.allMonitors) continue;
         auto bar = std::make_unique<MenuBar>();
         bar->create(env, monitors_[i], backdrops_[i].get());
+        bar->setPrivacy(privacy.mic, privacy.camera);
         tracker_.excludeWindow(bar->window());
         bars_.push_back(std::move(bar));
     }
@@ -675,14 +677,14 @@ void App::updateImmersive() {
     for (auto& b : bars_) {
         HWND under = on ? maximizedUnderBar(*b) : nullptr;
         // Составной фон видит окно через его захват: пока первого кадра нет, полоса под строкой — обои, и переход начинался
-        // бы с полос обоев. Строка перенимает цвет окна, когда кадр уже есть (с другого развёрнутого окна — сразу)
+        // бы с полос обоев. Первый кадр нужен и при переходе с другого развёрнутого окна.
         bool ready = under != nullptr;
-        if (under && capture::visible() && !b->immersive()) {
+        if (under && capture::visible() && b->immersiveWindow() != under) {
             WindowCapture* c = captures_.get(under);
             ready = c && c->texture();
             immersiveWaiting_ = immersiveWaiting_ || !ready;
         }
-        b->setImmersive(ready);
+        b->setImmersive(ready ? under : nullptr);
     }
     // Dock уступает развёрнутому окну своего монитора: активному или — активное на другом мониторе — верхнему окну
     // программы на своём (Dock на каждом мониторе)
@@ -1138,7 +1140,7 @@ bool App::init() {
     island_.onOpenNotice = [this](const Notice& n) { NotificationService::activate(n, wnd_, cfg_.motion().island.notifyOpenWait); };
     island_.onReplyNotice = [this](const Notice& n, const std::wstring& text) { NotificationService::reply(n, text, wnd_); };
     island_.onNoticeApp = [this](const std::wstring& aumid) {
-        if (bannersOn_) sysover::suppressBannerFor(aumid); // новая программа: со следующего уведомления — только в острове
+        if (bannersOn_ && notices_.available() && !quitting_) sysover::suppressBannerFor(aumid);
     };
     island_.onOpenSettings = [this] { showSettings(L"island"); };
     island_.onAudioOutput = [this](POINT at) {
@@ -2084,7 +2086,7 @@ void App::updateStats() {
     bool want = !bars_.empty() && std::find(mb.begin(), mb.end(), "systemStats") != mb.end();
     want |= cc_.isOpen() && (cc_.contains(ControlId::SystemStats) || cc_.menuId() == ControlId::SystemStats);
     want |= gallery_.isOpen();
-    stats_.setActive(want);
+    stats_.setActive(want, cfg_.theme().controlCenter.stats.useArgus);
     updateTrackpadBattery();
 }
 
@@ -2495,12 +2497,21 @@ void App::syncIsland() {
     island_.setMonitor(bar->monitor());
 }
 
+void App::syncBannerOverride() {
+    const bool allowed = systemTouchAllowed();
+    const auto& t = cfg_.theme().island;
+    const bool enabled = sysover::shouldReplace(noticesOn_ && t.replaceBanners, notices_.available(), allowed, quitting_);
+    if (enabled && !bannersOn_) sysover::applyBanners();
+    if (!enabled && (bannersOn_ || (allowed && sysover::bannersOverridden()))) sysover::restoreBanners();
+    bannersOn_ = enabled;
+}
+
 void App::syncIslandServices() {
     // Источники «Острова» работают, только пока их функции включены
     const auto& t = cfg_.theme().island;
     // Живая проверка (--island-demo): уведомления и загрузки — только пример, настоящие (личные) не читаются
     const bool notices = t.enabled && t.notifications && !opts_.islandDemo, downloads = t.enabled && t.downloads && !opts_.islandDemo,
-               privacy = t.enabled && t.privacy;
+               privacy = (t.enabled && t.privacy) || cfg_.theme().menuBar.showPrivacy;
     notices_.setPictureMax((UINT)std::max(16.0f, t.noticePictureMax));
     if (notices && !noticesOn_) notices_.start(wnd_, cfg_.motion().island.notifyPoll);
     if (!notices && noticesOn_) notices_.stop();
@@ -2510,7 +2521,11 @@ void App::syncIslandServices() {
     if (downloads && !downloadsOn_) downloadWatch_.start(wnd_);
     if (!downloads && downloadsOn_) downloadWatch_.stop();
     if (privacy && !privacyOn_) privacyWatch_.start(wnd_);
-    if (!privacy && privacyOn_) privacyWatch_.stop();
+    if (!privacy && privacyOn_) {
+        privacyWatch_.stop();
+        island_.privacyChanged();
+        for (auto& b : bars_) b->setPrivacy(false, false);
+    }
     noticesOn_ = notices;
     downloadsOn_ = downloads;
     privacyOn_ = privacy;
@@ -2519,10 +2534,7 @@ void App::syncIslandServices() {
     // сам; клавиши громкости и музыки — у оболочки (индикатор громкости Windows не появляется). Выключили — как было
     // Во время выхода — нет: баннеры уже возвращены в начале shutdown, а этот вызов из вложенной очереди сообщений
     // (перечитывание настроек) выключил бы их снова — уже без возврата
-    const bool banners = notices && t.replaceBanners && systemTouchAllowed() && !quitting_;
-    if (banners && !bannersOn_) sysover::applyBanners();
-    if (!banners && (bannersOn_ || (systemTouchAllowed() && sysover::bannersOverridden()))) sysover::restoreBanners();
-    bannersOn_ = banners;
+    syncBannerOverride();
     InputHooks::get().setMediaKeys(t.replaceVolumeOsd && systemTouchAllowed());
     // Снимок экрана в острове: Win+Shift+S и Print Screen — наши, пока функция включена (выключили — снова «Ножницы»)
     InputHooks::get().setCaptureKeys(captureEnabled() && systemTouchAllowed());
@@ -2868,6 +2880,11 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         island_.spectrumChanged();
         return 0;
     case WM_APP_NOTIFY:
+        if (wp == NotificationService::kAvailabilityChanged) {
+            syncBannerOverride();
+            if (!notices_.available() && noticesOn_ && !quitting_) island_.noticesChanged(true);
+            return 0;
+        }
         if (wp == 2) {
             // Уведомление не знает, куда вести (или активатор отказал): программу — вперёд, не запущена — запустить
             std::unique_ptr<std::wstring> aumid(reinterpret_cast<std::wstring*>(lp));
@@ -2884,9 +2901,12 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP_DOWNLOAD:
         island_.downloadsChanged();
         return 0;
-    case WM_APP_PRIVACY:
+    case WM_APP_PRIVACY: {
+        const auto usage = privacyWatch_.state();
+        for (auto& b : bars_) b->setPrivacy(usage.mic, usage.camera);
         island_.privacyChanged();
         return 0;
+    }
     case WM_APP_KEYBOARD:
         // Разобрано — иначе страховка хука через 1,5 с сочла бы интерфейс зависшим и отдала бы Windows все клавиши
         // (Win+Shift+S открывал «Ножницы» после каждого отпускания Shift или Win)
@@ -3498,6 +3518,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         return TRUE;
     case WM_ENDSESSION:
         if (wp) {
+            quitting_ = true;
             taskbar_.restore();
             // И баннеры уведомлений программ (запись в реестре, тот же возврат, что при выходе): после WM_ENDSESSION процесс
             // завершают без shutdown — баннеры Windows оставались выключенными до следующего запуска оболочки

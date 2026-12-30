@@ -166,6 +166,9 @@
   // ω ≈ 40 (response 0.157), первые ~25 мс открытия Mac на экран не выводит (openSkip).
   "windowTransition": {
     "enabled": true,
+    "closeStyle": "classic", // classic, dissolve, depth, lift, none. Не меняет сворачивание или открытие.
+    "depthScale": 0.938, "depthMaxInset": 39, // «В глубину». Максимум с каждой стороны, в логических пикселях
+    "liftScale": 0.97, "liftFraction": 0.012, "liftMax": 12, // «Мягкий подъём». Доля высоты и предел в логических пикселях
     "spring": { "response": 0.157, "damping": 1.00 },
     "scale": 0.98,
     "openSkip": 0.025,

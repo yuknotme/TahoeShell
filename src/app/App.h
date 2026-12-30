@@ -248,6 +248,7 @@ private:
     MenuBar* primaryBar() const;                   // строка меню основного монитора
     MenuBar* barFor(HMONITOR monitor) const;       // строка меню монитора (нет — основная)
     void syncIslandServices();                     // источники «Острова» (уведомления, загрузки, микрофон) — по настройкам
+    void syncBannerOverride();                      // замена баннеров только после успешного чтения
     void keyboardChanged(WPARAM what);             // Caps Lock или, может быть, раскладка (WM_APP_KEYBOARD)
     void checkLayout();                            // сменилась ли раскладка активного окна с начала сочетания — подсказка
     void refreshKeyboardLayout(bool force = false);

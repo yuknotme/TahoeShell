@@ -54,6 +54,7 @@ public:
 
     enum class Status { Tray, TrayMore, Spotlight, ControlCenter, Clock, Control, Keyboard };
     void setKeyboardLayout(const std::wstring& label);
+    void setPrivacy(bool mic, bool camera);
     const std::wstring& keyboardLayout() const { return keyboardLayout_; }
     bool hasStatus(Status kind) const;
 
@@ -78,7 +79,8 @@ public:
     void setDesktopActive(bool on);
     // «Погружение» (theme.immersive): под строкой развёрнутое окно — строка продолжает его верх (цвет — плавно, пружиной
     // motion menuBar.immersive), текст — белый или чёрный по этому цвету
-    void setImmersive(bool on);
+    void setImmersive(HWND source);
+    HWND immersiveWindow() const { return stripWindow_; }
     bool immersive() const { return immersiveOn_; }
     float immersiveAmount() const { return (float)immersive_.value(); }
     bool testStripColor(float rgb[3]) const; // самопроверка: средний цвет полосы под строкой (0..1); false — нет данных
@@ -120,6 +122,7 @@ public:
     void requestSnapshot(std::wstring path, std::function<void()> done);
 
 private:
+    friend struct MenuBarTestPeer; // тест пикселей статуса без регистрации панели задач
     struct Slot {
         float x = 0, w = 0;               // поле заголовка (с отступами), пиксели окна
         ComPtr<IDWriteTextLayout> layout;
@@ -164,6 +167,9 @@ private:
     // самой строки; пустая, пока режим выключен
     int stripRegion_ = -1;
     bool immersiveOn_ = false;
+    HWND stripWindow_ = nullptr;
+    float stripPadLeft_ = 0, stripPadRight_ = 0;
+    ULONGLONG insetsMeasuredAt_ = 0;
     Spring immersive_{0};        // 0 — строка как обычно, 1 — продолжает окно под собой
     // Строка уходит с окна (его свернули, вернули, закрыли): полоса под ней уже видит обои — гаснем с последним кадром окна
     ComPtr<ID3D11Texture2D> stripFrozen_;
@@ -178,6 +184,7 @@ private:
     std::vector<StatusSlot> status_;
     std::wstring clockText_;
     std::wstring keyboardLayout_;
+    bool micActive_ = false, cameraActive_ = false;
     int openIndex_ = -1;
     bool ccActive_ = false;
     bool trayMoreActive_ = false;

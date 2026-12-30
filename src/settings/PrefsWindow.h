@@ -1,5 +1,6 @@
 #pragma once
 #include "core/Config.h"
+#include "core/CloseMotion.h"
 #include "core/Spring.h"
 #include "design/Design.h"
 #include "platform/Monitors.h"
@@ -484,10 +485,12 @@ private:
     Appear appearing_ = Appear::None;
     Spring appear_{0};
     double appearAge_ = 0;
-    bool reopening_ = false;    // открытие повернуло закрытие вспять (showWindow): прозрачность тоже возвращается, с той же k
+    bool reopening_ = false;
+    CloseMotion closeMotion_;
+    WindowPose pose_, reopenFrom_;
     int appearRenders_ = 0;     // сколько кадров нарисовано, пока окно ждёт появления
     ULONGLONG appearSince_ = 0; // когда окно начало ждать
-    void setAppearance(float scale, float opacity);
+    void setAppearance(float scale, float opacity, float offsetY = 0);
     void startAppear(Appear what);
     void closeNow();
     Spring titleShown_{0};       // заголовок в панели инструментов (появляется, когда шапка уехала)

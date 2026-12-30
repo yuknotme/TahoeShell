@@ -1,5 +1,6 @@
 #pragma once
 #include "core/Config.h"
+#include "core/CloseMotion.h"
 #include "core/Spring.h"
 #include "render/Surface.h"
 
@@ -55,7 +56,8 @@ private:
         uint64_t frames = 0;
         RECT vis{};                 // видимая часть окна
         RECT bounds{};              // накладка на экране
-        float scale = 1, opacity = 1;
+        float scale = 1, opacity = 1, offsetY = 0;
+        CloseMotion close;
         bool dirty = false;
         bool shown = false;
     };

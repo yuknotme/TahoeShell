@@ -1,5 +1,6 @@
 #include "platform/CaptureVisibility.h"
 #include "ui/MenuBar.h"
+#include "core/ImmersiveInsets.h"
 #include "platform/SystemStats.h"
 #include "core/Lang.h"
 #include "core/DateText.h"
@@ -198,6 +199,7 @@ void MenuBar::positionWindow() {
 }
 
 void MenuBar::applyConfig() {
+    insetsMeasuredAt_ = 0;
     const auto& t = env_.cfg->theme();
     scale_ = env_.cfg->scaleFor(monitor_.scale);
     height_ = std::round(pt(t.menuBar.height));
@@ -232,7 +234,7 @@ void MenuBar::setDesktopActive(bool on) {
 
 LONG MenuBar::stripHeight() const {
     const auto& mb = env_.cfg->theme().menuBar;
-    return (LONG)std::ceil(pt(mb.immersiveSample + mb.immersiveRows)) + 1;
+    return (LONG)std::ceil(monitor_.scale * (mb.immersiveSample + mb.immersiveRows)) + 1;
 }
 
 void MenuBar::freezeStrip() {
@@ -269,9 +271,27 @@ RECT MenuBar::testStripRect() const {
     return RECT{monitor_.rect.left, y, monitor_.rect.right, y + stripHeight()};
 }
 
-void MenuBar::setImmersive(bool on) {
-    on = on && env_.cfg->theme().immersive && stripRegion_ >= 0;
-    if (on == immersiveOn_) return;
+void MenuBar::setImmersive(HWND source) {
+    if (!env_.cfg->theme().immersive || stripRegion_ < 0) source = nullptr;
+    const bool on = source != nullptr;
+    const bool changed = source != stripWindow_;
+    if (!changed && (!source || GetTickCount64() - insetsMeasuredAt_ < 250)) return;
+    if (source) {
+        insetsMeasuredAt_ = GetTickCount64();
+        RECT bounds{}, buttons{};
+        if (!GetWindowRect(source, &bounds) ||
+            FAILED(DwmGetWindowAttribute(source, DWMWA_CAPTION_BUTTON_BOUNDS, &buttons, sizeof(buttons)))) buttons = {};
+        const bool rtl = (GetWindowLongPtrW(source, GWL_EXSTYLE) & WS_EX_LAYOUTRTL) != 0;
+        const auto pads = titleInsets(monitor_.rect, monitor_.scale, rtl, bounds, buttons, env_.cfg->theme().menuBar.caption);
+        if (!changed && stripPadLeft_ == pads.left && stripPadRight_ == pads.right) return;
+        stripPadLeft_ = pads.left;
+        stripPadRight_ = pads.right;
+        if (!changed) {
+            markDirty();
+            return;
+        }
+    }
+    stripWindow_ = source;
     immersiveOn_ = on;
     TLOG("menubar: %s", on ? "continues the maximized window below" : "back over the wallpaper");
     // Уходит — гаснет с последним кадром окна: составной фон под строкой сейчас покажет уже то, что под окном, и строка
@@ -362,6 +382,13 @@ void MenuBar::scheduleClock() {
     GetLocalTime(&st);
     UINT ms = (60 - st.wSecond) * 1000 - st.wMilliseconds + 20;
     SetTimer(hwnd_, kTimerClock, ms, nullptr);
+}
+
+void MenuBar::setPrivacy(bool mic, bool camera) {
+    if (micActive_ == mic && cameraActive_ == camera) return;
+    micActive_ = mic;
+    cameraActive_ = camera;
+    markDirty();
 }
 
 void MenuBar::setKeyboardLayout(const std::wstring& label) {
@@ -847,6 +874,19 @@ void MenuBar::drawStatusIcon(ID2D1DeviceContext* d2d, const StatusSlot& s, ID2D1
                             DWRITE_FONT_WEIGHT_SEMI_BOLD);
     } else if (s.kind == Status::ControlCenter) {
         design().drawSymbol(d2d, "switch.2", D2D1::Point2F(cx, cy), pt(mb.controlCenterSymbol), brush, DWRITE_FONT_WEIGHT_MEDIUM);
+        // Баннер или раскрытая полка перекрывают точку в вырезе. Метка у Пункта управления остаётся
+        // на каждой видимой панели. Используем её поле, чтобы при начале звонка значки не сдвигались.
+        if (mb.showPrivacy && (cameraActive_ || micActive_)) {
+            const auto& theme = env_.cfg->theme().island;
+            const auto saved = brush_->GetColor();
+            const float radius = pt(std::clamp(theme.dot, 5.0f, 7.0f)) * 0.5f;
+            const auto center = D2D1::Point2F(s.x + s.w - std::min(pt(mb.statusSpacing) * mb.privacyInset, radius), cy);
+            brush_->SetColor(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.42f));
+            d2d->FillEllipse(D2D1::Ellipse(center, radius + pt(mb.privacyRim), radius + pt(mb.privacyRim)), brush_.Get());
+            brush_->SetColor(toD2D(cameraActive_ ? theme.green : theme.orange));
+            d2d->FillEllipse(D2D1::Ellipse(center, radius, radius), brush_.Get());
+            brush_->SetColor(saved);
+        }
     } else if (s.kind == Status::Control && s.control == ControlId::SystemStats && env_.controls && env_.controls->services().stats) {
         // «Система»: столбики «ЦП / 5 % 41°» — подпись мельче и тусклее (как у iStat Menus), всё цветом текста строки меню
         const auto& st = env_.cfg->theme().controlCenter.stats;
@@ -906,7 +946,7 @@ void MenuBar::render() {
         tone = env_.cfg->isDark() ? 0.0f : 1.0f;
     }
     // «Погружение»: верх развёрнутого окна, растянутый вверх на всю строку столбец в столбец — как продолжение окна.
-    // Шейдер стекла без материала: строки полосы под строкой (своя область фона), прозрачность — пружина перехода.
+    // Реальный цвет считаем в текстуру высотой в одну строку. Прозрачность — пружина перехода.
     // Цвета — как на экране, без пересчёта в профиль монитора (окно Windows показывает как есть)
     const float immersive = (float)clamp01(immersive_.value());
     const bool frozen = immersive_.target() < 0.5 && stripFrozenSrv_; // гаснет — с последним кадром окна
@@ -920,27 +960,15 @@ void MenuBar::render() {
             s = SIZE{(LONG)fd.Width, (LONG)fd.Height};
         }
         const BackdropView sbg{stripSrv, (UINT)s.cx, (UINT)s.cy, 0, 0};
-        GlassStyle st;
-        st.tint = Color{0, 0, 0, 0};
-        st.saturation = 1;
-        st.blur = 0;
-        st.refraction = 0;
-        st.specular = st.rim = st.innerLine = st.innerGlow = 0;
-        st.outline = Color{0, 0, 0, 0};
-        st.shadowOpacity = 0;
-        st.adaptAmount = st.adaptAmountDark = 0;
-        GlassShape shape;
-        shape.rect = RectF{-2, -2, (float)W + 4, (float)H + 2};
-        shape.radius = 0.01f;
-        shape.cornerExponent = 2;
-        shape.bezelOverride = 0.01f;
-        shape.refractionOverride = 0;
-        shape.opacity = immersive;
-        shape.extendRow = std::floor(pt(mb.immersiveSample));
-        shape.extendRows = std::max(1.0f, std::round(pt(mb.immersiveRows)));
-        shape.extendSpread = std::round(pt(mb.immersiveSpread));
-        shape.extendReject = mb.immersiveReject;
-        env_.glass->draw(rtv, W, H, sbg, st, shape, scale_, GlassDebug::Off);
+        ImmersiveBand band;
+        band.firstRow = monitor_.scale * mb.immersiveSample;
+        band.rows = monitor_.scale * mb.immersiveRows;
+        band.spread = monitor_.scale * mb.immersiveSpread;
+        band.reject = mb.immersiveReject;
+        band.left = stripPadLeft_;
+        band.right = stripPadRight_;
+        band.opacity = immersive;
+        env_.glass->drawImmersive(rtv, W, H, sbg, band);
     }
 
     // 1) Содержимое во внеэкранный слой — от него строится тень

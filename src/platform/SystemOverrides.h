@@ -17,6 +17,9 @@ namespace tahoe::sysover {
 // Индикатор громкости и медиа-панель Windows ничего в системе не меняют: клавиши громкости и музыки берёт хук клавиатуры
 // оболочки (InputHooks::setMediaKeys) — выключили функцию или вышли, хука нет, и всё снова как было.
 
+inline bool shouldReplace(bool requested, bool readerReady, bool allowed, bool quitting) {
+    return requested && readerReady && allowed && !quitting;
+}
 void applyBanners();                               // всем знакомым Windows программам — без баннеров Windows
 void suppressBannerFor(const std::wstring& aumid); // программа прислала уведомление впервые — и ей
 void restoreBanners();                             // всё как было (по записи); записи нет — ничего

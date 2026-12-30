@@ -186,10 +186,80 @@ bool GlassRenderer::compile(const std::string& source) {
     ComPtr<ID3D11PixelShader> ps;
     if (FAILED(dev_->d3d->CreateVertexShader(vsb->GetBufferPointer(), vsb->GetBufferSize(), nullptr, &vs))) return false;
     if (FAILED(dev_->d3d->CreatePixelShader(psb->GetBufferPointer(), psb->GetBufferSize(), nullptr, &ps))) return false;
+    ComPtr<ID3DBlob> rowCode, fillCode;
+    ComPtr<ID3D11PixelShader> row, fill;
+    if (!build("PSImmersiveRow", "ps_5_0", rowCode) || !build("PSImmersiveFill", "ps_5_0", fillCode)) return false;
+    if (FAILED(dev_->d3d->CreatePixelShader(rowCode->GetBufferPointer(), rowCode->GetBufferSize(), nullptr, &row)) ||
+        FAILED(dev_->d3d->CreatePixelShader(fillCode->GetBufferPointer(), fillCode->GetBufferSize(), nullptr, &fill))) return false;
+    psRow_ = row;
+    psFill_ = fill;
     vs_ = vs;
     ps_ = ps;
     TLOG("glass: shader compiled");
     return true;
+}
+
+void GlassRenderer::drawImmersive(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, const ImmersiveBand& band) {
+    if (!rtv || !bg.srv || !w || !h || !bg.width || !bg.height || !vs_ || !psRow_ || !psFill_ || band.opacity <= 0) return;
+    // Одна строка на весь рендерер. На мониторах разной ширины повторно используем самую широкую.
+    if (rowCapacity_ < w) {
+        D3D11_TEXTURE2D_DESC d{};
+        d.Width = w;
+        d.Height = d.ArraySize = d.MipLevels = d.SampleDesc.Count = 1;
+        d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        d.Usage = D3D11_USAGE_DEFAULT;
+        d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        ComPtr<ID3D11Texture2D> row;
+        ComPtr<ID3D11ShaderResourceView> view;
+        ComPtr<ID3D11RenderTargetView> target;
+        if (FAILED(dev_->d3d->CreateTexture2D(&d, nullptr, &row)) ||
+            FAILED(dev_->d3d->CreateRenderTargetView(row.Get(), nullptr, &target)) ||
+            FAILED(dev_->d3d->CreateShaderResourceView(row.Get(), nullptr, &view))) return;
+        rowTarget_ = std::move(target);
+        rowView_ = std::move(view);
+        rowCapacity_ = w;
+    }
+    GlassCB cb{};
+    cb.rect[2] = cb.viewport[0] = (float)w;
+    cb.rect[3] = cb.viewport[1] = (float)h;
+    cb.viewport[2] = (float)bg.width;
+    cb.viewport[3] = (float)bg.height;
+    const float padLimit = std::floor((float)(bg.width - 1) * 0.47f);
+    cb.shape[0] = std::clamp(std::ceil(band.left), 0.0f, padLimit);
+    cb.shape[1] = (float)bg.width - 1 - std::clamp(std::ceil(band.right), 0.0f, padLimit);
+    cb.shape[2] = std::clamp(band.opacity, 0.0f, 1.0f);
+    cb.extend[0] = std::clamp(std::floor(band.firstRow), 0.0f, (float)bg.height - 1);
+    cb.extend[1] = std::clamp(std::round(band.rows), 1.0f, std::min(12.0f, (float)bg.height - cb.extend[0]));
+    cb.extend[2] = std::clamp(std::round(band.spread), 0.0f, 192.0f);
+    cb.extend[3] = band.reject > 0 ? band.reject : 100.0f;
+    auto* ctx = dev_->ctx.Get();
+    D3D11_MAPPED_SUBRESOURCE m{};
+    if (FAILED(ctx->Map(cb_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
+    memcpy(m.pData, &cb, sizeof(cb));
+    ctx->Unmap(cb_.Get(), 0);
+    D3D11_VIEWPORT vp{0, 0, (float)w, 1, 0, 1};
+    ctx->RSSetState(raster_.Get());
+    ctx->RSSetViewports(1, &vp);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+    ctx->IASetInputLayout(nullptr);
+    ctx->VSSetShader(vs_.Get(), nullptr, 0);
+    ctx->VSSetConstantBuffers(0, 1, cb_.GetAddressOf());
+    ctx->PSSetConstantBuffers(0, 1, cb_.GetAddressOf());
+    ctx->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+    ctx->OMSetRenderTargets(1, rowTarget_.GetAddressOf(), nullptr);
+    ctx->PSSetShader(psRow_.Get(), nullptr, 0);
+    ctx->PSSetShaderResources(0, 1, &bg.srv);
+    ctx->Draw(4, 0);
+
+    vp.Height = (float)h;
+    ctx->RSSetViewports(1, &vp);
+    ctx->OMSetRenderTargets(1, &rtv, nullptr);
+    ctx->OMSetBlendState(blend_.Get(), nullptr, 0xFFFFFFFF);
+    ctx->PSSetShader(psFill_.Get(), nullptr, 0);
+    ctx->PSSetShaderResources(0, 1, rowView_.GetAddressOf());
+    ctx->Draw(4, 0);
+    ID3D11ShaderResourceView* none = nullptr;
+    ctx->PSSetShaderResources(0, 1, &none);
 }
 
 void GlassRenderer::draw(ID3D11RenderTargetView* rtv, UINT surfaceW, UINT surfaceH, const BackdropView& bg,
@@ -296,12 +366,6 @@ void GlassRenderer::draw(ID3D11RenderTargetView* rtv, UINT surfaceW, UINT surfac
         const float regionPx = style.regionBlur > 0 ? style.regionBlur * scale : std::max(s.rect.w, s.rect.h);
         cb.region[0] = style.regionTint;
         cb.region[1] = std::log2(std::max(2.0f, regionPx));
-    }
-    if (s.extendRows >= 1) {
-        cb.extend[0] = s.extendRow;
-        cb.extend[1] = std::min(4.0f, std::floor(s.extendRows));
-        cb.extend[2] = std::clamp(std::round(s.extendSpread), 0.0f, 192.0f);
-        cb.extend[3] = s.extendReject > 0 ? s.extendReject : 100.0f; // огромный допуск — простое среднее
     }
     if (s.toDisplay) {
         for (int row = 0; row < 3; ++row) {

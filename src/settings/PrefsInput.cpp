@@ -40,7 +40,10 @@ LRESULT PrefsWindow::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_CLOSE:
         if (appearing_ == Appear::Closing) return 0;
-        if (animateShowClose && env_.cfg->motion().windowTransition.enabled && IsWindowVisible(hwnd_) && !IsIconic(hwnd_)) startAppear(Appear::Closing);
+        if (animateShowClose && env_.cfg->motion().windowTransition.enabled &&
+            closeStyle(env_.cfg->motion().windowTransition.closeStyle) != CloseStyle::None &&
+            env_.cfg->motion().windowTransition.closeDuration > 0 && windowMotionAllowed() &&
+            appearing_ != Appear::Waiting && IsWindowVisible(hwnd_) && !IsIconic(hwnd_)) startAppear(Appear::Closing);
         else closeNow();
         return 0;
     case WM_ACTIVATE: {

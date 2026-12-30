@@ -110,6 +110,7 @@ void NotificationService::stop() {
     }
     if (threadId_) PostThreadMessageW(threadId_, WM_QUIT, 0, 0);
     if (thread_.joinable()) thread_.join();
+    available_ = false;
     threadId_ = 0;
     g_service = nullptr;
 }
@@ -146,7 +147,7 @@ void NotificationService::refresh() {
 }
 
 void CALLBACK NotificationService::winEvent(HWINEVENTHOOK, DWORD, HWND hwnd, LONG obj, LONG child, DWORD, DWORD) {
-    if (obj != OBJID_WINDOW || child != CHILDID_SELF || !hwnd || !g_service) return;
+    if (obj != OBJID_WINDOW || child != CHILDID_SELF || !hwnd || !g_service || !g_service->available()) return;
     DWORD pid = 0;
     GetWindowThreadProcessId(hwnd, &pid);
     if (pid != g_shellHost) {
@@ -167,18 +168,6 @@ void NotificationService::worker() {
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
     MSG msg;
     PeekMessageW(&msg, nullptr, WM_USER, WM_USER, PM_NOREMOVE); // очередь сообщений потока
-    try {
-        const auto access = wm::UserNotificationListener::Current().GetAccessStatus();
-        available_ = access == wm::UserNotificationListenerAccessStatus::Allowed;
-        TLOG("notifications: access %s", available_ ? "allowed" : "denied");
-    } catch (const winrt::hresult_error& e) {
-        TLOG("notifications: listener unavailable 0x%08x", (unsigned)e.code());
-    }
-    if (!available_) {
-        // Доступа нет — сверять нечего; ждать бесконечно нельзя: stop() мог прийти раньше, чем поток узнал свой номер
-        winrt::uninit_apartment();
-        return;
-    }
     sync(true);
     HWINEVENTHOOK hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, nullptr, winEvent, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
     alive_ = true;
@@ -188,7 +177,7 @@ void NotificationService::worker() {
         {
             std::lock_guard lock(mutex_);
             if (quit_) break;
-            poll = poll_;
+            poll = available_ ? poll_ : std::max(15.0, poll_);
         }
         const ULONGLONG now = GetTickCount64();
         const DWORD wait = (DWORD)std::max<LONGLONG>(10, (LONGLONG)(poll * 1000) - (LONGLONG)(now - lastSync));
@@ -205,7 +194,7 @@ void NotificationService::worker() {
             DispatchMessageW(&msg);
         }
         if (doSync) {
-            sync(false);
+            sync(!available_); // после возврата доступа — текущая история без повторного показа старых баннеров
             lastSync = GetTickCount64();
         }
     }
@@ -213,6 +202,20 @@ done:
     alive_ = false;
     if (hook) UnhookWinEvent(hook);
     winrt::uninit_apartment();
+}
+
+void NotificationService::setAvailable(bool now) {
+    if (available_.exchange(now) == now) return;
+    if (!now) {
+        std::lock_guard lock(mutex_);
+        all_.clear();
+        added_.clear();
+        removed_.clear();
+        seen_.clear();
+        pending_ = false;
+    }
+    TLOG("notifications: listener %s", now ? "ready" : "unavailable");
+    PostMessageW(notify_, WM_APP_NOTIFY, kAvailabilityChanged, 0);
 }
 
 void NotificationService::sync(bool initial) {
@@ -223,6 +226,11 @@ void NotificationService::sync(bool initial) {
     }
     try {
         auto listener = wm::UserNotificationListener::Current();
+        // Разрешение может быть отозвано после запуска. Пустой список сам по себе не подтверждает доступ.
+        if (listener.GetAccessStatus() != wm::UserNotificationListenerAccessStatus::Allowed) {
+            setAvailable(false);
+            return;
+        }
         for (uint32_t id : removeNow) {
             try {
                 listener.RemoveNotification(id);
@@ -230,6 +238,10 @@ void NotificationService::sync(bool initial) {
             }
         }
         auto list = listener.GetNotificationsAsync(wn::NotificationKinds::Toast).get();
+        if (listener.GetAccessStatus() != wm::UserNotificationListenerAccessStatus::Allowed) {
+            setAvailable(false);
+            return;
+        }
         std::vector<uint32_t> ids;
         std::vector<Notice> fresh;
         for (const auto& un : list) {
@@ -288,6 +300,7 @@ void NotificationService::sync(bool initial) {
         for (uint32_t id : seen_)
             if (std::find(ids.begin(), ids.end(), id) == ids.end()) gone.push_back(id);
         seen_ = ids;
+        setAvailable(true);
         if (fresh.empty() && gone.empty() && !initial) return;
         std::sort(fresh.begin(), fresh.end(), [](const Notice& a, const Notice& b) { return a.time < b.time; });
         {
@@ -304,7 +317,8 @@ void NotificationService::sync(bool initial) {
         }
         PostMessageW(notify_, WM_APP_NOTIFY, initial ? 1 : 0, 0);
     } catch (const winrt::hresult_error& e) {
-        TLOG("notifications: read failed 0x%08x", (unsigned)e.code());
+        if (available_) TLOG("notifications: read failed 0x%08x", (unsigned)e.code());
+        setAvailable(false);
     }
 }
 

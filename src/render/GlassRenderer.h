@@ -29,13 +29,6 @@ struct GlassShape {
     RectF edgeRect{};
     // Стекло считается в sRGB и сразу пересчитывается в профиль монитора (render/ColorProfile.h); nullptr — как есть
     const DisplayTransform* toDisplay = nullptr;
-    // Вместо размытого фона — строки фона, растянутые на всю форму столбец в столбец: extendRows строк с extendRow (px
-    // текстуры фона), сглаженные по горизонтали на ±extendSpread px. Строка меню над развёрнутым окном («Погружение»)
-    // продолжает его верх. 0 строк — выкл.
-    float extendRow = 0, extendRows = 0, extendSpread = 0;
-    // Допуск по цвету при сглаживании строк (0–1 sRGB): что дальше от цвета фона окна (буквы, значки) — не в счёт; 0 —
-    // простое среднее
-    float extendReject = 0;
     // Круги, «жидко» слитые с формой (кнопки режимов Spotlight выплывают из строки каплей): центр и радиус — px
     // поверхности; k — ширина перемычки (px): где край круга ближе к уже собранной форме, они перетекают друг в друга
     struct Blob {
@@ -75,6 +68,13 @@ struct BackdropView {
     float offsetX = 0, offsetY = 0; // положение поверхности внутри текстуры фона
 };
 
+// Цвет развёрнутого окна в строке меню. Поля слева и справа — физические пиксели со значком
+// и кнопками заголовка, которые не должны влиять на цвет даже под курсором.
+struct ImmersiveBand {
+    float firstRow = 2, rows = 5, spread = 48, reject = 0.12f;
+    float left = 0, right = 0, opacity = 1;
+};
+
 class GlassRenderer {
 public:
     // shaderDir — если задан и там есть glass.hlsl, шейдер берётся оттуда (горячая перезагрузка)
@@ -84,6 +84,7 @@ public:
 
     void draw(ID3D11RenderTargetView* rtv, UINT surfaceW, UINT surfaceH, const BackdropView& bg,
               const GlassStyle& style, const GlassShape& shape, float scale, GlassDebug debug);
+    void drawImmersive(ID3D11RenderTargetView* rtv, UINT w, UINT h, const BackdropView& bg, const ImmersiveBand& band);
 
 private:
     bool compile(const std::string& source);
@@ -92,6 +93,10 @@ private:
     std::wstring shaderPath_;
     ComPtr<ID3D11VertexShader> vs_;
     ComPtr<ID3D11PixelShader> ps_;
+    ComPtr<ID3D11PixelShader> psRow_, psFill_;
+    ComPtr<ID3D11RenderTargetView> rowTarget_;
+    ComPtr<ID3D11ShaderResourceView> rowView_;
+    UINT rowCapacity_ = 0;
     ComPtr<ID3D11Buffer> cb_;
     ComPtr<ID3D11BlendState> blend_;
     ComPtr<ID3D11SamplerState> sampler_;

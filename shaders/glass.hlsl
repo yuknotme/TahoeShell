@@ -80,6 +80,82 @@ VSOut VSMain(uint id : SV_VertexID)
     return o;
 }
 
+void sortColors(inout float3 a, inout float3 b)
+{
+    float3 small = min(a, b);
+    b = max(a, b);
+    a = small;
+}
+
+float3 titleColor(int x, int y, int rows)
+{
+    // Медиана на пяти высотах. Линия толщиной в один логический пиксель при масштабе
+    // 200% занимает два физических пикселя. Удалить только самый светлый было недостаточно.
+    float3 a = bgTex.Load(int3(x, y, 0)).rgb;
+    if (rows < 2) return a;
+    float3 e = bgTex.Load(int3(x, y + rows - 1, 0)).rgb;
+    if (rows < 3) return (a + e) * 0.5;
+    float3 c = bgTex.Load(int3(x, y + rows / 2, 0)).rgb;
+    if (rows < 5) return clamp(c, min(a, e), max(a, e));
+    float3 b = bgTex.Load(int3(x, y + rows / 4, 0)).rgb;
+    float3 d = bgTex.Load(int3(x, y + (3 * rows) / 4, 0)).rgb;
+    sortColors(a, b); sortColors(d, e);
+    sortColors(a, d); sortColors(b, e);
+    sortColors(b, d);
+    return clamp(c, b, d);
+}
+
+// «Погружение». Для одного x цвет одинаков на всей высоте строки меню. Первый проход строит
+// текстуру высотой 1 px. Учитываем только внутреннюю часть заголовка между значком и кнопками
+// окна (shape.xy). Под самими кнопками продолжается ближайший надёжный цвет.
+float4 PSImmersiveRow(VSOut input) : SV_Target
+{
+    const int taps = 16;
+    float3 colors[2 * taps + 1];
+    float weights[2 * taps + 1];
+    int rows = (int)extend.y;
+    int n = (int)min((float)taps, extend.z);
+    float stepSize = extend.z / max(1.0, (float)n);
+    float x0 = clamp(floor(input.pos.x * viewport.z / viewport.x), shape.x, shape.y);
+    [loop] for (int i = -n; i <= n; ++i) {
+        float x = x0 + round((float)i * stepSize);
+        bool keep = x >= shape.x && x <= shape.y;
+        colors[i + taps] = keep ? titleColor((int)x, (int)extend.x, rows) : 0.0;
+        float d = (float)i / max(1.0, (float)n);
+        weights[i + taps] = keep ? 1.0 - 0.55 * d * d : 0.0;
+    }
+    // Мода по цвету. У близких к фону столбцов учитываем плавный градиент. Отдельная
+    // высококонтрастная буква не влияет на соседей, граница двух больших панелей сохраняется.
+    float inv = 0.5 / max(extend.w * extend.w, 1e-6);
+    float3 seed = colors[taps];
+    float best = -1.0;
+    [loop] for (int a = -n; a <= n; ++a) {
+        if (weights[a + taps] == 0.0) continue;
+        float support = 0.0;
+        [loop] for (int b = -n; b <= n; ++b) {
+            float3 diff = colors[b + taps] - colors[a + taps];
+            float match = saturate(1.0 - dot(diff, diff) * inv);
+            support += weights[b + taps] * match * match;
+        }
+        if (support > best) { best = support; seed = colors[a + taps]; }
+    }
+    float3 total = 0.0;
+    float weight = 0.0;
+    [loop] for (int k = -n; k <= n; ++k) {
+        float3 diff = colors[k + taps] - seed;
+        float match = saturate(1.0 - dot(diff, diff) * inv);
+        float wk = weights[k + taps] * match * match;
+        total += wk * colors[k + taps];
+        weight += wk;
+    }
+    return float4(total / max(weight, 1e-6), 1.0);
+}
+
+float4 PSImmersiveFill(VSOut input) : SV_Target
+{
+    return float4(bgTex.Load(int3((int)input.pos.x, 0, 0)).rgb, 1.0) * shape.z;
+}
+
 float sdBox(float2 p, float radius)
 {
     float2 halfSize = rect.zw * 0.5;
@@ -348,71 +424,6 @@ float4 PSMain(VSOut input) : SV_Target
     else
     {
         c = tint.rgb;
-    }
-    // «Погружение»: строки фона под формой, растянутые на всю её высоту столбец в столбец, — строка меню продолжает верх
-    // развёрнутого окна. По горизонтали — не каждая точка, а цвет фона окна в окрестности ±extend.z px: столбцы (строки
-    // усреднены) с весом по расстоянию, и трижды — с весом по близости цвета к найденному (сдвиг среднего к самому частому
-    // цвету): буквы, значки и кнопки заголовка — «выбросы» и полос не дают, а граница двух цветов окна (Discord: бордовый
-    // слева, чёрный справа) остаётся. extend.w — допуск по цвету (σ, 0–1 sRGB)
-    if (extend.w > 0.0 && backdrop.z > 0.5)
-    {
-        const int kMax = 16;
-        float3 col[2 * kMax + 1];
-        float valid[2 * kMax + 1]; // точки за краем экрана не в счёт (у края иначе «побеждает» то, что в самом углу окна)
-        int rows = (int)extend.y, k = (int)extend.z;
-        float stepPx = max(1.0, (float)k / (float)kMax);
-        int n = (int)min((float)kMax, ceil((float)k / stepPx));
-        float sigmaX = max(1.0, (float)k * 0.5);
-        [loop] for (int i = -n; i <= n; ++i)
-        {
-            float3 s = 0.0;
-            float x = (p.x + backdrop.x + (float)i * stepPx) / viewport.z;
-            [loop] for (int r = 0; r < rows; ++r)
-            {
-                float2 q = float2(x, (extend.x + (float)r + 0.5) / viewport.w);
-                s += bgTex.SampleLevel(bgSampler, q, 0).rgb;
-            }
-            col[i + kMax] = s / max((float)rows, 1.0);
-            valid[i + kMax] = x >= 0.0 && x <= 1.0 ? 1.0 : 0.0;
-        }
-        // Начало сдвига — цвет столбца с наибольшей «поддержкой» (сколько рядом столбцов того же цвета, с весом по
-        // расстоянию): мода, а не среднее. Среднее фона и букв далеко от обоих — веса всех столбцов гасли до нуля,
-        // сдвиг стоял, и в каждой точке оставалось своё среднее: белые полосы над заголовком окна под строкой меню
-        // (Lumity «Новый проект • — Запись — Lumity Pro», 03.12.2026)
-        float inv = 1.0 / max(extend.w * extend.w, 1e-6);
-        float3 m = col[kMax];
-        float best = -1.0;
-        [loop] for (int a = -n; a <= n; ++a)
-        {
-            if (valid[a + kMax] < 0.5) continue;
-            float dens = 0.0;
-            [loop] for (int c2 = -n; c2 <= n; ++c2)
-            {
-                float d = (float)c2 * stepPx / sigmaX;
-                float3 e = col[c2 + kMax] - col[a + kMax];
-                dens += exp(-0.5 * d * d - dot(e, e) * inv) * valid[c2 + kMax];
-            }
-            if (dens > best)
-            {
-                best = dens;
-                m = col[a + kMax];
-            }
-        }
-        [loop] for (int it = 0; it < 3; ++it)
-        {
-            float3 acc = 0.0;
-            float ws = 0.0;
-            [loop] for (int b = -n; b <= n; ++b)
-            {
-                float d = (float)b * stepPx / sigmaX;
-                float3 e = col[b + kMax] - m;
-                float w = exp(-0.5 * d * d - dot(e, e) * inv) * valid[b + kMax];
-                acc += col[b + kMax] * w;
-                ws += w;
-            }
-            if (ws > 1e-5) m = acc / ws;
-        }
-        c = m;
     }
     // Материал окна: светлота и насыщенность — в Lab (до остальных поправок тона)
     if (labA.w > 0.0)

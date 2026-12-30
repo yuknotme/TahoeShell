@@ -1,6 +1,8 @@
 #pragma once
 #include "common.h"
+#include "platform/ArgusTemperature.h"
 
+#include <atomic>
 #include <condition_variable>
 #include <mutex>
 #include <thread>
@@ -11,7 +13,9 @@ namespace tahoe {
 // Значение < 0 — неизвестно (нет датчика или ещё не измерено)
 struct SystemStatsSample {
     float cpuLoad = -1, cpuTemp = -1;  // 0…1, °C
-    bool cpuTempNoAccess = false;      // программа-датчик работает, но температуру процессора не отдаёт (не от администратора)
+    bool cpuTempMissing = false;       // программа-датчик работает, но показаний ЦП нет
+    ArgusState argus = ArgusState::Off;
+    ULONGLONG argusExpires = 0;
     float gpuLoad = -1, gpuTemp = -1;
     double memUsed = 0, memTotal = 0;  // байты
     std::wstring cpuName, gpuName;
@@ -25,12 +29,12 @@ struct SystemStatsSample {
 // отдаёт (термозона ACPI на ПК пользователя — заглушка 27,8 °C), поэтому — у программы-датчика, если она запущена: HWiNFO
 // (общая память, «Shared Memory Support»), LibreHardwareMonitor / OpenHardwareMonitor (их WMI), Core Temp (общая память);
 // датчик «CPU Package» / «Tctl/Tdie» — весь процессор, не одно ядро. Без программы температуры процессора нет. [M] 16.11.2026
-// Argus (диспетчер задач) и драйвер PawnIO температуру другим программам не отдают
+// Argus с разрешения пользователя отдаёт packageCelsius по локальному MCP. Без доступа к драйверу и службе.
 class SystemStats {
 public:
     void start(HWND notify);
     void stop();
-    void setActive(bool active);
+    void setActive(bool active, bool useArgus = false);
     void setInterval(float seconds);
     SystemStatsSample sample() const;
 
@@ -40,7 +44,8 @@ private:
     std::thread thread_;
     mutable std::mutex mutex_;
     std::condition_variable cv_;
-    bool active_ = false, quit_ = false;
+    bool active_ = false, quit_ = false, useArgus_ = false;
+    std::atomic<uint64_t> revision_{0}; // прекращение опроса и смена источника прерывают ожидание MCP
     float interval_ = 2;
     SystemStatsSample sample_;
 };

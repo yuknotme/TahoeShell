@@ -84,10 +84,14 @@ HWND WindowTransition::overlayOf(HWND window) const {
     return nullptr;
 }
 
-void WindowTransition::quitting(DWORD pid, DWORD ms) { quitting_[pid] = GetTickCount64() + ms; }
+void WindowTransition::quitting(DWORD pid, DWORD ms) {
+    const auto tick = GetTickCount64();
+    std::erase_if(quitting_, [tick](const auto& x) { return x.second <= tick; });
+    quitting_[pid] = tick + ms;
+}
 
 bool WindowTransition::suitable(HWND w) const {
-    if (!IsWindow(w)) return false;
+    if (!IsWindow(w) || !windowMotionAllowed()) return false;
     wchar_t cls[64] = L"";
     GetClassNameW(w, cls, (int)std::size(cls));
     static const wchar_t* const kSkip[] = {L"#32768", L"tooltips_class32", L"Progman", L"WorkerW", L"Shell_TrayWnd", L"Shell_SecondaryTrayWnd",
@@ -177,6 +181,7 @@ bool WindowTransition::attach(Slot& s, HWND window) {
     s.uncloakedAt = 0;
     s.scale = 1;
     s.opacity = 1;
+    s.offsetY = 0;
     wchar_t cls[64] = L"";
     GetClassNameW(window, cls, (int)std::size(cls));
     // Окно-предупреждение Windows: диалог, у которого нельзя ни сменить размер, ни свернуть (Таблица символов — не оно)
@@ -195,7 +200,8 @@ bool WindowTransition::place(Slot& s) {
     s.vis = vis;
     // С запасом на тень и перелёт предупреждения
     const auto& m = cfg_->motion().windowTransition;
-    int mx = (int)std::ceil(m.shadow[1] * 3 + m.shadow[2]), my = mx;
+    const float dpi = (float)std::max<UINT>(96, GetDpiForWindow(s.window)) / 96.0f;
+    int mx = (int)std::ceil((m.shadow[1] * 3 + m.shadow[2]) * dpi), my = mx;
     if (s.alert) {
         mx += (int)std::ceil((vis.right - vis.left) * (m.alertPeak - 1) / 2);
         my += (int)std::ceil((vis.bottom - vis.top) * (m.alertPeak - 1) / 2);
@@ -232,7 +238,7 @@ void WindowTransition::keepAbove(Slot& s) {
 }
 
 void WindowTransition::applyThumbnail(Slot& s) {
-    const float cx = (s.vis.left + s.vis.right) / 2.0f - s.bounds.left, cy = (s.vis.top + s.vis.bottom) / 2.0f - s.bounds.top;
+    const float cx = (s.vis.left + s.vis.right) / 2.0f - s.bounds.left, cy = (s.vis.top + s.vis.bottom) / 2.0f - s.bounds.top + s.offsetY;
     const float hw = (s.vis.right - s.vis.left) / 2.0f * s.scale, hh = (s.vis.bottom - s.vis.top) / 2.0f * s.scale;
     DWM_THUMBNAIL_PROPERTIES tp{};
     tp.dwFlags = DWM_TNP_VISIBLE | DWM_TNP_RECTDESTINATION | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY;
@@ -257,7 +263,7 @@ void WindowTransition::draw(Slot& s) {
     if (!rtv) return;
     const auto& m = cfg_->motion().windowTransition;
     const float dpi = (float)std::max<UINT>(96, GetDpiForWindow(s.hwnd)) / 96.0f;
-    const float cx = (s.vis.left + s.vis.right) / 2.0f - s.bounds.left, cy = (s.vis.top + s.vis.bottom) / 2.0f - s.bounds.top;
+    const float cx = (s.vis.left + s.vis.right) / 2.0f - s.bounds.left, cy = (s.vis.top + s.vis.bottom) / 2.0f - s.bounds.top + s.offsetY;
     const float hw = (s.vis.right - s.vis.left) / 2.0f * s.scale, hh = (s.vis.bottom - s.vis.top) / 2.0f * s.scale;
     const float radius = IsZoomed(s.window) ? 0.0f : 8.0f * dpi;
     const float gray = (float)(cfg_->isDark() ? m.fillDark : m.fillLight) / 255.0f;
@@ -324,6 +330,7 @@ LRESULT WindowTransition::opening(HWND window) {
 LRESULT WindowTransition::closing(HWND window) {
     if (!dev_ || !cfg_->motion().windowTransition.enabled || !suitable(window)) return tahoehook::kTransitionLeave;
     const auto& m = cfg_->motion().windowTransition;
+    const auto style = closeStyle(m.closeStyle);
     DWORD pid = 0;
     GetWindowThreadProcessId(window, &pid);
     if (auto it = quitting_.find(pid); it != quitting_.end()) {
@@ -331,8 +338,13 @@ LRESULT WindowTransition::closing(HWND window) {
         quitting_.erase(it);
     }
     // Окно уже открывается: закрыли, не дождавшись, — та же накладка
+    WindowPose initial;
     for (auto& o : slots_)
-        if (o->stage != Stage::Free && o->window == window) finish(*o);
+        if (o->stage != Stage::Free && o->window == window) {
+            if (o->shown && style != CloseStyle::Classic) initial = {o->scale, o->opacity, o->offsetY};
+            finish(*o);
+        }
+    if (style == CloseStyle::None || m.closeDuration <= 0) return tahoehook::kTransitionNone;
     // Несколько окон одной программы подряд: у Mac выход из программы убирает окна разом, без анимации (E4)
     for (auto& o : slots_) {
         DWORD other = 0;
@@ -351,6 +363,11 @@ LRESULT WindowTransition::closing(HWND window) {
         s->stage = Stage::Free;
         return tahoehook::kTransitionNone;
     }
+    s->close = CloseMotion::make(style, m.closeDuration, m.scale, (float)(s->vis.right - s->vis.left), (float)(s->vis.bottom - s->vis.top),
+                                 (float)GetDpiForWindow(s->hwnd) / 96.f, initial, m.closeTuning);
+    s->scale = initial.scale;
+    s->opacity = initial.opacity;
+    s->offsetY = initial.offsetY;
     show(*s);
     DwmFlush(); // картинка уже на экране, когда окно спрячут
     s->progress.setEpsilon(0.0005);
@@ -358,7 +375,7 @@ LRESULT WindowTransition::closing(HWND window) {
     s->progress.setTarget(1, m.spring);
     s->started = s->last = now();
     if (requestFrame_) requestFrame_();
-    return (LRESULT)std::lround((m.closeDuration + m.unhideMargin) * 1000);
+    return (LRESULT)std::lround((s->close.duration + std::clamp(m.unhideMargin, 0.0, 0.05)) * 1000);
 }
 
 bool WindowTransition::tick() {
@@ -368,7 +385,7 @@ bool WindowTransition::tick() {
     for (auto& ps : slots_) {
         Slot& s = *ps;
         if (s.stage == Stage::Free) continue;
-        if (!IsWindow(s.window) && (!s.closing || t - s.started > m.closeDuration)) {
+        if (!IsWindow(s.window)) {
             finish(s);
             continue;
         }
@@ -413,12 +430,14 @@ bool WindowTransition::tick() {
             const float k = (float)s.progress.value();
             const double age = t - s.started;
             if (s.closing) {
-                s.scale = 1 - (1 - (float)m.scale) * k;
-                s.opacity = 1 - k;
-                if (age >= m.closeDuration) {
+                if (age >= s.close.duration) {
                     finish(s);
                     break;
                 }
+                const auto pose = s.close.at(age, k);
+                s.scale = pose.scale;
+                s.opacity = pose.opacity;
+                s.offsetY = pose.offsetY;
             } else {
                 s.scale = (float)m.scale * (1 - k) + k;
                 if (s.alert) {

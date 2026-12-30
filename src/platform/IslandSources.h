@@ -59,7 +59,8 @@ private:
     std::map<std::wstring, ULONGLONG> sent_;       // когда последний раз сообщали о ходе (не чаще 4 раз в секунду)
 };
 
-// Микрофон и камера сейчас работают (CapabilityAccessManager: у программы начало использования без конца). Изменения
+// Камера — события Media Foundation о видеопотоках. Резерв для устройств без Frame Server — CapabilityAccessManager.
+// Микрофон — CapabilityAccessManager и Core Audio. Изменения
 // реестра — RegNotifyChangeKeyValue в своём потоке, без опроса; WM_APP_PRIVACY окну notify.
 // Микрофон — ещё и по Core Audio: активная сессия записи на любом устройстве записи (события сессий, без опроса). На втором
 // ПК пользователя Windows журнал CapabilityAccessManager не вела (16.11: звонок в Telegram и Discord — записей нет)
@@ -69,6 +70,7 @@ public:
         bool mic = false, camera = false;
         std::vector<std::wstring> apps; // кто (имя exe или пакета)
         int recording = 0;              // из них — процессов с активной сессией записи Core Audio (для журнала)
+        bool streaming = false;         // подтверждение видеопотока от Media Foundation
     };
     void start(HWND notify);
     void stop();
@@ -79,7 +81,7 @@ public:
 private:
     void worker();
     // pids — процессы «работающих» программ без пакета и тех, что пишут с микрофона (ждать их выхода)
-    State scan(std::vector<DWORD>& pids, MicSessions* mic);
+    State scan(std::vector<DWORD>& pids, MicSessions* mic, const struct CameraUse& camera);
     HWND notify_ = nullptr;
     std::thread thread_;
     HANDLE stop_ = nullptr;

@@ -191,18 +191,20 @@ void PrefsWindow::showWindow() {
     // Окно уже на экране (открыли другую страницу) — только вывести вперёд
     const auto& m = env_.cfg->motion().windowTransition;
     if (appearing_ == Appear::Closing) {
-        // Окно ещё закрывается (⌘W и сразу щелчок по значку в Dock): закрытие поворачивается вспять с того же места —
-        // раньше оно доигрывало, и приложение выходило вместе с только что запрошенной страницей. Закрытие при k
-        // (масштаб 1 − (1 − s)·k, прозрачность 1 − k) — то же, что открытие при 1 − k
-        const double k = std::clamp(appear_.value(), 0.0, 1.0);
+        // Возврат из фактически показанного кадра, в том числе из частичного подъёма или растворения.
+        reopenFrom_ = pose_;
         appearing_ = Appear::Opening;
         appearAge_ = 0;
         reopening_ = true;
-        appear_.snap(1 - k);
+        appear_.snap(0);
         appear_.setTarget(1, m.spring);
         if (env_.requestFrame) env_.requestFrame();
     }
-    const bool appear = animateShowClose && m.enabled && !IsWindowVisible(hwnd_);
+    const bool appear = animateShowClose && m.enabled && windowMotionAllowed() && !IsWindowVisible(hwnd_);
+    if (!appear && !IsWindowVisible(hwnd_)) {
+        surface_.setContentVisible(true);
+        setAppearance(1, 1);
+    }
     if (appear) {
         // [M] Первые кадры окна — ещё без окон под ним: стекло видит одни обои и светлее, чем через 8 мс (запись по кадрам). Окно уже на
         // экране, но пустое, пока стекло не получит картинку (Surface::setContentVisible)
@@ -218,9 +220,10 @@ void PrefsWindow::showWindow() {
     invalidate();
 }
 
-void PrefsWindow::setAppearance(float scale, float opacity) {
-    surface_.setAppearance(scale, opacity);
-    shadowSurface_.setAppearance(scale, opacity);
+void PrefsWindow::setAppearance(float scale, float opacity, float offsetY) {
+    pose_ = {scale, opacity, offsetY};
+    surface_.setAppearance(scale, opacity, offsetY);
+    shadowSurface_.setAppearance(scale, opacity, offsetY);
 }
 
 void PrefsWindow::startAppear(Appear what) {
@@ -231,6 +234,9 @@ void PrefsWindow::startAppear(Appear what) {
     appear_.setEpsilon(0.0005);
     appear_.snap(0);
     appear_.setTarget(1, m.spring);
+    if (what == Appear::Closing)
+        closeMotion_ = CloseMotion::make(closeStyle(m.closeStyle), m.closeDuration, m.scale, (float)surface_.width(),
+                                         (float)surface_.height(), scale_, pose_, m.closeTuning);
     if (what == Appear::Opening) {
         appear_.step(m.openSkip);
         surface_.setContentVisible(true);
@@ -2542,7 +2548,7 @@ bool PrefsWindow::tick(double dt) {
         appearAge_ += dt;
         appear_.step(dt);
         const float k = (float)appear_.value(), s = (float)m.scale;
-        if (appearAge_ >= (closing ? m.closeDuration : m.openDuration)) {
+        if (appearAge_ >= (closing ? closeMotion_.duration : m.openDuration)) {
             appearing_ = Appear::None;
             if (closing) {
                 closeNow();
@@ -2550,9 +2556,13 @@ bool PrefsWindow::tick(double dt) {
             }
             setAppearance(1, 1);
         } else if (closing) {
-            setAppearance(1 - (1 - s) * k, 1 - k);
+            const auto pose = closeMotion_.at(appearAge_, k);
+            setAppearance(pose.scale, pose.opacity, pose.offsetY);
+        } else if (reopening_) {
+            const auto pose = reopenPose(reopenFrom_, k);
+            setAppearance(pose.scale, pose.opacity, pose.offsetY);
         } else {
-            setAppearance(s + (1 - s) * k, reopening_ ? std::clamp(k, 0.0f, 1.0f) : 1.0f);
+            setAppearance(s + (1 - s) * k, 1.0f);
         }
     }
     // Заголовок панели инструментов и эффект края — по прокрутке

@@ -1141,14 +1141,15 @@ void ControlCenter::buildRows() {
         section(s.cpuName.empty() ? L"Процессор" : s.cpuName);
         rows_.back().raw = !s.cpuName.empty();
         meter(L"Загрузка", statsLoad(s.cpuLoad), s.cpuLoad);
-        // Температуры процессора Windows без своего драйвера не отдаёт — её берём у программы-датчика (HWiNFO,
-        // LibreHardwareMonitor…, SystemStats.h); работает без прав администратора — так и пишем
-        meter(L"Температура",
-              s.cpuTemp >= 0          ? statsTemp(s.cpuTemp)
-              : s.cpuTempNoAccess ? lang::tr(L"датчику нужны права администратора")
-                                  : lang::tr(L"нужна программа-датчик"),
-              temp(s.cpuTemp),
-              s.cpuTemp >= st.hotTemp);
+        const auto temperature = [&]() -> std::wstring {
+            if (s.cpuTemp >= 0) return statsTemp(s.cpuTemp);
+            if (s.argus == ArgusState::Missing) return lang::tr(L"Нужен Argus 0.10.1+");
+            if (s.argus == ArgusState::Unavailable) return lang::tr(L"Argus недоступен");
+            if (s.argus == ArgusState::Stale) return lang::tr(L"Нет свежих данных");
+            if (s.argus == ArgusState::NoSensor || s.cpuTempMissing) return lang::tr(L"Нет данных ЦП");
+            return lang::tr(L"нужна программа-датчик");
+        };
+        meter(s.argus == ArgusState::Ok ? L"Температура · Argus" : L"Температура", temperature(), temp(s.cpuTemp), s.cpuTemp >= st.hotTemp);
         if (!s.gpuName.empty()) {
             section(s.gpuName);
             rows_.back().raw = true;

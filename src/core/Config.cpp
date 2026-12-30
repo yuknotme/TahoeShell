@@ -584,6 +584,7 @@ bool Config::load(const std::wstring& dir) {
         {
             const Json& sj = cc["stats"];
             auto& st = c.stats;
+            st.useArgus = sj["useArgus"].type() == Json::Type::Bool && sj["useArgus"].boolean();
             for (auto [key, ptr] : std::initializer_list<std::pair<const char*, float*>>{
                      {"interval", &st.interval}, {"ringMedium", &st.ringMedium}, {"ringLarge", &st.ringLarge},
                      {"mediumRingY", &st.mediumRingY}, {"mediumLabelBaseline", &st.mediumLabelBaseline}, {"ringWidth", &st.ringWidth},
@@ -1043,9 +1044,18 @@ bool Config::load(const std::wstring& dir) {
         readF(mb["immersiveSpread"], b.immersiveSpread);
         readF(mb["immersiveReject"], b.immersiveReject);
         b.immersiveSample = std::clamp(b.immersiveSample, 0.0f, 16.0f);
-        b.immersiveRows = std::clamp(b.immersiveRows, 1.0f, 4.0f);
+        b.immersiveRows = std::clamp(b.immersiveRows, 1.0f, 12.0f);
         b.immersiveSpread = std::clamp(b.immersiveSpread, 0.0f, 96.0f);
         b.immersiveReject = std::clamp(b.immersiveReject, 0.0f, 1.0f);
+        const auto& cap = mb["caption"];
+        readF(cap["icon"], b.caption.icon);
+        readF(cap["close"], b.caption.close);
+        readF(cap["group"], b.caption.group);
+        readF(cap["clearance"], b.caption.clearance);
+        b.caption.icon = std::clamp(b.caption.icon, 0.f, 96.f);
+        b.caption.close = std::clamp(b.caption.close, 0.f, 192.f);
+        b.caption.group = std::clamp(b.caption.group, b.caption.close, 320.f);
+        b.caption.clearance = std::clamp(b.caption.clearance, 0.f, 24.f);
         b.trayTemplateMono = mb["trayTemplateMono"].boolean(b.trayTemplateMono);
         if (mb["dateFormat"].isString()) b.dateFormat = widen(mb["dateFormat"].str());
         if (mb["dateLocale"].isString()) b.dateLocale = widen(mb["dateLocale"].str());
@@ -1068,6 +1078,13 @@ bool Config::load(const std::wstring& dir) {
                 if (v.isString()) b.controlModes[k] = v.str();
         readB(mb["showSpotlight"], b.showSpotlight);
         readB(mb["showKeyboardLayout"], b.showKeyboardLayout);
+        // До первого явного выбора уважаем отключение старого индикатора и всего острова.
+        b.showPrivacy = th.island.enabled && th.island.privacy;
+        readB(mb["showPrivacy"], b.showPrivacy);
+        readF(mb["privacyRim"], b.privacyRim);
+        readF(mb["privacyInset"], b.privacyInset);
+        b.privacyRim = std::clamp(b.privacyRim, 0.f, 2.f);
+        b.privacyInset = std::clamp(b.privacyInset, 0.f, 1.f);
         b.height = std::clamp(b.height, 16.0f, 64.0f);
 
         const Json& mn = t["menu"];
@@ -1389,6 +1406,19 @@ bool Config::load(const std::wstring& dir) {
         {
             auto& wt = mo.windowTransition;
             readB(m.at("windowTransition.enabled"), wt.enabled);
+            wt.closeStyle = m.at("windowTransition.closeStyle").str("classic");
+            if (closeStyle(wt.closeStyle) == CloseStyle::Classic) wt.closeStyle = "classic";
+            auto& ct = wt.closeTuning;
+            readF(m.at("windowTransition.depthScale"), ct.depthScale);
+            readF(m.at("windowTransition.depthMaxInset"), ct.depthMaxInset);
+            readF(m.at("windowTransition.liftScale"), ct.liftScale);
+            readF(m.at("windowTransition.liftFraction"), ct.liftFraction);
+            readF(m.at("windowTransition.liftMax"), ct.liftMax);
+            ct.depthScale = std::clamp(ct.depthScale, 0.8f, 1.0f);
+            ct.depthMaxInset = std::clamp(ct.depthMaxInset, 0.0f, 120.0f);
+            ct.liftScale = std::clamp(ct.liftScale, 0.8f, 1.0f);
+            ct.liftFraction = std::clamp(ct.liftFraction, 0.0f, 0.1f);
+            ct.liftMax = std::clamp(ct.liftMax, 0.0f, 60.0f);
             readSpring(m.at("windowTransition.spring"), wt.spring);
             readD(m.at("windowTransition.scale"), wt.scale);
             readD(m.at("windowTransition.openSkip"), wt.openSkip);

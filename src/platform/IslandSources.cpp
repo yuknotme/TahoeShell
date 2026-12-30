@@ -1,6 +1,9 @@
 #include "platform/IslandSources.h"
+#include "platform/CameraActivity.h"
+#include "platform/PrivacyProcess.h"
 #include "core/Log.h"
 
+#include <appmodel.h>
 #include <audiopolicy.h>
 #include <mmdeviceapi.h>
 #include <shlobj.h>
@@ -404,8 +407,10 @@ private:
 };
 
 void PrivacyWatcher::start(HWND notify) {
+    if (thread_.joinable()) return;
     notify_ = notify;
     stop_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!stop_) return;
     thread_ = std::thread([this] { worker(); });
 }
 
@@ -414,6 +419,8 @@ void PrivacyWatcher::stop() {
     if (thread_.joinable()) thread_.join();
     if (stop_) CloseHandle(stop_);
     stop_ = nullptr;
+    std::lock_guard lock(mutex_);
+    state_ = {};
 }
 
 PrivacyWatcher::State PrivacyWatcher::state() {
@@ -421,35 +428,63 @@ PrivacyWatcher::State PrivacyWatcher::state() {
     return state_;
 }
 
-PrivacyWatcher::State PrivacyWatcher::scan(std::vector<DWORD>& pids, MicSessions* mic) {
+PrivacyWatcher::State PrivacyWatcher::scan(std::vector<DWORD>& pids, MicSessions* mic, const CameraUse& camera) {
     State s;
     pids.clear();
-    // [M] 02.11.2026: программа, закрытая без отметки конца (обновилась, упала), остаётся «работающей» навсегда — старая
-    // версия Discord и Roblox на ПК пользователя. Поэтому программа без пакета в счёт, только если её exe сейчас запущен.
-    // Её процессы — в pids: worker ждёт их выхода (упала во время звонка — реестр не меняется, а точка должна погаснуть)
-    std::vector<std::pair<std::wstring, DWORD>> running;
-    if (HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0); snap != INVALID_HANDLE_VALUE) {
-        PROCESSENTRY32W pe{sizeof(pe)};
-        for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe)) {
-            if (pe.cntThreads == 0) continue; // вышел, но кто-то держит его описатель («зомби») — не запущен
-            if (HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID)) {
-                wchar_t buf[MAX_PATH * 2];
-                DWORD n = (DWORD)std::size(buf);
-                if (QueryFullProcessImageNameW(h, 0, buf, &n)) running.emplace_back(toLower(buf), pe.th32ProcessID);
-                CloseHandle(h);
+    // Один PID может работать с несколькими камерами. Для системных клиентов PID иногда скрыт.
+    s.streaming = camera.anonymous;
+    for (DWORD pid : camera.pids) {
+        HANDLE proc = OpenProcess(SYNCHRONIZE, FALSE, pid);
+        if (!proc && GetLastError() == ERROR_INVALID_PARAMETER) continue;
+        if (proc) {
+            const bool gone = WaitForSingleObject(proc, 0) == WAIT_OBJECT_0;
+            CloseHandle(proc);
+            if (gone) continue;
+            pids.push_back(pid);
+        }
+        s.streaming = true;
+    }
+    s.camera = s.streaming;
+    // Снимок процессов дорогой. Журнал меняется и при обращении к другим разрешениям:
+    // сверяем его с процессами лениво, только у незавершённых записей.
+    std::vector<PrivacyProcess> running;
+    bool enumerated = false;
+    auto isRunning = [&](std::wstring name, bool packaged, ULONGLONG start) {
+        if (!enumerated) {
+            enumerated = true;
+            DWORD session = 0;
+            const bool haveSession = ProcessIdToSessionId(GetCurrentProcessId(), &session) != FALSE;
+            if (HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0); snap != INVALID_HANDLE_VALUE) {
+                PROCESSENTRY32W pe{sizeof(pe)};
+                for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe)) {
+                    DWORD sid = 0;
+                    if (!pe.cntThreads || !pe.th32ProcessID ||
+                        (haveSession && ProcessIdToSessionId(pe.th32ProcessID, &sid) && sid != session)) continue;
+                    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
+                    if (!h) continue;
+                    FILETIME born{}, end{}, kernel{}, user{};
+                    if (GetProcessTimes(h, &born, &end, &kernel, &user)) {
+                        PrivacyProcess p;
+                        p.pid = pe.th32ProcessID;
+                        p.created = ((ULONGLONG)born.dwHighDateTime << 32) | born.dwLowDateTime;
+                        wchar_t buf[1024];
+                        DWORD n = (DWORD)std::size(buf);
+                        if (QueryFullProcessImageNameW(h, 0, buf, &n)) p.exe.assign(buf, n);
+                        UINT32 length = (UINT32)std::size(buf);
+                        if (GetPackageFamilyName(h, &length, buf) == ERROR_SUCCESS) p.package = buf;
+                        if (!p.exe.empty() || !p.package.empty()) running.push_back(std::move(p));
+                    }
+                    CloseHandle(h);
+                }
+                CloseHandle(snap);
             }
         }
-        CloseHandle(snap);
-    }
-    auto isRunning = [&](std::wstring exe) {
-        for (wchar_t& ch : exe)
-            if (ch == L'#') ch = L'\\';
-        exe = toLower(exe);
+        if (!packaged) std::replace(name.begin(), name.end(), L'#', L'\\');
         bool found = false;
-        for (const auto& [path, pid] : running)
-            if (path == exe) {
+        for (const auto& proc : running)
+            if (proc.matches(name, packaged, start)) {
                 found = true;
-                if (std::find(pids.begin(), pids.end(), pid) == pids.end()) pids.push_back(pid);
+                if (std::find(pids.begin(), pids.end(), proc.pid) == pids.end()) pids.push_back(proc.pid);
             }
         return found;
     };
@@ -460,8 +495,9 @@ PrivacyWatcher::State PrivacyWatcher::scan(std::vector<DWORD>& pids, MicSessions
             DWORD size = sizeof(start);
             if (RegGetValueW(key, name.c_str(), L"LastUsedTimeStart", RRF_RT_QWORD, nullptr, &start, &size) != ERROR_SUCCESS) return;
             size = sizeof(stop);
-            if (RegGetValueW(key, name.c_str(), L"LastUsedTimeStop", RRF_RT_QWORD, nullptr, &stop, &size) != ERROR_SUCCESS) return;
-            if (start != 0 && stop == 0 && (packaged || isRunning(name))) {
+            const auto result = RegGetValueW(key, name.c_str(), L"LastUsedTimeStop", RRF_RT_QWORD, nullptr, &stop, &size);
+            if (result != ERROR_SUCCESS && result != ERROR_FILE_NOT_FOUND) return;
+            if (PrivacyProcess::outstanding(start, stop) && isRunning(name, packaged, start)) {
                 flag = true;
                 std::wstring app = name;
                 const size_t hash = app.find_last_of(L'#');
@@ -477,7 +513,9 @@ PrivacyWatcher::State PrivacyWatcher::scan(std::vector<DWORD>& pids, MicSessions
             wchar_t name[512];
             for (DWORD i = 0;; ++i) {
                 DWORD n = (DWORD)std::size(name);
-                if (RegEnumKeyExW(key, i, name, &n, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
+                const auto rc = RegEnumKeyExW(key, i, name, &n, nullptr, nullptr, nullptr, nullptr);
+                if (rc == ERROR_MORE_DATA) continue;
+                if (rc != ERROR_SUCCESS) break;
                 if (_wcsicmp(name, L"NonPackaged") == 0) continue;
                 check(key, name, packaged);
             }
@@ -494,9 +532,15 @@ PrivacyWatcher::State PrivacyWatcher::scan(std::vector<DWORD>& pids, MicSessions
             s.mic = true;
             ++s.recording;
             if (std::find(pids.begin(), pids.end(), pid) == pids.end()) pids.push_back(pid);
-            auto it = std::find_if(running.begin(), running.end(), [&](const auto& r) { return r.second == pid; });
-            if (it == running.end()) continue;
-            std::wstring app = it->first.substr(it->first.find_last_of(L'\\') + 1);
+            HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+            if (!h) continue;
+            wchar_t buf[1024];
+            DWORD n = (DWORD)std::size(buf);
+            const bool ok = QueryFullProcessImageNameW(h, 0, buf, &n) != FALSE;
+            CloseHandle(h);
+            if (!ok) continue;
+            std::wstring app(buf, n);
+            app = app.substr(app.find_last_of(L'\\') + 1);
             const bool known = std::any_of(s.apps.begin(), s.apps.end(), [&](const std::wstring& a) { return _wcsicmp(a.c_str(), app.c_str()) == 0; });
             if (!known) s.apps.push_back(app);
         }
@@ -506,16 +550,16 @@ PrivacyWatcher::State PrivacyWatcher::scan(std::vector<DWORD>& pids, MicSessions
 void PrivacyWatcher::worker() {
     SetThreadDescription(GetCurrentThread(), L"TahoeShell Privacy");
     HKEY root = nullptr;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore", 0,
-                      KEY_NOTIFY | KEY_READ, &root) != ERROR_SUCCESS)
-        return;
     HANDLE ev = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     HANDLE audioEv = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     const bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
     {
     MicSessions mic;
-    const bool micOk = com && mic.start(audioEv);
+    const bool micOk = com && audioEv && mic.start(audioEv);
     if (!micOk) TLOG("privacy: Core Audio unavailable");
+    CameraActivity camera;
+    const HRESULT cameraResult = com ? camera.start() : CO_E_NOTINITIALIZED;
+    TLOG("privacy: camera monitor %s (0x%08lx)", SUCCEEDED(cameraResult) ? "ready" : "registry fallback", (unsigned long)cameraResult);
     // Процессы «работающих» программ без пакета: ждём и их выхода. Прежде проверка «exe ещё запущен» шла только при перемене
     // в реестре — программа упала во время звонка (отметки конца нет), и точка микрофона горела, пока реестр не изменится
     // [аудит 09.11]. Не больше MAXIMUM_WAIT_OBJECTS − 2 (событие реестра и stop_): остальные дождёмся при следующем обходе
@@ -527,10 +571,20 @@ void PrivacyWatcher::worker() {
     bool arm = true; // ждать перемен реестра заново (прошлое ожидание сработало); после выхода процесса — оно ещё ждёт
     int retries = 0;
     for (;;) {
-        if (arm && RegNotifyChangeKeyValue(root, TRUE, REG_NOTIFY_CHANGE_LAST_SET | REG_NOTIFY_CHANGE_NAME, ev, TRUE) != ERROR_SUCCESS) break;
-        arm = false;
+        // Отсутствие журнала или потеря ключа не должны останавливать Core Audio и Media Foundation.
+        if (!root && ev)
+            RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore",
+                          0, KEY_NOTIFY, &root);
+        if (arm && root) {
+            if (RegNotifyChangeKeyValue(root, TRUE, REG_NOTIFY_CHANGE_LAST_SET | REG_NOTIFY_CHANGE_NAME, ev, TRUE) == ERROR_SUCCESS)
+                arm = false;
+            else {
+                RegCloseKey(root);
+                root = nullptr;
+            }
+        }
         std::vector<DWORD> pids;
-        State s = scan(pids, micOk ? &mic : nullptr);
+        State s = scan(pids, micOk ? &mic : nullptr, camera.current());
         bool changed;
         {
             std::lock_guard lock(mutex_);
@@ -538,15 +592,13 @@ void PrivacyWatcher::worker() {
             state_ = s;
         }
         if (changed) {
-            std::wstring who;
-            for (const auto& a : s.apps) who += (who.empty() ? L"" : L", ") + a;
-            TLOG("privacy: mic %d camera %d [%s] core audio %d", (int)s.mic, (int)s.camera, narrow(who).c_str(), s.recording);
+            TLOG("privacy: mic %d camera %d (video stream %d, audio sessions %d)", (int)s.mic, (int)s.camera, (int)s.streaming, s.recording);
             PostMessageW(notify_, WM_APP_PRIVACY, 0, 0);
         }
         closeProcs();
         bool gone = false; // процесс вышел между снимком списка и OpenProcess — обойти ещё раз
         for (DWORD pid : pids) {
-            if (procs.size() >= (size_t)(MAXIMUM_WAIT_OBJECTS - 3)) break;
+            if (procs.size() >= (size_t)(MAXIMUM_WAIT_OBJECTS - 4)) break;
             HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, pid);
             if (!h) {
                 gone |= GetLastError() == ERROR_INVALID_PARAMETER;
@@ -565,11 +617,15 @@ void PrivacyWatcher::worker() {
             continue;
         }
         retries = 0;
-        std::vector<HANDLE> waits{ev, stop_, audioEv};
+        std::vector<HANDLE> waits{stop_};
+        if (root) waits.push_back(ev);
+        if (micOk) waits.push_back(audioEv);
+        if (camera.event()) waits.push_back(camera.event());
         waits.insert(waits.end(), procs.begin(), procs.end());
-        const DWORD w = WaitForMultipleObjects((DWORD)waits.size(), waits.data(), FALSE, INFINITE);
-        if (w == WAIT_OBJECT_0) arm = true;
-        else if (w == WAIT_OBJECT_0 + 1 || w >= WAIT_OBJECT_0 + (DWORD)waits.size()) break; // stop_ или ошибка
+        const DWORD w = WaitForMultipleObjects((DWORD)waits.size(), waits.data(), FALSE, root ? INFINITE : 30000);
+        if (w == WAIT_TIMEOUT) continue;
+        if (w == WAIT_OBJECT_0 || w >= WAIT_OBJECT_0 + (DWORD)waits.size()) break;
+        if (waits[w - WAIT_OBJECT_0] == ev) arm = true;
         // Программа пишет начало и конец несколькими значениями подряд (и вышедшая — тоже может дописать) — дождаться, пока
         // успокоится
         if (WaitForSingleObject(stop_, 120) == WAIT_OBJECT_0) break;
@@ -577,9 +633,9 @@ void PrivacyWatcher::worker() {
     closeProcs();
     } // mic — до CoUninitialize
     if (com) CoUninitialize();
-    CloseHandle(audioEv);
-    CloseHandle(ev);
-    RegCloseKey(root);
+    if (audioEv) CloseHandle(audioEv);
+    if (ev) CloseHandle(ev);
+    if (root) RegCloseKey(root);
 }
 
 } // namespace tahoe

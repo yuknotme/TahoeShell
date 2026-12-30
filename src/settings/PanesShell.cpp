@@ -329,6 +329,13 @@ void registerShellPanes(Registry& r) {
             popup("dock.genie", L"Анимация окон, убираемых в Dock", {opt("true", L"Джинн"), opt("false", L"Простое уменьшение")},
                   [&mo] { return std::string(mo.dock.genie.enabled ? "true" : "false"); },
                   [c](const std::string& v) { c.setUser("motion.dock.genie.enabled", Json(v == "true")); }));
+        Row closing = popup("window.closeStyle", L"Анимация закрытия окон",
+                            {opt("classic", L"Стандартная"), opt("dissolve", L"Растворение"), opt("depth", L"В глубину"),
+                             opt("lift", L"Мягкий подъём"), opt("none", L"Без анимации")},
+                            [&mo] { return mo.windowTransition.closeStyle; },
+                            [c](const std::string& v) { c.setUser("motion.windowTransition.closeStyle", Json(v)); });
+        closing.keywords = {"закрытие", "анимация", "исчезновение", "растворение", "подъём", "в глубину", "close windows", "fade", "depth", "lift"};
+        p.groups.back().rows.push_back(std::move(closing));
         p.groups.back().rows.push_back(title);
         p.groups.back().rows.push_back(toggle("dock.minimizeInto", L"Убирать окно в Dock в значок приложения",
                                               [&th] { return th.dock.minimizeIntoAppIcon; },
@@ -567,7 +574,7 @@ void registerShellPanes(Registry& r) {
                 toggle("island.downloads", L"Загрузки", [&is] { return is.downloads; }, flag("downloads"), L"Файлы, которые появляются в папке «Загрузки»"),
                 toggle("island.screenshots", L"Снимки экрана", [&is] { return is.screenshots; }, flag("screenshots"), L"Миниатюра после снимка"),
                 toggle("island.charging", L"Зарядка и низкий заряд", [&is] { return is.charging; }, flag("charging")),
-                toggle("island.privacy", L"Микрофон и камера", [&is] { return is.privacy; }, flag("privacy"), L"Точка в вырезе, пока они работают"),
+                toggle("island.privacy", L"Микрофон и камера", [&is] { return is.privacy; }, flag("privacy"), L"Индикатор на острове"),
             },
             L"Что показывать"));
         {
@@ -674,6 +681,12 @@ void registerShellPanes(Registry& r) {
                    [c](bool on) { c.setUser("theme.menuBar.allMonitors", Json(on)); }),
             toggle("menubar.keyboardLayout", L"Показывать раскладку клавиатуры", [&th] { return th.menuBar.showKeyboardLayout; },
                    [c](bool on) { c.setUser("theme.menuBar.showKeyboardLayout", Json(on)); }),
+            toggle("menubar.privacy", L"Камера и микрофон", [&th] { return th.menuBar.showPrivacy; },
+                   [c](bool on) { c.setUser("theme.menuBar.showPrivacy", Json(on)); },
+                   L"Зелёная точка при съёмке, оранжевая при записи звука. Работает и без острова."),
+            toggle("stats.argus", L"Температура ЦП из Argus", [&th] { return th.controlCenter.stats.useArgus; },
+                   [c](bool on) { c.setUser("theme.controlCenter.stats.useArgus", Json(on)); },
+                   L"Для «Системы». Нужен запущенный Argus 0.10.1 или новее с доступом для ИИ-клиентов. Этот доступ разрешает читать и другие данные ПК."),
             popup("menubar.shortcuts", L"Сочетания клавиш в меню", {opt("mac", L"Как в Mac (⌘)"), opt("windows", L"Как в Windows (Ctrl)")},
                   [&th] { return std::string(th.menu.macShortcuts ? "mac" : "windows"); },
                   [c](const std::string& v) { c.setUser("theme.menu.shortcutStyle", Json(v)); }),
