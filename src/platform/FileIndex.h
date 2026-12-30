@@ -12,4 +12,8 @@ namespace tahoe::fileindex {
 // в out тогда только найденное своим обходом папок пользователя, вызывающий дополняет его запасным поиском
 bool search(const std::wstring& query, std::vector<SearchItem>& out, const std::function<bool()>& cancelled);
 
+// Вызываются только потоком поиска. При простое закрываем приостановленный обход и освобождаем память имён.
+DWORD idleWaitMs();
+void discardCrawl();
+
 } // namespace tahoe::fileindex

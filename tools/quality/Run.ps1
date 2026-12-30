@@ -1,7 +1,7 @@
 # Run from an x64 VS 2022 Developer PowerShell. Output is written only below -Output.
 param(
     [Parameter(Mandatory=$true)][string]$Output,
-    [ValidateSet('Argus','Motion','Camera','Banners','Bands','Windows','All')][string]$Suite='All',
+    [ValidateSet('Argus','Motion','Camera','Banners','Bands','Index','Windows','All')][string]$Suite='All',
     [string]$Build,
     [string]$Baseline,
     [switch]$Hardware,
@@ -33,6 +33,14 @@ try {
         [IO.File]::WriteAllText("$out\TestWorker.cpp",$worker,[Text.UTF8Encoding]::new($false))
         Build-QualityBinary ArgusTest @("$PSScriptRoot\ArgusTest.cpp","$root\src\platform\ArgusTemperature.cpp","$root\src\core\Json.cpp","$out\TestWorker.cpp") @('/DTAHOE_QA_ARGUS','/DTAHOE_QA_STATS','/W4','/wd4100') @('version.lib')
         Invoke-QualityBinary ArgusTest
+    }
+    if($Suite -in 'All','Index'){
+        if($Baseline -and (Test-Path -LiteralPath "$Baseline\src\platform\FileIndex.cpp")){
+            Build-QualityBinary Index280 @("$PSScriptRoot\IndexTest.cpp") @('/DTAHOE_QA_INDEX_BASE',"/I$Baseline\src")
+            Invoke-QualityBinary Index280
+        }
+        Build-QualityBinary IndexTest @("$PSScriptRoot\IndexTest.cpp")
+        Invoke-QualityBinary IndexTest
     }
     if($Suite -in 'All','Motion'){
         Build-QualityBinary MotionTest @("$PSScriptRoot\MotionTest.cpp")

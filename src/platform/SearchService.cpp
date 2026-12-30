@@ -11,6 +11,7 @@
 #include "settings/PaneLinks.h"
 
 #include <filesystem>
+#include <chrono>
 #include <propkey.h>
 #include <shlobj.h>
 #include <shobjidl.h>
@@ -544,6 +545,7 @@ void SearchService::stop() {
     {
         std::lock_guard lock(mutex_);
         quit_ = true;
+        ++fileGen_; // прервать обход папок, даже если нового запроса уже не будет
     }
     cv_.notify_all();
     // Загрузка курсов идёт — обрываем запрос (иначе выход ждал бы ответа сети)
@@ -871,7 +873,14 @@ void SearchService::worker() {
         uint64_t gen = 0;
         {
             std::unique_lock lock(mutex_);
-            cv_.wait(lock, [&] { return quit_ || wantApps_ || fileGen_ != handled; });
+            const auto ready = [&] { return quit_ || wantApps_ || fileGen_ != handled; };
+            const DWORD idle = fileindex::idleWaitMs();
+            if (idle == INFINITE) cv_.wait(lock, ready);
+            else if (!cv_.wait_for(lock, std::chrono::milliseconds(idle), ready)) {
+                lock.unlock(); // уничтожение кэша не должно задерживать ввод в Spotlight
+                fileindex::discardCrawl();
+                continue;
+            }
             if (quit_) break;
             apps = wantApps_;
             wantApps_ = false;
@@ -924,6 +933,7 @@ void SearchService::worker() {
             if (notify_) PostMessageW(notify_, WM_APP_SEARCH, (WPARAM)gen, 0);
         }
     }
+    fileindex::discardCrawl();
     CoUninitialize();
 }
 
@@ -1064,7 +1074,7 @@ std::vector<SearchItem> SearchService::searchFiles(const std::wstring& query, ui
     if (q.size() < 2) return out;
     // Индекс поиска Windows напрямую (все проиндексированные места, по имени, потом по содержимому); его нет — как раньше,
     // выдача поиска Проводника по папке пользователя
-    if (fileindex::search(q, out, [&] { return fileGen_ != generation; })) return out;
+    if (fileindex::search(q, out, [&] { return fileGen_ != generation; }) || fileGen_ != generation) return out;
     // Индекса нет: найденное своим обходом папок (fileindex) остаётся, поиск Проводника — к нему, без повторов
     const size_t crawled = out.size();
     wchar_t profile[MAX_PATH] = {};
@@ -1077,7 +1087,7 @@ std::vector<SearchItem> SearchService::searchFiles(const std::wstring& query, ui
     if (FAILED(search->BindToHandler(nullptr, BHID_EnumItems, IID_PPV_ARGS(&items)))) return out;
     ComPtr<IShellItem> child;
     int n = 0;
-    while (n < 40 && items->Next(1, &child, nullptr) == S_OK) {
+    while (n < 40 && fileGen_ == generation && items->Next(1, &child, nullptr) == S_OK) {
         if (fileGen_ != generation) break; // пользователь уже набрал другое
         PWSTR name = nullptr, path = nullptr;
         SFGAOF attrs = 0;

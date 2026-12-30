@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <deque>
 #include <filesystem>
+#include <memory>
 #include <unordered_set>
 
 namespace tahoe::fileindex {
@@ -156,13 +157,21 @@ double placeBonus(const std::wstring& pathLower, const WIN32_FILE_ATTRIBUTE_DATA
 // Только из потока поиска
 constexpr ULONGLONG kCrawlSliceMs = 120, kCrawlTtlMs = 10 * 60 * 1000;
 constexpr size_t kCrawlMax = 150000;
+// Ограничиваем также объём текста в именах и путях. Контейнеры и буферы Windows занимают память отдельно.
+constexpr size_t kCrawlChars = (64u << 20) / sizeof(wchar_t);
+struct CloseEnumeration {
+    void operator()(HANDLE h) const noexcept { FindClose(h); }
+};
 struct Crawl {
     std::vector<std::pair<std::wstring, std::wstring>> entries; // имя строчными, полный путь
     std::deque<std::wstring> queue;                             // папки, которые ещё обойти
+    std::unique_ptr<void, CloseEnumeration> cursor;
+    std::wstring dir;
+    size_t chars = 0;
     ULONGLONG started = 0;
     bool done = false;
 };
-Crawl g_crawl;
+thread_local Crawl g_crawl;
 
 bool junkDir(const wchar_t* name) {
     for (const wchar_t* j : {L"node_modules", L".git", L".svn", L".hg", L"__pycache__", L".vs", L".idea", L".venv", L"venv", L"site-packages",
@@ -175,7 +184,8 @@ bool junkDir(const wchar_t* name) {
 
 void advanceCrawl(const std::function<bool()>& cancelled) {
     const ULONGLONG t0 = GetTickCount64();
-    if (!g_crawl.started || (g_crawl.done && t0 - g_crawl.started > kCrawlTtlMs)) {
+    if (cancelled()) return;
+    if (!g_crawl.started || t0 - g_crawl.started >= kCrawlTtlMs) {
         g_crawl = Crawl{};
         g_crawl.started = t0;
         for (const KNOWNFOLDERID& id : {FOLDERID_Desktop, FOLDERID_Downloads, FOLDERID_Documents, FOLDERID_Pictures, FOLDERID_Videos, FOLDERID_Music}) {
@@ -184,30 +194,57 @@ void advanceCrawl(const std::function<bool()>& cancelled) {
             CoTaskMemFree(p);
         }
     }
-    while (!g_crawl.queue.empty() && g_crawl.entries.size() < kCrawlMax && GetTickCount64() - t0 < kCrawlSliceMs && !cancelled()) {
-        const std::wstring dir = std::move(g_crawl.queue.front());
-        g_crawl.queue.pop_front();
+    // Папка сама может быть больше лимита всего индекса. Проверка перед КАЖДОЙ записью, в том числе скрытой.
+    // Один курсор сохраняется между запросами, так продолжение не повторяет уже добавленные имена.
+    while ((g_crawl.cursor || !g_crawl.queue.empty()) && g_crawl.entries.size() < kCrawlMax &&
+           GetTickCount64() - t0 < kCrawlSliceMs && !cancelled()) {
         WIN32_FIND_DATAW fd;
-        HANDLE h = FindFirstFileExW((dir + L"\\*").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
-        if (h == INVALID_HANDLE_VALUE) continue;
-        do {
-            if (fd.cFileName[0] == L'.' && (!fd.cFileName[1] || (fd.cFileName[1] == L'.' && !fd.cFileName[2]))) continue;
-            if (fd.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)) continue;
-            const std::wstring full = dir + L"\\" + fd.cFileName;
-            g_crawl.entries.emplace_back(lower(fd.cFileName), full);
-            if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && !junkDir(fd.cFileName))
-                g_crawl.queue.push_back(full);
-        } while (FindNextFileW(h, &fd));
-        FindClose(h);
+        if (!g_crawl.cursor) {
+            g_crawl.dir = std::move(g_crawl.queue.front());
+            g_crawl.queue.pop_front();
+            HANDLE h = FindFirstFileExW((g_crawl.dir + L"\\*").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
+            if (h == INVALID_HANDLE_VALUE) continue;
+            g_crawl.cursor.reset(h);
+        } else if (!FindNextFileW(g_crawl.cursor.get(), &fd)) {
+            g_crawl.cursor.reset();
+            continue;
+        }
+        if (fd.cFileName[0] == L'.' && (!fd.cFileName[1] || (fd.cFileName[1] == L'.' && !fd.cFileName[2]))) continue;
+        if (fd.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)) continue;
+        const bool child = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
+                           !junkDir(fd.cFileName);
+        const size_t n = wcslen(fd.cFileName);
+        const size_t cost = n + (g_crawl.dir.size() + 1 + n) * (child ? 2 : 1);
+        if (cost > kCrawlChars - g_crawl.chars) {
+            g_crawl.done = true;
+            break;
+        }
+        g_crawl.chars += cost;
+        g_crawl.entries.emplace_back(lower(fd.cFileName), g_crawl.dir + L"\\" + fd.cFileName);
+        if (child) g_crawl.queue.push_back(g_crawl.entries.back().second);
     }
     // Обход закончен и когда набран предел имён (очередь папок при этом не пуста). Без этого «закончен» не наступало
     // никогда: обход не начинался заново, и новые файлы не находились до перезапуска оболочки
-    if (g_crawl.queue.empty() || g_crawl.entries.size() >= kCrawlMax) g_crawl.done = true;
+    if (g_crawl.done || (!g_crawl.cursor && g_crawl.queue.empty()) || g_crawl.entries.size() >= kCrawlMax) {
+        g_crawl.cursor.reset();
+        g_crawl.queue.clear();
+        g_crawl.done = true;
+    }
 }
 
 } // namespace
 
+DWORD idleWaitMs() {
+    if (!g_crawl.started) return INFINITE;
+    const ULONGLONG elapsed = GetTickCount64() - g_crawl.started;
+    const DWORD left = elapsed < kCrawlTtlMs ? (DWORD)(kCrawlTtlMs - elapsed) : 0;
+    return g_crawl.cursor ? std::min<DWORD>(60000, left) : left;
+}
+
+void discardCrawl() { g_crawl = Crawl{}; }
+
 bool search(const std::wstring& queryIn, std::vector<SearchItem>& out, const std::function<bool()>& cancelled) {
+    if (cancelled()) return false;
     const std::vector<std::wstring> ws = words(queryIn);
     if (ws.empty()) return true;
     // Каждое слово запроса — начало слова имени («arch» → architecture.md, «claude md» → CLAUDE.md)
@@ -251,15 +288,15 @@ bool search(const std::wstring& queryIn, std::vector<SearchItem>& out, const std
         it.score = s * 0.9 + place + (folder && name ? 2 : 0);
         if (it.score > 15) out.push_back(std::move(it));
     };
-    for (const std::wstring& p : byName) add(p, true);
-    for (const std::wstring& p : byText) add(p, false);
+    for (const std::wstring& p : byName) { if (cancelled()) return indexed; add(p, true); }
+    for (const std::wstring& p : byText) { if (cancelled()) return indexed; add(p, false); }
     // Свой обход папок пользователя: имена, где каждое слово запроса — часть имени
     advanceCrawl(cancelled);
     std::vector<std::wstring> folded;
     for (const std::wstring& w : ws) folded.push_back(lower(w));
     int crawled = 0;
     for (const auto& [nameLower, path] : g_crawl.entries) {
-        if (crawled >= 40) break;
+        if (crawled >= 40 || cancelled()) break;
         if (!std::all_of(folded.begin(), folded.end(), [&](const std::wstring& w) { return nameLower.find(w) != std::wstring::npos; })) continue;
         if (SearchService::match(std::filesystem::path(path).filename().wstring(), queryIn, false) <= 0) continue;
         ++crawled;
