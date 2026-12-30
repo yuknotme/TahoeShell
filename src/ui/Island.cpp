@@ -24,6 +24,7 @@ constexpr UINT_PTR kTimerHover = 1, kTimerLeave = 2, kTimerGone = 4, kTimerWave 
 // 14–15 — плашка «вживую»)
 constexpr UINT_PTR kTimerMarquee = 16, kTimerCtlOff = 17;
 constexpr UINT_PTR kTimerCaret = 19; // мигание курсора в поле ответа (18 — kTimerLogo)
+constexpr UINT_PTR kTimerTransfer=21;
 constexpr UINT_PTR kTimerWaveStep = 20; // волна в движении, а сообщения о звуке кончились — следующий шаг (см. tickWave)
 constexpr UINT kVerifyMs = 700; // проверка «остров сверху и ловит мышь» — когда форма уже улеглась
 
@@ -34,7 +35,7 @@ UINT ms(double seconds) { return (UINT)std::max(1.0, seconds * 1000.0); }
 Island::Island() {
     dismissOnOutsideClick = false;
     windowTitle = L"Остров";
-    for (Spring* s : {&w_, &h_, &radius_, &magnet_, &swipeX_, &swipeY_, &bubbleR_, &bubbleX_, &shelfScrollShown_, &noticeScrollShown_}) s->setEpsilon(0.05);
+    for (Spring* s : {&w_, &h_, &radius_, &magnet_, &swipeX_, &swipeY_, &bubbleR_, &bubbleX_, &otherR_, &otherX_, &shelfScrollShown_, &noticeScrollShown_}) s->setEpsilon(0.05);
     for (Spring* s : {&hover_, &press_, &seekGrow_, &artFade_, &hudLevel_, &bump_, &hudOld_, &hudNew_, &tabX_, &tabN_, &clearHot_, &header_, &headerShow_,
                       &shelfCount_})
         s->setEpsilon(0.002);
@@ -103,7 +104,7 @@ float Island::contentH() const {
     // Раскрытые страницы — с шапкой (переключатель страниц, «Очистить»)
     const float header = t.tabInset + t.tabHeight + t.headerGap - t.contentTop;
     const float notes = t.contentTop + t.notesRows * t.notesRow + t.notesBottom;
-    const float tallest = std::max({std::max({t.mediaHeight, t.shelfHeight, t.timerHeight, t.pickerHeight, notes}) + header, t.bannerHeight,
+    const float tallest = std::max({std::max({t.mediaHeight, t.shelfHeight, t.timerHeight, t.pickerHeight, notes, t.contentTop+transferRows*transferLine+t.notesBottom}) + header, t.bannerHeight,
                                     // плашка «вживую»: окошки свисают за край острова (+ перелёт пружины и подсказка)
                                     2 * t.liveBarPad + t.liveBarRow + t.livePopOffset + t.livePopMaxHeight + 12});
     return std::ceil(px(tallest + t.overflow));
@@ -205,6 +206,8 @@ Island::Shape Island::pageShape(Page page) const {
     // Все страницы — шириной cardWidth (как баннеры): полка с плитками сверх ширины прокручивается, длинные строки
     // уведомлений — с многоточием, как в баннере, из которого список раскрывается
     case Page::Media: return Shape{even(t.cardWidth), std::round(px(t.mediaHeight)), 0};
+    case Page::Downloads:
+        return Shape{even(t.cardWidth),std::round(px(t.contentTop+transferLine*std::clamp(transferCount(),1,transferRows)+t.notesBottom)),0};
     case Page::Shelf: return Shape{even(t.cardWidth), std::round(px(t.shelfHeight)), 0};
     case Page::Timer:
         // [M iOS 27] идёт — капсула timerHeight (угол карточки больше половины высоты — торцы полукругами); не идёт — карточка
@@ -220,7 +223,7 @@ Island::Shape Island::pageShape(Page page) const {
 
 bool Island::headerFor(Page page) const {
     // Страниц несколько — переключатель; у полки и уведомлений — «Очистить» и при одной странице
-    return pages().size() >= 2 || page == Page::Shelf || page == Page::Notices;
+    return pages().size() >= 2 || page == Page::Shelf || page == Page::Notices || page==Page::Downloads;
 }
 
 float Island::headerExtra() const {
@@ -326,7 +329,7 @@ RectF Island::designRect(const Layer& l) const {
     return RectF{s.cx() - l.w * 0.5f, 0, l.w, l.h};
 }
 
-bool Island::testResting() const { return w_.resting() && h_.resting() && radius_.resting() && bubbleR_.resting() && bubbleX_.resting(); }
+bool Island::testResting() const { return w_.resting() && h_.resting() && radius_.resting() && bubbleR_.resting() && bubbleX_.resting() && otherR_.resting() && otherX_.resting(); }
 
 float Island::testBubbleGoo() const { return (float)bubbleX_.value() / scale(); }
 
@@ -354,13 +357,17 @@ double Island::stopwatchElapsed() const {
     return stopwatchAcc_ + (stopwatchRunning_ ? (double)(GetTickCount64() - stopwatchStart_) / 1000.0 : 0);
 }
 
-std::vector<Island::Act> Island::activities() const {
+Island::Activities Island::activities() const {
     const auto& t = env_.cfg->theme().island;
-    std::vector<Act> a;
+    Activities a;
     if (t.timer && timerTotal_ > 0) a.push_back(Act::Timer);
     if (shownDownloads() > 0) a.push_back(Act::Download);
     if (mediaActive()) a.push_back(Act::Media);
-    if (t.timer && stopwatchOn_) a.push_back(Act::Stopwatch);
+    if (t.timer && stopwatchOn_ && timerTotal_<=0) a.push_back(Act::Stopwatch);
+    const auto preferred=t.priority=="media"?Act::Media:t.priority=="download"?Act::Download:
+        t.priority=="timer"?(timerTotal_>0?Act::Timer:Act::Stopwatch):Act::None;
+    for (unsigned i=1;i<a.size();++i)
+        if (a[i]==preferred) std::rotate(a.values.begin(),a.values.begin()+i,a.values.begin()+i+1);
     // Микрофон или камера — точка в вырезе. В простое «всегда» её рисует пустой вырез (Idle), рядом с другим событием — его
     // капсула (drawCompact); а в простое «при наведении» и «только события» выреза без событий нет вовсе — точки не было
     // [аудит 09.11]. Тогда — своей капсулой (privacyWidth), и только одна: «каплей» рядом с другим событием её не рисовать
@@ -377,7 +384,7 @@ Island::Page Island::pageFor(Act a) const {
     switch (a) {
     case Act::Timer:
     case Act::Stopwatch: return Page::Timer;
-    case Act::Download: return Page::Shelf;
+    case Act::Download: return Page::Downloads;
     case Act::Media: return Page::Media;
     default: break;
     }
@@ -390,6 +397,7 @@ std::vector<Island::Page> Island::pages() const {
     if (t.media && media_.has) out.push_back(Page::Media);
     if (t.timer && (timerTotal_ > 0 || stopwatchOn_ || timerPicker_)) out.push_back(Page::Timer);
     if (t.shelf && (!shelf_.empty() || shownDownloads() > 0)) out.push_back(Page::Shelf);
+    if (t.downloads && transferCount()>0) out.push_back(Page::Downloads);
     if (t.notifications && !history_.empty()) out.push_back(Page::Notices);
     return out;
 }
@@ -501,6 +509,9 @@ Island::View Island::wantedView(int& sub) const {
 
 void Island::apply(bool) {
     if (batchingNotices_) return;
+    std::erase_if(banners_,[](const Banner& b){
+        return b.kind==BannerKind::Device && !b.shown && GetTickCount64()-b.received>6000;
+    });
     // Раскрытому — страница, которой есть что показать; нечего — сворачивается
     if (expanded_) {
         const auto ps = pages();
@@ -647,6 +658,7 @@ void Island::setView(View v, int sub) {
         swipeY_.snap(0);
         bubbleR_.snap(0);
         bubbleX_.snap(0);
+        otherR_.snap(0);otherX_.snap(0);
         shapeFrom_ = Shape{from.w, 0, from.radius};
         pendingWait_ = -1;
         layers_.clear();
@@ -658,6 +670,7 @@ void Island::setView(View v, int sub) {
     if (was == View::Banner && v != View::Banner) bannerVisible(false);
     view_ = v;
     sub_ = sub;
+    if(v!=View::Expanded || sub!=int(Page::Downloads)) transferFocus_=0;
     if (v == View::Banner) bannerVisible(true);
     if (v == View::Expanded && (Page)sub == Page::Shelf) shelfRefresh();
     const auto& mo = env_.cfg->motion().island;
@@ -782,11 +795,22 @@ void Island::retarget() {
     const float r = activeH() * 0.5f;
     bubbleR_.setTarget(split ? r : 0, spring(mo.bubble));
     bubbleX_.setTarget(split ? px(t.bubbleGap) + r : 0, spring(mo.bubble));
+    const bool third=split && t.showThird && acts.size()>2;
+    otherX_.setTarget(third?px(t.bubbleGap)+r:0,spring(mo.bubble));
+    otherR_.setTarget(third?r:0,spring(mo.bubble));
     if (!dropping_) magnet_.setTarget(0, spring(mo.magnet));
     if (view_ != View::Banner) {
         swipeX_.setTarget(0, spring(mo.close));
         swipeY_.setTarget(0, spring(mo.close));
     }
+}
+
+RectF Island::satellite(bool left) const {
+    const auto s=shapeRect();
+    const float r=std::max(0.f,float(left?otherR_.value():bubbleR_.value()));
+    const float cx=left?s.x-float(otherX_.value()):s.right()+float(bubbleX_.value());
+    const float cy=std::min(s.h,activeH())*.5f;
+    return {cx-r,cy-r,r*2,r*2};
 }
 
 void Island::updateHit() { updateHitRegion(); }
@@ -803,9 +827,10 @@ std::vector<RECT> Island::hitRects() {
     const bool detached = topGap() > 0;
     out.push_back(RECT{(LONG)std::floor(s.x), (LONG)std::floor(detached ? y0 + r : y0), (LONG)std::ceil(s.right()), (LONG)std::ceil(y1 - r)});
     out.push_back(RECT{(LONG)std::floor(s.x + r), (LONG)std::floor(y0), (LONG)std::ceil(s.right() - r), (LONG)std::ceil(y1)});
-    if (bubbleR_.value() > 2) {
-        const float bx = s.right() + (float)bubbleX_.value(), by = topGap() + std::min(s.h, activeH()) * 0.5f, br = (float)bubbleR_.value();
-        out.push_back(RECT{(LONG)(bx - br), (LONG)(by - br), (LONG)(bx + br), (LONG)(by + br)});
+    for (bool left:{false,true}) {
+        const auto b=satellite(left);
+        if (b.w>4 && view_==View::Compact)
+            out.push_back(RECT{LONG(std::floor(b.x)),LONG(std::floor(b.y+topGap())),LONG(std::ceil(b.right())),LONG(std::ceil(b.bottom()+topGap()))});
     }
     for (const RECT& hit : livePopHitRects()) out.push_back(hit); // окошко плашки «вживую» — под островом
     return out;
@@ -849,9 +874,11 @@ void Island::syncTimers() {
     if (!hit) return;
     // Часы на виду (таймер, секундомер, время трека, загрузка) — обновлять раз в progressTick; иначе — никаких кадров
     const bool clock = view_ != View::None && (timerTotal_ > 0 || stopwatchRunning_ || (view_ == View::Expanded && page_ == Page::Media && media_.playing) ||
-                                               primary() == Act::Download);
+                                               !downloads_.empty());
     if (clock) SetTimer(hit, kTimerTick, ms(env_.cfg->motion().island.progressTick), nullptr);
     else KillTimer(hit, kTimerTick);
+    if (spinVisible()) SetTimer(hit,kTimerTransfer,33,nullptr);
+    else KillTimer(hit,kTimerTransfer);
 }
 
 MonitorInfo Island::targetMonitor() const {
@@ -975,6 +1002,8 @@ bool Island::heroMedia(View v, int sub) const {
 }
 
 void Island::configChanged() {
+    resetDownloads(false);
+    if(focus::active(env_.cfg->theme().island.focusUntil)) clearSystemEvents();
     const auto& prefs = env_.cfg->theme().island;
     if (!prefs.enabled || !prefs.notifications) clearNotifications();
     else {
@@ -1031,7 +1060,7 @@ bool Island::tickContent(double dt) {
         }
         anim = true;
     }
-    for (Spring* s : {&w_, &h_, &radius_, &hover_, &press_, &magnet_, &swipeX_, &swipeY_, &bubbleR_, &bubbleX_, &seekGrow_, &artFade_, &hudLevel_, &bump_,
+    for (Spring* s : {&w_, &h_, &radius_, &hover_, &press_, &magnet_, &swipeX_, &swipeY_, &bubbleR_, &bubbleX_, &otherR_, &otherX_, &seekGrow_, &artFade_, &hudLevel_, &bump_,
                       &btnPress_, &hudOld_, &hudNew_, &titleSwap_, &noticeSwap_})
         anim |= s->step(dt);
     for (auto& g : hotGlow_) anim |= g.step(dt);
@@ -1246,11 +1275,9 @@ bool Island::tickContent(double dt) {
     }
     // Кольцо загрузки видно только в капсуле (и её пузыре) и на плитках полки — кадры только там [аудит 05.11: и в баннере, и в
     // уведомлениях крутило 240 кадров в секунду впустую]
-    if ((view_ == View::Compact || (view_ == View::Expanded && page_ == Page::Shelf)) && primary() == Act::Download) {
-        spin_ += dt / std::max(0.2, mo.spin);
-        anim = true;
-    }
-    if (!w_.resting() || !h_.resting() || !bubbleR_.resting() || !bubbleX_.resting() || !hover_.resting() || !press_.resting() || !swipeX_.resting() ||
+    // Indeterminate downloads use a paced timer. A download alone must not keep
+    // the shell rendering at the display's maximum refresh rate.
+    if (!w_.resting() || !h_.resting() || !bubbleR_.resting() || !bubbleX_.resting() || !otherX_.resting() || !otherR_.resting() || !hover_.resting() || !press_.resting() || !swipeX_.resting() ||
         !swipeY_.resting() || !bump_.resting())
         updateHit();
     if (view_ == View::None && isOpen() && h_.resting() && h_.value() < 0.5) {
@@ -1293,7 +1320,7 @@ bool Island::tickWave(double dt) {
 
 void Island::onTimer(UINT_PTR id) {
     HWND hit = inputWindow();
-    if (id != kTimerTick && id != kTimerWave && id != kTimerRecord && id != kTimerDragOut && id != kTimerCaret) KillTimer(hit, id);
+    if (id != kTimerTick && id != kTimerTransfer && id != kTimerWave && id != kTimerRecord && id != kTimerDragOut && id != kTimerCaret) KillTimer(hit, id);
     switch (id) {
     case 14: // kTimerLiveTip (IslandLive.cpp): курсор задержался на кнопке плашки — кадр для подсказки
     case 15: // kTimerLiveToast: сообщению под плашкой пора гаснуть
@@ -1319,7 +1346,7 @@ void Island::onTimer(UINT_PTR id) {
     case kTimerHover:
         // Наведение раскрывает, только если есть что показать; нечего — вырез просто чуть раздаётся под курсором
         if (inside_ && !expanded_ && (view_ == View::Idle || view_ == View::Compact) && !pages().empty())
-            openExpanded(view_ == View::Compact ? pageFor(primary()) : pageFor(Act::None));
+            openExpanded(view_==View::Compact?pageFor(hot_.kind==Hit::Bubble?static_cast<Act>(hot_.index):primary()):pageFor(Act::None));
         // Уведомление под курсором — раскрывается на месте: текст целиком (на iPhone — долгое нажатие), ниже — поле ответа
         // по нажатию. [пользователь 16.11: «навести — станет больше»; раньше — весь список уведомлений]
         if (inside_ && !expanded_ && view_ == View::Banner && !banners_.empty() && banners_.front().kind == BannerKind::Notice) {
@@ -1365,6 +1392,10 @@ void Island::onTimer(UINT_PTR id) {
         invalidate();
         break;
     case kTimerWaveStep: invalidate(); break; // одноразовый — снят выше
+    case kTimerTransfer:
+        if (!spinVisible()) { KillTimer(hit,kTimerTransfer);break; }
+        spin_=GetTickCount64()*.001/std::max(.2,env_.cfg->motion().island.spin);
+        invalidate(); break;
     case kTimerTick:
         if (pruneDownloads()) apply(); // замершая загрузка уходит (тикает, пока она на виду: она и держит часы)
         invalidate();
@@ -1876,14 +1907,18 @@ void Island::showHud(Hud kind, float level, bool muted, const std::wstring& text
     if (HWND hit = inputWindow()) SetTimer(hit, kTimerHud, ms(hold), nullptr);
 }
 
-void Island::powerChanged() {
-    const auto& t = env_.cfg->theme().island;
+void Island::powerChanged(bool baseline) {
     SYSTEM_POWER_STATUS ps{};
     if (!GetSystemPowerStatus(&ps) || ps.BatteryFlag == 128 || ps.BatteryFlag == 255 || ps.BatteryLifePercent > 100) return;
-    const bool ac = ps.ACLineStatus == 1;
-    const int level = ps.BatteryLifePercent;
-    if (t.charging && lastBattery_ >= 0) {
-        if (ac && !acOnline_) {
+    if(ps.ACLineStatus>1) return;
+    batteryChanged(ps.ACLineStatus==1,ps.BatteryLifePercent,baseline);
+}
+
+void Island::batteryChanged(bool ac,int level,bool baseline) {
+    const auto& t=env_.cfg->theme().island;
+    if(level<0 || level>100) return;
+    if (t.enabled && t.charging && !baseline && lastBattery_ >= 0) {
+        if (ac && !acOnline_ && !focus::active(t.focusUntil)) {
             Banner b;
             b.kind = BannerKind::Charging;
             b.level = level / 100.0f;
@@ -1895,6 +1930,10 @@ void Island::powerChanged() {
             b.level = level / 100.0f;
             b.hold = env_.cfg->motion().island.bannerHold; // предупреждение — как уведомление, дольше «Зарядки»: его надо прочесть
             pushBanner(std::move(b));
+        } else if(ac && acOnline_ && level==100 && lastBattery_!=100) {
+            systemEvent({EventSource::Power,IslandEvent::Charged,L"100 %"});
+        } else if(!ac && acOnline_) {
+            systemEvent({EventSource::Power,IslandEvent::Unplugged,std::to_wstring(level)+L" %"});
         }
     }
     acOnline_ = ac;
@@ -1919,34 +1958,7 @@ void Island::privacyChanged() {
 
 void Island::downloadsChanged() {
     if (!svc_.downloads) return;
-    for (const DownloadItem& d : svc_.downloads->take()) testDownload(d);
-}
-
-void Island::testDownload(const DownloadItem& d) {
-    // Одна загрузка — одна плитка (key — от первого временного файла, переименования браузера его не меняют). Закончилась —
-    // плитка прочь и баннер с файлом; отменили — прочь молча; идёт — свежее состояние
-    auto it = std::find_if(downloads_.begin(), downloads_.end(), [&](const DownloadItem& x) { return x.key == d.key; });
-    if (d.done || d.gone) {
-        const bool seen = it != downloads_.end() && downloadShown(*it);
-        if (it != downloads_.end()) downloads_.erase(it);
-        if (d.done && env_.cfg->theme().island.downloads && !d.path.empty()) {
-            Banner b;
-            b.kind = BannerKind::Download;
-            b.title = lang::tr(L"Загрузка завершена");
-            b.text = d.name;
-            b.path = d.path;
-            b.bytes = d.bytes;
-            b.hold = env_.cfg->motion().island.shotHold; // с кнопками — как баннер снимка: дотянуться до них успеть
-            pushBanner(std::move(b));
-        }
-        TLOG("island: download %s '%s' %s", d.done ? "finished" : "gone", narrow(d.name).c_str(), seen ? "" : "(was not shown)");
-    } else if (it != downloads_.end()) {
-        *it = d;
-    } else {
-        downloads_.push_back(d);
-        TLOG("island: download started '%s'", narrow(d.name).c_str());
-    }
-    apply();
+    transferBatch(svc_.downloads->take());
 }
 
 bool Island::tickDownloadTiles(double dt) {
@@ -1954,31 +1966,35 @@ bool Island::tickDownloadTiles(double dt) {
     // полке и без уменьшения движения — иначе сразу)
     const auto& mo = env_.cfg->motion().island;
     const bool shelfShown = view_ == View::Expanded && page_ == Page::Shelf && !reducedMotion();
-    std::vector<DownloadSeen> now;
-    int slot = 0;
-    if (env_.cfg->theme().island.downloads)
-        for (const DownloadItem& d : downloads_)
-            if (downloadShown(d)) now.push_back(DownloadSeen{d.key, d.name, d.bytes, slot++});
-    for (const DownloadSeen& was : downloadsSeen_) {
-        if (std::any_of(now.begin(), now.end(), [&](const DownloadSeen& x) { return x.key == was.key; })) continue;
-        downloadAppear_.erase(was.key);
-        if (!shelfShown) continue;
-        DownloadGhost g{was.name, was.bytes, (float)was.slot};
-        g.fade.setEpsilon(0.002);
-        g.fade.setTarget(0, spring(mo.tileOut));
-        downloadGhosts_.push_back(std::move(g));
+    if(transferTilesDirty_ || shelfShown!=shelfShownLast_) {
+        transferTilesDirty_=false;
+        std::vector<DownloadSeen> now;
+        int slot = 0;
+        if (env_.cfg->theme().island.downloads)
+            for (const DownloadItem& d : downloads_)
+                if (downloadShown(d)) now.push_back(DownloadSeen{d.key, d.name, d.bytes, slot++});
+        for (const DownloadSeen& was : downloadsSeen_) {
+            if (std::any_of(now.begin(), now.end(), [&](const DownloadSeen& x) { return x.key == was.key; })) continue;
+            downloadAppear_.erase(was.key);
+            if (!shelfShown) continue;
+            DownloadGhost g{was.name, was.bytes, (float)was.slot};
+            g.fade.setEpsilon(0.002);
+            g.fade.setTarget(0, spring(mo.tileOut));
+            downloadGhosts_.push_back(std::move(g));
+        }
+        for (const DownloadSeen& d : now) {
+            if (downloadAppear_.count(d.key)) continue;
+            Spring& s = downloadAppear_[d.key];
+            s.setEpsilon(0.002);
+            // Растёт — только та, что появилась на уже открытой полке (вместе с карточкой — проявляется с ней)
+            const bool fresh = shelfShown && shelfShownLast_;
+            s.snap(fresh ? 0.0 : 1.0);
+            s.setTarget(1, spring(mo.tile));
+        }
+        downloadsSeen_ = std::move(now);
+        shelfShownLast_ = shelfShown;
+        if(downloadGhosts_.size()>12) downloadGhosts_.erase(downloadGhosts_.begin(),downloadGhosts_.end()-12);
     }
-    for (const DownloadSeen& d : now) {
-        if (downloadAppear_.count(d.key)) continue;
-        Spring& s = downloadAppear_[d.key];
-        s.setEpsilon(0.002);
-        // Растёт — только та, что появилась на уже открытой полке (вместе с карточкой — проявляется с ней)
-        const bool fresh = shelfShown && shelfShownLast_;
-        s.snap(fresh ? 0.0 : 1.0);
-        s.setTarget(1, spring(mo.tile));
-    }
-    downloadsSeen_ = std::move(now);
-    shelfShownLast_ = shelfShown;
     bool anim = false;
     for (auto& [key, s] : downloadAppear_) anim |= s.step(dt);
     for (auto& g : downloadGhosts_) anim |= g.fade.step(dt);
@@ -1988,7 +2004,11 @@ bool Island::tickDownloadTiles(double dt) {
 
 bool Island::downloadShown(const DownloadItem& d) const {
     if (d.done || d.gone || !d.changedAt || (d.name.empty() && d.bytes == 0)) return false;
-    return (double)(GetTickCount64() - d.changedAt) < env_.cfg->motion().island.downloadStale * 1000.0;
+    const auto& t=env_.cfg->theme().island;
+    if (!t.enabled || !t.downloads || (d.steam && !t.steamDownloads)) return false;
+    const auto now=GetTickCount64();
+    const double stale=env_.cfg->motion().island.downloadStale*1000.0;
+    return now>=d.changedAt && double(now-d.changedAt)<(d.steam?std::max(stale,90000.):stale);
 }
 
 int Island::shownDownloads() const {
@@ -1999,11 +2019,10 @@ int Island::shownDownloads() const {
 bool Island::pruneDownloads() {
     // Не растёт дольше downloadStale — браузер на паузе или закрыт: плитка уходит (файл снова растёт — вернётся с новым ходом)
     const size_t was = downloads_.size();
-    const ULONGLONG now = GetTickCount64();
-    const double stale = env_.cfg->motion().island.downloadStale * 1000.0;
-    downloads_.erase(std::remove_if(downloads_.begin(), downloads_.end(), [&](const DownloadItem& d) { return (double)(now - d.changedAt) >= stale; }),
-                     downloads_.end());
+    std::erase_if(downloads_,[this](const auto& d){return !downloadShown(d);});
     if (downloads_.size() == was) return false;
+    transferTilesDirty_=true;
+    transferIndex_=std::clamp(transferIndex_,0,std::max(0,transferCount()-transferRows));
     TLOG("island: %zu stalled download(s) hidden", was - downloads_.size());
     return true;
 }
@@ -2395,10 +2414,11 @@ void Island::onMouse(UINT msg, POINT p) {
             }
         }
         const Hit now = hitAt(p);
+        if (transferFocus_ && (now.kind==Hit::Transfer || now.kind==Hit::SaveTransfer)) {transferFocus_=0;invalidate();}
         if (!(now == hot_)) {
             hot_ = now;
             for (int i = 0; i < 10; ++i) hotGlow_[i].setTarget(hot_.kind == Hit::Button && hot_.index == i ? 1 : 0, spring(mo.hover));
-            for (int i = 0; i < 4; ++i) tabHot_[i].setTarget(hot_.kind == Hit::Tab && hot_.index == i ? 1 : 0, spring(mo.hover));
+            for (int i=0;i<int(std::size(tabHot_));++i) tabHot_[i].setTarget(hot_.kind == Hit::Tab && hot_.index == i ? 1 : 0, spring(mo.hover));
             clearHot_.setTarget(hot_.kind == Hit::Clear ? 1 : 0, spring(mo.hover));
             startHot_.setTarget(hot_.kind == Hit::Preset ? 1 : 0, spring(mo.hover));
             seekGrow_.setTarget(hot_.kind == Hit::Seek ? 1 : 0, spring(mo.hover));
@@ -2518,6 +2538,10 @@ void Island::onMouse(UINT msg, POINT p) {
     case WM_RBUTTONUP: {
         const Hit h = hitAt(p);
         const POINT screen = toScreen((float)p.x, (float)p.y);
+        if (h.kind == Hit::Transfer || h.kind == Hit::SaveTransfer) {
+            transferMenu(h.index,screen);
+            break;
+        }
         if (h.kind == Hit::Tile) {
             shelfMenu(h.index, screen);
             break;
@@ -2535,6 +2559,7 @@ void Island::onMouse(UINT msg, POINT p) {
         std::vector<MenuItem> items;
         if (t.timer) items.push_back(item(L"Таймер", "timer", [this] { openPage(Page::Timer); }));
         if (t.timer) items.push_back(item(L"Секундомер", "stopwatch", [this] { openStopwatch(); }));
+        if (hasPage(Page::Downloads)) items.push_back(item(L"Загрузки","arrow.down.circle",[this] {openPage(Page::Downloads);}));
         if (t.shelf && !shelf_.empty()) items.push_back(item(L"Полка", "tray.and.arrow.down", [this] { openExpanded(Page::Shelf); }));
         if (t.notifications && !history_.empty()) items.push_back(item(L"Уведомления", "bell", [this] { openExpanded(Page::Notices); }));
         if (!items.empty()) items.push_back(MenuItem::sep());
@@ -2576,6 +2601,9 @@ void Island::onMouse(UINT msg, POINT p) {
             // Ряд шире полки — прокрутка (по нынешней ширине формы: с переключателем страниц она общая на все)
             shelfScroll_ = std::clamp(shelfScroll_ - delta * px(t.tile + t.tileGap), 0.0f, shelfMaxScroll());
             invalidate();
+        } else if (view_ == View::Expanded && page_ == Page::Downloads) {
+            transferWheel_-=delta;
+            if(const int steps=int(transferWheel_)) { transferWheel_-=steps;scrollTransfers(steps); }
         } else if (view_ == View::Expanded && page_ == Page::Notices) {
             const float maxScroll = std::max(0.0f, (float)history_.size() - t.notesRows) * px(t.notesRow);
             noticeScroll_ = std::clamp(noticeScroll_ - delta * px(t.notesRow), 0.0f, maxScroll);
@@ -2642,11 +2670,8 @@ void Island::act(const Hit& h, POINT) {
         if (testMedia_ || testMode()) testActions_ += "open ";
         else if (onOpenApp) onOpenApp(media_.appId);
         break;
-    case Hit::Bubble: {
-        const auto a = activities();
-        openExpanded(a.size() >= 2 ? pageFor(a[1]) : page_);
-        break;
-    }
+    case Hit::Bubble: openExpanded(pageFor(static_cast<Act>(h.index)));break;
+    case Hit::Transfer: case Hit::SaveTransfer: useTransfer(h.index,h.kind==Hit::SaveTransfer);break;
     case Hit::Tab: {
         const auto ps = pages();
         if (h.index >= 0 && h.index < (int)ps.size()) showPage(ps[h.index]);
@@ -2669,7 +2694,13 @@ void Island::act(const Hit& h, POINT) {
         }
         break;
     case Hit::Clear:
-        if (page_ == Page::Shelf) {
+        if(page_==Page::Downloads) {
+            finished_.clear();
+            unseen_&=~(1<<int(Page::Downloads));
+            transferFocus_=transferIndex_=0;transferWheel_=0;
+            textCache_.clear();widthCache_.clear();
+            apply();
+        } else if (page_ == Page::Shelf) {
             if (testMode() || testMedia_) testActions_ += "clear ";
             shelfAction(5);
         } else if (page_ == Page::Notices) {
@@ -2704,6 +2735,13 @@ void Island::act(const Hit& h, POINT) {
         case BannerKind::Download:
             if (testMode()) testActions_ += "open ";
             else if (!b.path.empty()) openShellPath(b.path);
+            break;
+        case BannerKind::Device:
+            if(testMode()) testActions_+="device ";
+            else openShellPath(b.source==EventSource::Audio?L"ms-settings:sound":
+                               b.source==EventSource::Network?L"ms-settings:network":
+                               b.source==EventSource::Power?L"ms-settings:powersleep":
+                               b.source==EventSource::Usb?L"ms-settings:usb":L"ms-settings:bluetooth");
             break;
         case BannerKind::TimerDone:
             dismissBanner();
@@ -2884,6 +2922,10 @@ bool Island::onKeyMsg(UINT msg, WPARAM wp) {
     case VK_RIGHT:
         flipPage(wp == VK_RIGHT ? 1 : -1);
         return true;
+    case VK_UP:
+    case VK_DOWN:
+    case VK_RETURN:
+        return transferKey(UINT(wp));
     case VK_SPACE:
         if (page_ == Page::Media) mediaCommand(1);
         return true;
@@ -3072,7 +3114,7 @@ void Island::onHide() {
     press_.snap(0);
     layers_.clear();
     if (HWND hit = inputWindow())
-        for (UINT_PTR id : {kTimerHover, kTimerLeave, kTimerWave, kTimerWaveStep, kTimerTick, kTimerHud}) KillTimer(hit, id);
+        for (UINT_PTR id : {kTimerHover, kTimerLeave, kTimerWave, kTimerWaveStep, kTimerTick, kTimerTransfer, kTimerHud}) KillTimer(hit, id);
     if (svc_.spectrum) svc_.spectrum->setActive(false);
     gap_ = -1;
     updateGap();

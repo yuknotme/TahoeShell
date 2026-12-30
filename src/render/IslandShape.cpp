@@ -15,6 +15,7 @@ struct alignas(16) IslandCB {
     float body[4];
     float corner[4];
     float bubble[4];
+    float other[4];
     float shadow[4];
     float fill[4];
     float rim[4];
@@ -104,6 +105,8 @@ void IslandShape::draw(ID3D11RenderTargetView* rtv, UINT width, UINT height, con
     memcpy(cb.body, body, sizeof(body));
     memcpy(cb.corner, corner, sizeof(corner));
     memcpy(cb.bubble, bubble, sizeof(bubble));
+    const float other[4]={p.otherX,p.otherY,p.otherR,p.goo};
+    memcpy(cb.other,other,sizeof(other));
     memcpy(cb.shadow, shadow, sizeof(shadow));
     memcpy(cb.fill, fill, sizeof(fill));
     memcpy(cb.rim, rim, sizeof(rim));

@@ -1,5 +1,5 @@
 #pragma once
-#include "common.h"
+#include "core/Transfer.h"
 
 #include <map>
 #include <thread>
@@ -8,15 +8,6 @@ namespace tahoe {
 
 // Загрузка в папке «Загрузки»: браузер пишет временный файл (.crdownload, .part…), растущий; закончил — переименовал в
 // настоящее имя. Сколько всего, браузер не сообщает — известно только, сколько уже скачано
-struct DownloadItem {
-    std::wstring key;       // кто это: временный файл, каким его увидели впервые (переименования браузера — та же загрузка)
-    std::wstring name;      // имя, которое будет у файла (пусто — ещё неизвестно: у Chrome вначале «Unconfirmed 123»)
-    std::wstring path;      // итоговый путь (когда закончилась)
-    uint64_t bytes = 0;
-    ULONGLONG changedAt = 0; // когда файл последний раз рос (GetTickCount64; 0 — не рос при нас: хвост прошлой загрузки)
-    bool done = false;      // закончилась: настоящий файл на месте
-    bool gone = false;      // временного файла нет, настоящего тоже — отменили
-};
 
 // Папка «Загрузки» — ReadDirectoryChangesW в своём потоке (без опроса). Что идёт, решают не события по одному (браузеры
 // переименовывают файлы цепочками: «Unconfirmed 123.crdownload» → «Имя.exe.crdownload» → «Имя.exe»; Firefox заранее кладёт
@@ -26,6 +17,7 @@ struct DownloadItem {
 // Изменения — WM_APP_DOWNLOAD окну notify
 class DownloadWatcher {
 public:
+    ~DownloadWatcher(){stop();}
     void start(HWND notify);
     void stop();
     std::vector<DownloadItem> take();
@@ -34,16 +26,19 @@ public:
     // Самопроверка: та же логика на своей папке, без потока — события подаёт сама
     void testStart(const std::wstring& dir);
     void testChange(DWORD action, const std::wstring& name);
-    void testRescan() { rescan(); }
+    void testRescan(bool delta=false) { rescan(false,delta); }
+    void watchFolder(HWND notify,const std::wstring& dir);
+    bool ready() const {return ready_.load();}
 
 private:
     struct Track {
         DownloadItem item;
+        TransferRate rate;
         ULONGLONG firstSeen = 0;
     };
     void worker();
     void onChange(DWORD action, const std::wstring& name);
-    void rescan(bool initial = false);
+    void rescan(bool initial = false, bool changedOnly=false);
     void publish(const DownloadItem& item);
 
     HWND notify_ = nullptr;
@@ -55,8 +50,10 @@ private:
     bool posted_ = false;
     std::map<std::wstring, Track> known_;         // временные файлы на прошлом прочтении (ключ — путь строчными)
     std::map<std::wstring, std::wstring> renames_; // переименования с прошлого прочтения: старый путь → новый (строчными)
+    std::map<std::wstring, std::wstring> touched_;
+    std::atomic<bool> ready_=false;
+    bool overflow_=false;
     std::wstring renamedFrom_;                     // FILE_ACTION_RENAMED_OLD_NAME ждёт своего NEW_NAME
-    std::map<std::wstring, ULONGLONG> sent_;       // когда последний раз сообщали о ходе (не чаще 4 раз в секунду)
 };
 
 // Камера — события Media Foundation о видеопотоках. Резерв для устройств без Frame Server — CapabilityAccessManager.

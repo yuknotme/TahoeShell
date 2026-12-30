@@ -5171,7 +5171,7 @@ void App::startSelfTest() {
         d.name = L"file.zip";
         d.bytes = 12u << 20;
         d.changedAt = GetTickCount64();
-        island_.testDownload(d);
+        island_.downloadProgress(d);
     }});
     S.push_back({800, [=]() mutable {
         check(island_.view() == Island::View::Compact, "a download in progress shows in the notch");
@@ -5194,7 +5194,7 @@ void App::startSelfTest() {
         d.path = opts_.configDir + L"\\theme.json";
         d.bytes = 12u << 20;
         d.done = true;
-        island_.testDownload(d);
+        island_.downloadProgress(d);
     }});
     S.push_back({900, [=]() mutable {
         check(island_.view() == Island::View::Banner, "a finished download shows a banner");
@@ -5996,7 +5996,7 @@ void App::startSelfTest() {
             d.name = L"paused.iso";
             d.bytes = 1u << 20;
             d.changedAt = GetTickCount64() - (ULONGLONG)(cfg_.motion().island.downloadStale * 1000) - 1000;
-            island_.testDownload(d);
+            island_.downloadProgress(d);
             check(island_.testShownDownloads() == 0, "downloads: a download that stopped growing is not shown");
             island_.testReset();
             std::error_code ec;

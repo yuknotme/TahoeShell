@@ -202,8 +202,8 @@ void DeviceLists::worker() {
             // каждое такое сканирование будило бы окно зря)
             if (readWifi(false)) PostMessageW(notify_, WM_APP_DEVICES, WiFi, 0);
         }
-        if (want & (1 << Bluetooth)) {
-            readBluetooth();
+        if (want & ((1 << UsbDevices) | (1 << Gamepads))) readAccessories(want);
+        if ((want & (1 << Bluetooth)) && readBluetooth()) {
             PostMessageW(notify_, WM_APP_DEVICES, Bluetooth, 0);
         }
         if (want & (1 << Audio)) {
@@ -271,7 +271,7 @@ bool DeviceLists::readWifi(bool scan) {
     return changed;
 }
 
-void DeviceLists::readBluetooth() {
+bool DeviceLists::readBluetooth() {
     std::vector<BluetoothDevice> out;
     BLUETOOTH_DEVICE_SEARCH_PARAMS p{sizeof(p)};
     p.fReturnAuthenticated = TRUE;
@@ -292,15 +292,16 @@ void DeviceLists::readBluetooth() {
             swprintf_s(addr, L"%02X:%02X:%02X:%02X:%02X:%02X", b[5], b[4], b[3], b[2], b[1], b[0]);
             d.address = addr;
             d.lastUsed = formatTime(info.stLastUsed);
-            if (!d.name.empty() && std::none_of(out.begin(), out.end(), [&](const BluetoothDevice& x) { return x.name == d.name; }))
+            if (!d.name.empty() && std::none_of(out.begin(), out.end(), [&](const BluetoothDevice& x) { return x.address == d.address; }))
                 out.push_back(d);
             info = BLUETOOTH_DEVICE_INFO{sizeof(info)};
         } while (BluetoothFindNextDevice(f, &info));
         BluetoothFindDeviceClose(f);
-    }
+    } else if(GetLastError()!=ERROR_NO_MORE_ITEMS && GetLastError()!=ERROR_NO_MORE_FILES) return false;
     std::stable_sort(out.begin(), out.end(), [](const BluetoothDevice& a, const BluetoothDevice& b) { return a.connected && !b.connected; });
     std::lock_guard lock(mutex_);
     bt_ = std::move(out);
+    return true;
 }
 
 void DeviceLists::readOutputs() {

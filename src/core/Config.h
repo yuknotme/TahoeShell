@@ -737,6 +737,9 @@ struct IslandTheme {
     // Ответ из острова (в тосте есть поле «Ответить», у программы активатор — Telegram Desktop): первое нажатие на баннер —
     // поле ответа, второе — открыть чат; выключено — нажатие сразу открывает программу
     bool notifyReply = true;
+    bool showThird=true, downloadHistory=true, downloadSpeed=true, steamDownloads=false;
+    bool audioEvents=true, networkEvents=true, usbEvents=false, bluetoothEvents=false, gamepadEvents=false;
+    std::string priority="auto";
     int64_t focusUntil = 0; // 0 — выключен, -1 — до отмены, иначе UTC в секундах (core/Focus.h)
     // Замена системного: баннеры уведомлений Windows выключаются у программ (ShowBanner = 0, с откатом), клавиши громкости
     // и музыки обрабатывает оболочка — индикатор громкости и медиа-панель Windows не появляются

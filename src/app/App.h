@@ -18,6 +18,7 @@
 #include "platform/MediaService.h"
 #include "platform/NativeMenus.h"
 #include "platform/DeviceLists.h"
+#include "platform/SteamTransfers.h"
 #include "platform/SystemStats.h"
 #include "platform/ClipboardHistory.h"
 #include "platform/SearchService.h"
@@ -252,6 +253,10 @@ private:
     void showVolumeHud();
     MenuBar* primaryBar() const;                   // строка меню основного монитора
     MenuBar* barFor(HMONITOR monitor) const;       // строка меню монитора (нет — основная)
+    IslandEvents islandEvents_;
+    void syncEventSources();
+    void collectAccessories();
+    void sendIslandEvent(EventSource s,DeviceNames now);
     void syncIslandServices();                     // источники «Острова» (уведомления, загрузки, микрофон) — по настройкам
     void syncBannerOverride();                      // замена баннеров только после успешного чтения
     void keyboardChanged(WPARAM what);             // Caps Lock или, может быть, раскладка (WM_APP_KEYBOARD)
@@ -416,6 +421,8 @@ private:
     AudioService audio_;
     AudioSpectrum spectrum_;                             // звук по частотам для волны «Острова»
     NotificationService notices_;                        // уведомления Windows для «Острова»
+    SteamTransfers steamTransfers_;
+    bool steamOn_=false;
     DownloadWatcher downloadWatch_;                      // папка «Загрузки» для «Острова»
     PrivacyWatcher privacyWatch_;                        // микрофон и камера для «Острова»
     bool noticesOn_ = false, downloadsOn_ = false, privacyOn_ = false, bannersOn_ = false;

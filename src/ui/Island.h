@@ -2,6 +2,7 @@
 #include "platform/AudioSpectrum.h"
 #include "platform/IconLoader.h"
 #include "platform/IslandSources.h"
+#include "core/IslandEvents.h"
 #include "platform/MediaService.h"
 #include "platform/NotificationService.h"
 #include "platform/ShelfImage.h"
@@ -31,9 +32,9 @@ namespace tahoe {
 class Island : public GlassPopup {
 public:
     enum class View { None, Idle, Compact, Hud, Banner, Expanded, Drop, Capture };
-    enum class Page { Media, Shelf, Notices, Timer };
+    enum class Page { Media, Shelf, Notices, Timer, Downloads };
     enum class Hud { Volume, Brightness, Layout, CapsLock, Info }; // Info — значок и подпись («Текст скопирован», «Скопировано»)
-    enum class BannerKind { Notice, Track, Download, Screenshot, Charging, LowBattery, TimerDone, Shelf };
+    enum class BannerKind { Notice, Track, Download, Screenshot, Charging, LowBattery, TimerDone, Shelf, Device };
     enum class Act { None, Media, Timer, Stopwatch, Download, Privacy };
 
     struct Services {
@@ -64,8 +65,13 @@ public:
     void noticesChanged();
     void clearNotifications(bool preserveDraft=false);
     void downloadsChanged();
+    void transferBatch(std::vector<DownloadItem> batch);
+    void downloadProgress(const DownloadItem& item);
+    void resetDownloads(bool all=true);
     void privacyChanged();
-    void powerChanged();
+    void powerChanged(bool baseline=false);
+    void systemEvent(const IslandEvent& event);
+    void clearSystemEvents(unsigned keepMask=0);
     // icon — значок сообщения (Hud::Info): «Скопировано» — копия, «Сохранено» — папка
     void showHud(Hud kind, float level, bool muted, const std::wstring& text, IslandIcon icon = IslandIcon::TextScan);
     // ours — свой снимок (ui/CaptureOverlay): путь как есть, подпись — куда сохранён; иначе — снимок «Ножниц»
@@ -196,7 +202,6 @@ public:
     void testReloadShelf();
     bool testShelfThumbnail() const { return !shelf_.empty() && shelf_.back().icon.Get(); }
     void testTimer(double seconds);
-    void testDownload(const DownloadItem& d);
     void testCharging(float level);                // баннер «Зарядка» (как при подключении питания)
     int testShownDownloads() const { return shownDownloads(); }
     void enableSelfTest() { testMode_ = true; }     // даже если раздел не посылает событий мыши
@@ -242,6 +247,8 @@ protected:
 private:
     friend class IslandDropTarget;
     friend struct IslandTestPeer;
+    friend struct IslandActivityPeer;
+    void batteryChanged(bool ac,int level,bool baseline);
     float privacySpace() const;
     void drawPrivacy(ID2D1DeviceContext* d2d, float right, float cy, float alpha);
     // ── геометрия и виды ──
@@ -261,6 +268,9 @@ private:
     };
     struct Banner {
         BannerKind kind = BannerKind::Notice;
+        EventSource source=EventSource::Power;
+        bool connected=true;
+        ULONGLONG received=0;
         int id = 0;
         Notice notice;             // уведомление
         int count = 1;             // сколько уведомлений программы сгруппировано
@@ -293,7 +303,7 @@ private:
         bool placed = false;
     };
     struct Hit {                   // что под курсором
-        enum Kind { None, Body, Tab, Clear, Button, Seek, Tile, TileClose, ShelfArrow, Row, RowClose, Banner, Bubble, Preset, Ruler, Thumb, Art, Field } kind = None;
+        enum Kind { None, Body, Tab, Clear, Button, Seek, Tile, TileClose, ShelfArrow, Row, RowClose, Banner, Bubble, Preset, Ruler, Thumb, Art, Field, Transfer, SaveTransfer } kind = None;
         int index = 0;
         bool operator==(const Hit& o) const { return kind == o.kind && index == o.index; }
     };
@@ -335,7 +345,17 @@ private:
     const SpringParams& spring(const SpringParams& normal) const;
 
     // ── активности и страницы ──
-    std::vector<Act> activities() const; // по важности
+    struct Activities {
+        std::array<Act,3> values{};
+        unsigned count=0;
+        void push_back(Act v) { if(count<values.size()) values[count++]=v; }
+        unsigned size() const { return count; }
+        bool empty() const { return !count; }
+        Act front() const { return values.front(); }
+        Act operator[](size_t i) const { return i<count?values[i]:Act::None; }
+    };
+    Activities activities() const;
+    RectF satellite(bool left) const;
     Act primary() const;
     bool mediaActive() const;
     double timerRemaining() const;
@@ -365,7 +385,7 @@ private:
     void drawLayer(ID2D1DeviceContext* d2d, Layer& l);
     void drawLayerContent(ID2D1DeviceContext* d2d, const Layer& l, const RectF& r, float q);
     void drawCompact(ID2D1DeviceContext* d2d, const RectF& s, float q);
-    void drawBubble(ID2D1DeviceContext* d2d, float q);
+    void drawBubble(ID2D1DeviceContext* d2d, bool left);
     void drawHudView(ID2D1DeviceContext* d2d, const RectF& s, float q, int kind);
     void drawBanner(ID2D1DeviceContext* d2d, const RectF& r, float q, int id);
     void drawExpanded(ID2D1DeviceContext* d2d, const RectF& r, float q, Page page);
@@ -578,14 +598,14 @@ private:
 
     Spring w_{0}, h_{0}, radius_{0};
     Spring hover_{0}, press_{0}, magnet_{0}, swipeX_{0}, swipeY_{0};
-    Spring bubbleR_{0}, bubbleX_{0};
+    Spring bubbleR_{0}, bubbleX_{0}, otherR_{0}, otherX_{0};
     Spring seekGrow_{0}, artFade_{1};
     Spring hudLevel_{0};           // полоска громкости едет к новому уровню
     Spring bump_{0};               // «толчок» (ещё одно уведомление той же программы): вырез на миг раздаётся
     Spring hotGlow_[10];
     Spring tabX_{0};               // «таблетка» переключателя: номер выбранной страницы (едет пружиной)
     Spring tabN_{0};               // сколько сегментов (дорожка меняет ширину плавно)
-    Spring tabHot_[4];             // подсветка сегмента под курсором
+    Spring tabHot_[5];             // подсветка сегмента под курсором
     Spring clearHot_{0};           // «Очистить» под курсором: стекло проявляется, текст белеет
     Spring shelfArrow_[2];         // «‹ ›» у краёв полки: видны, пока курсор над полкой, а с той стороны есть спрятанные плитки
     Spring header_{0};             // шапка есть (0…1): содержимое страницы опускается вместе с формой
@@ -747,6 +767,24 @@ private:
     // Загрузки, приватность, питание
     std::vector<DownloadItem> downloads_;  // идут (готовые и отменённые — сразу прочь)
     // Загрузка на виду: растёт (не дольше downloadStale назад) и есть что показать — имя или байты
+    static constexpr int transferRows=3;
+    static constexpr float transferLine=55;
+    std::deque<DownloadItem> finished_;
+    int transferSeq_=0, transferIndex_=0,transferFocus_=0;
+    float transferWheel_=0;
+    int transferCount() const;
+    int nextTransferId();
+    const DownloadItem* transferAt(int index) const;
+    const DownloadItem* transferById(int id) const;
+    TransferSummary transferSummary() const;
+    bool spinVisible() const;
+    bool scrollTransfers(int delta);
+    bool transferKey(UINT key);
+    RectF transferRow(RectF r,int offset) const;
+    Hit transferHit(RectF r,POINT point) const;
+    void drawTransfers(ID2D1DeviceContext* d2d,RectF r,float q);
+    void useTransfer(int id,bool shelf);
+    void transferMenu(int id,POINT screen);
     bool downloadShown(const DownloadItem& d) const;
     int shownDownloads() const;
     bool pruneDownloads(); // замершие — прочь (true — что-то убрали)
@@ -837,6 +875,7 @@ private:
     std::map<std::wstring, Spring> downloadAppear_;
     std::vector<DownloadGhost> downloadGhosts_;
     std::vector<DownloadSeen> downloadsSeen_;
+    bool transferTilesDirty_=true;
     bool shelfShownLast_ = false; // полка была открыта в прошлом кадре
     bool tickDownloadTiles(double dt);
     std::vector<RowGhost> rowGhosts_;

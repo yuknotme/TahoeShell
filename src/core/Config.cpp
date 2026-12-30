@@ -988,13 +988,22 @@ bool Config::load(const std::wstring& dir) {
             for (auto [key, ptr] : std::initializer_list<std::pair<const char*, bool*>>{
                      {"media", &i.media}, {"notifications", &i.notifications}, {"notifyPreview", &i.notifyPreview}, {"notifyReply", &i.notifyReply}, {"shelf", &i.shelf},
                      {"shelfPersist", &i.shelfPersist}, {"timer", &i.timer}, {"hudVolume", &i.hudVolume}, {"hudKeyboard", &i.hudKeyboard},
+                     {"showThird",&i.showThird}, {"downloadHistory",&i.downloadHistory}, {"downloadSpeed",&i.downloadSpeed},
+                     {"audioEvents",&i.audioEvents}, {"networkEvents",&i.networkEvents},
                      {"downloads", &i.downloads}, {"screenshots", &i.screenshots}, {"charging", &i.charging}, {"privacy", &i.privacy},
                      {"split", &i.split}, {"sounds", &i.sounds}, {"peekOnTrackChange", &i.peekOnTrackChange},
                      {"replaceBanners", &i.replaceBanners}, {"replaceVolumeOsd", &i.replaceVolumeOsd}, {"captureKeys", &i.captureKeys},
                      {"captureCursor", &i.captureCursor}, {"captureLoupe", &i.captureLoupe},
                      {"recordAudio", &i.recordAudio}, {"recordMic", &i.recordMic}})
                 readB(is[key], *ptr);
-            i.focusUntil = focus::parse(is["focusUntil"].num());
+        auto optIn=[&](const char* key){return is[key].type()==Json::Type::Bool && is[key].boolean();};
+        i.steamDownloads=optIn("steamDownloads");
+        i.usbEvents=optIn("usbEvents");
+        i.bluetoothEvents=optIn("bluetoothEvents");
+        i.gamepadEvents=optIn("gamepadEvents");
+        i.priority=is["priority"].str("auto");
+        if (i.priority!="timer" && i.priority!="media" && i.priority!="download") i.priority="auto";
+        i.focusUntil = focus::parse(is["focusUntil"].num());
             if (is["notifyBlocked"].isArray())
                 for (const Json& a : is["notifyBlocked"].items())
                     if (a.isString()) i.notifyBlocked.push_back(widen(a.str()));

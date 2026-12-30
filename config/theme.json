@@ -275,7 +275,10 @@
     "notifyReply": true,         // ответ из острова: первое нажатие на уведомление — поле ответа (если программа его даёт), второе — чат
     "media": true, "notifications": true, "notifyPreview": true, "shelf": true, "shelfPersist": true, "timer": true,
     "hudVolume": true, "hudKeyboard": true, "downloads": true, "screenshots": true, "charging": true, "privacy": true,
-    "split": true, "sounds": true, "peekOnTrackChange": true,
+    "split": true, "showThird": true, "priority": "auto",
+    "downloadHistory": true, "downloadSpeed": true, "steamDownloads": false,
+    "audioEvents": true, "networkEvents": true, "usbEvents": false, "bluetoothEvents": false, "gamepadEvents": false,
+    "sounds": true, "peekOnTrackChange": true,
     "focusUntil": 0,             // без баннеров острова до указанного времени UTC в секундах (-1 до отмены). История остаётся
     "replaceBanners": true,      // баннеры Windows у программ выключаются (ShowBanner = 0), при выходе — как было
     "replaceVolumeOsd": true,    // клавиши громкости и музыки — оболочке: индикатор и медиа-панель Windows не появляются

@@ -29,6 +29,7 @@
 
 #include <filesystem>
 #include <wtsapi32.h>
+#include <dbt.h>
 
 namespace tahoe {
 
@@ -62,6 +63,7 @@ constexpr UINT_PTR kTimerCapturePrune = 46;
 constexpr UINT_PTR kTimerLayoutLabel = 47; // выбор из меню асинхронный, приложение вправе отказать
 constexpr UINT_PTR kTimerDisplays = 48;
 constexpr UINT_PTR kTimerUserFile = 49;
+constexpr UINT_PTR kTimerAttached=65,kTimerAttachedLate=66;
 constexpr UINT kDisplaySettleMs = 160; // пачка WM_DISPLAYCHANGE / WM_DPICHANGED при выходе из игры
 constexpr UINT kAppBarCheckMs = 1500;
 // Свёрнутое мимо Dock окно получает миниатюру-заглушку не сразу: свёрнутое у нас за это время получит настоящую
@@ -1554,6 +1556,7 @@ void App::shutdown() {
     spectrum_.stop();
     notices_.stop();
     downloadWatch_.stop();
+    steamTransfers_.stop();
     privacyWatch_.stop();
     media_.stop();
     net_.stop();
@@ -2620,11 +2623,54 @@ void App::syncBannerOverride() {
     bannersOn_ = enabled;
 }
 
+void App::sendIslandEvent(EventSource s,DeviceNames now) {
+    if(sessionLocked_ || quitting_ || !islandEvents_.wants(s)) return;
+    if(auto event=islandEvents_.update(s,std::move(now))) island_.systemEvent(*event);
+}
+
+void App::collectAccessories() {
+    if(sessionLocked_ || quitting_) return;
+    if(islandEvents_.wants(EventSource::Bluetooth)) devices_.request(DeviceLists::Bluetooth);
+    if(islandEvents_.wants(EventSource::Usb)) devices_.request(DeviceLists::UsbDevices);
+    if(islandEvents_.wants(EventSource::Gamepad)) devices_.request(DeviceLists::Gamepads);
+}
+
+void App::syncEventSources() {
+    const auto& t=cfg_.theme().island;
+    unsigned mask=0;
+    if(!sessionLocked_ && !quitting_ && systemTouchAllowed() && t.enabled) {
+        if(t.audioEvents) mask|=sourceBit(EventSource::Audio);
+        if(t.networkEvents) mask|=sourceBit(EventSource::Network);
+        if(t.usbEvents) mask|=sourceBit(EventSource::Usb);
+        if(t.bluetoothEvents) mask|=sourceBit(EventSource::Bluetooth);
+        if(t.gamepadEvents) mask|=sourceBit(EventSource::Gamepad);
+        if(t.charging) mask|=sourceBit(EventSource::Power);
+    }
+    const bool audio=islandEvents_.wants(EventSource::Audio);
+    const bool network=islandEvents_.wants(EventSource::Network);
+    const bool power=islandEvents_.wants(EventSource::Power);
+    if(!islandEvents_.configure(mask)) return;
+    island_.clearSystemEvents(mask);
+    if(!mask) {
+        KillTimer(wnd_,kTimerAttached);
+        KillTimer(wnd_,kTimerAttachedLate);
+        return;
+    }
+    if(!audio && t.audioEvents) {
+        const auto name=audio_.deviceName();
+        sendIslandEvent(EventSource::Audio,name.empty()?DeviceNames{}:DeviceNames{{name,name}});
+    }
+    if(!network && t.networkEvents) net_.refresh();
+    if(!power && t.charging) island_.powerChanged(true);
+    collectAccessories();
+}
+
 void App::syncIslandServices() {
+    syncEventSources();
     // Источники «Острова» работают, только пока их функции включены
     const auto& t = cfg_.theme().island;
     // Живая проверка (--island-demo): уведомления и загрузки — только пример, настоящие (личные) не читаются
-    const bool notices = !sessionLocked_ && t.enabled && t.notifications && !opts_.islandDemo && systemTouchAllowed(), downloads = t.enabled && t.downloads && !opts_.islandDemo,
+    const bool notices = !sessionLocked_ && t.enabled && t.notifications && !opts_.islandDemo && systemTouchAllowed(), downloads = !sessionLocked_ && t.enabled && t.downloads && !opts_.islandDemo && systemTouchAllowed(),
                privacy = (t.enabled && t.privacy) || cfg_.theme().menuBar.showPrivacy;
     notices_.setPictureMax((UINT)std::clamp(t.noticePictureMax, 16.0f, (float)kNoticeMaxSide));
     if (notices && !noticesOn_) notices_.start(wnd_, cfg_.motion().island.notifyPoll);
@@ -2636,8 +2682,12 @@ void App::syncIslandServices() {
     // Баннеры Windows выключены — их появление больше не будит сверку списка: сверка чаще (другого события у программы без
     // пакета нет — docs/architecture.md → «Остров»)
     if (notices) notices_.setPoll(notices && t.replaceBanners && systemTouchAllowed() ? cfg_.motion().island.notifyPollFast : cfg_.motion().island.notifyPoll);
+    const bool steam=downloads && t.steamDownloads;
+    if (steam && !steamOn_) steamTransfers_.start(wnd_);
+    if (!steam && steamOn_) steamTransfers_.stop();
+    steamOn_=steam;
     if (downloads && !downloadsOn_) downloadWatch_.start(wnd_);
-    if (!downloads && downloadsOn_) downloadWatch_.stop();
+    if (!downloads && downloadsOn_) {downloadWatch_.stop();island_.resetDownloads();}
     if (privacy && !privacyOn_) privacyWatch_.start(wnd_);
     if (!privacy && privacyOn_) {
         privacyWatch_.stop();
@@ -2996,6 +3046,10 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (wp == 2) {
             audio_.attachDefault();
+            if(islandEvents_.wants(EventSource::Audio)) {
+                auto name=audio_.deviceName();
+                sendIslandEvent(EventSource::Audio,name.empty()?DeviceNames{}:DeviceNames{{name,name}});
+            }
             spectrum_.deviceChanged();
             // attachDefault забыл громкости программ прежнего устройства: открытая панель «Звук» показывала их строки
             // дальше, а ползунки ничего не меняли — список заново
@@ -3037,7 +3091,10 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case WM_APP_DOWNLOAD:
-        island_.downloadsChanged();
+        if (downloadsOn_ && !sessionLocked_ && !quitting_) {
+            if(wp==1 && steamOn_) island_.transferBatch(steamTransfers_.take());
+            if(!wp) island_.downloadsChanged();
+        }
         return 0;
     case WM_APP_PRIVACY: {
         const auto usage = privacyWatch_.state();
@@ -3083,6 +3140,17 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         for (auto& b : bars_) b->controlsChanged(); // «Исполняется», «Звук» «во время использования» — появляются, пока играет
         return 0;
     case WM_APP_RADIO:
+        if(islandEvents_.wants(EventSource::Network) || islandEvents_.wants(EventSource::Bluetooth)) {
+            auto net=net_.state();
+            DeviceNames current;
+            if(net.online) {
+                if(net.ethernetUp()) current.emplace(L"eth",L"Ethernet");
+                else if(!net.ssid.empty()) current.emplace(L"wifi:"+net.ssid,net.ssid);
+                else current.emplace(L"online",lang::tr(L"Интернет"));
+            }
+            sendIslandEvent(EventSource::Network,std::move(current));
+            if(islandEvents_.wants(EventSource::Bluetooth)) SetTimer(wnd_,kTimerAttached,650,nullptr);
+        }
         controlsStateChanged(); // Wi-Fi/Bluetooth включили — плитки, открытая панель и строка меню обновляются
         return 0;
     case WM_APP_BRIGHTNESS:
@@ -3093,16 +3161,35 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         if (wp==PBT_APMSUSPEND && captureState_==CaptureState::Recording) stopRecording();
         if (wp == PBT_APMPOWERSTATUSCHANGE) {
             controlsStateChanged(); // заряд, питание от сети — «Аккумулятор»
-            island_.powerChanged(); // подключили зарядку, заряд кончается — баннер острова
+            if(islandEvents_.wants(EventSource::Power)) island_.powerChanged(); // подключили зарядку, заряд кончается — баннер острова
         }
         if (wp == PBT_APMRESUMEAUTOMATIC) {
             InputHooks::get().reinstall(); // Windows могла молча снять хуки клавиатуры и мыши (не уложились во время при пробуждении)
             brightness_.reprobe(); // после сна монитор отвечает на DDC/CI заново
             SetTimer(wnd_, kTimerAppBarCheck, kAppBarCheckMs, nullptr);
             island_.keepOnTop("resume");
+            if(islandEvents_.wants(EventSource::Power)) island_.powerChanged(true);
+            collectAccessories();
         }
         return TRUE;
+    case WM_DEVICECHANGE:
+        if((wp==DBT_DEVNODES_CHANGED || wp==DBT_DEVICEARRIVAL || wp==DBT_DEVICEREMOVECOMPLETE) &&
+           (islandEvents_.wants(EventSource::Usb) || islandEvents_.wants(EventSource::Gamepad) || islandEvents_.wants(EventSource::Bluetooth))) {
+            SetTimer(wnd_,kTimerAttached,550,nullptr);
+            SetTimer(wnd_,kTimerAttachedLate,2500,nullptr); // драйвер и XInput могут появиться позже USB
+        }
+        break;
     case WM_APP_DEVICES:
+        if(wp==DeviceLists::UsbDevices) {
+            if(lp&2) sendIslandEvent(EventSource::Gamepad,devices_.accessories(DeviceLists::Gamepads));
+            if(lp&1) sendIslandEvent(EventSource::Usb,devices_.accessories(DeviceLists::UsbDevices));
+            return 0;
+        }
+        if(wp==DeviceLists::Bluetooth && islandEvents_.wants(EventSource::Bluetooth)) {
+            DeviceNames paired;
+            for(const auto& d:devices_.bluetooth()) if(d.connected) paired.emplace(d.address,d.name);
+            sendIslandEvent(EventSource::Bluetooth,std::move(paired));
+        }
         cc_.devicesChanged();
         return 0;
     case WM_APP_NATIVEMENU:
@@ -3164,6 +3251,11 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == kHotkeyIsland) island_.toggleFromKeyboard();
         return 0;
     case WM_TIMER:
+        if(wp==kTimerAttached || wp==kTimerAttachedLate) {
+            KillTimer(wnd_,wp);
+            collectAccessories();
+            return 0;
+        }
         if (captures_.takePruneTimer(wp)) {
             if (!quitting_) updateLayers();
             return 0;
@@ -3389,7 +3481,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
                     d.name = L"Tahoe.zip";
                     d.bytes = 34u << 20;
                     d.changedAt = GetTickCount64();
-                    island_.testDownload(d);
+                    island_.downloadProgress(d);
                 }
                 if (v == L"download-done") { // загрузка закончилась — баннер с файлом
                     DownloadItem d;
@@ -3398,7 +3490,7 @@ LRESULT App::onMessage(UINT msg, WPARAM wp, LPARAM lp) {
                     d.bytes = 34u << 20;
                     d.done = true;
                     d.path = exe;
-                    island_.testDownload(d);
+                    island_.downloadProgress(d);
                 }
                 if (v == L"charging") island_.testCharging(0.64f);
                 // Готовый снимок: миниатюра — из --island-art (любая картинка), подпись — как у настоящего («Сохранён в …»)

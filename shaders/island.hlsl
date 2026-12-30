@@ -13,6 +13,7 @@ cbuffer IslandCB : register(b0)
     float4 body;       // середина x, ширина, высота (низ, px от верха экрана), сдвиг вниз всего острова (px)
     float4 corner;     // радиус нижних углов, показатель суперэллипса, ширина «плеч», —
     float4 bubble;     // круг: x, y (px поверхности), радиус (0 — нет), ширина перемычки
+    float4 other;      // вторая боковая активность
     float4 shadow;     // непрозрачность, сигма (px), сдвиг вниз (px), —
     float4 fill;       // цвет (rgb), непрозрачность всего острова
     float4 rim;        // кромка: непрозрачность, ширина (px), —, —
@@ -63,7 +64,8 @@ float4 PSMain(VSOut i) : SV_Target
     float n = detached ? lerp(2.0, corner.y, saturate((min(w, h) * 0.5 - r) / 4.0)) : corner.y;
     float dBody = h > 0.25 ? sdSuperRect(p - c, half_, r, n) : 1e4;
     float dCircle = bubble.z > 0.25 ? length(p - bubble.xy) - bubble.z : 1e4;
-    float dShape = smin(dBody, dCircle, bubble.w);
+    float dOther = other.z > 0.25 ? length(p - other.xy) - other.z : 1e4;
+    float dShape = smin(smin(dBody, dCircle, bubble.w), dOther, other.w);
     // Плечи (только у выреза): слияние с полуплоскостью над экраном (y < top). У отдельной формы края экрана в расстоянии нет
     // вовсе — иначе у самого верха экрана легла бы волосяная полоса
     float d = dShape;
@@ -80,9 +82,10 @@ float4 PSMain(VSOut i) : SV_Target
     float3 col = lerp(fill.rgb, float3(1, 1, 1), rimA);
 
     // Тень — от тела и круга (без края экрана), мягкая, вниз
-    float dS = smin(dBody, dCircle, bubble.w);
+    float dS = dShape;
     float2 ps = p - float2(0, shadow.z);
     float dSh = smin(h > 0.25 ? sdSuperRect(ps - c, half_, r, n) : 1e4, bubble.z > 0.25 ? length(ps - bubble.xy) - bubble.z : 1e4, bubble.w);
+    dSh = smin(dSh, other.z > 0.25 ? length(ps - other.xy) - other.z : 1e4, other.w);
     float sh = shadow.x * exp(-max(dSh, 0.0) * max(dSh, 0.0) / max(2.0 * shadow.y * shadow.y, 1.0)) * saturate((p.y - top) / max(shadow.y, 1.0));
     sh *= dS > -1.0 ? 1.0 : 0.0;
 

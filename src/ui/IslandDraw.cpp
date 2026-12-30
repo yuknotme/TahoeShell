@@ -595,8 +595,7 @@ void Island::ring(ID2D1DeviceContext* d2d, float cx, float cy, float r, float wi
     if (sweep < 0.01f) return;
     ComPtr<ID2D1PathGeometry> geo;
     ComPtr<ID2D1GeometrySink> sink;
-    env_.dev->d2dFactory->CreatePathGeometry(&geo);
-    geo->Open(&sink);
+    if (FAILED(env_.dev->d2dFactory->CreatePathGeometry(&geo)) || FAILED(geo->Open(&sink))) return;
     sink->BeginFigure(D2D1::Point2F(cx + r * std::cos(a0), cy + r * std::sin(a0)), D2D1_FIGURE_BEGIN_HOLLOW);
     if (sweep >= 6.28f) {
         sink->AddArc(D2D1::ArcSegment(D2D1::Point2F(cx - r * std::cos(a0), cy - r * std::sin(a0)), D2D1::SizeF(r, r), 0, D2D1_SWEEP_DIRECTION_CLOCKWISE,
@@ -786,7 +785,8 @@ RectF Island::clearRect(const RectF& r, Page page) const {
     // [M пользователь 03.11: «Очистить» не должна быть подсвечена, пока на неё не навести] — подпись в шапке справа; стекло
     // капсулы — только под курсором. Та же высота и тот же отступ от угла, что у переключателя слева: шапка симметрична
     const auto& t = env_.cfg->theme().island;
-    if (!((page == Page::Shelf && !shelf_.empty()) || (page == Page::Notices && !history_.empty()))) return RectF{};
+    if (!((page == Page::Shelf && !shelf_.empty()) || (page == Page::Notices && !history_.empty()) ||
+          (page==Page::Downloads && !finished_.empty()))) return RectF{};
     const float w = std::ceil(textWidth(lang::trc(L"остров", L"Очистить"), t.clearText, DWRITE_FONT_WEIGHT_SEMI_BOLD, true)) + px(2) + 2 * px(t.clearPad);
     return RectF{r.right() - px(t.tabInset) - w, px(t.tabInset), w, px(t.tabHeight)};
 }
@@ -1044,9 +1044,14 @@ Island::Hit Island::hitAt(POINT p) const {
     const auto& t = env_.cfg->theme().island;
     const float x = (float)p.x, y = (float)p.y;
     const RectF s = shapeRect();
-    if (bubbleR_.value() > 2) {
-        const float bx = s.right() + (float)bubbleX_.value(), by = std::min(s.h, activeH()) * 0.5f, br = (float)bubbleR_.value();
-        if ((x - bx) * (x - bx) + (y - by) * (y - by) <= br * br) return Hit{Hit::Bubble, 0};
+    if (view_==View::Compact) for (bool left:{false,true}) {
+        const RectF b=satellite(left);
+        if (b.w<=4) continue;
+        const float dx=x-b.cx(),dy=y-b.cy();
+        if (dx*dx+dy*dy<=b.w*b.w*.25f) {
+            const auto activity=activities()[left?2:1];
+            if (activity!=Act::None) return Hit{Hit::Bubble,int(activity)};
+        }
     }
     const Layer& l = layers_.back();
     const RectF r = designRect(l);
@@ -1097,6 +1102,7 @@ Island::Hit Island::hitAt(POINT p) const {
             if (y < g.art.bottom() + px(4)) return Hit{Hit::Art, 0}; // обложка и название — открыть плеер
             return Hit{Hit::Body, 0};
         }
+        case Page::Downloads: return transferHit(r,p);
         case Page::Shelf: {
             const auto tiles = tileRects(r);
             const bool inRow = x >= r.x + px(t.margin) - px(6) && x <= r.right() - px(t.margin) + px(6);
@@ -1265,6 +1271,10 @@ void Island::drawGlass(ID3D11RenderTargetView* rtv, UINT w, UINT h, const Backdr
         p.bubbleR = (float)bubbleR_.value();
         p.goo = px(t.goo);
     }
+    if (otherR_.value()>.3) {
+        const auto b=satellite(true);
+        p.otherX=margin()+b.cx();p.otherY=margin()+gap+b.cy();p.otherR=b.w*.5f;p.goo=px(t.goo);
+    }
     p.shadowOpacity = t.shadowOpacity * open;
     p.shadowSigma = px(t.shadowSigma);
     p.shadowOffsetY = px(t.shadowOffsetY);
@@ -1324,7 +1334,8 @@ void Island::drawContent(ID2D1DeviceContext* d2d, float) {
     const float gap = topGap();
     d2d->SetTransform(D2D1::Matrix3x2F::Translation(0, gap) * outer);
     if (s.h < 0.5f || (layers_.empty() && headerShow_.value() < 0.004)) {
-        if (bubbleR_.value() > 2) drawBubble(d2d, 1);
+        if (bubbleR_.value()>2) drawBubble(d2d,false);
+        if (otherR_.value()>2) drawBubble(d2d,true);
         d2d->SetTransform(outer);
         return;
     }
@@ -1429,7 +1440,8 @@ void Island::drawContent(ID2D1DeviceContext* d2d, float) {
         d2d->GetTransform(&base);
         paint(reduced ? 0 : px(t.blur) * (1 - hs) * 0.5f, base, [&] { drawHeader(d2d, hs); });
     }
-    if (bubbleR_.value() > 2) drawBubble(d2d, 1);
+    if (bubbleR_.value()>2) drawBubble(d2d,false);
+    if (otherR_.value()>2) drawBubble(d2d,true);
     d2d->SetTransform(outer);
 }
 
@@ -1632,31 +1644,30 @@ void Island::drawCompact(ID2D1DeviceContext* d2d, const RectF& s, float q) {
                  white(a1 * (stopwatchRunning_ ? 1.0f : t.secondary)));
         break;
     case Act::Download: {
-        uint64_t bytes = 0;
-        for (const auto& d : downloads_)
-            if (downloadShown(d)) bytes += d.bytes;
-        ring(d2d, lead, cy, px(t.hudIcon) * 0.5f, px(t.ring), 0, withAlpha(t.blue, 1), a0, true);
-        icon(d2d, IslandIcon::Download, lead, cy, px(9), white(a0));
-        // Подпись капсулы — как у таймера, секундомера и подсказок: capsuleText полужирным
-        text(d2d, sizeText(bytes), right - px(80), cy - px(t.capsuleText) * 0.62f, px(80), t.capsuleText, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(a1), true,
-             TextAlign::Trailing, true);
+        const auto stats=transferSummary();
+        ring(d2d,lead,cy,px(t.hudIcon)*.5f,px(t.ring),stats.fraction(),withAlpha(t.blue,1),a0,!stats.known());
+        icon(d2d,IslandIcon::Download,lead,cy,px(9),white(a0));
+        const float available=right-lead-px(t.hudIcon*.5f+5);
+        auto count=stats.count>1?std::to_wstring(stats.count)+L" · ":L"";
+        auto label=stats.known()?std::to_wstring(int(std::floor(double(stats.bytes)*100./stats.total)))+L" %":
+            (t.downloadSpeed && stats.rate>0?sizeText(uint64_t(std::min(stats.rate,1.0e18)))+lang::tr(L"/с"):sizeText(stats.bytes));
+        if (textWidth(count+label,t.capsuleText,DWRITE_FONT_WEIGHT_SEMI_BOLD)>available) count.clear();
+        text(d2d,count+label,right-available,cy-px(t.capsuleText)*.62f,available,t.capsuleText,DWRITE_FONT_WEIGHT_SEMI_BOLD,white(a1),true,
+             TextAlign::Trailing,true);
         break;
     }
     default: break;
     }
 }
 
-void Island::drawBubble(ID2D1DeviceContext* d2d, float) {
-    const auto& t = env_.cfg->theme().island;
-    const auto acts = activities();
-    if (acts.size() < 2) return;
-    const RectF s = shapeRect();
-    const float r = (float)bubbleR_.value();
-    const float cx = s.right() + (float)bubbleX_.value(), cy = activeH() * 0.5f;
-    // Значок проявляется, когда «капля» оторвалась
-    const float a = clamp01(((float)bubbleX_.value() - r) / std::max(1.0f, px(t.bubbleGap)));
+void Island::drawBubble(ID2D1DeviceContext* d2d,bool left) {
+    const auto& t=env_.cfg->theme().island;
+    const auto acts=activities();
+    const auto b=satellite(left);
+    const float cx=b.cx(),cy=b.cy(),r=b.w*.5f;
+    const float a=clamp01((float(left?otherX_.value():bubbleX_.value())-r)/std::max(1.f,px(t.bubbleGap)));
     if (a <= 0.01f) return;
-    switch (acts[1]) {
+    switch (acts[left?2:1]) {
     case Act::Media: {
         const float as = r * 1.25f;
         art(d2d, art_.Get(), RectF{cx - as * 0.5f, cy - as * 0.5f, as, as}, as * 0.5f, a);
@@ -1664,7 +1675,11 @@ void Island::drawBubble(ID2D1DeviceContext* d2d, float) {
     }
     case Act::Timer: icon(d2d, IslandIcon::Timer, cx, cy, r * 1.25f, withAlpha(t.timerOrange, a)); break;
     case Act::Stopwatch: icon(d2d, IslandIcon::Stopwatch, cx, cy, r * 1.0f, withAlpha(t.timerOrange, a)); break;
-    case Act::Download: ring(d2d, cx, cy, r * 0.55f, px(t.ring), 0, withAlpha(t.blue, 1), a, true); break;
+    case Act::Download: {
+        const auto stats=transferSummary();
+        ring(d2d,cx,cy,r*.62f,px(t.ring),stats.fraction(),withAlpha(t.blue,1),a,!stats.known());
+        icon(d2d,IslandIcon::Download,cx,cy,r*.64f,white(a));break;
+    }
     default: break;
     }
 }
@@ -1970,14 +1985,14 @@ void Island::drawHeader(ID2D1DeviceContext* d2d, float alpha) {
     const float sw = alpha * many, tw = alpha * (1.0f - many);
     const float cy = px(t.tabInset) + px(t.tabHeight) * 0.5f;
     if (tw > 0.004f) {
-        const wchar_t* title = page_ == Page::Shelf ? L"Полка" : page_ == Page::Notices ? L"Уведомления" : page_ == Page::Timer ? L"Таймер" : L"Музыка";
+        const wchar_t* title = page_==Page::Downloads?L"Загрузки":page_ == Page::Shelf ? L"Полка" : page_ == Page::Notices ? L"Уведомления" : page_ == Page::Timer ? L"Таймер" : L"Музыка";
         text(d2d, lang::tr(title), s.x + px(t.margin), cy - px(t.rowTitle) * 0.62f, s.w * 0.5f, t.rowTitle, DWRITE_FONT_WEIGHT_SEMI_BOLD, white(t.secondary * tw), true);
     }
     if (sw <= 0.004f) return;
     const RectF tr = tabTrack(s, (float)tabN_.value());
     brush_->SetColor(white(t.tabTrack * sw));
     d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(tr.x, tr.y, tr.right(), tr.bottom()), tr.h * 0.5f, tr.h * 0.5f), brush_.Get());
-    for (int i = 0; i < (int)ps.size() && i < 4; ++i) {
+    for (int i = 0; i < (int)ps.size() && i < int(std::size(tabHot_)); ++i) {
         const RectF seg = tabRect(s, i);
         if (seg.right() > tr.right() + 0.5f) break; // сегмент уходит (страниц стало меньше)
         const float sel = clamp01(1.0f - std::abs((float)tabX_.value() - (float)i)); // насколько «таблетка» на нём
@@ -1988,7 +2003,7 @@ void Island::drawHeader(ID2D1DeviceContext* d2d, float alpha) {
         }
         const float k = 1.0f - t.pressShrink * pressOf(Hit::Tab, i);
         const float a = t.tabDim + (1.0f - t.tabDim) * std::max(sel, 0.6f * hot);
-        const IslandIcon ic = ps[i] == Page::Media ? IslandIcon::Note : ps[i] == Page::Shelf ? IslandIcon::Inbox : ps[i] == Page::Notices ? IslandIcon::BellLine
+        const IslandIcon ic = ps[i]==Page::Downloads ? IslandIcon::Download : ps[i] == Page::Media ? IslandIcon::Note : ps[i] == Page::Shelf ? IslandIcon::Inbox : ps[i] == Page::Notices ? IslandIcon::BellLine
                               : stopwatchOn_ && timerTotal_ <= 0 ? IslandIcon::Stopwatch : IslandIcon::Timer;
         icon(d2d, ic, seg.cx(), seg.cy(), px(t.tabIcon) * k, white(a * sw));
         // Новое на странице, которую сейчас не видно, — синяя точка у значка, с чёрной прорезью вокруг (как бейдж iOS)
@@ -2066,7 +2081,7 @@ void Island::drawShelfPage(ID2D1DeviceContext* d2d, const RectF& r, float q) {
     int idx = 0;
     // Плитка загрузки влетает и уходит, как плитки файлов: из масштаба tileFrom и в него (downloadAppear_, downloadGhosts_)
     // [аудит согласованности 05.11: появлялась и пропадала в кадр, пока соседние плитки съезжали]
-    auto downloadTile = [&](const std::wstring& name, uint64_t bytes, float x, float a, float appear) {
+    auto downloadTile = [&](const std::wstring& name, uint64_t bytes, float x, float a, float appear, const DownloadItem* active=nullptr) {
         const float cx = x + px(t.tile) * 0.5f;
         const float k = t.tileFrom + (1.0f - t.tileFrom) * appear;
         D2D1_MATRIX_3X2_F was;
@@ -2074,7 +2089,7 @@ void Island::drawShelfPage(ID2D1DeviceContext* d2d, const RectF& r, float q) {
         d2d->SetTransform(D2D1::Matrix3x2F::Scale(k, k, D2D1::Point2F(cx, iconCy)) * was);
         // [≈ загрузки Safari] кольцо крутится (сколько всего, браузер не говорит), внутри — стрелка; подпись — имя файла
         // (пока его нет — сколько скачано; сколько скачано всего — в свёрнутом острове)
-        ring(d2d, cx, iconCy, px(t.tileIcon) * 0.36f, px(t.ring), 0, withAlpha(t.blue, 1), a, true);
+        ring(d2d,cx,iconCy,px(t.tileIcon)*.36f,px(t.ring),active?active->fraction():0,withAlpha(t.blue,1),a,!active || !active->known());
         icon(d2d, IslandIcon::Download, cx, iconCy, px(14), white(a));
         const bool named = !name.empty();
         nameLines(named ? name : sizeText(bytes), x, white((named ? 0.85f : t.secondary) * a));
@@ -2086,7 +2101,7 @@ void Island::drawShelfPage(ID2D1DeviceContext* d2d, const RectF& r, float q) {
         const float appear = ap == downloadAppear_.end() ? 1.0f : clamp01((float)ap->second.value());
         const float x = x0 + idx * step;
         const float a = stage(q, 1 + std::min(idx++, 6)) * appear;
-        downloadTile(d.name, d.bytes, x, a, appear);
+        downloadTile(d.name, d.bytes, x, a, appear,&d);
     }
     for (const DownloadGhost& g : downloadGhosts_) {
         const float fade = clamp01((float)g.fade.value());
@@ -2399,10 +2414,68 @@ void Island::drawTimerPage(ID2D1DeviceContext* d2d, const RectF& r, float q) {
     }
 }
 
+void Island::drawTransfers(ID2D1DeviceContext* d2d,RectF r,float q) {
+    const auto& t=env_.cfg->theme().island;
+    const auto now=GetTickCount64();
+    const auto count=transferCount();
+    for (int i=0;i<transferRows;++i) {
+        const auto* d=transferAt(transferIndex_+i);
+        if (!d) break;
+        const auto row=transferRow(r,i);
+        const auto a=stage(q,i+1);
+        const bool hover=(hot_.kind==Hit::Transfer || hot_.kind==Hit::SaveTransfer) && hot_.index==d->rowId;
+        const bool plus=d->done && !d->steam && t.shelf;
+        const auto cx=row.x+px(22),cy=row.cy();
+        if (hover || transferFocus_==d->rowId) {
+            brush_->SetColor(transferFocus_==d->rowId?withAlpha(t.blue,.21f*a):white(a*t.hoverFill));
+            d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(row.x,row.y,row.right(),row.bottom()),px(12),px(12)),brush_.Get());
+        }
+        if (d->done) {
+            brush_->SetColor(withAlpha(t.green,a*.17f));
+            d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx,cy),px(13),px(13)),brush_.Get());
+            icon(d2d,IslandIcon::Check,cx,cy,px(13),withAlpha(t.green,a));
+        } else {
+            ring(d2d,cx,cy,px(12),px(2),d->fraction(),withAlpha(t.blue,1),a,!d->known());
+            icon(d2d,IslandIcon::Download,cx,cy,px(11),white(a));
+        }
+        const auto x=cx+px(22),right=row.right()-px(plus?36.f:12.f),width=std::max(1.f,right-x);
+        const auto pct=!d->done && d->known()?std::to_wstring(int(double(d->bytes)*100./d->total))+L" %":std::wstring{};
+        const auto title=d->name.empty()?lang::tr(L"Загрузка файла"):d->name;
+        text(d2d,title,x,cy-px(19),width-(pct.empty()?0:px(60)),14,DWRITE_FONT_WEIGHT_SEMI_BOLD,white(a));
+        if(!pct.empty()) text(d2d,pct,x,cy-px(18),width,13,DWRITE_FONT_WEIGHT_SEMI_BOLD,withAlpha(t.blue,a),true,TextAlign::Trailing,true);
+        std::wstring detail=d->steam?L"Steam · ":L"";
+        detail+=sizeText(d->bytes);
+        if(!d->done && d->known()) detail+=L" / "+sizeText(d->total);
+        if(t.downloadSpeed && d->rate(now)>0) {
+            auto speed=sizeText(uint64_t(std::min(d->rate(now),1.e18)))+lang::tr(L"/с");
+            auto remaining=d->remaining(now);
+            if(remaining>=0) speed+=L" · ≈"+clockText(remaining);
+            if(textWidth(detail+L" · "+speed,12,DWRITE_FONT_WEIGHT_REGULAR)>width && !d->done)
+                detail=(d->steam?L"Steam · ":L"")+speed;
+            else detail+=L" · "+speed;
+        }
+        text(d2d,detail,x,cy+px(2),width,12,DWRITE_FONT_WEIGHT_REGULAR,white(a*t.secondary),true,TextAlign::Leading,true);
+        if(plus) {
+            const bool over=hover && hot_.kind==Hit::SaveTransfer;
+            brush_->SetColor(white((over?.24f:.1f)*a));
+            d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(row.right()-px(19),cy),px(12),px(12)),brush_.Get());
+            icon(d2d,IslandIcon::Plus,row.right()-px(19),cy,px(12),white(a));
+        }
+    }
+    if(count>transferRows) {
+        const float h=px(transferLine*transferRows-12);
+        const float y=pageTop()+px(6)+h*transferIndex_/count;
+        const float x=r.right()-px(7);
+        brush_->SetColor(white(.32f*q));
+        d2d->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x,y,x+px(2),y+h*transferRows/count),px(1),px(1)),brush_.Get());
+    }
+}
+
 void Island::drawExpanded(ID2D1DeviceContext* d2d, const RectF& r, float q, Page page) {
     drawClear(d2d, r, q, page);
     switch (page) {
     case Page::Media: drawMediaPage(d2d, r, q, false); break;
+    case Page::Downloads: drawTransfers(d2d,r,q);break;
     case Page::Shelf: drawShelfPage(d2d, r, q); break;
     case Page::Notices: drawNoticesPage(d2d, r, q); break;
     case Page::Timer: drawTimerPage(d2d, r, q); break;
@@ -2606,6 +2679,22 @@ void Island::drawBanner(ID2D1DeviceContext* d2d, const RectF& r, float q, int id
              TextAlign::Trailing);
         text(d2d, preview && !n.body.empty() ? noticeOneLine(n.body) : preview ? n.app : lang::tr(L"Новое уведомление"), tx, centerY + px(1) + ndy, ctw, t.bannerBody, DWRITE_FONT_WEIGHT_REGULAR,
              white(t.secondary * a2 * na), true);
+        break;
+    }
+    case BannerKind::Device: {
+        const char* glyph=b.source==EventSource::Audio?"speaker.wave.2.fill":b.source==EventSource::Network?"wifi":
+                          b.source==EventSource::Gamepad?"gamecontroller.fill":b.source==EventSource::Power?"bolt.fill":
+                          b.source==EventSource::Bluetooth?"antenna.radiowaves.left.and.right":"cable.connector";
+        const auto color=withAlpha(b.source==EventSource::Power?t.green:t.blue,b.connected?a0:a0*.65f);
+        const auto cx=r.x+m+is*.5f;
+        brush_->SetColor(white(.1f*a0));
+        d2d->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx,cy),is*.5f,is*.5f),brush_.Get());
+        if(design().hasSymbols() && design().symbolCode(glyph)) symbol(d2d,glyph,cx,cy,is*.48f,color);
+        else icon(d2d,b.source==EventSource::Audio?IslandIcon::Speaker:b.source==EventSource::Power?IslandIcon::Bolt:
+                  b.source==EventSource::Network?IslandIcon::Globe:IslandIcon::Gear,cx,cy,is*.51f,color);
+        const float tx=r.x+m+is+px(12);
+        if(!b.text.empty()) twoLines(b.title,b.text,tx,r.right()-m-tx,white(t.secondary*a2));
+        else text(d2d,b.title,tx,cy-px(10),r.right()-m-tx,t.bannerTitle,DWRITE_FONT_WEIGHT_SEMI_BOLD,white(a1));
         break;
     }
     case BannerKind::Download: {

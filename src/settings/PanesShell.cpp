@@ -620,6 +620,10 @@ void registerShellPanes(Registry& r) {
             segmented("island.size", L"Размер", {opt("small", L"Мелкий"), opt("medium", L"Средний"), opt("large", L"Крупный")}, [&is] { return is.size; },
                       pick("size")),
             toggle("island.split", L"Второе событие — отдельной «каплей»", [&is] { return is.split; }, flag("split")),
+            toggle("island.third", L"Третье событие слева", [&is] {return is.showThird;},flag("showThird"),L"Когда справа уже есть второе событие"),
+            popup("island.priority", L"В центре острова",
+                  {opt("auto",L"Автоматически"),opt("media",L"Музыка и видео"),opt("timer",L"Таймер и секундомер"),opt("download",L"Загрузки")},
+                  [&is]{return is.priority;},pick("priority")),
             toggle("island.sounds", L"Звуки острова", [&is] { return is.sounds; }, flag("sounds"), L"Звонок, когда таймер закончился"),
         }));
         p.groups.push_back(group(
@@ -631,12 +635,27 @@ void registerShellPanes(Registry& r) {
                 toggle("island.timer", L"Таймер и секундомер", [&is] { return is.timer; }, flag("timer")),
                 toggle("island.volume", L"Громкость", [&is] { return is.hudVolume; }, flag("hudVolume"), L"Вместо индикатора у Пункта управления"),
                 toggle("island.keyboard", L"Раскладка клавиатуры и Caps Lock", [&is] { return is.hudKeyboard; }, flag("hudKeyboard")),
-                toggle("island.downloads", L"Загрузки", [&is] { return is.downloads; }, flag("downloads"), L"Файлы, которые появляются в папке «Загрузки»"),
                 toggle("island.screenshots", L"Снимки экрана", [&is] { return is.screenshots; }, flag("screenshots"), L"Миниатюра после снимка"),
                 toggle("island.charging", L"Зарядка и низкий заряд", [&is] { return is.charging; }, flag("charging")),
                 toggle("island.privacy", L"Микрофон и камера", [&is] { return is.privacy; }, flag("privacy"), L"Индикатор на острове"),
             },
             L"Что показывать"));
+        p.groups.push_back(group({
+            toggle("island.downloads", L"Показывать загрузки", [&is] {return is.downloads;}, flag("downloads"),L"Временные файлы браузеров в папке «Загрузки»"),
+            toggle("island.speed", L"Скорость загрузки и время до завершения", [&is] {return is.downloadSpeed;},flag("downloadSpeed"),
+                   L"Оставшееся время видно, если известен размер файла"),
+            toggle("island.recent", L"Недавние загрузки", [&is] {return is.downloadHistory;},flag("downloadHistory"),
+                   L"До 12 файлов в памяти до блокировки компьютера или выхода из TahoeShell"),
+            toggle("island.steam", L"Загрузки Steam", [&is] {return is.steamDownloads;},flag("steamDownloads"),
+                   L"По мере обновления данных в локальных библиотеках Steam"),
+        },L"Загрузки"));
+        p.groups.push_back(group({
+            toggle("island.audioEvents",L"Смена устройства вывода звука",[&is]{return is.audioEvents;},flag("audioEvents")),
+            toggle("island.networkEvents",L"Подключение к сети",[&is]{return is.networkEvents;},flag("networkEvents")),
+            toggle("island.usbEvents",L"Устройства USB",[&is]{return is.usbEvents;},flag("usbEvents")),
+            toggle("island.bluetoothEvents",L"Устройства Bluetooth",[&is]{return is.bluetoothEvents;},flag("bluetoothEvents")),
+            toggle("island.gamepadEvents",L"Геймпады",[&is]{return is.gamepadEvents;},flag("gamepadEvents")),
+        },L"Подключение и отключение"));
         {
             // Программы, присылавшие уведомления (остров записывает их в island-apps.json): выключенная — без баннеров
             std::vector<Row> rows;

@@ -58,19 +58,33 @@ std::wstring DownloadWatcher::folder() {
     return out;
 }
 
-void DownloadWatcher::start(HWND notify) {
-    notify_ = notify;
-    dir_ = folder();
+void DownloadWatcher::start(HWND notify) { watchFolder(notify,folder()); }
+
+void DownloadWatcher::watchFolder(HWND notify,const std::wstring& dir) {
+    stop();
+    notify_=notify;
+    dir_=dir;
     if (dir_.empty()) return;
     stop_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    thread_ = std::thread([this] { worker(); });
+    if (!stop_) return;
+    try { thread_=std::thread([this]{try {worker();} catch (...) {TLOG("downloads: worker failed");} ready_=false;}); }
+    catch (...) {stop();}
 }
 
 void DownloadWatcher::stop() {
     if (stop_) SetEvent(stop_);
     if (thread_.joinable()) thread_.join();
     if (stop_) CloseHandle(stop_);
-    stop_ = nullptr;
+    stop_=nullptr;
+    notify_=nullptr;
+    known_.clear();
+    touched_.clear();
+    renames_.clear();
+    renamedFrom_.clear();
+    overflow_=false;
+    std::lock_guard lock(mutex_);
+    out_.clear();
+    posted_=false;
 }
 
 std::vector<DownloadItem> DownloadWatcher::take() {
@@ -84,37 +98,68 @@ void DownloadWatcher::publish(const DownloadItem& item) {
     // Одна загрузка — одна строка: свежее состояние заменяет прежнее
     auto it = std::find_if(out_.begin(), out_.end(), [&](const DownloadItem& d) { return d.key == item.key; });
     if (it != out_.end()) *it = item;
-    else out_.push_back(item);
-    if (!posted_ && notify_) {
-        posted_ = true;
-        PostMessageW(notify_, WM_APP_DOWNLOAD, 0, 0);
+    else {
+        if (out_.size()>=256) out_.erase(out_.begin());
+        out_.push_back(item);
     }
+    if (!posted_ && notify_) posted_=PostMessageW(notify_,WM_APP_DOWNLOAD,0,0)!=FALSE;
 }
 
 void DownloadWatcher::onChange(DWORD action, const std::wstring& name) {
     // Только запомнить переименования (старое → новое имя): кто чем стал, решит rescan по списку временных файлов
-    if (name.find(L'\\') != std::wstring::npos) return; // только сама папка
-    const std::wstring full = toLower(dir_ + L"\\" + name);
-    if (action == FILE_ACTION_RENAMED_OLD_NAME) {
-        renamedFrom_ = full;
-    } else if (action == FILE_ACTION_RENAMED_NEW_NAME) {
-        if (!renamedFrom_.empty()) renames_[renamedFrom_] = full;
+    if (name.empty() || name==L"." || name==L".." || name.find_first_of(L"/\\:*?")!=name.npos) return;
+    if (touched_.size()>=512 || renames_.size()>=512) { overflow_=true;return; }
+    const std::wstring full=toLower(dir_+L"\\"+name);
+    if (tempName(name)) touched_[full]=name;
+    if (action==FILE_ACTION_RENAMED_OLD_NAME) {
+        renamedFrom_=tempName(name)?full:L"";
+    } else {
+        if (action==FILE_ACTION_RENAMED_NEW_NAME && !renamedFrom_.empty()) renames_[renamedFrom_]=full;
         renamedFrom_.clear();
     }
 }
 
-void DownloadWatcher::rescan(bool initial) {
-    const ULONGLONG now = GetTickCount64();
-    // Временные файлы сейчас
-    std::map<std::wstring, std::wstring> current; // путь строчными → настоящее имя файла
-    WIN32_FIND_DATAW fd{};
-    HANDLE find = FindFirstFileExW((dir_ + L"\\*").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
-    if (find != INVALID_HANDLE_VALUE) {
-        do {
-            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
-            if (tempName(fd.cFileName)) current[toLower(dir_ + L"\\" + fd.cFileName)] = fd.cFileName;
-        } while (FindNextFileW(find, &fd));
-        FindClose(find);
+void DownloadWatcher::rescan(bool initial,bool changedOnly) {
+    const ULONGLONG now=GetTickCount64();
+    const bool delta=changedOnly && !overflow_;
+    std::map<std::wstring,std::wstring> current;
+    if (delta) {
+        for (const auto& [path,file]:touched_) {
+            WIN32_FILE_ATTRIBUTE_DATA attr{};
+            if (GetFileAttributesExW((dir_+L"\\"+file).c_str(),GetFileExInfoStandard,&attr)) {
+                if (!(attr.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))) current[path]=file;
+            } else if (GetLastError()!=ERROR_FILE_NOT_FOUND && GetLastError()!=ERROR_PATH_NOT_FOUND) {
+                if (known_.contains(path)) current[path]=file;
+            }
+        }
+    } else {
+        WIN32_FIND_DATAW fd{};
+        HANDLE find=FindFirstFileExW((dir_+L"\\*").c_str(),FindExInfoBasic,&fd,FindExSearchNameMatch,nullptr,FIND_FIRST_EX_LARGE_FETCH);
+        if (find!=INVALID_HANDLE_VALUE) {
+            do {
+                if (fd.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+                if (tempName(fd.cFileName)) current[toLower(dir_+L"\\"+fd.cFileName)]=fd.cFileName;
+            } while (current.size()<512 && FindNextFileW(find,&fd));
+            FindClose(find);
+        } else if (GetLastError()!=ERROR_FILE_NOT_FOUND) {
+            overflow_=true;return; // временная недоступность каталога не означает отмену
+        }
+    }
+    // Browser may create, grow, name and finish a small file before one batch is consumed.
+    std::set<std::wstring> targets;
+    for(const auto& [from,to]:renames_) targets.insert(to);
+    for(const auto& [from,to]:renames_) {
+        if (known_.contains(from) || targets.contains(from) || known_.size()>=512) continue;
+        auto& track=known_[from];
+        track.item.key=from;
+        track.firstSeen=track.item.changedAt=now;
+    }
+    for(auto& [from,to]:renames_) {
+        for(unsigned n=0;n<8 && to!=from;++n) {
+            auto next=renames_.find(to);
+            if(next==renames_.end() || next->second==to) break;
+            to=next->second;
+        }
     }
     auto nameOf = [](const std::wstring& file) {
         size_t cut = 0;
@@ -125,6 +170,7 @@ void DownloadWatcher::rescan(bool initial) {
     // Пропавшие: переименованы в другой временный (та же загрузка — переезжает), в настоящий или в пустоту
     std::map<std::wstring, Track> next;
     for (auto& [path, track] : known_) {
+        if (delta && !touched_.contains(path)) { next[path]=std::move(track);continue; }
         if (current.count(path)) continue;
         auto ren = renames_.find(path);
         if (ren != renames_.end() && current.count(ren->second)) {
@@ -138,7 +184,8 @@ void DownloadWatcher::rescan(bool initial) {
         // Готово, если настоящий файл не пустой и записан при этой загрузке (Firefox заранее кладёт пустой; отменённая
         // Firefox-загрузка свой пустой убирает)
         const ULONGLONG since = now - track.firstSeen + 5000;
-        if (!final_.empty() && fileSize(final_) > 0 && writtenAgoMs(final_) <= since) {
+        if (!final_.empty() && fileSize(final_) > 0 && (ren!=renames_.end() || writtenAgoMs(final_) <= since)
+            && !(GetFileAttributesW(final_.c_str())&FILE_ATTRIBUTE_REPARSE_POINT)) {
             d.done = true;
             d.path = final_;
             d.bytes = fileSize(final_);
@@ -162,6 +209,7 @@ void DownloadWatcher::rescan(bool initial) {
         if (auto it = known_.find(path); it != known_.end()) t = std::move(it->second);
         else if (auto moved = next.find(path); moved != next.end()) t = std::move(moved->second);
         else {
+            if (next.size()>=512) continue;
             t.item.key = path;
             t.firstSeen = now;
             fresh = true;
@@ -171,22 +219,14 @@ void DownloadWatcher::rescan(bool initial) {
         const bool renamed = !name.empty() && name != d.name && !initial; // имя узнали (Chrome: «Unconfirmed 123» → настоящее) — сразу
         if (!name.empty()) d.name = name;
         const uint64_t bytes = fileSize(dir_ + L"\\" + file);
-        const bool grew = !initial && (bytes != d.bytes || fresh);
-        d.bytes = bytes;
-        if (grew) d.changedAt = now;
-        if ((grew || renamed) && d.changedAt) {
-            ULONGLONG& last = sent_[d.key];
-            if (now - last >= 250 || fresh || renamed) {
-                last = now;
-                publish(d);
-            }
-        }
-        next[path] = std::move(t);
+        const bool grew=!initial && (bytes!=d.bytes || fresh);
+        d.bytes=bytes;
+        if (grew) d.changedAt=now;
+        t.rate.sample(d,now);
+        if ((grew || renamed) && d.changedAt) publish(d);
+        if (next.size()<512 || next.contains(path)) next[path]=std::move(t);
     }
-    for (auto it = sent_.begin(); it != sent_.end();) {
-        const bool alive = std::any_of(next.begin(), next.end(), [&](const auto& kv) { return kv.second.item.key == it->first; });
-        it = alive ? std::next(it) : sent_.erase(it);
-    }
+    touched_.clear();overflow_=false;
     known_ = std::move(next);
     renames_.clear();
 }
@@ -195,7 +235,7 @@ void DownloadWatcher::testStart(const std::wstring& dir) {
     dir_ = dir;
     known_.clear();
     renames_.clear();
-    sent_.clear();
+    touched_.clear();overflow_=false;renamedFrom_.clear();
     rescan(true);
 }
 
@@ -210,13 +250,26 @@ void DownloadWatcher::worker() {
         return;
     }
     HANDLE ev = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!ev) {CloseHandle(dir);return;}
     alignas(DWORD) BYTE buf[32 * 1024];
-    rescan(true); // что лежало до нас — хвосты прошлых загрузок
+    bool baseline=true; // что лежало до нас — хвосты прошлых загрузок
     // Список читается не на каждое событие (при быстрой загрузке их сотни в секунду), а через kScanMs после первого из пачки
-    constexpr ULONGLONG kScanMs = 150;
+    constexpr ULONGLONG kScanMs = 250;
     ULONGLONG due = 0;
     OVERLAPPED ov{};
     bool pending = false;
+    struct Guard {
+        HANDLE dir,ev; OVERLAPPED& ov; bool& pending;
+        ~Guard() {
+            if (pending) {
+                CancelIoEx(dir,&ov);
+                DWORD bytes=0;
+                GetOverlappedResult(dir,&ov,&bytes,TRUE);
+            }
+            CloseHandle(ev);
+            CloseHandle(dir);
+        }
+    } guard{dir,ev,ov,pending};
     for (;;) {
         if (!pending) {
             ov = OVERLAPPED{};
@@ -227,35 +280,35 @@ void DownloadWatcher::worker() {
                 break;
             pending = true;
         }
+        if (baseline) {rescan(true);baseline=false;ready_=true;}
+        if (WaitForSingleObject(stop_,0)==WAIT_OBJECT_0) break;
         const ULONGLONG now = GetTickCount64();
+        if (due && now>=due) {due=0;rescan(false,true);continue;}
         const DWORD timeout = due ? (DWORD)(due > now ? due - now : 0) : INFINITE;
         HANDLE waits[2] = {ev, stop_};
         const DWORD w = WaitForMultipleObjects(2, waits, FALSE, timeout);
         if (w == WAIT_TIMEOUT) {
             due = 0;
-            rescan();
+            rescan(false,true);
             continue;
         }
         if (w != WAIT_OBJECT_0) break;
         pending = false;
         DWORD bytes = 0;
-        if (GetOverlappedResult(dir, &ov, &bytes, FALSE) && bytes) {
-            for (auto* p = reinterpret_cast<FILE_NOTIFY_INFORMATION*>(buf);;) {
-                onChange(p->Action, std::wstring(p->FileName, p->FileNameLength / sizeof(wchar_t)));
+        if (GetOverlappedResult(dir,&ov,&bytes,FALSE) && bytes && bytes<=sizeof(buf)) {
+            constexpr size_t base=offsetof(FILE_NOTIFY_INFORMATION,FileName);
+            for (size_t offset=0;;) {
+                if (offset+base>bytes) {overflow_=true;break;}
+                auto* p=reinterpret_cast<FILE_NOTIFY_INFORMATION*>(buf+offset);
+                if ((p->FileNameLength%sizeof(wchar_t)) || p->FileNameLength>bytes-offset-base) {overflow_=true;break;}
+                onChange(p->Action,std::wstring(p->FileName,p->FileNameLength/sizeof(wchar_t)));
                 if (!p->NextEntryOffset) break;
-                p = reinterpret_cast<FILE_NOTIFY_INFORMATION*>(reinterpret_cast<BYTE*>(p) + p->NextEntryOffset);
+                if (p->NextEntryOffset<base+p->FileNameLength || p->NextEntryOffset%sizeof(DWORD)) {overflow_=true;break;}
+                offset+=p->NextEntryOffset;
             }
-        } // bytes == 0 — переполнение: события пропущены, список всё равно прочитаем
-        if (!due) due = GetTickCount64() + kScanMs;
+        } else {overflow_=true;renamedFrom_.clear();}
+        if (!due && (!touched_.empty() || overflow_)) due=GetTickCount64()+kScanMs;
     }
-    if (pending) {
-        // Чтение ещё идёт в buf — дождаться отмены, прежде чем buf пропадёт
-        CancelIoEx(dir, &ov);
-        DWORD bytes = 0;
-        GetOverlappedResult(dir, &ov, &bytes, TRUE);
-    }
-    CloseHandle(ev);
-    CloseHandle(dir);
 }
 
 // ─── микрофон и камера ───

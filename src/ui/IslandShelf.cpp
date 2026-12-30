@@ -267,7 +267,7 @@ void Island::testReset() {
     history_.clear();
     photoCache_.clear();
     pictureCache_.clear();
-    downloads_.clear();
+    downloads_.clear();finished_.clear();transferFocus_=transferIndex_=0;transferWheel_=0;transferTilesDirty_=true;
     expanded_ = dropping_ = revealed_ = false;
     testActions_.clear();
     apply();
@@ -976,6 +976,7 @@ POINT Island::testPoint(const char* what) const {
     const std::string w = what;
     const float band = std::round(px(t.compactHeight));
     if (w == "center") return pt_(contentW() * 0.5f, band * 0.5f);
+    if (w=="other") return pt_(satellite(true).cx(),satellite(true).cy());
     if (w == "bubble") return pt_(shapeRect().right() + (float)bubbleX_.value(), activeH() * 0.5f);
     // Сегмент переключателя страниц в шапке ("tab1"; "dot1" — прежнее имя, точек больше нет)
     if (w.rfind("tab", 0) == 0 || w.rfind("dot", 0) == 0) {
@@ -983,7 +984,7 @@ POINT Island::testPoint(const char* what) const {
         int i = std::atoi(w.c_str() + 3);
         if (w.rfind("tab@", 0) == 0) {
             const std::string name = w.substr(4);
-            const Page want = name == "shelf" ? Page::Shelf : name == "notices" ? Page::Notices : name == "timer" ? Page::Timer : Page::Media;
+            const Page want = name == "shelf" ? Page::Shelf : name == "downloads"?Page::Downloads : name == "notices" ? Page::Notices : name == "timer" ? Page::Timer : Page::Media;
             const auto ps = pages();
             i = (int)(std::find(ps.begin(), ps.end(), want) - ps.begin());
         }

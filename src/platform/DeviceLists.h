@@ -1,5 +1,6 @@
 #pragma once
 #include "common.h"
+#include "core/IslandEvents.h"
 
 #include <condition_variable>
 #include <thread>
@@ -35,7 +36,7 @@ struct AudioOutput {
 // WM_APP_DEVICES окну notify (wParam: 1 — Wi-Fi, 2 — Bluetooth, 3 — звук).
 class DeviceLists {
 public:
-    enum Kind { WiFi = 1, Bluetooth = 2, Audio = 3 };
+    enum Kind { WiFi = 1, Bluetooth = 2, Audio = 3, UsbDevices = 4, Gamepads = 5 };
     void start(HWND notify);
     void stop();
     void request(Kind kind);              // перечитать (Wi-Fi — со сканированием эфира)
@@ -45,6 +46,7 @@ public:
     std::vector<WifiNetwork> wifi() const;
     std::vector<BluetoothDevice> bluetooth() const;
     std::vector<AudioOutput> outputs() const;
+    DeviceNames accessories(Kind kind) const;
 
 private:
     void worker();
@@ -53,7 +55,9 @@ private:
     // (_L2_NOTIFICATION_DATA* — это PWLAN_NOTIFICATION_DATA, без wlanapi.h в заголовке)
     static void CALLBACK onWlanNotify(_L2_NOTIFICATION_DATA* data, PVOID ctx);
     static constexpr int kWifiRefresh = 1 << 8; // бит want_: перечитать Wi-Fi без нового сканирования
-    void readBluetooth();
+    bool readBluetooth();
+    void readAccessories(int want);
+    DeviceNames usb_,gamepads_;
     void readOutputs();
 
     HWND notify_ = nullptr;

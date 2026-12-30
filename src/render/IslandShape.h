@@ -13,6 +13,7 @@ public:
         float centerX = 0, width = 0, height = 0, drop = 0; // drop — сдвиг вниз всего острова (уход «за край»)
         float radius = 0, exponent = 2.6f, shoulder = 0;
         float bubbleX = 0, bubbleY = 0, bubbleR = 0, goo = 0;
+        float otherX=0, otherY=0, otherR=0;
         float shadowOpacity = 0, shadowSigma = 1, shadowOffsetY = 0;
         float fill[3] = {0, 0, 0};
         float opacity = 1;

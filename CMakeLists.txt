@@ -50,7 +50,7 @@ target_compile_options(TahoeShell PRIVATE /W4 /permissive- /utf-8 /Zc:__cplusplu
 target_link_libraries(TahoeShell PRIVATE
     d3d11 dxgi d2d1 dwrite dcomp d3dcompiler dwmapi windowsapp dxguid
     shcore shlwapi comctl32 uxtheme version propsys windowscodecs powrprof dxva2 wlanapi ole32
-    mfplat mfreadwrite mfuuid bthprops dbghelp secur32 wtsapi32 winspool oleacc
+    mfplat mfreadwrite mfuuid bthprops setupapi dbghelp secur32 wtsapi32 winspool oleacc
     wuguid wscapi netapi32 winmm xinput iphlpapi rasapi32 comdlg32 wbemuuid oleaut32 mpr pdh taskschd)
 # Символы и карта адресов и в Release: при падении crash-log.txt хранит адрес (RVA), по карте видно функцию;
 # рядом с exe пишется crash.dmp. На скорость кода не влияет

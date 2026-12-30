@@ -246,6 +246,8 @@ struct MenuBarTestPeer {
     }
 };
 }
+#include "TransferFixture.h"
+#include "IslandFixture.h"
 #include "CaptureFixture.h"
 namespace tahoe::prefs { Page runtimePage(const Ctx&,const RuntimeMetrics&); }
 #include "ShellFlowFixture.h"
@@ -306,7 +308,7 @@ static void settingsUI(Device& dev, prefs::Registry& registry, const std::wstrin
         check(w.create(env,m),"PrefsWindow surfaces");
         w.ignoreRealMouse(true);
         w.setActiveForTest(true);
-        for (const auto& target : {std::pair{"dock","window.closeStyle"},std::pair{"menubar","stats.argus"},std::pair{"general/runtime","runtime.refresh"}}) {
+        for (const auto& target : {std::pair{"dock","window.closeStyle"},std::pair{"island","island.steam"},std::pair{"menubar","stats.argus"},std::pair{"general/runtime","runtime.refresh"}}) {
             w.navigate(target.first,false);
             w.testReveal(target.second);
             for (int i=0;i<90;++i) w.tick(1.0/60);
@@ -490,6 +492,39 @@ static int run(const std::wstring& config, bool live) {
     prefs::Registry reg;
     prefs::registerShellPanes(reg);
     prefs::Ctx context{app.get(), &cfg, &app->win_, "dock"};
+    {
+        auto islandControl=[&](const char* id){
+            auto page=reg.pages.at("island")(context);
+            for(auto& group:page.groups) for(auto& row:group.rows) if(row.id==id) return row;
+            check(false,"island control not found");
+            return prefs::Row{};
+        };
+        check(!cfg.theme().island.steamDownloads && !cfg.theme().island.usbEvents &&
+              !cfg.theme().island.bluetoothEvents && !cfg.theme().island.gamepadEvents,"extra observers opt in");
+        for(auto key:{"steamDownloads","gamepadEvents","usbEvents","bluetoothEvents"})
+            cfg.setUser(std::string("theme.island.")+key,Json(1));
+        cfg.setUser("theme.island.priority",Json(std::string("other")));
+        check(cfg.load(config) && !cfg.theme().island.steamDownloads && !cfg.theme().island.gamepadEvents &&
+              !cfg.theme().island.usbEvents && !cfg.theme().island.bluetoothEvents &&
+              cfg.theme().island.priority=="auto","unknown priority and numeric opt-ins rejected");
+        for(auto id:{"island.third","island.speed","island.recent","island.steam","island.audioEvents","island.networkEvents",
+                     "island.usbEvents","island.bluetoothEvents","island.gamepadEvents"}) {
+            auto r=islandControl(id);
+            check(r.enabled && r.get && r.set,"live island toggle");
+            const bool initial=r.get();
+            r.set(!initial);
+            check(r.get()!=initial && cfg.load(config) && islandControl(id).get()!=initial,"toggle survives reload");
+            r.set(initial);
+            check(cfg.load(config) && islandControl(id).get()==initial,"restore toggle");
+        }
+        for(auto key:{"media","timer","download","auto"}) {
+            auto priority=islandControl("island.priority");
+            check(priority.choose && priority.choice && priority.options.size()==4,"priority control");
+            priority.choose(key);
+            check(cfg.load(config) && islandControl("island.priority").choice()==key,"priority stored");
+        }
+        std::printf("ISLAND SETTINGS OK nine toggles, four priorities, robust fallback\n");
+    }
     auto getPicker = [&] {
         prefs::Row result;
         int n = 0;
@@ -559,6 +594,13 @@ static int run(const std::wstring& config, bool live) {
     check(RegisterClassW(&wc) != 0, "fixture class");
     Device dev;
     check(dev.create(), "graphics device");
+    if(GetEnvironmentVariableW(L"TAHOE_TEST_ISLAND_ONLY",nullptr,0)) {
+        IslandActivityPeer::run(dev,cfg);
+        return 0;
+    }
+    if(GetEnvironmentVariableW(L"TAHOE_TEST_TRANSFER_ONLY",nullptr,0)) {
+        transferfixture::run();return 0;
+    }
     if (GetEnvironmentVariableW(L"TAHOE_TEST_CAPTURE_ONLY",nullptr,0)) {
         CaptureTestPeer::run(dev,cfg,config);
         return 0;
@@ -631,6 +673,8 @@ static int run(const std::wstring& config, bool live) {
     std::printf("DWM OK 15 effects + 3 off; tiny, destroyed, multiwindow. Replies >= %u ms: %d\n", tahoehook::kTransitionTimeoutMs, slow);
     std::fflush(stdout);
     MenuBarTestPeer::run(dev,cfg,config);
+    transferfixture::run();
+    IslandActivityPeer::run(dev,cfg);
     IslandTestPeer::privacy(dev,cfg);
     IslandTestPeer::notifications(dev,cfg);
     settingsUI(dev,reg,config);
