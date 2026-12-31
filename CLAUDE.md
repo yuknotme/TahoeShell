@@ -139,7 +139,8 @@ C++/WinRT (из Windows SDK) для Windows.Graphics.Capture. Внешних з�
 - GitHub и обновления (`docs/architecture.md` → «GitHub и обновления»): коммит на main сам уходит на GitHub и
   выпускается (`tools/git-hooks/post-commit` → `tools/release.ps1`, журнал `build-release\release.log`); выпуск вручную —
   `powershell -ExecutionPolicy Bypass -File tools\release.ps1 [-Force]`. Второй ПК обновляется «Обновление ПО» в
-  настройках или «Обновить TahoeShell.cmd» (`tools/update.ps1`).
+  настройках или «Обновить TahoeShell.cmd» (`tools/update.ps1`). С v291 клиент работает без Git и входа в GitHub.
+  В стабильный выпуск включайте `TahoeShell-update.zip` и `TahoeShell-update.json` (`tools/write-public-release.ps1`).
 - Перед запуском нужно закрыть MyDockFinder — он тоже прячет панель задач и конфликтует.
 
 ## Правила кода

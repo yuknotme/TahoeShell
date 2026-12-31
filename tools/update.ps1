@@ -1,7 +1,7 @@
 ﻿# Обновление из последнего стабильного выпуска или из локального архива.
 # Windows PowerShell 5.1 / PowerShell 7. Без установки программ и без остановки по имени.
 [CmdletBinding()]
-param([string]$Target,[string]$Package,[switch]$CheckOnly,[switch]$Quiet)
+param([string]$Target,[string]$Package,[switch]$Online,[switch]$CheckOnly,[switch]$Quiet)
 $ErrorActionPreference='Stop'
 $Here=[IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\')
 $Required=@('TahoeShell.exe','TahoeHook.dll','TahoeHook32.dll','TahoeHookHost.exe','TahoeHookHost32.exe',
@@ -283,12 +283,6 @@ function Restore-TahoeJournal([string]$Directory,[string]$File) {
     [IO.File]::Delete($File)
     try {Remove-TahoeTemporary $Directory $stage} catch {Write-Warning "Сохранена служебная папка $stage"}
 }
-function GitHubToken {
-    $t = Join-Path $env:TEMP ("tahoe-cred-{0}.txt" -f [guid]::NewGuid())
-    [IO.File]::WriteAllText($t, "protocol=https`nhost=github.com`n`n", (New-Object Text.UTF8Encoding $false))
-    try { $out = cmd /c "git credential fill < `"$t`"" 2>$null } finally { Remove-Item $t -ErrorAction SilentlyContinue }
-    return ($out | Where-Object { $_ -like 'password=*' } | Select-Object -First 1) -replace '^password=', ''
-}
 function Install-TahoePayload([string]$Directory,[string]$Source,$Metadata) {
     if (!$Directory -or ![IO.Directory]::Exists($Directory)) {throw 'Папка программы не найдена'}
     $dir=[IO.Path]::GetFullPath($Directory).TrimEnd('\')
@@ -346,82 +340,139 @@ function Install-TahoePayload([string]$Directory,[string]$Source,$Metadata) {
         if ($restart -and ![IO.File]::Exists($journal)) { Start-TahoeAgain $dir }
     }
 }
-function Get-TahoeRelease([string]$Repository,[int]$Current,[string]$Cache) {
-    if ($Repository -notmatch '^[a-z0-9_.-]+/[a-z0-9_.-]+$' -or $Repository -match '\.\.') {throw 'Неверное имя репозитория'}
-    [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
-    $url="https://api.github.com/repos/$Repository/releases"
-    $h=@{Accept='application/vnd.github+json';'User-Agent'='TahoeShell-update'}
-    try {$r=Invoke-RestMethod -Uri "$url/latest" -Headers $h -TimeoutSec 20}
-    catch {
-        if ([int]$_.Exception.Response.StatusCode -notin 401,404 -or !(Get-Command git.exe -ErrorAction SilentlyContinue)) {throw}
-        $token=GitHubToken
-        if (!$token) {throw 'Для закрытого репозитория требуется вход в GitHub'}
-        $h.Authorization="Bearer $token"
-        $r=Invoke-RestMethod -Uri "$url/latest" -Headers $h -TimeoutSec 20
+# Only public release assets. Redirects are validated before the next request.
+function Test-TahoeEndpoint([Uri]$Uri,[string]$Repository) {
+    if (!$Uri.IsAbsoluteUri -or $Uri.Scheme -ne 'https' -or $Uri.Port -ne 443 -or $Uri.UserInfo -or $Uri.Fragment) {return $false}
+    $repo=[Regex]::Escape($Repository)
+    if ($Uri.Host -eq 'github.com') {
+        return (!$Uri.Query -and $Uri.AbsolutePath -match "^/$repo/releases/(latest/download|download/v[1-9][0-9]{0,4})/TahoeShell-update\.(json|zip)$")
     }
-    if ($r.prerelease -or $r.draft -or $r.tag_name -cnotmatch '^v([0-9]{1,5})$') {throw 'Нет стабильного выпуска'}
-    $latest=[int]$Matches[1]
-    if ($latest -le $Current) {Write-Host "Установлена версия v$Current. Обновление не требуется.";return}
-    $assets=@($r.assets | Where-Object {$_.name -ceq 'TahoeShell-update.zip'})
-    if ($assets.Count -ne 1 -or !$assets[0].size -or $assets[0].size -gt 128MB -or $assets[0].digest -notmatch '^sha256:([0-9A-F]{64})$') {
-        throw 'Нет проверяемого архива выпуска'
-    }
-    $digest=$Matches[1]
-    $asset=$assets[0]
-    $archive=Join-Path $Cache 'payload.zip'
-    $request=[Net.HttpWebRequest]::Create("$url/assets/$([long]$asset.id)")
-    $request.UserAgent=$h.'User-Agent'
-    $request.Accept='application/octet-stream'
+    if ($Uri.Host -eq 'api.github.com') {return (!$Uri.Query -and $Uri.AbsolutePath -ieq "/repos/$Repository/releases/latest")}
+    return $Uri.Host -in @('release-assets.githubusercontent.com','objects.githubusercontent.com','github-production-release-asset-2e65be.s3.amazonaws.com')
+}
+function Open-TahoeResponse([Uri]$Address) {
+    $request=[Net.HttpWebRequest]::Create($Address)
     $request.AllowAutoRedirect=$false
-    $request.Timeout=30000
+    $request.UseDefaultCredentials=$false
+    $request.PreAuthenticate=$false
+    $request.CookieContainer=$null
+    $request.UserAgent='TahoeShell-update'
+    $request.Timeout=20000
     $request.ReadWriteTimeout=30000
-    if ($h.Authorization) {$request.Headers.Add('Authorization',$h.Authorization)}
-    $response=$request.GetResponse()
-    try {
-        if ($response.Headers['Location']) {
-            $uri=[Uri]$response.Headers['Location']
-            if ($uri.Scheme -ne 'https') {throw 'Неожиданный адрес архива'}
-            $response.Dispose()
-            $request=[Net.HttpWebRequest]::Create($uri)
-            $request.UserAgent=$h.'User-Agent'
-            $request.Timeout=30000
-            $request.ReadWriteTimeout=30000
-            $request.AllowAutoRedirect=$false
-            $response=$request.GetResponse()
-        }
-        if ([int]$response.StatusCode -ne 200) {throw 'Архив временно недоступен'}
-        $file=[IO.File]::Create($archive)
-        try {
-            $data=$response.GetResponseStream()
-            $buffer=[byte[]]::new(65536)
-            while (($length=$data.Read($buffer,0,$buffer.Length)) -gt 0) {
-                if ($file.Length+$length -gt $asset.size) {throw 'Неверный размер загрузки'}
-                $file.Write($buffer,0,$length)
+    $request.CachePolicy=[Net.Cache.RequestCachePolicy]::new([Net.Cache.RequestCacheLevel]::NoCacheNoStore)
+    if ($Address.Host -eq 'api.github.com') {$request.Accept='application/vnd.github+json'}
+    try {return $request.GetResponse()}
+    catch [Net.WebException] {
+        if ($_.Exception.Response) {return $_.Exception.Response}
+        throw 'Не удалось связаться с GitHub. Проверьте подключение и повторите попытку.'
+    }
+}
+function Receive-TahoeFile([string]$Repository,[Uri]$Address,[string]$Path,[long]$Limit) {
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    $tag=''
+    $origin=$Address.Host
+    $name=$Address.Segments[-1]
+    for($i=0;$i -lt 5;$i++){
+        if (!(Test-TahoeEndpoint $Address $Repository)) {throw 'Неожиданный адрес загрузки. Установка отменена.'}
+        if ($Address.Host -eq 'github.com') {
+            if ($name -cne $Address.Segments[-1]) {throw 'Неверный файл выпуска'}
+            if ($Address.AbsolutePath -cmatch '/download/(v[1-9][0-9]{0,4})/') {
+                if ($tag -and $tag -cne $Matches[1]) {throw 'Изменился номер выпуска'}
+                $tag=$Matches[1]
             }
-            if ($file.Length -ne $asset.size) {throw 'Загрузка прервалась'}
-        } finally {$file.Dispose()}
-    } finally {$response.Dispose()}
-    if ((Get-TahoeHash $archive) -ine $digest) {throw 'Архив отличается от опубликованного'}
-    return @{archive=$archive;version=$latest}
+        } elseif ($Address.Host -eq 'api.github.com' -and $origin -ne $Address.Host) {throw 'Неожиданный адрес выпуска'}
+        $response=Open-TahoeResponse $Address
+        try {
+            $code=[int]$response.StatusCode
+            if ($code -in 301,302,303,307,308) {
+                $location=$response.Headers['Location']
+                if (!$location -or $origin -eq 'api.github.com') {throw 'Неожиданное перенаправление GitHub'}
+                $Address=[Uri]::new($Address,[string]$location)
+                continue
+            }
+            if ($code -eq 404) {throw [Net.WebException]::new('Публичный выпуск недоступен (HTTP 404).')}
+            if ($code -in 403,429) {throw "GitHub временно ограничил запросы (HTTP $code). Повторите позже."}
+            if ($code -ne 200) {throw "Публичный выпуск недоступен (HTTP $code). Повторите позже."}
+            if ($response.ContentLength -gt $Limit) {throw 'Превышен размер загрузки'}
+            $file=[IO.File]::Open($Path,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+            try {
+                $data=$response.GetResponseStream()
+                $buffer=[byte[]]::new(65536)
+                while (($length=$data.Read($buffer,0,$buffer.Length)) -gt 0) {
+                    if ($file.Length+$length -gt $Limit) {throw 'Превышен размер загрузки'}
+                    if ($clock.Elapsed.TotalSeconds -gt 180) {throw 'Истекло время загрузки'}
+                    $file.Write($buffer,0,$length)
+                }
+                if (!$file.Length -or ($response.ContentLength -ge 0 -and $file.Length -ne $response.ContentLength)) {throw 'Загрузка прервалась'}
+            } finally {$file.Dispose()}
+            return $tag
+        } finally {$response.Dispose()}
+    }
+    throw 'Слишком много перенаправлений GitHub'
+}
+function Get-TahoePublicInfo([string]$Repository,[string]$Cache) {
+    # This small file is attached to each stable release. No REST quota on the normal path.
+    $info=Join-Path $Cache 'release.json'
+    $base="https://github.com/$Repository/releases"
+    try {
+        $redirect=Receive-TahoeFile $Repository "$base/latest/download/TahoeShell-update.json" $info 8192
+    } catch [Net.WebException] {
+        # Older releases have only a ZIP. Use public metadata, never prompt for sign-in.
+        $info=Join-Path $Cache 'api.json'
+        $null=Receive-TahoeFile $Repository "https://api.github.com/repos/$Repository/releases/latest" $info 1MB
+        $r=Read-TahoeJson $info
+        if ($r.draft -isnot [bool] -or $r.draft -or $r.prerelease -isnot [bool] -or $r.prerelease -or
+            $r.tag_name -isnot [string] -or $r.tag_name -cnotmatch '^v[1-9][0-9]{0,4}$') {throw 'Нет стабильного выпуска'}
+        $assets=@($r.assets | Where-Object {$_.name -ceq 'TahoeShell-update.zip'})
+        if ($assets.Count -ne 1 -or $assets[0].state -cne 'uploaded' -or
+            $assets[0].browser_download_url -ine "$base/download/$($r.tag_name)/TahoeShell-update.zip" -or
+            $assets[0].digest -notmatch '^sha256:([a-f0-9]{64})$') {throw 'Нет проверяемого архива выпуска'}
+        return @{version=[int]$r.tag_name.Substring(1);size=$assets[0].size;hash=$Matches[1];commit=''}
+    }
+    $r=Read-TahoeJson $info
+    if (($r.format -isnot [int] -and $r.format -isnot [long]) -or $r.format -ne 1 -or
+        $r.repo -isnot [string] -or $r.repo -ine $Repository -or $r.tag -isnot [string] -or
+        $r.tag -cnotmatch '^v[1-9][0-9]{0,4}$' -or ($redirect -and $r.tag -cne $redirect) -or
+        $r.channel -isnot [string] -or $r.channel -cne 'stable' -or $r.file -isnot [string] -or $r.file -cne 'TahoeShell-update.zip' -or
+        $r.commit -isnot [string] -or $r.commit -cnotmatch '^[0-9a-f]{40}$') {throw 'Неверное описание публичного выпуска'}
+    return @{version=[int]$r.tag.Substring(1);size=$r.size;hash=$r.sha256;commit=$r.commit}
+}
+function Get-TahoeRelease([string]$Repository,[int]$Current,[string]$Cache) {
+    if ($Repository -cnotmatch '^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+$' -or $Repository -match '\.\.|/\.') {throw 'Неверное имя репозитория'}
+    if ($PSVersionTable.PSVersion.Major -le 5) {[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12}
+    Write-Host 'Проверяю общедоступные обновления TahoeShell…'
+    $r=Get-TahoePublicInfo $Repository $Cache
+    $latest=$r.version
+    if ($latest -lt 282 -or $latest -gt 65535 -or ($r.size -isnot [int] -and $r.size -isnot [long]) -or
+        $r.size -lt 1 -or $r.size -gt 128MB -or $r.hash -isnot [string] -or $r.hash -notmatch '^[0-9a-f]{64}$') {throw 'Неверные данные архива выпуска'}
+    if ($latest -le $Current) {Write-Host "Установлена версия v$Current. Обновление не требуется.";return}
+    Write-Host "Загружаю и проверяю TahoeShell v$latest…"
+    $archive=Join-Path $Cache 'payload.zip'
+    $url="https://github.com/$Repository/releases/download/v$latest/TahoeShell-update.zip"
+    $null=Receive-TahoeFile $Repository $url $archive $r.size
+    if ([IO.FileInfo]::new($archive).Length -ne $r.size -or (Get-TahoeHash $archive) -ine $r.hash) {throw 'Архив отличается от опубликованного'}
+    return @{archive=$archive;version=$latest;commit=$r.commit}
 }
 function Invoke-TahoeUpdate {
     $temp=[IO.Path]::GetTempPath()
     $cache=New-TahoeDirectory $temp '.TahoeDownload-'
     try {
         $dir=if ($Target) {[IO.Path]::GetFullPath($Target).TrimEnd('\')} elseif (!$CheckOnly) {Find-TahoeDirectory} else {''}
+        if ($Online -and $Package) {throw 'Выберите загрузку или локальный архив'}
+        $download=$null
         $direct=$false
         $expected=0
         $repo=''
         if ($Package) {
             $archive=(Get-Item -LiteralPath $Package).FullName
-        } elseif ($CheckOnly -or ($dir -ine $Here -and (Get-TahoeVersion $Here) -ge 282)) {
+        } elseif (!$Online -and ($CheckOnly -or ($dir -ine $Here -and (Get-TahoeVersion $Here) -ge 282))) {
             $direct=$true
             $source=$Here
         } else {
             $info=Read-TahoeJson (Get-TahoeFile $Here 'update.json')
             $repo=$info.repo
-            $current=Get-TahoeVersion $dir
-            if ([IO.File]::Exists((Join-Path $dir '.TahoeShell-update.pending'))) {$current=0}
+            $current=0
+            if (!$CheckOnly -and ![IO.File]::Exists((Join-Path $dir '.TahoeShell-update.pending'))) {$current=Get-TahoeVersion $dir}
             $download=Get-TahoeRelease $repo $current $cache
             if (!$download) {return}
             $archive=$download.archive
@@ -432,6 +483,7 @@ function Invoke-TahoeUpdate {
             Expand-TahoePackage $archive $source
         }
         $meta=Test-TahoePayload $source $expected $repo -Strict:(!$direct)
+        if ($download -and $download.commit -and $download.commit -cne $meta.commit) {throw 'Коммит выпуска не совпадает с пакетом'}
         Write-Host "Проверен пакет v$($meta.version), файлов $($meta.files.Count + 1)."
         if (!$CheckOnly) {Install-TahoePayload $dir $source $meta}
     } finally {

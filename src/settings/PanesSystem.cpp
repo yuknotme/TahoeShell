@@ -783,14 +783,23 @@ void registerSystemPanes(Registry& r) {
                 const Json v = Json::parse(readFileUtf8(dir + L"\\update.json", &ok));
                 const int files = ok && v["version"].isNumber() ? (int)v["version"].num() : 0;
                 const std::wstring ver = own > 0 ? std::to_wstring(own) : std::wstring(L"?");
-                std::wstring note = lang::tr(L"Последняя версия — с GitHub; настройки, шрифты и значки остаются.");
+                std::wstring note = lang::tr(L"Обновления доступны без входа в GitHub. Настройки, шрифты и значки сохранятся.");
                 if (own > 0 && files > 0 && files != own)
                     note = lang::trf(L"Программа — версии {0}, а файлы обновления рядом с ней — версии {1}. Обновите, чтобы они совпали.",
                                      {std::to_wstring(own), std::to_wstring(files)});
                 p.groups.push_back(group({button("update.tahoe", lang::trf(L"TahoeShell — версия {0}", {ver}), L"Обновить…",
-                                                 [script] {
-                                                     const std::wstring args = L"-NoProfile -ExecutionPolicy Bypass -File \"" + script + L"\"";
-                                                     ShellExecuteW(nullptr, L"open", L"powershell.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
+                                                 [script,dir,c] {
+                                                     if (win::sandboxBlocks(L"Обновление TahoeShell")) return;
+                                                     const std::wstring args = L"-NoProfile -ExecutionPolicy Bypass -File \"" + script +
+                                                         L"\" -Online -Target \"" + dir + L"\"";
+                                                     wchar_t system[MAX_PATH]{};
+                                                     const auto n = GetSystemDirectoryW(system, MAX_PATH);
+                                                     if (!n || n >= MAX_PATH || reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open",
+                                                         (std::wstring(system) + L"\\WindowsPowerShell\\v1.0\\powershell.exe").c_str(),
+                                                         args.c_str(), dir.c_str(), SW_SHOWNORMAL)) <= 32) {
+                                                         c.alert(L"Не удалось открыть обновление", L"Запустите «Обновить TahoeShell.cmd» в папке программы.", {{L"OK", {}, true, true}});
+                                                         return;
+                                                     }
                                                      // Окно настроек — тот же exe: закрыться, чтобы обновлятор мог его заменить
                                                      PostMessageW(FindWindowW(L"TahoeShell.SettingsApp", nullptr), WM_CLOSE, 0, 0);
                                                  },

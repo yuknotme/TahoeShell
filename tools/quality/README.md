@@ -1,5 +1,7 @@
 # Локальные проверки TahoeShell
 
+Для проверки загрузчика отдельно запустите `tools\quality\PublicUpdateTest.ps1` в Windows PowerShell 5.1 и PowerShell 7. Тест подменяет HTTP-ответы, работает без сети и не устанавливает обновление.
+
 Нужны Windows 11, Visual Studio 2022 Build Tools с Windows SDK и среда разработчика x64. Выполняйте команды из корня репозитория в Developer PowerShell. Пути вывода должны указывать на отдельный каталог тестов.
 
 ```powershell

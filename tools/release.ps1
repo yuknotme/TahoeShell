@@ -107,6 +107,7 @@ try {
     # Встроенный zip .NET: tar в PATH может оказаться tar из Git, который zip не умеет
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [IO.Compression.ZipFile]::CreateFromDirectory($pkg, $zip)
+    & (Join-Path $src 'tools\write-public-release.ps1') -Archive $zip
 
     # Что нового — заголовки коммитов с прошлого выпуска
     $range = if ($prev -and $prev.target_commitish -match '^[0-9a-f]{40}$') { "$($prev.target_commitish)..$sha" } else { "-20 $sha" }
@@ -122,15 +123,22 @@ try {
     $body = @{ tag_name = $tag; target_commitish = $sha; name = "TahoeShell $count"; body = $notes; draft = $true } | ConvertTo-Json
     $rel = Retry { Invoke-RestMethod -Method Post -Headers $h -Uri "$api/releases" -ContentType 'application/json; charset=utf-8' `
         -Body ([Text.Encoding]::UTF8.GetBytes($body)) }
-    $up = "https://uploads.github.com/repos/$repo/releases/$($rel.id)/assets?name=TahoeShell-update.zip"
-    Retry {
-        # Повтор после обрыва: недогруженный архив мог остаться в черновике — второй с тем же именем GitHub не примет
-        $now = Invoke-RestMethod -Headers $h "$api/releases/$($rel.id)"
-        foreach ($a in @($now.assets | Where-Object { $_.name -eq 'TahoeShell-update.zip' })) {
-            Invoke-RestMethod -Method Delete -Headers $h "$api/releases/assets/$($a.id)" | Out-Null
+    foreach ($path in @($zip,(Join-Path $work 'TahoeShell-update.json'))) {
+        $item = Get-Item -LiteralPath $path
+        $mime = if ($item.Extension -eq '.zip') {'application/zip'} else {'application/json'}
+        $digest = 'sha256:' + (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+        $up = "https://uploads.github.com/repos/$repo/releases/$($rel.id)/assets?name=$($item.Name)"
+        Retry {
+            $now = Invoke-RestMethod -Headers $h "$api/releases/$($rel.id)"
+            if (!$now.draft) {throw 'Expected draft release'}
+            foreach ($a in @($now.assets | Where-Object { $_.name -eq $item.Name })) {
+                Invoke-RestMethod -Method Delete -Headers $h "$api/releases/assets/$($a.id)" | Out-Null
+            }
+            $asset = Invoke-RestMethod -Method Post -Headers $h -Uri $up -ContentType $mime -InFile $path
+            if ($asset.state -ne 'uploaded' -or $asset.name -cne $item.Name -or
+                $asset.size -ne $item.Length -or $asset.digest -ine $digest) {throw 'Upload verification failed'}
         }
-        Invoke-RestMethod -Method Post -Headers $h -Uri $up -ContentType 'application/zip' -InFile $zip
-    } | Out-Null
+    }
     $publish = [Text.Encoding]::UTF8.GetBytes((@{ draft = $false } | ConvertTo-Json))
     $rel = Retry { Invoke-RestMethod -Method Patch -Headers $h -Uri "$api/releases/$($rel.id)" -ContentType 'application/json; charset=utf-8' -Body $publish }
     Write-Host ("Выпуск {0} готов: {1:N1} МБ, {2}" -f $tag, ((Get-Item $zip).Length / 1MB), $rel.html_url)
