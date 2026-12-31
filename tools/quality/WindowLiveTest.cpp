@@ -253,6 +253,7 @@ struct MenuBarTestPeer {
 #include "CommandFixture.h"
 #include "MissionFixture.h"
 #include "DesktopFixture.h"
+#include "FinderFixture.h"
 #include "CaptureFixture.h"
 namespace tahoe::prefs { Page runtimePage(const Ctx&,const RuntimeMetrics&); }
 #include "ShellFlowFixture.h"
@@ -313,7 +314,7 @@ static void settingsUI(Device& dev, prefs::Registry& registry, const std::wstrin
         check(w.create(env,m),"PrefsWindow surfaces");
         w.ignoreRealMouse(true);
         w.setActiveForTest(true);
-        for (const auto& target : {std::pair{"dock","window.closeStyle"},std::pair{"island","island.steam"},std::pair{"menubar","stats.argus"},std::pair{"general/runtime","runtime.refresh"},std::pair{"dock/board","board.widgets"}}) {
+        for (const auto& target : {std::pair{"dock","window.closeStyle"},std::pair{"dock","dock.finder"},std::pair{"island","island.steam"},std::pair{"menubar","stats.argus"},std::pair{"general/runtime","runtime.refresh"},std::pair{"dock/board","board.widgets"}}) {
             w.navigate(target.first,false);
             w.testReveal(target.second);
             for (int i=0;i<90;++i) w.tick(1.0/60);
@@ -321,7 +322,7 @@ static void settingsUI(Device& dev, prefs::Registry& registry, const std::wstrin
             check(w.testFind(target.second,row) && w.testFindControl(target.second,ctrl),"row and control rendered");
             check(ctrl.w>0 && ctrl.h>0 && ctrl.x>=row.x-1 && ctrl.x+ctrl.w<=row.x+row.w+1 &&
                   ctrl.cy()>=row.y-1 && ctrl.cy()<=row.y+row.h+1 && ctrl.y>=0 && ctrl.y+ctrl.h<=w.testHeight()+1,"selector inside row");
-            const auto path=testData+L"\\"+(std::string(target.first)=="general/runtime"?std::wstring(L"runtime"):std::string(target.first)=="dock/board"?std::wstring(L"board"):widen(target.first))+L"-"+std::to_wstring(dpi[variant])+L".png";
+            const auto path=testData+L"\\"+(std::string(target.second)=="dock.finder"?std::wstring(L"finder-settings"):std::string(target.first)=="general/runtime"?std::wstring(L"runtime"):std::string(target.first)=="dock/board"?std::wstring(L"board"):widen(target.first))+L"-"+std::to_wstring(dpi[variant])+L".png";
             bool done=false;
             w.requestSnapshot(path,[&]{done=true;});
             for (int i=0;!done && i<100;++i) {
@@ -335,7 +336,7 @@ static void settingsUI(Device& dev, prefs::Registry& registry, const std::wstrin
                 RectF value;
                 check(w.testFind("runtime.priv",value) && value.h>18,"runtime metrics visible");
             }
-            if (std::string(target.first)=="dock") {
+            if (std::string(target.second)=="window.closeStyle") {
                 RectF card;
                 check(w.testFind("window.closePreview",card) && card.h>80 && card.y>=row.bottom()-1 &&
                       card.bottom()<=w.testHeight()+1,"preview laid out below the picker");
@@ -497,6 +498,25 @@ static int run(const std::wstring& config, bool live) {
     prefs::Registry reg;
     prefs::registerShellPanes(reg);
     prefs::Ctx context{app.get(), &cfg, &app->win_, "dock"};
+    {
+        auto option=[&](std::string key){
+            auto page=reg.pages.at("dock")(context);
+            for(auto& group:page.groups) for(auto& row:group.rows) if(row.id==key) return row;
+            check(false,"finder preference missing");return prefs::Row{};
+        };
+        auto finderPage=reg.pages.at("dock")(context);
+        for(auto& group:finderPage.groups) for(auto& row:group.rows) if(row.id=="dock.finder")
+            check(group.rows.size()==2 && group.rows[1].id=="dock.finderOpen","Finder group has only its two controls");
+        check(!cfg.theme().finderEnabled && option("dock.finderOpen").action && !option("dock.finder").get(),
+              "finder opt-in and separate launch action");
+        cfg.setUser("theme.finder.enabled",Json(1));
+        check(cfg.load(config) && !cfg.theme().finderEnabled,"mis-typed switch stays off");
+        for(bool enabled:{true,false}) {
+            option("dock.finder").set(enabled);
+            check(cfg.load(config) && cfg.theme().finderEnabled==enabled && option("dock.finder").get()==enabled &&
+                  !cfg.theme().island.enabled && !cfg.theme().dock.showDots,"finder toggles without collateral settings");
+        }
+    }
     {
         auto control=[&](std::string key){
             auto page=reg.pages.at("spotlight")(context);
@@ -665,6 +685,7 @@ static int run(const std::wstring& config, bool live) {
     check(RegisterClassW(&wc) != 0, "fixture class");
     Device dev;
     check(dev.create(), "graphics device");
+    if(GetEnvironmentVariableW(L"TAHOE_TEST_FINDER_ONLY",nullptr,0)) {finder::FinderTestPeer::run(dev,cfg,config);return 0;}
     if(GetEnvironmentVariableW(L"TAHOE_TEST_DESKTOP_ONLY",nullptr,0)) {DesktopTestPeer::run(dev,cfg);return 0;}
     if(GetEnvironmentVariableW(L"TAHOE_TEST_MISSION_ONLY",nullptr,0)) {MissionTestPeer::run(dev,cfg);return 0;}
     if(GetEnvironmentVariableW(L"TAHOE_TEST_COMMAND_ONLY",nullptr,0)) {CommandTestPeer::run(dev,cfg);return 0;}
@@ -753,6 +774,7 @@ static int run(const std::wstring& config, bool live) {
     CommandTestPeer::run(dev,cfg);
     MissionTestPeer::run(dev,cfg);
     DesktopTestPeer::run(dev,cfg);
+    finder::FinderTestPeer::run(dev,cfg,config);
     MenuBarTestPeer::run(dev,cfg,config);
     transferfixture::run();
     IslandActivityPeer::run(dev,cfg);
@@ -784,6 +806,7 @@ int wmain(int argc, wchar_t** argv) {
         return 0;
     }
     int result = run(argv[1], argc == 3 && std::wstring(argv[2]) == L"--dwm");
+    if(!result) finder::FinderTestPeer::host(argv[1]);
     CoUninitialize();
     std::printf("PASS %d checks\n", countChecks);
     return result;

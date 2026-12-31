@@ -1126,6 +1126,12 @@ bool Backdrop::regionAverage(int region, const RECT& sub, float rgb[3], int deta
     dev->ctx->CopySubresourceRegion(staging.Get(), 0, 0, 0, 0, tex, level, &box);
     D3D11_MAPPED_SUBRESOURCE m{};
     if (FAILED(dev->ctx->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m))) return false;
+    averagePixels(static_cast<const uint8_t*>(m.pData), m.RowPitch, sd.Width, sd.Height, linear, rgb);
+    dev->ctx->Unmap(staging.Get(), 0);
+    return true;
+}
+
+void Backdrop::averagePixels(const uint8_t* data, UINT pitch, UINT w, UINT h, bool linear, float rgb[3]) {
     // Значение канала 0..255 → то, что суммируется: как есть или в линейном свете
     static const auto linTable = [] {
         std::array<double, 256> t{};
@@ -1136,18 +1142,16 @@ bool Backdrop::regionAverage(int region, const RECT& sub, float rgb[3], int deta
         return t;
     }();
     double sum[3] = {};
-    for (UINT y = 0; y < sd.Height; ++y) {
-        const uint8_t* px = static_cast<const uint8_t*>(m.pData) + (size_t)y * m.RowPitch;
-        for (UINT x = 0; x < sd.Width; ++x, px += 4) {
+    for (UINT y = 0; y < h; ++y) {
+        const uint8_t* px = data + (size_t)y * pitch;
+        for (UINT x = 0; x < w; ++x, px += 4) {
             for (int c = 0; c < 3; ++c) sum[c] += linear ? linTable[px[2 - c]] : px[2 - c] / 255.0; // BGRA
         }
     }
-    dev->ctx->Unmap(staging.Get(), 0);
     for (int i = 0; i < 3; ++i) {
-        const double v = sum[i] / ((double)sd.Width * sd.Height);
+        const double v = sum[i] / std::max(1.0, (double)w * h);
         rgb[i] = (float)(!linear ? v : v <= 0.0031308 ? v * 12.92 : 1.055 * std::pow(v, 1 / 2.4) - 0.055);
     }
-    return true;
 }
 
 void Backdrop::setRegionWatch(int region, const RECT& watch) {

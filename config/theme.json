@@ -1531,6 +1531,10 @@
     "shadowRadius": 50, "shadowOpacity": 0.40, "shadowOpacityDark": 0.68, "shadowOffsetY": 14,
     "shadowInactiveRadius": 30, "shadowInactiveOpacity": 0.25, "shadowInactiveOpacityDark": 0.44, "shadowInactiveOffsetY": 6,
     "resizeBorder": 6,                 // за столько pt от края окна тянется размер
+    // Окно с шириной за край (каркас ui/AppWindow, Spec.resizeWidth — у Finder; у настроек ширина постоянная): не уже,
+    // чем windowMinWidth. «Заполнить экран» (зелёная кнопка, двойное нажатие на панель инструментов) — рабочая область
+    // без zoomInset с каждой стороны (у настроек — только по высоте)
+    "windowMinWidth": 680, "zoomInset": 12,
     "windowTintOn": 1,                 // 1 — фон окна оттеняется обоями («Оттенять фон окон цветом обоев»)
     // Боковая панель [M]: в 8 от краёв окна, ширина 252, угол 22; светофор Ø14 через 23, центр первого — 18/18 от угла
     // панели; поиск — капсула 28 в 53 от верха панели и 10 от краёв; список с 88: учётная запись 48, пункты 32,
@@ -1847,6 +1851,69 @@
       "sliderFillPressed": [0.235, 0.486, 0.973, 1],
       "edgeTail": [0, 0, 0, 0],  // [M] s8 10230/24930: выше середины эффекта края содержимое исчезает совсем
       "sideEdgeTail": [0, 0, 0, 0.07]  // [M] s8 26520: от прокрученного списка над полем поиска — размытый «призрак» ~7 %
+    }
+  },
+  // Каркас окон-приложений (ui/AppWindow) — общее для всех приложений Tahoe (Finder и следующих): элементы панели
+  // инструментов и углы окна. Числа приложения (окно, боковая панель, «‹ ›») — в его разделе (у настроек — prefs).
+  // [A] — набор Apple для Figma и справка Apple (docs/finder-app.md §10), [≈] — на глаз до записей с Mac.
+  // Описание — docs/motion-spec.md → «Каркас окна-приложения»
+  "frame": {
+    "resizeCorner": 16,                // угол окна, за который тянут по двум осям (квадрат от угла), pt [≈]
+    // Группа-капсула [A]: высота 36, полукруглые концы, поля внутри 2.75 (4 сегмента вида — 149.5), шаг элемента 36,
+    // между группами 16; последний элемент — в 8 от правого края окна [≈ как «‹ ›» от боковой панели]
+    "toolGroupHeight": 36, "toolGroupPad": 2.75, "toolPitch": 36, "toolGroupGap": 16, "toolbarRight": 8,
+    // Подсветка под курсором и выбранный сегмент [A] кнопка 30 × 28 → 32 × 28 по шагу 36 [≈]; значок [≈ как «‹ ›» 16]
+    "toolHighlightWidth": 32, "toolHighlightHeight": 28, "toolIcon": 16,
+    // Всплывающая кнопка [A] 50 с полями: элемент 44, значок с центром в 16, «⌄» 9 pt с центром в 33 [≈]
+    "toolPopupWidth": 44, "toolPopupIconX": 16, "toolPopupChevronX": 33, "toolPopupChevron": 9,
+    // Поле поиска справа (Spec.searchInSidebar = false) [A]: свёрнутое — круглая кнопка 36 с лупой, раскрытое — 220
+    "searchCollapsed": 36, "searchExpanded": 220,
+    "sideFadeNoSearch": 40,            // поиска в боковой панели нет: список растворяется под светофором, середина [≈]
+    "layerBandPad": 3,                 // слои: правая полоса (полоса прокрутки, каждый кадр) левее её на столько — сглаживание края [≈]
+    // Выбранный сегмент [≈ Finder Tahoe]: серая «таблетка» под значком (в тёмном — светлая); окно не в фокусе — бледнее
+    "light": { "toolSelected": [0, 0, 0, 0.10], "toolSelectedInactive": [0, 0, 0, 0.06] },
+    "dark": { "toolSelected": [1, 1, 1, 0.16], "toolSelectedInactive": [1, 1, 1, 0.08] }
+  },
+  // Finder (src/finder, docs/finder-app.md §10, docs/motion-spec.md → «Finder»). Размеры — pt. [A] — набор Apple для Figma
+  // и справка Apple (прежний Finder: его docs/tahoe-reference.md), [≈] — подобрано до записей с Mac пользователя
+  "finder": {
+    // Только открытие из TahoeShell. Никакой подмены Проводника в системе.
+    "enabled": false,
+    // Окно — поверх чисел «Системных настроек» (prefs): только отличия. [A] угол окна с панелью инструментов 26, боковая
+    // панель 220 с углом 18 (концентрично), светофор ⌀14 с центрами 26 / 49 / 72 и y 26 от угла окна, «‹ ›» 72,
+    // заголовок через 14 после «‹ ›»; размер нового окна и минимум [≈]; searchTop / listTop — граница, выше которой
+    // боковая панель тянет окно (поиска в ней нет)
+    "frame": {
+      "windowWidth": 920, "windowHeight": 560, "windowMinWidth": 680, "windowMinHeight": 420, "windowRadius": 26,
+      "sidebarWidth": 220, "sidebarRadius": 18, "trafficSize": 14, "trafficX": 18, "trafficY": 18, "trafficPitch": 23,
+      "navWidth": 72, "navForwardX": 54, "titleX": 14, "searchTop": 40, "listTop": 44
+    },
+    // Боковая панель (от её верхнего левого угла) [A]: строка 32, плашка выбранного r 8 в 10 от краёв, значок 13 Medium
+    // с центром в 29, подпись 13 Medium с 46; заголовок раздела 11 Bold с 18, центр заголовка → центр первой строки 24.5,
+    // центр последней строки → центр следующего заголовка 40 (зазор 15.5). Первый заголовок — с 36 [≈]: у Mac первая
+    // строка («Недавние», без заголовка) — с центром в 69 от верха окна; «Недавних» у нас пока нет, и заголовок на месте
+    // её центра жмётся к светофору
+    "sideListTop": 36, "sideHeaderHeight": 17, "sideHeaderX": 18, "sideHeaderSize": 11, "sideSectionGap": 15.5,
+    "sideRowHeight": 32, "sideRowInset": 10, "sideRowRadius": 8, "sideIconX": 29, "sideIconSize": 13, "sideTextX": 46,
+    "sideTextSize": 13, "sideBottom": 12,
+    // Список [A]: строки от края боковой панели +9 до правого края −8; шапка 28 под панелью инструментов (линия — на 80),
+    // первая строка через 5; строка 20, полосы через строку r 7; значок 16 с 18, текст 13 с 39. Подписи шапки 11 с 8 от
+    // края столбца [≈], стрелка порядка 9 в 10 от правого края [≈]; ширины столбцов — как у Finder по умолчанию [≈]
+    "listLeft": 9, "listRight": 8, "listHeaderHeight": 28, "listHeaderTextSize": 11, "listHeaderTextX": 8,
+    "listFirstGap": 5, "listRowHeight": 20, "listRowRadius": 7, "listIconX": 18, "listIcon": 16, "listTextX": 39,
+    "listTextSize": 13, "listCellPad": 8, "listBottomPad": 12, "listSortChevron": 9, "listSortChevronRight": 10,
+    "listDateWidth": 200, "listSizeWidth": 80, "listKindWidth": 140, "listNameMin": 160, "listSeparatorInset": 6,
+    // Цвета. Выделение — цветом акцента (как выбранный пункт «Системных настроек»); без фокуса — серое [≈]. Полосы [A]
+    // ~245 на белом; плашка выбранного пункта боковой панели [A] ~238 на панели 250; заголовок раздела [A] 50 %
+    "light": {
+      "stripe": [0, 0, 0, 0.04], "headerText": [0, 0, 0, 0.50], "columnSeparator": [0, 0, 0, 0.08],
+      "secondaryText": [0, 0, 0, 0.50], "selectionInactive": [0, 0, 0, 0.10], "selectionText": [1, 1, 1, 1],
+      "sideSelection": [0, 0, 0, 0.046], "sideHeader": [0, 0, 0, 0.50], "emptyText": [0, 0, 0, 0.35]
+    },
+    "dark": {
+      "stripe": [1, 1, 1, 0.04], "headerText": [1, 1, 1, 0.55], "columnSeparator": [1, 1, 1, 0.10],
+      "secondaryText": [1, 1, 1, 0.55], "selectionInactive": [1, 1, 1, 0.12], "selectionText": [1, 1, 1, 1],
+      "sideSelection": [1, 1, 1, 0.08], "sideHeader": [1, 1, 1, 0.50], "emptyText": [1, 1, 1, 0.35]
     }
   },
   // [M] Галерея «Изменить элементы управления» — Mac пользователя (rec13/rec14, 1080p, 1 px = 1 pt). Окно 736 × 900,

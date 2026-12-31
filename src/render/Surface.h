@@ -30,6 +30,11 @@ public:
     bool ready();
     // То же без темпа монитора — кадр нужен сейчас (окно сейчас покажут). ms — прежний смысл (ожидание очереди), не нужен
     bool waitReady(DWORD ms);
+    // Кадр окна вышел без этой поверхности (слои окна-приложения: сдвиг полотна, AppWindowLayers.cpp) — темп монитора
+    // (ready) считает и его, как beginFrame
+    void markFrame() { QueryPerformanceCounter(&lastFrame_); }
+    // Последний present() дошёл до поверхности композитора (не ждёт повтора из ready)
+    bool delivered() const { return !undelivered_; }
     // Начать кадр: очистить в прозрачный цвет и вернуть цели
     ID3D11RenderTargetView* beginFrame();
     ID2D1Bitmap1* d2dTarget() { return d2dTarget_.Get(); }
@@ -62,6 +67,9 @@ public:
     UINT width() const { return width_; }
     UINT height() const { return height_; }
     HWND hwnd() const { return hwnd_; }
+    // Визуал окна (под ним — слои каркаса, render/LayerSurface) и текстура последнего кадра (самопроверка слоёв)
+    IDCompositionVisual* visual() const { return visual_.Get(); }
+    ID3D11Texture2D* frameTexture() const { return frame_.Get(); }
 
 private:
     friend struct SurfaceTestPeer;

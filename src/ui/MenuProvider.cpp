@@ -1,4 +1,6 @@
 #include "ui/MenuProvider.h"
+#include "finder/FinderLink.h"
+#include "finder/BrowserCommands.h"
 #include "core/Lang.h"
 #include "core/Log.h"
 #include "platform/AppleIcons.h"
@@ -377,6 +379,7 @@ const MenuProvider::Profile* MenuProvider::profileFor(const AppIdentity& app) co
 }
 
 std::wstring MenuProvider::profileName(const AppIdentity& app) const {
+    if(!_wcsicmp(app.aumid.c_str(),L"TahoeShell.Finder")) return L"Finder";
     const Profile* p = profileFor(app);
     return p ? p->name : std::wstring();
 }
@@ -1003,6 +1006,48 @@ std::vector<MenuTitle> MenuProvider::build(const AppContext& source) const {
     const Json pub = ctx.elevated ? Json() : readPublishedMenu(ctx.hwnd);
     if (pub["menus"].size() > 0 && !pub["app"].str("").empty()) ctx.name = widen(pub["app"].str());
     if (system_["menus"].size() > 0) out.push_back(makeTitle(system_["menus"][0], ctx));
+    if(!ctx.elevated && ctx.hwnd && !_wcsicmp(ctx.app.aumid.c_str(),L"TahoeShell.Finder") && finder::isBrowserWindow(ctx.hwnd)) {
+        ctx.name=L"Finder";
+        using F=finder::Command;
+        struct Item {F op;const wchar_t* label;const wchar_t* shortcut=L"";};
+        std::vector<MenuTitle> titles;
+        auto menu=[&](const wchar_t* label,std::vector<Item> commands) {
+            MenuTitle t;t.title=lang::tr(label);
+            DWORD owner=0;GetWindowThreadProcessId(ctx.hwnd,&owner);
+            t.build=[this,h=ctx.hwnd,owner,commands=std::move(commands)] {
+                std::vector<MenuItem> rows;
+                const auto flags=UINT(ULONG_PTR(GetPropW(h,finder::kBrowserFlags)));
+                for(auto cmd:commands) {
+                    if(!cmd.label) {rows.push_back(MenuItem::sep());continue;}
+                    MenuItem row;
+                    row.title=cmd.label;row.shortcut=shortcutText(cmd.shortcut);
+                    row.checked=finder::checked(cmd.op,flags);
+                    row.enabled=finder::enabled(cmd.op,flags);
+                    row.action=[h,owner,op=cmd.op] {
+                        DWORD pid=0;
+                        if(GetWindowThreadProcessId(h,&pid) && pid==owner && finder::isBrowserWindow(h))
+                            PostMessageW(h,finder::kBrowserCommand,WPARAM(op),0);
+                    };
+                    rows.push_back(std::move(row));
+                }
+                return rows;
+            };
+            titles.push_back(std::move(t));
+        };
+        Item sep{F{},nullptr};
+        menu(L"Файл",{{F::NewWindow,L"Новое окно",L"Ctrl+N"},{F::NewTab,L"Новая вкладка",L"Ctrl+T"},
+            {F::ReopenTab,L"Вернуть закрытую вкладку",L"Ctrl+Shift+T"},sep,{F::Preview,L"Быстрый просмотр",L"Space"},
+            {F::Explorer,L"Открыть в Проводнике"},sep,{F::CloseTab,L"Закрыть вкладку",L"Ctrl+W"}});
+        menu(L"Вид",{{F::Icons,L"Значки",L"Ctrl+1"},{F::List,L"Список",L"Ctrl+2"},{F::Columns,L"Колонки",L"Ctrl+3"},
+            {F::Gallery,L"Галерея",L"Ctrl+4"},sep,{F::Hidden,L"Показать скрытые файлы",L"Ctrl+Shift+."},
+            {F::Refresh,L"Обновить",L"F5"}});
+        menu(L"Переход",{{F::Back,L"Назад",L"Alt+Left"},{F::Forward,L"Вперёд",L"Alt+Right"},
+            {F::Up,L"На уровень выше",L"Alt+Up"},sep,{F::Next,L"Следующая вкладка",L"Ctrl+Tab"},
+            {F::Previous,L"Предыдущая вкладка",L"Ctrl+Shift+Tab"},sep,{F::Recent,L"Недавние"},
+            {F::Search,L"Поиск",L"Ctrl+F"},{F::Address,L"Перейти к папке…",L"Ctrl+L"}});
+        for(auto& t:mergeAppMenus(std::move(titles),ctx)) out.push_back(std::move(t));
+        return out;
+    }
     if (pub["menus"].size() > 0) {
         std::vector<MenuTitle> own;
         const HWND hwnd = ctx.hwnd;

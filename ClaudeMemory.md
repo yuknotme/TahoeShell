@@ -210,6 +210,8 @@ TahoeShell — нативная замена панели задач Windows 11 
 
 ## 4. Журнал сессий
 
+- **31.12.2026, v289.** Добавлен самостоятельный Finder на базе ветки `ee118e5`, с переносом каркаса AppWindow и AppHost и переработанным приёмом результатов. Открытие из Dock и Spotlight по `theme.finder.enabled` строго опционально. Системный Проводник не перехватывается. Четыре вида, отдельные вкладки, предпросмотр, навигация, теги Spotlight, избранное и верхнее меню. Сценарии проверки с собственным профилем в `tools/quality/FinderFixture.h`. [Описание v289](docs/v289.md) и [устройство](docs/finder-app.md).
+
 - **30.12.2026, v288.** В `theme.board` появились обратимые стопки, шесть виджетов и фон «Залив». Код в DesktopActions, DesktopBoard, DesktopDraw, DesktopLayout, DesktopFeed и DesktopWeather. Опции выключены до выбора пользователя. При нехватке памяти, блокировке и смене дисплеев поверхности снимаются. Эскизы загружаются только для видимой страницы, IconLoader.cancel снимает отдельную подписку. См. [v288](docs/v288.md) и DesktopFixture.
 
 - **30.12.2026, v287.** Mission Control из CC, Spotlight, углов и назначений. ui/MissionControl, core/MissionLayout, app/MissionActions, platform/MissionPlacement. App Exposé освобождает буфер при закрытии. Детали и границы проверок в [docs/v287.md](docs/v287.md).

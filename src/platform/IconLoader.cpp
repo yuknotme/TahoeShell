@@ -204,12 +204,12 @@ IconImage IconLoader::loadNow(const std::wstring& source, int size, const std::w
         }
         return img;
     }
-    if (source == L"stock:shield") {
+    if (source == L"stock:shield" || source == L"stock:folder") {
         // Щит UAC — системный значок (у самого consent.exe значка нет: пустое окно)
         IconImage img;
         SHSTOCKICONINFO si{sizeof(si)};
         HICON icon = nullptr;
-        if (SUCCEEDED(SHGetStockIconInfo(SIID_SHIELD, SHGSI_ICONLOCATION, &si)) &&
+        if (SUCCEEDED(SHGetStockIconInfo(source == L"stock:folder" ? SIID_FOLDER : SIID_SHIELD, SHGSI_ICONLOCATION, &si)) &&
             SHDefExtractIconW(si.szPath, si.iIcon, 0, &icon, nullptr, MAKELONG(size, size)) == S_OK && icon) {
             img = fromIconMasked(icon, size);
             DestroyIcon(icon);

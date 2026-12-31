@@ -11,7 +11,7 @@ namespace tahoe {
     /* окно */                                                                                                               \
     X(windowWidth, 845) X(windowHeight, 676) X(windowMinHeight, 420) X(windowRadius, 32.5f) X(windowRim, 1) X(windowRimInactive, 0.9f)                 \
     X(shadowRadius, 50) X(shadowOpacity, 0.40f) X(shadowOpacityDark, 0.68f) X(shadowOffsetY, 14) X(shadowInactiveRadius, 30)                             \
-    X(shadowInactiveOpacity, 0.25f) X(shadowInactiveOpacityDark, 0.44f) X(shadowInactiveOffsetY, 6) X(resizeBorder, 6) X(windowTintOn, 1)                        \
+    X(shadowInactiveOpacity, 0.25f) X(shadowInactiveOpacityDark, 0.44f) X(shadowInactiveOffsetY, 6) X(resizeBorder, 6) X(windowTintOn, 1) X(windowMinWidth, 680) X(zoomInset, 12)                        \
     /* боковая панель: плавающее стекло */                                                                                    \
     X(sidebarInset, 8) X(sidebarWidth, 252) X(sidebarRadius, 22)                                                              \
     X(trafficSize, 14.25f) X(trafficPitch, 23) X(trafficX, 18) X(trafficY, 18)                                                    \

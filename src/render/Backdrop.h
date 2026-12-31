@@ -97,6 +97,9 @@ public:
     // Где лежит участок sub области на уровне mip, где он не больше detail px по большей стороне: текстура, уровень,
     // прямоугольник — для чтения без ожидания GPU (render/Readback.h)
     bool regionMip(int region, const RECT& sub, int detail, ID3D11Texture2D*& tex, UINT& level, D3D11_BOX& box) const;
+    // Средний цвет пикселей BGRA (w × h, шаг строки pitch) — тот же счёт, что у regionAverage: общий у чтения с ожиданием и
+    // без него (render/Readback.h), чтобы оба давали одно и то же
+    static void averagePixels(const uint8_t* data, UINT pitch, UINT w, UINT h, bool linear, float rgb[3]);
 
     // Из UI-потока по WM_APP_BACKDROP (и при смене областей). Вызывает onChanged изменившихся областей.
     void update();

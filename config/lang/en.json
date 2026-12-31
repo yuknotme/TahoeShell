@@ -390,6 +390,40 @@
   "Обновление…": "Updating…",
   "Проверьте город": "Check city",
 
+  "Открывать папки в Finder": "Open folders in Finder",
+  "Для значка Finder в Dock и папок из Spotlight. Системный Проводник останется доступен по правой кнопке мыши.": "Applies to the Finder icon in the Dock and folders in Spotlight. Right-click to open Windows File Explorer.",
+  "Окно Finder": "Finder window",
+  "Открыть в Finder": "Open in Finder",
+  "Открыть Finder": "Open Finder",
+  "Открыть Проводник": "Open File Explorer",
+  "Показана часть папки": "Showing part of the folder",
+  "Папка пуста": "This folder is empty",
+  "Изменён": "Modified",
+  "Расположение": "Location",
+  "Здесь появятся недавно открытые файлы и папки": "Recently opened files and folders will appear here",
+  "Нет объектов с этим тегом": "No items with this tag",
+  "Выберите до 32 объектов для открытия": "Select up to 32 items to open",
+  "Закройте лишние окна Finder": "Close another Finder window first",
+  "Введите полный путь к папке": "Enter the full folder path",
+  "В окне уже 24 вкладки": "This window already has 24 tabs",
+  "Избранное заполнено": "Favorites is full",
+  "Не удалось сохранить избранное": "Couldn’t save favorites",
+  "Не удалось изменить тег": "Couldn’t update the tag",
+  "Вернуть закрытую вкладку": "Reopen closed tab",
+  "Колонки": "Columns",
+  "Галерея": "Gallery",
+  "Сортировка": "Sort by",
+  "Показать скрытые файлы": "Show hidden files",
+  "Убрать из избранного": "Remove from Favorites",
+  "Добавить в избранное": "Add to Favorites",
+  "Открыть в новой вкладке": "Open in new tab",
+  "Открыть в новом окне": "Open in new window",
+  "Закрыть просмотр": "Close preview",
+  "Убрать все теги": "Remove all tags",
+
+  "Вперёд": "Forward",
+  "На уровень выше": "Enclosing folder",
+
   // ── оболочка, трей, платформа, клавиатура/мышь/трекпад/автозапуск/принтеры ──
   "TahoeShell несколько раз завершился с ошибкой и остановлен.\nПанель задач Windows возвращена. Подробности — в %LOCALAPPDATA%\\TahoeShell\\log-crash.txt": "TahoeShell quit unexpectedly several times and was stopped.\nThe Windows taskbar has been restored. Details are in %LOCALAPPDATA%\\TahoeShell\\log-crash.txt",
   "Убрать из строки меню": "Remove from Menu Bar",
@@ -2297,5 +2331,19 @@
   "Не удалось сохранить настройки": "Couldn’t save your settings",
   "Не удалось настроить запуск вместе с Windows": "Couldn’t set up starting with Windows",
   "{0} pt": "{0} pt",
-  "Print Screen и Win+Shift+S — снимок «вживую» вместо «Ножниц»: окно под курсором, область, разметка до снимка. Win+Shift+3 — весь экран сразу, Win+Shift+4 — область, Ctrl+Print Screen — активное окно, Ctrl+Shift+Print Screen — прошлая область": "Print Screen and Win+Shift+S — a live screenshot instead of Snipping Tool: the window under the pointer, an area, markup before capturing. Win+Shift+3 — the whole screen at once, Win+Shift+4 — an area, Ctrl+Print Screen — the active window, Ctrl+Shift+Print Screen — the last area"
+  "Print Screen и Win+Shift+S — снимок «вживую» вместо «Ножниц»: окно под курсором, область, разметка до снимка. Win+Shift+3 — весь экран сразу, Win+Shift+4 — область, Ctrl+Print Screen — активное окно, Ctrl+Shift+Print Screen — прошлая область": "Print Screen and Win+Shift+S — a live screenshot instead of Snipping Tool: the window under the pointer, an area, markup before capturing. Win+Shift+3 — the whole screen at once, Win+Shift+4 — an area, Ctrl+Print Screen — the active window, Ctrl+Shift+Print Screen — the last area",
+  // Проверочное приложение каркаса окон (--app frame-demo, app/FrameDemo.cpp)
+  "Каркас окна": "Window Frame", "Каркас окна 2": "Window Frame 2", "Каркас окна 3": "Window Frame 3",
+  "Каркас окна (без П10)": "Window Frame (no P10)", "Папка ": "Folder ", "Избранное": "Favorites",
+  // ── Finder (src/finder): боковая панель, столбцы списка («Тип» у Finder — Kind), пустая и недоступная папка ──
+  "Места": "Locations", "finder|Тип": "Kind", "Ноль байт": "Zero bytes",
+  "Нет доступа к этой папке": "You don’t have permission to see this folder’s contents", "Папка недоступна": "The folder isn’t available",
+  // причина, по которой Finder просит Windows подождать с выключением (ShutdownBlockReasonCreate)
+  "Finder доделывает операции с файлами": "Finder is finishing file operations",
+  // Finder несколько раз подряд падал с одной папкой (чужое расширение оболочки): её окно при запуске не открыто снова
+  "Finder несколько раз подряд неожиданно завершался, когда была открыта папка {0}, — её окно не открыто снова.":
+    "Finder quit unexpectedly several times in a row while the folder {0} was open, so its window was not reopened.",
+  "Finder несколько раз подряд неожиданно завершался, когда были открыты папки {0}, — их окна не открыты снова.":
+    "Finder quit unexpectedly several times in a row while the folders {0} were open, so their windows were not reopened.",
+  "Открыта домашняя папка.": "Your home folder is open instead."
 }

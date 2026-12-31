@@ -179,6 +179,15 @@ struct DesktopTestPeer {
     static void click(B& b,H& h,POINT s) {
         b.pointer(h,WM_LBUTTONDOWN,s);b.pointer(h,WM_LBUTTONUP,s);settle(b);
     }
+    static void sky(Device& dev,Config& cfg,UINT w,UINT h,int minute) {
+        B b;b.test_=true;
+        B::Env env;env.dev=&dev;env.cfg=&cfg;
+        b.init(env);
+        b.options_.wall="sky";b.minute_=minute;
+        H temp;temp.rect={0,0,LONG(w),LONG(h)};
+        temp.layout=board::arrange({4000,0,4700,700},1,0,0,false);
+        b.draw(temp,dev.d2d.Get());
+    }
     static void photos(B& b,H& p) {
         auto& dev=*b.env_.dev;
         auto d=dev.d2d.Get();

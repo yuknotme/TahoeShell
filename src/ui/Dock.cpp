@@ -4,6 +4,7 @@
 #include "platform/InputHooks.h"
 #include "platform/AppIdentity.h"
 #include "platform/SteamClient.h"
+#include "finder/FinderLink.h"
 #include "platform/JumpLists.h"
 #include "design/Design.h"
 #include "core/Lang.h"
@@ -554,6 +555,12 @@ bool isWindowsSettings(const std::wstring& aumid, const std::wstring& exe) {
 }
 
 AppIdentity dockIdentity(const AppIdentity& app) {
+    // Share the pinned Finder tile, without rewriting the process identity
+    // used by the system or changing the user's persistent launch target.
+    if(!_wcsicmp(app.aumid.c_str(),L"TahoeShell.Finder") && endsWith(toLower(app.exePath),L"\\tahoeshell.exe")) {
+        wchar_t windows[MAX_PATH]{};
+        if(GetWindowsDirectoryW(windows,MAX_PATH)) return {toLower(std::wstring(windows)+L"\\explorer.exe"),{},app.pid};
+    }
     if (!isWindowsSettings(app.aumid, app.exePath)) return app;
     AppIdentity s = app;
     s.aumid = L"TahoeShell.Settings"; // AppUserModelID окна «Системных настроек» (src/settings)
@@ -2896,6 +2903,22 @@ void Dock::clickItem(int index) {
         return;
     }
     if (it.kind != PinnedEntry::Kind::App) return;
+    if(isFinder(it) && it.entry.args.empty() && (env_.cfg->theme().finderEnabled ||
+        std::any_of(it.windows.begin(),it.windows.end(),finder::isBrowserWindow))) {
+        bool own=env_.cfg->theme().finderEnabled;
+        std::vector<HWND> preferred;
+        for(auto w:it.windows) if(IsWindow(w) && finder::isBrowserWindow(w)==own) preferred.push_back(w);
+        if(preferred.empty()) {
+            if(own) finder::launchBrowser();
+            else launchApp(it.entry.launch,it.entry.args);
+            if(!it.running() && env_.cfg->motion().dock.launchBounce) startBounce(it,DockItem::Bounce::Launch);
+        } else if(!showHidden(preferred)) {
+            HWND active=GetForegroundWindow();
+            if(!active || std::find(preferred.begin(),preferred.end(),active)==preferred.end())
+                activateWindow(preferred.front());
+        }
+        return;
+    }
     if (steam::isClient(it.entry.exe) && it.entry.args.empty()) {
         // Если открыты только друзья или клиент в трее, запросить именно главное окно.
         // У уже показанного окна срабатывает обычная активация, в том числе обратный «Джинн».
@@ -3108,6 +3131,7 @@ void Dock::showContextMenu(int index, POINT screen) {
         }
         menu.push_back(std::move(sort));
         menu.push_back(MenuItem::sep());
+        if(finder::validAddress(folder)) add(L"Открыть в Finder",[folder]{finder::launchBrowser(folder);});
         add(L"Открыть в Проводнике", [folder] { openShellPath(folder); });
         menu.push_back(MenuItem::sep());
         add(L"Убрать из Dock", act([this](DockItem& d) {
@@ -3147,6 +3171,11 @@ void Dock::showContextMenu(int index, POINT screen) {
             menu.push_back(std::move(m));
         }
         if (!item->windows.empty()) menu.push_back(MenuItem::sep());
+        if(isFinder(*item)) {
+            add(L"Открыть Finder",[]{finder::launchBrowser();});
+            add(L"Открыть Проводник",[]{launchApp(L"explorer.exe");});
+            menu.push_back(MenuItem::sep());
+        }
         appendJumpList(*item, menu);
 
         MenuItem options;
@@ -3229,7 +3258,7 @@ void Dock::showContextMenu(int index, POINT screen) {
                             others.insert(others.end(), other->windows.begin(), other->windows.end());
                     hideWindows(others);
                 }));
-                add(L"Завершить принудительно", act([](DockItem& d) {
+                if(!isFinder(*item)) add(L"Завершить принудительно", act([](DockItem& d) {
                     std::vector<DWORD> pids;
                     for (HWND w : d.windows) {
                         DWORD pid = 0;
@@ -3249,7 +3278,7 @@ void Dock::showContextMenu(int index, POINT screen) {
                     add(L"Показать все окна", act([this](DockItem& d) { env_.showAllWindows(d.windows); }));
                 if (hiddenNow) add(L"Показать", act([this](DockItem& d) { showHidden(d.windows); }));
                 else add(L"Скрыть", act([this](DockItem& d) { hideWindows(d.windows); }));
-                add(L"Завершить", act([this](DockItem& d) {
+                if(!isFinder(*item)) add(L"Завершить", act([this](DockItem& d) {
                     if (env_.quitting && !d.windows.empty()) env_.quitting(d.windows.front());
                     for (HWND w : d.windows) closeWindow(w);
                 }));

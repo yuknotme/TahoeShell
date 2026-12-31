@@ -5,6 +5,7 @@
 #include "platform/AppleIcons.h"
 #include "platform/InputHooks.h"
 #include "platform/Launcher.h"
+#include "finder/FinderLink.h"
 #include "platform/ShellOps.h"
 #include "platform/SystemSearch.h"
 #include "render/Draw2D.h"
@@ -1478,6 +1479,16 @@ void Spotlight::showItemMenu(int index,std::optional<POINT> anchor) {
     copy.icon = "doc.on.doc";
     copy.action = [this,path]{ if (!testMode()) shellops::copyPathsAsText({path}); };
     std::vector<MenuItem> items{std::move(launchHere),std::move(show),MenuItem::sep(),std::move(copy)};
+    if(item.kind==SearchItem::Kind::Folder && finder::validAddress(item.target)) {
+        const bool prefer=env_.cfg->theme().finderEnabled;
+        MenuItem other;other.title=prefer?L"Открыть в Проводнике":L"Открыть в Finder";other.icon="folder";
+        other.action=[this,target=item.target,prefer]{
+            if(testMode()) return;
+            hide(true);
+            if(prefer) openShellPath(target);else finder::launchBrowser(target);
+        };
+        items.insert(items.begin()+1,std::move(other));
+    }
     addFileTools(items,item);
     onMenu(std::move(items),*anchor,monitor_);
 }
@@ -1530,6 +1541,10 @@ void Spotlight::open(const SearchItem& it) {
         return;
     }
     switch (it.kind) {
+    case SearchItem::Kind::Folder:
+        if(env_.cfg->theme().finderEnabled && finder::validAddress(it.target)) finder::launchBrowser(it.target);
+        else openShellPath(it.target);
+        break;
     case SearchItem::Kind::App: launchApp(it.target); break;
     case SearchItem::Kind::Action:
         if (onAction) onAction(narrow(it.target));

@@ -1,6 +1,7 @@
 // Панели TahoeShell: «Рабочий стол и Dock», «Строка меню» (с Пунктом управления — как в Tahoe), Spotlight.
 // Строки — как на Mac пользователя [M] s5, s7; чего TahoeShell не умеет — нет (docs/settings-app.md → каталог)
 #include "core/Log.h"
+#include "finder/FinderLink.h"
 #include "core/Paths.h"
 #include "platform/Autostart.h"
 #include "platform/SystemOverrides.h"
@@ -376,6 +377,32 @@ void registerShellPanes(Registry& r) {
             toggle("dock.fitMonitor", L"Размер Dock на других мониторах — по размеру экрана", [&th] { return th.dock.fitMonitor; },
                    [c](bool on) { c.setUser("theme.dock.fitMonitor", Json(on)); }),
         }));
+        // Только Windows ([≈] у Mac — autohide-delay и autohide-time-modifier, меняются лишь командой): как скоро Dock
+        // выезжает от края — при автоскрытии и в «Погружении». Середина — как у Mac (0.5 с); docs/motion-spec.md
+        {
+            Row speed = slider("dock.revealSpeed", L"Скорость появления Dock", 0, 1,
+                               [&mo] { return std::clamp(1.0 - mo.dock.autohideShowDelay, 0.0, 1.0); },
+                               [c](double v, bool final) {
+                                   if (!final) return;
+                                   const double delay = std::round((1.0 - v) * 100) / 100;
+                                   const double response = v < 0.5 ? 0.6 - 0.3 * v : 0.45 - 0.4 * (v - 0.5);
+                                   c.setUsers({{"motion.dock.autohide.showDelay", Json(delay)},
+                                               {"motion.dock.autohide.slide.response", Json(std::round(response * 100) / 100)}});
+                               });
+            speed.minLabel = L"Медленно";
+            speed.maxLabel = L"Быстро";
+            speed.ticks = 5;
+            speed.keywords = {"скорость", "задержка", "отзывчивость", "автоскрытие", "delay", "speed"};
+            p.groups.back().rows.push_back(speed);
+        }
+        {
+            auto enabled=toggle("dock.finder",L"Открывать папки в Finder",
+                [&th]{return th.finderEnabled;},[c](bool on){c.setUser("theme.finder.enabled",Json(on));},
+                L"Для значка Finder в Dock и папок из Spotlight. Системный Проводник останется доступен по правой кнопке мыши.");
+            enabled.keywords={"finder","файндер","файлы","папки","проводник","explorer","вкладки"};
+            auto launch=button("dock.finderOpen",L"Окно Finder",L"Открыть",[]{finder::launchBrowser();});
+            p.groups.push_back(group({std::move(enabled),std::move(launch)},L"Finder"));
+        }
         // Не из macOS: программы, скрытые из Dock («Параметры» → «Не показывать в Dock»), — только они, по одной строке
         if (!th.dock.hiddenApps.empty()) {
             std::vector<Row> rows;
@@ -397,24 +424,6 @@ void registerShellPanes(Registry& r) {
             }
             p.groups.push_back(group(rows, L"Не показывать в Dock",
                                      L"Эти программы работают как обычно, но их значков и окон в Dock нет."));
-        }
-        // Только Windows ([≈] у Mac — autohide-delay и autohide-time-modifier, меняются лишь командой): как скоро Dock
-        // выезжает от края — при автоскрытии и в «Погружении». Середина — как у Mac (0.5 с); docs/motion-spec.md
-        {
-            Row speed = slider("dock.revealSpeed", L"Скорость появления Dock", 0, 1,
-                               [&mo] { return std::clamp(1.0 - mo.dock.autohideShowDelay, 0.0, 1.0); },
-                               [c](double v, bool final) {
-                                   if (!final) return;
-                                   const double delay = std::round((1.0 - v) * 100) / 100;
-                                   const double response = v < 0.5 ? 0.6 - 0.3 * v : 0.45 - 0.4 * (v - 0.5);
-                                   c.setUsers({{"motion.dock.autohide.showDelay", Json(delay)},
-                                               {"motion.dock.autohide.slide.response", Json(std::round(response * 100) / 100)}});
-                               });
-            speed.minLabel = L"Медленно";
-            speed.maxLabel = L"Быстро";
-            speed.ticks = 5;
-            speed.keywords = {"скорость", "задержка", "отзывчивость", "автоскрытие", "delay", "speed"};
-            p.groups.back().rows.push_back(speed);
         }
         // Только Windows: значки программ Windows (разной формы) и развёрнутые окна. «Погружение» — по мотивам MyDockFinder
         // (theme.immersive): окно во весь экран, Dock уступает ему, строка меню продолжает его верх; «Оставляют место» —

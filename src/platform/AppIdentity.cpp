@@ -1,5 +1,6 @@
 #include "platform/AppIdentity.h"
 #include "platform/SteamClient.h"
+#include "finder/FinderLink.h"
 
 #include <appmodel.h>
 #include <tlhelp32.h>
@@ -202,6 +203,7 @@ AppIdentity identifyWindow(HWND hwnd) {
             if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) id.exePath = toLower(path);
         }
     }
+    if(!wcscmp(cls,L"TahoeShell.Finder") && finder::isBrowserWindow(hwnd)) id.aumid=L"TahoeShell.Finder";
     steam::normalizeWindow(id);
     return id;
 }

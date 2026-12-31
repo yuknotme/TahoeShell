@@ -54,6 +54,8 @@ public:
         staging_.Reset();
         pending_ = false;
     }
+    // Забыть заказанную копию (есть новее), текстуру оставить
+    void cancel() { pending_ = false; }
 
 private:
     ComPtr<ID3D11Texture2D> staging_;

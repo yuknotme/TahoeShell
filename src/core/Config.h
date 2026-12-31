@@ -7,6 +7,7 @@
 #include "core/ImmersiveInsets.h"
 #include "core/Spring.h"
 #include "settings/PrefsTheme.h"
+#include "ui/FrameTheme.h"
 
 #include <array>
 
@@ -1331,6 +1332,7 @@ struct Theme {
     PanelTheme panel;
     SettingsTheme settings;
     PrefsTheme prefs;                                           // приложение «Системные настройки» (src/settings)
+    FrameTheme frame;                                           // каркас окон-приложений (ui/AppWindow): панель инструментов, углы
     GlassStyle prefsColumnGlassDark, prefsColumnGlassLight;     // его колонка окна под боковой панелью
     GlassStyle prefsSidebarGlassDark, prefsSidebarGlassLight;   // и плавающая боковая панель
     // Окно не в фокусе [M]: стекло не просвечивает — ровный цвет (обои больше не видны)
@@ -1377,6 +1379,7 @@ struct Theme {
     float cornerExponent = 2.6f;
     float scrollLine = 20.0f;   // pt на одну «строку» прокрутки колесом (строк за щелчок — из настроек Windows)
     board::Options board;
+    bool finderEnabled=false; // opt-in for Dock and Spotlight only
     bool desktopMenu = true;    // правый клик по рабочему столу — меню Finder вместо меню Windows
     // «Рабочий стол и Dock» (Системные настройки): двойное нажатие на строку заголовка окна — "zoom" (развернуть, как
     // Windows), "fill" (заполнить экран), "minimize" (убрать в Dock), "none"; нажатие на обои открывает рабочий стол;
@@ -1646,6 +1649,12 @@ struct Motion {
         double searchDelay = 0.0;                                  // поиск отвечает сразу
         double displayRevert = 15.0;                               // разрешение экрана вернётся через, с
     } prefs;
+    // Каркас окон-приложений (ui/AppWindow, docs/motion-spec.md → «Каркас окна-приложения»): элементы панели инструментов
+    struct {
+        SpringParams toolHover{0.15, 1.0}, toolPress{0.08, 1.0}; // подсветка элемента под курсором и нажатие
+        SpringParams toolSegment{0.28, 0.86};                    // «таблетка» выбранного сегмента едет к новому
+        SpringParams searchOpen{0.32, 0.86};                     // поле поиска справа: 36 → 220 и обратно
+    } frame;
 };
 
 class Config {
@@ -1659,6 +1668,10 @@ public:
     // он читает сам, по умолчанию — те же, что в конфиге
     const Json& setupTheme() const { return setupTheme_; }
     const Json& setupMotion() const { return setupMotion_; }
+    // Finder (src/finder): разделы theme.json → finder и motion.json → finder как есть — числа он читает сам
+    // (finder/FinderTheme), по умолчанию — те же, что в конфиге
+    const Json& finderTheme() const { return finderTheme_; }
+    const Json& finderMotion() const { return finderMotion_; }
 
     // Тёмное ли оформление сейчас: тема Windows (или --appearance).
     // Значение кэшируется; refreshAppearance() — при WM_SETTINGCHANGE и после load().
@@ -1753,6 +1766,7 @@ public:
     }
     const GlassStyle& prefsWindowGlass() const { return isDark() ? theme_.prefsWindowGlassDark : theme_.prefsWindowGlassLight; }
     const PrefsColors& prefsColors() const { return isDark() ? theme_.prefs.dark : theme_.prefs.light; }
+    const FrameColors& frameColors() const { return isDark() ? theme_.frame.dark : theme_.frame.light; }
 
 private:
     std::wstring dir_;
@@ -1770,6 +1784,7 @@ private:
     // другой процесс, setUser сначала перечитывает его
     std::pair<ULONGLONG, ULONGLONG> userStamp_{0, 0};
     Json setupTheme_, setupMotion_;
+    Json finderTheme_, finderMotion_;
 };
 
 std::string readFileUtf8(const std::wstring& path, bool* ok = nullptr);

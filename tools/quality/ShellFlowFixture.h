@@ -97,6 +97,20 @@ struct SpotlightTestPeer {
                 s.onMouse(WM_RBUTTONDOWN,p);
                 s.onMouse(WM_RBUTTONUP,POINT{-4,-4});
                 check(menu.empty(),"drag away cancels menu");
+                if(view!=3) {
+                    auto& theme=const_cast<Theme&>(cfg.theme());
+                    const bool saved=theme.finderEnabled;
+                    hit=target;hit.kind=SearchItem::Kind::Folder;hit.target=L"X:\\Тестовая папка";
+                    for(bool optIn:{false,true}) {
+                        theme.finderEnabled=optIn;menu.clear();picked.clear();
+                        s.onMouse(WM_RBUTTONDOWN,p);s.onMouse(WM_RBUTTONUP,p);
+                        check(menu.size()==5 && menu[1].action && menu[2].action &&
+                              menu[1].title==(optIn?L"Открыть в Проводнике":L"Открыть в Finder") &&
+                              menu[2].title==L"Показать в Проводнике","finder folder choice keeps Explorer reveal");
+                        menu[2].action();check(picked==hit.target,"finder choice preserves target");
+                    }
+                    theme.finderEnabled=saved;
+                }
             }
         }
         for(auto invalid : {L"ms-settings:display",L"shell:AppsFolder",L"relative.txt",L"https://example.invalid/a",

@@ -379,9 +379,13 @@ bool Config::load(const std::wstring& dir) {
     if (okM) m.merge(user_["motion"]);
     if (okT) setupTheme_ = t["setup"];
     if (okM) setupMotion_ = m["setup"];
+    if (okT) finderTheme_ = t["finder"];
+    if (okM) finderMotion_ = m["finder"];
 
     if (okT) {
         Theme th;
+        const auto& finderOptIn=t["finder"]["enabled"];
+        th.finderEnabled=finderOptIn.type()==Json::Type::Bool && finderOptIn.boolean();
         th.appearance = t["appearance"].str("auto");
         th.language = t["language"].str("auto");
         th.iconAppearance = forcedIconAppearance_.empty() ? t["iconAppearance"].str("default") : forcedIconAppearance_;
@@ -935,6 +939,7 @@ bool Config::load(const std::wstring& dir) {
         // «Системные настройки» (src/settings): размеры, цвета и материалы стекла — колонка окна под боковой панелью
         // и сама плавающая боковая панель (по умолчанию — материалы окна галереи)
         th.prefs.read(t["prefs"]);
+        th.frame.read(t["frame"]);
         th.prefsColumnGlassDark = th.windowGlassDark;
         th.prefsColumnGlassLight = th.windowGlassLight;
         readGlass(t.at("glass.prefsColumn.dark"), th.prefsColumnGlassDark);
@@ -1240,6 +1245,14 @@ bool Config::load(const std::wstring& dir) {
             readD(p["spinnerPeriod"], mp.spinnerPeriod);
             readD(p["searchDelay"], mp.searchDelay);
             readD(p["displayRevert"], mp.displayRevert);
+        }
+        {
+            const Json& f = m["frame"];
+            auto& mf = mo.frame;
+            readSpring(f["toolHover"], mf.toolHover);
+            readSpring(f["toolPress"], mf.toolPress);
+            readSpring(f["toolSegment"], mf.toolSegment);
+            readSpring(f["searchOpen"], mf.searchOpen);
         }
         const Json& d = m["dock"];
         auto& md = mo.dock;

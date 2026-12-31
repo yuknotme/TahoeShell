@@ -116,7 +116,7 @@ bool ColorLayer::setMonitor(Device& dev, const Config& cfg, const std::wstring& 
 }
 
 void ColorLayer::begin(ID2D1DeviceContext* d2d, ID2D1Bitmap1* surface) {
-    if (fx_ && surface) {
+    if ((fx_ || exact_) && surface) {
         const D2D1_SIZE_U s = surface->GetPixelSize();
         if (!layer_ || layer_->GetPixelSize().width != s.width || layer_->GetPixelSize().height != s.height) {
             layer_.Reset();
@@ -127,7 +127,7 @@ void ColorLayer::begin(ID2D1DeviceContext* d2d, ID2D1Bitmap1* surface) {
             d2d->CreateBitmap(D2D1::SizeU(std::max(1u, s.width), std::max(1u, s.height)), nullptr, 0, &props, &layer_);
         }
     }
-    if (fx_ && layer_) {
+    if ((fx_ || exact_) && layer_) {
         d2d->SetTarget(layer_.Get());
         d2d->BeginDraw();
         d2d->Clear(D2D1::ColorF(0, 0, 0, 0));
@@ -139,7 +139,36 @@ void ColorLayer::begin(ID2D1DeviceContext* d2d, ID2D1Bitmap1* surface) {
 
 HRESULT ColorLayer::end(ID2D1DeviceContext* d2d, ID2D1Bitmap1* surface) {
     HRESULT hr = d2d->EndDraw();
-    if (!fx_ || !layer_) return hr;
+    if (!layer_ || (!fx_ && !exact_)) return hr;
+    if (exact_) {
+        // Пересчёт — в свою картинку (8 бит), она — на поверхность: так же складываются слои окна в композиторе
+        const D2D1_SIZE_U s = layer_->GetPixelSize();
+        if (fx_ && (!out_ || out_->GetPixelSize().width != s.width || out_->GetPixelSize().height != s.height)) {
+            out_.Reset();
+            const D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(
+                D2D1_BITMAP_OPTIONS_TARGET, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+            d2d->CreateBitmap(s, nullptr, 0, &props, &out_);
+        }
+        ID2D1Bitmap1* src = layer_.Get();
+        HRESULT hr2 = S_OK;
+        if (fx_ && out_) {
+            d2d->SetTarget(out_.Get());
+            d2d->BeginDraw();
+            d2d->SetTransform(D2D1::Matrix3x2F::Identity());
+            fx_->SetInput(0, layer_.Get());
+            d2d->DrawImage(fx_.Get(), D2D1::Point2F(0, 0), D2D1::RectF(0, 0, (float)s.width, (float)s.height), D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+                           D2D1_COMPOSITE_MODE_SOURCE_COPY);
+            hr2 = d2d->EndDraw();
+            fx_->SetInput(0, nullptr);
+            src = out_.Get();
+        }
+        d2d->SetTarget(surface);
+        d2d->BeginDraw();
+        d2d->SetTransform(D2D1::Matrix3x2F::Identity());
+        d2d->DrawBitmap(src, D2D1::RectF(0, 0, (float)s.width, (float)s.height), 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+        const HRESULT hr3 = d2d->EndDraw();
+        return FAILED(hr) ? hr : FAILED(hr2) ? hr2 : hr3;
+    }
     d2d->SetTarget(surface);
     d2d->BeginDraw();
     d2d->SetTransform(D2D1::Matrix3x2F::Identity());

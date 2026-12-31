@@ -31,8 +31,13 @@ public:
     // Монитор окна; true — пересчёт сменился (другой монитор или профиль появился/пропал)
     bool setMonitor(Device& dev, const Config& cfg, const std::wstring& monitorDevice);
     bool active() const { return fx_ != nullptr; }
+    ID2D1Effect* effect() const { return fx_.Get(); }
     // Куда рисует содержимое между begin и end: слой (nullptr — пересчёта нет, рисование прямо в поверхность)
     ID2D1Image* target() const { return layer_.Get(); }
+    // Окно со слоями (ui/AppWindow, Spec.layeredContent): слой — всегда, и без профиля (его части стирают — там лежат
+    // отдельные слои), а пересчёт ложится на поверхность через промежуточную картинку — округлённым до 8 бит, как его
+    // же части в слоях DirectComposition: полная перерисовка и слои дают одни и те же пиксели
+    void setExact(bool on) { exact_ = on; }
     // SetTarget (слой или сама поверхность) + BeginDraw; слой очищается
     void begin(ID2D1DeviceContext* d2d, ID2D1Bitmap1* surface);
     // EndDraw; со слоем — положить его на поверхность через пересчёт (поверх того, что там уже есть). Код EndDraw
@@ -44,7 +49,8 @@ private:
     std::wstring device_;
     bool known_ = false;
     ComPtr<ID2D1Effect> fx_;
-    ComPtr<ID2D1Bitmap1> layer_;
+    ComPtr<ID2D1Bitmap1> layer_, out_;
+    bool exact_ = false;
 };
 
 } // namespace tahoe

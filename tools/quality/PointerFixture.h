@@ -112,6 +112,25 @@ struct PointerTestPeer {
             check(panel->highlight()==2,"remote pointer targets Trash menu row");
             select(empty);
             check(!menu.tracking() && trash==before+1,"Trash item safely reached counter once");
+            wchar_t windows[MAX_PATH]{};
+            check(GetWindowsDirectoryW(windows,MAX_PATH)>0,"finder Windows root");
+            auto pin=std::make_unique<DockItem>();
+            pin->entry.exe=toLower(std::wstring(windows)+L"\\explorer.exe");
+            pin->kind=PinnedEntry::Kind::App;pin->pinned=true;pin->centerU=790;
+            auto tile=pin.get();dock->items_.push_back(std::move(pin));
+            AppIdentity app{L"x:\\tahoeshell.exe",L"TahoeShell.Finder",901};
+            check(dock->findItemForApp(app)==tile && dock->findItemForApp({tile->entry.exe,{},902})==tile,
+                "Finder and Explorer use one Dock tile");
+            app.aumid=L"TahoeShell.Settings";
+            check(dock->findItemForApp(app)==nullptr,"finder tile excludes shell preferences");
+            dock->showContextMenu(1,a);
+            panel=menu.panelAt(0);
+            check(panel && panel->count()>=4 && panel->item(0).title==L"Открыть Finder" && panel->item(0).action &&
+                  panel->item(1).title==L"Открыть Проводник" && panel->item(1).action,"finder chooser in real Dock menu");
+            for(int i=0;i<panel->count();++i) panel->item(i).action={};
+            panel->item(0).action=[&]{choice="finder";};
+            select(center(0));
+            check(choice=="finder" && !menu.tracking(),"remote pointer selects Finder once");
             MenuItem parent;
             parent.title=L"Меню";
             MenuItem option;option.title=L"Тест";
