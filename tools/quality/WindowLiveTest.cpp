@@ -255,6 +255,7 @@ struct MenuBarTestPeer {
 #include "DesktopFixture.h"
 #include "FinderFixture.h"
 #include "CaptureFixture.h"
+#include "CapturePressure.h"
 namespace tahoe::prefs { Page runtimePage(const Ctx&,const RuntimeMetrics&); }
 #include "ShellFlowFixture.h"
 static void settingsUI(Device& dev, prefs::Registry& registry, const std::wstring& config) {
@@ -685,6 +686,8 @@ static int run(const std::wstring& config, bool live) {
     check(RegisterClassW(&wc) != 0, "fixture class");
     Device dev;
     check(dev.create(), "graphics device");
+    if(GetEnvironmentVariableW(L"TAHOE_TEST_STANDBY_ONLY",nullptr,0)) {SurfaceTestPeer::standby(dev,cfg);return 0;}
+    if(GetEnvironmentVariableW(L"TAHOE_TEST_CAPTURE_PRESSURE",nullptr,0)) {capturepressure::run(dev);return 0;}
     if(GetEnvironmentVariableW(L"TAHOE_TEST_FINDER_ONLY",nullptr,0)) {finder::FinderTestPeer::run(dev,cfg,config);return 0;}
     if(GetEnvironmentVariableW(L"TAHOE_TEST_DESKTOP_ONLY",nullptr,0)) {DesktopTestPeer::run(dev,cfg);return 0;}
     if(GetEnvironmentVariableW(L"TAHOE_TEST_MISSION_ONLY",nullptr,0)) {MissionTestPeer::run(dev,cfg);return 0;}
@@ -783,6 +786,7 @@ static int run(const std::wstring& config, bool live) {
     settingsUI(dev,reg,config);
     SurfaceTestPeer::menu(dev,cfg,config);
     runShellFlows(dev,cfg);
+    SurfaceTestPeer::standby(dev,cfg);
     CaptureTestPeer::run(dev,cfg,config);
     return 0;
 }

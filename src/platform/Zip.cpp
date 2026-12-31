@@ -588,8 +588,16 @@ struct Reporter {
         p.update(done, total, name);
     }
     bool cancelled() const { return p.cancelled && p.cancelled(); }
+    bool accept(const std::wstring& path,std::wstring& error,HANDLE opened=nullptr) const {
+        if(!p.verify) return true;
+        try {if(p.verify(path,opened)) return true;} catch(...) {}
+        error=lang::tr(L"Объект изменился. Обновите список");
+        return false;
+    }
 };
 
+constexpr DWORD needRecall=FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_OFFLINE|
+    FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS|FILE_ATTRIBUTE_RECALL_ON_OPEN;
 // Содержимое папки — рекурсивно. Ссылки на папки (символические, точки соединения) не обходим: можно уйти по кругу.
 // Папки OneDrive «по запросу» — тоже точки повторной обработки, но не ссылки: их обходим (файлы докачаются при чтении)
 bool walk(const std::wstring& dir, const std::wstring& rel, const std::wstring& skip, std::vector<Entry>& out, Reporter& rep,
@@ -610,8 +618,12 @@ bool walk(const std::wstring& dir, const std::wstring& rel, const std::wstring& 
         Entry e;
         e.path = dir + L"\\" + name;
         if (_wcsicmp(e.path.c_str(), skip.c_str()) == 0) continue; // сам архив
+        if(!rep.accept(e.path,error)) {ok=false;break;}
         e.shown = name;
         e.attrs = fd.dwFileAttributes;
+        if(rep.p.plainOnly && (e.attrs&needRecall)) {
+            error=lang::tr(L"Для ссылок и облачных файлов используйте Проводник");ok=false;break;
+        }
         e.mtime = fd.ftLastWriteTime;
         e.dir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
         if (e.dir && (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && IsReparseTagNameSurrogate(fd.dwReserved0)) continue;
@@ -667,10 +679,22 @@ Bytes localHeader(const Entry& e) {
 
 // Данные файла: deflate (пустой при обходе — без сжатия); CRC и размеры — по ходу чтения
 bool writeData(Output& out, Entry& e, Deflater& deflater, std::vector<uint8_t>& buf, Reporter& rep, std::wstring& error) {
-    HANDLE f = CreateFileW(extended(e.path).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                           OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    HANDLE f=CreateFileW(extended(e.path).c_str(),GENERIC_READ,
+        rep.p.plainOnly?FILE_SHARE_READ:FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,
+        OPEN_EXISTING,FILE_FLAG_SEQUENTIAL_SCAN|(rep.p.plainOnly?FILE_FLAG_OPEN_REPARSE_POINT:0),nullptr);
+    if(f!=INVALID_HANDLE_VALUE && rep.p.plainOnly) {
+        BY_HANDLE_FILE_INFORMATION st{};
+        if(!GetFileInformationByHandle(f,&st) || (st.dwFileAttributes&needRecall) ||
+           ((uint64_t(st.nFileSizeHigh)<<32)|st.nFileSizeLow)!=e.size || CompareFileTime(&st.ftLastWriteTime,&e.mtime)) {
+            CloseHandle(f);f=INVALID_HANDLE_VALUE;
+        }
+    }
     if (f == INVALID_HANDLE_VALUE) {
         error = lang::trf(L"нет доступа к файлу {0}.", {lang::quoted(e.shown)});
+        return false;
+    }
+    if(!rep.accept(e.path,error,f)) {
+        CloseHandle(f);
         return false;
     }
     if (e.method == 8) deflater.start([&](const uint8_t* p, size_t n) {
@@ -746,6 +770,7 @@ bool create(const std::wstring& zipPath, const std::vector<std::wstring>& paths,
     std::vector<Entry> entries;
     std::set<std::wstring> top;
     for (const std::wstring& p : paths) {
+        if(!rep.accept(p,error)) return false;
         WIN32_FILE_ATTRIBUTE_DATA a{};
         if (!GetFileAttributesExW(extended(p).c_str(), GetFileExInfoStandard, &a)) {
             error = lang::trf(L"не найден объект {0}.", {lang::quoted(nameOf(p))});
@@ -772,6 +797,9 @@ bool create(const std::wstring& zipPath, const std::vector<std::wstring>& paths,
             }
         }
         e.attrs = a.dwFileAttributes;
+        if(progress.plainOnly && (e.attrs&needRecall)) {
+            error=lang::tr(L"Для ссылок и облачных файлов используйте Проводник");return false;
+        }
         e.mtime = a.ftLastWriteTime;
         e.dir = (a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
         if (e.dir) {
@@ -927,10 +955,11 @@ struct BitIn {
     uint32_t buf = 0;
     int cnt = 0;
     bool err = false;
+    std::function<bool()> more;
     int bits(int need) {
         uint32_t v = buf;
         while (cnt < need) {
-            if (pos >= n) {
+            if (pos >= n && (!more || !more())) {
                 err = true;
                 return 0;
             }
@@ -980,7 +1009,7 @@ int decodeSymbol(BitIn& s, const Huffman& h) {
     return -1;
 }
 
-bool inflateCodes(BitIn& s, std::vector<uint8_t>& out, const Huffman& lit, const Huffman& dist, size_t limit) {
+template<class OutputBytes> bool inflateCodes(BitIn& s, OutputBytes& out, const Huffman& lit, const Huffman& dist, size_t limit) {
     for (;;) {
         int sym = decodeSymbol(s, lit);
         if (sym < 0) return false;
@@ -1006,7 +1035,7 @@ bool inflateCodes(BitIn& s, std::vector<uint8_t>& out, const Huffman& lit, const
     }
 }
 
-bool inflateDynamic(BitIn& s, std::vector<uint8_t>& out, size_t limit) {
+template<class OutputBytes> bool inflateDynamic(BitIn& s, OutputBytes& out, size_t limit) {
     const int nlen = s.bits(5) + 257, ndist = s.bits(5) + 1, ncode = s.bits(4) + 4;
     if (s.err || nlen > kLCodes || ndist > kDCodes) return false;
     uint8_t lengths[kLCodes + kDCodes] = {};
@@ -1043,7 +1072,7 @@ bool inflateDynamic(BitIn& s, std::vector<uint8_t>& out, size_t limit) {
     return inflateCodes(s, out, lencode, distcode, limit);
 }
 
-bool inflateFixed(BitIn& s, std::vector<uint8_t>& out, size_t limit) {
+template<class OutputBytes> bool inflateFixed(BitIn& s, OutputBytes& out, size_t limit) {
     static const auto codes = [] {
         std::pair<Huffman, Huffman> c;
         uint8_t lengths[288];
@@ -1060,15 +1089,17 @@ bool inflateFixed(BitIn& s, std::vector<uint8_t>& out, size_t limit) {
     return inflateCodes(s, out, codes.first, codes.second, limit);
 }
 
-bool inflateStored(BitIn& s, std::vector<uint8_t>& out, size_t limit) {
+template<class OutputBytes> bool inflateStored(BitIn& s, OutputBytes& out, size_t limit) {
     s.buf = 0; // до границы байта
     s.cnt = 0;
-    if (s.pos + 4 > s.n) return false;
-    const unsigned len = s.p[s.pos] | (s.p[s.pos + 1] << 8), nlen = s.p[s.pos + 2] | (s.p[s.pos + 3] << 8);
-    s.pos += 4;
-    if (len != (~nlen & 0xFFFF) || s.pos + len > s.n || out.size() + len > limit) return false;
-    out.insert(out.end(), s.p + s.pos, s.p + s.pos + len);
-    s.pos += len;
+    const unsigned len=s.bits(16);
+    const unsigned nlen=s.bits(16);
+    if(s.err || len!=(~nlen&0xFFFF) || out.size()>limit || len>limit-out.size()) return false;
+    for(unsigned i=0;i<len;++i) {
+        const auto byte=s.bits(8);
+        if(s.err) return false;
+        out.push_back(uint8_t(byte));
+    }
     return true;
 }
 
@@ -1095,8 +1126,7 @@ bool readAt(HANDLE h, uint64_t offset, uint8_t* buf, size_t size) {
 
 } // namespace
 
-bool inflate(const uint8_t* data, size_t size, std::vector<uint8_t>& out, size_t limit) {
-    BitIn s{data, size};
+template<class OutputBytes> bool inflateBlocks(BitIn& s,OutputBytes& out,size_t limit) {
     for (;;) {
         const int last = s.bits(1), type = s.bits(2);
         if (s.err) return false;
@@ -1109,13 +1139,27 @@ bool inflate(const uint8_t* data, size_t size, std::vector<uint8_t>& out, size_t
 
 // ───────────────────────────── чтение ZIP ─────────────────────────────
 
+bool inflate(const uint8_t* data, size_t size, std::vector<uint8_t>& out, size_t limit) {
+    BitIn s{data,size};
+    return inflateBlocks(s,out,limit);
+}
+
 Reader::~Reader() {
     if (file_ != INVALID_HANDLE_VALUE) CloseHandle(file_);
 }
 
-bool Reader::open(const std::wstring& path, std::wstring& error) {
+bool Reader::open(const std::wstring& path, std::wstring& error,bool strict) {
+    if(file_!=INVALID_HANDLE_VALUE) CloseHandle(file_);
+    directory_=0;
     items_.clear();
-    file_ = CreateFileW(extended(path).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    file_=CreateFileW(extended(path).c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,
+                      strict?FILE_FLAG_OPEN_REPARSE_POINT:FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(strict && file_!=INVALID_HANDLE_VALUE) {
+        BY_HANDLE_FILE_INFORMATION st{};
+        if(!GetFileInformationByHandle(file_,&st) || (st.dwFileAttributes&needRecall)) {
+            error=lang::tr(L"Для ссылок и облачных файлов используйте Проводник"); return false;
+        }
+    }
     LARGE_INTEGER size{};
     if (file_ == INVALID_HANDLE_VALUE || !GetFileSizeEx(file_, &size)) {
         error = lang::tr(L"не удалось открыть архив.");
@@ -1131,7 +1175,7 @@ bool Reader::open(const std::wstring& path, std::wstring& error) {
     }
     size_t eocd = std::string::npos;
     for (size_t i = tail >= 22 ? tail - 22 : 0; i != std::string::npos && tail >= 22; --i) {
-        if (le32(&t[i]) == 0x06054b50) {
+        if (le32(&t[i]) == 0x06054b50 && (!strict || i+22+le16(&t[i+20])==tail)) {
             eocd = i;
             break;
         }
@@ -1141,6 +1185,9 @@ bool Reader::open(const std::wstring& path, std::wstring& error) {
         error = lang::tr(L"это не ZIP-архив.");
         return false;
     }
+    if(strict && (le16(&t[eocd+4]) || le16(&t[eocd+6]) || le16(&t[eocd+8])!=le16(&t[eocd+10]))) {
+        error=lang::tr(L"Многотомные архивы не поддерживаются");return false;
+    }
     uint64_t count = le16(&t[eocd + 10]), cdSize = le32(&t[eocd + 12]), cdOffset = le32(&t[eocd + 16]);
     if (count == 0xFFFF || cdSize == 0xFFFFFFFF || cdOffset == 0xFFFFFFFF) {
         uint8_t z[56];
@@ -1148,11 +1195,18 @@ bool Reader::open(const std::wstring& path, std::wstring& error) {
             error = lang::tr(L"архив повреждён.");
             return false;
         }
+        if(strict && (le32(z+16) || le32(z+20) || le64(z+24)!=le64(z+32))) {
+            error=lang::tr(L"Многотомные архивы не поддерживаются");return false;
+        }
         count = le64(z + 32);
         cdSize = le64(z + 40);
         cdOffset = le64(z + 48);
     }
-    if (cdOffset + cdSize > fileSize || cdSize > (256u << 20)) {
+    if(strict && (count>50000 || cdSize>(16u<<20))) {
+        error=lang::tr(L"Слишком много файлов в архиве");return false;
+    }
+    const uint64_t end=fileSize-tail+eocd;
+    if (cdOffset>end || cdSize>end-cdOffset || cdSize > (256u << 20) || count>cdSize/46) {
         error = lang::tr(L"архив повреждён.");
         return false;
     }
@@ -1161,7 +1215,8 @@ bool Reader::open(const std::wstring& path, std::wstring& error) {
         error = lang::tr(L"не удалось прочитать архив.");
         return false;
     }
-    for (size_t p = 0; p + 46 <= cd.size() && items_.size() < count;) {
+    size_t p=0;
+    for (; p + 46 <= cd.size() && items_.size() < count;) {
         const uint8_t* e = &cd[p];
         if (le32(e) != 0x02014b50) break;
         const uint16_t nameLen = le16(e + 28), extraLen = le16(e + 30), commentLen = le16(e + 32);
@@ -1172,7 +1227,10 @@ bool Reader::open(const std::wstring& path, std::wstring& error) {
         it.packed = le32(e + 20);
         it.size = le32(e + 24);
         it.offset = le32(e + 42);
-        it.encrypted = (le16(e + 8) & 1) != 0;
+        it.encrypted = (le16(e + 8) & 0x41) != 0;
+        it.utf8=(le16(e+8)&0x800)!=0;
+        it.link=(le32(e+38)&FILE_ATTRIBUTE_REPARSE_POINT)!=0 || ((le32(e+38)>>16)&0170000)==0120000;
+        if(strict && le16(e+34)!=0) break;
         it.name.assign((const char*)e + 46, nameLen);
         it.dir = !it.name.empty() && it.name.back() == '/';
         // ZIP64: настоящие размеры и место — в дополнительном поле 0x0001 (только те, что не уместились)
@@ -1198,7 +1256,74 @@ bool Reader::open(const std::wstring& path, std::wstring& error) {
         items_.push_back(std::move(it));
         p += 46 + nameLen + extraLen + commentLen;
     }
+    if(items_.size()!=count || (strict && cdSize!=p)) {
+        items_.clear();error=lang::tr(L"архив повреждён.");return false;
+    }
+    directory_=cdOffset;
     return true;
+}
+
+namespace {
+constexpr size_t streamChunk=128*1024;
+struct CancelStream {};
+struct StreamOut {
+    const Reader::Write& write;
+    const std::function<bool()>& cancel;
+    std::vector<uint8_t> recent=std::vector<uint8_t>(streamChunk);
+    size_t written=0;
+    uint32_t crc=0;
+    size_t size() const {return written;}
+    uint8_t operator[](size_t i) const {return recent[i%streamChunk];}
+    void send(const uint8_t* p,size_t n) {
+        if(!n) return;
+        if((cancel && cancel()) || !write(p,n)) throw CancelStream{};
+        crc=crc32(crc,p,n);
+    }
+    void push_back(uint8_t b) {
+        recent[written++%streamChunk]=b;
+        if(written%streamChunk==0) send(recent.data(),streamChunk);
+    }
+};
+}
+bool Reader::stream(const Item& item,const Write& write,const std::function<bool()>& cancel) {
+    if(!write || item.encrypted || item.link || item.dir || (item.method!=0 && item.method!=8) ||
+       item.offset>directory_ || directory_-item.offset<30 || item.size>SIZE_MAX) return false;
+    uint8_t header[30]{};
+    if(!readAt(file_,item.offset,header,30) || le32(header)!=0x04034b50 || (le16(header+6)&0x41) ||
+       le16(header+8)!=item.method || le16(header+26)!=item.name.size()) return false;
+    const uint64_t start=item.offset+30;
+    const uint64_t extra=item.name.size()+le16(header+28);
+    if(extra>directory_-start || item.packed>directory_-start-extra) return false;
+    std::string name(item.name.size(),'\0');
+    if(!readAt(file_,start,reinterpret_cast<uint8_t*>(name.data()),name.size()) || name!=item.name) return false;
+    if(!(le16(header+6)&8) && (le32(header+14)!=item.crc ||
+       (le32(header+18)!=0xffffffff && le32(header+18)!=item.packed) ||
+       (le32(header+22)!=0xffffffff && le32(header+22)!=item.size))) return false;
+    try {
+        std::vector<uint8_t> input(streamChunk);
+        StreamOut out{write,cancel};
+        uint64_t offset=start+extra,remaining=item.packed;
+        BitIn bits{input.data(),0};
+        bits.more=[&] {
+            if(!remaining || (cancel && cancel())) return false;
+            const size_t count=size_t(std::min<uint64_t>(remaining,streamChunk));
+            if(!readAt(file_,offset,input.data(),count)) return false;
+            bits.pos=0;bits.n=count;remaining-=count;offset+=count;
+            return true;
+        };
+        if(item.method==8) {
+            if(!inflateBlocks(bits,out,size_t(item.size)) || remaining || bits.n!=bits.pos) return false;
+            out.send(out.recent.data(),out.size()%streamChunk);
+        } else {
+            if(item.packed!=item.size) return false;
+            while(remaining) {
+                if(!bits.more()) return false;
+                out.send(input.data(),bits.n);
+                out.written+=bits.n;
+            }
+        }
+        return out.size()==item.size && out.crc==item.crc;
+    } catch(const CancelStream&) {return false;}
 }
 
 bool Reader::read(const Item& item, std::vector<uint8_t>& out, size_t maxSize, std::wstring& error) {
@@ -1208,12 +1333,14 @@ bool Reader::read(const Item& item, std::vector<uint8_t>& out, size_t maxSize, s
         error = lang::tr(L"в архиве непонятное сжатие.");
         return false;
     }
-    if (item.size > maxSize || item.packed > maxSize + 1024 || !readAt(file_, item.offset, local, sizeof(local)) || le32(local) != 0x04034b50) {
+    if (item.size > maxSize || (item.packed>maxSize && item.packed-maxSize>1024) ||
+        item.offset>directory_ || directory_-item.offset<30 || !readAt(file_, item.offset, local, sizeof(local)) || le32(local) != 0x04034b50) {
         error = lang::tr(L"архив повреждён.");
         return false;
     }
     std::vector<uint8_t> packed((size_t)item.packed);
-    if (!readAt(file_, item.offset + 30 + le16(local + 26) + le16(local + 28), packed.data(), packed.size())) {
+    const uint64_t rest=directory_-item.offset-30,extra=uint64_t(le16(local+26))+le16(local+28);
+    if (extra>rest || item.packed>rest-extra || !readAt(file_,item.offset+30+extra,packed.data(),packed.size())) {
         error = lang::tr(L"архив повреждён.");
         return false;
     }

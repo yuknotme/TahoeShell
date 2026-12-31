@@ -44,8 +44,7 @@ FinderWindow::FinderWindow(const FinderEnv& fe, std::wstring statePath) : fe_(fe
     spec_.searchInSidebar = false;
     spec_.layeredContent = true; // список прокручивается слоем (П11)
     spec_.statePath = std::move(statePath);
-    // Переключатель вида [A] Finder Tahoe: Значки, Список, Колонки, Галерея. Пока работает «Список» (этап 1): остальные
-    // нажимаются, а «таблетка» возвращается к «Списку»
+    // Один переключатель для четырёх видов папки.
     ToolItem view;
     view.kind = ToolItem::Kind::Segmented;
     view.id = "view";
@@ -58,6 +57,8 @@ FinderWindow::FinderWindow(const FinderEnv& fe, std::wstring statePath) : fe_(fe
 }
 
 FinderWindow::~FinderWindow() {
+    drops_.detach();
+    work_.cancel();work_.wait();
     if (fe_.thumbs) fe_.thumbs->unlisten(this);
     folderInbox_.cancel();viewInbox_.cancel();placesInbox_.cancel();linkInbox_.cancel();
     watcher_.stop();
@@ -72,6 +73,7 @@ void FinderWindow::onCreated() {
     } else reloadPlaces();
     readFavorites();
     refreshSidebar();
+    registerDrops();
     // Раскладки строк — рабочими потоками (RowTextPool): до kTextThreadsMax (с потоком окна — на один больше), но не больше,
     // чем ядер без kTextThreadsSpare. Спят, пока кадру не понадобились новые строки
     const int cores = (int)std::thread::hardware_concurrency();
@@ -142,6 +144,7 @@ void FinderWindow::setFolder(const std::wstring& folder, std::wstring select) {
     viewJobs_.cancelPending();
     if(back_.size()>100) back_.erase(back_.begin(),back_.begin()+back_.size()-100);
     if(forward_.size()>100) forward_.erase(forward_.begin(),forward_.begin()+forward_.size()-100);
+    pickNames_.clear();pickFolder_.clear();
     pendingSelect_ = std::move(select);
     refreshing_ = false;
     ++generation_;
@@ -295,6 +298,7 @@ void FinderWindow::onView(std::shared_ptr<const View> v) {
         }
     }
     restoreTabSelection();
+    applyFileSelection();
     if(inspecting_ && (!view_ || view_->order.empty())) showPreview(false);
     if(mode_==ViewStyle::Gallery && selected_.empty() && testRows()) selectOnly(0);
     selectionChanged();
@@ -317,6 +321,10 @@ void FinderWindow::onPlaces(std::vector<Place> places) {
 void FinderWindow::openItem(const Item& it) {
     if(!currentFolder()) return;
     if(!it.folder) remember(it.path);
+    if(!it.folder && it.ext==L".zip" && selected_.size()==1 && itemAt(currentRow()) &&
+       samePath(itemAt(currentRow())->path,it.path) && it.path.size()>3 && it.path[1]==L':') {
+        fileAction(FileAction::Inspect);return;
+    }
     if (it.folder) {
         navigate(it.path);
         return;
@@ -765,7 +773,7 @@ void FinderWindow::drawRows(ID2D1DeviceContext* d2d, const Columns& cols, const 
     // Положение строки на цели — y документа плюс dy (одно и то же выражение у полной перерисовки и у слоя строк: пиксели
     // совпадают, docs/architecture.md → «Каркас окна-приложения» → «Слои»)
     auto rowY = [&](int i) { return (top + (float)i * step) + dy; };
-    const bool focused = contentFocused();
+    const bool focused = contentFocused() || !dropHint_.empty();
     const Color selFill = focused ? fc.selection : fc.selectionInactive;
     if (inX(cols.left, cols.right)) {
         ProfScope prof(this, kProfRowShapes);
@@ -778,7 +786,7 @@ void FinderWindow::drawRows(ID2D1DeviceContext* d2d, const Columns& cols, const 
         // 03.12.2026: до 237 из 255). Дальше reach строк за край doc не искать: угол плашки (не больше её радиуса) там
         // заведомо вне doc, его обрезает цель — плашка в doc та же, что и у полной перерисовки
         const int reach = std::max(1, (int)std::ceil((pt(f.listRowRadius) + 2) / step));
-        auto isSel = [&](int i) { return selected_.count(view_->keys[i]) != 0; };
+        auto isSel = [&](int i) { return dropHint_.empty()?selected_.count(view_->keys[i])!=0:samePath(view_->list->items[view_->order[i]].path,dropHint_); };
         for (int i = first; i <= last; ++i) {
             if (!isSel(i)) continue;
             int a = i, j = i;
@@ -803,7 +811,7 @@ void FinderWindow::drawRows(ID2D1DeviceContext* d2d, const Columns& cols, const 
         const uint32_t idx = view_->order[i];
         const Item& it = view_->list->items[idx];
         const float y = rowY(i);
-        const bool sel = selected_.count(view_->keys[i]) != 0;
+        const bool sel = dropHint_.empty()?selected_.count(view_->keys[i])!=0:samePath(view_->list->items[view_->order[i]].path,dropHint_);
         const bool white = sel && focused;
         // Значок: свой, если готов, иначе значок типа (готов вместе со списком) — пустой плитки не бывает. Целые пиксели —
         // половина вверх (floor + 0.5, а не round: тот же пиксель при любом целом сдвиге, и у отрицательных y)
@@ -960,7 +968,7 @@ void FinderWindow::drawSidebarList(ID2D1DeviceContext* d2d) {
         }
         const RectF row{pt(f.sideRowInset), y, pt(t.sidebarWidth - f.sideRowInset * 2), pt(f.sideRowHeight)};
         if (row.bottom() < 0 || row.y > height_) continue;
-        const bool sel = samePath(p.path, folder_);
+        const bool sel = samePath(p.path,dropHint_.empty()?folder_:dropHint_);
         if (sel) fillRound(d2d, row, pt(f.sideRowRadius), fc.sideSelection);
         // Значок — символ SF цвета акцента [A] (у окна не в фокусе — серый); нет шрифта символов — значок из выгрузки Mac
         const Color iconColor = active ? c.sidebarSelection : c.sidebarTextInactive;
@@ -1051,12 +1059,14 @@ bool FinderWindow::pressContent(UINT msg, float x, float y) {
         selectOnly(r);
     }
     selectionChanged();
+    if(!ctrl && !shift && selected_.count(key) && selected_.size()<=files::maxSelection) beginPull(-1,x,y);
     invalidate();
     return true;
 }
 
 void FinderWindow::releaseContent(float x, float y) {
     if (pressHeader_ >= 0) {
+        pull_={};
         const int col = pressHeader_;
         pressHeader_ = -1;
         if (headerAt(x, y) == col) sortBy((SortKey)col);
@@ -1068,9 +1078,10 @@ void FinderWindow::releaseContent(float x, float y) {
     }
 }
 
-void FinderWindow::cancelContentPress() { pressRow_ = pressHeader_ = -1; }
+void FinderWindow::cancelContentPress() {pull_={};pressRow_ = pressHeader_ = -1;}
 
 bool FinderWindow::keyFirst(UINT msg, WPARAM wp) {
+    if(filePanelKey(msg,wp)) return true;
     return runKey(msg,wp);
 }
 
@@ -1125,7 +1136,7 @@ bool FinderWindow::keyContent(UINT msg, WPARAM wp) {
 
 bool FinderWindow::contentMessage(UINT msg, WPARAM wp, LPARAM lp, LRESULT& result) {
     result = 0;
-    if(browserMessage(msg,wp,lp,result)) return true;
+    if(fileMessage(msg,wp,lp,result) || browserMessage(msg,wp,lp,result)) return true;
     switch (msg) {
     case WM_FINDER_LISTING:
         if(auto p=folderInbox_.take();p && *p) onListing(std::move(*p));

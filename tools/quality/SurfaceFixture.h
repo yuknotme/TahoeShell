@@ -151,6 +151,101 @@ struct SurfaceTestPeer {
         cc.destroy();
         std::puts("CONTROL: 500 draws -> 1 icon, bitmap released, 1000 rows bounded, late delivery ignored");
     }
+    static void standby(Device& dev,Config& cfg) {
+        Dock d;
+        auto& g=d.genie_;
+        RuntimeMetrics sample;
+        auto mailbox=CaptureTestPeer::sampleWindow(sample);
+        WindowCaptures wc;
+        wc.init(dev,mailbox,9301);
+        d.env_.cfg=&cfg;d.env_.dev=&dev;d.testMode_=true;
+        g.init(dev,cfg,[]{}); // no watch receiver: never install a global watcher in this test
+        int copies=0,fresh=0;
+        d.env_.captureFrames=[&](HWND h)->uint64_t{auto c=wc.get(h);return c?c->frameCount():0;};
+        d.env_.captureFrame=[&](HWND h,const RECT& wr,const RECT& vis,const RECT& shown,ComPtr<ID3D11Texture2D>& out,RECT& crop) {
+            auto previous=out;
+            if(!wc.copyFrame(h,wr,vis,shown,out,crop)) return false;
+            ++copies;
+            if(out.Get()!=previous.Get()) ++fresh;
+            return true;
+        };
+        auto reset=[&](HWND w) {
+            RECT wr{};
+            check(GetWindowRect(w,&wr) && wr.right<GetSystemMetrics(SM_XVIRTUALSCREEN)-500,"hidden source remains offscreen");
+            auto vis=visibleFrame(w,wr);
+            d.monitor_.rect=wr;
+            d.armedPlaces_[0]={w,wr,vis};
+            g.arm(w);g.stage(vis,wr);
+            return vis;
+        };
+        auto waitFor=[&](auto done) {
+            const auto start=Clock::now();
+            do {
+                dev.flushCommit();pump();DwmFlush();wc.service();
+                wc.fetchAll();wc.clearDirty();
+                if(done()) return true;
+            } while(ms(start)<2300);
+            return false;
+        };
+        auto pixels=[&](ID3D11Texture2D* texture,RECT crop) {
+            std::vector<uint8_t> result;
+            check(textureGrid(dev,texture,crop,8,5,result),"read standby mip grid");
+            return result;
+        };
+        ComPtr<ID3D11Texture2D> frozen;
+        std::vector<uint8_t> kept;
+        RECT keptCrop{};
+        for(int n=0;n<3;++n) {
+            HWND w=specimen(744,486);
+            const auto vis=reset(w);
+            Surface surface;
+            check(surface.create(dev,w,680,400),"animated test surface");
+            wc.want(w,16);wc.prune({w});
+            auto frame=d.env_.captureFrames(w);
+            auto change=[&](int k) {
+                check(waitFor([&]{return surface.ready();}),"producer ready");
+                auto target=surface.beginFrame();
+                check(target!=nullptr,"producer render target");
+                const float c[]={.1f+.2f*n,(k%2)?.85f:.2f,.1f+.05f*k,1};
+                dev.ctx->ClearRenderTargetView(target,c);
+                surface.finish();surface.present();
+                check(waitFor([&]{return d.env_.captureFrames(w)>frame;}),"arrived animated surface");
+                frame=d.env_.captureFrames(w);
+                check(waitFor([&]{d.refreshStandBy();return g.standingBy()==w && bool(g.frame());}),"real hidden Dock image");
+                RECT bounds{};
+                check(GetWindowRect(g.window(),&bounds) && bounds.right<GetSystemMetrics(SM_XVIRTUALSCREEN)-300,"effect safely offscreen");
+            };
+            change(0);
+            auto saved=g.frame();
+            check(saved && saved.Get()!=frozen.Get() && g.standbyTarget(w,vis).Get()==saved.Get(),"only current source eligible");
+            auto different=vis;OffsetRect(&different,1,0);
+            check(!g.standbyTarget(mailbox,vis) && !g.standbyTarget(w,different),"foreign hwnd and changed bounds can never borrow a texture");
+            const auto initial=fresh;
+            int updates=0;
+            auto prev=pixels(saved.Get(),g.crop());
+            for(int k=1;k<=8;++k) {
+                change(k);
+                auto next=pixels(saved.Get(),g.crop());
+                updates+=(prev!=next);prev=next;
+                check(g.frame().Get()==saved.Get() && fresh==initial,"steady standby texture identity");
+            }
+            check(updates>4,"texture changes with animation instead of freezing");
+            if(frozen) check(pixels(frozen.Get(),keptCrop)==kept,"previous minimized snapshot never overwritten");
+            g.onWatchedMinimize(w);
+            check(!g.standbyTarget(w,vis) && g.showStandBy(w,1000) && !g.standbyTarget(w,vis),"no reuse after first visible frame");
+            auto to=vis;to.top=to.bottom-40;to.right=to.left+40;
+            check(g.launch(w,to,DockEdge::Bottom) && !g.standbyTarget(w,vis),"no reuse while in flight");
+            frozen=g.frame();keptCrop=g.crop();
+            kept=pixels(frozen.Get(),keptCrop);
+            for(int j=0;j<240 && g.active();++j) {g.tick(1./60);g.render();dev.flushCommit();}
+            check(!g.active() && !g.frame() && !dev.lost,"minimize effect releases working frame");
+            g.arm(nullptr);g.unstage();wc.release(w);wc.service();
+            surface.destroy();DestroyWindow(w);
+            pump();
+        }
+        wc.stopAll();g.destroy();DestroyWindow(mailbox);
+        std::printf("DOCK STANDBY OK %d real updates, %d fresh textures, 3 distinct minimize cycles, old pixels intact\n",copies,fresh);
+    }
     static void dock(Device& dev) {
         Dock dock;
         auto texture=[&](UINT w,UINT h) {

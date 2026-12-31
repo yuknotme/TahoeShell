@@ -545,13 +545,14 @@ float AppWindow::pushButtonWidth(const std::wstring& title) {
 }
 
 void AppWindow::drawPushButton(ID2D1DeviceContext* d2d, RectF c, const std::wstring& title, bool pressed, bool enabled, bool primary,
-                               bool hover) {
+                               bool hover,bool destructive,float opacity) {
     const auto& T = this->T();
     const PrefsColors& C = this->C();
-    const float a = enabled ? 1.0f : 0.45f;
+    const float a = opacity*(enabled ? 1.0f : 0.45f);
     // Окно не в фокусе: основная кнопка — как обычная (без синего) [M]
     if (!isActive()) primary = false;
     Color fill = primary ? C.buttonDefault : (pressed ? C.buttonPressed : C.button);
+    if(primary && destructive) fill={.83f,.16f,.16f,1};
     if (primary && pressed) fill = mixC(fill, Color{0, 0, 0, 1}, 0.15f);
     (void)hover;
     // [M] c-00.24.43, s8: кнопки Tahoe — 24 pt с «непрерывным» углом 7 (не капсулы), заливка — фон, затемнённый на ~9 %
@@ -2438,7 +2439,9 @@ void AppWindow::drawSheets(ID2D1DeviceContext* d2d) {
                                            pt(t.sidebarRadius), env_.cfg->theme().cornerExponent);
             ComPtr<ID2D1PathGeometry> veil;
             ComPtr<ID2D1GeometrySink> sink;
-            if (clip && side && SUCCEEDED(env_.dev->d2dFactory->CreatePathGeometry(&veil)) && SUCCEEDED(veil->Open(&sink))) {
+            if (clip && s.custom) {
+                d2d->FillGeometry(clip.Get(),brush(c.sheetVeil,a));
+            } else if (clip && side && SUCCEEDED(env_.dev->d2dFactory->CreatePathGeometry(&veil)) && SUCCEEDED(veil->Open(&sink))) {
                 clip->CombineWithGeometry(side.Get(), D2D1_COMBINE_MODE_EXCLUDE, nullptr, sink.Get());
                 sink->Close();
                 d2d->FillGeometry(veil.Get(), brush(c.sheetVeil, a));
@@ -2511,7 +2514,8 @@ void AppWindow::drawSheets(ID2D1DeviceContext* d2d) {
         for (size_t i = 0; i < s.buttons.size() && i < s.sheet.buttons.size(); ++i) {
             const auto& b = s.sheet.buttons[i];
             const bool top = si + 1 == sheets_.size();
-            drawPushButton(d2d, s.buttons[i], b.title, top && pressSheetButton_ == (int)i, true, b.primary, top && hoverSheetButton_ == (int)i);
+            drawPushButton(d2d, s.buttons[i], b.title, top && pressSheetButton_ == (int)i, sheetButtonEnabled(s,i),
+                           b.primary,top && hoverSheetButton_ == (int)i,b.destructive,a);
         }
         d2d->SetTransform(D2D1::Matrix3x2F::Identity());
     }

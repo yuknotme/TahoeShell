@@ -10,7 +10,9 @@ struct Progress {
     // Сколько байт из скольких сжато и какой файл сейчас (не чаще 10 раз в секунду)
     std::function<void(uint64_t done, uint64_t total, const std::wstring& name)> update;
     std::function<bool()> cancelled; // true — бросить: недописанный архив удаляется
+    bool plainOnly=false;
     bool requireNew=false; // export must not replace an existing destination
+    std::function<bool(const std::wstring&,HANDLE)> verify; // planned entry, then its opened file handle before reading
 };
 
 // Сжать файлы и папки (папки — со всем содержимым) в новый архив zipPath. Внутри — их имена и пути от папки, где
@@ -36,15 +38,23 @@ public:
         uint16_t method = 0;    // 0 — без сжатия, 8 — deflate
         bool dir = false;
         bool encrypted = false;
+        bool link = false, utf8 = false;
     };
+    Reader()=default;
+    Reader(const Reader&)=delete;
+    Reader& operator=(const Reader&)=delete;
     ~Reader();
-    bool open(const std::wstring& path, std::wstring& error);
+    bool open(const std::wstring& path, std::wstring& error, bool strict=false);
+    // Извлечение порциями, с проверкой локального заголовка, размера и CRC.
+    using Write=std::function<bool(const uint8_t*,size_t)>;
+    bool stream(const Item& item,const Write& write,const std::function<bool()>& cancel={});
     const std::vector<Item>& items() const { return items_; }
     // Содержимое файла (не больше maxSize байт) с проверкой контрольной суммы
     bool read(const Item& item, std::vector<uint8_t>& out, size_t maxSize, std::wstring& error);
 
 private:
     HANDLE file_ = INVALID_HANDLE_VALUE;
+    uint64_t directory_=0;
     std::vector<Item> items_;
 };
 

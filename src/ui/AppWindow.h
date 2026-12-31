@@ -231,7 +231,7 @@ public:
     // Кнопка Tahoe (лист, строка, низ страницы): высота 24, «непрерывный» угол; основная — цвета акцента (у окна не в
     // фокусе — обычная). Ширина — по надписи с полями
     void drawPushButton(ID2D1DeviceContext* d2d, RectF c, const std::wstring& title, bool pressed, bool enabled, bool primary = false,
-                        bool hover = false);
+                        bool hover = false,bool destructive=false,float opacity=1);
     float pushButtonWidth(const std::wstring& title);
     ID2D1Bitmap* imageFor(const std::wstring& path);   // картинки (значки приложений, аватар), кэш
     ID2D1Bitmap* pngBitmap(const std::wstring& path);  // PNG как есть, в родном размере (значки Apple), кэш
@@ -282,7 +282,9 @@ protected:
         RectF leading;           // своя картинка слева от группы (превью обоев)
     };
     // Листы
+    struct SheetBody { virtual ~SheetBody()=default; };
     struct SheetState {
+        std::shared_ptr<SheetBody> custom;
         Sheet sheet;
         Spring appear{0};
         bool closing = false;
@@ -348,6 +350,8 @@ protected:
     virtual void sheetBodyMouseDown(SheetState& s, float lx, float ly) {}
     virtual bool sheetTextAt(const SheetState& s, float lx, float ly) const { return false; }
     virtual void onSheetShown(const Sheet& s) {}
+    virtual bool sheetButtonEnabled(const SheetState&,size_t) const {return true;}
+    virtual bool acceptSheetButton(SheetState&,size_t) {return true;}
     virtual void onSheetClosing() {}
     // Ввод. Порядок — как у окна «Системных настроек» (ui/AppWindowInput.cpp): сначала то, что наследник ловит раньше
     // каркаса (поле ввода в фокусе, правый щелчок), потом листы, светофор, край, «‹ ›», поиск, полосы прокрутки, потом

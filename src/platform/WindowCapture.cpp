@@ -795,6 +795,22 @@ ComPtr<ID3D11Texture2D> WindowCaptures::stillFrame(HWND hwnd,const RECT& window,
     return out;
 }
 
+static bool reusableFrame(ID3D11Texture2D* texture,ID3D11Device* device,const D3D11_TEXTURE2D_DESC& want) {
+    if (!texture) return false;
+    D3D11_TEXTURE2D_DESC have{};
+    texture->GetDesc(&have);
+    UINT levels=1;
+    for (auto n=std::max(want.Width,want.Height);n>1;n>>=1) ++levels;
+    if (have.Width!=want.Width || have.Height!=want.Height || have.MipLevels!=levels ||
+        have.Format!=want.Format || have.SampleDesc.Count!=want.SampleDesc.Count ||
+        have.SampleDesc.Quality!=want.SampleDesc.Quality || have.ArraySize!=want.ArraySize ||
+        have.Usage!=want.Usage || have.BindFlags!=want.BindFlags || have.MiscFlags!=want.MiscFlags ||
+        have.CPUAccessFlags!=want.CPUAccessFlags) return false;
+    ComPtr<ID3D11Device> owner;
+    texture->GetDevice(&owner);
+    return owner.Get()==device;
+}
+
 bool WindowCaptures::copyFrame(HWND hwnd, const RECT& windowRect, const RECT& visible, const RECT& part, ComPtr<ID3D11Texture2D>& out,
                                RECT& crop) {
     WindowCapture* c = get(hwnd);
@@ -812,9 +828,12 @@ bool WindowCaptures::copyFrame(HWND hwnd, const RECT& windowRect, const RECT& vi
     d.CPUAccessFlags = 0;
     d.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
     d.MipLevels = 0;
-    out.Reset();
+    if (out.Get()==tex || !reusableFrame(out.Get(),dev_->d3d.Get(),d)) {
+        out.Reset();
+        if (FAILED(dev_->d3d->CreateTexture2D(&d,nullptr,&out))) return false;
+    }
     ComPtr<ID3D11ShaderResourceView> srv;
-    if (FAILED(dev_->d3d->CreateTexture2D(&d, nullptr, &out)) || FAILED(dev_->d3d->CreateShaderResourceView(out.Get(), nullptr, &srv))) return false;
+    if (FAILED(dev_->d3d->CreateShaderResourceView(out.Get(),nullptr,&srv))) return false;
     dev_->ctx->CopySubresourceRegion(out.Get(), 0, 0, 0, 0, tex, 0, nullptr);
     dev_->ctx->GenerateMips(srv.Get());
     crop = frameCrop(*c, src, windowRect, visible, part);

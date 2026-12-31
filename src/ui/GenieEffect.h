@@ -67,6 +67,9 @@ public:
     bool standBy(HWND window, ComPtr<ID3D11Texture2D> frame, const RECT& crop, const RECT& from, const RECT& area);
     bool showStandBy(HWND window, DWORD timeoutMs); // показана — окно в ожидании, как после prepare()
     HWND standingBy() const { return standBy_; }
+    // The pre-rendered DComp surface is independent. Only its hidden source texture may be
+    // refreshed in place, and only while it still belongs to this exact standby presentation.
+    ComPtr<ID3D11Texture2D> standbyTarget(HWND window,const RECT& shown) const;
     const char* standByFailure() const { return standByWhy_; } // почему последний standBy() не нарисовал (журнал)
     // Поток сторожа (EVENT_SYSTEM_MINIMIZESTART, сдвиг окна в свёрнутое): окно со своей картинкой наготове свернулось —
     // показать её сразу

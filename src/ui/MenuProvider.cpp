@@ -1036,7 +1036,11 @@ std::vector<MenuTitle> MenuProvider::build(const AppContext& source) const {
         };
         Item sep{F{},nullptr};
         menu(L"Файл",{{F::NewWindow,L"Новое окно",L"Ctrl+N"},{F::NewTab,L"Новая вкладка",L"Ctrl+T"},
-            {F::ReopenTab,L"Вернуть закрытую вкладку",L"Ctrl+Shift+T"},sep,{F::Preview,L"Быстрый просмотр",L"Space"},
+            {F::ReopenTab,L"Вернуть закрытую вкладку",L"Ctrl+Shift+T"},sep,
+            {F::Folder,L"Новая папка…",L"Ctrl+Shift+N"},{F::Rename,L"Переименовать…",L"F2"},
+            {F::Pack,L"Сжать в ZIP…",L"Ctrl+K"},{F::Inspect,L"Посмотреть содержимое ZIP"},
+            {F::Trash,L"Переместить в Корзину…",L"Del"},{F::Transfer,L"Ход операции…"},sep,
+            {F::Preview,L"Быстрый просмотр",L"Space"},{F::Properties,L"Свойства",L"Ctrl+I"},
             {F::Explorer,L"Открыть в Проводнике"},sep,{F::CloseTab,L"Закрыть вкладку",L"Ctrl+W"}});
         menu(L"Вид",{{F::Icons,L"Значки",L"Ctrl+1"},{F::List,L"Список",L"Ctrl+2"},{F::Columns,L"Колонки",L"Ctrl+3"},
             {F::Gallery,L"Галерея",L"Ctrl+4"},sep,{F::Hidden,L"Показать скрытые файлы",L"Ctrl+Shift+."},

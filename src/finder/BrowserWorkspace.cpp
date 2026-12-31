@@ -269,7 +269,13 @@ void FinderWindow::sendToExplorer(bool select,const std::wstring& path) {
 
 UINT FinderWindow::menuFlags() const {
     using namespace finder;
-    return Active|UINT(mode_)|(inspecting_?HasPreview:0)|(hidden_?ShowHidden:0)|
+    auto row=itemAt(currentRow());
+    const bool file=row && selected_.size()<=files::maxSelection && !selected_.empty() &&
+        row->path.size()>3 && row->path[1]==L':';
+    const bool single=file && selected_.size()==1;
+    return (sheetOpen()?0:Active)|(canWriteFolder()?LocalFolder:0)|(file?LocalSelection:0)|
+        (single?Single:0)|(single && row->ext==L".zip" && !row->folder?HasZip:0)|
+        (work_.active()?Working:0)|UINT(mode_)|(inspecting_?HasPreview:0)|(hidden_?ShowHidden:0)|
         (back_.empty()?0:CanBack)|(forward_.empty()?0:CanForward)|(parentOf(folder_).empty()?0:CanUp)|
         (currentRow()>=0?CanSelect:0)|(closedTabs_.empty()?0:CanReopen)|(tabs_.size()>1?Several:0)|
         (isFileSystemPath(folder_)?FileSystem:0);
@@ -289,7 +295,16 @@ bool FinderWindow::menuAction(UINT command) {
             setMode(ViewStyle(command-UINT(C::Icons)));break;
         case C::Hidden:hidden_=!hidden_;refresh();break;
         case C::Refresh:refresh();break;
-        case C::Preview:showPreview(!inspecting_);break;
+        case C::Preview:
+        if(!inspecting_ && (menuFlags()&HasZip)) return fileAction(FileAction::Inspect);
+        showPreview(!inspecting_);break;
+    case C::Folder:return fileAction(FileAction::NewFolder);
+    case C::Rename:return fileAction(FileAction::Rename);
+    case C::Pack:return fileAction(FileAction::Zip);
+    case C::Trash:return fileAction(FileAction::Trash);
+    case C::Inspect:return fileAction(FileAction::Inspect);
+    case C::Properties:return fileAction(FileAction::Properties);
+    case C::Transfer:return fileAction(FileAction::Transfer);
         case C::Back:goBack();break;
         case C::Forward:goForward();break;
         case C::Up:goUp();break;
@@ -305,7 +320,7 @@ bool FinderWindow::menuAction(UINT command) {
 }
 bool FinderWindow::browserMessage(UINT msg,WPARAM wp,LPARAM lp,LRESULT& result) {
     if(msg==WM_NCDESTROY) {RemovePropW(hwnd_,kBrowserFlags);publishedFlags_=0;}
-    if(msg==kBrowserCommand) {result=!lp && wp<=UINT(Command::Explorer) && menuAction(UINT(wp));return true;}
+    if(msg==kBrowserCommand) {result=!lp && wp<=UINT(Command::Transfer) && menuAction(UINT(wp));return true;}
     if(msg==WM_TIMER && wp==kFeedback) {KillTimer(hwnd_,wp);feedback_.clear();invalidate();return true;}
     if(msg==WM_FINDER_TEXT) {
         if(auto text=textInbox_.take()) {textPreview_=std::move(*text);invalidate();}
@@ -386,6 +401,7 @@ bool FinderWindow::runKey(UINT msg,WPARAM wp) {
     if(msg==WM_SYSKEYDOWN && wp==VK_UP && !searchFocused_) {goUp();return true;}
     if(msg!=WM_KEYDOWN) return false;
     const bool ctrl=ctrlDown(),shift=shiftDown();
+    if(!searchFocused_ && !address_ && fileKey(wp,ctrl,shift)) return true;
     if(ctrl) {
         if(wp>='1' && wp<='4') {setMode(ViewStyle(wp-'1'));return true;}
         if(wp=='W') {closeTab(activeTab_);return true;}
@@ -441,9 +457,11 @@ bool FinderWindow::browserPress(UINT msg,float x,float y) {
     if(y<l.bar.bottom()) {
         for(auto button:buttons_) if(button.box.contains(x,y)) {
             switch(button.type) {
+            case Tool::Folder:fileAction(FileAction::NewFolder);break;
+            case Tool::Work:showProgress(true);break;
             case Tool::Add:newTab();break;
             case Tool::Close:closeTab(button.index);break;
-            case Tool::Tab:setTab(button.index);break;
+            case Tool::Tab:beginPull(button.index,x+offsetX(),y);break;
             case Tool::Step:if(ctrlDown()) newTab(button.path);else navigate(button.path);break;
             case Tool::Parent:goUp();break;
             case Tool::Preview:showPreview(!inspecting_);break;
@@ -502,6 +520,8 @@ MenuItem command(std::wstring title,std::string icon,std::function<void()> actio
 }
 void FinderWindow::actionMenu(float x,float y) {
     std::vector<MenuItem> items;
+    fileMenu(items,false);
+    if(!items.empty()) items.push_back(MenuItem::sep());
     items.push_back(command(L"Новая вкладка","plus",[this]{newTab();},L"Ctrl+T"));
     if(fe_.newWindow) items.push_back(command(L"Новое окно","macwindow",[this]{fe_.newWindow(folder_);},L"Ctrl+N"));
     if(!closedTabs_.empty()) items.push_back(command(L"Вернуть закрытую вкладку","arrow.uturn.backward",[this]{newTab({},true);},L"Ctrl+Shift+T"));
@@ -536,6 +556,7 @@ void FinderWindow::actionMenu(float x,float y) {
 }
 void FinderWindow::contextMenu(float x,float y,bool keyboard) {
     const auto l=browserLayout();
+    if(!keyboard) if(auto i=tabAt(x,y);i>=0) {tabMenu(i,x,y);return;}
     if(!keyboard && x<offsetX()) {
         int p=placeAt(x,y);
         if(p<0) return;
@@ -585,6 +606,7 @@ void FinderWindow::contextMenu(float x,float y,bool keyboard) {
         }
         items.push_back(std::move(tags));
     }
+    fileMenu(items,true);
     present(std::move(items),x,y);
 }
 } // namespace tahoe::finder

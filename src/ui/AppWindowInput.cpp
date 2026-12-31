@@ -439,6 +439,7 @@ void AppWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
                              (msg == WM_MOUSEMOVE && (trafficHover_ || trafficAt(x, y) >= 0));
     if (!sheets_.empty() && !trafficFree) {
         SheetState& s = *sheets_.back();
+        if(s.closing) {pressSheetButton_=-1;return;}
         const float lx = x - s.rect.x, ly = y - s.rect.y;
         int hb = -1;
         for (size_t i = 0; i < s.buttons.size(); ++i)
@@ -457,6 +458,7 @@ void AppWindow::onMouse(UINT msg, float x, float y, WPARAM keys) {
             pressSheetButton_ = -1;
             invalidate();
             if (was >= 0 && was == hb && was < (int)s.sheet.buttons.size()) {
+                if(!acceptSheetButton(s,size_t(was))) return;
                 auto act = s.sheet.buttons[was].action;
                 closeSheet();
                 if (act) act();
@@ -641,9 +643,11 @@ bool AppWindow::onKey(UINT msg, WPARAM wp) {
     // Лист: Enter — основная кнопка, Esc — отмена
     if (!sheets_.empty() && msg == WM_KEYDOWN) {
         SheetState& s = *sheets_.back();
+        if(s.closing) return true;
         for (size_t i = 0; i < s.sheet.buttons.size(); ++i) {
             const auto& b = s.sheet.buttons[i];
             if ((wp == VK_RETURN && b.primary) || (wp == VK_ESCAPE && b.cancel)) {
+                if(!acceptSheetButton(s,i)) return true;
                 auto act = b.action;
                 closeSheet();
                 if (act) act();

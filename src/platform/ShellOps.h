@@ -22,6 +22,7 @@ std::wstring compress(const std::vector<std::wstring>& paths);
 std::wstring newFolder(const std::wstring& parent);
 
 // Буфер обмена — в том же виде, что у Проводника (объекты оболочки + CF_HDROP + «копировать/переместить»)
+ComPtr<IDataObject> fileData(const std::vector<std::wstring>& paths,bool cut);
 bool copyToClipboard(const std::vector<std::wstring>& paths, bool cut);
 bool copyText(const std::wstring& text, HWND owner = nullptr);
 bool copyPathsAsText(const std::vector<std::wstring>& paths); // «Скопировать путь»: "C:\…" по строке

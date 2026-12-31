@@ -2077,8 +2077,7 @@ LRESULT Dock::onHitMessage(UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (wp == kTimerStandBy) {
             KillTimer(hit_, kTimerStandBy);
-            standByTimer_ = false;
-            refreshStandBy();
+            if (std::exchange(standByTimer_,false)) refreshStandBy();
         }
         if (wp == kTimerReveal) {
             KillTimer(hit_, kTimerReveal);
@@ -3729,12 +3728,13 @@ void Dock::scheduleStandBy() {
     if (!hit_) return;
     const ULONGLONG now = GetTickCount64();
     if (now - standByAt_ >= kStandByMs && !genie_.visible()) {
+        if (std::exchange(standByTimer_,false)) KillTimer(hit_,kTimerStandBy);
         refreshStandBy();
         return;
     }
     if (standByTimer_) return;
-    standByTimer_ = true;
-    SetTimer(hit_, kTimerStandBy, (UINT)std::max<ULONGLONG>(USER_TIMER_MINIMUM, kStandByMs - std::min(kStandByMs, now - standByAt_)), nullptr);
+    const auto delay=std::max<ULONGLONG>(USER_TIMER_MINIMUM,kStandByMs-std::min(kStandByMs,now-standByAt_));
+    standByTimer_=SetTimer(hit_,kTimerStandBy,(UINT)delay,nullptr)!=0;
 }
 
 void Dock::refreshStandBy() {
@@ -3747,7 +3747,8 @@ void Dock::refreshStandBy() {
     RECT wr{}, vis{};
     if (!w || IsIconic(w) || !env_.captureFrame || !armedPlace(w, wr, vis)) return;
     const RECT shown = onScreenPart(vis);
-    ComPtr<ID3D11Texture2D> frame;
+    auto frame=genie_.standbyTarget(w,shown);
+    if (frame && env_.captureFrames && standByFrames_==env_.captureFrames(w)) return;
     RECT crop{};
     standByAt_ = GetTickCount64();
     if (!env_.captureFrame(w, wr, vis, shown, frame, crop)) return;

@@ -132,6 +132,7 @@ void collectPaths(Listing& list,const EnumOptions& o,const filetags::Records& ta
         if(!o.hidden && ((item.attrs&FILE_ATTRIBUTE_HIDDEN) || item.name.starts_with(L"."))) continue;
         item.folder=(item.attrs&FILE_ATTRIBUTE_DIRECTORY)!=0;
         item.modified=info.ftLastWriteTime;
+        item.created=info.ftCreationTime;
         item.size=item.folder?0:((uint64_t(info.nFileSizeHigh)<<32)|info.nFileSizeLow);
         list.items.push_back(std::move(item));
     }
@@ -176,6 +177,7 @@ HRESULT enumFileSystem(const std::wstring& folder, std::vector<Item>& out, const
         it.folder = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
         it.size = it.folder ? 0 : ((uint64_t)fd.nFileSizeHigh << 32) | fd.nFileSizeLow;
         it.modified = fd.ftLastWriteTime;
+        it.created = fd.ftCreationTime;
         out.push_back(std::move(it));
     } while (FindNextFileW(h, &fd));
     DWORD last=GetLastError();
@@ -219,6 +221,7 @@ HRESULT enumShell(const std::wstring& folder, std::vector<Item>& out, std::wstri
         ComPtr<IShellItem2> c2;
         if (SUCCEEDED(child.As(&c2))) {
             c2->GetFileTime(PKEY_DateModified, &it.modified);
+            c2->GetFileTime(PKEY_DateCreated, &it.created);
             ULONGLONG size = 0;
             if (!it.folder && SUCCEEDED(c2->GetUInt64(PKEY_Size, &size))) it.size = size;
             PWSTR kind = nullptr;

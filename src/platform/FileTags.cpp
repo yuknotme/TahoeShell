@@ -133,6 +133,31 @@ bool update(const std::wstring& root,const std::wstring& path,int index,Records&
     if(!store(root,rows)) return false;
     result=std::move(rows);return true;
 }
+bool followMoves(const std::wstring& root,const std::vector<Moved>& moves) {
+    if(moves.empty()) return true;
+    Records snapshot;
+    if(!read(root,snapshot)) return false;
+    std::unordered_map<std::wstring,Moved> changed;
+    for(auto& row:snapshot) for(auto& m:moves) {
+        auto length=m.from.size();
+        if(!length || row.path.size()<length || (row.path.size()!=length && row.path[length]!=L'\\') ||
+           CompareStringOrdinal(row.path.data(),int(length),m.from.data(),int(length),TRUE)!=CSTR_EQUAL) continue;
+        auto next=m.to+row.path.substr(length);
+        if(identity(next)==row.key) changed.emplace(row.key,Moved{row.path,std::move(next)});
+        break;
+    }
+    if(changed.empty()) return true;
+    // Проверка файла на диске уже завершена. Держим межпроцессную блокировку
+    // только для записи путей, сохраняя параллельные изменения тегов.
+    WriteGuard lock;
+    Records rows;
+    if(!lock.held || !read(root,rows)) return false;
+    bool dirty=false;
+    for(auto& row:rows) if(auto it=changed.find(row.key);it!=changed.end() && row.path==it->second.from) {
+        row.path=std::move(it->second.to);dirty=true;
+    }
+    return !dirty || store(root,rows);
+}
 bool follow(const std::wstring& root,const std::wstring& oldPath,const std::wstring& newPath) {
     const auto key=identity(newPath);
     if(key.empty()) return false;

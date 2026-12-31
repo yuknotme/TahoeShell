@@ -130,6 +130,8 @@ public:
     bool readback(HWND hwnd, const RECT& windowRect, const RECT& visible, const RECT& part, int maxSide, IconImage& out);
     // Копия последнего кадра окна (текстура на GPU) и где в её пикселях часть окна part
     ComPtr<ID3D11Texture2D> stillFrame(HWND hwnd,const RECT& window,const RECT& visible) const;
+    // Pass an empty out for a snapshot. A non-empty out explicitly offers a private, writable
+    // standby texture. A changed size, mip chain or device always gets a fresh texture.
     bool copyFrame(HWND hwnd, const RECT& windowRect, const RECT& visible, const RECT& part, ComPtr<ID3D11Texture2D>& out, RECT& crop);
     // Последний кадр окна — один сплошной цвет (сетка 10×8 точек): окно только что развернули, а программа ещё рисует
     // пустой фон (Steam — чёрный ~70 мс)

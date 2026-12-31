@@ -22,6 +22,8 @@ bool read(const std::wstring& root,Records& records);
 unsigned mask(const Records& rows,const std::wstring& path);
 unsigned matching(std::wstring_view filter);
 bool update(const std::wstring& root,const std::wstring& path,int index,Records& result);
+struct Moved {std::wstring from,to;};
+bool followMoves(const std::wstring& root,const std::vector<Moved>& moves);
 bool follow(const std::wstring& root,const std::wstring& oldPath,const std::wstring& newPath);
 }
 namespace tahoe::spot {

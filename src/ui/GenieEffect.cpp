@@ -338,16 +338,25 @@ void GenieEffect::unstage() {
     }
 }
 
+ComPtr<ID3D11Texture2D> GenieEffect::standbyTarget(HWND window,const RECT& shown) const {
+    if (!window || window!=armed() || window!=standBy_ || !staged_ || visible() || fastShown_.load() ||
+        window!=fastWindow_.load() || underlaid() || surface_.contentVisible() || !frameSrv_ ||
+        !EqualRect(&shown,&from_)) return {};
+    return frame_;
+}
+
 bool GenieEffect::standBy(HWND window, ComPtr<ID3D11Texture2D> frame, const RECT& crop, const RECT& from, const RECT& area) {
     standByWhy_ = !dev_ || !frame || !window ? "nothing to draw" : active_ || prepared_ ? "genie busy" : !ensurePipeline() ? "no pipeline" : nullptr;
     if (standByWhy_) return false;
     stage(from, area);
     standByWhy_ = !staged_ ? "not staged" : surface_.contentVisible() ? "picture shown" : !surface_.ready() ? "surface not ready" : nullptr;
     if (standByWhy_) return false; // цепочка кадров занята — в следующий раз
-    ComPtr<ID3D11ShaderResourceView> srv;
-    if (FAILED(dev_->d3d->CreateShaderResourceView(frame.Get(), nullptr, &srv))) return false;
-    frame_ = std::move(frame);
-    frameSrv_ = std::move(srv);
+    if (frame.Get()!=frame_.Get() || !frameSrv_) {
+        ComPtr<ID3D11ShaderResourceView> srv;
+        if (FAILED(dev_->d3d->CreateShaderResourceView(frame.Get(), nullptr, &srv))) return false;
+        frame_ = std::move(frame);
+        frameSrv_ = std::move(srv);
+    }
     crop_ = crop;
     radius_ = cornerRadius(window, &exponent_);
     from_ = to_ = from;
@@ -358,8 +367,11 @@ bool GenieEffect::standBy(HWND window, ComPtr<ID3D11Texture2D> frame, const RECT
     draw(rtv, surface_.width(), surface_.height(), bounds_); // не идёт — progress() 0: окно на своём месте
     surface_.present();
     standBy_ = window;
-    startWatch();
-    if (window != watchPosted_ && PostThreadMessageW(watchThread_, WM_WATCH_WINDOW, 0, reinterpret_cast<LPARAM>(window))) watchPosted_ = window;
+    // The watcher may show a window only when a Dock can receive the paired cleanup.
+    if (watchNotify_ && IsWindow(watchNotify_)) {
+        startWatch();
+        if (window != watchPosted_ && PostThreadMessageW(watchThread_, WM_WATCH_WINDOW, 0, reinterpret_cast<LPARAM>(window))) watchPosted_ = window;
+    }
     fastWindow_ = window; // свернут — сторож покажет её сам, не дожидаясь потока окон
     return true;
 }

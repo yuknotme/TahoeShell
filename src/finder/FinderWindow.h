@@ -1,5 +1,7 @@
 #pragma once
 #include "finder/FinderTheme.h"
+#include "finder/FileTask.h"
+#include "finder/FinderDrop.h"
 #include "finder/BrowserLayout.h"
 #include "finder/FolderModel.h"
 #include "finder/Places.h"
@@ -14,6 +16,12 @@
 namespace tahoe::finder {
 
 // Что окну Finder даёт приложение (finder/FinderApp): числа, значки, поток оболочки
+class FinderWindow;
+struct FileSelection {
+    DWORD sequence=0;
+    bool cut=false;
+    std::vector<files::Source> items;
+};
 struct FinderEnv {
     const FinderTheme* theme = nullptr;
     ThumbService* thumbs = nullptr;
@@ -26,8 +34,11 @@ struct FinderEnv {
     std::wstring sandbox;
     std::vector<Place> sandboxPlaces;
     std::wstring storage;
+    std::function<bool(const std::vector<std::wstring>&)> testBin;
+    std::function<FinderWindow*(POINT,const std::wstring&)> destination;
     std::function<void(std::wstring)> newWindow;
     std::function<void(bool)> updated;
+    std::shared_ptr<FileSelection> transfer=std::make_shared<FileSelection>();
     // Only test fixtures supply sandbox and sandboxPlaces.
 };
 
@@ -54,6 +65,7 @@ public:
     void setCallbacks(std::function<void(std::wstring)> window,std::function<void(bool)> update) {
         fe_.newWindow=std::move(window);fe_.updated=std::move(update);
     }
+    bool busy() const {return work_.active() || nativeDrag_ || textFieldFocused();}
     void windowLimitReached();
     void metadataChanged(bool folder) {readFavorites();refreshSidebar();if(folder) refresh();}
     void themeChanged();                         // числа перечитаны: раскладка и тексты заново
@@ -189,8 +201,8 @@ private:
     IDWriteInlineObject* ellipsisFor(const Font& f);
     int iconPx() const { return (int)std::lround(pt(FT().listIcon)); }
     EnumOptions enumOptions() const;
-    bool ctrlDown() const { return testMods_ >= 0 ? (testMods_ & 1) != 0 : GetKeyState(VK_CONTROL) < 0; }
-    bool shiftDown() const { return testMods_ >= 0 ? (testMods_ & 2) != 0 : GetKeyState(VK_SHIFT) < 0; }
+    bool ctrlDown() const { return testMods_ >= 0 ? (testMods_ & 1) != 0 : !fe_.test && GetKeyState(VK_CONTROL) < 0; }
+    bool shiftDown() const { return testMods_ >= 0 ? (testMods_ & 2) != 0 : !fe_.test && GetKeyState(VK_SHIFT) < 0; }
 
     static constexpr UINT_PTR kTimerSettle = 16, kTimerKeepOld = 17, kTimerShow = 18; // будильники наследника — с 16 (AppWindow)
 
@@ -212,7 +224,7 @@ private:
         float scroll=0;
         int wheel=0;
     };
-    enum class Tool {Tab,Close,Add,Parent,Step,Actions,Mode,Clear,MoreTabs,Preview,Unpin};
+    enum class Tool {Tab,Close,Add,Parent,Step,Actions,Mode,Clear,MoreTabs,Preview,Unpin,Work,Folder};
     struct Button {Tool type;RectF box;int index=-1;std::wstring path;};
     ViewStyle mode_=ViewStyle::List;
     std::vector<Tab> tabs_{Tab{}},closedTabs_;
@@ -281,6 +293,95 @@ private:
     UINT publishedFlags_=0;
     bool menuAction(UINT command);
     void selectionChanged();
+
+    enum class FileAction { NewFolder, Rename, Trash, Copy, Cut, Paste, Duplicate, Zip, Inspect, Extract,
+                            Undo, Path, Properties, Transfer };
+    struct FilePanel final : SheetBody {
+        enum class Type { Name, Ask, Progress, Zip, Error } type=Type::Ask;
+        files::Request request;
+        std::wstring note,validation;
+        TextEdit name;
+        RectF body,edit,up,rows,track,thumb;
+        std::shared_ptr<const files::Catalog> catalog;
+        std::wstring branch;
+        std::vector<size_t> visible;
+        int selected=-1,first=0,page=1,wheel=0;
+        float step=0;
+        files::Progress progress;
+        float fraction=0;
+        bool pause=false;
+        size_t active=0;
+    };
+    using PanelPtr=std::shared_ptr<FilePanel>;
+    PanelPtr panelOpening_;
+    FilePanel* panel() const;
+    void openPanel(const PanelPtr& p,std::wstring title,std::wstring message,std::vector<Sheet::Button> buttons,float w);
+    void prompt(files::Request r);
+    void fileError(const std::wstring& message);
+    void showProgress(bool force=false);
+    void tickProgress();
+    void showCatalog(std::shared_ptr<const files::Catalog> book);
+    void catalogRows(FilePanel& p,std::wstring dir);
+    void catalogStep(FilePanel& p,int row);
+    void catalogEnter(FilePanel& p);
+    void catalogUp(FilePanel& p);
+    void paintCatalog(ID2D1DeviceContext* d,const FilePanel& p,float alpha);
+    void layoutSheetBody(SheetState& s,float width,float pad,float& y) override;
+    void drawSheetBody(ID2D1DeviceContext* d,const SheetState& s,float alpha) override;
+    bool sheetButtonEnabled(const SheetState& s,size_t index) const override;
+    bool acceptSheetButton(SheetState& s,size_t index) override;
+    bool textFieldFocused() const override;
+    bool sheetTextAt(const SheetState& s,float x,float y) const override;
+    void sheetBodyMouseDown(SheetState& s,float x,float y) override;
+    void textDragContent(float x) override;
+    bool filePanelKey(UINT msg,WPARAM key);
+    bool fileMessage(UINT msg,WPARAM wp,LPARAM lp,LRESULT& result);
+    bool fileKey(WPARAM key,bool ctrl,bool shift);
+    bool fileAction(FileAction action);
+    std::vector<files::Source> sources() const;
+    files::Request job(files::Kind kind) const;
+    void submit(files::Request task,bool startPaused=false);
+    void finishTask();
+    void applyFileSelection();
+    void fileMenu(std::vector<MenuItem>& menu,bool selection);
+    void cleanHistory();
+    bool canWriteFolder() const;
+    static constexpr UINT_PTR kFileClock=23;
+    static constexpr UINT kWorkFinished=WM_APP+0x345;
+    files::Task work_;
+    ULONGLONG startedAt_=0;
+    bool minimizedWork_=false;
+    std::wstring pickFolder_,lastWorkMessage_;
+    std::vector<std::wstring> pickNames_;
+    std::vector<std::shared_ptr<const files::Receipt>> history_;
+    ComPtr<IDataObject> testClipboard_;
+    files::Receiver drops_;
+    ComPtr<IDataObject> testOutgoing_;
+    std::wstring dropHint_;
+    struct Pull {
+        int tab=-1,target=-1;
+        float startX=0,startY=0;
+        bool moved=false;
+        uint64_t version=0;
+        std::wstring key;
+    } pull_;
+    bool nativeDrag_=false;
+    void registerDrops();
+    std::wstring dropAt(POINT screen) const;
+    void highlightDrop(std::wstring path);
+    void beginPull(int tab,float x,float y);
+    void contentDragMove(float x,float y) override;
+    void contentDragEnd(float x,float y) override;
+    void contentCaptureLost() override;
+    int tabAt(float x,float y) const;
+    void moveTab(int tab,int target);
+    bool splitTab(int tab,POINT screen,bool forceNew);
+    void tabMenu(int tab,float x,float y);
+    std::wstring testPathText_;
+    DWORD clearCut_=0;
+    bool copySelection(bool cut,bool asPath);
+    void pasteSelection();
+    void clearMoved();
 
     FinderEnv fe_;
     std::wstring folder_, title_;

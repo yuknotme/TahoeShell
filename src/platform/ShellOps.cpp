@@ -225,22 +225,28 @@ std::wstring newFolder(const std::wstring& parent) {
     return path;
 }
 
-bool copyToClipboard(const std::vector<std::wstring>& paths, bool cut) {
-    ComPtr<IShellItemArray> arr = arrayOf(paths);
+ComPtr<IDataObject> fileData(const std::vector<std::wstring>& paths,bool cut) {
+    ComPtr<IShellItemArray> arr=arrayOf(paths);
     ComPtr<IDataObject> data;
-    if (!arr || FAILED(arr->BindToHandler(nullptr, BHID_DataObject, IID_PPV_ARGS(&data)))) return false;
-    // «Предпочтительное действие»: вырезать — вставка переместит, скопировать — скопирует (так Проводник и читает)
-    FORMATETC fe{(CLIPFORMAT)RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT), nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+    DWORD count=0;
+    if(!arr || FAILED(arr->GetCount(&count)) || count!=paths.size() ||
+       FAILED(arr->BindToHandler(nullptr,BHID_DataObject,IID_PPV_ARGS(&data)))) return {};
+    FORMATETC fe{(CLIPFORMAT)RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT),nullptr,DVASPECT_CONTENT,-1,TYMED_HGLOBAL};
     STGMEDIUM stg{TYMED_HGLOBAL};
-    stg.hGlobal = GlobalAlloc(GMEM_MOVEABLE, sizeof(DWORD));
-    if (stg.hGlobal) {
-        *static_cast<DWORD*>(GlobalLock(stg.hGlobal)) = cut ? DROPEFFECT_MOVE : DROPEFFECT_COPY;
-        GlobalUnlock(stg.hGlobal);
-        if (FAILED(data->SetData(&fe, &stg, TRUE))) ReleaseStgMedium(&stg);
-    }
-    if (FAILED(OleSetClipboard(data.Get()))) return false;
-    OleFlushClipboard(); // данные остаются в буфере и без нашего объекта
-    return true;
+    stg.hGlobal=GlobalAlloc(GMEM_MOVEABLE,sizeof(DWORD));
+    if(!stg.hGlobal) return {};
+    auto ptr=static_cast<DWORD*>(GlobalLock(stg.hGlobal));
+    if(!ptr) {ReleaseStgMedium(&stg);return {};}
+    *ptr=cut?DROPEFFECT_MOVE:DROPEFFECT_COPY;
+    GlobalUnlock(stg.hGlobal);
+    if(FAILED(data->SetData(&fe,&stg,TRUE))) {ReleaseStgMedium(&stg);return {};}
+    return data;
+}
+
+bool copyToClipboard(const std::vector<std::wstring>& paths, bool cut) {
+    auto data=fileData(paths,cut);
+    if(!data || FAILED(OleSetClipboard(data.Get()))) return false;
+    return SUCCEEDED(OleFlushClipboard());
 }
 
 bool copyText(const std::wstring& text, HWND owner) {
@@ -285,6 +291,7 @@ bool paste(const std::wstring& folder, HWND owner) {
     FORMATETC fe{(CLIPFORMAT)RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT), nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
     STGMEDIUM stg{};
     if (SUCCEEDED(data->GetData(&fe, &stg))) {
+        if(stg.tymed==TYMED_HGLOBAL && stg.hGlobal && GlobalSize(stg.hGlobal)>=sizeof(DWORD))
         if (const void* p = GlobalLock(stg.hGlobal)) {
             effect = *static_cast<const DWORD*>(p);
             GlobalUnlock(stg.hGlobal);

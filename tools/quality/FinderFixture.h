@@ -7,6 +7,7 @@
 #include "ui/FramePlacement.h"
 #include "ui/MenuProvider.h"
 #include "finder/BrowserCommands.h"
+#include "FileWorkFixture.h"
 
 namespace tahoe::finder {
 struct FinderTestPeer {
@@ -163,6 +164,272 @@ struct FinderTestPeer {
         for(auto& item:items) if(item.title==label && item.enabled) return item;
         std::wprintf(L"Menu item %ls\n",label);
         check(false,"finder missing menu action");return {};
+    }
+    static void panelSettle(W& w) {
+        for(int i=0;i<110;++i) {w.tick(1./80);if(i%14==0 && w.needsRender()) w.testRenderNow();}
+        check(w.testSheetsSettled(),"finder panel animation finished");
+    }
+    static void taskSettle(W& w,bool error=false) {
+        transferfixture::until([&]{pump();w.fe_.thumbs->deliver();return !w.work_.active();},"file worker reply");
+        wait(w);panelSettle(w);
+        if(!error && w.panel() && w.panel()->type==W::FilePanel::Type::Error) {
+            std::printf("FILE PANEL ERROR %s\n",narrow(w.lastWorkMessage_).c_str());std::fflush(stdout);
+            check(false,"no work error panel");
+        }
+    }
+    static void panelButton(W& w,size_t n) {
+        panelSettle(w);
+        check(w.panel() && w.sheets_.back()->buttons.size()>n,"panel button available");
+        auto& s=*w.sheets_.back();
+        auto r=s.buttons[n];
+        check(r.x>0 && r.y>0 && r.right()<=s.rect.w && r.bottom()<=s.rect.h,"panel control within frame");
+        w.testClick((s.rect.x+r.cx())/w.scale_,(s.rect.y+r.cy())/w.scale_);
+    }
+    static void nameEntry(W& w,std::wstring text) {
+        check(w.textFieldFocused(),"finder name field in focus");
+        for(auto ch:text) w.testKeyMods(WM_CHAR,ch,false,false);
+    }
+
+    static void transfers(W& w,const std::wstring& area) {
+        const int first=countChecks;
+        auto target=area+L"\\Вдохновение";
+        auto src=area+L"\\Смета (2).txt";
+        check(w.drops_.target && w.drops_.live && *w.drops_.live,"real RegisterDragDrop");
+        auto r=w.testRowRect(named(w,L"Смета (2).txt"));
+        w.testMouse(WM_LBUTTONDOWN,r.x+40,r.cy());
+        w.testMouse(WM_MOUSEMOVE,r.x+42,r.cy());
+        if(w.testOutgoing_ || w.drag_!=W::Drag::Content) {
+            std::printf("DRAG STATE drag %d out %d hit %d selected %zu rows %zu style %d frame %d sheets %zu version %llu/%llu\n",
+                int(w.drag_),int(bool(w.testOutgoing_)),w.browserRow((r.x+40)*w.scale_,r.cy()*w.scale_),w.selected_.size(),
+                w.testRows(),int(w.mode_),int(w.currentFolder()),w.sheets_.size(),
+                (unsigned long long)w.pull_.version,(unsigned long long)w.generation_);
+        }
+        check(!w.testOutgoing_ && w.drag_==W::Drag::Content,"native drag threshold");
+        w.testMouse(WM_MOUSEMOVE,r.x+56,r.cy());w.testMouse(WM_LBUTTONUP,r.x+56,r.cy());
+        auto data=w.testOutgoing_;
+        check(data && !w.nativeDrag_ && files::offered(data.Get()),"outgoing shell data object");
+        std::vector<files::Source> paths;bool cut=true;
+        check(files::transferData(data.Get(),paths,cut) && !cut && paths.size()==1 && paths[0].path==src,"real CF_HDROP");
+        auto screen=[&](float x,float y){
+            POINT point{LONG(x),LONG(y)};ClientToScreen(w.hwnd_,&point);return POINTL{point.x,point.y};
+        };
+        auto row=w.testRowRect(named(w,L"Вдохновение"));
+        auto point=screen((row.x+50)*w.scale_,row.cy()*w.scale_);
+        auto& receiver=*w.drops_.target.Get();
+        DWORD effect=DROPEFFECT_MOVE;
+        check(SUCCEEDED(receiver.DragEnter(data.Get(),0,point,&effect)) && effect==0,"move-only denied");
+        receiver.DragLeave();effect=DROPEFFECT_COPY|DROPEFFECT_MOVE;
+        check(SUCCEEDED(receiver.DragEnter(data.Get(),MK_SHIFT,point,&effect)) && effect==0,"no automatic SHIFT move");
+        effect=DROPEFFECT_COPY|DROPEFFECT_MOVE;
+        check(SUCCEEDED(receiver.DragOver(MK_LBUTTON,point,&effect)) && effect==DROPEFFECT_COPY &&
+              samePath(w.dropHint_,target),"folder receiving item");
+        shot(w,L"finder-drop");
+        check(w.dropAt({point.x,point.y})==target,"drop target survived repaint");
+        effect=DROPEFFECT_COPY;
+        check(SUCCEEDED(receiver.Drop(data.Get(),0,point,&effect)) && effect==DROPEFFECT_COPY && w.dropHint_.empty(),
+              "copy accepted and hover ends");
+        taskSettle(w);
+        check(readFileUtf8(target+L"\\Смета (2).txt")=="Second" && readFileUtf8(src)=="Second","dropped copy retains original");
+        effect=DROPEFFECT_COPY;
+        auto blank=screen(w.width_-w.pt(30),w.height_-w.pt(30));
+        receiver.DragEnter(data.Get(),0,blank,&effect);
+        check(SUCCEEDED(receiver.Drop(data.Get(),0,blank,&effect)) && effect==DROPEFFECT_NONE && !w.work_.active(),
+              "same folder drop ignored without Ctrl");
+        w.newTab(target);wait(w);
+        w.newTab(area+L"\\Вдохновение (3)");wait(w);
+        w.testRenderNow();
+        auto tabRect=[&](int i){
+            for(auto& button:w.buttons_) if(button.type==W::Tool::Tab && button.index==i) return button.box;
+            check(false,"tab button available");return RectF{};
+        };
+        auto from=tabRect(1),to=tabRect(2);
+        auto dispatch=[&](UINT msg,RectF b){
+            w.testMouse(msg,(w.offsetX()+b.cx())/w.scale_,b.cy()/w.scale_);
+        };
+        dispatch(WM_LBUTTONDOWN,from);dispatch(WM_MOUSEMOVE,to);
+        check(w.pull_.moved && w.pull_.target==2,"tab target under drag");
+        dispatch(WM_LBUTTONUP,to);wait(w);
+        check(w.activeTab_==2 && samePath(w.folder_,target),"tab reordered");
+        w.testRenderNow();
+        from=tabRect(2);to=tabRect(0);
+        dispatch(WM_LBUTTONDOWN,from);dispatch(WM_MOUSEMOVE,to);
+        SendMessageW(w.hwnd_,WM_CAPTURECHANGED,0,0);
+        check(w.drag_==W::Drag::None && w.pull_.tab==-1 && w.activeTab_==2,"interrupted drag clears state");
+
+        w.setMode(ViewStyle::Icons);w.setQuery(L"Смета");wait(w);
+        w.selectOnly(int(named(w,L"Смета (2).txt")));
+        auto settings=w.fe_;
+        W other(settings,L"");
+        other.animateShowClose=other.activateOnShow=false;
+        check(other.create(w.env_,w.monitor_),"second offscreen drop receiver");
+        other.ignoreRealMouse(true);other.forceActive(true);other.navigate(area);wait(other);
+        w.fe_.destination=[](POINT,const std::wstring&)->W*{return nullptr;};
+        check(!w.splitTab(2,{},true) && w.tabs_.size()==3,"failed detach preserves original tab");
+        w.fe_.destination=[&](POINT,const std::wstring& path)->W*{return path.empty()?nullptr:&other;};
+        check(w.splitTab(2,{},true) && w.tabs_.size()==2,"detach to separate window");
+        wait(w);wait(other);
+        check(other.mode_==ViewStyle::Icons && other.query_==L"Смета" && other.folder_==target &&
+              other.testSelected()==std::vector<std::wstring>{L"Смета (2).txt"},"full tab state survives handoff");
+        other.newTab(area);wait(other);
+        other.fe_.destination=[&](POINT,const std::wstring&)->W*{return &w;};
+        w.testRenderNow();
+        check(other.splitTab(0,{},false),"merge into existing window");
+        wait(w);wait(other);
+        check(w.tabs_.size()==3 && w.mode_==ViewStyle::Icons && w.query_==L"Смета" &&
+              w.testSelected()==std::vector<std::wstring>{L"Смета (2).txt"},"merge restores filter");
+        w.setQuery(L"");wait(w);
+        w.tabMenu(int(w.activeTab_),100,50);findMenu(w.testMenu_,L"Дублировать вкладку").action();wait(w);
+        check(w.tabs_.size()==4 && w.folder_==target,"tab context duplicate");
+        w.tabMenu(int(w.activeTab_),100,50);findMenu(w.testMenu_,L"Закрыть остальные вкладки").action();wait(w);
+        check(w.tabs_.size()==1 && w.folder_==target,"keep only current tab");
+        w.fe_.destination={};
+        auto drop=other.drops_.target;
+        auto lease=other.drops_.live;
+        other.destroy();
+        check(!*lease && !other.drops_.target,"drop revoked with window");
+        effect=DROPEFFECT_COPY;
+        check(SUCCEEDED(drop->DragEnter(data.Get(),0,point,&effect)) && effect==0,"late drag sees revoked receiver");
+        w.testOutgoing_.Reset();
+        std::printf("FILE DROPS OK %d checks, outgoing, incoming, cancelled move, row targeting, detach and merge\n",
+                    countChecks-first);std::fflush(stdout);
+    }
+    static void actions(W& w,const std::wstring& base) {
+        namespace fs=std::filesystem;
+        using P=W::FilePanel::Type;
+        const auto first=countChecks;
+        const auto area=base+L"\\Правки", bin=base+L"\\Корзина стенда";
+        check(fs::create_directory(area) && fs::create_directory(bin),"work directory at sandbox root");
+        const auto a=area+L"\\Идея.txt",b=area+L"\\Смета.txt";
+        check(transferfixture::write(a,"First") && transferfixture::write(b,"Second"),"ui file fixtures");
+        unsigned recycled=0;
+        w.fe_.testBin=[&](const auto& paths){
+            for(auto& file:paths) {
+                if(!files::containsPath(area,file)) return false;
+                transferfixture::rename(file,bin+L"\\"+std::to_wstring(++recycled));
+            }
+            return true;
+        };
+        w.navigate(area);wait(w);
+        w.setMode(ViewStyle::List);w.setQuery(L"");wait(w);w.testRenderNow();
+        auto choose=[&](const wchar_t* name){w.selectOnly(int(named(w,name)));};
+        auto selected=[&](std::wstring name){return w.testSelected()==std::vector<std::wstring>{name};};
+        auto type=[&](P mode){return w.panel() && w.panel()->type==mode;};
+        auto enter=[&]{press(w,VK_RETURN);taskSettle(w);};
+        auto esc=[&]{press(w,VK_ESCAPE);panelSettle(w);};
+        const auto crossDrive=std::vector<files::Source>{{L"C:\\Docs\\plans.txt"},{L"d:\\Photos\\Sky.png"}};
+        check(files::crossesDrives(crossDrive,L"C:\\Target") &&
+              files::crossesDrives({crossDrive[0]},L"d:\\") &&
+              !files::crossesDrives({crossDrive[1]},L"D:\\Film"),"cross-drive paste and mixed selection offer copy only");
+        auto across=w.job(files::Kind::Copy);across.inputs=crossDrive;
+        w.prompt(std::move(across));
+        check(type(P::Ask) && w.panel()->request.kind==files::Kind::Copy && w.clearCut_==0,
+              "cross-drive: prompt requests copy and keeps original clipboard");
+        esc();check(!w.work_.active(),"cross-drive cancel starts no IO");
+        press(w,'N',true,true);
+        check(type(P::Name) && w.busy(),"new folder via ctrl shift N");
+        nameEntry(w,L"NUL");press(w,VK_RETURN);
+        check(type(P::Name) && !w.panel()->validation.empty() && !w.work_.active(),"bad name remains editable");
+        press(w,'A',true);nameEntry(w,L"Вдохновение");
+        check(w.panel()->name.text()==L"Вдохновение","ctrl A edits name not list");
+        SendMessageW(w.hwnd_,WM_CLOSE,0,0);
+        check(IsWindow(w.hwnd_) && w.textFieldFocused(),"file edit protected from WM_CLOSE");
+        shot(w,L"finder-new-folder");
+        panelButton(w,1);taskSettle(w);
+        auto target=area+L"\\Вдохновение";
+        check(fs::is_directory(target) && selected(L"Вдохновение"),"new folder selected by name");
+        choose(L"Идея.txt");press(w,VK_F2);
+        check(type(P::Name) && w.panel()->name.selStart()==0 && w.panel()->name.selEnd()==4,
+              "rename selects stem only");
+        shot(w,L"finder-rename");
+        nameEntry(w,L"План");enter();
+        auto plan=area+L"\\План.txt";
+        check(selected(L"План.txt") && readFileUtf8(plan)=="First","rename enter leaves extension");
+        press(w,'Z',true);taskSettle(w);
+        check(selected(L"Идея.txt") && fs::exists(a) && !fs::exists(plan),"undo rename via keyboard");
+        choose(L"Идея.txt");press(w,VK_APPS);
+        auto stale=findMenu(w.testMenu_,L"Переместить в Корзину…");
+        choose(L"Смета.txt");stale.action();
+        check(!w.busy() && !w.panel() && fs::exists(a) && fs::exists(b),"stale menu ignored");
+        press(w,'D',true);taskSettle(w);
+        check(selected(L"Смета (2).txt"),"duplicate with shortcut");
+        press(w,'Z',true);
+        check(type(P::Ask),"confirm undo creation");esc();
+        check(fs::exists(area+L"\\Смета (2).txt") && recycled==0,"escape cancels undo");
+        press(w,'Z',true);panelButton(w,1);taskSettle(w);
+        check(!fs::exists(area+L"\\Смета (2).txt") && recycled==1,"confirmed undo to bin");
+        choose(L"Смета.txt");press(w,'C',true,true);
+        check(w.testPathText_==b,"copy literal path");
+        choose(L"Идея.txt");w.testClickRow(named(w,L"Смета.txt"),true,false);
+        check(w.selected_.size()==2,"multi-select for paste");
+        press(w,'C',true);
+        check(w.testClipboard_!=nullptr,"private shell object");
+        w.navigate(target);wait(w);
+        press(w,'V',true);taskSettle(w);
+        check(w.testRows()==2 && w.selected_.size()==2 && readFileUtf8(target+L"\\Идея.txt")=="First" &&
+              readFileUtf8(target+L"\\Смета.txt")=="Second","multi paste both visible and selected");
+        choose(L"Идея.txt");press(w,'X',true);
+        w.goUp();wait(w);press(w,'V',true);
+        check(type(P::Ask) && fs::exists(target+L"\\Идея.txt"),"cut deferred until confirmation");
+        check(w.panel()->request.inputs.at(0).expected.created!=0 && w.panel()->request.kind==files::Kind::Move,
+              "cut through private OLE retains original timestamps");
+        esc();press(w,'V',true);
+        check(type(P::Ask),"escape keeps cut available");
+        enter();
+        check(!w.testClipboard_ && fs::exists(area+L"\\Идея (2).txt") && fs::exists(a) && !fs::exists(target+L"\\Идея.txt"),
+              "cut out, no overwrite, clears only private cut");
+        press(w,'Z',true);taskSettle(w);
+        check(fs::exists(target+L"\\Идея.txt") && fs::exists(a),"move undone");
+
+        choose(L"Вдохновение");press(w,VK_APPS);
+        findMenu(w.testMenu_,L"Сжать в ZIP…").action();
+        check(type(P::Name) && w.panel()->name.text()==L"Вдохновение.zip","ZIP default name");
+        enter();
+        auto packed=area+L"\\Вдохновение.zip";
+        check(selected(L"Вдохновение.zip") && fs::exists(packed),"archive selected");
+        press(w,VK_SPACE);taskSettle(w);
+        check(type(P::Zip) && w.panel()->catalog->items.size()==3 && w.panel()->visible.size()==1,"space opens read-only catalog");
+        press(w,VK_RIGHT);
+        check(w.panel()->visible.size()==2 && w.panel()->branch==L"Вдохновение","catalog navigation");
+        press(w,VK_DOWN);shot(w,L"finder-archive");
+        press(w,VK_BACK);press(w,VK_RETURN);
+        check(type(P::Zip) && w.panel()->visible.size()==2,"keyboard archive back and enter");
+        panelButton(w,1);taskSettle(w);
+        check(fs::exists(area+L"\\Вдохновение (2)\\Идея.txt") &&
+              !fs::exists(area+L"\\Вдохновение (2)\\Смета.txt"),"extract only selected member");
+        choose(L"Вдохновение.zip");enter();
+        check(type(P::Zip),"enter zip browser");
+        panelButton(w,2);taskSettle(w);
+        check(fs::exists(area+L"\\Вдохновение (3)\\Вдохновение\\Идея.txt") &&
+              fs::exists(area+L"\\Вдохновение (3)\\Вдохновение\\Смета.txt"),"extract all");
+        choose(L"Вдохновение.zip");press(w,VK_DELETE);
+        check(type(P::Ask),"delete opens sheet");shot(w,L"finder-trash");
+        esc();check(fs::exists(packed),"delete escape");
+        press(w,VK_DELETE,false,true);
+        check(type(P::Ask),"shift delete also requires bin");
+        panelButton(w,1);taskSettle(w);
+        check(recycled==2 && !fs::exists(packed),"confirmed trash isolated");
+        choose(L"Смета.txt");
+        auto task=w.job(files::Kind::Duplicate);task.inputs=w.sources();
+        w.submit(task,true);
+        SendMessageW(w.hwnd_,WM_CLOSE,0,0);
+        check(type(P::Progress) && w.work_.active() && w.work_.paused() && w.busy(),"close reveals paused task");
+        panelButton(w,2);panelSettle(w);
+        check(w.work_.active() && w.minimizedWork_ && !w.panel(),"progress in background");
+        w.showProgress(true);panelSettle(w);
+        check(type(P::Progress),"restore progress");shot(w,L"finder-progress");
+        press(w,VK_ESCAPE);taskSettle(w);
+        check(!fs::exists(area+L"\\Смета (2).txt") && !w.busy(),"cancel before first write");
+        w.submit(task,true);
+        w.newTab(target);wait(w);
+        w.work_.setPause(false);taskSettle(w);
+        check(samePath(w.folder_,target) && w.selected_.empty() && fs::exists(area+L"\\Смета (2).txt"),
+              "finishing elsewhere does not steal tab selection");
+        w.closeTab(w.activeTab_);wait(w);
+        check(w.testRows()>2 && w.history_.size()<=files::maxHistory,"return to refreshed list");
+        w.fe_.testBin={};
+        transfers(w,area);
+        std::printf("FILE UI OK %d checks, name, copy and cut with real private OLE, selection, catalog, pause and undo\n",
+                    countChecks-first);std::fflush(stdout);
     }
     static void workspace(W& w,const std::wstring& base) {
         auto art=base+L"\\Съёмка",docs=base+L"\\Документы",archive=base+L"\\Архив";
@@ -502,14 +769,90 @@ struct FinderTestPeer {
         click(L"Файл",L"Быстрый просмотр");
         click(L"Файл",L"Закрыть вкладку");check(w.tabs_.size()==1,"finder close current only");
         click(L"Файл",L"Вернуть закрытую вкладку");check(w.tabs_.size()==2,"finder restore tab");
-        check(!SendMessageW(w.hwnd_,kBrowserCommand,UINT(Command::Explorer)+1,0) &&
+        check(!SendMessageW(w.hwnd_,kBrowserCommand,UINT(Command::Transfer)+1,0) &&
               !SendMessageW(w.hwnd_,kBrowserCommand,UINT(Command::Icons),42),"finder rejects unknown menu payload");
+        click(L"Файл",L"Новая папка…");
+        check(w.panel() && w.textFieldFocused() && w.testSheetCount()==1,"file menu opened name sheet");
+        press(w,VK_ESCAPE);panelSettle(w);w.testRenderNow();
+        w.selectOnly(int(named(w,L"Письмо.txt")));w.testRenderNow();
+        check(!item(L"Файл",L"Посмотреть содержимое ZIP").enabled &&
+              !item(L"Файл",L"Ход операции…").enabled,"zip and progress follow actual file type and job");
+        click(L"Файл",L"Переименовать…");
+        check(w.panel() && w.panel()->name.text()==L"Письмо.txt","rename menu points to selected file");
+        press(w,VK_ESCAPE);panelSettle(w);
         auto stale=item(L"Файл",L"Новая вкладка");
         w.destroy();stale.action();pump();
         check(!w.hwnd_ && w.tabs_.size()==2,"finder ignores stale action after close");
     }
+    static void smallSheets(FinderEnv fe,AppWindow::Env env,MonitorInfo m) {
+        const auto initial=countChecks;
+        const bool originalDark=env.cfg->isDark();
+        for(float scale:{1.f,1.25f,1.5f,1.75f,2.f,2.5f}) for(bool light:{false,true}) {
+            env.cfg->forceAppearance(light?"light":"dark");
+            lang::force(light?"en":"ru");
+            m.scale=scale;m.dpi=UINT(std::round(scale*96));
+            W w(fe,L"");
+            w.animateShowClose=w.activateOnShow=false;
+            check(w.create(env,m),"finder compact sheets host");
+            w.ignoreRealMouse(true);w.forceActive(true);
+            w.setWidth(1);w.setHeight(1);
+            w.navigate(fe.sandbox);wait(w);
+            w.testRenderNow();
+            check(w.width_>=int(w.pt(679)) && w.height_>=int(w.pt(419)) && std::abs(w.scale_-scale)<.01f,
+                  "finder minimum geometry and scale");
+            auto bounds=[&] {
+                panelSettle(w);
+                check(w.panel() && !w.sheets_.empty(),"active sheet at minimum size");
+                auto& s=*w.sheets_.back();
+                check(s.rect.x>=0 && s.rect.right()<=w.width_+1 && s.rect.y>=0 && s.rect.bottom()<=w.height_+1,
+                      "sheet within small frame");
+                float edge=0;
+                for(auto& item:s.buttons) {
+                    check(item.x>edge && item.w>0 && item.right()<=s.rect.w && item.y>=w.panel()->body.bottom() &&
+                          item.bottom()<=s.rect.h,"buttons inside sheet, beyond body and separated");
+                    edge=item.right();
+                }
+            };
+            auto escape=[&]{
+                press(w,VK_ESCAPE);panelSettle(w);
+                check(!w.panel() && !w.work_.active(),"ESC dismisses without IO");
+            };
+            press(w,'N',true,true);bounds();
+            check(w.textFieldFocused(),"compact name field focused");
+            if(scale==1.25f && light) shot(w,L"finder-folder-compact-en");
+            escape();
+            auto src=w.job(files::Kind::Trash);
+            src.inputs={{fe.sandbox+L"\\"+std::wstring(240,L'Я')+L".txt"}};
+            w.prompt(src);bounds();escape();
+            src.kind=files::Kind::Copy;src.folder=L"D:\\Pictures";
+            w.prompt(src);bounds();escape();
+            auto catalog=std::make_shared<files::Catalog>();
+            catalog->archive.path=fe.sandbox+L"\\Photos.zip";
+            for(unsigned k=0;k<32;++k) {
+                catalog->items.push_back({L"Photo "+std::to_wstring(k+1)+L".jpg",1000000+1000*k,false});
+                catalog->bytes+=catalog->items.back().size;
+            }
+            w.showCatalog(catalog);bounds();
+            check(w.panel()->page>=2 && w.panel()->page<32 && w.panel()->visible.size()==32,"long catalog fits small window");
+            press(w,VK_END);
+            check(w.panel()->selected==31 && w.panel()->first+w.panel()->page==32,"scroll to last ZIP entry");
+            if(scale==1.5f && light) shot(w,L"finder-archive-compact-en");
+            if(scale==1.f && !light) shot(w,L"finder-archive-compact");
+            w.closeSheet();
+            w.fileError(lang::tr(L"Объект изменился. Обновите список"));
+            check(w.sheets_.size()==1 && w.panel() && w.panel()->type==W::FilePanel::Type::Error &&
+                  w.sheets_.back()->appear.value()>.9,"no double labels or veil flash on immediate replacement");
+            bounds();escape();
+            w.destroy();pump();fe.thumbs->deliver();
+        }
+        env.cfg->forceAppearance(originalDark?"dark":"light");
+        lang::force("ru");
+        std::printf("FINDER SMALL SHEETS OK %d checks 680x420, 100 to 250 percent, RU dark and EN light\n",countChecks-initial);
+    }
     static void run(Device& dev,Config& cfg,const std::wstring& config) {
         int start=countChecks;
+        check(SUCCEEDED(OleInitialize(nullptr)),"finder OLE test apartment");
+        files::fixture::run();
         geometry();
         auto base=testData+L"\\Проекты";
         check(CreateDirectoryW(base.c_str(),nullptr)!=FALSE,"finder sample folder");
@@ -570,12 +913,15 @@ struct FinderTestPeer {
             check(transferfixture::write(base+L"\\Новый.txt","Added"),"finder add file");
             transferfixture::until([&]{pump();thumbs.deliver();return w.testRows()==19;},"finder change notification");
             workspace(w,base);
+            actions(w,base);
             w.navigate(base+L"\\Архив");
             w.destroy();
         }
+        smallSheets(fe,env,m);
         menuBar(fe,env,m,config);
         cycles(fe,env,m);
         pump();thumbs.deliver();thumbs.stop();DestroyWindow(sink);
+        OleUninitialize();
         std::printf("FINDER OK %d checks, generation, memory ceiling, rapid switches, type filter, real folder updates and DComp\n",
             countChecks-start);std::fflush(stdout);
     }

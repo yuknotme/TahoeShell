@@ -21,6 +21,10 @@ public:
     // То же, но всегда с чистого листа (другое поле получило фокус)
     void reset(std::wstring text);
     void selectAll();
+    void selectStem(size_t n) {
+        selectAll();
+        caret_=std::min(n,text_.size());
+    }
     void moveToEnd(); // курсор в конец, без выделения (печать в поле, которое было не в фокусе)
     bool hasSelection() const { return caret_ != anchor_; }
     // Пароль: точки вместо букв, копировать и вырезать нельзя

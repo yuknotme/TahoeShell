@@ -35,7 +35,7 @@ struct Item {
     std::wstring ext;         // расширение в нижнем регистре с точкой (значок по типу)
     std::string folderKind;   // значок папки Mac: folder | documents | downloads | desktop | home
     uint64_t size = 0;
-    FILETIME modified{};
+    FILETIME modified{}, created{};
     DWORD attrs = 0;
     unsigned tags=0;
     bool folder = false;

@@ -104,7 +104,7 @@ public:
         // Снимок окна, которое сворачивается (окно уже помечено свёрнутым, но его последний кадр ещё есть):
         // windowRect — полный прямоугольник до сворачивания, visible — видимая часть, part — какую её часть взять
         std::function<bool(HWND, const RECT& windowRect, const RECT& visible, const RECT& part, IconImage& out)> captureWindow;
-        // То же, но кадр на GPU (для «Джинна»): crop — часть окна part в пикселях кадра
+        // Кадр на GPU, crop — часть окна part в пикселях кадра. Только refreshStandBy может передать свободную текстуру в out.
         std::function<bool(HWND, const RECT& windowRect, const RECT& visible, const RECT& part, ComPtr<ID3D11Texture2D>& out, RECT& crop)>
             captureFrame;
         std::function<uint64_t(HWND)> captureFrames; // сколько кадров захвата окна уже пришло (0 — захвата нет)

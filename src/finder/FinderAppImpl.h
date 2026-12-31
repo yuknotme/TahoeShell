@@ -66,6 +66,14 @@ private:
         FinderEnv env;
         env.theme=&theme_;env.thumbs=&thumbs_;env.shell=&shell_;
         env.storage=appDataDir();
+        env.transfer=transfer_;
+        env.destination=[this](POINT pt,const std::wstring& path)->FinderWindow* {
+            if(!path.empty()) return open(path);
+            auto hit=WindowFromPoint(pt);
+            auto top=hit?GetAncestor(hit,GA_ROOT):nullptr;
+            for(auto& window:wins_) if(window->hwnd()==top && !closing_.contains(window.get())) return window.get();
+            return nullptr;
+        };
         if(host_.options().tool) {env.test=true;env.sandbox=o_.path;}
         env.windowClass=names_.windowClass.c_str();env.shadowClass=names_.shadowClass.c_str();env.appId=names_.appId.c_str();
         auto w=std::make_unique<FinderWindow>(env,env.test?L"":names_.windowFile);
@@ -273,9 +281,13 @@ private:
             if(!quitting_ && data) r=requests_.accept(*data,host_.hwnd())?TRUE:FALSE;
             return true;
         }
-        case WM_CLOSE:requestQuit();return true;
+        case WM_CLOSE:
+            if(std::none_of(wins_.begin(),wins_.end(),[](auto& w){return w->busy();})) requestQuit();
+            return true;
         case WM_QUERYENDSESSION:
-            saveSession(false);r=TRUE;return true;
+            saveSession(false);
+            r=std::none_of(wins_.begin(),wins_.end(),[](auto& w){return w->busy();});
+            return true;
         case WM_ENDSESSION:
             if(wp) {if(lp&ENDSESSION_CLOSEAPP) quitCode_=int(kExitCloseApp);requestQuit();}
             return true;
@@ -300,6 +312,7 @@ private:
     AppHost host_;
     FinderTheme theme_;
     ThumbService thumbs_;
+    std::shared_ptr<FileSelection> transfer_=std::make_shared<FileSelection>();
     StaThread shell_{"finder-shell"};
     std::vector<std::unique_ptr<FinderWindow>> wins_;
     std::set<FinderWindow*> closing_;

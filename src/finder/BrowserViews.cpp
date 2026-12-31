@@ -87,7 +87,10 @@ void FinderWindow::drawNavigation(ID2D1DeviceContext* d,const BrowserLayout& l) 
             float x=pt(8)+(i-first)*width;
             RectF item{x,r.y+pt(2),width-pt(3),r.h-pt(4)};
             RectF close{item.right()-pt(24),item.y,pt(21),item.h};
-            if(on) fillRound(d,item,pt(8),fade(c.label,.09f));
+            const bool drop=!dropHint_.empty() && samePath(dropHint_,on?folder_:tabs_[i].folder);
+            if(drop || (pull_.moved && pull_.tab>=0 && pull_.target==i))
+                fillRound(d,item,pt(8),fade(c.sidebarSelection,.24f));
+            else if(on) fillRound(d,item,pt(8),fade(c.label,.09f));
             else if(i>first && i-1!=int(activeTab_))
                 fillRound(d,{x-1,r.cy()-pt(7),1,pt(14)},.5f,FC().columnSeparator);
             label(d,on?title_:tabs_[i].title,{x+pt(9),item.y,item.w-pt(34),item.h},12,on?c.label:FC().secondaryText,
@@ -120,6 +123,8 @@ void FinderWindow::drawPathBar(ID2D1DeviceContext* d,const BrowserLayout& l) {
         buttons_.push_back({type,btn});
     };
     symbol(Tool::Actions,"ellipsis.circle",16);
+    if(work_.active()) symbol(Tool::Work,work_.paused()?"pause.circle":"clock",16,true);
+    else if(canWriteFolder() && r.w>pt(325)) symbol(Tool::Folder,"folder.badge.plus",15);
     if(!l.tabs.h) symbol(Tool::Add,"plus",13);
     if(l.count>0 && currentRow()>=0) symbol(Tool::Preview,inspecting_?"xmark":"eye",15,inspecting_);
     if(!query_.empty() && !address_) symbol(Tool::Clear,"xmark.circle.fill",14);
@@ -134,7 +139,7 @@ void FinderWindow::drawPathBar(ID2D1DeviceContext* d,const BrowserLayout& l) {
     if(!counter.empty()) {
         float w=std::min(std::max(0.f,x-pt(100))*.6f,design().measureRaw(font(11),counter)+pt(6));
         x-=w+pt(7);
-        label(d,counter,{x,r.y,w,r.h},11,FC().secondaryText,TextAlign::Trailing);
+        if(dropHint_.empty()) label(d,counter,{x,r.y,w,r.h},11,FC().secondaryText,TextAlign::Trailing);
     }
     float start=pt(12);
     if(!parentOf(folder_).empty() && (fe_.sandbox.empty() || !samePath(folder_,fe_.sandbox))) {
@@ -160,12 +165,21 @@ void FinderWindow::drawPathBar(ID2D1DeviceContext* d,const BrowserLayout& l) {
         float w=std::min({end-start,pt(last?196.f:122.f),design().measureRaw(font(12,DWRITE_FONT_WEIGHT_SEMI_BOLD),it->second)+pt(4)});
         if(w<1) break;
         RectF area{start,r.y,w,r.h};
+        if(!dropHint_.empty() && samePath(dropHint_,it->first))
+            fillRound(d,{area.x-pt(4),area.y+pt(5),area.w+pt(8),area.h-pt(10)},pt(8),fade(C().sidebarSelection,.2f));
         label(d,it->second,area,12,last?C().label:FC().secondaryText,TextAlign::Leading,last);
         if(!last) {
             buttons_.push_back({Tool::Step,area,-1,it->first});
             design().drawSymbol(d,"chevron.right",D2D1::Point2F(area.right()+pt(7),area.cy()),pt(9),brush(FC().secondaryText,.65f));
         }
         start=area.right()+pt(16);
+    }
+    if(!dropHint_.empty() && start+pt(68)<x) {
+        auto text=lang::trf(L"Скопировать в {0}",{lang::quoted(leafOf(dropHint_))});
+        float w=std::min(x-start,design().measureRaw(font(12,DWRITE_FONT_WEIGHT_SEMI_BOLD),text)+pt(25));
+        RectF target{x-w,r.y+pt(5),w,r.h-pt(10)};
+        fillRound(d,target,pt(10),fade(C().sidebarSelection,.16f));
+        label(d,text,target,12,C().label,TextAlign::Center,true);
     }
     fillRound(d,{pt(13),r.bottom()-1,r.w-pt(26),1},0,FC().columnSeparator);
 }
@@ -176,7 +190,7 @@ void FinderWindow::drawGrid(ID2D1DeviceContext* d,const BrowserLayout& l) {
     for(int i=top;i<end;++i) {
         auto& it=*itemAt(i);
         auto r=l.cell(i,drawScroll());
-        const bool sel=selected_.contains(view_->keys[i]);
+        const bool sel=dropHint_.empty()?selected_.contains(view_->keys[i]):samePath(it.path,dropHint_);
         RectF img{r.x+pt(11),r.y+pt(7),r.w-pt(22),pt(73)};
         if(sel) fillRound(d,{img.x-pt(4),img.y-pt(3),img.w+pt(8),img.h+pt(7)},pt(10),fade(C().label,.075f));
         drawItemImage(d,it,img);
@@ -210,7 +224,8 @@ void FinderWindow::drawColumns(ID2D1DeviceContext* d,const BrowserLayout& l) {
             auto& it=view->list->items[view->order[i]];
             RectF row{r.x+pt(7),float(r.y+double(i)*l.step-scroll)+pt(1),r.w-pt(14),l.step-pt(2)};
             bool sel=side==0?selected_.contains(view->keys[i]):side<0 && samePath(it.path,folder_);
-            bool accent=sel && side==0 && contentFocused();
+            if(!dropHint_.empty()) sel=samePath(it.path,dropHint_);
+            bool accent=sel && ((side==0 && contentFocused()) || !dropHint_.empty());
             if(sel) fillRound(d,row,pt(6),accent?FC().selection:FC().selectionInactive);
             drawItemImage(d,it,{row.x+pt(6),row.cy()-pt(9),pt(18),pt(18)});
             float right=row.right()-pt(7);
